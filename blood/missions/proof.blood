@@ -1,0 +1,248 @@
+/// Proof that a stage works: what its agent wrote in the pull request, or what the coordinator recorded, tied to the commit
+/// it was seen on.
+namespace missions
+
+/// Characters kept of a recorded proof, of a criterion's evidence, and of a commit's id.
+const RECORDED_MOST: u64 = 4000
+const EVIDENCE_MOST: u64 = 1000
+const SHA_MOST: u64 = 64
+
+priv fn sha_of(text: Option<str>) -> Option<str> { if filled(text) is .Some(sha) { .Some(first(sha, SHA_MOST)) } else { .None } }
+
+/// The same commit; either may be cut short, to seven characters at least.
+fn same_commit(a: str, b: str) -> bool {
+    let x: str = std.text.lower(a)
+    let y: str = std.text.lower(b)
+    x == y || (x.len() >= 7 && y.starts_with(x)) || (y.len() >= 7 && x.starts_with(y))
+}
+
+/// `abc1234 → def5678` when the pull request has moved past the commit something was seen on. Unknown is never stale.
+fn moved_on(seen: Option<str>, head: Option<str>) -> Option<str> {
+    let .Some(a) = filled(seen) else { return .None }
+    let .Some(b) = filled(head) else { return .None }
+    if same_commit(a, b) { .None } else { .Some("${first(a, 7)} → ${first(b, 7)}") }
+}
+
+/// Its proof, unless a file holds an empty one.
+fn shown_proof(stage: data.Stage) -> Option<str> { if stage.proof is .Some(text) && !text.is_empty() { .Some(text.clone()) } else { .None } }
+
+/// It follows the pull request's description. Proof from before the source was saved is the coordinator's.
+fn is_from_pull(stage: data.Stage) -> bool { shown_proof(stage).is_some() && stage.proof_source == .Some(.Pr) }
+
+/// The head of the pull request a stage's proof is about, while that is open: once it is merged or closed, proof is never
+/// stale.
+fn Site.open_head(s: Site, stage: data.Stage) -> Option<str> {
+    let card: Option<data.Card> = s.card(stage.card_id)
+    let url: Option<str> = if shown_pull(card) is .Some(pull) { .Some(pull.url.clone()) } else { stage.proof_pr_url.clone() }
+    if stage.proof_pr_url is .Some(proved) && pulls_of(card).any({ p => data.pull_key(p.url) == data.pull_key(proved) }) { url = .Some(proved.clone()) }
+    let .Some(at) = url else { return .None }
+    let .Some(pull) = s.pull(at) else { return .None }
+    if pull.state == .Open { pull.head.clone() } else { .None }
+}
+
+/// How far the head of a stage's pull request has moved past the one its proof is from.
+fn moved_past(stage: data.Stage, head: Option<str>) -> Option<str> { if shown_proof(stage).is_some() { moved_on(stage.proof_head_sha, head) } else { .None } }
+
+/// The same for each passing criterion of the stage, by its id.
+fn stale_criteria(m: data.Mission, at: u64, head: Option<str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for kept in m.acceptance {
+        let c: view data.Acceptance = kept.value
+        if c.status != .Passing || !same(c.stage_tag, tag(at)) { continue }
+        let diff: Option<str> = if filled(c.proof_head_sha).is_some() { moved_on(c.proof_head_sha, head) } else { moved_on(m.stages[at].value.proof_head_sha, head) }
+        if diff is .Some(diff) { out.push((c.id.clone(), diff)) }
+    }
+    out
+}
+
+/// The stage's proof and the passing criteria that no longer fit the head of its pull request, as words for the user.
+fn Site.stale(s: Site, m: data.Mission, at: u64) -> Option<str> {
+    let head: Option<str> = s.open_head(m.stages[at].value)
+    let out: Vec<str> = []
+    if moved_past(m.stages[at].value, head) is .Some(diff) { out.push("Proof ($diff)") }
+    for (id, diff) in stale_criteria(m, at, head) { out.push("$id ($diff)") }
+    if out.is_empty() { .None } else { .Some(std.text.join(out, ", ")) }
+}
+
+/// Marks a criterion of this stage as met, unless another took its place.
+priv fn pass(mut m: data.Mission, at: u64, id: str, evidence: str, sha: str, now: base.Moment) {
+    if open_criterion(m, at, id) is .Some(i) {
+        m.acceptance[i].value.status = .Passing
+        m.acceptance[i].value.evidence = .Some(first(evidence, EVIDENCE_MOST))
+        m.acceptance[i].value.proof_head_sha = .Some(sha.clone())
+        m.acceptance[i].value.verified_at = .Some(now)
+    }
+}
+
+priv fn open_criterion(m: data.Mission, at: u64, id: str) -> Option<u64> {
+    m.acceptance.find_index { c => same(c.value.id, id) && same(c.value.stage_tag, tag(at)) && c.value.status != .Superseded }
+}
+
+/// Takes the proofs that are due from the stages' pull requests. One that came from there is taken again only when its words
+/// changed, so that a new commit is never put on old proof. What the coordinator recorded stays.
+fn capture(mut m: data.Mission, site: Site, now: base.Moment) {
+    if m.phase != .Build { return }
+    for i in 0..m.stages.len() {
+        let stage: data.Stage = m.stages[i].value.clone()
+        if shown_proof(stage).is_some() && !is_from_pull(stage) { continue }
+        let card: Option<data.Card> = site.card(stage.card_id)
+        // The one the user sees on the Build card, then the others, newest first.
+        let pulls: Vec<data.PullRequest> = if shown_pull(card) is .Some(shown) { [shown] } else { [] }
+        let all: Vec<data.PullRequest> = pulls_of(card)
+        for k in 0..all.len() { pulls.push(all[all.len() - 1 - k].clone()) }
+        for pull in pulls {
+            let .Some(details) = site.pull(pull.url) else { continue }
+            let .Some(text) = filled(details.text) else { continue }
+            if stage.proof == .Some(text.clone()) { break }
+            if sha_of(details.head) is .Some(sha) { for met in evidence(text) { pass(mut m, i, met.id, met.words, sha, now) } }
+            m.stages[i].value.proof = .Some(text)
+            m.stages[i].value.proof_head_sha = details.head.clone()
+            m.stages[i].value.proof_pr_url = .Some(pull.url.clone())
+            m.stages[i].value.proof_source = .Some(.Pr)
+            m.stages[i].value.proved_at = .Some(now)
+            m.updated_at = now
+            break
+        }
+    }
+}
+
+/// The stage that is meant, by its tag or else its card.
+priv fn proved_stage(m: data.Mission, stage: Option<str>, card: Option<base.Id<base.of.Card>>) -> u64 fails { data.Refused } {
+    if filled(stage) is .Some(name) {
+        if Vec.from_fn(m.stages.len(), { i => tag(i) }).find_index({ t => same(t, name) }) is .Some(i) { return i }
+        fail no("This mission has no such stage; its stages are S1 to S${m.stages.len()}.", name)
+    }
+    if card.is_none() { fail no("Which stage? Pass `stage` (S1, S2, ...) or `card`.", "") }
+    if m.stages.find_index({ s => s.value.card_id == card }) is .Some(i) { return i }
+    fail no("That card isn't a stage of this mission.", m.title)
+}
+
+/// Records the coordinator's own proof for a stage and the criteria it meets, and returns the answer. When none are named,
+/// they come from the proof's own `- [x] AC-1: …` lines.
+fn prove(mut m: data.Mission, site: Site, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<data.PassingDraft>, now: base.Moment) -> str fails { data.Refused } {
+    if m.phase != .Build { fail no("This mission is in the ${m.phase.label()} phase; proof is recorded for a stage while it's in Build.", m.title) }
+    let .Some(words) = filled(.Some(proof.clone())) else { fail no("Missing `proof`: the steps run in the running app, what was seen, and a screenshot path.", "") }
+    let at: u64 = proved_stage(m, stage, card)?
+    let pull: Option<data.PullRequest> = shown_pull(site.card(m.stages[at].value.card_id))
+    let sha: Option<str> = sha_of(head)
+    if sha.is_none() && pull is .Some(p) && site.pull(p.url) is .Some(details) { sha = sha_of(details.head) }
+    let written: Vec<Shown> = evidence(words)
+    let met: Vec<(str, str, str)> = []
+    if meets.is_empty() && sha is .Some(commit) {
+        for w in written { if open_criterion(m, at, w.id) is .Some(i) { met.push((m.acceptance[i].value.id.clone(), w.words.clone(), commit.clone())) } }
+    }
+    for one in meets {
+        let name: str = trimmed(one.id)
+        let .Some(i) = m.acceptance.find_index({ c => same(c.value.id, name) }) else { fail no("`passing_ac` references an unknown acceptance criterion.", name) }
+        let c: data.Acceptance = m.acceptance[i].value.clone()
+        if !same(c.stage_tag, tag(at)) { fail no("That acceptance criterion belongs to another stage than ${tag(at)}.", "${c.id} (${c.stage_tag})") }
+        if c.status == .Superseded { fail no("That acceptance criterion was superseded and cannot be marked passing.", "${c.id} → ${c.superseded_by ?? "a replacement AC"}") }
+        let shown: Option<str> = filled(one.evidence)
+        if one.evidence.is_none() && written.find_index({ w => same(w.id, name) }) is .Some(k) { shown = filled(.Some(written[k].words.clone())) }
+        let .Some(seen) = shown else {
+            fail no("An acceptance criterion requires explicit non-empty per-AC `evidence` (or a structured `- [x] AC-1: <evidence>` line in `proof`).", c.id)
+        }
+        let own: Option<str> = sha_of(one.head)
+        let .Some(commit) = if own.is_some() { own } else { sha.clone() } else {
+            fail no("An acceptance criterion requires a commit `head_sha` (pass `head_sha` on the entry or call, or ensure the stage's PR head SHA is cached).", c.id)
+        }
+        if !met.any({ known => known.0 == c.id }) { met.push((c.id.clone(), seen, commit)) }
+    }
+    for (id, seen, commit) in met { pass(mut m, at, id, seen, commit, now) }
+    m.stages[at].value.proof = .Some(first(words, RECORDED_MOST))
+    m.stages[at].value.proof_head_sha = sha
+    m.stages[at].value.proof_pr_url = if pull is .Some(p) { .Some(p.url) } else { .None }
+    m.stages[at].value.proof_source = .Some(.Mate)
+    m.stages[at].value.proved_at = .Some(now)
+    m.updated_at = now
+    let verified: str = if met.is_empty() { "" } else { " Verified ${std.text.join(met.map { known => known.0.clone() }, ", ")} as passing." }
+    "Recorded proof for ${tag(at)} \"${base.noted(m.stages[at].value.title)}\".$verified The user sees it on the Build card."
+}
+
+// Reading a proof. It is the agent's own claim.
+
+/// The backticks or tildes that open or close a code block, else nothing.
+priv fn fence_mark(line: str) -> str {
+    for mark in ["`", "~"] {
+        let to: u64 = std.text.skip_bytes(line, 0, { b => b == mark.byte(0) })
+        if to >= 3 { return line[0..to].clone() }
+    }
+    ""
+}
+
+/// What a proof says about one criterion.
+@derive(Eq) struct Shown { id: str, words: str }
+
+/// The criteria a proof marks as met: `- [x] AC-1: …`, `AC-1 (PASS): …`, `AC-1 [PASS] - …` or `AC-1: PASS — …`, each once.
+/// Prose that only mentions one doesn't count, nor does an open box, nor code.
+fn evidence(proof: str) -> Vec<Shown> {
+    let out: Vec<Shown> = []
+    let in_code: bool = false
+    for line in unix(proof).split("\n") {
+        if !fence_mark(trimmed(line)).is_empty() { in_code = !in_code; continue }
+        if in_code { continue }
+        let found: Option<Shown> = ticked(line)
+        if found.is_none() { found = passed(line) }
+        if found is .Some(shown) && !out.any({ o => same(o.id, shown.id) }) { out.push(shown.clone()) }
+    }
+    out
+}
+
+/// What follows a list's bullet.
+priv fn after_bullet(line: str) -> Option<str> {
+    let item: str = from_word(line)
+    if !(item.starts_with("-") || item.starts_with("*") || item.starts_with("+")) { return .None }
+    let rest: str = item[1..item.len()]
+    if from_word(rest).len() == rest.len() { .None } else { .Some(from_word(rest)) }
+}
+
+/// `- [x] AC-1: evidence`.
+priv fn ticked(line: str) -> Option<Shown> {
+    let .Some(item) = after_bullet(line) else { return .None }
+    if !item.starts_with("[x]") && !item.starts_with("[X]") { return .None }
+    let rest: str = item[3..item.len()]
+    let named: str = from_word(rest)
+    if named.len() == rest.len() || !named.starts_with("AC-") { return .None }
+    // A dash can belong to the id or part it from the evidence: the longest id with evidence after it wins.
+    let end: u64 = id_length(named)
+    while end >= 4 {
+        let words: str = after_separator(named[end..named.len()])
+        if !words.is_empty() { return .Some(Shown { id: named[0..end].clone(), words: trimmed(words) }) }
+        end -= 1
+    }
+    .None
+}
+
+/// `AC-1 (PASS): evidence`, `AC-1 [PASS] - evidence` or `AC-1: PASS — evidence`, in any case.
+priv fn passed(line: str) -> Option<Shown> {
+    let item: str = after_bullet(line) ?? from_word(line)
+    let end: u64 = id_length(item)
+    if end == 0 { return .None }
+    let rest: str = from_word(item[end..item.len()])
+    let close: str = if rest.starts_with("(") { ")" } else if rest.starts_with("[") { "]" } else if rest.starts_with(":") { "" } else { return .None }
+    let verdict: str = from_word(rest[1..rest.len()])
+    if verdict.len() < 4 || !verdict.is_char_boundary(4) || !std.text.eq_ignore_ascii_case(verdict[0..4], "pass") { return .None }
+    let after: str = verdict[4..].clone()
+    if !close.is_empty() {
+        after = from_word(after)
+        if !after.starts_with(close) { return .None }
+        after = after[1..].clone()
+    }
+    let words: str = after_separator(after)
+    if words.is_empty() { .None } else { .Some(Shown { id: item[0..end].clone(), words: trimmed(words) }) }
+}
+
+/// How long the criterion's id at the start is, or 0.
+priv fn id_length(item: str) -> u64 {
+    if item.len() < 4 || !item.is_char_boundary(3) || !std.text.eq_ignore_ascii_case(item[0..3], "AC-") || !std.text.is_ascii_alnum(item.byte(3)) { return 0 }
+    std.text.skip_bytes(item, 3, { b => std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' })
+}
+
+/// The evidence after a colon, a dash or a space, or nothing.
+priv fn after_separator(rest: str) -> str {
+    let words: str = from_word(rest)
+    for mark in [":", "—", "–", "-"] {
+        if words.starts_with(mark) && !trimmed(words[mark.len()..words.len()]).is_empty() { return from_word(words[mark.len()..words.len()]) }
+    }
+    if words.len() < rest.len() { words } else { "" }
+}

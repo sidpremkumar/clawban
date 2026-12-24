@@ -1,0 +1,124 @@
+/// Which folder holds Clawban's data. A development build can't name the installed app's, however it is written.
+namespace store
+
+const SUPPORT: str = "Library/Application Support"
+
+pub enum BadPlace {
+    /// It has to be a full path without `..`.
+    NotAbsolute
+    /// The installed Clawban's own folder, or something in it.
+    InstalledApp
+    /// The program lies nobody knows where, or in an app whose `Info.plist` can't be read, which may be the installed one.
+    NoInfo
+    /// It can't be looked at.
+    Disk { why: str }
+}
+
+pub fn BadPlace.text(e: BadPlace) -> str {
+    match e {
+        .NotAbsolute => "The data folder has to be a full path without \"..\"."
+        .InstalledApp => "The data folder is the installed Clawban's own, which this build must not write to."
+        .NoInfo => "Clawban can't tell which app it is part of, so it doesn't know which data folder is its own. Open Clawban again. If that doesn't help, install it again."
+        .Disk { why } => "The data folder can't be looked at: $why."
+    }
+}
+
+/// The data folder. It doesn't have to be there yet.
+@derive(Eq) pub struct Place { priv path: str }
+
+pub fn Place.path(p: Place) -> str { p.path.clone() }
+
+/// Any folder but the installed app's. Both a link's own path and where it leads are checked.
+pub fn Place.new(path: str) -> Place needs { std.sys.Fs } fails { BadPlace } {
+    let place = plain(path)?
+    // Also of what isn't there yet, and of a link that leads to such a place: something could be written through it.
+    let real = std.sys.Fs.resolve(place.path) catch { e => fail .Disk { why: said(e.kind) } }
+    if is_installed(place.path) || is_installed(real) { fail .InstalledApp }
+    place
+}
+
+/// What `CLAWBAN_HOME` says, else a folder of our own beside the installed app's.
+pub fn Place.for_development(told: Option<str>, home: str) -> Place needs { std.sys.Fs } fails { BadPlace } {
+    let path = told ?? ""
+    Place.new(if path.is_empty() { "$home/$SUPPORT/Clawban-BloodDev" } else { path.clone() })?
+}
+
+/// The one rule for all programs. `program` is the running program's whole path as macOS says it. Only one that lies directly in
+/// `Contents/MacOS` of the installed app gets that app's folder, which it also has when nothing is `told` (`CLAWBAN_HOME`). Whatever
+/// is told, no other program ever gets it, and one of an app that can't say which one it is gets no folder at all.
+pub fn Place.for_program(program: str, told: Option<str>, home: str) -> Place needs { std.sys.Fs } fails { BadPlace } {
+    if installed_app(program)?.is_none() { return Place.for_development(told, home)? }
+    let own = Place.of_the_installed_app(home)?
+    let path = told ?? ""
+    if path.is_empty() || path == own.path { own } else { Place.new(path)? }
+}
+
+pub fn Place.of_the_installed_app(home: str) -> Place fails { BadPlace } { plain("${plain(home)?.path}/$SUPPORT/Clawban")? }
+
+/// The installed app's bundle, if `program` is one of its programs. `.None` is certain: another app's, or none's. It fails with `NoInfo`
+/// when that can't be told.
+pub fn installed_app(program: str) -> Option<str> needs { std.sys.Fs } fails { BadPlace } {
+    let (real, info) = bundle_of(program)? ?? return .None
+    app_of(real, info)
+}
+
+/// Where `program` really lies, past every link, and the `Info.plist` of the bundle whose program it is. `.None` when it is none's.
+pub fn bundle_of(program: str) -> Option<(str, str)> needs { std.sys.Fs } fails { BadPlace } {
+    // macOS may not say where a program lies that was taken away while it ran, as an update does. `resolve` also answers for one that
+    // isn't there.
+    let real = std.sys.Fs.resolve(program) ?? fail .NoInfo
+    if program.is_empty() || !(std.sys.Fs.exists(real) ?? false) { fail .NoInfo }
+    let programs = std.path.parent(real) ?? return .None
+    if !programs.ends_with(".app/Contents/MacOS") { return .None }
+    let bytes: Option<Vec<u8>> = try { files.Folder.open(std.path.parent(programs) ?? "")?.load("Info.plist", 65_536)? } catch { files.Failed { .. } => .None }
+    let info: str = std.text.from_utf8(bytes ?? fail .NoInfo) ?? fail .NoInfo
+    if id_in(info).is_none() { fail .NoInfo }
+    .Some((real, info))
+}
+
+priv fn id_in(info: str) -> Option<str> { value_in(info, "CFBundleIdentifier") }
+
+/// A text in an `Info.plist`, which has to be there once and whole: half a file can be text too.
+pub fn value_in(info: str, key: str) -> Option<str> {
+    let after = info.split("<key>$key</key>")
+    if after.len() != 2 || !after[1].trim_start().starts_with("<string>") { return .None }
+    let text = after[1].trim_start()[8..].clone()
+    .Some(text[..text.find("</string>") ?? return .None].clone())
+}
+
+/// The bundle that `program` lies in, if `info`, its `Info.plist`, says that it is the installed app.
+pub fn app_of(program: str, info: str) -> Option<str> {
+    let parts = program.split("/Contents/MacOS/")
+    if parts.len() != 2 || !parts[0].ends_with(".app") || parts[1].is_empty() || parts[1].contains("/") { return .None }
+    if id_in(info) is .Some(id) && id == INSTALLED { .Some(parts[0].clone()) } else { .None }
+}
+pub const INSTALLED: str = "com.sidpremkumar.clawban"
+
+priv fn names(path: str) -> Vec<str> { path.split("/").filter { n => !n.is_empty() && n != "." } }
+
+/// One spelling for each folder, since the sign that lies beside it has its name.
+priv fn plain(path: str) -> Place fails { BadPlace } {
+    let names = names(path)
+    if !path.starts_with("/") || names.is_empty() || names.contains("..") || path.contains("\0") { fail .NotAbsolute }
+    Place { path: "/${std.text.join(names, "/")}" }
+}
+
+/// macOS ignores the case of a name.
+priv fn is_installed(path: str) -> bool {
+    let names = names(path)
+    for i in 1..names.len() {
+        if std.text.lower(names[i - 1]) == "application support" && std.text.lower(names[i]) == "clawban" { return true }
+    }
+    false
+}
+
+/// macOS's reason, without a path.
+fn said(kind: std.sys.IoKind) -> str {
+    match kind {
+        .Denied => "macOS doesn't allow it"
+        .NotFound => "it leads nowhere"
+        .NotDir => "it isn't a folder"
+        .Other { code } => "macOS error $code"
+        _ => "macOS can't open it"
+    }
+}

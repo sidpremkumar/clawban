@@ -1,0 +1,60 @@
+# The box to write in, in the captain's chat. It plays without the keyboard: "keys" makes the window believe that it has it.
+# So it shows what the box does once a key has reached it. It does NOT prove real focus, a plain key's way through AppKit
+# to the box, or macOS's text input (dead keys, input methods, key repeat, autocorrection). "accent" is for those.
+engine
+launch
+win Clawban
+keys
+expect Only the lamp at berth 9 is left
+menu View/Theme/Dark
+say what was selected in a message, pasted into the box
+down 630 532
+drag 790 668 200
+up
+key 8 cmd
+click 700 718
+key 9 cmd
+wait 600
+shot 1-pasted
+ax 1-pasted
+say letters of many kinds, and a list that goes on and ends
+key 0 cmd
+type Café and 灯り ✨
+expect Café and 灯り ✨
+key 36 shift
+type - one
+key 36 shift
+type two `code`
+key 36 shift
+key 36 shift
+wait 600
+shot 2-typed
+say undone and done again, then a code block, out with Tab and back
+key 6 cmd
+wait 600
+shot 3-undone
+key 6 cmd,shift
+key 36 shift
+type ```
+key 36 shift
+type let x = 1
+key 48
+wait 600
+shot 4-tab-out
+key 48 shift then !
+expect let x = 1!
+wait 600
+shot 5-back
+say sent with Return, and the captain answers; undo brings nothing back; the next one goes with command-Return
+key 36
+expect I read 15 words.
+see I read 15 words
+key 6 cmd
+wait 600
+shot 6-sent
+type Next
+key 36 cmd
+expect I read 1 words.
+see I read 1 words
+shot 7-sent-again
+ax 7-sent-again

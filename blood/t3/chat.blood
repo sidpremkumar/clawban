@@ -1,0 +1,66 @@
+/// What was said and done in a thread, as the chat shows it: T3's turn items, the newest first asked for and the oldest first told.
+namespace t3
+
+/// The rows of a page, newest first. A row the chat doesn't show, such as a checkpoint, isn't asked for.
+const ITEMS: str = "SELECT turn_item_id, type, status, updated_at, payload_json FROM orchestration_v2_projection_turn_items
+WHERE thread_id = ?1 AND (?2 = '' OR ordinal < (SELECT ordinal FROM orchestration_v2_projection_turn_items WHERE thread_id = ?1 AND turn_item_id = ?2))
+  AND type IN ('user_message', 'assistant_message', 'reasoning', 'command_execution', 'file_change', 'dynamic_tool', 'mcp_tool_call', 'file_search', 'web_search', 'subagent',
+               'error', 'notification', 'system_notice', 'compaction', 'run_interrupt_result', 'user_input_request', 'approval_request', 'secret_request', 'link_request')
+ORDER BY ordinal DESC LIMIT CAST(?3 AS INTEGER)"
+
+/// What waits for the user, wherever it is in the chat.
+const OPEN: str = "SELECT turn_item_id, type, payload_json FROM orchestration_v2_projection_turn_items
+WHERE thread_id = ?1 AND status IN ('waiting', 'pending') AND type IN ('user_input_request', 'approval_request', 'secret_request', 'link_request') ORDER BY ordinal"
+
+/// The thread, and the model its provider works with when it has none of its own.
+const ONE: str = "SELECT t.thread_id, t.payload_json, t.project_id, json_extract(p.payload_json, '$.nativeMetadata.modelSelection')
+FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
+WHERE t.thread_id = ?1 AND t.deleted_at IS NULL"
+
+/// The most characters kept of what a tool was given or gave, as in the Rust app.
+const LONGEST_OUTPUT: u64 = 6_000
+/// Once a page has this many bytes, the rest comes with the next one.
+const LONGEST_PAGE: u64 = 4_000_000
+
+/// The model of a row of `ONE`.
+fn model_in(row: Row) -> Option<Selection> { either(selection_in(json.parsed(row.text(1) ?? "").get("modelSelection") ?? std.json.Value.Null), selection_in(json.parsed(row.text(3) ?? ""))) }
+
+/// A page of at most `most` entries before the entry `before`, with what waits. `folder` is T3's; `mask` takes secrets out of
+/// everything that is quoted, before it is cut.
+pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<str>, mask: |str| -> str) -> data.ChatPage needs { Sqlite, outside.Others } fails { outside.Failed } {
+    db.begin()
+    let ones = db.rows(ONE, [thread.clone()])?
+    if ones.is_empty() { fail failed(.NotFound, "T3 Code has no such thread any more.") }
+    let has = model_in(ones[0])
+    let runs = db.runs(std.json.encode<Vec<str>>([thread.clone()]))?
+    let page = data.ChatPage { thread: thread_of(ones[0], runs.lookup(thread) ?? []) }
+    if has is .Some(set) {
+        page.model = .Some(data.T3Model { model: set.model.clone(), provider: set.provider.clone() })
+        page.options = [data.ModelOption { id: id.clone(), value: value.clone() } for (id, value) in set.options]
+    }
+    let rows = db.rows(ITEMS, [thread.clone(), before.clone() ?? "", "${most.to_u64() + 1}"])?
+    let size: u64 = 0
+    let taken: Vec<data.ChatItem> = []
+    let shelf = Shelf { folder: folder.clone() }
+    for i in 0..rows.len() {
+        size += (rows[i].text(4) ?? "").len()
+        if i >= most.to_u64() || i > 0 && size > LONGEST_PAGE {
+            page.more = true
+            break
+        }
+        if item_of(mut shelf, rows[i], mask) is .Some(item) { taken.push(item) }
+    }
+    for i in 0..taken.len() { page.items.push(taken[taken.len() - 1 - i].clone()) }
+    for row in db.rows(OPEN, [thread.clone()])? {
+        let request = json.parsed(row.text(2) ?? "")
+        let .Some(kind) = request_kind(row.text(1) ?? "") else { continue }
+        if still_waits(request) { if request_of(row.text(0) ?? "", kind, request, mask) is .Some(open) { page.requests.push(open) } }
+    }
+    for queued in db.queue(thread)?.waiting {
+        // Taken back, these are the user's words again, so nothing that Clawban added is among them.
+        let (words, pictures) = data.own_words(queued.text)
+        let (by, text) = data.spoken(mask(words), true)
+        page.waiting.push(data.ChatItem { by, id: queued.run.clone(), pictures: [data.ChatPicture { name: mask(p.name), path: p.path.clone() } for p in pictures], text })
+    }
+    page
+}

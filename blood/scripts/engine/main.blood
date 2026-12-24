@@ -1,0 +1,159 @@
+/// The app's side of trials with the engine beside it. `kill` is an app that asks for one card after the other and kills the engine
+/// meanwhile. `say` asks an engine that runs already one thing, a `data.Call` as JSON, and prints what it replies.
+/// `hold` is an app that stays until its input ends, and kills the engine and starts another at each line of it.
+/// `begins` says whether 99 is still open. It is there as `clawban`, the app, or as the MCP server, and `clawban-engine` is the program of
+/// `trial` in the same folder, or where `ENGINE` says. All work on the folder in `CLAWBAN_HOME`, which can't be the installed app's.
+namespace engine.rounds
+
+const USAGE: str = "kill ROUNDS | say CALL | hold | begins"
+const BUILD: str = data.BUILD
+const MS: u64 = 1_000_000
+
+struct Stop { why: str }
+bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, engine.Codes } { run() }
+}
+
+priv fn run() -> u8 needs { Needs } {
+    std.sys.Process.ignore_sigpipe()
+    let args = std.os.args()
+    try {
+        if !engine.begins_clean() { fail Stop { why: "it was started with a connection to the engine" } }
+        let place = store.Place.new(std.sys.Env.var("CLAWBAN_HOME") ?? "") catch { e => fail Stop { why: e.text() } }
+        let what = if args.is_empty() { "" } else { args[0].clone() }
+        if what == "kill" && args.len() == 2 {
+            kill(place, std.num.parse_u64(args[1]) ?? 100)?
+        } else if what == "say" && args.len() == 2 { say(place, args[1])? } else if what == "hold" { hold(place)? } else if what == "begins" {
+            let read: Option<str> = try std.sys.Fs.read_text("/dev/fd/99")
+            if read.is_some() { fail Stop { why: "99 is still open" } }
+            std.sys.Stdio.write_out("99 was closed\n") catch { _ => fail Stop { why: "nobody listens" } }
+        } else { fail Stop { why: USAGE } }
+        0
+    } catch { Stop { why } => { std.sys.Stdio.eprintln(why); 1 } }
+}
+
+priv linear struct Line { fd: std.os.Fd }
+
+priv fn wait(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * MS).to_i64() }) }
+
+priv fn started(place: store.Place) -> std.sys.IoChild needs { Needs } fails { Stop } {
+    let command = std.sys.command(std.sys.Env.var("ENGINE") ?? "${std.path.parent(std.sys.Process.self_path() ?? "") ?? ""}/clawban-engine")
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }) catch { _ => fail Stop { why: "the engine doesn't start" } }
+}
+
+/// An engine of its own, and a line to it.
+priv fn joined(place: store.Place) -> (std.sys.IoChild, Line) needs { Needs } fails { Stop } {
+    let child = started(place)?
+    let line = connected(place) catch { e => { std.sys.IoChild.abort(move child); fail e } }
+    (move child, move line)
+}
+
+/// Both have said hello. Only an engine that hangs takes half a minute, however busy the Mac is.
+priv fn connected(place: store.Place) -> Line needs { Needs } fails { Stop } {
+    for _ in 0..3_000u64 {
+        if move (try std.sys.Unix.connect("${place.path()}/${engine.SOCKET}")) is .Ok(fd) {
+            let line = Line { fd: move fd }
+            let said: Option<data.Reply> = if line.hear() is .Some(.Hello { .. }) { line.ask(.Hello { build: data.BUILD }) } else { .None }
+            if said is .Some(.Hello { .. }) { return move line }
+            line.close()
+            if said is .Some(.Refused(why)) { fail Stop { why: why.why } }
+        }
+        wait(10)
+    }
+    fail Stop { why: "no engine answers" }
+}
+
+priv fn Line.close(move l: Line) needs { std.sys.Net } {
+    let Line { fd } = move l
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn Line.say(l: Line, call: data.Call) -> bool needs { std.sys.Net } {
+    let (out, sent) = (std.bytes.Bytes.new(), 0u64)
+    out.push_str("${std.json.encode<engine.Asks>(engine.Asks { v: data.WIRE, call: call.clone() })}\n")
+    while sent < out.len() { sent += std.sys.Net.send_from(l.fd, out, sent) catch { std.sys.IoError { .. } => return false } }
+    true
+}
+
+/// `.None` when the engine is gone.
+priv fn Line.hear(l: Line) -> Option<data.Reply> needs { std.sys.Net } {
+    let input = std.bytes.Bytes.new()
+    while input.is_empty() || input.view_of()[input.len() - 1] != '\n' {
+        if (std.sys.Net.recv_upto(l.fd, mut input, 65_536) ?? 0) == 0 { return .None }
+    }
+    let says = std.json.decode<engine.Says>(std.text.from_utf8_lossy(input)) catch { std.json.Bad { .. } => return .None }
+    .Some(says.reply)
+}
+priv fn Line.ask(l: Line, call: data.Call) -> Option<data.Reply> needs { std.sys.Net } { if l.say(call) { l.hear() } else { .None } }
+
+priv fn act(change: str, command: data.Command) -> data.Call { .Act(data.Ask { change: change.clone(), by: .User, command: command.clone() }) }
+
+priv fn kill(place: store.Place, rounds: u64) needs { Needs } fails { Stop } {
+    let (first, line) = joined(place)?
+    let made = line.ask(act("board", .Board(.Create { name: "Garden", columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }], edits: [] })))
+    line.close()
+    std.sys.IoChild.abort(move first)
+    let .Some(.Did(answer)) = made else { fail Stop { why: "no board was made" } }
+    let .Board(board) = answer.made[0] else { fail Stop { why: "that is no board" } }
+    let confirmed: u64 = 0
+    for n in 0..rounds {
+        let add = act("card-$n", .Card(.Add { board, cards: [data.CardDraft { title: "card $n", column: .None, local_only: true, edits: [] }] }))
+        let (child, line) = joined(place)?
+        let is_sent = line.say(add)
+        // At another moment each time: before the save, in it and after it.
+        std.sys.Clock.sleep(std.time.Duration { ns: ((n * 7_919) % 8_000 * 1_000).to_i64() })
+        // Only the process this one started.
+        std.sys.IoChild.abort(move child)
+        let told: Option<data.Reply> = if is_sent { line.hear() } else { .None }
+        line.close()
+        // The app asks again after a restart, whether it was told or not.
+        let (next, line) = joined(place)?
+        let again = line.ask(add)
+        line.close()
+        std.sys.IoChild.abort(move next)
+        if !(again is .Some(.Did(_))) { fail Stop { why: "card $n was refused the second time" } }
+        if told.is_some() && again != told { fail Stop { why: "card $n got two answers" } }
+        if told.is_some() { confirmed += 1 }
+    }
+    let text = std.sys.Fs.read_text("${place.path()}/workspace.json") catch { _ => fail Stop { why: "no boards" } }
+    let boards = std.json.decode<json.Kept<data.Workspace>>(text) catch { _ => fail Stop { why: "the boards can't be read" } }
+    // Not those of the board that a new user finds.
+    let titles = boards.value.cards.filter({ c => c.value.board_id == board }).map { c => c.value.title.clone() }
+    for n in 0..rounds {
+        let count = titles.filter({ t => t == "card $n" }).len()
+        if count != 1 { fail Stop { why: "card $n is there $count times" } }
+    }
+    if titles.len() != rounds { fail Stop { why: "${titles.len()} cards instead of $rounds" } }
+    std.sys.Stdio.write_out("$rounds kills while a card was added, $confirmed of them after its answer: each card is there once\n") catch { _ => fail Stop { why: "nobody listens" } }
+}
+
+/// Says "up" for each engine that is there.
+priv fn hold(place: store.Place) needs { Needs } fails { Stop } {
+    let input = std.bytes.Bytes.new()
+    let goes_on = true
+    while goes_on {
+        let (child, line) = joined(place)?
+        let is_told = (try std.sys.Stdio.write_out("up\n")).is_ok()
+        input.clear()
+        goes_on = is_told && (std.sys.Stdio.read_in_max(mut input, 64) ?? 0) > 0
+        if !goes_on {
+            let _ = line.ask(.Quit)
+            // The server beside it needs a moment too, and one that hangs is ended below.
+            if !((try child.wait_within(30_000 * MS)) is .Ok(.Some(_))) { std.sys.Stdio.eprintln("the engine was still there after half a minute") }
+        }
+        line.close()
+        // Only the process this one started.
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+priv fn say(place: store.Place, text: str) needs { Needs } fails { Stop } {
+    let call = std.json.decode<data.Call>(text) catch { _ => fail Stop { why: "that is no call" } }
+    let line = connected(place)?
+    let reply = line.ask(call)
+    line.close()
+    let .Some(came) = reply else { fail Stop { why: "the engine didn't answer" } }
+    std.sys.Stdio.write_out("${std.json.encode<data.Reply>(came)}\n") catch { _ => fail Stop { why: "nobody listens" } }
+}

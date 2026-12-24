@@ -1,0 +1,190 @@
+/// The claw from the app icon. It means that something has hold of this card: a hand that drags it, or the app that moves it.
+/// It hangs on a cable from the top of the board, and its two fingers press the card's upper edge in.
+namespace board
+
+/// The mark's lines are laid out in a box this size, and drawn this large.
+priv const BOX: f32 = 24.0
+priv const SIZE: f32 = 46.0
+priv const U: f32 = SIZE / BOX
+/// How thick an arm is, and how far it turns about its shoulder when the claw is wide open.
+priv const ARM_LINE: f32 = 2.6
+priv const SPREAD: f32 = 0.42
+/// The shoulders are this far to the sides of the middle, and this far down.
+priv const SHOULDER_X: f32 = 3.0
+priv const SHOULDER_Y: f32 = 9.0
+/// How open it stays around a card, which keeps the fingers from closing.
+priv const HOLDING: f32 = 0.35
+/// How far the fingers reach over the card's edge.
+const GRIP: f32 = 14.0
+/// What shows of the cable over a card in a hand.
+priv const CABLE: f32 = 34.0
+
+/// How deep a finger presses, and how wide: a bell curve's sigma.
+const DEPTH: f32 = 8.0
+priv const BELL: f32 = 4.8
+priv const CORNER: f32 = 9.0
+/// The upper part of a held card, which its dents are in.
+priv const TOP_BAND: f32 = 24.0
+
+/// The arm on a side, -1 or 1, from its shoulder to its elbow and its tip, in the mark's box. `open` is 0 closed and 1 wide.
+fn arm(side: f32, open: f32) -> [ui.canvas.Pt; 3] {
+    let turn = -side * open * SPREAD
+    let (s, c) = (std.f32.sin(turn), std.f32.cos(turn))
+    let (x, y) = (BOX / 2.0 + side * SHOULDER_X, SHOULDER_Y)
+    let (elbow_x, elbow_y) = (side * 4.2f32, 4.6f32)
+    let (tip_x, tip_y) = (side * 0.6f32, 12.0f32)
+    let elbow = ui.canvas.Pt.new(x + elbow_x * c - elbow_y * s, y + elbow_x * s + elbow_y * c)
+    [ui.canvas.Pt.new(x, y), elbow, ui.canvas.Pt.new(x + tip_x * c - tip_y * s, y + tip_x * s + tip_y * c)]
+}
+
+/// Where the fingers press, left and right of the card's middle.
+fn finger() -> f32 { (arm(1.0, HOLDING)[2].x - BOX / 2.0) * U }
+
+/// How far the edge gives way `x` from the card's middle. `grip` is 0 let go and 1 held.
+fn dent(x: f32, grip: f32) -> f32 {
+    DEPTH * std.num.max(grip, 0.0) * (bell(x - finger()) + bell(x + finger()))
+}
+
+priv fn bell(d: f32) -> f32 { std.f32.exp(-d * d / (2.0 * BELL * BELL)) }
+
+/// A claw at one moment. `at` is the middle of the edge it holds, `above` how far over that it still hangs.
+@derive(Copy)
+struct Claw {
+    at: Pt
+    grip: f32 = 1.0
+    above: f32 = 0.0
+    /// How far it leans the way it goes, in radians. The card under it stays level, as Blood can't turn text.
+    lean: f32 = 0.0
+    /// The app works it, so its cable runs up out of the board. In a hand it fades out.
+    hoisted: bool = false
+}
+
+/// A point of the mark's box, where it is drawn: turned about where it grips.
+priv fn Claw.place(k: Claw, x: f32, y: f32) -> ui.canvas.Pt {
+    let grips = ui.canvas.Pt.new(k.at.x, k.at.y - k.above + GRIP)
+    ui.canvas.Pt.rotate(ui.canvas.Pt.new(grips.x + (x - BOX / 2.0) * U, grips.y - SIZE + y * U), grips, k.lean)
+}
+
+/// Draws it on a canvas as large as the board.
+fn Claw.paint(k: Claw, mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let bottom = k.at.y - k.above + GRIP
+    let head = k.place(BOX / 2.0, 3.0)
+    let long = if k.hoisted { std.num.max(bottom, 0.0) + SIZE } else { CABLE + 3.0 * U }
+    let top = ui.canvas.Pt.new(head.x + std.f32.sin(k.lean) * long, head.y - std.f32.cos(k.lean) * long)
+    c.line(top, head, ui.canvas.StrokeStyle { width: 2.2 * U, ink, tail_feather_px: if k.hoisted { 0.0 } else { CABLE } })
+    let round = ui.canvas.StrokeStyle { width: ARM_LINE * U, ink, caps: ui.CAP_ROUND }
+    // A thick short line with round ends.
+    c.line(k.place(10.7, 6.2), k.place(13.3, 6.2), ui.canvas.StrokeStyle { width: 6.4 * U, ..round })
+    let open = 1.0 - k.grip * (1.0 - HOLDING)
+    for side in [-1.0f32, 1.0] {
+        let a = arm(side, open)
+        c.line(k.place(a[0].x, a[0].y), k.place(a[1].x, a[1].y), round)
+        c.line(k.place(a[1].x, a[1].y), k.place(a[2].x, a[2].y), round)
+    }
+}
+
+/// The claw over a picture of `size`, holding something by the middle `x` of its upper edge `y`, or still `above` it: for Getting Started.
+pub fn draw_hoisted<Msg>(mut v: ui.View<Msg>, key: str, size: ui.Size, x: f32, y: f32, grip: f32, above: f32, t: kit.Theme) {
+    v.canvas_static(key, size) { mut c => (Claw { at: Pt { x, y }, grip, above, hoisted: true }).paint(mut c, t.color(.Accent)) }
+}
+
+/// The claw beside what an agent does.
+const SMALL: f32 = 14.0
+
+/// The small one, closed. `drawClaw` in shell/native/moving.m draws the one that opens and closes, by the same numbers.
+fn paint_small(mut c: ui.canvas.Ctx, side: f32, ink: ui.Color) {
+    let u = side / BOX
+    let round = ui.canvas.StrokeStyle { width: ARM_LINE * u, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(side / 2.0, 0.0), ui.canvas.Pt.new(side / 2.0, 4.0 * u), ui.canvas.StrokeStyle { width: 2.2 * u, ink })
+    c.line(ui.canvas.Pt.new(10.7 * u, 6.2 * u), ui.canvas.Pt.new(13.3 * u, 6.2 * u), ui.canvas.StrokeStyle { width: 6.4 * u, ..round })
+    for s in [-1.0f32, 1.0] {
+        let a = [ui.canvas.Pt.new(p.x * u, p.y * u) for p in arm(s, 0.0)]
+        c.line(a[0], a[1], round)
+        c.line(a[1], a[2], round)
+    }
+}
+
+/// How far down the upper edge of a card `w` wide is at `x`: round at the corners, pressed in under the fingers.
+fn edge(x: f32, w: f32, grip: f32) -> f32 {
+    let off = std.num.max(CORNER - x, x - (w - CORNER))
+    let corner = if off > 0.0 { CORNER - std.f32.sqrt(std.num.max(CORNER * CORNER - off * off, 0.0)) } else { 0.0 }
+    corner + dent(x - w / 2.0, grip)
+}
+
+/// Where the edge is sampled: often where it bends, and not in between.
+priv fn stops(w: f32) -> Vec<f32> {
+    let out: Vec<f32> = [CORNER * (i.to_f32() / 6.0) for i in 0..7]
+    let reach = std.num.min(finger() + BELL * 4.0, std.num.max(w / 2.0 - CORNER - 1.0, 0.0))
+    for i in 0..33 { out.push(w / 2.0 + reach * (i.to_f32() / 16.0 - 1.0)) }
+    for i in 0..7 { out.push(w - CORNER + CORNER * (i.to_f32() / 6.0)) }
+    out
+}
+
+/// `c` as it looks on `under`, but without opacity: where two such strokes meet, nothing shows.
+priv fn on(c: ui.Color, under: ui.Color) -> ui.Color {
+    ui.Color { r: between(under.r, c.r, c.a), g: between(under.g, c.g, c.a), b: between(under.b, c.b, c.a), a: 1.0 }
+}
+
+/// The surface at its edge, `x` from the left: the deeper it is pressed in, the more of the fingers' shade it has.
+priv fn shaded(x: f32, w: f32, grip: f32, fill: ui.Color, shade: ui.Color) -> ui.Color {
+    on(ui.Color { a: shade.a * std.num.min(dent(x - w / 2.0, grip) / DEPTH, 1.0), ..shade }, fill)
+}
+
+/// How strong the shadow of what is in hand or in the air is on dark. A card's edge gives way under the claw, so it has no black
+/// behind it and keeps a thin bright rim.
+const CARD_SHADOW: f64 = 0.45
+const COLUMN_SHADOW: f64 = 0.5
+
+/// The surface of a held card, behind what is on it: as in card.blood, but with an edge that gives way.
+pub fn draw_dented<Msg>(mut v: ui.View<Msg>, w: f32, h: f32, grip: f32, fill: ui.Color, line: ui.Color, line_w: f32, t: kit.Theme) {
+    let shade = t.shadow(0.6)
+    let low = std.num.min(TOP_BAND, h - CORNER)
+    v.col("under", ui.Box { w: kit.pt(w), h: kit.pt(h), pad: ui.Insets { top: DEPTH * 1.5 } }) { mut v =>
+        v.stack("rest", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            kit.draw_shadow(mut v, 18.0, 8.0, CARD_SHADOW, .None, t)
+            v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(fill), radius: CORNER }) })
+        }
+    }
+    v.canvas_static("surface", ui.Size { w, h }) { mut c =>
+        let xs = stops(w)
+        let round = ui.canvas.StrokeStyle { width: line_w, ink: on(line, fill), caps: ui.CAP_ROUND }
+        // Blood softens the sides of a triangle. Where two meet, what is behind would show through.
+        let (bc, ca) = (ui.engine.TRI_SHARP_BC, ui.engine.TRI_SHARP_CA)
+        for i in 1..xs.len() {
+            let (l, r) = (xs[i - 1], xs[i])
+            let (a, b) = (ui.canvas.Pt.new(l, edge(l, w, grip)), ui.canvas.Pt.new(r, edge(r, w, grip)))
+            let (d, e) = (ui.canvas.Pt.new(l, low), ui.canvas.Pt.new(r, low))
+            let ink = shaded(l, w, grip, fill, shade)
+            c.tri(a, b, e, ink, shaded(r, w, grip, fill, shade), fill, bc | ca)
+            c.tri(a, e, d, ink, fill, fill, ui.engine.TRI_SHARP_AB | bc | ca)
+        }
+        for i in 1..xs.len() { c.line(ui.canvas.Pt.new(xs[i - 1], edge(xs[i - 1], w, grip)), ui.canvas.Pt.new(xs[i], edge(xs[i], w, grip)), round) }
+        let (r, quarter) = (CORNER, 1.5707964f32)
+        c.line(ui.canvas.Pt.new(0.0, r), ui.canvas.Pt.new(0.0, h - r), round)
+        c.line(ui.canvas.Pt.new(w, r), ui.canvas.Pt.new(w, h - r), round)
+        c.line(ui.canvas.Pt.new(r, h), ui.canvas.Pt.new(w - r, h), round)
+        c.arc(ui.canvas.Pt.new(w - r, h - r), r, 0.0, quarter, round)
+        c.arc(ui.canvas.Pt.new(r, h - r), r, quarter, quarter * 2.0, round)
+    }
+    v.decorative()
+}
+
+/// Turns the pointer's sideways speed into how far the claw leans.
+@derive(Copy)
+struct Swing { x: f32 = 0.0, at_ns: u64 = 0, speed: f32 = 0.0, lean: f32 = 0.0 }
+
+const MOST_LEAN: f32 = 0.2268928
+priv const LEAN_PER_SPEED: f32 = 0.00019198622
+/// A pointer that stops sends nothing more. After this long the claw hangs straight again.
+const RESTS_NS: u64 = 50_000_000
+
+fn Swing.moved(mut s: Swing, x: f32, t_ns: u64) {
+    let since = if t_ns > s.at_ns { (t_ns - s.at_ns).to_f32() / 1.0e9 } else { 0.0 }
+    // After a pause the old speed means nothing.
+    if s.at_ns == 0 || since > 0.1 { s.speed = 0.0 }
+    // Pointer events come in uneven bursts, so two close ones mustn't read as a jump.
+    if s.at_ns != 0 { s.speed += ((x - s.x) / std.num.max(since, 1.0 / 120.0) - s.speed) * 0.3 }
+    s.x = x
+    s.at_ns = t_ns
+    s.lean = std.num.clamp(s.speed * LEAN_PER_SPEED, -MOST_LEAN, MOST_LEAN)
+}

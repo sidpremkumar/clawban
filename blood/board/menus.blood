@@ -1,0 +1,98 @@
+/// The menus a right click opens. What is picked comes back as an `In` like anything else.
+namespace board
+
+priv const PRIORITIES: [Priority; 5] = [.None, .Urgent, .High, .Medium, .Low]
+
+priv fn about(id: str, what: Pick) -> In { .Picked { id: id.clone(), what: what.clone() } }
+
+priv fn press(id: str, what: Press) -> In { about(id, .Press { what }) }
+
+pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    if !b.has_card(at) { return m }
+    let card = b.cols[at.col].cards[at.ix]
+    m.item("Rename", send(about(card.id, .Rename)))
+    m.begin("Move to")
+    b.columns_for(mut m, at, send)
+    m.line()
+    m.item_if(at.ix > 0, "Top of Column", send(about(card.id, .Top)))
+    m.item_if(at.ix + 1 < b.cols[at.col].cards.len(), "Bottom of Column", send(about(card.id, .Bottom)))
+    m.end()
+    if b.around.boards.len() > 0 {
+        m.begin("Move to Board")
+        for (board, name) in b.around.boards { m.item(name, send(about(card.id, .ToBoard { board: board.clone() }))) }
+        m.end()
+    }
+    m.begin("Priority")
+    for p in PRIORITIES { m.choice(p.word(), send(about(card.id, .Rank { to: p })), card.priority == p) }
+    m.end()
+    m.line()
+    m.choice("Captain hands-off (I handle this)", send(press(card.id, .HandsOff)), card.hands_off)
+    if card.agent.is_there() {
+        if card.moves is .Some(is) { m.choice("Auto-move with agent", send(press(card.id, .AutoMove)), is) } else { m.item_if(false, "Auto-move with agent", send(press(card.id, .AutoMove))) }
+    }
+    if card.agent is .None { can_start: true } { m.item("Start Agent in ${card.app()}", send(press(card.id, .Start))) }
+    if card.agent.is_there() {
+        if card.agent is .Waiting { .. } && !card.your_turn { m.item("Answer", send(press(card.id, .Answer))) }
+        if card.chats { m.item("Open Chat", send(press(card.id, .Chat))) }
+        m.item("Open in ${card.app()}", send(press(card.id, .OpenApp)))
+        if !card.in_rex { m.item("Switch Thread…", send(press(card.id, .Thread))) }
+        if card.your_turn { m.item("Dismiss “Your Turn”", send(press(card.id, .Dismiss))) } else if card.dismissed { m.item("Restore “Your Turn”", send(press(card.id, .Dismiss))) }
+        if card.settled is .Some(is) {
+            m.item_if(!card.settling && (is || !card.agent.works()), if is { "Unsettle Thread" } else if card.in_rex { "Settle Pane" } else { "Settle Thread" }, send(press(card.id, .Settle)))
+        }
+    }
+    if card.has_place { m.item("PR Labels…", send(press(card.id, .Labels))) }
+    if card.issue == "" && card.cloud is .OnlyHere { m.item("Create Linear Ticket", send(press(card.id, .CreateTicket))) }
+    if card.issue == "" { m.item("Link Linear Ticket…", send(press(card.id, .LinkIssue))) } else {
+        m.item("Open ${card.issue} in Linear", send(press(card.id, .Issue)))
+        m.item("Copy ${card.issue}", send(press(card.id, .CopyIssue)))
+    }
+    if card.pulls.len() == 1 {
+        let n = card.pulls[0].number
+        m.item("Open PR #$n", send(press(card.id, .Pulls)))
+        m.item("Open PR #$n on GitHub", send(press(card.id, .PullOnGitHub)))
+        m.item("Copy PR #$n Link", send(press(card.id, .CopyPull)))
+    } else if card.pulls.len() > 1 { m.item("Show Pull Requests (${card.pulls.len()})", send(press(card.id, .Pulls))) }
+    m.line()
+    m.danger(if card.archives { "Delete (archives in Linear)" } else { "Delete" }, send(about(card.id, .Delete)))
+    m
+}
+
+/// The columns, of which the card is in one.
+priv fn Board.columns_for<Msg>(b: Board, mut m: shell.Menu<Msg>, at: Slot, send: |In| -> Msg) {
+    for c in b.cols { m.choice(c.title, send(about(b.cols[at.col].cards[at.ix].id, .MoveTo { column: c.id.clone() })), c.id == b.cols[at.col].id) }
+}
+
+/// The same alone, from the button on the card's face.
+pub fn Board.move_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    if b.has_card(at) { b.columns_for(mut m, at, send) }
+    m
+}
+
+pub fn Board.column_menu<Msg>(b: Board, col: u64, send: |In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    if col >= b.cols.len() { return m }
+    let c = b.cols[col]
+    m.item("Add Card", send(about(c.id, .Add)))
+    if b.around.apps.len() > 0 { m.item("New ${b.around.apps[0]} Session…", send(about(c.id, .Session { what: .New }))) }
+    for from in b.around.apps { m.item("Import $from Session…", send(about(c.id, .Session { what: if from == "Rex" { .Rex } else { .T3 } }))) }
+    m.item("Import from Linear…", send(about(c.id, .Import)))
+    m.line()
+    m.item("Rename", send(about(c.id, .Rename)))
+    m.begin("Color")
+    for s in kit.swatches() {
+        let to = kit.parse_hex(s.hex) ?? c.color
+        m.choice(s.name, send(about(c.id, .Paint { to })), c.color.hex() == s.hex)
+    }
+    m.line()
+    m.item("Custom Color…", send(about(c.id, .Colours)))
+    m.item("Usual Color", send(about(c.id, .Unpaint)))
+    m.end()
+    m.line()
+    m.item_if(col > 0, "Move Left", send(about(c.id, .Left)))
+    m.item_if(col + 1 < b.cols.len(), "Move Right", send(about(c.id, .Right)))
+    m.item(if c.collapsed { "Expand Column" } else { "Collapse Column" }, send(about(c.id, .Collapse { is: !c.collapsed })))
+    m
+}

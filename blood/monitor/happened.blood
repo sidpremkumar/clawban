@@ -1,0 +1,134 @@
+/// What happened to an agent between two looks, and what a new look at a pull request means for the card that has it. How it stood
+/// when the watching began is no news. Pure: who hears of it, and in which words, is a rule's to say.
+namespace monitor
+
+/// Right after a push GitHub shows only the first checks, so a pull request has to stay ready this long.
+const READY_FOR: base.Span = base.Span { ms: 120_000 }
+
+/// What was said of the agent on a card. The same again is no news: a status can go back and forth.
+pub struct Told {
+    pub thread: str
+    pub said: Vec<str> = []
+    /// Pull requests that were opened while the agent waits for something, such as their checks. They are said once it doesn't.
+    pub held: Vec<str> = []
+}
+
+/// `old` is the agent as its card has it, and `now` as its app says.
+pub fn Told.compare(mut told: Told, old: data.Agent, now: data.Agent) -> Vec<data.Happening> {
+    // What makes it the same news as before, and the news. Without any, it always is some.
+    let found: Vec<(str, data.Happening)> = []
+    let words: str = now.last_message ?? ""
+    // Rex says the same words again with its next question.
+    let when: str = if is_rex(old) && now.updated_at is .Some(at) { "${now.waiting_request ?? ""} ${at.ms}" } else { "" }
+    if !old.needs_input() && now.needs_input() { found.push(("asks $when $words", .Asks)) }
+    if old.was_answered(now) { found.push(("answered ${old.last_message ?? ""}", .Answered { text: .None })) }
+    let holds: bool = now.is_working() && !now.status.is_active()
+    let held: Vec<str> = told.held.clone()
+    if !holds { told.held = [] }
+    for pull in now.pull_requests {
+        let key: str = data.pull_key(pull.value.url)
+        let before: Option<data.PrState> = .None
+        let is_new: bool = true
+        for was in old.pull_requests {
+            if data.pull_key(was.value.url) == key {
+                is_new = false
+                before = was.value.state
+            }
+        }
+        if pull.value.state == .Some(.Merged) && before != .Some(.Merged) { found.push(("merged $key", .PullMerged { pull: pull.value.url.clone() })) }
+        if pull.value.state != .Some(.Open) || !(is_new || held.contains(key)) { continue }
+        if !holds { found.push(("opened $key", .PullOpened { pull: pull.value.url.clone() })) } else if !told.held.contains(key) { told.held.push(key) }
+    }
+    // One that asked may have been answered and have ended since.
+    let was_live: bool = old.status.is_active() || old.status == .Waiting
+    if now.status == .Failed {
+        if old.failed_anew(now) { found.push(("", .Failed)) }
+    } else if now.status.ended_badly() {
+        if !old.status.ended_badly() { found.push(("stopped $words", .Stopped)) }
+    } else if was_live && now.status is .Completed | .Idle && !now.needs_input() { found.push(("finished $when $words", .Finished)) }
+    let out: Vec<data.Happening> = []
+    for (key, what) in found {
+        if told.said.contains(key) { continue }
+        if !key.is_empty() { told.said.push(key.clone()) }
+        out.push(what.clone())
+    }
+    out
+}
+
+
+/// The agent as it is after a look, as far as that can be news. `.None` when nothing is: a thread that is gone leaves its card, and
+/// a settled pane is done with. A pane that is gone was stopped, unless its agent had ended.
+fn news_of(old: data.Agent, seen: Option<data.Agent>) -> Option<data.Agent> {
+    if is_rex(old) && (old.settled ?? false) { return .None }
+    if seen is .Some(now) && now.status != .Missing { return .Some(now.clone()) }
+    if !is_rex(old) || old.status is .Failed | .Completed { return .None }
+    .Some(data.Agent { background_work: .None, pending_request_count: 0, status: .Missing, waiting_request: .None, ..old.clone() })
+}
+
+/// It waits for a review: open, no draft, and its checks passed.
+fn is_ready(pull: data.Pull) -> bool { pull.state == .Open && !pull.draft && pull.checks == .Passing && pull.review is .ReviewRequired | .None }
+
+/// Somebody can merge it now. While GitHub works out whether it conflicts, nobody can.
+priv fn can_go_in(pull: data.Pull) -> bool {
+    pull.state == .Open && !pull.draft && pull.review == .Approved && pull.checks is .Passing | .None && pull.conflicts == .Some(false) && !pull.queued
+}
+
+/// What is new about a pull request on a card. `old` is `.None` the first time that it is read, and `is_old` says that it was there
+/// already when the watching began.
+pub fn pull_news(old: Option<data.Pull>, now: data.Pull, is_old: bool, agent: data.Agent) -> Vec<data.Happening> {
+    let mine: data.PullRequest = (agent.pull_requests.find { p => data.pull_key(p.value.url) == data.pull_key(now.url) } ?? { return [] }).value.clone()
+    let (pull, title): (str, str) = (mine.url.clone(), now.title.clone())
+    let out: Vec<data.Happening> = []
+    if old is .Some(was) {
+        if now.state == .Merged {
+            // T3 speaks for its own.
+            let is_news: bool = is_rex(agent) && was.state != .Merged && mine.state != .Some(.Merged)
+            return if is_news { [.PullMerged { pull }] } else { [] }
+        }
+        let is_going_in: bool = can_go_in(now) && !can_go_in(was)
+        let is_open: bool = now.state == .Open
+        let changes: Vec<(bool, data.PullChange)> = [
+            (now.state == .Closed && was.state == .Open, .Closed)
+            // That it can be merged says that it was approved.
+            (is_open && now.review == .Approved && was.review != .Approved && !is_going_in, .Approved)
+            (is_open && now.review == .ChangesRequested && was.review != .ChangesRequested, .ChangesRequested)
+            (is_open && now.queued && !was.queued, .Queued), (is_going_in, .ReadyToMerge)
+        ]
+        // An agent that watches it sees these itself.
+        if !agent.watches_pull(now.number) { for (is_so, change) in changes { if is_so { out.push(.PullChanged { pull: pull.clone(), title: title.clone(), change }) } } }
+    }
+    let was_failing: bool = if old is .Some(was) { was.checks == .Failing } else { is_old }
+    if now.state == .Open && now.checks == .Failing && !was_failing { out.push(.ChecksFail { pull, title }) }
+    out
+}
+
+/// The first card that has it.
+fn has_pull(agents: Vec<OnCard>, url: str) -> Option<u64> {
+    let key: str = data.pull_key(url)
+    agents.find_index { on => on.agent.pull_requests.any { p => data.pull_key(p.value.url) == key } }
+}
+
+/// Says which pull requests stayed ready for a review, and when the next has. One whose agent works on waits for it. A fix that turns the
+/// checks green again is the same news, until somebody asks for changes.
+fn Watcher.announce(mut w: Watcher, agents: Vec<OnCard>, now: base.Moment) -> Option<base.Moment> needs { data.Engine } fails { data.Gone } {
+    let next: Option<base.Moment> = .None
+    let happened: Vec<data.Happened> = []
+    w.reads.for_each_mut { key, mut read =>
+        let (.Some(since), .Some(pull)) = (read.ready_since, read.pull.clone()) else { return }
+        let due: base.Moment = since.plus(READY_FOR)
+        if due.ms > now.ms {
+            next = sooner(next, .Some(due))
+            return
+        }
+        let i: u64 = has_pull(agents, key) ?? {
+            read.ready_since = .None
+            return
+        }
+        if agents[i].agent.is_working() { return }
+        read.ready_since = .None
+        if !read.announced { happened.push(data.Happened { card: agents[i].card, what: .PullReady { pull: pull.url.clone(), title: pull.title.clone() } }) }
+        read.announced = true
+    }
+    if !happened.is_empty() { let _ = w.say(.Pulls { pulls: [], happened })? }
+    next
+}

@@ -1,0 +1,18 @@
+/// The presses that ask for a menu.
+namespace kit
+
+test "a menu is asked for by a right click, a click with ⌃ and ⇧F10, and says where, and by nothing else" {
+    let (plain, ctrl, shift) = (ui.Mods {}, ui.Mods { ctrl: true }, ui.Mods { shift: true })
+    let pointer: Option<MenuPress> = .Some(MenuPress { x: 104.0, y: 55.0, by_key: false })
+    let key: Option<MenuPress> = .Some(MenuPress { x: 100.0, y: 70.0, by_key: true })
+    let cases: [(ui.InputKind, ui.Mods, Option<MenuPress>); 10] = [
+        (.Down { button: .Right, clicks: 1 }, plain, pointer), (.Down { button: .Right, clicks: 2 }, shift, pointer), (.Down { button: .Left, clicks: 1 }, ctrl, pointer)
+        (.Down { button: .Left, clicks: 1 }, plain, .None), (.Down { button: .Left, clicks: 1 }, ui.Mods { cmd: true }, .None), (.Up { button: .Right }, plain, .None)
+        (.Key { key: .F { n: 10 }, repeat: false }, shift, key), (.Key { key: .F { n: 10 }, repeat: false }, plain, .None), (.Key { key: .F { n: 9 }, repeat: false }, shift, .None)
+        (.Key { key: .Enter, repeat: false }, shift, .None)
+    ]
+    for (kind, mods, want) in cases {
+        let e = ui.InputEvent { kind: kind.clone(), x: 4.0, y: 5.0, rect: ui.Rect { x: 100.0, y: 50.0, w: 80.0, h: 20.0 }, mods, time_ns: 0 }
+        assert menu_press(e) == want
+    }
+}

@@ -1,0 +1,114 @@
+/// What was sent and typed about made-up rows.
+namespace screens.sent
+
+priv fn types(mut s: Sent, key: str, ask: str, words: str, secret: bool = false) { s.typed[s.typing(key, ask, secret)].words.set(words) }
+priv fn words(s: Sent) -> str { std.text.join([t.words.value.clone() for t in s.typed], "|") }
+priv fn no(quoted: str = "", unsure: bool = false) -> data.How { .Refused(data.Refused { why: "Not now.", quoted: quoted.clone(), may_have_happened: unsure }) }
+
+test "a row is asked about once, until the engine has answered and the next page is here" {
+    let s = Sent.new()
+    assert s.asks("a") == .Some(1) && s.asks("a").is_none() && s.asks("b") == .Some(2)
+    assert s.went(1, .Done).is_none() && s.is_busy("a") && s.went(1, no()).is_none()
+    s.news()
+    assert !s.is_busy("a") && s.is_busy("b") && s.asks("a") == .Some(3)
+    // The page can also be here first.
+    s.news()
+    assert s.is_busy("a") && s.went(3, .Done).is_none() && !s.is_busy("a") && s.is_busy("b")
+}
+
+test "a refusal stands beside its row until the next try, and says when it may have been done" {
+    let s = Sent.new()
+    let _ = s.asks("a")
+    assert s.went(1, no("HTTP 500")) == .Some(Trouble { key: "a", why: "Not now.", quoted: "HTTP 500" })
+    assert s.trouble_of("a") is .Some(it) && it.line() == "Not now. HTTP 500" && s.trouble_of("b").is_none() && !s.is_busy("a")
+    let _ = s.asks("a")
+    assert s.trouble_of("a").is_none()
+    assert s.went(2, no("", true)) is .Some(it) && it.why == "Not now. It may have been done all the same."
+    let _ = s.asks("a")
+    assert s.went(3, .Gone(data.Gone { may_have_acted: false })) is .Some(it) && it.line() == "Clawban's engine didn't answer."
+    assert s.went(9, no()).is_none()
+    // Another row's has nothing to do with it.
+    let _ = s.asks("b")
+    let _ = s.went(4, no())
+    assert s.trouble_of("a").is_some() && s.trouble_of("b").is_some()
+}
+
+test "words go once they were sent, and not what was typed since" {
+    let s = Sent.new()
+    types(mut s, "a", "1", "Yes")
+    types(mut s, "b", "1", "No")
+    let _ = s.asks("a", "1")
+    let _ = s.went(1, no())
+    assert words(s) == "Yes|No"
+    let _ = s.asks("a", "1")
+    let _ = s.went(2, .Done)
+    assert words(s) == "No"
+    let _ = s.asks("b", "1")
+    types(mut s, "b", "1", "No, wait")
+    let _ = s.went(3, .Done)
+    assert words(s) == "No, wait"
+    // They are for what was asked then, and for nothing else.
+    s.keep("b", { _, ask, _ => ask == "2" })
+    assert words(s) == ""
+}
+
+test "a secret goes as it is sent, isn't kept, and no refusal quotes it" {
+    let s = Sent.new()
+    types(mut s, "a", "1", "made-up-key", true)
+    types(mut s, "b", "1", "Yes")
+    assert s.unsent() == [Kept { key: "b", ask: "1", words: "Yes" }]
+    let _ = s.asks("a", "1", true)
+    assert words(s) == "Yes"
+    assert s.went(1, no("made-up-key is wrong")) == .Some(Trouble { key: "a", why: "Not now." })
+    types(mut s, "a", "1", "made-up-key", true)
+    s.keep("a", { _, _, _ => true })
+    assert words(s) == "Yes|made-up-key"
+    s.keep("b", { _, _, _ => true })
+    assert words(s) == "Yes"
+    types(mut s, "c", "1", "made-up-key", true)
+    assert !s.written().contains("made-up-key")
+    // Out of sight there is none at all.
+    s.leave()
+    assert words(s) == "Yes"
+    let after = Sent.new()
+    after.read_back("")
+    assert after.written() == ""
+    after.read_back(s.written())
+    assert words(after) == "Yes" && after.unsent() == s.unsent()
+}
+
+test "words typed for a secret aren't kept for a question with the same id, nor the other way round" {
+    for was in [true, false] {
+        let s = Sent.new()
+        types(mut s, "a", "1", "made-up-key", was)
+        s.keep("a", { _, _, secret => secret == was })
+        assert words(s) == "made-up-key"
+        s.keep("a", { _, _, secret => secret != was })
+        assert words(s) == ""
+    }
+}
+
+test "each of several questions has its own words, which come back whole and as they were, whatever they look like" {
+    let request = data.Request { id: "q", kind: .Question, many: true, text: "1. Which wood?\n\n2. Which days?\n\nBefore the rain.", choices: [data.InboxOption { label: label.clone() } for label in ["1. Oak", "1. Elm", "2. Monday"]], asks: [data.Asks { text: "Which wood?" }, data.Asks { text: "Which days?", many: true }] }
+    let ask = ask_of([request], .None) ?? { assert false; return }
+    assert ask.text == "The agent asks 2 questions.\n\nBefore the rain." && ask.choices[1].title == "Elm" && ask.choices[2].of == 1 && ask.choices[2].text == "2. Monday"
+    let types: fn(str, u64) -> kit.FormIn = { text, of => .Words { of, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }
+    let s = Sent.new()
+    // One without an answer holds all of them back.
+    assert s.hears("a", ask, .Pick { ix: 0 }).is_none() && s.hears("a", ask, .Send).is_none()
+    assert s.hears("a", ask, types("2. or 3. of May", 1)).is_none() && s.hears("a", ask, .Send) == .Some(Said { picked: ["1. Oak"], each: ["", "2. or 3. of May"] })
+    assert s.hears("a", ask, types("2. Ash", 0)).is_none() && s.hears("a", ask, .Send) == .Some(Said { each: ["2. Ash", "2. or 3. of May"] })
+    // Also with empty lines and numbers in them, as a text can have that wasn't typed here.
+    let at = s.typing("a", "q")
+    s.typed[at].words.value = "1. Ash\n\n2. Not Sunday"
+    let next = Sent.new()
+    next.read_back(s.written())
+    assert next.hears("a", ask, .Send) is .Some(said) && said.each[1] == "2. or 3. of May" && said.each[0].contains("2. Not Sunday")
+    // With words for the second alone they are kept too, and they go once they were sent.
+    let other = Sent.new()
+    let _ = other.hears("a", ask, types("Friday", 1))
+    assert other.unsent() == [Kept { key: "a", ask: "q", words: "", rest: ["Friday"] }]
+    let _ = other.asks("a", "q")
+    let _ = other.went(1, .Done)
+    assert other.unsent().is_empty()
+}

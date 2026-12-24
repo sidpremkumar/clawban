@@ -1,0 +1,337 @@
+/// What can be brought in, and the one place that changes it. It never draws, reads or sends: what it wants waits in `outs`, and what
+/// came goes to `take` and `went`. It stays on the board it was opened for, whatever the window shows meanwhile.
+namespace screens.imports
+
+/// How long typing rests before Linear is searched, and the shortest text it is searched for.
+priv const PAUSE_MS: i64 = 350
+priv const SHORTEST: u64 = 2
+/// What a row may be high; the layout finds out how high it is.
+priv const GUESS: f32 = 44.0
+
+@derive(Copy, Eq) pub enum From { Linear, T3, Rex, Due }
+
+@derive(Eq) pub enum Out {
+    /// For `take`.
+    Read(data.Read)
+    /// For the engine. `went` hears how it went, by the same number; when the sheet is gone by then, the user does.
+    Do { n: u64, command: data.Command }
+    /// A card that was there already.
+    Show(base.Id<base.of.Card>)
+    /// Linear's page of the settings.
+    Settings
+    Close
+}
+
+fn finds(move what: screens.pick.FindIn) -> In { .Find { what: move what } }
+
+pub enum In {
+    Find { what: screens.pick.FindIn }
+    /// Typing rested since key `n`.
+    Rest { n: u64 }
+    Go
+    Switch { from: From }
+    Ticket
+    TurnOn
+    /// Reads the list again.
+    Again
+    Settings
+    Close
+}
+
+enum Found { Looking, Failed { why: str }, Here }
+/// What the engine is at. `Board` makes the one for Rex's panes, and then `thread` goes there.
+@derive(Eq) enum Sent { Import, Board { thread: base.TextId<base.of.Thread> }, TurnOn }
+
+pub struct Import {
+    pub at: ui.Id
+    /// The board it was opened on, as it is now. Without one it is for panes only, which then have a board of their own among `boards`.
+    pub board: Option<data.BoardPage>
+    pub boards: Vec<data.BoardRow> = []
+    pub linear: data.ServiceState = .Works
+    pub now: base.Moment
+    pub outs: Vec<Out> = []
+    from: From
+    column: Option<base.Id<base.of.Column>>
+    uses_rex: bool
+    /// It was opened for Rex while Rex was turned off.
+    is_first: bool
+    pub find: screens.pick.Finder
+    keys: u64 = 0
+    /// What Linear was searched for.
+    asked: str = ""
+    found: Found = .Here
+    all: Vec<data.Importable> = []
+    issues: Vec<data.Issue> = []
+    /// Whether the session becomes a ticket, as changed here.
+    ticket: Option<bool> = .None
+    trouble: str = ""
+    sent: Option<Sent> = .None
+    n: u64 = 0
+}
+
+/// `at` is where the window draws it. Without `column` the engine takes one that fits.
+pub fn Import.new(at: ui.Id, from: From, board: Option<data.BoardPage>, column: Option<base.Id<base.of.Column>>, uses_rex: bool, now: base.Moment) -> Import {
+    let s = Import { at, board: board.clone(), now, from, column, uses_rex, is_first: from == .Rex && !uses_rex, find: screens.pick.Finder.new(kit.panel_id(at).child("body").child("all")) }
+    s.look()
+    s
+}
+
+/// Takes its board as it is now. Any other changes nothing.
+pub fn Import.knows(mut s: Import, page: data.BoardPage) {
+    let id: Option<base.Id<base.of.Board>> = if s.board is .Some(had) { .Some(had.board.id) } else { .None }
+    if id == .Some(page.board.id) { s.board = .Some(page.clone()) }
+}
+
+/// What is on show, as the engine is asked for it.
+priv fn Import.wants(s: Import) -> Option<data.Read> {
+    let board: Option<base.Id<base.of.Board>> = if s.board is .Some(page) { .Some(page.board.id) } else { .None }
+    match s.from {
+        .Linear => if s.asked == "" { .None } else { .Some(.SearchIssues(s.asked.clone())) }
+        .T3 => .Some(.Importable { from: .Threads { project: .None }, board })
+        .Rex => if s.uses_rex { .Some(.Importable { from: .Panes, board }) } else { .None }
+        // The board says whether it has overdue ones too.
+        .Due => .Some(.Importable { from: .DueIssues { overdue: false }, board })
+    }
+}
+
+priv fn Import.look(mut s: Import) {
+    s.found = .Here
+    s.all = []
+    s.issues = []
+    if s.wants() is .Some(read) {
+        s.found = .Looking
+        s.outs.push(.Read(read))
+    }
+    s.relist()
+}
+
+/// What came for an `Out.Read`, or why nothing did. An answer to anything else than what is on show is late, and dropped.
+pub fn Import.take(mut s: Import, read: data.Read, came: Result<data.Page, str>) {
+    if s.wants() != .Some(read.clone()) { return }
+    match came {
+        .Err(why) => s.found = .Failed { why: why.clone() }
+        .Ok(.Issues(issues)) => {
+            s.found = .Here
+            s.issues = issues.clone()
+        }
+        .Ok(.Own(.Importable(all))) => {
+            s.found = .Here
+            s.all = all.clone()
+            // New tickets start ticked; one that the user deleted needs their yes.
+            s.find.ticked = Set.new()
+            for one in all { if one.what is .Issue(_) && !one.was_removed { let _ = s.find.ticked.insert(key_of(one)) } }
+        }
+        .Ok(_) => return
+    }
+    s.relist()
+}
+
+fn key_of(one: data.Importable) -> str { match one.what { .Thread(thread) => "thread-${thread.id.text}", .Issue(issue) => issue_key(issue) } }
+fn issue_key(issue: data.Issue) -> str { "issue-${issue.link.identifier}" }
+
+/// The rows on show, by their places in `all` or `issues`.
+fn Import.shown(s: Import) -> Vec<u64> {
+    if s.from == .Linear { return [i for i in 0..s.issues.len()] }
+    let words: Vec<str> = if s.from == .Due { [] } else { [word.clone() for word in std.text.lower(s.find.field.value).split_whitespace()] }
+    [i for i in 0..s.all.len() if has_all(fields_of(s.all[i]), words)]
+}
+
+priv fn has_all(fields: Vec<str>, words: Vec<str>) -> bool {
+    for word in words { if !fields.any({ field => std.text.lower(field).contains(word) }) { return false } }
+    true
+}
+
+priv fn fields_of(one: data.Importable) -> Vec<str> {
+    let .Thread(thread) = one.what else { return [] }
+    let out: Vec<str> = [thread.title.clone(), one.project.clone(), status_of(thread), thread.id.text.clone(), thread.folder.clone() ?? ""]
+    if thread.pane is .Some(pane) {
+        out.push(pane.cli.title())
+        out.push(pane.session_id.text.clone())
+    }
+    out
+}
+
+/// What a thread is doing, or how it ended.
+fn status_of(thread: data.Thread) -> str {
+    if thread.status is .Waiting { return "Needs input" }
+    thread.status.words([pull.state for pull in thread.pulls], thread.runtime is .Rex)
+}
+
+priv fn Import.relist(mut s: Import) {
+    let keys: Vec<Option<str>> = [Option<str>.Some(if s.from == .Linear { issue_key(s.issues[i]) } else { key_of(s.all[i]) }) for i in s.shown()]
+    s.find.rows.lay(keys, GUESS)
+    if s.has_choice() && s.find.rows.on == "" { let _ = s.find.rows.step(.First) }
+}
+
+/// Whether the arrows go through the rows and Return takes the one they are on.
+fn Import.has_choice(s: Import) -> bool { s.from is .T3 | .Rex }
+
+fn Import.current(s: Import) -> Option<u64> { if s.has_choice() { s.all.view_of().find_index({ one => key_of(one) == s.find.rows.on }) } else { .None } }
+
+/// The issue whose name or link is typed.
+fn Import.named(s: Import) -> Option<str> { data.issue_named(s.find.field.value) }
+
+fn Import.is_search(s: Import) -> bool { s.named().is_none() && s.find.field.value.trim().len() >= SHORTEST }
+
+/// The board has a card for that issue.
+fn Import.has_issue(s: Import, issue: data.Issue) -> bool { if s.board is .Some(page) { page.cards.any({ card => card.issue == .Some(issue.link.identifier.clone()) }) } else { false } }
+
+/// Whether the main button does anything.
+fn Import.can_go(s: Import) -> bool {
+    match s.from {
+        .Linear => s.named().is_some() && s.linear is .Works | .Unchecked
+        .T3 => s.current().is_some()
+        .Rex => if s.current() is .Some(i) { s.all[i].on.is_none() } else { false }
+        .Due => s.count() > 0
+    }
+}
+
+/// How many tickets are ticked.
+fn Import.count(s: Import) -> u64 { s.all.count { one => s.find.ticked.contains(key_of(one)) } }
+
+fn Import.makes_ticket(s: Import) -> bool { s.ticket ?? (if s.board is .Some(page) { page.board.create_ticket_for_sessions != .Some(false) } else { true }) }
+
+/// Panes go to the board of their own: Rex was turned on here, or there is no other.
+fn Import.has_own_board(s: Import) -> bool { s.is_first || s.board.is_none() }
+
+/// Puts the keyboard where the user begins. The window calls it when it shows the sheet.
+pub fn Import.to_field(s: Import, mut cmds: ui.Cmds<In>) {
+    if s.from != .Due { return s.find.to_field(mut cmds) }
+    cmds.focus(kit.panel_id(s.at).child("foot").child("yes").child("press"))
+}
+
+priv fn Import.send(mut s: Import, what: Sent, command: data.Command) {
+    s.n += 1
+    s.trouble = ""
+    s.sent = .Some(what.clone())
+    s.outs.push(.Do { n: s.n, command: command.clone() })
+}
+
+priv fn Import.go(mut s: Import) {
+    if s.sent.is_some() || !s.can_go() { return }
+    match s.from {
+        .Linear => if s.named() is .Some(name) { s.bring(name) }
+        .T3 | .Rex => if s.current() is .Some(i) { s.pick(i) }
+        .Due => {
+            let issues: Vec<str> = []
+            for one in s.all { if one.what is .Issue(issue) && s.find.ticked.contains(key_of(one)) { issues.push(issue.link.identifier.clone()) } }
+            let day: Option<str> = if s.board is .Some(page) && page.board.due_today is .Some(due) { .Some(due.value.day.clone()) } else { .None }
+            s.send(.Import, .Board(.DueToday { day, include_overdue: .None, issues, start_captain: false, edits: [] }))
+        }
+    }
+}
+
+/// Return, or a press on an issue, which is the picked line then.
+priv fn Import.take_it(mut s: Import) {
+    if s.from != .Linear || s.named().is_some() || s.sent.is_some() { return s.go() }
+    for issue in s.issues.clone() { if issue_key(issue) == s.find.rows.on { return s.bring(issue.link.identifier) } }
+}
+
+priv fn Import.bring(mut s: Import, issue: str) {
+    let .Some(page) = s.board.clone() else { return }
+    s.send(.Import, .Card(.ImportIssue { board: page.board.id, issue: issue.clone(), column: s.column }))
+}
+
+priv fn Import.pick(mut s: Import, i: u64) {
+    let .Thread(thread) = s.all[i].what else { return }
+    if s.all[i].on is .Some(on) {
+        // A pane's row says where it is, and that is all.
+        if s.from == .T3 { s.leave(.Some(on.card)) }
+        return
+    }
+    let id = thread.id.clone()
+    if !s.has_own_board() && s.board is .Some(page) { return s.import_to(page.board.id, id) }
+    match data.board_for_panes(s.boards) {
+        .Ok(board) => s.import_to(board, id)
+        .Err(create) => s.send(.Board { thread: id }, .Board(create))
+    }
+}
+
+/// The user started it, so Clawban's coordinators leave its card alone.
+priv fn Import.import_to(mut s: Import, board: base.Id<base.of.Board>, thread: base.TextId<base.of.Thread>) {
+    let column: Option<base.Id<base.of.Column>> = if s.has_own_board() { .None } else { s.column }
+    s.send(.Import, .Agent(.Import { board, thread: thread.clone(), card: .None, column, ticket: if s.has_own_board() { .None } else { s.ticket }, hands_off: true }))
+}
+
+priv fn Import.leave(mut s: Import, card: Option<base.Id<base.of.Card>>) {
+    if card is .Some(id) { s.outs.push(.Show(id)) }
+    s.outs.push(.Close)
+}
+
+/// How the command with that number went. The sheet closes once something was brought in, and stays open with the reason otherwise.
+pub fn Import.went(mut s: Import, n: u64, came: Result<data.Answer, data.Refused>) {
+    if n != s.n || s.sent.is_none() { return }
+    let .Some(sent) = std.mem.replace(mut s.sent, .None) else { return }
+    let answer: data.Answer = match came {
+        .Ok(answer) => answer.clone()
+        .Err(no) => {
+            s.trouble = if no.quoted == "" { no.why.clone() } else { "${no.why} ${no.quoted}" }
+            return
+        }
+    }
+    match sent {
+        .TurnOn => {
+            s.uses_rex = true
+            s.look()
+        }
+        .Board { thread } => {
+            for place in answer.made { if place is .Board(board) { return s.import_to(board, thread) } }
+            s.trouble = "Clawban made no board for Rex's sessions."
+        }
+        .Import => {
+            // The next import starts from what was chosen here.
+            if !s.has_own_board() && s.has_choice() && s.ticket is .Some(on) && s.board is .Some(page) {
+                s.n += 1
+                s.outs.push(.Do { n: s.n, command: .Board(.Edit { board: page.board.id, edits: [.CreateTicketForSessions(on)] }) })
+            }
+            let old: Option<base.Id<base.of.Card>> = .None
+            if s.from == .Linear && s.board is .Some(page) {
+                for place in answer.made { if place is .Card(card) && page.cards.any({ one => one.id == card }) { old = .Some(card) } }
+            }
+            s.leave(old)
+        }
+    }
+}
+
+pub fn Import.on(mut s: Import, what: In, mut cmds: ui.Cmds<In>) {
+    match what {
+        .Find { what } => match s.find.on(what, mut cmds, finds) {
+            .Typed => {
+                s.trouble = ""
+                // Other words start at the top.
+                s.find.rows = screens.pick.Rows.new()
+                s.relist()
+                if s.from != .Linear { return }
+                s.keys += 1
+                cmds.after(std.time.millis(PAUSE_MS), .Rest { n: s.keys })
+            }
+            .Take => s.take_it()
+            .Again => s.look()
+            _ => {}
+        }
+        .Rest { n } => {
+            let term: str = if s.is_search() { s.find.field.value.trim().clone() } else { "" }
+            if n == s.keys && term != s.asked {
+                s.asked = term
+                s.look()
+            }
+        }
+        .Go => s.go()
+        .Switch { from } => if from != s.from && s.sent.is_none() {
+            s.from = from
+            s.find.field.set("")
+            s.trouble = ""
+            s.find.rows = screens.pick.Rows.new()
+            s.look()
+            s.to_field(mut cmds)
+        }
+        .Ticket => s.ticket = .Some(!s.makes_ticket())
+        .TurnOn => if s.sent.is_none() { s.send(.TurnOn, .App(.Set { key: "rex.enabled", value: "true" })) }
+        .Again => s.look()
+        .Settings => s.outs.push(.Settings)
+        .Close => s.outs.push(.Close)
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn Import.measured<Msg>(mut s: Import, w: ui.Scene<Msg>) -> bool { s.find.measured(w) }

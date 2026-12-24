@@ -1,0 +1,103 @@
+namespace screens.theme
+
+priv fn colours(canvas: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    if canvas != "" { let _ = out.insert("canvas", canvas.clone()) }
+    out
+}
+
+priv fn picked(id: str) -> Option<str> { if id == "" { .None } else { .Some(id.clone()) } }
+
+/// T3 Code with three themes the user made: one dark only, one light only, and one in the place of a built-in.
+priv fn t3(id: str, light: str, dark: str, mode: base.LookMode) -> data.ThemePage {
+    let made: Vec<data.MadeTheme> = [
+        data.MadeTheme { id: "mine", name: "My Theme", is_light: false, dark: colours("#102030") }
+        data.MadeTheme { id: "paper", name: "Paper", is_light: true, light: colours("#fffaf0") }
+        data.MadeTheme { id: "ember", name: "My Ember", is_light: false, light: colours("#ffeedd"), dark: colours("not a colour") }
+    ]
+    data.ThemePage { t3: .Some(data.T3Theme { id: picked(id), light: picked(light), dark: picked(dark), made, mode }) }
+}
+
+/// The theme by day and by night, each with its look: `d` or `l`.
+priv fn both(id: str, mode: base.LookMode, known: data.ThemePage) -> str {
+    let said = [{ let p = palette(id, mode, known, dark); "${p.id}/${if p.look is .Dark { "d" } else { "l" }}" } for dark in [false, true]]
+    "${said[0]} ${said[1]}"
+}
+
+test "a picked theme is the one drawn, and one that is gone or lacks a look falls back" {
+    let known = t3("iris", "", "", .System)
+    for (id, mode, want) in [
+        ("clawban-classic", base.LookMode.Light, "clawban-classic/d clawban-classic/d"), ("grove", .System, "grove/l grove/d"), ("grove", .Light, "grove/l grove/l"), ("t3-grove", .Dark, "grove/d grove/d")
+        ("mine", .Light, "mine/d mine/d"), ("paper", .System, "paper/l paper/l"), ("gone", .System, "t3-default/l t3-default/d"), ("", .Dark, "t3-default/d t3-default/d"), ("t3-ember", .Light, "ember/l ember/l")
+        // Followed, T3 Code's mode counts and Clawban's doesn't.
+        ("sync", .Light, "iris/l iris/d")
+    ] { std.test.assert_eq("$id $mode", both(id, mode, known), want) }
+    std.test.assert_eq("not looked yet", both("sync", .Dark, data.ThemePage {}), "t3-default/d t3-default/d")
+    std.test.assert_eq("no T3 Code", both("sync", .Light, data.ThemePage { is_missing: true }), "clawban-classic/d clawban-classic/d")
+    std.test.assert_eq("no T3 Code, a theme of its", both("iris", .Light, data.ThemePage { is_missing: true }), "iris/l iris/l")
+    // The user's own comes before the built-in of that id, and a colour that isn't one costs only itself.
+    assert palette("ember", .Light, known, false).shade(.Canvas).hex() == "#FFEEDD"
+    assert palette("ember", .Dark, known, false).shade(.Canvas) == palette("bare", .Dark, bare(), false).shade(.Canvas)
+}
+
+/// T3 Code with a theme whose only colour is no role of the palette's.
+priv fn bare() -> data.ThemePage {
+    let odd: Map<str, str> = Map.new()
+    let _ = odd.insert("nothing", "#123456")
+    data.ThemePage { t3: .Some(data.T3Theme { made: [data.MadeTheme { id: "bare", name: "Bare", is_light: false, dark: odd }], mode: .System }) }
+}
+
+test "a theme that T3 Code shows by day or by night comes before the whole, if it has that look" {
+    for (id, light, dark, mode, want, says) in [
+        ("mine", "", "", base.LookMode.System, "mine/d mine/d", "My Theme (Dark)"), ("iris", "t3-grove", "gone", .System, "grove/l iris/d", "Grove (Light)")
+        ("iris", "mine", "paper", .System, "iris/l iris/d", "Iris (Light)"), ("iris", "grove", "mine", .Light, "grove/l grove/l", "Grove (Light)"), ("", "", "ocean", .Dark, "ocean/d ocean/d", "Ocean (Dark)")
+        ("gone", "", "", .System, "t3-default/l t3-default/d", "T3 Default (Light)"), ("", "", "", .Dark, "t3-default/d t3-default/d", "T3 Default (Dark)")
+    ] {
+        let known = t3(id, light, dark, mode)
+        std.test.assert_eq("$id, $light, $dark", both(SYNC, .System, known), want)
+        assert following(SYNC, known, false) == .Some("Following T3 Code: $says")
+    }
+    assert following(SYNC, data.ThemePage { is_missing: true }, true) == .Some("T3 Code theme not detected — using Clawban Classic")
+    assert following(SYNC, data.ThemePage {}, true) == .Some("T3 Code theme not detected — using T3 Code's default theme") && following("iris", data.ThemePage {}, true) is .None
+}
+
+test "what macOS draws goes with the theme, and light and dark are offered where they count" {
+    let known = t3("mine", "", "", .System)
+    for (id, mode, want, looks) in [
+        ("iris", base.LookMode.Light, Option<kit.Look>.Some(.Light), true), ("iris", .Dark, .Some(.Dark), true), ("iris", .System, .None, true), ("clawban-classic", .Light, .Some(.Dark), false)
+        ("mine", .System, .Some(.Dark), false), ("paper", .Dark, .Some(.Light), false), ("sync", .Light, .Some(.Dark), false), ("gone", .System, .None, true)
+    ] {
+        let set = data.SettingsAppearance { theme: id.clone(), mode }
+        assert frame(set, known) == want && has_looks(id, known) == looks
+        assert chosen(set, known, true).look == palette(id, mode, known, true).look
+    }
+}
+
+test "every theme is offered once in today's order, and the picked one is ticked" {
+    let all = offers("paper", t3("", "", "", .System))
+    assert [o.name.clone() for o in all] == ["Sync with T3 Code", "Clawban Classic", "T3 Default", "Iris", "T3 Chat", "Grove", "Ocean", "Ember", "My Theme", "Paper", "My Ember"]
+    assert [o.id.clone() for o in all if o.is_on] == ["paper"] && [o.short.clone() for o in all if o.group is .Followed | .Clawban] == ["Sync with T3", "Classic"]
+    // A new user's settings follow T3 Code. The menu bar has all but the user's own.
+    let first = offers(data.SettingsAppearance {}.theme, data.ThemePage {})
+    assert first.len() == 8 && first[0].is_on && first.all({ o => !(o.group is .Made) }) && offers("gone", data.ThemePage {}).all({ o => !o.is_on })
+}
+
+test "a kind of column has the user's colour, and the theme's where that is none" {
+    let all = ROLES
+    let set = data.SettingsAppearance {}
+    // By the name that the settings know it by, which is the one a board's file has.
+    for role in all { std.test.assert_eq(role_name(role), std.json.encode<data.ColumnRole>(role), "\"${role_id(role)}\"") }
+    for (id, said) in [("inProgress", "#0f8"), ("done", "green"), ("In Progress", "#123456")] { let _ = set.role_colors.insert(id.clone(), said.clone()) }
+    for id in ["clawban-classic", "paper"] {
+        let t = kit.Theme.of(palette(id, .System, t3("", "", "", .System), false))
+        for role in all { std.test.assert_eq(role_name(role), role_colour(role, set, t).hex(), if role == .InProgress { "#00FF88" } else { role_shade(role, t).hex() }) }
+        for i in 1..all.len() { assert !all[..i].any({ other => role_shade(other, t) == role_shade(all[i], t) }) }
+    }
+}
+
+test "no kind of column is amber or red by itself" {
+    for theme in kit.built_in_themes() { for mode in [base.LookMode.Light, .Dark] {
+        let t = kit.Theme.of(palette(theme.id, mode, data.ThemePage {}, false))
+        for role in [data.ColumnRole.Triage, .Backlog, .Todo, .InProgress, .Review, .Done, .Canceled] { assert role_shade(role, t) != t.shade(.Amber) && role_shade(role, t) != t.shade(.Red) }
+    } }
+}

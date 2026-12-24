@@ -1,0 +1,261 @@
+/// Programs that a test writes stand in for the engine's.
+namespace mac
+
+/// Speaks as an engine does, one connection after the other, until it is told to end.
+priv const ANSWERS: str = r#"#!/usr/bin/perl
+use IO::Socket::UNIX; my $l = IO::Socket::UNIX->new(Local => 'SOCKET', Listen => 5) or die; alarm 60;
+while (my $s = $l->accept) {
+    $s->autoflush(1); print $s q{HELLO}, "\n"; defined(<$s>) or next; print $s q{HELLO}, "\n"; my $call = <$s> // next;
+    if ($call =~ /Quit/) { unlink 'SOCKET'; print $s q{DID}, "\n"; exit }
+    print $s ($call =~ /"Hello"/ ? q{HELLO} : q{NEWS}), "\n";
+}
+"#
+priv fn line(reply: data.Reply) -> str { std.json.encode<engine.Says>(engine.Says { v: data.WIRE, reply: reply.clone() }) }
+
+/// Can't begin, and says with what it was started: how the path of its data folder begins, then each number that is open beyond the
+/// three it should have or is a socket.
+priv const LOOKS: str = r#"#!/bin/bash
+for i in {0..60}; do if [ -S /dev/fd/$i ] || { [ $i -gt 2 ] && [ -e /dev/fd/$i ]; }; then more="$more $i"; fi; done
+echo "{\"why\":\"${CLAWBAN_HOME:0:9}$more\",\"quoted\":\"\"}"
+"#
+
+priv fn how_it_ends() -> str needs { data.EngineHost } { try { data.EngineHost.end()?; "over" } catch { data.Refused { why, .. } => why.clone() } }
+
+priv fn put_program(program: str, text: str, socket: str, is_quiet: bool = false) needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero } {
+    let news = line(.News(data.News { engine: "one", last: 0, events: [] }))
+    std.sys.write_text(program, text.replace("SOCKET", socket).replace("HELLO", line(.Hello { build: "7", engine: "one", is_quiet })).replace("DID", line(.Did(data.Answer { made: [], notes: [] }))).replace("NEWS", news))?
+    let _ = std.sys.Process.run(std.sys.Command { args: ["700", program.clone()], ..std.sys.command("/bin/chmod") })?
+}
+
+/// What becomes of a start with `text` as the engine's program, or with none, and then of its end.
+priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let (program, socket) = (dir.join("engine")?, dir.join(engine.SOCKET)?)
+    if text != "" { put_program(program, text, socket)? }
+    let own = Shared.new_mutex<Own>(Own {})
+    defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+    // Two were started just now, so a program that dies at once is given up after three more.
+    let starts = Shared.new_mutex<Starts>(Starts { at_ms: [(std.sys.Clock.now() / MS).to_i64() for _ in 0..2] })
+    defer Shared.release_mutex<Starts>(move starts)
+    let waits = hangs ?? Waits {}
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, waits) } {
+        let started: str = try { data.EngineHost.start()?; "up" } catch { data.Refused { why, .. } => why.clone() }
+        let there = data.EngineHost.hello("7") ?? "nobody"
+        // Another app has it end, which hasn't started it.
+        let other = Shared.new_mutex<Own>(Own {})
+        defer Shared.release_mutex_with<Own>(move other) { move o => o.release() }
+        let theirs = if hangs is .Some(_) { provide { files.NoNotes, Beside(socket, "7", program, [], other, starts, files.Folder.open(dir.path())?, waits) } { how_it_ends() } } else { "" }
+        [started, there, how_it_ends(), data.EngineHost.hello("7") ?? "nobody", theirs]
+    }
+}
+
+test "the app starts its engine, says why it can't, and has ended it when it quits" {
+    provide { std.sys.Host, engine.Codes } {
+        assert how_it_goes(ANSWERS)? == ["up", "7", "over", "nobody", ""]
+        let why = "Your boards are from an older Clawban."
+        assert how_it_goes("#!/bin/sh\necho '${std.json.encode<data.Refused>(data.Refused { why: why.clone() })}'\n")? == [why, "nobody", "over", "nobody", ""]
+        let hangs = ANSWERS.replace("/Quit/", "/never/")
+        let short = Waits { down_ms: 200, alone_ms: 200 }
+        assert how_it_goes(hangs, .Some(short))? == ["up", "7", "over", "nobody", HELD]
+        // What this program has open stays with it.
+        let mine = std.r#test.TempDir.new_in("/tmp", "open")?
+        defer std.r#test.TempDir.close_quiet(move mine)
+        let listener = std.sys.Unix.listen(mine.join("socket")?, 1)?
+        defer std.sys.Net.close_quiet(move listener)
+        assert how_it_goes(LOOKS)?[0] == "/private/"
+        assert how_it_goes("")?[0] == "Clawban's engine can't be started. Install Clawban again."
+    }
+}
+
+priv fn text_in(path: str) -> str needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text ?? ""
+}
+
+/// Quits the app while another thread starts the engine, which takes a second to come up. `before` starts were just now. It gives what the
+/// program wrote down, and whether that took less than ten seconds: one that hears nothing is ended by force after thirty.
+priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
+    let slow = ANSWERS.replace(r#"my $l"#, r#"open my $f, '>>', 'NOTES'; $f->autoflush(1); print $f 'started'; sleep 1; my $l"#).replace("{ unlink", r#"{ print $f ', told to quit'; unlink"#)
+    put_program(program, slow.replace("NOTES", notes), socket)?
+    let own = Shared.new_mutex<Own>(Own {})
+    defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+    let starts = Shared.new_mutex<Starts>(Starts { at_ms: [(std.sys.Clock.now() / MS).to_i64() for _ in 0..before] })
+    defer Shared.release_mutex<Starts>(move starts)
+    let from: u64 = 0
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+        scope {
+            let starting = fork { let _ = (try data.EngineHost.start()).is_ok() }
+            // Until the start is under way: in its pause, or with the program running.
+            for _ in 0..200 {
+                let pauses = before > 0 && (Shared.with_mutex(starts) { mut s => s.at_ms.len() > before })
+                if pauses || text_in(notes) != "" { break }
+                nap(LOOK_MS)
+            }
+            from = std.sys.Clock.now()
+            ForApp.quit()
+            let _ = (try data.EngineHost.end()).is_ok()
+            std.tasks.Task.join_ok(move starting)
+        }
+    }
+    let took = std.sys.Clock.now() - from
+    (text_in(notes), took < 10_000 * MS)
+}
+
+test "an engine that only comes up when the app quits is told so, and in the pause before a start none is started" {
+    provide { std.sys.Host, engine.Codes, std.tasks.PoolTasks } {
+        assert how_it_quits(0)? == ("started, told to quit", true)
+        // The fifth start waits eight seconds.
+        assert how_it_quits(4)? == ("", true)
+    }
+}
+
+/// Notes at each start whether it is to be quiet, and the first ends as the test says.
+priv const ENDS: str = r#"#!/usr/bin/perl
+unlink 'SOCKET'; my $first = !-s 'NOTES'; open my $f, '>>', 'NOTES'; print $f ($ENV{CLAWBAN_QUIET} ? 'quiet ' : 'usual '); close $f; if ($first) { END }
+"#
+
+/// What becomes of an engine that ends with `end`, after `before` deaths in a row: how each start was, and the count afterwards. With `is_up` it
+/// ends only once it is up. `can_note`: whether the count can be written.
+priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool = true) -> (str, Count) needs { std.sys.Host, engine.Codes, files.Notes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
+    let begins = ENDS.replace("NOTES", notes).replace("END", if is_up { "$$SIG{USR1} = 1" } else { end })
+    let text = "$begins${ANSWERS.replace("#!/usr/bin/perl\n", "")}"
+    if is_up { text = text.replace("    print $$s ($$call =~ /\"Hello\"/", "    if ($$first && $$call =~ /News/) { $end }\n    print $$s ($$call =~ /\"Hello\"/") }
+    put_program(program, text, socket)?
+    let folder = files.Folder.open(dir.join("count")?)?
+    if !can_note { std.sys.Fs.remove_tree(dir.join("count")?)? }
+    let own = Shared.new_mutex<Own>(Own {})
+    defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+    let starts = Shared.new_mutex<Starts>(Starts { count: Count { deaths: before } })
+    defer Shared.release_mutex<Starts>(move starts)
+    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, folder, Waits {}) } {
+        let _ = (try data.EngineHost.start()).is_ok()
+        if is_up {
+            let _ = (try ForApp.listen("one", 0, 1_000)).is_ok()
+            let _ = (try data.EngineHost.start()).is_ok()
+        }
+        // One that the app ends itself counts for nothing, nor does the next start.
+        let _ = (try data.EngineHost.end()).is_ok()
+        let _ = (try data.EngineHost.start()).is_ok()
+        let _ = (try data.EngineHost.end()).is_ok()
+        let count = Shared.with_mutex(starts) { mut s => s.count }
+        if can_note { assert_same(count, Starts.open(folder).count) }
+        if count.calm.is_some() && can_note {
+            // The user's press, and nothing before it.
+            ForApp.leave_quiet()
+            let _ = (try data.EngineHost.start()).is_ok()
+            let _ = (try data.EngineHost.end()).is_ok()
+        }
+        (text_in(notes), count)
+    }
+}
+priv fn assert_same(one: Count, other: Count) { assert one == other }
+
+test "only an engine that ends by itself counts, the third in a row makes the next start quiet, and the user ends that" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+        let quiet = Count { deaths: 3, calm: .Some(.Died) }
+        for end in ["kill 9, $$$$; sleep 9", "exit 3"] {
+            assert how_it_counts(end, 2)? == ("usual quiet quiet usual ", quiet)
+            assert how_it_counts(end, 2, true)? == ("usual quiet quiet usual ", quiet)
+            assert how_it_counts(end, 1)? == ("usual usual usual ", Count { deaths: 2 })
+        }
+    }
+}
+
+test "an engine that ended as it should, that macOS ended or that said why it can't begin counts for nothing" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+        for end in ["exit 0", "kill 15, $$$$; sleep 9"] { assert how_it_counts(end, 2, true)? == ("usual usual usual ", Count { deaths: 2 }) }
+        let why = std.json.encode<data.Refused>(data.Refused { why: "The disk is full." })
+        assert how_it_counts("print '$why'; exit 1", 2)? == ("usual usual ", Count { deaths: 2 })
+    }
+}
+
+test "every start is quiet as long as nobody could know how often one died" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+        assert how_it_counts("exit 0", 0, false, false)?.0 == "quiet quiet quiet "
+    }
+}
+
+/// Starts `text` as the engine when `calm` is what the app has noted, asks why it is quiet, and then starts one as if nobody had answered. It gives that,
+/// what the app would say without an engine, how often one was started, and the deaths counted.
+priv fn how_it_stays(text: str, is_quiet: bool, calm: Option<Calm>) -> (str, str, u64, u32) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
+    let begins = ENDS.replace("NOTES", notes).replace("END", "")
+    put_program(program, "$begins${text.replace("#!/usr/bin/perl\n", "")}", socket, is_quiet)?
+    let own = Shared.new_mutex<Own>(Own {})
+    defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+    let starts = Shared.new_mutex<Starts>(Starts { count: Count { calm } })
+    defer Shared.release_mutex<Starts>(move starts)
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits { down_ms: 200, again_ms: 500 }) } {
+        let without = ForApp.why_quiet()
+        let _ = (try data.EngineHost.start()).is_ok()
+        let _ = (try data.EngineHost.start()).is_ok()
+        let says = ForApp.why_quiet()
+        let _ = (try data.EngineHost.end()).is_ok()
+        (says, without, text_in(notes).trim().split(" ").len(), Shared.with_mutex(starts) { mut s => s.count.deaths })
+    }
+}
+
+test "an engine that was only slow stays, and one that hangs is ended and counts" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+        assert how_it_stays(ANSWERS, false, .None)? == ("", "", 1, 0)
+        // The first answers once and never again.
+        let hangs = ANSWERS.replace("    $$s->autoflush", "    if ($$first && $$n++) { sleep 60 }\n    $$s->autoflush")
+        let (_, _, starts, deaths) = how_it_stays(hangs, false, .None)?
+        assert starts == 2 && deaths == 1
+    }
+}
+
+/// Has an engine that hangs asked once more, and `quits` while it is. The next one takes a second to come up. It gives what the two wrote down,
+/// whether one was up in the end, and how many starts and deaths were counted.
+priv fn how_it_asks(quits: bool) -> (str, bool, u64, u32) needs { std.sys.Host, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
+    let hangs = ANSWERS.replace("#!/usr/bin/perl\n", "").replace("    $$s->autoflush", "    if ($$first && $$n++) { open my $$f, '>>', 'NOTES'; print $$f 'asked '; close $$f; sleep 60 }\n    $$s->autoflush")
+    put_program(program, "${ENDS.replace("if ($$first) { END }", "$$first or sleep 1;")}$hangs".replace("NOTES", notes), socket)?
+    let own = Shared.new_mutex<Own>(Own {})
+    defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+    let starts = Shared.new_mutex<Starts>(Starts {})
+    defer Shared.release_mutex<Starts>(move starts)
+    let is_up = false
+    provide { files.NoNotes, Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits { again_ms: 3_000, up_ms: 3_000 }) } {
+        let _ = (try data.EngineHost.start()).is_ok()
+        scope {
+            let starting = fork { (try data.EngineHost.start()).is_ok() }
+            for _ in 0..200 {
+                if text_in(notes).contains("asked") { break }
+                nap(LOOK_MS)
+            }
+            if quits { ForApp.quit() }
+            is_up = std.tasks.Task.join_ok(move starting)
+        }
+    }
+    (text_in(notes), is_up, Shared.with_mutex(starts) { mut s => s.at_ms.len() }, Shared.with_mutex(starts) { mut s => s.count.deaths })
+}
+
+test "an engine in place of one that hangs has all its time to come up, and none is started nor a death counted once the user quits" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes, std.tasks.PoolTasks } {
+        assert how_it_asks(false)? == ("usual asked usual ", true, 2, 1)
+        assert how_it_asks(true)? == ("usual asked ", false, 1, 0)
+    }
+}
+
+test "whether it is quiet the engine that runs says, not what the app has noted" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+        // A new app beside a quiet engine: it noted nothing, and the button has to be there.
+        let (says, without, _, _) = how_it_stays(ANSWERS, true, .None)?
+        assert says.starts_with("Something was wrong with Clawban's engine. So it is quiet now") && without == ""
+        // An ordinary one, though the next would be quiet.
+        let (usual, next, _, _) = how_it_stays(ANSWERS, false, .Some(.Unsaved))?
+        assert usual == "" && next.contains("can't write down")
+    }
+}

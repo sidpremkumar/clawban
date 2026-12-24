@@ -1,0 +1,100 @@
+/// Asking another board's captain, or a mission's mate, from a chat with the user. How the question reads there the rules say.
+namespace mcp.tools
+
+/// How long the answer is waited for, and how often it is looked for: the engine sends no news about a coordinator's chat.
+const PATIENCE_NS: u64 = 90_000_000_000
+const LOOK_NS: u64 = 3_000_000_000
+const LOOKED_AT: u32 = 200
+
+@derive(std.Json) struct HeardInfo {
+    board: str, board_link: str, thread_id: str
+    /// "captain" or "mate".
+    asked: str
+    @std.Json(omit_empty: true) mission_link: Option<str>
+    answered: bool = false
+    @std.Json(omit_empty: true) still_working: Option<bool> = .None
+    @std.Json(omit_empty: true) reply: Option<str> = .None
+}
+
+/// The open mission `text` means, and its board: by its id, a link to it, or its title. Without `on` any board may have it.
+priv fn open_mission(text: str, on: Option<data.Board>) -> (data.Board, data.Mission) needs { data.Engine } fails { data.Refused, data.Gone } {
+    let id: Option<base.Id<base.of.Mission>> = if linked(text) is .Some(.Mission(known)) { .Some(known) } else { base.Id.parse<base.of.Mission>(text) }
+    let (key, all): (str, Vec<(base.Id<base.of.Board>, data.Mission)>) = (letters_of(text), [])
+    let on_boards: Vec<base.Id<base.of.Board>> = if on is .Some(one) { [one.id] } else { [row.id for row in boards()?] }
+    for board in on_boards {
+        for m in missions_on(board)? { if m.phase.is_open() { all.push((board, m.clone())) } }
+    }
+    let found: Vec<(base.Id<base.of.Board>, data.Mission)> = all.filter({ one => if id.is_some() { is_id(one.1, id) } else { !key.is_empty() && letters_of(one.1.title) == key } })
+    if found.is_empty() && id.is_none() && !key.is_empty() { found = all.filter({ one => letters_of(one.1.title).contains(key) }) }
+    if found.len() > 1 { fail refused("Several missions match \"$text\". Use the mission id: ${listed(["${one.1.title} = ${one.1.id.text()}" for one in found])}") }
+    let (board, mission) = found.get_cloned(0) ?? { fail refused("No open mission \"$text\"${if on is .Some(one) { " on \"${one.name}\"" } else { "" }}. Use the id from the link the user gave.") }
+    (board_page(board)?.board, mission)
+}
+
+/// Who is asked, and where their chat is.
+struct Expert { board: data.Board, name: str, seat: data.Seat, sits: data.Coordinator, mission_link: Option<str> = .None }
+
+priv fn Call.expert(call: Call) -> Expert needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Some(text) = call.words("mission")? else {
+        let board: data.Board = call.board(call.words("board")? ?? "")?.board
+        let .Some(captain) = board.captain.clone() else { fail refused("\"${board.name}\" has no captain to ask. Tell the user, or read its canvases with clawban_canvas_get.") }
+        return Expert { name: "\"${board.name}\"'s captain", seat: .Captain, sits: captain.value, board }
+    }
+    let on: Option<data.Board> = .None
+    if call.words("board")? is .Some(named) {
+        // A mission's id is enough, so a board that can't be found is no trouble.
+        on = try { .Some(call.board(named)?.board) } catch { data.Refused { .. } => .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    }
+    let (board, mission) = open_mission(text, on)?
+    let mate: data.Coordinator = if mission.mate is .Some(one) && mission.has_mate() { one.value.clone() } else { fail refused("Mission \"${mission.title}\" has no mate of its own yet (it starts when the user starts planning). Ask the board's captain instead, or tell the user.") }
+    Expert { name: "the mate of mission \"${mission.title}\" on \"${board.name}\"", seat: .MissionMate(mission.id), sits: mate, mission_link: .Some(mission_link(mission.id)), board }
+}
+
+priv fn ask_board_mate(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    if call.by != .Agent { fail refused("clawban_ask_board_mate is for chats with the user (such as a PR review), not for a board's own agents.") }
+    let question: str = call.needed("question")?
+    let expert: Expert = call.expert()?
+    let (board, name): (data.Board, str) = (expert.board.clone(), expert.name.clone())
+    let thread: base.TextId<base.of.Thread> = expert.sits.thread_id.clone()
+    if call.thread is .Some(own) && data.same_thread(own, thread) { fail refused("That's this chat's own thread; you can't ask yourself.") }
+    let is_in_rex: bool = expert.sits.runs_in() == .Rex
+    // Without what it said before, an old message could pass for the answer.
+    let before: Vec<str> = if is_in_rex { [] } else {
+        let page: data.ChatPage = chat(thread, LOOKED_AT) catch {
+            data.Refused { why, quoted, may_have_happened } => fail data.Refused { why: "Couldn't reach $name: $why", quoted, may_have_happened }, data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+        }
+        [item.id.clone() for item in page.items]
+    }
+    let answer: data.Answer = call.act("ask", .Crew(.Tell { board: board.id, seat: expert.seat, card: .None, text: question, notes: [] }))?
+    let at: str = expert.mission_link.clone() ?? captain_link(board.id)
+    let heard: HeardInfo = HeardInfo { board: board.name.clone(), board_link: board_link(board.id), thread_id: thread.text.clone(), asked: if expert.mission_link.is_some() { "mate" } else { "captain" }, mission_link: expert.mission_link.clone() }
+    if is_dry(answer) { return said(with_notes(dry("$name would have been asked"), answer), heard)? }
+    if is_in_rex { return said(with_notes("Asked $name. It runs on Rex, whose replies can't be read from here, so the answer will be in its chat ($at); tell the user.", answer), heard)? }
+    let (words, is_done) = reply_in(thread, before)
+    if words.is_empty() {
+        return said(with_notes("Asked $name, but it hasn't answered within ${PATIENCE_NS / 1_000_000_000} seconds (it may be busy). The question ${if answer.notes.is_empty() { "is" } else { "will be" }} delivered; its answer will be in its chat ($at). Tell the user and carry on without it.", answer), heard)?
+    }
+    let reply: str = std.text.join(words, "\n\n")
+    if reply.char_count() > LONGEST_SAID { reply = "${base.first_chars(reply, LONGEST_SAID)}…" }
+    let first: str = if name.starts_with("the ") { "The ${name[4..]}" } else { name }
+    said("$first answered${if is_done { "." } else { " (partly; it was still writing)." }}", HeardInfo { answered: true, still_working: .Some(!is_done), reply: .Some(reply), ..heard })?
+}
+
+/// What is said there that isn't in `before`, and whether that is all of it. The end is set once, so slow looks don't move it.
+priv fn reply_in(thread: base.TextId<base.of.Thread>, before: Vec<str>) -> (Vec<str>, bool) needs { data.Engine, std.sys.Clock } {
+    let end: u64 = std.sys.Clock.now() + PATIENCE_NS
+    let (words, is_done): (Vec<str>, bool) = ([], false)
+    loop {
+        // One look that fails is no answer yet, but without an engine none comes. The question is there all the same.
+        let look: Option<data.ChatPage> = try { .Some(chat(thread, LOOKED_AT)?) } catch { data.Refused { .. } => .None, data.Gone { .. } => break }
+        if look is .Some(page) {
+            words = [item.text.clone() for item in page.items if item.by == .Agent && item.body == .Words && !item.text.trim().is_empty() && !before.contains(item.id)]
+            is_done = page.waiting.is_empty() && !(page.thread.status is .Preparing | .Queued | .Starting | .Running | .Waiting)
+            if is_done && !words.is_empty() { break }
+        }
+        let now: u64 = std.sys.Clock.now()
+        if now >= end { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(LOOK_NS, end - now).to_i64() })
+    }
+    (words, is_done)
+}

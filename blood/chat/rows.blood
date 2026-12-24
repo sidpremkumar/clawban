@@ -1,0 +1,108 @@
+/// A conversation as rows of a list. What an agent says is cut into several, so that a long answer that is still being
+/// written only lays out its end, and one that is far away isn't laid out at all.
+namespace chat
+
+/// One row: a message of the user's, a part of the agent's, a run of work, a question or a notice.
+@derive(Copy, Eq, Show)
+pub struct Row {
+    /// The item, by `Talk.first`; it never changes, also when older ones come in above.
+    pub seq: u64
+    pub part: u32 = 0
+    /// How many items it covers: more than one for a run of work.
+    pub count: u32 = 1
+    /// The bytes of the item's text it shows.
+    pub from: u32 = 0
+    pub to: u32 = 0
+    /// It goes on with the list of the row above.
+    pub tight: bool = false
+    /// Goes up when something other than `to` changed.
+    pub rev: u32 = 0
+}
+
+/// Its key in the list, and in what unfolds.
+fn Row.key(r: Row) -> u64 { r.seq * 65536 + r.part.to_u64() }
+
+/// A part is at least this long before the text is cut at an empty line, and this long before a list is cut at an item.
+priv const LEAST: u64 = 400
+priv const LONG_LIST: u64 = 2000
+
+/// Where the parts of `text` from byte `from` on start, `from` itself first, and whether each goes on with a list. Cutting the
+/// last part again after more came in gives the same as cutting everything again.
+fn cuts(text: str, from: u64) -> Vec<(u64, bool)> {
+    let out: Vec<(u64, bool)> = [(from, false)]
+    let start = from
+    let at = from
+    let fence: Option<kit.text.Fence> = .None
+    let (after_blank, in_list) = (false, false)
+    while at < text.len() {
+        let end = std.text.find_byte_in(text, at, text.len(), 10)
+        let line: view str = text[at..end].trim_view()
+        let apart = line.is_empty() || text.byte(at) == ' ' || text.byte(at) == '\t'
+        if fence is .Some(f) {
+            if f.closes(line) { fence = .None }
+        } else if !line.is_empty() {
+            let item = kit.text.starts_item(line)
+            // A line that isn't whole yet may turn out to be something else.
+            let cut = end < text.len() && !apart && (if item && in_list { at - start >= LONG_LIST } else { after_blank && at - start >= LEAST })
+            if cut {
+                out.push((at, item && in_list))
+                start = at
+            }
+            if !apart && (after_blank || item) { in_list = item }
+            fence = kit.text.Fence.open(line)
+        }
+        after_blank = line.is_empty()
+        at = end + 1
+    }
+    out
+}
+
+/// Where the last line of `text` starts, if that is inside a code block that isn't closed yet.
+fn open_code(text: str) -> Option<u64> {
+    let at: u64 = 0
+    let fence: Option<kit.text.Fence> = .None
+    loop {
+        let end = std.text.find_byte_in(text, at, text.len(), 10)
+        let line: view str = text[at..end].trim_view()
+        if end >= text.len() { return if fence is .Some(_) && kit.text.Fence.open(line) is .None { .Some(at) } else { .None } }
+        if fence is .Some(f) { if f.closes(line) { fence = .None } } else { fence = kit.text.Fence.open(line) }
+        at = end + 1
+    }
+}
+
+/// The rows of item `seq`, on its own.
+fn rows_of(item: Item, seq: u64) -> Vec<Row> {
+    if item.body is .Words { who: .Agent, text, .. } {
+        let starts = cuts(text, 0)
+        let out: Vec<Row> = []
+        for i in 0..starts.len() {
+            let to = if i + 1 < starts.len() { starts[i + 1].0 } else { text.len() }
+            out.push(Row { seq, part: i.to_u32(), from: starts[i].0.to_u32(), to: to.to_u32(), tight: starts[i].1 })
+        }
+        return out
+    }
+    [Row { seq }]
+}
+
+/// Longer than this many lines or letters, and some, a message of the user's is cut short.
+priv const LINES: u64 = 12
+priv const LETTERS: u64 = 900
+
+/// The start of a long message of the user's: a brief for an agent, or a pasted log.
+fn excerpt(text: str) -> Option<str> {
+    // The first test saves counting the letters of most messages.
+    let lines = std.text.split_views(text, "\n")
+    if lines.len() <= LINES + 4 && (text.len() <= LETTERS + 300 || text.char_count() <= LETTERS + 300) { return .None }
+    let end: u64 = 0
+    for i in 0..std.num.min(lines.len(), LINES) { end += lines[i].len() + 1 }
+    end = std.num.min(end - 1, text.len())
+    let out = base.first_chars(text[..end], LETTERS).trim()
+    let fences: u64 = 0
+    let seen: u64 = 0
+    while std.text.find_sub_in(out, seen, out.len(), "```") is .Some(next) {
+        fences += 1
+        seen = next + 3
+    }
+    // Cut inside a code block: that is closed.
+    if fences % 2 == 1 { .Some("$out\n```\n\n…") } else { .Some("$out …") }
+}

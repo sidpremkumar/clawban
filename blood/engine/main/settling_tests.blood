@@ -1,0 +1,140 @@
+/// Settling a card and taking its worktree away, by the user's own command and on real repositories that are made up here. `lsof` and
+/// `clove` never run.
+namespace engine.main
+
+priv layer OnlyGit(cloves: Shared<std.sync.Mutex<Vec<str>>>): outside.Programs needs { outside.Programs, std.sys.Fs } {
+    fn find(tool: str) -> Option<str> { if tool == "clove" { .None } else { outside.Programs.find(tool) } }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        if what.tool == "git" { return outside.Programs.run(what)? }
+        if what.tool == "clove" && !what.reads {
+            Shared.with_mutex(cloves) { mut c => c.push(std.text.join(what.args, " ")) }
+            let _ = (try std.sys.Fs.remove_tree(what.args[what.args.len() - 1])).is_ok()
+        }
+        outside.Ran { status: 0, output: "", errors: "" }
+    }
+    ..
+}
+
+/// Settling asks none of these.
+priv layer Unasked: engine.Pocket, engine.Chairs, engine.Lates, engine.Drawer, engine.Passes, outside.Desktop {
+    fn grant(wish: data.Wish) -> bool { false }
+    fn put(picture: Vec<u8>) -> str { "" }
+    fn look(name: str) -> Option<Vec<u8>> { .None }
+    fn empty(name: str) {}
+    fn unsure(issue: str, now: bool) -> bool { false }
+    fn chair(command: data.Command) -> engine.Chair fails { outside.Failed } { .NotNeeded }
+    fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) {}
+    fn chat_ended(board: base.Id<base.of.Board>, chat: str) {}
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> engine.Ready fails { outside.Failed } { fail down(.NotFound) }
+    fn card_ended(card: base.Id<base.of.Card>) {}
+    fn acted(on: data.Topic) {}
+    fn sent(turn: u64) {}
+    fn left(why: str) {}
+    fn noted(line: str) {}
+    fn over(change: str, reply: data.Reply) {}
+    fn found(change: str, seen: data.Seen) {}
+    fn read(what: data.Read, wants: engine.Needed, came: Result<data.Page, data.Refused>) {}
+    fn draw(errand: engine.Errand) -> data.Drawn fails { outside.Failed } { fail down(.NotFound) }
+    fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } { fail data.Refused { why: "No tokens here." } }
+    fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } {}
+    fn revoke(agent: base.TextId<base.of.Agent>) {}
+    fn end_on(board: base.Id<base.of.Board>) {}
+    fn clean(text: str) -> str { text.clone() }
+    fn redactor() -> keys.Redactor { keys.Redactor.new() }
+}
+
+priv fn git(folder: str, args: str) needs { outside.Programs, std.test.Asserts } {
+    let words: Vec<str> = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com", "-c", "commit.gpgsign=false", "-C", folder.clone()]
+    for arg in args.split(" ") { words.push(arg.clone()) }
+    assert (outside.Programs.run(outside.Run { tool: "git", args: words, reads: true, timeout_ms: 600_000 }) catch { e => { std.test.fail_msg(e.quoted); return } }).status == 0
+}
+
+/// The boards, where one card's agent works in this folder.
+priv fn boards_with(tree: str) -> data.Workspace {
+    let (board, card): (base.Id<base.of.Board>, base.Id<base.of.Card>) = (base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 1 } }, base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } })
+    let pane = data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "cb_1" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }
+    let agent = data.Agent { rex: .Some(json.keep(pane)), runtime: .Some(.Rex), started_at: base.Moment { ms: 0 }, status: .Completed, thread_id: id("t"), worktree_path: .Some(tree.clone()) }
+    data.Workspace {
+        boards: [json.keep(data.Board { created_at: base.Moment { ms: 0 }, id: board, name: "Garden", sort_order: json.Order { value: 1.0 }, symbol: "checklist" })]
+        cards: [json.keep(data.Card {
+            agent: .Some(json.keep(agent)), board_id: board, column_id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, created_at: base.Moment { ms: 0 }, id: card, sort_order: json.Order { value: 1.0 }
+            title: "Water", updated_at: base.Moment { ms: 0 }
+        })]
+    }
+}
+
+/// What the card says after the user's own press, and whether its pane was closed.
+priv fn settled(tree: str) -> (str, bool) needs { outside.Repos } fails { data.Gone } {
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move state)
+    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { boards: .Some(boards_with(tree)) })
+    defer Shared.release_mutex<data.Pretend>(move boards)
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    let settle: data.Command = .Agent(.Settle { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, settled: true, remove_worktree: true })
+    let failed: Vec<(u64, outside.Failed)> = provide { data.FakeEngine(boards), outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeLinear(state), outside.FakeGitHub(state), WebOf(system), Unasked } {
+        engine.carry_out([engine.Errand { command: settle, by_user: true }])?
+    }
+    (if failed.is_empty() { "" } else { failed[0].1.why.clone() }, !Shared.with_mutex(state) { mut k => k.asked.is_empty() })
+}
+
+/// The web alone, so that git stays the real one.
+priv layer WebOf(system: Shared<std.sync.Mutex<outside.System>>): outside.Web {
+    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { provide { outside.FakeSystem(system) } { outside.Web.ask(request)? } }
+}
+
+test "settling a card with its worktree keeps the worktree and its agent while anything in it would be lost" {
+    provide { std.sys.Host, std.os.Libc, work.Sys, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("settling")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let top: str = std.sys.Fs.resolve(dir.path())?
+        let (app, tree, clone): (str, str, str) = ("$top/app", "$top/app.worktrees/water", "$top/app.clove/weed")
+        let followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>> = Shared.new_mutex<Map<u64, work.Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, work.Followed>>(move followed)
+        let cloves: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move cloves)
+        let mac: work.Mac = provide { Told("", top) } { work.Mac.here() }
+        provide { work.ThisMac(mac, followed), work.OtherFiles } { provide { OnlyGit(cloves) } { provide { work.Checkouts(top) } {
+            for folder in [app.clone(), "$top/remote.git"] { std.sys.Fs.make_dir_all(folder)? }
+            git("$top/remote.git", "init -q --bare -b main")
+            git(app, "init -q -b main")
+            std.sys.write_text("$app/README.md", "hello\n")?
+            git(app, "add README.md")
+            git(app, "commit -q -m first")
+            git(app, "remote add origin $top/remote.git")
+            git(app, "push -q origin main")
+            std.sys.write_text("$app/.git/info/exclude", ".env\nbuild\n")?
+            git(app, "worktree add -q -b water $tree main")
+            git(app, "clone -q $top/remote.git $clone")
+            for (at, file, why) in [
+                (tree.clone(), ".env", "An ignored file is nowhere else: .env"), (tree.clone(), "README.md", "1 uncommitted change"), (tree.clone(), "new.txt", "1 uncommitted change")
+                (tree.clone(), "build/lib/.git", "Another repository is inside it: build/lib"), ("$app/.git/worktrees/water", "rebase-merge", "A rebase is under way")
+            ] {
+                std.sys.Fs.make_dir_all(std.path.parent("$at/$file") ?? at)?
+                std.sys.write_text("$at/$file", "made up")?
+                assert settled(tree)? == ("The worktree stays. $why.", false)
+                if file == "README.md" { std.sys.write_text("$at/$file", "hello\n")? } else { std.sys.Fs.remove("$at/$file")? }
+            }
+            // A clone's own stash and branch.
+            std.sys.write_text("$clone/README.md", "mine")?
+            git(clone, "stash -q")
+            assert settled(clone)? == ("The worktree stays. It has a stash that the project doesn't have.", false)
+            git(clone, "stash drop -q")
+            git(clone, "commit -q --allow-empty -m mine")
+            assert settled(clone)? == ("The worktree stays. 1 unpushed commit.", false)
+            git(clone, "checkout -q -b other origin/main")
+            assert settled(clone)? == ("The worktree stays. Another of its branches has unpushed commits.", false)
+            git(clone, "push -q origin main:weed")
+            // A link to it isn't it.
+            std.sys.Fs.symlink(tree, "$top/app.worktrees/link")?
+            assert settled("$top/app.worktrees/link")? == ("The worktree stays. The path is a link to another folder.", false)
+            assert std.sys.Fs.exists("$tree/README.md")? && std.sys.Fs.exists("$clone/README.md")? && Shared.with_mutex(cloves) { mut c => c.is_empty() }
+            // With nothing to lose, both go.
+            assert settled(tree)? == ("", true) && settled(clone)? == ("", true)
+            assert !std.sys.Fs.exists(tree)? && !std.sys.Fs.exists(clone)? && Shared.with_mutex(cloves) { mut c => c.clone() } == ["-C $app rm --no-teardown -- $clone"]
+        } } }
+    }
+}

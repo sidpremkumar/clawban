@@ -1,0 +1,38 @@
+/// What can follow a "/" or an "@" in a message: skills, as the engine found them where the agent works, and names, as it lists them for a board.
+namespace screens.pick
+
+/// The rows of `Source.Skills`. What a skill says of itself is somebody else's text and is only shown; what goes into the message is its name.
+pub fn skill_offers(rows: [data.Named]) -> Vec<kit.composer.Offer> {
+    let out: Vec<kit.composer.Offer> = []
+    for row in rows {
+        let .Some(of) = row.skill else { continue }
+        let chip = match of.from { .User => "", .Project => "project", .Plugin => "plugin" }
+        out.push(kit.composer.Offer { kind: "/${row.name}", title: row.more.clone(), link: "/${row.name}", chip, is_command: .Some(of.is_command) })
+    }
+    out
+}
+
+// What can follow an "@".
+
+/// The longest name in a link, in characters.
+priv const LONGEST: u64 = 60
+
+/// What goes into the message is a link that Clawban opens and an agent can look up: `[ENG-7 Plant the roses](clawban://card/…)`.
+pub fn name_offers(rows: [data.NameRow], home: base.Id<base.of.Board>) -> Vec<kit.composer.Offer> {
+    let out: Vec<kit.composer.Offer> = []
+    for row in rows {
+        let (kind, named, path) = match row.sort {
+            .Mission => ("mission", "Mission: ", "mission/${row.id}")
+            .Card => (if row.issue.is_empty() { "card" } else { row.issue.clone() }, if row.issue.is_empty() { "" } else { "${row.issue} " }, "card/${row.id}")
+            .Board => ("board", "Board: ", "board/${row.id}")
+            .Captain => ("captain", "Captain: ", "board/${row.id}/mate")
+            .Mate => ("mate", "Mate: ", "mission/${row.id}")
+            .Canvas => ("canvas", "Canvas: ", "canvas/${row.board.text()}/${row.id}")
+        }
+        let is_away = row.board != home
+        let link = base.link_to("$named${base.cut(row.title, LONGEST)}", "clawban://$path")
+        let chip = if row.sort is .Board | .Captain { "" } else if is_away { row.board_name.clone() } else { row.column.clone() }
+        out.push(kit.composer.Offer { kind, title: row.title.clone(), link, chip, also: row.also.clone(), is_away })
+    }
+    out
+}

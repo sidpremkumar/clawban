@@ -1,0 +1,219 @@
+/// A made-up app draws into the real folder; what isn't ours, and GitHub, are fakes.
+namespace engine
+
+/// The head of a PNG with 1600 by 900 pixels.
+const DRAWN: [u8; 26] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 6, 64, 0, 0, 3, 132, 8, 6]
+priv const TO: str = "/w/trail/plan.png"
+priv const IS_THERE: str = "There is a file with that name already. Pick another name."
+
+/// Draws `bytes`, and notes each wish. Without any it says that it couldn't, and with `late` nobody knows whether it did. Meanwhile somebody puts a picture at `takes`.
+layer DrawsIt(bytes: Vec<u8>, late: bool, wishes: Shared<std.sync.Mutex<Vec<data.Wish>>>, system: Shared<std.sync.Mutex<outside.System>>, takes: str): outside.Desktop needs { std.sys.Fs } {
+    fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
+        Shared.with_mutex(wishes) { mut all => all.push(wish.clone()) }
+        if wish is .Draw { path, .. } && !bytes.is_empty() { std.sys.Fs.write(path, bytes) catch { e => fail outside.Failed { fault: .Unreadable, why: e.kind.message() } } }
+        if !takes.is_empty() { Shared.with_mutex(system) { mut s => s.files.insert(takes.clone(), PNG_SIGN[..].to_vec()) } }
+        if late { fail outside.Failed { fault: .TimedOut, why: "No answer." } }
+        !bytes.is_empty()
+    }
+}
+
+/// What came of it in words, then the wishes, what became of `TO`, what GitHub was asked, and how many files are left among ours.
+priv struct Came { drawn: Option<data.Drawn>, why: str, wishes: Vec<data.Wish>, file: Option<Vec<u8>>, github: Vec<str>, made: Vec<str>, left: u64 }
+
+/// `bytes` are what the app draws. `in_home` takes the place of `to`, beside the data folder `Home`.
+priv struct Play {
+    to: Option<str> = .None, bytes: Vec<u8>, late: bool = false, was: Option<Vec<u8>> = .None, links: Vec<str> = []
+    pull: Option<str> = .None, fails: Vec<(str, outside.Failed)> = [], in_home: str = "", at: str = TO
+    /// Those on the way to `at` that are there. Without any all are.
+    folders: Vec<str> = []
+    /// The data folder was moved, or another one is in its place.
+    is_gone: bool = false
+    /// Where an agent's may go; `.None` when the user asks.
+    into: Option<Vec<str>> = .None
+    is_taken: bool = false
+}
+
+layer Moved: Keeper {
+    fn save(_home: str, _boards: json.Kept<data.Workspace>) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn folder(_home: str, _which: Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }
+    fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { fail files.Failed { doing: .Save, name: name.clone(), why: .Gone } }
+    fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }
+}
+
+priv fn drawing(play: Play) -> Came needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let home: str = dir.join("Home")?
+    std.sys.Fs.make_dir_all(home)?
+    let path: Option<str> = if play.in_home.is_empty() { play.to.clone() } else { .Some(dir.join(play.in_home)?) }
+    let files: Map<str, Vec<u8>> = Map.new()
+    if play.was is .Some(old) { files.insert(play.at.clone(), old.clone()) }
+    let folders: Map<str, Vec<outside.Found>> = Map.new()
+    // One of them has something in it.
+    let there: Vec<str> = if play.folders.is_empty() { [std.path.parent(play.at) ?? "/"] } else { play.folders.clone() }
+    for folder in there { folders.insert(folder.clone(), [outside.Found { name: "a", is_folder: false, bytes: 1, changed_at: AT }]) }
+    let system = Shared.new_mutex<outside.System>(outside.System { files, folders, links: play.links.clone() })
+    defer Shared.release_mutex<outside.System>(move system)
+    let known = Shared.new_mutex<outside.Known>(outside.Known { fails: play.fails.clone() })
+    defer Shared.release_mutex<outside.Known>(move known)
+    let wishes = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move wishes)
+    let canvas: data.Canvas = data.Canvas { id: base.TextId<base.of.Canvas> { text: "plan" }, title: "Plan", updated_at: AT }
+    let what: data.CanvasCommand = .Draw { board: HOME, canvas: canvas.id.clone(), path, width: 800, scale: 2, pull: play.pull.clone(), part: .Some(PART), theme: .Light, into: play.into.clone() ?? [] }
+    let came: Result<data.Drawn, outside.Failed> = provide { outside.FakeSystem(system), outside.FakeGitHub(known), Passed(known) } {
+        provide { DrawsIt(play.bytes.clone(), play.late, wishes, system, if play.is_taken { play.at.clone() } else { "" }) } {
+            if play.is_gone { provide { Moved } { try draw(home, "/private/etc", canvas, what, play.into.is_none()) } } else { provide { Plain } { try draw(home, "/private/etc", canvas, what, play.into.is_none()) } }
+        }
+    }
+    let (drawn, why): (Option<data.Drawn>, str) = match came { .Ok(made) => (.Some(made.clone()), ""), .Err(e) => (.None, in_words(e)) }
+    Came {
+        drawn, why, wishes: Shared.with_mutex(wishes) { mut all => all.clone() }, file: Shared.with_mutex(system) { mut s => s.files.lookup(play.at) }
+        made: outside.asked(system).filter({ line => line.starts_with("make ") })
+        github: Shared.with_mutex(known) { mut k => k.asked.clone() }, left: (std.sys.Fs.list("$home/renders") ?? []).len()
+    }
+}
+
+priv const DEEP: str = "/w/docs/img/plan.png"
+priv const PART: str = "\"]</script><b title='x'>"
+
+test "a picture goes to its file and onto the pull request, and nothing stays among ours" {
+    provide { std.sys.Host } {
+        let png: Vec<u8> = DRAWN[..].to_vec()
+        let first: Came = drawing(Play { to: .Some(TO), bytes: png.clone(), pull: .Some("u/7") })?
+        assert first.why == "" && first.drawn == .Some(data.Drawn { across: 1600, bytes: 26, down: 900, height: 450, path: TO, posted: .Some("1 asked"), width: 800 })
+        assert first.file == .Some(png.clone()) && first.left == 0 && first.github == ["github.picture u/7 Plan false"]
+        // The selector goes on as it came, as a value of its own.
+        assert first.wishes.len() == 1 && first.wishes[0] is .Draw { board, canvas, part, theme, width: 800, scale: 2, .. } && board == HOME && canvas.text == "plan" && part == .Some(PART) && theme == .Light
+        // The Mac's own two links count as what they lead to, and no other name does.
+        for (to, at) in [("/tmp/x.png", "/private/tmp/x.png"), ("/var/tmp/x.png", "/private/var/tmp/x.png"), ("/tmpx/x.png", "/tmpx/x.png"), ("/etc/x.png", "/etc/x.png")] {
+            let came: Came = drawing(Play { to: .Some(to.clone()), at: at.clone(), bytes: png.clone() })?
+            assert came.why == "" && came.file == .Some(png.clone()) && came.drawn is .Some(made) && made.path == to
+        }
+        // Without a path it stays among ours, and a pull request that can't have it takes nothing away.
+        let no: outside.Failed = outside.Failed { fault: .TimedOut, why: "No answer to xoxb-1.", quoted: "q" }
+        let came: Came = drawing(Play { bytes: png.clone(), pull: .Some("u/7"), fails: [("github.picture", no)] })?
+        let .Some(drawn) = came.drawn else { assert came.why == ""; return }
+        assert came.left == 1 && drawn.path.contains("/Home/renders/canvas-") && drawn.path.ends_with(".png") && drawn.posted.is_none()
+        assert drawn.not_posted == .Some(data.Refused { why: "No answer to …. It may have happened all the same, so look before you try again.", quoted: "q" })
+        let long: Vec<u8> = png.clone()
+        long[21] = 1
+        assert drawing(Play { bytes: long })?.drawn is .Some(cut) && cut.height == 33_218 && cut.is_cut
+    }
+}
+
+test "a picture that may not go there isn't drawn, and what is there stays" {
+    provide { std.sys.Host } {
+        let png: Vec<u8> = DRAWN[..].to_vec()
+        let whole: str = "A picture's path has to be a whole one, from / on, and lead into a folder."
+        let cases: Vec<(str, str)> = [
+            ("plan.png", whole.clone()), ("/plan.png", whole.clone()), ("/w/../w/plan.png", whole.clone()), ("/w//plan.png", whole)
+            ("/w/plan.html", "A picture's path has to end in .png."), ("/w/.png/plan", "A picture's path has to end in .png.")
+        ]
+        for (to, why) in cases {
+            let came: Came = drawing(Play { to: .Some(to.clone()), bytes: png.clone() })?
+            assert came.why == why && came.wishes.is_empty() && came.left == 0
+        }
+        // Our own folder, also in other letters.
+        for at in ["Home/plan.png", "Home/canvases/plan.png", "home/renders/plan.png"] {
+            let came: Came = drawing(Play { bytes: png.clone(), in_home: at.clone() })?
+            assert came.why.starts_with("A picture can't go into Clawban's own folder.") && came.wishes.is_empty()
+        }
+        for link in ["/w", "/w/trail", TO] {
+            let came: Came = drawing(Play { to: .Some(TO), bytes: png.clone(), links: [link.clone()] })?
+            assert came.why.starts_with("The picture can't go there: something on the way is a link") && came.wishes.is_empty() && came.file.is_none()
+        }
+        // Whatever is there stays, a picture too and for the user too, and so does what came while it was drawn.
+        for old in [std.bytes.of_str("<svg>"), [], PNG_SIGN[..].to_vec()] {
+            let came: Came = drawing(Play { to: .Some(TO), bytes: png.clone(), was: .Some(old.clone()), pull: .Some("u/7") })?
+            assert came.why == IS_THERE && came.file == .Some(old.clone()) && came.github.is_empty() && came.wishes.is_empty()
+        }
+        let came: Came = drawing(Play { to: .Some(TO), bytes: png, is_taken: true, pull: .Some("u/7") })?
+        assert came.why == IS_THERE && came.file == .Some(PNG_SIGN[..].to_vec()) && came.github.is_empty() && came.left == 0
+    }
+}
+
+test "an agent's picture goes only where the rules say" {
+    provide { std.sys.Host } {
+        let all: Vec<str> = ["/w/tree", "/tmp"]
+        let far: str = "A picture of yours can't go there. It can go into /w/tree, /tmp."
+        for (to, why) in [("/w/tree/a.png", ""), ("/w/tree/b/a.png", ""), ("/tmp/a.png", ""), ("/w/a.png", far.clone()), ("/w/trees/a.png", far.clone()), ("/tmpx/a.png", far.clone())] {
+            let came: Came = drawing(Play { to: .Some(to.clone()), at: real(to), bytes: DRAWN[..].to_vec(), into: .Some(all.clone()) })?
+            // Nothing was drawn or written after a refusal.
+            assert came.why == why && came.wishes.is_empty() == !why.is_empty() && came.file == (if why.is_empty() { .Some(DRAWN[..].to_vec()) } else { .None })
+        }
+        // What is there it hears only of its own places: elsewhere the refusal reads the same with a file and without one. No link leads out of them, and no way back.
+        let out: str = "The picture can't go there: something on the way is a link"
+        for (to, was, link, why) in [("/other/a.png", true, "", far.clone()), ("/other/a.png", false, "", far.clone()), ("/w/tree/a.png", true, "", IS_THERE), ("/w/tree/b/a.png", false, "/w/tree/b", out), ("/w/tree/../b/a.png", false, "", "A picture of yours can't go there.")] {
+            let old: Option<Vec<u8>> = if was { .Some([1]) } else { .None }
+            let came: Came = drawing(Play { to: .Some(to.clone()), at: to.clone(), bytes: DRAWN[..].to_vec(), was: old.clone(), links: if link.is_empty() { [] } else { [link.clone()] }, into: .Some(all.clone()) })?
+            assert came.why.starts_with(why) && came.wishes.is_empty() && came.file == old
+        }
+        // `/private/etc` is the home folder here, and `/etc` a link to it. It and what is above it are no place, whatever says so.
+        let none: Vec<str> = []
+        for places in [none, ["/etc", "/private", "/"]] {
+            assert drawing(Play { to: .Some("/private/etc/a.png"), bytes: DRAWN[..].to_vec(), into: .Some(places.clone()) })?.why == "A picture of yours can go nowhere. Leave `path` out."
+        }
+    }
+}
+
+test "folders on the way are made once there is a picture, below one that is there" {
+    provide { std.sys.Host } {
+        let png: Vec<u8> = DRAWN[..].to_vec()
+        let there: Vec<(Vec<str>, Vec<str>)> = [(["/w"], ["make /w/docs/img"]), (["/w", "/w/docs"], ["make /w/docs/img"]), (["/w", "/w/docs", "/w/docs/img"], [])]
+        for (folders, made) in there {
+            let came: Came = drawing(Play { to: .Some(DEEP), at: DEEP, folders: folders.clone(), bytes: png.clone() })?
+            assert came.why == "" && came.made == made && came.file == .Some(png.clone())
+        }
+        let refused: Vec<(Play, str)> = [
+            (Play { to: .Some(DEEP), at: DEEP, folders: ["/other"], bytes: png.clone() }, "The picture can't go there: there is no folder /w.")
+            (Play { to: .Some(DEEP), at: DEEP, folders: ["/w"], links: ["/w/docs"], bytes: png.clone() }, "The picture can't go there: something on the way is a link")
+            (Play { in_home: "Home/new/plan.png", folders: ["/tmp"], bytes: png.clone() }, "A picture can't go into Clawban's own folder.")
+        ]
+        for (play, why) in refused {
+            let came: Came = drawing(play)?
+            assert came.why.starts_with(why) && came.made.is_empty() && came.wishes.is_empty()
+        }
+        // A drawing that failed leaves no folder.
+        for (bytes, late) in [(Vec<u8>.new(), false), (std.bytes.of_str("<html> and more than a head"), false), (png.clone(), true)] {
+            let came: Came = drawing(Play { to: .Some(DEEP), at: DEEP, folders: ["/w"], bytes: bytes.clone(), late })?
+            assert came.why != "" && came.wishes.len() == 1 && came.made.is_empty() && came.file.is_none()
+        }
+    }
+}
+
+test "after a drawing that failed nothing is left, and nothing is put anywhere" {
+    provide { std.sys.Host } {
+        let cases: Vec<(Vec<u8>, bool, str)> = [
+            ([], false, "The canvas couldn't be drawn."), (std.bytes.of_str("<html> and more than a head"), false, "What was drawn is no picture."), (PNG_SIGN[..].to_vec(), false, "What was drawn is no picture.")
+            (DRAWN[..].to_vec(), true, "No answer. It may have happened all the same, so look before you try again.")
+        ]
+        for (bytes, late, why) in cases {
+            for to in [Option<str>.None, .Some(TO)] {
+                let came: Came = drawing(Play { to: to.clone(), bytes: bytes.clone(), late, pull: .Some("u/7") })?
+                assert came.why == why && came.left == 0 && came.file.is_none() && came.github.is_empty()
+            }
+        }
+        let gone: Came = drawing(Play { bytes: DRAWN[..].to_vec(), is_gone: true })?
+        assert gone.why == "Gone." && gone.wishes.is_empty() && gone.left == 0
+    }
+}
+
+test "pictures of canvases go after a week, and nothing else in their folder" {
+    provide { std.sys.Host, Plain } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, now): (str, base.Moment) = (dir.path().clone(), base.Moment.at(std.sys.Clock.wall()))
+        std.sys.Fs.make_dir_all("$home/renders")?
+        for name in ["renders/canvas-a.png", "renders/canvas-b.png", "renders/canvas-c.txt", "renders/icon-a.img", "renders/icon-b.png", "renders/other.png", "own.png"] { std.sys.write_text("$home/$name", "x")? }
+        std.sys.Fs.symlink("$home/own.png", "$home/renders/canvas-link.png")?
+        let after: Vec<(i64, u64)> = [(6, 7), (8, 4)]
+        for (days, left) in after {
+            clear_renders(home, base.Moment { ms: now.ms + days * 86_400_000 }, .None)
+            assert std.sys.Fs.list("$home/renders")?.len() == left && std.sys.Fs.read_text("$home/own.png")? == "x"
+        }
+        assert std.sys.Fs.lstat("$home/renders/canvas-link.png")?.kind is .Symlink && std.sys.Fs.read_text("$home/renders/other.png")? == "x"
+    }
+}

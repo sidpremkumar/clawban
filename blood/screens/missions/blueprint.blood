@@ -1,0 +1,155 @@
+/// Draws the workbench's left side: a strip with what is decided and what waits, over the mission's canvas or, without one, its plan as a page.
+namespace screens.missions
+
+/// The page's text gets no wider than this, and has this much around it.
+priv const WIDEST: f32 = 760.0
+priv const AROUND: f32 = 18.0
+
+/// What pressing one does.
+@derive(Copy, Eq) enum Leads { Nowhere, To(Peek), Takes(base.Id<base.of.Question>) }
+
+/// One of the strip. `tip` says it in full.
+@derive(Eq) struct Pill { key: str, words: str, tip: str, tone: Option<kit.Tone> = .None, leads: Leads = .Nowhere }
+
+/// "2/4 cards", "1/3 decided", or the phase while there is nothing to count.
+fn progress(row: data.MissionRow) -> str {
+    if row.cards > 0 { return "${row.done}/${kit.counted(row.cards.to_u64(), "card")}" }
+    let decided = row.mission.decisions.len()
+    let all = decided + row.mission.questions.len()
+    if all > 0 { "$decided/$all decided" } else { row.mission.phase_label() }
+}
+
+fn Screen.pills(s: Screen, row: data.MissionRow) -> Vec<Pill> {
+    let m: view data.Mission = row.mission
+    let out: Vec<Pill> = []
+    for kept in m.decisions {
+        let one: view data.Decision = kept.value
+        out.push(Pill { key: "decided-${one.number}", words: "D${one.number} ✓", tip: "D${one.number} decided: ${one.answer}", tone: .Some(.Green), leads: .To(.Decision(one.number)) })
+    }
+    for i in 0..m.questions.len() {
+        let (n, q): (u32, view data.Question) = (m.next_decision_number() + i.to_u32(), m.questions[i].value)
+        out.push(Pill { key: "waits-${q.id.text()}", words: "D$n", tip: "D$n waits on you: ${q.question}", tone: .Some(.Amber), leads: .Takes(q.id) })
+    }
+    if out.is_empty() { out.push(Pill { key: "none", words: "No decisions locked yet", tip: "" }) }
+    if m.phase == .Build { for one in row.stages {
+        let diff = proof_diff(one)
+        if diff != "" { out.push(Pill { key: "stale-${one.tag}", words: "${one.tag} · $diff", tip: "${one.tag}: proof stale ($diff). Commits were pushed after it was recorded.", tone: .Some(.Amber), leads: if has_proof(one.stage) { .To(.Proof(one.stage.id)) } else { .Nowhere } }) }
+    } }
+    // The build's card has it itself.
+    if rail_of(m) != .Build && m.original_plan_digest is .Some(original) {
+        let effective = m.effective_plan_digest ?? original
+        out.push(Pill { key: "digest", words: "${if effective == original { "frozen" } else { "amended" }} ${short_digest(effective)}", tip: "The plan as it was approved. Click for its whole digests.", tone: .Some(if effective == original { .Green } else { .Accent }), leads: .To(.Digest) })
+    }
+    if current(row) is .Some(review) {
+        let verdict = row.verdict ?? review.verdict
+        out.push(Pill { key: "verdict", words: "${if lenses_of(review).len() == data.LENSES.len() { "5-lens" } else { "Review" }} · ${verdict.label()}", tip: "The plan's review: ${verdict.label()}. ${review.summary}", tone: .Some(verdict_tone(verdict)) })
+        if review.disagreements.len() > 0 { out.push(Pill { key: "apart", words: kit.counted(review.disagreements.len(), "disagreement"), tip: std.text.join(review.disagreements, "\n"), tone: .Some(.Amber) }) }
+    } else if offers(row, .ApproveAnyway) { out.push(Pill { key: "verdict", words: "Awaiting 5-lens review", tip: "Waiting for the minion to complete the 5-lens plan review for rev ${m.plan_revision ?? 1}", tone: .Some(.Amber) }) }
+    if criteria(row) is .Some((met, old, all)) {
+        let (more, about) = if old > 0 { (" · $old stale", "; $old stale after new commits") } else { ("", "") }
+        out.push(Pill { key: "criteria", words: "AC $met/$all$more", tip: "$met of $all acceptance criteria passing$about", tone: if old > 0 { .Some(.Amber) } else if met == all { .Some(.Green) } else { .None } })
+    }
+    if pending(m) > 0 { out.push(Pill { key: "amendments", words: kit.counted(pending(m), "amendment"), tip: "A change to the plan waits for your approval", tone: .Some(.Amber) }) }
+    let waves = waves(row)
+    if waves.any({ w => w.len() > 1 }) { out.push(Pill { key: "waves", words: "${kit.counted(waves.len(), "wave")} · parallel", tip: "Up to ${s.most()} stages that don't overlap run at once" }) }
+    if m.agent_defaults.len() > 0 { out.push(Pill { key: "assumed", words: "${m.agent_defaults.len()} assumed", tip: "Assumed by the mate, not yet decided", leads: .To(.Assumed) }) }
+    out
+}
+
+/// The strip, and under it the plan when the window has no canvas to draw there. `key` is the last part of the id that
+/// `stands_at_bench` got.
+pub fn draw_blueprint(mut v: ui.View<In>, key: str, s: Screen, has_canvas: bool, t: kit.Theme) {
+    let .Some(id) = s.on else { return }
+    let .Some(r) = s.row(id) else { return }
+    let row: view data.MissionRow = s.rows[r]
+    v.col(key, ui.Box { w: .Fill, h: if has_canvas { .Hug } else { .Fill }, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.describe(0, "Blueprint: ${row.mission.title}")
+        draw_strip(mut v, s, row, t)
+        kit.rule(mut v, "under", t)
+        if has_canvas { return }
+        v.col("page", ui.Box.fill()) { mut v => kit.scroll(mut v, "plan", "The plan", s.bench.page, kit.ScrollLook {}, t, { what => In.Page { what } }) { mut v, _i =>
+            v.row("page", ui.Box { pad: ui.Insets.all(AROUND) }) { mut v => v.col("words", ui.Box { w: .Fill, max_w: WIDEST, gap: 14.0 }) { mut v => draw_page(mut v, s, row, t) } }
+        } }
+    }
+}
+
+priv fn draw_strip(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
+    let pills = s.pills(row)
+    v.row("strip", ui.Box { h: kit.pt(std.num.max(t.scaled(34.0), t.touch() + 8.0)), align: .Center, gap: 8.0, pad: ui.Insets { right: SIDE }, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
+        v.col("pills", ui.Box.fill()) { mut v => kit.scroll(mut v, "all", "Decisions and how the plan stands", s.bench.strip, kit.ScrollLook {}, t, { what => In.Strip { what } }) { mut v, i => if i < pills.len() { draw_pill(mut v, pills[i], i == 0, t) } } }
+        v.text("progress", progress(row), t.words(mut v, .Mono, .TextDim))
+        let from = v.scope_id().child("details").child("press")
+        kit.icon_button(mut v, "details", "Mission details", "slider.horizontal.3", kit.ButtonLook { tip: "Its goal, how it runs, Linear and its canvas" }, t, .Peek { what: .Details, from })
+    }
+}
+
+priv fn draw_pill(mut v: ui.View<In>, one: Pill, first: bool, t: kit.Theme) {
+    let (lead, wide): (f32, f32) = (if first { SIDE } else { 0.0 }, v.measure_text(one.words, t.font_in(.Micro, ui.FACE_SEMIBOLD)) + 14.0)
+    v.row(one.key, ui.Box { w: kit.pt(lead + wide + 5.0), min_w: lead + wide + 5.0, h: .Fill, align: .Center, pad: ui.Insets { left: lead, right: 5.0 } }) { mut v =>
+        let tint = if one.tone is .Some(tone) { t.shade(tone) } else { t.shade(.TextFaint) }
+        let look = ui.Style { bg: .Some(t.laid(tint, 0.12)), border_w: 1.0, border: .Some(t.laid(tint, 0.35)) }
+        let ink = v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_SEMIBOLD), color: .Some(if one.tone is .Some(_) { t.written(tint) } else { t.color(.TextDim) }) })
+        let from = v.scope_id().child("pill").child("press")
+        let go: In = match one.leads {
+            .To(what) => .Peek { what, from }
+            .Takes(question) => .Take { question }
+            .Nowhere => {
+                if one.tone is .None { v.text("words", one.words, ink); if one.tip != "" { kit.tip(mut v, one.tip) }; return }
+                kit.badge(mut v, "words", one.words, kit.BadgeLook { as_: .Pill, tint: .Some(tint), tip: one.tip.clone() }, t)
+                return
+            }
+        }
+        pressed(mut v, "pill", one.tip, one.tip, 0u8, kit.pt(wide), look, t, move go) { mut v => v.text("words", one.words, ink) }
+    }
+}
+
+/// The plan, without what the card at the right says already.
+priv fn draw_page(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
+    let (m, rail): (view data.Mission, Rail) = (row.mission, rail_of(row.mission))
+    let room = std.num.max(std.num.min(s.bench.wide - 2.0 * AROUND, WIDEST), 0.0)
+    v.col("goal", ui.Box { gap: 5.0 }) { mut v =>
+        label(mut v, "label", "GOAL", t)
+        v.text_box("words", m.goal, .Fill, .Hug, t.words(mut v, .Title, .Text))
+        small(mut v, "how", how_it_runs(m), .TextFaint, t)
+        draw_linear(mut v, s, m, room, t)
+    }
+    if m.decisions.len() + m.agent_defaults.len() > 0 { v.col("known", ui.Box { gap: 6.0 }) { mut v =>
+        if m.decisions.len() > 0 { label(mut v, "label", "LOCKED DECISIONS", t) }
+        draw_known(mut v, m, t)
+    } }
+    if rail != .Approve {
+        if m.plan is .Some(plan) && plan != "" { v.text_box("plan", plan, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+        if current(row) is .Some(review) { draw_review(mut v, s, row, review, room, t) }
+        if rail != .Build {
+            draw_scoping(mut v, m, room, t)
+            draw_chain(mut v, row, room, t)
+        }
+    }
+    if row.stages.len() > 0 { draw_stages(mut v, s, row, room, t) }
+    boxed(mut v, "canvas", "No canvas yet", .None, t) { mut v =>
+        v.text_box("title", "No visual blueprint canvas yet", .Fill, .Hug, t.strong(mut v, .Body, .Text))
+        small(mut v, "about", "Ask the mission mate to draw the decisions, the stages and how they connect here.", .TextDim, t)
+        v.row("acts", ui.Box {}) { mut v => draw_canvas_button(mut v, s, m, "Draw blueprint canvas", t) }
+    }
+}
+
+/// What was asked and answered under that number.
+fn draw_decision(mut v: ui.View<In>, m: data.Mission, number: u32, t: kit.Theme) {
+    for one in m.decisions { if one.value.number == number {
+        v.text("label", "D$number · LOCKED DECISION", t.words(mut v, .Micro, .Green))
+        small(mut v, "question", one.value.question, .TextDim, t)
+        v.text_box("answer", one.value.answer, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+    } }
+}
+
+fn draw_assumed(mut v: ui.View<In>, m: data.Mission, t: kit.Theme) {
+    label(mut v, "label", "ASSUMED BY THE MATE · NOT YET DECIDED", t)
+    bullets(mut v, "assumed", m.agent_defaults, .Text, t)
+}
+
+fn draw_details(mut v: ui.View<In>, s: Screen, m: data.Mission, room: f32, t: kit.Theme) {
+    v.text_box("goal", m.goal, .Fill, .Hug, t.words(mut v, .Body, .Text))
+    small(mut v, "how", how_it_runs(m), .TextDim, t)
+    draw_linear(mut v, s, m, room, t)
+    v.row("acts", ui.Box {}) { mut v => draw_canvas_button(mut v, s, m, if s.canvas_of(m) is .Some(_) { "Refresh blueprint" } else { "Draw blueprint canvas" }, t) }
+}

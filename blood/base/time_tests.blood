@@ -1,0 +1,82 @@
+namespace base
+
+test "moments are read and written as the Rust app does" {
+    for same in [
+        "2026-12-07T17:05:54Z", "2026-12-07T17:05:54.746Z", "2024-02-29T12:00:00.100Z", "1969-12-31T23:59:59.001Z",
+        "0000-01-01T00:00:00Z", "9999-12-31T23:59:59.999Z", "1970-01-01T00:00:00Z",
+    ] {
+        let .Some(t) = Moment.parse(same) else { fail std.NotFound {} }
+        assert t.text() == same
+    }
+    let utc: Option<Moment> = Moment.parse("2026-03-01T00:30:00Z")
+    assert utc == Option.Some(Moment { ms: 1_772_325_000_000 })
+    assert Moment.parse("2026-03-01T02:30:00+02:00") == utc
+    assert Moment.parse("2026-02-28T17:30:00-0700") == utc
+    assert Moment.parse("2026-03-01T00:30:00.0009Z") == utc
+    for bad in [
+        "nope", "2026-02-29T00:00:00Z", "2026-13-01T00:00:00Z", "2026-01-01T24:00:00Z", "2026-01-01T00:00:00",
+        "2026-01-01T00:00:00.Z", "2026-01-01T00:00:00+2:00", "2026-01-01T00:00:00Zz",
+    ] {
+        assert Moment.parse(bad).is_none()
+    }
+}
+
+test "dates count from 2001 as Swift's do" {
+    let .Some(start) = Moment.parse("2001-01-01T00:00:00Z") else { fail std.NotFound {} }
+    assert Moment.from_apple_seconds(0.0) == start
+    // Swift's own number is a hair under the millisecond.
+    let .Some(t) = Moment.parse("2026-07-29T03:06:40.746Z") else { fail std.NotFound {} }
+    assert Moment.from_apple_seconds(806_987_200.745_999_9) == t
+    assert Moment.from_apple_seconds(t.apple_seconds()) == t
+    assert Moment.at(std.time.Timestamp { ns: -1 }) == Moment { ms: -1 }
+}
+
+test "a day is ten letters, and one that there is" {
+    let days: Vec<(str, str)> = [
+        ("2026-03-14", "Sat, Mar 14"), ("1970-01-01", "Thu, Jan 1"), ("1969-12-31", "Wed, Dec 31"), ("2024-02-29", "Thu, Feb 29"), ("2026-12-10", "Thu, Dec 10")
+    ]
+    for (day, short) in days {
+        let .Some(noon) = Moment.of_day(day) else { fail std.NotFound {} }
+        assert noon.text() == "${day}T12:00:00Z" && noon.day() == day && noon.short_day() == short
+        // The day ends at midnight.
+        assert noon.plus(Span.minutes(719)).day() == day && noon.plus(Span.hours(12)).day() != day && noon.minus(Span.hours(12)).day() == day
+    }
+    for bad in ["", "2026-3-14", "2026-03-1", "2026-03-014", "2026-02-29", "2026-13-01", "2026-04-31", "2026-03-14T", "2026/03/14", "not a day"] {
+        assert Moment.of_day(bad).is_none()
+    }
+}
+
+test "spans read as people say them" {
+    for (span, short, ago) in [
+        (Span.seconds(-5), "0m", "0s ago"), (Span.seconds(89), "1m", "89s ago"), (Span.seconds(90), "1m", "1m ago"),
+        (Span.minutes(59), "59m", "59m ago"), (Span.minutes(89), "1h", "89m ago"), (Span.minutes(90), "1h", "1h ago"),
+        (Span.hours(23), "23h", "23h ago"), (Span.days(2), "2d", "48h ago"),
+    ] {
+        assert span.compact() == short
+        assert span.ago() == ago
+    }
+    let t = Moment { ms: 5000 }
+    assert t.plus(Span.minutes(1)).since(t) == Span.minutes(1)
+    assert t.minus(Span.seconds(5)) == Moment { ms: 0 }
+}
+
+test "every moment comes back from its text" (seed: u64) {
+    // The years 1 to 9999, a different 200 for each seed.
+    let x: u64 = seed * 7919 + 1
+    for _ in 0..200 {
+        x = (x * 48_271) % 2_147_483_647
+        let t = Moment { ms: -62_135_596_800_000 + (x * 146_917 % 315_537_897_600_000).to_i64() }
+        assert Moment.parse(t.text()) == .Some(t)
+    }
+}
+
+test "a date is named after the user's day, and is late from the day after" {
+    let (Some(now), zone) = (Moment.parse("2026-03-04T18:00:00Z"), Span.hours(-8)) else { fail std.NotFound {} }
+    for (at, says, late) in [
+        ("2026-03-05T07:00:00Z", "Today", false), ("2026-03-05T20:00:00Z", "Tomorrow", false), ("2026-03-03T20:00:00Z", "Yesterday", true), ("2026-03-14T20:00:00Z", "Sat, Mar 14", false)
+        ("2026-03-04T09:00:00Z", "Today", false), ("2026-03-04T07:00:00Z", "Yesterday", true)
+    ] {
+        assert Moment.parse(at) is .Some(due) && due.due_words(now, zone) == says && due.is_late(now, zone) == late
+    }
+    assert noon_in(now.day_in(zone), zone).text() == "2026-03-04T20:00:00Z" && noon_in(-1, Span { ms: 0 }).text() == "1969-12-31T12:00:00Z"
+}

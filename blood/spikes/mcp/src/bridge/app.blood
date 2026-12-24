@@ -1,0 +1,175 @@
+/// The running app: found when it is first needed, waited for while it starts, and found again when it went away.
+namespace mcp.bridge
+
+const HEALTH_S: u64 = 2
+/// A tool may wait on an agent or a CLI for this long.
+const CALL_S: u64 = 280
+const LIST_S: u64 = 15
+
+/// 12 s for the app to come up.
+const LOOKS: u64 = 30
+const LOOK_MS: i64 = 400
+
+const UNAUTHORIZED: u64 = 401
+const UNAVAILABLE: u64 = 503
+
+/// Why there is no answer. The agent reads it.
+pub enum AppError {
+    Config { why: str }
+    NotRunning { file: str }
+    Http { status: u64, text: str }
+    NoContact { port: u16, why: str }
+    Lost { port: u16, why: str }
+}
+
+pub fn AppError.text(e: AppError) -> str {
+    match e {
+        .Config { why } => why.clone(),
+        .NotRunning { file } => "Clawban isn't running: nothing answers for $file. Open Clawban, then try again.",
+        .Http { status, text } => "Clawban returned HTTP $status: $text",
+        .NoContact { port, why } => "Couldn't reach Clawban on port $port: $why",
+        .Lost { port, why } =>
+            "Lost Clawban on port $port before it answered: $why. What was asked may have been done, so check before trying again.",
+    }
+}
+
+/// Waits for a token of a pane that is just starting: at the first contact, and at each call.
+priv fn token_waits() -> Vec<i64> { [150, 200, 250, 300, 400, 500] }
+priv fn call_waits() -> Vec<i64> { [150, 200, 300, 400, 500] }
+
+priv fn rejected() -> AppError {
+    .Http { status: UNAUTHORIZED, text: "Scoped Clawban token was rejected; refusing fallback to mcp.json." }
+}
+
+/// How the app at an address is.
+@derive(Copy, Eq)
+enum Health {
+    Fine
+    /// The token's pane is just starting.
+    NotYet
+    Rejected
+    NoAnswer
+}
+
+pub struct App {
+    finder: Finder
+    /// How often to look for an app that isn't there yet.
+    looks: u64
+    known: Option<Address>
+}
+
+pub fn App.new(move finder: Finder) -> App { App { finder: finder, looks: LOOKS, known: .None } }
+
+priv fn ask_at(at: Address, request: Request) -> std.json.Value
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError } {
+    let reply: Reply = send(at, request) catch {
+        Unreached { why, was_sent } => {
+            // Asking for something once more does no harm. Doing something once more may.
+            if !was_sent || request.body.is_none() { fail .NoContact { port: at.port, why: why } }
+            fail .Lost { port: at.port, why: why }
+        },
+    }
+    let said: Option<std.json.Value> = mcp.parsed(reply.body)
+    if reply.status == 200 && said is .Some(answer) { return answer.clone() }
+    let error: Option<str> = if said is .Some(answer) { mcp.str_at(answer, "error") } else { .None }
+    fail .Http { status: reply.status, text: error ?? std.text.from_utf8_lossy(reply.body) }
+}
+
+priv fn health(at: Address) -> Health needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    try {
+        let _ = ask_at(at, Request { path: "/health", seconds: HEALTH_S })?
+        .Fine
+    } catch {
+        AppError.Http { status, .. } => if status == UNAVAILABLE { .NotYet } else if status == UNAUTHORIZED { .Rejected } else { .NoAnswer },
+        AppError.Config { .. } | AppError.NotRunning { .. } | AppError.NoContact { .. } | AppError.Lost { .. } => .NoAnswer,
+    }
+}
+
+/// The app as its file has it now, if it answers. A caller with a token of its own hears why it doesn't.
+priv fn App.look(app: App) -> Option<Address>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError } {
+    let found: Option<Address> = app.finder.find() catch { ConfigError { why } => fail .Config { why: why } }
+    let .Some(at) = found else { return .None }
+    match health(at) {
+        .Fine => .Some(at),
+        .NotYet => {
+            if app.finder.is_scoped() {
+                wait_for_token(at)?
+                .Some(at)
+            } else { .None }
+        },
+        .Rejected => if app.finder.is_scoped() { fail rejected() } else { .None },
+        .NoAnswer => .None,
+    }
+}
+
+priv fn wait_for_token(at: Address) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError } {
+    for ms in token_waits() {
+        std.sys.Clock.sleep(std.time.millis(ms))
+        match health(at) {
+            .Fine => return,
+            .NotYet => {},
+            .Rejected => fail rejected(),
+            .NoAnswer => fail .NoContact { port: at.port, why: "it went away while the agent's token was being made" },
+        }
+    }
+    fail .Http { status: UNAVAILABLE, text: "Scoped agent token stayed pending after bounded retry." }
+}
+
+/// The app, waited for when it isn't there yet. The Rust bridge waits like this only after opening the installed app,
+/// which this trial leaves out.
+priv fn App.connect(app: App) -> Address
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError } {
+    let left: u64 = app.looks
+    loop {
+        if app.look()? is .Some(at) { return at }
+        if left == 0 { fail .NotRunning { file: app.finder.file.clone() } }
+        left -= 1
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+}
+
+priv fn App.try_once(app: App, at: Address, request: Request) -> std.json.Value
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError } {
+    if app.finder.is_scoped() {
+        for ms in call_waits() {
+            let answer: std.Result<std.json.Value, AppError> = try ask_at(at, request)
+            if !(answer is .Err(AppError.Http { status: 503, .. })) { return move answer? }
+            std.sys.Clock.sleep(std.time.millis(ms))
+        }
+    }
+    ask_at(at, request)?
+}
+
+/// Asks the app. One that restarted since the last time is found again.
+pub fn App.ask(mut app: App, request: Request) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError } {
+    let known: Option<Address> = std.mem.replace(mut app.known, .None)
+    if move known is .Some(at) {
+        let answer: std.Result<std.json.Value, AppError> = try app.try_once(at, request)
+        let is_stale: bool = match answer {
+            .Err(AppError.NoContact { .. }) => true,
+            .Err(AppError.Http { status, .. }) => status == UNAUTHORIZED && !app.finder.is_scoped(),
+            _ => false,
+        }
+        let is_lost: bool = answer is .Err(AppError.Lost { .. })
+        if !is_stale {
+            if !is_lost { app.known = .Some(at) }
+            return move answer?
+        }
+    }
+    let at: Address = app.connect()?
+    let answer: std.Result<std.json.Value, AppError> = try app.try_once(at, request)
+    app.known = .Some(at)
+    move answer?
+}
+
+pub fn App.tools(mut app: App) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError } {
+    app.ask(Request { path: "/tools", seconds: LIST_S })?
+}
+
+pub fn App.call(mut app: App, body: str) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { AppError } {
+    app.ask(Request { path: "/call", body: .Some(body.clone()), seconds: CALL_S })?
+}

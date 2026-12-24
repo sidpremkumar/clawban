@@ -1,0 +1,70 @@
+/// What waited in boards that this Clawban didn't save last, an older one's or a backup, each with the user's word on it, and where the copy of its files is. The section is there only
+/// while there is something to say.
+namespace screens.settings
+
+pub const OLDER: str = "older"
+
+/// The engine's page of it. While Settings is open, the section comes and goes with it.
+pub fn Screen.show_before(mut s: Screen, page: data.BeforePage) {
+    let was = s.before.has_words()
+    s.before = page.clone()
+    if was != s.before.has_words() && s.page == "system" { s.open("system", "") }
+}
+
+priv fn data.BeforePage.has_words(p: data.BeforePage) -> bool { p.copy.is_some() || p.rows.len() > 0 }
+
+/// The window's sections, with this one before the others.
+fn Screen.sections(s: Screen) -> Vec<tables.Section> {
+    let all: Vec<tables.Section> = []
+    if s.before.has_words() {
+        all.push(tables.Section {
+            id: OLDER, page: "system", title: "From Before", icon: "clock.arrow.circlepath"
+            blurb: "What still waits, and the copy of your files", words: "old before copy backup back messages missions waiting"
+        })
+    }
+    all.append_move(tables.sections())
+    all
+}
+
+/// In tenths, rounded up, so that nothing is said to be empty.
+priv fn size_words(bytes: u64) -> str {
+    let (unit, name): (u64, str) = if bytes >= 1_000_000_000 { (1_000_000_000, "GB") } else if bytes >= 1_000_000 { (1_000_000, "MB") } else { (1_000, "KB") }
+    let tenths = (bytes * 10 + unit - 1) / unit
+    "${tenths / 10}.${tenths % 10} $name"
+}
+
+const HELD: str = "Clawban sends and starts none of this by itself: it waits until you say so. Some of it may have been sent or started before."
+const COPIED: str = "The keys and sign-ins that Clawban keeps are not in the copy. What you and your agents wrote is, as it was written. Clawban never deletes or replaces the copy; you can."
+
+fn draw_older(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.before.rows.len() > 0 { v.text("held", HELD, t.words(mut v, .Meta, .TextDim)) }
+    for i in 0..s.before.rows.len() {
+        v.col("row-$i", ui.Box { gap: 6.0 }) { mut v =>
+            match s.before.rows[i] {
+                .Letter { id, to, text, since } => {
+                    v.text("title", "For the $to, ${since.short_day()}", t.strong(mut v, .Body, .Text))
+                    v.text("words", text, t.words(mut v, .Meta, .TextDim))
+                    v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+                        kit.button(mut v, "send", "Send Now", kit.ButtonLook {}, t, .Before { act: .Send(id.clone()) })
+                        kit.button(mut v, "drop", "Don't Send", kit.ButtonLook {}, t, .Before { act: .Drop(id.clone()) })
+                    }
+                }
+                .Mission { mission, title, board } => {
+                    v.text("title", "Mission \"$title\" on $board", t.strong(mut v, .Body, .Text))
+                    v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "go", "Continue", kit.ButtonLook {}, t, .Before { act: .Go(mission) }) }
+                }
+                .Linear { cards, missions } => {
+                    let parts: Vec<str> = ["$n $one${if n == 1 { "" } else { "s" }}" for (n, one) in [(cards, "card"), (missions, "mission")] if n > 0]
+                    v.text("title", "${std.text.join(parts, " and ")} ${if cards + missions == 1 { "has" } else { "have" }} changes that Linear may not have", t.strong(mut v, .Body, .Text))
+                    v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "linear", "Send to Linear", kit.ButtonLook {}, t, .Before { act: .ToLinear }) }
+                }
+            }
+        }
+        kit.rule(mut v, "under-$i", t)
+    }
+    let .Some(copy) = s.before.copy else { return }
+    v.text("copy", "Copy of your files as they were before, ${copy.at.short_day()}, ${size_words(copy.bytes)}", t.strong(mut v, .Body, .Text))
+    v.text("path", copy.path, t.words(mut v, .Meta, .TextDim))
+    v.text("keys", COPIED, t.words(mut v, .Meta, .TextDim))
+    v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "copy-path", "Copy Its Path", kit.ButtonLook {}, t, .Copy { text: copy.path.clone() }) }
+}

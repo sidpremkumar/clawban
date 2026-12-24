@@ -1,0 +1,31 @@
+namespace kit
+
+test "a page has the look's colours, and one that only reads has no script but the one for its text" {
+    for (look, scheme) in [(Look.Dark, "dark"), (.Light, "light")] {
+        let p = Palette.plain(look)
+        let page = themed_page("<p>x</p>", p)
+        assert page.contains(":root{color-scheme:$scheme;") && page.contains("--accent:${p.shade(.Accent).css()};") && page.ends_with("</script><p>x</p>")
+        assert page.contains(".card{background:var(--panel);") && page.contains(".kpi{background:var(--panel);") && page.contains(".badge{") && page.contains("tabular-nums")
+        assert page.contains("var PAL=['${p.shade(.Blue).css()}','${p.shade(.Green).css()}'") && !page.contains("PALETTE") && !page.contains("{{")
+        for name in ["board:", "onBoard:", "query:", "live:", "open:", "fmt:", "skeleton:", "cb.chart.line=", "cb.chart.bar=", "cb.chart.donut=", "cb.diagram="] { assert page.contains(name) }
+        let read = themed_page("<p>x</p>", p, true)
+        assert read.contains(READABLE) && page.contains(READABLE) && !read.contains("clawban=") && read.contains("max-width:none") && read.contains("--asks:none") && !page.contains("--asks:none") && read.split("<script>").len() == 2
+    }
+    // No colour of one look is written into the scripts.
+    assert ![RUNTIME, DIAGRAM].any({ script => script.contains("rgba(255,255,255") || script.contains("#1D1D22") })
+    assert series(Palette.plain(.Dark)) != series(Palette.plain(.Light))
+}
+
+test "CSS has a colour in hex when it is opaque, and with its opacity when it isn't" {
+    assert rgb(0.98, 0.72, 0.22).css() == "#FAB838"
+    let cases: Vec<(f64, str)> = [(0.07, "0.07"), (0.9, "0.9"), (0.12345, "0.123"), (0.0, "0")]
+    for (a, says) in cases { assert white(a).css() == "rgba(255,255,255,$says)" }
+}
+
+test "a quote names its page, what the part says or is, and where" {
+    let cases: [(str, str, str, str); 4] = [
+        ("p", "p.nk-sticky", "WAL cap\nstays at 4 GB", ": \"WAL cap stays at 4 GB\" (`p.nk-sticky`)"), ("svg", "div > svg", "", ": a <svg> (`div > svg`)")
+        ("", "a`b", "", " (`a'b`)"), ("p", "", "y", ": \"y\"")
+    ]
+    for (tag, at, words, says) in cases { assert page_quote("the page above", WebPart { tag: tag.clone(), at: at.clone(), words: words.clone() }) == "> On the page above$says" }
+}

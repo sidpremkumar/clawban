@@ -1,0 +1,24 @@
+/// The pages that `show_board` makes, as files the user's browser can open. They have what is on the boards, so they are for the user
+/// alone, and they don't stay.
+namespace mcp
+
+/// Beside `mcp.json`.
+const PAGES: str = "pages"
+/// Every page of ours begins so, and nothing else goes.
+const OURS: str = "board-"
+const ENDING: str = ".html"
+const A_DAY_NS: i64 = 86_400_000_000_000
+
+/// Writes a page, takes away those older than a day, and gives the path of the new one. Nobody can guess its name.
+pub fn write_page(home: str, html: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { data.Refused } {
+    let name: std.Uuid = std.Uuid.v4() ?? fail data.Refused { why: "macOS gave no random numbers for the page's name." }
+    try {
+        let path: str = std.path.join(home, PAGES)
+        let folder: files.Folder = files.Folder.open(path)?.unlinked()?
+        folder.save("$OURS${name.text()}$ENDING", std.bytes.of_str(html), .Ordered)?
+        let before: std.time.Timestamp = std.time.Timestamp { ns: std.sys.Clock.wall().ns - A_DAY_NS }
+        // An old one that stays does no harm to the new one.
+        let _ = (try folder.remove_older(ENDING, before, OURS)).is_ok()
+        std.path.join(path, "$OURS${name.text()}$ENDING")
+    } catch { e => fail data.Refused { why: "The page can't be saved. ${e.text()}" } }
+}

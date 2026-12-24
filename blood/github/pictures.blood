@@ -1,0 +1,88 @@
+/// Puts a picture on a pull request. GitHub has no way to do that but its web editor, so the picture is committed to a branch that
+/// shares no history with the code and holds nothing but pictures, and the pull request links to it. Whoever can see the repository
+/// sees it, a private one too.
+namespace github
+
+const ASSETS: str = "clawban-assets"
+const MOST_PNG: u64 = 8_000_000
+/// Starts the pictures in a description, so that a later one goes under the same heading.
+const MARKER: str = "<!-- clawban-images -->"
+const README: str = "Pictures Clawban attached to pull requests. Nothing here is source code."
+
+/// Nothing is sent when it is too large, and nothing links to a picture that wasn't stored.
+fn post(held: Shared<std.sync.Mutex<Held>>, pull: str, picture: outside.Picture, in_text: bool) -> str needs { outside.Programs, outside.Hashes, std.sys.Clock } fails { outside.Failed } {
+    let id = named_pull(pull)?
+    let size = picture.png.len()
+    if size > MOST_PNG { fail refused("The picture is ${size / 1_000_000} MB, and GitHub takes ${MOST_PNG / 1_000_000} MB here. Use a smaller `scale`, `width` or `selector`.") }
+    ensure_branch(held, id.repo)?
+    let path = path_of(id.number, picture.name, outside.Hashes.sha256(picture.png))
+    let stored = try send(held, "PUT", "repos/${id.repo.text()}/contents/$path", object([("message", quoted("Image for #${id.number}")), ("content", quoted(std.enc.base64_str(picture.png[..], .Standard))), ("branch", quoted(ASSETS))]))
+    // The path has the picture's hash in it, so what is there already is the same picture.
+    if stored is .Err(why) { if !why.quoted.contains("\"sha\" wasn't supplied") && !why.quoted.contains("already exists") { fail during("storing the picture", why) } }
+    let shown = markdown("https://github.com/${id.repo.text()}/blob/$ASSETS/$path?raw=true", picture)
+    if !in_text {
+        let went = try comment(held, id, shown)
+        if went is .Err(why) { fail during("adding the comment", why) }
+        return shown
+    }
+    let read = try printed(held, gh(["pr", "view", id.url(), "--json", "body"], true, REVIEWING_MS))
+    if read is .Err(why) { fail during("reading the description", why) }
+    let was = json.text_in(json.parsed(read?), "body") ?? fail during("reading the description", unreadable())
+    let went = try printed(held, gh(["pr", "edit", id.url(), "--body-file", "-"], false, REVIEWING_MS, with_block(shown, was)))
+    if went is .Err(why) { fail during("updating the description", why) }
+    shown
+}
+
+/// Says at which step it failed, unless it is about `gh` as a whole.
+priv fn during(doing: str, why: outside.Failed) -> outside.Failed {
+    if why.fault is .NotReady || why.fault is .Busy { .. } || why.fault is .DryRun { return why.clone() }
+    outside.Failed { why: "It failed while $doing. ${why.why}", ..why.clone() }
+}
+
+/// Makes the branch in a repository that has none, with one commit that holds a README.
+priv fn ensure_branch(held: Shared<std.sync.Mutex<Held>>, repo: Repo) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let there = try printed(held, gh(["api", "repos/${repo.text()}/git/ref/heads/$ASSETS", "--silent"], true, REVIEWING_MS))
+    let .Err(why) = there else { return }
+    if !(why.fault is .NotFound) { fail during("checking the $ASSETS branch", why) }
+    let made = try make_branch(held, repo)
+    // Somebody else may have made it since.
+    if made is .Err(why) { if !why.quoted.contains("already exists") { fail during("creating the $ASSETS branch", why) } }
+}
+
+priv fn make_branch(held: Shared<std.sync.Mutex<Held>>, repo: Repo) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let git = "repos/${repo.text()}/git"
+    let readme = object([("path", quoted("README.md")), ("mode", quoted("100644")), ("type", quoted("blob")), ("content", quoted(README))])
+    let tree = made(send(held, "POST", "$git/trees", object([("tree", list([readme]))]))?)?
+    // No parents, so the branch has no code, and no workflow runs on it.
+    let commit = made(send(held, "POST", "$git/commits", object([("message", quoted("Start the Clawban image branch")), ("tree", quoted(tree)), ("parents", "[]")]))?)?
+    let _ = send(held, "POST", "$git/refs", object([("ref", quoted("refs/heads/$ASSETS")), ("sha", quoted(commit))]))?
+}
+
+priv fn made(answer: str) -> str fails { outside.Failed } { json.text_in(json.parsed(answer), "sha") ?? fail unreadable() }
+
+/// A folder for each pull request, and a name with the start of the picture's hash: the same picture is stored once, and a new one
+/// never replaces the old one.
+fn path_of(number: u64, name: str, hash: Vec<u8>) -> str {
+    let slug = ""
+    let count: u64 = 0
+    for c in std.text.lower(name).chars() {
+        if count == 40 { break }
+        count += 1
+        if std.text.is_alphanumeric(c) { slug.push_char(c) } else if !slug.is_empty() && !slug.ends_with("-") { slug.push("-") }
+    }
+    let slug = slug.strip_suffix("-") ?? slug
+    "pr-$number/${if slug.is_empty() { "image" } else { slug }}-${std.enc.hex_str(hash[..4])}.png"
+}
+
+fn markdown(url: str, picture: outside.Picture) -> str {
+    let image = "!${base.link_to(picture.alt, url)}"
+    let caption = (picture.caption.clone() ?? "").trim()
+    if caption.is_empty() { image } else { "$caption\n\n$image" }
+}
+
+/// A description with `block` at its end, under the heading that an earlier picture made or a new one.
+fn with_block(block: str, body: str) -> str {
+    let was = body.trim()
+    if was.contains(MARKER) { return "$was\n\n$block\n" }
+    "$was${if was.is_empty() { "" } else { "\n\n" }}$MARKER\n## Images\n\n$block\n"
+}

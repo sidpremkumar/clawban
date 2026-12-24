@@ -1,0 +1,288 @@
+/// The tools that make a board and set it up. All that a call says is looked at before anything is made.
+namespace mcp.tools
+
+/// The project of T3 Code that `text` means: by its id, its title or its folder.
+fn Call.t3_project(call: Call, text: str) -> data.Named needs { data.Engine } fails { data.Refused, data.Gone } {
+    let all: Vec<data.Named> = choices(.Projects)?
+    let folder: str = call.in_home(text)
+    all.find({ p => p.id == text }) ?? all.find({ p => is_same(p.name, text) || call.in_home(p.more) == folder }) ?? {
+        fail refused("No T3 Code project \"$text\". Projects: ${if all.is_empty() { "none" } else { listed(["${p.name} (${p.id})" for p in all]) }}.")
+    }
+}
+
+/// With the user's own folder for a `~/` at the start.
+fn Call.in_home(call: Call, path: str) -> str { if path.starts_with("~/") { "${call.home}${path[1..]}" } else { path.clone() } }
+
+/// The board's models after what `models` says. One that is set to nothing goes back to the settings.
+priv fn Call.models(call: Call, now: data.ByRole<data.T3Model>) -> Option<data.ByRole<data.T3Model>> needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Some(asked) = call.record("models")? else { return .None }
+    if asked.args is .Object { keys, .. } { for i in 0..keys.len() { let key: str = keys[i].clone();  if !(key is "all" | "captain" | "mate" | "minion" | "agent") { fail refused("Unknown key \"$key\" in `models`. Use mate (the captain), minion, agent or all.") } } }
+    let models: data.ByRole<data.T3Model> = now.clone()
+    // "mate" is the captain, and counts when both are there.
+    for key in ["all", if asked.args.get_view("mate").is_some() { "mate" } else { "captain" }, "minion", "agent"] {
+        let .Some(said) = asked.args.get_view(key) else { continue }
+        let model: Option<json.Kept<data.T3Model>> = .None
+        if said.is_object() {
+            let apart: Call = call.with(said.to_owned())
+            model = .Some(json.keep(t3_model(apart.words("model")? ?? { fail refused("models.$key object requires `model`.") }, apart.words("provider")?)?))
+        } else if !(said is .Null) {
+            let name: str = (said.as_str() ?? { fail refused("models.$key: a model must be a string (\"provider/model\" or model name), {\"provider\", \"model\"}, or empty string.") }).trim()
+            if !name.is_empty() { model = .Some(json.keep(t3_model(name, .None)?)) }
+        }
+        if key is "all" | "mate" | "captain" { models.captain = model.clone() }
+        if key is "all" | "minion" { models.minion = model.clone() }
+        if key is "all" | "agent" { models.agent = model.clone() }
+    }
+    .Some(models)
+}
+
+/// The command line and model for a session in Rex: what the caller names, else what is usual there.
+fn Call.rex_choice(call: Call, usual: data.RexChoice) -> data.RexChoice fails { data.Refused } {
+    let choice: data.RexChoice = usual.clone()
+    if call.words("cli")? is .Some(cli) {
+        choice.cli = match std.text.lower(cli) { "claude" => .Claude, "codex" => .Codex, "agy" => .Agy, _ => fail refused("Unknown `cli` \"$cli\". Use claude, codex, or agy.") }
+    }
+    if call.text("model")? is .Some(model) && !model.trim().is_empty() {
+        if !base.is_model(model) { fail refused("Invalid model slug \"$model\". Allowed: letters, digits, ., _, :, /, - (1–80 chars, starting with alphanumeric).") }
+        choice.model = .Some(model)
+    }
+    choice
+}
+
+/// The repo a new board's agents work in, when they are to run in Rex.
+priv fn Call.rex_place(call: Call) -> Option<data.RexWorkspace> needs { data.Engine } fails { data.Refused, data.Gone } {
+    let runtime: str = std.text.lower(call.words("runtime")? ?? "")
+    if !(runtime is "" | "t3" | "rex") { fail refused("`runtime` must be \"t3\" or \"rex\".") }
+    let repo: Option<str> = call.words("repo")?
+    if runtime != "rex" && repo.is_none() { return .None }
+    let rex: data.SettingsRex = settings()?.rex.value
+    if !rex.enabled { fail refused(REX_IS_OFF) }
+    let named: str = repo ?? { fail refused("`runtime: \"rex\"` requires `repo` (a registered local repository; see clawban_list_repos).") }
+    let folder: str = call.in_home(named)
+    let found: data.LocalRepo = [r.value.clone() for r in rex.local_repos].find({ r => r.path == folder || is_same(r.title, named) }) ?? {
+        let all: str = if rex.local_repos.is_empty() { "" } else { " Registered: ${listed(["${r.value.title} (${r.value.path})" for r in rex.local_repos])}." }
+        fail refused("Repository \"$named\" is not registered in Clawban. Register repos in Settings → Rex Runtime first.$all")
+    }
+    let base_branch: str = call.words("base_branch")? ?? found.default_branch
+    if !base.is_branch_name(base_branch) { fail refused("Invalid `base_branch` \"$base_branch\".") }
+    let place: data.RexWorkspace = data.RexWorkspace { repo_path: found.path, repo_title: found.title, base_branch, use_clove: found.uses_clove }
+    let choice: data.RexChoice = call.rex_choice(data.RexChoice { cli: rex.default_cli.value.card })?
+    if call.words("cli")?.is_some() || call.words("model")?.is_some() {
+        let one: Option<json.Kept<data.RexChoice>> = .Some(json.keep(choice))
+        place.models = .Some(json.keep(data.ByRole<data.RexChoice> { agent: one.clone(), captain: one.clone(), minion: one }))
+    }
+    .Some(place)
+}
+const REX_IS_OFF: str = "Rex runtime is not enabled. Enable Rex Runtime in Clawban Settings first."
+
+/// The emoji `text` starts with, whole: with its skin tone and what is joined to it.
+priv fn emoji(text: str) -> data.BoardIcon fails { data.Refused } {
+    let all: Vec<std.text.Char> = [c for c in text.trim().chars()]
+    if all.is_empty() || !is_emoji(all[0]) { fail refused("\"$text\" isn't an emoji. Pass the emoji character itself (e.g. 🚀), not a :shortcode:.") }
+    let is_flag: fn(u32) -> bool = { c => c >= 0x1F1E6 && c <= 0x1F1FF }
+    let end: u64 = if all.len() > 1 && is_flag(all[0]) && is_flag(all[1]) { 2 } else { 1 }
+    while end < all.len() {
+        let c: u32 = all[end]
+        if c == 0x200D { end = std.num.min<u64>(end + 2, all.len()) } else if c == 0xFE0F || c == 0x20E3 || (c >= 0x1F3FB && c <= 0x1F3FF) || (c >= 0xE0020 && c <= 0xE007F) { end += 1 } else { break }
+    }
+    let out: str = ""
+    for i in 0..end { std.text.push_char(mut out, all[i]) }
+    data.BoardIcon { emoji: .Some(out) }
+}
+
+/// The blocks emoji are in. A few other signs in them pass too.
+priv fn is_emoji(c: u32) -> bool {
+    for (from, to) in [
+        (0xA9u32, 0xA9u32), (0xAE, 0xAE), (0x203C, 0x203C), (0x2049, 0x2049), (0x2122, 0x2122), (0x2139, 0x2139), (0x2194, 0x2199), (0x21A9, 0x21AA), (0x231A, 0x231B), (0x2328, 0x2328)
+        (0x23CF, 0x23CF), (0x23E9, 0x23FA), (0x24C2, 0x24C2), (0x25AA, 0x25AB), (0x25B6, 0x25B6), (0x25C0, 0x25C0), (0x25FB, 0x25FE), (0x2600, 0x27BF), (0x2934, 0x2935), (0x2B05, 0x2B07)
+        (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x3030, 0x3030), (0x303D, 0x303D), (0x3297, 0x3297), (0x3299, 0x3299), (0x1F000, 0x1FAFF)
+    ] { if c >= from && c <= to { return true } }
+    false
+}
+
+priv fn web_picture(address: str) -> data.BoardEdit fails { data.Refused } {
+    if !data.is_web(address) { fail refused("The image's address must be an https URL.") }
+    .IconFrom { path: address.clone() }
+}
+
+/// The team a new board follows, limited to one project if one is named, and its columns.
+priv fn Call.linear(call: Call) -> (data.LinearLink, Vec<data.ColumnDraft>) needs { data.Engine } fails { data.Refused, data.Gone } {
+    let team: data.Named = call.linear_team("linear_team")?
+    let link: data.LinearLink = data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: team.id.clone() }, team_key: team.more.clone(), team_name: team.name.clone() }
+    if call.record("create_linear_project")?.is_none() && call.words("linear_project_id")? is .Some(wanted) {
+        let all: Vec<data.Named> = choices(.LinearProjects { team: .Some(team.id.clone()) })?
+        let project: data.Named = all.find({ p => p.id == wanted || is_same(p.name, wanted) }) ?? { fail refused("No project \"$wanted\" in team ${team.name}. See clawban_list_linear_projects.") }
+        link.project_id = .Some(base.TextId<base.of.LinearProject> { text: project.id })
+        link.project_name = .Some(project.name)
+    }
+    (link, [data.ColumnDraft { id: .None, name: state.name.clone(), role: state.column_role() } for state in choices(.LinearStates { team: team.id })?])
+}
+
+priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let name: str = call.needed("name")?
+    let kind: str = std.text.lower(call.words("kind")? ?? "personal")
+    if !(kind is "personal" | "linear") { fail refused("kind must be \"personal\" or \"linear\".") }
+    let (sign, picture): (Option<str>, Option<str>) = (call.words("icon_emoji")?, call.words("icon_image_url")?)
+    if sign.is_some() && picture.is_some() { fail refused("Pass icon_emoji or icon_image_url, not both.") }
+    let edits: Vec<data.BoardEdit> = []
+    if sign is .Some(text) { edits.push(.Icon(.Some(emoji(text)?))) }
+    if picture is .Some(address) { edits.push(web_picture(address)?) }
+    if call.models(data.ByRole<data.T3Model> {})? is .Some(models) { edits.push(.Models(.Some(models))) }
+    let (moves, to_review): (bool, Option<bool>) = (call.flag("auto_move_cards")? ?? true, yes(call.flag("move_to_review_on_finish")? ?? false))
+    let rex: Option<data.RexWorkspace> = call.rex_place()?
+    let has_place: bool = rex.is_some() || call.words("t3_project")?.is_some()
+    if rex.clone() is .Some(place) { edits.push(.Rex(.Some(data.RexWorkspace { auto_move_cards: moves, move_to_review_on_finish: to_review, ..place }))) } else if call.words("t3_project")? is .Some(text) {
+        edits.push(.T3(.Some(data.T3Workspace { auto_move_cards: moves, move_to_review_on_finish: to_review, base_branch: call.words("base_branch")? ?? "main", ..place_in(call.t3_project(text)?) })))
+    }
+    let starts: bool = call.flag("start_mate")? ?? false
+    if starts && !has_place { fail refused("`start_mate: true` requires `t3_project`.") }
+    if call.text("mate_instructions")? is .Some(text) { edits.push(.CaptainInstructions(.Some(text))) }
+    if call.texts("pr_labels")? is .Some(labels) { edits.push(.PrLabels(data.tidy_labels(labels))) }
+    let seats: bool = !starts && (call.flag("make_me_mate")? ?? true)
+    let given: Option<str> = call.words("mate_thread_id")?
+    // On a Rex board a new session takes the seat, so the calling thread can't.
+    let captain: Option<str> = if !seats { .None } else if given.is_some() { given } else if rex.is_none() && call.thread is .Some(own) { .Some(own.text.clone()) } else { .None }
+    let (columns, project): (Vec<data.ColumnDraft>, Option<data.NewProject>) = ([], .None)
+    if kind == "linear" {
+        if call.record("create_linear_project")? is .Some(new) {
+            project = .Some(data.NewProject { name: new.words("name")? ?? { fail refused("create_linear_project needs a `name`.") }, text: new.words("description")? })
+        }
+        let (link, states): (data.LinearLink, Vec<data.ColumnDraft>) = call.linear()?
+        edits.push(.Linear(.Some(link)))
+        columns = states
+    }
+
+    let command: data.BoardCommand = if project.clone() is .Some(new) { .CreateForProject { project: new, name: name.clone(), columns, edits } } else { .Create { name: name.clone(), columns, edits } }
+    let answer: data.Answer = call.act("create", .Board(command))?
+    // Without the project the board would mirror the whole team.
+    if project.clone() is .Some(new) && is_dry(answer) { return Said { words: dry("the Linear project \"${new.name}\" and the board \"$name\" for it would have been made") } }
+    let .Some(.Board(id)) = answer.made.get_cloned(0) else {
+        return Said { words: "Clawban is still making the board \"$name\", and nobody was made its captain. Look with clawban_list_boards in a moment, and don't create it again." }
+    }
+    let lines: Vec<str> = ["Created board \"$name\" (${if kind == "linear" { "Linear" } else { "personal" }}). ${open_in_clawban(board_link(id))}"]
+    if project is .Some(new) { lines.push("Created Linear project \"${new.name}\".") }
+    for note in answer.notes { lines.push(note.clone()) }
+    // The board is there by now, so what goes wrong is told along with it.
+    if captain is .Some(thread) {
+        let (why, _) = call.tries("captain", .Crew(.Seat { board: id, seat: .Captain, thread: .Some(base.TextId<base.of.Thread> { text: thread.clone() }) }))?
+        lines.push(if why.is_empty() { "Captain thread: $thread." } else { "The captain wasn't set: $why" })
+    } else if seats { lines.push(if rex.is_some() { "No captain set: on a Rex board a new session takes the seat. Use clawban_start_mate." } else { "No captain set: the calling thread's id is unknown. Use clawban_set_mate with a thread_id." }) }
+    if !has_place { lines.push("No T3 project linked, so agents can't be started on its cards yet.") }
+    if kind == "linear" { lines.push("Its cards come with the first Linear sync, in a few seconds.") }
+    if starts { lines.push(call.start_crew(board_page(id)?.board)?) }
+    said(std.text.join(lines, "\n"), board_info(board_page(id)?))?
+}
+
+/// Why it was refused, "" when it wasn't, and whether it was a dry run.
+priv fn Call.tries(call: Call, word: str, command: data.Command) -> (str, bool) needs { data.Engine } fails { data.Gone } {
+    let answer: data.Answer = call.act(word, command) catch { data.Refused { why, quoted, may_have_happened } => return (call.in_words(data.Refused { why, quoted, may_have_happened }), false), data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    ("", is_dry(answer))
+}
+
+/// Asks for whoever is missing, and says what came of it.
+fn Call.start_crew(call: Call, board: data.Board) -> str needs { data.Engine } fails { data.Gone } {
+    let how: data.Start = data.Start {}
+    let needs_captain: bool = board.captain.is_none()
+    if needs_captain {
+        let (captain, only_dry) = call.tries("start captain", .Crew(.Start { board: board.id, seat: .Captain, how: how.clone() }))?
+        if !captain.is_empty() { return "The captain didn't start: $captain" }
+        if board.minion.is_some() { return if only_dry { dry("a captain would have been started") } else { "A captain is starting." } }
+    }
+    let (minion, only_dry) = call.tries("start minion", .Crew(.Start { board: board.id, seat: .Minion, how }))?
+    if only_dry { return dry(if needs_captain { "a captain and a minion would have been started" } else { "a minion would have been started" }) }
+    let said: str = if needs_captain { "A captain is starting." } else { "" }
+    if !minion.is_empty() { return "$said The minion didn't start: $minion".trim() }
+    if needs_captain { "A captain and a minion are starting." } else { "A minion is starting." }
+}
+
+priv fn place_in(project: data.Named) -> data.T3Workspace {
+    data.T3Workspace { project_id: base.TextId<base.of.Project> { text: project.id.clone() }, project_title: project.name.clone(), workspace_root: project.more.clone() }
+}
+
+priv fn update_board(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.board_or_own()?.board
+    let (changed, edits): (Vec<str>, Vec<data.BoardEdit>) = ([], [])
+    if call.text("name")?.is_some() {
+        edits.push(.Name(call.words("name")? ?? { fail refused("`name` can't be empty.") }))
+        changed.push("name")
+    }
+    let old: Option<data.T3Workspace> = if board.t3 is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+    let t3: Option<data.T3Workspace> = old.clone()
+    let branch: Option<str> = call.words("base_branch")?
+    if call.words("t3_project")? is .Some(text) {
+        let new: data.T3Workspace = place_in(call.t3_project(text)?)
+        // Another project keeps the board's settings, as they are about the board.
+        t3 = .Some(if old is .Some(before) {
+            data.T3Workspace { project_id: new.project_id, project_title: new.project_title, workspace_root: new.workspace_root, base_branch: branch ?? before.base_branch, ..before.clone() }
+        } else { data.T3Workspace { base_branch: branch ?? usual_branch(new.workspace_root)?, ..new.clone() } })
+        changed.push("t3_project")
+    } else if branch is .Some(name) { t3 = .Some(data.T3Workspace { base_branch: name, ..linked_to(t3, "base_branch")? }); changed.push("base_branch") }
+    if call.flag("auto_move_cards")? is .Some(on) { t3 = .Some(data.T3Workspace { auto_move_cards: on, ..linked_to(t3, "auto_move_cards")? }); changed.push("auto_move_cards") }
+    if call.flag("move_to_review_on_finish")? is .Some(on) { t3 = .Some(data.T3Workspace { move_to_review_on_finish: yes(on), ..linked_to(t3, "move_to_review_on_finish")? }); changed.push("move_to_review_on_finish") }
+    if t3 != old { edits.push(.T3(t3)) }
+    if call.models(if board.models is .Some(kept) { kept.value.clone() } else { data.ByRole<data.T3Model> {} })? is .Some(models) {
+        edits.push(.Models(if models.agent.is_none() && models.captain.is_none() && models.minion.is_none() { .None } else { .Some(models) }))
+        changed.push("models")
+    }
+    // A `null` clears them too.
+    if call.args.get_view("mate_instructions").is_some() { edits.push(.CaptainInstructions(call.text("mate_instructions")?)); changed.push("mate_instructions") }
+    if call.flag("notify_mate")? is .Some(on) { edits.push(.NotifyCaptain(on)); changed.push("notify_mate") }
+    if call.flag("auto_settle_on_done")? is .Some(on) { edits.push(.AutoSettleOnDone(on)); changed.push("auto_settle_on_done") }
+    if changed.is_empty() { fail refused("No fields to update.") }
+    // Both go whole, so not over what the user set since it was read.
+    if edits.any({ edit => edit is .T3(_) | .Models(_) }) {
+        let whole: Vec<data.BoardEdit> = [.Still { t3: old, models: if board.models is .Some(kept) { .Some(kept.value.clone()) } else { .None } }]
+        for edit in edits { whole.push(edit.clone()) }
+        edits = whole
+    }
+    if !edits.is_empty() { let _ = call.act("update", .Board(.Edit { board: board.id, edits }))? }
+    let page: data.BoardPage = board_page(board.id)?
+    said("Updated \"${page.board.name}\" (${listed(changed)}). ${open_in_clawban(board_link(board.id))}", board_info(page))?
+}
+
+priv fn linked_to(t3: Option<data.T3Workspace>, key: str) -> data.T3Workspace fails { data.Refused } { t3.clone() ?? { fail refused("Link a `t3_project` before setting `$key`.") } }
+
+/// The branch that new work starts from in that folder, as far as anybody can tell.
+priv fn usual_branch(folder: str) -> str needs { data.Engine } fails { data.Gone } {
+    let all: Vec<data.Named> = choices(.Branches { folder: folder.clone() }) catch { data.Refused { .. } => [], data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    if all.get_cloned(0) is .Some(first) && first.more == "default" { first.name } else { "main" }
+}
+
+priv fn set_board_icon(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = if call.words("board")?.is_none() && call.words("board_id")? is .Some(id) { call.board(id)? } else { call.board_or_own()? }
+    let (sign, address, path, clears): (Option<str>, Option<str>, Option<str>, bool) = (call.words("emoji")?, call.words("image_url")?, call.words("image_path")?, call.flag("clear")? ?? false)
+    if [is for is in [sign.is_some(), address.is_some(), path.is_some(), clears] if is].len() != 1 { fail refused("Pass exactly one of `emoji`, `image_url`, `image_path` or `clear: true`.") }
+    let edit: data.BoardEdit = .Icon(.None)
+    if sign is .Some(text) { edit = .Icon(.Some(emoji(text)?)) }
+    if address is .Some(url) { edit = web_picture(url)? }
+    if path is .Some(file) {
+        if call.by != .Agent { fail refused(IMAGE_PATH) }
+        if !call.in_home(file).starts_with("/") { fail refused("image_path must be an absolute path.") }
+        edit = .IconFrom { path: call.in_home(file) }
+    }
+    let _ = call.act("icon", .Board(.Edit { board: page.board.id, edits: [edit.clone()] }))?
+    let new: data.BoardPage = board_page(page.board.id)?
+    let name: str = page.board.name
+    let words: str = match edit {
+        .Icon(.Some(icon)) => "Set the icon of \"$name\" to ${icon.emoji ?? ""}."
+        .Icon(.None) => "Cleared the icon of \"$name\"."
+        // One from the web may still be on its way.
+        _ => "Set the icon of \"$name\" to ${kind_of_picture(new.board)}."
+    }
+    said("$words ${open_in_clawban(board_link(page.board.id))}", board_info(new))?
+}
+
+/// By the name of its file, which the engine gives it by its first bytes.
+priv fn kind_of_picture(board: data.Board) -> str {
+    if board.icon is .Some(icon) && icon.value.image is .Some(image) && (try image.value.file_name.split_once(".")) is .Ok(parts) { "a ${std.text.upper(parts.after)} image" } else { "that image" }
+}
+
+priv fn create_due_today_board(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let edits: Vec<data.BoardEdit> = []
+    if call.rex_place()? is .Some(place) { edits.push(.Rex(.Some(place))) }
+    if call.text("instructions")? is .Some(text) { edits.push(.CaptainInstructions(.Some(text))) }
+    let what: data.BoardCommand = .DueToday { day: .None, include_overdue: call.flag("include_overdue")?, issues: [], start_captain: call.flag("start_mate")? ?? true, edits }
+    let answer: data.Answer = call.act("due today", .Board(what))?
+    let .Some(.Board(id)) = answer.made.get_cloned(0) else { fail unexpected() }
+    said("${std.text.join(answer.notes, " ")} ${open_in_clawban(board_link(id))}", board_info(board_page(id)?))?
+}

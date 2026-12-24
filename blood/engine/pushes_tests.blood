@@ -1,0 +1,304 @@
+namespace engine
+
+const YARD: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }
+
+/// Sends two pushes for the first card and one for the second, tells what Linear refused, and doesn't take an answer that says "no card".
+layer Sends: data.SyncRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let (next, notes): (Vec<data.Command>, Vec<str>) = ([], [])
+        match command {
+            .Noticed(.Issues { board, .. }) => { for card in [FIRST, SECOND, FIRST] { next.push(.Card(.PushIssue(pushing(board, card)))) } }
+            .Noticed(.IssuePushed { went, .. }) => {
+                boards.cards[0].value.title = std.json.encode<data.Went>(went)
+                if went == .Refused("no card") { fail data.Refused { why: "That card is gone." } }
+                if went is .Refused(why) { notes.push("Linear says $why.") }
+            }
+            _ => ()
+        }
+        data.Outcome { answer: data.Answer { made: [], notes }, next }
+    }
+}
+fn pushing(board: base.Id<base.of.Board>, card: base.Id<base.of.Card>) -> data.IssuePush { data.IssuePush { board, card, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "Water" } } }
+fn issues(board: base.Id<base.of.Board>) -> data.Ask { noticing(.Issues { board, team: base.TextId<base.of.LinearTeam> { text: "t" }, project: .None, issues: [], states: [], milestones: .None, read_at: AT }) }
+fn answered(card: base.Id<base.of.Card>, went: data.Went) -> data.Ask { noticing(.IssuePushed { push: pushing(HOME, card), went: went.clone() }) }
+
+/// How often it was told that the list of `HOME` changed.
+fn told(o: Owner) -> u64 { o.news("one", 0, true).events.filter({ e => e == .Changed(.Pushes(HOME)) }).len() }
+
+test "a card is on its way to Linear from the save to the answer, whichever that is, and what went wrong is there with the last" {
+    let saved: data.Went = .Saved(data.SavedIssue { link: data.IssueLink { identifier: "OPS-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i" }, url: "" } })
+    // What Linear answers each time, how often why it refused is said then, and whether the two may differ.
+    let ways: Vec<(data.Went, u64, bool)> = [(saved, 0, false), (.Archived, 0, false), (.Refused("no"), 1, false), (.Refused("no card"), 0, true), (.NotSent, 0, true), (.Unknown, 0, true)]
+    for (went, refused, unsure) in ways {
+        provide { files.Fake, TitleRules, NoMissions, Sends, Plain, OnThisMac } {
+            let o: Owner = opened("one")?
+            assert o.read(.Pushes { board: HOME })? == .Pushes(data.Pushing {}) && told(o) == 0
+            // The engine does one batch after the other, so this is the first that anybody can read.
+            assert o.act_all([issues(HOME)], AT).after.len() == 3
+            assert o.read(.Pushes { board: HOME })? == .Pushes(data.Pushing { cards: [FIRST, SECOND] }) && told(o) == 1
+            assert o.read(.Pushes { board: YARD })? == .Pushes(data.Pushing {})
+            // The first card has another on its way, so only what went wrong is new.
+            let _ = o.act_all([answered(FIRST, went)], AT)
+            let is_news: u64 = if unsure || refused > 0 { 1 } else { 0 }
+            assert o.pushing(HOME) == data.Pushing { cards: [FIRST, SECOND], refused: Vec.filled(refused, "Linear says no."), unsure } && told(o) == 1 + is_news
+            let _ = o.act_all([answered(SECOND, went)], AT)
+            assert o.pushing(HOME).cards == [FIRST]
+            let _ = o.act_all([answered(FIRST, went)], AT)
+            let end: data.Pushing = data.Pushing { cards: [], refused: Vec.filled(3 * refused, "Linear says no."), unsure }
+            assert o.read(.Pushes { board: HOME })? == .Pushes(end.clone()) && told(o) == 3 + is_news
+            // One that nobody waits for changes nothing, and neither does another board's pass.
+            let _ = o.act_all([answered(FIRST, went), issues(YARD)], AT)
+            assert o.pushing(HOME) == end && told(o) == 3 + is_news
+            // The next pass begins anew.
+            let _ = o.act_all([issues(HOME)], AT)
+            assert o.pushing(HOME) == data.Pushing { cards: [FIRST, SECOND] } && told(o) == 4 + is_news
+        }
+    }
+}
+
+test "a push that wasn't saved with its change isn't on its way, and an answer that can't be saved ends the wait all the same" {
+    provide { files.Fake, TitleRules, NoMissions, Sends, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let _ = o.act_all([issues(HOME)], AT)
+        std.sys.Fs.remove_tree(FOLDER)?
+        let lost: Done = o.act_all([issues(YARD), data.Ask { change: "a", by: .User, command: titled(FIRST, "Mow") }], AT)
+        assert lost.after.is_empty() && o.pushing(YARD) == data.Pushing {}
+        assert o.act_all([answered(SECOND, .Archived)], AT).answers[0].is_err() && o.pushing(HOME) == data.Pushing { cards: [FIRST], unsure: true }
+        // Another engine knows of none.
+        std.sys.Fs.make_dir_all(FOLDER)?
+        assert opened("two")?.pushing(HOME) == data.Pushing {}
+    }
+}
+
+test "what is for the loops in the engine's process nobody else reads, says or hears" {
+    let only_kept: Vec<data.Command> = [.Noticed(.Fleeting(.Suggested { projects: [] })), asked_with("t", ["a-1"]).command]
+    let clawban: data.Caller = .Clawban
+    let callers: Vec<data.Caller> = [.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, clawban]
+    for program in [data.Program.App, .Server] {
+        assert !data.Call.Read(.Pushes { board: HOME }).may_come_from(.Some(program))
+        assert data.Call.Read(.Looking).may_come_from(.Some(program)) == (program == .Server)
+        for by in callers { for command in only_kept { assert !data.Call.Act(data.Ask { change: "a", by, command: command.clone() }).may_come_from(.Some(program)) } }
+    }
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for by in callers { for command in only_kept { assert o.act_all([data.Ask { change: "a", by, command: command.clone() }], AT).answers[0].is_ok() == (by == clawban) } }
+        for (event, is_inside) in [
+            (data.Event.SyncNow { board: HOME }, true), (.LabelNow { board: HOME }, true), (.PullsLabelled { board: HOME, went: data.LabelsWent {} }, false), (.Changed(.Pushes(HOME)), true), (.Changed(.Looking), true), (.Changed(.LookAtPull("p")), true), (.Changed(.LookAtThread(text_id("t"))), true)
+            (.Changed(.Boards), false), (.Changed(.Board(HOME)), false), (.Changed(.Pull("p")), false), (.Changed(.Chat(text_id("t"))), false), (.Changed(.Health), false)
+        ] {
+            let before: u64 = o.last()
+            o.say(event)
+            assert o.news("one", before, true).events == [event.clone()] && o.news("one", before).events.is_empty() == is_inside
+        }
+        // As whoever did something outside says it.
+        assert o.grant(.Acted(.LookAtPull("p")), AT) is .Done && o.news("one", o.last() - 1, true).events == [data.Event.Changed(.LookAtPull("p"))]
+    }
+    assert data.Read.Pushes { board: HOME }.shows(.Pushes(HOME)) && !data.Read.Pushes { board: HOME }.shows(.Pushes(YARD))
+}
+
+test "whoever syncs hears once of each wish for it, and nothing is done outside" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let ask: data.Ask = data.Ask { change: "now", by: .User, command: .Board(.Sync { board: HOME }) }
+        assert o.act_all([ask.clone()], AT).answers[0].is_err() && o.last() == 0
+        o.boards.value.boards[0].value.linear = .Some(json.keep(data.LinearLink { project_id: .None, team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+        // The same press twice is one, and another press is another.
+        for (change, count) in [("now", 1u64), ("now", 1), ("then", 2)] {
+            let done: Done = o.act_all([data.Ask { change: change.clone(), ..ask.clone() }], AT)
+            assert done.answers[0].is_ok() && done.after.is_empty()
+            assert o.news("one", 0, true).events.filter({ e => e == .SyncNow { board: HOME } }).len() == count
+        }
+        let label: Done = o.act_all([data.Ask { change: "label", by: .User, command: .Board(.LabelPulls { board: HOME }) }], AT)
+        assert label.answers[0].is_ok() && label.after.is_empty() && o.news("one", o.last() - 1, true).events == [data.Event.LabelNow { board: HOME }]
+        let went: data.LabelsWent = data.LabelsWent { labelled: 2, failed: 1, why: .Some("GitHub isn't there.") }
+        assert o.act_all([noticing(.PullsLabelled { board: HOME, went: went.clone() })], AT).after.is_empty() && o.news("one", o.last() - 1, false).events == [data.Event.PullsLabelled { board: HOME, went }]
+    }
+}
+
+test "the user's projects without a board are suggested, and the sidebar is told only when it shows others" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        // The project's id and its teams, what is suggested then, and whether that is news.
+        let steps: Vec<(Vec<(str, Vec<str>)>, Vec<str>, bool)> = [
+            ([], [], false), ([("a", ["t"]), ("b", ["t", "u"]), ("d", [])], ["a", "b"], true), ([("a", ["t"]), ("b", ["t", "u"])], ["a", "b"], false), ([("b", ["t"])], ["b"], true)
+        ]
+        for (projects, shown, is_news) in steps {
+            let before: u64 = o.last()
+            assert o.act_all([noticing(.Fleeting(.Suggested { projects: [data.Named { id: p.0.clone(), name: "Beds", teams: p.1.clone() } for p in projects] }))], AT).after.is_empty()
+            assert suggested(o)? == shown && o.news("one", before).events == (if is_news { [data.Event.Changed(.Boards)] } else { [] })
+        }
+        // It has a board now.
+        let link: data.LinearLink = data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "b" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }
+        let _ = o.act(data.Ask { change: "link", by: .User, command: .Board(.Edit { board: HOME, edits: [.Linear(.Some(link))] }) }, AT)?
+        assert suggested(o)?.is_empty()
+        // They are in no file, and another engine knows of none.
+        assert !std.text.from_utf8_lossy(std.sys.Fs.read("$FOLDER/$FILE")?).contains("Beds")
+    }
+}
+
+test "a suggested project starts with the team and the workspace of the newest board on one of its teams, and with Rex's only while Rex is on" {
+    let w: data.Workspace = std.json.decode<json.Kept<data.Workspace>>(START)?.value
+    let like: data.Board = w.boards[0].value.clone()
+    w.boards = []
+    // Its name, its team, where it stands among the boards, and whether its agents work in T3 Code and in Rex.
+    let all: Vec<(str, str, f64, bool, bool)> = [("newer", "t2", 5.0, true, false), ("old", "t2", 2.0, true, false), ("other", "t9", 9.0, true, false), ("bare", "t2", 8.0, false, false), ("panes", "t3", 7.0, false, true)]
+    for (name, team, order, in_t3, in_rex) in all {
+        let b: data.Board = like.clone()
+        b.linear = .Some(json.keep(data.LinearLink { project_id: .None, team_id: base.TextId<base.of.LinearTeam> { text: team.clone() }, team_key: "GAR", team_name: "Garden" }))
+        b.sort_order = json.Order { value: order }
+        b.t3 = if in_t3 { .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: name.clone() }, project_title: name.clone(), workspace_root: "/work/$name" })) } else { .None }
+        b.rex = if in_rex { .Some(json.keep(data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: "/work/$name", repo_title: name.clone() })) } else { .None }
+        w.boards.push(json.keep(b))
+    }
+    let cases: Vec<(Vec<str>, bool, str, str)> = [
+        (["t1", "t2"], true, "t2", "/work/newer"), (["t1"], true, "t1", ""), (["t2", "t3"], true, "t3", "/work/panes"), (["t2", "t3"], false, "t2", "/work/newer"), (["t3"], false, "t3", "")
+    ]
+    for (teams, is_rex_on, team, folder) in cases {
+        let start: data.BoardStart = board_start(data.Named { id: "a", name: "Beds", teams: teams.clone() }, w, is_rex_on)
+        let place: str = if start.rex is .Some(rex) { rex.repo_path.clone() } else if start.t3 is .Some(t3) { t3.workspace_root.clone() } else { "" }
+        assert start.project == "a" && start.team == team && place == folder
+        // The yes to a repository's own commands was for that board alone.
+        if start.rex is .Some(rex) { assert rex.approve_clove_steps is .None }
+    }
+}
+
+fn suggested(o: Owner) -> Vec<str> needs { Rules } fails { data.Refused } { if o.read(.Boards)? is .Boards(it) { [p.id.clone() for p in it.suggested] } else { [] } }
+
+test "new checks renew the sidebar and whatever shows the pull request once, and the same checks again nothing" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let url: str = "https://github.com/acme/garden/pull/7"
+        let agent: data.Agent = data.Agent { pull_requests: [json.keep(data.PullRequest { number: 7, url: url.clone() })], started_at: AT, status: .Running, thread_id: text_id("t") }
+        o.boards.value.cards[0].value.agent = .Some(json.keep(agent))
+        o.boards.value.cards[0].value.parent_card_id = .Some(SECOND)
+        // The sidebar shows only agents of cards in a column.
+        o.boards.value.boards[0].value.columns = [json.keep(data.Column { id: o.boards.value.cards[0].value.column_id, name: "Doing", role: .InProgress })]
+        let _ = o.sidebar_changed()
+        // The checks, by which address, whether the engine is told by one of its loops, and whether that is news.
+        let steps: Vec<(data.PrChecks, str, bool)> = [(.Pending, "", true), (.Pending, "", false), (.Passing, "/files", true), (.Passing, "/files", false)]
+        for (checks, more, is_news) in steps {
+            let (before, seen): (u64, data.Pull) = (o.last(), data.Pull { checks, number: 7, review: .None, state: .Open, title: "Tap", url: "$url$more" })
+            let _ = o.act_all([noticing(.Pulls { pulls: [seen], happened: [] })], AT)
+            let told: Vec<data.Event> = o.news("one", before).events
+            for topic in [data.Topic.Boards, .Board(HOME), .Card(FIRST), .Card(SECOND), .Pulls(HOME), .Pull(url.clone())] {
+                std.test.assert_eq("$more ${std.json.encode<data.Topic>(topic)}", told.filter({ e => e == .Changed(topic.clone()) }).len(), if is_news { 1 } else { 0 })
+            }
+            assert o.read(.Boards)? is .Boards(page) && page.agents[0].pulls[0].checks == checks && o.seen.pulls.len() == 1
+        }
+        // Once no card has it, it goes with the next news.
+        o.boards.value.cards[0].value.agent = .None
+        let _ = o.act_all([noticing(.Pulls { pulls: [data.Pull { checks: .None, number: 8, review: .None, state: .Open, title: "", url: "u/8" }], happened: [] })], AT)
+        assert o.seen.pulls.map({ p => p.url.clone() }) == ["u/8"]
+    }
+}
+
+/// Counts the pages that the boards' rules make.
+layer CountsPages(made: Shared<std.sync.Mutex<Vec<data.Read>>>): data.BoardRules needs { data.BoardRules } {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { data.BoardRules.apply(mut boards, settings, command, by, now)? }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.BoardRules.reminders(boards, board, seat, fence) }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { data.BoardRules.prompt(boards, settings, seen, board, seat) }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
+        Shared.with_mutex(made) { mut all => all.push(what.clone()) }
+        data.BoardRules.page(boards, settings, what, seen)
+    }
+}
+
+/// A mission waits for a Continue while nobody is starting, and another one while more than one stage may be at work.
+layer Stages: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } { fail data.Refused { why: "No missions here." } }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {}
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
+        if what is .Bridge { .Some(.Bridge([paused() for waits in [seen.starting.is_empty(), settings.missions.value.max_parallel_stages != 1] if waits])) } else { .None }
+    }
+}
+
+/// What can happen to the boards, the settings or what was seen, each in its own way, and whether the sidebar shows something else then
+/// and how many more wait on the Bridge.
+priv const TURNS: [(str, bool, i64); 20] = [
+    ("nothing", false, 0), ("an answer", false, 0), ("a letter", false, 0), ("a look", false, 0), ("a chat", false, 0), ("notes", false, 0), ("a name", true, 0), ("a section", true, 0)
+    ("a failed agent", true, 1), ("a title", true, 0), ("checks", true, 0), ("an item", true, 1), ("a question", true, 1), ("a project", true, 0), ("the same project", false, 0), ("the most stages", false, -1)
+    ("a start", false, -1), ("its end", false, 1), ("no badge", false, -4), ("a completed board", true, 0)
+]
+
+priv fn happens(mut o: Owner, what: str) needs { Rules, Saves } fails { data.Refused } {
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    let (card, url): (data.Card, str) = (next.value.cards[0].value.clone(), "https://github.com/acme/garden/pull/7")
+    match what {
+        "a look" => { o.look(.Some(.Board(HOME)), .None, AT); return }
+        "a chat" => { o.tell([.Chat(text_id("t")), .LookAtThread(text_id("t"))]); return }
+        "a project" | "the same project" => { let _ = o.act_all([noticing(.Fleeting(.Suggested { projects: [data.Named { id: "p", name: "Pond", teams: ["t"] }] }))], AT); return }
+        "checks" => { let _ = o.act_all([noticing(.Pulls { pulls: [data.Pull { checks: .Passing, number: 7, review: .None, state: .Open, title: "Tap", url }], happened: [] })], AT); return }
+        "the most stages" => { let _ = o.act(data.Ask { change: what.clone(), by: .User, command: .App(.Set { key: "missions.maxParallelStages", value: "1" }) }, AT)?; return }
+        "no badge" => { let _ = o.act(data.Ask { change: what.clone(), by: .User, command: .App(.Set { key: "app.dockBadge", value: "false" }) }, AT)?; return }
+        "a start" => { let _ = o.begin_card(FIRST); return }
+        "its end" => { o.end_card(FIRST); return }
+        "an answer" => next.value.changes.push(json.keep(data.Done { answer: "{}", hash: 1, id: "x" }))
+        "a letter" => next.value.outbox.push(json.keep(data.Letter { at: AT, board: HOME, given_up: .Some("It is down."), id: "l", lines: [], seat: .Captain, since: AT }))
+        "notes" => card.notes = "Deep"
+        "a title" => card.title = "Dig"
+        "a name" => next.value.boards[0].value.name = "Orchard"
+        "a section" => next.value.sections.push(json.keep(data.Section { id: base.Id<base.of.Section> { uuid: std.Uuid { hi: 8, lo: 1 } }, name: "Outside", sort_order: json.Order { value: 1.0 } }))
+        "a failed agent" => card.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(data.PullRequest { number: 7, url })], started_at: AT, status: .Failed, thread_id: text_id("t") }))
+        "an item" => next.value.boards[0].value.inbox.push(json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i" }, kind: .Decision, summary: "Which way?" }))
+        "a question" => next.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, phase: .Planning, questions: [json.keep(data.Question { id: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, question: "How deep?" })], title: "Grow" })])
+        "a completed board" => next.value.boards[0].value.completed_at = .Some(AT)
+        _ => {}
+    }
+    next.value.cards[0].value = card
+    if next != o.boards { assert o.commit(next, AT).is_none() } else { let _ = o.act_all([], AT) }
+}
+
+/// Both pages as they are when they are made anew.
+priv fn afresh(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
+    let page: data.Page = data.BoardRules.page(o.boards.value, o.settings.value, what, o.seen) ?? fail data.Refused { why: "No page." }
+    with_suggested(page, o.boards.value, o.projects, o.settings.value.rex.value.enabled)
+}
+
+test "whatever makes another sidebar or Dock number is told, whichever way it came, and nothing else has a page made" {
+    let made: Shared<std.sync.Mutex<Vec<data.Read>>> = Shared.new_mutex<Vec<data.Read>>([])
+    defer Shared.release_mutex<Vec<data.Read>>(move made)
+    let shown: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move shown)
+    provide { std.sys.Host, rules.Rules, Stages, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Shown(shown), NoBearers } { provide { CountsPages(made), std.sys.Clock.Test } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let s: Server = bench(at.dir.path(), at.listener)?.server
+        s.owner.boards.value.boards[0].value.columns = [json.keep(data.Column { id: s.owner.boards.value.cards[0].value.column_id, name: "Doing", role: .InProgress })]
+        s.owner.revision += 1
+        let _ = s.owner.sidebar_changed()
+        s.guests.insert(1, Guest { peer: Peer { program: .Some(.App), token: Token {} }, waits_after: .Some(0) })
+        s.tell_app()
+        let number: i64 = 2
+        assert to_show(shown) == [.Badge(2)]
+        for (what, is_other, more) in TURNS {
+            let (before, was): (u64, data.Page) = (s.owner.last(), afresh(s.owner, .Boards)?)
+            Shared.with_mutex(made) { mut all => all.clear() }
+            Shared.with_mutex(shown) { mut all => all.clear() }
+            happens(mut s.owner, what)?
+            s.tell_app()
+            let sidebar: data.Page = s.owner.read(.Boards)?
+            let pages: Vec<data.Read> = Shared.with_mutex(made) { mut all => all.clone() }
+            // As if it had been made anew each time, and told just when it is another one.
+            std.test.assert_eq("$what: sidebar", sidebar == afresh(s.owner, .Boards)?, true)
+            std.test.assert_eq("$what: another", sidebar != was, is_other)
+            std.test.assert_eq("$what: told", s.owner.news("one", before, true).events.filter({ e => e == .Changed(.Boards) }).len(), if is_other { 1 } else { 0 })
+            let .Bridge(rows) = s.owner.read(.Bridge)? else { assert false; return }
+            let now: i64 = dock_number(s.owner.settings.value, rows, today()).to_i64()
+            std.test.assert_eq("$what: number", now - number, more)
+            number = now
+            std.test.assert_eq("$what: badge", Shared.with_mutex(shown) { mut all => all.clone() }, if more == 0 { [] } else { [data.Wish.Badge(now.to_u32())] })
+            // One of each at most, also for the read, and none when there is nothing to see.
+            for page in [data.Read.Boards, .Bridge] { std.test.assert_eq("$what: at most one", pages.filter({ p => p == page }).len() <= 1, true) }
+            if ["nothing", "an answer", "a letter", "a look", "a chat", "the same project"].any({ one => one == what }) { std.test.assert_eq("$what: none", pages.len(), 0) }
+        }
+        // Time alone may change the number, so it is counted again each minute.
+        Shared.with_mutex(made) { mut all => all.clear() }
+        s.tell_app()
+        assert Shared.with_mutex(made) { mut all => all.is_empty() }
+        std.sys.Clock.TestControl.advance(std.time.Duration { ns: 60 * SECOND_NS.to_i64() })
+        s.tell_app()
+        assert Shared.with_mutex(made) { mut all => all.clone() } == [.Bridge]
+    } }
+}

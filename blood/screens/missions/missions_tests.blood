@@ -1,0 +1,767 @@
+/// The missions worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
+namespace screens.missions
+
+struct Shown { s: Screen, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, revision: u64 = 0, board: data.BoardPage, page: data.MissionsPage }
+
+fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        if a.s.is_at_bench {
+            v.row("bench", ui.Box.fill()) { mut v =>
+                v.col("left", ui.Box.fill()) { mut v => draw_blueprint(mut v, "all", a.s, false, a.t) }
+                v.col("right", ui.Box { w: kit.pt(400.0), h: .Fill }) { mut v => draw(mut v, "missions", a.s, a.t) }
+            }
+        } else { draw(mut v, "missions", a.s, a.t) }
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+/// The plan, a build that waits and a proposal, on the board's own tab. The panel is so high that all of a plan is on screen.
+priv fn rig(high: f32 = 2800.0) -> Rig {
+    let window = ui.key("window")
+    let a = Shown { s: Screen.new(window.child("missions"), window.child("over")), t: kit.Theme.new(.Dark) }
+    let r = Rig { a, w: ui.Scene.open<In>(8192, 520.0, high), board: samples.board(), page: samples.missions() }
+    r.w.prefer(.Instant)
+    r.news()
+    r
+}
+
+priv fn planned(high: f32 = 2800.0) -> Rig {
+    let r = rig(high)
+    let _ = r.play("Light the pier")
+    r
+}
+
+fn Rig.settle(mut r: Rig) {
+    let shell = ui.FakeShell {}
+    r.w.invalidate()
+    for _ in 0..9 {
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+        if !r.a.s.measured(r.w, 0) { return }
+        r.w.invalidate()
+    }
+    assert false
+}
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, mut cmds)
+    cmds
+}
+
+fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) { r.input(.Key { key, mods }) }
+
+/// The engine's pages as they are now.
+fn Rig.news(mut r: Rig) {
+    r.revision += 1
+    r.a.s.show(r.board, r.page, r.revision)
+    r.settle()
+}
+
+/// Another plan came in with that revision.
+priv fn Rig.plan(mut r: Rig, revision: u32) {
+    r.page.missions[0].mission.plan_revision = .Some(revision)
+    r.news()
+}
+
+/// `speak` gives plain letters only, with a mark for each byte of another one.
+priv fn plain(words: str) -> str {
+    let out = words.clone()
+    for one in ["·", "…", "⌘", "→", "—", "•"] { out = out.replace(one, "?".repeat(one.len())) }
+    out
+}
+
+/// Whether a screen reader finds these words.
+fn Rig.shows(r: Rig, words: str) -> bool {
+    let want = plain(words)
+    r.w.a11y.curr.nodes.any({ n => r.w.a11y.speak(n.id).contains(want) })
+}
+
+fn Rig.find(r: Rig, name: str) -> ui.Id {
+    let at = ui.Id.none()
+    for n in r.w.a11y.curr.nodes { if at.is_none() && r.w.a11y.speak(n.id).starts_with(plain(name)) && !r.w.a11y.speak(n.id).ends_with(", text") { at = n.id } }
+    at
+}
+
+/// Presses what a screen reader calls `name`.
+fn Rig.press(mut r: Rig, name: str) {
+    let .Some(q) = r.w.rect_of(r.find(name)) else { assert name == "is on screen"; return }
+    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
+    r.input(.Move { x, y })
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+}
+
+/// Which of these, with a bar between them, Tab doesn't come to before it is round.
+fn Rig.misses(mut r: Rig, wanted: str) -> str {
+    let (names, first) = (" ", ui.Id.none())
+    for _ in 0..60 {
+        r.key(.Tab)
+        if r.w.focused() == first { break }
+        if first.is_none() { first = r.w.focused() }
+        let name = r.w.a11y.speak(r.w.focused())
+        assert name != ""
+        names = "$names\n$name"
+    }
+    let out = ""
+    for want in wanted.split("|") { if !names.contains("\n${plain(want)}") { out = "$out $want" } }
+    out
+}
+
+/// What was asked of the engine and of the window, a word each.
+priv fn Rig.outs(mut r: Rig) -> str {
+    let out: Vec<str> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) {
+        out.push(match one {
+            .Do(.Mission(.Plan { autonomy, .. })) => if autonomy == .RunToEnd { "plan to the end" } else { "plan with pauses" }
+            .Do(.Mission(.Approve { plan_revision, skip_review, .. })) => "approve ${plan_revision ?? 0}${if skip_review { " unreviewed" } else { "" }}"
+            .Do(.Mission(.SendBack { plan_revision, note, .. })) => "back ${plan_revision ?? 0} ${note ?? "-"}"
+            .Do(.Mission(.Cancel { delete_unstarted, .. })) => if delete_unstarted { "cancel and delete" } else { "cancel" }
+            .Do(.Mission(.Continue { stage, .. })) => "continue ${stage ?? "-"}"
+            .Do(.Mission(.ResolveAmendment { seq, approved, .. })) => "amend $seq $approved"
+            .Do(.Mission(.Rerun { .. })) => "rerun"
+            .Do(.Mission(.FinishAnyway { .. })) => "finish"
+            .Do(.Mission(.SyncToLinear { on, .. })) => "sync $on"
+            .Do(.Mission(.Answer { mission, question, answer })) => "answer ${name_of(mission)}${if question == samples.id(72) { " second" } else { "" }} $answer"
+            .Do(.Mission(.ShowLive { mission, .. })) => if mission is .Some(id) { "show ${name_of(id)}" } else { "show the board" }
+            .Do(.Agent(.Send { thread, text, deliver, .. })) => "tell ${thread.text} ${deliver == .AfterTurn && text.contains(canvas_words())}"
+            .Do(command) => std.json.encode(command)
+            .Wish(.Filter(to)) => if to is .Some(id) { "only ${name_of(id)}" } else { "all cards" }
+            .Wish(.Workbench(id)) => "workbench ${name_of(id)}"
+            .Wish(.Mention(id)) => "mention ${name_of(id)}"
+            .Wish(.Web(url)) => url.clone()
+        })
+    }
+    std.text.join(out, ", ")
+}
+
+/// The plan asks two things and the build one, on the plan's own tab or on the board's.
+fn asking(own: bool, high: f32 = 2800.0) -> Rig {
+    let r = rig(high)
+    for (m, n, question, a, b) in [(0u64, 71u64, "What are the ropes made of?", "Hemp", "Steel"), (0, 72, "Which lamps?", "Gas", "Oil"), (1, 73, "Who pays?", "The town", "The guild")] { r.page.missions[m].mission.questions.push(json.keep(data.Question { id: samples.id(n), question: question.clone(), options: [a.clone(), b.clone()] })) }
+    r.news(); if own { let _ = r.play("Light the pier") }
+    r
+}
+/// One thing after another: "+1" is a number that goes down and "-1" one that is let go, ">" types, "!" is the engine's word on the answer.
+fn Rig.play(mut r: Rig, all: str) -> str {
+    for one in all.split("; ") {
+        let rest = one[1..].clone()
+        if one[..1] == "+" || one[..1] == "-" { r.a.s.key(.Char { ch: if rest.contains("1") { 49 } else { 50 } }, ui.Mods { cmd: rest.contains("cmd") }, one[..1] == "+") }
+        else if one[..1] == "!" { r.a.s.answered(samples.id(1), rest) } else if one == "another window" { r.a.s.left_front() }
+        else if one[..1] == ">" { r.input(.Commit { text: rest }) } else if one == "Return" { r.key(.Enter) } else { r.press(one.clone()) }
+        r.settle()
+    }
+    r.outs()
+}
+
+priv fn canvas_words() -> str { "{mission: \"${samples.id<base.of.Mission>(1).text()}\", title, description, html}" }
+priv fn name_of(id: base.Id<base.of.Mission>) -> str { for n in 1..4u64 { if id == samples.id(n) { return "$n" } }; "?" }
+
+test "a proposal runs as picked or is declined, and nothing begins by itself" {
+    let r = rig()
+    for words in ["Start planning a mission?", "The crane can be seen from the harbour's mouth.", "One PR per card, each proven first.", "Merging is always your call, whichever you pick."] { assert r.shows(words) }
+    assert r.outs() == ""
+    r.press("Run to the end")
+    // A page that comes in changes nothing of what was picked.
+    r.news()
+    r.press("Start planning")
+    // One command at a time.
+    r.press("Start planning")
+    r.press("Not now")
+    assert r.outs() == "plan to the end"
+    r.a.s.answered(samples.id(3), "The board has no captain.")
+    r.settle()
+    assert r.shows("The board has no captain.")
+    r.press("Pause after each stage")
+    r.press("Start planning")
+    r.a.s.answered(samples.id(3), "")
+    r.settle()
+    assert !r.shows("The board has no captain.")
+    r.press("Not now")
+    assert r.outs() == "plan with pauses, cancel"
+}
+
+test "a plan shows all that the user approves" {
+    let r = planned()
+    for words in [
+        "Approve the plan?", "rev 2", "Review running…", "Waiting for the minion's 5-lens review (rev 2)…", "STAGES · 3 WAVES · UP TO 2 IN PARALLEL", "2 parallel", "Depends on S2, S3", "lamps/b", "+1"
+        "SCOPING · 4 LENSES", "1 covered · 1 empty · 1 unsearched", "Code: Covered, 2 citations", "Related features: nothing said", "AC-1, Failing: Every berth shows a lamp after dark", "Proof: a picture of the pier at night"
+        "0/1 passing", "Performance sweep · Bug sweep", "1 thing is still assumed, not decided. Approving accepts them.", "Approve and make 4 cards"
+    ] { if !r.shows(words) { assert words == "is on screen" } }
+    // The page doesn't offer to approve it before its review.
+    r.press("Approve and make 4 cards")
+    assert r.outs() == ""
+    r.press("Details · 1 decision · 1 assumed")
+    for words in ["Pause after each stage · Harbour 2 · merging stays your call", "The north pier", "ASSUMED, NOT DECIDED", "Sync is off"] { assert r.shows(words) }
+    r.press("Sync to Linear")
+    assert r.outs() == "sync true"
+}
+
+test "only the plan that stood before the user is approved or sent back" {
+    let r = planned()
+    r.page.missions[0].mission.review = .Some(json.keep(samples.review(2)))
+    r.page.missions[0].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+    r.plan(2)
+    // A newer one comes in while they read: neither button does anything until they have it.
+    r.plan(3)
+    assert r.shows("The plan changed while you were reading. This is rev 3 now.")
+    r.press("Approve and make 4 cards")
+    r.press("Keep planning")
+    r.press("What's missing")
+    r.key(.Enter)
+    assert r.outs() == ""
+    r.press("Read rev 3")
+    assert !r.shows("The plan changed")
+    r.press("Approve and make 4 cards")
+    assert r.outs() == "approve 3"
+    r.a.s.answered(samples.id(1), "")
+    // One that changed while its tab was closed is read when it is opened again.
+    r.press("Board")
+    r.plan(4)
+    r.press("Light the pier")
+    r.press("Keep planning")
+    assert r.outs() == "show the board, show 1, back 4 -"
+}
+
+test "a plan that comes on show by itself is read before it is approved, whichever stood there before" {
+    let r = planned()
+    let first = r.page.missions[0].clone()
+    r.page.missions.push(data.MissionRow { mission: data.Mission { id: samples.id(6), title: "Light the quay", plan_revision: .Some(7), ..first.mission.clone() }, ..first })
+    for (i, live) in [(3u64, 6u64), (0, 1)] {
+        r.page.missions[i].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        r.board.board.live_mission_id = .Some(samples.id(live))
+        r.news()
+        assert r.shows("Approve the plan of ${r.page.missions[i].mission.title}") && !r.shows("The plan changed")
+        r.press("Approve and make 4 cards")
+        assert r.a.s.outs.len() > 0
+        let .Do(.Mission(.Approve { mission, plan_revision, .. })) = r.a.s.outs[r.a.s.outs.len() - 1] else { assert false; return }
+        assert mission == samples.id(live) && plan_revision == r.page.missions[i].mission.plan_revision
+    }
+}
+
+test "only what the plan says is shown of its order, and no more stages at once than run" {
+    let r = planned()
+    for (chosen, most) in [(0u32, 2u64), (5, 5), (99, 12)] {
+        r.a.s.at_once = chosen
+        r.settle()
+        assert r.shows("UP TO $most IN PARALLEL") && r.shows("Depends on S2, S3.")
+    }
+    // The stages of a plan without an order still wait for each other, and it doesn't say so.
+    for i in 0..4u64 { r.page.missions[0].stages[i].stage.deps = .None }
+    r.news()
+    assert !r.shows("Depends on")
+}
+
+test "what the user typed stays until the engine has it" {
+    let r = planned()
+    let _ = r.play("What's missing; >  Fog ")
+    r.news()
+    r.press("Keep planning")
+    assert r.outs() == "back 2 Fog"
+    r.a.s.answered(samples.id(1), "The engine is busy.")
+    r.news()
+    assert r.shows("The engine is busy.") && r.a.s.own[0].note.value == "  Fog "
+    r.press("What's missing")
+    r.key(.Enter)
+    assert r.outs() == "back 2 Fog"
+    // More was typed before the answer came.
+    let _ = r.play("What's missing; >and ice")
+    let typed = r.a.s.own[0].note.value.clone()
+    r.a.s.answered(samples.id(1), "")
+    assert typed.contains("and ice") && r.a.s.own[0].note.value == typed
+    r.settle()
+    r.press("Keep planning")
+    r.a.s.answered(samples.id(1), "")
+    assert r.a.s.own[0].note.value == ""
+}
+
+test "a plan is only approved without its review after asking" {
+    let r = planned()
+    r.press("Approve anyway")
+    assert r.shows("Approve \"Light the pier\" before the 5-lens review finishes?") && r.shows("creates 4 stage cards")
+    r.key(.Escape)
+    assert r.a.s.over is .None && r.outs() == ""
+    // The review comes in while it asks, or another plan: it asks no longer.
+    r.press("Approve anyway")
+    r.plan(3)
+    assert r.a.s.over is .None
+    r.press("Read rev 3")
+    r.a.s.on(.Act { mission: samples.id(1), act: .ApproveAnyway }, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    r.press("Approve anyway")
+    r.a.s.on(.Yes, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.a.s.over is .None && r.outs() == "approve 3 unreviewed"
+}
+
+test "a mission is cancelled from its menu, after it said what that touches" {
+    let r = rig()
+    r.input(.Focus { id: r.find("Sort the ropes") })
+    r.key(.F { n: 10 }, ui.Mods { shift: true })
+    r.press("Cancel mission…")
+    for words in ["Cancel \"Sort the ropes\"?", "1 agent is running and 1 PR is open on its cards. Cancelling leaves them alone; stop or close them yourself.", "Delete 2 unstarted cards", "Deleting archives their Linear issues."] { assert r.shows(words) }
+    r.press("Keep mission")
+    assert r.a.s.over is .None && r.outs() == ""
+    r.press("Sort the ropes")
+    for (deletes, want) in [(true, "cancel and delete"), (false, "cancel")] {
+        let _ = r.outs()
+        r.press("Mission actions")
+        r.press("Cancel mission…")
+        if !deletes { r.press("Delete 2 unstarted cards") }
+        r.press("Cancel mission")
+        assert r.outs() == want
+        r.a.s.answered(samples.id(2), "")
+        r.settle()
+    }
+    // It is over, and so are its tab, its filter and the question about it.
+    r.press("Show on board")
+    r.press("Mission actions")
+    r.page.missions[1].mission.phase = .Cancelled
+    r.news()
+    assert r.outs() == "only 2, all cards" && r.a.s.on is .None && r.a.s.over is .None && !r.shows("Sort the ropes")
+}
+
+test "a tab shows its mission, and the filter goes with it" {
+    let r = rig()
+    assert r.shows("Light the pier") && r.shows("Sort the ropes, cards done: 2/5") && !r.shows("Paint the crane, ")
+    r.page.missions[1].mission.questions = [json.keep(data.Question { id: samples.id(70), question: "Hemp or steel?" })]
+    r.news()
+    assert r.shows("Sort the ropes, asks you")
+    r.press("Sort the ropes")
+    assert r.shows("needs you") && r.shows("Plan: Sort the ropes")
+    r.press("Show on board")
+    r.press("Showing on board")
+    r.press("Show on board")
+    r.press("Board")
+    assert r.outs() == "show 2, only 2, all cards, only 2, all cards, show the board"
+    // With ⌘ it is mentioned in the chat, and a right click asks for its menu.
+    let (id, from) = (samples.id<base.of.Mission>(2), r.find("Sort the ropes"))
+    for (button, mods, menu) in [(ui.Button.Left, ui.Mods { cmd: true }, false), (.Left, ui.Mods { ctrl: true }, true), (.Right, ui.Mods {}, true)] {
+        let .Send(msg) = heard(id, from, ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 90.0, h: 20.0 }, mods, time_ns: 0 }) else { assert false; return }
+        assert if menu { msg is .Menu { mission, .. } && mission == id } else { msg is .Wish(.Mention(mission)) && mission == id }
+    }
+    // It lets the wheel by, for the tabs around it.
+    let turn = ui.InputEvent { kind: .Wheel { dx: 30.0, dy: 0.0, precise: true }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods {}, time_ns: 0 }
+    assert heard(id, from, turn) is .Pass
+    // The live one changed elsewhere, such as by a link. A proposal has no tab.
+    for (live, on) in [(1u64, "1"), (3, "1"), (2, "2")] {
+        r.board.board.live_mission_id = .Some(samples.id(live))
+        r.news()
+        assert r.a.s.on is .Some(id) && name_of(id) == on
+    }
+    assert r.outs() == ""
+}
+
+test "a folded mission keeps what it waits for in reach, and says what goes on" {
+    let r = rig()
+    r.press("Sort the ropes")
+    r.press("Build: Sort the ropes")
+    assert r.shows("Continue W2 · S2, S3") && r.shows("Starts S2 Splice the long ones, S3 Label the hooks")
+    let _ = r.outs()
+    r.press("Continue W2")
+    assert r.outs() == "continue Wave 2 (S2, S3)"
+    r.a.s.answered(samples.id(2), "")
+    r.page.missions[1].next = [.Continue { wave: 3, stages: ["S3"], shared: false }]
+    r.news()
+    assert r.shows("Continue S3")
+    r.press("Light the pier")
+    assert !r.shows("Approve the plan?")
+    r.press("Review plan")
+    assert r.shows("Approve the plan?")
+}
+
+test "a mission's coordinator is asked for its canvas once, and one that is there opens" {
+    let r = planned()
+    r.press("Make plan canvas")
+    r.press("Make plan canvas")
+    assert r.outs() == "tell made-up true"
+    r.a.s.answered(samples.id(1), "")
+    r.page.missions[0].mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "its-mate" } }))
+    r.news()
+    r.press("Make plan canvas")
+    assert r.outs() == "tell its-mate true"
+    r.a.s.answered(samples.id(1), "")
+    let canvas = data.Canvas { id: base.TextId { text: "pier" }, title: "The pier", updated_at: base.Moment { ms: 1 } }
+    r.page.missions[0].mission.canvas_id = .Some(canvas.id.clone())
+    r.board.board.canvases = [json.keep(canvas)]
+    r.news()
+    r.press("Workbench")
+    r.press("Open Workbench")
+    assert r.outs() == "workbench 1, workbench 1"
+    // Without a captain or a mate there is nobody to ask.
+    r.page.missions[0].mission.mate = .None
+    r.board.board.captain = .None
+    r.board.board.canvases = []
+    r.news()
+    r.press("Make plan canvas")
+    assert r.outs() == ""
+}
+
+test "a review opens on its worst lens, and a new one on its own" {
+    let r = planned()
+    r.page.missions[0].mission.review = .Some(json.keep(samples.review(2)))
+    r.page.missions[0].verdict = .Some(.NeedsWork)
+    r.news()
+    for words in ["REVIEW BY THE MINION · REV 2", "rolled up from PASS", "Give the first lamp another colour.", "LENS DISAGREEMENTS · 1", "GENERAL FINDINGS"] { assert r.shows(words) }
+    r.press("Product: PASS")
+    assert r.shows("No issues raised for this lens.") && !r.shows("Give the first lamp another colour.")
+    r.press("Collapse lens findings")
+    r.news()
+    assert r.shows("Click any lens chip")
+    r.page.missions[0].mission.review = .Some(json.keep(data.Review { summary: "Again.", ..samples.review(2) }))
+    r.news()
+    assert r.shows("Give the first lamp another colour.")
+    // One that doesn't count any more goes, and one of an earlier plan that still blocks stays.
+    r.page.missions[0].verdict = .None
+    r.plan(3)
+    assert !r.shows("REVIEW BY")
+    r.page.missions[0].verdict = .Some(.Blocked)
+    r.news()
+    assert r.shows("REVIEW BY") && r.shows("The review blocked this plan. Keep planning to fix it.")
+}
+
+test "a build shows its stages, what was proven, and all that a Continue starts" {
+    let r = rig()
+    // On the board's tab it waits with its own words, before the proposals.
+    for words in ["Sort the ropes is paused", "Continue to Wave 2 (S2, S3)?", "S3: Label the hooks", "Start planning a mission?"] { assert r.shows(words) }
+    r.press("Continue to Wave 2 (S2, S3)")
+    assert r.outs() == "continue Wave 2 (S2, S3)"
+    r.a.s.answered(samples.id(2), "")
+    r.press("Sort the ropes, cards done")
+    for words in ["S1, PR open: Count the ropes", "S1 proof stale, abc1234 → def5678", "S2, Not started: Splice the long ones", "One Continue authorizes all of Wave 2 (S2, S3); starts once S1 merges."] { if !r.shows(words) { assert words == "is on screen" } }
+    r.press("#12")
+    r.press("Continue to Wave 2 (S2, S3)")
+    r.press("Continue to Wave 2 (S2, S3)")
+    assert r.outs() == "show 2, https://example.com/harbour/pull/12, continue Wave 2 (S2, S3)"
+    r.a.s.answered(samples.id(2), "")
+    // Nothing but the web is opened, whatever the address in it says.
+    for bad in ["file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", ""] {
+        r.board.cards[0].pulls[0].url = bad.clone()
+        r.news()
+        r.press("#12")
+        assert r.outs() == ""
+    }
+    // The page of the board has the card. Without it there is no pull request to open.
+    r.board.cards[0].pulls = []
+    r.news()
+    assert !r.shows("#12")
+    r.press("S1 proof stale")
+    for words in ["S1 proof · from the PR description · abc1234", "Walked the pier twice and counted 41 ropes both times.", "Proof stale (abc1234 → def5678): commits were pushed after it was recorded."] { assert r.shows(words) }
+    // The proof is taken back, and what showed it goes with it.
+    r.page.missions[1].stages[0].stage.proof = .None
+    r.news()
+    assert r.a.s.over is .None && r.shows("no proof")
+    r.page.missions[1].mission.questions = [json.keep(data.Question { id: samples.id(70), question: "Hemp or steel?" })]
+    r.page.missions[1].next = []
+    r.news()
+    assert r.shows("Waiting on your decision") && !r.shows("Continue to")
+}
+
+test "a change to an approved plan is the user's, one by one, and nothing presses it twice" {
+    let r = rig()
+    samples.change(mut r.page.missions[1])
+    r.news()
+    r.press("Sort the ropes, cards done")
+    for words in ["1 amendment pending", "AMENDMENTS (2) · ESCAPES (1)", "Amendment 2, PENDING: Splice twice", "AC-2 → AC-2b", "(S2) Every long rope is spliced twice", "Proof: a pull test of each", "New brief for S2: Splice each long rope twice.", "Two ropes belong to the next harbour."] { if !r.shows(words) { assert words == "is on screen" } }
+    r.press("Plan amended, digest 77d0e4b2")
+    for words in ["Original (never changes)", "sha256:9f3ab201", "Effective (1 approved amendment)", "Frozen on Fri, Jan 2"] { assert r.shows(words) }
+    // Another mission comes to the front: this one's doesn't turn into that one's.
+    samples.change(mut r.page.missions[0])
+    r.page.missions[0].mission.phase = .Build
+    r.board.board.live_mission_id = .Some(samples.id(1))
+    r.news()
+    assert r.a.s.over is .None
+    r.press("Sort the ropes, cards done")
+    let _ = r.outs()
+    for (name, want) in [("Approve amendment 2", "amend 2 true"), ("Reject", "amend 2 false")] {
+        r.press(name)
+        r.press(name)
+        assert r.outs() == want
+        r.a.s.answered(samples.id(2), "")
+        r.settle()
+    }
+    // Folded it stays so until a newer one comes, though no more wait than before.
+    r.press("AMENDMENTS (2)")
+    r.news()
+    assert !r.shows("Amendment 2, ")
+    r.page.missions[1].mission.amendments[1].value.status = .Approved
+    r.page.missions[1].mission.amendments.push(json.keep(data.Amendment { seq: 3, summary: "Tar them", reason: "Rain." }))
+    r.news()
+    assert r.shows("Amendment 3, PENDING: Tar them")
+    // One that was decided elsewhere is over, whatever the screen was about to send.
+    r.page.missions[1].mission.amendments[2].value.status = .Rejected
+    r.news()
+    for seq in [1u32, 3, 4] { r.a.s.on(.Act { mission: samples.id(2), act: .Amend { seq, approved: true } }, mut ui.Cmds.new<In>()) }
+    assert r.outs() == ""
+}
+
+test "the closing checks run again, or the user finishes without them after a question" {
+    let r = rig()
+    samples.closing(mut r.page.missions[1])
+    r.news()
+    r.press("Sort the ropes, cards done")
+    for words in ["Run by the minion", "Performance sweep: FAIL", "Finding a rope takes a minute.", "The hooks aren't in order.", "Bug sweep: Running…", "A check failed: the mate proposes fixes as new cards."] { if !r.shows(words) { assert words == "is on screen" } }
+    let _ = r.outs()
+    r.press("Run checks again")
+    r.press("Run checks again")
+    assert r.outs() == "rerun"
+    r.a.s.answered(samples.id(2), "")
+    // Not again before the mate has the request.
+    r.page.missions[1].next = [.FinishAnyway, .Cancel(data.CancelPreview {})]
+    r.news()
+    r.press("Run checks again")
+    r.press("Finish anyway")
+    assert r.outs() == "" && r.shows("Finish \"Sort the ropes\" without every check passing?") && r.shows("Nothing is merged.")
+    r.key(.Escape)
+    assert r.a.s.over is .None && r.outs() == ""
+    r.a.s.on(.Act { mission: samples.id(2), act: .FinishAnyway }, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    r.press("Finish anyway")
+    r.a.s.on(.Yes, mut ui.Cmds.new<In>())
+    assert r.outs() == "finish"
+}
+
+test "a Continue says what starts at once, what waits, and what goes on once it is pressed" {
+    for (after, after3, shared, starts, on) in [
+        ("", "", true, "", "Authorized Wave 2 (S2, S3): up to 3 run in parallel, and the next one starts as each merges.")
+        ("", "S1", true, "One Continue authorizes all of Wave 2: S2 starts immediately; S3 starts once S1 merges.", "Authorized Wave 2 (S2, S3): S2 can start now; the others wait on S1 to merge.")
+        ("S1", "S1", true, "One Continue authorizes all of Wave 2 (S2, S3); starts once S1 merges.", "Authorized Wave 2 (S2, S3); starts after S1 merges.")
+        ("S1", "", false, "S2 builds on S1, so it starts once that PR is merged.", "Asked the mate to start S2; it starts after S1 merges.")
+        ("", "", false, "", "Asked the mate to start S2.")
+    ] {
+        let row = samples.missions().missions[1].clone()
+        for i in 1..3u64 {
+            let of = if i == 1 { after.clone() } else { after3.clone() }
+            row.stages[i].unblocked = of == ""
+            row.stages[i].after = if of == "" { [] } else { [move of] }
+        }
+        if !shared { row.stages.truncate(2) }
+        let go = Go { wave: 2, stages: if shared { ["S2", "S3"] } else { ["S2"] }, shared }
+        assert go.starts(row) == starts && go.goes_on(row, 3) == on
+        // The page says when that is, in place of the button.
+        let r = rig()
+        r.press("Sort the ropes, cards done")
+        r.a.s.at_once = 3
+        r.page.missions[1] = data.MissionRow { next: [], let_go: .Some(.Continue { wave: 2, stages: go.stages.clone(), shared }), ..row }
+        r.news()
+        assert r.shows(on) && !r.shows("Continue to")
+    }
+}
+
+test "a question is answered once, by a click, its number or own words, and a refusal is beside it" {
+    for own in [true, false] {
+        let r = asking(own)
+        // The board's tab has the first question of each mission, and says whose it is.
+        assert r.shows("Which lamps?") == own && r.shows("Who pays?") == !own && r.shows("1 of 2") == !own && r.find("Open mission").is_none() == own
+        assert r.misses(if own { "Gas|Oil|Your answer" } else { "The town|The guild|Your answer|Open mission" }) == ""
+        // None goes while one is on its way or after one was taken, no number with a modifier or while the user types.
+        for (does, want) in [("Hemp; Steel; +2; -2", "answer 1 Hemp"), ("!Too busy.; +2 cmd; -2", ""), ("+2; -2", "answer 1 Steel"), ("!Not now.; Your answer; >Tar; +1; -1; Return", "answer 1 Tar"), ("!Not now.; Return", "answer 1 Tar"), ("!; Hemp; +1", "")] {
+            assert "$does: ${r.play(does)}" == "$does: $want"
+            assert r.shows("Too busy.") == does.starts_with("!Too")
+        }
+    }
+}
+
+test "a number that is held answers no second question, one out of view has none, and each keeps its own words" {
+    for let_go in ["-1", "another window"] {
+        let r = asking(true)
+        assert r.play("Your answer; >Tar; Board; Light the pier; Oil; !Not now.") == "show the board, show 1, answer 1 second Oil"
+        assert r.a.s.own[0].asked[0].words.value == "Tar" && r.play("+1; !") == "answer 1 Hemp"
+        r.page.missions[0].mission.questions.remove(0)?; r.news()
+        assert r.play("+1") == "" && r.play("$let_go; +1") == "answer 1 second Gas"
+    }
+    // Below the view and above it no number answers, and one does once the options come into view.
+    for (far, by) in [(-9000.0f32, 60.0f32), (9000.0, -60.0)] {
+        let (r, said) = (asking(true, 300.0), "")
+        r.input(.Wheel { x: 4.0, y: 200.0, dy: far })
+        assert r.play("+1; -1") == ""
+        for _ in 0..60 { if said == "" { r.input(.Wheel { x: 4.0, y: 200.0, dy: by }); said = r.play("+1; -1") } }
+        assert "$far $said" == "$far answer 1 Hemp"
+    }
+}
+
+test "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" {
+    for (at, wanted) in [
+        ("build", "Board|Build: Sort the ropes|Plan amended|S1 proof stale|#12|AMENDMENTS (2)|Approve amendment 2|Reject|Continue to Wave 2"), ("checks", "Run checks again|Finish anyway|Mission actions")
+        ("folded", "Build: Sort the ropes|Continue W2|Show on board"), ("board", "Board|Continue to Wave 2|Run to the end|Start planning|Not now")
+    ] {
+        let r = rig()
+        if at == "build" { samples.change(mut r.page.missions[1]) }
+        if at == "checks" { samples.closing(mut r.page.missions[1]) }
+        r.news()
+        if at != "board" { r.press("Sort the ropes, cards done") }
+        if at == "folded" { r.press("Build: Sort the ropes") }
+        assert r.misses(wanted) == ""
+    }
+}
+
+test "every control is reached with Tab, has a name, and gets the focus back" {
+    let r = planned()
+    assert r.misses("Board|Light the pier|Approve: Light the pier|Make plan canvas|Mission actions|Details|Show all|Code: Covered|What's missing|Keep planning|Approve anyway") == ""
+    let code = r.find("Code: Covered")
+    r.input(.Focus { id: code })
+    r.key(.Enter)
+    assert r.shows("pier/cable: the old line")
+    r.key(.Escape)
+    assert !r.shows("pier/cable: the old line") && r.w.focused() == code
+}
+
+test "what the pointer rests on says what it does" {
+    let r = rig()
+    r.press("Sort the ropes")
+    let .Some(q) = r.w.rect_of(r.find("Show on board")) else { assert false; return }
+    r.input(.Move { x: q.x + 5.0, y: q.y + 5.0 })
+    r.a.s.layers = kit.Layers.new()
+    let _ = r.a.s.measured(r.w, 1)
+    let .Some(due) = r.a.s.next_due() else { assert false; return }
+    assert r.a.s.measured(r.w, due) && r.a.s.next_due() is .None
+    r.w.invalidate()
+    let shell = ui.FakeShell {}
+    let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+    assert r.w.rect_of(ui.key("window").child("tooltip")) is .Some(_)
+}
+
+test "it takes no more of the panel than it needs, and half of it at most" {
+    let r = planned(900.0)
+    let .Some(q) = r.w.rect_of(r.a.s.at.child("body")) else { assert false; return }
+    assert (q.h - 486.0).abs() < 0.01 && r.a.s.list.can_move()
+    r.page.missions = [r.page.missions[2].clone()]
+    r.a.s.room = 2000.0
+    r.news()
+    assert r.a.s.on is .None && !r.a.s.list.can_move() && !r.shows("Board, ")
+    // A board without missions has nothing here.
+    r.page.missions = []
+    r.news()
+    let .Some(all) = r.w.rect_of(r.a.s.at) else { assert false; return }
+    assert all.h == 0.0 && r.outs() == ""
+}
+
+test "at the usual size a stage and its words share a row, and in large text the words go under it" {
+    for (text, tight) in [(1.0f32, false), (3.1f32, true)] {
+        for (n, part, words) in [(1u64, "plan", "words"), (2, "build", "title")] {
+            let r = rig(9000.0)
+            r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+            r.a.s.open(.Some(samples.id(n)))
+            r.settle()
+            let stage = r.a.s.list_id().child("rows").child("strip").child(part).child(if part == "plan" { "approve" } else { "build" }).child("stages").child("S1")
+            let line = r.w.rect_of(stage.child("line")) ?? ui.Rect.zero()
+            let (beside, under) = (r.w.rect_of(stage.child("line").child(words)), r.w.rect_of(stage.child(words)))
+            assert line.h > 0.0
+            if tight { assert beside.is_none() && under is .Some(at) && at.y >= line.y + line.h && at.w == line.w }
+            else { assert under.is_none() && beside is .Some(at) && at.y == line.y }
+        }
+    }
+}
+
+/// Whether a long name is only cut off: what it stands in, all the way out, ends before the window's edge, and cuts it there.
+priv fn is_cut(w: ui.Scene<In>, id: ui.Id, edge: f32) -> bool {
+    let .Some(at) = w.slab.v.decl.find(id) else { return false }
+    let (cut, up) = (w.slab.shown.clip[at.to_u64()], w.slab.v.decl.parent[at.to_u64()])
+    while up.to_u64() < w.slab.shown.laid.len() {
+        let row = w.slab.shown.laid[up.to_u64()]
+        if row.x + row.w > edge { return false }
+        up = w.slab.v.decl.parent[up.to_u64()]
+    }
+    cut.x + cut.w < edge
+}
+
+test "on a phone nothing of a mission sticks out at the side, at the usual size and the largest" {
+    for text in [1.0f32, 3.1] {
+        for tab in 0..4u64 {
+            let r = rig(9000.0)
+            r.w = ui.Scene.open<In>(16384, 375.0, 9000.0)
+            r.w.prefer(.Instant)
+            r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+            // A proof that later commits made old, and a question of a mission whose name is long.
+            r.page.missions[1].mission.title = "Sort the ropes of the north pier before winter"
+            r.page.missions[1].mission.questions = [json.keep(data.Question { id: samples.id(70), question: "Hemp or steel?", options: ["Hemp (Recommended)", "Steel"] })]
+            for i in 0..r.page.missions[1].stages.len() {
+                r.page.missions[1].stages[i].stage.proof = .Some("It holds.")
+                r.page.missions[1].stages[i].stage.proof_head_sha = .Some("abc1234567")
+            }
+            if tab > 0 { r.a.s.open(.Some(samples.id(tab))) }
+            r.news()
+            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && !r.w.a11y.speak(node.id).contains("tab") { assert at.x + at.w <= 375.0 || at.y < 60.0 * text || is_cut(r.w, node.id, 375.0) } }
+        }
+    }
+}
+
+test "what is asked fits between a phone's clock and its keyboard, and the keys reach its last line and its buttons" {
+    for (device, text, wide, top, keyboard) in [(kit.Device.Mac, 1.0f32, 520.0f32, 0.0f32, 0.0f32), (.IPhone, 1.0, 375.0, 59.0, 336.0), (.IPhone, 3.1, 375.0, 59.0, 0.0), (.IPhone, 3.1, 375.0, 59.0, 336.0)] {
+        let r = rig()
+        r.w = ui.Scene.open<In>(8192, wide, 812.0)
+        r.w.prefer(.Instant)
+        r.a.t = kit.Theme.new(.Dark, device, kit.Zoom.of_phone(text))
+        r.a.s.taken = ui.Insets { top, bottom: keyboard }
+        r.a.s.open(.Some(samples.id(2)))
+        r.settle()
+        r.a.s.on(.Ask { mission: samples.id(2), act: .Cancel, from: r.a.s.at }, mut ui.Cmds.new<In>())
+        r.settle()
+        let (panel, list) = (r.a.s.sheet_id(), kit.sheet_list(r.a.s.above))
+        let words = list.child("rows").child("strip").child("words")
+        let (all, view) = (r.w.rect_of(panel) ?? ui.Rect.zero(), r.w.rect_of(list) ?? ui.Rect.zero())
+        assert all.y >= top && all.y + all.h <= 812.0 - keyboard && view.h >= 44.0
+        for button in ["cancel", "yes"] {
+            let at = r.w.rect_of(panel.child("foot").child(button).child("press")) ?? ui.Rect.zero()
+            assert at.h > 0.0 && at.x >= all.x && at.x + at.w <= all.x + all.w && at.y >= view.y + view.h && at.y + at.h <= all.y + all.h
+        }
+        // On the Mac all of it fits, stands at the top as in any sheet, and doesn't move.
+        assert r.a.s.found.can_move() == (device is .IPhone) && r.w.rect_of(words) is .Some(at) && at.y == view.y && at.w == view.w
+        r.key(.End)
+        let last = r.w.rect_of(words.child("which")) ?? ui.Rect.zero()
+        assert last.h > 0.0 && last.y + last.h <= view.y + view.h && last.x + last.w <= view.x + view.w
+        r.key(.Home)
+        // Tab passes over what is out of sight, as in any list: a page down, then it goes to the switch and brings it into view.
+        let switch_ = "Delete 2 unstarted cards"
+        r.input(.Focus { id: list.child("listens") })
+        for _ in 0..30 {
+            if r.w.rect_of(words.child("delete")) is .Some(at) && at.y < view.y + view.h { break }
+            r.key(.PageDown)
+        }
+        for _ in 0..3 {
+            r.key(.Tab)
+            if r.w.focused() == r.find(switch_) { break }
+        }
+        assert r.w.focused() == r.find(switch_) && r.w.rect_of(r.w.focused()) is .Some(at) && at.y >= view.y && at.y < view.y + view.h
+    }
+}
+
+test "the sentences count what they speak of" {
+    let m = data.Mission { id: samples.id(1), title: "", goal: "" }
+    assert details_words(m) == "Details" && how_it_runs(m) == "Pause after each stage · merging stays your call" && m.phase_label() == "Proposed"
+    for (scope, short) in [("Sources/A.swift", "Sources/A.swift"), ("Sources/Share/Links/ShareLinkStoreAndMore.swift", "Sources/Share/Li…reAndMore.swift")] { assert short_scope(scope) == short }
+    let on = "on its cards. Cancelling leaves"
+    for (agents, open_prs, want) in [(0u64, 0u32, ""), (1, 0, "1 agent is running $on it alone; stop it yourself."), (0, 2, "2 PRs are open $on them alone; close them yourself."), (2, 1, "2 agents are running and 1 PR is open $on them alone; stop or close them yourself.")] {
+        assert left_alone(data.CancelPreview { running: ["" for _ in 0..agents], open_prs }) == want
+    }
+    let row = samples.plan()
+    for (status, stale, want) in [(data.AcceptanceStatus.Failing, false, "0/1 passing"), (.Passing, false, "1/1 passing"), (.Passing, true, "0/1 passing · 1 stale"), (.Superseded, false, "0/0 passing · 1 superseded")] {
+        row.mission.acceptance[0].value.status = status
+        row.stale = Map.new()
+        if stale { row.stale.insert("AC-1", "abc1234 → def5678") }
+        assert chain_sum(row) == want
+    }
+    row.stages = [row.stages[0].clone()]
+    assert stages_title(waves(row), 2) == "STAGES · ONE CARD AND ONE PR EACH"
+}
+
+test "the wheel over the field for an answer moves the missions" {
+    let r = asking(true, 300.0)
+    let field = ui.Id.none()
+    for from in 0..60u64 {
+        field = r.find("Your answer")
+        if r.w.rect_of(field) is .Some(q) && q.h > 0.0 && q.y > 120.0 && q.y < 240.0 { break }
+        r.a.s.list.to(from.to_f32() * 20.0)
+        r.settle()
+    }
+    let (q, was) = (r.w.rect_of(field) ?? ui.Rect.zero(), r.a.s.list.offset())
+    assert q.h > 0.0
+    r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: 8.0 })
+    std.test.assert_eq("down", r.a.s.list.offset() - was, 8.0)
+    r.input(.Wheel { x: q.x + 20.0, y: q.y + 10.0, dy: -8.0 })
+    std.test.assert_eq("and back", r.a.s.list.offset(), was)
+    assert r.a.s.own[0].asked[0].words.value == "" && r.outs() == ""
+}

@@ -1,0 +1,144 @@
+/// The page of a board's missions.
+namespace missions
+
+priv fn World.page(w: World, at: base.Moment) -> data.MissionsPage {
+    let seen: data.Seen = data.Seen { at, ..w.seen() }
+    provide { Folded, Rules } { if data.MissionRules.page(w.boards, w.settings, .Missions(board_id()), seen) is .Some(.Missions(page)) { page.clone() } else { data.MissionsPage {} } }
+}
+test "the engine says which board a mission is on, and nothing for one that is gone" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    provide { Folded, Rules } {
+        assert data.MissionRules.page(w.boards, w.settings, .Mission(w.m().id), w.seen()) == .Some(.Own(.MissionOn(board_id())))
+        assert data.MissionRules.page(w.boards, w.settings, .Mission(base.Id<base.of.Mission> { uuid: std.Uuid { hi: 9, lo: 9 } }), w.seen()) is .None
+    }
+}
+
+/// The missions on the Bridge.
+priv fn World.bridge(w: World) -> str {
+    provide { Folded, Rules } {
+        let .Some(.Bridge(rows)) = data.MissionRules.page(w.boards, w.settings, .Bridge, w.seen()) else { return "no page" }
+        let out: str = ""
+        for row in rows { if row.blocking && row.what is .Continue { title, wave, stages, .. } { out.push("${row.board_name}: $title: W$wave ${std.text.join(stages, " ")}, ") } }
+        out
+    }
+}
+/// What the user can press. What cancelling would touch has a test of its own.
+priv fn World.buttons(w: World) -> Vec<data.Press> { w.page(LATER).missions[0].next.map { press => if press is .Cancel(_) { STOP } else { press.clone() } } }
+const STOP: data.Press = .Cancel(data.CancelPreview {})
+priv fn on_to(wave: u32, stages: Vec<str>) -> data.Press { .Continue { wave, stages: stages.clone(), shared: stages.len() > 1 } }
+
+test "a mission's page says where each stage stands" {
+    let w: World = World.building(diamond(), .PauseEachStage, [criterion("AC-1", "S1")])?
+    w.read_pr(0, "## Proof\nSaw it.", .Some("abc1234567890abcdef1234567890abcdef12345"))
+    w.pr(0, .Open)
+    let _ = w.looks()
+    let m: data.Mission = w.m()
+    m.acceptance[0].value.status = .Passing
+    m.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: m.plan_revision, lenses: [json.keep(data.LensVerdict { lens: .Design, summary: "", verdict: .NeedsWork })], summary: "", verdict: .Pass }))
+    w.set(m)
+    assert w.page(LATER).missions[0].stale.is_empty()
+    w.read_pr(0, "## Proof\nSaw it.", .Some("def5678901234567890abcdef1234567890abcde"))
+    let one: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert one.done == 0 && one.cards == 5 && one.mission == w.m() && one.stages.map({ s => s.tag.clone() }) == ["S1", "S2", "S3", "S4", "S5"]
+    assert one.stages.map({ s => s.wave }) == [1, 2, 2, 2, 3] && one.stages.map({ s => s.stands }) == [.PrOpen, .NotStarted, .NotStarted, .NotStarted, .NotStarted]
+    assert one.stages[0].head == .Some("def5678901234567890abcdef1234567890abcde") && one.stages[0].stale_proof && one.stages[1].head.is_none()
+    assert one.stale.len() == 1 && one.stale.lookup("AC-1") == .Some("abc1234 → def5678") && one.verdict == .Some(.NeedsWork)
+    assert one.stages.map({ s => s.unblocked }) == [true, false, false, false, false] && one.stages[0].stale == .Some("Proof (abc1234 → def5678), AC-1 (abc1234 → def5678)")
+    w.pr(0, .Merged)
+    w.finish(0)
+    let then: data.MissionRow = w.page(LATER).missions[0].clone()
+    assert then.done == 1 && then.cards == 5 && then.stages.map({ s => s.unblocked }) == [true, true, true, true, false] && then.stages[0].stale.is_none()
+    assert then.stale.is_empty() && !then.stages[0].stale_proof && then.stages[0].head.is_none() && then.stages[0].stands == .Merged
+    // What a Continue would still wait for: only what a stage builds on itself, and only until that merged.
+    assert [std.text.join(s.after, " ") for s in one.stages] == ["", "S1", "S1", "S1", "S2 S3 S4"] && [s.after.len() for s in then.stages] == [0, 0, 0, 0, 3]
+}
+
+test "a page doesn't change because time goes by, and others' pages are not ours" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    assert w.page(LATER) == w.page(base.Moment { ms: LATER.ms + 400 * 86_400_000 })
+    provide { Folded, Rules } {
+        assert data.MissionRules.page(w.boards, w.settings, .Boards, w.seen()).is_none()
+        assert data.MissionRules.page(w.boards, w.settings, .Missions(nil<base.of.Board>()), w.seen()) == .Some(.Missions(data.MissionsPage {}))
+    }
+}
+
+test "a review counts for its own plan, and for a later one only while it blocks" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [])?
+    for (read, now, verdict, counts) in [(1u32, Option<u32>.Some(1), data.Verdict.Pass, true), (1, .Some(2), .NeedsWork, false), (1, .Some(2), .Blocked, true), (1, .None, .Pass, true)] {
+        let m: data.Mission = w.m()
+        m.plan_revision = now
+        m.review = .Some(json.keep(data.Review { by: .Minion, plan_revision: .Some(read), summary: "", verdict }))
+        w.set(m)
+        assert w.page(LATER).missions[0].verdict == (if counts { .Some(verdict) } else { .None })
+    }
+}
+
+test "the page names what the user can press" {
+    let w: World = World.new()?
+    assert w.buttons() == [STOP]
+    w.phase(.Proposed)
+    assert w.buttons() == [.Plan, .Decline]
+    w.phase(.Planning)
+    w.boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-min" } }))
+    assert w.does(mate(), submitting(numbered(2), [])) == "" && w.buttons() == [.SendBack, .ApproveAnyway, STOP]
+    w.boards.boards[0].value.minion = .None
+    assert w.buttons() == [.Approve, .SendBack, STOP]
+    let paused: World = World.building(diamond(), .PauseEachStage, [])?
+    paused.pr(0, .Open)
+    assert paused.buttons() == [on_to(2, ["S2", "S3", "S4"]), STOP]
+    for i in 1..3u64 { paused.agent(i, .Running) }
+    assert paused.buttons() == [.Continue { wave: 2, stages: ["S4"], shared: true }, STOP]
+    let line: World = World.building(numbered(2), .PauseEachStage, [])?
+    line.pr(0, .Open)
+    assert line.does(mate(), .Amend { mission: mission_id(), amendment: data.AmendmentDraft { affected_stages: ["S1"], reason: "r", summary: "s" } }) == ""
+    assert line.buttons() == [on_to(2, ["S2"]), .ResolveAmendment, STOP]
+    for i in 0..2u64 { line.pr(i, .Merged) }
+    let _ = line.looks()
+    assert line.buttons() == [.FinishAnyway, .ResolveAmendment, STOP]
+    let _ = line.looks()
+    assert line.buttons()[..2] == [data.Press.Rerun, .FinishAnyway]
+    line.phase(.Done)
+    assert line.buttons().is_empty()
+}
+
+test "the page says what was let go until it has started" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    assert w.page(LATER).missions[0].let_go.is_none()
+    assert w.does(.User, .Continue { mission: mission_id(), stage: .None }) == "" && w.buttons() == [STOP]
+    assert w.page(LATER).missions[0].let_go == .Some(on_to(2, ["S2", "S3", "S4"]))
+    w.agent(1, .Running)
+    assert w.page(LATER).missions[0].let_go == .Some(on_to(2, ["S3", "S4"]))
+    let m: data.Mission = w.m()
+    m.autonomy = .RunToEnd
+    w.set(m)
+    assert w.page(LATER).missions[0].let_go.is_none()
+}
+
+test "no Continue is offered while a decision waits" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    assert w.buttons()[0] == on_to(2, ["S2", "S3", "S4"]) && w.bridge() == "Trailhead: Offline mode: W2 S2 S3 S4, "
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { blocks: .Some("S2"), question: "Raise the cap?" } }) == ""
+    assert w.bridge() == "" && w.buttons() == [STOP] && w.m().phase == .Build && w.m().questions[0].value.blocks == .Some("S2")
+    assert w.does(.User, .Answer { mission: mission_id(), question: w.m().questions[0].value.id, answer: "Raise it" }) == "" && w.buttons()[0] is .Continue { .. }
+    w.boards.boards[0].value.completed_at = .Some(LATER)
+    assert w.bridge() == ""
+}
+
+test "a card counts as soon as it joins a mission, and no longer once it leaves" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [])?
+    w.finish(0)
+    for (joined, done, cards) in [(false, 0u32, 1u32), (true, 1, 2)] {
+        w.boards.cards[0].value.mission_id = if joined { .Some(mission_id()) } else { .None }
+        assert w.page(LATER).missions[0].done == done && w.page(LATER).missions[0].cards == cards
+    }
+}
+
+test "the user hears of a question once, with the mission that it opens" {
+    let w: World = World.new()?
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Keep old trails?" } }) == ""
+    let told: Vec<data.Command> = w.last.next.filter({ next => next is .Crew(.NotifyUser { .. }) })
+    assert told.len() == 1 && told[0] is .Crew(.NotifyUser { mission, text, .. }) && mission == .Some(mission_id()) && text.contains("Keep old trails?")
+}

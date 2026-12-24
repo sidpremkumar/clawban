@@ -1,0 +1,47 @@
+/// What was typed and not sent, for when the app opens again, also after a fault. No secret is in it.
+namespace ios
+
+@derive(std.Json, Eq) priv struct Words { to: str, text: str }
+@derive(std.Json, Eq) priv struct Unsent { drafts: Vec<Words> = [], inbox: str = "", tray: str = "" }
+
+/// Empty when there is nothing.
+pub fn Phone.unsent(p: Phone) -> str {
+    let it = Unsent { drafts: [Words { to: d.of.text.clone(), text: d.text.clone() } for d in p.drafts if d.text.trim_view() != ""], inbox: p.bridge.unsent(), tray: p.tray.unsent() }
+    if it.drafts.is_empty() && it.inbox == "" && it.tray == "" { "" } else { std.json.encode(it) }
+}
+
+/// The same from an earlier run, the newest first. Where something is typed there already, the older words go before it: none are lost.
+/// False when it is something else, and then nothing of it is taken.
+pub fn Phone.bring_back(mut p: Phone, unsent: str) -> bool {
+    let read: Option<Unsent> = try { .Some(std.json.decode<Unsent>(unsent)?) } catch { std.json.Bad { .. } => .None }
+    let .Some(it) = read else { return false }
+    let (.Some(inbox), .Some(tray)) = (answers_of(it.inbox), answers_of(it.tray)) else { return false }
+    for one in it.drafts {
+        let of = base.TextId<base.of.Thread> { text: one.to.clone() }
+        if p.drafts.view_of().find_index({ d => d.of == of }) is .Some(i) { p.drafts[i].text = both(one.text, p.drafts[i].text, "\n\n") } else { p.drafts.push(Draft { of, text: one.text.clone() }) }
+    }
+    p.bridge.bring_back(joined(inbox, answers_of(p.bridge.unsent()) ?? []))
+    p.tray.bring_back(joined(tray, answers_of(p.tray.unsent()) ?? []))
+    p.refills += 1
+    true
+}
+
+/// Twice the same only if one is the other's first lines, as when the app failed between writing them together and removing the older file.
+fn both(older: str, newer: str, gap: str) -> str {
+    if newer.trim_view() == "" || "$older\n".starts_with("$newer\n") { older.clone() } else if older.trim_view() == "" || newer.starts_with("$older\n") { newer.clone() } else { "$older$gap$newer" }
+}
+
+/// The half typed answers of an Inbox, as it writes them down.
+priv fn answers_of(text: str) -> Option<Vec<screens.sent.Kept>> { if text == "" { .Some([]) } else { try { .Some(std.json.decode<Vec<screens.sent.Kept>>(text)?) } catch { std.json.Bad { .. } => .None } } }
+
+/// Each answer is one line. Words for another question of the same row stay beside these: the form has a draft for each.
+priv fn joined(older: Vec<screens.sent.Kept>, newer: Vec<screens.sent.Kept>) -> str {
+    let all: Vec<screens.sent.Kept> = older.clone()
+    for one in mut all {
+        let .Some(now) = newer.find({ n => n.key == one.key && n.ask == one.ask }) else { continue }
+        one.words = both(one.words, now.words, " ")
+        // The fields of several questions, each with its own.
+        for i in 0..now.rest.len() { if i < one.rest.len() { one.rest[i] = both(one.rest[i], now.rest[i], " ") } else { one.rest.push(now.rest[i].clone()) } }
+    }
+    std.json.encode(all)
+}

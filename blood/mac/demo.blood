@@ -1,0 +1,87 @@
+/// `clawban --demo`: made-up boards in a folder of their own, which goes again when the user quits. The program starts itself once more with
+/// that folder, an empty home folder and nothing else of the user's, so neither it nor its engine finds a T3 Code, a key or an agent there.
+/// The engine of a development build only looks and does nothing outside. The installed app's acts for real, so that app has no demo.
+namespace mac
+
+const NO_DEMO: str = "The demo is only in a development build of Clawban."
+
+/// How it ended. `program` is this one, and the demo's folder is in `top`.
+fn show_demo(program: str, top: str) -> u8 needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let ended: Option<str> = try {
+        // One that can't say which app it belongs to has none either.
+        if (store.installed_app(program) ?? .Some("")).is_some() { NO_DEMO } else {
+            let folder = "$top/demo-${std.Uuid.v4()?.text()[..8]}"
+            defer { let _ = (try std.sys.Fs.remove_tree(folder)).is_ok() }
+            fill_demo(folder, base.Moment.at(std.sys.Clock.wall()))?
+            let command = std.sys.command(program)
+            command.env = .Some(demo_env(folder))
+            let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })?
+            let _ = (try std.sys.IoChild.wait(move child)).is_ok()
+            return 0
+        }
+    }
+    let why = ended ?? "The demo's folder can't be made."
+    let _ = (try std.sys.Stdio.write_err_bytes(std.bytes.of_str("$why\n"))).is_ok()
+    1
+}
+
+/// All that the demo gets of the user's environment is nothing.
+fn demo_env(folder: str) -> Vec<str> { ["CLAWBAN_HOME=$folder/data", "HOME=$folder/home", "PATH=/usr/bin:/bin", "TMPDIR=$folder/tmp"] }
+
+fn fill_demo(folder: str, at: base.Moment) needs { std.sys.Fs, std.sys.Random } fails { files.Failed } {
+    for name in ["home", "tmp"] { let _ = files.Folder.open("$folder/$name")? }
+    files.Folder.open("$folder/data")?.save("workspace.json", std.bytes.of_str(std.json.encode(demo_boards(at))))?
+    files.Folder.open("$folder/data/canvases")?.save("$PLAN.html", std.bytes.of_str(PLAN_PAGE))?
+}
+
+const PLAN: str = "demo-offline-plan"
+const PLAN_PAGE: str = "<h2>Offline mode for saved trails</h2><p>Everything a hiker needs without a signal.</p><ol><li>Keep the map tiles around a saved trail.</li><li>Keep its photos in a small size.</li><li>Say how old the copy is, and renew it at home.</li></ol>"
+
+priv fn demo_id<K>(n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0xDE30_0000_0000_4000, lo: 0x8000_0000_0000_0000 + n } } }
+
+priv fn demo_agent(n: u64, status: data.AgentStatus, says: str, at: base.Moment) -> data.Agent {
+    data.Agent {
+        last_finished_at: if status == .Completed { .Some(at) } else { .None }, last_message: .Some(says.clone()), launched_by_clawban: .Some(true), runtime: .Some(.T3), started_at: at.minus(base.Span.minutes(40)), status
+        pending_request_count: if status == .Waiting { 1 } else { 0 }, waiting_kind: if status == .Waiting { .Some(.Question) } else { .None }, waiting_request: if status == .Waiting { .Some(says.clone()) } else { .None }
+        thread_id: base.TextId<base.of.Thread> { text: "demo-thread-$n" }, updated_at: .Some(at)
+    }
+}
+
+/// The boards of the README's pictures: an app for hikers, and what is to do at home.
+fn demo_boards(at: base.Moment) -> json.Kept<data.Workspace> {
+    let work: [(str, data.ColumnRole); 5] = [("Backlog", .Backlog), ("To Do", .Todo), ("In Progress", .InProgress), ("In Review", .Review), ("Done", .Done)]
+    let w = data.Workspace {}
+    for (b, name, symbol, columns) in [(1u64, "Trailhead", "leaf", work[..]), (2, data.FIRST_BOARD, "house", data.FIRST_COLUMNS[..])] {
+        w.boards.push(json.keep(data.Board {
+            columns: [json.keep(data.Column { id: demo_id<base.of.Column>(b * 100 + i), name: columns[i].0.clone(), role: columns[i].1 }) for i in 0..columns.len()]
+            created_at: at.minus(base.Span.days(30)), id: demo_id<base.of.Board>(b), name: name.clone(), sort_order: json.Order { value: b.to_f64() }, symbol: symbol.clone()
+        }))
+    }
+    // Its board, its column, how much it matters, a label, and how its agent does with what it said last.
+    let cards: Vec<(u64, u64, str, u8, str, Option<(data.AgentStatus, str)>)> = [
+        (1, 0, "Share a trip by read-only link", 3, "Trips", .None), (1, 0, "Offline mode for saved trails", 4, "Maps", .None), (1, 0, "Write the setup guide", 0, "Docs", .None)
+        (1, 1, "Trip planner: dates, group and route", 2, "Trips", .None), (1, 1, "Packing checklist per trip", 3, "Trips", .None)
+        (1, 2, "Weather forecast for the trip dates", 3, "Trips", .Some((.Running, "Reading the forecast for each day of the trip.")))
+        (1, 2, "Ask before deleting a trip", 0, "Trips", .Some((.Waiting, "Should a deleted trip stay in the bin for a while?")))
+        (1, 2, "Save trails to a wishlist", 0, "Search", .Some((.Failed, "The tests of the wishlist don't pass yet.")))
+        (1, 3, "Trail page with an elevation chart", 3, "Maps", .Some((.Completed, "The chart is on the page, with a mark where the pointer is.")))
+        (1, 3, "Trail search with filters and saved queries", 2, "Search", .Some((.Completed, "Filters and saved searches work.")))
+        (1, 4, "Fix map tiles flickering on zoom", 1, "Maps", .None), (1, 4, "Sign in with email links", 0, "Accounts", .None)
+        (2, 0, "Take out recycling", 0, "", .None), (2, 0, "Renew car registration", 2, "", .None), (2, 1, "Fix the leaky kitchen tap", 0, "", .None), (2, 2, "Book dentist", 0, "", .None)
+    ]
+    for i in 0..cards.len() {
+        let (b, column, title, priority, label, agent) = cards[i].clone()
+        let when: base.Moment = at.minus(base.Span.minutes(i.to_i64() * 7))
+        w.cards.push(json.keep(data.Card {
+            agent: if agent is .Some((status, says)) { .Some(json.keep(demo_agent(i, status, says, when))) } else { .None }
+            board_id: demo_id<base.of.Board>(b), column_id: demo_id<base.of.Column>(b * 100 + column), created_at: at.minus(base.Span.days(3)), id: demo_id<base.of.Card>(1_000 + i)
+            labels: if label.is_empty() { [] } else { [label] }, priority, sort_order: json.Order { value: i.to_f64() }, title, updated_at: when
+        }))
+    }
+    w.boards[0].value.canvases = [json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: PLAN.clone() }, title: "Offline mode for saved trails", summary: .Some("What is kept on the phone"), updated_at: at })]
+    w.boards[0].value.inbox = [json.keep(data.InboxItem {
+        created_at: at, detail: "The forecast comes from one of two services. The first is free, the second also knows the mountains.", id: base.TextId<base.of.InboxItem> { text: "demo-forecast" }, kind: .Decision
+        options: [json.keep(data.InboxOption { label: "The free one" }), json.keep(data.InboxOption { label: "The one for mountains" })], pick: .Some(1), summary: "Which weather service?"
+    })]
+    json.keep(w)
+}

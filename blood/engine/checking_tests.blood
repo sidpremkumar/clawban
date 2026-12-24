@@ -1,0 +1,425 @@
+namespace engine
+
+const KEY: str = "made-up-key-1"
+const REFUSED: str = "refused-key-2"
+const GRAFANA: str = "https://grafana.example"
+
+/// A file of keys and the services behind it. `fails` is what trying a key comes to, `cant_keep` what the file says.
+struct KeyRing {
+    secrets: Map<str, str> = Map.new(), asked: Vec<str> = []
+    /// How often something can be kept before the engine dies.
+    keeps: u64 = 99
+    fails: Option<outside.Failed> = .None, cant_keep: Option<outside.Failed> = .None
+    /// Commands that come while the browser is open.
+    meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
+    /// These can't be read.
+    unread: Vec<str> = []
+}
+
+layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos, outside.Dictation {
+    fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
+        told_ring(ring, "wish ${std.json.encode<data.Wish>(wish)}")?
+        Shared.with_mutex(ring) { mut d => d.here.contains(.T3) }
+    }
+    fn start() fails { outside.Failed } { told_ring(ring, "listen")? }
+    fn stop() -> str fails { outside.Failed } {
+        told_ring(ring, "write")?
+        "Ship it."
+    }
+    fn cancel() fails { outside.Failed } { told_ring(ring, "give up")? }
+    fn rest() {}
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
+        told_ring(ring, "try $name$address")?
+        "Ada"
+    }
+    fn sign_in() -> outside.SignedIn fails { outside.Failed } {
+        let commands: Vec<data.AppCommand> = Shared.with_mutex(ring) { mut d => std.mem.replace(mut d.meanwhile, []) }
+        for what in commands { let _ = provide { KeyRings(ring, signing_in) } { set_up(what, GRAFANA, [], Uses { rex: true, hex: false }, signing_in)? } }
+        told_ring(ring, "sign in")?
+        outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
+    }
+    fn connect_t3() fails { outside.Failed } { told_ring(ring, "connect")? }
+    fn stands(service: data.Service) -> data.ServiceRow {
+        Shared.with_mutex(ring) { mut d => d.asked.push("look ${std.json.encode(service)}") }
+        data.ServiceRow { service, state: .NeedsSetup }
+    }
+    fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Unreadable, why: "Not JSON." } } else { .Missing } }
+    fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { told_ring(ring, "hook")? }
+    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { outside.Failed } { if cli == .Agy { fail outside.Failed { fault: .Refused, why: "Only the installed Clawban." } } else { .Installed } }
+    fn set_tools(cli: data.RexCli, of: data.McpServer, on: bool) fails { outside.Failed } { told_ring(ring, "tools ${if of == .Hex { "hex " } else { "" }}${std.json.encode(cli)} $on")? }
+    fn tool_files(cli: data.RexCli) -> Vec<str> { [] }
+    fn repo(folder: str) -> outside.Repo fails { outside.Failed } {
+        told_ring(ring, "repo $folder")?
+        outside.Repo { path: "/w/atlas", project: "/w/atlas", default_branch: .None, layout: .Plain, in_clove: true }
+    }
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> outside.Made fails { outside.Failed } { fail not_that("Not here.") }
+    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> fails { outside.Failed } { [] }
+    fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { fail not_that("Not here.") }
+    fn remove(worktree: str, why: outside.Going, allowed: Option<str>) fails { outside.Failed } { fail not_that("Not here.") }
+    fn set_clove(folder: str, on: bool) fails { outside.Failed } { fail not_that("Not here.") }
+    fn needs() -> outside.Needs {
+        Shared.with_mutex(ring) { mut d => d.asked.push("look at what Rex needs") }
+        outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works }, rows: [data.NeedRow { name: "Rex CLI", state: .Works, says: "v1" }] }
+    }
+    fn is_here(app: data.Runtime) -> bool { Shared.with_mutex(ring) { mut d => d.here.contains(app) } }
+    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } {
+        Shared.with_mutex(ring) { mut d =>
+            if d.unread.contains(name) { fail outside.Failed { fault: .Unreadable, why: "It can't be read." } }
+            d.secrets.lookup(name).map({ move text => outside.Secret.new(text) })
+        }
+    }
+    fn may_set() fails { outside.Failed } { Shared.with_mutex(ring) { mut d => if d.cant_keep is .Some(why) { fail why.clone() } } }
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
+        Shared.with_mutex(ring) { mut d =>
+            if d.keeps == 0 { fail outside.Failed { fault: .Unreadable, why: "Gone." } }
+            d.keeps -= 1
+            d.asked.push(if value.is_some() { "keep $name" } else { "remove $name" })
+            if value is .Some(key) { d.secrets.insert(name.clone(), key.expose()) } else { let _ = d.secrets.remove(name) }
+        }
+    }
+}
+
+priv fn told_ring(ring: Shared<std.sync.Mutex<KeyRing>>, line: str) fails { outside.Failed } {
+    Shared.with_mutex(ring) { mut d =>
+        d.asked.push(line.clone())
+        if d.fails is .Some(why) { fail why.clone() }
+    }
+}
+
+priv fn unwell(fault: outside.Fault, why: str = "It said no.") -> Option<outside.Failed> { .Some(outside.Failed { fault, why: why.clone(), quoted: "no, not $KEY" }) }
+
+priv fn holding(name: str, key: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    out.insert(name.clone(), key.clone())
+    out
+}
+
+/// Does them one after the other with a ring, and gives what each came to and the ring after them.
+priv fn at_ring(whats: Vec<data.AppCommand>, move ring: KeyRing, grafana: str = GRAFANA, uses_rex: bool = true, uses_hex: bool = false) -> (Vec<Result<SetUp, outside.Failed>>, KeyRing) {
+    let state: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(move ring)
+    defer Shared.release_mutex<KeyRing>(move state)
+    let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
+    defer Shared.release_mutex<SignIns>(move signing_in)
+    let came: Vec<Result<SetUp, outside.Failed>> = []
+    provide { KeyRings(state, signing_in) } { for what in whats { came.push(try set_up(what, grafana, ["/w/atlas"], Uses { rex: uses_rex, hex: uses_hex }, signing_in)) } }
+    (came, Shared.with_mutex(state) { mut d => std.mem.replace(mut d, KeyRing {}) })
+}
+
+priv fn key(name: str, value: Option<str> = .Some(KEY)) -> data.AppCommand { .SetSecret { name: name.clone(), value: value.clone() } }
+priv fn fault_of(came: Result<SetUp, outside.Failed>) -> Option<outside.Fault> { if came is .Err(why) { .Some(why.fault) } else { .None } }
+
+test "a key is tried before it is kept, and the answer says whose it is" {
+    for (name, service) in [(data.LINEAR_KEY, data.Service.Linear), (data.GRAFANA_TOKEN, .Grafana), (data.T3_TOKEN, .T3)] {
+        let (came, ring) = at_ring([key(name, .Some(" $KEY\n"))], KeyRing {})
+        assert ring.asked == (if service == .Grafana { ["try $name$GRAFANA", "keep grafana-address", "keep $name", "keep grafana-address"] } else { ["try $name", "keep $name"] }) && ring.secrets.lookup(name) == .Some(KEY)
+        let .Ok(done) = came[0] else { assert false; return }
+        assert done.answer.notes == ["Connected as Ada."] && done.services == [data.ServiceRow { service, state: .Works, says: "Connected as Ada." }]
+        assert done.ready.clone().and_then({ move all => all.lookup(name) }) == .Some(true)
+    }
+}
+
+test "a connection to T3 Code that can't be read is there, and hides none of the other keys" {
+    let all: Vec<Vec<str>> = [[data.T3_TOKEN], [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]]
+    for unread in all {
+        let is_file: bool = unread.len() > 1
+        let (came, _) = at_ring([.Recheck {}], KeyRing { secrets: holding(data.LINEAR_KEY, KEY), unread: unread.clone() })
+        let .Ok(done) = came[0] else { assert false; return }
+        // Without the file of keys nobody knows of any.
+        if is_file { assert done.ready.is_none(); continue }
+        let .Some(known) = done.ready else { assert false; return }
+        assert known.lookup(data.T3_TOKEN) == .Some(true) && known.lookup(data.LINEAR_KEY) == .Some(true) && known.lookup(data.GRAFANA_TOKEN) == .Some(false)
+    }
+}
+
+test "a key that is refused isn't kept, and one that can't be tried now is, as unchecked" {
+    for fault in [outside.Fault.Refused, .NotReady, .NotFound, .Unreadable, .DryRun] {
+        let (came, ring) = at_ring([key(data.LINEAR_KEY)], KeyRing { fails: unwell(fault), secrets: holding("linear-api-key", "the old one") })
+        assert fault_of(came[0]) == .Some(fault) && ring.secrets.lookup(data.LINEAR_KEY) == .Some("the old one")
+    }
+    for fault in [outside.Fault.Unreachable, .TimedOut, .Busy { until: .None }] {
+        let (came, ring) = at_ring([key(data.LINEAR_KEY)], KeyRing { fails: unwell(fault) })
+        let .Ok(done) = came[0] else { assert false; return }
+        assert done.services[0].state == .Unchecked && done.answer.notes == ["The key is saved, but couldn't be tried now: It said no."]
+        assert ring.secrets.lookup(data.LINEAR_KEY) == .Some(KEY)
+    }
+}
+
+test "what Clawban keeps no secret for, and what is no key, is refused before anything is sent" {
+    let long: str = std.text.join(["x" for _ in 0..LONGEST_KEY + 1], "")
+    let bad: Vec<data.AppCommand> = [
+        key("linear"), key(""), key("grafana-api-key "), key("other", .None), key(data.LINEAR_SIGN_IN), key(data.LINEAR_KEY, .Some(" "))
+        key(data.LINEAR_KEY, .Some("a\r\nX: b")), key(data.LINEAR_KEY, .Some("a b")), key(data.LINEAR_KEY, .Some("schlüssel")), key(data.LINEAR_KEY, .Some(long)), key(data.GRAFANA_ADDRESS)
+    ]
+    let (came, ring) = at_ring(bad, KeyRing {})
+    assert came.all({ one => fault_of(one) == .Some(.Refused) }) && ring.asked.is_empty()
+    // Grafana's token belongs to an address.
+    let (homeless, ring) = at_ring([key(data.GRAFANA_TOKEN)], KeyRing {}, " ")
+    assert fault_of(homeless[0]) == .Some(.Refused) && ring.asked.is_empty()
+}
+
+test "in a dry run, or with a file of keys nobody can read, a key is not even tried" {
+    for fault in [outside.Fault.DryRun, .Unreadable] {
+        let (came, ring) = at_ring([key(data.GRAFANA_TOKEN), .SignIn, .ConnectT3], KeyRing { cant_keep: unwell(fault) })
+        assert came.all({ one => fault_of(one) == .Some(fault) }) && ring.asked.is_empty()
+    }
+}
+
+test "no answer and no failure has the key in it, also when the service quotes it" {
+    for fault in [outside.Fault.Refused, .Unreachable] {
+        let (came, _) = at_ring([key(data.LINEAR_KEY)], KeyRing { fails: unwell(fault, "No $KEY here.") })
+        let said: str = match came[0] {
+            .Ok(done) => "${std.json.encode<data.Answer>(done.answer)} ${done.services[0].says}"
+            .Err(why) => "${why.why} ${why.quoted}"
+        }
+        assert said.contains("No [REDACTED] here.") && !said.contains(KEY)
+    }
+}
+
+test "a key is taken away, and its service says how it stands without it" {
+    let (came, ring) = at_ring([key(data.LINEAR_SIGN_IN, .None)], KeyRing { secrets: holding("linear-oauth", KEY) })
+    let .Ok(done) = came[0] else { assert false; return }
+    assert ring.asked == ["remove linear-oauth", "look \"linear\""] && done.services[0].state == .NeedsSetup
+    assert done.ready.clone().and_then({ move all => all.lookup(data.LINEAR_SIGN_IN) }) == .Some(false)
+}
+
+test "a sign-in is kept, and one that was given up keeps nothing when it comes back late" {
+    let (came, ring) = at_ring([.SignIn], KeyRing {})
+    assert ring.secrets.lookup(data.LINEAR_SIGN_IN) == .Some(KEY) && if came[0] is .Ok(done) { done.answer.notes == ["Signed in as Ada."] } else { false }
+    // Whether the browser answered after all or not, nobody hears of it.
+    for fails in [Option<outside.Failed>.None, unwell(.TimedOut)] {
+        let (late, ring) = at_ring([.SignIn], KeyRing { meanwhile: [.EndSignIn], fails: fails.clone() })
+        assert ring.secrets.is_empty() && if late[0] is .Ok(done) { done.answer.notes.is_empty() && done.services.is_empty() } else { false }
+    }
+}
+
+test "with two sign-ins only the later one is kept, and giving up without one does nothing" {
+    let (came, ring) = at_ring([.SignIn], KeyRing { meanwhile: [.SignIn] })
+    assert ring.asked == ["sign in", "keep linear-oauth", "sign in"] && if came[0] is .Ok(done) { done.answer.notes.is_empty() } else { false }
+    let (none, still) = at_ring([.EndSignIn, .SignIn], KeyRing { secrets: holding("linear-api-key", KEY) })
+    assert none.all({ one => one.is_ok() }) && still.asked == ["sign in", "keep linear-oauth"] && still.secrets.len() == 2
+}
+
+test "looking again asks every service, and T3 Code is asked once it is connected" {
+    let (came, ring) = at_ring([.Recheck {}, .ConnectT3], KeyRing {})
+    assert ring.asked == ["look at what Rex needs", "look \"t3\"", "look \"linear\"", "look \"grafana\"", "repo /w/atlas", "connect", "look \"t3\""]
+    assert if came[0] is .Ok(done) { done.services.len() == 4 && done.services.any({ row => row.service == .Rex && row.state is .Works }) && done.needs.len() == 1 && done.clove.lookup("/w/atlas") == .Some(true) && done.ready.clone().map({ move all => all.len() }) == .Some(SECRETS.len() + 1) } else { false }
+    let cases: Vec<(Vec<data.Runtime>, bool)> = [([data.Runtime.T3, .Rex], false), ([.Rex], true), ([.T3], false), ([], false)]
+    for (here, only) in cases {
+        let (came, _) = at_ring([.Recheck {}], KeyRing { here: here.clone() })
+        assert if came[0] is .Ok(done) { done.only_rex == .Some(only) && done.ready.clone().and_then({ move all => all.lookup(data.T3_APP) }) == .Some(here.contains(.T3)) } else { false }
+    }
+    let (refused, ring) = at_ring([.ConnectT3], KeyRing { fails: unwell(.NotReady) })
+    assert fault_of(refused[0]) == .Some(.NotReady) && ring.asked == ["connect"]
+}
+
+test "the look that the app makes by itself starts nothing that only Settings shows, and no Rex that is off" {
+    for (uses_rex, those) in [(true, "t3 rex linear grafana"), (false, "t3 linear grafana")] {
+        let asked: Vec<str> = ["look \"$one\"" for one in those.split(" ")]
+        let (came, ring) = at_ring([.Recheck { by_itself: .Some(true) }], KeyRing { here: [.Rex] }, GRAFANA, uses_rex)
+        let .Ok(done) = came[0] else { assert false; return }
+        assert ring.asked == asked && done.services.len() == asked.len() && done.only_rex == .Some(true) && done.ready.is_some()
+        assert done.needs.is_empty() && done.hooks.is_empty() && done.tools.is_empty() && done.clove.len() == 0
+    }
+}
+
+test "a look for T3 Code asks nothing else, and only the user's press opens its app" {
+    let wish: str = "wish ${std.json.encode<data.Wish>(.Show { what: "", app: .Some(data.T3_BUNDLE) })}"
+    let (came, ring) = at_ring([.T3 { opens: false }, .T3 { opens: true }], KeyRing {})
+    assert ring.asked == ["look \"t3\"", wish.clone(), "look \"t3\""] && came.all({ one => if one is .Ok(done) { done.services.len() == 1 && done.ready.is_none() } else { false } })
+    let (missing, there) = at_ring([.T3 { opens: true }], KeyRing { here: [.Rex] })
+    assert there.asked == [wish.clone()] && fault_of(missing[0]) == .Some(.NotReady)
+}
+
+test "how the command lines stand is looked at again, and after a change that one alone" {
+    let (came, ring) = at_ring([.Recheck {}, .Tools { cli: .Codex, on: true }], KeyRing {})
+    let .Ok(all) = came[0] else { assert false; return }
+    let .Ok(one) = came[1] else { assert false; return }
+    assert all.hooks.map({ row => row.state }) == [.Some(.Missing), .Some(.Missing), .None] && all.hooks[2].trouble == .Some("Not JSON.")
+    assert all.tools.map({ row => row.state }) == [.Some(.Installed), .Some(.Installed), .None] && all.tools[2].trouble == .Some("Only the installed Clawban.")
+    assert one.tools == [data.ToolsRow { cli: .Codex, state: .Some(.Installed) }] && ring.asked[5] == "tools \"codex\" true"
+    let (failed, ring) = at_ring([.Tools { cli: .Claude, on: false }], KeyRing { fails: unwell(.TimedOut) })
+    assert fault_of(failed[0]) == .Some(.TimedOut) && ring.asked.len() == 1
+}
+
+test "Hex is looked for only while the user has it on, and its server is added only then" {
+    for uses_hex in [false, true] {
+        let (came, ring) = at_ring([.Recheck {}, .Recheck { by_itself: .Some(true) }, .Tools { cli: .Codex, on: true, of: .Hex }], KeyRing {}, GRAFANA, true, uses_hex)
+        assert ring.asked.filter({ line => line.contains("hex") }) == (if uses_hex { ["look \"hex\"", "look \"hex\"", "tools hex \"codex\" true"] } else { [] })
+        let .Ok(all) = came[0] else { assert false; return }
+        assert all.tools.filter({ row => row.of == .Hex }).len() == (if uses_hex { 3u64 } else { 0 }) && all.services.any({ row => row.service == .Hex }) == uses_hex && came[2].is_ok() == uses_hex
+    }
+}
+
+test "dictation begins only while Hex is on, ends in any case, and only the answer has the words" {
+    for uses_hex in [false, true] {
+        let (came, ring) = at_ring([.Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }], KeyRing {}, GRAFANA, true, uses_hex)
+        assert came[0].is_ok() == uses_hex && ring.asked == (if uses_hex { ["listen", "write", "give up"] } else { ["write", "give up"] })
+        let .Ok(done) = came[1] else { assert false; return }
+        assert done.answer == data.Answer { made: [], notes: ["Ship it."] } && done.services.is_empty()
+    }
+}
+
+test "a Grafana token is only ever beside the address it was entered for, wherever the engine dies" {
+    let both: Map<str, str> = holding(data.GRAFANA_TOKEN, "the old one")
+    both.insert(data.GRAFANA_ADDRESS.clone(), GRAFANA.clone())
+    for (keeps, token, stands) in [(0u64, "the old one", true), (1, "the old one", false), (2, KEY, false), (3, KEY, true)] {
+        let (came, ring) = at_ring([key(data.GRAFANA_TOKEN)], KeyRing { keeps, secrets: both.clone() })
+        assert came[0].is_ok() == (keeps == 3) && ring.secrets.lookup(data.GRAFANA_TOKEN) == .Some(token.clone())
+        std.test.assert_eq("after $keeps", base.is_same_server(ring.secrets.lookup(data.GRAFANA_ADDRESS) ?? "", GRAFANA), stands)
+    }
+    let (_, ring) = at_ring([key(data.GRAFANA_TOKEN, .None)], KeyRing { secrets: both })
+    assert ring.secrets.lookup(data.GRAFANA_TOKEN).is_none() && ring.secrets.lookup(data.GRAFANA_ADDRESS) == .Some(NOWHERE)
+}
+
+test "the user's press gives a saved token the address they were shown, and only while that is the saved one" {
+    let other: Map<str, str> = holding(data.GRAFANA_TOKEN, KEY)
+    other.insert(data.GRAFANA_ADDRESS.clone(), "https://old.example")
+    let taken: Map<str, str> = holding(data.GRAFANA_TOKEN, KEY)
+    taken.insert(data.GRAFANA_ADDRESS.clone(), NOWHERE.clone())
+    let same: Map<str, str> = holding(data.GRAFANA_TOKEN, KEY)
+    same.insert(data.GRAFANA_ADDRESS.clone(), "$GRAFANA/")
+    for (secrets, saved, shown, noted, is_kept) in [
+        (holding(data.GRAFANA_TOKEN, KEY), GRAFANA, GRAFANA, GRAFANA, true), (same, GRAFANA, GRAFANA, "$GRAFANA/", false)
+        // Another one is saved by now, none is, or it is no address.
+        (holding(data.GRAFANA_TOKEN, KEY), "https://new.example", GRAFANA, "", false), (holding(data.GRAFANA_TOKEN, KEY), "", GRAFANA, "", false), (holding(data.GRAFANA_TOKEN, KEY), "", "", "", false)
+        (holding(data.GRAFANA_TOKEN, KEY), "ftp://x", "ftp://x", "", false)
+        // It was entered for another one, or there is none.
+        (other, GRAFANA, GRAFANA, "https://old.example", false), (taken, GRAFANA, GRAFANA, NOWHERE, false), (Map.new(), GRAFANA, GRAFANA, "", false)
+    ] {
+        let (came, ring) = at_ring([.ConfirmGrafana { address: shown.clone() }], KeyRing { secrets: secrets.clone() }, saved)
+        assert (ring.secrets.lookup(data.GRAFANA_ADDRESS) ?? "") == noted && ring.asked.contains("keep grafana-address") == is_kept
+        // Only then it goes out, to be tried.
+        assert ring.asked.contains("look \"grafana\"") == came[0].is_ok() && came[0].is_ok() == noted.starts_with(GRAFANA)
+        if came[0] is .Ok(done) { assert done.grafana_for == .Some(noted.clone()) }
+    }
+    // A look says that nobody confirmed it, and changes nothing.
+    for by_itself in [Option<bool>.None, .Some(true)] {
+        let (came, ring) = at_ring([.Recheck { by_itself }], KeyRing { secrets: holding(data.GRAFANA_TOKEN, KEY) })
+        assert came[0] is .Ok(done) && done.grafana_for == .Some("") && ring.secrets.lookup(data.GRAFANA_ADDRESS).is_none()
+    }
+    let (full, ring) = at_ring([.ConfirmGrafana { address: GRAFANA }], KeyRing { secrets: holding(data.GRAFANA_TOKEN, KEY), keeps: 0 })
+    assert full[0].is_err() && ring.secrets.lookup(data.GRAFANA_ADDRESS).is_none() && ring.asked.is_empty()
+}
+
+test "a folder stands for the repository it is in" {
+    let (came, ring) = at_ring([.AddRepo { folder: "/w/atlas/src" }], KeyRing {})
+    let .Ok(done) = came[0] else { assert false; return }
+    assert ring.asked == ["repo /w/atlas/src"] && done.repo == .Some(data.LocalRepo { path: "/w/atlas", title: "atlas", default_branch: "main", uses_clove: true })
+    let (refused, _) = at_ring([.AddRepo { folder: "/w" }], KeyRing { fails: unwell(.NotFound) })
+    assert fault_of(refused[0]) == .Some(.NotFound)
+}
+
+/// The next answer on `fd`, while the engine hears the workers too.
+priv fn Bench.told(mut b: Bench, listener: std.os.Fd, desk: Desk, fd: std.os.Fd) -> data.Reply needs { Serves } fails { std.sys.IoError, std.json.Bad } {
+    let (input, waits): (std.bytes.Bytes, Vec<Waiting>) = (std.bytes.Bytes.new(), [])
+    defer { for w in move waits { gone(move w) } }
+    loop {
+        let _ = (try std.sys.Net.recv_upto(fd, mut input, 65_536)).is_ok()
+        if !input.is_empty() && input.view_of()[input.len() - 1] == '\n' { return std.json.decode<Says>(std.text.from_utf8_lossy(input))?.reply }
+        b.server.turn(mut b.hub, listener)?
+        b.server.hear(mut b.hub, desk, mut waits)
+    }
+}
+
+/// Services whose sign-in goes on until somebody gives it up, as the live one does.
+layer Browser(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts needs { std.sys.Clock } {
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } { if key.expose() == REFUSED { fail outside.Failed { fault: .Refused, why: "Nobody has $REFUSED." } } else { "Ada" } }
+    fn sign_in() -> outside.SignedIn fails { outside.Failed } {
+        told_ring(ring, "sign in")?
+        for _ in 0..1_000 {
+            if Shared.with_mutex(signing_in, { mut s => s.last }) != 1 { fail outside.Failed { fault: .TimedOut, why: "Nobody signed in." } }
+            std.sys.Clock.sleep(std.time.Duration { ns: 5_000_000 })
+        }
+        outside.SignedIn { keep: outside.Secret.new(KEY), name: "Ada" }
+    }
+    fn connect_t3() fails { outside.Failed } {}
+    fn stands(service: data.Service) -> data.ServiceRow { data.ServiceRow { service, state: .Unchecked } }
+    fn needs() -> outside.Needs { outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Unchecked } } }
+    fn is_here(app: data.Runtime) -> bool { true }
+}
+
+priv fn said_by(reply: data.Reply) -> str { match reply { .Did(answer) => std.text.join(answer.notes, " "), .Refused(why) => why.why.clone(), _ => "?" } }
+
+/// Says it on `app`, but doesn't wait for the answer.
+priv fn asks_for(app: std.os.Fd, change: str, what: data.AppCommand) needs { std.sys.Net } fails { std.sys.IoError } {
+    send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Act(data.Ask { change: change.clone(), by: .User, command: .App(what.clone()) }) })}
+")?
+}
+
+test "only the user gets as far as the workers, a sign-in is given up while it waits, and a key gets into no file" {
+    let works: Works = Works.open()
+    defer works.release()
+    let ring: Shared<std.sync.Mutex<KeyRing>> = Shared.new_mutex<KeyRing>(KeyRing {})
+    defer Shared.release_mutex<KeyRing>(move ring)
+    let signing_in: Shared<std.sync.Mutex<SignIns>> = Shared.new_mutex<SignIns>(SignIns {})
+    defer Shared.release_mutex<SignIns>(move signing_in)
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move state)
+    let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
+    defer Shared.release_mutex<Vec<outside.Run>>(move runs)
+    let denials: std.sync.Channel<data.Denial> = std.sync.Channel.unbounded<data.Denial>()
+    defer std.sync.Channel.release(move denials)
+    let log: std.sync.Sink<data.Denial> = denials.sink()
+    defer log.release()
+    provide { std.sys.Host, Titles, From(.Some(.App)), outside.CommonCrypto, outside.AppleHashes, std.tasks.PoolTasks, InWorks(works.todo, works.bell), outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Shows(state), Offline, NoFiles, NoPocket, Notes(state), Claude(runs, outside.Ran { status: 0, output: "links", errors: "" }) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let redactor: keys.Redactor = keys.Redactor.new()
+        let tokens: Shared<std.sync.Mutex<Tokens>> = Shared.new_mutex<Tokens>(Tokens.open(files.Folder.open(dir.join("tokens")?)?, mut redactor))
+        defer Shared.release_mutex<Tokens>(move tokens)
+        let words: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(move redactor)
+        defer Shared.release_mutex<keys.Redactor>(move words)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        provide { KnownBearers(tokens, words, log), InTokens(tokens, words), KeyRings(ring, signing_in) } { provide { Browser(ring, signing_in) } {
+            let b: Bench = bench(dir.path(), listener)?
+            let desk: Desk = Desk.open(mut b.hub)?
+            defer desk.release()
+            let app: std.os.Fd = b.joined(listener, .Some(.App))?
+            defer std.sys.Net.close_quiet(move app)
+            let other: std.os.Fd = b.joined(listener, .Some(.App))?
+            defer std.sys.Net.close_quiet(move other)
+            let _ = b.ask(listener, app, .Hello { build: "7" })?
+            let _ = b.ask(listener, other, .Hello { build: "7" })?
+            for by in agents() {
+                for what in [key(data.LINEAR_KEY), .SignIn, .EndSignIn, .Recheck {}, .Recheck { by_itself: .Some(true) }, .T3 { opens: true }, .T3 { opens: false }, .ConnectT3, .ConfirmGrafana { address: GRAFANA }, .Tools { cli: .Claude, on: true }, .Tools { cli: .Claude, on: true, of: .Hex }, .Dictate { what: .Start }, .Dictate { what: .Stop }, .Dictate { what: .Cancel }, .AddRepo { folder: "/w/atlas" }, .FindSetting { words: "dark" }, .FetchIcon { url: "https://example.com/a.png" }] {
+                    b.server.sets_up(mut b.hub, 1, data.Ask { change: "a", by, command: .App(what.clone()) }, what)
+                    assert said_by(b.told(listener, desk, app)?) == ONLY_THE_USER
+                }
+            }
+            assert b.server.late.is_empty() && Shared.with_mutex(works.todo) { mut t => t.jobs.is_empty() } && Passes.clean(KEY) == KEY
+            let said: Vec<str> = []
+            let went: Option<bool> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), InSettingUp(desk.door, desk.bell, dir.path(), signing_in) } {
+                scope {
+                    let workers = fork { work_off(Homes { home: "/h" }, 3) }
+                    let went: Option<bool> = try {
+                        asks_for(app, "in", .SignIn)?
+                        while !Shared.with_mutex(ring, { mut d => d.asked.contains("sign in") }) { b.server.turn(mut b.hub, listener, std.sys.Clock.now() + 1_000_000)? }
+                        asks_for(other, "end", .EndSignIn)?
+                        said.push(said_by(b.told(listener, desk, other)?))
+                        said.push(said_by(b.told(listener, desk, app)?))
+                        for what in [key(data.LINEAR_KEY, .Some(" $KEY
+")), .SetSecret { name: "other", value: .None }, .AddRepo { folder: "/w/atlas" }, key(data.LINEAR_KEY, .Some(REFUSED)), .FindSetting { words: "open links" }] {
+                            asks_for(app, std.json.encode<data.AppCommand>(what), what)?
+                            said.push(said_by(b.told(listener, desk, app)?))
+                        }
+                        true
+                    }
+                    works.close()
+                    std.tasks.Task.join_ok(move workers)
+                    went
+                }
+            }
+            assert went == .Some(true) && said == ["", "", "Connected as Ada.", "Clawban keeps no secret of that name.", "", "Nobody has [REDACTED].", "links"]
+            let page: data.SettingsPage = b.server.owner.settings_page()
+            assert page.services.any({ row => row.service == .Linear && row.state == .Works }) && page.settings.rex.value.local_repos.len() == 1
+            // Whatever is saved or logged after it.
+            assert b.ask(listener, app, .Act(asking("a", "to Nobody has $REFUSED.")))? is .Did(_) && b.server.owner.redactor.clean("a $KEY") == "a [REDACTED]"
+            assert std.sys.Fs.read_text(dir.join("logs/moves.log")?)?.contains("To Do → Nobody has [REDACTED]. by you")
+            let files: Vec<str> = std.sys.Fs.list(dir.path())?.map({ e => e.name.clone() })
+            assert files.contains(FILE) && files.contains("settings.json")
+            for name in files { if name.ends_with(".json") { assert !std.sys.Fs.read_text(dir.join(name)?)?.contains(KEY) } }
+        } }
+    }
+}

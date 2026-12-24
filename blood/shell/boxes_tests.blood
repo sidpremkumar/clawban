@@ -1,0 +1,331 @@
+namespace shell
+
+@derive(Copy, Eq)
+enum Side { Left, Right }
+
+@derive(Copy)
+enum Wrote { In { win: Side, ends: bool }, Key { key: ui.KeyIn, down: bool }, Send, To { at: ui.Id } }
+
+/// Two windows with a box each. Writing moves the keyboard to the box's window, and Escape ends that window.
+struct Desk { theme: kit.Theme, open: Vec<Side> = [.Left, .Right], heard: Vec<Side> = [], keys: Vec<(ui.KeyIn, bool)> = [], has_field: bool = false, has_other: bool = false, has_secret: bool = false, sent_after: Vec<u64> = [], prepared: u64 = 0 }
+
+impl App<Side, Wrote> for Desk {
+    fn theme(a: Self) -> view kit.Theme { a.theme }
+    fn menus(_a: Self) -> Menu<Wrote> { Menu.new<Wrote>() }
+    fn windows(a: Self) -> Vec<Spec<Side>> { [Spec { win, title: "", w: 300.0, h: 200.0 } for win in a.open] }
+    fn draw(a: Self, _win: Side, mut v: ui.View<Wrote>) {
+        v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.button("write", "Write", .Send)
+            v.button("next", "Next", .Send)
+            if a.has_field { v.text_field("field", "Name", ui.TextField {}, ui.FieldSpec {}, { move _ => .Send }) }
+            if a.has_other { v.text_field("other", "Place", ui.TextField {}, ui.FieldSpec {}, { move _ => .Send }) }
+            if a.has_secret { kit.field(mut v, "secret", "Key", typed_before(), kit.FieldLook { secret: true }, a.theme, { move _ => Wrote.Send }) }
+        }
+    }
+    fn update(mut a: Self, msg: Wrote, mut cmds: ui.Cmds<Wrote>) {
+        if msg is .Key { key, down } { return a.keys.push((key, down)) }
+        if msg is .To { at } { return cmds.focus(at) }
+        let .In { win, ends } = msg else { return a.sent_after.push(a.heard.len()) }
+        a.heard.push(win)
+        if ends { a.open = [w for w in a.open if w != win] } else { cmds.focus(if a.has_field { ui.key("page").child("field") } else { write_id() }) }
+    }
+    fn hear(_a: Self, event: Event<Side>) -> Option<Wrote> { if event is .Key { key, down, .. } { .Some(.Key { key, down }) } else { .None } }
+    fn asks(mut _a: Self) -> Vec<Ask<Side, Wrote>> { [] }
+    fn laid_out(mut _a: Self, _win: Side, _scene: ui.Scene<Wrote>, _now_ns: u64) -> bool { false }
+    fn due(_a: Self) -> Option<u64> { .None }
+    fn prepare(mut a: Self, _win: Side, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) { a.prepared += 1 }
+    fn typed(_a: Self, win: Side, _slot: u32, move heard: kit.composer.Heard) -> Option<Wrote> { .Some(.In { win, ends: heard is .Escape }) }
+}
+
+fn Loop.outline(mut l: Loop<Desk, Side, Wrote>, i: u64) {
+    l.seat.win = .Some(l.panes[i].win)
+    let _ = l.panes[i].scene.step_outline(l.seat, mut l.panes[i].shell, ui.OutlineText {})
+}
+
+priv fn write_id() -> ui.Id { ui.key("page").child("write") }
+priv fn next_id() -> ui.Id { ui.key("page").child("next") }
+
+fn desk() -> Loop<Desk, Side, Wrote> {
+    let l = Loop<Desk, Side, Wrote> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Wrote>(), seat: Seat { app: Desk { theme: kit.Theme.new(.Dark) }, win: .None } }
+    for win in [Side.Left, Side.Right] {
+        l.panes.push(Pane { win, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Wrote>(32, 300.0, 200.0) })
+        l.outline(l.panes.len() - 1)
+    }
+    l
+}
+
+test "what is done in a box goes to the window it is in, and to none once that has ended" {
+    provide { Composers, files.Fake } {
+        let l = desk()
+        l.hear_box(.Right, 1, .Focus)
+        for i in 0..2 { l.outline(i) }
+        assert l.panes[0].scene.focused() == ui.Id.none() && l.panes[1].scene.focused() == write_id()
+        l.hear_box(.Right, 1, .Escape)
+        // The window is only marked at the next `refresh`, but the app doesn't list it any more. A picture for it is no use.
+        l.hear_box(.Right, 1, .Return)
+        let pasted = keep_picture(pasted_folder(), "png") ?? ""
+        assert std.sys.Fs.exists(pasted)?
+        l.hear_box(.Right, 1, .PastePicture { path: pasted.clone() })
+        assert !std.sys.Fs.exists(pasted)?
+        let dropped = std.path.join(pasted_folder(), "drop")
+        files.Folder.open(dropped)?.save("mail.eml", "x")?
+        l.hear_box(.Right, 1, .Written { drop: 1, paths: ["$dropped/mail.eml"] })
+        assert !std.sys.Fs.exists(dropped)?
+        l.hear_box(.Left, 1, .Return)
+        assert l.seat.app.heard == [.Right, .Right, .Left]
+    }
+}
+
+test "a click on Send in the same turn as a letter comes after the letter" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.panes[0].seen = false
+        // The pointer moves over the button, at its top left, and presses and releases.
+        let click: Vec<ui.engine.HostEvent> = []
+        for kind in [ui.engine.EV_MOVE, ui.engine.EV_DOWN, ui.engine.EV_UP] { click.push(ui.engine.HostEvent { kind, mods: 0, a: 160, b: 160, t_ns: 0 }) }
+        l.answer(0, [(1, .Return)], click)
+        assert l.seat.app.heard == [.Left] && l.seat.app.sent_after == [1]
+    }
+}
+
+priv fn Loop.show(mut l: Loop<Desk, Side, Wrote>, i: u64) needs { ui.WindowHost, Native } { Pane.frame(mut l.panes[i], mut l.seat) }
+
+priv fn typed_before() -> ui.TextField {
+    let f = ui.TextField {}
+    f.set("ab")
+    f
+}
+
+test "what an input method hasn't finished in a secret is neither drawn nor spoken in a window" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.seat.app.has_secret = true
+        l.panes[0].scene.invalidate()
+        l.outline(0)
+        assert kit.is_there(l.panes[0].scene, ui.key("page").child("secret").child("text"))
+        let id = ui.key("page").child("secret").child("text")
+        l.panes[0].scene.input(mut l.seat, .Focus { id })
+        l.outline(0)
+        l.panes[0].scene.input(mut l.seat, .Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+        l.show(0)
+        // Without a surface a frame has no letters. This lays them out.
+        l.outline(0)
+        assert std.text.from_utf8_lossy(l.panes[0].scene.slab.shown.field_text.view_of()) == "****"
+        assert l.panes[0].scene.a11y.speak(id) == "Key, text field, **"
+    }
+}
+
+test "Tab in the same turn as Focus goes on from the box" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.panes[0].seen = false
+        // "write" stands for the box here. Heard after the key, Focus would bring the keyboard back to it.
+        let tab: Vec<ui.engine.HostEvent> = [ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 0 }]
+        l.answer(0, [(1, .Focus)], tab)
+        l.outline(0)
+        assert l.panes[0].scene.focused() == next_id()
+    }
+}
+
+/// One key's event.
+fn one_key(kind: u32, mods: u32, a: i32) -> Vec<ui.engine.HostEvent> { [ui.engine.HostEvent { kind, mods, a, b: 0, t_ns: 0 }] }
+
+test "Return and Space that are held down press a button once, and a field gets its spaces" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.panes[0].seen = false
+        // The button has the keyboard.
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        let again = ui.engine.MOD_REPEAT
+        // Held for a while, let go, and pressed once more.
+        let strokes: [(u32, u32); 6] = [(ui.engine.EV_KEY, 0), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY_UP, 0), (ui.engine.EV_KEY, 0)]
+        let keys: [i32; 2] = [ui.engine.HOST_KEY_ENTER, 32]
+        let presses: u64 = 0
+        for a in keys {
+            for (kind, mods) in strokes {
+                if kind == ui.engine.EV_KEY && mods == 0 { presses += 1 }
+                l.answer(0, [], one_key(kind, mods, a))
+                l.outline(0)
+                assert l.seat.app.sent_after.len() == presses
+            }
+        }
+        // Nor does ⌘Return, which sends a review or a comment: held down it goes no further than the first time.
+        let cmd: u32 = 1
+        assert ui.engine.mac_mods(cmd | again) == ui.Mods { cmd: true }
+        for (mods, is_kept) in [(cmd | again, true), (cmd, false)] { assert is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: ui.engine.HOST_KEY_ENTER, b: 0, t_ns: 0 }) == is_kept }
+        // Another key repeats as it did.
+        assert !is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 0 })
+        l.seat.app.has_field = true
+        l.outline(0)
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        for (a, is_kept) in [(ui.engine.HOST_KEY_ENTER, true), (32, false)] { assert is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a, b: 0, t_ns: 0 }) == is_kept }
+    }
+}
+
+test "the app hears a key once when no field has it, and always when it is let go" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.panes[0].seen = false
+        let key = ui.KeyIn.Char { ch: 49 }
+        // Pressed, held, let go.
+        let strokes: Vec<ui.engine.HostEvent> = [ui.engine.HostEvent { kind: s.0, mods: s.1, a: 49, b: 0, t_ns: 0 } for s in [(ui.engine.EV_KEY, 0u32), (ui.engine.EV_KEY, ui.engine.MOD_REPEAT), (ui.engine.EV_KEY_UP, 0u32)]]
+        l.answer(0, [], strokes)
+        assert l.seat.app.keys == [(key, true), (key, false)]
+        l.seat.app.has_field = true
+        l.outline(0)
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        l.answer(0, [], strokes)
+        assert l.seat.app.keys == [(key, true), (key, false), (key, false)]
+    }
+}
+
+test "text is laid out when the app or the window's size changed, and not for a frame in which neither did" {
+    provide { ui.WindowHost } {
+        let l = desk()
+        l.seat.changed = false
+        let cases: [(f32, bool, u64); 5] = [(300.0, false, 1), (300.0, false, 1), (420.0, false, 2), (420.0, true, 3), (420.0, false, 3)]
+        for (w, changed, times) in cases {
+            l.panes[0].scene.input(mut l.seat, .Resize { width: w, height: 200.0 })
+            l.seat.changed = changed
+            Pane.lay_text(mut l.panes[0], mut l.seat)
+            assert l.seat.app.prepared == times
+        }
+    }
+}
+
+test "macOS hears at the first frame whether the theme is dark, and again when that changes" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        assert l.panes[0].look is .None
+        for look in [kit.Look.Dark, .Light, .Dark] {
+            l.seat.app.theme = kit.Theme.new(look)
+            l.panes[0].scene.invalidate()
+            Pane.frame<Desk, Side, Wrote>(mut l.panes[0], mut l.seat)
+            assert l.panes[0].look == .Some(look) && l.panes[1].look is .None
+        }
+    }
+}
+
+test "a window keeps its keys from other programs while a field for a secret has them, and until the app ends" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.seat.app.has_field = true
+        l.seat.app.has_secret = true
+        l.panes[0].scene.invalidate()
+        let field = ui.key("page").child("secret").child("text")
+        let steps: [(ui.Id, bool); 5] = [(write_id(), false), (field, true), (ui.key("page").child("field"), false), (field, true), (ui.Id.none(), false)]
+        for (at, is_kept) in steps {
+            l.send(.To { at })
+            Pane.frame<Desk, Side, Wrote>(mut l.panes[0], mut l.seat)
+            assert l.panes[0].secret == is_kept && !l.panes[1].secret
+        }
+        // The field goes away with the keyboard in it.
+        l.send(.To { at: field })
+        Pane.frame<Desk, Side, Wrote>(mut l.panes[0], mut l.seat)
+        l.seat.app.has_secret = false
+        l.panes[0].scene.invalidate()
+        assert l.panes[0].secret
+        Pane.frame<Desk, Side, Wrote>(mut l.panes[0], mut l.seat)
+        assert !l.panes[0].secret
+        // The app ends with the keyboard in it.
+        l.panes[0].secret = true
+        assert !l.ends() && l.panes[0].secret
+        l.quit = true
+        assert l.ends() && !l.panes[0].secret
+    }
+}
+
+priv fn field_id() -> ui.Id { ui.key("page").child("field") }
+priv fn other_id() -> ui.Id { ui.key("page").child("other") }
+
+/// The app has the field in the left window or not, and the keyboard goes to `to` there.
+fn Loop.fields(mut l: Loop<Desk, Side, Wrote>, on: bool, to: ui.Id) needs { ui.WindowHost } {
+    l.seat.app.has_field = on
+    l.panes[0].scene.invalidate()
+    // Nothing can have the keyboard before it is there.
+    if on { l.outline(0) }
+    l.panes[0].scene.input(mut l.seat, .Focus { id: to })
+}
+
+/// The left window with the keyboard in its field, and then in one turn: what is done, and the field goes, `before` that or after it, with
+/// the keyboard at `to` then.
+fn field_goes(done: [ui.engine.HostEvent], heard: Option<kit.composer.Heard>, to: ui.Id, before: bool = false) -> Loop<Desk, Side, Wrote> needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.test.Asserts } {
+    let l = desk()
+    l.seat.app.has_other = to == other_id()
+    l.panes[0].seen = true
+    l.fields(true, field_id())
+    l.show(0)
+    assert l.panes[0].typing && !l.panes[0].lost
+    if before { l.fields(false, to) }
+    l.answer(0, if heard is .Some(what) { [(1, what.clone())] } else { [] }, done)
+    if !before { l.fields(false, to) }
+    l.show(0)
+    l
+}
+
+/// Whether the keys were told to rest. `lost` is only for the one frame.
+fn Loop.rests(l: Loop<Desk, Side, Wrote>) -> bool { l.panes[0].missing == field_id() }
+
+test "a field that goes while the user types has the keys rest, and one they leave themselves has not" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        // Whether the keys rest: with the keyboard at a button or in another field then, and nowhere.
+        for (what, code, elsewhere, nowhere) in [
+            ("nothing", 0i32, true, true), ("a digit", 49, true, true), ("a letter", 97, true, true), ("Backspace", ui.engine.HOST_KEY_BACKSPACE, true, true)
+            ("an arrow", ui.engine.HOST_KEY_DOWN, true, true), ("Tab", ui.engine.HOST_KEY_TAB, false, true), ("Return", ui.engine.HOST_KEY_ENTER, false, true)
+            ("Escape", ui.engine.HOST_KEY_ESCAPE, false, false)
+        ] {
+            let key = if code == 0 { [] } else { one_key(ui.engine.EV_KEY, 0, code) }
+            for (at, to, rests) in [("a button", next_id(), elsewhere), ("a field", other_id(), elsewhere), ("nowhere", ui.Id.none(), nowhere)] {
+                assert "$what $at ${field_goes(key, .None, to).rests()}" == "$what $at $rests"
+                // The field went before the key: that was meant for the field and does nothing, whichever it is, and nor does the rest.
+                let rest = key.clone()
+                for (kind, code) in [(ui.engine.EV_KEY, 49i32), (ui.engine.EV_TEXT, 49), (ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER)] { rest.append_move(one_key(kind, 0, code)) }
+                let l = field_goes(rest, .None, to, true)
+                assert "$what $at ${l.rests()} ${l.seat.app.keys.len()} ${l.seat.app.sent_after.len()}" == "$what $at true 0 0"
+            }
+        }
+        // The same from a box, in both orders. Its text is no key that brings somebody on.
+        for before in [true, false] {
+            let text = kit.composer.Heard.Text { edit: 1, text: "1", links: [], from: 1, to: 1, height: 16.0 }
+            for (heard, rests) in [(move text, true), (.Paste { text: "1" }, true), (.Up, true), (.Down, true), (.Tab, false), (.Return, false), (.Escape, false)] {
+                assert field_goes([], .Some(heard.clone()), next_id(), before).rests() == rests
+            }
+        }
+        let click = ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a: 160, b: 160, t_ns: 0 }
+        assert !field_goes([click], .None, ui.Id.none()).rests()
+    }
+}
+
+test "a pick from a menu that takes the field along is the user's own step, and so is the way out of a field that stays" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        for picks in [true, false] {
+            let l = field_goes([], .None, next_id())
+            l.fields(true, field_id())
+            l.show(0)
+            if picks { l.hear_pick(.To { at: next_id() }) }
+            l.fields(!picks, next_id())
+            l.show(0)
+            assert !l.panes[0].typing && !l.rests()
+        }
+    }
+}
+
+test "the keys rest when another field has the keyboard by itself, and count once the one that went is back" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = field_goes([], .None, other_id())
+        assert l.panes[0].typing && l.panes[0].lost && l.rests()
+        // Said once, and the other one is where they type once they go on.
+        l.show(0)
+        assert l.panes[0].typing && !l.panes[0].lost && l.rests()
+        // The field is back but hasn't the keyboard yet.
+        l.fields(true, other_id())
+        l.show(0)
+        assert l.rests()
+        l.fields(true, field_id())
+        l.show(0)
+        assert l.panes[0].typing && !l.panes[0].lost && !l.rests()
+    }
+}

@@ -1,0 +1,29 @@
+/// Text that goes into Rex: what sessions and windows are called, and messages.
+namespace rex
+
+/// The session of a board: the name the user gave it, else `clawban-` and the board's name.
+fn session_label(owner: outside.PaneOwner) -> str {
+    let chosen = one_line(owner.session ?? "", 64)
+    if !chosen.is_empty() { return chosen }
+    let slug = ""
+    for c in std.text.lower(owner.board_name).chars() {
+        if c < 128 && std.text.is_alphanumeric(c) { std.text.push_char(mut slug, c) } else if !slug.is_empty() && !slug.ends_with("-") { slug.push("-") }
+    }
+    slug = slug[..std.num.min<u64>(slug.len(), 40)].clone()
+    if slug.ends_with("-") && slug.len() < 40 { slug = slug[..slug.len() - 1].clone() }
+    if slug.is_empty() { "clawban-${std.text.lower(owner.board.text()[..8])}" } else { "clawban-$slug" }
+}
+
+/// `text` on one line, without what a terminal acts on, and not looking like an option. Empty when nothing is left.
+fn one_line(text: str, longest: u64) -> str {
+    let words = std.text.join([word.clone() for word in base.printable(text.replace("\r", " ")).split_whitespace()], " ")
+    let start = words.skip_bytes(0) { c => c == '-' || c == ' ' }
+    let out = ""
+    let count: u64 = 0
+    for c in words[start..].chars() {
+        if count == longest { break }
+        std.text.push_char(mut out, c)
+        count += 1
+    }
+    out
+}

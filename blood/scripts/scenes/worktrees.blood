@@ -1,0 +1,39 @@
+/// The worktrees of a made-up board. Nothing is looked at and nothing is removed: a sweep ends with what it would have said.
+namespace scenes
+
+priv fn left_there(name: str, bytes: u64, why_not: Vec<str> = []) -> data.WorktreeRow {
+    data.WorktreeRow { path: "/work/harbour.worktrees/$name", branch: .Some("agent/$name"), head: .Some("abc"), pull: .Some("https://example.com/$name"), kind: .Git, bytes: .Some(bytes), why_not: why_not.clone() }
+}
+
+priv fn made_up_trees() -> Vec<data.WorktreeRow> {
+    let (lamps, charts) = (left_there("light-the-lamps", 1_430_000_000), left_there("new-charts", 88_000_000))
+    lamps.title = "Light the lamps"
+    lamps.made_again = [data.MadeAgain { path: "target", bytes: .Some(1_250_000_000) }]
+    charts.ignored = [".env.local", "notes/soundings.txt"]
+    let out = [lamps, charts, left_there("mend-the-net", 212_000_000, ["2 files with changes that aren't committed"]), left_there("paint-the-hull", 64_000_000, ["An agent works or waits in it: Paint the hull"])]
+    for n in 1..9 { out.push(left_there("berth-$n", 40_000_000 + n * 1_300_000)) }
+    out
+}
+
+fn made_up_sweep() -> screens.board_settings.Sweep { screens.board_settings.Sweep.new(ui.key("window").child("scene").child("all").child("worktrees"), id(1)) }
+
+fn draw_sweep(t: kit.Theme, s: screens.board_settings.Sweep, mut v: ui.View<Msg>) {
+    v.scope("scene", { move what: screens.board_settings.SweepIn => Msg.Sweep { what: move what } }) { mut v =>
+        v.stack("all", ui.Box.fill()) { mut v => screens.board_settings.draw_sweep(mut v, "worktrees", s, t) }
+    }
+}
+
+/// True when the sheet is done.
+fn sweep_outs(mut s: screens.board_settings.Sweep) -> bool {
+    let done = false
+    // After a sweep it looks again.
+    while !s.outs.is_empty() { for one in std.mem.replace(mut s.outs, []) {
+        match one {
+            .Look => s.heard(.Ok(made_up_trees()))
+            .Do(.Board(.Sweep { picks, .. })) => s.answered(.Ok(data.Answer { made: [], notes: [], swept: .Some(data.Swept { gone: [pick.path.clone() for pick in picks] }) }))
+            .Do(_) => ()
+            .Close => done = true
+        }
+    } }
+    done
+}

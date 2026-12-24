@@ -1,0 +1,79 @@
+namespace mcp
+
+fn id_of<K>() -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 7, lo: 1 } } }
+fn pane_id(text: str) -> Option<base.TextId<base.of.RexBlock>> { if text.is_empty() { .None } else { .Some(base.TextId<base.of.RexBlock> { text: text.clone() }) } }
+priv fn wants(tool: str, block: str) -> Request { Request { args: std.json.object().finish(), tool: tool.clone(), block: pane_id(block), thread: .None } }
+priv fn is_by(by: data.Caller, is_confined: bool) -> data.Known { .Is { by, agent: .None, block: pane_id("b-1"), is_confined } }
+/// The log's word and the text, "" when the tool may be used.
+priv fn no(who: data.Known, has_pane_token: bool, asked: Request) -> str {
+    let _ = may_use(who, has_pane_token, asked, tables.tools()) catch { e => return "${e.status.words()[..3]} ${e.reason}: ${e.why}" }
+    ""
+}
+
+priv fn callers() -> Vec<(data.Caller, str)> {
+    [
+        (.CardAgent { board: id_of(), card: id_of() }, "card"), (.Captain { board: id_of() }, "mate"), (.MissionMate { board: id_of(), mission: id_of() }, "mate")
+        (.Minion { board: id_of() }, "minion")
+    ]
+}
+priv fn is_users(tool: str) -> bool { tool == "delete_board" || tool == "import_rex_session" || tool == "set_mate" }
+priv fn lets_in(who: tables.Who, by: data.Caller) -> bool {
+    match by { .CardAgent { .. } => who.card, .Captain { .. } => who.captain, .MissionMate { .. } => who.mate, .Minion { .. } => who.minion, _ => true }
+}
+
+test "each role gets its tools and no others" {
+    for (by, role) in callers() {
+        // By its own token, and by the main one from the same pane.
+        for has_pane_token in [true, false] {
+            let allowed: u64 = 0
+            for tool in tables.tools() {
+                let name: str = "clawban_${tool.name}"
+                let want: str = if is_users(tool.name) { "200 interactive_only: `$name` is restricted to interactive callers." }
+                    else if lets_in(tool.who, by) { "" } else { "200 role_allowlist: Tool \"$name\" is not allowed for role \"$role\"." }
+                std.test.assert_eq("$role $name", no(is_by(by, true), has_pane_token, wants(name, "b-1")), want)
+                if want.is_empty() { allowed += 1 }
+            }
+            assert allowed > 0 && allowed < tables.tools().len()
+        }
+    }
+}
+
+test "the user's own agents may use every tool, and a coordinator that isn't confined all but theirs" {
+    for tool in tables.tools() {
+        let name: str = "clawban_${tool.name}"
+        std.test.assert_eq(name, no(is_by(.Agent, false), false, wants(name, "")), "")
+        for (by, role) in callers() {
+            assert no(is_by(by, false), false, wants(name, "")).is_empty() != is_users(tool.name)
+        }
+    }
+}
+
+test "a token works only in its own pane" {
+    let who: data.Known = is_by(.Captain { board: id_of() }, true)
+    std.test.assert_eq("own", no(who, true, wants("clawban_get_board", "b-1")), "")
+    for (block, named) in [("b-2", "b-2"), ("", "missing")] {
+        let why: str = "200 rex_block_mismatch: Access denied: REX_BLOCK ($named) does not match this token's bound block."
+        std.test.assert_eq(named, no(who, true, wants("clawban_get_board", block)), why)
+        // Nor does it say what else is wrong.
+        std.test.assert_eq(named, no(who, true, wants("clawban_delete_board", block)), why)
+    }
+}
+
+test "a stranger gets nothing, and a tool must have a name we know" {
+    std.test.assert_eq("nobody", no(.Nobody, true, wants("clawban_get_board", "")), "401 : Missing or wrong bearer token.")
+    std.test.assert_eq("not yet", no(.NotYet, true, wants("clawban_get_board", "")), "503 : $NOT_YET")
+    for name in ["get_board", "clawban_", "clawban_nothing", "", "xlawban_get_board"] {
+        std.test.assert_eq(name, no(is_by(.Agent, false), false, wants(name, "")), "200 : Unknown tool \"$name\". Call tools/list to see the clawban_* tools.")
+        assert no(is_by(.Minion { board: id_of() }, true), false, wants(name, "")).starts_with("200 role_allowlist: ")
+    }
+}
+
+test "the user and Clawban itself are refused every tool, confined or not" {
+    for by in [data.Caller.User, .Clawban] {
+        for (is_confined, has_pane_token) in [(false, false), (false, true), (true, false), (true, true)] {
+            for tool in tables.tools() {
+                std.test.assert_eq(tool.name, no(is_by(by, is_confined), has_pane_token, wants("clawban_${tool.name}", "b-1")), "401 not_an_agent: Missing or wrong bearer token.")
+            }
+        }
+    }
+}

@@ -1,0 +1,282 @@
+/// The sheet worked as someone does with a pointer or a keyboard, without a window. The rig answers as the engine would.
+namespace screens.imports
+
+priv struct Shown { s: Import, t: kit.Theme }
+priv struct Rig { a: Shown, w: ui.Scene<In> }
+
+priv const NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "import", a.s, a.t) } }
+
+priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn text_id<K>(text: str) -> base.TextId<K> { base.TextId { text: text.clone() } }
+
+/// "Chores", with a card for TRL-302.
+priv fn chores() -> data.BoardPage {
+    let card = data.CardRow { board: id(1), column: id(50), id: id(9), issue: .Some("TRL-302"), order: json.Order { value: 1.0 }, title: "Accents" }
+    data.BoardPage { board: data.Board { columns: [json.keep(data.Column { id: id(50), name: "Todo", role: .Todo })], created_at: NOW, id: id(1), name: "Chores", sort_order: json.Order {}, symbol: "leaf" }, cards: [card] }
+}
+priv fn synced() -> data.BoardPage {
+    let page = chores()
+    page.board.linear = .Some(json.keep(data.LinearLink { team_id: text_id("t"), team_key: "TRL", team_name: "Trail" }))
+    page
+}
+priv fn for_a_day() -> data.BoardPage {
+    let page = chores()
+    page.board.due_today = .Some(json.keep(data.DueToday { day: "2026-07-14" }))
+    page
+}
+
+priv fn issue(name: str, title: str) -> data.Issue {
+    data.Issue { link: data.IssueLink { identifier: name.clone(), issue_id: text_id(name), url: "https://linear.app/acme/issue/$name" }, state: text_id("s"), team: text_id("t"), title: title.clone() }
+}
+priv fn thread(name: str, title: str, on: Option<data.OnCard>) -> data.Importable {
+    data.Importable { on: on.clone(), project: "website", what: .Thread(data.Thread { id: text_id(name), runtime: .T3, status: .Completed, title: title.clone(), updated_at: .Some(NOW) }) }
+}
+priv fn pane(name: str, title: str, cli: data.RexCli, on: Option<data.OnCard>) -> data.Importable {
+    let place = data.RexPane { agent_id: text_id(""), block_id: text_id(name), cli, session_id: text_id("Website"), window_id: text_id("w"), worktree_kind: .None }
+    data.Importable { on: on.clone(), what: .Thread(data.Thread { folder: .Some("/work/site"), id: text_id("rex:$name"), pane: .Some(place), runtime: .Rex, status: .Running, title: title.clone() }) }
+}
+priv fn on_chores() -> Option<data.OnCard> { .Some(data.OnCard { board: id(1), card: id(7), name: "Chores" }) }
+
+priv fn answer_to(read: data.Read) -> Result<data.Page, str> {
+    match read {
+        .SearchIssues(words) => .Ok(.Issues(if words == "accents" { [issue("TRL-302", "Accents"), issue("TRL-303", "More accents")] } else { [] }))
+        .Importable { from: .Threads { .. }, .. } => .Ok(.Own(.Importable([thread("a", "Fix the map", .None), thread("b", "Rewrite the landing page", .None), thread("c", "Old work", on_chores())])))
+        .Importable { from: .Panes, .. } => .Ok(.Own(.Importable([pane("p1", "Fix the map cache", .Claude, .None), pane("p2", "New footer", .Agy, on_chores())])))
+        .Importable { .. } => .Ok(.Own(.Importable([
+            data.Importable { what: .Issue(issue("TRL-301", "Pay")) }, data.Importable { what: .Issue(issue("TRL-304", "Call")) }, data.Importable { was_removed: true, what: .Issue(issue("TRL-305", "Skip")) }
+        ])))
+        _ => .Err("nobody asked for that")
+    }
+}
+
+priv fn rig(from: From, page: data.BoardPage, uses_rex: bool = true) -> Rig { opened(from, .Some(page.clone()), uses_rex) }
+priv fn opened(from: From, page: Option<data.BoardPage>, uses_rex: bool) -> Rig {
+    let s = Import.new(ui.key("window").child("import"), from, page, .None, uses_rex, NOW)
+    let r = Rig { a: Shown { s, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 1000.0, 700.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    if from != .Due { r.input(.Focus { id: r.a.s.find.field_id() }) }
+    r.answer()
+    r
+}
+priv fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w) }) }
+/// Answers what was read. The rest of `outs` stays.
+priv fn Rig.answer(mut r: Rig) {
+    let rest: Vec<Out> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Read(read) { r.a.s.take(read, answer_to(read)) } else { rest.push(one.clone()) } }
+    r.a.s.outs = rest
+    r.settle()
+}
+/// Typing rests at once here.
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(m, mut cmds)
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
+}
+priv fn Rig.does(mut r: Rig, what: In) { let cmds = ui.Cmds.new<In>(); r.a.s.on(what, mut cmds); r.settle() }
+priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key, mods: ui.Mods {} }) }
+priv fn Rig.types(mut r: Rig, words: str) {
+    r.input(.Commit { text: words.clone() })
+    r.does(.Rest { n: r.a.s.keys })
+    r.answer()
+}
+priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
+/// The commands since the last time, and how the first of them went.
+priv fn Rig.went(mut r: Rig, came: Result<data.Answer, data.Refused>) -> Vec<data.Command> {
+    let (out, first): (Vec<data.Command>, u64) = ([], 0)
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { n, command } { if first == 0 { first = n }; out.push(command.clone()) } }
+    if first > 0 { r.a.s.went(first, came) }
+    r.settle()
+    out
+}
+priv fn made(places: Vec<data.Place>) -> Result<data.Answer, data.Refused> { .Ok(data.Answer { made: places.clone(), notes: [] }) }
+priv fn an_import(board: u64, name: str, ticket: Option<bool>) -> data.Command {
+    .Agent(.Import { board: id(board), thread: text_id(name), card: .None, column: .None, ticket, hands_off: true })
+}
+
+test "an issue's name or link and Return add it to the board, and one that isn't there says so" {
+    for typed in ["trl-301", "https://linear.app/acme/issue/TRL-301/pay"] {
+        let r = rig(.Linear, chores())
+        r.types(typed)
+        assert r.says("Press Return to import TRL-301.") && r.a.s.outs.is_empty()
+        r.key(.Enter)
+        // A second press while it is on its way sends nothing.
+        r.key(.Enter)
+        assert r.went(.Err(data.Refused { why: "Linear has no issue TRL-301." })) == [data.Command.Card(.ImportIssue { board: id(1), issue: "TRL-301", column: .None })]
+        assert r.says("Linear has no issue TRL-301.") && r.a.s.outs.is_empty()
+        r.key(.Enter)
+        let _ = r.went(made([.Card(id(20))]))
+        assert r.a.s.outs == [Out.Close]
+    }
+}
+
+test "Linear is searched once typing rests, a found issue is imported with a press or a key, and one on the board is shown" {
+    let r = rig(.Linear, chores())
+    r.types("a")
+    assert !r.says("No matching issues.") && r.a.s.asked == ""
+    r.input(.Commit { text: "ccents" })
+    let keys = r.a.s.keys
+    r.does(.Rest { n: keys - 1 })
+    assert r.a.s.outs.is_empty()
+    r.does(.Rest { n: keys })
+    // An answer for other words is late.
+    r.a.s.take(.SearchIssues("a"), .Ok(.Issues([issue("TRL-9", "Late")])))
+    assert r.says("Searching") && r.a.s.issues.is_empty()
+    r.answer()
+    assert r.says("TRL-302 Accents, on this board") && r.says("TRL-303 More accents")
+    r.key(.Tab)
+    r.key(.Tab)
+    r.key(.Enter)
+    assert r.went(made([.Card(id(20))])) == [data.Command.Card(.ImportIssue { board: id(1), issue: "TRL-303", column: .None })] && r.a.s.outs == [Out.Close]
+    let again = rig(.Linear, chores())
+    again.types("accents")
+    again.press("TRL-302")
+    let _ = again.went(made([.Card(id(9))]))
+    assert again.a.s.outs == [Out.Show(id(9)), Out.Close]
+}
+
+test "without Linear the sheet leads to the settings, and says when the keys can't be read" {
+    for (state, words) in [(data.ServiceState.Off, "Connect Linear in Settings"), (.NeedsSetup, "Connect Linear in Settings"), (.Unreadable, "can't read its saved keys")] {
+        let r = rig(.Linear, chores())
+        r.a.s.linear = state
+        r.settle()
+        assert r.says(words) && !r.a.s.can_go()
+        r.press("Open Settings")
+        assert r.a.s.outs == [Out.Settings]
+    }
+}
+
+test "the arrows and Return import a thread hands-off, and one that is on a card is shown" {
+    let r = rig(.T3, chores())
+    assert r.w.focused() == r.a.s.find.field_id() && r.a.s.find.rows.on == "thread-a"
+    r.key(.Down)
+    r.key(.Enter)
+    assert r.went(made([.Card(id(20))])) == [an_import(1, "b", .None)] && r.a.s.outs == [Out.Close]
+    let other = rig(.T3, chores())
+    other.types("website old")
+    assert other.says("Show Card") && other.says("Old work, website") && other.a.s.shown() == [2u64]
+    other.key(.Enter)
+    assert other.a.s.outs == [Out.Show(id(7)), Out.Close]
+    other.types(" none")
+    assert other.says("No matching sessions.")
+}
+
+test "a click picks a thread, a double click takes it, and the arrows stop at the ends" {
+    let r = rig(.T3, chores())
+    r.press("Old work")
+    assert r.a.s.find.rows.on == "thread-c" && r.a.s.outs.is_empty() && r.w.focused() == r.a.s.find.field_id()
+    r.key(.Down)
+    assert r.a.s.find.rows.on == "thread-c"
+    for _ in 0..5 { r.key(.Up) }
+    assert r.a.s.find.rows.on == "thread-a"
+    r.does(.Find { what: .Line { key: "thread-b", takes: true } })
+    assert r.went(made([])) == [an_import(1, "b", .None)]
+}
+
+test "the board remembers whether sessions become tickets, but only once one was imported" {
+    let r = rig(.T3, synced())
+    assert r.says("Becomes a Linear issue on next sync.")
+    r.does(.Ticket)
+    assert r.a.s.outs.is_empty() && r.says("Stays local (no Linear issue).")
+    r.key(.Enter)
+    assert r.went(made([.Card(id(20))])) == [an_import(1, "a", .Some(false))]
+    assert r.went(made([])) == [data.Command.Board(.Edit { board: id(1), edits: [.CreateTicketForSessions(false)] })]
+    // Without Linear there is nothing to choose.
+    assert !rig(.T3, chores()).says("Create Linear ticket")
+}
+
+test "the first import from Rex turns it on and makes its board, and turning it on imports nothing" {
+    let r = rig(.Rex, chores(), false)
+    assert r.says("Use Rex Runtime") && !r.says("Fix the map cache") && !r.a.s.can_go()
+    r.press("Enable Rex Runtime")
+    assert r.went(made([])) == [data.Command.App(.Set { key: "rex.enabled", value: "true" })]
+    r.answer()
+    assert r.a.s.outs.is_empty() && !r.says("Enable Rex Runtime,") && r.says("Fix the map cache, Claude Code, session Website, Available to import")
+    r.does(.Go)
+    assert r.went(made([.Board(id(30))])) == [data.Command.Board(.Create { name: "Rex Sessions", columns: [], edits: [] })]
+    assert r.went(made([])) == [an_import(30, "rex:p1", .None)]
+    // The next one goes to the same board.
+    let next = rig(.Rex, chores(), false)
+    next.a.s.boards = [data.BoardRow { id: id(31), name: "Rex Sessions", symbol: "terminal" }]
+    next.does(.TurnOn)
+    let _ = next.went(made([]))
+    next.answer()
+    next.does(.Go)
+    assert next.went(made([])) == [an_import(31, "rex:p1", .None)]
+}
+
+test "without any board a pane goes to one of its own, made once, and a failed import says only that" {
+    let r = opened(.Rex, .None, true)
+    assert r.says("Import Rex Session") && !r.says("Import from") && r.says("Fix the map cache")
+    r.does(.Go)
+    assert r.went(.Err(data.Refused { why: "The boards can't be saved." })) == [data.Command.Board(.Create { name: "Rex Sessions", columns: [], edits: [] })]
+    assert r.says("The boards can't be saved.") && r.a.s.outs.is_empty()
+    r.does(.Go)
+    let _ = r.went(made([.Board(id(30))]))
+    // The board is there by the next press, and the reason before it is gone.
+    r.a.s.boards = [data.BoardRow { id: id(30), name: "Rex Sessions", symbol: "terminal" }]
+    assert r.went(.Err(data.Refused { why: "Rex has closed that pane." })) == [an_import(30, "rex:p1", .None)] && r.says("Rex has closed that pane.") && !r.says("The boards can't be saved.")
+    r.does(.Go)
+    assert r.went(made([.Card(id(20))])) == [an_import(30, "rex:p1", .None)] && r.a.s.outs == [Out.Close]
+}
+
+test "a pane is put on one board only, and who uses Rex can change between the two apps" {
+    let r = rig(.T3, chores())
+    assert r.says("Import T3 Session")
+    r.does(.Switch { from: .Rex })
+    // What T3 answers now is late.
+    r.a.s.take(.Importable { from: .Threads { project: .None }, board: .Some(id(1)) }, answer_to(.Importable { from: .Threads { project: .None }, board: .Some(id(1)) }))
+    assert r.a.s.all.is_empty()
+    r.answer()
+    assert r.says("Import Rex Session") && r.says("New footer, Antigravity, session Website, On Chores")
+    r.types("footer")
+    r.key(.Enter)
+    assert !r.a.s.can_go() && r.a.s.outs.is_empty()
+    r.types(" none")
+    assert r.says("No Rex panes match \"footer none\".")
+    assert !rig(.T3, chores(), false).says("Import from")
+}
+
+test "resync offers what is due, adds what is ticked, and one that was deleted needs a yes" {
+    let r = rig(.Due, for_a_day())
+    assert r.says("Add 2") && r.says("removed")
+    r.press("TRL-304")
+    r.does(.Find { what: .Tick { key: "issue-TRL-305" } })
+    r.does(.Find { what: .Tick { key: "issue-TRL-301" } })
+    assert r.says("Add 1")
+    r.press("Add 1")
+    let asked = data.Command.Board(.DueToday { day: .Some("2026-07-14"), include_overdue: .None, issues: ["TRL-305"], start_captain: false, edits: [] })
+    assert r.went(.Err(data.Refused { why: "That issue isn't due that day.", quoted: "TRL-305" })) == [asked] && r.says("That issue isn't due that day. TRL-305") && r.a.s.outs.is_empty()
+}
+
+test "a list that couldn't be read says why and is read again, and isn't shown as empty" {
+    let r = rig(.Due, chores())
+    let read = data.Read.Importable { from: .DueIssues { overdue: false }, board: .Some(id(1)) }
+    r.a.s.take(read, .Err("This board isn't a Due Today board."))
+    r.settle()
+    assert r.says("This board isn't a Due Today board.") && !r.says("Up to date.")
+    r.press("Try Again")
+    assert r.a.s.outs == [Out.Read(read.clone())] && r.says("Checking Linear")
+    r.a.s.take(read, .Ok(.Own(.Importable([]))))
+    r.settle()
+    assert r.says("Up to date.") && r.says("Add")
+}
+
+test "every control has a name and is reached with Tab, and Escape closes the sheet" {
+    for (from, names) in [
+        (From.Linear, ["Issue to import", "Cancel"].to_vec()), (.T3, ["Search sessions", "Fix the map", "Create Linear ticket", "Cancel", "Import"].to_vec())
+        (.Rex, ["Filter Rex sessions", "Refresh Rex sessions", "Fix the map cache", "Import Pane"].to_vec()), (.Due, ["TRL-301", "Cancel", "Add 2"].to_vec())
+    ] {
+        let r = rig(from, synced())
+        let seen: Vec<str> = []
+        for _ in 0..14 { r.key(.Tab); seen.push(r.w.a11y.speak(r.w.focused())) }
+        let all = std.text.join(seen, "\n")
+        for name in names { std.test.assert_eq("$name of ${from == .Due}", all.contains(name), true) }
+        r.key(.Escape)
+        assert r.a.s.outs == [Out.Close]
+    }
+}

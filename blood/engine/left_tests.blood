@@ -1,0 +1,166 @@
+namespace engine
+
+fn said_left(o: Owner) -> Vec<str> { [i.value.detail.clone() for i in o.boards.value.boards[0].value.inbox if i.value.detail.starts_with("Clawban ended while the agent was starting.")] }
+
+test "a card whose agent was starting when the engine ended says so once, and not when the start was over" {
+    for (is_over, came) in [(false, false), (false, true), (true, false)] {
+        provide { Real } {
+            let o: Owner = opened("one")?
+            in_t3(mut o)
+            assert o.act_all([data.Ask { change: "a", by: .User, command: .Agent(.Start { card: FIRST, how: how() }) }], AT).after.len() == 1 && underway(opened("two")?.boards).len() == 1
+            if is_over { o.end_card(FIRST) }
+            let next: Owner = opened("two")?
+            if came { next.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("t") })) }
+            let _ = next.say_left(AT)
+            assert said_left(next).len() == (if is_over || came { 0 } else { 1 }) && underway(opened("three")?.boards).is_empty()
+        }
+    }
+}
+
+test "no rule starts somebody beside a coordinator who was starting when an engine ended, until the user asks" {
+    provide { files.Fake, Boards(.PassesOn), Missions(.SeatsAMate), Syncs, Plain, OnThisMac } {
+        let seats: Vec<data.Seat> = [.MissionMate(MISSION), .Captain, .Minion]
+        let o: Owner = opened("one")?
+        o.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, title: "Grow" })])
+        assert o.act_all([plan("a"), press("b", .Captain)], AT).after.len() == 2
+        let named: str = o.boards.value.boards[0].value.name.clone()
+        // Also the engine after the next one knows and says nothing twice, and no other rule's wish ends it, nor the same command from anybody but the user.
+        for (name, left) in [("two", 2u64), ("three", 3)] {
+            o = opened(name)?
+            assert o.say_left(AT).is_empty()
+            assert underway(o.boards).len() == left && underway(o.boards).all({ u => u.is_left }) && o.boards.value.boards[0].value.name == "$named, failed"
+            for ask in [plan("$name plan"), data.Ask { change: "$name agent", by: .Agent, ..open_tab("") }, data.Ask { change: "", by: .Clawban, ..open_tab("") }] { assert o.act_all([ask.clone()], later(100_000)).after.is_empty() }
+            // What `clawban_start_mate` sends, also beside a rule that wants the same.
+            for seat in [data.Seat.Captain, .MissionMate(MISSION)] {
+                let heard = o.act_all([data.Ask { by: .Agent, ..press("$name $left ${seat.name()}", seat) }, data.Ask { change: "", by: .Clawban, ..open_tab("") }], later(100_000))
+                assert heard.after.is_empty() && heard.answers[0] is .Err(no) && no.why == LEFT && underway(o.boards).len() == left
+            }
+            if left == 2 { assert o.act_all([press("m", .Minion)], AT).after.len() == 1 }
+        }
+        // By opening the mission's tab, though not within five minutes, or with the button.
+        assert o.act_all([open_tab("c")], later(299)).after.is_empty() && o.act_all([press("d", .Captain)], later(299)).after.len() == 1
+        assert o.act_all([press("g", .Minion)], later(299)).after.len() == 1
+        assert o.act_all([open_tab("e")], later(300)).after.len() == 1 && underway(o.boards).all({ u => !u.is_left })
+        for seat in seats { o.start_ended(HOME, seat, .None, later(301)) }
+        assert underway(opened("four")?.boards).is_empty()
+        // Of a mission that is gone by the next start nothing stays.
+        let last: Owner = opened("four")?
+        assert last.act_all([plan("f")], later(302)).after.len() == 1
+        last.boards.value.missions = Map.new()
+        assert last.say_left(later(303)).is_empty() && underway(last.boards).is_empty() && last.starts.view_of().all({ one => one.ended.is_none() })
+    }
+}
+
+test "what an engine left in a seat ends when somebody sits down or the user empties it, and not by an agent or a refusal" {
+    let known: Option<base.TextId<base.of.Thread>> = .Some(text_id("t"))
+    for (by, thread, is_ok, ends) in [(data.Caller.Agent, Option<base.TextId<base.of.Thread>>.None, true, false), (.User, .Some(text_id("nobody knows it")), false, false), (.User, .None, true, true), (.User, known.clone(), true, true), (.Agent, known, true, true)] {
+        provide { Real } {
+            let o: Owner = opened("one")?
+            in_t3(mut o)
+            o.seen.threads = [thread_of("t", .T3)]
+            set_underway(mut o.boards, [Underway { what: .Seat { board: HOME, seat: .Captain }, since: AT, is_left: true }])
+            let done = o.act_all([data.Ask { change: "seat", by, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: thread.clone() }) }], AT)
+            assert done.answers[0].is_ok() == is_ok && is_left(o.boards, HOME, .Captain) != ends && o.boards.value.boards[0].value.captain.is_some() == (is_ok && thread.is_some())
+        }
+    }
+}
+
+/// The engine ends at one of its saves: `at` of them went well, and of the next one the file has all or nothing.
+@derive(Copy) struct Fate { saves: u64, at: u64, is_written: bool }
+layer Mortal(fate: Shared<std.sync.Mutex<Fate>>): Keeper needs { Keeper } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
+        let (is_last, is_over, is_written): (bool, bool, bool) = Shared.with_mutex(fate) { mut f => { f.saves += 1; (f.saves == f.at + 1, f.saves > f.at, f.is_written) } }
+        if !is_over || is_last && is_written { Keeper.save(home, boards)? }
+        if is_over { fail data.Refused { why: "The engine ended." } }
+    }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { Keeper.save_settings(home, settings, at)? }
+    fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { Keeper.folder(home, which)? }
+    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { Keeper.put(home, which, name, bytes)? }
+    fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { Keeper.read(folder, name, most)? }
+    fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { Keeper.append(folder, name, entry, most)? }
+    fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { Keeper.is_away(folder, name)? }
+}
+
+/// Where somebody starts: the user's word for it, what the engine hears once they are there, and whether they are.
+priv fn starting(what: str) -> (data.Command, data.Command) {
+    let now: data.Coordinator = data.Coordinator { started_at: later(5), thread_id: text_id("new") }
+    match what {
+        "card" => (.Agent(.Start { card: FIRST, how: how() }), .Noticed(.Started { card: FIRST, was: .None, agent: data.Agent { started_at: later(5), status: .Running, thread_id: text_id("new") }, waits_for_title: false, by_user: true, worktree: false }))
+        "chat" => (chat_command(OF_SEVEN), .Crew(.Reviewing { board: HOME, with: OF_SEVEN, was: .None, now }))
+        _ => {
+            let seat: data.Seat = if what == "captain" { .Captain } else { .Minion }
+            (seating(seat), .Noticed(.Crew { board: HOME, seat, was: .None, now, handoff: .None }))
+        }
+    }
+}
+priv fn came_to(o: Owner, what: str) -> bool {
+    match what {
+        "card" => o.boards.value.cards[0].value.agent is .Some(agent) && agent.value.thread_id == text_id("new")
+        "chat" => review(o).threads.lookup("acme/garden#7") is .Some(chat) && chat.value.thread_id == text_id("new")
+        _ => seated(o.boards.value, HOME, if what == "captain" { .Captain } else { .Minion }).0 is .Some(who) && who.thread_id == text_id("new")
+    }
+}
+/// How often the user is told that somebody may be running there.
+priv fn told_left(o: Owner) -> u64 { said_left(o).len() + [true for t in o.undone if t.text == CHAT_LEFT].len() + [true for s in o.starts if s.ended is .Some(why) && why.text == LEFT].len() }
+
+test "a kill before, during or after the save that puts somebody there leaves them there or says so, never both, never neither, and starts nobody" {
+    for what in ["card", "captain", "minion", "chat"] {
+        let (wish, there): (data.Command, data.Command) = starting(what)
+        // How many saves go well: that of the user's word, then that of whoever came. The last is no kill at all.
+        for (at, is_written, comes) in [(0u64, false, false), (0, true, false), (1, false, false), (1, true, true), (9, true, true)] {
+            provide { Real } {
+                let fate: Shared<std.sync.Mutex<Fate>> = Shared.new_mutex<Fate>(Fate { saves: 0, at, is_written })
+                defer Shared.release_mutex<Fate>(move fate)
+                let case: str = "$what $at $is_written"
+                let begun: bool = at > 0 || is_written
+                provide { Mortal(fate) } {
+                    let o: Owner = reviews("one")?
+                    // Nothing starts outside without the save.
+                    let after: Vec<Errand> = o.act_all([data.Ask { change: "go", by: .User, command: wish.clone() }], AT).after
+                    std.test.assert_eq("$case: starts", after.len(), if at > 0 { 1 } else { 0 })
+                    if at > 0 {
+                        let _ = o.act_all([data.Ask { change: "", by: .Clawban, command: there.clone() }], later(5))
+                        if at > 1 {
+                            // Two saves for all of a start: the note went with whoever came, and its end has nothing to save.
+                            std.test.assert_eq("$case: saves", Shared.with_mutex(fate) { mut f => f.saves }, 2)
+                            std.test.assert_eq("$case: there", (came_to(o, what), underway(o.boards).is_empty()), (true, true))
+                            // Until the end it is under way all the same, so another press starts nobody and notes nothing.
+                            assert o.act_all([data.Ask { change: "again", by: .User, command: wish.clone() }], later(6)).after.is_empty() && underway(o.boards).is_empty()
+                            let before: u64 = Shared.with_mutex(fate) { mut f => f.saves }
+                            match what { "card" => o.end_card(FIRST), "chat" => o.chat_ended(HOME, "acme/garden#7", later(7)), _ => o.start_ended(HOME, if what == "captain" { .Captain } else { .Minion }, .None, later(7)) }
+                            std.test.assert_eq("$case: saves at its end", Shared.with_mutex(fate) { mut f => f.saves }, before)
+                        }
+                    }
+                }
+                // The next engine, and the one after it, on what is in the file.
+                let next: Owner = reviews("two")?
+                std.test.assert_eq("$case: noted", underway(next.boards).len(), if begun && !comes { 1 } else { 0 })
+                assert next.say_left(later(60)).is_empty()
+                std.test.assert_eq("$case: comes", came_to(next, what), comes)
+                std.test.assert_eq("$case: told", told_left(next), if begun && !comes { 1 } else { 0 })
+                // Neither the same press sent again nor Clawban by itself starts a second one.
+                let again: Vec<Errand> = next.act_all([data.Ask { change: "go", by: .User, command: wish.clone() }], later(61)).after
+                std.test.assert_eq("$case: again", again.len(), if begun { 0 } else { 1 })
+            }
+        }
+    }
+}
+
+test "only the change that brought somebody takes the note out, and a start that brought nobody still ends it" {
+    provide { Real } {
+        let o: Owner = reviews("one")?
+        // By a clock that was set back, whoever sits there already began later than the start that is to replace them.
+        o.boards.value.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: later(3_600), thread_id: text_id("old") }))
+        set_underway(mut o.boards, [Underway { what: .Seat { board: HOME, seat: .Captain }, since: AT }, Underway { what: .Card(FIRST), since: AT }])
+        let _ = o.act(asking("a", "Prune"), later(1))?
+        assert underway(opened("two")?.boards).len() == 2
+        o.end_card(FIRST)
+        o.start_ended(HOME, .Captain, .None, later(2))
+        assert underway(opened("three")?.boards).is_empty()
+        // An agent that was there before the start doesn't end it either.
+        o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("old") }))
+        set_underway(mut o.boards, [Underway { what: .Card(FIRST), since: later(10) }])
+        let _ = o.act(asking("b", "Mow"), later(11))?
+        assert underway(opened("four")?.boards).len() == 1
+    }
+}

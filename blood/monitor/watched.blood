@@ -1,0 +1,76 @@
+/// When a coordinator may be told of the pull requests it watches. What of it is news, and in which words, is the rules' to say.
+namespace monitor
+
+/// A state counts once it lasted this long: right after a push GitHub shows only the first checks, all green, before the rest are there.
+const SETTLED: base.Span = base.Span { ms: 90_000 }
+/// The longest that a busy chat holds a message back, and how often it is asked meanwhile whether it is still busy.
+const HELD_FOR: base.Span = base.Span { ms: 600_000 }
+const ASK_AGAIN: base.Span = base.Span { ms: 15_000 }
+/// When the engine is offered again what it refused.
+const OFFER_AGAIN: base.Span = base.Span { ms: 120_000 }
+
+/// What the engine was last offered for a watch. The same isn't offered twice, or a dry run and a message that was given up would
+/// have it sent over and over. `again`: it was refused, and this is when it is offered once more.
+@derive(Copy) struct Offer { seen: data.PrSeen, again: Option<base.Moment> = .None }
+
+/// Offers each seat, in one go, those of its pull requests that stand otherwise than it was told, and says when there is more to do. A
+/// merge or a close goes at once, anything else once it lasted. Whoever talks with the user in T3 is left alone while they talk.
+fn Watcher.tell_watched(mut w: Watcher, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { data.Engine, outside.Agents } fails { data.Gone } {
+    let next: Option<base.Moment> = .None
+    let there: std.Set<str> = std.Set.new()
+    for kept in boards.boards {
+        let board: data.Board = kept.value.clone()
+        if board.completed_at.is_some() || board.watched_prs.is_empty() { continue }
+        for (seat, who) in boards.seats_on(board.id) {
+            let (pulls, offers): (Vec<data.Pull>, Vec<(str, data.PrSeen)>) = ([], [])
+            // Nobody asks how the chat stands before there is something to tell. Not knowing is no lull.
+            let quiet: Option<bool> = if seat == .Minion || who.runs_in() == .Rex { .Some(true) } else { .None }
+            for one in board.watched_prs {
+                let watch: data.PrWatch = one.value.clone()
+                if !data.same_thread(watch.thread_id, who.thread_id) { continue }
+                let key: str = "${data.thread_key(watch.thread_id)} ${data.pull_key(watch.url)} ${watch.since.ms}"
+                let _ = there.insert(key.clone())
+                let Some(read) = w.reads.lookup(data.pull_key(watch.url)) else { continue }
+                let Some(pull) = read.pull else { continue }
+                let seen: data.PrSeen = pull.stands()
+                let last: Option<data.PrSeen> = if watch.last_reported is .Some(told) { .Some(told.value) } else { .None }
+                // Nobody hears of it now: its card is the user's own, or a message about it is still on its way.
+                if last == .Some(seen.noted(last)) || boards.is_left_alone(watch) || boards.is_on_its_way(board.id, seat, watch.url) { continue }
+                if w.offered.get_view(key) is .Some(offer) && offer.seen == seen {
+                    let Some(again) = offer.again else { continue }
+                    if again.ms > now.ms {
+                        next = sooner(next, .Some(again))
+                        continue
+                    }
+                }
+                // What is no news is noted at once. Otherwise checks that fail again within the time would look as if they had failed all along.
+                let is_silent: bool = seen.news_since(last).is_empty()
+                // One that never changed while it was watched has long been like that.
+                let since: base.Moment = read.changed_at ?? base.Moment { ms: 0 }
+                if pull.state == .Open && !is_silent && now.ms < since.plus(SETTLED).ms {
+                    next = sooner(next, .Some(since.plus(SETTLED)))
+                    continue
+                }
+                if !is_silent && now.ms < since.plus(HELD_FOR).ms {
+                    let is_quiet: bool = quiet ?? {
+                        let runs: Vec<Option<data.Run>> = outside.Agents.runs([who.thread_id.clone()]) ?? []
+                        if runs.get_view(0) is .Some(.Some(run)) { run.is_quiet(now) } else { false }
+                    }
+                    quiet = .Some(is_quiet)
+                    if !is_quiet {
+                        next = sooner(next, sooner(.Some(now.plus(ASK_AGAIN)), .Some(since.plus(HELD_FOR))))
+                        continue
+                    }
+                }
+                pulls.push(pull)
+                offers.push((key, seen))
+            }
+            if pulls.is_empty() { continue }
+            let again: Option<base.Moment> = if w.say(.Watched { board: board.id, seat, pulls })? { .None } else { .Some(now.plus(OFFER_AGAIN)) }
+            for (key, seen) in offers { let _ = w.offered.put(key.clone(), Offer { seen, again }) }
+            next = sooner(next, again)
+        }
+    }
+    w.offered.retain { key, _ => there.contains(key) }
+    next
+}

@@ -1,0 +1,22 @@
+namespace t3
+
+test "an old captain's title becomes a captain's, and others stay" {
+    for (old, today) in [
+        ("[👑 master]: Trail app", "[⚓ captain]: Trail app"),
+        ("[👑 master] Trail app", "[⚓ captain]: Trail app"),
+        ("[🦞 Trail] [👑 master]: Trail app", "[⚓ captain]: Trail app"),
+        ("master: Trail app", "[⚓ captain]: Trail app"),
+        ("Clawban master: Trail app", "[⚓ captain]: Trail app"),
+        ("👑 Clawban Master — Trail app", "[⚓ captain]: Trail app"),
+        ("[👑 master]", "[⚓ captain]"),
+    ] { assert title_today(old) == today }
+    for same in ["[🦞 Trail] Fix the map", "[⚓ captain]: Trail app", "Merge master into the branch", "master branch is red", "mastering: notes", ""] {
+        assert title_today(same) == same
+    }
+}
+
+test "how an old message began becomes how it begins now" {
+    assert message_today("[Master] Rebase first.") == "[Captain] Rebase first."
+    assert message_today("\n You are the **master** of the board.") == "You are the **captain** of the board."
+    for same in ["See [Master] below", " spaces stay ", ""] { assert message_today(same) == same }
+}

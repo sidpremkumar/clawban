@@ -1,0 +1,121 @@
+/// Which hooks the user has trusted in Codex. It notes that in its `config.toml`, by each hook's place in `hooks.json`. Clawban never
+/// writes such a note: whether to trust a hook is Codex's question to the user.
+///
+/// Only notes as Codex writes them are read, a table each: `[hooks.state."<hooks.json>:stop:0:0"]`. One in any other form counts as no
+/// trust, which costs a hint too many, and stays where it is.
+namespace rex
+
+const NOTE: str = "[hooks.state."
+
+/// The names our hooks have in the notes: `<hooks.json>:<event>:<group>:<hook>`.
+fn Setup.trust_keys(s: Setup, root: json.Node) -> Vec<str> needs { std.sys.Fs } {
+    let file = std.sys.Fs.resolve(s.file(.Codex)) ?? s.file(.Codex)
+    let out: Vec<str> = []
+    let .Some(all) = root.get("hooks") else { return out }
+    for (event, name) in [("UserPromptSubmit", "user_prompt_submit"), ("PermissionRequest", "permission_request"), ("Stop", "stop")] {
+        let groups: Vec<json.Node> = if all.get(event) is .Some(entries) { entries.items() ?? [] } else { [] }
+        for g in 0..groups.len() {
+            let hooks = hooks_of(groups[g])
+            for h in 0..hooks.len() { if s.runs(hooks[h]) { out.push("$file:$name:$g:$h") } }
+        }
+    }
+    out
+}
+
+/// A note: whose it is, its first line, and the one after its last value. `is_plain` when all of it was understood, line by line.
+struct Note { key: str, from: u64, to: u64, trusted: bool, is_plain: bool }
+
+priv fn notes_in(lines: Vec<str>) -> Vec<Note> {
+    let out: Vec<Note> = []
+    // The marks of a text over several lines, in which nothing is a table.
+    let inside: Option<str> = .None
+    let is_open = false
+    for i in 0..lines.len() {
+        let line = lines[i].trim().clone()
+        if inside is .Some(mark) {
+            if line.contains(mark) { inside = .None }
+            continue
+        }
+        for mark in ["\"\"\"", "'''"] { if line.split(mark).len() == 2 && !line.starts_with("#") { inside = .Some(mark.clone()) } }
+        if line.starts_with("[") {
+            is_open = false
+            if key_of(line) is .Some(key) {
+                is_open = true
+                out.push(Note { key, from: i, to: i + 1, trusted: false, is_plain: true })
+            }
+        } else if is_open && !line.is_empty() && !line.starts_with("#") {
+            let last = out.len() - 1
+            out[last].to = i + 1
+            if !is_one_line(line) { out[last].is_plain = false }
+        }
+    }
+    for note in mut out { note.trusted = is_trusted(lines[note.from + 1..note.to].to_vec()) }
+    out
+}
+
+/// Whether a value starts and ends in this line. A list doesn't count, even in one line: Codex writes none in a note.
+priv fn is_one_line(line: str) -> bool {
+    let value = line[(try { line.find("=")? } catch { std.NotFound { .. } => return false }) + 1..].trim()
+    !(value.is_empty() || value.starts_with("[") || value.starts_with("{") || value.contains("\"\"\"") || value.contains("'''"))
+}
+
+/// The name in the first line of a note.
+priv fn key_of(line: str) -> Option<str> {
+    if !line.starts_with(NOTE) { return .None }
+    let rest = line[NOTE.len()..].clone()
+    let end = (try { rest.rfind("]")? } catch { std.NotFound { .. } => return .None })
+    let name = rest[..end].trim().clone()
+    if name.len() >= 2 && name.starts_with("'") && name.ends_with("'") { return .Some(name[1..name.len() - 1].clone()) }
+    // What TOML can escape in a text, JSON can, too, but for rare characters.
+    try { .Some(std.json.decode<str>(name)?) } catch { std.json.Bad { .. } => .None }
+}
+
+/// By any of the words Codex has used for it. One that says no wins.
+priv fn is_trusted(lines: Vec<str>) -> bool {
+    let (yes, no) = (false, false)
+    for line in lines {
+        let at = (try { line.find("=")? } catch { std.NotFound { .. } => continue })
+        let key = line[..at].trim().clone()
+        let value = std.text.lower(value_of(line[at + 1..].trim()))
+        if key is "trusted" | "approved" | "enabled" {
+            yes = yes || value == "true"
+            no = no || value == "false"
+        }
+        no = no || key == "disabled" && value == "true" || key == "status" && value is "untrusted" | "disabled" | "denied"
+        yes = yes || key == "trusted_hash" && !value.is_empty() || key == "status" && value is "trusted" | "approved" | "enabled"
+    }
+    yes && !no
+}
+
+/// A text without its quotes, or a word without the comment after it.
+priv fn value_of(text: str) -> str {
+    for mark in ["\"", "'"] {
+        if text.starts_with(mark) {
+            let rest = text[1..].clone()
+            let parts = rest.split(mark)
+            return parts[0].clone()
+        }
+    }
+    let parts = text.split("#")
+    parts[0].trim().clone()
+}
+
+/// The hooks that are trusted and not switched off.
+fn trusted_in(config: str) -> Vec<str> { [note.key.clone() for note in notes_in(config.split("\n")) if note.trusted] }
+
+/// `config` without the notes about `keys`. All other lines stay as they are, but of the empty ones around a note one side is enough.
+/// All stays when one of these notes holds more than whole lines: what was left of it could keep Codex from reading the file.
+fn without_trust(config: str, keys: Vec<str>) -> str {
+    let lines = config.split("\n")
+    let notes = [note.clone() for note in notes_in(lines) if keys.contains(note.key)]
+    if notes.any({ note => !note.is_plain }) { return config.clone() }
+    let out: Vec<str> = []
+    let at: u64 = 0
+    for note in notes {
+        out.append_move(lines[at..note.from].to_vec())
+        at = note.to
+        if (out.is_empty() || out[out.len() - 1].is_empty()) && at < lines.len() && lines[at].is_empty() { at += 1 }
+    }
+    out.append_move(lines[at..].to_vec())
+    std.text.join(out, "\n")
+}

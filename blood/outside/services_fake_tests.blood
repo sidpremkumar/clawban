@@ -1,0 +1,225 @@
+/// One fake for all the services, for the tests of `monitor` and `engine`. It lies in a `_tests` file, as all fakes do, so that
+/// no program has it. It knows what the test put in, changes none of it, and says what it was asked.
+namespace outside
+
+pub struct Known {
+    /// By the name of the command line.
+    pub hooks: Map<str, data.HookState> = Map.new(), pub tools: Map<str, data.ToolsState> = Map.new()
+    pub said: Map<str, data.Typed> = Map.new(), pub runs: Map<str, data.Run> = Map.new(), pub filled: Map<str, data.Filled> = Map.new()
+    pub agents: Vec<data.Agent> = [], pub threads: Vec<data.Thread> = [], pub at_work: Vec<AtWork> = [], pub links: Vec<(str, str, str)> = [], pub chats: Vec<data.ChatPage> = []
+    pub issues: Vec<data.Issue> = [], pub pulls: Vec<data.PullPage> = []
+    /// Why a search for pull requests finds only some.
+    pub pulls_lack: Option<Failed> = .None
+    pub names: Vec<(data.Source, Vec<data.Named>)> = [], pub repos: Vec<Repo> = [], pub worktrees: Vec<Worktree> = []
+    /// What `news` gives, from its front. With none left it doesn't know since when.
+    pub news: Vec<AgentNews> = []
+    /// What `start`, `save`, `make` and `query` give, each from its front.
+    pub started: Vec<data.Agent> = [], pub saved: Vec<data.SavedIssue> = [], pub made: Vec<Made> = [], pub series: Vec<data.Series> = []
+    /// What stirs in Rex, and when, in order.
+    pub stirs: Vec<(base.Moment, Stirs)> = []
+    /// What fails, by how its line in `asked` begins, and why.
+    pub fails: Vec<(str, Failed)> = []
+    /// A line each, such as `github.act https://example.com/7 {"Merge":{…}}`.
+    pub asked: Vec<str> = []
+}
+
+/// Notes the call, fails if it should, and gives what the fake knows.
+pub fn told(state: Shared<std.sync.Mutex<Known>>, line: str) -> Known fails { Failed } {
+    Shared.with_mutex(state) { mut k =>
+        k.asked.push(line.clone())
+        for (start, why) in k.fails { if line.starts_with(start) { fail why.clone() } }
+        k.clone()
+    }
+}
+
+priv fn named(state: Shared<std.sync.Mutex<Known>>, who: str, what: data.Source) -> Vec<data.Named> fails { Failed } {
+    for (source, found) in told(state, "$who.names ${std.json.encode<data.Source>(what)}")?.names {
+        if source == what { return found.clone() }
+    }
+    []
+}
+
+priv fn each<T: Clone>(known: Map<str, T>, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<T>> { [known.lookup(id.text) for id in threads] }
+
+pub layer FakeAgents(state: Shared<std.sync.Mutex<Known>>): Agents {
+    /// The line `agents.sees T-1` in `fails` makes only that thread `Unread`.
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Sight> fails { Failed } {
+        let known: Known = told(state, "agents.look ${std.json.encode(threads)}")?
+        let out: Vec<Sight> = []
+        for id in threads {
+            let seen: Sight = .Gone
+            for agent in known.agents { if agent.thread_id == id { seen = .Seen(agent.clone()) } }
+            for (line, why) in known.fails { if line == "agents.sees ${id.text}" { seen = .Unread(why.clone()) } }
+            out.push(seen)
+        }
+        out
+    }
+    fn news(since: str) -> AgentNews fails { Failed } {
+        let _ = told(state, "agents.news $since")?
+        Shared.with_mutex(state) { mut k => k.news.try_remove(0) ?? AgentNews { stamp: "", threads: .None } }
+    }
+    fn start(launch: Launch) -> data.Agent fails { Failed } {
+        let _ = told(state, "agents.start ${if launch.works_in is .Rex { folder, owner, .. } { "$folder ${launch.branch ?? "-"} ${owner.agent.text} ${owner.token_file}" } else { "in T3" }}")?
+        Shared.with_mutex(state) { mut k => first(mut k.started, "a start")? }
+    }
+    fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed } {
+        let _ = told(state, "agents.act ${thread.text} ${std.json.encode<AgentAct>(what)}${if by_user { " by the user" } else { "" }}")?
+    }
+    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed } {
+        for page in told(state, "agents.chat ${thread.text}")?.chats { if page.thread.id == thread { return page.clone() } }
+        fail Failed { fault: .NotFound, why: "The fake has no such chat." }
+    }
+    fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { Failed } {
+        [t.clone() for t in told(state, "agents.threads${if runtime is .Some(app) { " ${std.json.encode(app)}" } else { "" }}")?.threads if (project.is_none() || t.project == project) && (runtime ?? t.runtime) == t.runtime]
+    }
+    fn at_work() -> Vec<AtWork> fails { Failed } { told(state, "agents.at_work")?.at_work }
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "agents", what)? }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { Failed } { each(told(state, "agents.said ${std.json.encode(threads)}")?.said, threads) }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { Failed } { each(told(state, "agents.runs ${std.json.encode(threads)}")?.runs, threads) }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { Failed } { each(told(state, "agents.filled ${std.json.encode(threads)}")?.filled, threads) }
+}
+
+pub layer FakeRexHooks(state: Shared<std.sync.Mutex<Known>>): RexHooks {
+    fn hook(cli: data.RexCli) -> data.HookState fails { Failed } {
+        told(state, "hooks.hook ${std.json.encode(cli)}")?.hooks.lookup(std.json.encode(cli)) ?? data.HookState.Missing
+    }
+    fn set_hook(cli: data.RexCli, on: bool) fails { Failed } { let _ = told(state, "hooks.set ${std.json.encode(cli)} $on")? }
+}
+
+pub layer FakeAgentTools(state: Shared<std.sync.Mutex<Known>>): AgentTools {
+    fn tools(cli: data.RexCli, of: data.McpServer) -> data.ToolsState fails { Failed } {
+        told(state, "tools.tools ${std.json.encode(cli)}")?.tools.lookup(std.json.encode(cli)) ?? data.ToolsState.Missing
+    }
+    fn set_tools(cli: data.RexCli, of: data.McpServer, on: bool) fails { Failed } { let _ = told(state, "tools.set ${std.json.encode(cli)} $on")? }
+    fn tool_files(cli: data.RexCli) -> Vec<str> { [] }
+}
+
+/// `issues` gives all it has, whatever the query.
+pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "linear", what)? }
+    fn issues(what: IssueQuery) -> Vec<data.Issue> fails { Failed } {
+        told(state, "linear.issues ${std.json.encode<IssueQuery>(what)}")?.issues
+    }
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { Failed } {
+        let which: str = if issue is .Some(id) { id.text.clone() } else { "new" }
+        let _ = told(state, "linear.save $which ${std.json.encode<data.IssueChange>(change)}")?
+        Shared.with_mutex(state) { mut k => first(mut k.saved, "a saved issue")? }
+    }
+    fn archive(issue: base.TextId<base.of.LinearIssue>) fails { Failed } { let _ = told(state, "linear.archive ${issue.text}")? }
+    fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { Failed } {
+        let _ = told(state, "linear.save_milestone $project $name")?
+        data.Named { id: milestone.clone() ?? "m-new", more: text.clone(), name: name.clone() }
+    }
+    fn who() -> str fails { Failed } { if told(state, "linear.who")?.asked.is_empty() { "" } else { "Ada" } }
+    fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { data.Opening { apps: ["app:$home:${std.json.encode<data.SettingsLinks>(links)}:$url"] } }
+    fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { Failed } {
+        let _ = told(state, "linear.new_project $name in ${std.text.join(teams, " ")}: ${text ?? "-"}")?
+        data.Named { id: "p-new", name: name.clone() }
+    }
+}
+
+/// `look` finds by address and `find` by branch; `search` gives all.
+priv fn lacks(what: str) -> Failed { Failed { fault: .NotFound, why: "The fake has no such $what." } }
+
+pub layer FakeGitHub(state: Shared<std.sync.Mutex<Known>>): GitHub {
+    fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed } {
+        [p.pull.clone() for p in told(state, "github.look ${std.text.join(pulls, " ")}")?.pulls if pulls.contains(p.pull.url)]
+    }
+    fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed } {
+        let out: Vec<data.Pull> = []
+        for p in told(state, "github.find $folder ${std.text.join(branches, " ")}")?.pulls {
+            if p.pull.branch is .Some(branch) && branches.contains(branch) { out.push(p.pull.clone()) }
+        }
+        out
+    }
+    fn search(query: str) -> FoundPulls fails { Failed } {
+        let known: Known = told(state, "github.search $query")?
+        FoundPulls { pulls: [p.pull.clone() for p in known.pulls], why: known.pulls_lack.clone() }
+    }
+    fn repo(folder: str) -> str fails { Failed } { let _ = told(state, "github.repo $folder")?; "acme${folder}" }
+    fn open(pull: str) -> data.PullPage fails { Failed } { told(state, "github.open $pull")?.pulls.find({ p => p.pull.url == pull }) ?? fail lacks("pull request") }
+    fn act(pull: str, what: data.PullAct) fails { Failed } { let _ = told(state, "github.act $pull ${std.json.encode<data.PullAct>(what)}")? }
+    fn run(pull: str, command: str) -> str fails { Failed } { "${told(state, "github.run $pull $command")?.asked.len()} asked" }
+    fn picture(pull: str, picture: Picture, in_text: bool) -> str fails { Failed } { "${told(state, "github.picture $pull ${picture.name} $in_text")?.asked.len()} asked" }
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "github", what)? }
+}
+
+pub layer FakeRexStirs(state: Shared<std.sync.Mutex<Known>>): RexStirs needs { std.sys.Clock } {
+    fn next(wait_ms: u64) -> Stirs fails { Failed } {
+        let known: Known = told(state, "rex.next")?
+        let now: i64 = base.Moment.at(std.sys.Clock.wall()).ms
+        let until: i64 = now + wait_ms.to_i64()
+        if known.stirs.get_view(0) is .Some(first) { until = std.num.max<i64>(now, std.num.min<i64>(until, first.0.ms)) }
+        std.sys.Clock.sleep(std.time.Duration { ns: (until - now) * 1_000_000 })
+        Shared.with_mutex(state) { mut k =>
+            let is_time: bool = if k.stirs.get_view(0) is .Some(first) { first.0.ms <= until } else { false }
+            if is_time && k.stirs.try_remove(0) is .Some((_, stirs)) { return stirs }
+            Stirs {}
+        }
+    }
+    fn rest() { Shared.with_mutex(state) { mut k => k.asked.push("rex.rest") } }
+}
+
+pub layer FakeGrafana(state: Shared<std.sync.Mutex<Known>>): Grafana {
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "grafana", what)? }
+    fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { Failed } {
+        let _ = told(state, "grafana.query ${what.datasource} $minutes")?
+        Shared.with_mutex(state) { mut k => first(mut k.series, "a series")? }
+    }
+}
+
+priv fn going(why: Going) -> str { match why { .GivenUp => "given up", .GivenUpAlone => "given up, forks stay", .Merged(pulls) => "merged ${std.text.join([p.url.clone() for p in pulls], " ")}", .Swept { merged, ignored, made_again } => "swept ${std.text.join([p.url.clone() for p in merged], " ")} with ${std.text.join(ignored, " ")} and ${std.text.join(made_again, " ")}" } }
+
+pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
+    fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "repos", what)? }
+    fn repo(folder: str) -> Repo fails { Failed } {
+        let k = told(state, "repos.repo $folder")?
+        // `links` says which repository a folder leads to, and which project that is of.
+        for (from, path, project) in k.links { if from == folder { return Repo { path: path.clone(), project: project.clone(), default_branch: .None, layout: .Plain, in_clove: false } } }
+        k.repos.find({ r => r.path == folder }) ?? fail lacks("repository")
+    }
+    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<Worktree> fails { Failed } { told(state, "repos.worktrees $folder")?.worktrees }
+    fn can_remove(worktree: str, why: Going) fails { Failed } { let _ = told(state, "repos.can_remove $worktree ${going(why)}")? }
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> Made fails { Failed } {
+        let _ = told(state, "repos.make $folder $branch $base_branch${if allowed == .Some(folder.clone()) { " with steps" } else { "" }}")?
+        Shared.with_mutex(state) { mut k => first(mut k.made, "a worktree")? }
+    }
+    /// The repository's commands run where `links` or `repos` has it as the worktree's own. One that has none can't be told.
+    fn remove(worktree: str, why: Going, allowed: Option<str>) fails { Failed } {
+        let of: Option<str> = Shared.with_mutex(state) { mut k =>
+            let own: Option<str> = .None
+            for one in k.repos { if one.path == worktree { own = .Some(one.project.clone()) } }
+            for (from, _, project) in k.links { if from == worktree { own = .Some(project.clone()) } }
+            own
+        }
+        let _ = told(state, "repos.remove $worktree ${going(why)}${if allowed.is_some() && allowed == of { " with steps" } else { "" }}")?
+    }
+    fn set_clove(folder: str, on: bool) fails { Failed } { let _ = told(state, "repos.clove $folder $on")? }
+}
+
+test "the fake says what it was asked, finds what it was given and fails where it should" {
+    let busy: Failed = Failed { fault: .Busy { until: .None }, why: "Later." }
+    let page: data.PullPage = data.PullPage { pull: data.Pull { checks: .Passing, number: 7, review: .None, state: .Open, title: "Sow", url: "u/7" } }
+    let made = Made { path: "/w/1", branch: "b", kind: .Git }
+    let state: Shared<std.sync.Mutex<Known>> = Shared.new_mutex<Known>(Known { pulls: [page], made: [made.clone()], fails: [("linear.archive", busy.clone()), ("repos.remove", busy)] })
+    defer Shared.release_mutex<Known>(move state)
+    provide { FakeGitHub(state), FakeLinear(state), FakeRepos(state) } {
+        assert GitHub.look(["u/7", "u/8"])?.len() == 1 && GitHub.open("u/7")?.pull.title == "Sow"
+        GitHub.act("u/7", .RerunFailed { check: "c" })?
+        assert (try GitHub.open("u/8")).is_err() && (try Linear.archive(base.TextId<base.of.LinearIssue> { text: "i" })).is_err()
+        assert Repos.make("/r", "b", "main", .Git, .None)? == made && (try Repos.make("/r", "c", "main", .Git, .None)).is_err()
+        assert (try Repos.can_remove("/w/2", .GivenUp)).is_ok() && (try Repos.remove("/w/2", .GivenUp, .None)).is_err()
+    }
+    let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+    assert asked.len() == 9 && asked[2] == "github.act u/7 {\"RerunFailed\":{\"check\":\"c\"}}" && asked[4] == "linear.archive i"
+}
+
+test "what stirs in Rex comes in time, one after the other, and not before" {
+    let (first, then): (Stirs, Stirs) = (Stirs { missed: true }, Stirs { all: [Stir { block: "b", closed: true }] })
+    let state: Shared<std.sync.Mutex<Known>> = Shared.new_mutex<Known>(Known { stirs: [(base.Moment { ms: 0 }, first.clone()), (base.Moment { ms: 1_500 }, then.clone())] })
+    defer Shared.release_mutex<Known>(move state)
+    provide { std.sys.Clock.Test } { provide { FakeRexStirs(state) } {
+        for want in [first, Stirs {}, then, Stirs {}] { assert RexStirs.next(1_000)? == want }
+        assert base.Moment.at(std.sys.Clock.wall()).ms == 2_500
+    } }
+}

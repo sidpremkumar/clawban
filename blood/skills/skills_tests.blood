@@ -1,0 +1,124 @@
+namespace skills
+
+/// The skills found in made-up `files`, as `name: description`.
+priv fn offered(files: Vec<(str, str)>, project: Option<str> = .Some("/w"), runtime: data.Runtime = .T3, claude: str = "/h/.claude") -> Vec<str> {
+    offered_in(folder_of(files), project, runtime, claude)
+}
+
+priv fn offered_in(move files: outside.System, project: Option<str>, runtime: data.Runtime, claude: str) -> Vec<str> {
+    let system = Shared.new_mutex<outside.System>(files)
+    defer Shared.release_mutex<outside.System>(move system)
+    let found = provide { outside.FakeSystem(system) } { skills(SkillPlaces { claude: claude.clone(), home: "/h", project: project.clone() }, runtime) }
+    // A command begins with a slash, and what isn't the user's own says whose it is.
+    ["${if of_a(s).is_command { "/" } else { "" }}${s.name}: ${s.more}${match of_a(s).from { .User => "", .Project => " (project)", .Plugin => " (plugin)" }}" for s in found]
+}
+
+priv fn of_a(skill: data.Named) -> data.SkillOf { skill.skill ?? data.SkillOf { from: .User, is_command: false } }
+
+/// These files, and each folder they lie in.
+priv fn folder_of(files: Vec<(str, str)>) -> outside.System {
+    let all: Map<str, Vec<u8>> = Map.new()
+    let folders: Map<str, Vec<outside.Found>> = Map.new()
+    let known: Vec<str> = []
+    for (path, text) in files {
+        all.insert(path.clone(), std.bytes.of_str(text))
+        let parts: Vec<str> = path.split("/")
+        for i in 1..parts.len() {
+            let folder = std.text.join(parts[..i].to_vec(), "/")
+            let entry = outside.Found { name: parts[i].clone(), is_folder: i + 1 < parts.len(), bytes: 0, changed_at: base.Moment { ms: 0 } }
+            if known.contains("$folder/${parts[i]}") { continue }
+            known.push("$folder/${parts[i]}")
+            let there: Vec<outside.Found> = if folders.lookup(folder) is .Some(some) { some.clone() } else { [] }
+            there.push(entry)
+            there.sort_by { a, b => a.name.cmp(b.name) }
+            folders.insert(folder, there)
+        }
+    }
+    outside.System { files: all, folders }
+}
+
+priv fn skill(name: str, said: str, more: str = "") -> str { "---\nname: $name\ndescription: \"$said\"\n$more---\n\n# Body\n" }
+
+test "the user's skills come first, then the project's, the plugins' and the commands" {
+    let files: Vec<(str, str)> = [
+        ("/h/.claude/skills/review/SKILL.md", skill("review", "User review")), ("/h/.claude/skills/hidden/SKILL.md", skill("hidden", "Internal", "user-invocable: False\n")),
+        ("/h/.claude/skills/muted/SKILL.md", skill("muted", "Turned off")), ("/h/.claude/skills/.x/SKILL.md", skill("x", "Out of sight")), ("/h/.claude/skills/empty/notes.md", "No skill"),
+        ("/w/.claude/skills/review/SKILL.md", skill("review", "Project review")), ("/w/.claude/skills/deploy/SKILL.md", "# Deploy the app\n\nSteps."),
+        ("/p/good/.claude-plugin/plugin.json", "{\"name\":\"goodtools\"}"), ("/p/good/skills/lint/SKILL.md", skill("other", "Lint things")), ("/p/bad/skills/nope/SKILL.md", skill("nope", "Off")),
+        ("/h/.claude/plugins/installed_plugins.json", "{\"plugins\":{\"good@market\":[{\"scope\":\"user\",\"installPath\":\"/p/gone\"},{\"scope\":\"user\",\"installPath\":\"/p/good\"}],\"bad@market\":[{\"scope\":\"user\",\"installPath\":\"/p/bad\"}]}}"),
+        ("/h/.claude/settings.json", "{\"enabledPlugins\":{\"good@market\":true,\"bad@market\":true},\"skillOverrides\":{\"muted\":\"off\"}}"),
+        ("/w/.claude/settings.local.json", "{\"enabledPlugins\":{\"bad@market\":false}}"),
+        ("/h/.claude/commands/standup.md", "---\ndescription: Write my standup\n---\nDo it."), ("/h/.claude/commands/notes.txt", "No command"),
+        ("/w/.claude/commands/ship.md", "Ship the branch\n"), ("/w/.claude/commands/review.md", "Shadowed by the user's skill\n"),
+        ("/h/.codex/skills/codex-only/SKILL.md", skill("codex-only", "Not Claude's")),
+    ]
+    assert offered(files) == ["review: User review", "deploy: Deploy the app (project)", "goodtools:lint: Lint things (plugin)", "/standup: Write my standup", "/ship: Ship the branch (project)"]
+    // Outside a project its settings don't count either.
+    assert offered(files, .None) == ["review: User review", "goodtools:lint: Lint things (plugin)", "bad:nope: Off (plugin)", "/standup: Write my standup"]
+    assert offered(files, .None, .T3, "/none").is_empty()
+}
+
+test "a plugin offers only what is inside it, and only in its project" {
+    let files: Vec<(str, str)> = [
+        ("/outside/leak/SKILL.md", skill("leak", "Not the plugin's")), ("/plug/extra/tidy/SKILL.md", skill("tidy", "Tidy up")),
+        ("/plug/.claude-plugin/plugin.json", "{\"skills\":[\"./extra\",\"../outside\",\"/outside\"]}"), ("/one/SKILL.md", skill("one", "Is one skill")),
+        ("/h/.claude/plugins/installed_plugins.json", "{\"plugins\":{\"plug@market\":[{\"scope\":\"project\",\"projectPath\":\"/w/./a/..\",\"installPath\":\"/plug\"}],\"solo@market\":[{\"scope\":\"local\",\"projectPath\":\"/w\",\"installPath\":\"/one\"}]}}"),
+        ("/h/.claude/settings.json", "{\"enabledPlugins\":{\"plug@market\":true,\"solo@market\":true}}"),
+    ]
+    assert offered(files) == ["plug:tidy: Tidy up (plugin)", "solo:one: Is one skill (plugin)"]
+    assert offered(files, .Some("/other")).is_empty() && offered(files, .None).is_empty()
+}
+
+test "Rex looks in five folders, and the first of a name counts" {
+    let roots: Vec<str> = ["/w/.claude", "/h/.claude", "/h/.agents", "/h/.gemini/config", "/h/.codex"]
+    let files: Vec<(str, str)> = []
+    // `tier0` is in every folder, `tier1` in all but the first, and so on.
+    for tier in 0..5 { for i in tier..5 { files.push(("${roots[i]}/skills/tier$tier/SKILL.md", "---\ndescription: ${roots[i]}\n---\n")) } }
+    assert offered(files, .Some("/w"), .Rex) == ["tier$i: ${roots[i]}${if i == 0 { " (project)" } else { "" }}" for i in 0..5]
+    assert offered(files) == ["tier0: /h/.claude", "tier1: /h/.claude"]
+}
+
+test "Claude's folder is the one set in T3, then the environment's, then the usual one" {
+    let none: Option<str> = .None
+    for (in_t3, set, want) in [("", none, "/h/.claude"), ("", .Some(" "), "/h/.claude"), ("", .Some("~/work"), "/h/work"), ("", .Some("~"), "/h"), (" /opt/claude ", .Some("~/work"), "/opt/claude")] {
+        let settings = "{\"providerInstances\":{\"claudeAgent\":{\"config\":{\"homePath\":\"$in_t3\"}}}}"
+        let system = Shared.new_mutex<outside.System>(folder_of([("/t3/userdata/settings.json", settings)]))
+        defer Shared.release_mutex<outside.System>(move system)
+        std.test.assert_eq("$in_t3|${set ?? ""}", provide { outside.FakeSystem(system) } { claude_folder("/t3", set, "/h") }, want.clone())
+    }
+}
+
+test "a linked skill is found where the link leads, and only Markdown is read there" {
+    let system = folder_of([
+        ("/dots/tidy/SKILL.md", skill("", "Tidy up")), ("/dots/real/twice.md", skill("twice", "Linked again")), ("/dots/ship.md", "Ship it"), ("/dots/key.pem", "Not a command"), ("/dots/all/one/SKILL.md", skill("one", "In a linked folder")),
+        ("/h/.claude/skills/own/SKILL.md", skill("own", "A plain one")), ("/h/.claude/commands/mine.md", "Own"), ("/h/.agents/x", ""),
+    ])
+    for (folder, name, to) in [("/h/.claude/skills", "linked", "/dots/tidy"), ("/h/.claude/skills", "nowhere", ""), ("/h/.claude/skills", "twice", "/dots/twice"), ("/dots/twice", "SKILL.md", "/dots/real/twice.md"), ("/h/.claude/skills", "odd", "/dots/odd"), ("/dots/odd", "SKILL.md", "/dots/key.pem"), ("/h/.claude/commands", "go.md", "/dots/ship.md"), ("/h/.claude/commands", "key.md", "/dots/key.pem"), ("/h/.codex/skills", "one", "/dots/all/one")] {
+        system.links.push("$folder/$name")
+        let all = system.folders.lookup(folder) ?? []
+        if to != "" { all.push(outside.Found { name: name.clone(), is_folder: true, bytes: 0, changed_at: base.Moment { ms: 0 }, leads_to: .Some(to.clone()) }) }
+        system.folders.insert(folder.clone(), all)
+    }
+    system.links.push("/h/.codex/skills")
+    assert offered_in(move system, .None, .Rex, "/h/.claude") == ["own: A plain one", "linked: Tidy up", "twice: Linked again", "one: In a linked folder", "/mine: Own", "/go: Ship it"]
+}
+
+test "a skill's text gives its fields and its first words" {
+    for (text, key, value, body) in [
+        ("---\nname: 'a: b'\n nested: x\n---\nrest", "name", "a: b", "rest"), ("---\nnested:\n  x: y\n---\n", "x", "", ""),
+        ("---\nname: open", "name", "open", "---\nname: open"), ("name: no\n---", "name", "", "name: no\n---"),
+    ] {
+        let (fields, rest) = front_of(text)
+        std.test.assert_eq(text, "${fields.lookup(key) ?? ""}|$rest", "$value|$body")
+    }
+}
+
+test "what a skill's file says is cut and cleaned, and one with an odd name isn't offered" {
+    for (text, want) in [("a\u{1b}[31mb\nc\td", "a[31mb c d"), ("x\u{202e}y\u{2066}z\u{85}\u{61c}\u{200e}\u{200f}!", "xyz!"), ("Ünï 🦞", "Ünï 🦞"), ("0123456789", "0123456789"), ("0123456789é", "012345678…"), ("", "")] {
+        std.test.assert_eq(text, shown(text, 10), want.clone())
+    }
+    let long = std.text.join(["é" for i in 0..130], "")
+    let said = offered([("/w/.claude/commands/a.md", "\n## $long"), ("/w/.claude/commands/b.md", "---\ndescription: $long\n---"), ("/w/.claude/skills/c/SKILL.md", skill("c\u{7}", "Rings")), ("/w/.claude/skills/d/SKILL.md", skill(long, "Long"))])
+    let cut = "${long[..238]}…"
+    assert said == ["/a: $cut (project)", "/b: $cut (project)"]
+}

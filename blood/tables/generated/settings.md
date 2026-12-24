@@ -1,0 +1,42 @@
+| Setting | Key | At first | What it does |
+| --- | --- | --- | --- |
+| Beta updates | `app.betaUpdates` | false | Offers every build, not only the released ones. |
+| Badge on the Dock icon | `app.dockBadge` | true | Counts the cards that wait for you. |
+| Record timings | `app.perfTimings` | false | Writes how long things take to the log in Diagnostics. |
+| Board for quick tasks | `app.quickAddBoard` | .None | Unset, it is the first personal board. |
+|  | `app.tourSeen` | false | Whether Getting Started was shown. |
+| Cards at work stand out | `appearance.loudWorkingCards` | false | Colors the whole card while its agent works. |
+| Appearance | `appearance.mode` | .System | Light, dark, or as the Mac is. |
+| Column colors | `appearance.roleColors` | Map.new() | A hex color by the column's role. |
+| Color columns by status | `appearance.statusColors` | false |  |
+| Use Linear's status colors | `appearance.syncLinearStatusColors` | true |  |
+| Theme | `appearance.theme` | "sync" | `sync` follows T3 Code's. |
+| Instructions for every captain | `captain.instructions` | "" | Each captain reads them when it starts. |
+| Make a board each morning | `dueToday.auto` | false |  |
+| Include overdue issues | `dueToday.includeOverdue` | false |  |
+| Instructions for its captain | `dueToday.instructions` | "" |  |
+| Start its captain | `dueToday.startCaptain` | true |  |
+| Grafana address | `grafana.url` | "" | The token is a secret and not in this file. |
+| Enable Hex | `hex.enabled` | false | While it is off, Clawban neither looks for Hex nor starts it. |
+| Teams | `linear.teamKeys` | [] | The keys of the teams Clawban knows, such as ENG. |
+| Open Linear issues in | `links.linear` | .None | Unset, it goes by which apps are there. |
+| Address for pull requests | `links.pullRequestTemplate` | "" | With {owner}, {repo} and {number} in it. |
+| Open pull requests in | `links.pullRequests` | .None | Unset, it goes by which apps are there. |
+| Open agents in | `links.sessions` | .Clawban |  |
+| Stages at once | `missions.maxParallelStages` | 0 | 0 is no choice and counts as 2; 12 at most. |
+| Remind me after | `reminders.afterHours` | 4 | Hours that a card has waited for you. |
+| Remind me of waiting cards | `reminders.waitingThreads` | true |  |
+| Actions | `review.actions` | .None | Commands for a pull request. Unset, each board has its own. |
+| Review bots | `review.bots` | ["cursor"] | Logins whose comments are a bot's. |
+| Merge by | `review.mergeMethod` | .Squash |  |
+| Arguments for Antigravity | `rex.arguments.agy` | [] |  |
+| Arguments for Claude Code | `rex.arguments.claude` | [] |  |
+| Arguments for Codex | `rex.arguments.codex` | [] |  |
+| Captains run in | `rex.defaultCli.captain` | .Claude |  |
+| Cards run in | `rex.defaultCli.card` | .Claude |  |
+| Minions run in | `rex.defaultCli.minion` | .Claude |  |
+| Use Rex | `rex.enabled` | false |  |
+| Repositories | `rex.localRepos` | [] |  |
+| Model | `t3.model` | .None | Unset, it is T3 Code's own choice. |
+| Model for each role | `t3.models` | no_models() | Unset, it is the model above. |
+| Provider | `t3.provider` | .None |  |

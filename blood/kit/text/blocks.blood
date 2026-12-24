@@ -1,0 +1,297 @@
+/// The blocks of a chat message: headings, paragraphs, lists, fenced code, quotes, rules, tables, pictures and videos.
+///
+/// Small and forgiving: it goes line by line, so text that is still arriving reads as something sensible (a fence that isn't
+/// closed is a code block), and it never fails.
+namespace kit.text
+
+/// An item of a list. `level` is how deep it is nested, 0 outermost. Without a number it has a bullet.
+@derive(Eq, Show)
+pub struct Item { pub level: u64 = 0, pub number: Option<u64> = .None, pub text: str }
+
+@derive(Copy, Eq, Show)
+pub enum Align { Leading, Center, Trailing }
+
+/// Every row has as many cells as the header.
+@derive(Eq, Show)
+pub struct Table { pub header: Vec<str>, pub aligns: Vec<Align>, pub rows: Vec<Vec<str>> }
+
+/// A block. Its text is still Markdown for `Inline.parse`, except code.
+@derive(Eq, Show)
+pub enum Block {
+    Heading { level: u64, text: str }
+    Paragraph { text: str }
+    Picture { media: Media }
+    List { items: Vec<Item> }
+    Code { language: str, code: str }
+    Quote { text: str }
+    Rows { table: Table }
+    Rule
+}
+
+/// Lists nested deeper than this are drawn at this depth.
+priv const DEEPEST: u64 = 8
+
+priv struct Parser {
+    blocks: Vec<Block> = []
+    paragraph: str = ""
+    items: Vec<Item> = []
+    /// The indents of the open list levels.
+    indents: Vec<u64> = []
+    blank_in_list: bool = false
+}
+
+priv fn Parser.end_paragraph(mut p: Parser) {
+    if p.paragraph.is_empty() { return }
+    for part in move split_media(std.mem.replace(mut p.paragraph, "")) {
+        p.blocks.push(match part { .Words(text) => .Paragraph { text }, .Shown(media) => .Picture { media } })
+    }
+}
+
+priv fn Parser.end_list(mut p: Parser) {
+    if p.items.len() > 0 { p.blocks.push(.List { items: std.mem.replace(mut p.items, []) }) }
+    p.indents.clear()
+    p.blank_in_list = false
+}
+
+priv fn Parser.push(mut p: Parser, move b: Block) {
+    p.end_paragraph()
+    p.end_list()
+    p.blocks.push(move b)
+}
+
+/// Two or more columns past the current level opens another one, and fewer goes back to the closest level around it.
+priv fn Parser.item(mut p: Parser, indent: u64, number: Option<u64>, move text: str) {
+    p.end_paragraph()
+    while p.indents.len() > 1 && indent + 1 < p.indents[p.indents.len() - 1] { p.indents.truncate(p.indents.len() - 1) }
+    if p.indents.len() == 0 || indent >= p.indents[p.indents.len() - 1] + 2 { p.indents.push(indent) }
+    p.items.push(Item { level: std.num.min(p.indents.len() - 1, DEEPEST), number, text })
+    p.blank_in_list = false
+}
+
+/// A line that starts nothing: it goes on with the last list item (straight after it, or indented after a blank line), else
+/// with a paragraph.
+priv fn Parser.plain(mut p: Parser, line: str) {
+    if p.items.len() > 0 && (!p.blank_in_list || indent_of(line) >= 2) {
+        let last = p.items.len() - 1
+        if !p.items[last].text.is_empty() { p.items[last].text.push(if p.blank_in_list { "\n\n" } else { "\n" }) }
+        p.items[last].text.push(line.trim_view())
+        p.blank_in_list = false
+        return
+    }
+    p.end_list()
+    if !p.paragraph.is_empty() { p.paragraph.push("\n") }
+    p.paragraph.push(line.trim_view())
+}
+
+pub fn parse_blocks(text: str) -> Vec<Block> {
+    let lines = std.text.split_views(text, "\n")
+    let p = Parser {}
+    let i: u64 = 0
+    while i < lines.len() {
+        let line: view str = lines[i]
+        i += 1
+        if line.trim_view().is_empty() {
+            p.end_paragraph()
+            p.blank_in_list = p.items.len() > 0
+        } else if Fence.open(line) is .Some(fence) {
+            let code = ""
+            let first = i
+            while i < lines.len() && !fence.closes(lines[i]) {
+                if i > first { code.push("\n") }
+                code.push(without_indent(without_return(lines[i]), fence.indent))
+                i += 1
+            }
+            i += 1
+            p.push(.Code { language: fence.language.clone(), code })
+        } else if i < lines.len() && head(line, lines[i]) is .Some(found) {
+            let table = found
+            i += 1
+            // Unlike GitHub's, a line without a pipe ends the table rather than becoming a row.
+            while i < lines.len() && Fence.open(lines[i]) is .None {
+                let row = cells(lines[i])
+                if row.len() == 0 { break }
+                row.truncate(std.num.min(row.len(), table.header.len()))
+                while row.len() < table.header.len() { row.push("") }
+                table.rows.push(move row)
+                i += 1
+            }
+            p.push(.Rows { table })
+        } else if is_rule(line) {
+            p.push(.Rule)
+        } else if heading(line) is .Some(h) {
+            p.push(.Heading { level: h.0, text: h.1.clone() })
+        } else if quoted(line) is .Some(first) {
+            let all = first.trim()
+            while i < lines.len() {
+                let .Some(next) = quoted(lines[i]) else { break }
+                all.push("\n")
+                all.push(next.trim_view())
+                i += 1
+            }
+            p.push(.Quote { text: all.trim_end() })
+        } else if list_item(line) is .Some(item) {
+            p.item(indent_of(line), item.0, item.1.clone())
+        } else { p.plain(line) }
+    }
+    p.end_paragraph()
+    p.end_list()
+    p.blocks
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+/// How wide the white space a line starts with is; a tab counts as 4.
+priv fn indent_of(line: view str) -> u64 {
+    let wide: u64 = 0
+    for i in 0..line.skip_bytes(0, is_blank) { wide += if line.byte(i) == '\t' { 4 } else { 1 } }
+    wide
+}
+
+priv fn without_return(line: view str) -> view str { if line.ends_with("\r") { line[..line.len() - 1] } else { line } }
+
+priv fn without_indent(line: str, width: u64) -> view str {
+    let i: u64 = 0
+    let gone: u64 = 0
+    while gone < width && i < line.len() && is_blank(line.byte(i)) {
+        gone += if line.byte(i) == '\t' { 4 } else { 1 }
+        i += 1
+    }
+    line[i..]
+}
+
+/// How a block of code was opened.
+pub struct Fence { mark: u8, count: u64, language: str, indent: u64 }
+
+pub fn Fence.open(line: view str) -> Option<Fence> {
+    let text: view str = line.trim_view()
+    if text.is_empty() || (text.byte(0) != '`' && text.byte(0) != '~') { return .None }
+    let count = after_run(text, 0)
+    let info: view str = text[count..]
+    // ```inline``` on one line isn't a fence.
+    if count < 3 || (text.byte(0) == '`' && info.contains("`")) { return .None }
+    let words = std.text.split_whitespace(info)
+    .Some(Fence { mark: text.byte(0), count, language: words.get_cloned(0) ?? "", indent: indent_of(line) })
+}
+
+pub fn Fence.closes(f: Fence, line: view str) -> bool {
+    let text: view str = line.trim_view()
+    text.len() >= f.count && text.byte(0) == f.mark && after_run(text, 0) == text.len()
+}
+
+/// `---`, `***` or `___`: three or more, with spaces between them or not.
+priv fn is_rule(line: str) -> bool {
+    let text: view str = line.trim_view()
+    let mark = text.byte(0)
+    if (mark != '-' && mark != '*' && mark != '_') || indent_of(line) >= 4 { return false }
+    let count: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == mark { count += 1 } else if !is_blank(text.byte(i)) { return false } }
+    count >= 3
+}
+
+priv fn heading(line: str) -> Option<(u64, str)> {
+    let text: view str = line.trim_view()
+    if text.byte(0) != '#' || indent_of(line) >= 4 { return .None }
+    let level = after_run(text, 0)
+    if level > 6 || (level < text.len() && !is_blank(text.byte(level))) { return .None }
+    let rest: view str = text[level..].trim_view()
+    // `## Title ##`: the closing marks aren't part of it.
+    let end = rest.rskip_bytes(rest.len(), { b => b == '#' })
+    .Some((level, if end == 0 || is_blank(rest.byte(end - 1)) { rest[..end].trim() } else { rest.to_owned() }))
+}
+
+/// What follows `>` on a quoted line.
+priv fn quoted(line: str) -> Option<str> {
+    let text: view str = line.trim_start_view()
+    if text.starts_with(">") { .Some("${text[1..]}") } else { .None }
+}
+
+/// Whether a line starts an item of a list.
+pub fn starts_item(line: view str) -> bool { list_item(line) is .Some(_) }
+
+/// The number of a list's item, if it has one, and its text.
+priv fn list_item(line: view str) -> Option<(Option<u64>, str)> {
+    let text: view str = line.trim_view()
+    let first = text.byte(0)
+    let at: u64 = 1
+    let number: Option<u64> = .None
+    if first != '-' && first != '*' && first != '+' {
+        at = text.skip_bytes(0, std.text.is_ascii_digit)
+        if at < 1 || at > 9 || at >= text.len() || (text.byte(at) != '.' && text.byte(at) != ')') { return .None }
+        number = .Some(try { std.num.parse_u64(text[..at])? } catch { std.Malformed { .. } | std.Overflow { .. } => 1 })
+        at += 1
+    }
+    // A mark alone starts an empty item, as long as a space came after it.
+    let spaced = if at < text.len() { is_blank(text.byte(at)) } else { is_blank(line.byte(without_return(line).len() - 1)) }
+    if spaced { .Some((number, text[at..].trim())) } else { .None }
+}
+
+/// The header of a table with its row of dashes; one that is still arriving stays text.
+priv fn head(line: str, next: str) -> Option<Table> {
+    if !line.contains("|") || !next.contains("-") { return .None }
+    let header = cells(line)
+    let dashes = cells(next)
+    if header.len() == 0 || header.len() != dashes.len() { return .None }
+    let aligns: Vec<Align> = []
+    for cell in dashes {
+        let left = cell.starts_with(":")
+        let right = cell.len() > 1 && cell.ends_with(":")
+        let from: u64 = if left { 1 } else { 0 }
+        let to: u64 = if right { cell.len() - 1 } else { cell.len() }
+        let bare: view str = cell[from..to]
+        if bare.is_empty() || bare.skip_bytes(0, { b => b == '-' }) < bare.len() { return .None }
+        aligns.push(if right { if left { .Center } else { .Trailing } } else { .Leading })
+    }
+    .Some(Table { header, aligns, rows: [] })
+}
+
+/// The cells of a row; none without a pipe that isn't escaped. The outer pipes may be left out, and `\|` is a pipe.
+priv fn cells(line: str) -> Vec<str> {
+    let text: view str = line.trim_view()
+    let out: Vec<str> = []
+    let cell = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\\' && i + 1 < text.len() && text.byte(i + 1) == '|' {
+            cell.push(text[from..i])
+            from = i + 1
+            i += 1
+        } else if b == '|' {
+            cell.push(text[from..i])
+            // Nothing before the first pipe is no cell.
+            if i > 0 { out.push(cell.trim()) }
+            cell.clear()
+            from = i + 1
+            if i + 1 == text.len() { return out }
+        }
+        i += 1
+    }
+    if from == 0 || (out.len() == 0 && !text.starts_with("|")) { return [] }
+    cell.push(text[from..])
+    out.push(cell.trim())
+    out
+}
+
+/// Widths that fit `room`: columns narrower than their fair share keep their own, and the rest split what is left, never
+/// below `floor`.
+pub fn column_widths(ideal: [f32], room: f32, floor: f32) -> Vec<f32> {
+    let widths: Vec<f32> = [w for w in ideal]
+    let sum: f32 = 0.0
+    for w in ideal { sum += w }
+    if sum <= room { return widths }
+    let left = room
+    let wide: Vec<u64> = [i for i in 0..ideal.len()]
+    // Whoever needs less than a share leaves more for the others, who are asked again.
+    loop {
+        let share = left / wide.len().to_f32()
+        let still: Vec<u64> = wide.filter({ i => ideal[i] > share })
+        if still.len() == wide.len() || still.len() == 0 {
+            for i in still { widths[i] = std.num.max(share, std.num.min(ideal[i], floor)) }
+            break
+        }
+        for i in wide { if ideal[i] <= share { left -= ideal[i] } }
+        wide = still
+    }
+    widths
+}

@@ -1,0 +1,148 @@
+/// A canvas as a PNG: the app draws it into a folder of ours, and from there it goes to the file that was asked for and onto the pull
+/// request. The place is looked at and written here alone, so nothing else decides on what may have changed since.
+namespace engine
+
+/// Longer pages are cut off by whoever draws.
+const MOST_DOWN: u32 = 10_000
+const MOST_PNG: u64 = 104_857_600
+priv const PNG_SIGN: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+
+bundle Draws = { Keeper, Passes, outside.Desktop, outside.Others, outside.GitHub, std.sys.Fs, std.sys.Random }
+
+/// Carries out a `Draw` that the rules let through. `home` is the data folder. Without a `path` the picture stays among ours; one
+/// that isn't `by_user` goes only where the rules say.
+pub fn draw(home: str, user_home: str, canvas: data.Canvas, what: data.CanvasCommand, by_user: bool) -> data.Drawn needs { Draws } fails { outside.Failed } {
+    let .Draw { board, path, width, scale, pull, part, theme, caption, alt, in_text, into, .. } = what else { fail undrawn("That draws nothing.") }
+    // Drawing takes a while, so a path that won't do is refused first.
+    if path is .Some(to) {
+        may_go(home, to, into, user_home, by_user)?
+        let _ = ground(real(to))?
+    }
+    let id: std.Uuid = std.Uuid.v4() catch { _ => fail undrawn("macOS gave no random numbers for a new file.") }
+    let name: str = "canvas-${id.text()}.png"
+    let (folder, file): (files.Folder, str) = try {
+        let folder: files.Folder = Keeper.folder(home, .Renders)?
+        (folder.clone(), folder.path_of(name)?)
+    } catch { data.Refused { why, .. } => fail undrawn(why), files.Failed { .. } => fail undrawn("Clawban's folder for pictures can't be used.") }
+    let drawn: Result<(data.Drawn, Vec<u8>), outside.Failed> = try {
+        if !outside.Desktop.grant(.Draw { board, canvas: canvas.id.clone(), path: file.clone(), width, scale, theme, part: part.clone() })? { fail undrawn("The canvas couldn't be drawn.") }
+        let png: Vec<u8> = Keeper.read(folder, name, MOST_PNG) catch { files.Failed { .. } => fail undrawn("The picture can't be read.") } ?? fail undrawn("The canvas couldn't be drawn.")
+        if !is_png(png) || png.len() < 24 { fail undrawn("What was drawn is no picture.") }
+        // What was there before may be something else by now.
+        if path is .Some(to) {
+            let file: str = real(to)
+            may_go(home, to, into, user_home, by_user)?
+            let (folder, near): (str, str) = (std.path.parent(file) ?? "/", ground(file)?)
+            if near != folder {
+                outside.Others.make_folder(folder, near)?
+                // What is on the way may be another by now.
+                may_go(home, to, into, user_home, by_user)?
+            }
+            // It makes a new file or none, whatever came since the look.
+            outside.Others.save_unlinked(file, .None, png) catch {
+                why => {
+                    is_free(home, to)?
+                    fail why
+                }
+            }
+        }
+        let (across, down): (u32, u32) = (number(png, 16), number(png, 20))
+        let height: u32 = (down + scale - 1) / scale
+        (data.Drawn { across, bytes: png.len(), down, height, is_cut: height >= MOST_DOWN, path: path.clone() ?? file.clone(), width }, png)
+    }
+    if path.is_some() || drawn.is_err() { let _ = (try folder.remove(name)).is_ok() }
+    match drawn {
+        .Err(why) => fail why.clone()
+        .Ok((made, png)) => {
+            let out: data.Drawn = made.clone()
+            if pull is .Some(url) {
+                let picture: outside.Picture = outside.Picture { png: png.clone(), name: canvas.title.clone(), alt: alt.clone() ?? canvas.title.clone(), caption: caption.clone() }
+                // The file is there whatever comes of this.
+                match (try outside.GitHub.picture(url, picture, in_text)) {
+                    .Ok(shows) => { out.posted = .Some(shows.clone()) }
+                    .Err(why) => { out.not_posted = .Some(data.Refused { why: safely(why), quoted: Passes.clean(why.quoted) }) }
+                }
+            }
+            out
+        }
+    }
+}
+
+priv fn undrawn(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
+
+priv fn is_png(bytes: Vec<u8>) -> bool { bytes.len() >= 8 && bytes[0..8].to_vec() == PNG_SIGN[..].to_vec() }
+
+/// Four bytes, the greatest first.
+priv fn number(bytes: Vec<u8>, at: u64) -> u32 {
+    let out: u32 = 0
+    for b in bytes[at..at + 4] { out = std.u32.wrapping_mul(out, 256) + b.to_u32() }
+    out
+}
+
+/// These two are links on every Mac, and agents like to ask for `/tmp`. No other link is taken for what it leads to.
+priv fn real(path: str) -> str { if path == "/tmp" || path.starts_with("/tmp/") || path.starts_with("/var/") { "/private$path" } else { path.clone() } }
+
+/// The place comes first: nobody hears what is where no picture of theirs may go.
+priv fn may_go(home: str, asked: str, into: Vec<str>, user_home: str, by_user: bool) needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
+    if !by_user { allow(asked, into, user_home)? }
+    is_free(home, asked)?
+}
+
+/// Refused unless a picture may be made there: at a whole path that ends in `.png`, outside of our own folder, through no link, and never
+/// in the place of what is there.
+priv fn is_free(home: str, asked: str) needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
+    let path: str = real(asked)
+    let parts: Vec<str> = path.split("/")
+    if parts.len() < 3 || !outside.is_below(path, "/${parts[1]}") { fail undrawn("A picture's path has to be a whole one, from / on, and lead into a folder.") }
+    if !std.text.lower(path).ends_with(".png") { fail undrawn("A picture's path has to end in .png.") }
+    if is_in(path, home) { fail undrawn("A picture can't go into Clawban's own folder. Leave the path out, and Clawban picks a place.") }
+    let found: Option<outside.Part> = outside.Others.part(path, "/${parts[1]}", 0, 1) catch {
+        why => if why.fault == .Refused { fail undrawn("The picture can't go there: something on the way is a link, or what has that name isn't a plain file of yours.") } else { fail why }
+    }
+    if found.is_some() { fail undrawn("There is a file with that name already. Pick another name.") }
+}
+
+/// Refused unless one of `into` is above it. The user's home folder and what is above it are none, whatever says so. That no link leads
+/// out of there [[is_free]] sees to.
+priv fn allow(asked: str, into: Vec<str>, user_home: str) needs { std.sys.Fs } fails { outside.Failed } {
+    let places: Vec<str> = [place.clone() for place in into if place.len() > 1 && !user_home.is_empty() && !is_in("$user_home/x", real(place))]
+    if places.is_empty() { fail undrawn("A picture of yours can go nowhere. Leave `path` out.") }
+    if !places.any({ place => is_in(real(asked), real(place)) }) { fail undrawn("A picture of yours can't go there. It can go into ${std.text.join(places, ", ")}.") }
+}
+
+/// The nearest folder above the file that is there; those between are made once there is a picture for them. [[is_free]] comes first and
+/// lets no link through. Only a folder that isn't there has no list.
+priv fn ground(file: str) -> str needs { outside.Others } fails { outside.Failed } {
+    let (at, top): (str, str) = (std.path.parent(file) ?? "/", "/${file.split("/")[1]}")
+    while (try outside.Others.list(at, top, 0, false)) is .Ok(.None) {
+        if at == top { fail undrawn("The picture can't go there: there is no folder $top.") }
+        at = std.path.parent(at) ?? top
+    }
+    at
+}
+
+/// Whether `folder` is above `path`, however either is written: macOS takes no notice of capitals, and has more than one name for a place.
+priv fn is_in(path: str, folder: str) -> bool needs { std.sys.Fs } {
+    let own: Option<std.sys.FileId> = id_of(folder)
+    let at: str = path.clone()
+    while at.len() > 1 {
+        at = std.path.parent(at) ?? "/"
+        if own.is_some() && id_of(at) == own { return true }
+    }
+    outside.is_below(path, folder)
+}
+
+priv fn id_of(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    (std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? return .None).file_id()
+}
+
+/// What the copy of a picture from the web is called, whatever kind it is.
+const ICON_COPY: str = "icon-"
+const ICON_END: str = ".img"
+
+/// Takes away the pictures of canvases that nobody fetched for a week, and those from the web that were only looked at, but none from up to `since`. For the start of the engine, which goes on whatever becomes of it.
+pub fn clear_renders(home: str, at: base.Moment, since: Option<base.Moment>) needs { Keeper, std.sys.Fs } {
+    let before: std.time.Timestamp = std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 }
+    let from: Option<std.time.Timestamp> = since.map({ move t => std.time.Timestamp { ns: t.ms * 1_000_000 } })
+    if (try Keeper.folder(home, .Renders)) is .Ok(folder) { for (start, end) in [("canvas-", ".png"), (ICON_COPY, ICON_END)] { let _ = (try folder.remove_older(end, before, start, from)).is_ok() } }
+}

@@ -1,0 +1,173 @@
+/// The theme that is picked in T3 Code: names and colours as they are written there. T3 keeps it in three places: the desktop app's
+/// Local Storage, the server's settings, and a folder of themes the user made. Working out a palette from it isn't done here.
+namespace themes
+
+/// Whose Local Storage it is: the desktop app's own.
+const ORIGIN: str = "t3code://app"
+const THEME: str = "t3code:theme"
+/// The name in Clawban's settings that means "the one T3 Code shows".
+pub const FOLLOWS_T3: str = "sync"
+/// The one that means Clawban's own look.
+pub const CLAWBANS: str = "clawban-classic"
+/// The most bytes of a settings or theme file, and the most entries of a folder.
+const MOST_TEXT: u64 = 4_194_304
+const MOST_ENTRIES: u32 = 2_000
+
+/// Where T3 Code keeps what is read here. The first of `databases` that has anything counts.
+pub struct ThemePlaces { pub databases: Vec<str>, pub userdata: str }
+
+/// Where they are for the user whose home folder this is.
+pub fn theme_places(home: str) -> ThemePlaces {
+    ThemePlaces { databases: ["$home/Library/Application Support/$app/Local Storage/leveldb" for app in ["t3code-v2", "t3code"]], userdata: "$home/.t3/userdata" }
+}
+
+/// What the files gave.
+struct Found {
+    /// `.None` when there is no sign of T3 Code.
+    theme: Option<data.T3Theme>
+    /// Whether the database and the settings could be read, or aren't there. One that is just being written can't.
+    is_whole: bool
+    /// The user's themes whose files couldn't be read.
+    broken: Vec<str>
+}
+
+/// Reads the theme. A place that can't be read counts as empty here, and [[Follower]] then keeps what it had.
+fn read_theme(at: ThemePlaces, mut tables: Map<str, Records>) -> Found needs { outside.Others } {
+    let (kept, is_whole): (Map<str, str>, bool) = (Map.new(), true)
+    for folder in at.databases { if kept.is_empty() { if stored(folder, ORIGIN, THEME, mut tables) is .Some(all) { kept = all.clone() } else { is_whole = false } } }
+    let written = text_at("${at.userdata}/settings.json", at.userdata)
+    let settings = json.parsed(written ?? "")
+    if written != .Some("") && !settings.is_object() { is_whole = false }
+    let default = trimmed(settings, "defaultTheme")
+    let set_at = trimmed(settings, "defaultThemeSetAt")
+    let broken: Vec<str> = []
+    let custom = custom_themes(at, kept, mut broken)
+    if kept.is_empty() && default == "" && trimmed(settings, "defaultAppearance") == "" && custom.is_empty() { return Found { theme: .None, is_whole, broken } }
+
+    // The server's theme counts until the desktop app has noted that it took it over: from then on the user's own pick there does.
+    let environment = (text_at("${at.userdata}/environment-id", at.userdata) ?? "").trim().clone()
+    let generation = if set_at == "" { default.clone() } else { "$default@$set_at" }
+    let is_taken = environment == "" || kept.lookup("t3code:default-theme-applied:v2:$environment") == .Some(generation.clone())
+    let from_server = generation != "" && (!kept.contains(THEME) || !is_taken)
+    let id: Option<str> = if from_server { .Some(default) } else { kept.lookup(THEME) }
+    let halves = if from_server { std.json.Value.Null } else { json.parsed(kept.lookup("t3code:theme-halves:v1") ?? "") }
+    let theme = data.T3Theme { mode: mode_of(kept, settings, from_server, id), id: named(id), light: named(json.text_in(halves, "light")), dark: named(json.text_in(halves, "dark")), made: custom }
+    Found { theme: .Some(theme), is_whole, broken }
+}
+
+priv fn named(id: Option<str>) -> Option<str> { if id == .Some("") { .None } else { id.clone() } }
+
+priv fn mode_of(kept: Map<str, str>, settings: std.json.Value, from_server: bool, id: Option<str>) -> base.LookMode {
+    let server = mode_named(trimmed(settings, "defaultAppearance"))
+    // Older versions had no mode, only themes called "light" and "dark".
+    let implied = mode_named(id ?? "")
+    if from_server && trimmed(settings, "defaultAppearanceSetAt") >= trimmed(settings, "defaultThemeSetAt") { if server is .Some(mode) { return mode } }
+    if mode_named(kept.lookup("t3code:theme-appearance-mode") ?? "") is .Some(mode) { return mode }
+    match kept.lookup("t3code:theme-follow-system") {
+        .Some(follows) => if follows == "true" { base.LookMode.System } else { implied ?? base.LookMode.Dark },
+        .None => if server is .Some(mode) { mode } else { implied ?? base.LookMode.System },
+    }
+}
+
+priv fn mode_named(text: str) -> Option<base.LookMode> {
+    for (name, mode) in [("system", base.LookMode.System), ("light", .Light), ("dark", .Dark)] { if text == name { return .Some(mode) } }
+    .None
+}
+
+/// The themes the user made: a file for each, and a list in Local Storage, which counts more. `broken` gets the ids of those whose file
+/// can't be read or isn't JSON.
+priv fn custom_themes(at: ThemePlaces, kept: Map<str, str>, mut broken: Vec<str>) -> Vec<data.MadeTheme> needs { outside.Others } {
+    let found: Map<str, data.MadeTheme> = Map.new()
+    for file in entries_of("${at.userdata}/themes", at.userdata) {
+        if file.is_folder || !file.name.ends_with(".json") || file.name == ".json" { continue }
+        let id = file.name[..file.name.len() - 5].clone()
+        let raw = json.parsed(text_at("${at.userdata}/themes/${file.name}", at.userdata) ?? "")
+        if !raw.is_object() { broken.push(id.clone()) }
+        if theme_from(raw, id) is .Some(theme) { found.insert(id, theme) }
+    }
+    for one in json.objects_of(json.parsed(kept.lookup("t3code:themes:v1") ?? "")) ?? [] {
+        let id = trimmed(one, "id")
+        if id != "" { if theme_from(one, id) is .Some(theme) { found.insert(id, theme) } }
+    }
+    let out: Vec<data.MadeTheme> = []
+    for id in found.keys_view() { if found.lookup(id) is .Some(one) { out.push(one.clone()) } }
+    by_name(mut out)
+    out
+}
+
+fn by_name(mut all: Vec<data.MadeTheme>) { all.sort_by { a, b => std.text.ascii_lower_str(a.name).cmp(std.text.ascii_lower_str(b.name)) } }
+
+/// The theme, unless it names no colours.
+priv fn theme_from(raw: std.json.Value, id: str) -> Option<data.MadeTheme> {
+    let is_light = std.text.ascii_lower_str(trimmed(raw, "appearance")) == "light"
+    let base = colours_at(raw, "colors")
+    let light = half(raw, "light", is_light, base)
+    let dark = half(raw, "dark", !is_light, base)
+    if light.is_empty() && dark.is_empty() { return .None }
+    let name = json.filled(raw, "name") ?? json.filled(raw, "label") ?? id.clone()
+    .Some(data.MadeTheme { id: id.clone(), name, is_light, light, dark })
+}
+
+/// The colours of one appearance, either under `colors` or right there; else those of the whole theme when it `is_own`.
+priv fn half(raw: std.json.Value, key: str, is_own: bool, whole: Map<str, str>) -> Map<str, str> {
+    let own: Map<str, str> = Map.new()
+    if raw.get_view("variants") is .Some(all) {
+        if all.get_view(key) is .Some(one) {
+            own = colours_at(one, "colors")
+            if own.is_empty() { own = colours(one) }
+        }
+    }
+    if own.is_empty() && is_own { whole.clone() } else { own }
+}
+
+/// The members that are colours. A name of one is somebody else's text too, so only a plain one counts.
+priv fn colours(all: std.json.Value) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for key in json.keys_in(all) { if is_plain(key, "-_") { if json.text_in(all, key) is .Some(colour) { if is_colour(colour) { out.insert(key.clone(), colour.trim().clone()) } } } }
+    out
+}
+
+priv fn colours_at(raw: std.json.Value, key: str) -> Map<str, str> { if raw.get_view(key) is .Some(all) { colours(all) } else { Map.new() } }
+
+/// Whether `text` could be a colour: `#` and digits, or one of five functions with numbers. That it is one, `kit` finds out. Nothing
+/// else gets through, such as `url(` or `var(`, and nothing long.
+fn is_colour(text: str) -> bool {
+    let css = std.text.ascii_lower_str(text.trim())
+    if css.starts_with("#") { return css.len() is 4 | 5 | 7 | 9 && is_plain(css[1..], "") }
+    if !css.ends_with(")") { return false }
+    ["oklch(", "rgb(", "rgba(", "hsl(", "hsla("].any({ start => css.starts_with(start) && is_plain(css[start.len()..css.len() - 1], " .,%/+-") })
+}
+
+/// Whether `text` is short, not empty, and all letters, digits and characters of `more`.
+priv fn is_plain(text: str, more: str) -> bool {
+    let b: [u8] = text
+    let also: [u8] = more
+    for c in b { if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || also.any({ m => m == c })) { return false } }
+    b.len() > 0 && b.len() <= 80
+}
+
+priv fn trimmed(from: std.json.Value, key: str) -> str { (json.text_in(from, key) ?? "").trim().clone() }
+
+/// The text of a file below `under`: empty when there is none, and `.None` when it can't be read or nothing is in it yet.
+priv fn text_at(path: str, under: str) -> Option<str> needs { outside.Others } {
+    if whole(path, under, MOST_TEXT) is .Some(bytes) { return if bytes.is_empty() { .None } else { .Some(std.text.from_utf8_lossy(bytes)) } }
+    if (try outside.Others.part(path, under, 0, 0)) is .Ok(.None) { .Some("") } else { .None }
+}
+
+/// All that a file below `under` holds, with room for no more than that. `.None` when it can't be read, when it has more than `most`,
+/// so that nothing is ever cut, and when it became shorter or another file meanwhile. Of one that grows it is what was there at first.
+fn whole(path: str, under: str, most: u64) -> Option<Vec<u8>> needs { outside.Others } {
+    let first = (outside.Others.part(path, under, 0, 0) catch { outside.Failed { .. } => .None })?
+    if first.size > most { return .None }
+    let out: Vec<u8> = []
+    while out.len() < first.size {
+        let next = (outside.Others.part(path, under, out.len(), std.num.min(first.size - out.len(), outside.MOST_PART)) catch { outside.Failed { .. } => .None })?
+        if next.file != first.file || next.bytes.is_empty() { return .None }
+        out.append_move(next.bytes)
+    }
+    .Some(out)
+}
+
+fn entries_of(folder: str, under: str) -> Vec<outside.Found> needs { outside.Others } {
+    (outside.Others.list(folder, under, MOST_ENTRIES, false) catch { outside.Failed { .. } => .None }) ?? []
+}

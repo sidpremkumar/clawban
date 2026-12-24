@@ -1,0 +1,210 @@
+namespace engine
+
+fn text_id(id: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: id.clone() } }
+fn sits_as(thread: str, seat: data.Seat = .Captain) -> crew.Sitter { crew.Sitter { board: HOME, seat, thread: text_id(thread) } }
+fn wrote(thread: str, text: str) -> data.Ask { data.Ask { change: text.clone(), by: .User, command: .Agent(.Send { thread: text_id(thread), text: text.clone(), deliver: .Steer }) } }
+/// Without what waits for the user, which goes with their words to a captain.
+fn said_in(errands: Vec<Errand>) -> Vec<str> { errands.map({ e => if e.command is .Agent(.Send { text, .. }) { text.replace(" [I1]", "") } else { "" } }) }
+fn is_not(g: Granted, fault: outside.Fault) -> bool { g is .Not(why) && why.fault == fault }
+
+/// The message that has the thread is over.
+fn over(mut o: Owner, thread: str) {
+    if o.holds.find_index({ h => data.same_thread(h.thread, text_id(thread)) }) is .Some(i) { o.send_ended(o.holds[i].turn) }
+}
+
+test "a thread gets one thing at a time, in its order, and another thread waits for none of it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        // The same thread under both of T3's names.
+        assert said_in(o.act_all([wrote("captain", "one"), wrote("mac:CAPTAIN", "two"), wrote("other", "else"), wrote("captain", "three")], AT).after) == ["one", "else"]
+        owe(mut o, "m", "News.", [])
+        assert o.due(AT).is_empty() && o.next_sends(AT).is_empty() && is_not(o.grant(.Hold { who: sits_as("captain"), leaves: false }, AT), .Busy { until: .None })
+        for next in ["two", "three"] {
+            over(mut o, "captain")
+            assert o.next_free(AT) == .Some(AT) && said_in(o.next_sends(AT)) == [next.clone()]
+        }
+        // One that nobody says the end of has the thread for three minutes, and then the outbox gets it.
+        assert o.next_due() == .Some(later(180)) && o.due(later(179)).is_empty()
+        assert o.due(later(180)).map({ m => m.text.clone() }) == ["News."]
+        assert o.act_all([wrote("captain", "four")], later(180)).after.is_empty() && o.next_free(later(180)).is_none()
+        assert is_not(o.grant(.Hold { who: sits_as("captain"), leaves: false }, later(180)), .Busy { until: .None })
+        let _ = o.sent("m", .Arrived, later(180))
+        assert said_in(o.next_sends(later(180))) == ["four"]
+    }
+}
+
+test "a thread is lent only to whoever has the seat, and all others wait until it is given back" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        for who in [sits_as("somebody"), sits_as("captain", .Minion), crew.Sitter { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }, ..sits_as("captain") }] {
+            assert is_not(o.grant(.Hold { who: who.clone(), leaves: false }, AT), .NotFound)
+        }
+        assert o.grant(.Hold { who: sits_as("captain"), leaves: false }, AT) is .Sits(there) && there.thread_id.text == "captain"
+        owe(mut o, "m", "News.", [])
+        assert o.act_all([wrote("captain", "one")], AT).after.is_empty() && o.due(AT).is_empty()
+        assert o.grant(.Free { who: sits_as("captain"), has_left: false }, AT) is .Done
+        assert said_in(o.next_sends(AT)) == ["one"]
+        over(mut o, "captain")
+        assert o.due(AT).len() == 1
+    }
+}
+
+test "a mate goes only when no message waits for it, what was given up goes with it, and until crew says so nothing is sent there" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        with_mission(mut o, .Some("mate"))
+        let mate: crew.Sitter = sits_as("mate", .MissionMate(MISSION))
+        owe(mut o, "m", "Yes.", [of_mission(.AllMerged)], .MissionMate(MISSION))
+        assert is_not(o.grant(.Hold { who: mate.clone(), leaves: true }, AT), .Busy { until: .None })
+        let at: base.Moment = fail_all(mut o, "m")
+        assert letters(o)[0].given_up.is_some() && o.grant(.Hold { who: mate.clone(), leaves: true }, at) is .Sits(_)
+        assert o.grant(.Free { who: mate.clone(), has_left: true }, at) is .Done && letters(o).is_empty() && letters(opened("two")?).is_empty()
+        assert o.act_all([wrote("mate", "Thanks.")], at).after.is_empty()
+        let gone: data.Coordinator = data.Coordinator { settled: .Some(true), ..who("mate").value }
+        let _ = o.act_all([data.Ask { change: "", by: .Clawban, command: .Noticed(.Crew { board: HOME, seat: .MissionMate(MISSION), was: .None, now: gone, handoff: .None }) }], at)
+        assert said_in(o.next_sends(at)) == ["Thanks."]
+    }
+}
+
+fn sending(thread: str) -> Errand { Errand { command: .Agent(.Send { thread: text_id(thread), text: "Go.", deliver: .Steer }), by_user: true } }
+
+test "a thread of T3 Code is one by each of its names, and every pane of Rex is another" {
+    for (one, other, is_one) in [("t", "mcp:T", true), ("t", "u", false), ("rex:a:1", "rex:a:1", true), ("rex:a:1", "rex:b:1", false), ("rex:p", "rex:P", false)] {
+        provide { Real } {
+            let o: Owner = opened("one")?
+            let .Some(first) = o.may_send(sending(one), AT) else { assert false; return }
+            assert o.may_send(sending(other), AT).is_none() == is_one
+            assert o.grant(.SendEnded(first.turn), AT) is .Done && o.next_sends(AT).len() == (if is_one { 1 } else { 0 })
+        }
+    }
+}
+
+test "a message that took longer than its thread was held for frees the thread for nobody else" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let .Some(slow) = o.may_send(sending("captain"), AT) else { assert false; return }
+        let .Some(second) = o.may_send(sending("captain"), later(181)) else { assert false; return }
+        o.send_ended(slow.turn)
+        let who: crew.Sitter = sits_as("captain")
+        assert o.may_send(sending("captain"), later(182)).is_none() && is_not(o.grant(.Hold { who: who.clone(), leaves: false }, later(182)), .Busy { until: .None })
+        o.waiting = []
+        // `crew` had it longer too, and gives it back while a message has it.
+        assert o.grant(.Hold { who: who.clone(), leaves: false }, later(400)) is .Sits(_) && o.may_send(sending("captain"), later(600)).is_some()
+        assert o.grant(.Free { who, has_left: false }, later(601)) is .Done && o.may_send(sending("captain"), later(602)).is_none() && second.turn != slow.turn
+    }
+}
+
+test "a board shows how its coordinators' threads are, and only what is different now is told" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let full: data.Filled = data.Filled { tokens: 90, limit: 100, exact: true }
+        // What was found, what is told of it, how the captain is then, and whether it asks something.
+        let steps: Vec<(Vec<crew.Found>, Vec<data.Topic>, Option<data.AgentStatus>, bool)> = [
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full) }], [.Chat(text_id("captain"))], .None, false)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full) }], [], .None, false)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Waiting) }], [.Board(HOME)], .Some(.Waiting), false)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Waiting), needs_user: true }], [.Board(HOME)], .Some(.Waiting), true)
+            ([crew.Found { thread: text_id("captain"), filled: .Some(full), status: .Some(.Missing) }, crew.Found { thread: text_id("nobody's"), status: .Some(.Missing) }], [.Board(HOME)], .Some(.Missing), false)
+            ([], [.Chat(text_id("captain")), .Board(HOME)], .None, false)
+        ]
+        for (found, told, status, needs_user) in steps {
+            let before: u64 = o.last()
+            assert o.grant(.Saw(found.clone()), AT) is .Done
+            assert o.news("one", before).events == [data.Event.Changed(t.clone()) for t in told]
+            assert o.read(.Board(HOME))? is .Board(page) && page.seats == [data.SeatRow { seat: .Captain, status, needs_user }]
+        }
+        // Mates come after the others, in their missions' order, and one that has left has no row.
+        let all: Vec<json.Kept<data.Mission>> = []
+        for (lo, mate, settled) in [(1u64, "first", false), (2u64, "left", true), (3u64, "", false), (4u64, "fourth", false)] {
+            let there: Option<json.Kept<data.Coordinator>> = if mate.is_empty() { .None } else { .Some(json.keep(data.Coordinator { settled: .Some(settled), ..who(mate).value })) }
+            all.push(json.keep(data.Mission { goal: "Grow", id: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 7, lo } }, mate: there, title: "Grow" }))
+        }
+        o.boards.value.missions.insert(HOME.text(), all.clone())
+        assert o.seats(HOME).map({ row => row.seat }) == [data.Seat.Captain, .MissionMate(all[0].value.id), .MissionMate(all[3].value.id)]
+    }
+}
+
+/// What `crew` does with a thread of its own, against a server that runs: what each call came to.
+fn kept(path: str, what: str, who: crew.Sitter) -> str needs { crew.Keeps, Chairs, std.sys.Unix, std.sys.Net } {
+    let came: Result<(), outside.Failed> = match what {
+        "rename" => try crew.Keeps.rename(who, "Garden")
+        "restart" => try crew.Keeps.restart(who)
+        "tell" => try crew.Keeps.tell(who, "All of it.")
+        "go" => try crew.Keeps.let_go(who)
+        _ => .Ok(())
+    }
+    let said: str = match came { .Ok(_) => "done", .Err(why) => why.why.clone() }
+    if what == "prompt" { said = crew.Keeps.prompt(who) }
+    if what == "shown" { said = if crew.Keeps.shown() == .Some(HOME) { "home" } else { "none" } }
+    if what == "sit" {
+        if (try Chairs.chair(seating(who.seat))) is .Err(why) { said = why.why.clone() }
+        Chairs.ended(who.board, who.seat, .Some(said.clone()))
+    }
+    if (try quit(path)).is_err() { said.push(" and couldn't quit") }
+    said
+}
+
+/// The same, with what was asked outside and the letters that are left. `status` is what the thread is doing.
+fn keeps(what: str, who: crew.Sitter, fails: Vec<(str, outside.Fault)>, status: data.AgentStatus = .Idle) -> (str, Vec<str>, u64)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, data.Refused, std.json.Bad } {
+    let known: outside.Known = outside.Known { agents: [data.Agent { started_at: AT, status, thread_id: who.thread.clone() }] }
+    for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    provide { Titles, From(.Some(.App)), Quiet, NoBearers, outside.FakeAgents(state), Passed(state) } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        seat_somebody(mut b.server.owner)
+        let pane = data.RexPane {
+            agent_id: base.TextId<base.of.Agent> { text: "cb_1" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
+            session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .None
+        }
+        let mate: data.Coordinator = data.Coordinator { rex: .Some(json.keep(pane)), started_at: AT, thread_id: text_id("mate") }
+        b.server.owner.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(mate)), phase: .Done, title: "Grow" })])
+        owe(mut b.server.owner, "m", "Old.", [], .MissionMate(MISSION))
+        b.server.owner.boards.value.outbox[0].value.given_up = .Some("it was tried.")
+        b.server.owner.look(.Some(.Board(HOME)), .None, AT)
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let said: str = provide { InKeeps(desk.door, desk.bell), InChairs(desk.door, desk.bell) } {
+            scope {
+                let path: str = b.path.clone()
+                let loop_of_crew = fork { kept(path, what, who) }
+                let _ = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
+                desk.close()
+                std.tasks.Task.join_ok(move loop_of_crew)
+            }
+        }
+        if what == "sit" { for t in b.server.owner.unseated() { said = t.text.clone() } }
+        (said, Shared.with_mutex(state) { mut k => k.asked.clone() }, letters(b.server.owner).len())
+    }
+}
+
+test "crew reaches a thread through the engine: words wait for the end of its turn, and nobody but who sits there gets any" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (captain, act): (crew.Sitter, str) = (sits_as("captain"), "agents.act captain")
+        assert keeps("tell", captain, [])? == ("done", ["$act {\"Send\":{\"text\":\"All of it.\",\"deliver\":\"AfterTurn\"}}"], 1)
+        assert keeps("restart", captain, [])? == ("done", ["$act \"Restart\""], 1) && keeps("rename", captain, [])? == ("done", ["$act {\"Rename\":{\"0\":\"Garden\"}}"], 1)
+        assert keeps("tell", captain, [("agents.act", .TimedOut)])?.0 == "It didn't work."
+        for what in ["tell", "restart", "rename", "go"] { assert keeps(what, sits_as("somebody"), [])? == ("That thread doesn't have the seat any more.", [], 1) }
+        assert keeps("shown", captain, [])?.0 == "home"
+        // A start asks the same way, and its trouble gets back.
+        assert keeps("sit", sits_as("", .Minion), [])?.0 == "No new minion of Garden: Link the board to a project or repo in Board Settings first."
+    }
+}
+
+test "a mate is let go of at rest only, with its token, and stays with it when that fails" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let mate: crew.Sitter = sits_as("mate", .MissionMate(MISSION))
+        let (look, go): (str, str) = ("agents.look [\"mate\"]", "agents.act mate {\"Settle\":{\"0\":true}}")
+        assert keeps("go", mate, [])? == ("done", [look.clone(), go.clone(), "passes.revoke cb_1"], 0)
+        for status in [data.AgentStatus.Running, .Waiting] { assert keeps("go", mate, [], status)? == ("It is still at work.", [look.clone()], 1) }
+        for fault in [outside.Fault.TimedOut, .DryRun, .Refused] { assert keeps("go", mate, [("agents.act", fault)])? == ("It didn't work.", [look.clone(), go.clone()], 1) }
+    }
+}

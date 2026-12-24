@@ -1,0 +1,119 @@
+/// The answers to what a thread waits for. Only the user answers approvals.
+namespace t3
+
+const ITEM: str = "SELECT type, payload_json FROM orchestration_v2_projection_turn_items
+WHERE thread_id = ?1 AND turn_item_id = ?2 AND status IN ('waiting', 'pending')"
+
+/// Something that can be picked, as the user sees it, and what T3 is told then.
+@derive(Eq) struct Choice { label: str, detail: Option<str> = .None, says: str, question: u64 = 0 }
+
+/// What `request` offers. An approval's that accept come first. When there are several questions, each label starts with its
+/// question's number, or the same "Yes" could answer two of them.
+fn choices(kind: data.RequestKind, request: std.json.Value) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    if kind == .Approval {
+        for declining in [false, true] {
+            for option in json.objects_in(request, "options") ?? [] {
+                let says = json.text_in(option, "decision") ?? ""
+                if says == "" || declines(says) != declining { continue }
+                out.push(Choice { label: json.filled(option, "label") ?? says, detail: json.filled(option, "warning"), says })
+            }
+        }
+        if out.is_empty() { out = [Choice { label: "Approve", says: "accept" }, Choice { label: "Decline", says: "decline" }] }
+    }
+    if kind == .Question {
+        let questions = json.objects_in(request, "questions") ?? []
+        for i in 0..questions.len() {
+            for option in json.objects_in(questions[i], "options") ?? [] {
+                let .Some(says) = json.text_in(option, "label") else { continue }
+                // T3 writes the label again where there is no description.
+                let detail = json.filled(option, "description")
+                if detail == .Some(says.clone()) { detail = .None }
+                let label: str = if questions.len() > 1 { "${i + 1}. $says" } else { says.clone() }
+                out.push(Choice { label, detail, says, question: i })
+            }
+        }
+    }
+    out
+}
+
+priv fn declines(decision: str) -> bool { decision == "decline" || decision == "cancel" }
+
+/// Takes the answer to T3. `request` is the turn item that asks.
+fn Errand.answer(mut e: Errand, request: str, picked: Vec<str>, text: Option<str>, each: Vec<str> = [])
+    needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    e.begin()
+    let rows = e.db.rows(ITEM, [e.thread.clone(), request.clone()])?
+    let gone = failed(.NotFound, "That question isn't open any more.")
+    if rows.is_empty() { fail gone }
+    let known = request_kind(rows[0].text(0) ?? "")
+    // Before anything is connected, sent or written.
+    if !e.by_user && known != .Some(.Question) { fail failed(.Refused, "Only the user answers that, in Clawban or T3.") }
+    let .Some(kind) = known else { fail gone }
+    let asked = json.parsed(rows[0].text(1) ?? "")
+    if !still_waits(asked) { fail gone }
+    let offered = choices(kind, asked)
+    let taken: Vec<Choice> = []
+    for label in picked { taken.push(offered.find { c => c.label == label } ?? fail failed(.Refused, "That isn't one of the choices any more.")) }
+    let words = (text ?? "").trim().clone()
+    if kind == .Secret {
+        if !picked.is_empty() { fail only_in_t3() }
+        if text.is_some() && words == "" { fail failed(.Refused, "Enter the secret first.") }
+        e.connected()?
+        return e.answer_secret(request, words)?
+    }
+    let .Some(id) = json.filled(asked, "requestId") else { fail only_in_t3() }
+    if kind == .Approval {
+        if taken.len() != 1 { fail failed(.Refused, "Pick one of the choices.") }
+        let fields: Vec<(str, str)> = [("requestId", quoted(id)), ("decision", quoted(taken[0].says))]
+        if declines(taken[0].says) && words != "" { fields.push(("feedback", quoted(words))) }
+        return e.tell("runtime-request.respond", fields)?
+    }
+    let questions = json.objects_in(asked, "questions") ?? []
+    if kind == .Link || questions.is_empty() || each.len() > questions.len() { fail only_in_t3() }
+    let answers: Vec<(str, str)> = []
+    let lines: Vec<str> = []
+    for i in 0..questions.len() {
+        let (.Some(key), .Some(question)) = (json.text_in(questions[i], "id"), json.text_in(questions[i], "question")) else { fail only_in_t3() }
+        let all = [c.says.clone() for c in taken if c.question == i]
+        let many = flag_in(questions[i], "multiSelect")
+        if i < each.len() && each[i].trim() != "" { all.push(each[i].trim().clone()) }
+        // What is typed answers every question where nothing was picked, and adds to one that takes several.
+        if words != "" && (all.is_empty() || many && questions.len() == 1) { all.push(words.clone()) }
+        if all.is_empty() { fail failed(.Refused, "Answer every question first.") }
+        if !many && all.len() > 1 { fail failed(.Refused, "Pick only one answer to \"$question\".") }
+        answers.push((key, if many { std.json.encode<Vec<str>>(all) } else { quoted(all[0]) }))
+        let said = std.text.join(all, ", ")
+        lines.push(if questions.len() == 1 { "My answer to your question \"$question\": $said" } else { "Q: $question\nA: $said" })
+    }
+    e.tell("runtime-request.respond", [("requestId", quoted(id)), ("answers", object(answers))]) catch { why => {
+        if !is_session_gone(why) { fail why.clone() }
+        // T3 has closed the session that asked, and refuses. A message starts a new one.
+        let message: str = if lines.len() == 1 { lines[0].clone() } else { "My answers to your questions:\n\n${std.text.join(lines, "\n\n")}" }
+        e.steer(message)?
+    } }
+}
+
+priv fn only_in_t3() -> outside.Failed { failed(.Refused, "This request can only be answered in T3.") }
+
+/// "Provider session … was not found."
+fn is_session_gone(why: outside.Failed) -> bool {
+    let said = std.text.ascii_lower_str(why.quoted)
+    why.fault == .Refused && said.contains("provider session") && said.contains("not found")
+}
+
+/// Before anything goes to T3's server.
+fn Errand.connected(e: Errand) needs { outside.Programs, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
+    if e.connects && outside.Secrets.get(outside.T3_TOKEN)?.is_none() { connect_by(e.due)? }
+    let _ = token()?
+}
+
+/// T3 writes the secret to a file for the agent. Clawban doesn't keep it, and takes it out of what T3 says. An empty one declines.
+priv fn Errand.answer_secret(e: Errand, item: str, secret: str)
+    needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock } fails { outside.Failed } {
+    let answer: str = if secret == "" { object([("type", quoted("decline"))]) } else { object([("type", quoted("save")), ("secret", quoted(secret))]) }
+    let payload = object([("threadId", quoted(e.thread)), ("turnItemId", quoted(item)), ("answer", answer)])
+    call(e.folder, "secrets.answerRequest", payload, e.due) catch { why =>
+        fail outside.Failed { quoted: if secret == "" { why.quoted.clone() } else { why.quoted.replace(secret, "•••") }, ..why }
+    }
+}

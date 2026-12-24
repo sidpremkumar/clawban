@@ -1,0 +1,97 @@
+/// The board, on the 2,000 cards scripts/measure/data.py writes or on the few below, which show everything a card can say.
+namespace scenes
+
+/// Clear of the window's three buttons, which Blood draws over the top left corner.
+priv const LIGHTS: f32 = 16.0
+
+pub fn read_board(folder: str) -> Vec<board.Column> needs { std.sys.Fs } fails { NoData } {
+    let text = read(folder, "board.json")?
+    try { parse(text)? } catch { _ => fail NoData { why: "board.json isn't as data.py writes it" } }
+}
+
+pub fn board_of(move cols: Vec<board.Column>) -> board.Board { board.Board.new(ui.key("window").child("place").child("scene").child("board"), move cols) }
+
+pub fn draw_board(t: kit.Theme, b: board.Board, mut v: ui.View<Msg>) {
+    v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: LIGHTS } }) { mut v =>
+        v.scope("scene", { move what: board.In => Msg.Board { what: move what } }) { mut v => board.draw(mut v, "board", b, t) }
+    }
+}
+
+/// What the board wants done, for the main loop.
+pub fn board_asks(mut b: board.Board) -> Vec<shell.Ask<Win, Msg>> {
+    let out: Vec<shell.Ask<Win, Msg>> = []
+    for ask in std.mem.replace(mut b.asks, []) {
+        out.push(match ask {
+            .CardMenu { at, x, y } => .Menu { win: .Main, x, y, menu: b.card_menu(at, { what => Msg.Board { what: what.clone() } }) }
+            .MoveMenu { at, x, y } => .Menu { win: .Main, x, y, menu: b.move_menu(at, { what => Msg.Board { what: what.clone() } }) }
+            .ColumnMenu { col, x, y } => .Menu { win: .Main, x, y, menu: b.column_menu(col, { what => Msg.Board { what: what.clone() } }) }
+            .Say { text } => .Say { text: text.clone() }
+        })
+    }
+    out
+}
+
+/// Does what an engine would for what the board leaves to one: new cards and deleted ones.
+pub fn board_outs(mut b: board.Board) {
+    for did in std.mem.replace(mut b.outs, []) {
+        match move did {
+            .Added { column, title } => {
+                let cols = b.cols.clone()
+                for c in mut cols { if c.id == column { c.cards.push(board.Card { id: "new-${c.cards.len()}-$title", title: title.clone(), agent: .None { can_start: true } }) } }
+                b.show(move cols)
+            }
+            .Deleted { card } => {
+                let cols = b.cols.clone()
+                for c in mut cols { if c.cards.view_of().find_index({ one => one.id == card }) is .Some(ix) { let _ = c.cards.try_remove(ix) } }
+                b.show(move cols)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The first card of the first column that has one goes to the next column but one, as when an agent took it up.
+pub fn agent_moves(mut b: board.Board) {
+    let cols = b.cols.clone()
+    for i in 0..cols.len() {
+        if cols[i].cards.try_remove(0) is .Some(card) {
+            cols[(i + 2) % cols.len()].cards.push(move card)
+            break
+        }
+    }
+    b.show(move cols)
+}
+
+priv fn card(n: u64, title: str) -> board.Card { board.Card { id: "HRB-$n", title: title.clone(), issue: "HRB-$n" } }
+
+pub fn few_columns() -> Vec<board.Column> {
+    let start: board.Agent = .None { can_start: true }
+    [
+        board.Column { id: "backlog", title: "Backlog", color: kit.parse_hex("#5E5E63") ?? kit.white(0.4), cards: [
+            board.Card { priority: .Low, labels: ["pier"], who: .Some(board.Person { name: "Wren Hollis" }), agent: start, ..card(11, "Share a crossing by read-only link") }
+            board.Card { priority: .Medium, labels: ["pier", "large"], subtasks: .Some(board.Subtasks { all: 3, done: 1 }), agent: .None { can_start: true }, ..card(12, "Keep the charts when the harbour is out of reach") }
+            board.Card { parent: "HRB-12", hands_off: true, ..card(13, "Write the harbour guide") }
+        ] }
+        board.Column { id: "todo", title: "To do", color: kit.parse_hex("#919196") ?? kit.white(0.6), cards: [
+            board.Card { priority: .High, labels: ["lamps"], due: .Some(board.Due { text: "Fri, Dec 25" }), agent: .None { can_start: true }, ..card(9, "Plan a crossing: dates, crew and route") }
+            board.Card { priority: .Urgent, due: .Some(board.Due { text: "yesterday", late: true }), ..card(10, "Import a fleet and match its berths to columns, keeping the order people gave them, and say which boats could not be placed because their berth is gone") }
+        ] }
+        board.Column { id: "doing", title: "In progress", color: kit.parse_hex("#B27AFA") ?? kit.white(0.6), cards: [
+            board.Card { priority: .Medium, labels: ["lamps"], who: .Some(board.Person { name: "Marlo Finch", you: true }), agent: .Working { since: "4m" }, ..card(7, "Tide forecast for the crossing dates") }
+            board.Card { labels: ["pier", "small"], agent: .Waiting { asks: "Needs an answer from you", detail: "Should the rope ladder be longer?" }
+                pulls: [board.Pull { number: 21 }, board.Pull { number: 22 }], ..card(14, "Ask before a berth is deleted") }
+            board.Card { agent: .Starting, ..card(16, "Rename a berth in place") }
+        ] }
+        board.Column { id: "review", title: "In review", color: kit.parse_hex("#5C85FF") ?? kit.white(0.6), cards: [
+            board.Card { priority: .Low, labels: ["bridge"], agent: .Quiet { says: "" }, pulls: [board.Pull { number: 31, signal: .Approved }], ..card(4, "Pier page with a depth chart") }
+            board.Card { agent: .Failed { why: "Agent failed", detail: "" }, ..card(8, "Save crossings to a wish list") }
+            board.Card { priority: .High, stuck: "Loop paused · 3x CI", stuck_by: "PR #34 failed CI on three commits in a row", agent: .Failed { why: "Loop paused · 3x CI", detail: "" }
+                pulls: [board.Pull { number: 34, failing: true }, board.Pull { number: 35 }, board.Pull { number: 36 }], ..card(15, "Harbour search with filters") }
+        ] }
+        board.Column { id: "done", title: "Done", color: kit.parse_hex("#4DCC85") ?? kit.white(0.6), done: true, cards: [
+            board.Card { agent: .Quiet { says: "Agent finished 2 hours ago" }, pulls: [board.Pull { number: 18, state: .Merged }], ..card(2, "Close the chart on Escape") }
+            board.Card { agent: .Holding { says: "Waiting for a build" }, ..card(3, "Paint the buoys") }
+        ] }
+        board.Column { id: "later", title: "Later", color: kit.parse_hex("#26B5CE") ?? kit.white(0.6) }
+    ]
+}

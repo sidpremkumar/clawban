@@ -1,0 +1,287 @@
+/// The server at work: one thread has all connections, and others wait for the engine. A request is one connection. It ends when the
+/// engine that started it does: the next engine starts its own.
+namespace mcp
+
+pub const FILE: str = "mcp.json"
+/// The installed app's from before, which an older one may still have.
+const SHIPPED_PORT: u16 = 47_821
+
+@derive(Copy) pub struct Limits {
+    pub connections: u64 = 64
+    /// How many calls go on at once. More wait their turn.
+    pub workers: u64 = 32
+    /// How long those that go on have after the engine's end.
+    pub grace_ms: u64 = 20_000
+}
+/// Connections over the limit that are told so. Any more are just closed.
+const MOST_REFUSED: u64 = 16
+
+/// Runs a tool for a caller that may use it.
+pub shareable service Runs { fn run(asked: Request, caller: Caller, fence: base.Fence) -> Ran; }
+/// `text` has the marks already. `reason` is a word for the log when the tool refused its caller, such as `cross_board`.
+@derive(Eq) pub struct Ran { pub text: str, pub is_error: bool, pub reason: str = "" }
+
+/// Writes down that somebody was refused a tool.
+pub shareable service Notes { fn denied(what: data.Denial); }
+
+/// What the bridge finds the server by. It lies in the data folder, for the user alone.
+@derive(std.Json, Eq) pub struct Address { pub pid: u32, pub port: u16, pub token: str }
+
+bundle Sockets = { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, Same, outside.Hashes }
+bundle Working = { data.Engine, Runs, Notes, std.sys.Random }
+
+enum Asks {
+    /// This answer, for whoever's token is good.
+    Said(str)
+    Call(Request)
+}
+/// `shown` is the hash of a token that isn't the server's own.
+struct Job { id: u64, asks: Asks, shown: Option<str> }
+
+priv enum Told {
+    /// The engine is there.
+    Ready
+    Answer { id: u64, text: str }
+    /// The engine is gone.
+    Over
+}
+
+@derive(Eq) priv enum State {
+    /// Its head, once that is there, and how many bytes were looked at for it.
+    Reading { head: Option<Head>, looked_at: u64 }
+    Waiting
+    /// It has its answer, and closes.
+    Told
+}
+struct Server {
+    port: u16, token: OwnToken, limits: Limits
+    /// The listener, while anybody new is let in.
+    door: Option<i32>
+    open: Map<u64, State>
+    /// By when it ends, once the engine is gone.
+    until: Option<u64>
+}
+
+/// A listener on a port that macOS picks, for this Mac alone.
+pub fn listen() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(2_130_706_433), 0), std.sys.ListenOptions {})?
+}
+
+/// With the hub that has its connections.
+fn Server.new(move listener: std.os.Fd, limits: Limits) -> (Server, engine.Hub) needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { data.Refused } {
+    let port: u16 = std.sys.Net.local_port(listener) ?? SHIPPED_PORT
+    let opened: Option<engine.Hub> = if port == SHIPPED_PORT { .None } else { try { .Some(engine.Hub.open(listener)?) } catch { std.sys.IoError { .. } => .None } }
+    let token: OwnToken = OwnToken.new() catch { e => { std.sys.Net.close_quiet(move listener); fail e } }
+    let s: Server = Server { port, token, limits, door: .Some(std.os.into_raw(move listener)), open: Map.new(), until: .None }
+    let .Some(hub) = opened else { fail data.Refused { why: "The MCP server can't listen on this Mac." } }
+    (s, hub)
+}
+
+/// Serves until the engine is gone and all that was asked by then has its answer, or the time for that is up. With `is_program` the
+/// process ends then, whatever still goes on.
+pub fn serve(move listener: std.os.Fd, folder: files.Folder, limits: Limits, is_program: bool)
+    needs { Sockets, Working, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, std.os.Libc, files.Notes } fails { data.Refused } {
+    let (s, hub): (Server, engine.Hub) = Server.new(move listener, limits)?
+    let bell: std.sys.Waker = hub.bell() catch { _ => fail data.Refused { why: "The MCP server can't wait for its calls." } }
+    defer std.sys.Waker.release(move bell)
+    let (jobs, told): (std.sync.Channel<Job>, std.sync.Channel<Told>) = (std.sync.Channel.unbounded<Job>(), std.sync.Channel.unbounded<Told>())
+    defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move told) }
+    let done: Result<(), data.Refused> = scope {
+        // The first of them listens to the engine.
+        let others = fork { std.tasks.parallel_for(limits.workers + 1, { i => if i == 0 { watch(told, bell) } else { work(jobs, told, bell) } }) }
+        let done: Result<(), data.Refused> = try s.run(mut hub, folder, jobs, told)
+        s.shut(mut hub)
+        s.withdraw(folder)
+        jobs.close()
+        if is_program {
+            if done is .Err(why) { std.sys.Stdio.eprintln(why.why) }
+            std.os.exit(if done.is_ok() { 0 } else { 1 })
+        }
+        std.tasks.Task.join_ok(move others)
+        done
+    }
+    done?
+}
+
+/// Says when the engine is there, and when it is gone or another one is in its place.
+priv fn watch(told: std.sync.Channel<Told>, bell: std.sys.Waker) needs { data.Engine } {
+    let (engine, last): (str, u64) = ("", 0)
+    loop {
+        let news: data.News = data.Engine.news(engine, last, if engine.is_empty() { 0 } else { NEWS_MS }) catch { data.Gone { .. } => break }
+        if engine.is_empty() { tell(told, bell, .Ready) } else if news.engine != engine { break }
+        engine = news.engine.clone()
+        last = news.last
+    }
+    tell(told, bell, .Over)
+}
+/// How long it waits for news before it asks again.
+const NEWS_MS: u64 = 60_000
+
+priv fn tell(told: std.sync.Channel<Told>, bell: std.sys.Waker, move what: Told) {
+    let _ = told.send(move what)
+    bell.wake()
+}
+
+/// Does one call after the other, until no more come.
+priv fn work(jobs: std.sync.Channel<Job>, told: std.sync.Channel<Told>, bell: std.sys.Waker) needs { Working } {
+    loop {
+        let job: Job = jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        tell(told, bell, .Answer { id: job.id, text: answer_to(job) })
+    }
+}
+
+/// Who calls is the engine's to say: it has the boards and the tokens of the panes.
+priv fn answer_to(job: Job) -> str needs { Working } {
+    let from: Option<Request> = match job.asks { .Call(asked) => .Some(asked.clone()), .Said(_) => .None }
+    let who: data.Read = .Who { token: job.shown.clone(), block: if from is .Some(asked) { asked.block.clone() } else { .None }, thread: if from is .Some(asked) { asked.thread.clone() } else { .None } }
+    let known: data.Known = try {
+        match data.Engine.read(who)? { .Who(known) => known.clone(), _ => fail data.Gone { may_have_acted: false } }
+    } catch {
+        data.Refused { why, .. } => return error(.Unavailable, why)
+        data.Gone { .. } => return error(.Unavailable, unanswered(data.Gone { may_have_acted: false }))
+    }
+    match job.asks {
+        .Said(text) => if is_agent(known) { text.clone() } else { no_entry(known) }
+        .Call(asked) => ran(asked, known, job.shown.is_some())
+    }
+}
+priv fn no_entry(known: data.Known) -> str { if known == .NotYet { error(.Unavailable, NOT_YET) } else { error(.Unauthorized, NOBODY) } }
+
+priv fn ran(asked: Request, known: data.Known, has_pane_token: bool) -> str needs { Working } {
+    let fence: base.Fence = base.Fence.new(std.Uuid.v4() ?? return error(.Unavailable, "macOS gave no random numbers."))
+    let caller: Caller = may_use(known, has_pane_token, asked, tables.tools()) catch {
+        no => {
+            note(no.reason, asked, known)
+            return if no.status == .Fine { answer(.Fine, content(no.why, true, fence)) } else { error(no.status, no.why) }
+        }
+    }
+    // A token says who it is. The thread that a caller names beside it is only its own word, and could be somebody else's.
+    let call: Request = if has_pane_token { Request { thread: .None, ..asked.clone() } } else { asked.clone() }
+    let ran: Ran = Runs.run(call, caller, fence)
+    note(ran.reason, asked, known)
+    answer(.Fine, content(ran.text, ran.is_error, fence))
+}
+
+/// Without a reason nobody was refused.
+priv fn note(reason: str, asked: Request, known: data.Known) needs { Notes } {
+    if !reason.is_empty() && known is .Is { by, agent, block, .. } {
+        Notes.denied(data.Denial { by, agent: agent.clone(), block: block.clone(), reason: reason.clone(), tool: asked.tool.clone() })
+    }
+}
+
+priv fn Server.run(mut s: Server, mut hub: engine.Hub, folder: files.Folder, jobs: std.sync.Channel<Job>, told: std.sync.Channel<Told>)
+    needs { Sockets, std.sys.Fs, std.sys.Random, std.sys.Stdio, files.Notes } fails { data.Refused } {
+    while !s.is_over() {
+        let events: Vec<engine.Happened> = hub.next(s.until ?? engine.FOREVER) catch { e => fail data.Refused { why: "The MCP server can't go on: ${e.kind.message()}" } }
+        for what in events {
+            match what {
+                .Knock => s.let_in(mut hub)
+                .Came { id } => s.came(mut hub, id, jobs)
+                .Gone { id } => { let _ = s.open.remove(id) }
+                .Due { .. } => {}
+            }
+        }
+        while move told.try_recv() is .Ok(what) {
+            match what {
+                // Only now, so that nobody finds a server without an engine.
+                .Ready => s.write_address(folder)?
+                .Answer { id, text } => if s.open.contains(id) { s.say(mut hub, id, text) }
+                .Over => {
+                    s.end(mut hub)
+                    s.withdraw(folder)
+                }
+            }
+        }
+    }
+}
+
+priv fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } { if s.until is .Some(until) { s.open.is_empty() || std.sys.Clock.now() >= until } else { false } }
+
+/// Nobody new gets in, and whoever hasn't said what they want is hung up on. They find the next server.
+priv fn Server.end(mut s: Server, mut hub: engine.Hub) needs { Sockets } {
+    s.shut(mut hub)
+    for id in s.open.keys() {
+        if s.open.get_cloned(id) is .Some(.Reading { .. }) {
+            hub.drop(id)
+            let _ = s.open.remove(id)
+        }
+    }
+    s.until = .Some(std.sys.Clock.now() + s.limits.grace_ms * 1_000_000)
+}
+
+fn Server.shut(mut s: Server, mut hub: engine.Hub) needs { std.sys.Net, std.sys.Poll } {
+    if s.door is .Some(raw) {
+        hub.shut()
+        std.sys.Net.close_quiet(std.os.from_raw(raw))
+        s.door = .None
+    }
+}
+
+priv fn Server.write_address(s: Server, folder: files.Folder) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let address: str = std.json.encode<Address>(Address { pid: std.os.current_pid(), port: s.port, token: s.token.exposed() })
+    folder.save(FILE, std.bytes.of_str(address)) catch { e => fail data.Refused { why: "Agents can't find the MCP server. ${e.text()}" } }
+}
+
+/// Takes the file away, unless another server has written its own by now. If it stays, whoever goes by it finds nobody who can prove to
+/// be the server.
+priv fn Server.withdraw(s: Server, folder: files.Folder) needs { std.sys.Fs, std.sys.Stdio, files.Notes } {
+    let there: Option<Vec<u8>> = folder.load_here(FILE, 4_096) catch { e => return std.sys.Stdio.eprintln(e.text()) }
+    let .Some(bytes) = there else { return }
+    let address: Address = std.json.decode<Address>(std.text.from_utf8_lossy(bytes)) ?? return
+    if address.token != s.token.exposed() { return }
+    folder.remove(FILE) catch { e => std.sys.Stdio.eprintln(e.text()) }
+}
+
+fn Server.let_in(mut s: Server, mut hub: engine.Hub) needs { Sockets } {
+    loop {
+        let raw: i32 = s.door ?? return
+        let door: std.os.Fd = std.os.from_raw(raw)
+        let came: Option<std.os.Fd> = hub.accept(door)
+        let _ = std.os.into_raw(move door)
+        let .Some(fd) = move came else { return }
+        let id: u64 = hub.add(move fd, s.limits.connections + MOST_REFUSED) ?? continue
+        s.open.insert(id, .Reading { head: .None, looked_at: 0 })
+        if s.open.len() > s.limits.connections { s.say(mut hub, id, error(.Unavailable, "Too many concurrent connections.")) }
+    }
+}
+
+/// Its answer, after which it closes.
+priv fn Server.say(mut s: Server, mut hub: engine.Hub, id: u64, text: str) needs { Sockets } {
+    s.open.insert(id, .Told)
+    hub.say(id, text, true)
+}
+
+fn Server.came(mut s: Server, mut hub: engine.Hub, id: u64, jobs: std.sync.Channel<Job>) needs { Sockets } {
+    let .Some(.Reading { head, looked_at }) = s.open.get_cloned(id) else {
+        // Whoever has asked has nothing more to say.
+        if hub.input(id).len > MOST_BODY + MOST_HEAD { hub.drop(id); let _ = s.open.remove(id) }
+        return
+    }
+    if head.is_none() {
+        head = Head.read(hub.input(id), looked_at) catch { no => return s.say(mut hub, id, error(no.status, no.why)) }
+        if head is .Some(found) && s.refuses(found) is .Some(no) { return s.say(mut hub, id, no) }
+    }
+    let length: u64 = hub.input(id).len
+    if !(head is .Some(found) && length >= found.length + found.body_length) { return s.open.insert(id, .Reading { head, looked_at: length }) }
+    let .Some(found) = head else { return }
+    // It says nothing about the token to whoever doesn't have it.
+    if found.asks_proof() is .Some(asked) { return s.say(mut hub, id, answer(.Fine, "{\"proof\":\"${s.token.proof(asked, s.port)}\"}")) }
+    let shown: Shown = s.token.shown(found.bearer())
+    let asks: Asks = match "${found.method} ${found.path}" {
+        "GET /tools" => .Said(answer(.Fine, definitions(tables.tools())))
+        "GET /health" => .Said(answer(.Fine, "{\"ok\":true,\"pid\":${std.os.current_pid()}}"))
+        "POST /call" => try { .Call(Request.read(hub.input(id)[found.length..found.length + found.body_length])?) } catch { Malformed { status, why } => .Said(error(status, why)) }
+        asked => .Said(error(.NotFound, "Unknown endpoint $asked"))
+    }
+    if shown == .Own && asks is .Said(text) { return s.say(mut hub, id, text) }
+    s.open.insert(id, .Waiting)
+    hub.keep(id, engine.FOREVER)
+    let _ = jobs.send(Job { id, asks, shown: if shown is .Other(hash) { .Some(hash.clone()) } else { .None } })
+}
+
+/// The answer to whoever gets none, whatever the rest says.
+priv fn Server.refuses(s: Server, head: Head) -> Option<str> {
+    if head.has_origin { return .Some(error(.Forbidden, "Cross-origin requests are not allowed.")) }
+    if !head.is_for(s.port) { return .Some(error(.Forbidden, "Invalid Host header.")) }
+    if head.bearer().is_empty() && head.asks_proof().is_none() { .Some(error(.Unauthorized, NOBODY)) } else { .None }
+}

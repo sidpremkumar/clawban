@@ -1,0 +1,116 @@
+namespace kit
+
+/// Every built-in theme in both looks.
+priv fn all_palettes() -> Vec<Palette> {
+    let out: Vec<Palette> = []
+    for s in built_in_themes() { for look in [Look.Dark, .Light] { let p = s.palette(look); assert p.look == look; out.push(move p) } }
+    out
+}
+
+/// A palette from a few roles.
+priv fn made(look: Look, roles: Vec<(str, str)>) -> Palette {
+    let css: Map<str, str> = Map.new()
+    for (role, c) in roles { let _ = css.insert(role.clone(), c.clone()) }
+    let s = ThemeSource { id: "made", name: "Made", default_look: look }
+    if look is .Dark { s.dark = move css } else { s.light = move css }
+    s.palette(look)
+}
+
+fn built(id: str) -> ThemeSource { built_in_theme(id) ?? ThemeSource { id: "none", name: "None" } }
+
+priv fn css_of(text: str) -> str { if parse_css(text) is .Some(c) { "${c.hex()} ${std.f64.round(c.a * 1000.0).to_u64()}" } else { "none" } }
+
+test "CSS colours are read in every form themes use, and nothing else is" {
+    for (css, want) in [
+        ("#1d1929", "#1D1929 1000"), ("#abc", "#AABBCC 1000"), ("#ff008880", "#FF0088 502"), ("#f088", "#FF0088 533"), (" #ABC ", "#AABBCC 1000")
+        ("rgb(29, 25, 41)", "#1D1929 1000"), ("rgba(29, 25, 41, 0.5)", "#1D1929 500"), ("RGB(100% 0% 0% / 20%)", "#FF0000 200"), ("rgb(300 -5 0)", "#FF0000 1000")
+        ("rgb(1 2 3 / x)", "#010203 1000"), ("hsl(270 100% 50%)", "#8000FF 1000"), ("hsla(-90, 100%, 50%, 1)", "#8000FF 1000"), ("hsl(none 0% 50%)", "#808080 1000")
+        // T3's Iris, to the last digit.
+        ("oklch(0.225975 0.031062 293.741)", "#1D1929 1000"), ("oklch(0.671712 0.169136 293.929)", "#9D7DF2 1000"), ("oklch(67.1712% 0.169136 293.929 / 50%)", "#9D7DF2 500")
+        // An angle in each of CSS's units.
+        ("hsl(180 100% 50%)", "#00FFFF 1000"), ("hsl(180deg 100% 50%)", "#00FFFF 1000"), ("hsl(200grad 100% 50%)", "#00FFFF 1000"), ("hsl(0.5turn 100% 50%)", "#00FFFF 1000")
+        ("hsl(3.14159265rad 100% 50%)", "#00FFFF 1000")
+    ] { assert "$css: ${css_of(css)}" == "$css: $want" }
+    for css in [
+        "", "not-a-color", "abc", "#", "#+1f", "#12345", "#ééé", "#11é", "#1234567é", "()", "(", ")", "é(1 2 3)", "rgb(1 2)", "rgb(1 2 3", "rgb(nan 0 0)", "rgb(inf 0 0)", "rgb(1 2 3 4 5)"
+        "rgb(1 2 3 4 / 5)", "red'\"<script>", "oklch(1e200 1e200 1e200)", "oklch(% 0 0)", "hsl(deg 0 0)"
+    ] { assert "$css: ${css_of(css)}" == "$css: none" }
+}
+
+test "the built-in themes have surfaces that differ and text that reads" {
+    let all = all_palettes()
+    assert all.len() == 12
+    for p in all {
+        for (a, b, least) in [(Tone.Column, Tone.Card, 0.035f64), (.Card, .CardHover, 0.015), (.Sidebar, .SidebarRowSelected, 0.035)] { assert p.shade(a).distance(p.shade(b)) >= least }
+        for (text, on, least) in [
+            (Tone.Text, Tone.Card, 6.9f64), (.TextDim, .Card, 4.4), (.SidebarText, .SidebarRowSelected, 5.4), (.AccentForeground, .Accent, 3.4)
+            // Amber and red are small text too.
+            (.Amber, .Card, 4.5), (.Red, .Card, 4.5), (.AmberText, .Card, 4.5), (.AmberText, .Canvas, 4.5), (.RedText, .Card, 4.5), (.RedText, .Canvas, 4.5)
+        ] { assert p.shade(text).contrast(p.shade(on)) >= least }
+        // Selection and focus are neutral, never amber.
+        for tone in [Tone.SelectionFill, .SelectionBorder, .FocusRing] { let c = p.shade(tone); assert c.r == c.g && c.g == c.b }
+        assert p.shade(.SelectionFill).a >= 0.09 && p.shade(.SelectionFill).a <= 0.15 && p.shade(.SelectionBorder).a == 0.24
+    }
+}
+
+test "every role of every built-in theme has a colour, and Iris has T3's own accents" {
+    for s in built_in_themes() {
+        assert s.light.len() == 26 && s.dark.len() == 26
+        for (_, c) in s.light.entries() { assert parse_css(c).is_some() }
+        for (_, c) in s.dark.entries() { assert parse_css(c).is_some() }
+    }
+    let iris = built("iris")
+    assert iris.palette(.Dark).shade(.Accent).hex() == "#9D7DF2" && iris.palette(.Light).shade(.Accent).hex() == "#7253B9"
+}
+
+test "old theme ids still work, and an unknown one is no theme" {
+    for (old, new) in [("t3-iris", "iris"), ("t3-chat-dark", "t3-chat"), ("t3-grove", "grove"), ("t3-ocean", "ocean"), ("t3-ember", "ember"), ("t3-code", "t3-default"), ("system", "t3-default"), (" my-custom ", "my-custom")] {
+        assert theme_id(old) == new
+    }
+    assert built("t3-iris").name == "Iris" && built_in_theme("maple-warm-dark") is .None
+}
+
+test "two colours make a whole theme, and one look serves for both" {
+    let p = made(.Dark, [("canvas", "#161026"), ("accent", "#a855f7")])
+    assert p.shade(.Canvas).hex() == "#161026" && p.shade(.Accent).hex() == "#A855F7"
+    assert p.shade(.Column).distance(p.shade(.Canvas)) >= 0.02 && p.shade(.Card).distance(p.shade(.Column)) >= 0.02
+    assert p.shade(.Text).contrast(p.shade(.Card)) >= 7.0
+    let dark: Map<str, str> = Map.new()
+    let _ = dark.insert("accent", "#c084fc")
+    let violet = ThemeSource { id: "violet", name: "Violet", dark }
+    let shown = violet.palette(.Light)
+    assert !violet.supports(.Light) && shown.look is .Dark && shown.name == "Violet" && shown.shade(.Accent).hex() == "#C084FC"
+}
+
+test "a border keeps its own strength in every line, and without one lines are faint" {
+    for (look, border, want) in [
+        (Look.Light, "", [75.0f64, 75.0, 70.0, 100.0]), (.Dark, "", [70.0, 70.0, 70.0, 120.0])
+        (.Light, "#cccccc", [750.0, 750.0, 700.0, 1000.0]), (.Light, "rgba(0, 0, 0, 0.10)", [75.0, 75.0, 70.0, 100.0]), (.Light, "oklch(0 0 0 / 10%)", [75.0, 75.0, 70.0, 100.0])
+        (.Dark, "#888888", [380.0, 380.0, 350.0, 620.0]), (.Dark, "rgba(255, 255, 255, 0.50)", [190.0, 190.0, 175.0, 310.0])
+    ] {
+        let p = made(look, if border == "" { [] } else { [("border", border.clone())] })
+        let lines = [std.f64.round(p.shade(tone).a * 1000.0) for tone in [Tone.Hairline, .ToolbarBorder, .SidebarBorder, .CardBorder]]
+        for i in 0..4 { assert lines[i] == want[i] }
+    }
+}
+
+test "the light look is the theme without colours, and what isn't a colour costs only itself" {
+    let (light, plain) = (made(.Light, []), Palette.plain(.Light))
+    // In both: text in a value can't get any further, since only numbers come out.
+    let odd: Vec<(str, str)> = [("canvas", "#111;}</style>"), ("accent", "'];alert(1);//"), ("error", "red'\"<script>"), ("warning", "orange);evil(")]
+    let (hostile, one) = (made(.Light, odd), made(.Light, [("canvas", "#111;}"), ("accent", "#123456")]))
+    for tone in std.Variants.values<Tone>() {
+        let (a, b) = (light.shade(tone), plain.shade(tone))
+        assert a.distance(b) < 0.0001 && std.f64.abs(a.a - b.a) < 0.0001 && hostile.shade(tone) == a
+    }
+    assert one.shade(.Accent).hex() == "#123456" && one.shade(.Canvas) == light.shade(.Canvas)
+}
+
+test "a theme draws a palette's colours, and its mark tells when they change" {
+    let grove = built("grove")
+    let (dark, light) = (Theme.of(grove.palette(.Dark)), Theme.of(grove.palette(.Light)))
+    assert dark.color(.Accent) == grove.palette(.Dark).shade(.Accent).color() && light.look is .Light
+    let marks = [dark.mark, light.mark, Theme.new(.Dark).mark, Theme.new(.Dark, .Mac, Zoom.actual().larger()).mark, Theme.new(.Dark, .Mac, Zoom.actual(), true).mark]
+    for i in 0..5 { for k in 0..i { assert marks[i] != marks[k] } }
+    assert Theme.new(.Dark).mark == Theme.new(.Dark).mark
+}

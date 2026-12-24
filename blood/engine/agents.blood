@@ -1,0 +1,124 @@
+/// Starting an agent on a card: from the save that asks for it until the agent is on the card, or surely isn't.
+namespace engine
+
+/// A start as the boards are when it is its turn. `allowed` as in `start`.
+pub struct Ready { launch: outside.Launch, was: Option<data.Agent>, allowed: Option<str> }
+
+/// Notes that the card's agent is being started. False when it is already.
+fn Owner.begin_card(mut o: Owner, card: base.Id<base.of.Card>) -> bool {
+    if o.seen.starting.contains(card) { return false }
+    o.seen.starting.push(card)
+    o.revision += 1
+    o.tell_card(card)
+    true
+}
+
+fn Owner.end_card(mut o: Owner, card: base.Id<base.of.Card>) needs { Rules, Saves } {
+    o.start_over(.Card(card), o.seen.at)
+    o.seen.starting.retain({ one => one != card })
+    o.revision += 1
+    o.tell_card(card)
+}
+
+priv fn Owner.tell_card(mut o: Owner, card: base.Id<base.of.Card>) {
+    o.tell([.Card(card)])
+    if board_of(o.boards.value, .Card(card)) is .Some(board) { o.tell([.Board(board)]) }
+}
+
+/// `ticket` is the card's issue as it was read for `how.from_ticket`. The card may be about another one by now, and an agent isn't
+/// told of an issue that isn't its card's.
+fn Owner.ready(o: Owner, card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready needs { std.sys.Random } fails { data.Refused } {
+    let .Some(at) = o.boards.value.cards.find_index({ c => c.value.id == card }) else { fail data.card_gone() }
+    let there: data.Card = o.boards.value.cards[at].value.clone()
+    if how.from_ticket && ticket is .Some(read) {
+        if !(data.issue_of(there) is .Some(issue) && issue.value.issue_id == read.link.issue_id) { fail data.Refused { why: "The card isn't about ${read.link.identifier} any more. Nothing was started." } }
+    }
+    let seen: data.Seen = o.seen.clone()
+    seen.starting.retain({ one => one != card })
+    // Without a connection to T3 nobody could mark a title of T3's own, so it starts with a marked one, and `monitor` asks for a better.
+    let launch: outside.Launch = crew.card_launch(o.boards.value, o.settings.value, seen, card, how, ticket, base.Fence.new(new_ids(1)?[0]), false)?
+    if launch.works_in is .Rex { .. } { o.needs_rex()? }
+    let place: Option<json.Kept<data.RexWorkspace>> = .None
+    for b in o.boards.value.boards { if b.value.id == there.board_id { place = crew.rex_of(there, b.value) } }
+    Ready { launch, was: if there.agent is .Some(agent) { .Some(agent.value.clone()) } else { .None }, allowed: if by_user && place is .Some(rex) { rex.value.allowed() } else { .None } }
+}
+
+/// The whole of a start. When nothing runs in the end, the card says so.
+fn start_card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let came: Result<Ready, outside.Failed> = begin_with(card, how, by_user)?
+    let ready: Ready = match came {
+        .Ok(ready) => ready
+        .Err(why) => return not_started(card, how, why)?
+    }
+    let agent: data.Agent = match (try start(ready.launch, ready.allowed)) {
+        .Ok(agent) => agent
+        .Err(why) => return not_started(card, how, why)?
+    }
+    let was: Option<base.TextId<base.of.Thread>> = if ready.was is .Some(old) { .Some(old.thread_id.clone()) } else { .None }
+    let what: data.Noticed = .Started { card, was, agent: agent.clone(), waits_for_title: ready.launch.title.is_empty(), by_user, worktree: ready.launch.worktree != .None }
+    let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what) }) catch {
+        data.Refused { why, .. } => {
+            // The card isn't the one it was started for any more, and nobody would look after it.
+            let end: Option<str> = stop(agent, ready.allowed)
+            Chairs.card_ended(card)
+            let all: outside.Failed = outside.Failed { fault: .Refused, why: if end is .Some(more) { "$why $more" } else { why.clone() } }
+            if end.is_some() { Chairs.left(safely(all)) }
+            return .Err(all)
+        }
+        data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+    }
+    Chairs.card_ended(card)
+    if how.worktree == .Some(true) && ready.launch.worktree == .None { Chairs.left("The folder has no git, so the agent works in it directly.") }
+    // A thread in T3 Code stays among the card's others.
+    if ready.was is .Some(old) && old.rex.is_some() { leave_after(old.thread_id, old.rex) } else { .Ok(()) }
+}
+
+priv fn not_started(card: base.Id<base.of.Card>, how: data.Start, came: outside.Failed) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let why: outside.Failed = if has_files(how) { outside.Failed { why: "${came.why} The card doesn't have what you attached, so send that again in the agent's chat.", ..came.clone() } } else { came.clone() }
+    tell(.StartFailed { card, why: safely(why) })?
+    Chairs.card_ended(card)
+    .Err(why.clone())
+}
+
+/// Reads the card's issue first, if the agent is to start from it. In a folder without git the agent works in the folder itself.
+priv fn begin_with(card: base.Id<base.of.Card>, how: data.Start, by_user: bool) -> Result<Ready, outside.Failed> needs { Reach } fails { data.Gone } {
+    let (ticket, there): (Option<data.Issue>, data.Start) = (.None, how.clone())
+    if data.of_boards({ boards => starts_from(boards, card, how) })? is .Some((issue, folder)) {
+        // Without an issue `card_launch` says so.
+        if how.from_ticket && issue is .Some(link) {
+            match (try read_issue(link)) { .Ok(read) => { ticket = .Some(read) }, .Err(why) => return .Err(why) }
+        }
+        if folder is .Some(path) && (try outside.Repos.repo(path)) is .Err(why) && why.fault == .NotFound { there.worktree = .Some(false) }
+    }
+    try Chairs.card(card, there, by_user, ticket)
+}
+
+/// The card's issue, and the folder that its agent would start in.
+priv fn starts_from(boards: data.Workspace, card: base.Id<base.of.Card>, how: data.Start) -> (Option<data.IssueLink>, Option<str>) {
+    let (issue, folder): (Option<data.IssueLink>, Option<str>) = (.None, .None)
+    for c in boards.cards {
+        if c.value.id != card { continue }
+        if data.issue_of(c.value) is .Some(link) { issue = .Some(link.value.clone()) }
+        for b in boards.boards { if b.value.id == c.value.board_id { folder = crew.repo_folder(c.value, b.value, how) } }
+    }
+    (issue, folder)
+}
+
+priv fn read_issue(issue: data.IssueLink) -> data.Issue needs { outside.Linear } fails { outside.Failed } {
+    let found: Vec<data.Issue> = outside.Linear.issues(.One(issue.issue_id.text.clone())) catch {
+        outside.Failed { fault, why, quoted } => fail outside.Failed {
+            fault, why: if fault == .NotReady { data.NO_LINEAR.clone() } else { "Couldn't fetch ${issue.identifier}: $why" }, quoted: quoted.clone()
+        }
+    }
+    if found.is_empty() { fail failed(.NotFound, "Couldn't fetch ${issue.identifier}: Linear doesn't have it any more.") }
+    found[0].clone()
+}
+
+/// Ends one that was just started, and takes its worktree away, in which there is nothing yet. Says what is left of it.
+priv fn stop(agent: data.Agent, allowed: Option<str>) -> Option<str> needs { outside.Agents, outside.Repos, Passes } {
+    let is_stopped: bool = (try outside.Agents.act(agent.thread_id, .Settle(true), false)).is_ok()
+    if agent.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
+    if !is_stopped { return .Some(still_there(agent.link)) }
+    if agent.own_worktree() is .Some(path) && (try outside.Repos.remove(path, .GivenUp, allowed)).is_err() { return .Some("Its worktree is still there.") }
+    .None
+}

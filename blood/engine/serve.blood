@@ -1,0 +1,352 @@
+/// `engine.sock`: whoever may, asks the engine here. A line each way, `{"v":1,"call":…}` and `{"v":1,"reply":…}`. The engine
+/// says `Hello` first, and nobody may speak before that.
+namespace engine
+
+pub const SOCKET: str = "engine.sock"
+/// The longest line. A canvas's page is the longest thing there is in one.
+pub const MOST_BYTES: u64 = 33_554_432
+/// Calls take a descriptor each, and macOS gives a program 256.
+const MOST_CONNECTIONS: u64 = 200
+const MS: u64 = 1_000_000
+/// The app has a connection for each call, so for a moment it may have none.
+const VOICE_LEFT_MS: i64 = 5_000
+
+/// A recording that the app `who` began, and since when that one has no connection.
+struct Dictating { change: str, who: Token, records: bool = false, left_ms: Option<i64> = .None }
+
+@derive(std.Json) pub struct Asks { pub v: u32, pub call: data.Call }
+@derive(std.Json) pub struct Says { pub v: u32, pub reply: data.Reply }
+
+/// Says who is at the other end of a connection: a program of our own bundle, `.None` for any other of the same user, and
+/// nothing at all for another user's. `is_still` says whether nobody else has used the connection since. See `caller.blood`.
+pub shareable service Who {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<Peer>;
+    fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool;
+}
+@derive(Copy, Eq) pub struct Peer { pub program: Option<data.Program>, pub token: Token }
+
+@derive(Copy) struct Guest {
+    peer: Peer
+    has_said_hello: bool = false
+    /// The last event it knows, while it waits for the next.
+    waits_after: Option<u64> = .None
+    /// It waits for what comes of a command: `late.blood`.
+    waits_late: bool = false
+}
+
+/// Outside of the boards, whoever starts the engine does what these say, and doesn't hold it up. For real that is `InWorks`. How a
+/// message went it says with `Owner.sent`.
+pub shareable service Outside {
+    /// `carry_out` says itself when an `Agent.Send` is over. Until then nothing else goes to its thread.
+    fn after(errands: Vec<Errand>);
+    /// Every one of these gets its `Owner.sent`, also when it ran into its time limit (`.Failed`). One that doesn't is on its way for
+    /// good: neither it nor what waits behind it goes out before the next engine.
+    fn send(messages: Vec<Message>);
+    /// Something the app shows of the boards. Nobody hears how it went.
+    fn show(wish: data.Wish);
+    /// What `is_set_up` names. `Within.SetUp` says what came of it.
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses);
+    /// `Lates.read` says what came of it.
+    fn read(what: data.Read, wants: Needed);
+}
+
+pub struct Server {
+    pub owner: Owner
+    priv build: str
+    guests: Map<u64, Guest>
+    /// The commands that are answered later, the oldest first.
+    late: Vec<Late> = []
+    dock: Dock = Dock {}
+    dictates: Option<Dictating> = .None
+    /// What is being read outside.
+    reading: Vec<Reading> = []
+    /// Since when no connection of the app's is open.
+    priv alone_ms: i64
+    priv has_quit: bool
+    /// Whether nothing brings the older app back by itself any more, as it was when this engine began. If not, its unsent messages are its
+    /// own until `Wish.Settled` comes: see `rusts.blood`.
+    pub is_settled: bool = false
+    /// When an agent last had the app come to the front.
+    led: Option<u64> = .None
+    /// How many wishes the app was sent, and what it said to them since `hear` looked last.
+    priv wishes: u64 = 0, priv granted: Vec<(u64, Result<bool, outside.Failed>)> = []
+}
+
+pub bundle Serves = { Rules, Saves, files.Notes, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, Who, Outside, Bearers, Zone }
+
+pub fn Server.new(move owner: Owner, build: str) -> Server needs { std.sys.Clock } {
+    Server { owner, build: build.clone(), guests: Map.new(), alone_ms: uptime_ms(), has_quit: false }
+}
+
+/// Stands still while the Mac sleeps.
+priv fn uptime_ms() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / MS).to_i64() }
+fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+/// For the rules and the log. The user may have come to another zone since the last time, or added a key.
+fn Server.now(mut s: Server) -> base.Moment needs { std.sys.Clock, Zone, Bearers } {
+    s.owner.redactor = Bearers.secrets()
+    let zone: i64 = Zone.minutes()
+    if s.owner.seen.zone_minutes != zone { s.owner.revision += 1 }
+    s.owner.seen.zone_minutes = zone
+    today()
+}
+
+/// Goes on until the app quits, or is gone too long. All that was answered is on the disk then.
+pub fn Server.serve(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves } fails { std.sys.IoError } {
+    Outside.after(s.owner.say_left(s.now()))
+    if s.is_settled { s.owner.take_rusts(s.now()) }
+    let waits: Vec<Waiting> = []
+    let came: Result<(), std.sys.IoError> = try {
+        while !s.is_over() {
+            s.turn(mut hub, listener, waits.fold(FOREVER, { first, w => std.num.min<u64>(first, w.until) }))?
+            s.hear(mut hub, desk, mut waits)
+        }
+    }
+    for w in move waits { gone(move w) }
+    came?
+}
+
+/// Waits until something happens, or until `end`, and does all of it.
+fn Server.turn(mut s: Server, mut hub: Hub, listener: std.os.Fd, end: u64 = FOREVER) needs { Serves } fails { std.sys.IoError } {
+    // Commands that came at the same time share a save.
+    let acts: Vec<(u64, data.Ask)> = []
+    for what in hub.next(std.num.min<u64>(s.wake(), end))? {
+        match what {
+            .Knock => s.let_in(mut hub, listener)
+            .Came { id } => s.came(mut hub, id, mut acts)
+            .Gone { id } => s.gone(id)
+            .Due { id } => s.tell_news(mut hub, id)
+        }
+    }
+    s.act(mut hub, acts)
+    s.send_waiting()
+    let messages: Vec<Message> = s.owner.due(today())
+    if !messages.is_empty() { Outside.send(messages) }
+    s.tell_all(mut hub)
+    s.minds_voice()
+}
+
+/// An app that crashed stops nothing any more, so what it had Hex record is given up here, once.
+priv fn Server.minds_voice(mut s: Server) needs { Serves } {
+    let .Some(d) = s.dictates.clone() else { return }
+    let is_here: bool = s.guests.values_view().any({ g => g.peer.token == d.who })
+    d.left_ms = if is_here { .None } else { .Some(d.left_ms ?? uptime_ms()) }
+    let is_left: bool = d.records && d.left_ms is .Some(ms) && uptime_ms() - ms >= VOICE_LEFT_MS
+    s.dictates = if is_left { .None } else { .Some(d) }
+    if is_left { gives_up_voice() }
+}
+priv fn gives_up_voice() needs { Outside } { Outside.set_up("", .Dictate { what: .Cancel }, "", [], Uses { rex: false, hex: false }) }
+
+/// What came of the start, if `change` was one.
+fn Server.began_voice(mut s: Server, change: str, records: bool) { if s.dictates is .Some(d) && d.change == change { s.dictates = if records { .Some(Dictating { records, ..d.clone() }) } else { .None } } }
+
+fn Server.send_waiting(mut s: Server) needs { Serves } {
+    let next: Vec<Errand> = s.owner.next_sends(today())
+    if !next.is_empty() { Outside.after(next) }
+}
+
+fn Server.has_app(s: Server) -> bool {
+    for guest in s.guests.values_view() { if guest.peer.program == .Some(.App) { return true } }
+    false
+}
+
+fn Server.is_over(s: Server) -> bool needs { std.sys.Clock } {
+    s.has_quit || (!s.has_app() && data.is_left_behind(false, s.alone_ms, uptime_ms()))
+}
+
+fn Server.wake(s: Server) -> u64 needs { std.sys.Clock } {
+    let alone: u64 = if s.has_app() { FOREVER } else { (s.alone_ms + data.ALONE_MS).to_u64() * MS }
+    if s.dictates is .Some(d) && d.records && d.left_ms is .Some(ms) { alone = std.num.min<u64>(alone, (ms + VOICE_LEFT_MS).to_u64() * MS) }
+    let first: Option<base.Moment> = s.owner.next_due()
+    if s.owner.next_free(today()) is .Some(free) && !(first is .Some(due) && due.ms <= free.ms) { first = .Some(free) }
+    let .Some(at) = first else { return alone }
+    std.num.min<u64>(alone, std.sys.Clock.now() + std.num.max<i64>(at.since(today()).ms, 0).to_u64() * MS)
+}
+
+priv fn Server.let_in(mut s: Server, mut hub: Hub, listener: std.os.Fd) needs { Serves } {
+    loop {
+        let .Some(fd) = hub.accept(listener) else { return }
+        let who: Option<Peer> = Who.is_there(fd.borrow())
+        let id: Option<u64> = hub.add(move fd, if who.is_some() { MOST_CONNECTIONS } else { 0 })
+        let (.Some(id), .Some(peer)) = (id, who) else { continue }
+        // Our programs wait for the engine's word. What is there already may be from before this process was what it is now.
+        if hub.has_spoken(id) {
+            hub.drop(id)
+            continue
+        }
+        s.guests.insert(id, Guest { peer })
+        say(mut hub, id, .Hello { build: s.build.clone(), engine: s.owner.name.clone(), is_quiet: s.owner.is_quiet }, false)
+    }
+}
+
+priv fn Server.gone(mut s: Server, id: u64) needs { std.sys.Clock } {
+    let had_app: bool = s.has_app()
+    let _ = s.guests.remove(id)
+    if had_app && !s.has_app() {
+        s.alone_ms = uptime_ms()
+        // An app that is gone looks at nothing.
+        s.owner.look(.None, .None, today())
+    }
+}
+
+priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, data.Ask)>) needs { Serves } {
+    let guest: Guest = s.guests.lookup(id) ?? return
+    // One call after another: whoever waits for news has nothing else to say.
+    if guest.waits_after.is_some() || guest.waits_late {
+        guest.waits_late = false
+        s.guests.insert(id, guest)
+        return refuse(mut hub, id, "One call at a time.")
+    }
+    if hub.input(id).len() > MOST_BYTES { return refuse(mut hub, id, "That is too much at once.") }
+    let .Some(line) = hub.take_line(id) else { return }
+    if !hub.is_still(id, guest.peer) { return refuse(mut hub, id, "Another program uses this connection now.") }
+    if !hub.input(id).is_empty() { return refuse(mut hub, id, "One call at a time.") }
+    let call: data.Call = heard(line) catch { data.Refused { why, .. } => return refuse(mut hub, id, why) }
+    if !call.may_come_from(guest.peer.program) { return refuse(mut hub, id, "Clawban's engine doesn't take that from this program.") }
+    if !guest.has_said_hello && !(call is .Hello { .. }) { return refuse(mut hub, id, "Say hello first.") }
+    match call {
+        .Hello { .. } => {
+            guest.has_said_hello = true
+            s.guests.insert(id, guest)
+            say(mut hub, id, .Hello { build: s.build.clone(), engine: s.owner.name.clone(), is_quiet: s.owner.is_quiet }, false)
+        }
+        .Quit => {
+            s.has_quit = true
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), true)
+        }
+        .Act(ask) => {
+            // Before anything outside is asked for it. What the user looks at changes nothing.
+            if !(ask.command is .App(.Look { .. })) && s.owner.hushed() is .Some(why) { return say(mut hub, id, s.owner.answer_hushed(ask, why), false) }
+            if s.is_late(ask.change) {
+                let _ = s.waits(mut hub, id, ask)
+                return
+            }
+            if ask.command is .App(what) && is_set_up(what) { return s.sets_up(mut hub, id, ask, what) }
+            if ask.command is .App(.Reread { board }) {
+                if ask.by != .User { return say(mut hub, id, .Refused(data.Refused { why: ONLY_THE_USER }), false) }
+                if board is .Some(on) { s.owner.looks_anew(on, today()) } else { s.reread() }
+                return say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+            }
+            if ask.command is .App(.Open { at }) { return say(mut hub, id, s.opens(at), false) }
+            let .App(.Look { at, chat }) = ask.command else { return acts.push((id, ask)) }
+            // Only the app gets here with it, and nothing of it is saved.
+            s.owner.look(at, chat, today())
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
+        .Read(.Who { token, block, thread }) => say(mut hub, id, .Page(.Who(known(s.owner.boards.value, token, block, thread))), false)
+        .Denied(what) => {
+            Bearers.denied(what)
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
+        .Read(what) => {
+            if what is .Chat { thread, .. } && guest.peer.program != .Some(.App) && !is_heard(s.owner.boards.value, thread) { return say(mut hub, id, .Refused(data.Refused { why: NO_CHAT }), false) }
+            if s.reads(mut hub, id, what) { return }
+            let page: data.Reply = try {
+                let known: data.Page = with_html(s.owner.home, s.owner.read(what)?)?
+                .Page(if guest.peer.program == .Some(.App) { s.owner.with_requests(known) } else { known })
+            } catch { why => .Refused(why) }
+            say(mut hub, id, page, false)
+        }
+        .News { engine, after, wait_ms } => {
+            let news: data.News = s.news(guest, engine, after)
+            if news.missed || !news.events.is_empty() || wait_ms == 0 { return say(mut hub, id, .News(news), false) }
+            guest.waits_after = .Some(after)
+            s.guests.insert(id, guest)
+            hub.keep(id, std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS)
+        }
+        .Granted { number, granted, why } => {
+            s.granted.push((number, if granted || why.is_empty() { .Ok(granted) } else { .Err(failed(.Refused, why)) }))
+            say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
+        }
+    }
+}
+
+/// It goes past the owner, so that no key gets into a file. Another's word doesn't get here, and is refused all the same.
+fn Server.sets_up(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, what: data.AppCommand) needs { Serves } {
+    if ask.by != .User { return say(mut hub, id, .Refused(data.Refused { why: ONLY_THE_USER }), false) }
+    // Nobody asked for that one.
+    if (what is .Recheck { by_itself: .Some(true) } || what is .T3 { opens: false }) && s.owner.is_dry_run { return say(mut hub, id, .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }), false) }
+    // Before anything can fail over it, so that no log ever has it.
+    if what is .SetSecret { value: .Some(key), .. } { Bearers.hide(key.trim()) }
+    if !s.waits(mut hub, id, ask) { return }
+    if what is .Dictate { what: step } && s.guests.lookup(id) is .Some(guest) {
+        let old: Option<Dictating> = if s.dictates is .Some(d) && d.records { .Some(d.clone()) } else { .None }
+        let is_same: bool = old is .Some(d) && d.who == guest.peer.token
+        // The next app is there before the last one's recording was given up.
+        if step == .Start && old.is_some() && !is_same { gives_up_voice() }
+        s.dictates = if step != .Start { .None } else if is_same { old } else { .Some(Dictating { change: ask.change.clone(), who: guest.peer.token }) }
+    }
+    Outside.set_up(ask.change, what, s.owner.settings.value.grafana.value.url, s.owner.settings.value.rex.value.local_repos.map({ r => r.value.path.clone() }), Uses { rex: s.owner.settings.value.rex.value.enabled, hex: s.owner.settings.value.hex.value.enabled })
+}
+
+fn version(line: str) -> u64 fails { std.json.Bad } { std.json.Cursor.new(line).field("v")?.as_u64()? }
+fn updated() -> data.Refused { data.Refused { why: "Clawban was updated. Restart it, and whatever talks to it." } }
+
+/// `v` is looked at first: from another version nothing else is read.
+priv fn heard(line: str) -> data.Call fails { data.Refused } {
+    let v: u64 = version(line) catch { _ => fail data.Refused { why: "That is no call." } }
+    if v != data.WIRE.to_u64() { fail updated() }
+    let asks: Asks = std.json.decode<Asks>(line) catch { _ => fail data.Refused { why: "Clawban's engine doesn't know that call." } }
+    asks.call
+}
+
+priv fn Server.act(mut s: Server, mut hub: Hub, came: Vec<(u64, data.Ask)>) needs { Serves } {
+    if came.is_empty() { return }
+    let at: base.Moment = s.now()
+    let acts: Vec<(u64, data.Ask)> = []
+    for (id, ask) in came { if !s.looks_first(mut hub, id, ask, at) { acts.push((id, ask.clone())) } }
+    if acts.is_empty() { return }
+    let asks: Vec<data.Ask> = []
+    for (_, ask) in acts { asks.push(ask.clone()) }
+    // Saved before now: this is asked again, and what was done outside is over, or ended with the engine before this one.
+    let is_old: Vec<bool> = [ask.command.takes_long() && s.owner.boards.value.changes.any({ c => c.value.id == ask.change }) for ask in asks]
+    let Done { answers, after } = s.owner.act_all(asks, at)
+    for i in 0..acts.len() {
+        let ask: data.Ask = asks[i].clone()
+        if answers[i] is .Ok(saved) && !ask.change.is_empty() && s.goes_on(after, ask.change) {
+            let _ = s.waits(mut hub, acts[i].0, ask, saved)
+            continue
+        }
+        let reply: data.Reply = match answers[i] { .Ok(answer) => if is_old[i] { not_known(ask.command) } else { .Did(answer.clone()) }, .Err(why) => .Refused(why.clone()) }
+        say(mut hub, acts[i].0, reply, false)
+    }
+    if !after.is_empty() { Outside.after(after) }
+}
+
+/// What is wished of the app is said to nobody else.
+fn Server.news(s: Server, guest: Guest, engine: str, after: u64) -> data.News {
+    let news: data.News = s.owner.news(engine, after)
+    if guest.peer.program != .Some(.App) { news.events = news.events.filter { e => !(e is .Wished { .. }) } }
+    news
+}
+
+/// Whether something is still done outside for that change, whose answer waits for it.
+fn Server.goes_on(s: Server, after: Vec<Errand>, change: str) -> bool { after.any({ e => e.change == change }) || s.owner.waiting.any({ e => e.change == change }) }
+
+/// Everybody who waited for something new.
+fn Server.tell_all(mut s: Server, mut hub: Hub) needs { Serves } {
+    s.tell_app()
+    let late: Vec<u64> = []
+    for id in s.guests.keys_view() {
+        let guest: Guest = s.guests.lookup(id) ?? continue
+        let after: u64 = guest.waits_after ?? continue
+        let news: data.News = s.news(guest, s.owner.name, after)
+        // Something may be new that is for nobody out there.
+        if news.missed || !news.events.is_empty() { late.push(id) }
+    }
+    for id in late { s.tell_news(mut hub, id) }
+}
+
+/// Ends its wait, with news or because the time is up.
+priv fn Server.tell_news(mut s: Server, mut hub: Hub, id: u64) needs { Serves } {
+    let guest: Guest = s.guests.lookup(id) ?? return
+    let after: u64 = guest.waits_after ?? return
+    guest.waits_after = .None
+    s.guests.insert(id, guest)
+    say(mut hub, id, .News(s.news(guest, s.owner.name, after)), false)
+}
+
+fn refuse(mut hub: Hub, id: u64, why: str) needs { Serves } { say(mut hub, id, .Refused(data.Refused { why: why.clone() }), true) }
+
+fn say(mut hub: Hub, id: u64, move reply: data.Reply, is_last: bool) needs { Serves } {
+    hub.say(id, "${std.json.encode<Says>(Says { v: data.WIRE, reply })}\n", is_last)
+}

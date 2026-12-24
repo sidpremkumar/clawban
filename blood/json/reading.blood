@@ -1,0 +1,39 @@
+/// Reading what other programs write, a field at a time: versions differ, so a field that is missing or of another type is `.None` and
+/// never loses the rest.
+namespace json
+
+/// The object in `text`, or `.None` when it is anything else.
+pub fn object_of(text: str) -> Option<std.json.Value> {
+    let value = std.json.Value.parse(text) ?? return .None
+    if value.is_object() { .Some(value) } else { .None }
+}
+
+/// What `text` holds, or a null when it isn't JSON.
+pub fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+pub fn text_in(from: std.json.Value, key: str) -> Option<str> { from.get_view(key)?.as_str() }
+/// Its text without the space around it, unless that is empty.
+pub fn filled(from: std.json.Value, key: str) -> Option<str> {
+    let text = text_in(from, key)?
+    if text.trim() == "" { .None } else { .Some(text.trim().clone()) }
+}
+pub fn number_in(from: std.json.Value, key: str) -> Option<u64> { from.get_view(key)?.as_u64() }
+
+/// The keys of an object; one with a key that is there twice has none, and so has anything else.
+pub fn keys_in(from: std.json.Value) -> Vec<str> { [part.key.clone() for part in (try members(from.encode())).ok() ?? []] }
+
+pub fn object_in(from: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found = from.get_view(key)?
+    if found.is_object() { .Some(found.to_owned()) } else { .None }
+}
+
+/// The objects in the list `key`; anything else in it is left out. `.None` without a list.
+pub fn objects_in(from: std.json.Value, key: str) -> Option<Vec<std.json.Value>> { objects_of(from.get_view(key)?) }
+
+/// The same for a list that is a whole answer.
+pub fn objects_of(list: std.json.Value) -> Option<Vec<std.json.Value>> {
+    if !list.is_array() { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.is_object() { out.push(item.to_owned()) } } }
+    .Some(out)
+}

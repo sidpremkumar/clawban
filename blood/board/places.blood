@@ -1,0 +1,244 @@
+/// Where things are: what the layout found, which drops and scrolling at the edges go by, and the ids to find it under.
+namespace board
+
+/// Sizes in points. Widths follow the zoom, gaps and padding don't.
+pub const COLUMN: f32 = 292.0
+/// A column out of the way.
+pub const STRIP: f32 = 42.0
+pub const COLUMN_GAP: f32 = 10.0
+/// Between the window's side and the first column, and over and under the columns.
+pub const SIDE: f32 = 14.0
+pub const EDGES: f32 = 12.0
+/// Between a column's side and its cards, and half of what is between two cards.
+pub const INSET: f32 = 8.0
+pub const HALF_GAP: f32 = 4.0
+pub const HEADER: f32 = 43.0
+
+/// A row on screen, along its list, with the gap over it taken away: as if nothing were in hand.
+@derive(Copy)
+struct RowSeen { middle: f32, half: f32 }
+
+/// The rows of a list as the last layout had them, from `first` on, and those that held a gap, with its size.
+struct Seen { known: bool = false, first: u64 = 0, rows: Vec<RowSeen> = [], gaps: Vec<(u64, f32)> = [] }
+
+/// The place something at `at` has among `most` others: after every one whose middle is before it, and those out of sight.
+fn Seen.after(s: Seen, at: f32, most: u64) -> u64 {
+    let n = s.first
+    for r in s.rows { if r.middle < at { n += 1 } }
+    std.num.min(n, most)
+}
+
+/// The views' names that an id is made of.
+const ACROSS: str = "across"
+const CARDS: str = "cards"
+const FOOT: str = "foot"
+const GAP: str = "gap"
+
+/// The strip a list's rows stand in.
+priv fn strip(list: ui.Id) -> ui.Id { list.child("rows").child("strip") }
+
+fn Board.column_id(b: Board, col: u64) -> ui.Id { strip(b.at.child(ACROSS)).child(b.cols[col].id).child("column") }
+fn Board.header_id(b: Board, col: u64) -> ui.Id { b.column_id(col).child("body").child("header") }
+/// The button on its dot, which its colour is chosen from. A column that isn't on the board any more has none.
+pub fn Board.colour_id(b: Board, column: str) -> ui.Id { if column_at(b.cols, column) is .Some(col) { b.header_id(col).child("colour").child("press") } else { ui.Id.none() } }
+/// The buttons in a card's corner.
+fn Board.tool_id(b: Board, at: Slot, which: str) -> ui.Id { b.card_id(at).child("tools").child("both").child(which).child("press") }
+/// The list of a column's cards.
+pub fn Board.list_id(b: Board, col: u64) -> ui.Id { b.column_id(col).child("body").child(CARDS) }
+pub fn Board.card_id(b: Board, at: Slot) -> ui.Id {
+    strip(b.list_id(at.col)).child(b.cols[at.col].cards[at.ix].id).child("card")
+}
+
+pub fn Board.field_id(b: Board, what: Editing) -> ui.Id {
+    let holder = match what {
+        .Name { of: .Card { at } } => b.card_id(at).child("face").child("body")
+        .Name { of: .Header { col } } => b.header_id(col)
+        .NewCard { col } => strip(b.list_id(col)).child(FOOT)
+    }
+    holder.child("name").child("text")
+}
+
+/// A card's place, and a column's, by their lists. Right also for one that is out of sight, but not while something floats.
+fn Board.card_rect(b: Board, at: Slot) -> ui.Rect {
+    let area = b.lanes[at.col].area
+    let (top, end) = (b.lanes[at.col].list.top(at.ix), b.lanes[at.col].list.top(at.ix + 1))
+    ui.Rect { x: area.x + INSET, y: area.y + top - b.lanes[at.col].list.offset() + HALF_GAP, w: area.w - INSET * 2.0, h: end - top - HALF_GAP * 2.0 }
+}
+
+fn Board.column_rect(b: Board, col: u64) -> ui.Rect {
+    let lead = if col == 0 { SIDE } else { 0.0 }
+    ui.Rect {
+        x: b.area.x + b.across.top(col) - b.across.offset() + lead, y: b.area.y + EDGES
+        w: b.across.top(col + 1) - b.across.top(col) - lead - COLUMN_GAP, h: b.area.h - EDGES * 2.0
+    }
+}
+
+priv fn rect_of<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Rect> {
+    let node = w.slab.v.decl.find(id)?
+    .Some(w.slab.laid.target[node.to_u64()])
+}
+
+/// What the last layout had of a list without its row `floats`, and where the gap for the slot `open` starts.
+priv fn look<Msg>(w: ui.Scene<Msg>, list: ui.Id, s: kit.Scroll, floats: Option<u64>, open: Option<u64>) -> (Seen, Option<Pt>) {
+    let (at, across) = (s.shown(), s.way is .Across)
+    let out = Seen { known: true, first: if floats is .Some(f) && f < at.first { at.first - 1 } else { at.first } }
+    let gap: Option<Pt> = .None
+    let .Some(all) = w.slab.v.decl.find(strip(list)) else { return (Seen {}, .None) }
+    let (node, row, before) = (all.to_u64() + 1, at.first, 0.0f32)
+    let end = w.slab.v.decl.end[all.to_u64()].to_u64()
+    while node < end && row < at.end {
+        let r = w.slab.laid.target[node]
+        let next = w.slab.v.decl.end[node].to_u64()
+        let over: f32 = 0.0
+        if node + 1 < next && w.slab.v.decl.id[node + 1] == w.slab.v.decl.id[node].child(GAP) {
+            let g = w.slab.laid.target[node + 1]
+            over = if across { g.w } else { g.h }
+            if open is .Some(slot) && gap_row(floats, slot) == row { gap = .Some(Pt { x: g.x, y: g.y }) }
+            if over > 0.0 { out.gaps.push((row, over)) }
+        }
+        let (from, long) = if across { (r.x, r.w) } else { (r.y, r.h) }
+        before += over
+        let half = (long - over) / 2.0
+        if floats != .Some(row) { out.rows.push(RowSeen { middle: from + over + half - before, half }) }
+        node = next
+        row += 1
+    }
+    (move out, gap)
+}
+
+/// Takes from a layout what the board goes by. The main loop calls it after each, and for true lays out again.
+pub fn Board.measured<Msg>(mut b: Board, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let .Some(area) = rect_of(w, b.at) else { return false }
+    b.area = area
+    let again = b.across.measured(w, b.at.child(ACROSS))
+    if b.goes_there() { again = true }
+    // The buttons in a card's corner show while they have the keyboard.
+    if b.focus != w.focused() {
+        b.focus = w.focused()
+        again = true
+    }
+    if b.fly(now_ns) { again = true }
+    if b.settle_swing(now_ns) { again = true }
+    for i in 0..b.cols.len() {
+        if b.cols[i].collapsed { continue }
+        let id = b.list_id(i)
+        if rect_of(w, id) is .Some(r) {
+            b.lanes[i].area = r
+            if b.lanes[i].list.measured(w, id) { again = true }
+        }
+    }
+    let .Some(held) = b.drag.floats() else {
+        b.seen.known = false
+        return again
+    }
+    let open = b.drag.gap()
+    let (seen, gap) = look(w, b.at.child(ACROSS), b.across, b.column_out(), if held.column && open is .Some(at) { .Some(at.col) } else { .None })
+    b.seen = move seen
+    if gap is .Some(at) { b.gap = Pt { x: at.x, y: b.area.y + EDGES } }
+    for i in 0..b.cols.len() {
+        if held.column { continue }
+        let at: Option<u64> = if open is .Some(at) && at.col == i { .Some(at.ix) } else { .None }
+        if b.cols[i].collapsed {
+            // It has no gap: what goes there goes under the strip's button.
+            let strip = b.column_rect(i)
+            if at is .Some(_) { b.gap = Pt { x: strip.x + (strip.w - b.held.w) / 2.0, y: strip.y + HEADER } }
+            continue
+        }
+        let (seen, gap) = look(w, b.list_id(i), b.lanes[i].list, b.card_out(i), at)
+        b.lanes[i].seen = move seen
+        if gap is .Some(at) { b.gap = Pt { x: at.x, y: at.y + HALF_GAP } }
+    }
+    if b.drag is .Dragging { target, .. } {
+        if b.creep(now_ns) { again = true }
+        let to = b.aim()
+        if to != target {
+            let _ = b.drag.step(.Aim { target: to })
+            again = true
+        }
+    } else if open is .Some(at) && b.show_gap(held.column, at) { again = true }
+    again
+}
+
+/// Scrolls the board sideways, as far as it was once. It may not be laid out yet, or its window is too wide for that just now: it goes on
+/// until it is there or somebody else scrolls it.
+pub fn Board.to_side(mut b: Board, offset: f32) {
+    b.goes = if offset.is_finite() && offset > 0.0 { .Some(offset) } else { .None }
+    b.went = .None
+}
+
+/// How far it is scrolled to the side, or none while it isn't yet where it should be.
+pub fn Board.across_by(b: Board) -> Option<f32> { if b.goes.is_some() || b.area.w <= 0.0 { .None } else { .Some(b.across.offset()) } }
+
+priv fn Board.goes_there(mut b: Board) -> bool {
+    let .Some(to) = b.goes else { return false }
+    let was = b.across.offset()
+    if b.went is .Some(left) && (left - was).abs() > 0.5 {
+        b.goes = .None
+        return false
+    }
+    b.across.to(std.num.min(to, b.across.most()))
+    b.went = .Some(b.across.offset())
+    if b.across.offset() + 0.5 >= to { b.goes = .None }
+    b.across.offset() != was
+}
+
+/// Scrolls so that the gap shows, for a move by the keyboard and for something that goes back to where it was.
+priv fn Board.show_gap(mut b: Board, column: bool, at: Slot) -> bool {
+    let was = b.across.offset()
+    b.across.reveal(gap_row(b.column_out(), at.col))
+    let moved = b.across.offset() != was
+    if column || b.cols[at.col].collapsed { return moved }
+    let was = b.lanes[at.col].list.offset()
+    b.lanes[at.col].list.reveal(gap_row(b.card_out(at.col), at.ix))
+    moved || b.lanes[at.col].list.offset() != was
+}
+
+/// How often what scrolls by itself moves on.
+priv const CREEP_NS: u64 = 8_000_000
+
+/// Scrolls what is under the pointer while that is at an edge, and sets when to go on. True when something moved.
+priv fn Board.creep(mut b: Board, now_ns: u64) -> bool {
+    let since = if b.crept_ns == 0 || now_ns <= b.crept_ns { 0 } else { now_ns - b.crept_ns }
+    if b.crept_ns != 0 && since < CREEP_NS / 2 { return false }
+    // A late frame scrolls further, but never more than a tenth of a second's worth.
+    let dt = std.num.min(since.to_f32() / 1.0e9, 0.1)
+    let aside = edge_speed(b.pointer.x - b.area.x, b.area.w)
+    let (moved, goes_on) = if b.is_outside() { (false, false) } else { creep_list(mut b.across, aside, dt) }
+    if b.drag is .Dragging { held: Held { column: false, .. }, target: .Some(at) } && !b.cols[at.col].collapsed {
+        let area = b.lanes[at.col].area
+        let (m, g) = creep_list(mut b.lanes[at.col].list, edge_speed(b.pointer.y - area.y, area.h), dt)
+        moved = moved || m
+        goes_on = goes_on || g
+    }
+    b.crept_ns = if goes_on { now_ns } else { 0 }
+    b.due = if goes_on { .Some(now_ns + CREEP_NS) } else { .None }
+    moved
+}
+
+/// Whether it moved, and whether it still can.
+priv fn creep_list(mut s: kit.Scroll, speed: f32, dt: f32) -> (bool, bool) {
+    let was = s.offset()
+    let can = speed < 0.0 && was > 0.0 || speed > 0.0 && was < s.most()
+    if can && dt > 0.0 { s.to(was + speed * dt) }
+    (s.offset() != was, can)
+}
+
+/// A pointer that rests lets the claw hang straight. True when it does so now.
+priv fn Board.settle_swing(mut b: Board, now_ns: u64) -> bool {
+    if b.swing.lean == 0.0 { return false }
+    let since = b.rests ?? now_ns
+    b.rests = .Some(since)
+    if now_ns < since + RESTS_NS { return false }
+    b.swing.lean = 0.0
+    true
+}
+
+/// When the board wants to be drawn again though nothing happened: while it scrolls by itself, the claw has a card, or it leans.
+pub fn Board.next_due(b: Board) -> Option<u64> {
+    let first = b.due
+    let sooner: Vec<u64> = []
+    if b.flights.len() > 0 { sooner.push(b.clock + CREEP_NS) }
+    if b.swing.lean != 0.0 && b.rests is .Some(since) { sooner.push(since + RESTS_NS) }
+    for at in sooner { first = .Some(std.num.min(first ?? at, at)) }
+    first
+}

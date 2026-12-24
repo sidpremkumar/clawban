@@ -1,0 +1,11 @@
+/// What only Rex and its hook write; `json` reads the rest.
+namespace rex
+
+/// An id Rex gave, if it has the form of one.
+priv fn id_in(from: std.json.Value, key: str, fits: str -> bool) -> Option<str> {
+    let id = json.text_in(from, key)?
+    if fits(id) { .Some(id) } else { .None }
+}
+
+/// A whole number as an exit status; one out of range becomes the nearest.
+priv fn status_in(from: std.json.Value) -> Option<i32> { .Some(std.num.clamp<i64>(from.as_i64()?, -2_147_483_648, 2_147_483_647).to_i32()) }

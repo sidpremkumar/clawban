@@ -1,0 +1,213 @@
+namespace engine
+
+/// What the engine does with one connection. Those that end it early have done what was asked.
+@derive(Copy, Eq, std.Show) priv enum Plays {
+    Answers
+    /// Hangs up without an answer. The next one is a new engine, which knows what is on the disk.
+    Dies
+    /// Hangs up in the middle of the answer, or stops there.
+    Halves, Stalls
+    /// Takes the connection and never says a word, or not once it was asked.
+    Silent, Deaf
+    /// It is of another build, which hangs up or takes what it is told, or speaks another version.
+    Other, OtherAnswers, Newer
+}
+priv const SOON: Patience = Patience { call_ms: 700, long_ms: 700, back_ms: 400 }
+
+priv fn next_line(fd: std.os.Fd) -> str needs { std.sys.Net } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        if (try std.sys.Net.recv_upto(fd, mut input, 65_536)) is .Ok(n) && n > 0 { if input.view_of()[input.len() - 1] == '\n' { return std.text.from_utf8_lossy(input) } } else { return "" }
+    }
+}
+
+/// Who comes within a while. In `/tmp` nobody else does.
+priv fn let_in(listener: std.os.Fd) -> std.os.Fd needs { std.sys.Unix, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let end: u64 = std.sys.Clock.now() + HANGS_NS
+    loop {
+        if move (try std.sys.Unix.accept(listener)) is .Ok(fd) {
+            std.sys.Net.set_nonblocking(fd, false) catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
+            return fd
+        }
+        assert std.sys.Clock.now() < end
+        std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+    }
+}
+
+priv fn owner_in(dir: str) -> Owner needs { Rules, Saves } fails { std.sys.IoError, std.json.Bad, data.Refused } {
+    let text: str = if std.sys.Fs.exists(std.path.join(dir, FILE))? { (std.sys.Fs.read_text(std.path.join(dir, FILE)) ?? "") } else { START }
+    Owner.new("one", dir, std.json.decode<json.Kept<data.Workspace>>(text)?, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
+}
+
+/// Plays the engine on one connection, and says how much it did outside.
+priv fn plays(mut o: Owner, dir: str, fd: std.os.Fd, how: Plays) -> u64 needs { Titles, std.sys.Fs, std.sys.Random, std.sys.Net } fails { std.sys.IoError, std.json.Bad, data.Refused } {
+    let hello: str = "${std.json.encode<Says>(Says { v: if how == .Newer { data.WIRE + 1 } else { data.WIRE }, reply: .Hello { build: if how == .Other || how == .OtherAnswers { "6" } else { "7" }, engine: "one" } })}\n"
+    if how != .Silent { send(fd, hello)? }
+    if how == .Silent || how == .Other || how == .Newer {
+        assert next_line(fd) == ""
+        return 0
+    }
+    assert next_line(fd).contains("Hello")
+    send(fd, hello)?
+    let done: u64 = 0
+    let reply: data.Reply = match std.json.decode<Asks>(next_line(fd))?.call {
+        .Act(ask) => {
+            let Done { answers, after } = o.act_all([ask.clone()], AT)
+            done += after.len()
+            match answers[0] { .Ok(answer) => .Did(answer.clone()), .Err(why) => .Refused(why.clone()) }
+        }
+        .Read(what) => .Page(o.read(what)?)
+        .Hello { .. } => .Hello { build: if how == .OtherAnswers { "6" } else { "7" }, engine: "one" }
+        .Quit => .Did(data.Answer { made: [], notes: [] })
+        .Granted { .. } => .Refused(data.Refused { why: "Not now." })
+        _ => .News(o.news("one", 0))
+    }
+    let answer: str = "${std.json.encode<Says>(Says { v: data.WIRE, reply })}\n"
+    match how {
+        .Answers | .OtherAnswers => send(fd, answer)?
+        .Halves | .Stalls => send(fd, std.text.from_utf8_lossy(std.bytes.of_str(answer).slice(0, 20)))?
+        .Dies => { o = owner_in(dir)? }
+        _ => {}
+    }
+    if how == .Stalls || how == .Deaf { assert next_line(fd) == "" }
+    done
+}
+
+/// One connection after the other.
+priv fn play_all(dir: str, listener: std.os.Fd, script: Vec<Plays>) -> u64 needs { Titles, std.sys.Fs, std.sys.Random, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.json.Bad, data.Refused } {
+    let (o, done): (Owner, u64) = (owner_in(dir)?, 0)
+    for how in script {
+        let fd: std.os.Fd = let_in(listener)?
+        defer std.sys.Net.close_quiet(move fd)
+        done += plays(mut o, dir, fd, how)?
+    }
+    done
+}
+
+/// Whether somebody still comes. It looks while they may be asking: of who came and left again a listener says nothing.
+priv fn is_asked_more(listener: std.os.Fd) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let end: u64 = std.sys.Clock.now() + 4 * AGAIN_NS
+    while std.sys.Clock.now() < end {
+        if move (try std.sys.Unix.accept(listener)) is .Ok(fd) { std.sys.Net.close_quiet(move fd); return true }
+        std.sys.Clock.sleep(std.time.Duration { ns: 2_000_000 })
+    }
+    false
+}
+
+/// What whoever asks gets to hear.
+priv fn hears(what: str) -> str needs { data.Engine } {
+    try {
+        match what {
+            "send" => { let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Send { thread: thread_id("t"), text: "Water", deliver: .Steer }) })? }
+            // The engine keeps what came of this one, so it may be asked again.
+            "title" => { let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: titled(FIRST, "follow") })? }
+            "answer" => { let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Answer { thread: thread_id("t"), request: "r", picked: [], text: .None }) })? }
+            "start" => {
+                let how: data.Start = data.Start {}
+                let _ = data.Engine.act(data.Ask { change: "c", by: .Agent, command: .Agent(.Start { card: FIRST, how }) })?
+            }
+            "comment" => { let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .Pull(.Act { pull: PULL, act: .Comment { text: "Nice" } }) })? }
+            "key" => { let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some("made-up") }) })? }
+            "sign in" => { let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.SignIn) })? }
+            "read" => { let _ = data.Engine.read(.Boards)? }
+            _ => { let _ = data.Engine.news("one", 0, 50)? }
+        }
+        "answered"
+    } catch { data.Refused { why, .. } => why, data.Gone { may_have_acted } => if may_have_acted { "may have" } else { "nothing" } }
+}
+
+test "what an agent's app is asked to do has more time than the app takes, and less than the bridge waits" {
+    let patience: Patience = Patience {}
+    assert patience.long_ms > 75_000 + 60_000 && patience.long_ms < 350_000
+    assert data.Command.Agent(.Stop { thread: thread_id("t") }).takes_long()
+}
+
+test "every call comes back, and what does something outside is done once, whatever becomes of the engine" {
+    provide { std.sys.Host, Codes, Titles, std.tasks.PoolTasks } {
+        // What is asked, what the engine does with each connection, what the caller hears, and how often it was done outside.
+        let cases: Vec<(str, Vec<Plays>, str, u64)> = [
+            ("title", [Plays.Answers], "answered", 1), ("title", [.Dies, .Answers], "answered", 1), ("title", [.Halves, .Answers], "answered", 1), ("title", [.Other, .Answers], "answered", 1)
+            ("title", [.Dies, .Dies], "may have", 1), ("title", [.Deaf], "may have", 1), ("title", [.Stalls], "may have", 1), ("title", [.Silent], "nothing", 0), ("answer", [.Dies], "may have", 1), ("answer", [.Halves], "may have", 1), ("answer", [.Deaf], "may have", 1), ("start", [.Dies], "may have", 0), ("send", [.Dies], "may have", 1), ("comment", [.Dies], "may have", 1), ("comment", [.Halves], "may have", 1), ("comment", [.Deaf], "may have", 1), ("sign in", [.Dies], "may have", 0), ("key", [.Dies], "may have", 0)
+            ("read", [.Dies, .Answers], "answered", 0), ("read", [.Deaf], "nothing", 0), ("read", [.Halves, .Stalls], "nothing", 0), ("news", [.Answers], "answered", 0), ("news", [.Dies], "nothing", 0)
+        ]
+        for (what, script, want, times) in cases {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path: str = dir.join(SOCKET)?
+            let listener: std.os.Fd = std.sys.Unix.listen(path, 8)?
+            defer std.sys.Net.close_quiet(move listener)
+            std.sys.Net.set_nonblocking(listener, true)?
+            let begun: u64 = std.sys.Clock.now()
+            let is_more: bool = false
+            let (heard, done): (str, Result<u64, str>) = provide { Beside(path, "7", SOON) } {
+                scope {
+                    let asker = fork { hears(what) }
+                    let done: Result<u64, str> = try { .Ok(play_all(dir.path(), listener, script)?) } catch { std.sys.IoError { path, .. } => .Err(path), std.json.Bad { .. } => .Err("json"), data.Refused { why, .. } => .Err(why) }
+                    is_more = script[script.len() - 1] == .Dies && is_asked_more(listener)
+                    (std.tasks.Task.join_ok(move asker), done)
+                }
+            }
+            std.test.assert_eq("$what $script", heard, want)
+            assert done == .Ok(times)
+            std.test.assert_eq("$what $script: asked again", is_more, false)
+            assert std.sys.Clock.now() - begun < 5 * SECOND_NS
+        }
+    }
+}
+
+test "without an engine a call says so soon, and a line that is too long isn't sent" {
+    provide { std.sys.Host, Codes } { provide { Beside("/tmp/clawban-no-such/engine.sock", "7", SOON) } {
+        for what in ["send", "read", "news"] { assert hears(what) == "nothing" }
+        let long: data.Ask = data.Ask { change: "c", by: .Agent, command: titled(FIRST, "x".repeat(MOST_BYTES)) }
+        assert try { let _ = data.Engine.act(long)?; false } catch { data.Refused { .. } => true, data.Gone { .. } => false }
+    } }
+}
+
+/// The app, which starts the engine itself: each is one try.
+priv fn app_hears(what: str, path: str) -> str needs { data.Engine, std.sys.Net, std.sys.Poll, std.sys.Clock, Codes } {
+    try {
+        match what {
+            "hello" => { return build_there(path, "7", 700) ?? "nobody" }
+            "quit" => tell_engine(path, "7", .Quit, 700)?
+            "granted" => tell_engine(path, "7", .Granted { number: 1, granted: true, why: "" }, 700)?
+            _ => { return hears(what) }
+        }
+        "done"
+    } catch { data.Refused { why, .. } => why, data.Gone { may_have_acted } => if may_have_acted { "may have" } else { "nothing" } }
+}
+
+test "the app hears of each try by itself, and may end an engine of another build" {
+    let new: str = updated().why
+    let cases: Vec<(str, Vec<Plays>, str, u64)> = [
+        ("send", [Plays.Answers], "answered", 1), ("send", [.Dies], "may have", 1), ("send", [.Deaf], "may have", 1), ("send", [.Silent], "nothing", 0), ("send", [], "nothing", 0)
+        ("send", [.Other], new.clone(), 0), ("send", [.Newer], new.clone(), 0), ("read", [.Dies], "nothing", 0)
+        ("hello", [.Answers], "7", 0), ("hello", [.OtherAnswers], "6", 0), ("hello", [.Newer], "", 0), ("hello", [.Silent], "nobody", 0), ("hello", [], "nobody", 0)
+        ("quit", [.Answers], "done", 0), ("quit", [.OtherAnswers], "done", 0), ("quit", [.Newer], new.clone(), 0), ("quit", [.Deaf], "may have", 0), ("quit", [], "nothing", 0)
+        ("granted", [.Answers], "Not now.", 0), ("granted", [.Other], new, 0)
+    ]
+    provide { std.sys.Host, Codes, Titles, std.tasks.PoolTasks } {
+        for (what, script, want, times) in cases {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path: str = dir.join(SOCKET)?
+            // Nobody listens when there is nothing to play.
+            if script.is_empty() {
+                let heard: str = provide { Beside(path, "7", Patience { asks_again: false, ..SOON }) } { app_hears(what, path) }
+                std.test.assert_eq("$what $script", heard, want)
+                continue
+            }
+            let listener: std.os.Fd = std.sys.Unix.listen(path, 8)?
+            defer std.sys.Net.close_quiet(move listener)
+            std.sys.Net.set_nonblocking(listener, true)?
+            let (heard, done): (str, Result<u64, str>) = provide { Beside(path, "7", Patience { asks_again: false, ..SOON }) } {
+                scope {
+                    let asker = fork { app_hears(what, path) }
+                    let done: Result<u64, str> = try { .Ok(play_all(dir.path(), listener, script)?) } catch { std.sys.IoError { path, .. } => .Err(path), std.json.Bad { .. } => .Err("json"), data.Refused { why, .. } => .Err(why) }
+                    (std.tasks.Task.join_ok(move asker), done)
+                }
+            }
+            std.test.assert_eq("$what $script", heard, want)
+            assert done == .Ok(times)
+        }
+    }
+}

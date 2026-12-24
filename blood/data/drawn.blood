@@ -1,0 +1,29 @@
+/// What agents draw in a chat, and how a canvas of ours is found there.
+namespace data
+
+/// What an agent drew in the chat. Entries are read from the agents' own files each time and kept nowhere, so none has an older form.
+@derive(std.Json, Eq) pub enum ChatDrawn {
+    /// `path` is another program's file: it is read only through `outside.Others`, only below the folder where that app keeps such
+    /// pages, and shown offline like a canvas.
+    Page { height: u32, path: str, title: str }
+    /// One of our own, as our tool told the agent. The words are the agent's to repeat, so the store may not have it.
+    Canvas { canvas: base.TextId<base.of.Canvas> }
+}
+
+/// How an answer of our tools that draw a canvas begins, and what stands before the canvas's id in it.
+pub const CANVAS_DRAWN: str = "Published canvas \""
+pub const CANVAS_ID: str = "The user sees it in the captain panel's Canvas tab and inline in this chat. Canvas id: "
+
+/// The canvas that a call drew which went well. `tool` is the whole name, with its server: another server's tool of the same name drew
+/// none of ours, and neither did one whose server nobody knows.
+pub fn canvas_drawn(tool: str, answer: str) -> Option<base.TextId<base.of.Canvas>> {
+    if tool != "mcp__clawban__clawban_canvas_publish" && tool != "mcp__clawban__clawban_sketch" || !answer.starts_with(CANVAS_DRAWN) { return .None }
+    let from: u64 = (answer.find(CANVAS_ID) ?? return .None) + CANVAS_ID.len()
+    let id: str = ""
+    for c in answer[from..].chars() {
+        if c != '-' && !std.text.is_alphanumeric(c) { break }
+        id.push_char(c)
+    }
+    // It stands there twice.
+    if !base.names_a_canvas(id) || !answer[..from].contains(" (id $id, version ") { .None } else { .Some(base.TextId { text: id }) }
+}

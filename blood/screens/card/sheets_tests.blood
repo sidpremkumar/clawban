@@ -1,0 +1,212 @@
+/// The sheets for a card's labels and for its thread, worked with a pointer and a keyboard, without a window and without an engine.
+namespace screens.card
+
+struct Sheeted { s: Sheets, t: kit.Theme }
+struct SheetRig { a: Sheeted, w: ui.Scene<SheetIn>, page: data.CardPage, board: data.BoardPage }
+
+priv fn draw_sheeted(a: Sheeted, mut v: ui.View<SheetIn>) { v.stack("window", ui.Box.fill()) { mut v => draw_sheet(mut v, "sheet", a.s, a.t) } }
+priv fn hear_sheet(mut a: Sheeted, move m: SheetIn, move cmds: ui.Cmds<SheetIn>) -> ui.Cmds<SheetIn> {
+    a.s.on(move m, mut cmds)
+    // The one timer is for the typing to rest, which `rests` says.
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
+}
+
+priv fn sheet(which: SheetFor, change: |mut Made| -> ()) -> SheetRig {
+    let all = made()
+    change(mut all)
+    let r = SheetRig { a: Sheeted { s: Sheets.new(ui.key("window").child("sheet")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<SheetIn>(8192, 900.0, 700.0), page: all.page.clone(), board: all.board.clone() }
+    r.a.s.now = NOON
+    r.w.prefer(.Instant)
+    r.opens(which)
+    r
+}
+fn SheetRig.opens(mut r: SheetRig, which: SheetFor) {
+    let cmds = ui.Cmds.new<SheetIn>()
+    r.a.s.open(which, r.page, r.board, mut cmds)
+    r.follows(move cmds)
+}
+fn SheetRig.follows(mut r: SheetRig, move cmds: ui.Cmds<SheetIn>) {
+    r.settle()
+    for id in hands.focuses(mut cmds) { r.input(.Focus { id }) }
+}
+fn SheetRig.settle(mut r: SheetRig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_sheeted(a, mut v) }, { mut a, w => a.s.measured(w) }) }
+fn SheetRig.input(mut r: SheetRig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_sheeted, hear_sheet); r.settle() }
+fn SheetRig.key(mut r: SheetRig, key: ui.KeyIn) { r.input(.Key { key }) }
+fn SheetRig.press(mut r: SheetRig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+fn SheetRig.has(r: SheetRig, words: Vec<str>) needs { std.test.Asserts } { for one in words { std.test.assert_eq("$one in ${hands.says(r.w)}", hands.says(r.w).contains(hands.spoken(one)), true) } }
+fn SheetRig.labels(mut r: SheetRig, folder: str, all: Result<Vec<data.Named>, str>) {
+    let cmds = ui.Cmds.new<SheetIn>()
+    r.a.s.labels_came(folder, all, mut cmds)
+    r.follows(move cmds)
+}
+fn SheetRig.threads(mut r: SheetRig, all: Result<Vec<data.Thread>, str>) { r.a.s.threads_came(all); r.settle() }
+fn SheetRig.outs(mut r: SheetRig) -> str {
+    let out: Vec<str> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) {
+        match one {
+            .Do { command: .Card(.Edit { edits, .. }), .. } => for edit in edits { out.push(if edit is .PrLabels(own) { if own is .Some(names) { "own=${std.text.join(names, ",")}" } else { "the board's" } } else { "something else" }) }
+            .Do { command: .Agent(.Import { thread, card, .. }), .. } => out.push("switch ${thread.text}${if card == .Some(id(2)) { "" } else { " elsewhere" }}")
+            .Do { command: .Card(.LinkIssue { issue, take_title, board, .. }), .. } => out.push("link $issue${if take_title { "" } else { ", own title" }}${if board is .Some(_) { ", moves" } else { "" }}")
+            .Do { .. } => out.push("something else")
+            .Read(.SearchIssues(words)) => out.push("search $words")
+            .Read(.IssueAt(name)) => out.push("look up $name")
+            .Read(_) => out.push("reads something else")
+            .Moved { board, .. } => out.push("to board ${if board == id(9) { "Trailhead" } else { "?" }}")
+            .Ask(.Labels { folder }) => out.push("labels of $folder")
+            .Ask(.Threads { project: .None }) => out.push("threads")
+            .Ask(_) => out.push("asks something else")
+            .Say { text } => out.push("say $text")
+            .Closed => out.push("closed")
+        }
+    }
+    std.text.join(out, "; ")
+}
+fn SheetRig.went(mut r: SheetRig, n: u64, how: data.How) -> bool {
+    let out = r.a.s.went(n, how)
+    r.settle()
+    out
+}
+
+priv fn of_trips() -> Result<Vec<data.Named>, str> { .Ok([data.Named { id: "agent", name: "agent" }, data.Named { id: "maps", name: "maps" }]) }
+priv fn thread(name: str, title: str, minutes: i64, status: data.AgentStatus = .Completed) -> data.Thread {
+    data.Thread { id: base.TextId { text: name.clone() }, runtime: .T3, status, title: title.clone(), created_at: .Some(NOON.plus(base.Span.minutes(-minutes - 60))), updated_at: .Some(NOON.plus(base.Span.minutes(-minutes))) }
+}
+/// A card on the thread `t1`, which had `old` before.
+priv fn switching() -> SheetRig {
+    sheet(.Thread) { mut m =>
+        let on = agent(.Completed)
+        on.thread_title = .Some("[🦞 Trips] Share a trip")
+        m.page.card.agent = .Some(json.keep(on))
+        m.page.card.past_thread_ids = [base.TextId { text: "mcp:OLD" }]
+    }
+}
+
+test "a card's own labels replace the board's until they are taken back" {
+    let r = sheet(.Labels) { mut m => m.board.board.pr_labels = ["agent"] }
+    assert r.outs() == "labels of /made-up/trips" && r.a.s.shown() == .Some((SheetFor.Labels, id(2)))
+    r.labels("/made-up/other", .Ok([]))
+    r.has(["Loading labels", "The board's labels.", "Save"])
+    r.labels("/made-up/trips", of_trips())
+    // Nothing changed yet.
+    r.press("Save")
+    assert r.outs() == "" && !r.a.s.has_draft()
+    r.press("maps")
+    r.has(["Replaces the board's (agent)."])
+    assert r.a.s.has_draft()
+    r.press("Save")
+    r.press("Save")
+    assert r.outs() == "own=agent,maps"
+    // A refusal stands in the sheet, and what was picked is still there.
+    assert r.went(1, .Refused(data.Refused { why: "The disk is full." })) && r.outs() == "say The disk is full."
+    r.has(["The disk is full."])
+    r.press("Save")
+    assert r.outs() == "own=agent,maps" && !r.went(1, .Done) && r.a.s.shown().is_some()
+    assert !r.went(2, .Done) && r.outs() == "closed" && r.a.s.shown().is_none()
+
+    r.page.card.pr_label_override = .Some(["agent", "maps"])
+    r.opens(.Labels)
+    r.labels("/made-up/trips", of_trips())
+    let _ = r.outs()
+    r.press("Use board labels")
+    r.press("Save")
+    assert r.outs() == "the board's"
+}
+
+test "a card can go without the board's labels, and one without a repository has their names typed" {
+    let r = sheet(.Labels) { mut m => m.board.board.pr_labels = ["agent"] }
+    r.labels("/made-up/trips", of_trips())
+    let _ = r.outs()
+    r.press("agent")
+    r.has(["No labels: the board's aren't added."])
+    r.press("Save")
+    assert r.outs() == "own="
+    r = sheet(.Labels) { mut m => m.board.board.t3 = .None }
+    r.has(["The board has no PR labels."])
+    r.input(.Commit { text: "needs maps, Bug" })
+    r.key(.Enter)
+    r.key(.Enter)
+    assert r.outs() == "own=needs maps,Bug"
+    // Signed out of GitHub it is the same, and the list can be asked for again.
+    r = sheet(.Labels) { mut _m => }
+    r.labels("/made-up/trips", .Err("gh isn't signed in."))
+    let _ = r.outs()
+    r.press("Try Again")
+    assert r.outs() == "labels of /made-up/trips"
+    r.key(.Escape)
+    assert r.outs() == "closed" && !hands.says(r.w).contains("PR Labels")
+}
+
+test "a card follows the thread that is picked from the keyboard" {
+    let r = switching()
+    assert r.outs() == "threads"
+    r.has(["Loading T3 sessions"])
+    let (part, other, taken, own) = (thread("part", "Share a trip", 1), thread("x", "Another thing", 1), thread("w", "Share a trip", 1), thread("mcp:T1", "Share a trip", 1))
+    part.parent = .Some(base.TextId { text: "t1" })
+    r.board.cards[2].thread = .Some(base.TextId { text: "w" })
+    r.a.s.show(r.page, r.board)
+    let old = thread("old", "Called otherwise now", 5)
+    old.settled = true
+    old.pulls = [data.PullRequest { number: 12, url: "https://github.com/acme/trips/pull/12" }]
+    r.threads(.Ok([part, other, taken, own, old, thread("late", "Share a trip", 2), thread("busy", "# Share a trip", 300, .Running)]))
+    // The one at work first, then the newest.
+    assert [one.id.text.clone() for one in r.a.s.switching()] == ["busy", "late", "old"]
+    r.has(["Share a trip, Running, busy · started 6h ago · updated 5h ago", "Called otherwise now, Finished, settled, old", "#12"])
+    r.key(.Down)
+    r.key(.Enter)
+    r.key(.Enter)
+    assert r.outs() == "switch late"
+    assert r.went(1, .Gone(data.Gone { may_have_acted: true }))
+    r.has(["It may have happened all the same: look before you try again."])
+    let _ = r.outs()
+    r.key(.Enter)
+    assert r.outs() == "switch late" && !r.went(2, .Done) && r.outs() == "closed"
+}
+
+test "a click picks a thread and a double click switches, and words find one" {
+    let r = switching()
+    r.threads(.Ok([thread("old", "Called otherwise now", 5), thread("late", "Share a trip", 2)]))
+    let _ = r.outs()
+    r.press("Called otherwise now")
+    assert r.outs() == ""
+    r.press("Called otherwise now")
+    assert r.outs() == "switch old"
+    r = switching()
+    r.threads(.Err("T3 Code's command isn't installed."))
+    r.has(["Couldn't list T3's threads", "T3 Code's command isn't installed."])
+    let _ = r.outs()
+    r.press("Try Again")
+    assert r.outs() == "threads"
+    r.threads(.Ok([thread("old", "Called otherwise now", 5), thread("late", "Share a trip", 2)]))
+    r.input(.Focus { id: r.a.s.field_id() })
+    r.input(.Commit { text: "other" })
+    r.key(.Enter)
+    assert r.outs() == "switch old"
+    r = switching()
+    r.threads(.Ok([]))
+    r.key(.Enter)
+    r.has(["No other T3 threads for this card."])
+    assert r.outs() == "threads"
+}
+
+test "everything in the sheets is reached with Tab and has a name" {
+    for which in [SheetFor.Labels, .Thread] {
+        let r = if which is .Thread { switching() } else { sheet(.Labels) { mut m => m.page.card.pr_label_override = .Some(["maps"]) } }
+        r.threads(.Ok([thread("old", "Called otherwise now", 5)]))
+        r.labels("/made-up/trips", of_trips())
+        // Save can be reached once something changed.
+        if which is .Labels { r.press("agent") }
+        let said: Vec<str> = []
+        for _ in 0..12 {
+            r.key(.Tab)
+            said.push(r.w.a11y.speak(r.w.focused()))
+        }
+        let seen = std.text.join(said, " | ")
+        let names: Vec<str> = if which is .Thread { ["Find a thread", "Called otherwise now", "Cancel", "Switch"].to_vec() } else { ["Search labels", "agent", "maps", "Use board labels", "Cancel", "Save"].to_vec() }
+        for name in names { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
+        assert !said.any({ words => words.trim() == "" || words.starts_with(",") })
+    }
+}
+
+fn Sheets.switching(s: Sheets) -> Vec<data.Thread> { if s.open is .Some(o) && o.kind is .Thread(w) { w.shown.clone() } else { [] } }
+fn Sheets.field_id(s: Sheets) -> ui.Id { if s.open is .Some(o) && o.kind is .Thread(w) { w.finder.field_id() } else { ui.Id.none() } }

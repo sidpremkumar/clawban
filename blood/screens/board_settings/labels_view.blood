@@ -1,0 +1,56 @@
+/// Draws the group with the labels for agents' pull requests, and the page they are picked on.
+namespace screens.board_settings
+
+fn draw_label_group(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let (picked, repo, is_typed) = (s.draft.labels.clone(), s.label_repo(), s.tags.rows.is_typed())
+    kit.group(mut v, "labels", kit.GroupLook { title: "Labels for agent PRs", icon: "tag" }, t) { mut v =>
+        if !s.draft.agents.on && s.repos.len() > 1 { kit.labelled(mut v, "repo", "Repository", t) { mut v => draw_menu(mut v, s, .Labels, "Repository of the labels", PLACE, t) } }
+        if is_typed { draw_label_rows(mut v, s, t) } else {
+            v.row("picked", ui.Box { align: .Center, gap: kit.SPACE_LG }) { mut v =>
+                v.text_box("are", if picked.is_empty() { "None" } else { std.text.join(picked, ", ") }, .Fill, .Hug, t.words(mut v, .Body, if picked.is_empty() { .TextDim } else { .Text }))
+                let from = v.scope_id().child("choose").child("press")
+                kit.button(mut v, "choose", "Choose Labels…", kit.ButtonLook {}, t, .Labels { what: .Open { from } })
+            }
+        }
+        if s.tags.rows.trouble() is .Some(why) { draw_cli(mut v, why, s.tags.rows.kind(), t) }
+        let from = if is_typed { "Added once to each PR an agent opens for this board. They must exist in the repository." } else { "From ${repo.name} on GitHub, added once to each PR an agent opens for this board." }
+        let more = if s.repos.any({ one => one.id != repo.id }) { " Some cards use another repository, and the labels must exist in each." } else { "" }
+        draw_note(mut v, "note", "$from$more", t)
+        if s.draft.was.pr_label_error is .Some(why) { draw_note(mut v, "failed", why, t, .RedText) }
+        if s.fresh is .Some(_) { return }
+        v.row("existing", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            kit.button(mut v, "go", "Label Existing PRs", kit.ButtonLook { disabled: picked.is_empty() || s.saving, busy: s.tags.does != .No }, t, .Labels { what: .Existing })
+            let bad = s.tags.refused != ""
+            v.text_box("went", if bad { s.tags.refused } else { s.tags.report }, .Fill, .Hug, t.words(mut v, .Meta, if bad { .RedText } else { .TextDim }))
+        }
+    }
+}
+
+/// Whether the GitHub CLI can be used, by what came of asking it for the labels. Of any other trouble the rows say enough.
+priv fn draw_cli(mut v: ui.View<In>, why: str, kind: data.RefusedKind, t: kit.Theme) {
+    let (icon, words, tone): (str, str, kit.Tone) = if why == "" { ("checkmark.circle.fill", "Installed and signed in", .Green) }
+        else if kind == .NoGh { ("xmark.circle.fill", "gh isn't installed", .RedText) }
+        else if kind == .GhSignedOut { ("exclamationmark.triangle.fill", "Not signed in: run gh auth login", .AmberText) } else { return }
+    kit.labelled(mut v, "cli", "GitHub CLI", t) { mut v =>
+        v.row("is", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
+            v.text("words", words, t.words(mut v, .Body, tone))
+        }
+    }
+    if why != "" { draw_note(mut v, "until", "PRs aren't labelled until gh is installed and signed in.", t) }
+}
+
+priv fn draw_label_rows(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.scope("labels", { move what: screens.pick.LabelIn => In.Labels { what: .Rows { what: move what } } }) { mut v => screens.pick.draw_labels(mut v, s.tags.rows, t) }
+}
+
+/// In the place of all the groups, until `Done`.
+fn draw_label_page(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.col("picks", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+        v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text_box("title", "Labels for agent PRs", .Fill, .Hug, t.strong(mut v, .Body, .Text))
+            kit.button(mut v, "done", "Done", kit.ButtonLook {}, t, .Labels { what: .Done })
+        }
+        draw_label_rows(mut v, s, t)
+    }
+}

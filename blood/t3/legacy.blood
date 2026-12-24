@@ -1,0 +1,44 @@
+/// What threads from before captains were called captains say, in today's words. Only this file knows the old name.
+namespace t3
+
+const OLD_MARK: str = "[👑 master]"
+/// How old messages began, and how they begin now.
+const OLD_OPENINGS: [(str, str); 2] = [("[Master]", "[Captain]"), ("You are the **master**", "You are the **captain**")]
+
+/// `title`, with an old captain's title turned into the one it would get today.
+fn title_today(title: str) -> str {
+    let .Some(name) = old_captain(data.without_mark(title)) else { return title.clone() }
+    let today = "[⚓ captain]: $name"
+    while today.ends_with(":") || today.ends_with(" ") { today = today[..today.len() - 1].clone() }
+    today
+}
+
+/// What an old captain's title calls it. The oldest had no mark but a name, with one of four signs after it.
+priv fn old_captain(title: str) -> Option<str> {
+    if after(title, OLD_MARK) is .Some(rest) { return .Some(uncrowned(after(rest.trim(), ":") ?? rest)) }
+    let plain = uncrowned(title)
+    for name in ["clawban master", "master"] {
+        if !std.text.ascii_lower_str(plain).starts_with(name) { continue }
+        let rest = plain[name.len()..].trim()
+        for sign in [":", "-", "–", "—"] { if after(rest, sign) is .Some(said) { return .Some(said.trim()) } }
+    }
+    .None
+}
+
+priv fn uncrowned(text: str) -> str {
+    let rest = text.trim()
+    while rest.starts_with("👑") { rest = rest["👑".len()..].trim() }
+    while rest.ends_with("👑") { rest = rest[..rest.len() - "👑".len()].trim() }
+    rest
+}
+
+/// What follows `start` in `text`, or `.None` when it doesn't start so.
+fn after(text: str, start: str) -> Option<str> { if text.starts_with(start) { .Some(text[start.len()..].clone()) } else { .None } }
+
+/// A message Clawban or an agent sent, with an old opening turned into today's. Not for what the user typed.
+fn message_today(text: str) -> str {
+    for (old, today) in OLD_OPENINGS {
+        if text.trim().starts_with(old) { return "$today${text[(text.find(old) ?? 0) + old.len()..]}" }
+    }
+    text.clone()
+}

@@ -1,0 +1,61 @@
+namespace mcp.tools
+
+/// The chat of that thread, with these lines of its own after an old one.
+fn a_chat(thread: str, status: data.AgentStatus, said: Vec<str> = []) -> (data.Read, data.Page) {
+    let items: Vec<data.ChatItem> = [line("earlier chatter", .Agent, .Words), line("Hi?", .Clawban, .Words), line("Hm.", .Agent, .Thought)]
+    for text in said { items.push(line(text, .Agent, .Words)) }
+    (.Chat { thread: a_thread(thread), most: LOOKED_AT, before: .None }, .Chat(data.ChatPage { items, thread: data.Thread { id: a_thread(thread), runtime: .T3, status, title: "Chat" } }))
+}
+fn asks(w: World, args: str, later: Vec<(data.Read, data.Page)> = [], by: data.Caller = .Agent, thread: str = "t-review", move engine: data.Pretend = data.Pretend {}) -> Did {
+    let call: Call = a_call("ask_board_mate", args, by, false)
+    call.thread = .Some(a_thread(thread))
+    let world: World = w.clone()
+    world.more = [a_chat("t-captain", .Idle), a_chat("t-mate", .Idle)]
+    with_engine(world, call, move engine, later)
+}
+fn asked(seat: data.Seat) -> Vec<data.Command> { [.Crew(.Tell { board: garden(), seat, card: .None, text: "Hi?", notes: [] })] }
+
+test "a captain's or a mate's answer comes back, whole or in part" {
+    let captain: Did = asks(crewed(), r#"{"board":"garden","question":" Hi? "}"#, [a_chat("t-captain", .Running, ["Look:"]), a_chat("t-captain", .Idle, ["Look:", "Use oak."])])
+    assert captain.commands() == asked(.Captain) && captain.words() == "\"Garden\"'s captain answered." && captain.waited_ms == 6000
+    assert captain.at("reply") == "Look:\n\nUse oak." && captain.at("answered") == "true" && captain.at("still_working") == "false" && captain.at("asked") == "captain" && captain.at("thread_id") == "t-captain"
+    let link: str = "clawban://mission/${n<base.of.Mission>(1).text()}"
+    for args in ["\"mission\":\"$link\"", "\"mission\":\"spring\",\"board\":\"gone\"", "\"mission\":\"${n<base.of.Mission>(1).text()}\",\"board\":\"garden\""] {
+        let mate: Did = asks(crewed(), "{$args,\"question\":\"Hi?\"}", [a_chat("t-mate", .Running, ["Half"])])
+        assert mate.commands() == asked(.MissionMate(n<base.of.Mission>(1))) && mate.words() == "The mate of mission \"Spring\" on \"Garden\" answered (partly; it was still writing)."
+        assert mate.waited_ms == 90_000 && mate.at("mission_link") == link && mate.at("reply") == "Half" && mate.at("still_working") == "true"
+    }
+}
+
+test "a question nobody answers in time is delivered, and Rex's answers are read there" {
+    let w: World = crewed()
+    let late: Did = asks(w, "{\"board\":\"clawban://board/${board_id(GARDEN)}/mate\",\"question\":\"Hi?\"}")
+    assert late.commands() == asked(.Captain) && late.waited_ms == 90_000 && late.at("answered") == "false" && late.at("reply") == ""
+    assert late.words().contains("hasn't answered within 90 seconds") && late.words().contains("The question is delivered")
+    let waits: Did = asks(w, r#"{"board":"garden","question":"Hi?"}"#, [], .Agent, "t-review", noted())
+    assert waits.words().contains("The question will be delivered") && waits.words().ends_with("It waits until T3 Code is back.")
+    w.boards[0].captain = .Some(json.keep(data.Coordinator { rex: .Some(json.keep(a_pane("session:a", "window:1", "block:1"))), started_at: NOW, thread_id: a_thread("rex:block:1") }))
+    let rex: Did = asks(w, r#"{"board":"garden","question":"Hi?"}"#)
+    assert rex.commands() == asked(.Captain) && rex.waited_ms == 0 && rex.words().contains("It runs on Rex") && !rex.reads.any({ r => r is .Chat { .. } })
+}
+
+test "only a chat with the user asks, and only somebody who is there" {
+    let hi: str = r#"{"board":"garden","question":"Hi?"}"#
+    for by in roles(GARDEN) {
+        for args in [hi.clone(), r#"{"board":"house","question":"Hi?"}"#, r#"{"mission":"spring","question":"Hi?"}"#] { assert asks(crewed(), args, [], by).is_no("clawban_ask_board_mate is for chats with the user") }
+    }
+    let bare: World = crewed()
+    bare.missions = [(GARDEN, a_mission(1, "Spring")), (GARDEN, left(4, "Pond")), (HOUSE, a_mission(2, "Spring roof")), (HOUSE, a_mission(3, "Spring roof"))]
+    for (args, why) in [
+        (r#"{"board":"garden"}"#, "Missing `question`."), (r#"{"question":"Hi?"}"#, "Missing `board`."), (r#"{"board":"house","question":"Hi?"}"#, "\"House\" has no captain to ask.")
+        (r#"{"mission":"spring","question":"Hi?"}"#, "Mission \"Spring\" has no mate of its own yet"), (r#"{"mission":"pond","question":"Hi?"}"#, "Mission \"Pond\" has no mate of its own yet"), (r#"{"mission":"roof","question":"Hi?"}"#, "Several missions match \"roof\".")
+        (r#"{"mission":"00000000-0000-4000-8000-000000000000","question":"Hi?"}"#, "No open mission"), (r#"{"mission":"roof","board":"garden","question":"Hi?"}"#, "No open mission \"roof\" on \"Garden\".")
+    ] { assert asks(bare, args).is_no(why) }
+    assert asks(crewed(), hi, [], .Agent, "t-captain").why.starts_with("That's this chat's own thread")
+    // An old message could pass for the answer when its chat can't be read.
+    assert does(crewed(), "ask_board_mate", hi).is_no("Couldn't reach \"Garden\"'s captain")
+    // What the app said about it stays apart from Clawban's own words.
+    let unread: Vec<(data.Read, data.Refused)> = [(a_chat("t-captain", .Idle).0, data.Refused { why: "T3 Code says no.", quoted: "sample trouble" })]
+    let no: Did = with_engine(crewed(), a_call("ask_board_mate", hi, .Agent, false), data.Pretend { unread })
+    assert no.why == "Couldn't reach \"Garden\"'s captain: T3 Code says no." && no.quoted == "sample trouble" && no.asks.is_empty()
+}

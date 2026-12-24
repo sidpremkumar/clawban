@@ -1,0 +1,464 @@
+/// The board's screen worked with a pointer, its menus and the engine's answers, without a window.
+namespace screens.board
+
+priv struct Rig { s: Screen, w: ui.Scene<In>, p: data.BoardPage, revision: u64 = 0 }
+
+priv fn draw_all(s: Screen, mut v: ui.View<In>) {
+    let t = s.site.theme
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.col("rest", ui.Box.fill()) { mut v =>
+            draw_tools(mut v, "bar", s, 1200.0, t)
+            draw(mut v, "screen", s, 1200.0, t)
+        }
+        draw_over(mut v, "over", s, t)
+    }
+}
+
+/// Two in To Do and one in Doing, each with an issue. The last in To Do is a part of a mission.
+priv fn few() -> data.BoardPage {
+    let cards: Vec<data.CardRow> = [row(21, 11, "Paint the pier"), row(22, 11, "Rope for the pier"), row(23, 11, "Paint the boat"), row(24, 12, "Mend the net"), row(25, 14, "Oil the winch")]
+    for i in 0..cards.len() { cards[i].issue = .Some("HRB-${i + 1}"); cards[i].issue_url = .Some("https://linear.app/harbour/issue/HRB-${i + 1}/x") }
+    page(cards)
+}
+
+priv fn rig(p: data.BoardPage) -> Rig {
+    let at = ui.key("window").child("rest")
+    let r = Rig { s: Screen.new(at.child("screen"), at.child("bar"), ui.key("window").child("over"), site()), w: ui.Scene.open<In>(8192, 1200.0, 800.0), p: p.clone() }
+    r.w.prefer(.Instant)
+    r.news()
+    r
+}
+
+priv fn Rig.settle(mut r: Rig) { hands.settle(mut r.s, mut r.w, { s, mut v => draw_all(s, mut v) }, { mut s, w => s.measured(w, 0) }) }
+
+/// The engine has another page.
+priv fn Rig.news(mut r: Rig) {
+    r.revision += 1
+    r.s.show(r.p, r.revision, mut ui.Cmds.new<In>())
+    r.settle()
+}
+
+priv fn hear(mut s: Screen, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    s.on(move m, mut cmds)
+    cmds
+}
+
+priv fn Rig.click(mut r: Rig, id: ui.Id) {
+    for ev in hands.click(r.w, id) {
+        r.w.input_with(mut r.s, ev, draw_all, hear)
+        r.settle()
+    }
+}
+
+/// What came of it, but for what a screen reader says.
+priv fn Rig.does(mut r: Rig, move what: In) -> Vec<Out> {
+    r.s.on(move what, mut ui.Cmds.new<In>())
+    [one.clone() for one in std.mem.replace(mut r.s.outs, []) if !(one is .Say { .. })]
+}
+priv fn Rig.picks(mut r: Rig, n: u64, what: board.Pick) -> Vec<Out> { r.does(.Board(.Picked { id: id<base.of.Card>(n).text(), what: what.clone() })) }
+/// The number of the page that is asked for, if one is.
+priv fn Rig.wants(mut r: Rig) -> Option<u64> {
+    let n: Option<u64> = .None
+    for one in std.mem.replace(mut r.s.outs, []) { if one is .Fresh { n: of } { n = .Some(of) } }
+    n
+}
+priv fn Rig.fresh(mut r: Rig, n: u64) { r.s.fresh(n, r.p, r.revision, mut ui.Cmds.new<In>()) }
+/// The filter as the title bar gives it.
+priv fn Rig.filters(mut r: Rig, text: str) {
+    r.s.bar.outs.push(.Filter { text: text.clone() })
+    let _ = r.does(.Tools(.Filter { what: .Submit }))
+}
+priv fn Rig.types(mut r: Rig, title: str) {
+    r.s.new_card(mut ui.Cmds.new<In>())
+    r.s.on(.Board(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: title.clone() } } }), mut ui.Cmds.new<In>())
+}
+priv fn Rig.ends(mut r: Rig, n: u64, how: data.How) { r.s.went(n, how, mut ui.Cmds.new<In>()) }
+priv fn shown(r: Rig) -> Vec<str> { [std.text.join([card.title.clone() for card in c.cards], ", ") for c in r.s.board.cols] }
+priv fn no() -> data.How { .Refused(data.Refused { why: "Not now." }) }
+priv fn move_of(outs: Vec<Out>) -> (u64, Option<base.Id<base.of.Card>>) {
+    if outs.len() == 1 && outs[0] is .Do { command: .Card(.Move { before, .. }), n } { (n, before) } else { assert false; (0, .None) }
+}
+
+test "a card dropped while the filter is on goes before the next one on show, or last" {
+    let r = rig(few())
+    r.filters("paint")
+    assert shown(r) == ["Paint the pier, Paint the boat", "", ""]
+    assert move_of(r.picks(23, .Top)).1 == .Some(id(21))
+    assert move_of(r.picks(23, .Bottom)).1 == .None
+    let (n, before) = move_of(r.picks(21, .MoveTo { column: id<base.of.Column>(12).text() }))
+    assert n == 3 && before == .None
+}
+
+test "what the board shows at once stays until a page read after it is there, and a refused move goes back" {
+    let r = rig(few())
+    let (n, _) = move_of(r.picks(21, .Bottom))
+    // This page is from before the move.
+    r.p.cards[3].title = "Mend the nets"
+    r.news()
+    r.ends(n, .Done)
+    let left = "Rope for the pier, Paint the boat, Paint the pier"
+    assert shown(r)[0] == left && shown(r)[1] == "Mend the net"
+    // So may be one that comes only now.
+    r.p.cards[3].title = "Mend all nets"
+    r.news()
+    assert shown(r)[0] == left && shown(r)[1] == "Mend the net"
+    let .Some(first) = r.wants() else { assert false; return }
+    // The user goes on, and the page that is on its way knows nothing of that.
+    let (n, _) = move_of(r.picks(22, .Bottom))
+    left = "Paint the boat, Paint the pier, Rope for the pier"
+    r.fresh(first)
+    assert shown(r)[0] == left
+    r.ends(n, .Done)
+    let .Some(second) = r.wants() else { assert false; return }
+    let order = [2u64, 0, 1, 3, 4]
+    r.p.cards = [r.p.cards[i].clone() for i in order]
+    r.fresh(first)
+    assert shown(r)[0] == left && shown(r)[1] == "Mend the net"
+    r.fresh(second)
+    assert shown(r)[0] == left && shown(r)[1] == "Mend all nets" && r.wants().is_none()
+    let (n, _) = move_of(r.picks(23, .Bottom))
+    r.ends(n, no())
+    assert shown(r)[0] == left && r.wants().is_none()
+    // Without an engine to read it from, the board is as it was read last.
+    let (n, _) = move_of(r.picks(23, .Bottom))
+    r.ends(n, .Done)
+    let .Some(third) = r.wants() else { assert false; return }
+    assert shown(r)[0] != left
+    r.ends(third, no())
+    assert shown(r)[0] == left
+}
+
+test "each board is synced by itself, and only its own line says so" {
+    let p = few()
+    p.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t" }, team_key: "HRB", team_name: "Harbour" }))
+    let r = rig(p)
+    assert r.does(.Option(.Sync)).len() == 1 && r.s.next.syncing
+    r.p.board.id = id(2)
+    r.news()
+    assert !r.s.next.syncing
+    assert r.does(.Option(.Sync)) == [Out.Do { n: 2, command: .Board(.Sync { board: id(2) }) }]
+    r.ends(1, .Done)
+    assert r.s.next.syncing
+    r.ends(2, no())
+    assert !r.s.next.syncing
+}
+
+test "an agent is started once, however often Start is pressed before the page says so" {
+    let r = rig(few())
+    let start: fn(mut Rig, u64) -> u64 = { mut r, card => r.picks(card, .Press { what: .Start }).len() }
+    assert start(mut r, 21) == 1 && start(mut r, 21) == 0 && start(mut r, 22) == 1
+    // A page from before says nothing of it.
+    r.news()
+    assert start(mut r, 21) == 0
+    r.ends(1, no())
+    assert start(mut r, 21) == 1
+    r.ends(3, .Done)
+    assert start(mut r, 21) == 0
+    r.news()
+    assert start(mut r, 21) == 1 && start(mut r, 22) == 0
+}
+
+test "an agent is settled once, and its button is busy until that is over" {
+    let p = few()
+    p.cards[0].agent = .Some(.Completed)
+    let r = rig(p)
+    for how in [no(), data.How.Done] {
+        let settle: fn(mut Rig) -> u64 = { mut r => r.does(.List(.Do { out: .Settle { card: id<base.of.Card>(21).text(), is: true } })).len() }
+        assert settle(mut r) == 1 && settle(mut r) == 0 && r.s.listed()[0].cards[0].settling && !r.s.listed()[0].cards[1].settling
+        // A page from before says nothing of it.
+        r.news()
+        assert settle(mut r) == 0 && r.s.listed()[0].cards[0].settling
+        r.ends(r.s.count, how.clone())
+        assert !r.s.listed()[0].cards[0].settling
+    }
+}
+
+test "names, priorities, colours and places are commands" {
+    let r = rig(few())
+    let todo = id<base.of.Column>(11).text()
+    assert r.picks(21, .Rank { to: .High }) == [Out.Do { n: 1, command: .Card(.Edit { card: id(21), edits: [.Priority(2)] }) }]
+    assert r.picks(21, .Delete) == [Out.Go(.Delete(id(21)))]
+    assert r.picks(21, .Press { what: .Start }) == [Out.Do { n: 2, command: .Agent(.Start { card: id(21), how: FREELY }) }]
+    assert r.picks(21, .Press { what: .Answer }) == [Out.Go(.Chat(id(21)))] && r.picks(21, .Press { what: .OpenApp }) == [Out.Go(.App(id(21)))]
+    assert r.does(.Board(.Picked { id: todo.clone(), what: .Collapse { is: true } })) == [Out.Do { n: 3, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Collapsed(true) }) }]
+    assert r.does(.Board(.Picked { id: todo.clone(), what: .Paint { to: kit.parse_hex("#FF0000") ?? kit.white(0.0) } })) == [Out.Do { n: 4, command: .Board(.EditColumn { board: id(1), column: id(11), edit: .Color(.Some("#FF0000")) }) }]
+    let moved = r.does(.Board(.Picked { id: todo, what: .Right }))
+    assert moved[0] == Out.Do { n: 5, command: .Board(.MoveColumn { board: id(1), column: id(11), before: .Some(id(13)) }) }
+}
+
+test "a card out of sight is shown: the filter ends, the mission's too, and Done opens" {
+    let p = few()
+    p.cards[0].mission = .Some(id(5))
+    let r = rig(p)
+    r.s.site.mission = .Some(data.MissionRow { done: 0, cards: 1, mission: data.Mission { goal: "", id: id(5), title: "Repaint" } })
+    r.filters("pier")
+    assert shown(r)[0] == "Paint the pier"
+    r.s.show_card(id(25), mut ui.Cmds.new<In>())
+    assert shown(r) == ["Paint the pier, Rope for the pier, Paint the boat", "Mend the net", "", "Oil the winch"]
+    assert r.s.outs == [Out.Go(.AllMissions), Out.Go(.Card(id(25)))] && r.s.board.selected == id<base.of.Card>(25).text()
+}
+
+test "New Card is typed into To Do, or into the first column on show" {
+    let r = rig(few())
+    r.types("Buy tar")
+    let sent = r.does(.Board(.Field { what: .Submit }))
+    assert sent == [Out.Do { n: 1, command: .Card(.Add { board: id(1), cards: [data.CardDraft { title: "Buy tar", column: .Some(id(11)), local_only: false, edits: [] }] }) }]
+    r.p.board.columns[0].value.hidden = true
+    r.p.board.columns[0].value.role = .Todo
+    let r = rig(r.p)
+    r.types("Buy tar")
+    assert r.s.unsent() == [NewCard { board: .Some(id(1)), column: .Some(id(12)), title: "Buy tar" }]
+}
+
+test "a title that wasn't made is kept and comes back into its field, on its own board and after a restart" {
+    let r = rig(few())
+    r.types("Buy tar")
+    let _ = r.does(.Board(.Field { what: .Submit }))
+    let tar = NewCard { board: .Some(id(1)), column: .Some(id(11)), title: "Buy tar" }
+    assert r.s.unsent() == [tar.clone()]
+    // Words in the field stay, and the title waits until it is free.
+    r.types("Buy rope")
+    r.ends(1, no())
+    assert r.s.board.written() == .Some((id<base.of.Column>(11).text(), "Buy rope"))
+    let kept = r.s.unsent()
+    assert kept.len() == 2 && kept[0] == tar
+    let after = rig(page([]))
+    after.s.leave()
+    after.s.bring_back(kept)
+    let other = page([])
+    other.board.id = id(2)
+    after.s.show(other, 7, mut ui.Cmds.new<In>())
+    assert after.s.board.written().is_none() && after.s.unsent().len() == 2
+    after.s.show(few(), 8, mut ui.Cmds.new<In>())
+    assert after.s.board.written() == .Some((id<base.of.Column>(11).text(), "Buy tar"))
+    // Made, it is nobody's any more.
+    let _ = after.does(.Board(.Field { what: .Submit }))
+    after.ends(1, .Done)
+    assert after.s.unsent().len() == 1
+}
+
+test "a title whose column is gone comes back where new work goes, or in the first column on show" {
+    let r = rig(few())
+    let lost = NewCard { board: .Some(id(1)), column: .Some(id(99)), title: "Buy tar" }
+    r.s.leave()
+    r.s.bring_back([lost.clone()])
+    r.p.board.columns[1].value.role = .Todo
+    r.p.board.columns[0].value.role = .Review
+    r.news()
+    assert r.s.unsent() == [NewCard { column: .Some(id(12)), ..lost.clone() }]
+    r.s.leave()
+    r.s.bring_back([lost.clone()])
+    r.p.board.columns[1].value.hidden = true
+    r.news()
+    assert r.s.unsent() == [NewCard { column: .Some(id(11)), ..lost }]
+}
+
+test "another board starts without the filter and with its lists closed, and no list stays once another app is in front" {
+    let r = rig(few())
+    r.filters("paint")
+    let _ = r.does(.Tools(.Press { what: .Pulls }))
+    assert r.s.list.is_open()
+    r.s.close_lists()
+    assert !r.s.list.is_open()
+    let _ = r.does(.Tools(.Press { what: .Pulls }))
+    r.p.board.id = id(2)
+    r.news()
+    assert !r.s.list.is_open() && shown(r)[0] == "Paint the pier, Rope for the pier, Paint the boat"
+}
+
+test "the board's menu and the menu for new things do what they say" {
+    let p = few()
+    p.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t" }, team_key: "HRB", team_name: "Harbour" }))
+    p.board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: ago(1), id: base.TextId { text: "c1" }, title: "Tides" })]
+    let r = rig(p)
+    let page = p.board.linked_canvases[0].value.address()
+    assert r.does(.Option(.ShowDone { is: true })).is_empty() && shown(r).len() == 4
+    assert r.does(.Option(.Sync)) == [Out.Do { n: 1, command: .Board(.Sync { board: id(1) }) }]
+    assert r.s.next.syncing && r.does(.Option(.Sync)).is_empty()
+    r.ends(1, .Done)
+    assert !r.s.next.syncing
+    assert r.does(.Option(.OpenLinear)) == [Out.Browse { url: "https://linear.app/harbour/team/HRB/all" }]
+    assert r.does(.Option(.OpenCanvas { id: "c1" })) == [Out.Browse { url: page.clone() }] && r.does(.Next(.Press { what: .Canvas { ix: 0 } })) == [Out.Browse { url: page.clone() }]
+    assert r.does(.Option(.CopyCanvas { id: "c1" })) == [Out.Copy { text: page }]
+    assert r.does(.Option(.UnlinkCanvas { id: "c1" })) == [Out.Do { n: 2, command: .Canvas(.Unlink { board: id(1), canvas: base.TextId { text: "c1" } }) }]
+    assert r.does(.New(.Import { from: "Rex" })) == [Out.Go(.Import(.Rex))] && r.does(.New(.Session)) == [Out.Go(.NewSession)]
+    assert r.does(.Option(.Review { is: false })) == [Out.Go(.EndReviews)]
+    assert r.does(.Option(.Review { is: true })) == [Out.Do { n: 3, command: .Board(.Edit { board: id(1), edits: [.Review(true)] }) }]
+    let _ = r.does(.New(.Card))
+    assert r.s.board.written().is_none() && r.does(.Tools(.Press { what: .Captain })) == [Out.Go(.Captain)]
+}
+
+test "agents run where the board says, and else where the user's settings do" {
+    let r = rig(few())
+    assert r.s.apps() == ["T3"]
+    r.s.runtime = .Rex
+    assert r.s.apps() == ["Rex", "T3"]
+    r.p.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p" }, project_title: "harbour", workspace_root: "/src" }))
+    r.news()
+    assert r.s.apps() == ["T3"]
+}
+
+priv fn issue(n: u64) -> In { .List(.Do { out: .Issue { card: id<base.of.Card>(n).text() } }) }
+
+test "a link opens only when it is pressed, and only if it is a web page's" {
+    let p = few()
+    p.cards[0].pulls = [pr(7)]
+    p.cards[1].pulls = [data.Pull { url: "file:///etc/hosts", ..pr(8) }]
+    p.cards[1].issue_url = .Some("ftp://harbour.example/x")
+    let r = rig(p)
+    assert r.s.outs.is_empty()
+    assert r.picks(21, .Press { what: .Pulls }) == [Out.Pull { url: pr(7).url, on: .Chosen }] && r.picks(22, .Press { what: .Pulls }).is_empty()
+    assert r.does(issue(21)) == [Out.Browse { url: "https://linear.app/harbour/issue/HRB-1/x" }] && r.does(issue(22)).is_empty()
+}
+
+test "a card's reference is its issue, else its open pull request, else the card itself" {
+    let p = few()
+    for n in [1u64, 2] { p.cards[n].issue_url = .None }
+    p.cards[1].pulls = [pr(7, .Closed), pr(8)]
+    let r = rig(p)
+    let wanted: [(u64, str); 3] = [(21, "https://linear.app/harbour/issue/HRB-1/x"), (22, pr(8).url), (23, "clawban://card/${id<base.of.Card>(23).text()}")]
+    for (n, wants) in wanted {
+        assert r.does(.List(.Do { out: .CopyCard { card: id<base.of.Card>(n).text() } })) == [Out.Copy { text: wants.clone() }]
+    }
+}
+
+test "the lists open under their buttons, also with what the board leaves out, and a card in one is shown" {
+    let p = few()
+    p.cards[0] = data.CardRow { pulls: [pr(7), pr(8)], ..with_agent(21, 11, "Paint the pier", .Completed) }
+    p.cards[3].pulls = [pr(9)]
+    let r = rig(p)
+    r.click(r.s.bar.pulls_id())
+    assert r.s.list.is_open()
+    r.s.close_lists()
+    r.settle()
+    // Of a card with several, only its own.
+    let _ = r.picks(21, .Press { what: .Pulls })
+    assert r.s.list.is_open() && r.s.listed()[0].cards.len() == 1 && r.s.listed()[1].cards.is_empty()
+    r.s.close_lists()
+    r.settle()
+    r.filters("net")
+    r.settle()
+    r.click(r.s.next.count_id(.Open))
+    assert r.s.list.is_open() && r.s.listed()[0].cards.len() == 3
+    r.s.on(.List(.Do { out: .Card { card: id<base.of.Card>(21).text() } }), mut ui.Cmds.new<In>())
+    assert !r.s.list.is_open() && r.s.board.selected == id<base.of.Card>(21).text() && shown(r)[0].contains("Paint the pier")
+}
+
+test "Refresh in the board's list of pull requests has those of this board looked at" {
+    let r = rig(few())
+    assert r.does(.List(.Do { out: .Refresh })) == [Out.Do { n: 1, command: .App(.Reread { board: .Some(id(1)) }) }]
+}
+
+test "a label goes to GitHub once for a press, and the board looks at GitHub again when it is there" {
+    let url = "https://github.com/acme/harbour/pull/12"
+    for how in [data.How.Done, no()] {
+        let r = rig(few())
+        assert r.does(.List(.Do { out: .Labels { url: url.clone() } })) == [Out.Labels { pull: url.clone() }]
+        assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } })) == [Out.Do { n: 1, command: .Pull(.Act { pull: url.clone(), act: .Labels { add: ["docs"], remove: [] } }) }]
+        assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } })).is_empty()
+        r.ends(1, how.clone())
+        let after = std.mem.replace(mut r.s.outs, [])
+        if how is .Done { assert after == [Out.Do { n: 2, command: .App(.Reread { board: .Some(id(1)) }) }] } else { assert after.is_empty() }
+        assert r.does(.List(.Do { out: .Label { url: url.clone(), name: "docs", on: false } })).len() == 1
+    }
+    let r = rig(few())
+    for url in ["file:///pull/1", "https://example.com/acme/harbour/pull/1", "https://github.com/acme/harbour/issues/1"] {
+        for out in [board.ListOut.Labels { url: url.clone() }, .Label { url: url.clone(), name: "docs", on: true }] { assert r.does(.List(.Do { out: out.clone() })).is_empty() }
+    }
+    assert data.pull_repo("https://github.com/Acme/Harbour/pull/12/files") == "acme/harbour"
+}
+
+test "what a card's menu asks for goes to the engine once, and what needs a sheet or another place to the window" {
+    let p = few()
+    p.cards[1] = data.CardRow { runtime: .Some(.Rex), agent: .Some(.Waiting), hands_off: true, moves: .Along, turn_dismissed: true, ..row(22, 11, "Rope for the pier") }
+    p.cards[2] = data.CardRow { pulls: [pr(7)], parent: .Some(id(24)), ..row(23, 11, "Paint the boat") }
+    let r = rig(p)
+    let (one, two) = (id<base.of.Card>(21), id<base.of.Card>(22))
+    let sends: Vec<(u64, board.Press, data.Command)> = [
+        (21, .HandsOff, .Card(.SetHandsOff { card: one, on: true })), (22, .HandsOff, .Card(.SetHandsOff { card: two, on: false })), (21, .AutoMove, .Card(.SetAutoMove { card: one, on: true })), (22, .AutoMove, .Card(.SetAutoMove { card: two, on: false }))
+        (21, .Dismiss, .Card(.DismissTurn { card: one, dismissed: true })), (22, .Dismiss, .Card(.DismissTurn { card: two, dismissed: false })), (21, .CreateTicket, .Card(.CreateTicket { card: one }))
+        (22, .Settle, .Agent(.Settle { card: two, settled: true, remove_worktree: false }))
+    ]
+    for (card, what, wanted) in sends {
+        let outs = r.picks(card, .Press { what })
+        assert outs.len() == 1 && outs[0] is .Do { command, .. } && command == wanted
+    }
+    // A second press while that is under way asks for nothing.
+    assert r.picks(22, .Press { what: .Settle }).is_empty() && r.picks(21, .Press { what: .CreateTicket }).is_empty()
+    r.ends(7, no())
+    assert r.picks(21, .Press { what: .CreateTicket }).len() == 1
+    assert r.picks(21, .Press { what: .Labels }) == [Out.Go(.Labels(one))] && r.picks(21, .Press { what: .LinkIssue }) == [Out.Go(.LinkIssue(one))] && r.picks(21, .Press { what: .Thread }) == [Out.Go(.Thread(one))]
+    assert r.picks(21, .Press { what: .CopyIssue }) == [Out.Copy { text: "HRB-1" }]
+    assert r.picks(21, .Press { what: .Issue }) == [Out.Browse { url: "https://linear.app/harbour/issue/HRB-1/x" }] && r.picks(22, .Press { what: .Issue }).is_empty()
+    assert r.picks(23, .Press { what: .CopyPull }) == [Out.Copy { text: pr(7).url }] && r.picks(23, .Press { what: .PullOnGitHub }) == [Out.Pull { url: pr(7).url, on: .GitHub }] && r.picks(22, .Press { what: .CopyPull }).is_empty()
+    // Only Rex takes an answer to its own.
+    assert r.picks(22, .Press { what: .Answer }) == [Out.Go(.App(two))]
+}
+
+test "a card goes to another board, and a column gets sessions and its usual colour, by the user's word alone" {
+    let r = rig(few())
+    let (card, away) = (id<base.of.Card>(21), id<base.of.Board>(9))
+    let outs = r.picks(21, .ToBoard { board: away.text() })
+    assert outs.len() == 1 && outs[0] is .Do { command: .Card(.MoveToBoard { card: moved, board: to, .. }), .. } && moved == card && to == away
+    // A board that is no id is nobody's.
+    assert r.picks(21, .ToBoard { board: "tulip" }).is_empty()
+    let column = id<base.of.Column>(11)
+    assert r.does(.Board(.Picked { id: column.text(), what: .Session { what: .T3 } })) == [Out.Go(.Session { column, what: .T3 })]
+    let paints = r.does(.Board(.Picked { id: column.text(), what: .Unpaint }))
+    assert paints.len() == 1 && paints[0] is .Do { .. }
+}
+
+/// The colours that were saved, for which column, and nothing else.
+priv fn colours_of(outs: Vec<Out>) -> str {
+    std.text.join([if one is .Do { command: .Board(.EditColumn { column, edit: .Color(to), .. }), .. } { "${column == id(11)} ${to ?? "none"}" } else { "something else" } for one in outs], "|")
+}
+
+test "a column gets any colour from the picker under its dot, saved at each choice, and its usual one back" {
+    let r = rig(few())
+    let todo = id<base.of.Column>(11).text()
+    r.click(r.s.board.colour_id(todo))
+    assert hands.says(r.w).contains("Color of To Do") && hands.says(r.w).contains("Hex color")
+    let edit: fn(mut Rig, kit.ColourIn) -> Vec<Out> = { mut r, what => let outs = r.does(.Colour(what.clone())); r.settle(); outs }
+    assert edit(mut r, .Hex { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "#12AB34" } }).is_empty()
+    // What is typed there is no colour yet.
+    assert r.s.board.cols[0].color.hex() != "#12AB34"
+    if r.s.paints is .Some(_) { r.s.paints = .Some(Painting { column: todo.clone(), custom: .None, picker: kit.ColourPicker.new(kit.parse_hex("#12AB34") ?? kit.white(1.0)) }) }
+    assert colours_of(edit(mut r, .Apply)) == "true #12AB34" && r.s.board.cols[0].color.hex() == "#12AB34"
+    r.settle()
+    assert hands.says(r.w).contains("Custom color")
+    // A drag shows its colour, and saves once it is let go.
+    assert edit(mut r, .Hue { h: 0.6, done: false }).is_empty() && edit(mut r, .Hue { h: 0.6, done: true }).len() == 1
+    assert colours_of(edit(mut r, .Reset)) == "true none"
+    let _ = r.does(.Shut)
+    r.settle()
+    assert !hands.says(r.w).contains("Color of To Do") && edit(mut r, .Reset).is_empty()
+}
+
+test "the picker of a column goes with the column, with the board and once the board is out of sight" {
+    let r = rig(few())
+    let open: fn(mut Rig) = { mut r =>
+        let _ = r.does(.Board(.Picked { id: id<base.of.Column>(11).text(), what: .Colours }))
+        r.settle()
+        assert r.s.paints is .Some(_) && r.s.layers.open.len() == 1
+    }
+    let shut: fn(Rig) -> bool = { r => r.s.paints is .None && r.s.layers.open.is_empty() }
+    open(mut r)
+    r.s.put_down(mut ui.Cmds.new<In>())
+    assert shut(r)
+    open(mut r)
+    r.p.board.columns[0].value.hidden = true
+    r.news()
+    assert shut(r)
+    r.p.board.columns[0].value.hidden = false
+    r.news()
+    open(mut r)
+    r.s.leave()
+    assert shut(r)
+}
+
+test "the button in a card's corner opens the menu of the columns, which moves the card" {
+    let r = rig(few())
+    let outs = r.does(.Board(.Moves { at: board.Slot { col: 0, ix: 0 } }))
+    assert outs.len() == 1 && outs[0] is .Menu { of: .Move(at), .. } && at == board.Slot { col: 0, ix: 0 }
+    assert r.s.menu<In>(.Move(board.Slot { col: 0, ix: 0 }), { move what => what }).lines().contains("Doing")
+}

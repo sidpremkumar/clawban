@@ -1,0 +1,181 @@
+/// Which lines of a diff the user writes about, and what they wrote that waits for the review.
+namespace screens.review
+
+/// Where the keyboard is in a file's diff. Shift moves `at` away from `from`.
+@derive(Copy, Eq) struct Cursor { file: u64, from: u64, at: u64 }
+
+/// `read` is what stood there: at another commit other lines can have these numbers.
+@derive(std.Json, Eq) struct Lines { path: str, side: data.DiffSide, first: u32, last: u32, read: str }
+
+/// A comment that goes out with the review.
+@derive(std.Json, Eq) struct Pending { on: Lines, text: str }
+
+/// "line 12", "lines 12–14"
+fn Lines.words(l: Lines) -> str { if l.first == l.last { "line ${l.last}" } else { "lines ${l.first}–${l.last}" } }
+
+fn Pending.comment(p: Pending) -> data.PullComment {
+    data.PullComment { by: "", path: .Some(p.on.path.clone()), side: p.on.side, line: .Some(p.on.last), start_line: if p.on.first == p.on.last { .None } else { .Some(p.on.first) }, text: p.text.clone() }
+}
+
+fn PullScreen.file_of(s: PullScreen, path: str) -> Option<u64> { if s.known is .Some(page) { page.files.view_of().find_index({ one => one.path == path }) } else { .None } }
+
+/// These lines as the page has them now, with their numbers. Nothing when there are none.
+fn PullScreen.reads_at(s: PullScreen, path: str, side: data.DiffSide, first: u32, last: u32) -> str {
+    let out = ""
+    let .Some(file) = s.file_of(path) else { return out }
+    for line in s.files.lines[file] { if line.place() is .Some((of, n)) && of == side && n >= first && n <= last { out.push("$n ${line.text}\n") } }
+    out
+}
+fn PullScreen.still_there(s: PullScreen, l: Lines) -> bool { s.reads_at(l.path, l.side, l.first, l.last) == l.read }
+
+/// Where the keyboard is. It is drawn there out of sight too.
+fn PullScreen.puts(mut s: PullScreen, on: Option<Cursor>) {
+    s.files.cursor = on
+    s.files.list.kept = if on is .Some(c) { s.files.spots.view_of().find_index({ one => one == Spot.Line { file: c.file, line: c.at } }) } else { .None }
+}
+
+/// The lines that are picked, for another reading of the page: their file, the lines from the first to the last, and whether the
+/// keyboard is on the last.
+fn PullScreen.holds(s: PullScreen) -> Option<(str, Vec<DiffLine>, bool)> {
+    let c = s.files.cursor?
+    let (first, last) = (std.num.min(c.from, c.at), std.num.max(c.from, c.at))
+    .Some((s.paths()[c.file].clone(), s.files.lines[c.file].slice(first, last + 1), c.at == last))
+}
+
+/// The keyboard stays on the line it was on where that still reads the same at the same number, and so do the lines that are picked with it. Else
+/// it is on none, as whoever reads on would write about something else.
+fn PullScreen.goes_back(mut s: PullScreen, held: Option<(str, Vec<DiffLine>, bool)>) {
+    s.puts(.None)
+    let .Some((path, was, at_last)) = held else { return }
+    let .Some(file) = s.file_of(path) else { return }
+    let on = was[if at_last { was.len() - 1 } else { 0 }].clone()
+    let .Some(at) = s.files.lines[file].view_of().find_index({ line => line == on }) else { return }
+    let first = if at_last { (at + 1).saturating_sub(was.len()) } else { at }
+    let is_same = s.files.lines[file].slice(first, std.num.min(first + was.len(), s.files.lines[file].len())) == was
+    s.puts(.Some(Cursor { file, from: if !is_same { at } else if at_last { first } else { at + was.len() - 1 }, at }))
+}
+
+/// The lines that are picked. They are on the side of the one that the keyboard is on.
+fn PullScreen.picked(s: PullScreen) -> Option<Lines> {
+    let c = s.files.cursor?
+    let (side, to) = s.files.lines[c.file][c.at].place()?
+    let (first, last) = (to, to)
+    for i in std.num.min(c.from, c.at)..std.num.max(c.from, c.at) + 1 {
+        if s.files.lines[c.file][i].place() is .Some((of, n)) && of == side { first = std.num.min(first, n); last = std.num.max(last, n) }
+    }
+    let path = s.paths()[c.file].clone()
+    let read = s.reads_at(path, side, first, last)
+    .Some(Lines { path, side, first, last, read })
+}
+
+/// Puts the keyboard on a line that can be written about. `more` keeps where the lines began, within one part of the diff: GitHub takes none
+/// that go over two.
+fn PullScreen.picks(mut s: PullScreen, file: u64, line: u64, more: bool, mut cmds: ui.Cmds<PageIn>) {
+    if file >= s.files.lines.len() || line >= s.files.lines[file].len() || s.files.lines[file][line].place().is_none() { return }
+    let from = line
+    if more && s.files.cursor is .Some(c) && c.file == file {
+        for i in std.num.min(c.from, line)..std.num.max(c.from, line) { if s.files.lines[file][i].kind is .Part { return } }
+        from = c.from
+    }
+    s.puts(.Some(Cursor { file, from, at: line }))
+    if s.files.spots.view_of().find_index({ one => one == Spot.Line { file, line } }) is .Some(row) { s.files.list.go_to(row) }
+    cmds.focus(s.line_id(file, line))
+}
+
+/// The arrows, Home and End. Up from the first line goes back to the file's header, and so does letting go.
+fn PullScreen.steps(mut s: PullScreen, by: Step, more: bool, mut cmds: ui.Cmds<PageIn>) {
+    let .Some(c) = s.files.cursor else { return }
+    let to: Option<u64> = .None
+    let n = s.files.lines[c.file].len()
+    let (from, down): (u64, bool) = match by { .Down => (c.at + 1, true), .First => (0, true), .Up => (c.at, false), .Last => (n, false) }
+    if down { for i in from..n { if s.files.lines[c.file][i].place().is_some() { to = .Some(i); break } } }
+    else { for i in 0..from { if s.files.lines[c.file][from - 1 - i].place().is_some() { to = .Some(from - 1 - i); break } } }
+    if to is .Some(line) { s.picks(c.file, line, more, mut cmds) } else if by is .Up && !more { s.lets_go(mut cmds) }
+}
+
+/// From a file's header into its lines.
+fn PullScreen.enters(mut s: PullScreen, file: u64, mut cmds: ui.Cmds<PageIn>) {
+    if file >= s.files.lines.len() || s.files.shut.contains(s.paths()[file]) { return }
+    if s.files.lines[file].view_of().find_index({ line => line.place().is_some() }) is .Some(line) { s.picks(file, line, false, mut cmds) }
+}
+
+fn PullScreen.lets_go(mut s: PullScreen, mut cmds: ui.Cmds<PageIn>) {
+    if s.files.cursor is .Some(c) { cmds.focus(s.head_id(c.file)) }
+    s.puts(.None)
+}
+
+/// Opens the box under the lines that are picked. What was typed for others stays in it.
+fn PullScreen.writes(mut s: PullScreen) {
+    let .Some(lines) = s.picked() else { return }
+    s.acts.lines = .Some(lines)
+    s.acts.sent.troubles.retain({ it => it.key != LINE })
+    s.acts.boxes[Field.Line.ix()].focus()
+    s.respot()
+    s.write()
+}
+
+/// Closes that box, and the keyboard goes back to the lines. The words come again with the next ones.
+fn PullScreen.stops_writing(mut s: PullScreen, mut cmds: ui.Cmds<PageIn>) {
+    s.acts.lines = .None
+    s.respot()
+    if s.files.cursor is .Some(c) { cmds.focus(s.line_id(c.file, c.at)) }
+}
+
+/// What is in that box, if it can go out: not while it is on its way, and not about lines that are others by now.
+fn PullScreen.line_comment(mut s: PullScreen) -> Option<Pending> {
+    let text: str = s.acts.words(LINE).trim().clone()
+    let on = s.acts.lines.clone()?
+    if text == "" || s.acts.sent.is_busy(LINE) { return .None }
+    if !s.still_there(on) {
+        s.acts.sent.fails(LINE, "These lines have changed since you picked them. Cancel, and pick them again: your words stay.")
+        return .None
+    }
+    .Some(Pending { on, text })
+}
+
+/// Keeps it for the review.
+fn PullScreen.waits(mut s: PullScreen, mut cmds: ui.Cmds<PageIn>) {
+    let .Some(one) = s.line_comment() else { return }
+    s.acts.pending.push(one)
+    s.acts.sent.typed.retain({ t => t.key != LINE })
+    s.stops_writing(mut cmds)
+    s.write()
+}
+
+/// Nobody approves their own.
+fn PullScreen.verdicts(s: PullScreen) -> Vec<(data.PullVerdict, str)> {
+    if s.known is .Some(page) && page.pull.mine { [(.Comment, "Comment")] } else { [(.Comment, "Comment"), (.Approve, "Approve"), (.RequestChanges, "Request Changes")] }
+}
+
+/// GitHub takes an approval without a word, but nothing else.
+fn PullScreen.can_review(s: PullScreen) -> bool { s.acts.verdict is .Approve || !s.acts.pending.is_empty() || !s.acts.words(REVIEW).trim_view().is_empty() }
+
+fn PullScreen.reviews(mut s: PullScreen) {
+    let .Some(page) = s.known.clone() else { return }
+    if !s.can_review() || s.acts.sent.is_busy(REVIEW) || !s.verdicts().any({ one => one.0 == s.acts.verdict }) { return }
+    if s.acts.pending.any({ one => !s.still_there(one.on) }) { return s.acts.sent.fails(REVIEW, "The lines of a pending comment have changed since. Remove it, and write it again where it belongs.") }
+    let head = page.pull.head.clone() ?? ""
+    if head != s.acts.seen {
+        s.acts.seen = head
+        return s.acts.sent.fails(REVIEW, "There are other commits since you opened this. Look at them, and send it again.")
+    }
+    s.acts.going = s.acts.pending.clone()
+    let says = match s.acts.verdict { .Approve => "Approved.", .RequestChanges => "Requested changes.", .Comment => "Review posted." }
+    s.asks(REVIEW, .Review { head, verdict: s.acts.verdict, text: s.acts.words(REVIEW).trim().clone(), comments: [one.comment() for one in s.acts.pending] }, says)
+}
+
+/// It is on GitHub. One that was written meanwhile waits for the next.
+fn PullScreen.reviewed(mut s: PullScreen) {
+    let going = std.mem.replace(mut s.acts.going, [])
+    s.acts.pending.retain({ one => !going.contains(one) })
+    s.acts.verdict = .Comment
+    if s.acts.pending.is_empty() && s.acts.words(REVIEW) == "" { s.acts.is_open = false }
+    s.respot()
+}
+
+fn PullScreen.line_id(s: PullScreen, file: u64, line: u64) -> ui.Id { s.diffs_id().child("rows").child("strip").child(s.line_key(file, line)).child("line").child("press") }
+/// By its number and not its place, so that the keyboard finds it when the lines before it are others.
+fn PullScreen.line_key(s: PullScreen, file: u64, line: u64) -> str {
+    if s.known is .Some(page) && s.files.lines[file][line].place() is .Some((side, n)) { "line-${if side is .Left { "old" } else { "new" }}-$n-${page.files[file].path}" } else { "part-$file-$line" }
+}
+fn PullScreen.review_id(s: PullScreen) -> ui.Id { s.at.child("head").child("strip").child("review").child("press") }

@@ -1,0 +1,75 @@
+/// Listening to Rex, so that nobody has to ask how a program ended after its pane has closed.
+namespace rex
+
+/// How long it waits before it listens again after Rex ended the stream: twice as long after each that told nothing.
+const AGAIN_MS: u64 = 1_000
+const AGAIN_AT_MOST_MS: u64 = 30_000
+
+/// The one stream of events, kept by whoever listens, who has to `rest`: a program runs for it.
+@derive(Copy) pub struct Ear {
+    priv program: Option<u64> = .None
+    /// On the clock.
+    priv again_at: u64 = 0
+    priv pause_ms: u64 = AGAIN_MS
+}
+
+pub fn Ear.new() -> Ear { Ear {} }
+
+/// What came. `trouble` says why Rex can't be heard now, once for each try. With `missed` it has just begun to listen, or begun again: what happened before is only known from a look.
+@derive(Eq) pub struct Heard { pub events: Vec<Event> = [], pub missed: bool = false, pub trouble: Option<outside.Failed> = .None }
+
+/// Waits up to `wait_ms` for the next event. How a program ended is known to [[look]] before this returns.
+pub fn Ear.hear(mut ear: Ear, state: Shared<std.sync.Mutex<Known>>, wait_ms: u64) -> Heard needs { outside.Programs, std.sys.Clock } {
+    let heard = Heard {}
+    if ear.program.is_none() {
+        let now = std.sys.Clock.now()
+        if now < ear.again_at {
+            std.sys.Clock.sleep(std.time.Duration { ns: std.num.min<u64>(wait_ms * MS, ear.again_at - now).to_i64() })
+            return heard
+        }
+        let run = outside.Run { tool: "rex", args: ["--autostart=false", "events", "--all", "--json"], reads: true }
+        ear.program = .Some(outside.Programs.follow(run) catch { e => { ear.pause(); return Heard { trouble: .Some(e) } } })
+        return Heard { missed: true }
+    }
+    let .Some(program) = ear.program else { return heard }
+    let line = outside.Programs.next_line(program, wait_ms) catch { e => {
+        outside.Programs.stop(program)
+        ear.pause()
+        return Heard { trouble: .Some(e) }
+    } }
+    let .Some(text) = line else { return heard }
+    ear.pause_ms = AGAIN_MS
+    if Event.parse(text) is .Some(event) {
+        if event is .Ended { block, code } { let _ = note_end(state, block, End { code, at: base.Moment.at(std.sys.Clock.wall()) }) }
+        heard.events.push(event)
+    }
+    heard
+}
+
+priv fn Ear.pause(mut ear: Ear) needs { std.sys.Clock } {
+    ear.program = .None
+    ear.again_at = std.sys.Clock.now() + ear.pause_ms * MS
+    ear.pause_ms = std.num.min<u64>(ear.pause_ms * 2, AGAIN_AT_MOST_MS)
+}
+
+/// `state` is the one that [[Rex]] has, so that it knows how a program ended. The lock isn't held while it waits: there is one listener.
+pub layer Stirring(state: Shared<std.sync.Mutex<Known>>, ear: Shared<std.sync.Mutex<Ear>>): outside.RexStirs needs { outside.Programs, std.sys.Clock } {
+    fn next(wait_ms: u64) -> outside.Stirs fails { outside.Failed } {
+        let until = std.sys.Clock.now() + wait_ms * MS
+        let heard = Heard {}
+        // Rex also tells what is nobody's business here, such as each new title, and an agent at work has many.
+        loop {
+            let now = std.sys.Clock.now()
+            let left_ms = if until > now { (until - now) / MS } else { 0 }
+            let own: Ear = Shared.with_mutex(ear) { mut e => e }
+            heard = own.hear(state, left_ms)
+            Shared.with_mutex(ear) { mut e => e = own }
+            if heard.trouble.clone() is .Some(why) { fail why }
+            // Whoever waits says each time anew whether it is to begin again.
+            if heard.missed || !heard.events.is_empty() || own.program.is_none() || left_ms == 0 { break }
+        }
+        outside.Stirs { missed: heard.missed, all: [match event { .Ended { block, .. } => outside.Stir { block: block.clone(), closed: false }, .Closed { block } => outside.Stir { block: block.clone(), closed: true } } for event in heard.events] }
+    }
+    /// Ends the stream.
+    fn rest() { if (Shared.with_mutex(ear) { mut e => std.mem.replace(mut e, Ear {}).program }) is .Some(program) { outside.Programs.stop(program) } }
+}

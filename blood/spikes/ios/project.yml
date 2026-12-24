@@ -1,0 +1,97 @@
+# The trial's own Xcode project. `scripts/build-lib.sh` runs first: it makes build/BloodSpikeKit.xcframework and
+# build/blood-ui, a link to the released `ui` package in Blood's cache.
+name: BloodSpike
+options:
+  bundleIdPrefix: com.sidpremkumar.clawban.ios.bloodspike
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CLANG_ENABLE_OBJC_ARC: YES
+    GCC_WARN_UNUSED_PARAMETER: YES
+    TARGETED_DEVICE_FAMILY: "1"
+    ARCHS: arm64
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    HEADER_SEARCH_PATHS: ["$(SRCROOT)/build/blood-ui", "$(SRCROOT)/build/include"]
+    # Nothing here is ever signed.
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGN_IDENTITY: ""
+    DEVELOPMENT_TEAM: ""
+targetTemplates:
+  App:
+    type: application
+    platform: iOS
+    dependencies:
+      - framework: build/BloodSpikeKit.xcframework
+        embed: false
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: CoreText.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreVideo.framework
+      - sdk: IOSurface.framework
+      - sdk: ImageIO.framework
+      - sdk: UniformTypeIdentifiers.framework
+    info:
+      path: build/${target_name}-Info.plist
+      properties:
+        CFBundleDisplayName: ${target_name}
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        CADisableMinimumFrameDurationOnPhone: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Main
+                UISceneDelegateClassName: SceneDelegate
+targets:
+  BloodSpike:
+    templates: [App]
+    sources: [app]
+    dependencies:
+      - sdk: WebKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios.bloodspike
+  # The same board in Blood's own view controller, unchanged, to see what it does by itself.
+  BloodSpikeStock:
+    templates: [App]
+    sources:
+      - app/main.m
+      - app/PublicWaits.c
+      - app/PrivacyInfo.xcprivacy
+      - path: build/blood-ui/ios/BloodViewController.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios.bloodspike.stock
+        GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "SPIKE_STOCK=1"]
+  BloodSpikeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [uitests]
+    dependencies:
+      - target: BloodSpike
+      - target: BloodSpikeStock
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios.bloodspike.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: BloodSpike
+schemes:
+  BloodSpike:
+    build:
+      targets:
+        BloodSpike: all
+        BloodSpikeStock: [test]
+        BloodSpikeUITests: [test]
+    test:
+      targets: [BloodSpikeUITests]
+    archive:
+      config: Release

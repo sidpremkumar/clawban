@@ -1,0 +1,387 @@
+/// Looking after the coordinators, on a clock that jumps. The board `Work` has the captain `cap` and the minion `min`.
+namespace crew
+
+/// What happens in between.
+enum Step { Shows(bool), Fails(Vec<(str, outside.Fault)>), Writes(str), Threads(Vec<data.Agent>), Says(data.ChatPage), Fills(str, u64), Boards(data.Workspace) }
+
+struct House {
+    boards: data.Workspace, shown: bool = true, ends_s: i64 = 3600
+    /// By the second, in order.
+    later: Vec<(i64, Step)> = []
+    /// How a call ends whose line begins like that.
+    fails: Vec<(str, outside.Fault)> = []
+    /// What was done, a line each that begins with the second.
+    did: Vec<str> = []
+    told: Vec<str> = [], prompt: str = "Do it."
+    saw: Vec<(i64, Vec<Found>)> = []
+    events: u64 = 0, wakes: u64 = 0, reads: u64 = 0
+}
+
+layer FakeKeeps(house: Shared<std.sync.Mutex<House>>): Keeps needs { std.sys.Clock } {
+    fn shown() -> Option<base.Id<base.of.Board>> { Shared.with_mutex(house) { mut h => if h.shown { .Some(id_of<base.of.Board>(1)) } else { .None } } }
+    fn rename(who: Sitter, title: str) fails { outside.Failed } { did(house, who, "rename", title)? }
+    fn prompt(who: Sitter) -> str { Shared.with_mutex(house) { mut h => h.prompt.clone() } }
+    fn restart(who: Sitter) fails { outside.Failed } { did(house, who, "restart", "")? }
+    fn tell(who: Sitter, text: str) fails { outside.Failed } {
+        Shared.with_mutex(house) { mut h => h.told.push(text.clone()) }
+        did(house, who, "tell", if text == RESTARTED { "restarted" } else { "all" })?
+    }
+    fn let_go(who: Sitter) fails { outside.Failed } { did(house, who, "let go", "")? }
+    fn saw(all: Vec<Found>) {
+        let now: i64 = moment().ms / 1000
+        Shared.with_mutex(house) { mut h => h.saw.push((now, all.clone())) }
+    }
+}
+
+priv fn did(house: Shared<std.sync.Mutex<House>>, who: Sitter, what: str, more: str) needs { std.sys.Clock } fails { outside.Failed } {
+    let now: i64 = moment().ms / 1000
+    // Refuses whoever doesn't sit there, as the engine does.
+    Shared.with_mutex(house) { mut h =>
+        let line: str = "$what ${who.thread.text}${if more.is_empty() { "" } else { " $more" }}"
+        h.did.push("$now $line")
+        let sits: Option<data.Coordinator> = sitting(h.boards.boards[0].value, missions_for(h.boards, who.board, who.seat), who.seat)
+        let is_its: bool = if sits is .Some(one) { one.thread_id == who.thread } else { false }
+        if !is_its { fail outside.Failed { fault: .NotFound, why: "Somebody else has that seat." } }
+        for (start, fault) in h.fails { if line.starts_with(start) { fail outside.Failed { fault, why: "No." } } }
+    }
+}
+
+/// Carries out the two reports as `rules` does, sleeps, and lets things happen.
+layer FakeEngine(house: Shared<std.sync.Mutex<House>>, known: Shared<std.sync.Mutex<outside.Known>>): data.Engine, data.Boards needs { std.sys.Clock } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let now: i64 = moment().ms / 1000
+        Shared.with_mutex(house) { mut h =>
+            if ask.command is .Noticed(.Instructed { seat, thread, version, .. }) {
+                h.did.push("$now knows ${thread.text}")
+                if (h.fails.any { one => one.0 == "knows" }) { fail data.Refused { why: "No." } }
+                let kept: Option<json.Kept<data.Coordinator>> = if seat == .Captain { h.boards.boards[0].value.captain.clone() } else { h.boards.boards[0].value.minion.clone() }
+                if kept is .Some(one) {
+                    one.value.instructions_version = .Some(version)
+                    if seat == .Captain { h.boards.boards[0].value.captain = .Some(one) } else { h.boards.boards[0].value.minion = .Some(one) }
+                }
+            }
+            if ask.command is .Noticed(.Crew { seat: .MissionMate(_), now: one, was: .None, .. }) && one.settled == .Some(true) { h.did.push("$now left ${one.thread_id.text}") }
+            h.events += 1
+        }
+        data.Answer { made: [], notes: [] }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        fail data.Refused { why: "It looks at them where all do." }
+    }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(house) { mut h => h.reads += 1; h.boards.clone() }
+        .Some(Shared.new(all))
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        let now: i64 = moment().ms
+        let sleeps: i64 = Shared.with_mutex(house) { mut h =>
+            let end: i64 = if h.later.get_view(0) is .Some(next) { std.num.min<i64>(next.0, h.ends_s) } else { h.ends_s }
+            if h.events > after { 0 } else { std.num.max<i64>(std.num.min<i64>(end * 1000 - now, wait_ms.to_i64()), 0) }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: sleeps * 1_000_000 })
+        let then: i64 = moment().ms
+        let written: Vec<base.TextId<base.of.Thread>> = []
+        loop {
+            let due: Option<(i64, Step)> = Shared.with_mutex(house) { mut h =>
+                let is_time: bool = if h.later.get_view(0) is .Some(next) { next.0 * 1000 <= then } else { false }
+                if is_time { h.later.try_remove(0) } else { .None }
+            }
+            let .Some((_, step)) = due else { break }
+            match step {
+                .Shows(on) => Shared.with_mutex(house) { mut h => h.shown = on; h.events += 1 }
+                .Boards(all) => Shared.with_mutex(house) { mut h => h.boards = all.clone(); h.events += 1 }
+                .Fails(all) => Shared.with_mutex(house) { mut h => h.fails = all.clone() }
+                .Writes(thread) => { written.push(base.TextId<base.of.Thread> { text: thread.clone() }) }
+                .Threads(all) => Shared.with_mutex(known) { mut k => k.agents = all.clone() }
+                .Says(page) => Shared.with_mutex(known) { mut k => k.chats = [page.clone()] }
+                .Fills(thread, tokens) => Shared.with_mutex(known) { mut k => if tokens == 0 { k.filled = Map.new() } else { let _ = k.filled.put(thread.clone(), size(tokens)) } }
+            }
+        }
+        // The first time T3 doesn't know since when.
+        if !engine.is_empty() {
+            Shared.with_mutex(known) { mut k =>
+                if k.news.is_empty() && k.asked.contains("agents.news ") { k.news = [outside.AgentNews { stamp: "s", threads: .Some([]) }] }
+                if !k.news.is_empty() && !written.is_empty() { k.news = [outside.AgentNews { stamp: "s", threads: .Some(written.clone()) }] }
+            }
+        }
+        Shared.with_mutex(house) { mut h =>
+            if then >= h.ends_s * 1000 { fail data.Gone { may_have_acted: false } }
+            if !engine.is_empty() { h.wakes += 1 }
+            data.News { engine: "e", last: h.events, events: if h.events > after { [.Changed(.Boards)] } else { [] } }
+        }
+    }
+}
+
+struct Evening { house: House, asked: Vec<str>, restarts: Map<str, data.Restarted> }
+
+fn Evening.count(e: Evening, start: str) -> u64 { e.asked.count { line => line.starts_with(start) } }
+
+/// Runs until the engine is gone, as build 100 of the app.
+priv fn live(move house: House, move known: outside.Known, move sessions: Sessions) -> Evening needs { std.sys.Clock } {
+    let there: Shared<std.sync.Mutex<House>> = Shared.new_mutex<House>(move house)
+    defer Shared.release_mutex<House>(move there)
+    let outer: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move outer)
+    let file: Shared<std.sync.Mutex<Sessions>> = Shared.new_mutex<Sessions>(move sessions)
+    defer Shared.release_mutex<Sessions>(move file)
+    provide { FakeKeeps(there), FakeEngine(there, outer), outside.FakeAgents(outer), FakeRestarts(file) } {
+        let u: Upkeep = Upkeep.new("100")
+        let _ = (try u.run()).is_err()
+    }
+    Evening {
+        house: Shared.with_mutex(there) { mut h => h.clone() }, asked: Shared.with_mutex(outer) { mut k => k.asked.clone() }
+        restarts: Shared.with_mutex(file) { mut s => s.restarts.clone() }
+    }
+}
+
+priv fn by_key<T: Clone>(all: Vec<(str, T)>) -> Map<str, T> {
+    let out: Map<str, T> = Map.new()
+    for (key, one) in all { let _ = out.put(key.clone(), one.clone()) }
+    out
+}
+priv fn size(tokens: u64) -> data.Filled { data.Filled { tokens, limit: 200_000, exact: true } }
+priv fn thread(id: str, status: data.AgentStatus) -> data.Agent {
+    data.Agent { started_at: NOW, status, thread_id: base.TextId<base.of.Thread> { text: id.clone() }, thread_title: .Some("$CAPTAIN_MARK: Work") }
+}
+priv fn both() -> Vec<data.Agent> { [thread("cap", .Idle), thread("min", .Idle)] }
+priv fn knows(id: str, version: Option<u32>) -> Option<json.Kept<data.Coordinator>> {
+    .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: id.clone() }, instructions_version: version }))
+}
+priv fn crewed(captain: Option<u32>, minion: Option<u32>) -> data.Workspace {
+    let w: data.Workspace = world(false)
+    w.cards = []
+    w.boards[0].value.captain = knows("cap", captain)
+    w.boards[0].value.minion = knows("min", minion)
+    w
+}
+priv fn sits_in_rex() -> Option<json.Kept<data.Coordinator>> {
+    .Some(json.keep(data.Coordinator { runtime: .Some(.Rex), started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "rex:block:1" } }))
+}
+priv fn is_idle(id: str, filled: Option<data.Filled>) -> Found { Found { thread: base.TextId<base.of.Thread> { text: id.clone() }, filled, status: .Some(.Idle) } }
+/// Both know all, and their sessions have the tools of this build.
+priv fn at_rest() -> data.Workspace { crewed(.Some(data.INSTRUCTIONS), .Some(data.INSTRUCTIONS)) }
+priv fn current() -> Sessions {
+    let known: data.Restarted = data.Restarted { build: .Some("100") }
+    Sessions { restarts: by_key([("cap", known.clone()), ("min", known.clone()), ("mm", known.clone())]) }
+}
+priv fn chat_of(id: str, status: data.AgentStatus, text: str, at_s: i64) -> data.ChatPage {
+    data.ChatPage {
+        items: [data.ChatItem { at: .Some(base.Moment { ms: at_s * 1000 }), by: .Agent, id: "1", text: text.clone() }]
+        thread: data.Thread { id: base.TextId<base.of.Thread> { text: id.clone() }, runtime: .T3, status, title: "" }
+    }
+}
+priv const LOST: str = "MCP server \"clawban\" timed out"
+
+test "the coordinators of the board that the user opens get a new session once, then hear what changed" {
+    let told: Vec<str> = ["restart cap", "tell cap all", "knows cap", "restart min", "tell min all", "knows min"]
+    let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(3)), shown: false, later: [(100, .Shows(true)), (200, .Shows(false)), (300, .Shows(true))] }, outside.Known { agents: both() }, Sessions {}) }
+    std.test.assert_eq("what it did", e.house.did, ["100 $line" for line in told])
+    assert e.restarts.lookup("cap") == .Some(data.Restarted { build: .Some("100"), last: .Some(base.Moment { ms: 100_000 }) })
+    // One at work isn't cut off, and hears it once it is done, also when the user looks elsewhere by then.
+    let busy: Vec<data.Agent> = [thread("cap", .Running), thread("min", .Idle)]
+    let later: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(data.INSTRUCTIONS)), later: [(50, .Shows(false)), (100, .Threads(both()))] }, outside.Known { agents: busy }, Sessions {}) }
+    std.test.assert_eq("what it did", later.house.did, ["0 restart min", "120 restart cap", "120 tell cap all", "120 knows cap"])
+    // A completed board hears nothing.
+    let w: data.Workspace = crewed(.None, .None)
+    w.boards[0].value.completed_at = .Some(NOW)
+    assert (provide { std.sys.Clock.Test } { live(House { boards: w }, outside.Known { agents: both() }, Sessions {}) }).house.did.is_empty()
+}
+
+test "one version below, a coordinator hears all of its instructions, and at the version or above nothing" {
+    let begins: str = "have changed. These are all of them, and they replace what you were told when you started. Your work goes on from where it is: don't start anything over."
+    for (known, tells) in [(Option<u32>.None, true), (.Some(data.INSTRUCTIONS - 1), true), (.Some(data.INSTRUCTIONS), false), (.Some(data.INSTRUCTIONS + 1), false)] {
+        let w: data.Workspace = crewed(known, known)
+        w.missions.insert(w.boards[0].value.id.text(), [json.keep(data.Mission { goal: "Sow", id: id_of<base.of.Mission>(7), phase: .Build, title: "Sow", mate: knows("mm", known) })])
+        let agents: Vec<data.Agent> = [thread("cap", .Idle), thread("min", .Idle), thread("mm", .Idle)]
+        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: w.clone(), ends_s: 50 }, outside.Known { agents: agents.clone() }, current()) }
+        let wanted: Vec<str> = if tells { ["[Clawban] Your instructions as this $who $begins\n\nDo it.\n\nReply in one line to confirm." for who in ["board's captain", "board's minion", "mission's mate"]] } else { [] }
+        assert e.house.told == wanted
+        // Without a prompt nothing is told, nor noted as told.
+        assert (provide { std.sys.Clock.Test } { live(House { boards: w, ends_s: 50, prompt: " " }, outside.Known { agents }, current()) }).house.did.is_empty()
+    }
+}
+
+test "a message that may have arrived counts as told, and only a sure failure is tried again" {
+    let tells: Vec<(outside.Fault, Vec<str>)> = [
+        (.TimedOut, ["0 tell cap all", "0 knows cap"]), (.Unreachable, ["0 tell cap all", "300 tell cap all", "600 tell cap all"])
+        (.DryRun, ["0 tell cap all"]), (.Busy { until: .None }, ["$i tell cap all" for i in [0u64, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600]]), (.NotReady, ["$i tell cap all" for i in [0u64, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600]])
+    ]
+    for (fault, did) in tells {
+        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(data.INSTRUCTIONS)), ends_s: 650, fails: [("tell", fault)] }, outside.Known { agents: both() }, current()) }
+        std.test.assert_eq("what it did", e.house.did, did)
+    }
+    // Nor is it told twice when the engine doesn't take the note.
+    let unnoted: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .Some(data.INSTRUCTIONS)), ends_s: 650, fails: [("knows", .Refused)] }, outside.Known { agents: both() }, current()) }
+    std.test.assert_eq("what it did", unnoted.house.did, ["0 tell cap all", "0 knows cap"])
+    // Each thing that failed is held for itself.
+    let both_fail: House = House { boards: crewed(.None, .Some(data.INSTRUCTIONS)), ends_s: 350, fails: [("restart", .Unreachable), ("tell", .Unreachable)] }
+    let two: Evening = provide { std.sys.Clock.Test } { live(both_fail, outside.Known { agents: [thread("cap", .Idle)] }, Sessions {}) }
+    std.test.assert_eq("what it did", two.house.did, ["0 restart cap", "0 tell cap all", "300 restart cap", "300 tell cap all"])
+    // What was tried goes with the board: once that is opened again, nothing holds.
+    let (old, done): (data.Workspace, data.Workspace) = (crewed(.None, .Some(data.INSTRUCTIONS)), crewed(.None, .Some(data.INSTRUCTIONS)))
+    done.boards[0].value.completed_at = .Some(NOW)
+    let house: House = House { boards: old.clone(), ends_s: 200, later: [(100, .Boards(done)), (130, .Boards(old))], fails: [("tell", .Unreachable)] }
+    let e: Evening = provide { std.sys.Clock.Test } { live(house, outside.Known { agents: both() }, current()) }
+    std.test.assert_eq("what it did", e.house.did, ["0 tell cap all", "130 tell cap all"])
+}
+
+test "a captain's thread gets its mark and keeps its name, and nobody fights over it" {
+    let titles: Vec<(str, Option<str>)> = [
+        ("Platform", .Some("[⚓ captain]: Platform")), ("[🦞 Work] 👑 Platform", .Some("[⚓ captain]: Platform")), ("[⚓ mate]: Old", .Some("[⚓ captain]: Old"))
+        (" ", .Some("[⚓ captain]: Work")), ("[🦞 Work] # Eng", .Some("[⚓ captain]: Eng")), ("[⚓ captain]: Eng", .None)
+    ]
+    for (title, marked) in titles { assert captains_title(title, "Work") == marked }
+    let plain: Vec<data.Agent> = [data.Agent { thread_title: .Some("Platform"), ..thread("cap", .Running) }, data.Agent { thread_title: .Some("Mine"), ..thread("min", .Idle) }]
+    // T3 undoes it each time, on a board that nobody sees.
+    let later: Vec<(i64, Step)> = [(i * 50, Step.Writes("cap")) for i in 1..20i64]
+    let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false, ends_s: 1000, later }, outside.Known { agents: plain }, current()) }
+    std.test.assert_eq("what it did", e.house.did, ["0 rename cap [⚓ captain]: Platform", "600 rename cap [⚓ captain]: Platform"])
+    let unknown: Vec<data.Agent> = [data.Agent { thread_title: .None, ..thread("cap", .Idle) }]
+    assert (provide { std.sys.Clock.Test } { live(House { boards: at_rest() }, outside.Known { agents: unknown }, current()) }).house.did.is_empty()
+}
+
+test "a session that lost its tools is started anew and told, but not in the middle of something" {
+    let later: Vec<(i64, Step)> = [(70, .Says(chat_of("cap", .Running, LOST, 70))), (70, .Writes("cap")), (200, .Says(chat_of("cap", .Idle, LOST, 70))), (300, .Writes("cap"))]
+    let known: outside.Known = outside.Known { agents: both(), chats: [chat_of("cap", .Idle, "Fine", 0)] }
+    let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false, later: later.clone() }, known, current()) }
+    std.test.assert_eq("what it did", e.house.did, ["240 restart cap", "240 tell cap restarted"])
+    assert e.restarts.lookup("cap") == .Some(recovered(data.Restarted { build: .Some("100") }, base.Moment { ms: 240_000 }))
+    // While nobody knows what was restarted, nothing is, and nothing is put down as if it were.
+    let unread: Evening = provide { std.sys.Clock.Test } { live(House { boards: crewed(.None, .None), later }, outside.Known { agents: both(), chats: [chat_of("cap", .Idle, LOST, 0)] }, Sessions { unread: true }) }
+    assert !(unread.house.did.any { line => line.contains("restart") }) && unread.restarts.is_empty()
+    // One that didn't work isn't put down either.
+    let failed: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), ends_s: 400, fails: [("restart", .Unreachable)] }, outside.Known { agents: both(), chats: [chat_of("cap", .Idle, LOST, 0)] }, current()) }
+    std.test.assert_eq("what it did", failed.house.did, ["0 restart cap", "300 restart cap"])
+    assert failed.restarts.lookup("cap") == current().restarts.lookup("cap")
+}
+
+/// From when on each of them is said to be gone.
+priv fn gone_since(e: Evening) -> Vec<(i64, str)> {
+    let out: Vec<(i64, str)> = []
+    for (at, all) in e.house.saw { for one in all { if one.status == .Some(.Missing) && !(out.any { o => o.1 == one.thread.text }) { out.push((at, one.thread.text.clone())) } } }
+    out
+}
+
+test "a thread is gone once T3 said so twice, later when it knows none of them, and nobody new is started" {
+    let alone: data.Workspace = at_rest()
+    alone.boards[0].value.minion = .None
+    // One is added while T3 knows none: it has five minutes of its own.
+    let joined: Vec<(i64, Step)> = [(200, .Boards(at_rest()))]
+    let cases: Vec<(data.Workspace, Vec<data.Agent>, Vec<(i64, Step)>, Vec<(i64, str)>)> = [
+        (at_rest(), [thread("cap", .Idle)], [], [(60, "min")]), (at_rest(), [], [], [(360, "cap"), (360, "min")]), (alone.clone(), [], [], [(360, "cap")])
+        (alone.clone(), [], joined, [(360, "cap"), (600, "min")]), (at_rest(), [], [(290, .Threads(both()))], [])
+        (at_rest(), both(), [], [])
+    ]
+    // They were measured before, which must not make the first look count.
+    for (boards, agents, later, gone) in cases {
+        let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: boards.clone(), later: later.clone() }, outside.Known { filled: by_key([("cap", size(9)), ("min", size(9))]), agents: agents.clone() }, Sessions {}) }
+        std.test.assert_eq("gone", gone_since(e), gone)
+        assert !(e.asked.any { line => line.starts_with("agents.start") }) && (!agents.is_empty() || gone.is_empty() || e.house.did.is_empty())
+    }
+    // One that can't be read isn't gone, and one that is there again isn't any more.
+    let unread: Vec<(str, outside.Failed)> = [("agents.sees min", outside.Failed { fault: .Unreadable, why: "No." })]
+    assert gone_since(provide { std.sys.Clock.Test } { live(House { boards: at_rest() }, outside.Known { agents: both(), fails: unread }, current()) }).is_empty()
+    let back: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later: [(100, .Threads(both()))] }, outside.Known { agents: [thread("cap", .Idle)] }, current()) }
+    assert gone_since(back) == [(60, "min")] && back.house.saw.len() == 3 && back.house.saw[1].1[1].status == .Some(.Missing)
+    assert back.house.saw[2] == (120, [is_idle("cap", .None), is_idle("min", .None)])
+}
+
+test "how a coordinator's thread is, and whether it asks the user, is said when it changes" {
+    let asks: data.Agent = thread("cap", .Waiting)
+    asks.waiting_request = .Some("Which?")
+    let later: Vec<(i64, Step)> = [(100, .Threads([thread("cap", .Running), thread("min", .Idle)])), (200, .Threads([asks, thread("min", .Idle)])), (300, .Threads([thread("min", .Idle)]))]
+    let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later }, outside.Known { agents: both() }, current()) }
+    let told: Vec<(i64, Option<data.AgentStatus>, bool)> = [(one.0, one.1[0].status, one.1[0].needs_user) for one in e.house.saw]
+    assert told == [(0i64, .Some(.Idle), false), (120, .Some(.Running), false), (240, .Some(.Waiting), true), (360, .Some(.Missing), false)]
+}
+
+test "a session is measured while the user sees its board, and only after news of it" {
+    let later: Vec<(i64, Step)> = [
+        (100, .Fills("cap", 150_000)), (200, .Writes("cap")), (290, .Fills("cap", 160_000)), (300, .Writes("min")), (400, .Shows(false)), (410, .Writes("cap")), (900, .Shows(true))
+        // It can't be measured any more, and keeps its last count.
+        (1000, .Fills("cap", 0)), (1010, .Writes("cap"))
+    ]
+    let known: outside.Known = outside.Known { agents: both(), filled: by_key([("cap", size(9))]) }
+    let e: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), later }, known, current()) }
+    assert [one.1.clone() for one in e.house.saw] == [[is_idle("cap", .Some(size(tokens))), is_idle("min", .None)] for tokens in [9u64, 150_000, 160_000]]
+    assert e.count("agents.filled") == 5 && e.house.saw[2].0 == 900
+}
+
+test "the mate of a finished mission goes after ten minutes, once it is done, and no other" {
+    let w: data.Workspace = at_rest()
+    w.boards[0].value.completed_at = .Some(NOW)
+    let over: data.Mission = data.Mission { goal: "Sow", id: id_of<base.of.Mission>(7), phase: .Done, title: "Sow", mate: knows("mm", .None), updated_at: base.Moment { ms: 0 } }
+    let gone: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "old" } }
+    let others: Vec<data.Mission> = [data.Mission { id: id_of<base.of.Mission>(8), phase: .Build, mate: knows("open", .None), ..over.clone() }, data.Mission { id: id_of<base.of.Mission>(9), mate: .Some(json.keep(gone)), ..over.clone() }]
+    let all: Vec<json.Kept<data.Mission>> = [json.keep(one.clone()) for one in others]
+    let cases: Vec<(Option<outside.Fault>, Vec<str>)> = [
+        (.None, ["600 let go mm", "600 left mm"]), (.Some(.Busy { until: .None }), ["600 let go mm", "660 let go mm", "720 let go mm"]), (.Some(.DryRun), ["600 let go mm"])
+        (.Some(.TimedOut), ["600 let go mm", "900 let go mm"])
+    ]
+    for (fault, did) in cases {
+        all = [json.keep(one.clone()) for one in others]
+        all.push(json.keep(over.clone()))
+        w.missions = by_key([(w.boards[0].value.id.text(), all.clone())])
+        let ends_s: i64 = if fault == .Some(.TimedOut) { 1000 } else { 750 }
+        assert (provide { std.sys.Clock.Test } { live(House { boards: w.clone(), shown: false, ends_s, fails: if fault is .Some(one) { [("let go", one)] } else { [] } }, outside.Known {}, current()) }).house.did == did
+    }
+    // A thread that has a card or another seat as well isn't settled.
+    let on_card: data.Workspace = w.clone()
+    let card: data.Card = a_card("Do it", "")
+    card.agent = .Some(json.keep(thread("mm", .Idle)))
+    on_card.cards = [json.keep(card)]
+    let seated: data.Workspace = w.clone()
+    seated.boards[0].value.completed_at = .None
+    seated.boards[0].value.captain = knows("mm", .Some(data.INSTRUCTIONS))
+    for boards in [on_card, seated] { assert (provide { std.sys.Clock.Test } { live(House { boards: boards.clone(), shown: false }, outside.Known { agents: [thread("mm", .Idle)] }, current()) }).house.did.is_empty() }
+}
+
+test "a mission's own mate hears of new instructions, and coordinators in Rex are only looked at and measured" {
+    let w: data.Workspace = at_rest()
+    let mission: data.Mission = data.Mission { goal: "Sow", id: id_of<base.of.Mission>(7), phase: .Build, title: "Sow", mate: knows("mm", .Some(17)) }
+    // One that was settled has left its mission, though that is open.
+    let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "old" } }
+    w.missions = by_key([(w.boards[0].value.id.text(), [json.keep(data.Mission { id: id_of<base.of.Mission>(8), mate: .Some(json.keep(left)), ..mission.clone() }), json.keep(mission)])])
+    let agents: Vec<data.Agent> = [thread("cap", .Idle), thread("min", .Idle), thread("mm", .Idle), thread("old", .Idle)]
+    assert (provide { std.sys.Clock.Test } { live(House { boards: w, ends_s: 50 }, outside.Known { agents }, current()) }).house.did == ["0 tell mm all", "0 knows mm"]
+    let rex: data.Workspace = crewed(.None, .None)
+    rex.boards[0].value.minion = .None
+    rex.boards[0].value.captain = sits_in_rex()
+    // It knows older instructions, and hears of none. It is gone once Rex said so twice.
+    let pane: data.Agent = data.Agent { runtime: .Some(.Rex), waiting_request: .Some("Which?"), ..thread("rex:block:1", .Waiting) }
+    let house: House = House { boards: rex, ends_s: 230, later: [(100, .Threads([]))] }
+    let e: Evening = provide { std.sys.Clock.Test } { live(house, outside.Known { agents: [pane] }, Sessions {}) }
+    assert e.house.did.is_empty() && e.asked.len() == 8 && e.count("agents.filled") == 4 && e.count("agents.look") == 4
+    assert [(one.0, one.1[0].status, one.1[0].needs_user) for one in e.house.saw] == [(0i64, .Some(.Waiting), true), (180, .Some(.Missing), false)]
+}
+
+test "what the user clicks asks neither T3 nor Rex anything, but another board is looked at right away" {
+    // One of the two is in Rex, which has no news and is measured less often.
+    let mixed: data.Workspace = at_rest()
+    mixed.boards[0].value.minion = sits_in_rex()
+    // T3 has something new of the captain all the while. The engine has ten events between two questions, and the next isn't put off by them.
+    let writes: Vec<(i64, Step)> = [(80, .Writes("cap"))]
+    let clicks: Vec<(i64, Step)> = writes.clone()
+    for i in 91i64..101 { clicks.push((i, .Shows(true))) }
+    let evenings: Vec<Evening> = []
+    for later in [writes, clicks] {
+        let known: outside.Known = outside.Known { agents: both(), filled: by_key([("cap", size(9))]) }
+        evenings.push(provide { std.sys.Clock.Test } { live(House { boards: mixed.clone(), ends_s: 110, later: later.clone() }, known, current()) })
+    }
+    assert evenings[1].house.wakes == evenings[0].house.wakes + 10 && evenings[1].count("agents.news") == 8
+    std.test.assert_eq("what it asked", evenings[1].asked, evenings[0].asked)
+    // The last question was five seconds ago. The first look was at the captain's title.
+    let opened: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false, ends_s: 70, later: [(65, .Shows(true))] }, outside.Known { agents: both(), filled: by_key([("cap", size(9))]) }, current()) }
+    assert [one.0 for one in opened.house.saw] == [0i64, 65]
+    let at: base.Moment = base.Moment { ms: 100_000 }
+    for (now_ms, due) in [(100_000i64, false), (114_999, false), (115_000, true), (99_999, true)] { assert is_due(.Some(at), MEASURED, base.Moment { ms: now_ms }) == due }
+}
+
+test "at rest an hour costs a cheap question a minute, and nothing at all without coordinators" {
+    let hidden: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest(), shown: false }, outside.Known { agents: both(), chats: [chat_of("cap", .Idle, "Fine", 0), chat_of("min", .Idle, "Fine", 0)] }, current()) }
+    assert hidden.house.wakes == 59 && hidden.house.reads == 1 && hidden.count("agents.news") == 60 && hidden.asked.len() == 63
+    let shown: Evening = provide { std.sys.Clock.Test } { live(House { boards: at_rest() }, outside.Known { agents: both(), chats: [chat_of("cap", .Idle, "Fine", 0), chat_of("min", .Idle, "Fine", 0)] }, current()) }
+    assert shown.count("agents.look") == 60 && shown.count("agents.filled") == 1 && shown.count("agents.news") == 240 && shown.house.reads == 1
+    let empty: Evening = provide { std.sys.Clock.Test } { live(House { boards: world(false) }, outside.Known {}, current()) }
+    assert empty.house.wakes == 0 && empty.asked.is_empty()
+}

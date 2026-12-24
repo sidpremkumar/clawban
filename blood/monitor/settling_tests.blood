@@ -1,0 +1,89 @@
+namespace monitor
+
+/// What is judged about the first card of a board, whose agent this is, in a column of that role.
+priv fn judged(w: data.Workspace, role: data.ColumnRole) -> Verdict {
+    let there: data.Workspace = w.clone()
+    there.boards[0].value.columns = [json.keep(data.Column { id: n<base.of.Column>(1), name: "Here", role })]
+    verdict(there.cards[0].value, there.boards[0].value, there.live_coordinators())
+}
+
+priv fn a_seat(thread: str) -> Option<json.Kept<data.Coordinator>> {
+    .Some(json.keep(data.Coordinator { started_at: at(0), thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }))
+}
+
+priv fn a_pane(panes: u32) -> data.Agent {
+    let agent: data.Agent = in_rex(an_agent("t-1", .Completed))
+    agent.rex = .Some(json.keep(data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude, pane_count: .Some(panes)
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }))
+    agent
+}
+
+test "a finished thread in Done is settled, and each reason to leave one alone holds" {
+    let done: data.Agent = an_agent("t-1", .Completed)
+    // Why, the agent, and what is to be done.
+    let agents: Vec<(str, data.Agent, Verdict)> = [
+        ("finished", done.clone(), .Settle), ("idle", an_agent("t-1", .Idle), .Settle), ("failed", an_agent("t-1", .Failed), .Settle)
+        ("merged", with_pull(done, 7, .Merged), .Settle), ("a pane of its own", a_pane(1), .Settle)
+        ("shares its window", a_pane(2), .Leave), ("gone", an_agent("t-1", .Missing), .Leave)
+        ("at work", an_agent("t-1", .Running), .Leave), ("queued", an_agent("t-1", .Queued), .Leave), ("waits", an_agent("t-1", .Waiting), .Leave)
+        ("a pane that asks", in_rex(an_agent("t-1", .Waiting)), .Leave)
+        ("asks", data.Agent { pending_request_count: 1, ..done.clone() }, .Leave)
+        ("asks in words", data.Agent { waiting_request: .Some("Which bed?"), ..done.clone() }, .Leave)
+        ("works in the background", data.Agent { background_work: .Some("Watching PR #7"), ..done.clone() }, .Leave)
+        ("settled for this stay", data.Agent { done_settle_handled: .Some(true), ..done.clone() }, .Leave)
+        ("settled before", data.Agent { settled: .Some(true), ..done.clone() }, .IsSettled)
+    ]
+    for (why, agent, want) in agents {
+        let w: data.Workspace = boards([agent.clone()])
+        std.test.assert_eq(why, judged(w, .Done), want)
+        // Elsewhere nothing is settled, and only a stay that was handled ends.
+        let handled: bool = agent.done_settle_handled ?? false
+        for role in [data.ColumnRole.InProgress, .Review, .Canceled] { std.test.assert_eq(why, judged(w, role), if handled { .LeftDone } else { .NotInDone }) }
+        // The board keeps its threads.
+        w.boards[0].value.auto_settle_on_done = .Some(false)
+        std.test.assert_eq(why, judged(w, .Done), .Leave)
+    }
+}
+
+test "a coordinator's thread is never settled for a card, whichever board it is the coordinator of" {
+    for (is_captain, thread) in [(true, "t-1"), (false, "t-1"), (true, "mcp:T-1")] {
+        let w: data.Workspace = boards([an_agent("t-1", .Completed)])
+        let other: data.Board = w.boards[0].value.clone()
+        other.id = n<base.of.Board>(2)
+        if is_captain { other.captain = a_seat(thread) } else { other.minion = a_seat(thread) }
+        w.boards.push(json.keep(other))
+        assert judged(w, .Done) == .Leave
+    }
+}
+
+test "a mission mate's thread is settled for a card only once its mission is over" {
+    for (phase, thread, want) in [
+        (data.Phase.Planning, "t-1", Verdict.Leave), (.Build, "mcp:T-1", .Leave), (.Build, "t-2", .Settle), (.Done, "t-1", .Settle), (.Cancelled, "t-1", .Settle)
+    ] {
+        let w: data.Workspace = boards([an_agent("t-1", .Completed)])
+        let mission: data.Mission = data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: a_seat(thread), phase, title: "Grow" }
+        let _ = w.missions.put(w.boards[0].value.id.text(), [json.keep(mission.clone())])
+        assert judged(w, .Done) == want
+        // A mate that was settled has left, and the thread is its card's.
+        mission.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), started_at: at(0), thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }))
+        let _ = w.missions.put(w.boards[0].value.id.text(), [json.keep(mission)])
+        assert judged(w, .Done) == .Settle
+    }
+}
+
+test "a hands-off card is only said to be left alone where it would have been settled" {
+    let cases: Vec<(data.Agent, Verdict)> = [
+        (an_agent("t-1", .Completed), .HandsOff), (data.Agent { done_settle_handled: .Some(true), ..an_agent("t-1", .Completed) }, .Leave)
+    ]
+    for (agent, want) in cases {
+        let w: data.Workspace = boards([agent.clone()])
+        w.cards[0].value.hands_off = .Some(true)
+        assert judged(w, .Done) == want
+    }
+    let none: data.Workspace = boards([an_agent("t-1", .Completed)])
+    none.cards[0].value.agent = .None
+    assert judged(none, .Done) == .Leave
+}
+

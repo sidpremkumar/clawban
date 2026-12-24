@@ -1,0 +1,15 @@
+/// `outside.Web` and `outside.Sockets` through Apple's networking. Nothing here decides whether a certificate is good: macOS does.
+Package {
+    name: "web", caps: [.Clock, .Net]
+    deps: [
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["web_*"]
+        macos: Link {
+            c_sources: ["native/web.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
+            frameworks: ["Foundation", "Network", "Security"]
+        }
+    }
+}

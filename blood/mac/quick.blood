@@ -1,0 +1,173 @@
+/// Quick add: a small window under the item in the menu bar, for a new card in one line. What is typed stays until its card is there, also
+/// when the window closes, and after a fault.
+namespace mac
+
+pub enum QuickIn {
+    Field { it: kit.FieldIn }
+    /// The list of boards.
+    Boards
+    Pick { board: base.Id<base.of.Board> }
+    Seen
+    Close
+}
+
+pub struct Quick {
+    on: bool = false
+    title: ui.TextField = ui.TextField {}
+    /// The board picked last, once the settings are read. Nothing is added before that: it could go to another board.
+    last: Option<base.Id<base.of.Board>> = .None
+    is_read: bool = false
+    /// The page of the board the card goes to.
+    board: Option<data.Board> = .None
+    /// What waits for the engine's answer: the command, the title as it was typed and where it goes.
+    waits: Option<(u64, str, str)> = .None
+    /// The title of a card that was on its way when the app stopped. Nobody knows whether it was made, so the user is told until they type on.
+    maybe: str = ""
+    /// How the last one went.
+    said: str = ""
+    is_bad: bool = false
+    /// Where the list of boards opens.
+    at_x: f32 = 0.0
+    at_y: f32 = 0.0
+}
+
+/// For `recover`: what is in the field, and the title that may be a card already.
+@derive(std.Json)
+priv struct QuickLeft { title: str = "", maybe: str = "" }
+
+fn Quick.unsent(q: Quick) -> str {
+    let left = QuickLeft { title: q.title.value.clone(), maybe: if q.waits is .Some(sent) { sent.1.clone() } else { q.maybe.clone() } }
+    if left.title.trim() == "" && left.maybe == "" { "" } else { std.json.encode(left) }
+}
+
+/// The same, when the app opens. Nothing is added by itself: it could be there twice.
+fn Quick.bring_back(mut q: Quick, unsent: str) {
+    let left = std.json.decode<QuickLeft>(unsent) ?? QuickLeft {}
+    q.title.set(left.title)
+    q.maybe = left.maybe.clone()
+}
+
+fn Quick.open(mut q: Quick) {
+    q.on = true
+    q.said = ""
+    q.is_bad = false
+}
+
+fn Quick.target(q: Quick, boards: Vec<data.BoardRow>) -> Option<base.Id<base.of.Board>> { if q.is_read { screens.board.board_for(boards, q.last) } else { .None } }
+
+fn Quick.reads(q: Quick, boards: Vec<data.BoardRow>) -> Vec<data.Read> {
+    if !q.on { return [] }
+    let out: Vec<data.Read> = [.Settings]
+    if q.target(boards) is .Some(id) { out.push(.Board(id)) }
+    out
+}
+
+/// True for the answer to a card of its own, once it is told here. With the window closed it is told like any other.
+fn Quick.came(mut q: Quick, what: Came) -> bool {
+    match what {
+        .Page { it } => match it.page {
+            .Settings(page) => {
+                q.last = page.settings.app.value.quick_add_board
+                q.is_read = true
+            }
+            .Board(page) => q.board = .Some(page.board.clone())
+            _ => ()
+        }
+        // Then the first board will do. The window names it.
+        .Unread { it } => if it.read is .Settings { q.is_read = true }
+        .Ended { n, how } => {
+            let .Some(sent) = q.waits.clone() else { return false }
+            if sent.0 != n { return false }
+            q.waits = .None
+            q.is_bad = !(how is .Did(_))
+            q.said = if q.is_bad { how.why() } else { "Added to ${sent.2}" }
+            // Who typed on meanwhile keeps that.
+            if !q.is_bad && q.title.value == sent.1 { q.title.set("") }
+            return q.on
+        }
+        _ => ()
+    }
+    false
+}
+
+/// Adds the card, unless one is on its way.
+priv fn Window.quick_add(mut w: Window) {
+    if w.quick.waits is .Some(_) { return }
+    let new = screens.board.NewCard { board: w.quick.target(w.boards.boards), title: w.quick.title.value.clone() }
+    let place = ""
+    for b in w.boards.boards { if new.board == .Some(b.id) { place = b.name.clone() } }
+    if w.quick.board is .Some(board) && new.board == .Some(board.id) && screens.board.column_for(board) is .Some(column) {
+        new.column = .Some(column.id)
+        place = "$place → ${column.name}"
+    }
+    let .Some(command) = new.command() else { return }
+    w.act(move command)
+    w.quick.waits = .Some((w.count, new.title.clone(), place))
+    w.quick.maybe = ""
+    w.quick.said = ""
+    w.quick.is_bad = false
+}
+
+priv fn title_field() -> ui.Id { ui.key("quick").child("new").child("title").child("text") }
+
+fn Mac.on_quick(mut a: Mac, it: QuickIn, mut cmds: ui.Cmds<Msg>) {
+    match it {
+        .Field { it: what } => match what {
+            .Change { change } => {
+                let _ = a.window.quick.title.apply_change(change)
+                a.window.quick.maybe = ""
+            }
+            .Submit => a.window.quick_add()
+            .Escape => a.window.quick.on = false
+            .Leave => {}
+        }
+        .Boards => {
+            let menu = shell.Menu.new<Msg>()
+            let on = a.window.quick.target(a.window.boards.boards)
+            for b in a.window.boards.boards {
+                // The system's menu draws no picture of the user's, so such a board has its symbol there.
+                let (name, symbol): (str, str) = match a.window.side.icon_of(b) { .Emoji { text } => ("$text ${b.name}", ""), .Symbol { name } => (b.name.clone(), name.clone()), .Picture { .. } => (b.name.clone(), b.symbol.clone()) }
+                menu.choice(name, .Quick { it: .Pick { board: b.id } }, on == .Some(b.id), symbol)
+            }
+            a.asks.push(.Menu { win: .Quick, x: a.window.quick.at_x, y: a.window.quick.at_y, menu })
+        }
+        .Pick { board } => {
+            a.window.quick.last = .Some(board)
+            a.window.act(.App(.Set { key: "app.quickAddBoard", value: std.json.encode(board) }))
+        }
+        .Seen => cmds.focus(title_field())
+        .Close => a.window.quick.on = false
+    }
+}
+
+fn Quick.laid_out(mut q: Quick, scene: ui.Scene<Msg>) {
+    if scene.rect_of(ui.key("quick").child("new").child("board")) is .Some(r) {
+        q.at_x = r.x
+        q.at_y = r.y + r.h
+    }
+}
+
+fn quick_window(t: kit.Theme) -> shell.Spec<Win> { shell.Spec { win: Win.Quick, title: "Quick Add", w: t.scaled(340.0), h: t.scaled(128.0), under_tray: true } }
+
+fn draw_quick(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_LG) })
+    v.col("quick", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, style }) { mut v =>
+        v.text("heading", "Quick Add", t.words(mut v, .Title, .Text))
+        if w.boards.boards.is_empty() {
+            let why = if w.stand is .Apart { why, .. } { why.why.clone() } else if w.revision == 0 { "Opening your boards" } else { "There are no boards yet." }
+            v.text_box("none", why, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+            return
+        }
+        v.row("new", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center }) { mut v =>
+            kit.field(mut v, "title", "New card", w.quick.title, kit.FieldLook { hint: "New card…", all_keys: true }, t, { move it => Msg.Quick { it: .Field { it: move it } } })
+            let name = ""
+            let on = w.quick.target(w.boards.boards)
+            for b in w.boards.boards { if on == .Some(b.id) { name = b.name.clone() } }
+            kit.button(mut v, "board", if name.char_count() > 16 { "${base.first_chars(name, 15)}…" } else { name }, kit.ButtonLook { icon: "chevron.up.chevron.down", disabled: on is .None }, t, .Quick { it: .Boards })
+        }
+        let q = w.quick
+        let lost = if q.maybe == q.title.value { "this" } else { "“${base.cut_after(q.maybe, 40)}”" }
+        let line = if q.waits is .Some(_) { "Adding it" } else if q.said != "" { q.said.clone() } else if q.maybe != "" { "Clawban stopped while it added $lost. Look first whether it is there." } else { "Return adds it to the board." }
+        v.text_box("line", line, .Fill, .Hug, t.words(mut v, .Meta, if q.is_bad || q.waits is .None && q.said == "" && q.maybe != "" { .RedText } else { .TextDim }))
+    }
+}

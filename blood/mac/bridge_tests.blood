@@ -1,0 +1,159 @@
+/// The Bridge in the app's window, on pages and answers that the test brings.
+namespace mac
+
+/// Two agents wait on board 1: one with a question that hides its answer, one that is done.
+priv fn waiting() -> data.Page {
+    let card = data.CardRow { agent: .Some(.Completed), board: number(1), can_chat: true, column: number(70), id: number(4), needs: .Some(.Answer), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Moor the ferry" }
+    let row = data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", since: .None, what: .Card { row: card.clone(), requests: [data.Request { id: "k", kind: .Secret, text: "The key?" }] } }
+    let done = data.CardRow { id: number(5), needs: .Some(.Look), title: "Weed the path", ..card }
+    .Bridge([row.clone(), data.BridgeRow { blocking: false, what: .Card { row: done, requests: [] }, ..row }])
+}
+priv fn at_bridge() -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.page(waiting())
+    r.hear(.Side { what: .Go(.Bridge) })
+    r
+}
+priv fn Rig.does(mut r: Rig, move what: screens.bridge.In) { r.hear(.Bridge { what: move what }) }
+
+test "the Bridge shows what waits, has its pages read only while it shows, and Back leads to it again" {
+    let r = rig()
+    r.page(boards(2))
+    r.page(waiting())
+    assert !r.says("Moor the ferry") && !r.a.window.reads.contains(.Card(number(4)))
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.says("Moor the ferry") && r.says("Weed the path") && r.a.window.reads.contains(.Card(number(4))) && !r.says("Captain panel")
+    r.does(.Order { by_board: true, focus: .None })
+    r.does(.Show(.Board(number(2))))
+    assert r.a.window.side.on == .Board(number(2)) && !r.says("Moor the ferry") && !r.a.window.reads.contains(.Card(number(4)))
+    r.hear(.Side { what: .Back })
+    assert r.says("Moor the ferry")
+    let next = rig()
+    next.a.restore_left(r.a.window.left)
+    assert next.a.window.bridge.by_board
+}
+
+test "the sidebar counts the rows that the Bridge shows, also those that come and those whose time is over while it is hidden" {
+    let r = at_bridge()
+    assert r.a.window.side.waiting == 2
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    // A coordinator has it for now.
+    let held = data.CardRow { board: number(1), column: number(70), held_until: .Some(base.Moment { ms: 5 }), id: number(9), needs: .Some(.Look), order: json.Order {}, title: "Rake" }
+    r.page(.Bridge([data.BridgeRow { blocking: false, board: number(1), board_name: "Board 1", what: .Card { row: held, requests: [] } }]))
+    assert r.a.window.side.waiting == 0
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert !r.says("Rake") && !r.says("Weed the path")
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.hear(.Now { at: base.Moment { ms: 6 } })
+    assert r.a.window.side.waiting == 1
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.says("Rake")
+}
+
+test "an answer from the Bridge goes out once and hidden, and the Bridge says there why something wasn't done" {
+    let r = at_bridge()
+    let _ = r.commands()
+    let key = "${number<base.of.Board>(1).text()}-agent-${number<base.of.Card>(4).text()}"
+    r.does(.Form { key: key.clone(), ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+    for _ in 0..2 { r.does(.Form { key: key.clone(), ask: "k", what: .Send }) }
+    let sent = [one.clone() for one in std.mem.replace(mut r.a.window.orders, []) if one is .Act { command: .Agent(_), .. }]
+    assert sent.len() == 1 && sent[0] is .Act { command: .Agent(.Answer { request: "k", text: .Some("made-up-key"), .. }), hides: true, .. }
+    assert !r.a.work().chats.contains("made-up-key")
+    // What comes back about it may be the key itself.
+    assert !r.says("made-up-key")
+    r.press("Weed the path")
+    r.press("Dismiss")
+    let asked = r.commands()
+    assert asked.len() == 1 && asked[0].1 == .Card(.DismissTurn { card: number(5), dismissed: true })
+    r.came(.Ended { n: asked[0].0, how: .Refused(data.Refused { why: "That card is gone." }) })
+    assert r.says("That card is gone.") && r.a.toasts.is_empty()
+}
+
+/// An agent on board 1 that asks this.
+priv fn asking_page(kind: data.RequestKind) -> data.Page {
+    let card = data.CardRow { agent: .Some(.Completed), board: number(1), can_chat: true, column: number(70), id: number(4), needs: .Some(.Answer), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Moor the ferry" }
+    .Bridge([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Card { row: card, requests: [data.Request { id: "k", kind, text: "Which rope?" }] } }])
+}
+priv fn Rig.answers(mut r: Rig, text: str) {
+    let key = "${number<base.of.Board>(1).text()}-agent-${number<base.of.Card>(4).text()}"
+    r.does(.Form { key, ask: "k", what: if text == "" { .Send } else { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } } })
+}
+
+test "a secret half typed on the Bridge is gone when the user goes elsewhere, the window closes or the engine goes, and other answers are there the next time" {
+    for how in [Option<Loses>.None, .Some(.Closed), .Some(.NoEngine)] {
+        let r = at_bridge()
+        r.page(asking_page(.Secret))
+        r.answers("made-up-key")
+        assert !r.leaks("made-up-key")
+        if how is .Some(one) { r.loses(one) } else { r.hear(.Side { what: .Go(.Board(number(1))) }); r.hear(.Side { what: .Go(.Bridge) }) }
+        assert !r.leaks("made-up-key")
+        let _ = r.commands()
+        r.answers("")
+        assert r.commands().is_empty()
+    }
+    let r = at_bridge()
+    r.page(asking_page(.Question))
+    r.answers("The blue one")
+    r.hear(.Closed)
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    next.page(boards(2))
+    next.page(asking_page(.Question))
+    next.hear(.Side { what: .Go(.Bridge) })
+    assert next.says("The blue one")
+}
+
+test "from the Bridge the user comes to a board, a card's chat and the inbox, and a page opens only at a web address" {
+    let r = at_bridge()
+    for url in ["file:///usr/bin/true", "clawban://board/${number<base.of.Board>(2).text()}", "https://example.com/a", "HTTP://example.com/b"] { r.does(.Show(.Page { url: url.clone() })) }
+    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "HTTP://example.com/b"]
+    assert r.a.window.side.on is .Bridge
+    r.does(.Show(.Inbox { board: number(2), item: base.TextId { text: "ib-1" } }))
+    assert r.a.window.side.on == .Board(number(2)) && r.a.window.panel.left.open && r.a.window.panel.left.tab is .Inbox
+    r.hear(.Side { what: .Go(.Bridge) })
+    r.press("Weed the path")
+    r.press("Open Chat")
+    assert r.a.window.goal == .Some(.Card(number(5))) && r.a.window.part == .Some(.Agent(number(5))) && r.a.window.reads.contains(.Card(number(5)))
+    r.does(.Show(.App { card: number(4), is_rex: false }))
+    assert r.a.window.goal == .Some(.Card(number(4)))
+}
+
+/// The web addresses that leave for the browser.
+fn Rig.opened(mut r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in shell.App.asks(mut r.a) { if one is .OpenWeb { url } { out.push(url.clone()) } }
+    out
+}
+
+test "the page of an item is in the window only while the Bridge shows, and its links open like every other" {
+    let r = at_bridge()
+    let item = data.InboxItem { created_at: base.Moment { ms: 0 }, detail: "", html: .Some("<p>Topo</p>"), id: base.TextId { text: "ib-1" }, kind: .Decision, summary: "Which map?" }
+    r.page(.Bridge([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox(item) }]))
+    let pages = shell.App.pages(r.a, Win.Main)
+    assert pages.len() == 1 && pages[0].slot == BRIDGE_SLOT && shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT).ends_with("<p>Topo</p>") && shell.App.pages(r.a, Win.Quick).is_empty()
+    // It has the colours of the theme that is picked.
+    let plain = shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT)
+    r.a.window.cards.look.theme = "clawban-classic"
+    r.hear(.Front { is: true })
+    let dressed = shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT)
+    assert dressed != plain && dressed.ends_with("<p>Topo</p>")
+    let _ = r.opened()
+    for (url, opens) in [("https://example.com/map", true), ("javascript:alert(1)", false), ("file:///etc/hosts", false)] {
+        r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: url.clone() } })
+        assert r.opened() == (if opens { [url.clone()] } else { [] })
+    }
+    // Nobody clicks in a window that is covered or closed.
+    r.hear(.Chat { it: .Seen { seen: false } })
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty() && shell.App.pages(r.a, Win.Main).len() == 1
+    r.hear(.Closed)
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty() && shell.App.pages(r.a, Win.Main).is_empty()
+    r.hear(.Reopened)
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "clawban://board/${number<base.of.Board>(2).text()}" } })
+    assert r.a.window.side.on == .Board(number(2)) && shell.App.pages(r.a, Win.Main).is_empty()
+    // The page is gone from the window, so what it still says counts no more.
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty()
+}

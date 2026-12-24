@@ -1,0 +1,75 @@
+/// What waits on the user on one board, in the order to take it, and which missions are under way.
+namespace screens.yard
+
+/// One thing to do.
+@derive(Eq) pub enum Step {
+    /// A mission's mate asked something.
+    Answer { mission: base.Id<base.of.Mission>, title: str, count: u32 }
+    /// A mission's plan is ready.
+    Approve { mission: base.Id<base.of.Mission>, title: str }
+    /// A mission pauses until its next stages may start.
+    Continue { mission: base.Id<base.of.Mission>, title: str, wave: u32, stages: Vec<str> }
+    /// A card's agent stopped for the user.
+    Card { card: base.Id<base.of.Card>, title: str, says: str }
+    Inbox { count: u64 }
+}
+
+/// What to do, the verb first.
+fn Step.action(s: Step) -> str {
+    match s {
+        .Answer { count, .. } => "Answer ${kit.counted(count.to_u64(), "question")}"
+        .Approve { .. } => "Approve the plan"
+        .Continue { wave, stages, .. } => data.continues(wave, stages)
+        .Card { says, .. } => says.clone()
+        .Inbox { count } => "Decide ${kit.counted(count, "inbox item")}"
+    }
+}
+
+/// Which mission or card it is about.
+fn Step.subject(s: Step) -> str { match s { .Answer { title, .. } | .Approve { title, .. } | .Continue { title, .. } | .Card { title, .. } => title.clone(), .Inbox { .. } => "Open the Inbox" } }
+
+fn Step.icon(s: Step) -> str { match s { .Answer { .. } => "questionmark.bubble.fill", .Approve { .. } => "checkmark.seal.fill", .Continue { .. } => "play.fill", .Card { .. } => "person", .Inbox { .. } => "tray" } }
+
+/// The questions, the plans, what is paused, then the cards as the Bridge has them, and the Inbox last. `waits` is the page `Bridge`,
+/// so the yard and the Bridge say the same. The toolbar's button counts these.
+pub fn steps(board: base.Id<base.of.Board>, missions: Vec<data.MissionRow>, waits: Vec<data.BridgeRow>, now: base.Moment) -> Vec<Step> {
+    let (asks, plans, paused, cards): (Vec<Step>, Vec<Step>, Vec<Step>, Vec<Step>) = ([], [], [], [])
+    let inbox: u64 = 0
+    for row in waits {
+        if row.board != board || !row.waits(now) { continue }
+        match row.what {
+            .Question { mission, title, waiting, .. } => asks.push(.Answer { mission, title: title.clone(), count: waiting })
+            .Continue { mission, title, wave, stages, .. } => paused.push(.Continue { mission, title: title.clone(), wave, stages: stages.clone() })
+            .Card { row: card, .. } => if card.can_chat { cards.push(.Card { card: card.id, title: card.title.clone(), says: card.waits_for() }) }
+            .Inbox(_) => inbox += 1
+        }
+    }
+    for row in missions { if row.mission.phase == .Approve && row.mission.questions.is_empty() { plans.push(.Approve { mission: row.mission.id, title: row.mission.title.clone() }) } }
+    for more in [plans, paused, cards] { for one in more { asks.push(one.clone()) } }
+    if inbox > 0 { asks.push(.Inbox { count: inbox }) }
+    asks
+}
+
+/// How many of a mission's cards wait on the user.
+fn waiting(row: data.MissionRow, cards: Vec<data.CardRow>, now: base.Moment) -> u64 { cards.count { c => c.mission == .Some(row.mission.id) && c.asks(now).is_some() } }
+
+/// The missions under way by their places in `all`: those that wait on the user first, each kind as the board has them.
+fn under_way(all: Vec<data.MissionRow>, cards: Vec<data.CardRow>, now: base.Moment) -> Vec<u64> {
+    let (first, then): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..all.len() {
+        let m = all[i].mission
+        if !m.phase.is_started() { continue }
+        let waits = m.is_being_read() || !m.questions.is_empty() || waiting(all[i], cards, now) > 0
+        if waits { first.push(i) } else { then.push(i) }
+    }
+    first.append_move(then)
+    first
+}
+
+/// The last ones that were finished, the latest first.
+fn finished(all: Vec<data.MissionRow>) -> Vec<u64> {
+    let out = [i for i in 0..all.len() if all[i].mission.phase == .Done]
+    out.sort_by { a, b => all[b].mission.updated_at.ms.cmp(all[a].mission.updated_at.ms) }
+    out.truncate(5)
+    out
+}

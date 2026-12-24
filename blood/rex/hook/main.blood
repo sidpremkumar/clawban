@@ -1,0 +1,64 @@
+/// `clawban-rex-hook --provider claude|codex|agy --state-dir FOLDER`, with the event as JSON on the input: what a command line in Rex
+/// starts at each event of its agent. It writes how the agent is doing for `rex` to read; docs/interfaces.md has the file.
+///
+/// It must never fail or hold up the agent, so it always ends with 0 and says nothing of what went wrong. Only Antigravity gets an
+/// answer, the empty one it expects.
+namespace rex.hook
+
+/// Rex gives them to each pane, and to what runs in it.
+const AGENT: str = "CLAWBAN_AGENT_ID"
+const BLOCK: str = "REX_BLOCK"
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    Start.now().run()
+    0
+}
+
+/// How the program was started.
+struct Start {
+    args: Vec<str>
+    agent: str
+    block: str
+    home: str
+    /// Its own path.
+    program: str
+}
+
+fn Start.now() -> Start needs { std.sys.Env } {
+    Start {
+        args: std.os.args(), agent: std.sys.Env.var(AGENT) ?? "", block: std.sys.Env.var(BLOCK) ?? "", home: std.sys.home_dir() ?? ""
+        program: (std.sys.Env.arg0_bytes() ?? std.bytes.Bytes.new()).to_str() ?? ""
+    }
+}
+
+fn Start.run(s: Start) needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let told = Told.of(s.args)
+    let .Some(cli) = told.cli else { return }
+    // Outside a pane of ours there is nothing to do, not even reading the event.
+    if base.is_agent(s.agent) && base.is_block(s.block) {
+        if folder_of(told.folder ?? own_folder(store.installed_app(s.program) ?? .None), s.home) is .Some(folder) { let _ = s.has_reported(cli, folder) }
+    }
+    if cli == .Agy { let _ = has_answered() }
+}
+
+priv fn has_answered() -> bool needs { std.sys.Stdio } { try { std.sys.Stdio.write_out("{}\n")?; true } catch { std.sys.IoError { .. } => false } }
+
+/// Writes the state the event puts the agent in. False when the event says nothing of it, and when it can't.
+priv fn Start.has_reported(s: Start, cli: Cli, folder: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+    let .Some(event) = Event.read(input()) else { return false }
+    let .Some(state) = event.state(cli) else { return false }
+    let text = event.record(s.agent, s.block, cli, state, base.Moment.at(std.sys.Clock.wall()))
+    // Not waiting for the drive: after a power cut no agent runs any more.
+    try { files.Folder.open(folder)?.unlinked()?.save(base.state_file(s.agent, s.block), text, .Ordered)?; true } catch { files.Failed { .. } => false }
+}
+
+/// More than any event has. A larger one is no JSON where it is cut, so it says nothing.
+const MOST: u64 = 262_144
+
+priv fn input() -> std.bytes.Bytes needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    // What arrived before an error is still worth a try.
+    while out.len() <= MOST && (std.sys.Stdio.read_in(mut out) ?? 0) > 0 {}
+    if out.len() > MOST { out.clear() }
+    out
+}

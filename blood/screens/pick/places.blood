@@ -1,0 +1,79 @@
+/// Where agents work: a project of T3 Code's, or a repository or folder for a pane of Rex. The lists are the engine's answers to
+/// `Source.Projects` and `Source.Repos`.
+namespace screens.pick
+
+@derive(Eq) pub enum Place { Project { id: base.TextId<base.of.Project>, title: str, folder: str }, Repo { path: str } }
+
+/// What a row stands for. For `ChooseFolder` the app asks with macOS's own dialog, and what comes of it is a `Repo`.
+@derive(Eq) pub enum Spot { Unset, At(Place), ChooseFolder }
+
+pub fn projects(all: Vec<data.Named>) -> Vec<Place> { [Place.Project { id: base.TextId<base.of.Project> { text: one.id.clone() }, title: one.name.clone(), folder: one.more.clone() } for one in all] }
+pub fn repos(all: Vec<data.Named>) -> Vec<Place> { [Place.Repo { path: one.id.clone() } for one in all] }
+
+const FOLDER: str = "choose-folder"
+
+pub fn Place.folder(p: Place) -> str { match p { .Project { folder, .. } => folder.clone(), .Repo { path } => path.clone() } }
+
+/// A project's title, or a repository's last folder.
+pub fn Place.name(p: Place) -> str {
+    match p {
+        .Project { title, .. } => title.clone()
+        .Repo { path } => {
+            let parts: Vec<str> = [part.clone() for part in path.split("/") if part != ""]
+            if parts.is_empty() { path.clone() } else { parts[parts.len() - 1].clone() }
+        }
+    }
+}
+
+pub fn Place.is_project(p: Place, id: str) -> bool { match p { .Project { id: own, .. } => own.text == id, .Repo { .. } => false } }
+
+/// The repository that a folder on this Mac is in. One may be in another, so the innermost counts. When none has the folder in its path, as with
+/// one that is reached by a link, it is the one that came since `had`: the paths there were before the folder was added.
+pub fn repo_of(all: Vec<data.LocalRepo>, folder: str, had: Vec<str>) -> Option<data.LocalRepo> {
+    let found: Option<data.LocalRepo> = .None
+    for repo in all {
+        if (repo.path == folder || folder.starts_with("${repo.path}/")) && repo.path.len() > (if found is .Some(best) { best.path.len() } else { 0 }) { found = .Some(repo.clone()) }
+    }
+    if found.is_some() { found } else { all.find({ repo => !had.contains(repo.path) }) }
+}
+
+/// The repository of a folder that the settings were asked to take, and whether that is the last word. One they `had` isn't: the folder can be
+/// in a new repository inside it, which comes with their next page. Whoever asks keeps the folder until then, or until the user picks a place.
+pub fn added_repo(all: Vec<data.LocalRepo>, folder: str, had: Vec<str>) -> Option<(data.LocalRepo, bool)> {
+    let repo: data.LocalRepo = repo_of(all, folder, had)?
+    let is_last = !had.contains(repo.path)
+    .Some((repo, is_last))
+}
+
+fn Place.row_id(p: Place) -> str { match p { .Project { id, .. } => "project ${id.text}", .Repo { path } => "repo $path" } }
+
+/// The one that is chosen comes first when it isn't in the list, as a folder the user chose or a project that is gone.
+priv fn with_chosen(all: Vec<Place>, chosen: Option<Place>) -> Vec<Place> {
+    let .Some(now) = chosen else { return all.clone() }
+    if all.view_of().any({ p => p.row_id() == now.row_id() }) { return all.clone() }
+    let out: Vec<Place> = [now.clone()]
+    for p in all { out.push(p.clone()) }
+    out
+}
+
+/// First the row for none, in the words of who asks, or no such row without words. With `has_folder` the last one is "Choose folder…".
+/// Where two have the same name, each says its folder too.
+pub fn places(all: Vec<Place>, chosen: Option<Place>, unset: str, has_folder: bool) -> Vec<Row> {
+    let now: str = if chosen is .Some(p) { p.row_id() } else { "" }
+    let out: Vec<Row> = if unset == "" { [] } else { [Row { id: "", words: unset.clone(), chosen: now == "" }] }
+    let shown = with_chosen(all, chosen)
+    for p in shown {
+        let is_alone = shown.filter({ other => other.name() == p.name() }).len() == 1
+        out.push(Row { id: p.row_id(), words: if is_alone { p.name() } else { "${p.name()} (${p.folder()})" }, chosen: p.row_id() == now })
+    }
+    if has_folder { out.push(Row { id: FOLDER.clone(), words: "Choose folder…" }) }
+    out
+}
+
+/// What the row with this id of `places` picks, with the same lists. `.None` when it has no such row any more.
+pub fn spot_of(all: Vec<Place>, chosen: Option<Place>, id: str) -> Option<Spot> {
+    if id == "" { return .Some(.Unset) }
+    if id == FOLDER { return .Some(.ChooseFolder) }
+    for p in with_chosen(all, chosen) { if p.row_id() == id { return .Some(.At(p.clone())) } }
+    .None
+}

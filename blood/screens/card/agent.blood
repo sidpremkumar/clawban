@@ -1,0 +1,180 @@
+/// The card's agent: what it waits for, how it failed, what it said last, and the buttons for it. One button is the main one, which has
+/// the keyboard when the card opens.
+namespace screens.card
+
+/// The most of a failure and of a reply that is shown, in letters.
+priv const FAILURE: u64 = 140
+priv const REPLY: u64 = 600
+priv const WITH_CAPTAIN: str = "The agent finished without opening a PR, and the board's captain (or minion) hears about this card, so it goes first: it reads the agent and sends it on, settles it, or raises what you must decide in your Inbox. It becomes your turn if the captain raises it or stops following up."
+
+/// `Nothing` is for a pane that is gone.
+@derive(Copy, Eq, Show) enum Main { ResetLoop, Answer, AnswerInRex, Restart, Chat, App, Nothing }
+
+priv fn in_rex(agent: data.Agent) -> bool { agent.runs_in() is .Rex }
+/// It waits in T3 for an answer that can be given here. A pane waits without saying for what.
+priv fn asks_here(agent: data.Agent) -> bool { !in_rex(agent) && agent.needs_input() && agent.waiting_request.is_some() }
+priv fn can_open(agent: data.Agent) -> bool { if in_rex(agent) { agent.rex.is_some() } else { (agent.link ?? "") != "" } }
+
+fn main_of(agent: data.Agent, has_rex: bool) -> Main {
+    let rex = in_rex(agent)
+    if agent.stuck().is_some() { .ResetLoop } else if asks_here(agent) { .Answer } else if rex && agent.needs_input() { .AnswerInRex }
+    else if rex && has_rex && agent.status is .Failed | .Missing { .Restart } else if agent.can_chat() { .Chat }
+    else if rex && (agent.status is .Missing || (agent.settled ?? false)) { .Nothing } else { .App }
+}
+
+fn Known.resets(k: Known) -> Act { .Do(.Agent(.ResetLoop { card: k.card.id })) }
+
+/// The button that opens the agent's chat, or the app it runs in.
+priv fn Screen.opener(s: Screen, agent: data.Agent) -> ui.Id {
+    let open = s.part("agent").child("open")
+    if agent.can_chat() { open.child("chat").child("press") } else if can_open(agent) { open.child("app").child("press") } else { s.button(.More) }
+}
+
+fn Screen.answer_field(s: Screen) -> ui.Id { kit.form_field(s.part("agent").child("asks").child("ask-${s.ask}")) }
+
+/// What has the keyboard when the card opens. A request with only options has none of it, so that no key meant for the card answers it.
+fn Screen.first(s: Screen, k: Known) -> ui.Id {
+    let .Some(kept) = k.card.agent else { return s.first_of_start(k) }
+    let (agent, at): (data.Agent, ui.Id) = (kept.value.clone(), s.part("agent"))
+    match main_of(agent, k.has_rex) {
+        .ResetLoop => at.child("loop").child("reset").child("press")
+        .Answer => if k.requests.len() > 0 && s.look(k, k.requests[0]).own { s.answer_field() } else { s.opener(agent) }
+        .AnswerInRex => if can_open(agent) { at.child("waits").child("answer").child("press") } else { s.button(.More) }
+        .Restart => if k.starting { s.button(.More) } else { at.child("failed").child("buttons").child("restart").child("press") }
+        .Chat | .App => s.opener(agent)
+        .Nothing => s.button(.More)
+    }
+}
+
+fn Screen.look(s: Screen, k: Known, ask: data.Request) -> kit.FormLook {
+    let secret = ask.kind == .Secret
+    let (choices, parts) = screens.sent.choices_of(ask)
+    kit.FormLook {
+        choices, parts, rest: s.draft.rest.clone(), own: ask.kind is .Question | .Secret
+        many: ask.many && ask.kind == .Question, secret, busy: s.is_at(k, .Answers), picked: s.draft.marks.clone()
+        hint: if secret { "Only the agent that asked gets it" } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
+        trouble: if s.trouble is .Some(it) && it.about == .Answers { std.text.join([part.clone() for part in [it.words(), it.quoted.clone()] if part != ""], " ") } else { "" }
+    }
+}
+
+/// Something happened in the form that showed the request `ask`. An answer is for that one, or for none.
+fn Screen.hears(mut s: Screen, k: Known, ask: str, move what: kit.FormIn, mut cmds: ui.Cmds<In>) {
+    let .Some(agent) = k.card.agent else { return }
+    if k.requests.is_empty() || k.requests[0].id != ask || k.requests[0].kind == .Link {
+        if what is .Pick { .. } | .Send { s.outs.push(.Say { text: "That isn't asked any more, so nothing was sent." }) }
+        return
+    }
+    match move what {
+        .Words { what: .Change { change }, of } => s.draft.types(s.look(k, k.requests[0]), of, change)
+        .Words { what: .Escape, .. } => cmds.focus(s.opener(agent.value))
+        .Words { .. } => {}
+        what => if s.draft.sends(s.look(k, k.requests[0]), what) is .Some(both) {
+            let (picked, text) = both
+            let each = s.draft.each(s.look(k, k.requests[0]))
+            // A secret is typed again when it couldn't be sent.
+            if k.requests[0].kind == .Secret { s.draft = kit.FormDraft {} }
+            s.does(k, .Do(.Agent(.Answer { thread: agent.value.thread_id.clone(), request: ask.clone(), picked, text, each })))
+        }
+    }
+}
+
+priv fn filled(is_main: bool) -> kit.Kind { if is_main { .Primary } else { .Plain } }
+
+fn note(mut v: ui.View<In>, key: str, text: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Meta, tone)) }
+
+@inline
+priv fn callout(mut v: ui.View<In>, key: str, tone: kit.Tone, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    let tint = t.shade(tone)
+    v.col(key, ui.Box { gap: 6.0, pad: ui.Insets.all(9.0), style: v.style(ui.Style { bg: .Some(t.laid(tint, 0.06)), border_w: 1.0, border: .Some(t.laid(tint, 0.28)), radius: kit.RADIUS_MD }) }) { mut v => body(mut v) }
+}
+
+fn draw_agent(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    let .Some(kept) = k.card.agent else { return draw_start(mut v, s, k, t) }
+    let agent: data.Agent = kept.value.clone()
+    let (main, rex, gone) = (main_of(agent, k.has_rex), in_rex(agent), in_rex(agent) && agent.status is .Missing)
+    let app = if rex { "Rex" } else { "T3 Code" }
+    if agent.stuck() is .Some(guard) {
+        let paused = guard.paused_at.is_some()
+        let tone: kit.Tone = if paused { .Red } else { .Amber }
+        callout(mut v, "loop", tone, t) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(t.shade(tone)), icon: match guard.kind { .CiLoop => "arrow.clockwise", .SteerLoop => "pause.fill", .AuthExpired => "lock.fill", .MissingExe => "terminal", .BadArgs => "exclamationmark.triangle.fill" } }, t)
+                v.space()
+                v.text("count", kit.counted(guard.bounce_count.to_u64(), "bounce"), t.words(mut v, .Mono, .TextDim))
+            }
+            if guard.summary is .Some(why) && why != "" { note(mut v, "why", why, .TextDim, t) }
+            if paused { note(mut v, "paused", "Automated steering and nudges are paused until reset, passing checks, or a human reply.", .TextFaint, t) }
+            // An open form has the main button.
+            kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: if s.ask_open && asks_here(agent) { .Plain } else { .Primary }, icon: "arrow.counterclockwise", busy: s.is_at(k, .Resets), tip: "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering (⌘⇧⏎)" }, t, .Act { act: k.resets() })
+        }
+    }
+    if asks_here(agent) {
+        if main != .Answer { kit.fold(mut v, "request", "Pending request: ${agent.waiting_request ?? ""}", s.ask_open, t, .FoldAsk) { _ => () } }
+        if main == .Answer || s.ask_open { callout(mut v, "asks", .Amber, t) { mut v => draw_request(mut v, s, k, agent, t) } }
+    }
+    if rex && agent.needs_input() {
+        callout(mut v, "waits", .Amber, t) { mut v =>
+            note(mut v, "says", agent.waiting_request.clone() ?? "Waiting for your input in Rex", .AmberText, t)
+            kit.button(mut v, "answer", "Answer in Rex", kit.ButtonLook { kind: filled(main == .AnswerInRex), disabled: !can_open(agent) }, t, .Act { act: .App })
+        }
+    }
+    if agent.status is .Failed || gone {
+        v.col("failed", ui.Box { gap: 6.0 }) { mut v =>
+            note(mut v, "why", if gone { "Rex pane no longer exists." } else { base.first_chars(agent.failure ?? data.NO_DETAILS, FAILURE) }, .RedText, t)
+            if rex { v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
+                if k.has_rex { kit.button(mut v, "restart", "Restart in Rex", kit.ButtonLook { kind: filled(main == .Restart), busy: k.starting || s.is_at(k, .Starts) }, t, .Act { act: .Do(.Agent(.Start { card: k.card.id, how: data.Start {} })) }) }
+                if agent.worktree_path is .Some(path) && path != "" { kit.button(mut v, "worktree", "Open Worktree", kit.ButtonLook { tip: "Show it in the Finder" }, t, .Act { act: .Reveal { path: path.clone() } }) }
+                kit.button(mut v, "detach", "Detach pane", kit.ButtonLook { disabled: s.is_at(k, .LetsGo) }, t, .Act { act: .Do(.Agent(.Detach { card: k.card.id })) })
+            } }
+        }
+    }
+    if agent.can_chat() || !(gone || rex && (agent.settled ?? false)) {
+        v.row("open", ui.Box { gap: 6.0 }) { mut v =>
+            if agent.can_chat() {
+                kit.button(mut v, "chat", "Open chat", kit.ButtonLook { kind: filled(main == .Chat), icon: "bubble.left.fill", tip: "Open the agent's chat in the captain's panel" }, t, .Act { act: .Chat })
+                kit.icon_button(mut v, "app", "Open in $app", "arrow.up.right.square", kit.ButtonLook { disabled: !can_open(agent) }, t, .Act { act: .App })
+            } else { kit.button(mut v, "app", "Open in $app", kit.ButtonLook { kind: filled(main == .App), icon: "arrow.up.right.square", disabled: !can_open(agent) }, t, .Act { act: .App }) }
+        }
+    }
+    if agent.gave_back() {
+        if k.row.asks(s.now) is .Some(.Look | .Review) { note(mut v, "turn", "Finished without a PR — your turn.", .AmberText, t) }
+        else if k.row.is_held(s.now) { v.stack("turn", ui.Box {}) { mut v =>
+            note(mut v, "words", "Finished without a PR — the captain has it and will bring it to you if it needs you.", .TextDim, t)
+            kit.tip(mut v, WITH_CAPTAIN)
+        } }
+    }
+    if agent.last_message is .Some(said) && said.trim() != "" { kit.long_text(mut v, "reply", base.first_chars(said, REPLY), kit.LongLook { open: s.reply_open }, t, .FoldReply) }
+}
+
+priv fn draw_request(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent, t: kit.Theme) {
+    let one: Option<data.Request> = if k.requests.is_empty() { .None } else { .Some(k.requests[0].clone()) }
+    v.text_box("asks", if one is .Some(ask) { ask.over() } else { agent.waiting_request.clone() ?? "" }, .Fill, .Hug, t.words(mut v, .Body, .Text))
+    if one is .Some(ask) && ask.kind != .Link { kit.form(mut v, "ask-${ask.id}", if ask.kind == .Secret { "The secret" } else { "Your answer" }, s.draft.words, s.look(k, ask), t, { move what => In.Form { ask: ask.id.clone(), what: move what } }) }
+    else { note(mut v, "where", "Answer it in T3 Code", .TextDim, t) }
+    if one is .Some(ask) && ask.url is .Some(url) && base.is_web(url) { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: url.clone() }, t, .Act { act: .Page { url: url.clone() } }) }
+}
+
+/// Why something couldn't be done, and what else can be.
+fn draw_trouble(mut v: ui.View<In>, s: Screen, k: Known, why: Trouble, t: kit.Theme) {
+    let acts: Vec<(str, Act)> = []
+    if k.card.agent is .Some(kept) {
+        let agent: data.Agent = kept.value.clone()
+        if why.unsure { acts.push(("Refresh status", .Wish(.Look))) } else if why.about == .LetsGo && in_rex(agent) {
+            // Only who asked for the removal is offered it here. With other panes in its window the worktree isn't its alone.
+            if why.removes && agent.rex is .Some(pane) && (pane.value.pane_count ?? 1) <= 1 && agent.own_worktree().is_some() {
+                for (name, remove_worktree) in [("Retry worktree removal", true), ("Settle pane only", false)] { acts.push((name.clone(), .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree })))) }
+            }
+            if why.removes && why.kind == .HasForks { acts.push(("Remove this clone, keep those made from it", .Do(.Agent(.Settle { card: k.card.id, settled: true, remove_worktree: true, keep_forks: true })))) }
+            acts.push(("Detach anyway", .Do(.Agent(.Detach { card: k.card.id }))))
+        }
+    }
+    v.col("trouble", ui.Box { gap: kit.SPACE_SM }) { mut v =>
+        note(mut v, "why", why.words(), .RedText, t)
+        if why.quoted != "" { note(mut v, "quoted", why.quoted, .TextDim, t) }
+        v.row("buttons", ui.Box { gap: kit.SPACE_MD }) { mut v =>
+            if why.about == .Words { kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Again) }
+            for (name, act) in acts { kit.button(mut v, name, name, kit.ButtonLook { disabled: s.is_at(k, .LetsGo) }, t, .Act { act: act.clone() }) }
+            kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { kind: .Bare }, t, .Dismiss)
+        }
+    }
+}

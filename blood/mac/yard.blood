@@ -1,0 +1,113 @@
+/// The Shipping Yard in the window: the captain's panel takes the room of the board, with the yard's list left of the chat. What is on show
+/// is the panel's to say, so going back to the board finds it as it was.
+namespace mac
+
+/// Where the user was: a board and its yard are two places.
+@derive(Copy, Eq) struct Stood { on: sidebar.On, yard: bool = false }
+
+/// `panel` is the captain's panel's own id.
+fn new_yard(panel: ui.Id) -> screens.yard.Yard { screens.yard.Yard.new(panel.child("yard").child("list").child("all")) }
+
+/// Whether the yard has the window, and not the board. While a card's page is open, the board has it.
+fn Window.has_yard(w: Window) -> bool { w.side.on is .Board(_) && w.page.is_some() && w.panel.in_yard() && !w.panel.covered }
+
+/// Whether there is one to open: a captain has to be on the board.
+fn Window.may_have_yard(w: Window) -> bool { w.side.on is .Board(_) && w.page.is_some() && w.panel.has_captain() }
+
+/// Whether the board that comes next opens in the yard: the user takes it along, and only one board is in it. From the Bridge the board they
+/// left is as it was. Call it while the last board is still the one on show.
+fn Window.yard_moves(mut w: Window, to: Option<base.Id<base.of.Board>>) -> bool {
+    let along = std.mem.replace(mut w.to_yard, .None)
+    let .Some(id) = to else { return false }
+    let opens = along ?? (w.panel.in_yard() || w.panel_left(id).value.shipping_yard)
+    for key in w.left.value.boards.value.captain_panels.keys() {
+        let .Some(kept) = w.left.value.boards.value.captain_panels.get_cloned(key) else { continue }
+        if !kept.value.shipping_yard { continue }
+        kept.value.shipping_yard = false
+        w.keep_left(key, move kept)
+    }
+    opens
+}
+
+/// The place the user is at now, or `.None` until the page of a board that would open in the yard says whether it has a captain.
+fn Window.stands(w: Window) -> Option<Stood> {
+    let .Board(id) = w.side.on else { return if w.side.on is .Nothing { .None } else { .Some(Stood { on: w.side.on }) } }
+    let would = if w.on == .Some(id) { w.panel.left.shipping_yard } else { w.to_yard ?? w.panel.in_yard() }
+    if would && (w.on != .Some(id) || w.page.is_none()) { return .None }
+    .Some(Stood { on: w.side.on, yard: would && w.panel.has_captain() })
+}
+
+/// Back or Forward to it.
+fn Window.returns(mut w: Window, to: Stood) {
+    w.side.on = to.on
+    w.panel.covered = false
+    if to.on == (if w.on is .Some(id) { sidebar.On.Board(id) } else { .Nothing }) { if w.panel.in_yard() != to.yard { w.panel.toggle_yard() } } else { w.to_yard = .Some(to.yard) }
+}
+
+/// After each message, once the pages of the board are there. `show_bench` comes after it.
+fn Window.show_yard(mut w: Window) {
+    // Without a captain there is none, also not when one comes later.
+    if w.page is .Some((page, _)) && page.board.captain.is_none() && w.panel.left.shipping_yard {
+        w.panel.left.shipping_yard = false
+        w.keep_panel()
+    }
+    let is_on = w.has_yard()
+    w.missions.screen.has_tabs = !is_on
+    w.inbox.screen.is_crew_alone = is_on
+    if !is_on { return }
+    // A card to go to is on the board.
+    if w.cards.find.is_some() { return w.leave_yard() }
+    if w.page is .Some((page, _)) { w.yard.show(page, w.missions.page ?? data.MissionsPage {}, w.bridge.rows) }
+    w.yard.look(w.side.now)
+    let left = w.panel.left
+    w.yard.pick(if left.agent_card is .Some(card) { .Agent(card) } else if left.crew_open { .Crew } else if left.mission is .Some(id) { .Mission(id) } else { .Board })
+}
+
+fn Window.leave_yard(mut w: Window) { if w.has_yard() { w.panel.toggle_yard() } }
+
+/// The button for it. From under a card's page the yard comes out as it was.
+fn Window.turn_yard(mut w: Window) {
+    if !w.panel.has_captain() { return }
+    if std.mem.replace(mut w.panel.covered, false) && w.panel.in_yard() { return }
+    w.panel.toggle_yard()
+}
+
+fn Mac.on_yard(mut a: Mac, move what: screens.yard.In, mut cmds: ui.Cmds<Msg>) {
+    // A press may come after the board it was meant for.
+    if !a.window.has_yard() { return }
+    kit.give(move what, mut cmds, { move what => Msg.Yard { what: move what } }) { move what, mut asked => a.window.yard.on(move what, mut asked) }
+}
+
+/// Does what the yard gave out.
+fn Window.heed_yard(mut w: Window) {
+    for out in std.mem.replace(mut w.yard.outs, []) {
+        match out {
+            .Show(.Board) => w.shows_mission(.None)
+            .Show(.Mission(id)) => w.shows_mission(.Some(id))
+            .Show(.Crew) => w.panel.open_crew()
+            .Show(.Agent(card)) => w.panel.open_agent(card)
+            // It stands beside the board.
+            .Inbox => w.panel.open(.Inbox)
+            .MentionMission(id) => w.mention(id)
+            .MentionCard(id) => w.mention_card(id)
+            .Close => w.leave_yard()
+        }
+    }
+}
+
+/// The missions say which of them is open, and the panel goes by that.
+fn Window.shows_mission(mut w: Window, id: Option<base.Id<base.of.Mission>>) {
+    w.led.went = true
+    w.missions.screen.open(id)
+    // One that is only proposed has no chat: it is above the board's.
+    if w.missions.screen.on != id { w.missions.screen.open(.None) }
+    w.panel.pick(w.missions.screen.on)
+}
+
+/// Names the card in the message the user writes, as a link to it.
+fn Window.mention_card(mut w: Window, id: base.Id<base.of.Card>) {
+    let .Some((page, _)) = w.page else { return }
+    let .Some(card) = page.cards.find({ card => card.id == id }) else { return }
+    let title = "${if card.issue is .Some(issue) { "$issue " } else { "" }}${card.title}"
+    w.puts("${base.link_to(title, kit.text.AppLink.new(.Card, id.text()).url())} ")
+}

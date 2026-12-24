@@ -1,0 +1,118 @@
+/// Where an agent and a coordinator run, also in a file that doesn't say.
+namespace data
+
+test "an agent and a coordinator with a pane run in Rex, unless their record says otherwise" {
+    let id: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t-1" }
+    let pane: RexPane = RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }
+    // What the record says, whether it has a pane, and where that is.
+    let cases: Vec<(Option<Runtime>, bool, Runtime)> = [
+        (.None, false, .T3), (.None, true, .Rex), (.Some(.T3), true, .T3), (.Some(.Rex), false, .Rex)
+    ]
+    for (runtime, has_pane, is_in) in cases {
+        let rex: Option<json.Kept<RexPane>> = if has_pane { .Some(json.keep(pane.clone())) } else { .None }
+        let at: base.Moment = base.Moment { ms: 0 }
+        assert Agent { rex: rex.clone(), runtime, started_at: at, status: .Idle, thread_id: id.clone() }.runs_in() == is_in
+        assert Coordinator { rex, runtime, started_at: at, thread_id: id.clone() }.runs_in() == is_in
+    }
+}
+
+test "T3's names for a thread are one thread, and Rex's ids are each their own" {
+    for (one, other, are_one) in [
+        ("t-1", "mcp:T-1", true), ("t-1", "t-2", false), ("rex:a:1", "rex:a:1", true), ("rex:a:1", "rex:b:1", false), ("rex:p-1", "rex:P-1", false),
+        ("rex:p-1", "p-1", false), ("rex:p-1", "mcp:rex:p-1", false)
+    ] {
+        let first: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: one.clone() }
+        let second: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: other.clone() }
+        assert same_thread(first, second) == are_one && (thread_key(first) == thread_key(second)) == are_one
+    }
+}
+
+test "an agent in T3 is ours when Clawban began it, or changed its title before that was written down" {
+    let plain: Agent = Agent { pull_requests: [], started_at: base.Moment { ms: 0 }, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "t-1" } }
+    let cases: Vec<(Option<bool>, Option<bool>, Option<Runtime>, bool)> = [
+        (.None, .None, .None, false), (.Some(true), .None, .None, true), (.Some(false), .Some(true), .None, false), (.None, .Some(false), .None, true), (.Some(true), .Some(true), .Some(.Rex), false)
+    ]
+    for (launched_by_clawban, title_prefixed, runtime, is_ours) in cases { assert Agent { launched_by_clawban, title_prefixed, runtime, ..plain.clone() }.is_ours_in_t3() == is_ours }
+}
+
+test "an agent has a chat to open while its thread or its pane is there" {
+    let plain: Agent = Agent { started_at: base.Moment { ms: 0 }, status: .Completed, thread_id: base.TextId<base.of.Thread> { text: "t-1" } }
+    assert plain.can_chat() && Agent { settled: .Some(true), ..plain.clone() }.can_chat() && !Agent { runtime: .Some(.Rex), ..plain.clone() }.can_chat()
+    assert !Agent { status: .Missing, ..plain.clone() }.can_chat() && !Agent { thread_id: base.TextId<base.of.Thread> { text: "" }, ..plain.clone() }.can_chat()
+    let pane: RexPane = RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
+    }
+    let in_rex: Agent = Agent { rex: .Some(json.keep(pane)), ..plain }
+    assert in_rex.can_chat() && !Agent { settled: .Some(true), ..in_rex }.can_chat()
+}
+
+test "an issue is named by its name in any case, or by its address at Linear and nowhere else" {
+    for (text, name) in [
+        (" eng-123 ", "ENG-123"), ("abc_d-10", "ABC_D-10"), ("http://linear.app/acme/issue/eng-1?a=b#c", "ENG-1"), ("WWW.Linear.app/acme/issue/ENG-1/a-title", "ENG-1")
+        ("ENG", ""), ("9-ENG", ""), ("ENG-", ""), ("ENG-1-2", ""), ("ENG-1x", ""), ("ABCDEFGHIJK-1", ""), ("x' OR 1-1", ""), ("é-1", ""), ("E%-1", ""), ("", "")
+        ("linear.app.evil.example/acme/issue/ENG-1", ""), ("mcp.linear.app/acme/issue/ENG-1", ""), ("https://user:pass@linear.app/acme/issue/ENG-1", ""), ("linear://linear.app/acme/issue/ENG-1", "")
+        ("https://linear.app/acme/team/ENG-1", ""), ("https://linear.app/issue/ENG-1", ""), ("https://example.com/acme/issue/ENG-1", "")
+    ] { std.test.assert_eq(text, issue_named(text) ?? "", name.clone()) }
+}
+
+test "a review link of Linear's gives the title in it, however it was pasted, and nothing else does" {
+    let cases: [(str, str)] = [
+        ("https://linear.app/acme/review/plan-the-pier-0123456789ab", "plan-the-pier"), (" linear.app/acme/review/plan-the-pier-0123456789ab\n", "plan-the-pier")
+        ("https://WWW.Linear.App/acme/review/plan-the-pier-0123456789ab/files?a=1#c2", "plan-the-pier"), ("https://linear.app/acme/review/plan-the-pier", "plan-the-pier")
+        // Twelve letters that aren't all hex digits are a word of the title.
+        ("https://linear.app/acme/review/a-lighthouse12", "a-lighthouse12"), ("https://linear.app/acme/review/-0123456789ab", ""), ("https://linear.app/acme/review/", "")
+        ("https://linear.app/demo/issue/ABC-12/something", ""), ("https://github.com/o/r/pull/1", ""), ("https://linear.app.evil.example/acme/review/plan-0123456789ab", ""), ("x", ""), ("", "")
+        ("https://linear.app/acme/review/plan-0123456789ab and more", "")
+    ]
+    for (text, title) in cases { std.test.assert_eq(text, title_in_review(text) ?? "", title.clone()) }
+}
+
+test "the issues a text names are found anywhere in it, each once and in order, and a link counts for its own alone" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("Fix PLA-1806 please", ["PLA-1806"]), ("see https://linear.app/acme/issue/ENG-42/some-title", ["ENG-42"]), ("pla-1806 is broken", ["PLA-1806"]), ("PLA-7 then PLA-8, PLA-7", ["PLA-7", "PLA-8"])
+        ("no ticket here", []), ("", []), ("(PLA-12). fix/pla-13-paint", ["PLA-12", "PLA-13"]), ("A-1 ABCDEFGHIJK-1 PLA-1234567890 9PLA-1 PLA-1b PLA-", []), ("a\r\nHRB-1\r\n", ["HRB-1"])
+        ("https://linear.app/acme/issue/P2-42/fix-eng-9 and HRB-3", ["P2-42", "HRB-3"]), ("HRB-3, linear.app/acme/issue/eng-42/x", ["HRB-3", "ENG-42"])
+        // Without an issue in the address the words count, and so does what ends a sentence.
+        ("https://linear.app/acme/project/pla-5-paint", ["PLA-5"]), ("https://linear.app/acme/issue/ENG-42.", ["ENG-42"])
+    ]
+    for (text, wanted) in cases { assert issues_in(text) == wanted }
+}
+
+test "a card's labels are its own, or the board's and its own together" {
+    let (at, order) = (base.Moment { ms: 0 }, json.Order { value: 1.0 })
+    let board = Board { id: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, name: "Harbour", created_at: at, sort_order: order, columns: [], pr_labels: ["bug, Agent", "agent"] }
+    let card = Card { id: base.Id { uuid: std.Uuid { hi: 1, lo: 2 } }, board_id: board.id, column_id: base.Id { uuid: std.Uuid { hi: 1, lo: 3 } }, created_at: at, updated_at: at, sort_order: order, title: "Paths", pr_labels: ["BUG", " mine "] }
+    assert labels_for(card, board) == ["bug", "Agent", "mine"]
+    card.pr_label_override = .Some(["only"])
+    assert labels_for(card, board) == ["only"]
+}
+
+test "an agent's pull requests say how it is, and while one isn't known the others don't count as merged" {
+    let cases: [(AgentStatus, Vec<Option<PrState>>, str); 9] = [
+        (.Running, [.Some(.Merged)], "Running"), (.Completed, [.Some(.Merged), .Some(.Merged)], "PR merged"), (.Completed, [.Some(.Merged), .Some(.Closed)], "PR merged")
+        (.Completed, [.Some(.Merged), .Some(.Open)], "PR open"), (.Completed, [.Some(.Open), .None, .Some(.Open)], "2 PRs open"), (.Completed, [.Some(.Merged), .None], "Finished")
+        (.Cancelled, [.Some(.Closed)], "Stopped"), (.Missing, [], "Thread missing"), (.Failed, [.None], "Failed")
+    ]
+    for (status, pulls, says) in cases { std.test.assert_eq(says, status.words(pulls, false), says) }
+    assert AgentStatus.Missing.words([], true) == "Pane missing"
+}
+
+test "a pull request's repository is read in small letters, and a check's run only from GitHub Actions" {
+    for (url, repo) in [("https://github.com/Acme/Garden/pull/7", "acme/garden"), ("github.com/acme/garden/pull/7/files", "acme/garden"), ("https://github.com/acme/garden", ""), ("https://example.com/acme/garden/pull/7", ""), ("", "")] {
+        std.test.assert_eq(url, pull_repo(url), repo)
+    }
+    assert actions_run("https://GitHub.com/Acme/garden/actions/runs/123/job/456") == .Some(("Acme/garden", 123))
+    for url in ["https://github.com/acme/garden/actions/runs/x7", "https://github.com/acme/garden/runs/7", "https://example.com/acme/garden/actions/runs/7", ""] { assert actions_run(url).is_none() }
+}
+
+test "a row counts as merged by what its agent says, not by the pull requests that could be read" {
+    let cases: [(AgentStatus, Vec<Option<PrState>>, bool); 4] = [(.Completed, [.Some(.Merged)], true), (.Completed, [.Some(.Merged), .None], false), (.Completed, [.Some(.Merged), .Some(.Open)], false), (.Running, [.Some(.Merged)], false)]
+    for (status, pulls, merged) in cases {
+        let row = CardRow { board: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, column: base.Id { uuid: std.Uuid { hi: 1, lo: 2 } }, id: base.Id { uuid: std.Uuid { hi: 1, lo: 3 } }, order: json.Order { value: 1.0 }, title: "Mend the pier", says: .Some(status.words(pulls, false)) }
+        assert row.is_merged() == merged
+    }
+}

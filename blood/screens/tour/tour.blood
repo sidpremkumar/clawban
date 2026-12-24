@@ -1,0 +1,168 @@
+/// Getting Started: ten steps with a moving picture over each. The steps that set something up have the controls of Settings, so the
+/// tour holds a `screens.settings.Screen`, whose page and orders go the same way as in that window. What the user did waits in `outs`.
+namespace screens.tour
+
+/// Between two moments of the picture, which redraws the window: often enough to move smoothly.
+priv const FRAME_NS: u64 = 33_333_333
+priv const WIDE: f32 = 620.0
+priv const HIGH: f32 = 680.0
+priv const NAME: str = "Getting Started"
+
+@derive(Eq) pub enum Out {
+    /// Kept, so that the tour doesn't open by itself again.
+    Seen
+    Close, NewBoard
+    /// To this section of Settings, or to where it opens by itself.
+    Settings { section: str }
+}
+
+pub enum In {
+    Back, Next, Close, NewBoard
+    To { ix: u64 }
+    Settings { section: str }
+    /// In the controls that a step has of Settings.
+    Set { what: screens.settings.In }
+    Scroll { what: kit.ScrollIn }
+}
+
+pub struct Tour {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    pub outs: Vec<Out> = []
+    pub setup: screens.settings.Screen
+    /// Nothing may move: the picture shows its clearest moment.
+    pub still: bool = false
+    step: Step = .Welcome
+    /// When this step came up, once the clock is known, and the time now.
+    since: Option<u64> = .None
+    now: u64 = 0
+    list: kit.Scroll
+}
+
+pub fn Tour.new(at: ui.Id, move setup: screens.settings.Screen) -> Tour { Tour { at, setup, list: kit.Scroll.new([200.0]) } }
+
+/// The button that goes on, which has the keyboard when the tour opens.
+pub fn Tour.next_id(s: Tour) -> ui.Id { s.sheet_id().child("foot").child("next").child("press") }
+
+priv fn Tour.sheet_id(s: Tour) -> ui.Id { kit.panel_id(s.at) }
+
+priv fn Tour.go(mut s: Tour, ix: u64) {
+    let all = steps()
+    if ix >= all.len() || all[ix] == s.step { return }
+    s.step = all[ix]
+    s.since = .None
+    s.list = kit.Scroll.new([200.0])
+}
+
+/// Everything typed is saved, a key that wasn't kept is forgotten, and the tour was seen, however far the user got.
+priv fn Tour.leave(mut s: Tour, move to: Out) {
+    s.setup.close()
+    s.outs.push(.Seen)
+    s.outs.push(move to)
+}
+
+pub fn Tour.on(mut s: Tour, move input: In, mut cmds: ui.Cmds<In>) {
+    let ix = s.step.index()
+    match move input {
+        .Back => if ix > 0 { s.go(ix - 1) }
+        .Next => if ix + 1 < steps().len() { s.go(ix + 1) } else { s.leave(.Close) }
+        .To { ix } => s.go(ix)
+        .Close => s.leave(.Close)
+        .NewBoard => s.leave(.NewBoard)
+        .Settings { section } => s.leave(.Settings { section })
+        .Set { what } => {
+            kit.give(move what, mut cmds, { move what => In.Set { what: move what } }) { move what, mut mine => s.setup.on(move what, mut mine) }
+        }
+        .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+    }
+}
+
+/// Where in its loop the picture is, from 0 to 1.
+fn Tour.moment(s: Tour) -> f32 {
+    let (long, clear) = s.step.pace()
+    if s.still { return clear }
+    let gone = (s.now - (s.since ?? s.now)).to_f32() / 1.0e9 / long
+    gone - std.f32.floor(gone)
+}
+
+/// Takes from a layout what it goes by, and the time. The main loop calls it after each, and for true lays out again.
+pub fn Tour.measured<Msg>(mut s: Tour, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = s.list.measured(w, s.words_id())
+    if s.still { return again }
+    if s.since is .None { s.since = .Some(now_ns) }
+    if now_ns < s.now + FRAME_NS && s.now >= (s.since ?? 0) { return again }
+    s.now = now_ns
+    true
+}
+
+/// When the picture moves on.
+pub fn Tour.next_due(s: Tour) -> Option<u64> { if s.still { .None } else { .Some(s.now + FRAME_NS) } }
+
+priv fn Tour.words_id(s: Tour) -> ui.Id { s.sheet_id().child("body").child("words") }
+
+pub fn draw(mut v: ui.View<In>, key: str, s: Tour, t: kit.Theme) {
+    let look = kit.SheetLook { title: NAME, icon: "sparkles", w: t.scaled(WIDE), h: t.scaled(HIGH) }
+    let (ix, all) = (s.step.index(), steps())
+    let last = ix + 1 == all.len()
+    kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
+        draw_picture(mut v, s.step, s.moment(), t)
+        kit.rule(mut v, "line", t)
+        kit.scroll(mut v, "words", s.step.title(), s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, _ => draw_words(mut v, s, t) }
+    }, { mut v =>
+        // A key that is taken here never gets to a field, where it moves the caret.
+        if !s.setup.has_field(s.step.sets_up()) {
+            v.key(.Left, ui.Mods {}, .Back)
+            // On the last step it would end the tour.
+            if !last { v.key(.Right, ui.Mods {}, .Next) }
+        }
+        if last { v.space() } else { kit.button(mut v, "skip", "Skip", kit.ButtonLook {}, t, .Close) }
+        v.space()
+        draw_dots(mut v, ix, all, t)
+        v.space()
+        kit.button(mut v, "back", "Back", kit.ButtonLook { disabled: ix == 0 }, t, .Back)
+        kit.button(mut v, "next", if last { "Done" } else { "Next" }, kit.ButtonLook { kind: .Primary }, t, .Next)
+    })
+}
+
+priv fn draw_words(mut v: ui.View<In>, s: Tour, t: kit.Theme) {
+    v.col("step", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets { left: 24.0, right: 24.0, top: 18.0, bottom: 12.0 } }) { mut v =>
+        v.text("title", s.step.title(), t.words(mut v, .Title, .Text))
+        let lines = s.step.lines()
+        for i in 0..lines.len() { v.item_styled(i, lines[i], t.words(mut v, .Body, .TextDim)) }
+        let section = s.step.sets_up()
+        if section != "" {
+            v.col("set-up", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                v.scope("section", { move what: screens.settings.In => In.Set { what: move what } }) { mut v => v.col(section, ui.Box { w: .Fill, gap: 8.0 }) { mut v => screens.settings.draw_setup(mut v, s.setup, section, t) } }
+            }
+        }
+        if section != "" {
+            v.row("more", ui.Box { gap: 8.0 }) { mut v =>
+                kit.button(mut v, "later", "Skip for Now", kit.ButtonLook {}, t, .Next)
+                if s.step is .Agents { kit.button(mut v, "settings", "Agent Settings…", kit.ButtonLook {}, t, .Settings { section: "t3" }) }
+            }
+        }
+        if s.step is .Finish {
+            v.row("then", ui.Box { gap: 8.0 }) { mut v =>
+                kit.button(mut v, "board", "Make My First Board", kit.ButtonLook { kind: .Primary }, t, .NewBoard)
+                kit.button(mut v, "settings", "Open Settings…", kit.ButtonLook {}, t, .Settings { section: "" })
+            }
+        }
+    }
+}
+
+/// A dot for each step.
+priv fn draw_dots(mut v: ui.View<In>, on: u64, all: Vec<Step>, t: kit.Theme) {
+    v.row("dots", ui.Box { w: .Hug, align: .Center }) { mut v =>
+        v.describe(0, "Steps")
+        for i in 0..all.len() {
+            let name = all[i].title()
+            v.stack("dot-$i", ui.Box { w: kit.pt(std.num.max(14.0, t.touch())), h: kit.pt(std.num.max(20.0, t.touch())) }) { mut v =>
+                kit.pressable(mut v, name, kit.RowLook { chosen: i == on, help: name.clone() }, t, .To { ix: i })
+                v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.decorative()
+                    kit.dot(mut v, "dot", 7.0, t.color(if i == on { .Accent } else { .HairlineStrong }))
+                }
+            }
+        }
+    }
+}

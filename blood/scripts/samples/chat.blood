@@ -1,0 +1,147 @@
+/// Made-up conversations, for looking at the screen and for its tests, and an answer that comes word by word.
+namespace samples
+
+/// An answer with a bit of everything, and links to a card and to a page.
+pub const REPORT: str = """
+## The pier is ready
+
+I went over the **harbour board** and moved [HRB-12 Mend the rope](clawban://card/6a1c0e52-0d7f-4b57-9d2e-5a4f3c2b1a00) to *Review*. The [notes](https://example.com/notes) say why.
+
+- The lamps are lit from dusk
+- `harbour check` passes
+  1. pier
+  2. lantern
+
+```sh
+harbour check --berths 1-40 --lamps --report ~/harbour/report.txt --quiet --wait-for-the-tide
+```
+
+| Berth | Boat | Since |
+| :-- | :-- | --: |
+| 4 | Marigold | 06:10 |
+| 9 | Heron | 08:45 |
+
+> Nothing leaves before the tide turns.
+"""
+
+priv const ANSWER: str = "I looked at the berths again. **Two are free**: 4 and 9.\n\n- 4 has a new rope\n- 9 waits for its lamp\n\nThe [notes](https://example.com/notes) say the rest. I'll tell you when the tide turns, and nothing leaves before that."
+
+priv fn call(id: str, tool: chat.Tool, summary: str, output: str, state: chat.State = .Done, input: str = "") -> chat.Item {
+    chat.Item { id: id.clone(), body: .Call { tool, summary: summary.clone(), input: input.clone(), output: output.clone() }, state }
+}
+
+/// The captain's chat, with older messages to load above it.
+pub fn harbour() -> chat.Talk {
+    let ladder: str = "+ a new ladder\n- the old one"
+    let c = chat.Talk.new("captain", "Captain", "The captain", [
+        chat.Item { id: "a1", body: .Words { who: .You, text: "Is the harbour board ready? The plan is in the picture.", pictures: ["~/harbour/plan.png"] }, at: "14:02" }
+        chat.Item { id: "a2", body: .Thought { text: "The ladder comes first, then the lamps." } }
+        call("a3", .Edit, "Edited `pier.md`", ladder)
+        call("a4", .Command, "Ran `harbour check`", "ok   pier\nok   lantern")
+        call("a5", .Command, "Ran `harbour tide --tomorrow`", "no tide table for tomorrow", .Failed)
+        chat.words("a6", .Agent, REPORT, "14:05")
+        chat.words("a7", .You, "תודה! What is left?", "14:06")
+        chat.words("a8", .Agent, "הכול מוכן. Only the lamp at berth 9 is left.\n\n![The lamp at berth 9](~/harbour/lamp.png)", "14:06")
+    ])
+    c.has_older = true
+    c
+}
+
+/// A chat whose agent waits for an answer.
+pub fn asking() -> chat.Talk {
+    chat.Talk.new("minion", "HRB-12", "The agent", [
+        chat.words("b1", .You, "Mend the rope at berth 4.")
+        call("b2", .Search, "Searched for `rope`", "")
+        chat.Item { id: "b3", state: .Waiting, body: .Question {
+            text: "Which rope should I use?", answer: ""
+            choices: [chat.Choice { label: "Hemp", says: "What the pier has always had" }, chat.Choice { label: "Steel", says: "Lasts longer, and hums in the wind" }]
+        } }
+    ])
+}
+
+priv const STORE: str = "The migration is ready in PR #31, and **nothing else** waits on it.\n\n### What changed\n1. Sessions are read from the new store\n   - the old table stays until Friday\n2. `Store::open` fails early when the schema is old\n\n| Check | Before | After |\n|:--|--:|--:|\n| Board switch | 180 ms | 24 ms |\n| Tests | 412 | 431 |\n\n```rust\nlet store = Store::open(path)?;\nstore.migrate(Schema::LATEST)?;\n```\n\n> One thing to decide: PLA-142 asks for a flag, and I left it out.\n\n![The board after the switch](/shots/board.png)\n\n![A drag, start to end](/shots/drag.mp4)\n\n[Open in Clawban](clawban://board/99999999-2222-3333-4444-555555555555)"
+
+/// The conversation in the picture of the Rust app's chat (`rust/goldens/kit/chat.png`), to see both beside each other. What
+/// the Blood chat gets in step 8 isn't in it: the note of an agent, and the approval.
+pub fn store() -> chat.Talk {
+    let c = chat.Talk.new("store", "The Rust picture", "The captain", [
+        chat.words("s1", .You, "Can you move sessions to the new store? See PLA-142.")
+        chat.Item { id: "s2", body: .Thought { text: "The old table has to stay." } }
+        call("s3", .Edit, "Edited `store.rs`", "+ let store = Store::open(path)?;")
+        call("s4", .Command, "Ran `cargo test -p store`", "running 431 tests\ntest result: FAILED. 430 passed; 1 failed", .Failed, "cargo test -p store")
+        call("s5", .Search, "Searched for `sessions`", "", .Done, "sessions")
+        chat.words("s6", .Agent, STORE)
+        chat.Item { id: "s7", body: .Notice { text: "The connection to T3 was lost, and is back.", error: false } }
+        call("s8", .Command, "Running `cargo clippy`", "", .Running, "cargo clippy")
+    ])
+    let work = c.first + 1
+    c.toggle(chat.fold_id(work * 65536, chat.GROUP))
+    c.toggle(chat.fold_id((work + 2) * 65536, chat.STEP))
+    c.scroll.to_end()
+    c
+}
+
+/// The card and the pull request it names.
+pub fn store_links() -> kit.text.LinkIndex {
+    let card = "11111111-2222-3333-4444-555555555555"
+    kit.text.LinkIndex.new([kit.text.LinkedCard {
+        link: "clawban://card/$card", issue: "PLA-142", issue_url: "https://linear.app/shop/issue/PLA-142/move-sessions"
+        pulls: [kit.text.CardPull { number: 31, url: "https://github.com/shop/web/pull/31" }]
+    }], Map.new())
+}
+
+/// What was said before `harbour`, `page` counted back from it.
+pub fn earlier(page: u64) -> Vec<chat.Item> {
+    let out: Vec<chat.Item> = []
+    for i in 0..20 {
+        let n = page * 20 + i
+        out.push(if i % 2 == 0 { chat.words("e$n", .You, "Who has berth ${i + 1}?") } else { chat.words("e$n", .Agent, "Berth $i is the Heron's until the tide turns.\n\nShe leaves with the lamps lit.") })
+    }
+    out
+}
+
+priv fn card(n: u64, title: str, chip: str) -> kit.composer.Offer {
+    kit.composer.Offer { kind: "HRB-$n", title: title.clone(), link: "[HRB-$n $title](clawban://card/6a1c0e52-0d7f-4b57-9d2e-5a4f3c2b1a$n)", chip: chip.clone() }
+}
+
+/// What "@" lists.
+pub fn harbour_names() -> Vec<kit.composer.Offer> {
+    [
+        card(12, "Mend the rope", "Review"), card(14, "Light the lamps", "In progress"), card(17, "Paint the pier", "To do")
+        kit.composer.Offer { kind: "mission", title: "A pier for the winter", link: "[A pier for the winter](clawban://mission/6a1c0e52-0d7f-4b57-9d2e-5a4f3c2b1a77)" }
+    ]
+}
+
+/// An answer on its way: a command that runs, and then the words.
+pub struct Answer { chat: u64, id: str, left: Vec<str>, at: u64 = 0, begun: bool = false }
+
+/// Starts the answer to a message that was sent in conversation `at`. `turn` tells it from the others.
+pub fn answered(mut s: chat.Screen, at: u64, turn: u64) -> Answer {
+    s.talks[at].running = true
+    s.talks[at].note = ""
+    s.talks[at].put(call("run$turn", .Command, "Ran `harbour berths --free`", "", .Running))
+    Answer { chat: at, id: "answer$turn", left: [word.to_owned() for word in std.text.split_views(ANSWER, " ")] }
+}
+
+/// Adds the next word. False once it is whole.
+pub fn Answer.next(mut a: Answer, mut s: chat.Screen) -> bool {
+    if !a.begun {
+        a.begun = true
+        s.talks[a.chat].put(call(a.id.replace("answer", "run"), .Command, "Ran `harbour berths --free`", "4\n9"))
+        s.talks[a.chat].put(chat.Item { id: a.id.clone(), body: .Words { who: .Agent, text: "", pictures: [] }, state: .Running })
+    }
+    if a.at < a.left.len() {
+        s.talks[a.chat].grow(a.id, if a.at == 0 { a.left[0].clone() } else { " ${a.left[a.at]}" })
+        a.at += 1
+    }
+    if a.at < a.left.len() { return true }
+    s.finish(a.chat, a.id)
+    false
+}
+
+/// The user stopped it.
+pub fn Answer.stop(mut a: Answer, mut s: chat.Screen) {
+    a.left.truncate(a.at)
+    let _ = a.next(mut s)
+    s.talks[a.chat].note = "Interrupted"
+}

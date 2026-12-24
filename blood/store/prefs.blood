@@ -1,0 +1,103 @@
+/// `settings.json` and `ui-state.json`. Unlike the boards these may start over: what doesn't read falls back to its first
+/// value, each on its own, and a copy of the file stays beside it.
+namespace store
+
+/// Counted apart from the boards'.
+const PREFS_SCHEMA: u64 = 1
+
+/// What a file held. Only `prefs` makes one, so none is saved over a file that wasn't read.
+pub struct Prefs<T> { pub file: json.Kept<T>, priv name: str }
+
+pub enum NoPrefs { Newer { name: str }, Disk(files.Failed) }
+
+pub fn NoPrefs.text(e: NoPrefs) -> str {
+    match e {
+        .Newer { name } => "$name was saved by a newer Clawban. Update Clawban to use it."
+        .Disk(why) => why.text()
+    }
+}
+
+/// `T` has to read `{}`, which gives its first values. `stem` is `settings` or `ui-state`.
+///
+/// A file that only iCloud has fails, and isn't as if there were none. Of a list with something unreadable in it nothing is left. Without `keeps_copy` no file is written, and the next one that reads it makes the copy.
+pub fn Held.prefs<T: std.Json>(h: Held, stem: str, now: base.Moment, keeps_copy: bool = true) -> Prefs<T> needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NoPrefs } {
+    let name = "$stem.json"
+    let read = h.folder.load_here(name, MOST) catch { e => fail .Disk(e) }
+    let bytes = read ?? std.bytes.of_str("{}")
+    let text: Option<str> = try {
+        let doc = strict(bytes)?
+        if schema_of(doc) is .Some(found) { if found > PREFS_SCHEMA { fail NoPrefs.Newer { name: name.clone() } } }
+        .Some(std.text.from_utf8(bytes)?)
+    } catch { Unfit { .. } => .None, std.Malformed { .. } => .None, _ => ? }
+    // Without a member it reads as nothing.
+    let text = text ?? "[]"
+    let file: Option<json.Kept<T>> = try { .Some(std.json.decode<json.Kept<T>>(text)?) } catch { std.json.Bad { .. } => .None }
+    if move file is .Some(file) { return Prefs<T> { file, name } }
+    if keeps_copy { h.keep_copy("$stem.unreadable-", bytes, now) catch { e => fail .Disk(e) } }
+    let left = std.json.decode<json.Kept<T>>(readable<T>(text, "", "")) catch {
+        // `T` doesn't read `{}`, a mistake of ours.
+        std.json.Bad { .. } => fail .Disk(files.Failed { doing: .Load, name, why: .Other { code: 0 } })
+    }
+    Prefs<T> { file: left, name }
+}
+
+/// The members of the object `raw` that `T` reads, each tried beside those before it, with `head` and `tail` around them. Of
+/// an object that doesn't read, the members that do stay.
+priv fn readable<T: std.Json>(raw: str, head: str, tail: str) -> str {
+    let kept: Vec<json.Extra> = []
+    for member in json.members(raw) ?? [] {
+        let before = joined(kept)
+        kept.push(member.clone())
+        if reads<T>("$head${joined(kept)}$tail") { continue }
+        kept.truncate(kept.len() - 1)
+        if !member.raw.starts_with("{") { continue }
+        let opened = if kept.is_empty() { "{" } else { "${before[0..before.len() - 1]}," }
+        let inner = readable<T>(member.raw, "$head$opened${std.json.encode<str>(member.key)}:", "}$tail")
+        kept.push(json.Extra { key: member.key.clone(), raw: inner })
+        if !reads<T>("$head${joined(kept)}$tail") { kept.truncate(kept.len() - 1) }
+    }
+    joined(kept)
+}
+
+/// `json.object` sorts what it gets, and the last one has to stay the last.
+priv fn joined(kept: Vec<json.Extra>) -> str {
+    let sorted = kept.clone()
+    json.object(mut sorted)
+}
+
+priv fn reads<T: std.Json>(text: str) -> bool {
+    try { let _ = std.json.decode<json.Kept<T>>(text)?; true } catch { std.json.Bad { .. } => false }
+}
+
+/// Replaces the file. The engine has to have boards by then: settings in a folder without any say that they were lost.
+pub fn Held.save_prefs<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
+    if h.who is .Engine && !(h.boards is .Open) { fail .NotOpened }
+    // The engine makes it before it saves anything. The app may be faster.
+    if h.who is .App && !h.is_kept(prefs.name) { fail .NotKept }
+    let file = prefs.file.clone()
+    let has_minor = false
+    for extra in file.extras { has_minor = has_minor || extra.key == "minor" }
+    file.extras.retain { e => e.key != "schema" }
+    file.extras.push(json.Extra { key: "schema", raw: "$PREFS_SCHEMA" })
+    if !has_minor { file.extras.push(json.Extra { key: "minor", raw: "0" }) }
+    let _ = h.write(prefs.name, std.json.encode<json.Kept<T>>(file))?
+}
+
+/// Copies `bytes` to `<stem><time>.json`, once however often the app is opened on the same broken file. A copy that only iCloud has counts
+/// as another one, and stays.
+fn Held.keep_copy(h: Held, stem: str, bytes: Vec<u8>, now: base.Moment) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { files.Failed } {
+    let first = "$stem${now.text().replace("-", "").replace(":", "").replace(".", "")}"
+    let name = "$first.json"
+    let n: u64 = 2
+    while try { h.folder.load_here(name, MOST)?.map({ move had => had == bytes }) } catch { e => if e.why is .Away { .Some(false) } else { fail e } } is .Some(is_same) {
+        if is_same { return }
+        name = "$first-$n.json"
+        n += 1
+    }
+    for entry in std.sys.Fs.list(h.place.path()) ?? [] {
+        if !entry.name.starts_with(stem) || !(entry.kind is .File) { continue }
+        let had = h.folder.load_here(entry.name, MOST) catch { e => if e.why is .Away { continue } else { fail e } }
+        if had is .Some(there) && there == bytes { return }
+    }
+    h.folder.save(name, bytes)?
+}

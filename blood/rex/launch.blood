@@ -1,0 +1,103 @@
+/// How each command line is started: its model, the user's own arguments, and the prompt.
+namespace rex
+
+/// A longer prompt goes in a file, since a command has a limit.
+const LONGEST_PROMPT: u64 = 32_768
+
+/// The program, then its arguments. The prompt comes last, and never where it could be taken for an option.
+fn command(cli: data.RexCli, program: str, model: str, args: Vec<str>, prompt: str) -> Vec<str> {
+    let out: Vec<str> = [program.clone()]
+    if !model.is_empty() {
+        out.push(if cli == .Codex { "-m" } else { "--model" })
+        out.push(model.clone())
+    }
+    out.append_move(allowed(args, cli))
+    if cli == .Agy { out.push("--prompt-interactive=$prompt") } else {
+        out.push("--")
+        out.push(prompt.clone())
+    }
+    out
+}
+
+/// The user's arguments without those that switch off approvals or the sandbox, and without what would end the options.
+pub fn allowed(args: Vec<str>, cli: data.RexCli) -> Vec<str> {
+    // Whatever goes brings those around it together, so what can never stay goes first, and pairs are looked for until none is left.
+    let left = [arg.clone() for arg in args if !is_never_passed(arg, cli)]
+    loop {
+        let before = left.len()
+        left = without_pairs(left, cli)
+        if left.len() == before { return left }
+    }
+}
+
+/// Whatever follows it.
+priv fn is_never_passed(arg: str, cli: data.RexCli) -> bool {
+    let bare = arg.trim()
+    if bare.is_empty() || bare == "--" || arg.contains("\0") || arg.contains("\n") || arg.contains("\r") { return true }
+    let (option, value) = parts_of(bare, cli)
+    is_blocked_alone(option, cli) || value is .Some(set) && is_blocked(option, set, cli)
+}
+
+/// Without each option that the argument after it, its value, makes a blocked one.
+priv fn without_pairs(args: Vec<str>, cli: data.RexCli) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let (option, attached) = parts_of(args[i].trim(), cli)
+        if attached.is_none() && is_blocked(option, if i + 1 < args.len() { args[i + 1].clone() } else { "" }, cli) { i += 1 } else { out.push(args[i].clone()) }
+        i += 1
+    }
+    out
+}
+
+/// An option's name, and its value when that is in the same argument: `--name=value`, `-nvalue` or `-n=value`.
+priv fn parts_of(arg: str, cli: data.RexCli) -> (str, Option<str>) {
+    if cli == .Agy && arg.starts_with("-") {
+        // One dash or two, in any case.
+        let dashes = arg.skip_bytes(0) { c => c == '-' }
+        let (name, value) = halves(arg[dashes..].clone())
+        return ("--${std.text.lower(name)}", value)
+    }
+    if arg.len() > 2 && arg.starts_with("-") && !arg.starts_with("--") && arg.is_char_boundary(2) {
+        let from: u64 = if arg.byte(2) == '=' { 3 } else { 2 }
+        return (arg[..2].clone(), .Some(arg[from..].clone()))
+    }
+    halves(arg)
+}
+
+priv fn halves(arg: str) -> (str, Option<str>) {
+    let two = arg.split_once("=") catch { std.NotFound { .. } => return (arg.clone(), .None) }
+    (two.before.clone(), .Some(two.after.clone()))
+}
+
+priv fn is_blocked_alone(option: str, cli: data.RexCli) -> bool {
+    match cli {
+        .Claude => option is "--dangerously-skip-permissions" | "--allow-dangerously-skip-permissions",
+        .Codex => option is "--dangerously-bypass-approvals-and-sandbox" | "--yolo" | "--approve-for-me" | "--not-so-yolo" | "--dangerously-bypass-hook-trust",
+        .Agy => option == "--dangerously-skip-permissions",
+    }
+}
+
+/// With this value, which is empty when there is none.
+priv fn is_blocked(option: str, value: str, cli: data.RexCli) -> bool {
+    let set = value.trim()
+    match cli {
+        .Claude => option == "--permission-mode" && set == "bypassPermissions" || option == "--append-system-prompt-file",
+        .Codex => option is "-s" | "--sandbox" && set == "danger-full-access" || option is "-a" | "--ask-for-approval" && set == "never"
+            || option is "-c" | "--config" && loosens(set),
+        .Agy => option == "--mode" && std.text.lower(set) == "auto",
+    }
+}
+
+const GUARDED: Vec<str> = [
+    "approval_policy", "approvals_reviewer", "sandbox_mode", "sandbox_workspace_write", "default_permissions", "permission_profile", "permissions", "bypass_hook_trust"
+]
+
+/// Whether `key=value` sets when Codex asks, or what it may touch. Any other setting is the user's to make.
+priv fn loosens(setting: str) -> bool {
+    let key = ""
+    for c in halves(setting).0.chars() { if !std.text.is_whitespace(c) && c != '"' && c != '\'' { std.text.push_scalar(mut key, c) } }
+    let first = key.split(".")[0].clone()
+    // A profile holds the same settings, by their own keys or in a table.
+    GUARDED.contains(first) || first == "profiles" && GUARDED.any({ name => setting.contains(name) })
+}

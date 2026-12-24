@@ -1,0 +1,46 @@
+/// Which of the things that a watcher says happened are news on their card, and the way to those who hear of them.
+namespace rules
+
+/// What a look at the card's agent says, as far as it wasn't so on the card before (`old`) and is so now. So the same look again
+/// tells nothing, and neither does one that the card doesn't believe.
+priv fn still_new(old: data.Agent, new: data.Agent, happened: Vec<data.Happening>) -> Vec<data.Happening> {
+    [what.clone() for what in happened if match what {
+        .Asks => !old.needs_input() && new.needs_input()
+        .Answered { .. } => old.was_answered(new)
+        .Finished => is_on(old.status) && new.status is .Completed | .Idle && !new.needs_input()
+        .Stopped => !old.status.ended_badly() && new.status.ended_badly()
+        .Failed => old.failed_anew(new)
+        .PullMerged { pull } => state_on(old, pull) != .Some(.Merged) && state_on(new, pull) == .Some(.Merged)
+        .PullWasThere { .. } => false
+        _ => true
+    }]
+}
+
+/// The same for reads of pull requests, before they are taken: the place of each card in `boards`, and what is news there. A card that
+/// lost the pull request meanwhile hears nothing of it, and the others do.
+priv fn new_of_pulls(boards: data.Workspace, happened: Vec<data.Happened>) -> Vec<(u64, Vec<data.Happening>)> {
+    let out: Vec<(u64, Vec<data.Happening>)> = []
+    for one in happened {
+        let i: u64 = card_at(boards, one.card) ?? { continue }
+        let _ = board_at(boards, boards.cards[i].value.board_id) ?? { continue }
+        let .Some(agent) = boards.cards[i].value.agent else { continue }
+        let is_new: bool = match one.what {
+            // T3 speaks for its own, and says it with a look at the agent.
+            .PullMerged { pull } => agent.value.runs_in() == .Rex && has_pull(boards.cards[i].value, pull) && state_on(agent.value, pull) != .Some(.Merged)
+            .PullReady { pull, .. } | .ChecksFail { pull, .. } | .PullChanged { pull, .. } => has_pull(boards.cards[i].value, pull)
+            _ => false
+        }
+        if !is_new { continue }
+        if out.find_index({ known => known.0 == i }) is .Some(n) { out[n].1.push(one.what.clone()) } else { out.push((i, [one.what.clone()])) }
+    }
+    out
+}
+
+/// Working, or waiting for something.
+priv fn is_on(status: data.AgentStatus) -> bool { status.is_active() || status == .Waiting }
+
+
+priv fn state_on(agent: data.Agent, url: str) -> Option<data.PrState> {
+    for pull in agent.pull_requests { if data.pull_key(pull.value.url) == data.pull_key(url) { return pull.value.state } }
+    .None
+}

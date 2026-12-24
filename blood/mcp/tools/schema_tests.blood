@@ -1,0 +1,84 @@
+/// Whether tools hold a call to their rows in `tables`: every argument is once wrong and once left out.
+namespace mcp.tools
+
+struct Mistake { name: str, args: str, is_missing: bool = false }
+
+/// Values that kind doesn't allow, each with the name of the argument that is wrong in it.
+fn wrongs(name: str, kind: tables.Kind) -> Vec<Mistake> {
+    // A list in a list is right for none.
+    let out: Vec<Mistake> = [Mistake { name: name.clone(), args: "[[1]]" }]
+    match kind {
+        .OneOf(_) => out.push(Mistake { name: name.clone(), args: "\"none of them\"" })
+        .ListOf(each) => { for one in wrongs(name, each.view()) { out.push(Mistake { args: "[${one.args}]", ..one.clone() }) } }
+        .ByName(each) => { for one in wrongs("x", each.view()) { out.push(Mistake { args: "{\"x\":${one.args}}", ..one.clone() }) } }
+        .Record { members, .. } => { for one in mistakes(members) { out.push(one.clone()) } }
+        _ => {}
+    }
+    out
+}
+/// Calls with one mistake each: an argument, however deep, that is wrong, or a needed one that isn't there.
+fn mistakes(args: Vec<tables.Arg>) -> Vec<Mistake> {
+    let out: Vec<Mistake> = []
+    for arg in args {
+        let rest: str = samples(args.filter({ other => other.needed && other.name != arg.name }))
+        if arg.needed { out.push(Mistake { name: arg.name.clone(), args: rest.clone(), is_missing: true }) }
+        let before: str = if rest == "{}" { "{" } else { "${rest[..rest.len() - 1]}," }
+        for one in wrongs(arg.name, arg.kind) { out.push(Mistake { args: "$before\"${arg.name}\":${one.args}}", ..one.clone() }) }
+    }
+    out
+}
+
+/// What came of it, over all tools tried so far.
+struct Slips { tools: u64 = 0, through: Vec<str> = [], left: Vec<str> = [] }
+
+/// `call` makes the call with these arguments where the tool gets as far as reading all of them. Each mistake has to be refused by its
+/// name, before anything is asked for.
+fn Slips.tries(mut s: Slips, tool: tables.Tool, call: |Mistake| -> Did) {
+    s.tools += 1
+    for one in mistakes(tool.args) {
+        let did: Did = call(one)
+        if did.said.is_none() && did.asks.is_empty() && (did.why.contains("`${one.name}`") || did.why.contains(" ${one.name} ")) { continue }
+        let what: str = "${tool.name} ${one.name}"
+        if !one.is_missing { s.through.push("${tool.name} ${one.args}: ${did.words()}") } else if !s.left.contains(what) { s.left.push(what) }
+    }
+}
+
+/// `to_the_rules`: what these tools pass on without it, and the rules refuse in their own words.
+fn Slips.are_only(s: Slips, to_the_rules: Vec<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("got through:\n${std.text.join(s.through, "\n")}", s.through.len(), 0)
+    let more: Vec<str> = s.left.filter({ what => !to_the_rules.contains(what) })
+    std.test.assert_eq("nobody asks for: ${std.text.join(more, ", ")}", more.len(), 0)
+    for what in to_the_rules { std.test.assert_eq("$what is left to the rules", s.left.contains(what), true) }
+}
+
+/// What the tool passes on without it, and the rules refuse in their own words.
+const LEFT_TO_THE_RULES: [str; 26] = [
+    "start_mission goal", "mission_ask question"
+    "update_mission id", "update_mission text", "update_mission stage", "update_mission proof_signal", "update_mission description"
+    "update_mission affected_stages", "update_mission reason", "update_mission summary", "update_mission brief"
+    "update_mission replacement_id", "update_mission replacement_text", "update_mission stage_tag"
+    "submit_plan summary", "submit_plan stages", "submit_plan title", "submit_plan brief"
+    "submit_plan id", "submit_plan text", "submit_plan stage", "submit_plan proof_signal"
+    "stage_proof proof", "stage_proof id", "stage_proof evidence", "review_plan summary"
+]
+
+test "each tool for missions, canvases, inbox and Grafana holds a call to its schema" {
+    let slips: Slips = Slips {}
+    for tool in tables.tools() {
+        let is_mine: bool = tool.family is .Missions | .Canvases | .Grafana || tool.name is "tell_mate" | "inbox" | "inbox_resolve"
+        if !is_mine || does(world(), tool.name, "{}").why.starts_with("Unknown tool") { continue }
+        let mission: data.MissionRow = beds(match tool.name { "review_plan" => .Approve, "check_result" => .Checks, "stage_proof" => .Build, _ => .Planning })
+        mission.mission.questions = [a_waiting_question(1, "x")]
+        let e: Easel = easel([a_canvas("plan", "Plan")])
+        e.w.inbox = [an_inbox_row("x", "Login")]
+        e.pages = on_garden([mission])
+        slips.tries(tool) { one =>
+            let args: str = one.args.replace("\"deps\":[\"x\"]", "\"deps\":[]").replace("\"blocks\":[{}]", "\"blocks\":[{\"type\":\"note\",\"text\":\"x\"}]").replace("\"canvas\":\"x\"", "\"canvas\":\"page-1\"")
+            if tool.name == "review_plan" && !args.starts_with("{\"verdict\"") { args = "{\"verdict\":\"pass\",${args[1..]}" }
+            if tool.name == "check_result" && one.name != "check" { args = "{\"check\":\"bugs\",${if one.name == "result" { "" } else { "\"result\":\"pass\"," }}${args[1..]}" }
+            e.by(if tool.name == "tell_mate" { MINION } else { CAPTAIN }, tool.name, args)
+        }
+    }
+    assert slips.tools == 21
+    slips.are_only(LEFT_TO_THE_RULES.to_vec())
+}

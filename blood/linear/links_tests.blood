@@ -1,0 +1,65 @@
+namespace linear
+
+test "an issue is known by its address, and Linear's app opens what it can show" {
+    for (web, issue, app) in [
+        ("linear.app/acme/issue/PLA-18/some-title?foo=1#comment-2", "PLA-18", "acme/issue/PLA-18/some-title?foo=1#comment-2"), ("www.linear.app/acme/issue/PLA-18", "PLA-18", "acme/issue/PLA-18")
+        ("linear.app/acme/team/PLA/all", "-", "acme/team/PLA/all"), ("linear.app", "-", ""), ("linear.app/acme/issue/18-PLA", "-", "acme/issue/18-PLA")
+        ("linear.review/acme/widgets/pull/42/files?diff=split#c1", "-", "review/acme/widgets/pull/42/files?diff=split#c1"), ("linear.review/about", "-", "-"), ("linear.app/oauth/authorize?client_id=1", "-", "-")
+        ("mcp.linear.app/mcp", "-", "-"), ("linear.app.evil.example/x/issue/PLA-1", "-", "-"), ("user:pass@linear.app/v/project/x", "-", "-"), ("github.com/a/b/issue/PLA-1", "-", "-")
+    ] {
+        assert (data.issue_named("https://$web") ?? "-") == issue
+        assert data.linear_app("https://$web") == (if app == "-" { .None } else { .Some("linear://linear.app/$app") })
+    }
+    assert data.linear_app("linear://linear.app/v/issue/PLA-1").is_none()
+}
+
+test "a link opens in the apps that the settings name, the best one first" {
+    let ticket: str = "https://linear.app/v/issue/PLA-1"
+    let app: str = "linear://linear.app/v/issue/PLA-1"
+    for (target, task, wanted) in [
+        (Option<data.LinearTarget>.None, "tsk:abc 1/é", "donzo://task/tsk:abc%201%2F%C3%A9 $app"), (.None, "", app.clone()), (.Some(.Donzo), "t", "donzo://task/t $app"), (.Some(.Donzo), "", app.clone())
+        (.Some(.LinearApp), "t", app.clone()), (.Some(.Browser), "t", "")
+    ] {
+        let asked: Vec<str> = []
+        let found: Vec<str> = opens_at(ticket, data.SettingsLinks { linear: target }, { name => asked.push(name.clone()); if task.is_empty() { .None } else { .Some(task.clone()) } }).apps
+        assert std.text.join(found, " ") == wanted
+        // Donzo's file is looked at only where it matters.
+        assert asked == (if target is .None | .Some(.Donzo) { ["PLA-1"] } else { [] })
+    }
+    let none: data.SettingsLinks = data.SettingsLinks {}
+    for (url, wanted) in [
+        ("https://linear.app/v/project/pond-1", "linear://linear.app/v/project/pond-1"), ("https://linear.app/oauth/authorize?client_id=1", ""), ("https://linear.review/acme/pond/pull/7", "linear://linear.app/review/acme/pond/pull/7")
+        ("https://example.com/v/issue/PLA-1", ""), ("https://linear.app.evil.example/v/issue/PLA-1", ""), (app.clone(), ""), ("donzo://task/t", ""), ("file:///usr/bin/true", ""), ("clawban://board/x", ""), ("javascript:1", ""), ("", "")
+    ] { assert std.text.join(opens_at(url, none, { _ => .Some("t") }).apps, " ") == wanted }
+}
+
+test "a pull request opens in the app the user picked, or at the address they wrote, which comes by itself" {
+    let pull: str = "https://github.com/acme/pond/pull/7"
+    let review: str = "linear://linear.app/review/acme/pond/pull/7"
+    let text: str = "review://open/{owner}/{repo}/{number}"
+    let cases: Vec<(Option<data.PrTarget>, str, Vec<str>, str)> = [
+        (Option<data.PrTarget>.None, pull.clone(), [review.clone()], ""), (.Some(.LinearApp), "$pull/files#c1", [review.clone()], ""), (.Some(.Browser), pull.clone(), [], ""), (.Some(.DonzoCode), pull.clone(), ["donzo-code://pr/acme/pond/7"], "")
+        (.Some(.Custom), pull.clone(), [], "review://open/acme/pond/7"), (.Some(.Custom), "https://github.com/acme/pond/issues/7", [], ""), (.Some(.Custom), "https://example.com/acme/pond/pull/7", [], "")
+    ]
+    for (target, url, apps, own) in cases {
+        // Linear has a setting of its own.
+        let found: data.Opening = opens_at(url, data.SettingsLinks { linear: .Some(.Browser), pull_requests: target, pull_request_template: text.clone() }, { _ => .None })
+        assert found.apps == apps && (found.own ?? "") == own && (data.pull_parts(url).is_none() || found.by == target)
+    }
+    // A text that makes no address leaves it to the browser.
+    for bad in ["", "file:///{repo}", "{owner}://a"] {
+        let found: data.Opening = opens_at(pull, data.SettingsLinks { pull_requests: .Some(.Custom), pull_request_template: bad.clone() }, { _ => .None })
+        assert found.apps.is_empty() && found.own.is_none()
+    }
+}
+
+test "Donzo's task is looked up without changing anything, and no answer is none" {
+    for (ticket, status, output, wanted) in [("pla-7", 0i32, "tsk-1\n", "tsk-1"), ("PLA-9", 0, "", "-"), ("PLA-7", 5, "tsk-1\n", "-"), ("x' OR 1-1", 0, "tsk-1\n", "-")] {
+        let state: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { ran: [outside.Ran { errors: "", output: output.clone(), status }] })
+        defer Shared.release_mutex<outside.System>(move state)
+        provide { outside.FakeSystem(state) } { assert (donzo_task("/home", ticket) ?? "-") == wanted }
+        let asked: Vec<str> = Shared.with_mutex(state) { mut s => s.asked.clone() }
+        // A ticket that is none never gets into the question.
+        if ticket.contains("'") { assert asked.is_empty() } else { assert asked[0].contains(" -readonly ") && asked[0].contains("identifier = '$ticket' COLLATE NOCASE AND deleted_at IS NULL") }
+    }
+}

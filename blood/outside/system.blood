@@ -1,0 +1,162 @@
+/// What this Mac and the network do for Clawban. Files are `blood/files`; the time is `std.sys.Clock`, which has fakes.
+namespace outside
+
+/// What went wrong, so that a caller can tell what to do next.
+@derive(Copy, Eq) pub enum Fault {
+    /// Not installed, not set up, or not signed in.
+    NotReady
+    NotFound
+    /// Refused for good: asking again changes nothing.
+    Refused
+    /// Held back by `DryRun`: nothing went wrong, and it isn't tried again.
+    DryRun
+    /// Too many requests; `until` when it says so.
+    Busy { until: Option<base.Moment> }
+    TimedOut
+    /// The message is there and comes next, but the turn before it goes on, or that has ended and the message hasn't started yet. It
+    /// counts as sent, so nobody sends it again. `Push` it to try the rest once more.
+    TurnGoesOn
+    Unreachable
+    /// An answer nobody can read.
+    Unreadable
+}
+
+/// `why` is in Clawban's words; `quoted` in those of the program or server, and shown as such. `kind` is as in a `data.Refused`.
+@derive(Eq) pub struct Failed { pub fault: Fault, pub why: str, pub quoted: str = "", pub kind: data.RefusedKind = .Other }
+
+/// A key or token. It can't be printed or written as JSON; `expose` is for the header it goes into.
+pub struct Secret { priv text: str }
+
+pub fn Secret.new(text: str) -> Secret { Secret { text: text.clone() } }
+pub fn Secret.expose(s: Secret) -> str { s.text.clone() }
+
+pub struct Header { pub name: str, pub value: Secret }
+
+/// A GET must do no harm when it is sent twice: Apple's networking repeats one by itself when the server hangs up without an
+/// answer. All that changes something is a POST, which is sent once.
+pub struct Request {
+    pub method: str = "GET"
+    /// `https`, or `http` to this Mac. Only with `user_typed` also `http` elsewhere: that is Grafana's address.
+    pub url: str
+    pub user_typed: bool = false
+    pub headers: Vec<Header> = []
+    pub body: Vec<u8> = []
+    pub timeout_ms: u64 = 30_000
+    pub max_bytes: u64 = 33_554_432
+    /// How many redirects it may follow: `https` to `https` only, and without `headers`.
+    pub redirects: u32 = 0
+    /// For an address that isn't ours, such as a board's icon: the start of the content type it takes, `image/`. Then only
+    /// `https` on port 443 will do, and only a host whose every address anybody can reach, also after each redirect.
+    pub guarded: Option<str> = .None
+    /// It changes nothing though it isn't a `GET`, such as a GraphQL query. In a dry run anything else is refused.
+    pub reads: bool = false
+}
+
+@derive(Eq) pub struct Response {
+    /// Any status is an answer, also 404.
+    pub status: u32
+    /// Names in small letters.
+    pub headers: Map<str, str>
+    pub body: Vec<u8>
+}
+
+pub shareable service Web { fn ask(request: Request) -> Response fails { Failed }; }
+
+/// WebSockets, by the number `open` gives.
+pub shareable service Sockets {
+    fn open(url: str, headers: Vec<Header>) -> u64 fails { Failed };
+    /// `reads`: the message changes nothing at the other end.
+    fn send(socket: u64, text: str, reads: bool) fails { Failed };
+    /// `.None` when nothing came in `wait_ms`.
+    fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed };
+    fn close(socket: u64);
+}
+
+/// A program is found by its name in the known folders, never through a shell.
+@derive(Eq) pub struct Run {
+    pub tool: str
+    pub args: Vec<str>
+    pub folder: Option<str> = .None
+    pub env: Vec<(str, str)> = []
+    pub input: str = ""
+    pub timeout_ms: u64 = 5_000
+    /// It changes nothing, such as `git status`.
+    pub reads: bool = false
+}
+
+@derive(Eq) pub struct Ran { pub status: i32, pub output: str, pub errors: str }
+
+pub shareable service Programs {
+    /// The whole path of a program that may be started, for a pane of Rex to start it. `.None` when no trusted copy is in the
+    /// known folders. Trusted is one that nobody but this user or root can have put there or changed: a link belongs to one of
+    /// them, and so do the file it leads to and the folder that holds it, which nobody else may write; no folder above it is one
+    /// that everybody may write, but for one like `/tmp`; and it can be run.
+    fn find(tool: str) -> Option<str>;
+    /// Any exit status is an answer. At the time limit the program ends, with what it started.
+    fn run(what: Run) -> Ran fails { Failed };
+    /// Starts one that goes on, and gives its number.
+    fn follow(what: Run) -> u64 fails { Failed };
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed };
+    fn stop(program: u64);
+}
+
+/// `file` is another when the path now leads to another file: what was read before is then no part of it. A file written anew in
+/// place keeps its `file`. With the same `file`, `size` and `modified_ns` as last time nothing has changed.
+@derive(Eq) pub struct Part { pub bytes: Vec<u8>, pub file: str, pub size: u64, pub modified_ns: i64 }
+
+/// One entry of a folder. `bytes` is 0 for a folder. `leads_to` is only there when links were asked for: the place itself, with every
+/// link on the way followed. It may be anywhere, and all but the name is told of it.
+@derive(Eq) pub struct Found { pub name: str, pub is_folder: bool, pub bytes: u64, pub changed_at: base.Moment, pub leads_to: Option<str> = .None }
+
+/// Whether `path` lies below `under` by its name alone: both from the root, and every part a plain name.
+pub fn is_below(path: str, under: str) -> bool {
+    if !under.starts_with("/") || !path.starts_with("$under/") { return false }
+    let parts: Vec<str> = path.split("/")
+    for part in parts[1..] { if part.is_empty() || part == "." || part == ".." || part.contains("\0") { return false } }
+    true
+}
+
+/// The most bytes that one call of `Others.part` gives.
+pub const MOST_PART: u64 = 16_777_216
+
+/// Files of other programs, by their whole path: `t3.json` in a repository, and where the agents' command lines keep their hooks
+/// and tools. Whatever Clawban writes outside its own folder and its worktrees goes through here.
+pub shareable service Others {
+    /// `.None` when there is no such file.
+    fn load(path: str) -> Option<Vec<u8>> fails { Failed };
+    /// At most `most` bytes of a file that grows, from byte `from`, and never more than [[MOST_PART]]; none from beyond its end. `.None` when there is no such file.
+    /// Refused unless `is_below(path, under)`, and when `under`, or anything below it, is a link or the file isn't a plain one of
+    /// this user. Links above `under` are followed.
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<Part> fails { Failed };
+    /// What is right in `folder`, in the order of the names. Nothing is opened but the folder. `folder` is `under` or lies below it, and
+    /// is refused as in `part`. `.None` when there is no such folder; `Refused` when it holds more than `most`. With `links` the
+    /// links in it are given too, if they lead to a plain file or folder of this user, and `folder` and `under` may be links themselves.
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<Found>> fails { Failed };
+    /// Whole or not at all, and only over what `load` gave: `was`, where `.None` says there was no file. When the file has changed
+    /// or appeared since, it fails and touches nothing. With `now` `.None` the file goes, as `t3.json` does without Clove.
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed };
+    /// As `save`, but through no link: not in the file's place, nor in that of any folder above it, also when one is put there meanwhile.
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed };
+    /// Makes what is missing of `folder`, for this user alone; `save` makes none. Links are followed, `folder` too: one that
+    /// leads to a folder already is left as it is. Refused unless `is_below(folder, under)`, when `under` is missing, and when something
+    /// on the way is no folder or a link to nowhere.
+    fn make_folder(folder: str, under: str) fails { Failed };
+}
+
+// The names in `Secrets`.
+pub const LINEAR_KEY: str = data.LINEAR_KEY
+pub const LINEAR_SIGN_IN: str = data.LINEAR_SIGN_IN
+pub const GRAFANA_TOKEN: str = data.GRAFANA_TOKEN
+pub const T3_TOKEN: str = data.T3_TOKEN
+pub const GRAFANA_ADDRESS: str = data.GRAFANA_ADDRESS
+
+pub shareable service Secrets {
+    fn get(name: str) -> Option<Secret> fails { Failed };
+    /// Fails when `set` would, as far as that can be told before. Whoever tries a new key on its service asks this first: a try of one that
+    /// can't be kept, or not in a dry run, sends it out for nothing.
+    fn may_set() fails { Failed };
+    fn set(name: str, value: Option<Secret>) fails { Failed };
+}
+
+/// The live one sends the wish to the app over the socket. False when an app isn't there, or no Clawban app is running.
+pub shareable service Desktop { fn grant(wish: data.Wish) -> bool fails { Failed }; }

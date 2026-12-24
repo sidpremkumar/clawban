@@ -1,0 +1,223 @@
+/// A page in a window that is none, with an app that does nothing by itself. What a page does in WebKit is in shell/page_tests.blood.
+namespace screens.page
+
+struct Shown { h: Holder, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, board: data.BoardPage }
+
+const NOW: base.Moment = base.Moment { ms: 1_790_000_000_000 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "page", a.h, "Canvas: Status", a.t) } }
+
+fn a_board(n: u64) -> data.BoardPage {
+    data.BoardPage { board: data.Board { created_at: NOW, id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: n } }, name: "Garden", sort_order: json.Order { value: 1.0 } } }
+}
+
+fn rig() -> Rig {
+    let r = Rig { a: Shown { h: Holder.new(7), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(4096, 700.0, 600.0), board: a_board(1) }
+    r.w.prefer(.Instant)
+    r.a.h.wants("status")
+    r.a.h.on_board(.Some(r.board.clone()))
+    r.settle()
+    r
+}
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut _a, _w => false }) }
+fn Rig.reads(r: Rig, words: str) -> bool { "${hands.says(r.w)}\n".contains(hands.spoken(words)) }
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
+    for ev in hands.press(r.w, "$name, button") {
+        r.w.input_with(mut r.a, ev, draw_shown, { mut a, move m, move cmds => { a.h.on(m); move cmds } })
+        r.settle()
+    }
+}
+
+/// What was asked of the app, a line each.
+fn Rig.outs(mut r: Rig) -> str {
+    let out = ""
+    for one in std.mem.replace(mut r.a.h.outs, []) {
+        out.push(match one {
+            .Quote { text } => "quote $text\n"
+            .Follow { url } => "follow $url\n"
+            .Tell { slot, name, json } => "tell $slot $name $json\n"
+            .Ask { query, minutes } => "ask ${query.expr ?? "-"} $minutes\n"
+            .Again => "again\n"
+            .Settings => "settings\n"
+        })
+    }
+    out
+}
+
+priv fn a_page(id: str, version: u32) -> Got {
+    .Page(Source.of(data.CanvasPage { canvas: data.Canvas { id: base.TextId<base.of.Canvas> { text: id.clone() }, title: "Status", updated_at: NOW, version }, html: "<p>$id $version</p>" }))
+}
+
+/// A rig whose first canvas has its page, and that page is there.
+priv fn loaded() -> Rig {
+    let r = rig()
+    r.a.h.came(a_page("status", 2))
+    assert r.a.h.heard(7, .Loaded { height: 10.0 })
+    r.settle()
+    r.a.h.outs.clear()
+    r
+}
+
+test "a page hears of its board once it is there, and again only when that changed" {
+    let r = rig()
+    r.a.h.now = NOW
+    r.a.h.came(a_page("status", 2))
+    assert r.outs() == ""
+    assert r.a.h.heard(7, .Loaded { height: 10.0 }) && !r.a.h.heard(8, .Loaded { height: 10.0 })
+    let told = r.outs()
+    assert told.starts_with("tell 7 __clawbanBoard {") && told.contains("\"name\":\"Garden\"") && told.contains("\"updatedAt\":${NOW.ms}")
+    r.a.h.now = NOW.plus(base.Span.minutes(5))
+    r.a.h.on_board(.Some(r.board.clone()))
+    assert r.outs() == ""
+    r.board.board.name = "Orchard"
+    r.a.h.on_board(.Some(r.board.clone()))
+    assert r.outs().contains("\"name\":\"Orchard\"")
+    // The window closed it while it was out of sight, and shows it again.
+    assert r.a.h.heard(7, .Loaded { height: 10.0 }) && r.outs().contains("Orchard")
+    // A page that loads anew knows nothing yet.
+    r.a.h.came(a_page("status", 3))
+    assert r.outs() == "" && r.a.h.heard(7, .Loaded { height: 10.0 }) && r.outs().contains("Orchard")
+}
+
+test "an issue's address that is none reaches the page as text and opens nothing" {
+    let r = loaded()
+    r.board.board.columns = [a_column(1, "To Do", false)]
+    r.board.cards = [data.CardRow { board: r.board.board.id, column: r.board.board.columns[0].value.id, id: base.Id { uuid: std.Uuid { hi: 2, lo: 1 } }, issue_url: .Some("javascript:alert('x')"), order: json.Order { value: 1.0 }, title: "Fix" }]
+    r.a.h.on_board(.Some(r.board.clone()))
+    let told = r.outs()
+    assert told.starts_with("tell 7 __clawbanBoard {") && told.contains("\"url\":\"javascript:alert('x')\"") && told.lines().len() == 1
+}
+
+test "a page's link and the part the user picked go to the app, and nothing else it says or tries" {
+    let r = loaded()
+    for it in [kit.WebEvent.Refused { what: "https://example.com/a" }, .Said { text: "{\"type\":\"open\",\"link\":\"https://example.com/a\"}" }, .Said { text: "x" }] { assert r.a.h.heard(7, it) }
+    assert r.outs() == ""
+    assert r.a.h.heard(7, .Link { url: "clawban://card/7" }) && r.outs() == "follow clawban://card/7\n"
+    assert r.a.h.heard(7, .Picked(kit.WebPart { tag: "p", at: "p.cap", words: "WAL cap" })) && r.outs() == "quote > On the canvas \"Status\" (v2): \"WAL cap\" (`p.cap`)\n"
+}
+
+priv fn a_column(n: u64, name: str, hidden: bool) -> json.Kept<data.Column> { json.keep(data.Column { hidden, id: base.Id { uuid: std.Uuid { hi: 1, lo: n } }, name: name.clone(), role: .Todo }) }
+
+test "a page gets the columns that show, and what the agents on their cards do" {
+    let page = a_board(9)
+    page.board.columns = [a_column(1, "To Do", false), a_column(2, "Someday", true)]
+    let url = "https://github.com/example/trails/pull/7"
+    let pull = data.Pull { checks: .None, number: 7, review: .None, state: .Open, title: "", url: url.clone() }
+    let card = data.CardRow { board: page.board.id, column: page.board.columns[0].value.id, id: base.Id { uuid: std.Uuid { hi: 2, lo: 1 } }, order: json.Order { value: 1.0 }, title: "Fix \"export\"" }
+    let theirs = data.CardRow { agent: .Some(.Running), says: .Some("Running"), due: .Some(base.Moment { ms: 82_800_000 }), priority: 2, pulls: [pull.clone()], branch: .Some("fix-export")
+        failure: .Some("It broke once"), issue: .Some("ENG-1"), issue_url: .Some("https://linear.app/x/issue/ENG-1"), thread: .Some(base.TextId<base.of.Thread> { text: "t-secret" }), ..card.clone() }
+    let mine = data.CardRow { hands_off: true, title: "Mine", ..theirs.clone() }
+    page.cards = [theirs, mine]
+    let id = page.board.id.text()
+    let whole = "\"id\":\"${card.id.text()}\""
+    let link = "\"link\":\"clawban://card/${card.id.text()}\",\"priority\":\"high\",\"identifier\":\"ENG-1\",\"url\":\"https://linear.app/x/issue/ENG-1\",\"due\":\"1970-01-02\""
+    let prs = "{\"number\":7,\"url\":\"$url\",\"state\":\"open\"}"
+    // The user's day is another one than in UTC.
+    assert told_board(page, NOW, base.Span.hours(2)) == "{\"id\":\"$id\",\"name\":\"Garden\",\"link\":\"clawban://board/$id\",\"columns\":[{\"name\":\"To Do\",\"role\":\"todo\",\"count\":2,\"cards\":[{$whole,\"title\":\"Fix \\\"export\\\"\",$link,\"agent\":{\"status\":\"running\",\"state\":\"Running\",\"needsInput\":false,\"working\":true,\"branch\":\"fix-export\",\"failure\":\"It broke once\",\"prs\":[$prs]}},{$whole,\"title\":\"Mine\",$link,\"handsOff\":true}]}],\"counts\":{\"cards\":2,\"agentsWorking\":1,\"waitingOnUser\":0},\"updatedAt\":${NOW.ms}}"
+    // The user's own card, alone on the board: nothing at all of its agent.
+    let own = data.BoardPage { cards: [page.cards[1].clone()], ..page.clone() }
+    let bare = told_board(own, NOW, base.Span.hours(2))
+    for word in ["Running", "running", "fix-export", "It broke", "t-secret", "/pull/7", "\"agent\":"] { assert !bare.contains(word) }
+    assert bare.contains("\"agentsWorking\":0,\"waitingOnUser\":0")
+    page.cards[0].pulls[0].title = "Export trails"
+    page.cards[0].needs = .Some(.Answer)
+    let next = told_board(page, NOW, base.Span.hours(2))
+    assert next.contains("\"state\":\"open\",\"title\":\"Export trails\",\"checks\":\"none\",\"review\":\"none\",\"draft\":false}") && next.contains("\"needsInput\":true") && next.contains("\"waitingOnUser\":1")
+}
+
+/// The page of `loaded`, published with two queries.
+priv fn asking() -> Rig {
+    let r = rig()
+    let one = data.Canvas { id: base.TextId<base.of.Canvas> { text: "status" }, title: "Status", updated_at: NOW, version: 2 }
+    for (name, expr) in [("latency", "p95"), ("traffic", "rate")] { one.queries.insert(name.clone(), json.keep(a_query(expr))) }
+    r.a.h.now = NOW
+    r.a.h.came(.Page(Source.of(data.CanvasPage { canvas: one, html: "<p>1</p>" })))
+    let _ = r.a.h.heard(7, .Loaded { height: 10.0 })
+    r.settle()
+    r.a.h.outs.clear()
+    r
+}
+priv fn a_query(expr: str) -> data.CanvasQuery { data.CanvasQuery { datasource: "prom", expr: .Some(expr.clone()) } }
+
+/// The page asks, and what goes to the app at once.
+priv fn Rig.asks(mut r: Rig, id: u64, name: str, range: str = "1h") -> str {
+    let _ = r.a.h.heard(7, .Said { text: "{\"type\":\"query\",\"id\":$id,\"name\":\"$name\",\"range\":\"$range\"}" })
+    r.outs()
+}
+
+test "a page gets an answer to each query it was published with, or why there is none" {
+    let r = asking()
+    let none = "No query \\\"errors\\\" was declared when this canvas was published."
+    assert r.asks(1, "errors") == "tell 7 __clawbanReply {\"id\":1,\"error\":\"$none Declared: latency, traffic.\"}\n"
+    // Asked once for both, and each hears.
+    assert r.asks(2, "latency") == "ask p95 60\n" && r.asks(3, "latency") == "" && r.asks(4, "latency", "7d") == "ask p95 10080\n"
+    let found = data.Series { columns: ["time", "in"], rows: [["1000", "2.5"], ["2000", ""]], timed: true }
+    r.a.h.answered(a_query("p95"), 60, .Ok(found.clone()))
+    let says = "\"found\":{\"columns\":[\"time\",\"in\"],\"kind\":\"timeseries\",\"rows\":[[1000,2.5],[2000,null]],\"series\":[\"in\"]}}\n"
+    assert r.outs() == "tell 7 __clawbanReply {\"id\":2,${says}tell 7 __clawbanReply {\"id\":3,$says"
+    r.a.h.answered(a_query("p95"), 10_080, .Err(data.Refused { why: "Grafana said no.", quoted: "bad \"expr\"" }))
+    assert r.outs() == "tell 7 __clawbanReply {\"id\":4,\"error\":\"Grafana said no. bad \\\"expr\\\"\"}\n"
+    // One that went wrong is asked again, and a table has its cells as text.
+    assert r.asks(5, "latency", "7d") == "ask p95 10080\n"
+    r.a.h.answered(a_query("p95"), 10_080, .Ok(data.Series { columns: ["n"], rows: [["1"]] }))
+    assert r.outs().ends_with("{\"columns\":[\"n\"],\"kind\":\"table\",\"rows\":[[\"1\"]]}}\n")
+    // An answer to a page that was replaced goes nowhere, and one without queries is told so.
+    assert r.asks(6, "traffic") == "ask rate 60\n"
+    r.a.h.came(a_page("status", 3))
+    r.a.h.answered(a_query("rate"), 60, .Ok(found))
+    assert r.outs() == "" && r.asks(7, "errors") == "tell 7 __clawbanReply {\"id\":7,\"error\":\"$none\"}\n"
+}
+
+test "an answer is good for twenty seconds, and a page can't ask without end" {
+    let r = asking()
+    let _ = r.asks(1, "latency")
+    r.a.h.answered(a_query("p95"), 60, .Ok(data.Series {}))
+    let _ = r.outs()
+    for (ms, is_old) in [(0i64, false), (19_999, false), (20_000, true), (-1, true)] {
+        r.a.h.now = NOW.plus(base.Span { ms })
+        assert r.asks(2, "latency").starts_with("ask") == is_old
+        r.a.h.waiting.clear()
+    }
+    r.a.h.now = NOW
+    for n in 1..MOST_WAITING + 1 { assert r.asks(n, "traffic", "${n}m") == "ask rate $n\n" }
+    assert r.asks(99, "traffic", "99m").contains("This page asks too much at once.")
+    // Another page lets go of the old ones alone.
+    r.a.h.answered(a_query("p95"), 60, .Ok(data.Series {}))
+    for (ms, key, left) in [(19_999i64, "plan", 1u64), (20_000, "status", 0)] {
+        r.a.h.now = NOW.plus(base.Span { ms })
+        r.a.h.wants(key)
+        assert r.a.h.answers.len() == left
+    }
+}
+
+test "the button has the page ask Grafana again, and says so while it waits" {
+    let bare = loaded()
+    assert !bare.reads("Grafana")
+    let r = asking()
+    let _ = r.asks(1, "latency")
+    r.settle()
+    assert r.reads("Loading Grafana data…")
+    r.a.h.answered(a_query("p95"), 60, .Ok(data.Series {}))
+    r.settle()
+    let _ = r.outs()
+    r.press("Refresh the Grafana data on this canvas")
+    assert r.outs() == "tell 7 __clawbanRefresh null\n" && r.asks(2, "latency") == "ask p95 60\n"
+}
+
+test "while Grafana isn't set up the page says so itself, and beside it a button leads to the settings" {
+    let r = asking()
+    assert r.asks(1, "latency") == "ask p95 60\n" && !r.reads("Grafana Settings…, button")
+    r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: "${data.GRAFANA_UNSET} Confirm it.", kind: .GrafanaUnset }))
+    r.settle()
+    assert r.outs().contains("${data.GRAFANA_UNSET} Confirm it.") && r.reads("Grafana Settings…, button")
+    r.press("Grafana Settings…")
+    assert r.outs() == "settings\n"
+    // By its kind, and not by its words.
+    for (n, why, kind) in [(2u64, data.GRAFANA_UNSET, data.RefusedKind.Other), (3, "No Grafana here.", .GrafanaUnset), (4, "Grafana said no.", .Other)] {
+        let _ = r.asks(n, "latency")
+        r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: why.clone(), kind }))
+        r.settle()
+        assert r.reads("Grafana Settings…, button") == (kind == .GrafanaUnset)
+    }
+}

@@ -1,0 +1,113 @@
+/// `server.py` running, and the native side that trusts it. Tests run in `blood/`, where check.sh starts them.
+namespace webtest
+
+pub shareable extern service Sys {
+    fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64 = "webt_ask";
+    fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64 = "webt_connect";
+    fn say(id: u64, bytes: [u8]) -> i32 = "webt_say";
+    fn lookup(host: [u8], timeout_ms: u64) -> u64 = "webt_lookup";
+    fn pipe(address: [u8], port: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64 = "webt_pipe";
+    fn watch(id: u64) -> i32 = "webt_watch";
+    fn unwatch(fd: i32) = "webt_unwatch";
+    fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 = "webt_take";
+    fn close(id: u64) = "webt_close";
+    fn trust(sha256: [u8]) = "webt_trust";
+    fn all_freed(ms: u64) -> u32 = "webt_all_freed";
+}
+
+/// `web.Native` that also trusts the server's authority, and reaches nothing but this Mac.
+pub layer Trusting: web.Native needs { Sys } {
+    fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64 {
+        Sys.ask(url, headers, body, post, typed, timeout_ms, max_bytes, redirects)
+    }
+    fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64 { Sys.connect(url, headers, timeout_ms, max_bytes) }
+    fn say(id: u64, bytes: [u8]) -> i32 { Sys.say(id, bytes) }
+    fn lookup(host: [u8], timeout_ms: u64) -> u64 { Sys.lookup(host, timeout_ms) }
+    fn pipe(address: [u8], port: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64 {
+        Sys.pipe(address, port, name, request, timeout_ms, max_bytes)
+    }
+    fn watch(id: u64) -> i32 { Sys.watch(id) }
+    fn unwatch(fd: i32) { Sys.unwatch(fd) }
+    fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 { Sys.take(id, mut buffer, mut len, mut number) }
+    fn close(id: u64) { Sys.close(id) }
+}
+
+pub linear struct Server {
+    priv child: std.sys.IoChild
+    pub ports: Ports
+}
+
+/// `https://localhost:PORT` for each certificate.
+@derive(std.Json) pub struct Ports {
+    pub good: u64
+    pub expired: u64
+    pub wrong_name: u64
+    /// Signed by an authority that no client here knows.
+    pub stranger: u64
+    /// Without TLS.
+    pub plain: u64
+    /// Nobody listens here.
+    pub closed: u64
+    /// The SHA-256 of the authority behind the first three.
+    pub ca: str
+}
+
+pub struct NoServer { pub why: str }
+
+priv fn Server.start() -> Server needs { std.sys.Process, Sys } fails { NoServer } {
+    let command = std.sys.command("/usr/bin/python3")
+    command.args = ["-I", "scripts/web/server.py"]
+    // No proxy and nothing of the user's: an empty environment.
+    command.env = .Some([])
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions.piped()) catch {
+        std.sys.IoError { path, .. } => fail NoServer { why: path },
+    }
+    let ports = try first_line(mut child)
+    match move ports {
+        .Ok(ports) => {
+            Sys.trust(unhex(ports.ca))
+            Server { child, ports }
+        }
+        .Err(error) => {
+            std.sys.IoChild.abort(move child)
+            fail error
+        }
+    }
+}
+
+priv fn first_line(mut child: std.sys.IoChild) -> Ports fails { NoServer } {
+    try {
+        let line = std.bytes.Bytes.new()
+        while !line.view_of().ends_with(b"\n") {
+            if child.read_stdout_within(mut line, 20_000_000_000)? == 0 { fail NoServer { why: "it stopped" } }
+        }
+        std.json.decode<Ports>(line.to_str()?.trim())?
+    } catch {
+        NoServer { why } => fail NoServer { why },
+        std.sys.IoError { path, .. } => fail NoServer { why: path },
+        std.Malformed { .. } | std.json.Bad { .. } => fail NoServer { why: "it said something else" },
+    }
+}
+
+priv fn Server.stop(move s: Server) needs { std.sys.Process } {
+    let Server { child, .. } = move s
+    std.sys.IoChild.abort(move child)
+}
+
+priv fn unhex(text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i + 1 < text.len() {
+        out.push((std.enc.hex_nibble(text.byte(i)) ?? 0) * 16 + (std.enc.hex_nibble(text.byte(i + 1)) ?? 0))
+        i += 2
+    }
+    out
+}
+
+/// Runs `body` with a server of its own, and stops that whatever `body` does.
+pub fn with_server<E>(body: Ports -> () fails E) needs { std.sys.Process, Sys } fails { NoServer, E } {
+    let server = Server.start()?
+    let ports = server.ports.clone()
+    defer Server.stop(move server)
+    body(ports)?
+}

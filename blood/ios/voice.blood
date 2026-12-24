@@ -1,0 +1,50 @@
+/// What VoiceOver needs beside what the screens say of themselves.
+namespace ios
+
+/// Which screen this is: another one, and VoiceOver begins at its top.
+pub fn Phone.screen_name(p: Phone) -> str {
+    if p.sheet is .Some(which) { return "$which" }
+    if p.is_over { return "canvas" }
+    if p.wall.is_some() { return "message board" }
+    if p.card is .Some(id) { return id.text() }
+    "${p.place} ${if p.on is .Some(id) { id.text() } else { "" }}"
+}
+
+/// The card that is drawn with that node, and its row on the board. A finger that drags is of no use to VoiceOver.
+priv fn Phone.card_at(p: Phone, w: ui.Scene<In>, node: ui.Id) -> Option<data.CardRow> {
+    if p.card.is_some() || p.place != .Board || p.sheet.is_some() { return .None }
+    let .Some(board) = p.board else { return .None }
+    if w.rect_of(node) is .None { return .None }
+    for col in 0..p.lanes.len() {
+        for i in p.lanes[col].0 {
+            let row = board.cards[i]
+            if row_id(p.at, col, row.id).child("in").child("tap").child("press") == node { return .Some(row.clone()) }
+        }
+    }
+    .None
+}
+
+/// The other columns, in the board's order.
+pub fn Phone.moves(p: Phone, w: ui.Scene<In>, node: ui.Id) -> Vec<data.Column> {
+    let .Some(row) = p.card_at(w, node) else { return [] }
+    [c.clone() for c in p.columns if c.id != row.column]
+}
+
+/// To the one of `moves` at `at`, as two may have the same name; when that is another by now, to the first with the name.
+pub fn Phone.move_to(mut p: Phone, w: ui.Scene<In>, node: ui.Id, name: str, at: u64 = 0) {
+    let .Some(row) = p.card_at(w, node) else { return }
+    let all = p.moves(w, node)
+    let named = if at < all.len() && all[at].name == name { Option<u64>.Some(at) } else { all.view_of().find_index({ c => c.name == name }) }
+    let .Some(i) = named else { return }
+    p.wants(.Card(.Move { card: row.id, column: all[i].id, before: .None }))
+    p.says.push("Moved to $name")
+}
+
+/// One step back: out of a sheet, the canvas, the message board or a card.
+pub fn Phone.back(mut p: Phone, w: ui.Scene<In>, mut cmds: ui.Cmds<In>) {
+    if p.sheet.is_some() { p.on(.Sheet { which: .None }, mut cmds) }
+    else if p.is_covered(w) { p.on(.Missions { what: .Layer { what: .Close } }, mut cmds) }
+    else if p.is_over { p.on(.Over { on: false }, mut cmds) }
+    else if p.wall.is_some() { p.on(.Wall { on: false }, mut cmds) }
+    else if p.card.is_some() { p.on(.Back, mut cmds) }
+}

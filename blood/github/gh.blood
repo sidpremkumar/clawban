@@ -1,0 +1,173 @@
+/// Running `gh`, and what its failures mean.
+namespace github
+
+/// How long to leave `gh` alone while it isn't installed or signed in, and after GitHub said that the limit is used up: it doesn't
+/// say until when.
+const HOLD: base.Span = base.Span { ms: 600_000 }
+/// Polling waits when fewer points than this are left of the hour's, since everything else with this login shares them.
+const LOW: u64 = 200
+/// Most characters of a refusal to pass on.
+const QUOTE: u64 = 400
+
+/// Why polling waits, and until when. What the user asked for goes ahead anyway.
+pub struct Held { until: base.Moment = base.Moment { ms: 0 }, why: Option<outside.Failed> = .None }
+
+priv fn now() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+
+/// Fails while polling has to wait.
+fn check(held: Shared<std.sync.Mutex<Held>>) needs { std.sys.Clock } fails { outside.Failed } {
+    let now = now()
+    let why: Option<outside.Failed> = Shared.with_mutex(held) { mut h => if h.until.ms > now.ms { h.why.clone() } else { .None } }
+    if why is .Some(failed) { fail failed }
+}
+
+/// Holds polling back until then, unless it waits longer already.
+priv fn hold(held: Shared<std.sync.Mutex<Held>>, until: base.Moment, why: outside.Failed) {
+    Shared.with_mutex(held) { mut h => if h.until.ms < until.ms { h = Held { until, why: .Some(why.clone()) } } }
+}
+
+/// `gh` answered, so it is there and signed in.
+priv fn works(held: Shared<std.sync.Mutex<Held>>) {
+    Shared.with_mutex(held) { mut h => if h.why is .Some(why) { if why.fault is .NotReady { h = Held {} } } }
+}
+
+/// Runs `gh`, whatever it exits with.
+fn run_gh(held: Shared<std.sync.Mutex<Held>>, move what: outside.Run) -> outside.Ran needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    what.env.push(("NO_COLOR", "1"))
+    what.env.push(("GH_PROMPT_DISABLED", "1"))
+    let ran = try outside.Programs.run(what)
+    if ran is .Err(why) { if why.fault is .NotReady { hold(held, now().plus(HOLD), why) } }
+    ran?
+}
+
+/// What `gh` printed, or why it failed.
+fn printed(held: Shared<std.sync.Mutex<Held>>, move what: outside.Run) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let changes = !what.reads
+    let ran = run_gh(held, move what)?
+    if ran.status != 0 { fail refusal(held, ran, changes) }
+    works(held)
+    ran.output
+}
+
+/// What GitHub answered. It can answer one part of a question and refuse another. `hides_checks`: some of the checks are among the refused.
+struct Answer { data: std.json.Value, refused: Option<outside.Failed>, hides_checks: bool }
+
+/// Asks a question in GraphQL. The `values` are JSON. All goes in as input, so that no word of it is in the list of processes, and no value can be read as a
+/// part of the question. `reads` is false for one that changes something.
+fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>, reads: bool, timeout_ms: u64) -> Answer needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let input = object([("query", quoted(query)), ("variables", object(values))])
+    let ran = run_gh(held, gh(["api", "graphql", "-X", "POST", "--input", "-"], reads, timeout_ms, input))?
+    // `gh` fails when any part of it did, and prints the rest all the same.
+    let answer = json.parsed(ran.output)
+    let errors = json.objects_in(answer, "errors") ?? []
+    // What isn't there says the least of all that went wrong.
+    let first = errors.find({ e => json.text_in(e, "type") != .Some("NOT_FOUND") }) ?? if errors.is_empty() { std.json.Value.Null } else { errors[0].clone() }
+    let refused: Option<outside.Failed> = if errors.is_empty() { .None } else { .Some(meant(held, first, !reads)) }
+    if answer.get_view("data") is .Some(data) {
+        if data.is_object() {
+            works(held)
+            note_budget(held, data)
+            return Answer { data: data.to_owned(), refused, hides_checks: errors.any({ e => is_of_checks(e) }) }
+        }
+    }
+    if refused is .Some(why) { fail why }
+    if ran.status != 0 { fail refusal(held, ran, !reads) }
+    fail unreadable()
+}
+
+/// Whether it is about the checks: they are what is read of a commit.
+priv fn is_of_checks(error: std.json.Value) -> bool {
+    let .Some(path) = error.get_view("path") else { return false }
+    std.json.encode<std.json.Value>(path).contains("\"commits\"")
+}
+
+/// Everything, unless GitHub refused any of it.
+fn Answer.whole(move a: Answer) -> std.json.Value fails { outside.Failed } {
+    if a.refused is .Some(why) { fail why.clone() }
+    a.data
+}
+
+/// Why something that was asked for isn't in the answer.
+fn Answer.missing(a: Answer) -> outside.Failed { a.refused.clone() ?? not_there() }
+
+priv fn note_budget(held: Shared<std.sync.Mutex<Held>>, data: std.json.Value) needs { std.sys.Clock } {
+    let .Some(limit) = data.get_view("rateLimit") else { return }
+    let .Some(left) = json.number_in(limit, "remaining") else { return }
+    let .Some(reset) = time_in(limit, "resetAt") else { return }
+    let soonest = now().plus(base.Span.minutes(1))
+    let until = if reset.ms > soonest.ms { reset } else { soonest }
+    if left < LOW { hold(held, until, used_up(until)) }
+}
+
+priv fn meant(held: Shared<std.sync.Mutex<Held>>, error: std.json.Value, changes: bool) -> outside.Failed needs { std.sys.Clock } {
+    let (kind, said) = (json.text_in(error, "type") ?? "", json.text_in(error, "message") ?? "")
+    if kind == "NOT_FOUND" { return not_there() }
+    if kind == "RATE_LIMITED" || kind == "RATE_LIMIT" || says_used_up(said) { return hold_for_limit(held) }
+    failed(said, changes)
+}
+
+/// What a `gh` that failed meant. Only what it says of itself counts: what it prints can hold the words of a pull request.
+fn refusal(held: Shared<std.sync.Mutex<Held>>, ran: outside.Ran, changes: bool) -> outside.Failed needs { std.sys.Clock } {
+    let said = ran.errors.trim()
+    if says_used_up(said) { return hold_for_limit(held) }
+    // It exits with 4 for "sign in first".
+    if ran.status == 4 || said.contains("gh auth login") || said.contains("HTTP 401") {
+        let why = outside.Failed { fault: .NotReady, why: data.GH_SIGNED_OUT.clone(), kind: .GhSignedOut }
+        hold(held, now().plus(HOLD), why)
+        return why
+    }
+    if said.contains("HTTP 404") || said.contains("Could not resolve to a") { return not_there() }
+    failed(if said.is_empty() { "gh ended with status ${ran.status}." } else { said }, changes)
+}
+
+priv fn hold_for_limit(held: Shared<std.sync.Mutex<Held>>) -> outside.Failed needs { std.sys.Clock } {
+    let until = now().plus(HOLD)
+    let why = used_up(until)
+    hold(held, until, why)
+    why
+}
+
+/// GitHub's limit for an hour, and the one for too much at once.
+fn says_used_up(said: str) -> bool {
+    let small = std.text.ascii_lower_str(said)
+    small.contains("rate limit") || small.contains("rate_limited") || small.contains("http 429")
+}
+
+priv fn used_up(until: base.Moment) -> outside.Failed { outside.Failed { fault: .Busy { until: .Some(until) }, why: "GitHub's rate limit is used up." } }
+fn not_there() -> outside.Failed { outside.Failed { fault: .NotFound, why: "GitHub has nothing there, or you can't see it." } }
+fn unreadable() -> outside.Failed { outside.Failed { fault: .Unreadable, why: "GitHub's answer can't be read." } }
+fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
+
+/// What `gh` says when it never got to ask, and when it asked and the answer was lost. The first go first: a dial can time out too.
+const NEVER_SENT: [str; 6] = ["error connecting to", "dial tcp", "no such host", "connection refused", "tls handshake", "x509"]
+const ANSWER_LOST: [str; 15] = ["http 5", "eof", "read tcp", "write tcp", "connection reset", "connection lost", "closed network", "broken pipe", "timeout", "timed out", "goaway", "stream error", "deadline exceeded", "server closed", "something went wrong"]
+
+/// What was said, cut to what fits in a message. A change whose answer was lost may be there all the same.
+fn failed(said: str, changes: bool) -> outside.Failed {
+    // An address in quotes can have any word in it.
+    let words = said.split("\"")
+    let small = std.text.ascii_lower_str(std.text.join([words[i].clone() for i in 0..words.len() if i % 2 == 0], ""))
+    let (fault, why): (outside.Fault, str) = if !changes { (.Refused, "GitHub refused that.") }
+        else if NEVER_SENT[..].any({ w => small.contains(w) }) { (.Unreachable, "GitHub can't be reached, so nothing was sent.") }
+        else if ANSWER_LOST[..].any({ w => small.contains(w) }) { (.TimedOut, "GitHub's answer was lost, so nobody knows whether it was done.") }
+        else { (.Refused, "GitHub refused that.") }
+    outside.Failed { fault, why, quoted: base.start_of(said, QUOTE) }
+}
+
+fn gh(args: Vec<str>, reads: bool, timeout_ms: u64, input: str = "", folder: Option<str> = .None) -> outside.Run {
+    outside.Run { tool: "gh", args: args.clone(), folder: folder.clone(), input: input.clone(), timeout_ms, reads }
+}
+
+// Reading JSON, beside what `json` has for it.
+
+fn time_in(from: std.json.Value, key: str) -> Option<base.Moment> { base.Moment.parse(json.text_in(from, key)?) }
+fn is_true(from: std.json.Value, key: str) -> bool { if from.get_view(key) is .Some(v) { v.as_bool() == .Some(true) } else { false } }
+
+/// What GitHub calls the nodes of a connection, without the gaps it leaves for what the user can't see.
+fn nodes(from: std.json.Value, key: str) -> Vec<std.json.Value> { if from.get_view(key) is .Some(c) { json.objects_in(c, "nodes") ?? [] } else { [] } }
+
+// Writing it: the parts of an object are JSON already.
+
+fn quoted(words: str) -> str { std.json.encode<str>(words) }
+fn object(parts: Vec<(str, str)>) -> str { "{${std.text.join(["${quoted(part.0)}:${part.1}" for part in parts], ",")}}" }
+fn list(parts: Vec<str>) -> str { "[${std.text.join(parts, ",")}]" }

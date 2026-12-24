@@ -1,0 +1,100 @@
+/// The canvases of a made-up board, with as much of an engine as its commands and its pages need to show.
+namespace scenes
+
+const CANVAS_SLOT: u32 = 200
+
+/// What an agent might have drawn, by the canvas's id. The others have none, so that shows too.
+priv const DRAWINGS: [(str, str); 2] = [
+    ("status", r#"<h1>Harbour status</h1><div class="grid"><div class="kpi"><div class="v" id="cards">–</div><div class="l">cards on the board</div></div>
+<div class="card"><h3>Boats a day</h3><div id="boats"></div></div></div><div class="card" id="plan"></div>
+<p><a href="https://example.com/tides">Tides</a></p><script>
+clawban.onBoard(b => { document.getElementById('cards').textContent = b.counts.cards });
+clawban.chart.line('#boats', { series: [{ name: 'In', points: [[0, 3], [864e5, 5], [1728e5, 4], [2592e5, 8]] }] }, { height: 140 });
+clawban.diagram('#plan', { nodes: [{ id: 'a', label: 'Mend the nets' }, { id: 'b', label: 'Sail' }], edges: [{ from: 'a', to: 'b' }] })</script>"#),
+    ("nets", "<h1>Mending the nets</h1><ol><li>Wash them</li><li>Find the holes</li><li>Knot</li></ol>"),
+]
+
+pub struct CanvasesScene { pub s: screens.canvases.Screen, board: data.BoardPage, page: data.CanvasesPage, had: Option<base.TextId<base.of.Canvas>> = .None }
+
+priv const DRAWN: base.Moment = base.Moment { ms: 1_790_000_000_000 }
+
+priv fn a_canvas(id: str, title: str, about: str, version: u32) -> data.CanvasRow {
+    data.CanvasRow { canvas: data.Canvas { id: base.TextId<base.of.Canvas> { text: id.clone() }, title: title.clone(), summary: .Some(about.clone()), updated_at: DRAWN, version } }
+}
+
+fn CanvasesScene.new() -> CanvasesScene {
+    let all = ui.key("window").child("scene").child("all")
+    let status = a_canvas("status", "Harbour status", "What is moored, what is at sea and what waits for you", 7)
+    status.canvas.favorite = .Some(true)
+    let page = data.CanvasesPage { canvases: [
+        status, a_canvas("nets", "Mending the nets", "The plan, a step at a time", 2), a_canvas("tides", "Tides of the coming week", "High and low water, and when the ferry can land", 1)
+        a_canvas("long", "A title too long for the width that a tab may have at most", "Its tab ends in an ellipsis", 3)
+    ] }
+    let row = data.Board { created_at: DRAWN, id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: 1 } }, name: "Harbour", sort_order: json.Order { value: 1.0 } }
+    row.linked_canvases = [json.keep(data.LinkedCanvas { added_at: DRAWN, id: base.TextId<base.of.Canvas> { text: "roadmap-1" }, title: "Roadmap" })]
+    let a = CanvasesScene { s: screens.canvases.Screen.new(all.child("canvases"), all.child("above"), CANVAS_SLOT), board: data.BoardPage { board: row }, page }
+    a.s.page.now = DRAWN
+    a.s.show(a.board.clone(), a.page.clone(), .None)
+    a.read()
+    a
+}
+
+fn draw_canvases(t: kit.Theme, a: CanvasesScene, mut v: ui.View<Msg>) {
+    v.scope("scene", { move what: screens.canvases.In => Msg.Canvases { what: move what } }) { mut v =>
+        v.stack("all", ui.Box.fill()) { mut v =>
+            screens.canvases.draw(mut v, "canvases", a.s, t)
+            screens.canvases.draw_over(mut v, "above", a.s, t)
+        }
+    }
+}
+
+/// What it asks of an engine is done at once, and comes back as new pages. Nothing is opened, and there is no chat to quote in.
+fn CanvasesScene.asks(mut a: CanvasesScene) -> Vec<shell.Ask<Win, Msg>> {
+    let out: Vec<shell.Ask<Win, Msg>> = []
+    let did = false
+    for one in std.mem.replace(mut a.s.outs, []) {
+        match one {
+            .Menu { of, x, y } => out.push(.Menu { win: .Main, x, y, menu: a.s.menu(of, { what => Msg.Canvases { what: what.clone() } }) })
+            .Copy { text } => out.push(.Copy { text: text.clone() })
+            .Do(command) => { a.obey(command); did = true }
+            _ => ()
+        }
+    }
+    for one in std.mem.replace(mut a.s.page.outs, []) {
+        match one {
+            .Again => a.had = .None
+            .Ask { query, minutes } => a.s.page.answered(query, minutes, .Err(data.Refused { why: data.GRAFANA_UNSET, kind: .GrafanaUnset }))
+            .Tell { slot, name, json } => out.push(.Tell { win: .Main, slot, name: name.clone(), json: json.clone() })
+            _ => ()
+        }
+    }
+    if did { a.s.show(a.board.clone(), a.page.clone(), .None) }
+    a.read()
+    out
+}
+
+/// The page of the canvas on show, if it isn't that one's already.
+fn CanvasesScene.read(mut a: CanvasesScene) {
+    let id = a.s.wants()
+    if id == a.had { return }
+    a.had = id.clone()
+    let .Some(canvas) = id else { return }
+    let what: screens.page.Got = .Failed { why: "Nobody has drawn it yet." }
+    for r in a.page.canvases {
+        for (name, html) in DRAWINGS { if r.canvas.id == canvas && canvas.text == name { what = .Page(screens.page.Source.of(data.CanvasPage { canvas: r.canvas.clone(), html: html.clone() })) } }
+    }
+    a.s.came(canvas, move what)
+}
+
+priv fn CanvasesScene.obey(mut a: CanvasesScene, command: data.CanvasCommand) {
+    match command {
+        .Favorite { canvas, on, .. } => for r in mut a.page.canvases { if r.canvas.id == canvas { r.canvas.favorite = .Some(on) } }
+        .Delete { canvas, .. } => a.page.canvases.retain { r => r.canvas.id != canvas }
+        .Unlink { canvas, .. } => a.board.board.linked_canvases.retain { c => c.value.id != canvas }
+        .Link { canvas, title, .. } => {
+            a.board.board.linked_canvases.retain { c => c.value.id != canvas }
+            a.board.board.linked_canvases.push(json.keep(data.LinkedCanvas { added_at: DRAWN, id: canvas.clone(), title: (title ?? "Canvas").clone() }))
+        }
+        _ => ()
+    }
+}

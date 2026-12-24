@@ -1,0 +1,77 @@
+namespace monitor
+
+priv fn a_chat(ids: Vec<str>) -> data.ChatPage {
+    let asks: Vec<data.Request> = [data.Request { id: id.clone(), kind: .Approval, text: "Dig?" } for id in ids]
+    data.ChatPage { requests: asks, thread: data.Thread { id: base.TextId { text: "t-1" }, runtime: .T3, status: .Waiting, title: "" } }
+}
+priv fn waits() -> data.Agent { data.Agent { pending_request_count: 1, ..an_agent("t-1", .Waiting) } }
+/// What was said of requests since the last time: their ids, each time in one text.
+priv fn ByHand.asks(mut h: ByHand) -> Vec<str> {
+    let out: Vec<str> = []
+    for ask in std.mem.take(mut h.night.asks) { if ask.command is .Noticed(.Fleeting(.Asks { requests, .. })) { out.push(std.text.join([r.id.clone() for r in requests], " ")) } }
+    out
+}
+
+test "what an agent asks is said once it waits, also after a start, again only when it is something else, and Rex isn't asked" {
+    provide { std.sys.Clock.Test } {
+        let pane: data.Agent = in_rex(an_agent("r-1", .Waiting))
+        let (busy, there): (data.Workspace, data.Workspace) = (boards([an_agent("t-1", .Running), pane.clone()]), boards([waits(), pane.clone()]))
+        // This watcher is new, and the agent waited before.
+        let h: ByHand = by_hand(Watcher {}, there, outside.Known { agents: [waits(), pane.clone()], chats: [a_chat(["a-1"])] })
+        // The boards, what T3 says it asks, and what the engine hears of it. T3 may have news each time, so it is read each time.
+        let steps: Vec<(bool, Vec<str>, Vec<str>)> = [(true, ["a-1"], ["a-1"]), (true, ["a-1"], []), (true, ["a-2", "a-3"], ["a-2 a-3"]), (true, [], [""]), (false, ["a-4"], []), (true, ["a-4"], ["a-4"]), (true, ["a-4"], [])]
+        for i in 0..steps.len() {
+            let (is_waiting, ids, said) = steps[i].clone()
+            h.known.chats = [a_chat(ids)]
+            let _ = if is_waiting { h.round(there, i.to_i64() * 100)? } else { h.round(busy, i.to_i64() * 100)? }
+            std.test.assert_eq("step $i", h.asks(), said)
+        }
+        assert h.known.asked.count({ line => line == "agents.chat t-1" }) == 6 && !h.known.asked.any({ line => line == "agents.chat r-1" })
+    }
+}
+
+test "when what it asks can't be read nothing is said, and the next round asks for it" {
+    provide { std.sys.Clock.Test } {
+        let there: data.Workspace = boards([waits()])
+        let failed: (str, outside.Failed) = ("agents.chat", outside.Failed { fault: .TimedOut, why: "T3 took too long." })
+        let h: ByHand = by_hand(Watcher {}, there, outside.Known { agents: [waits()], chats: [a_chat(["a-1"])], fails: [failed.clone()] })
+        // T3 wrote nothing meanwhile, so only the failure is a reason.
+        h.known.news = [outside.AgentNews { stamp: "$i", threads: .Some([]) } for i in 0..8]
+        for (second, fails, said) in [(0i64, true, Vec<str>.new()), (5, false, ["a-1"]), (10, false, [])] {
+            h.known.fails = if fails { [failed.clone()] } else { [] }
+            let _ = h.round(there, second)?
+            std.test.assert_eq("at $second", h.asks(), said)
+        }
+        // The same for one that was known: it stays as it was said.
+        h.known.fails = [failed.clone()]
+        let _ = h.round(there, 100)?
+        assert h.asks().is_empty() && h.w.asked.len() == 1
+    }
+}
+
+test "after an answer what it asks is read at once, and the same is said again if it still asks it" {
+    provide { std.sys.Clock.Test } {
+        let there: data.Workspace = boards([waits()])
+        let h: ByHand = by_hand(Watcher {}, there, outside.Known { agents: [waits()], chats: [a_chat(["a-1"])], news: [outside.AgentNews { stamp: "$i", threads: .Some([]) } for i in 0..8] })
+        for id in ["a-1", "a-1", "a-2"] {
+            h.known.chats = [a_chat([id.clone()])]
+            h.w.acted = [data.thread_key(waits().thread_id)]
+            let _ = h.round(there, 1, true)?
+            let _ = h.round(there, 1)?
+            assert h.asks() == [id.clone()]
+        }
+    }
+}
+
+/// An hour with only that agent, about which T3 has nothing new, by a clock of its own.
+priv fn lone(agent: data.Agent) -> Morning {
+    let known: outside.Known = outside.Known { agents: [agent.clone()], chats: [a_chat(["a-1"])], news: [outside.AgentNews { stamp: "$i", threads: .Some([]) } for i in 0..800] }
+    provide { std.sys.Clock.Test } { sleep_through(Night { boards: boards([agent.clone()]), ends_s: 3600 }, known, true) }
+}
+
+test "an agent that waits for an hour while nothing happens to it adds no wake and no command" {
+    let (one, other): (Morning, Morning) = (lone(waits()), lone(an_agent("t-1", .Running)))
+    assert one.wakes > 0 && one.wakes == other.wakes && one.asks.len() == other.asks.len() + 1
+    // No more often than the agent itself is looked at.
+    assert one.count("agents.chat") > 0 && one.count("agents.chat") <= one.count("agents.look")
+}

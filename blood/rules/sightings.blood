@@ -1,0 +1,106 @@
+/// What an agent on a card is after it was looked at. Its app says how it is now; what the app doesn't know stays as it was.
+namespace rules
+
+/// `.None` when its thread is gone, and the card has no agent any more. A pane that is gone leaves its branch, its worktree and
+/// its pull requests behind, so its agent stays.
+priv fn after_look(old: data.Agent, seen: Option<data.Agent>, at: base.Moment) -> Option<data.Agent> {
+    let is_rex: bool = old.runs_in() == .Rex
+    if is_rex && (old.settled ?? false) { return .Some(old.clone()) }
+    let new: data.Agent = old.clone()
+    let is_gone: bool = if seen is .Some(there) { there.status == .Missing } else { true }
+    if is_gone && !is_rex { return .None }
+    if is_gone && !(old.status is .Failed | .Completed) {
+        new.status = .Missing
+        stop_waiting(mut new)
+    }
+    if seen is .Some(there) {
+        if !is_gone && !(is_rex && keeps_its_end(old, there)) { take_status(mut new, old, there, at) }
+        learn_details(mut new, there)
+        if !is_rex && there.thread_title is .Some(title) { take_title(mut new, title) }
+    }
+    .Some(if old.is_same_but_for_time(new) { old.clone() } else { new })
+}
+
+priv fn stop_waiting(mut agent: data.Agent) {
+    agent.pending_request_count = 0
+    agent.waiting_request = .None
+    agent.waiting_kind = .None
+    agent.background_work = .None
+}
+
+priv fn take_status(mut new: data.Agent, old: data.Agent, seen: data.Agent, at: base.Moment) {
+    new.status = seen.status
+    new.pending_request_count = seen.pending_request_count
+    new.waiting_request = seen.waiting_request.clone()
+    new.waiting_kind = if seen.waiting_request.is_some() { seen.waiting_kind } else { .None }
+    // Only an agent whose run ended is held for work in the background.
+    new.background_work = if seen.status.is_active() { .None } else { seen.background_work.clone() }
+    if old.runs_in() == .Rex && seen.status == .Completed && old.status != .Completed { new.last_finished_at = .Some(seen.last_finished_at ?? at) }
+    if seen.status != .Failed {
+        new.failure = .None
+        new.failed_at = .None
+        return
+    }
+    let is_rex: bool = old.runs_in() == .Rex
+    let known: Option<str> = if is_rex { old.failure.clone() } else { .None }
+    let why: Option<str> = if seen.failure.is_some() { seen.failure.clone() } else { known }
+    new.failure = .Some(if why is .Some(text) { text.clone() } else if is_rex { "Rex agent failed." } else { data.NO_DETAILS.clone() })
+    new.failed_at = .Some(seen.failed_at ?? old.failed_at ?? seen.updated_at ?? at)
+}
+
+priv fn learn<T: std.Clone>(mut place: Option<T>, seen: Option<T>) { if seen.is_some() { place = seen.clone() } }
+
+priv fn learn_details(mut agent: data.Agent, seen: data.Agent) {
+    learn(mut agent.link, seen.link)
+    learn(mut agent.branch, seen.branch)
+    learn(mut agent.worktree_path, seen.worktree_path)
+    learn(mut agent.last_message, seen.last_message)
+    learn(mut agent.updated_at, seen.updated_at)
+    learn(mut agent.last_visited_at, seen.last_visited_at)
+    if seen.settled is .Some(on) { agent.settled = flag(on) }
+    if agent.runs_in() == .Rex {
+        if seen.rex.clone() is .Some(pane) { put(mut agent.rex, .Some(pane.value.clone())) }
+        // Rex knows nothing of pull requests. Those that come with a look were found on the branch.
+        for pull in seen.pull_requests { if !(agent.pull_requests.any { old => data.pull_key(old.value.url) == data.pull_key(pull.value.url) }) { agent.pull_requests.push(pull.clone()) } }
+    } else {
+        learn(mut agent.last_finished_at, seen.last_finished_at)
+        let pulls: Vec<json.Kept<data.PullRequest>> = []
+        for pull in seen.pull_requests {
+            let extras: Vec<json.Extra> = []
+            for was in agent.pull_requests { if data.pull_key(was.value.url) == data.pull_key(pull.value.url) { extras = was.extras.clone() } }
+            pulls.push(json.Kept<data.PullRequest> { value: pull.value.clone(), extras })
+        }
+        agent.pull_requests = pulls
+    }
+    if agent.is_working() || agent.needs_input() { agent.turn_dismissed = .None }
+}
+
+priv fn take_title(mut agent: data.Agent, title: str) {
+    agent.thread_title = .Some(title.clone())
+    if agent.title_prefixed != .Some(false) { return }
+    if agent.title_baseline.is_none() { agent.title_baseline = .Some(data.without_mark(title)) }
+    // Somebody marked it by hand, so nothing is left to do.
+    if title.trim().starts_with(data.CARD_MARK) { agent.title_prefixed = .Some(true) }
+}
+
+priv fn is_after(a: Option<base.Moment>, b: Option<base.Moment>) -> bool {
+    let (Some(x), Some(y)) = (a, b) else { return false }
+    x.ms > y.ms
+}
+
+/// How an agent in Rex ended stays until its next turn: what Rex has on file can be older than the end, and the pane closes after
+/// it. A pane whose program is gone never says that it runs, which is for whoever reads Rex to see to.
+priv fn keeps_its_end(old: data.Agent, seen: data.Agent) -> bool {
+    if seen.rex is .Some(there) {
+        let is_same: bool = if old.rex is .Some(here) { here.value.block_id == there.value.block_id } else { false }
+        if !is_same { return false }
+    }
+    let goes_on: bool = seen.status is .Running | .Waiting
+    match old.status {
+        .Failed => seen.status != .Failed
+        .Completed => !(seen.status is .Completed | .Failed) && !(goes_on && is_after(seen.updated_at, old.last_finished_at))
+        // The user wrote just now, and Rex still speaks of the turn before.
+        .Running => seen.status == .Completed && seen.updated_at.is_some() && old.updated_at.is_some() && !is_after(seen.updated_at, old.updated_at)
+        _ => false
+    }
+}

@@ -1,0 +1,16 @@
+namespace mcp
+
+test "the server's own token is known whole, and any other goes on as its hash" {
+    provide { std.sys.Host, Same, outside.CommonCrypto, outside.AppleHashes } {
+        let (own, next): (OwnToken, OwnToken) = (OwnToken.new()?, OwnToken.new()?)
+        let text: str = own.exposed()
+        assert text.len() == 64 && text != next.exposed()
+        assert own.shown(text) == .Own && own.shown("") == .Nothing
+        let last: str = if text.ends_with("0") { "1" } else { "0" }
+        for other in [next.exposed(), text[..63].clone(), "${text}0", "${text[..63]}$last", std.text.upper("$text ")] {
+            let hash: str = if own.shown(other) is .Other(hash) { hash.clone() } else { "" }
+            assert hash.len() == 64 && hash != other
+        }
+        assert own.shown("abc") == .Other("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+}

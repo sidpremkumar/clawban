@@ -1,0 +1,252 @@
+/// Cards: adding, changing and deleting them, and what the user says about their agents.
+namespace rules
+
+/// All or none, and each as if it came by itself. Only what names one card can be a part, and all of them name the same one.
+priv fn together(mut boards: data.Workspace, all: Vec<data.CardCommand>, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    if all.is_empty() { fail no("That changes nothing.") }
+    let draft: data.Workspace = boards.clone()
+    let next: Vec<data.Command> = []
+    for one in all {
+        if card_in(one).is_none() || card_in(one) != card_in(all[0]) { fail no("A command that does several things does them to one card.") }
+        check_agent(draft, .Card(one.clone()), by, now.seen)?
+        for command in card_command(mut draft, one, by, now)?.next { next.push(command.clone()) }
+    }
+    boards = draft
+    data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+}
+
+priv fn card_in(what: data.CardCommand) -> Option<base.Id<base.of.Card>> {
+    match what {
+        .Edit { card, .. } | .Move { card, .. } | .MoveToBoard { card, .. } | .Delete { card } | .CreateTicket { card } | .LinkIssue { card, .. } => .Some(card)
+        .SetParent { card, .. } | .SetAutoMove { card, .. } | .SetHandsOff { card, .. } | .DismissTurn { card, .. } => .Some(card)
+        .MarkRead { card } => card
+        .Add { .. } | .ImportIssue { .. } | .MoveIssue { .. } | .PushIssue(_) | .Together(_) => .None
+    }
+}
+
+priv fn card_command(mut boards: data.Workspace, command: data.CardCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let made: Vec<data.Place> = []
+    let next: Vec<data.Command> = []
+    match command {
+        .Add { board, cards } => { made = add_cards(mut boards, board, cards, by, now)? }
+        .Edit { card, edits } => {
+            let i: u64 = card_at(boards, card)?
+            let new: data.Card = boards.cards[i].value.clone()
+            edit_card(mut new, edits, boards, by)?
+            let old: view data.Card = boards.cards[i].value
+            if new.title != old.title || new.notes != old.notes || new.priority != old.priority || new.due_date != old.due_date {
+                new.updated_at = now.seen.at
+                new.dirty = new.dirty || syncs(new, boards.boards[board_at(boards, new.board_id)?].value)
+            }
+            boards.cards[i].value = new
+        }
+        .Move { card, column, before } => {
+            // Only the user drops a card at the end. Whoever else names no place means the column, and the latest comes first.
+            let spot: Spot = if by == .User || before.is_some() { .Before(before) } else { .Top }
+            if shift(mut boards, card_at(boards, card)?, column, spot, mover(by), now.seen.at)? is .Some(follows) { next.push(follows) }
+        }
+        .MoveToBoard { card, board } => move_to_board(mut boards, card, board, now.seen.at)?
+        .Delete { card } => delete_card(mut boards, card)?
+        .CreateTicket { card } => {
+            let i: u64 = card_at(boards, card)?
+            let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+            let old: view data.Card = boards.cards[i].value
+            if boards.boards[b].value.linear.is_none() || !(old.local_only ?? false) || old.linear.is_some() || old.pending_archive {
+                fail no("Only a local card on a Linear board can become a ticket.")
+            }
+            boards.cards[i].value.local_only = .None
+            boards.cards[i].value.dirty = true
+            boards.cards[i].value.updated_at = now.seen.at
+        }
+        .SetParent { card, parent } => set_parent(mut boards, card, parent, now.seen.at)?
+        .SetAutoMove { card, on } => {
+            let i: u64 = card_at(boards, card)?
+            let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+            let linears: Option<base.Id<base.of.Column>> = pinned_column(boards.cards[i].value, boards.boards[b].value)
+            boards.cards[i].value.auto_move = unless_off(on)
+            boards.cards[i].value.auto_move_off_by_move = .None
+            if on {
+                unpin(mut boards.cards[i].value)
+                // It catches up with what Linear did while it stood still.
+                // Only a synced card has such a column, so no other issue follows.
+                if linears is .Some(column) { let _ = shift(mut boards, i, column, .Top, "turning auto-move back on (follows Linear)", now.seen.at)? }
+            }
+        }
+        .SetHandsOff { card, on } => set_hands_off(mut boards, card, on)?
+        .DismissTurn { card, dismissed } => {
+            let i: u64 = card_at(boards, card)?
+            if boards.cards[i].value.agent.clone() is .Some(agent) {
+                agent.value.turn_dismissed = flag(dismissed)
+                boards.cards[i].value.agent = .Some(agent)
+            }
+        }
+        .MarkRead { card: .Some(card) } => {
+            let i: u64 = card_at(boards, card)?
+            if boards.cards[i].value.agent.clone() is .Some(agent) {
+                agent.value.finish_acked_at = .Some(now.seen.at)
+                boards.cards[i].value.agent = .Some(agent)
+            }
+        }
+        .LinkIssue { card, issue, take_title, board } => link_issue(mut boards, card, issue, board, take_title, now)?
+        .ImportIssue { board, issue, column } => {
+            return data.Outcome { answer: import_issue(mut boards, board, issue, column, now)?, next: [] }
+        }
+        .Together(all) => { return together(mut boards, all, by, now)? }
+        .MoveIssue { .. } => fail no("Only Clawban itself moves an issue after its card.")
+        .PushIssue(_) => fail no("Only Clawban itself sends a card to Linear.")
+        .MarkRead { card: .None } => {
+            for i in recently_finished(boards, now.seen) {
+                let Some(agent) = boards.cards[i].value.agent.clone() else { continue }
+                agent.value.finish_acked_at = .Some(now.seen.at)
+                boards.cards[i].value.agent = .Some(agent)
+                made.push(.Card(boards.cards[i].value.id))
+            }
+        }
+    }
+    data.Outcome { answer: data.Answer { made, notes: [] }, next }
+}
+
+/// Adds cards at the bottom of their columns, all or none.
+priv fn add_cards(mut boards: data.Workspace, id: base.Id<base.of.Board>, drafts: Vec<data.CardDraft>, by: data.Caller, now: data.Now) -> Vec<data.Place> fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    let new: Vec<data.Card> = []
+    for n in 0..drafts.len() {
+        let board: view data.Board = boards.boards[b].value
+        let column: base.Id<base.of.Column> = match drafts[n].column {
+            .Some(asked) => { if column_at(board, asked).is_none() { fail gone("column") }; asked }
+            .None => usual_column(board)?
+        }
+        let .Some(title) = typed(drafts[n].title) else { fail no("Give it a title.") }
+        let order: json.Order = bottom(boards, column)
+        for other in new { if other.column_id == column { order.value += 1.0 } }
+        let own: base.Id<base.of.Card> = if drafts[n].id is .Some(chosen) { chosen } else { fresh<base.of.Card>(now, n)? }
+        if boards.cards.any({ old => old.value.id == own }) || new.any({ other => other.id == own }) { fail no_for("That card is there already.", title) }
+        let card: data.Card = data.Card {
+            board_id: id, column_id: column, created_at: now.seen.at, id: own, sort_order: order, title, updated_at: now.seen.at
+        }
+        edit_card(mut card, drafts[n].edits, boards, by)?
+        card.local_only = flag(board.linear.is_some() && drafts[n].local_only)
+        card.dirty = syncs(card, board)
+        new.push(card)
+    }
+    let made: Vec<data.Place> = [.Card(card.id) for card in new]
+    for card in move new { boards.cards.push(json.keep(card)) }
+    made
+}
+
+/// Where a new card goes when nobody says.
+priv fn usual_column(board: data.Board) -> base.Id<base.of.Column> fails { data.Refused } {
+    let found: Option<u64> = column_for(board, .Todo)
+    if found.is_none() { found = column_for(board, .Backlog) }
+    if found.is_none() { found = first_shown(board) }
+    let .Some(i) = found else { fail no_for("That board has no columns yet.", board.name) }
+    board.columns[i].value.id
+}
+
+priv fn edit_card(mut card: data.Card, edits: Vec<data.CardEdit>, boards: data.Workspace, by: data.Caller) fails { data.Refused } {
+    for edit in edits {
+        match edit {
+            .Title(title) => {
+                let .Some(name) = typed(title) else { fail no("Give it a title.") }
+                card.title = name
+            }
+            .Notes(notes) => {
+                card.notes = notes.clone()
+                // A slash at the start of a tool's words is no command to the agent.
+                if by != .User { card.allow_slash_passthrough = .None }
+            }
+            .Priority(priority) => {
+                if priority > 4 { fail no("A priority is 0 for none, or 1 for urgent to 4 for low.") }
+                card.priority = priority
+            }
+            .Due(at) => { card.due_date = at }
+            .Labels(labels) => { card.labels = labels.clone() }
+            .PrLabels(labels) => {
+                card.pr_label_override = if labels is .Some(own) { .Some(data.tidy_labels(own)) } else { .None }
+                card.pr_labels = []
+            }
+            .T3(place) => put(mut card.t3, place)
+            // The user allows a repository's commands on each board, and never on a card.
+            .Rex(place) => put(mut card.rex, if place is .Some(own) { .Some(own.for_another_board()) } else { .None })
+            .Mission(mission) => {
+                if mission is .Some(id) { if mission_of(boards, card.board_id, id).is_none() { fail gone("mission") } }
+                card.mission_id = mission
+            }
+            .TitleFollowsThread(on) => { card.title_follows_thread = flag(on) }
+        }
+    }
+}
+
+/// One that syncs stays, out of sight, until its issue is in Linear's archive.
+priv fn delete_card(mut boards: data.Workspace, id: base.Id<base.of.Card>) fails { data.Refused } {
+    let i: u64 = card_at(boards, id)?
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    // What the user takes off a Due Today board stays off it.
+    if data.issue_of(boards.cards[i].value) is .Some(link) {
+        if boards.boards[b].value.due_today.clone() is .Some(day) {
+            if !day.value.dismissed_issues.contains(link.value.issue_id) { day.value.dismissed_issues.push(link.value.issue_id.clone()) }
+            boards.boards[b].value.due_today = .Some(day)
+        }
+    }
+    // Also one whose issue is only being made: it would come back as a new card. On a board of the user's own a card has let go of its issue.
+    let has_issue: bool = boards.cards[i].value.linear.is_some() || (boards.boards[b].value.linear.is_some() && boards.makes_issue(id).is_some())
+    if has_issue && !(boards.cards[i].value.local_only ?? false) {
+        boards.cards[i].value.pending_archive = true
+    } else {
+        let _ = boards.cards.try_remove(i)
+    }
+}
+
+/// `parent` is the id of a card on the board, or an issue's identifier, whether or not a card there has it.
+priv fn set_parent(mut boards: data.Workspace, id: base.Id<base.of.Card>, parent: Option<str>, at: base.Moment) fails { data.Refused } {
+    let i: u64 = card_at(boards, id)?
+    let card: view data.Card = boards.cards[i].value
+    let b: u64 = board_at(boards, card.board_id)?
+    if card.linear.is_some() || syncs(card, boards.boards[b].value) {
+        fail no_for("That card syncs with Linear, so its parent is the issue's parent there: change it in Linear.", card.title)
+    }
+    let own: Option<base.Id<base.of.Card>> = .None
+    let named: Option<str> = .None
+    if parent is .Some(text) {
+        if base.Id.parse<base.of.Card>(text.trim()) is .Some(other) {
+            if boards.cards[card_at(boards, other)?].value.board_id != card.board_id { fail no("The parent has to be on the same board.") }
+            own = .Some(other)
+        } else { named = .Some(std.text.upper(text.trim())) }
+    }
+    if own == card.parent_card_id && named == card.parent_identifier { return }
+    let new: data.Card = card.to_owned()
+    new.parent_card_id = own
+    new.parent_identifier = named
+    new.updated_at = at
+    if own == .Some(id) || is_under(boards, new, id) { fail no_for("A card can't be under itself.", card.title) }
+    boards.cards[i].value = new
+}
+
+/// Whether going up from `card` comes to `id`. A ring that is in the file already doesn't hold it up.
+priv fn is_under(boards: data.Workspace, card: data.Card, id: base.Id<base.of.Card>) -> bool {
+    let next: Option<u64> = data.parent_of(boards, card)
+    for _ in 0..boards.cards.len() {
+        let .Some(i) = next else { return false }
+        if boards.cards[i].value.id == id { return true }
+        next = data.parent_of(boards, boards.cards[i].value)
+    }
+    false
+}
+
+/// Takes a card from Clawban and its coordinators, with all that they promised to watch for it, or gives it back.
+priv fn set_hands_off(mut boards: data.Workspace, id: base.Id<base.of.Card>, on: bool) fails { data.Refused } {
+    let i: u64 = card_at(boards, id)?
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    if (boards.cards[i].value.hands_off ?? false) == on { return }
+    boards.cards[i].value.hands_off = flag(on)
+    if !on { return }
+    let pulls: Vec<str> = []
+    if boards.cards[i].value.agent.clone() is .Some(agent) {
+        agent.value.nudge = .None
+        for pull in agent.value.pull_requests { pulls.push(data.pull_key(pull.value.url)) }
+        boards.cards[i].value.agent = .Some(agent)
+    }
+    let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
+    watched.retain({ w => if w.value.card_id is .Some(card) { card != id } else { !pulls.contains(data.pull_key(w.value.url)) } })
+    boards.boards[b].value.watched_prs = watched
+}

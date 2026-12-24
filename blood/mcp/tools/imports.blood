@@ -1,0 +1,107 @@
+/// The tools that make a card for what is there already: an issue in Linear, a thread in T3 Code, a pane in Rex. What may be on a
+/// card, and in which column it starts, the rules say.
+namespace mcp.tools
+
+@derive(std.Json) struct ImportedIssue { board: str, added: bool, card: CardInfo }
+@derive(std.Json) struct ImportedThread { @std.Json(flatten: true) card: CardInfo, thread_id: str }
+
+/// The board to import to: the one asked for, else the caller's own, else the one that is open in the app.
+priv fn Call.board_to_fill(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.words("board")?.is_none() && call.own_board().is_none() && open_board()? is .Some(id) { return board_page(id)? }
+    call.board_or_own()?
+}
+
+/// `.None` when no column was asked for: then it depends on what is imported.
+priv fn Call.asked_column(call: Call, board: data.Board) -> Option<base.Id<base.of.Column>> fails { data.Refused } {
+    if call.words("column")? is .Some(named) { .Some(column(board, .Some(named))?.id) } else { .None }
+}
+
+/// The card an import made, with its board as it is now. `.None` while Clawban is still at it.
+priv fn imported(answer: data.Answer) -> Option<(data.Card, data.BoardPage)> needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Some(.Card(id)) = answer.made.get_cloned(0) else { return .None }
+    let card: data.Card = card_by_id(id)? ?? { fail refused("The card was imported, and is gone again.") }
+    .Some((card, board_page(card.board_id)?))
+}
+priv fn still_at_it(what: str) -> Said { Said { words: "Clawban is still importing $what. Look with clawban_get_board in a moment, and don't import it again." } }
+
+priv fn import_linear_issue(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let text: str = call.words("issue")? ?? { fail refused("Missing `issue`. Pass an identifier like ENG-123 or a Linear issue URL.") }
+    let name: str = data.issue_named(text) ?? { fail refused("\"$text\" isn't a Linear issue identifier (like ENG-123) or issue URL.") }
+    let to: data.Board = call.board_to_fill()?.board
+    let answer: data.Answer = call.act("import", .Card(.ImportIssue { board: to.id, issue: name.clone(), column: call.asked_column(to)? }))?
+    let .Some((card, page)) = imported(answer)? else { return still_at_it(name) }
+    // The rules say with a note that it was there.
+    let added: bool = answer.notes.is_empty()
+    let words: str = "$name is already on \"${to.name}\"; nothing added. ${open_in_clawban(card_link(card.id))}"
+    if added {
+        let after: str = if to.linear.is_some() { "It syncs with Linear like the board's other cards." } else { "It stays local: edits don't sync and deleting it doesn't touch Linear." }
+        words = "Imported $name to \"${to.name}\" · ${column_name(page.board, card.column_id)}. ${open_in_clawban(card_link(card.id))}\n$after"
+    }
+    said(words, ImportedIssue { board: to.name.clone(), added, card: call.card_info(card, page.board, cards_on(to.id)?) })?
+}
+
+/// A thread's id, or the one in a link to it: what follows `threads`, else the last part.
+priv fn thread_named(text: str) -> base.TextId<base.of.Thread> {
+    if !std.text.lower(text).starts_with("https://") && !std.text.lower(text).starts_with("http://") { return base.TextId<base.of.Thread> { text: text.clone() } }
+    let parts: Vec<str> = data.address_parts(text)
+    let at: u64 = if parts.find_index({ part => part == "threads" }) is .Some(i) && i + 1 < parts.len() { i + 1 } else { parts.len() - 1 }
+    base.TextId<base.of.Thread> { text: parts[at].clone() }
+}
+
+priv fn import_t3_thread(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let thread: base.TextId<base.of.Thread> = thread_named(call.words("thread")? ?? { fail refused("Missing `thread`. Pass a T3 thread id or its thread link.") })
+    if thread.text.starts_with("rex:") { fail refused("That is a pane in Rex. Use clawban_import_rex_session for it.") }
+    let to: data.Board = call.board_to_fill()?.board
+    let hands_off: bool = call.flag("hands_off")? ?? true
+    let answer: data.Answer = call.act("import", .Agent(.Import {
+        board: to.id, thread: thread.clone(), card: .None, column: call.asked_column(to)?, ticket: call.flag("create_linear_issue")?, hands_off
+    }))?
+    let .Some((card, page)) = imported(answer)? else { return still_at_it("that thread") }
+    let how: str = if hands_off { "as a hands-off card (the thread wasn't renamed or messaged)" } else { "managed by the board's captain (hands-off off; the thread wasn't renamed or messaged)" }
+    let ticket: str = if to.linear.is_none() { "" } else if card.local_only ?? false { " It's local-only: no Linear issue." } else { " It becomes a Linear issue on the next sync." }
+    said(
+        "Imported T3 thread \"${card.title}\" to \"${to.name}\" · ${column_name(page.board, card.column_id)} $how.$ticket ${open_in_clawban(card_link(card.id))}"
+        ImportedThread { card: CardInfo { notes: "", ..call.card_info(card, page.board, cards_on(to.id)?) }, thread_id: thread.text.clone() }
+    )?
+}
+
+/// The board to import a pane to. When nothing says which, it is one that Clawban keeps for them, made when it isn't there.
+priv fn Call.board_for_panes(call: Call) -> data.Board needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.words("board")?.is_some() || call.own_board().is_some() || open_board()?.is_some() { return call.board_to_fill()?.board }
+    match data.board_for_panes(boards()?) {
+        .Ok(id) => board_page(id)?.board
+        .Err(create) => {
+            let made: data.Answer = call.act("board", .Board(create))?
+            let .Some(.Board(id)) = made.made.get_cloned(0) else { fail refused("Clawban couldn't make a board for Rex's sessions. Pass `board`.") }
+            board_page(id)?.board
+        }
+    }
+}
+
+/// The pane asked for: that block, else the first in that window, else the first in the session.
+priv fn pane_in(session: str, window: Option<str>, block: Option<str>) -> data.Thread needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Threads(all) = data.Engine.read(.Sources(.Panes))? else { fail unexpected() }
+    let of: Vec<(data.RexPane, data.Thread)> = []
+    for one in all { if one.pane.clone() is .Some(pane) && pane.session_id.text == session { of.push((pane, one.clone())) } }
+    if of.is_empty() { fail refused("Rex has no session \"$session\" with something in it.") }
+    let found: Option<(data.RexPane, data.Thread)> = if block is .Some(id) { of.find({ one => one.0.block_id.text == id }) } else if window is .Some(id) { of.find({ one => one.0.window_id.text == id }) } else { of.get_cloned(0) }
+    let (_, thread) = found ?? {
+        fail refused(if block is .Some(id) { "Block $id was not found in Rex session $session." } else { "Window ${window ?? ""} was not found or has no blocks in Rex session $session." })
+    }
+    thread
+}
+
+priv fn import_rex_session(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    if !settings()?.rex.value.enabled { fail refused(REX_IS_OFF) }
+    let session: str = call.words("session_id")? ?? { fail refused("Missing `session_id` (expected session:<hex>).") }
+    let cli: Option<data.RexCli> = if call.words("cli")?.is_some() { .Some(call.rex_choice(data.RexChoice { cli: .Claude })?.cli) } else { .None }
+    let (title, ticket): (Option<str>, Option<bool>) = (call.words("title")?, call.flag("create_linear_issue")?)
+    let thread: data.Thread = pane_in(session, call.words("window_id")?, call.words("block_id")?)?
+    let to: data.Board = call.board_for_panes()?
+    let answer: data.Answer = call.act("import", .Agent(.Import { board: to.id, thread: thread.id.clone(), card: .None, column: call.asked_column(to)?, ticket, hands_off: true, title, cli }))?
+    let .Some((card, page)) = imported(answer)? else { return still_at_it("that pane") }
+    said(
+        "Imported Rex pane ${if thread.pane is .Some(pane) { pane.block_id.text } else { thread.id.text }} to \"${to.name}\" · ${column_name(page.board, card.column_id)}. ${open_in_clawban(card_link(card.id))}"
+        CardInfo { notes: "", ..call.card_info(card, page.board, cards_on(to.id)?) }
+    )?
+}

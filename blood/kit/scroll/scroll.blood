@@ -1,0 +1,320 @@
+/// A list's place: which row is at its edge, how far it is pulled past an end, and what its bar shows. One `Scroll` does
+/// for three rows or for a hundred thousand, down a screen or across it. The screen keeps it, hands its messages to `on`,
+/// and has the main loop call `measured` after each layout.
+///
+/// macOS sends a trackpad's momentum as more wheel events, so gliding needs nothing here. Blood knows which events
+/// those are but doesn't tell a view (0.0.19): the pull past an end lets go when they fade or stop.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Way { Down, Across }
+
+/// The Mac's "Show scroll bars" setting.
+@derive(Copy, Eq, Show)
+pub enum Bars { WhenScrolling, Always }
+
+@derive(Copy, Eq, Show)
+pub enum ScrollIn {
+    /// `precise` for a trackpad, which can pull past an end. A mouse wheel's notches stop there, as in other Mac apps.
+    Wheel { by: f32, t_ns: u64, precise: bool = true }
+    /// A wheel this list has no use for. Blood gives it to nobody else, so the screen hands it to the list around this one.
+    Past { dx: f32, dy: f32, t_ns: u64, precise: bool = true }
+    LineUp
+    LineDown
+    PageUp
+    PageDown
+    Home
+    End
+    /// The bar pressed `at` points along a track of `track` points.
+    Grab { at: f32, track: f32 }
+    Drag { at: f32, track: f32 }
+    Drop
+    /// The pointer is on the list, or on the bar.
+    Near
+    Over { on: bool }
+    /// A row that takes no press itself was pressed, or none. `y` is from the top of the list: `row_at` says which row that is. `more` says that
+    /// Shift was held, and `names` that Command was. Only a list that `presses_rows` says so.
+    PressRow { y: f32, more: bool, names: bool }
+    /// The pointer goes down where no row is, and `up` again, at a point of the window. Only a list that `presses` says so.
+    Press { x: f32, y: f32, up: bool }
+    /// Timers. Each carries how many moves there had been when it was set.
+    Rest { moves: u64 }
+    Fade { moves: u64 }
+}
+
+/// Rows laid out past each edge of the view, in points.
+priv const OVER: f32 = 300.0
+/// The size of the view until the first layout says what it is.
+priv const FIRST_VIEW: f32 = 1000.0
+/// How far a pull can stretch, at most.
+priv const STRETCH: f32 = 90.0
+/// A hard flick into an end counts for no more than this, or it would all have to be scrolled back before the list moves.
+priv const PULL_MOST: f32 = 450.0
+/// Without an event for this long, the fingers are off the trackpad.
+priv const GESTURE_NS: u64 = 80_000_000
+priv const REST_MS: i64 = 60
+priv const FADE_MS: i64 = 800
+/// This many shrinking events in a row are momentum and not fingers.
+priv const FADING: u8 = 5
+/// What a page leaves of the last one, and how far an arrow key goes.
+priv const PAGE_KEEPS: f32 = 40.0
+pub const THUMB_LEAST: f32 = 28.0
+
+pub struct Scroll {
+    pub way: Way
+    /// A row that is drawn also when it is out of sight, after the others: one whose view has the pointer or the keyboard and
+    /// would lose them if it went. It is up to the screen to give it no more than a point of
+    /// height there: that much stands above what shows. Across, no size.
+    pub kept: Option<u64> = .None
+    /// The row that was gone to, until something else moves the list. It is laid out first and the others around it: rows that turn out
+    /// higher than guessed would else push it out of sight, where Blood takes the keyboard from it.
+    going: Option<u64> = .None
+    /// How much of the view shows what comes after the control that Tab went to. More of it where long texts lie between two controls.
+    pub peek: f32 = PEEK
+    priv list: ui.VList
+    /// How far past an end it was pulled: below zero at the start.
+    priv pulled: f32 = 0.0
+    /// The pull has let go, and the rest of the gesture is ignored.
+    priv let_go: bool = false
+    priv fading: u8 = 0
+    priv last_by: f32 = 0.0
+    priv last_ns: u64 = 0
+    priv moves: u64 = 0
+    /// It was moved to the end and hasn't been moved away since.
+    priv holds_end: bool = false
+    priv resting: bool = false
+    priv waiting: bool = false
+    /// While its bar is dragged: where on the thumb it was taken.
+    priv held: Option<f32> = .None
+    priv over: bool = false
+    priv near: bool = false
+    priv moved_lately: bool = false
+    /// The focus as of the last layout, so that a control is only scrolled to when the focus arrives there.
+    priv focus: ui.Id = ui.Id.none()
+}
+
+/// A list of rows with these sizes: heights, or widths for one that goes across. A guess will do; the layout corrects it.
+pub fn Scroll.new(sizes: [f32], way: Way = .Down) -> Scroll { Scroll { way, list: listed(sizes, FIRST_VIEW) } }
+
+priv fn listed(sizes: [f32], view: f32) -> ui.VList {
+    let room = sizes.len() / 2 + 64
+    ui.VList.from(sizes.len() + room * 2, room, [ui.engine.height_units(s) for s in sizes], [false for _ in sizes], view, OVER)
+}
+
+pub fn Scroll.len(s: Scroll) -> u64 { s.list.len() }
+pub fn Scroll.offset(s: Scroll) -> f32 { ui.engine.points(s.list.offset()) }
+pub fn Scroll.view(s: Scroll) -> f32 { ui.engine.points(s.list.view) }
+pub fn Scroll.total(s: Scroll) -> f32 { ui.engine.points(s.list.rows.total()) }
+pub fn Scroll.most(s: Scroll) -> f32 { std.num.max(s.total() - s.view(), 0.0) }
+pub fn Scroll.can_move(s: Scroll) -> bool { s.most() > 0.0 }
+/// A point short of the end counts, as a trackpad stops anywhere.
+pub fn Scroll.at_end(s: Scroll) -> bool { s.offset() + 1.0 >= s.most() }
+/// Where a row starts; for `len()`, where the last ends.
+pub fn Scroll.top(s: Scroll, row: u64) -> f32 { ui.engine.points(s.list.rows.top(row)) }
+pub fn Scroll.size(s: Scroll, row: u64) -> f32 { ui.engine.points(s.list.rows.height(row)) }
+/// The row at the top of the view.
+pub fn Scroll.first(s: Scroll) -> u64 { s.list.anchor.row }
+/// The rows to draw.
+pub fn Scroll.shown(s: Scroll) -> ui.ListAt { s.list.shown() }
+
+/// The kept row, when it isn't among `shown`.
+fn Scroll.stray(s: Scroll) -> Option<u64> {
+    let (row, at) = (s.kept?, s.shown())
+    if row < s.len() && (row < at.first || row >= at.end) { .Some(row) } else { .None }
+}
+
+/// Whoever comes to the end by going towards it stays there when rows are added, until they move away.
+pub fn Scroll.to(mut s: Scroll, offset: f32) {
+    s.going = .None
+    s.move_to(offset)
+}
+
+fn Scroll.move_to(mut s: Scroll, offset: f32) {
+    let was = s.offset()
+    let _ = s.list.scroll_to(ui.engine.units(offset))
+    s.holds_end = s.at_end() && (offset > was || (s.holds_end && s.offset() >= was))
+}
+
+/// To the end, and it stays there until something moves it: the last rows are only measured once they show, and more may come.
+pub fn Scroll.to_end(mut s: Scroll) {
+    s.to(s.most())
+    s.holds_end = true
+}
+
+/// Which row is `y` from the top of the view.
+pub fn Scroll.row_at(s: Scroll, y: f32) -> Option<u64> {
+    let (at, from) = (s.shown(), s.offset() + y)
+    for i in at.first..at.end { if from >= s.top(i) && from < s.top(i) + s.size(i) { return .Some(i) } }
+    .None
+}
+
+/// Scrolls just far enough to show a row.
+pub fn Scroll.reveal(mut s: Scroll, row: u64) {
+    if row >= s.len() { return }
+    s.going = .None
+    s.reveal_part(s.top(row), s.top(row + 1))
+}
+
+/// The same for the row that gets the keyboard, however high it turns out to be.
+pub fn Scroll.go_to(mut s: Scroll, row: u64) {
+    if row >= s.len() { return }
+    s.reveal(row)
+    s.going = .Some(row)
+}
+
+fn Scroll.reveal_part(mut s: Scroll, from: f32, to: f32) {
+    if from < s.offset() { s.move_to(from) } else if to > s.offset() + s.view() { s.move_to(std.num.min(to - s.view(), from)) }
+}
+
+/// Adds a row after the last.
+pub fn Scroll.push(mut s: Scroll, size: f32) {
+    if !s.list.push(size, false) { s.relist(size, false) }
+}
+
+/// Adds a row before the first. What is on screen stays where it is.
+pub fn Scroll.prepend(mut s: Scroll, size: f32) {
+    s.going = .None
+    if !s.list.prepend(size, false) { s.relist(size, true) }
+}
+
+/// Makes room in a full list, with one more row at its start or its end.
+priv fn Scroll.relist(mut s: Scroll, size: f32, first: bool) {
+    let sizes: Vec<f32> = if first { [size] } else { [] }
+    for i in 0..s.len() { sizes.push(s.size(i)) }
+    if !first { sizes.push(size) }
+    let (row, holds) = (s.first(), s.holds_end)
+    s.refill(sizes, if first && sizes.len() > 1 { row + 1 } else { row })
+    s.holds_end = holds
+}
+
+/// Gives one row another size. What is on screen stays. Of two changes the one that grows goes first, or a list at its end
+/// moves up in between.
+pub fn Scroll.resize(mut s: Scroll, row: u64, size: f32) {
+    s.holds_end = false
+    let _ = s.list.resize(row, size)
+}
+
+/// Takes other rows, as when a row in the middle goes: `row`, one of the new ones, takes the place of the one now at the
+/// top of the view.
+pub fn Scroll.refill(mut s: Scroll, sizes: [f32], row: u64) {
+    let within = s.list.anchor.within
+    s.holds_end = false
+    s.going = .None
+    s.list = listed(sizes, s.view())
+    if sizes.len() == 0 { return }
+    let at = std.num.min(row, sizes.len() - 1)
+    let _ = s.list.scroll_to(s.list.rows.top(at) + within)
+}
+
+/// A pull as it is drawn: the further, the harder.
+priv fn stretched(pulled: f32) -> f32 { STRETCH * pulled / (STRETCH + pulled.abs()) }
+
+/// How far past an end to draw it now, before the spring.
+pub fn Scroll.pull(s: Scroll) -> f32 { stretched(s.pulled) }
+
+pub fn Scroll.bar_shows(s: Scroll, bars: Bars) -> bool {
+    s.can_move() && (bars is .Always || s.moved_lately || s.over || s.held is .Some(_))
+}
+
+/// Whether the bar can be taken now. Blood makes a stop for Tab of everything that takes the pointer, so the bar only does
+/// while the pointer is there.
+fn Scroll.bar_works(s: Scroll) -> bool { s.near || s.over || s.held is .Some(_) }
+
+/// Where the bar's thumb starts on its track, and how long it is.
+pub fn Scroll.thumb(s: Scroll, track: f32) -> (f32, f32) {
+    let long = std.num.min(std.num.max(track * s.view() / std.num.max(s.total(), 1.0), THUMB_LEAST), track)
+    if !s.can_move() { return (0.0, long) }
+    ((track - long) * s.offset() / s.most(), long)
+}
+
+/// What a wheel does to this list. Fingers rarely go quite straight, so the larger part says which way they went.
+pub fn Scroll.ours(s: Scroll, dx: f32, dy: f32) -> Option<f32> {
+    let (by, mine) = if s.way is .Down { (dy, dy.abs() >= dx.abs()) } else { (dx, dx.abs() > dy.abs()) }
+    if mine && by != 0.0 && s.can_move() { .Some(by) } else { .None }
+}
+
+priv fn Scroll.wheel(mut s: Scroll, by: f32, t_ns: u64, precise: bool) {
+    let fresh = t_ns > s.last_ns + GESTURE_NS
+    let shrinks = !fresh && by.abs() < s.last_by.abs() && by * s.last_by > 0.0
+    s.fading = if shrinks { std.num.min(s.fading + 1, 100) } else if by == s.last_by { s.fading } else { 0 }
+    if fresh || s.fading == 0 { s.let_go = false }
+    s.last_by = by
+    s.last_ns = t_ns
+    let rest = by
+    if s.pulled * by < 0.0 {
+        // Back towards the list: the pull goes first.
+        let back = std.num.min(by.abs(), s.pulled.abs())
+        let signed = if by < 0.0 { -back } else { back }
+        s.pulled += signed
+        rest = by - signed
+    }
+    let was = s.offset()
+    if s.pulled == 0.0 { s.to(was + rest) }
+    let past = rest - (s.offset() - was)
+    if !precise || past * by <= 0.0 || past.abs() < 0.5 { return }
+    if s.let_go { return }
+    // Momentum that arrives at the end still pulls a little before it lets go.
+    if s.pulled == 0.0 { s.fading = 0 }
+    s.pulled = std.num.clamp(s.pulled + past, -PULL_MOST, PULL_MOST)
+    if s.fading >= FADING {
+        s.pulled = 0.0
+        s.let_go = true
+    }
+}
+
+priv fn Scroll.drag_to(mut s: Scroll, at: f32, track: f32) {
+    let .Some(held) = s.held else { return }
+    let (_, long) = s.thumb(track)
+    if track > long { s.to((at - held) / (track - long) * s.most()) }
+}
+
+pub fn Scroll.on<Msg>(mut s: Scroll, what: ScrollIn, mut cmds: ui.Cmds<Msg>, wrap: |ScrollIn| -> Msg from {}) {
+    let page = std.num.max(s.view() - PAGE_KEEPS, s.view() / 2.0)
+    match what {
+        .Wheel { by, t_ns, precise } => s.wheel(by, t_ns, precise)
+        .Past { dx, dy, t_ns, precise } => if s.ours(dx, dy) is .Some(by) { s.wheel(by, t_ns, precise) } else { return }
+        .LineUp => s.to(s.offset() - PAGE_KEEPS)
+        .LineDown => s.to(s.offset() + PAGE_KEEPS)
+        .PageUp => s.to(s.offset() - page)
+        .PageDown => s.to(s.offset() + page)
+        .Home => s.to(0.0)
+        .End => s.to_end()
+        .Grab { at, track } => {
+            // The press took the focus, which a Mac's bar never does.
+            if !s.focus.is_none() { cmds.focus(s.focus) }
+            let (from, long) = s.thumb(track)
+            if at < from { s.to(s.offset() - page) }
+            else if at > from + long { s.to(s.offset() + page) }
+            else { s.held = .Some(at - from) }
+        }
+        .Drag { at, track } => s.drag_to(at, track)
+        .Drop => s.held = .None
+        .Near => s.near = true
+        .Press { .. } | .PressRow { .. } => return
+        .Over { on } => s.over = on
+        .Rest { moves } => {
+            s.resting = false
+            if moves == s.moves { s.pulled = 0.0 }
+        }
+        .Fade { moves } => {
+            s.waiting = false
+            if moves == s.moves {
+                s.moved_lately = false
+                s.near = false
+            }
+        }
+    }
+    if !(what is .Rest { .. } | .Fade { .. }) {
+        s.moves += 1
+        if !(what is .Near) { s.moved_lately = true }
+    }
+    // One timer of each kind at a time. One that comes back after more moves is set again.
+    if s.pulled != 0.0 && !s.resting {
+        s.resting = true
+        cmds.after(std.time.millis(REST_MS), wrap(.Rest { moves: s.moves }))
+    }
+    if (s.moved_lately || s.near) && !s.waiting {
+        s.waiting = true
+        cmds.after(std.time.millis(FADE_MS), wrap(.Fade { moves: s.moves }))
+    }
+}

@@ -1,0 +1,310 @@
+namespace t3
+
+/// A thread with a running turn and two messages behind it.
+const BUSY: str = "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{}');
+INSERT INTO orchestration_v2_projection_messages VALUES ('m2', '{\"text\":\"first\"}'), ('m3', '{\"text\":\" second \"}');
+INSERT INTO orchestration_v2_projection_runs VALUES ('r1', 't', 1, 'running', NULL, '{}'),
+  ('r3', 't', 3, 'queued', NULL, '{\"userMessageId\":\"m3\",\"queuePosition\":3}'), ('r2', 't', 2, 'queued', NULL, '{\"userMessageId\":\"m2\",\"queuePosition\":2}');"
+
+/// The user has answered what `thread-maps` asks in the sample.
+const ANSWERED: str = "UPDATE orchestration_v2_projection_turn_items SET status = 'completed' WHERE thread_id = 'thread-maps'; UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved';"
+
+fn set(run: str, status: str) -> str { "UPDATE orchestration_v2_projection_runs SET status = '$status' WHERE run_id = '$run'" }
+priv fn sent() -> World { World { ran: [outside.Ran { status: 0, output: "", errors: "" }] } }
+priv fn send(text: str, deliver: data.Deliver) -> outside.AgentAct { .Send { text: text.clone(), deliver } }
+
+test "each act is the command T3 knows for it" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        for (id, what, want) in [
+            ("thread-sharing", outside.AgentAct.Settle(true), "\"threadId\":\"thread-sharing\",\"type\":\"thread.settle\""),
+            ("thread-elevation", .Settle(false), "\"reason\":\"user\",\"threadId\":\"thread-elevation\",\"type\":\"thread.unsettle\""),
+            ("t", .Rename(.None), "\"regenerateTitle\":true,\"threadId\":\"t\",\"type\":\"thread.metadata.update\""),
+            ("t", send("Stop", .Steer), "\"attachments\":[],\"createdBy\":\"agent\",\"creationSource\":\"mcp\",\"deliveryIntent\":\"steer\",\"dispatchMode\":{\"type\":\"queue_after_active\"},\"messageId\":\"ID\",\"text\":\"Stop\",\"threadId\":\"t\",\"type\":\"message.dispatch\""),
+            ("t", .Stop, "\"holdQueue\":true,\"reason\":\"Stopped by the user\",\"runId\":\"r1\",\"threadId\":\"t\",\"type\":\"run.interrupt\""),
+            ("t", .Unsend { message: "r3" }, "\"runId\":\"r3\",\"threadId\":\"t\",\"type\":\"queued-run.cancel\""),
+            ("thread-maps", .SetModel { model: data.T3Model { model: "claude-haiku-5-5", provider: "claudeAgent" }, options: [] }, "\"modelSelection\":{\"instanceId\":\"claudeAgent\",\"model\":\"claude-haiku-5-5\"},\"threadId\":\"thread-maps\",\"type\":\"thread.model-selection.set\""),
+            ("thread-maps", .SetModel { model: data.T3Model { model: "gpt-6", provider: "codex" }, options: [] }, "\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-6\"},\"threadId\":\"thread-maps\",\"type\":\"provider.switch\""),
+            ("thread-maps", .SetModel { model: data.T3Model { model: "opus-1", provider: "claudeAgent" }, options: [option("effort", "low"), option("fast", "true")] }, "\"modelSelection\":{\"instanceId\":\"claudeAgent\",\"model\":\"opus-1\",\"options\":[{\"id\":\"effort\",\"value\":\"low\"},{\"id\":\"fast\",\"value\":true}]},\"threadId\":\"thread-maps\",\"type\":\"thread.model-selection.set\""),
+            ("t", .Push { message: "r3", deliver: .Steer }, "\"queuedRunId\":\"r3\",\"targetRunId\":\"r1\",\"threadId\":\"t\",\"type\":\"queued-message.promote-to-steer\""),
+            ("thread-maps", .Restart, "\"providerSessionId\":\"session-maps\",\"reason\":\"client-requested\",\"threadId\":\"thread-maps\",\"type\":\"provider-session.detach\""),
+        ] {
+            let it = went(World {}, "$BUSY$ANSWERED", id, what)?
+            assert it.failed.is_none()
+            assert commands(it) == [want.clone()]
+        }
+        // An idle thread has nothing to stop.
+        assert went(World {}, BUSY, "thread-sharing", .Stop)?.said.is_empty()
+        // Clawban lets go of it by itself, and a message that waits for the turn's end does so already.
+        for what in [outside.AgentAct.LetGo, .Push { message: "r3", deliver: .AfterTurn }] {
+            let it = went(World {}, BUSY, "t", what)?
+            assert it.failed.is_none() && it.said.is_empty()
+        }
+        let after = went(sent(), BUSY, "t", send("Hello\nthere", .AfterTurn))?
+        assert went(sent(), BUSY, "--json", send("Hello", .AfterTurn))?.said.is_empty()
+        assert after.failed.is_none() && after.said == ["t3 thread send t - < Hello\nthere"]
+    }
+}
+
+test "what can't be done any more is refused, and nothing is sent" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        for (what, fault, why) in [
+            (outside.AgentAct.Settle(true), outside.Fault.Refused, "This thread is still running. Settle it once the agent has finished."),
+            (.Unsend { message: "r1" }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
+            (.Push { message: "r1", deliver: .Steer }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
+            (.Push { message: "r9", deliver: .Interrupt }, .NotFound, "That message isn't queued any more: the agent has already picked it up."),
+            (.Answer { request: "item-maps-8", picked: [], text: .Some("x") }, .NotFound, "That question isn't open any more."),
+            (.SetModel { model: data.T3Model { model: "opus-1", provider: "claudeAgent" }, options: [option("effort", "huge")] }, .Refused, "The model Opus doesn't take \"huge\" for \"effort\". It takes low, high."),
+        ] {
+            let it = went(World {}, BUSY, "t", what)?
+            assert it.failed == .Some(failed(fault, why)) && it.said.is_empty()
+        }
+    }
+}
+
+test "nothing gets past a dry run" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        for (id, what) in [
+            ("t", outside.AgentAct.Settle(false)), ("t", .Rename(.None)), ("t", .Stop), ("t", .Unsend { message: "r3" }), ("t", .Push { message: "r3", deliver: .Steer }), ("thread-maps", .Restart),
+            ("t", send("Hi", .Steer)), ("t", send("Hi", .AfterTurn)), ("t", send("Hi", .Interrupt)), ("t", .SetModel { model: data.T3Model { model: "m", provider: "p" }, options: [] }),
+            ("thread-cleanup", .Answer { request: "item-cleanup-1", picked: ["Decline"], text: .None }),
+            ("thread-weather", .Answer { request: "item-weather-1", picked: [], text: .Some("s3cr3t") }),
+        ] {
+            for token in [Option<str>.Some("sample-token"), .None] {
+                for by_user in [false, true] {
+                    let it = went(World { token: token.clone(), dry: true, by_user, ..sent() }, "$BUSY${if what is .Restart { ANSWERED } else { "" }}", id, what)?
+                    assert it.said.is_empty() && it.token == token
+                    // Without a token some fail before the gate.
+                    // What is the user's alone fails before it for an agent.
+                    let theirs = !by_user && what is .Answer { .. }
+                    if it.failed is .Some(why) { assert if theirs { why.fault == .Refused } else { why.fault == .DryRun || token.is_none() && why.fault == .NotReady } } else { assert false }
+                }
+            }
+        }
+    }
+}
+
+priv fn kinds(it: Went) -> Vec<str> { [s.split("\"type\":\"")[1].replace("\"", "") for s in commands(it) if !s.starts_with("t3 ")] }
+
+test "a message sent past the queue comes next" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        // T3 holds the queue after the stop, so it is started here.
+        let held = went(World { pauses: [set("r1", "interrupted")], ..sent() }, BUSY, "t", send("second", .Interrupt))?
+        assert held.failed.is_none() && held.said[0] == "t3 thread send t - < second"
+        assert kinds(held) == ["queued-run.reorder", "run.interrupt", "queued-run.start"]
+        assert commands(held)[1] == "\"beforeRunId\":\"r2\",\"runId\":\"r3\",\"threadId\":\"t\",\"type\":\"queued-run.reorder\""
+        assert commands(held)[2] == "\"reason\":\"Interrupted to send a message now\",\"runId\":\"r1\",\"threadId\":\"t\",\"type\":\"run.interrupt\""
+        // T3 starts it itself.
+        let own = went(World { pauses: [set("r3", "running")], ..sent() }, BUSY, "t", send("second", .Interrupt))?
+        assert own.failed.is_none() && kinds(own) == ["queued-run.reorder", "run.interrupt"]
+        // It is the first already.
+        let first = went(World { pauses: [set("r2", "running")], ..sent() }, BUSY, "t", send("first", .Interrupt))?
+        assert kinds(first) == ["run.interrupt"]
+        // One that waited before and begins alike, or says the same, isn't it, however late T3 writes this one down.
+        for before in ["second, but slower", "second"] {
+            let waits = BUSY.replace("first", before)
+            for slow in [false, true] {
+                let pauses: Vec<str> = if slow { [SHOWS.clone(), set("r3", "running")] } else { [set("r3", "running")] }
+                let past = went(World { slow, pauses, ..sent() }, waits, "t", send("second", .Interrupt))?
+                assert past.failed.is_none() && kinds(past) == ["queued-run.reorder", "run.interrupt"]
+                assert commands(past)[1] == "\"beforeRunId\":\"r2\",\"runId\":\"r3\",\"threadId\":\"t\",\"type\":\"queued-run.reorder\""
+            }
+        }
+        // An idle thread takes it at once, and one that shows late isn't lost.
+        assert went(sent(), "", "thread-sharing", send("Hi", .Interrupt))?.said.len() == 1
+        let late = went(sent(), BUSY, "t", send("nowhere to be seen", .Interrupt))?
+        assert late.failed.is_none() && late.said.len() == 1 && late.took_ms == 3_000
+        // Without a token the turn couldn't be stopped, so nothing is sent.
+        let no = went(World { token: .None, ..sent() }, BUSY, "t", send("second", .Interrupt))?
+        assert no.said.is_empty() && failure_of(no).fault == .NotReady
+    }
+}
+
+fn failure_of(it: Went) -> outside.Failed { if it.failed is .Some(why) { why.clone() } else { failed(.Refused, "It didn't fail.") } }
+
+/// Something `BUSY`'s thread asks the user, of the type and status, and what T3 keeps with it.
+priv fn asks(kind: str, status: str, more: str = "") -> str { "$BUSY INSERT INTO orchestration_v2_projection_turn_items VALUES ('q', 't', 'r1', 9, '$kind', '$status', '', '{$more}');" }
+
+test "while an agent waits for the user, nobody else's words get past the queue" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let held = "$BUSY INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('q', 't', 'pending');"
+        let open = [asks("user_input_request", "waiting"), asks("approval_request", "pending"), asks("secret_request", "waiting", "\"secretStatus\":\"pending\""), asks("link_request", "waiting"), held.clone()]
+        let answered = [asks("user_input_request", "completed"), asks("approval_request", "completed"), asks("secret_request", "waiting", "\"secretStatus\":\"saved\""), asks("link_request", "waiting", "\"linkStatus\":\"linked\""), held.replace("pending", "resolved")]
+        for deliver in [data.Deliver.AfterTurn, .Steer, .Interrupt] {
+            let push: outside.AgentAct = .Push { message: "r3", deliver }
+            for sql in open {
+                let it = went(World { by_user: false, ..sent() }, sql, "t", send("second", deliver))?
+                assert it.failed.is_none() && it.said == ["t3 thread send t - < second"]
+                // One in the queue stays there, and that is no failure.
+                let left = went(World { by_user: false }, sql, "t", push)?
+                assert left.failed.is_none() && left.said.is_empty()
+                // With no turn to wait for, it would begin one.
+                let idle = went(World { by_user: false, ..sent() }, "$sql${set("r1", "completed")};", "t", send("second", deliver))?
+                assert failure_of(idle).fault == .NotReady && idle.said.is_empty()
+            }
+            // The user's own go as ever, and so do all once it is answered.
+            for what in [send("second", deliver), push] {
+                let as_ever = went(World { by_user: true, pauses: [set("r1", "interrupted")], ..sent() }, BUSY, "t", what)?.said
+                for (by_user, all) in [(true, open.clone()), (false, answered.clone())] {
+                    for sql in all { assert went(World { by_user, pauses: [set("r1", "interrupted")], ..sent() }, sql, "t", what)?.said == as_ever }
+                }
+            }
+        }
+        // What would end the question is the user's alone meanwhile.
+        for what in [outside.AgentAct.Stop, .Restart] { assert failure_of(went(World { by_user: false }, open[0], "t", what)?).fault == .NotReady }
+        // So it is with no turn running, when T3 itself would settle the thread or change its model.
+        let ends: Vec<(outside.AgentAct, str)> = [
+            (.Settle(true), "thread.settle"), (.SetModel { model: data.T3Model { model: "gpt-6", provider: "codex" }, options: [] }, "provider.switch"),
+            (.SetModel { model: data.T3Model { model: "claude-haiku-5-5", provider: "claudeAgent" }, options: [] }, "thread.model-selection.set"),
+        ]
+        let rests = "UPDATE orchestration_v2_projection_runs SET status = 'completed'; UPDATE orchestration_v2_projection_threads SET payload_json = '{\"modelSelection\":{\"instanceId\":\"claudeAgent\"}}' WHERE thread_id = 't';"
+        for (what, kind) in ends {
+            for sql in open {
+                let it = went(World { by_user: false }, "$sql$rests", "t", what)?
+                assert failure_of(it).fault == .NotReady && it.said.is_empty()
+                assert kinds(went(World { by_user: true }, "$sql$rests", "t", what)?) == [kind.clone()]
+            }
+            assert kinds(went(World { by_user: false }, "${answered[0]}$rests", "t", what)?) == [kind.clone()]
+            // Nobody can say whether it asks.
+            let blind = went(World { by_user: false }, "$BUSY$rests DROP TABLE orchestration_v2_projection_runtime_requests;", "t", what)?
+            assert blind.failed.is_some() && blind.said.is_empty()
+        }
+        // These end no question.
+        for what in [outside.AgentAct.Settle(false), .Rename(.Some("Maps")), .Unsend { message: "r3" }] { assert went(World { by_user: false }, open[0], "t", what)?.failed.is_none() }
+        assert kinds(went(World { by_user: true }, open[0], "t", .Stop)?) == ["run.interrupt"] && kinds(went(World { by_user: false }, answered[0], "t", .Stop)?) == ["run.interrupt"]
+    }
+}
+
+test "a message that waits is pushed in front, and what half worked says so" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let push: outside.AgentAct = .Push { message: "r3", deliver: .Interrupt }
+        let held = went(World { pauses: [set("r1", "interrupted")] }, BUSY, "t", push)?
+        assert held.failed.is_none() && kinds(held) == ["queued-run.reorder", "run.interrupt", "queued-run.start"]
+        // With no turn it starts, whichever way it was to go.
+        let idle = "$BUSY${set("r1", "completed")};"
+        for deliver in [data.Deliver.Steer, .Interrupt] { assert kinds(went(World {}, idle, "t", .Push { message: "r3", deliver })?) == ["queued-run.start"] }
+        // Refused at once, nothing has changed. After T3 has moved it, something has.
+        assert failure_of(went(World { plays: [.Refuses("no")] }, BUSY, "t", push)?).fault == .Refused
+        let half = failure_of(went(World { plays: [.Does, .Refuses("no")] }, BUSY, "t", push)?)
+        assert half.fault == .TurnGoesOn && half.quoted == "no" && half.why.starts_with("The message is the first in T3's queue now")
+    }
+}
+
+test "a second try stops the turn and never sends the message again, and a turn that ended by itself is as good" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let push: outside.AgentAct = .Push { message: "r2", deliver: .Interrupt }
+        // It is the first already, so only the stop goes out: no message, under no id.
+        let again = went(World { pauses: [set("r2", "running")] }, BUSY, "t", push)?
+        assert again.failed.is_none() && kinds(again) == ["run.interrupt"] && again.said.len() == 1
+        // The turn ended before the try, or in the middle of it, when T3 has nothing to stop any more.
+        let ended = went(World {}, "$BUSY${set("r1", "completed")}; ${set("r2", "running")};", "t", push)?
+        assert ended.failed.is_none() && ended.said.is_empty()
+        let late = went(World { plays: [.Overtaken(set("r1", "completed"))] }, BUSY, "t", push)?
+        assert late.failed.is_none() && kinds(late) == ["run.interrupt", "queued-run.start"]
+        // T3 starts it by itself between the look and the start, once the turn has ended or was stopped, or when none went on.
+        for before in [BUSY.clone(), "$BUSY${set("r1", "completed")};"] {
+            let plays: Vec<Play> = [.Overtaken(set("r2", "running"))]
+            if before == BUSY { plays = [.Overtaken(set("r1", "completed")), .Overtaken(set("r2", "running"))] }
+            let raced = went(World { plays }, before, "t", push)?
+            assert raced.failed.is_none() && kinds(raced)[kinds(raced).len() - 1] == "queued-run.start"
+        }
+        // The turn has stopped and the start fails: it counts as sent, and nobody says that a turn goes on. Another try starts it.
+        for what in [push.clone(), send("first", .Interrupt)] {
+            for play in [Play.Refuses("no"), .HangsUp, .Silent] {
+                let waits = went(World { plays: [.Does, play.clone()], pauses: [set("r1", "interrupted")], ..sent() }, BUSY, "t", what)?
+                assert kinds(waits) == ["run.interrupt", "queued-run.start"]
+                assert failure_of(waits).fault == .TurnGoesOn && failure_of(waits).why.starts_with("The agent's old turn has ended, but the message couldn't start. It waits first in T3's queue until somebody presses Send now.")
+            }
+        }
+        assert failure_of(went(World { plays: [.Refuses("no")] }, "$BUSY${set("r1", "completed")};", "t", push)?).fault == .Refused
+        // One that was taken back isn't there, and nobody says it was sent.
+        assert failure_of(went(World {}, "$BUSY${set("r2", "cancelled")};", "t", push)?).fault == .NotFound
+    }
+}
+
+test "a message that was sent never counts as not sent" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        // The turn doesn't stop: ten seconds, then it says where the message is.
+        let stuck = went(sent(), BUSY, "t", send("first", .Interrupt))?
+        assert failure_of(stuck).fault == .TurnGoesOn && stuck.took_ms == 10_000 && failure_of(stuck).why.contains("stays first in the queue")
+        // T3 refuses to stop it, or never says.
+        let cases: Vec<(Play, u64)> = [(Play.Refuses("no"), 0), (.Silent, 15_000), (.Shut(.Unreachable), 0)]
+        for (play, took) in cases {
+            let it = went(World { plays: [play.clone()], ..sent() }, BUSY, "t", send("first", .Interrupt))?
+            assert failure_of(it).fault == .TurnGoesOn && failure_of(it).why.starts_with("The message is in T3's queue") && it.took_ms == took
+        }
+    }
+}
+
+test "T3's command comes back in time and says what to do" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let never = went(World {}, "", "t", send("Hi", .AfterTurn))?
+        assert failure_of(never).fault == .TimedOut && never.took_ms == 60_000 && never.said.len() == 1
+        let cases: Vec<(i32, str, str, outside.Fault, str)> = [
+            (1, "no", " bad \n", outside.Fault.Refused, "bad"), (1, "no", "", .Refused, "no"), (3, "", "", .Refused, ""),
+        ]
+        // Only these say that the message never got there. After any other word of a connection it may have.
+        for never in ["connect ECONNREFUSED", "Could not connect", "cannot connect to T3", "Unable to connect"] { cases.push((1, "", never.clone(), .Unreachable, never.clone())) }
+        for lost in ["The connection closed: timed out", "Disconnected", "disconnected: cannot connect again", "Reconnect failed", "Connection reset", "ETIMEDOUT", "write EPIPE"] {
+            cases.push((1, "", lost.clone(), .TimedOut, lost.clone()))
+        }
+        for (status, output, errors, fault, quoted) in cases {
+            let it = went(World { ran: [outside.Ran { status, output: output.clone(), errors: errors.clone() }] }, "", "t", send("Hi", .AfterTurn))?
+            assert failure_of(it).fault == fault && failure_of(it).quoted == quoted
+        }
+        let system = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        provide { std.sys.Clock.Test, outside.FakeSystem(system) } {
+            let missing = failure(try t3(["thread"], "", Due.within(1_000), .Change))
+            assert missing == failed(.NotReady, "T3 Code's command isn't installed at ~/.t3/bin/t3. Open T3 Code once to install it.")
+        }
+    }
+}
+
+test "an action with many steps ends within 75 seconds and begins none it can't end" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        // Eight sessions, and each answer takes fourteen seconds: five end, and the sixth gets only what is left.
+        let eight = "INSERT INTO orchestration_v2_projection_provider_sessions VALUES ${std.text.join(["('s$i', 't', 'ready')" for i in 0..8], ", ")}"
+        let slow = went(World { plays: [Play.Late for i in 0..8] }, "${BUSY}$eight", "t", .Restart)?
+        assert slow.took_ms == 75_000 && slow.said.len() == 6 && failure_of(slow).fault == .TimedOut
+        let sessions = "INSERT INTO orchestration_v2_projection_provider_sessions VALUES ('a', 't', 'ready'), ('b', 't', 'ready')"
+        let two = went(World {}, "${BUSY}$sessions", "t", .Restart)?
+        assert two.failed.is_none() && two.said.len() == 2
+        // One has ended, so it isn't as if nothing had happened.
+        let half = went(World { plays: [.Does, .Refuses("no")] }, "${BUSY}$sessions", "t", .Restart)?
+        assert failure_of(half).fault == .TimedOut && failure_of(half).quoted == "no"
+        assert failure_of(went(World { plays: [.Refuses("no")] }, "${BUSY}$sessions", "t", .Restart)?).fault == .Refused
+    }
+}
+
+test "a thread is shown in T3's app, or in the browser without it" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let threads = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555"
+        let link = "$threads/t"
+        let here = went(World { ran: [told(link)], apps: [data.T3_BUNDLE] }, "", "t", .Show)?
+        assert here.failed.is_none() && here.said == ["t3 thread show --messages 1 --json t < "]
+        assert here.wishes == [wish(link, .Some(data.T3_BUNDLE))]
+        let without = went(World { ran: [told(link)] }, "", "t", .Show)?
+        assert without.failed.is_none() && without.wishes == [wish(link, .Some(data.T3_BUNDLE)), wish(link, .None)]
+        // What is opened is put together anew, not what T3 wrote.
+        let colon = went(World { ran: [told("$threads/mcp:t")], apps: [data.T3_BUNDLE] }, "", "mcp:t", .Show)?
+        assert colon.wishes == [wish("$threads/mcp%3At", .Some(data.T3_BUNDLE))]
+        // Nothing but that thread's page is opened, and a dry run opens nothing though it may look.
+        for odd in ["", "file:///etc/passwd", "t3-thread://t", "https://", "https://example.com/a", "$threads/other", "$link?a=b"] {
+            let no = went(World { ran: [told(odd)], apps: [data.T3_BUNDLE] }, "", "t", .Show)?
+            assert failure_of(no).fault == .Refused && no.wishes.is_empty()
+        }
+        let dry = went(World { ran: [told(link)], apps: [data.T3_BUNDLE], dry: true }, "", "t", .Show)?
+        assert failure_of(dry).fault == .DryRun && dry.said.len() == 1 && dry.wishes.is_empty()
+    }
+}
+
+priv fn told(link: str) -> outside.Ran { outside.Ran { status: 0, output: "{\"thread\":{\"link\":${quoted(link)}}}", errors: "" } }
+priv fn wish(what: str, app: Option<str>) -> str { "wish ${std.json.encode<data.Wish>(data.Wish.Show { what: what.clone(), app: app.clone() })}" }
+
+test "only http and https with a host is a web address, without a space or a control character" {
+    for good in ["https://example.com", "HTTP://example.com:8080/a?b#c", "http://127.0.0.1:3773/x", "http://[::1]:4000", "https://a@example.com/é", "https://example.com/?u=file:///x"] { assert base.is_web(good) }
+    for bad in [
+        "", "example.com", "https://", "https:///x", "https:example.com", "https://\\x", "https://?x", "https://#x", "https://@", "https://:80", "https://a b.com", " https://example.com", "https://example.com ",
+        "https://exam\tple.com", "https://example.com/\n", "https://example.com/\r", "https://example.com/\u{7f}", "javascript:alert(1)", "file:///etc/hosts", "ftp://example.com",
+    ] { std.test.assert_eq(bad, if base.is_web(bad) { "a web address" } else { "none" }, "none") }
+}

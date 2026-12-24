@@ -1,0 +1,350 @@
+/// The sheets for one card over the window: the labels of its pull requests, another thread for it in T3 Code, and a ticket in Linear. The window opens one
+/// for the card on show or for any other, as from the board's menu. Like the page it calls nobody: what is to be done waits in `outs`.
+namespace screens.card
+
+priv const SHORT: u64 = 80
+
+/// `Thread` is for a card with an agent in T3 Code, and `Ticket` for one without a ticket.
+@derive(Copy, Eq) pub enum SheetFor { Labels, Thread, Ticket }
+
+pub enum SheetOut {
+    /// For the engine. `went` hears how it went, by the same number.
+    Do { n: u64, command: data.Command }
+    /// Also for the engine. The answer to `.Labels` goes to `labels_came`, and that to `.Threads` to `threads_came`.
+    Ask(data.Source)
+    /// Also for the engine. The answer to `.SearchIssues` goes to `issues_came`, and that to `.IssueAt` to `issue_came`.
+    Read(data.Read)
+    /// For a screen reader: it stands in the sheet already.
+    Say { text: str }
+    /// The card is on another board now, and the window goes along.
+    Moved { card: base.Id<base.of.Card>, board: base.Id<base.of.Board> }
+    /// The sheet is gone, and the window gives the keyboard back to where it was.
+    Closed
+}
+
+pub enum SheetIn { Close, Go, Find { what: screens.pick.FindIn }, Labels { what: screens.pick.LabelIn }, UseBoards, Ticket { what: TicketIn } }
+
+struct Labelling { folder: str, first: Vec<str>, labels: screens.pick.Labels }
+/// `taken`: whose threads can't be this card's, as far as its board knows. The engine knows of the others.
+struct Switching { finder: screens.pick.Finder, all: Option<Result<Vec<data.Thread>, str>> = .None, shown: Vec<data.Thread> = [], taken: Vec<base.TextId<base.of.Thread>> = [] }
+enum Kind { Labels(Labelling), Thread(Switching), Ticket(Linking) }
+
+/// `sent` is the number of the command that is under way.
+struct Opened { card: data.Card, board: data.Board, kind: Kind, sent: Option<u64> = .None, why: str = "" }
+
+pub struct Sheets {
+    /// The id of its view, which `draw_sheet` gets the last part of as its key.
+    pub at: ui.Id
+    /// The window sets it before each message and each layout.
+    pub now: base.Moment = base.Moment { ms: 0 }
+    pub outs: Vec<SheetOut> = []
+    open: Option<Opened> = .None
+    count: u64 = 0
+}
+
+pub fn Sheets.new(at: ui.Id) -> Sheets { Sheets { at } }
+
+/// Which one is open, and for which card.
+pub fn Sheets.shown(s: Sheets) -> Option<(SheetFor, base.Id<base.of.Card>)> {
+    if s.open is .Some(o) { .Some((match o.kind { .Labels(_) => SheetFor.Labels, .Thread(_) => .Thread, .Ticket(_) => .Ticket }, o.card.id)) } else { .None }
+}
+
+/// Something was picked or typed that isn't saved.
+pub fn Sheets.has_draft(s: Sheets) -> bool {
+    let .Some(o) = s.open else { return false }
+    match o.kind { .Labels(l) => !screens.pick.same_labels(l.labels.picked(), l.first), .Thread(_) => false, .Ticket(l) => l.words() != "" }
+}
+
+pub fn Sheets.open(mut s: Sheets, which: SheetFor, page: data.CardPage, board: data.BoardPage, mut cmds: ui.Cmds<SheetIn>) {
+    let (card, b, at) = (page.card.clone(), board.board.clone(), kit.panel_id(s.at).child("body").child("all"))
+    if which is .Labels {
+        let (folder, repo) = works_in(card, b)
+        let first = data.labels_for(card, b)
+        let labels = screens.pick.Labels.new(at.child("labels"), repo, first)
+        if folder != "" { s.outs.push(.Ask(.Labels { folder: folder.clone() })) }
+        cmds.focus(labels.field_id())
+        s.open = .Some(Opened { card, board: b, kind: .Labels(Labelling { folder, first, labels }) })
+        return
+    }
+    let finder = screens.pick.Finder.new(at)
+    finder.clears = true
+    if which is .Ticket {
+        finder.to_field(mut cmds)
+        s.open = .Some(Opened { card, board: b, kind: .Ticket(Linking { finder }) })
+        return
+    }
+    s.outs.push(.Ask(.Threads { project: .None }))
+    finder.to_field(mut cmds)
+    s.open = .Some(Opened { kind: .Thread(Switching { finder, taken: taken_by(card, board) }), card, board: b })
+}
+
+/// The folder of the repository its agents work in, and what that is called. Both are "" without one.
+priv fn works_in(card: data.Card, b: data.Board) -> (str, str) {
+    if card.runs_in(b) == .Rex {
+        let at = if card.rex.is_some() { card.rex.clone() } else { b.rex.clone() }
+        return if at is .Some(rex) { (rex.value.repo_path.clone(), rex.value.repo_title.clone()) } else { ("", "") }
+    }
+    let at = if card.t3.is_some() { card.t3.clone() } else { b.t3.clone() }
+    if at is .Some(t3) { (t3.value.workspace_root.clone(), t3.value.project_title.clone()) } else { ("", "") }
+}
+
+priv fn taken_by(card: data.Card, board: data.BoardPage) -> Vec<base.TextId<base.of.Thread>> {
+    let out: Vec<base.TextId<base.of.Thread>> = []
+    for row in board.cards { if row.id != card.id && row.thread is .Some(thread) { out.push(thread.clone()) } }
+    for who in [board.board.captain.clone(), board.board.minion.clone()] { if who is .Some(one) { out.push(one.value.thread_id.clone()) } }
+    out
+}
+
+/// Takes the card's page and its board's again. The labels that are picked stay as they are.
+pub fn Sheets.show(mut s: Sheets, page: data.CardPage, board: data.BoardPage) {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+    if page.card.id == o.card.id && page.card.board_id == board.board.id {
+        o.card = page.card.clone()
+        o.board = board.board.clone()
+        if o.kind is .Thread(w) {
+            let w = w.clone()
+            w.taken = taken_by(page.card, board)
+            w.lay(o.card, s.now)
+            o.kind = .Thread(w)
+        }
+    }
+    s.open = .Some(o)
+}
+
+/// The labels of the repository in that folder, or why there is no list of them.
+pub fn Sheets.labels_came(mut s: Sheets, folder: str, all: Result<Vec<data.Named>, str>, mut cmds: ui.Cmds<SheetIn>) {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+    if o.kind is .Labels(l) && l.folder == folder {
+        let l = l.clone()
+        l.labels.came(all)
+        if l.labels.is_typed() { cmds.focus(l.labels.field_id()) }
+        o.kind = .Labels(l)
+    }
+    s.open = .Some(o)
+}
+
+pub fn Sheets.threads_came(mut s: Sheets, all: Result<Vec<data.Thread>, str>) {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+    if o.kind is .Thread(w) {
+        let w = w.clone()
+        w.all = .Some(all.clone())
+        w.lay(o.card, s.now)
+        o.kind = .Thread(w)
+    }
+    s.open = .Some(o)
+}
+
+/// How a command of a sheet ended. True when the sheet says what there is to say: then the window needn't.
+pub fn Sheets.went(mut s: Sheets, n: u64, how: data.How) -> bool {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return false }
+    if o.sent != .Some(n) {
+        s.open = .Some(o)
+        return false
+    }
+    let (why, unsure) = match how {
+        .Done => {
+            if o.kind is .Ticket(l) && l.moves_to(o.card, o.board) is .Some(board) { s.outs.push(.Moved { card: o.card.id, board }) }
+            s.outs.push(.Closed)
+            return false
+        }
+        .Refused(it) => (if it.quoted == "" { it.why.clone() } else { "${it.why} ${it.quoted}" }, it.may_have_happened)
+        .Gone(it) => ("Clawban's engine didn't answer.", it.may_have_acted)
+    }
+    o.sent = .None
+    o.why = if unsure { "$why It may have happened all the same: look before you try again." } else { why }
+    s.outs.push(.Say { text: o.why.clone() })
+    s.open = .Some(o)
+    true
+}
+
+/// What the card would keep of its own: nothing when these are the board's.
+priv fn own_labels(picked: Vec<str>, board: data.Board) -> Option<Vec<str>> { if screens.pick.same_labels(picked, board.pr_labels) { .None } else { .Some(picked.clone()) } }
+
+/// What the card keeps now. Older builds added a card's labels to the board's.
+priv fn kept_labels(card: data.Card, board: data.Board) -> Option<Vec<str>> { if card.pr_label_override.is_some() || card.pr_labels.len() > 0 { .Some(data.labels_for(card, board)) } else { .None } }
+
+/// The command of the main button, if it can be pressed.
+priv fn Opened.does(o: Opened) -> Option<data.Command> {
+    match o.kind {
+        .Labels(l) => {
+            let (picked, own) = (l.labels.picked(), own_labels(l.labels.picked(), o.board))
+            if screens.pick.same_labels(picked, l.first) || own == kept_labels(o.card, o.board) { return .None }
+            .Some(.Card(.Edit { card: o.card.id, edits: [.PrLabels(own)] }))
+        }
+        .Ticket(l) => link_command(l, o.card, o.board)
+        .Thread(w) => {
+            let one = w.shown.find({ one => one.id.text == w.finder.rows.on })?
+            .Some(.Agent(.Import { board: o.card.board_id, thread: one.id.clone(), card: .Some(o.card.id), column: .None, ticket: .None, hands_off: false }))
+        }
+    }
+}
+
+pub fn Sheets.on(mut s: Sheets, move input: SheetIn, mut cmds: ui.Cmds<SheetIn>) {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+    let goes = false
+    match move input {
+        .Close => {
+            s.outs.push(.Closed)
+            return
+        }
+        .Go => {
+            goes = true
+            if o.kind is .Ticket(l) {
+                let l = l.clone()
+                goes = l.go(mut s.outs)
+                o.why = if goes { o.why.clone() } else { "" }
+                o.kind = .Ticket(l)
+            }
+        }
+        .Ticket { what } => if o.kind is .Ticket(l) {
+            let l = l.clone()
+            let looked = l.looks.clone()
+            goes = l.on(move what, mut s.outs, mut cmds)
+            if l.looks != looked { o.why = "" }
+            o.kind = .Ticket(l)
+        }
+        .UseBoards => if o.kind is .Labels(l) {
+            let l = l.clone()
+            l.labels.pick(o.board.pr_labels)
+            cmds.focus(l.labels.field_id())
+            o.kind = .Labels(l)
+        }
+        .Labels { what } => if o.kind is .Labels(l) {
+            let l = l.clone()
+            match l.labels.on(move what, mut cmds, { move what => SheetIn.Labels { what: move what } }) {
+                .Again => {
+                    s.outs.push(.Ask(.Labels { folder: l.folder.clone() }))
+                    cmds.focus(l.labels.field_id())
+                }
+                .Submit => goes = true
+                _ => {}
+            }
+            o.kind = .Labels(l)
+        }
+        .Find { what } => if o.kind is .Thread(w) {
+            let w = w.clone()
+            match w.finder.on(what, mut cmds, { move what => SheetIn.Find { what: move what } }) {
+                .Typed => w.lay(o.card, s.now)
+                .Take => goes = true
+                .Again => {
+                    w.all = .None
+                    s.outs.push(.Ask(.Threads { project: .None }))
+                }
+                _ => {}
+            }
+            o.kind = .Thread(w)
+        }
+    }
+    if goes && o.sent.is_none() && o.does() is .Some(command) {
+        s.count += 1
+        o.sent = .Some(s.count)
+        o.why = ""
+        s.outs.push(.Do { n: s.count, command: command.clone() })
+    }
+    s.open = .Some(o)
+}
+
+/// The threads the card had, and those that are called like the one it has: those at work first, then the newest.
+priv fn Switching.lay(mut w: Switching, card: data.Card, now: base.Moment) {
+    let .Some(.Ok(all)) = w.all else { return }
+    let (now_on, title): (Option<base.TextId<base.of.Thread>>, str) = if card.agent is .Some(agent) { (.Some(agent.value.thread_id.clone()), data.without_mark(agent.value.thread_title ?? "")) } else { (.None, "") }
+    let words = std.text.lower(w.finder.field.value.trim())
+    let out: Vec<data.Thread> = []
+    for one in all {
+        if one.parent.is_some() || now_on is .Some(on) && data.same_thread(on, one.id) || w.taken.any({ id => data.same_thread(id, one.id) }) { continue }
+        let name = data.without_mark(one.title)
+        if !card.past_thread_ids.any({ id => data.same_thread(id, one.id) }) && (title == "" || name != title) { continue }
+        if std.text.lower(name).contains(words) { out.push(one.clone()) }
+    }
+    out.sort_by { a, b => if as_agent(a, now).is_live() == as_agent(b, now).is_live() { moment_of(b).cmp(moment_of(a)) } else { as_agent(b, now).is_live().cmp(as_agent(a, now).is_live()) } }
+    w.finder.rows.lay([.Some(one.id.text.clone()) for one in out], 48.0)
+    w.shown = out
+    if w.finder.rows.on == "" { let _ = w.finder.rows.step(.First) }
+}
+
+priv fn moment_of(one: data.Thread) -> i64 { if one.updated_at is .Some(at) { at.ms } else if one.created_at is .Some(at) { at.ms } else { 0 } }
+priv fn as_agent(one: data.Thread, now: base.Moment) -> data.Agent {
+    data.Agent { status: one.status, started_at: one.created_at ?? now, thread_id: one.id.clone(), pull_requests: [json.keep(pull.clone()) for pull in one.pulls] }
+}
+
+/// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
+pub fn Sheets.measured<Msg>(mut s: Sheets, w: ui.Scene<Msg>) -> bool {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return false }
+    let again = false
+    match o.kind {
+        .Labels(l) => {
+            let l = l.clone()
+            again = l.labels.measured(w)
+            o.kind = .Labels(l)
+        }
+        .Thread(one) => {
+            let one = one.clone()
+            again = one.finder.measured(w)
+            o.kind = .Thread(one)
+        }
+        .Ticket(l) => {
+            let l = l.clone()
+            again = l.finder.measured(w)
+            o.kind = .Ticket(l)
+        }
+    }
+    s.open = .Some(o)
+    again
+}
+
+/// The window draws it last, in a stack that fills it. Nothing while none is open.
+pub fn draw_sheet(mut v: ui.View<SheetIn>, key: str, s: Sheets, t: kit.Theme) {
+    let .Some(o) = s.open else { return }
+    let name = base.first_chars(o.card.title, SHORT)
+    let (look, foot) = match o.kind {
+        .Ticket(l) => (kit.SheetLook { title: "Link Linear Ticket", icon: "link", subtitle: "Attach a Linear ticket to “$name”. Search by title, or paste the ticket's ID or link.", w: t.scaled(540.0), h: t.scaled(420.0) }, ticket_foot(o, l))
+        .Labels(_) => (kit.SheetLook { title: "PR Labels", icon: "tag", subtitle: "GitHub labels to add to pull requests opened for “$name”.", w: t.scaled(500.0), h: t.scaled(420.0) },
+            kit.Foot { go: "Save", key: "save", words: "Unlabelled open PRs get these on save; previously labelled PRs keep theirs.", can_go: o.does().is_some(), busy: o.sent.is_some() })
+        .Thread(_) => (kit.SheetLook { title: "Switch Thread", icon: "arrow.triangle.2.circlepath", subtitle: "Pick which T3 thread “$name” follows. Use this when the work moved to a new thread.", w: t.scaled(560.0), h: t.scaled(420.0) },
+            kit.Foot { go: "Switch", key: "switch", words: "Its current thread stays in T3 and can be switched back to.", can_go: o.does().is_some(), busy: o.sent.is_some() })
+    }
+    let wide = look.wide(v.vp())
+    kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
+        v.col("all", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
+            match o.kind { .Labels(l) => draw_labelling(mut v, o, l, t), .Thread(w) => draw_switching(mut v, w, s.now, t), .Ticket(l) => draw_linking(mut v, o, l, t) }
+            screens.pick.trouble(mut v, o.why, t)
+        }
+    }, { mut v => kit.foot(mut v, kit.Foot { wide, ..foot }, t, .Close, .Go) })
+}
+
+priv fn draw_labelling(mut v: ui.View<SheetIn>, o: Opened, l: Labelling, t: kit.Theme) {
+    v.scope("labels", { move what: screens.pick.LabelIn => SheetIn.Labels { what: move what } }) { mut v => screens.pick.draw_labels(mut v, l.labels, t) }
+    v.text_box("help", "Added once to each PR this card's agent opens. They must exist in the repo.", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+    let (own, boards) = (own_labels(l.labels.picked(), o.board), std.text.join(o.board.pr_labels, ", "))
+    let says = if own is .Some(names) { if boards == "" { if names.is_empty() { "No labels." } else { "This card's own labels." } } else if names.is_empty() { "No labels: the board's aren't added." } else { "Replaces the board's ($boards)." } }
+        else if boards == "" { "The board has no PR labels." } else { "The board's labels." }
+    v.row("whose", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        v.text_box("says", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+        if own.is_some() { kit.button(mut v, "boards", "Use board labels", kit.ButtonLook {}, t, .UseBoards) }
+    }
+}
+
+priv fn draw_switching(mut v: ui.View<SheetIn>, w: Switching, now: base.Moment, t: kit.Theme) {
+    screens.pick.keys(mut v, { move what => SheetIn.Find { what: move what } })
+    screens.pick.ask(mut v, "Find a thread", "Find a thread", w.finder, t, { move what => SheetIn.Find { what: move what } }) { mut _v => }
+    let found: screens.pick.Found = match w.all {
+        .None => .Looking { title: "Loading T3 sessions…" }
+        .Some(.Err(why)) => .Failed { title: "Couldn't list T3's threads", why: why.clone() }
+        .Some(.Ok(_)) => if w.shown.len() > 0 { .Here } else if w.finder.field.value.trim() != "" { .Nothing { icon: "bubble.left", title: "No threads match.", why: "" } }
+            else { .Nothing { icon: "bubble.left", title: "No other T3 threads for this card.", why: "Those it had before are offered here, and those with the same title." } }
+    }
+    screens.pick.results(mut v, "Threads", w.finder.rows, found, t, { move what => SheetIn.Find { what: move what } }) { mut v, i =>
+        let one = w.shown[i].clone()
+        let (is, title) = (as_agent(one, now), data.without_mark(one.title))
+        let facts: Vec<str> = [base.first_chars(data.thread_key(one.id), 8)]
+        if one.created_at is .Some(at) { facts.push("started ${now.since(at).ago()}") }
+        if one.updated_at is .Some(at) { facts.push("updated ${now.since(at).ago()}") }
+        if one.pulls.len() > 0 { facts.push(std.text.join(["#${pull.number}" for pull in one.pulls], " ")) }
+        let under = std.text.join(facts, " · ")
+        let line = screens.pick.Line { key: one.id.text.clone(), title: title.clone(), under: under.clone(), spoken: "$title, ${is.state()}${if one.settled { ", settled" } else { "" }}, $under", help: "Double-click or press Return to switch the card to this thread" }
+        screens.pick.line(mut v, line, w.finder.rows, t, { move what => SheetIn.Find { what: move what } }, { mut _v => }, { mut v =>
+            if one.settled { kit.badge(mut v, "settled", "Settled", kit.BadgeLook {}, t) }
+            kit.badge(mut v, "is", is.state(), kit.BadgeLook { tint: if one.status is .Waiting { .Some(t.shade(.Amber)) } else if one.status.is_active() { .Some(t.shade(.Blue)) } else { .None } }, t)
+        })
+    }
+}

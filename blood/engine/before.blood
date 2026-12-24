@@ -1,0 +1,99 @@
+/// The first start in a folder that an older Clawban wrote, or with a backup in the boards' place. What was under way there waits for the user, also at later starts: `data.Before`
+/// has what, and the rules and the watchers ask it. Here it is written down, shown, and let go of at the user's word.
+namespace engine
+
+/// In the same save as the first start, so that one that is cut off is a first start again. What an older Clawban had begun to send
+/// may have arrived, so that a message says so if the user sends it.
+priv fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
+    let old: data.Before = data.Before { since: at }
+    let pulls: Set<str> = Set.new()
+    for card in boards.value.cards {
+        // Its issue may be there by now, and following that would change it.
+        if boards.value.is_owed_to_linear(card.value) || boards.value.makes_issue(card.value.id).is_some() { old.unsent.push(card.value.id) }
+        let .Some(agent) = card.value.agent else { continue }
+        old.cards.push(card.value.id)
+        for pull in agent.value.pull_requests { if pulls.insert(data.pull_key(pull.value.url)) { old.pulls.push(data.pull_key(pull.value.url)) } }
+    }
+    for board in boards.value.boards {
+        for watch in board.value.watched_prs { if pulls.insert(data.pull_key(watch.value.url)) { old.pulls.push(data.pull_key(watch.value.url)) } }
+        for (_, who) in boards.value.seats_on(board.value.id) { old.seats.push(who.thread_id.clone()) }
+    }
+    for all in boards.value.missions.values() {
+        for m in all {
+            if m.value.phase is .Approve | .Build | .Checks { old.missions.push(m.value.id) }
+            // Of a mission that is over, too: its mate is settled a while later.
+            if m.value.mate is .Some(mate) && !old.seats.contains(mate.value.thread_id) { old.seats.push(mate.value.thread_id.clone()) }
+        }
+    }
+    boards.value.before = .Some(json.keep(old))
+    // What a mission or a rule owes is asked for again when its time comes.
+    boards.value.outbox = boards.value.outbox.filter({ l => l.value.given_up.is_some() || notes_in(l.value).is_empty() })
+    for l in mut boards.value.outbox {
+        if l.value.given_up.is_some() { continue }
+        l.value.given_up = .Some(FROM_BEFORE)
+        l.value.is_out = true
+        l.value.at = at
+    }
+    // Whoever waited for an agent's answer has it by now, or never gets it.
+    boards.value.asked = []
+    // Files of canvases and icons that are gone, and agents that were starting.
+    set_noted(mut boards, [])
+    set_underway(mut boards, underway(boards).filter({ u => u.is_left }))
+}
+
+/// What still waits, in the order it is shown.
+priv fn waiting(boards: data.Workspace) -> Vec<data.BeforeRow> {
+    let rows: Vec<data.BeforeRow> = []
+    let .Some(old) = boards.before else { return rows }
+    for l in boards.outbox {
+        // One from the older Clawban's own file was taken over later, and that doesn't always say since when it waits.
+        if l.value.given_up.is_none() || !(boards.is_old(l.value.since) || l.value.given_up == .Some(FROM_BEFORE)) { continue }
+        rows.push(.Letter { id: l.value.id.clone(), to: seat_in_words(boards, l.value.board, l.value.seat), text: std.text.join(l.value.lines.map({ line => line.value.text.clone() }), "\n\n"), since: l.value.since })
+    }
+    for board in boards.boards {
+        if board.value.completed_at.is_some() { continue }
+        for m in boards.missions.lookup(board.value.id.text()) ?? [] { if old.value.missions.contains(m.value.id) { rows.push(.Mission { mission: m.value.id, title: m.value.title.clone(), board: board.value.name.clone() }) } }
+    }
+    let cards: u64 = [card.value.id for card in boards.cards if boards.is_owed_to_linear(card.value) && old.value.unsent.contains(card.value.id) && boards.boards.any({ b => b.value.id == card.value.board_id && b.value.linear.is_some() })].len()
+    let missions: u32 = 0
+    for board in boards.boards {
+        let .Some(link) = board.value.linear else { continue }
+        if board.value.completed_at.is_some() { continue }
+        let .Some(project) = link.value.project_id else { continue }
+        for m in boards.missions.lookup(board.value.id.text()) ?? [] { if m.value.is_unsent(project) && boards.keeps_milestone(m.value.updated_at) { missions += 1 } }
+    }
+    if cards > 0 || missions > 0 { rows.push(.Linear { cards: cards.to_u32(), missions }) }
+    rows
+}
+
+fn Owner.before_page(o: Owner) -> data.BeforePage {
+    let is_closed: bool = if o.boards.value.before is .Some(old) { old.value.is_closed } else { true }
+    // What was given up may have a secret in it.
+    let rows: Vec<data.BeforeRow> = waiting(o.boards.value).map({ row => if row is .Letter { id, to, text, since } { .Letter { id: id.clone(), to: to.clone(), text: o.redactor.clean(text), since } } else { row.clone() } })
+    data.BeforePage { is_closed, rows, copy: o.older.clone() }
+}
+
+/// The user's word on one of them.
+priv fn do_with_before(mut boards: data.Workspace, act: data.BeforeAct, at: base.Moment) fails { data.Refused } {
+    let gone: data.Refused = data.Refused { why: "That doesn't wait any more." }
+    let .Some(old) = boards.before.clone() else { fail gone }
+    match act {
+        .Go(mission) => {
+            if !boards.holds_mission(mission) { fail gone }
+            boards.go_on(mission)
+        }
+        .Send(id) => {
+            let i: u64 = boards.outbox.find_index({ l => l.value.id == id && l.value.given_up.is_some() }) ?? fail gone
+            send_anew(mut boards.outbox[i].value, at)
+        }
+        .Drop(id) => {
+            if !boards.outbox.any({ l => l.value.id == id && l.value.given_up.is_some() }) { fail gone }
+            boards.outbox = boards.outbox.filter({ l => l.value.id != id })
+        }
+        .ToLinear => { old.value.unsent = []; old.value.is_sent_to_linear = true; boards.before = .Some(old) }
+        .Close => { old.value.is_closed = true; boards.before = .Some(old) }
+    }
+}
+
+/// What is in the folder from up to then an older Clawban left there.
+pub fn Owner.since(o: Owner) -> Option<base.Moment> { o.boards.value.before.clone().map({ move old => old.value.since }) }

@@ -1,0 +1,285 @@
+# Clawban in Blood: notes for agents
+
+The app's third port: Rust and Rune (`rust/`) to Blood, for lower memory and CPU. Port what the app does, not Rust's files
+line by line. The trials under `spikes/` answer "can Blood do X"; read their README before you solve something again.
+
+## Commands
+
+```sh
+blood/scripts/check.sh                                       # what every change has to pass; names the slow steps that it left out
+blood/scripts/check.sh --all                                 # with all of them
+blood/scripts/check.sh --release                             # what the release job runs: the facts, check, lint, build, pack and takeover. The rest is run by hand before
+blood/scripts/store/check.sh                                 # after a change to store, files, json or data's records: the Rust store beside it, and 40 kills
+blood/scripts/engine/check.sh                                # check.sh runs it after a change to what the engine is built from: kills the engine 100 times while it saves, and all of the next line, a minute
+blood/scripts/engine/trial/check.py                          # after a change to how the engine's program begins or ends: the same order with nothing outside, 10 seconds
+blood/scripts/engine/trial/back.py                           # after a change to what a first start does or to a file the older Clawban reads: the way back, killed before each change. Needs cargo
+blood/scripts/mcp/check.sh                                   # check.sh runs it after a change to that or to mcp: engine, server and bridge as programs, 10 seconds
+blood/scripts/pack/check.sh                                  # after a change to pack: apps that are wrong in one way each, 20 seconds
+blood/scripts/takeover/check.sh                              # after a change to takeover: every way that a change of apps ends, and 60 kills in the middle of one, a minute
+blood/scripts/takeover/window.sh --hands-off                # only with the user's yes, as it opens real windows: how long the app takes until it is up after a takeover
+blood/pack/pack.sh build/pack/Clawban.app                    # packs the last commit as an app of its own id, without a certificate, and looks it over
+blood/scripts/drive/play.sh PACKAGE CASE OUT                 # plays scripts/drive/cases/PACKAGE/CASE.txt into the app
+blood/scripts/drive/play.sh mac window /tmp/blood-window     # the app's window without an engine
+blood/scripts/drive/play.sh probe events /tmp/blood-probe    # the harness itself: after a change to it
+```
+
+Blood is exactly 0.0.20, unpatched. `blood guide list` has its manual, `blood show SYM` any symbol's source.
+
+**At every Blood update**, also play `drive/play.sh windows dialog`, `windows boxes`, `mac menus`, `mac write` and `mac recover`.
+`shell/native/` knows three things about Blood's views that Blood doesn't promise: it hands clicks, the wheel and keys to any view
+beside its own, and keeps them only where a dialog covers all of that view (`slots.m`, for native views in dialogs); the one that takes keys is of
+the class `UiMetalView` (`composer.m`, for a box to write in that gives up the keyboard); and all their classes start with `Ui`
+(`app.m`, for right clicks). These cases fail when that changes; `check.sh` can't tell. `kit/scroll/view.blood` knows a fourth: what a row
+answered to the wheel stands in the `ui.View` after it is drawn, so the list can take what its rows let by. The tests of `kit` tell.
+
+**GitHub's CI doesn't test Blood, so you do.** Before you hand a PR over, merge the current `feat/blood-port` into your
+branch, run `blood/scripts/check.sh` on the result, and say in the PR text that you did.
+
+**A PR that changes product code builds the programs that use it, once on its head**, and names them in its text. A build refuses some
+things that `blood check` and the tests let through, such as two forks in one loop. In `blood/`:
+
+```sh
+blood build mac.main -o build/app                 # the app
+blood build engine.main.main -o build/engine      # the engine
+blood build mcp.server.main -o build/server       # also mcp.bridge.main and rex.hook.main, each when what it uses changed
+blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a    # the iPhone app, after a change to ios, kit or its screens
+```
+
+## Packages
+
+`scripts/check.sh` reads this table. A package that isn't in it, or a dependency that isn't, fails.
+
+| Package | May depend on | Native code | What it is |
+| --- | --- | --- | --- |
+| `base` | nothing | no | Dates, ids, the marks round text from outside, and what `rex` and its hook both have to say of a pane. Plain values |
+| `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
+| `kit` | `base`, `hands`, `parts`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` and `parts` only for its tests |
+| `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
+| `mac` | `base`, `board`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `samples`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.card`, `screens.imports`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.review`, `screens.search`, `screens.session`, `screens.settings`, `screens.talk`, `screens.theme`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `takeover`, `ui`, `ui.app`, `ui.tokens`, `update` | no | The Mac app's entry. `hands` and `samples` only for its tests |
+| `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
+| `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
+| `chat` | `base`, `kit`, `samples`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists. `samples` only for its tests |
+| `screens.canvases` | `base`, `data`, `hands`, `json`, `kit`, `screens.page`, `shell`, `ui` | no | A board's canvases, in `screens/canvases`: tabs, menus and sheets. `Screen.show`, `draw`, `draw_over`, `menu`; it only asks, in `outs`. `hands` only for its tests |
+| `screens.imports` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `ui` | no | The sheet that brings an issue, a thread, a pane or a day's tickets onto a board, in `screens/imports`. What it reads and sends waits in `outs`; `take`, `went`, `draw`, `on`, `measured`. `hands` only for its tests |
+| `screens.inbox` | `base`, `data`, `hands`, `json`, `kit`, `screens.page`, `screens.sent`, `ui` | no | A board's inbox from the pages `Inbox`, `Board`, `Card` and `Missions`: the tab with the agents that wait, the minion's items and the settled ones, or with the message board to read and write to, and the tray over the captain's chat. `Inbox.show`, `reads`, `take`, `take_missions`, `went`, `draw`, `draw_tray`, `draw_over`, `leave`, `unsent`, `bring_back`. `hands` only for its tests |
+| `screens.session` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.sent`, `ui` | no | New Session, in `screens/session`: what an agent is to do, where and with what, and one `QuickTask` that makes its card and starts it. `Session.new` with a new card's id, `show`, `knows`, `looks_for`, `others`, `heard`, `picked`, `went`, `in_rex`, `leave`, `unsent`, `bring_back`, `draw`, `draw_over`; it only asks, in `outs`. `hands` only for its tests |
+| `screens.missions` | `base`, `data`, `hands`, `json`, `kit`, `samples`, `ui` | no | The missions over a board's chat, in `screens/missions`: tabs, proposal, the plan to approve, the build with its Continue and amendments, the closing checks. What can be pressed is `MissionRow.next`. `Screen.show`, `answered`, `draw`, `draw_over`; what only the window can do is a `Wish`. `hands` and `samples` only for its tests |
+| `screens.search` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `ui` | no | Find an agent, a card, a board or a thread by its words, in `screens/search`, from the pages `Search` and `SearchThreads`. `Search.reads` says which pages it needs, `take`, `take_threads`, `draw`, `on`, `measured`; where the user goes waits in `outs`. `hands` only for its tests |
+| `screens.settings` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.theme`, `tables`, `ui` | no | Settings, in `screens/settings`: its rows come from `tables`. `Screen.show`, `answered`, `told`, `themes`, `reads`, `show_models`, `draw`, `draw_over`; what only the app can do is a `Wish`. `hands` only for its tests |
+| `screens.board_settings` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.theme`, `ui` | no | A board's settings, from the page `Board`, in `screens/board_settings`: one `Together` at Save, with only what the user changed. `Screen.show`, `answered`, `chose`, `heard`, `know`, `chose_folder`, `added`, `crew`, `leave`, `unsent`, `bring_back`, `draw`, `draw_over`, `foot`, and `colour_choice` for a column's color. Labels for agents' pull requests: `Out.Label` answers to `labelling`, and `Event.PullsLabelled` to `labelled`. Its worktrees are a sheet of their own, from `Source.Worktrees`: `Sweep.new`, `heard`, `answered`, `on`, `measured`, `set_bars` and `draw_sweep`; only what the user ticked goes into `BoardCommand.Sweep`. `hands` only for its tests |
+| `sidebar` | `base`, `data`, `hands`, `json`, `kit`, `shell`, `ui` | no | The sidebar, from the page `Boards`: messages in, commands and wishes out. `Sidebar.show`, `draw`, `draw_over`, `menu`. `hands` only for its tests |
+| `json` | `base` | no | Records that keep the keys they don't know. Start at `docs/interfaces.md` for this and the next three |
+| `data` | `base`, `json` | no | The files' records, commands, events, pages and the engine's interface |
+| `outside` | `base`, `data`, `json` | no | What the engine needs from the system and the services, as interfaces with fakes. Apple's SHA-256 is here for real |
+| `monitor` | `base`, `data`, `json`, `missions`, `outside`, `rules` | no | Looks at agents and pull requests when their time has come, and tells the engine. One wait, no timers. `monitor.Passes` says when a board is synced with Linear, `monitor.sync_missions` brings its missions and their milestones together, and `monitor.read_linear` reads the rest. `missions` and `rules` only for its tests |
+| `crew` | `base`, `data`, `json`, `outside`, `prompts` | no | Starts, replaces and restarts captains, minions and mission mates, and says how an agent on a card starts |
+| `prompts` | `tables` | no | The sections that the captain's and a mission mate's prompts share, and the tools a prompt may name |
+| `mcp.tools` | `base`, `data`, `json`, `tables` | no | What each of the MCP tools does with its arguments, in `mcp/tools`: it asks the engine and says what came of it |
+| `missions` | `base`, `data`, `github`, `json`, `outside`, `prompts` | no | The rules for missions, from the proposal to the closing checks: `data.MissionRules`. `github` only for its tests |
+| `rules` | `base`, `data`, `json`, `prompts` | no | What a command does to boards, cards, the inbox and canvases, what their pages say, and what a captain and a minion are told when they start: `rules.Rules` |
+| `mcp` | `base`, `data`, `engine`, `files`, `json`, `outside`, `skills`, `tables` | yes | The MCP server: who calls, which tools they may use, and what in an answer is marked as somebody else's words |
+| `mcp.bridge` | `data`, `files`, `json`, `outside`, `store` | yes | `clawban-mcp`, a program of its own in `mcp/bridge`: agents' command lines start it, and it passes their calls on to the MCP server |
+| `mcp.server` | `base`, `data`, `engine`, `files`, `mcp`, `mcp.tools`, `outside`, `store` | yes | `clawban-mcp-server`, `mcp` as a program of its own in `mcp/server`: the engine starts it beside itself and keeps it running |
+| `engine` | `base`, `crew`, `data`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `skills`, `store`, `tables`, `themes` | yes | The one owner of the boards: commands in turn, saves, events, and `engine.sock`. `linear`, `missions`, `monitor` and `rules` only for its tests |
+| `engine.main` | `base`, `crew`, `data`, `engine`, `files`, `github`, `json`, `keys`, `linear`, `mcp`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store`, `t3`, `takeover`, `themes`, `web`, `work` | yes | `clawban-engine`, the program in the bundle. `main.blood` puts the live parts together; `order.blood` has how it begins, runs and ends, also for the trial program in `scripts/engine/trial`. A development build still reads `$HOME/.t3` and the like, so it refuses the user's own `HOME` and is only started with a throwaway one |
+| `linear` | `base`, `data`, `json`, `outside`, `rules` | no | Linear: the plan of a sync, `linear.Sync`, which fills in `data.SyncRules`, and `linear.Live`, which fills in `outside.Linear`. `rules` only for its tests |
+| `update` | nothing | yes | Updates by Sparkle, with our own look at each before it goes in, and the rules of when one does |
+| `web` | `outside` | yes | `outside.Web` and `outside.Sockets` through Apple's networking |
+| `rex` | `base`, `data`, `files`, `json`, `keys`, `outside` | no | Rex: its panes, events and the state files its hook writes. Its words and JSON stay in here |
+| `rex.hook` | `base`, `files`, `json`, `store` | no | `clawban-rex-hook`, a program of its own in `rex/hook`: agents in Rex start it at each of their events, and it writes how they are doing |
+| `t3` | `base`, `data`, `json`, `keys`, `outside` | yes | T3 Code: its database, only ever read, its server and its `t3` command. Its JSON and SQL stay in here |
+| `skills` | `base`, `data`, `json`, `outside` | no | The skills and slash commands that agents' command lines know, for T3 Code and Rex: `skills.skills`. The engine asks it |
+| `screens.board` | `base`, `board`, `data`, `hands`, `json`, `kit`, `screens.theme`, `shell`, `ui` | no | `Screen` is the whole screen: the page comes in through `show`, what the user did waits in `outs`, and `went` hears how a command ended. The page `Board` as `board` draws it: `columns`, `fill_next`, `tools`, each from the page and a `Site`, which is what the window adds. `NewCard`, `board_for` and `column_for` are a new card, for the board and the menu bar |
+| `screens.bridge` | `base`, `data`, `hands`, `json`, `kit`, `screens.page`, `screens.pick`, `screens.pulls`, `screens.sent`, `ui` | no | The Bridge from the page `Bridge`: the list, and beside it what is picked, with the forms that answer an agent and a mission. `Bridge.reads` says which pages it needs, `take`, `look`, `draw`, `went`. `hands` only for its tests |
+| `screens.captain` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `shell`, `ui` | no | The captain's panel from the page `Board`: its bar, its tabs and its width, who sits in the board's seats, and a board without a captain. `Panel.show`, `draw`, which gives the place under the bar to other screens, and `went`. `hands` only for its tests |
+| `screens.card` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.pulls`, `screens.sent`, `ui` | no | A card's page from the pages `Card` and `Board`: its agent with the main button, or what one can start with, its pull requests, title, facts, due date, notes and menu. `Screen.show`, `close`, `save`, `went`, `draw`, `draw_over`; for a start `knows` takes the page `Settings`, `heard` the answers to `Out.Ask`, and `picked` a folder. What only the window can do is a `Wish`. `Sheets`, with `open` and `draw_sheet`, are the sheets for a card's labels, for its thread and for a ticket in Linear, also for a card that isn't on show. `hands` only for its tests |
+| `screens.pick` | `base`, `data`, `hands`, `kit`, `ui` | no | What to pick from, as rows for whoever draws them, and what a picked row stands for. `skill_offers`: skills for a `/`. T3's models, and how hard one thinks: `models`, `model_of`, `thinking`, `think`, `kept`. Where agents work, a project, a repository or a folder: `projects`, `repos`, `places`, `spot_of`, `added_repo`. What can be said before an agent starts, and the start it makes: `Choices`, `Offer`, `Place.in_t3`, `Place.in_rex`. The order of a list of pull requests, its filters and its search: `listed`, `filters`, `summary`, `found`. `Labels` are a repository's labels, ticked in a list or typed, for `draw_labels`. `Rows` is a list the arrows go through. `Finder` is a field with one under it. `on` says what is left to do, and `keys`, `ask`, `results`, `line`, `tick` and `trouble` draw them. `hands` only for its tests |
+| `screens.page` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | One web page an agent made, for every screen that shows one: when it loads, its board, its links and quotes, its questions to Grafana. `Holder.wants`, `came`, `on_board`, `dress`, `web`, `web_html`, `heard`, `answered`, `draw`; it knows no screen. `Cards` has those that stand in something longer, each cut to a height until the user wants all of it: `shows`, `missing`, `came`, `draw_card`; it only asks, in `outs`. `hands` only for its tests |
+| `screens.pulls` | `base`, `data`, `kit`, `ui` | no | What is said of a pull request wherever one is shown: `title_of`, `state_of`, `checks_of`, `review_of`, `queue_of`, `size_of`, all of it in `about`, and `draw_labels`. It reads and opens nothing |
+| `screens.review` | `base`, `data`, `hands`, `json`, `kit`, `screens.pick`, `screens.pulls`, `screens.sent`, `ui` | no | Pull requests, in `screens/review`: `List`, all of them from the page `AllPulls`, and `PullScreen`, one of them from its page `Pull`, with what the user does on GitHub in `acts.blood`, `merge.blood`, `people.blood`, `own.blood` and `labels.blood`: `went`, `dress`, `close`, `has_draft`, `unsent`. `Beside`, the chat next to it, whose first message is in `words.blood`. `Queue`, what a review board has to look at, with its searches in `board_form.blood`: `show`, `take`, `on_show`, `viewed`, `marks`, `draw_queue`, `draw_queue_over`. `reads`, `take`, `refused`, `draw_list`, `draw_pull`, `prepare`; what is opened or copied waits in `outs`. Only `web` makes an address one that is opened |
+| `screens.sent` | `base`, `data`, `kit`, `ui` | no | What a screen sent about each of its rows (busy until the engine has answered and a page came), the refusal beside a row, and the words typed there, which go once they were sent. A question answered where it stands is an `Ask`, with `look` for its form and `hears` for what comes back. No secret is kept: `Sent.asks`, `went`, `news`, `keep`, `unsent` |
+| `screens.talk` | `base`, `chat`, `data`, `kit` | no | A thread's page as the entries of a `chat.Screen`: `show` for the newest page, `items_of` for an older one |
+| `screens.theme` | `base`, `data`, `kit` | no | Which theme the app is drawn in, from the settings and what `themes` read, and which ones the menu bar and Settings offer: `chosen`, `offers`, `following`. Also the colour of each kind of column: `role_colour` |
+| `screens.tour` | `base`, `board`, `data`, `hands`, `kit`, `screens.settings`, `ui` | no | Getting Started, whose steps set things up with the controls of a `screens.settings.Screen`, and Diagnostics, from the text of the log. `Tour.measured` moves the picture; `draw`, `draw_diagnostics`; both only ask, in `outs`. `hands` only for its tests |
+| `screens.yard` | `base`, `data`, `hands`, `json`, `kit`, `ui` | no | The Shipping Yard's list, in `screens/yard`: what is next on a board, its chats, missions and agents, from the pages `Board`, `Missions` and `Bridge`. `Yard.show`, `pick`, `look`, `on`, `draw`; which chat was asked for waits in `outs`. `steps` is what the toolbar counts. `hands` only for its tests |
+| `themes` | `base`, `data`, `json`, `outside` | no | The theme that is picked in T3 Code, read from its files and followed: `themes.Follower` |
+| `tables` | nothing | no | The settings and the MCP tools, a row each |
+| `keys` | `base`, `data`, `files`, `outside` | no | Keys and tokens in `secrets.json`, and taking them out of whatever is logged |
+| `github` | `base`, `data`, `json`, `outside` | no | `outside.GitHub` for real, through the `gh` command, and `outside.Grafana` over its API |
+| `work` | `base`, `data`, `json`, `outside` | yes | `outside.Programs`, `outside.Others` and `outside.Repos` for real: programs on this Mac, the files of other programs, and git, Clove and worktrees |
+| `store` | `base`, `data`, `files`, `json`, `outside` | no | The data folder: which one, who has it, `workspace.json` and the settings, read with every doubt refused |
+| `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
+| `engine.trial` | `base`, `data`, `engine`, `engine.main`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
+| `takeover` | `files`, `store` | yes | This app in the older one's place: `asked` does what the older app's updater wants of it, `began`, `came_up`, `quit_early` and `is_well` are for `mac`, and `may_go_back` for the engine. The older app stays beside it until the new one has been well for ten minutes, and goes back if it never comes up |
+| `takeover.trial` | `base`, `files`, `recover`, `store`, `takeover` | yes | Test only: an app without a window for `scripts/takeover/check.sh`. It never gets into the bundle |
+| `store.rounds` | `base`, `data`, `files`, `json`, `outside`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
+| `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
+| `parts` | `kit`, `ui` | no | Test only: `scripts/parts`, every part of the kit in one window. `windows parts` opens it, and the tests of `kit` walk through it |
+| `samples` | `base`, `chat`, `data`, `json`, `kit` | no | Test only: `scripts/samples`, made-up conversations and missions, for the tests of the screens and for `scenes`. A screen has it in `test_deps` |
+| `scenes` | `base`, `board`, `chat`, `data`, `hands`, `json`, `kit`, `samples`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.missions`, `screens.page`, `screens.settings`, `screens.theme`, `shell`, `sidebar`, `ui` | no | Test only: `scripts/scenes`, one screen at a time on made-up data, or `both` with the sidebar: `scenes [SCENE]`, and what `scripts/measure` measures of Blood. `hands` only for its tests |
+| `tables.make` | `tables` | no | Test only: `scripts/tables`, which writes what is made from the tables. Its test fails when that is behind |
+| `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
+| `update.trial` | `update` | yes | Test only: `update` in an app without a window |
+| `webtest` | `outside`, `web` | yes | Test only: `scripts/web`, a server on this Mac and the tests of `web` against it |
+| `windows` | `kit`, `parts`, `shell`, `ui` | no | Test only: two windows on our own loop, for `scripts/drive/cases/windows` |
+| `crash` | `ui` | yes | `proofs/crash`, a proof with checks of its own: how work comes back after a fault |
+| `ios` | `base`, `chat`, `data`, `files`, `hands`, `json`, `kit`, `screens.bridge`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.sent`, `screens.talk`, `ui` | yes | The iPhone app on made-up boards. `ios.host` has the C functions its UIKit view in `ios/app` calls. `hands` only for its tests. `ios/app/build.sh` builds the app for the simulator, `build.sh test` also runs `PhoneTests.swift` in one of its own |
+| `phone` | `ui` | yes | `proofs/testflight`, a proof with checks of its own: the small iPhone app for TestFlight |
+| `proof` | nothing | no | `proofs/engine-mcp`, a proof with checks of its own: the engine that owns the boards |
+| `proof.server` | `proof` | no | `proofs/engine-mcp/server`: its MCP server, a process of its own |
+| `signtrial` | nothing | yes | `proofs/signtrial`, a proof with checks of its own: whether an app loads a Sparkle that the same certificate signed |
+
+- A new package goes in this table, in `workspace.blood` and in its step of `scripts/budget.txt`.
+- A package that depends on `outside` writes `allow_ffi: true` in that `Dep`. Without it `outside` can lose the right to
+  call Apple's SHA-256, for every package at once, and its tests don't compile.
+- **Only an entry gets the system's services.** `main` in `mac` has the clock, files and network; it passes on what a
+  package needs, and each function says what it uses with `needs`. `base` and `kit` have `caps: []`, so they can't.
+- A package that uses `shell` writes `caps: [.Fs, .Random]` on that line of its `package.blood` and for itself, and so does one
+  that uses `board`: pasted pictures are saved through `files`. Without it `blood check` says that it "hands 'shell' the
+  capability 'Fs' it may not reach". `needs` still shows which function uses them, and none in `board` does.
+- **Nothing reads the time by itself.** Take a `base.Moment`, or a clock, as a parameter.
+- Missing things are Objective-C in `shell`, through `ffi`. Don't use Blood's `objc` package (it fails `blood check`), nor
+  its crypto or TLS.
+
+## Names to build on
+
+| Name | What |
+| --- | --- |
+| `base.Moment` | UTC to the millisecond, `Moment.parse(text)` and `.text()`, JSON as the Rust app writes it |
+| `base.Span` | The time between two: `t.since(earlier)`, `Span.minutes(5)`, `.compact()` "3h", `.ago()` "3h ago" |
+| `base.Id<base.of.Card>` | A UUID that can only be a card's: `Id.parse`, `.text()`, JSON. `base.of` has every kind |
+| `base.TextId<base.of.Thread>` | An id someone else gave out, as they wrote it |
+| `files.Folder.open(path)`, `.save(name, bytes)`, `.load(name, most)`, `.remove(name)` | Bytes under a name, whole even after a crash or a power cut, readable only by the user. `.clear_leftovers()` once at the start. `.remove_older(".png", before)` for what piles up, `.path_of(name)` for what takes a path. `save(…, .Ordered)` is for what is saved at every key. `.append(name, entry, most)` is for logs, one caller at a time for each file. `.known_by(file, id)` is the same folder, which fails with `Gone` once it was moved or replaced. Tests provide `files.Fake` |
+| `files.Failed` | What went wrong; `.text()` is a sentence without paths or content |
+| `store.Held.take(place, .Engine)`, `.open()`, `.save(boards)`, `.release()` | The data folder, held against a second engine. `open` gives one of the five cases of `data.Opened`; only after a good one does `save` write. The app takes its own with `.App`, for `ui-state.json` |
+| `held.prefs<T>("settings", now)`, `.save_prefs(p)` | A file that may start over: what doesn't read falls back alone, and a copy stays. Change `p.file.value` in place |
+| `held.inner(.Canvases)` | A `files.Folder` for the pages, or `.Icons` or `.Logs`. Like `held.folder`, it fails once the data folder was moved or replaced |
+| `store.NotHeld.refusal(place)`, `NotSaved.text()`, `NoPrefs.text()` | What to tell the user |
+| `keys.Stored(folder, state)` | `outside.Secrets` for real. `folder` is `held.folder`, never one opened by its path. `state` is `Shared.new_mutex<keys.Redactor>(keys.Redactor.new())`, which learns each key that is read or saved. The names are in `outside`: `outside.LINEAR_KEY` |
+| `redactor.clean(text)` | `text` without keys, tokens and terminal codes. Whatever is logged or came from a program goes through it. `redactor.line(text)` is the same on one line. `facts.py deps` lists every place that writes such text |
+| `kit.Theme.new(look, device, zoom)` | Everything to draw with. Make it once per change, pass it by reference |
+| `kit.built_in_themes()`, `built_in_theme(id)`, `kit.ThemeSource` | T3 Code's themes, and one from T3's roles and their CSS colours: `Theme.of(source.palette(look), device, zoom)`. `t.mark` is another number once colours or zoom change: keep it with what was made from a theme |
+| `kit.parse_css(text)` | `#hex`, `oklch()`, `rgb()` and `hsl()` as a `kit.Srgb`; nothing for anything else |
+| `t.color(.Card)` | A `kit.Tone` as a `ui.Color`. The table with dark and light side by side is `kit/theme/tones.blood` |
+| `t.font(.Body)` | A `kit.TextRole`: Title, Body, Meta, Mono, Micro. No other sizes |
+| `t.icon(.Body)`, `t.icon_button()`, `t.bar(.Header)` | Sizes that follow the zoom |
+| `t.wash(0.06)`, `t.shadow(0.4)` | Neutral ink for hover and press; shadows. What floats over the window gets `kit.draw_shadow` |
+| `t.scaled(32.0)` | A height that has to grow with the text |
+| `kit.SPACE_XS`..`XL`, `kit.RADIUS_SM`..`LG` | Gaps and corners. They don't zoom |
+| `base.hex_color(text)` | A colour someone wrote, `#RGB` or `#RRGGBB`, as `#RRGGBB`; `.None` for what is none |
+| `base.Fence` | Marks round text from outside for an agent: `Fence.new(uuid)` for each message, `.instruction()`, `.block(text)`, `.inline(text)`; `Fence.found_in(text)` |
+| `base.LookMode`, `kit.Look` | What Settings holds: System, Dark, Light; and what is drawn, by `Look.of(mode, system_dark)` |
+| `kit.Srgb` | A colour as themes write it. Mix and compare in this, draw with `.color()`. `t.shade(.Card)` gives a tone's. Draw a see-through one with `t.laid(c, 0.3)`, or `t.written(c, 0.8)` for text, never by thinning a finished colour: Blood mixes in linear light, where it comes out far too strong. `check.sh` looks for `scale_alpha` |
+| `kit.head(v, key, look, t) { v => … }` | The bar over a page or a panel, with its rule: icon, title, a dim line, and what the body puts at the right. Without words the bar is the body's own |
+| `kit.fold(…)` | The line that shows and hides what stands under it |
+| `kit.Scroll`, `kit.scroll(…)` | Any list that scrolls, down or across. Call `.measured(scene, id)` after a layout. One inside another sets `inside` and passes `.Past` on. `kit.held` is the box of a row that has the keyboard itself, for a list with a `kept` row |
+| `kit.button`, `icon_button`, `field`, `toggle`, `menu_button`, `calendar`, `segmented`, `badge`, `empty_state`, `board_icon`, `colour_picker` | The parts. Their colours are one table, `Theme.paint` |
+| `kit.flow(v, key, room, gap, widths) { v, i => … }` | A row whose parts go under each other where `room` is less than they take. For any row that also stands on an iPhone or in a narrow panel; `badge_width`, `button_width`, `segmented_width`, `toggle_width` say what a part takes, `.Whole` keeps every part's name for what the focus is sent to, and `ButtonLook.room` lets a long button go on in a second line |
+| `kit.sheet_body(v, title, list, bars, t, send) { v => … }` | The body of a `kit.sheet` that can be higher than its room, as at the largest text or over a phone's keyboard. The screen keeps `list`, a `Scroll` of one row, and calls its `measured` with `kit.sheet_list`; `SheetLook.taken` is what a phone's clock and keyboard take |
+| `kit.menu_press(e)` | Whether an input event asks for a menu, where, and whether by key. For every `on_input` of something that has one |
+| `kit.Layers`, with `sheet`, `question`, `foot`, `popover`, `menu`, `tooltip` | What lies over a screen, and where the focus goes back to. A sheet or a question is always a `sheet`, a `question` or a `plain_sheet`: `kit.sheets(scene)` counts those, and an agent's place waits while one is open. `facts.py` refuses any other |
+| `kit.composer.Offers` | What a `/` or an `@` lists over a box to write in: skills or names, as `Offer`s. `look` after each change of the draft, `key` before the box, `on`, `draw`, and `measured` after a layout |
+| `kit.CanvasUse.of(scene)` | For the tests of what draws on a canvas: assert `!….lost`. Blood takes 128 triangles and 256 strokes a canvas and drops the rest without a word |
+| `kit.Toasts` | The stack of toasts and their timers. Hand `to_say()` on in `asks`, or VoiceOver is silent about them |
+| `Theme.new(look, device, zoom, contrast)` | `contrast` follows Increase Contrast; `shell.System` says whether it is on, and which `kit.Bars` a list gets |
+
+`windows parts` shows them all and `scripts/parts/scenes.blood` is the example for each.
+
+Put a new colour or size in those tables, never in a screen.
+
+## When something goes wrong
+
+A trap ends the whole app. `recover` has a second process, the guard, that then writes `crash-<time>.txt` without anything private in
+it and opens the app again, with only a message at the third time within a minute or the fifth within ten. `Mac.work` says what comes
+back: add the screen and the unsent text of every new screen there. So that it is rarely needed:
+
+- Read lists with `get_view(i)` and `let .Some(x) = … else { … }`. Write `v[i]` only where the line above proves `i`.
+- Cut text only at `floor_char_boundary` or a place `find` gave. `a - b` on unsigned numbers needs `a >= b` first, and sums of
+  outside numbers `checked_add`. `to_u8()` and its kind cut without a word: check the range before.
+- Anything from a file, the network or another program may be wrong: ids that are gone, lengths, sizes. Give each a limit, don't
+  write what you would refuse to read, and use `assert` and `requires` only for our own mistakes.
+- No recursion over outside data without a depth limit: a stack that runs over can't be caught.
+- Never print messages, tokens or paths.
+- Ship with `--symbols`, or the reports have no names of functions.
+
+`CLAWBAN_REOPEN=off` runs the app without all this, as `play.sh` does for the cases that aren't about it, and as a measurement
+of the app's own process should.
+
+## Line budget
+
+`scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
+comment says what counts as a test. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
+not by dense code or less error handling. If you will go over, say why before you write it.
+Nobody joins lines to fit a row: `facts.py lines` counts both the lines and the characters of product code.
+**Only the captain lets a step go over.** After their yes, and not before, it gets an `accepted` line in `budget.txt`, and the
+PR text says that they agreed. `check.sh` prints it every time. It is no room for more code: the plan's total stays.
+
+## Tests
+
+- `foo_tests.blood` beside `foo.blood`. Use a table where cases are alike.
+- Say in `docs/test-map/<area>.md` which Blood test covers each Rust test; its README has the form, `check.sh` checks it.
+- A PR that brings a feature changes its line in `docs/features.md`. One without a line there gets it first.
+  `not covered: why` means never, `later: step 6: why` means then.
+- Whoever writes a row of the test map opens the Rust test and names what its Blood test asserts; the review samples ten.
+- **A step isn't done while a row waits for it:** `blood/scripts/facts.py map 6` lists those rows and fails.
+- A case whose app opens again by itself has parts named `again` or `updated`, and runs only when nobody is at the Mac: see the
+  top of `play.sh`.
+- In a case, `expect WORDS` waits for words to show up in the accessibility tree, and fails the run if they don't.
+  `see WORDS` does so in the window's picture. The picture can be a few tenths of a second behind the
+  tree: use it before a `shot`.
+- `check.sh` always runs the facts, `blood check`, lint and all tests. It goes by what changed since the branch left `feat/blood-port`
+  (`--base REF` for another): with `--asan` and `--ubsan` it runs the changed packages that have native code, and the native scripts and
+  `engine/check.sh`, `mcp/check.sh`, `pack/check.sh` and `takeover/check.sh` only when their files or packages changed. What it can't tell, it runs. `facts.py chosen` shows it without running.
+- Tests don't run Objective-C: play a case for that.
+
+## The user's Mac
+
+**Never take the keyboard, the pointer or the front of the screen while someone uses this Mac.** `play.sh` is made for that:
+the app gets no Dock icon, never becomes active, stays behind all windows, ignores the real pointer and has a pasteboard of
+its own. Events go straight into its own queue, and pictures are taken of the window even when it is covered.
+
+- `--takes-focus` is only for what really needs the keyboard: typing into a native text box, input methods, and AppKit
+  menus. It refuses unless nobody is at the Mac, and ends the app at the first touch. Say in the PR which cases
+  need it. No case does yet.
+- Don't open the app any other way for a check, and don't write a second harness. Add commands to `scripts/drive/drive.m`.
+- The bundle id is `dev.clawban.blood`. Never use `com.sidpremkumar.clawban`, its preferences, `~/Library/Application
+  Support/Clawban` or port 47821. `play.sh` sets `CLAWBAN_HOME` to a folder of its own.
+- Never `pkill`, `killall` or kill by name. End only what you started, by pid, after a look at its command, children first.
+- The repo is public: made-up data only, and no user names, home paths or thread ids in files, pictures or PRs.
+
+## What may run beside what
+
+Every worktree shares this Mac, and a measurement is worthless if anything else works beside it. Ask before you start; the
+answer is exit 0, or exit 1 with the reason:
+
+| Command | Before | Refuses beside |
+| --- | --- | --- |
+| `blood/scripts/facts.py busy check` | Blood's `check.sh` (asks it itself) | a measurement |
+| `blood/scripts/facts.py busy` | a simulator, a release build | a measurement |
+| `blood/scripts/facts.py busy play` | a window that a script plays in (`play.sh` asks it itself) | a measurement, a run of the tests with `--asan` or `--ubsan` |
+| `blood/scripts/facts.py busy timed` | the second run of a `(timed)` test (`check.sh` asks it itself) | a measurement, the Rust check |
+| `blood/scripts/facts.py busy measurement` | a measurement | another one, the Rust check, a Blood check, a run with `--asan` or `--ubsan` |
+
+- **`check.sh` may run beside a Rust check, one Blood check at a time.** The next one waits up to 50 minutes and says for
+  whom. The lock is outside the worktrees and ends with the process that has it, also after a crash. It runs under `nice`.
+- **Nothing is skipped or shortened for that, and no test gets a looser time limit.** Put `(timed)` in the name of a test that
+  depends on speed: if only such tests fail beside a Rust check, `check.sh` runs them again alone and shows both results. The
+  one alone counts.
+
+## Limits of Blood 0.0.19 that cost the trials time
+
+- `describe`, `decorative` and `on_key` go to the node declared last, which after a closed container is its last descendant:
+  write them as the first lines inside it. `on_input` does go to the container just closed, and makes it a stop for Tab.
+- A box with the `overlay` style takes the pointer and keys from whatever it covers, also from the box around it.
+- `[T; N]` takes a number, not a named constant. A labelled argument can't skip one with a default before it.
+- No `Copy` over 64 bytes: `lint` counts it as a finding. Parameters borrow anyway.
+- `ui.app.Runner` draws before the app can place a native view, so it trails by a frame: hence our loop in `shell`.
+- The loop has one autorelease pool, emptied each turn before it waits (`shell_drain`). Native code that it calls needs none
+  of its own; what may run on another thread, such as `shell_wake`, does.
+- In our Objective-C, `fileSystemRepresentation` throws for a path with a NUL or one too long, and that ends the app: use
+  `getFileSystemRepresentation:maxLength:`.
+- Blood sees no right clicks, no system dark mode, no Increase Contrast, and can't type into its own editor of several lines.
+- A moving thing redraws the whole window at the display's rate, also when hidden: a spinner took 23% of a core. Use a Core
+  Animation layer.
+- `View.scroll` keeps its offset when content shrinks; `ui.VList` doesn't.
+- `blood lint` also reports on Blood's own packages. `check.sh` drops those.

@@ -1,0 +1,192 @@
+/// A made-up T3 Code: its server, its command and its clock. No test connects to a real one.
+namespace t3
+
+/// How it treats one connection.
+enum Play {
+    Does
+    Refuses(str)
+    /// Refuses, as this statement on the database came before.
+    Overtaken(str)
+    /// Answers after fourteen seconds.
+    Late
+    /// Takes the request and says nothing.
+    Silent
+    /// Says other things every second, never the answer.
+    Chats
+    /// Stops in the middle of the answer.
+    Cuts
+    HangsUp
+    /// Says nothing, and is found gone when it is asked something.
+    Vanishes
+    /// Doesn't open, and why.
+    Shut(outside.Fault)
+}
+
+struct World {
+    token: Option<str> = .Some("sample-token")
+    /// Behind the gate for dry runs.
+    dry: bool = false
+    by_user: bool = false
+    apps: Vec<str> = []
+    /// One for each connection, from the front. Then `Does`.
+    plays: Vec<Play> = []
+    /// What each run of the `t3` command gives. Then one that never ends.
+    ran: Vec<outside.Ran> = []
+    /// How long each of them takes.
+    runs_ms: u64 = 0
+    /// A statement for each pause, on the database at `path`.
+    pauses: Vec<str> = []
+    /// T3 writes a message that was sent down only later, by one of the `pauses`.
+    slow: bool = false
+    path: str = ""
+    now: u64 = 0
+    play: Play = Play.Does
+    /// What was sent, and what the command was given.
+    said: Vec<str> = []
+    pings: u64 = 0
+    /// The address and the header of each connection.
+    asked: Vec<str> = []
+    open: u64 = 0
+    heard: u64 = 0
+    late_ms: u64 = 0
+}
+
+/// A layer can't assert, and a statement that fails shows in what comes after.
+priv fn write_quietly(path: str, sql: str) needs { Writer } {
+    provide { std.mem.Arena } {
+        let db: u64 = 0
+        let (.Ok(at), .Ok(what)) = (try std.ffi.CStr.from_str(path), try std.ffi.CStr.from_str(sql)) else { return }
+        let _ = Writer.open(at, mut db)
+        let _ = Writer.exec(db, what, 0, 0, 0)
+        let _ = Writer.close(db)
+    }
+}
+
+const REFUSED: str = "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"message\":\"no such turn\"}}]}}"
+const DONE: str = "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\"}}"
+
+layer MadeUp(world: Shared<std.sync.Mutex<World>>): outside.Sockets, outside.Programs, std.sys.Clock needs { Writer } {
+    fn open(url: str, headers: Vec<outside.Header>) -> u64 fails { outside.Failed } {
+        Shared.with_mutex(world) { mut w =>
+            w.asked.push("$url ${headers[0].name}: ${headers[0].value.expose()}")
+            w.play = w.plays.remove(0) ?? Play.Does
+            w.heard = 0
+            w.late_ms = 14_000
+            if w.play is .Shut(fault) {
+                if fault == .TimedOut { w.now += 5_000_000_000 }
+                fail failed(fault, "It didn't open.")
+            }
+            w.open += 1
+            1
+        }
+    }
+    fn send(socket: u64, text: str, reads: bool) fails { outside.Failed } {
+        Shared.with_mutex(world) { mut w =>
+            if !reads { w.said.push(text.clone()) } else {
+                w.pings += 1
+                if w.play is .Vanishes { fail failed(.Unreachable, "The connection was lost.") }
+            }
+        }
+    }
+    fn next(socket: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } {
+        Shared.with_mutex(world) { mut w =>
+            w.heard += 1
+            match w.play {
+                .Does => return .Some("[{\"_tag\":\"Pong\"},$DONE]"),
+                .Refuses(why) => return .Some("{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"message\":${quoted(why)}}}]}}"),
+                .Overtaken(sql) => {
+                    write_quietly(w.path, sql)
+                    return .Some(REFUSED.clone())
+                }
+                .Late => {
+                    if w.late_ms <= wait_ms {
+                        w.now += w.late_ms * 1_000_000
+                        return .Some(DONE.clone())
+                    }
+                    w.late_ms -= wait_ms
+                }
+                .HangsUp => fail failed(.Unreachable, "The connection was closed."),
+                .Chats => {
+                    w.now += 1_000_000_000
+                    return .Some("{\"_tag\":\"Pong\"}")
+                }
+                .Cuts => if w.heard == 1 { return .Some(DONE[..40].clone()) },
+                _ => {}
+            }
+            w.now += wait_ms * 1_000_000
+            .None
+        }
+    }
+    fn close(socket: u64) { Shared.with_mutex(world) { mut w => w.open -= 1 } }
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(world) { mut w =>
+            w.said.push("${what.tool} ${std.text.join(what.args, " ")} < ${what.input}")
+            if w.runs_ms > what.timeout_ms { w.ran = [] } else { w.now += w.runs_ms * 1_000_000 }
+            if !w.slow { write_quietly(w.path, SHOWS) }
+            w.ran.remove(0) ?? {
+                w.now += what.timeout_ms * 1_000_000
+                fail failed(.TimedOut, "It took too long: sample-token")
+            }
+        }
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail failed(.Refused, "Nobody follows T3.") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+    fn now() -> u64 { Shared.with_mutex(world) { mut w => w.now } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) {
+        Shared.with_mutex(world) { mut w =>
+            w.now += d.ns.to_u64()
+            if (try w.pauses.remove(0)).ok() is .Some(sql) { write_quietly(w.path, sql) }
+        }
+    }
+}
+
+/// The message that a test sends is in `sql` already. It is hidden until the command was given it.
+priv const HIDES: str = ";UPDATE orchestration_v2_projection_runs SET status = 'unsent' WHERE run_id = (SELECT r.run_id FROM orchestration_v2_projection_runs r
+  JOIN orchestration_v2_projection_messages m ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+  WHERE r.status = 'queued' AND trim(json_extract(m.payload_json, '$.text')) = 'WORDS' ORDER BY r.ordinal DESC LIMIT 1);"
+const SHOWS: str = "UPDATE orchestration_v2_projection_runs SET status = 'queued' WHERE status = 'unsent'"
+
+/// How it went: the failure or `.None`, all that was sent, the milliseconds and the pings.
+struct Went { failed: Option<outside.Failed>, said: Vec<str>, took_ms: u64, pings: u64, token: Option<str>, wishes: Vec<str> }
+
+/// Does `what` with a thread of the sample database, after `sql`, in the world `play`.
+fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
+    needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let home = std.r#test.TempDir.with_prefix("t3-")?
+    defer std.r#test.TempDir.close(move home)?
+    let folder = home.path().clone()
+    std.sys.Fs.make_dir_all("$folder/userdata")?
+    // In one go: each statement by itself waits for the disk, and one test makes a hundred of these.
+    write_once("$folder/userdata/statev2.sqlite", "BEGIN;${sample(true)?}$sql${if what is .Send { text, .. } { HIDES.replace("WORDS", text) } else { "" }};COMMIT")?
+    let secrets: Map<str, str> = Map.new()
+    if play.token is .Some(known) { secrets.insert(outside.T3_TOKEN.clone(), known.clone()) }
+    let files: Map<str, Vec<u8>> = Map.new()
+    files.insert("$folder/userdata/server-runtime.json", std.bytes.of_str("{\"host\":\"0.0.0.0\",\"port\":3773}"))
+    let system = Shared.new_mutex<outside.System>(outside.System { folders: with_models(folder, mut files), files, secrets, apps: play.apps.clone() })
+    defer Shared.release_mutex<outside.System>(move system)
+    let world = Shared.new_mutex<World>(World { path: "$folder/userdata/statev2.sqlite", plays: play.plays.clone(), ran: play.ran.clone(), pauses: play.pauses.clone(), slow: play.slow })
+    defer Shared.release_mutex<World>(move world)
+    let got: Option<outside.Failed> = .None
+    let kept: Option<str> = .None
+    provide { std.sys.Random.Fixed, outside.FakeSystem(system) } { provide { MadeUp(world) } {
+        let done = if play.dry { provide { outside.DryRun(.Dry) } { try act(folder, thread(thread_id), what, play.by_user) } } else { try act(folder, thread(thread_id), what, play.by_user) }
+        if done is .Err(why) { got = .Some(why.clone()) }
+        if (try outside.Secrets.get(outside.T3_TOKEN)).ok() is .Some(.Some(secret)) { kept = .Some(secret.expose()) }
+    } }
+    let id = provide { std.sys.Random.Fixed } { (try new_id()).ok() ?? "?" }
+    let wishes = [line.clone() for line in outside.asked(system) if line.starts_with("wish ")]
+    Shared.with_mutex(world) { mut w =>
+        std.test.assert_eq("every connection was closed", w.open, 0)
+        for asked in w.asked { std.test.assert_eq("only this Mac, with the token", asked, "ws://127.0.0.1:3773/ws?orchestrationProtocol=2 Authorization: Bearer sample-token") }
+        Went { failed: got.clone(), said: [s.replace(id, "ID") for s in w.said], took_ms: w.now / 1_000_000, pings: w.pings, token: kept.clone(), wishes: wishes.clone() }
+    }
+}
+
+/// The commands T3 was sent, without what all have.
+fn commands(went: Went) -> Vec<str> {
+    [s.replace("{\"_tag\":\"Request\",\"headers\":[],\"id\":\"1\",\"payload\":{", "").replace("},\"tag\":\"orchestration.dispatchCommand\"}", "").replace("\"commandId\":\"ID\",", "") for s in went.said]
+}

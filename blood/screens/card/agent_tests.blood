@@ -1,0 +1,275 @@
+/// The agent on the card's page, its main button, and the card's pull requests.
+namespace screens.card
+
+priv fn with(it: data.Agent) -> Rig { rig({ mut m => m.page.card.agent = .Some(json.keep(it.clone())) }) }
+priv fn asking(ask: data.Request) -> Rig {
+    rig({ mut m =>
+        m.page.card.agent = .Some(json.keep(data.Agent { waiting_request: .Some(ask.text.clone()), pending_request_count: 1, ..agent(.Waiting) }))
+        m.page.requests = [ask.clone()]
+    })
+}
+priv fn question(id: str, kind: data.RequestKind, choices: Vec<str>) -> data.Request { data.Request { id: id.clone(), kind, text: "Which map?", choices: [data.InboxOption { label: c.clone() } for c in choices] } }
+priv fn stuck_agent(paused: bool) -> data.LoopGuard { data.LoopGuard { bounce_count: 3, kind: .CiLoop, summary: .Some("The same check fails."), paused_at: if paused { .Some(NOON) } else { .None } } }
+priv fn answer(request: str, picked: Vec<str>, text: Option<str>) -> str { std.json.encode(data.Command.Agent(.Answer { thread: base.TextId { text: "t1" }, request: request.clone(), picked: picked.clone(), text: text.clone() })) }
+priv fn settle(remove_worktree: bool) -> str { std.json.encode(data.Command.Agent(.Settle { card: id(2), settled: true, remove_worktree })) }
+fn Rig.focus_says(r: Rig) -> str { r.w.a11y.speak(r.w.focused()) }
+fn Rig.has(r: Rig, words: [str]) needs { std.test.Asserts } { for one in words { std.test.assert_eq("$one in ${r.says()}", r.says().contains(one), true) } }
+
+test "one button is the main one" {
+    let all: Vec<(data.Agent, bool, Main)> = [
+        (agent(.Running), false, .Chat), (agent(.Failed), true, .Chat), (agent(.Missing), false, .App)
+        (data.Agent { waiting_request: .Some("Which map?"), ..agent(.Waiting) }, false, .Answer)
+        (data.Agent { waiting_request: .Some("Which map?"), loop_guard: .Some(json.keep(stuck_agent(true))), ..agent(.Waiting) }, false, .ResetLoop)
+        // It fails now and then, and goes on by itself.
+        (data.Agent { loop_guard: .Some(json.keep(stuck_agent(false))), ..agent(.Running) }, false, .Chat)
+        (data.Agent { loop_guard: .Some(json.keep(data.LoopGuard { bounce_count: 1, kind: .AuthExpired })), ..agent(.Failed) }, false, .ResetLoop)
+        (pane(.Running), true, .Chat), (pane(.Waiting), true, .AnswerInRex), (pane(.Failed), true, .Restart), (pane(.Failed), false, .Chat)
+        (pane(.Missing), true, .Restart), (pane(.Missing), false, .Nothing), (data.Agent { settled: .Some(true), ..pane(.Completed) }, true, .Nothing)
+        (data.Agent { rex: .None, ..pane(.Running) }, true, .App)
+    ]
+    for i in 0..all.len() { std.test.assert_eq("$i", main_of(all[i].0, all[i].1), all[i].2) }
+}
+
+test "the main button has the keyboard, and Return presses it" {
+    let r = with(agent(.Running))
+    r.key(.Enter)
+    assert r.outs() == "chat"
+    r.press("Open in T3 Code")
+    // Nothing says yet where its thread is.
+    assert r.outs() == ""
+    r = with(data.Agent { link: .Some("https://t3.example/t1"), ..agent(.Missing) })
+    r.key(.Enter)
+    assert r.outs() == "t3"
+    r = with(pane(.Waiting))
+    r.has(["Waiting for your input in Rex"])
+    r.key(.Enter)
+    assert r.outs() == "rex"
+    // A card without an agent has it at Start, and at its menu while one is starting already.
+    r = plain()
+    assert r.focus_says().contains("Start agent")
+    r = rig({ mut m => m.board.starting = [id(2)] })
+    assert r.w.focused() == r.a.s.button(.More)
+}
+
+test "a request is answered on the page, once" {
+    let r = asking(question("q1", .Question, []))
+    r.has(["Which map?"])
+    r.types("The trail map")
+    r.key(.Enter)
+    assert r.outs() == answer("q1", [], .Some("The trail map"))
+    r.tell(.Form { ask: "q1", what: .Send })
+    assert r.outs() == ""
+    // It stays to be sent again.
+    assert r.went(.Refused(data.Refused { why: "T3 is away." })) && r.outs() == "say T3 is away."
+    r.has(["T3 is away.", "Which map?"])
+    // Another question has nothing to do with those words, nor with a press meant for the first.
+    r.page.requests = [question("q2", .Question, ["Trail", "Road"])]
+    r.news()
+    assert !r.says().contains("T3 is away.") && r.a.s.draft.words.value == ""
+    r.tell(.Form { ask: "q1", what: .Send })
+    assert r.outs() == "say That isn't asked any more, so nothing was sent."
+    r.press("Road")
+    assert r.outs() == answer("q2", ["Road"], .None)
+}
+
+test "a key that opens a card approves nothing, and a secret is typed again" {
+    let r = asking(question("a1", .Approval, ["Allow", "Deny"]))
+    assert r.focus_says().starts_with("Open chat")
+    r.key(.Enter)
+    assert r.outs() == "chat"
+    r.press("Allow")
+    assert r.outs() == answer("a1", ["Allow"], .None)
+    r = asking(question("s1", .Secret, []))
+    r.types("made-up")
+    assert !r.says().contains("made-up")
+    r.key(.Enter)
+    // The window is told that there is one in it.
+    assert r.a.s.outs.view_of().any({ one => one is .Do { secret: true, .. } })
+    assert r.outs() == answer("s1", [], .Some("made-up")) && r.a.s.draft.words.value == ""
+    // What a refusal quotes may be the secret, so it is neither shown nor said.
+    assert r.went(.Refused(data.Refused { why: "It couldn't be sent.", quoted: "made-up" })) && r.outs() == "say It couldn't be sent."
+    assert r.says().contains("It couldn't be sent.") && !r.says().contains("made-up")
+    // Without a secret it stands there.
+    r = asking(question("q1", .Question, ["Trail"]))
+    r.press("Trail")
+    assert r.a.s.outs.view_of().any({ one => one is .Do { secret: false, .. } })
+    assert r.went(.Refused(data.Refused { why: "That can't be said:", quoted: "a quoted line" }))
+    r.has(["That can't be said:", "a quoted line"])
+}
+
+test "a page an agent names, a ticket and a pull request are opened by a press, and only on the web" {
+    let r = asking(data.Request { url: .Some("https://sign.example/in"), ..question("l1", .Link, []) })
+    r.has(["Answer it in T3 Code"])
+    r.press("Open Page")
+    assert r.outs() == "page https://sign.example/in"
+    for bad in ["file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "/Applications", ""] {
+        r = asking(data.Request { url: .Some(bad.clone()), ..question("l1", .Link, []) })
+        assert !r.says().contains("Open Page")
+        // Nor when something asks for it all the same.
+        r.tell(.Act { act: .Page { url: bad.clone() } })
+        r.tell(.Pulls { what: .Open { url: bad.clone() } })
+        assert r.outs() == ""
+        // Its ticket stands there without a button, as one without an address does.
+        for url in [Option.Some(bad.clone()), .None] {
+            r = rig({ mut m =>
+                m.page.card.linear = .Some(issue("HRB-12"))
+                m.page.row.issue_url = url.clone()
+            })
+            r.has(["HRB-12"])
+            assert hands.find(r.w, "HRB-12").is_none()
+            r.tell(.OpenIssue)
+            assert r.outs() == ""
+        }
+    }
+}
+
+test "a stuck loop is reset by its button and from the keyboard, before the request under it" {
+    let reset = std.json.encode(data.Command.Agent(.ResetLoop { card: id(2) }))
+    let r = asking(question("q1", .Question, []))
+    let agent = r.page.card.agent
+    if agent is .Some(it) { r.page.card.agent = .Some(json.keep(data.Agent { loop_guard: .Some(json.keep(stuck_agent(true))), ..it.value.clone() })) }
+    r = shown(Made { page: r.page.clone(), board: r.board.clone() })
+    r.has(["3 bounces", "The same check fails.", "are paused until reset", "Pending request: Which map?"])
+    r.key(.Enter)
+    assert r.outs() == reset
+    r.input(.Key { key: .Enter, mods: ui.Mods { cmd: true, shift: true } })
+    assert r.outs() == "" && r.went(.Refused(data.Refused { why: "The disk is full." }))
+    let _ = r.outs()
+    r.input(.Key { key: .Enter, mods: ui.Mods { cmd: true, shift: true } })
+    assert r.outs() == reset && !r.says().contains("The disk is full.") && !r.says().contains("Your answer")
+    r.press("Pending request")
+    r.has(["Your answer"])
+}
+
+test "a pane that failed is started again, and one that is gone is let go of" {
+    let r = rig({ mut m =>
+        m.page.card.agent = .Some(json.keep(data.Agent { failure: .Some("It stopped."), ..pane(.Failed) }))
+        m.page.card.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/trips", repo_title: "trips" }))
+    })
+    r.has(["It stopped."])
+    r.key(.Enter)
+    assert r.outs() == std.json.encode(data.Command.Agent(.Start { card: id(2), how: data.Start {} }))
+    r.press("Open Worktree")
+    assert r.outs() == "reveal /made-up/tree"
+    r = with(pane(.Missing))
+    r.has(["Rex pane no longer exists."])
+    assert !r.says().contains("Restart") && !r.says().contains("Open chat") && !r.says().contains("Open in Rex")
+    r.press("Detach pane")
+    assert r.outs() == std.json.encode(data.Command.Agent(.Detach { card: id(2) }))
+}
+
+test "a pane that wouldn't settle can be settled without its worktree or detached" {
+    let alone = pane(.Completed)
+    if alone.rex is .Some(it) { alone.rex = .Some(json.keep(data.RexPane { pane_count: .Some(1), ..it.value.clone() })) }
+    let r = with(alone)
+    for (button, out) in [("Retry worktree removal", settle(true)), ("Settle pane only", settle(false)), ("Detach anyway", std.json.encode(data.Command.Agent(.Detach { card: id(2) })))] {
+        r.press("Card actions")
+        r.press("Settle pane & remove")
+        let _ = r.outs()
+        assert r.went(.Refused(data.Refused { why: "The worktree has changes.", quoted: "2 files" }))
+        r.has(["2 files"])
+        let _ = r.outs()
+        r.press(button)
+        assert r.outs() == out && !r.says().contains("2 files")
+        let _ = r.went(.Done)
+        r.news()
+    }
+    // Other clones that were made from it are kept only at the user's word, and that is offered only when they are why.
+    r.press("Card actions")
+    r.press("Settle pane & remove")
+    let _ = r.outs()
+    assert r.went(.Refused(data.Refused { why: data.HAS_FORKS })) && r.says().contains("Retry worktree") && !r.says().contains("Remove this clone")
+    r.press("Card actions")
+    r.press("Settle pane & remove")
+    assert r.went(.Refused(data.Refused { why: "It has forks.", kind: .HasForks })) && r.says().contains("Retry worktree")
+    let _ = r.outs()
+    r.press("Remove this clone, keep those")
+    assert r.outs() == std.json.encode(data.Command.Agent(.Settle { card: id(2), settled: true, remove_worktree: true, keep_forks: true }))
+    let _ = r.went(.Done)
+    r.news()
+    // Who didn't ask for the removal isn't offered it here, only in the menu.
+    for button in ["Settle pane", "Detach pane"] {
+        r.press("Card actions")
+        r.press(button)
+        assert r.went(.Refused(data.Refused { why: "It didn't answer." }))
+        r.has(["It didn't answer.", "Detach anyway"])
+        assert !r.says().contains("Retry worktree") && !r.says().contains("Settle pane only")
+        assert r.offers("Card actions").contains("Settle pane & remove worktree")
+        r.press("Dismiss")
+        let _ = r.outs()
+    }
+    // With others in its window the worktree stays. And what may have happened is looked at first.
+    r = with(pane(.Completed))
+    for unsure in [false, true] {
+        r.press("Card actions")
+        r.press("Settle pane")
+        assert r.went(.Refused(data.Refused { why: "It didn't answer.", may_have_happened: unsure })) && !r.says().contains("Retry worktree")
+        assert r.says().contains("Detach anyway") != unsure
+        let _ = r.outs()
+    }
+    r.press("Refresh status")
+    assert r.outs() == "Wish.Look"
+}
+
+test "an agent that finished without a pull request says whose turn it is" {
+    let done = data.Agent { last_message: .Some("Done. ${"It works. ".repeat(80)}"), ..agent(.Completed) }
+    let r = rig({ mut m =>
+        m.page.card.agent = .Some(json.keep(done.clone()))
+        m.page.row.needs = .Some(.Look)
+    })
+    r.has(["Finished without a PR", "your turn.", "Done. It works."])
+    r.page.row.held_until = .Some(NOON.plus(base.Span.minutes(5)))
+    r.news()
+    r.has(["the captain has it"])
+}
+
+priv fn pull(n: u64, state: data.PrState, checks: data.PrChecks = .Passing) -> data.Pull {
+    data.Pull { number: n, state, checks, review: .None, title: "Change $n", url: "https://github.com/acme/${if n % 2 == 0 { "garden" } else { "trips" }}/pull/$n" }
+}
+fn Rig.pulls_built(r: Rig) -> u64 { r.w.a11y.curr.nodes.count({ n => r.w.a11y.speak(n.id).starts_with("#") }) }
+fn Rig.pulls_tall(r: Rig) -> f32 { if r.w.rect_of(r.a.s.part("pulls").child("place")) is .Some(it) { it.h } else { 0.0 } }
+
+test "the pull requests are listed by urgency, opened and copied" {
+    let r = rig({ mut m => m.page.row.pulls = [pull(3, .Merged), data.Pull { review: .ChangesRequested, added: .Some(4), auto_merge: true, ..pull(4, .Open, .Pending) }, pull(5, .Open, .Failing), pull(5, .Open, .Failing)] })
+    r.has(["Pull requests", "2 open", "1 failing", "1 merged", "#4, Change 4, Open, Checks pending, Auto-merge, Changes", "#3, Change 3, Merged"])
+    let says = r.says()
+    assert r.pulls_built() == 3 && (says.find("#5,") ?? 9999) < (says.find("#4,") ?? 0) && !says.contains("Filter pull requests")
+    r.press("#5, Change 5")
+    r.press("Copy PR link")
+    assert r.outs() == "pull https://github.com/acme/trips/pull/5; copy https://github.com/acme/trips/pull/5" && r.a.s.pulls.copied.is_on("https://github.com/acme/trips/pull/5")
+    r.a.s.on(.Pulls { what: .Copied { turn: 1 } }, mut ui.Cmds.new<In>())
+    assert r.a.s.pulls.copied.now().is_none()
+    assert !plain().says().contains("Pull request")
+}
+
+test "five hundred pull requests are searched and filtered, and only those in sight are built" {
+    let all: Vec<data.Pull> = [pull(n, if n > 490 { .Open } else { .Merged }) for n in 1..501u64]
+    let r = rig({ mut m => m.page.row.pulls = all.clone() })
+    assert r.pulls_built() < 20 && r.pulls_tall() <= r.a.t.scaled(MOST) && r.pulls_tall() > 0.0
+    r.press("Show more rows")
+    assert r.pulls_tall() > r.a.t.scaled(MOST)
+    r.press("Merged 490")
+    r.has(["Showing 490 of 500", "#490, Change 490, Merged"])
+    r.tell(.Pulls { what: .Reset })
+    r.types("garden 48")
+    r.has(["Showing 10 of 500", "#488,", "#486,"])
+    r.types(" nothing")
+    r.has(["No matching pull requests"])
+    r.press("Clear filter")
+    assert r.a.s.pulls.found.len() == 500
+    // Escape empties the search, and closes the card once it is empty.
+    r.types("garden")
+    r.key(.Escape)
+    assert r.a.s.pulls.found.len() == 500 && r.a.s.card().is_some()
+    r.key(.Escape)
+    assert r.outs() == "close"
+    // The same page again lists nothing anew, and few of them need no search.
+    r = rig({ mut m => m.page.row.pulls = all.clone() })
+    r.types("")
+    r.press("Merged 490")
+    r.news()
+    assert r.a.s.pulls.filter == .Merged
+    r.page.row.pulls = [pull(1, .Open), pull(2, .Merged)]
+    r.news()
+    assert r.a.s.pulls.filter == .All && r.pulls_built() == 2
+}

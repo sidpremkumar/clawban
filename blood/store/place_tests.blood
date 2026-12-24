@@ -1,0 +1,101 @@
+namespace store
+
+/// The case's name, to compare: `Place` is only made by `Place.new`.
+priv fn refused(path: str) -> str needs { std.sys.Fs } {
+    try { let _ = Place.new(path)?; "taken" } catch { BadPlace.NotAbsolute => "not absolute", BadPlace.InstalledApp => "installed", BadPlace.NoInfo => "no info", BadPlace.Disk { .. } => "disk" }
+}
+
+test "the installed app's folder is refused however it is written" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let installed = dir.join("Library/Application Support/Clawban")?
+        std.sys.Fs.make_dir_all(installed)?
+        let link = dir.join("elsewhere")?
+        for (to, name) in [(installed.clone(), "elsewhere"), ("$installed/later", "dangling"), (dir.join("dangling")?, "chain"), (dir.join("not yet")?, "free"), (dir.join("loop")?, "loop")] { std.sys.Fs.symlink(to, dir.join(name)?)? }
+        let other_case = dir.join("Library/application support/CLAWBAN/new")?
+        for path in [installed.clone(), "$installed/", "$installed/canvases", other_case, link.clone(), "$link/deeper/still"] {
+            assert refused(path) == "installed"
+        }
+        // Where a link leads counts, also when nothing is there yet.
+        for (name, want) in [("dangling", "installed"), ("dangling/more", "installed"), ("chain", "installed"), ("free", "taken"), ("loop", "disk"), ("loop/more", "disk")] { std.test.assert_eq(name, refused(dir.join(name)?), want) }
+        for path in ["$installed/../Clawban", "data", "", "/", "/a\0b"] { assert refused(path) == "not absolute" }
+        assert refused("$installed-Dev") == "taken"
+        assert std.sys.Fs.list(installed)?.is_empty()
+    }
+}
+
+test "a development build has its own folder unless told otherwise, and only the installed app gets the installed one" {
+    provide { std.sys.MemFs } {
+        let own = "/Users/example/Library/Application Support/Clawban-BloodDev"
+        assert Place.for_development(.None, "/Users/example")?.path() == own
+        assert Place.for_development(.Some(""), "/Users/example")?.path() == own
+        assert Place.for_development(.Some("/tmp//claw/./"), "/Users/example")?.path() == "/tmp/claw"
+        assert (try Place.for_development(.Some("/Users/example/Library/Application Support/Clawban"), "/Users/example")).is_err()
+        assert Place.of_the_installed_app("/Users/example")?.path() == "/Users/example/Library/Application Support/Clawban"
+        assert (try Place.of_the_installed_app("")).is_err() && (try Place.of_the_installed_app("home")).is_err()
+    }
+}
+
+test "only a program of the installed app's own bundle counts as that app" {
+    let info = "<dict>\n<key>CFBundleName</key>\n<string>x</string>\n<key>CFBundleIdentifier</key>\n\t<string>ID</string>\n</dict>"
+    let own = info.replace("ID", INSTALLED)
+    for (program, info, want) in [
+        ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", own.clone(), "/Applications/Clawban.app"), ("/a b/Other name.app/Contents/MacOS/clawban", own.clone(), "/a b/Other name.app")
+        ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", info.replace("ID", "$INSTALLED.dev"), ""), ("/Applications/Clawban.app/Contents/MacOS/clawban-mcp", info.replace("ID", "com.example.other"), ""), ("/A.app/Contents/MacOS/a", "", ""), ("/A.app/Contents/MacOS/a", "$own$own", ""), ("/A.app/Contents/MacOS/a", "<string>$INSTALLED</string>", "")
+        // Elsewhere, whatever the file says: beside the programs, deeper, in a bundle within, and in none.
+        ("/Applications/Clawban.app/Contents/Resources/clawban-mcp", own.clone(), ""), ("/Applications/Clawban.app/Contents/MacOS/in/clawban-mcp", own.clone(), "")
+        ("/A.app/Contents/MacOS/B.app/Contents/MacOS/clawban-mcp", own.clone(), ""), ("/usr/local/Contents/MacOS/clawban-mcp", own.clone(), ""), ("/usr/local/bin/clawban-mcp", own, "")
+    ] { std.test.assert_eq("$program $info", app_of(program, info) ?? "", want) }
+}
+
+test "the Info.plist that packing writes says to its own programs whose app they are in" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("info")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        for (id, want) in [(INSTALLED, "/A.app"), ("dev.clawban.blood.pack", "")] {
+            let command: std.sys.Command = std.sys.command("pack/info.sh")
+            let file = dir.join("made")?
+            for arg in [file.clone(), id.clone(), "0.1.7", "202612230000"] { std.sys.arg(mut command, arg) }
+            assert std.sys.Process.run_status(command)?.status == .Code { code: 0 }
+            std.test.assert_eq(id, app_of("/A.app/Contents/MacOS/clawban-engine", std.sys.Fs.read_text(file)?) ?? "", want)
+        }
+    }
+}
+
+test "a program counts where it really lies, and another's folder is never the installed one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let app = std.sys.Fs.resolve(dir.path())?
+        files.Folder.open("$app/A.app/Contents/MacOS")?.save("clawban-mcp", "x")?
+        for (name, text) in [("A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>com.example.made-up</string>"), ("alone", "")] { std.sys.write_text("$app/$name", text)? }
+        let program = "$app/A.app/Contents/MacOS/clawban-mcp"
+        std.sys.Fs.symlink(program, "$app/link")?
+        for path in ["$app/link", program.clone()] { assert bundle_of(path)? == .Some((program.clone(), "<key>CFBundleIdentifier</key><string>com.example.made-up</string>")) }
+        assert bundle_of("$app/A.app/Contents/Info.plist")?.is_none()
+        for gone in ["", "$app/no-such", "$app/no/such", "$program/no", "$app/Gone.app/Contents/MacOS/a"] { assert (try Place.for_program(gone, .None, app)) is .Err(.NoInfo) && (try Place.for_program(gone, .Some("$app/data"), app)) is .Err(.NoInfo) && (try installed_app(gone)) is .Err(.NoInfo) }
+        assert !std.sys.Fs.exists("$app/Gone.app")? // Taken away meanwhile.
+        let own = "$app/Library/Application Support/Clawban"
+        for path in [program, "$app/link", "$app/alone"] {
+            assert installed_app(path)?.is_none() && Place.for_program(path, .None, app)?.path() == "$own-BloodDev" && Place.for_program(path, .Some("$app/data"), app)?.path() == "$app/data"
+            assert (try Place.for_program(path, .Some(own.clone()), app)) is .Err(.InstalledApp)
+        }
+    }
+}
+
+test "a program whose app can't say which one it is gets no folder, and nothing is made for it" {
+    let (key, own): (str, str) = ("<key>CFBundleIdentifier</key>", "/me/Library/Application Support/Clawban")
+    // What lies there as `Info.plist`, and which folder that gives, "" for none.
+    for (what, info, want) in [
+        ("missing", "", ""), ("binary", "$key<string>com.example.a</string>", ""), ("empty", "", ""), ("without an id", "<dict></dict>", ""), ("cut in the id", "$key<string>com.example", ""), ("another id", "$key\n<string>com.example.a</string>", "$own-BloodDev"), ("the installed app's", "$key\n<string>$INSTALLED</string>", own.clone())
+    ] { provide { files.Fake } {
+        files.Folder.open("/A.app/Contents/MacOS")?.save("clawban", "")?
+        let bytes: Vec<u8> = [if what == "binary" && b == '<' { 255 } else { b } for b in std.bytes.of_str(info)]
+        if what != "missing" { files.Folder.open("/A.app/Contents")?.save("Info.plist", bytes)? }
+        let folder = try { Place.for_program("/A.app/Contents/MacOS/clawban", .None, "/me")?.path() } catch { BadPlace.NoInfo => "none", e => e.text() }
+        std.test.assert_eq(what, folder, if want.is_empty() { "none" } else { want })
+        assert (try Place.for_program("/A.app/Contents/MacOS/clawban", .Some("/told"), "/me")).is_err() == want.is_empty()
+        assert std.sys.Fs.list("/")?.len() == 1 && std.sys.Fs.list("/A.app/Contents")?.len() == (if what == "missing" { 1 } else { 2 })
+    } }
+}

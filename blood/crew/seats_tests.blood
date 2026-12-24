@@ -1,0 +1,78 @@
+/// How a coordinator starts.
+namespace crew
+
+priv fn mate_of(number: u64) -> data.Seat { .MissionMate(id_of<base.of.Mission>(number)) }
+priv fn a_mission(phase: data.Phase) -> json.Kept<data.Mission> { json.keep(data.Mission { goal: "Offline", id: id_of<base.of.Mission>(7), phase, title: "Work offline" }) }
+priv fn sits_there(thread: str) -> Option<json.Kept<data.Coordinator>> { .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } })) }
+priv fn seat_of(w: data.Workspace, settings: data.Settings, seat: data.Seat, how: data.Start) -> outside.Launch fails { data.Refused } {
+    seat_launch(w, settings, id_of<base.of.Board>(1), seat, how, "Your part.")?
+}
+priv fn no_seat(w: data.Workspace, seat: data.Seat, how: data.Start) -> str {
+    try { let _ = seat_of(w, data.Settings {}, seat, how)?; "" } catch { data.Refused { why, .. } => why.clone() }
+}
+
+test "a coordinator starts in the project's folder, under its mark and with the model for its seat" {
+    let w: data.Workspace = world(false)
+    w.missions.insert(w.boards[0].value.id.text(), [a_mission(.Build)])
+    let settings: data.Settings = data.Settings {}
+    settings.t3.value.provider = .Some("codex")
+    settings.t3.value.model = .Some("any")
+    let cases: Vec<(data.Seat, str)> = [(.Captain, "[⚓ captain]: Work"), (.Minion, "[🤖 minion]: Work"), (mate_of(7), "[⚓ mate]: Work offline (Work)")]
+    for (seat, title) in cases {
+        let one: outside.Launch = seat_of(w, settings, seat, usual())?
+        let .T3 { project, provider } = one.works_in else { assert false; return }
+        assert one.title == title && project.text == "p-1" && one.prompt == "Your part." && provider == .Some("codex") && one.model == .Some("any")
+        assert one.worktree == .None && one.branch.is_none() && one.base_branch.is_empty()
+    }
+    // The settings' for the seat goes before the one for all, the board's before both, and what the user picks now before them all.
+    settings.t3.value.models = json.keep(data.ByRole<data.T3Model> { captain: .Some(json.keep(model("s-captain"))), minion: .Some(json.keep(model("s-minion"))) })
+    assert seat_of(w, settings, .Captain, usual())?.model == .Some("s-captain") && seat_of(w, settings, .Minion, usual())?.model == .Some("s-minion")
+    w.boards[0].value.models = .Some(json.keep(data.ByRole<data.T3Model> { captain: .Some(json.keep(model("b-captain"))) }))
+    assert seat_of(w, settings, mate_of(7), usual())?.model == .Some("b-captain") && seat_of(w, settings, .Minion, usual())?.model == .Some("s-minion")
+    let picked: outside.Launch = seat_of(w, settings, .Captain, data.Start { model: .Some(model("now")), options: [data.ModelOption { id: "effort", value: "high" }], ..usual() })?
+    assert picked.model == .Some("now") && picked.options == [data.ModelOption { id: "effort", value: "high" }]
+}
+
+test "in Rex a coordinator gets a pane for its seat, in the command line for it" {
+    let w: data.Workspace = world(true)
+    // It has a project in T3 Code too, which changes nothing.
+    w.boards[0].value.t3 = .Some(json.keep(in_t3()))
+    w.missions.insert(w.boards[0].value.id.text(), [a_mission(.Planning)])
+    let settings: data.Settings = data.Settings {}
+    settings.rex.value.default_cli.value.minion = .Agy
+    settings.rex.value.arguments.value.agy = ["--fast"]
+    let cases: Vec<(data.Seat, str, data.RexCli)> = [(.Captain, "captain", .Claude), (.Minion, "minion", .Agy), (mate_of(7), "mission: Work offline", .Claude)]
+    for (seat, title, wanted) in cases {
+        let one: outside.Launch = seat_of(w, settings, seat, usual())?
+        let .Rex { folder, cli, args, owner } = one.works_in else { assert false; return }
+        assert one.title == title && folder == "/work/repo" && cli == wanted && args.is_empty() == (cli != .Agy) && one.worktree == .None && one.branch.is_none()
+        assert owner.seat == .Seat(seat) && owner.board_name == "Repo" && owner.token_file.is_empty() && owner.agent.text.is_empty()
+    }
+    let own: data.RexWorkspace = in_rex()
+    own.models = .Some(json.keep(data.ByRole<data.RexChoice> { captain: .Some(json.keep(data.RexChoice { cli: .Codex, model: .Some("gpt") })) }))
+    w.boards[0].value.rex = .Some(json.keep(own))
+    let picked: data.Start = data.Start { rex: .Some(data.RexChoice { cli: .Agy }), ..usual() }
+    for (how, wanted, name) in [(usual(), data.RexCli.Codex, Option<str>.Some("gpt")), (picked, .Agy, .None)] {
+        let one: outside.Launch = seat_of(w, settings, .Captain, how)?
+        let .Rex { cli, .. } = one.works_in else { assert false; return }
+        assert cli == wanted && one.model == name
+    }
+}
+
+test "no coordinator starts without a place, in the other app, or for a mission that is over" {
+    let w: data.Workspace = world(false)
+    assert no_seat(w, mate_of(7), usual()) == "That mission is over or no longer exists."
+    for (phase, may) in [(data.Phase.Done, false), (.Cancelled, false), (.Checks, true)] {
+        w.missions.insert(w.boards[0].value.id.text(), [a_mission(phase)])
+        assert no_seat(w, mate_of(7), usual()).is_empty() == may && no_seat(w, mate_of(8), usual()) == "That mission is over or no longer exists."
+    }
+    for rex in [false, true] {
+        let (own, other): (data.Runtime, data.Runtime) = if rex { (.Rex, .T3) } else { (.T3, .Rex) }
+        assert no_seat(world(rex), .Captain, data.Start { runtime: .Some(own), ..usual() }).is_empty()
+        assert no_seat(world(rex), .Captain, data.Start { runtime: .Some(other), ..usual() }) == "This board's coordinators run in ${if rex { "Rex" } else { "T3 Code" }}. Choose where in Board Settings. Nothing was started."
+    }
+    w.boards[0].value.t3 = .None
+    assert no_seat(w, .Minion, usual()) == "Link the board to a project or repo in Board Settings first."
+    w.boards = []
+    assert no_seat(w, .Captain, usual()) == "That board no longer exists."
+}

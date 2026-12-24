@@ -1,0 +1,34 @@
+/// The server's own token, new at every start. Whoever can read `mcp.json` has it: the user's agents, and every agent in T3 Code. A
+/// pane has a token of its own, which the engine knows by its hash.
+namespace mcp
+
+/// macOS's comparison, which takes as long whether or not the first bytes differ. C gets a pointer for `@ptr`, and a pointer and the
+/// length for the other.
+pub shareable extern service Same { fn compared(@ptr a: [u8], b: [u8]) -> i32 = "timingsafe_bcmp"; }
+
+/// It has no `Show`, so that no text holds it by accident.
+pub struct OwnToken { priv text: str }
+
+pub fn OwnToken.new() -> OwnToken needs { std.sys.Random } fails { data.Refused } {
+    let bytes: Vec<u8> = std.sys.Random.bytes(32) catch { _ => fail data.Refused { why: "macOS gave no random numbers for the MCP server's token." } }
+    OwnToken { text: std.text.to_hex(bytes) }
+}
+
+/// See [[outside.server_proof]].
+pub fn OwnToken.proof(t: OwnToken, asked: str, port: u16) -> str needs { outside.Hashes } { outside.server_proof(t.text, asked, port) }
+
+/// Only for `mcp.json`.
+pub fn OwnToken.exposed(t: OwnToken) -> str { t.text.clone() }
+
+@derive(Eq) pub enum Shown {
+    Nothing
+    Own
+    /// Another one, by its hash: whose it is the engine says.
+    Other(str)
+}
+
+pub fn OwnToken.shown(t: OwnToken, token: str) -> Shown needs { Same, outside.Hashes } {
+    if token.is_empty() { return .Nothing }
+    if token.len() == t.text.len() && Same.compared(token, t.text) == 0 { return .Own }
+    .Other(std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(token))))
+}

@@ -1,0 +1,215 @@
+/// Reading pull requests: by name, by branch, and those a search finds.
+namespace github
+
+/// Most in one question.
+const BATCH: u64 = 20
+/// Most pages of 50 that a search reads.
+const PAGES: u64 = 10
+const READING_MS: u64 = 30_000
+const FINDING_MS: u64 = 15_000
+const REVIEWING_MS: u64 = 90_000
+
+/// It fails only when nothing was found.
+priv fn whole(move f: outside.FoundPulls) -> outside.FoundPulls fails { outside.Failed } {
+    if f.pulls.is_empty() { if f.why is .Some(why) { fail why.clone() } }
+    f
+}
+
+/// Pull requests by their address, in batches. Each has the address it was asked for with, whatever GitHub calls it since. `polls`: not
+/// for the user, so it waits when the limit is near.
+fn read_named(held: Shared<std.sync.Mutex<Held>>, urls: Vec<str>, fields: str, polls: bool) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let known: Vec<(str, PullId)> = []
+    for url in urls { if PullId.parse(url) is .Some(id) { if !known.any({ k => k.0 == url }) { known.push((url.clone(), id)) } } }
+    let found = outside.FoundPulls {}
+    let from: u64 = 0
+    while from < known.len() {
+        if polls { if (try check(held)) is .Err(why) {
+            found.why = .Some(why)
+            break
+        } }
+        let batch: Vec<(str, PullId)> = known[from..std.num.min(from + BATCH, known.len())].to_vec()
+        from += BATCH
+        let got = try ask(held, by_name([k.1.clone() for k in batch], fields), [], true, READING_MS)
+        match got {
+            .Ok(answer) => {
+                for i in 0..batch.len() {
+                    let .Some(node) = pull_in(answer.data, "p$i") else { continue }
+                    if pull_of(node, .Some(batch[i].0.clone()), answer.hides_checks) is .Some(pull) { found.pulls.push(pull) }
+                }
+                if answer.refused is .Some(why) { if why.fault != .NotFound { found.why = .Some(why) } }
+            }
+            .Err(why) => { found.why = .Some(why) }
+        }
+    }
+    whole(move found)?
+}
+
+fn pull_in(data: std.json.Value, repo: str) -> Option<std.json.Value> {
+    json.object_in(data.get_view(repo)?, "pullRequest")
+}
+
+fn repo_in(folder: str) -> Repo needs { outside.Programs } fails { outside.Failed } {
+    let remote = outside.Programs.run(outside.Run { tool: "git", args: ["-C", folder.clone(), "remote", "get-url", "origin"], reads: true })?
+    Repo.of_remote(remote.output) ?? fail outside.Failed { fault: .NotFound, why: "This repository isn't on GitHub." }
+}
+
+/// The latest pull requests of each branch of the repository in `folder`, at most five, whatever became of them. A fork can have a branch of
+/// the same name, and the default one is nobody's own, so those don't count, nor do any while GitHub doesn't say which they are.
+fn read_branches(held: Shared<std.sync.Mutex<Held>>, folder: str, branches: Vec<str>) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let names: Vec<str> = []
+    for branch in branches { if base.is_branch_name(branch) && !names.contains(branch) { names.push(branch.clone()) } }
+    if names.is_empty() { return [] }
+    check(held)?
+    let repo = repo_in(folder)?
+    let found = outside.FoundPulls {}
+    let from: u64 = 0
+    while from < names.len() {
+        if (try check(held)) is .Err(why) {
+            found.why = .Some(why)
+            break
+        }
+        let batch: Vec<str> = names[from..std.num.min(from + BATCH, names.len())].to_vec()
+        from += BATCH
+        let values: Vec<(str, str)> = [("owner", quoted(repo.owner)), ("name", quoted(repo.name))]
+        for i in 0..batch.len() { values.push(("b$i", quoted(batch[i]))) }
+        let got = try ask(held, by_branch(batch.len()), values, true, FINDING_MS)
+        match got {
+            .Ok(answer) => {
+                if answer.data.get_view("repository") is .Some(all) {
+                    let main: str = json.text_in(json.object_in(all, "defaultBranchRef") ?? std.json.Value.Null, "name") ?? ""
+                    for i in 0..batch.len() {
+                        if main.is_empty() || batch[i] == main { continue }
+                        for node in nodes(all, "p$i") {
+                            let is_ours: bool = if node.get_view("isCrossRepository") is .Some(word) { word.as_bool() == .Some(false) } else { false }
+                            if is_ours && pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) }
+                        }
+                    }
+                }
+                if answer.refused is .Some(why) { found.why = .Some(why) }
+            }
+            .Err(why) => { found.why = .Some(why) }
+        }
+    }
+    whole(move found)?.pulls.clone()
+}
+
+/// What a search in GitHub's own words finds, or the pull requests whose addresses stand there, or the one that a review link of
+/// Linear's is about. It asks also while polling waits.
+fn read_search(held: Shared<std.sync.Mutex<Held>>, query: str) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let words = [word.clone() for word in query.trim().split_whitespace()]
+    if words.is_empty() { return outside.FoundPulls {} }
+    if words.all({ word => PullId.parse(word).is_some() }) { return read_named(held, words, "S", false)? }
+    if data.title_in_review(query) is .Some(slug) { return outside.FoundPulls { pulls: read_titled(held, slug)? } }
+    // Without that it would find issues as well.
+    let asked = if query.contains("is:pr") || query.contains("type:pr") { query.trim().clone() } else { "is:pr ${query.trim()}" }
+    let found = search(held, asked, PAGES)?
+    whole(move found)?
+}
+
+priv fn search(held: Shared<std.sync.Mutex<Held>>, query: str, pages: u64) -> outside.FoundPulls needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let found = outside.FoundPulls {}
+    let after = "null"
+    for _ in 0..pages {
+        let got = try ask(held, SEARCH, [("q", quoted(query)), ("after", after.clone())], true, REVIEWING_MS)
+        if got is .Err(why) {
+            found.why = .Some(why.clone())
+            break
+        }
+        let answer = got?
+        // An issue comes back empty.
+        for node in nodes(answer.data, "search") { if pull_of(node, .None, answer.hides_checks) is .Some(pull) { found.pulls.push(pull) } }
+        if answer.refused is .Some(why) { found.why = .Some(why) }
+        let next = next_in(answer.data, "search") ?? break
+        after = next
+    }
+    found
+}
+
+/// Where the list `key` goes on, ready for the next question.
+fn next_in(from: std.json.Value, key: str) -> Option<str> {
+    let page = json.object_in(from.get_view(key)?, "pageInfo")?
+    if is_true(page, "hasNextPage") { .Some(quoted(json.text_in(page, "endCursor")?)) } else { .None }
+}
+
+/// Whether a title makes the same words, or the start of them: Linear cuts long ones.
+fn is_titled(slug: str, title: str) -> bool {
+    let made = ""
+    for b in std.bytes.of_str(std.text.lower(title)) {
+        if b < 128 && std.text.is_ascii_alnum(b) { made.push_byte(b) } else if !made.is_empty() && !made.ends_with("-") { made.push("-") }
+    }
+    let made = made.strip_suffix("-") ?? made
+    made == slug || (std.num.min(made.len(), slug.len()) >= 24 && (made.starts_with(slug) || slug.starts_with(made)))
+}
+
+/// First among the user's own, then everywhere they can see.
+priv fn read_titled(held: Shared<std.sync.Mutex<Held>>, slug: str) -> Vec<data.Pull> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let words = slug.split("-")
+    let few = std.text.join([word.clone() for word in words[..std.num.min(words.len(), 8)]], " ")
+    let why: Option<outside.Failed> = .None
+    for scope in ["involves:@me ", ""] {
+        let found = search(held, "is:pr $scope$few in:title", 1)?
+        if found.pulls.find({ p => is_titled(slug, p.title) }) is .Some(pull) { return [pull] }
+        if why.is_none() { why = found.why.clone() }
+    }
+    fail why ?? not_there()
+}
+
+/// `.None` without a number or an address. A word GitHub has added since reads as none or unknown, so that it doesn't lose the rest.
+fn pull_of(node: std.json.Value, asked: Option<str>, hides_checks: bool = false) -> Option<data.Pull> {
+    let threads: Map<str, u32> = Map.new()
+    for thread in nodes(node, "reviewThreads") {
+        if is_true(thread, "isResolved") { continue }
+        for first in nodes(thread, "comments") {
+            let by = std.text.lower(login(first))
+            let by = by.strip_suffix("[bot]") ?? by
+            if !by.is_empty() { threads.insert(by.clone(), (threads.lookup(by) ?? 0) + 1) }
+            break
+        }
+    }
+    let place: Option<u32> = if node.get_view("mergeQueueEntry") is .Some(entry) { small_in(entry, "position") } else { .None }
+    let review: Option<str> = if node.get_view("viewerLatestReview") is .Some(last) { json.text_in(last, "state") } else { .None }
+    .Some(data.Pull {
+        added: small_in(node, "additions"), auto_merge: has(node, "autoMergeRequest"), branch: json.text_in(node, "headRefName"), checks: checks_of(node, hides_checks)
+        conflicts: match json.text_in(node, "mergeable") ?? "" { "CONFLICTING" => .Some(true), "MERGEABLE" => .Some(false), _ => .None }
+        created_at: time_in(node, "createdAt"), draft: is_true(node, "isDraft"), head: json.filled(node, "headRefOid"), labels: labels_of(nodes(node, "labels"))
+        merged_at: time_in(node, "mergedAt"), number: json.number_in(node, "number")?
+        // An entry means that it waits there, whatever the flag says.
+        place, queued: is_true(node, "isInMergeQueue") || has(node, "mergeQueueEntry"), removed: small_in(node, "deletions")
+        review: match json.text_in(node, "reviewDecision") ?? "" { "APPROVED" => .Approved, "CHANGES_REQUESTED" => .ChangesRequested, "REVIEW_REQUIRED" => .ReviewRequired, _ => .None }
+        state: match json.text_in(node, "state") ?? "" { "MERGED" => .Merged, "CLOSED" => .Closed, _ => .Open }
+        text: proof_in(json.text_in(node, "body") ?? ""), title: json.text_in(node, "title") ?? "", url: asked.clone() ?? json.text_in(node, "url")?
+        by: if login(node).is_empty() { .None } else { .Some(login(node)) }
+        comments: if node.get_view("comments") is .Some(all) { small_in(all, "totalCount") ?? 0 } else { 0 }
+        mine: is_true(node, "viewerDidAuthor"), reviewed: review.is_some() && review != .Some("PENDING") && !has(node, "viewerLatestReviewRequest")
+        threads, updated_at: time_in(node, "updatedAt")
+    })
+}
+
+/// The checks of its last commit, folded into one by GitHub, however many there are.
+priv fn checks_of(node: std.json.Value, hides_checks: bool) -> data.PrChecks {
+    let .Some(rollup) = rollup(node) else { return if hides_checks { .Unknown } else { .None } }
+    match json.text_in(rollup, "state") ?? "" { "SUCCESS" => .Passing, "FAILURE" | "ERROR" => .Failing, "PENDING" | "EXPECTED" => .Pending, _ => .Unknown }
+}
+
+fn rollup(node: std.json.Value) -> Option<std.json.Value> {
+    let commits = nodes(node, "commits")
+    if commits.is_empty() { return .None }
+    json.object_in(commits[commits.len() - 1].get_view("commit")?, "statusCheckRollup")
+}
+
+fn labels_of(list: Vec<std.json.Value>) -> Vec<data.Label> {
+    let out: Vec<data.Label> = []
+    for label in list { if json.text_in(label, "name") is .Some(name) { if !name.is_empty() { out.push(data.Label { name, color: color_of(label) }) } } }
+    out
+}
+
+/// In small letters, as GitHub writes them.
+fn color_of(label: std.json.Value) -> Option<str> { .Some(std.text.ascii_lower_str(base.hex_color(json.text_in(label, "color")?)?)) }
+
+/// Who wrote it; empty when the account is gone.
+fn login(of: std.json.Value) -> str { if of.get_view("author") is .Some(author) { json.text_in(author, "login") ?? "" } else { "" } }
+fn has(from: std.json.Value, key: str) -> bool { if from.get_view(key) is .Some(v) { !v.is_null() } else { false } }
+fn small_in(from: std.json.Value, key: str) -> Option<u32> {
+    let n = json.number_in(from, key)?
+    if n <= std.u32.MAX.to_u64() { .Some(n.to_u32()) } else { .None }
+}

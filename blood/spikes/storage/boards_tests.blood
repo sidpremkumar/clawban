@@ -1,0 +1,171 @@
+namespace storage
+
+const BOARD_ID: str = "0A0A0A0A-0A0A-0A0A-0A0A-0A0A0A0A0A0A"
+const TODO_ID: str = "0B0B0B0B-0B0B-0B0B-0B0B-0B0B0B0B0B0B"
+const DONE_ID: str = "0C0C0C0C-0C0C-0C0C-0C0C-0C0C0C0C0C0C"
+const CARD_ID: str = "01010101-0101-0101-0101-010101010101"
+
+/// A small file with a key no build knows at each of the five levels.
+priv fn sample() -> str {
+    let columns: str = """
+        [{"id":"$TODO_ID","name":"To Do","role":"todo"},{"id":"$DONE_ID","name":"Done","role":"done","newInColumn":1}]
+        """
+    let board: str = """
+        {"id":"$BOARD_ID","name":"One","columns":$columns,"createdAt":"2026-01-01T00:00:00Z","sortOrder":0.0,"symbol":"star","newInBoard":[1,null]}
+        """
+    let card: str = """
+        {"id":"$CARD_ID","boardID":"$BOARD_ID","columnID":"$TODO_ID","title":"A","notes":"","priority":2,"labels":[],"sortOrder":1.5,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00.5Z","dirty":false,"pendingArchive":false,"newInCard":18446744073709551615}
+        """
+    let mission: str = """
+        {"id":"$CARD_ID","title":"M","goal":"G","newInMission":{"b":1,"a":1e400}}
+        """
+    let section: str = """
+        {"id":"$CARD_ID","name":"S","sortOrder":-2,"newInSection":"\\ud83d\\ude00"}
+        """
+    """
+        {"schema":3,"minor":7,"boards":[$board],"missions":{"$BOARD_ID":[$mission]},"cards":[$card],"sections":[$section],"newAtTop":0.1}
+        """
+}
+
+priv fn again(w: Workspace) -> Workspace fails { ParseError, std.json.Bad, std.Malformed } { Workspace.parse(w.encode()?)? }
+
+priv fn why(text: str) -> str {
+    try {
+        let _ = Workspace.parse(text)?
+        "it was read"
+    } catch {
+        ParseError.Newer { found } => "newer $found",
+        ParseError.Unreadable { part } => part,
+    }
+}
+
+test "unknown keys survive at all five levels, as they were spelled" {
+    let w: Workspace = Workspace.parse(sample())?
+    assert w.unknown_count() == 5
+    let text: str = w.encode()?.to_str()?
+    assert text.contains("\"newAtTop\": 0.1")
+    assert text.contains("\"newInCard\": 18446744073709551615")
+    assert text.contains("\"a\": 1e400")
+    assert text.contains("\"newInSection\": \"\\ud83d\\ude00\"")
+    // Deeper than the Rust store keeps them.
+    assert text.contains("\"newInColumn\": 1")
+    assert text.contains("\"minor\": 7")
+    // The first save lays the kept values out anew, as Rust's does; after that nothing moves.
+    let once: Workspace = again(w)?
+    assert again(once)? == once
+}
+
+test "the two edits change nothing else" {
+    let w: Workspace = again(Workspace.parse(sample())?)?
+    let was: Workspace = w.clone()
+    w.move_card(Id { text: CARD_ID }, Id { text: DONE_ID })?
+    w.rename_board(Id { text: BOARD_ID }, "Two")?
+    let now: Workspace = again(w)?
+    assert now.cards[0].value.column_id.text == DONE_ID
+    assert now.boards[0].value.name == "Two"
+    now.cards[0].value.column_id = Id { text: TODO_ID }
+    now.boards[0].value.name = "One"
+    assert now == was
+}
+
+test "an edit of what isn't there is refused and changes nothing" {
+    let w: Workspace = Workspace.parse(sample())?
+    let was: Workspace = w.clone()
+    assert (try w.move_card(Id { text: DONE_ID }, Id { text: DONE_ID })).err() == Option.Some(EditError.NoCard)
+    assert (try w.move_card(Id { text: CARD_ID }, Id { text: CARD_ID })).err() == Option.Some(EditError.NoColumn)
+    assert (try w.rename_board(Id { text: CARD_ID }, "x")).err() == Option.Some(EditError.NoBoard)
+    assert w == was
+}
+
+test "a key the record writes itself is never overwritten by a kept one" {
+    let w: Workspace = Workspace.parse(sample())?
+    w.boards[0].extras.push(Extra { key: "name", raw: "\"Old\"" })
+    assert again(w)?.boards[0].value.name == "One"
+}
+
+test "a file cut off anywhere is refused" {
+    let text: str = sample().trim()
+    let bytes: [u8] = text
+    for n in 0..bytes.len() {
+        let is_refused: bool = (try Workspace.parse(bytes[0..n])).is_err()
+        assert is_refused
+    }
+    assert (try Workspace.parse(bytes)).is_ok()
+}
+
+test "what doesn't fit is named and never quoted" {
+    let good: str = sample()
+    assert why(good) == "it was read"
+    assert why("{ not json") == "the file isn't a JSON object"
+    assert why("[]") == "the file isn't a JSON object"
+    assert why("$good{}") == "the file isn't a JSON object"
+    assert why("{\"boards\":[],\"cards\":[]}") == "the file doesn't say which schema it has"
+    assert why("{\"schema\":4,\"boards\":\"whatever comes next\"}") == "newer 4"
+    assert why("{\"schema\":3,\"cards\":[]}") == "boards"
+    assert why("{\"schema\":3,\"boards\":[]}") == "cards"
+    assert why("{\"schema\":3,\"boards\":{},\"cards\":[]}") == "board"
+    assert why("{\"schema\":3,\"boards\":[],\"cards\":[],\"missions\":[]}") == "missions"
+    assert why("{\"schema\":3,\"boards\":[],\"cards\":[],\"origin\":\"elsewhere\"}") == "origin"
+    assert why("{\"schema\":3,\"boards\":[],\"cards\":[],\"linearSync\":\"gone\"}") == "linearSync"
+    assert why(good.replace("\"title\":\"A\"", "\"title\":7")) == "card.title"
+    assert why(good.replace("\"title\":\"A\",", "")) == "card.title"
+    assert why(good.replace("\"priority\":2", "\"priority\":9")) == "card.priority"
+    assert why(good.replace("\"sortOrder\":1.5", "\"sortOrder\":\"1.5\"")) == "card.sortOrder"
+    assert why(good.replace("00:00:00.5Z", "24:00:00.5Z")) == "card.updatedAt"
+    assert why(good.replace("\"columnID\":\"0B", "\"columnID\":\"0X")) == "card.columnID"
+    assert why(good.replace("\"dirty\":false", "\"dirty\":false,\"dirty\":true")).starts_with("card")
+    assert why(good.replace("\"goal\":\"G\"", "\"phase\":\"dreaming\",\"goal\":\"G\"")).starts_with("mission")
+}
+
+test "half a surrogate pair is refused, because std.json would change it" {
+    assert std.json.decode<str>("\"\\ud800\"")? == "\u{fffd}"
+    for half in ["\\ud800", "\\udc00", "\\ud800x", "\\ud800\\n", "\\ud800\\ud800"] {
+        assert why(sample().replace("\"title\":\"A\"", "\"title\":\"$half\"")) == "the file isn't a JSON object"
+    }
+    assert why(sample().replace("\"title\":\"A\"", "\"title\":\"\\ud83d\\ude00 \\\\ud800\"")) == "it was read"
+}
+
+test "text that is hard to carry comes back as it was" {
+    let controls: std.bytes.Bytes = std.bytes.Bytes.new()
+    for c in 0u8..32 { controls.push_byte(c) }
+    controls.push_byte(127)
+    let long: str = ""
+    for _ in 0..50_000u64 { long.push("👩🏽‍💻 e\u{301} \\ \" ") }
+    let w: Workspace = Workspace.parse(sample())?
+    for hard in ["", "\u{feff}\u{2028}\u{10ffff}", controls.to_str()?, long, "$$dollar \\ud800"] {
+        w.cards[0].value.notes = hard.clone()
+        assert again(w)?.cards[0].value.notes == hard
+    }
+}
+
+test "numbers and ids are written as the Rust app writes them" {
+    let wanted: Vec<(f64, str)> = [
+        (0.0, "0.0"), (3.0, "3.0"), (-0.1, "-0.1"), (1.5, "1.5"), (1e-7, "1e-7"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"), (5e-324, "5e-324"),
+    ]
+    for (value, text) in wanted { assert std.json.encode(Order { value }) == text }
+    assert std.json.decode<Order>("7")? == Order { value: 7.0 }
+    assert (Id.parse("0a0b0c0d-0a0a-0a0a-0a0a-0a0a0a0a0a0f") ?? Id { text: "" }).text == "0A0B0C0D-0A0A-0A0A-0A0A-0A0A0A0A0A0F"
+    assert Id.parse("0a0b0c0d0a0a0a0a0a0a0a0a0a0a0a0f").is_none()
+}
+
+test "moments are read and written as the Rust app does" {
+    for same in [
+        "2026-12-07T17:05:54Z", "2026-12-07T17:05:54.746Z", "2024-02-29T12:00:00.100Z", "1969-12-31T23:59:59.001Z",
+        "0000-01-01T00:00:00Z", "9999-12-31T23:59:59.999Z", "1970-01-01T00:00:00Z",
+    ] {
+        let .Some(t) = Moment.parse(same) else { fail std.NotFound {} }
+        assert t.text() == same
+    }
+    let utc: Option<Moment> = Moment.parse("2026-03-01T00:30:00Z")
+    assert utc == Option.Some(Moment { ms: 1_772_325_000_000 })
+    assert Moment.parse("2026-03-01T02:30:00+02:00") == utc
+    assert Moment.parse("2026-02-28T17:30:00-0700") == utc
+    assert Moment.parse("2026-03-01T00:30:00.0009Z") == utc
+    for bad in [
+        "nope", "2026-02-29T00:00:00Z", "2026-13-01T00:00:00Z", "2026-01-01T24:00:00Z", "2026-01-01T00:00:00",
+        "2026-01-01T00:00:00.Z", "2026-01-01T00:00:00+2:00", "2026-01-01T00:00:00Zz",
+    ] {
+        assert Moment.parse(bad).is_none()
+    }
+}

@@ -1,0 +1,113 @@
+/// A `Finder` in a sheet, worked as someone does with a pointer or a keyboard, without a window.
+namespace screens.pick
+
+enum Msg { Find { what: FindIn }, Close, Go }
+fn finds(move what: FindIn) -> Msg { .Find { what: move what } }
+struct Shown { f: Finder, found: Found = .Here, ticks: bool = false, at_once: bool = false, why: str = "", can_go: bool = true, went: Vec<Did> = [], ends: str = "", t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<Msg> }
+
+priv const NAMES: [str; 3] = ["Garden", "Harbour", "Meadow"]
+
+fn draw_shown(a: Shown, mut v: ui.View<Msg>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        kit.sheet(mut v, "sheet", kit.SheetLook { title: "Pick a board" }, a.t, .Close, { mut _v => }, { mut v =>
+            v.col("all", ui.Box.fill()) { mut v =>
+                keys(mut v, finds)
+                ask(mut v, "Find a board", "Its name", a.f, a.t, finds) { mut _v => }
+                results(mut v, "Boards", a.f.rows, a.found, a.t, finds) { mut v, i =>
+                    let name: str = NAMES[i].clone()
+                    if a.ticks { return tick(mut v, name, name, a.f, a.t, finds) { mut _v => } }
+                    line(mut v, Line { key: name.clone(), title: name, under: if i == 1 { "" } else { "$i cards" }, at_once: a.at_once }, a.f.rows, a.t, finds, { mut _v => }, { mut v => v.text("after", "$i", ui.StyleId.none()) })
+                }
+                trouble(mut v, a.why, a.t)
+            }
+        }, { mut v => kit.foot(mut v, kit.Foot { words: "It goes there.", go: "Move", can_go: a.can_go }, a.t, .Close, .Go) })
+    }
+}
+fn hear(mut a: Shown, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move m {
+        .Find { what } => a.went.push(a.f.on(what, mut cmds, { move what => Msg.Find { what: move what } }))
+        .Close => a.ends = "closed"
+        .Go => a.ends = "gone"
+    }
+    move cmds
+}
+
+fn rig(change: |mut Shown| -> ()) -> Rig {
+    let a = Shown { f: Finder.new(ui.key("window").child("sheet").child("place").child("raised").child("panel").child("body").child("all")), t: kit.Theme.new(.Dark) }
+    a.f.clears = true
+    a.f.rows.lay([.Some(name.clone()) for name in NAMES], 44.0)
+    change(mut a)
+    let r = Rig { a, w: ui.Scene.open<Msg>(8192, 900.0, 600.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r.input(.Focus { id: r.a.f.field_id() })
+    r
+}
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.f.measured(w) }) }
+fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
+fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key, mods: ui.Mods {} }) }
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+fn Rig.did(mut r: Rig) -> Vec<Did> { [did for did in std.mem.replace(mut r.a.went, []) if did != .Nothing] }
+
+test "the keyboard stays in the field while the arrows, a click and Return go through what it found" {
+    let r = rig { mut _a => }
+    r.key(.Down)
+    r.key(.Down)
+    r.key(.Enter)
+    assert r.a.f.rows.on == "Harbour" && r.did() == [Did.Picked, .Picked, .Take]
+    r.press("Meadow, 2 cards")
+    assert r.a.f.rows.on == "Meadow" && r.w.focused() == r.a.f.field_id() && r.did() == [Did.Picked]
+    r.press("Meadow, 2 cards")
+    assert r.did() == [Did.Take]
+    r.input(.Commit { text: "mea" })
+    assert r.a.f.field.value == "mea" && r.did() == [Did.Typed]
+    r.press("Clear")
+    assert r.a.f.field.value == "" && r.w.focused() == r.a.f.field_id() && r.did() == [Did.Typed] && hands.find(r.w, "Clear").is_none()
+}
+
+test "a line can be taken with one press, and several can be ticked" {
+    let r = rig { mut a => a.at_once = true }
+    r.press("Harbour")
+    assert r.a.f.rows.on == "Harbour" && r.did() == [Did.Take]
+    let many = rig { mut a => a.ticks = true }
+    for name in ["Harbour", "Garden", "Harbour"] { many.press(name) }
+    assert many.a.f.ticked.contains("Garden") && !many.a.f.ticked.contains("Harbour") && many.did() == [Did.Ticked, .Ticked, .Ticked]
+}
+
+test "without a list it says why, and what failed can be tried again" {
+    let cases: Vec<(Found, str)> = [(.Looking { title: "Looking" }, "Looking"), (.Nothing { icon: "leaf", title: "No board.", why: "Add one." }, "Add one."), (.Failed { title: "No answer", why: "It is off." }, "It is off.")]
+    for (found, words) in cases {
+        let r = rig { mut a => a.found = found.clone() }
+        let says = hands.says(r.w)
+        assert says.contains(words) && !says.contains("Garden") && says.contains("Try Again") == (found is .Failed { .. })
+        if found is .Failed { .. } {
+            r.press("Try Again")
+            assert r.did() == [Did.Again]
+        }
+    }
+}
+
+test "the end of the sheet says why it didn't work, and its button waits until it can go" {
+    let r = rig { mut a => { a.why = "The board is full."; a.can_go = false } }
+    assert hands.says(r.w).contains("The board is full.") && hands.says(r.w).contains("It goes there.")
+    r.press("Move")
+    assert r.a.ends == ""
+    r.a.can_go = true
+    r.settle()
+    r.press("Move")
+    assert r.a.ends == "gone"
+    r.press("Cancel")
+    assert r.a.ends == "closed"
+}
+
+test "the wheel over a line is for the list, also where a double click takes it" {
+    for at_once in [false, true] {
+        let r = rig { mut a => a.at_once = at_once }
+        // So low that there is something to scroll: a list that fits lets the wheel by.
+        r.input(.Resize { width: 900.0, height: 210.0 })
+        assert r.a.f.rows.list.can_move()
+        r.w.input_with(mut r.a, hands.wheel(r.w, hands.find(r.w, "Harbour"), 20.0), draw_shown, { mut a, move m, move cmds => { if m is .Find { what: .List { .. } } { a.ends = "list" }; cmds } })
+        assert r.a.ends == "list"
+    }
+}

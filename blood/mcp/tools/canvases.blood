@@ -1,0 +1,196 @@
+/// The tools for canvases: the pages coordinators draw for the user, and the pages elsewhere a board is linked to.
+namespace mcp.tools
+
+const MOST_QUERIES: u64 = 20
+
+/// The id alone, or the one in a link.
+priv fn canvas_named(text: str) -> base.TextId<base.of.Canvas> { if canvas_link(text) is .Some(link) { link.1 } else { base.TextId<base.of.Canvas> { text: text.trim() } } }
+
+priv fn canvas_of(board: data.Board, id: base.TextId<base.of.Canvas>) -> Option<data.Canvas> {
+    for canvas in board.canvases { if canvas.value.id == id { return .Some(canvas.value.clone()) } }
+    .None
+}
+
+/// Without a name the one that was changed last.
+fn canvas_on(board: data.Board, name: Option<str>) -> data.Canvas fails { data.Refused } {
+    if name is .Some(text) {
+        let id: base.TextId<base.of.Canvas> = canvas_named(text)
+        return canvas_of(board, id) ?? { fail refused("No canvas \"${id.text}\" on \"${board.name}\". Use clawban_canvas_list.") }
+    }
+    let latest: Option<data.Canvas> = .None
+    for canvas in board.canvases { if latest is .Some(so_far) && so_far.updated_at.ms >= canvas.value.updated_at.ms { } else { latest = .Some(canvas.value.clone()) } }
+    latest ?? { fail refused("\"${board.name}\" has no canvas yet. Make one with clawban_canvas_publish.") }
+}
+
+/// The board in the argument `board`, else the one a link in `id` names, else the caller's own.
+fn Call.canvas_board(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.words("board")?.is_none() && call.words("id")? is .Some(text) && canvas_link(text) is .Some(link) { return call.board(link.0.text())? }
+    call.board_or_own()?
+}
+
+/// What the page may ask Grafana, by name.
+priv fn Call.queries(call: Call) -> Map<str, data.CanvasQuery> fails { data.Refused } {
+    let out: Map<str, data.CanvasQuery> = Map.new()
+    let .Some(all) = call.given("data") else { return out }
+    let .Object { keys, .. } = all else { fail call.wrong("data", "an object of queries by name") }
+    if keys.len() > MOST_QUERIES { fail refused("A canvas can declare at most $MOST_QUERIES queries.") }
+    let named: Call = call.with(all)
+    for i in 0..keys.len() {
+        let name: str = keys[i].clone()
+        if name.is_empty() || name.len() > 40 || !data.is_repo_part(name) { fail refused("Query name \"$name\" must be 1 to 40 letters, digits, _ . or -.") }
+        let one: Call = named.record(name)? ?? { fail refused("Query \"$name\" needs a `datasource`.") }
+        let source: str = one.words("datasource")? ?? { fail refused("Query \"$name\" needs a `datasource`.") }
+        let (expr, sql): (Option<str>, Option<str>) = (one.words("expr")?, one.words("sql")?)
+        if expr.is_some() == sql.is_some() { fail refused("Query \"$name\" needs exactly one of `expr` (PromQL) or `sql` (ClickHouse).") }
+        out.insert(name.clone(), data.CanvasQuery { datasource: source, expr, legend: one.text("legend")?, sql })
+    }
+    out
+}
+
+/// The mission the canvas is said to be for. A mission's mate has only its own.
+priv fn Call.drawn_for(call: Call, board: data.Board) -> Option<data.Mission> needs { data.Engine } fails { data.Refused, data.Gone } {
+    let name: str = call.words("mission")? ?? { return .None }
+    if call.by is .MissionMate { .. } { return .Some(call.mission(.Some(name), board)?) }
+    .Some(call.mission(.Some(name), board) catch { data.Refused { .. } => return .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } })
+}
+
+fn canvas_publish(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    if call.words("html")?.is_none() { fail refused("Pass `html`: the page to show.") }
+    call.publish(call.or_blank("html")?, call.text("title")?)?
+}
+
+/// Puts the page up, for every tool that draws one. What is wrong with its queries or its mission is a warning: the page is there.
+fn Call.publish(call: Call, html: str, title: Option<str>) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.canvas_board()?.board
+    let queries: Map<str, data.CanvasQuery> = call.queries()?
+    let mission: Option<data.Mission> = call.drawn_for(board)?
+    let draft: data.CanvasDraft = data.CanvasDraft { title: title.clone(), summary: call.text("description")?, favorite: call.flag("favorite")?, queries: queries.clone() }
+    if call.words("id")? is .Some(text) { draft.id = .Some(canvas_named(text)) }
+    if mission is .Some(m) { draft.mission = .Some(m.id) }
+    let answer: data.Answer = call.act("publish", .Canvas(.Publish { board: board.id, canvas: draft, html: html.clone() }))?
+    let .Some(.Canvas(id)) = answer.made.get_cloned(0) else { fail unexpected() }
+    let canvas: data.Canvas = canvas_on(board_page(board.id)?.board, .Some(id.text.clone()))?
+    let words: str = "${data.CANVAS_DRAWN}${canvas.title}\" (id ${id.text}, version ${canvas.version}) on \"${board.name}\". ${data.CANVAS_ID}${id.text}"
+    let warnings: Vec<str> = call.try_queries(queries)
+    if mission is .Some(m) {
+        let _ = call.act("plan", .Canvas(.ForMission { mission: m.id, canvas: .Some(id) }))?
+        words.push(". It is the canvas of mission \"${m.title}\"")
+    } else if call.words("mission")? is .Some(name) { warnings.push("No mission \"$name\", so the canvas isn't linked to one.") }
+    if canvas.favorite ?? false { words.push(" (a favorite: one of the board's main canvases)") }
+    if canvas.summary.is_none() { warnings.push("This canvas has no description. Publish it again with `description`: one line on what it is for.") }
+    if !warnings.is_empty() { words.push("\nWarnings:\n- ${std.text.join(warnings, "\n- ")}") }
+    for note in answer.notes { words.push("\n\n$note") }
+    Said { words }
+}
+
+fn canvas_get(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let canvas: data.Canvas = canvas_on(call.canvas_board()?.board, call.words("id")?)?
+    let .Canvas(page) = data.Engine.read(.Canvas { canvas: canvas.id.clone(), minutes: 0 })? else { fail unexpected() }
+    let words: str = "Canvas \"${canvas.title}\" (id ${canvas.id.text}, version ${canvas.version})."
+    if canvas.summary is .Some(about) { words.push(" ${call.fence.inline(about)}.") }
+    if canvas.favorite ?? false { words.push(" A favorite (main canvas).") }
+    Said { words: "$words Its HTML:\n\n${call.fence.block(page.html)}" }
+}
+
+@derive(std.Json) struct CanvasInfo {
+    id: str, title: str, version: u32, updated: str, favorite: bool
+    @std.Json(omit_empty: true) description: Option<str>
+    /// The names of what it asks Grafana.
+    @std.Json(omit_empty: true) queries: Vec<str>
+    /// The title of the mission it was drawn for.
+    @std.Json(omit_empty: true) mission: Option<str>
+}
+@derive(std.Json) struct CanvasesInfo { board: str, canvases: Vec<CanvasInfo>, @std.Json(omit_empty: true) tidy: Option<str> }
+
+fn canvas_list(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.board_or_own()?.board
+    let .Canvases(page) = data.Engine.read(.Canvases { board: board.id })? else { fail unexpected() }
+    let info: CanvasesInfo = CanvasesInfo { board: board.name.clone(), canvases: [], tidy: .None }
+    let lines: Vec<str> = []
+    for row in page.canvases {
+        let (canvas, is_main): (data.Canvas, bool) = (row.canvas.clone(), row.canvas.favorite ?? false)
+        let line: str = "${if is_main { "★ " } else { "" }}${canvas.title} — id ${canvas.id.text}, version ${canvas.version}, updated ${call.now.since(canvas.updated_at).ago()}"
+        if row.mission is .Some(m) { line.push(" · mission \"${m.title}\"${if m.is_open { "" } else { " (finished)" }}") }
+        lines.push(line)
+        info.canvases.push(CanvasInfo {
+            id: canvas.id.text.clone(), title: canvas.title.clone(), version: canvas.version, updated: iso(canvas.updated_at), favorite: is_main, description: canvas.summary.clone()
+            queries: [name.clone() for (name, _) in canvas.queries.entries()], mission: if row.mission is .Some(m) { .Some(m.title.clone()) } else { .None }
+        })
+    }
+    let words: str = if lines.is_empty() { "\"${board.name}\" has no canvas yet." } else { std.text.join(lines, "\n") }
+    // Each is asked to tidy up what it looks after.
+    let own: Option<base.Id<base.of.Mission>> = if call.by is .MissionMate { mission, .. } { .Some(mission) } else { .None }
+    if page.tidy.find({ tidy => tidy.mission == own }) is .Some(tidy) {
+        info.tidy = .Some(tidy.words(call.fence, call.now))
+        words.push("\n\n${tidy.words(call.fence, call.now)}")
+    }
+    said(words, info)?
+}
+
+@derive(std.Json) struct DeletedInfo { id: str, deleted: Vec<str>, kept: Vec<str>, remaining: u64 }
+
+/// One change for each, so that one that has to stay keeps none of the others.
+fn canvas_delete(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.canvas_board()?.board
+    let with_favorite: bool = call.flag("include_favorites")? ?? false
+    let ids: Vec<base.TextId<base.of.Canvas>> = []
+    let named: Vec<str> = if call.words("id")? is .Some(one) { [one] } else { [] }
+    for one in call.texts("ids")? ?? [] { named.push(one.clone()) }
+    for text in named {
+        let id: base.TextId<base.of.Canvas> = canvas_named(text)
+        if !id.text.is_empty() && !ids.contains(id) { ids.push(id) }
+    }
+    if ids.is_empty() { fail refused("Pass `id`, or `ids` for several (see clawban_canvas_list).") }
+    let (gone, titles, kept): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for id in ids {
+        let .Some(canvas) = canvas_of(board, id) else { kept.push("${id.text}: no such canvas"); continue }
+        let why: Option<data.Refused> = try { let _ = call.act("delete-${id.text}", .Canvas(.Delete { board: board.id, canvas: id.clone(), with_favorite }))?; .None } catch {
+            data.Refused { why, quoted, may_have_happened } => .Some(data.Refused { why, quoted, may_have_happened }), data.Gone { may_have_acted } => fail data.Gone { may_have_acted: may_have_acted || !gone.is_empty() }
+        }
+        if why is .Some(no) { kept.push("\"${canvas.title}\" (${id.text}): ${call.in_words(no)}") } else { gone.push(id.text.clone()); titles.push(canvas.title.clone()) }
+    }
+    if gone.is_empty() { fail refused("Deleted nothing. ${std.text.join(kept, "; ")}") }
+    let remaining: u64 = board.canvases.len() - gone.len()
+    let words: str = if titles.len() == 1 { "Deleted canvas ${quoted(titles)}." } else { "Deleted ${titles.len()} canvases: ${quoted(titles)}." }
+    words.push(" \"${board.name}\" has $remaining canvas${if remaining == 1 { "" } else { "es" }} left.")
+    if !kept.is_empty() { words.push("\nKept:\n- ${std.text.join(kept, "\n- ")}") }
+    said(words, DeletedInfo { id: gone[0].clone(), deleted: gone, kept, remaining })?
+}
+
+/// Why something was refused, where that is only a part of the answer.
+fn Call.in_words(call: Call, no: data.Refused) -> str { if no.quoted.is_empty() { no.to_agent() } else { "${no.to_agent()} ${call.fence.inline(no.quoted)}" } }
+
+@derive(std.Json) struct LinksInfo { board: str, canvases: Vec<LinkedInfo>, how_to_use: str }
+
+fn linked_info(board: data.Board) -> Vec<LinkedInfo> {
+    [LinkedInfo { id: page.value.id.text.clone(), title: page.value.title.clone(), link: page.value.address() } for page in board.linked_canvases]
+}
+
+/// Words, with the pages the board is linked to now below them.
+priv fn with_links(words: str, board: data.Board) -> Said fails { data.Refused } { said(words, LinksInfo { board: board.name.clone(), canvases: linked_info(board), how_to_use: data.LINKED_CANVAS_USE })? }
+
+fn get_canvases(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.board_or_own()?.board
+    let count: u64 = board.linked_canvases.len()
+    with_links(if count == 0 { "No canvas is linked to \"${board.name}\" yet. Link one with clawban_link_canvas." } else { "$count canvas(es) linked to \"${board.name}\"." }, board)?
+}
+
+fn link_canvas(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let id: base.Id<base.of.Board> = call.board_or_own()?.board.id
+    let canvas: base.TextId<base.of.Canvas> = data.LinkedCanvas.id_in(call.or_blank("canvas")?) ?? { fail refused("`canvas` must be a Studio canvas link (https://studio.vitalize.build/c/<id>) or a canvas id.") }
+    let _ = call.act("link", .Canvas(.Link { board: id, canvas: canvas.clone(), title: call.text("title")? }))?
+    let board: data.Board = board_page(id)?.board
+    let title: str = if linked_info(board).find({ page => page.id == canvas.text }) is .Some(page) { page.title.clone() } else { canvas.text.clone() }
+    with_links("Linked canvas \"$title\" to \"${board.name}\". ${open_in_clawban(board_link(id))}", board)?
+}
+
+fn unlink_canvas(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.board_or_own()?.board
+    let canvas: Option<base.TextId<base.of.Canvas>> = data.LinkedCanvas.id_in(call.or_blank("canvas")?)
+    let .Some(id) = canvas else { fail not_linked(board) }
+    if !board.linked_canvases.any({ page => page.value.id == id }) { fail not_linked(board) }
+    let _ = call.act("unlink", .Canvas(.Unlink { board: board.id, canvas: id }))?
+    with_links("Unlinked the canvas from \"${board.name}\".", board_page(board.id)?.board)?
+}
+
+priv fn not_linked(board: data.Board) -> data.Refused { refused("That canvas isn't linked to \"${board.name}\" (see clawban_get_canvases).") }

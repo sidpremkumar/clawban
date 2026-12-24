@@ -1,0 +1,240 @@
+/// A whole message laid out: each block of its Markdown with its place and look.
+///
+/// Copying takes `Laid.text`, so what stands between two blocks there is what someone pasting expects: a new line, a space
+/// after a list's mark, a tab between a table's cells.
+namespace kit.text
+
+/// Between two blocks, and between the parts of one.
+priv const GAP: f32 = 10.0
+priv const INNER: f32 = 6.0
+priv const INDENT: f32 = 16.0
+/// Inside a table's cells: sideways, and above and below.
+priv const CELL_X: f32 = 7.0
+priv const CELL_Y: f32 = 4.0
+/// The narrowest a column gets before the table scrolls, and the widest in one that does.
+priv const NARROW: f32 = 64.0
+priv const WIDE: f32 = 240.0
+/// Code has this much room to its left and right.
+priv const CODE_X: f32 = 10.0
+/// And this much below.
+priv const CODE_BELOW: f32 = 8.0
+/// Wider than any line of code: Blood's NoWrap still breaks a line at a space where the width ends.
+priv const ENDLESS: f32 = 1.0e6
+
+pub fn lay_message(blocks: [Block], width: f32, zoom: f32, index: LinkIndex, measure: |str, ui.Font| -> f32) -> Laid {
+    let l = Laid {}
+    for block in blocks {
+        let first = l.h == 0.0
+        let y = if first { 0.0 } else { l.h + GAP }
+        match block {
+            .Paragraph { text } => l.flow(text, Spot { y, width }, zoom, "\n", index, measure)
+            .Picture { media } => l.media(media, Spot { y, width }, zoom, "\n", measure)
+            .Heading { level, text } => {
+                let rank: Rank = if level == 1 { .H1 } else { if level == 2 { .H2 } else { if level == 3 { .H3 } else { .H4 } } }
+                let above: f32 = if first { 0.0 } else { if level <= 2 { 6.0 } else { 3.0 } }
+                l.flow(text, Spot { rank, y: y + above, width }, zoom, "\n", index, measure)
+            }
+            .List { items } => l.list(items, y, width, zoom, index, measure)
+            .Code { language, code } => l.code(language, code, y, width, zoom, measure)
+            .Quote { text } => {
+                l.flow(text, Spot { x: 12.0, y, width: width - 12.0, tone: .TextDim }, zoom, "\n", index, measure)
+                l.shapes.push(Shape { at: ui.Rect.new(0.0, y, 2.5, l.h - y), fill: .Some(.Accent), radius: 1.25 })
+            }
+            .Rows { table } => l.table(table, y, width, zoom, index, measure)
+            .Rule => {
+                l.shapes.push(Shape { at: ui.Rect.new(0.0, y + 3.0, width, 1.0), fill: .Some(.HairlineStrong) })
+                l.h = y + 7.0
+            }
+        }
+    }
+    l
+}
+
+/// Inline Markdown with its pictures and videos under each other.
+priv fn Laid.flow(mut l: Laid, source: str, spot: Spot, zoom: f32, gap: str, index: LinkIndex, measure: |str, ui.Font| -> f32) {
+    let y = spot.y
+    let between = gap.clone()
+    for part in split_media(source) {
+        match part {
+            .Words(text) => l.words(Inline.parse(text, index), Spot { y, ..spot }, zoom, between, measure)
+            .Shown(media) => l.media(media, Spot { y, ..spot }, zoom, between, measure)
+        }
+        y = l.h + INNER
+        between = "\n"
+    }
+}
+
+priv fn Laid.words(mut l: Laid, inline: Inline, spot: Spot, zoom: f32, gap: str, measure: |str, ui.Font| -> f32) {
+    let before = l.links.len().to_u32()
+    for url in inline.links {
+        // A path to a picture or a video is decoded here, as `media` has it. So nobody decodes one twice.
+        let file = if url.starts_with("/") || url.starts_with("~/") { media_at(url, "") } else { Option<Media>.None }
+        l.links.push(if move file is .Some(m) { m.at.clone() } else { url.clone() })
+    }
+    let spans = [Span { text: s.text.clone(), marks: Marks { link: if s.marks.link > 0 { s.marks.link + before } else { 0 }, ..s.marks } } for s in inline.spans]
+    l.add(part_emoji(spans), spot, zoom, gap, measure)
+}
+
+/// A picture or a video is a link with its name, until the chat's own step draws them.
+priv fn Laid.media(mut l: Laid, m: Media, spot: Spot, zoom: f32, gap: str, measure: |str, ui.Font| -> f32) {
+    l.links.push(m.at.clone())
+    l.add([Span { text: m.title(), marks: Marks { link: l.links.len().to_u32() } }], spot, zoom, gap, measure)
+}
+
+priv fn Laid.list(mut l: Laid, items: [Item], top: f32, width: f32, zoom: f32, index: LinkIndex, measure: |str, ui.Font| -> f32) {
+    let y = top
+    for item in items {
+        let x = item.level.to_f32() * INDENT
+        let slot: f32 = (if item.number is .Some(_) { 20.0 } else { 12.0 }) * zoom
+        let mark = if item.number is .Some(n) { "$n." } else { match item.level % 3 { 0 => "•", 1 => "◦", _ => "▪" } }
+        let align: Align = if item.number is .Some(_) { .Trailing } else { .Center }
+        // A number wider than its slot takes more, rather than breaking.
+        let wide = std.num.max(slot, measure(mark, font(.Body, Marks {}, zoom)).ceil() + 1.0)
+        l.add([Span { text: mark }], Spot { x, y, width: wide, tone: .TextDim, align }, zoom, "\n", measure)
+        let from = x + wide + INNER
+        l.flow(item.text, Spot { x: from, y, width: std.num.max(width - from, NARROW) }, zoom, " ", index, measure)
+        y = l.h + 4.0
+    }
+}
+
+/// Code scrolls sideways instead of wrapping.
+priv fn Laid.code(mut l: Laid, language: str, code: str, y: f32, width: f32, zoom: f32, measure: |str, ui.Font| -> f32) {
+    let pane = l.panes.len().to_u32() + 1
+    let above: f32 = if language.is_empty() { 8.0 } else { 10.0 + (14.0 * zoom).ceil() }
+    let first = l.lines.len()
+    let from = if l.text.is_empty() { 0 } else { l.text.len() + 1 }
+    l.panes.push(Pane { at: ui.Rect.new(0.0, y, width, 0.0), wide: 0.0, language: language.clone() })
+    l.h = y
+    l.add([Span { text: code.clone() }], Spot { rank: .Code, x: CODE_X, y: y + above, width: ENDLESS, pane }, zoom, "\n", measure)
+    l.h = std.num.max(l.h, y + above + line_height(.Code, zoom)) + CODE_BELOW
+    let wide = l.widest(first)
+    let at = ui.Rect.new(0.0, y, width, l.h - y)
+    let p = pane.to_u64() - 1
+    l.panes[p].at = at
+    l.panes[p].wide = wide + CODE_X * 2.0
+    l.panes[p].code = .Some(Reach { from, to: l.text.len() })
+    l.shapes.push(Shape { at, fill: .Some(.CodeBackground), border: .Some(.HairlineStrong), radius: kit.RADIUS_MD })
+}
+
+/// Goes on with the code block at the end: `more` takes the place of its last line, which is `tail` bytes long. Only that is laid
+/// out, so a line costs the same however long the code is. False, with nothing changed, when that line isn't one after the first.
+pub fn Laid.more_code(mut l: Laid, tail: u64, more: str, zoom: f32, measure: |str, ui.Font| -> f32) -> bool {
+    let (lines, panes, shapes) = (l.lines.len(), l.panes.len(), l.shapes.len())
+    if lines == 0 || panes == 0 || shapes == 0 { return false }
+    let last = l.lines[lines - 1]
+    let .Some(code) = l.panes[panes - 1].code else { return false }
+    let begins = last.from.to_u64()
+    if last.pane.to_u64() != panes || begins <= code.from || l.text.len() - begins != tail { return false }
+    l.text = l.text[..begins - 1].clone()
+    l.pieces.truncate(last.first.to_u64())
+    l.lines.truncate(lines - 1)
+    l.h = last.y
+    l.add([Span { text: more.clone() }], Spot { rank: .Code, x: last.x, y: last.y, width: ENDLESS, pane: last.pane }, zoom, "\n", measure)
+    l.h += CODE_BELOW
+    let wide = std.num.max(l.panes[panes - 1].wide, l.widest(lines - 1) + CODE_X * 2.0)
+    let at = l.panes[panes - 1].at
+    at.h = l.h - at.y
+    l.panes[panes - 1].at = at
+    l.panes[panes - 1].wide = wide
+    l.panes[panes - 1].code = .Some(Reach { from: code.from, to: l.text.len() })
+    l.shapes[shapes - 1].at = at
+    true
+}
+
+/// Where the longest of the lines from `first` on ends.
+priv fn Laid.widest(l: Laid, first: u64) -> f32 {
+    let wide: f32 = 0.0
+    for line in l.lines[first..] {
+        if line.last > line.first { wide = std.num.max(wide, l.pieces[line.last.to_u64() - 1].x + l.pieces[line.last.to_u64() - 1].w) }
+    }
+    wide
+}
+
+/// A table wraps its cells to fit, and scrolls sideways only when even narrow columns don't.
+priv fn Laid.table(mut l: Laid, t: Table, top: f32, width: f32, zoom: f32, index: LinkIndex, measure: |str, ui.Font| -> f32) {
+    let ideal: Vec<f32> = [0.0 for _ in t.header]
+    for r in 0..=t.rows.len() {
+        let rank: Rank = if r == 0 { .Head } else { .Cell }
+        let cells: [str] = if r == 0 { t.header } else { t.rows[r - 1] }
+        for c in 0..cells.len() { ideal[c] = std.num.max(ideal[c], cell_width(cells[c], rank, zoom, index, measure)) }
+    }
+    let room = width - 2.0
+    let least: f32 = 0.0
+    for w in ideal { least += std.num.min(w, NARROW) }
+    let widths = if least > room { [std.num.min(w, WIDE) for w in ideal] } else { column_widths(ideal, room, NARROW) }
+    let all: f32 = 0.0
+    for w in widths { all += w }
+    let pane: u32 = l.panes.len().to_u32() + 1
+    l.panes.push(Pane { at: ui.Rect.new(0.0, top, std.num.min(all, width), 0.0), wide: all })
+    let head = l.shapes.len()
+    l.shapes.push(Shape { at: ui.Rect.new(0.0, top, all, 0.0), fill: .Some(.Hairline), pane })
+    let y = top
+    for r in 0..=t.rows.len() {
+        let rank: Rank = if r == 0 { .Head } else { .Cell }
+        let cells: [str] = if r == 0 { t.header } else { t.rows[r - 1] }
+        let bottom = y + line_height(rank, zoom) + CELL_Y * 2.0
+        let x: f32 = 0.0
+        for c in 0..cells.len() {
+            let spot = Spot { rank, x: x + CELL_X, y: y + CELL_Y, width: widths[c] - CELL_X * 2.0, align: t.aligns[c], pane }
+            l.h = y
+            l.flow(cells[c], spot, zoom, if c == 0 { "\n" } else { "\t" }, index, measure)
+            bottom = std.num.max(bottom, l.h + CELL_Y)
+            x += widths[c]
+        }
+        if r > 0 { l.shapes.push(Shape { at: ui.Rect.new(0.0, y, all, 1.0), fill: .Some(if r == 1 { .HairlineStrong } else { .Hairline }), pane }) } else { l.shapes[head].at.h = bottom - y }
+        y = bottom
+    }
+    let x: f32 = 0.0
+    for w in widths[..widths.len() - 1] {
+        x += w
+        l.shapes.push(Shape { at: ui.Rect.new(x, top, 1.0, y - top), fill: .Some(.Hairline), pane })
+    }
+    l.panes[pane.to_u64() - 1].at.h = y - top
+    l.shapes.push(Shape { at: l.panes[pane.to_u64() - 1].at, border: .Some(.HairlineStrong), radius: kit.RADIUS_MD })
+    l.h = y
+}
+
+/// How wide a cell would be on one line, with its padding.
+priv fn cell_width(source: str, rank: Rank, zoom: f32, index: LinkIndex, measure: |str, ui.Font| -> f32) -> f32 {
+    let widest: f32 = 0.0
+    for part in split_media(source) {
+        let w: f32 = 0.0
+        match part {
+            .Words(text) => { for s in Inline.parse(text, index).spans { w += measure(s.text, font(rank, s.marks, zoom)) } }
+            .Shown(m) => { w = measure(m.title(), font(rank, Marks {}, zoom)) }
+        }
+        widest = std.num.max(widest, w)
+    }
+    widest.ceil() + 2.0 + CELL_X * 2.0
+}
+
+/// Scrolls the pane at a point sideways. False when there is none there or it all fits, so the chat scrolls instead.
+pub fn Laid.slide(mut l: Laid, x: f32, y: f32, dx: f32) -> bool {
+    for i in 0..l.panes.len() {
+        let p = l.panes[i].at
+        if x < p.x || x >= p.x + p.w || y < p.y || y >= p.y + p.h || l.panes[i].wide <= p.w { continue }
+        l.panes[i].shift = std.num.clamp(l.panes[i].shift + dx, 0.0, l.panes[i].wide - p.w)
+        return true
+    }
+    false
+}
+
+/// What link `link` says, counted from 1.
+pub fn Laid.link_words(l: Laid, link: u32) -> str {
+    let out = ""
+    for p in l.pieces { if p.marks.link == link { out.push(l.text[p.from.to_u64()..p.to.to_u64()]) } }
+    out
+}
+
+/// The link under a point, counted from 1; 0 is none.
+pub fn Laid.link_under(l: Laid, x: f32, y: f32) -> u32 { if l.link_box(x, y) is .Some((link, _)) { link } else { 0 } }
+
+/// The same link, and where the piece of it at that point is.
+pub fn Laid.link_box(l: Laid, x: f32, y: f32) -> Option<(u32, ui.Rect)> {
+    for line in l.lines {
+        if y < line.y || y >= line.y + line.h { continue }
+        let dx = x - line.x + l.shift(line.pane)
+        for p in l.pieces[line.first.to_u64()..line.last.to_u64()] { if p.marks.link > 0 && dx >= p.x && dx < p.x + p.w { return .Some((p.marks.link, ui.Rect.new(line.x + p.x - l.shift(line.pane), line.y, p.w, line.h))) } }
+    }
+    .None
+}

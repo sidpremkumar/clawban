@@ -1,0 +1,91 @@
+/// The pages of the rail, what stands under each section, and finding a section by words.
+namespace screens.settings
+
+pub struct Page { pub id: str, pub title: str, pub icon: str, pub says: str }
+
+pub fn pages() -> Vec<Page> {
+    let out: Vec<Page> = []
+    for (id, title, icon, says) in [
+        ("appearance", "Appearance", "paintpalette", "Themes, status colors, working borders, and appearance mode"),
+        ("integrations", "Integrations", "checklist", "Linear sign-in, API key, Grafana data sources, and Hex"),
+        ("links", "Links", "link", "Where pasted PRs, pull requests, and Linear tickets open"),
+        ("captain", "Captain & Daily", "text.bubble", "Standing captain instructions, mission stages, and daily Due Today boards"),
+        ("reviews", "Reviews", "arrow.triangle.pull", "Your own review buttons, review bots, and how PRs merge"),
+        ("t3", "T3 Code & Models", "terminal", "T3 Code CLI, thread control, and default thread models"),
+        ("rex", "Rex Runtime", "bolt.fill", "Local Rex terminal runtime, readiness checks, repos, and CLI defaults"),
+        ("mcp", "MCP", "server.rack", "Local MCP bridge registration for Claude Code, Codex, and other clients"),
+        ("notifications", "Notifications", "exclamationmark.circle.fill", "macOS alert permissions, test alerts, and waiting reminders"),
+        ("system", "App & Updates", "square.and.arrow.down", "Updates, beta channel, Getting Started tour, and diagnostics"),
+    ] { out.push(Page { id: id.clone(), title: title.clone(), icon: icon.clone(), says: says.clone() }) }
+    out
+}
+
+priv fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let low = text.lower()
+    let at: u64 = 0
+    while at < low.len() {
+        let end = low.skip_bytes(at, { b => b >= 128 || std.text.is_ascii_alnum(b) })
+        if end > at { out.push(low[at..end].clone()) }
+        at = end + 1
+    }
+    out
+}
+
+/// The sections that have every word of `query`, those with it in their title first. The names of their settings count too.
+pub fn found(all: Vec<tables.Section>, query: str) -> Vec<tables.Section> {
+    let words = words_of(query)
+    let scored: Vec<(u32, tables.Section)> = []
+    if words.len() == 0 { return [] }
+    let settings = tables.settings()
+    for s in all {
+        let title = s.title.lower()
+        let rest = "${s.blurb} ${s.words}"
+        for one in settings { if one.section == s.id { rest.push(" ${one.title}") } }
+        rest = rest.lower()
+        let score: u32 = 0
+        let has_all = true
+        for w in words { if title.contains(w) { score += 3 } else if rest.contains(w) { score += 1 } else { has_all = false } }
+        if has_all { scored.push((score, s.clone())) }
+    }
+    let out: Vec<tables.Section> = []
+    // As many points as the words can have, going down, so that equal ones stay in the window's order.
+    for less in 0..words.len().to_u32() * 3 { for (score, s) in scored { if score == words.len().to_u32() * 3 - less { out.push(s.clone()) } } }
+    out
+}
+
+/// What a user should know of a section's rows.
+fn Screen.note(s: Screen, section: str) -> str {
+    match section {
+        "links" => {
+            let pulls = if s.value("links.pullRequests") == "\"custom\"" { "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link." }
+                else { "Review and Open use the pull request app above. Right-click a PR for \"Open on GitHub\"." }
+            let linear = if s.value("links.linear") == "\"donzo\"" { "Tickets Donzo tracks open as that task; anything else opens in the Linear app if installed, otherwise the browser." }
+                else { "Linear tickets, projects and PR reviews open in the Linear desktop app when installed, falling back to the browser." }
+            "⌘V or ⌘N with a GitHub PR link a session already has opens that session: its chat in Clawban, or its thread in T3 Code (Rex for Rex agents). Any other PR link goes to ⌘K.\n$pulls\n$linear"
+        }
+        "captainInstructions" => "Standing instructions every board's captain follows, e.g. \"Once an agent is done and has a PR, make sure it is green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. The captain re-reads them with every status check."
+        "missions" => "How many of a mission's stages can build at the same time, each in its own worktree. Stages only run together when the plan says they write different files. Applies to the next stage that starts."
+        "dueToday" => {
+            let workspace = if s.value("rex.enabled") == "true" { "It inherits the agent workspace" } else { "It takes the T3 project" }
+            "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as tickets come due. The instructions tell its captain how to triage and run the day. $workspace of your last Due Today board (or your Misc board) so the captain can start."
+        }
+        "gettingStarted" => "The tour explains boards, the captain, the minion and missions. It only opens by itself the first time."
+        "diagnostics" => "Times board switches and the captain panel. Written to logs/perf.log in Clawban's data folder: timings and card counts only, no card text."
+        "linear" => "Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. The sign-in is used over an API key when both are set. Both are saved on this Mac in a file only you can read, so updates keep them."
+        "grafana" => "A data source for the canvases the captain and mates draw: they can chart Prometheus and ClickHouse queries live. Create a service account with the Viewer role in Grafana → Administration → Service accounts and paste its token. It is saved on this Mac in a file only you can read; neither the captain nor the mates ever see it, they only name queries Clawban runs. Logs and SQL databases are not queryable."
+        "hex" => "Hex is an app of its own that writes down what you say and your meetings, on this Mac (anoma.ly/hex). With its MCP server your coding agents can read the transcripts of your meetings. Only a button here adds it, to the files named beside it, or takes it out. Turning Hex off here leaves it in those files."
+        "t3" => "Thread control lets Clawban settle T3 Code's threads. It uses a session of T3 Code's that can only read and operate threads. Disconnect forgets it here; revoke it in T3 Code or with `t3 auth session revoke`."
+        "rex" => if s.is_on(REX) { "The CLIs above are for boards that leave a role on Use Settings. Each board can choose its own in Board Settings." }
+            else { "Runs agents in Rex's terminal panes on this Mac, with Claude Code, Codex or Antigravity. Off unless you turn it on; boards on T3 Code stay as they are." }
+        "mcp" => "Lets agents in T3 Code, Claude Code or Codex create boards, add cards, start agents and report progress. The button adds Clawban's tools to that command line's own settings."
+        "models" => "For threads Clawban starts from now on; running threads keep their model. Automatic uses the T3 project's default model, then the model last used in that project. A board can have its own models in Board Settings."
+        "appearance" => "Sync with T3 Code follows your active T3 theme, light/dark appearance, split light/dark halves, and custom themes in ~/.t3/userdata/themes."
+        "notifications" => match s.around.alerts {
+            .Off => "macOS has notifications off for Clawban, so you won't hear when an agent needs input. Turn on Allow Notifications for Clawban in System Settings → Notifications."
+            .NotAsked => "Clawban hasn't been allowed to notify yet. Request permission to hear when an agent needs input."
+            _ => "Clawban notifies when an agent needs input and when a PR is green and ready for review. Your captain and mates can also notify you with a question. Reinstalling the app can reset this permission."
+        }
+        _ => ""
+    }
+}

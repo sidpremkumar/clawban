@@ -1,0 +1,370 @@
+/// Commands from end to end: who may give them, what they change, who is told, and that a refusal changes nothing.
+namespace missions
+
+priv fn asking(text: str) -> data.MissionCommand {
+    .Ask { mission: mission_id(), question: data.QuestionDraft { options: ["Last write", " ", "Ask", "Merge", "Other", "Fifth"], question: text.clone() } }
+}
+priv fn editing(edits: Vec<data.MissionEdit>) -> data.MissionCommand { .Edit { mission: mission_id(), edits: edits.clone() } }
+priv fn show(mission: Option<base.Id<base.of.Mission>>) -> data.MissionCommand { .ShowLive { board: board_id(), mission } }
+
+test "a mission is proposed once, and only so many at a time" {
+    let w: World = World.new()?
+    let propose: data.MissionCommand = .Propose { board: board_id(), goal: " Hikers find water near a trail on the map ", title: .None, autonomy: .Some(.RunToEnd), milestone: .Some(" ") }
+    assert w.does(.Agent, propose) == ""
+    let made: Vec<data.Place> = w.last.answer.made.clone()
+    let all: Vec<json.Kept<data.Mission>> = w.boards.missions.values_view()[0].clone()
+    assert all.len() == 2 && all[1].value.phase == .Proposed && all[1].value.title == "Hikers find water near a trail"
+    assert all[1].value.autonomy == .RunToEnd && all[1].value.milestone.is_none()
+    assert w.does(.Agent, .Propose { board: board_id(), goal: "hikers find WATER near a trail on the map!", title: .None, autonomy: .None, milestone: .None }) == ""
+    assert w.last.answer.made == made && w.boards.missions.values_view()[0].len() == 2
+    assert w.does(.Agent, .Propose { board: board_id(), goal: "  ", title: .None, autonomy: .None, milestone: .None }).starts_with("Missing `goal`")
+    for i in 0..6u64 { assert w.does(.Agent, .Propose { board: board_id(), goal: "Goal $i", title: .None, autonomy: .None, milestone: .None }) == "" }
+    assert w.does(.Agent, .Propose { board: board_id(), goal: "One more", title: .None, autonomy: .None, milestone: .None }).contains("already has 8 open missions")
+    assert w.does(.Agent, .Propose { board: nil<base.of.Board>(), goal: "Elsewhere", title: .None, autonomy: .None, milestone: .None }).contains("board no longer exists")
+}
+
+test "what the user alone decides, and whose word may pass on their Answer or Continue" {
+    let id: base.Id<base.of.Mission> = mission_id()
+    for by in [data.Caller.Agent, .Captain { board: board_id() }, mate(), .Minion { board: board_id() }, .CardAgent { board: board_id(), card: nil<base.of.Card>() }, .Clawban] {
+        for what in [
+            data.MissionCommand.Plan { mission: id, autonomy: .RunToEnd }, .Approve { mission: id, plan_revision: .Some(1), skip_review: true }, .SendBack { mission: id, plan_revision: .Some(1), note: .None }
+            .ResolveAmendment { mission: id, seq: 1, approved: true }, .Rerun { mission: id }, .FinishAnyway { mission: id }
+            .Cancel { mission: id, delete_unstarted: false }, .SyncToLinear { mission: id, on: true }
+        ] {
+            let w: World = World.new()?
+            assert w.does(by, what).starts_with("Only the user decides that")
+        }
+    }
+
+    // These two may be passed on, by the board's captain and the mission's own mate.
+    let refused: Vec<data.Caller> = [
+        .Minion { board: board_id() }, .CardAgent { board: board_id(), card: nil<base.of.Card>() }, .Agent, .MissionMate { board: board_id(), mission: nil<base.of.Mission>() }
+        .Captain { board: nil<base.of.Board>() }, .Clawban
+    ]
+    let passing: Vec<data.Caller> = [.User, .Captain { board: board_id() }, mate()]
+    for goes_on in [false, true] {
+        // One mission waits for an answer, the other for a Continue.
+        let w: World = World.building(numbered(2), .PauseEachStage, [])?
+        w.pr(0, .Open)
+        let _ = w.looks()
+        let question: base.Id<base.of.Question> = nil<base.of.Question>()
+        let what: data.MissionCommand = if goes_on { .Continue { mission: mission_id(), stage: .None } } else { .Answer { mission: mission_id(), question, answer: "Merge" } }
+        if !goes_on {
+            let m: data.Mission = w.m()
+            m.questions.push(json.keep(data.Question { id: question, question: "Which edit wins?" }))
+            w.set(m)
+        }
+        for by in refused { assert w.does(by, what).starts_with("Only the") }
+        for by in passing {
+            let again: World = w.clone()
+            assert again.does(by, what) == "" && again.m() != w.m()
+            // The record says whose word it was, by who asked.
+            let whose: data.AnswerVoice = match by { .User => .User, .Captain { .. } => .Captain, _ => .Mate }
+            if goes_on { assert again.m().stages[1].value.continued_by == .Some(whose) && again.m().stages[0].value.continued_by.is_none() }
+            else { assert again.m().decisions[1].value.answered_by == .Some(whose) && again.m().decisions[0].value.answered_by.is_none() }
+        }
+    }
+}
+
+test "several things in one command happen all or not at all" {
+    let w: World = World.new()?
+    let first: data.Mission = w.m()
+    let notes: data.MissionCommand = .Edit { mission: mission_id(), edits: [.Notes("Cache done")] }
+    let ask: data.MissionCommand = .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Which edit wins?" } }
+    let ask_more: data.MissionCommand = .Ask { mission: mission_id(), question: data.QuestionDraft { question: "Keep how long?" } }
+    let cancel: data.MissionCommand = .Cancel { mission: mission_id(), delete_unstarted: false }
+    let refused: Vec<(data.MissionCommand, str)> = [
+        (cancel.clone(), "Only the user decides that"), (.Edit { mission: nil<base.of.Mission>(), edits: [.Notes("n")] }, "")
+        (.Continue { mission: mission_id(), stage: .None }, ""), (.Together([notes.clone()]), "A command that does several things")
+    ]
+    for (last, why) in refused {
+        let said: str = w.does(mate(), .Together([notes.clone(), ask.clone(), last.clone()]))
+        assert said != "" && said.starts_with(why) && w.m() == first
+        assert w.last.next.is_empty() && said != "A refusal changed the boards."
+    }
+    assert w.does(mate(), .Together([])).starts_with("There is nothing to do")
+    // The same words by an agent on a card are refused as they are alone.
+    assert w.does(.CardAgent { board: board_id(), card: nil<base.of.Card>() }, .Together([notes.clone()])).starts_with("Only the mission's own")
+
+    assert w.does(mate(), .Together([notes, ask, ask_more])) == ""
+    let m: data.Mission = w.m()
+    assert m.notes == .Some("Cache done") && m.questions.map({ q => q.value.question.clone() }) == ["Which edit wins?", "Keep how long?"]
+    assert m.questions[0].value.id != m.questions[1].value.id && w.last.next.len() == 2
+    assert w.does(.User, .Together([.Answer { mission: mission_id(), question: m.questions[0].value.id, answer: "Merge" }, cancel])) == ""
+    assert w.m().phase == .Cancelled && w.m().decisions.len() == 2
+}
+
+test "no agent takes a card out of an open mission, or puts it into one, by editing or adding the card" {
+    let w: World = World.new()?
+    let board: base.Id<base.of.Board> = board_id()
+    let card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 4, lo: 1 } }
+    let ways: Vec<Option<base.Id<base.of.Mission>>> = [.None, .Some(mission_id())]
+    for to in ways {
+        let edits: Vec<data.CardEdit> = [.Notes("n"), .Mission(to)]
+        let edit: data.CardCommand = .Edit { card, edits: edits.clone() }
+        let add: data.CardCommand = .Add { board, cards: [data.CardDraft { title: "t", column: .None, local_only: false, edits: edits.clone(), id: .None }] }
+        let part: data.CardCommand = .Together([.Edit { card, edits: [.Notes("n")] }, edit.clone()])
+        for what in [data.Command.Card(edit), .Card(add), .Card(part)] {
+            for by in [mate(), data.Caller.Agent, .Captain { board }, .Minion { board }, .CardAgent { board, card }] { assert w.leaves(by, what).starts_with("An agent puts cards into a mission") }
+            assert w.leaves(.User, what) == "" && w.leaves(.Clawban, what) == ""
+        }
+    }
+    assert w.leaves(mate(), .Card(.Edit { card, edits: [.Notes("n")] })) == ""
+}
+
+test "cards join and leave a mission, together with what else the call says or not at all" {
+    let w: World = World.building(numbered(2), .RunToEnd, [])?
+    let id: base.Id<base.of.Mission> = mission_id()
+    let loose: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 4, lo: 1 } }
+    let extra: data.Card = data.Card { id: loose, title: "Loose", mission_id: .None, ..w.boards.cards[0].value.clone() }
+    w.boards.cards.push(json.keep(extra))
+    let notes: data.MissionCommand = .Edit { mission: id, edits: [.Notes("Cache done")] }
+    let joins: data.MissionCommand = .Cards { mission: id, add: [loose], remove: [] }
+    assert w.does(mate(), .Together([notes.clone(), joins.clone()])) == "" && w.m().notes == .Some("Cache done")
+    assert w.last.next == [.Card(.Edit { card: loose, edits: [.Mission(.Some(id))] })]
+    // One that isn't in it stays as it is, and one of a frozen plan holds all back.
+    assert w.does(mate(), .Cards { mission: id, add: [], remove: [loose] }) == "" && w.last.next.is_empty()
+    let frozen: data.MissionCommand = .Cards { mission: id, add: [loose], remove: [w.card_id(1)] }
+    assert w.does(mate(), .Together([.Edit { mission: id, edits: [.Notes("Changed")] }, frozen.clone()])).starts_with("Cannot detach frozen stage card S2")
+    assert w.m().notes == .Some("Cache done") && w.does(.User, frozen) == "" && w.last.next.len() == 2
+    assert w.does(mate(), .Cards { mission: id, add: [nil<base.of.Card>()], remove: [] }).starts_with("That card isn't on the mission's board.")
+    // Only the user, the board's captain and the mission's own mate do this, and an agent leaves the user's own cards alone.
+    let strangers: Vec<data.Caller> = [
+        .Agent, .Minion { board: board_id() }, .CardAgent { board: board_id(), card: loose }, .Captain { board: nil<base.of.Board>() }
+        .MissionMate { board: board_id(), mission: nil<base.of.Mission>() }, .Clawban
+    ]
+    for by in strangers { assert w.does(by, joins).starts_with("Only the mission's own coordinator") }
+    let last: u64 = w.boards.cards.len() - 1
+    for (inside, what) in [(false, joins.clone()), (true, .Cards { mission: id, add: [], remove: [loose] })] {
+        let own: World = w.clone()
+        own.boards.cards[last].value.hands_off = .Some(true)
+        own.boards.cards[last].value.mission_id = if inside { .Some(id) } else { .None }
+        for by in [mate(), data.Caller.Captain { board: board_id() }] {
+            for asked in [what.clone(), .Together([notes.clone(), what.clone()])] { assert own.does(by, asked).starts_with("The user handles this card themselves") }
+        }
+        assert own.does(.User, what) == ""
+        own.boards.cards[last].value.hands_off = .None
+        assert own.does(mate(), what) == ""
+        own.boards.cards[last].value.board_id = nil<base.of.Board>()
+        assert own.does(mate(), what).starts_with("That card isn't on the mission's board.")
+    }
+    // A card is in one open mission at most.
+    let other: data.Mission = data.Mission { id: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 4, lo: 2 } }, title: "Search", ..w.m() }
+    w.boards.missions.with_value_mut(0) { mut all => all.push(json.keep(other.clone())) }
+    w.boards.cards[last].value.mission_id = .Some(other.id)
+    assert w.does(.Captain { board: board_id() }, joins).starts_with("That card belongs to another open mission")
+}
+
+test "the user starts planning, and the mission gets a mate" {
+    let w: World = World.new()?
+    let plan: data.MissionCommand = .Plan { mission: mission_id(), autonomy: .RunToEnd }
+    assert w.does(.User, plan).starts_with("This mission is in the Plan phase; this can't happen there. [Offline mode]")
+    w.phase(.Proposed)
+    assert w.does(.User, plan) == ""
+    assert w.m().phase == .Planning && w.m().autonomy == .RunToEnd && w.told() == "starts a mate\n"
+    assert w.boards.boards[0].value.live_mission_id == .Some(mission_id())
+}
+
+test "who may propose a mission on a board, and what no agent sends at all" {
+    let (id, board): (base.Id<base.of.Mission>, base.Id<base.of.Board>) = (mission_id(), board_id())
+    let callers: Vec<(data.Caller, bool)> = [
+        (.User, true), (.Agent, true), (.Captain { board }, true), (.Captain { board: nil<base.of.Board>() }, false), (mate(), false), (.Minion { board }, false)
+        (.CardAgent { board, card: nil<base.of.Card>() }, false), (.Clawban, false)
+    ]
+    for (by, may) in callers {
+        let w: World = World.new()?
+        let said: str = w.does(by, .Propose { board, goal: "Find water", title: .None, autonomy: .None, milestone: .None })
+        assert if may { said == "" } else { said.starts_with("Only the user") }
+        for what in [data.MissionCommand.ShowLive { board, mission: .Some(id) }, .RequestReview { mission: id }, .RequestChecks { mission: id, by: .Mate }] {
+            assert by == .User || w.does(by, what).starts_with("Only the user decides that")
+        }
+    }
+}
+
+test "the user says not now to a proposal" {
+    let w: World = World.new()?
+    w.phase(.Proposed)
+    assert w.does(.User, .Cancel { mission: mission_id(), delete_unstarted: false }) == ""
+    assert w.m().phase == .Cancelled && w.told().starts_with("captain: [Clawban] The user said not now to mission \"Offline mode\".")
+}
+
+test "questions are asked a few at a time, and only while there is something to decide" {
+    let w: World = World.new()?
+    w.phase(.Proposed)
+    assert w.does(mate(), asking("Which edit wins?")).contains("hasn't started planning")
+    w.phase(.Checks)
+    assert w.does(mate(), asking("Which edit wins?")).contains("in the Checks phase; decisions are asked while it's in Plan")
+    w.phase(.Planning)
+    assert w.does(mate(), asking(" Which edit\nwins? ")) == ""
+    assert w.told() == "user: Decision for \"Offline mode\": Which edit wins?\n"
+    assert w.m().questions[0].value.options == ["Last write", "Ask", "Merge", "Other"]
+    assert w.does(mate(), asking("which edit wins")) == "" && w.m().questions.len() == 1 && w.told() == ""
+    assert w.does(mate(), asking("Q2")) == "" && w.does(mate(), asking("Q3")) == ""
+    assert w.does(mate(), asking("Q4")).starts_with("3 decisions already wait on the user.")
+    assert w.does(mate(), asking(" ")).starts_with("Missing `question`.")
+}
+
+test "an answer becomes the next decision in the user's words" {
+    let w: World = World.new()?
+    let m: data.Mission = w.m()
+    let question: base.Id<base.of.Question> = base.Id<base.of.Question> { uuid: std.Uuid { hi: 1, lo: 1 } }
+    m.questions.push(json.keep(data.Question { id: question, question: "Which edit wins?" }))
+    w.set(m)
+    let answer: data.MissionCommand = .Answer { mission: mission_id(), question, answer: " Ask on conflict " }
+    assert w.does(.Agent, answer).starts_with("Only the user, or the coordinator they said it to")
+    assert w.does(.Minion { board: board_id() }, answer).starts_with("Only the mission's own coordinator")
+    assert w.does(.User, .Answer { mission: mission_id(), question, answer: " " }).contains("needs the user's answer")
+    assert w.does(.User, answer) == ""
+    assert w.m().questions.is_empty() && w.m().decisions[1].value.number == 2 && w.m().decisions[1].value.answer == "Ask on conflict"
+    assert w.told() == "captain: [Clawban] Decision D2 on mission \"Offline mode\" (the user's words): Which edit wins? -> Ask on conflict\n"
+    assert w.does(.User, answer).starts_with("That question isn't waiting any more.")
+}
+
+test "nobody but the user and this mission's own coordinators answers or continues, and while its plan waits only the user answers" {
+    let w: World = World.new()?
+    let question: base.Id<base.of.Question> = base.Id<base.of.Question> { uuid: std.Uuid { hi: 1, lo: 1 } }
+    let (other_board, other_mission): (base.Id<base.of.Board>, base.Id<base.of.Mission>) = (base.Id<base.of.Board> { uuid: std.Uuid { hi: 7, lo: 7 } }, base.Id<base.of.Mission> { uuid: std.Uuid { hi: 7, lo: 7 } })
+    let others: Vec<data.Caller> = [.Agent, .Minion { board: board_id() }, .Captain { board: other_board }, .MissionMate { board: board_id(), mission: other_mission }, .CardAgent { board: board_id(), card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 7, lo: 7 } } }, .Clawban]
+    let own: Vec<data.Caller> = [mate(), .Captain { board: board_id() }]
+    let answer: data.MissionCommand = .Answer { mission: mission_id(), question, answer: "Ask" }
+    for phase in [data.Phase.Planning, .Approve, .Build] {
+        let m: data.Mission = w.m()
+        m.phase = phase
+        m.questions = [json.keep(data.Question { id: question, question: "Which edit wins?" })]
+        w.set(m)
+        for by in others { for what in [answer.clone(), data.MissionCommand.Continue { mission: mission_id(), stage: .None }] {
+            assert w.does(by, what).starts_with("Only the ") && w.told() == "" && w.m() == m
+        } }
+        if phase == .Approve { for by in own { assert w.does(by, answer).contains("so only they answer now") && w.m() == m } }
+    }
+}
+
+test "a caller hears of its own step in the answer, and another by a message" {
+    let w: World = World.new()?
+    let m: data.Mission = w.m()
+    m.review_requested_at = .Some(data.LONG_AGO)
+    m.mate = .Some(json.keep(data.Coordinator { started_at: data.LONG_AGO, thread_id: base.TextId<base.of.Thread> { text: "t-mate" } }))
+    m.questions.push(json.keep(data.Question { id: nil<base.of.Question>(), question: "Which edit wins?" }))
+    w.set(m)
+    assert w.does(mate(), .Answer { mission: mission_id(), question: nil<base.of.Question>(), answer: "The last" }) == ""
+    assert w.told() == "" && w.last.answer.notes[0].starts_with("[Clawban] Decision D2")
+    w.phase(.Approve)
+    assert w.does(.User, .SendBack { mission: mission_id(), plan_revision: .None, note: .Some("Add an offline banner") }) == ""
+    assert w.m().phase == .Planning && w.m().review_requested_at.is_none()
+    assert w.told().starts_with("mate: [Clawban] The user wants to keep planning") && w.told().contains("They said: Add an offline banner Resubmit")
+    assert w.does(.User, .SendBack { mission: mission_id(), plan_revision: .None, note: .None }).contains("in the Plan phase")
+}
+
+test "the user's yes or no to the same plan or amendment counts once" {
+    let id: base.Id<base.of.Mission> = mission_id()
+    let plan: data.MissionCommand = .Approve { mission: id, plan_revision: .Some(1), skip_review: true }
+    let back: data.MissionCommand = .SendBack { mission: id, plan_revision: .Some(1), note: .None }
+    let amends: data.MissionCommand = .Amend { mission: id, amendment: data.AmendmentDraft { affected_stages: ["S1"], reason: "The build showed it", summary: "Names too" } }
+    let yes: data.MissionCommand = .ResolveAmendment { mission: id, seq: 1, approved: true }
+    let no: data.MissionCommand = .ResolveAmendment { mission: id, seq: 1, approved: false }
+    for (first, then) in [(plan.clone(), plan.clone()), (plan.clone(), back.clone()), (back.clone(), back), (yes.clone(), yes.clone()), (yes.clone(), no.clone()), (no.clone(), no.clone()), (no, yes)] {
+        let w: World = World.new()?
+        if first is .ResolveAmendment { .. } { w = World.building([staged(0, [], ["a/*"])], .RunToEnd, [criterion("AC-1", "S1")])?; assert w.does(mate(), amends) == "" }
+        else { assert w.does(mate(), submitting(numbered(2), [])) == "" }
+        assert w.does(.User, first) == ""
+        // `does` says so where a refusal changed anything, and nobody is told again.
+        let (was, told): (data.Mission, data.Outcome) = (w.m(), w.last.clone())
+        let why: str = w.does(.User, then)
+        assert why != "" && why != "A refusal changed the boards." && w.m() == was && w.last == told
+    }
+}
+
+test "a mission's own words change, or none of them" {
+    let w: World = World.new()?
+    assert w.does(mate(), editing([.Notes(" TRL-12 first "), .AgentDefaults(["50 trails", "Wi-Fi only"]), .Title(" "), .Goal("Trails open offline"), .BaseBranch(" feat/offline-trails ")])) == ""
+    let m: data.Mission = w.m()
+    assert m.notes == .Some("TRL-12 first") && m.agent_defaults == ["50 trails", "Wi-Fi only"] && m.title == "Offline mode" && m.goal == "Trails open offline"
+    assert m.base_branch == .Some("feat/offline-trails") && m.decisions.len() == 1
+    assert w.does(mate(), editing([.Title("New"), .BaseBranch("--upload-pack=x")])).contains("isn't a valid branch name for base_branch. [--upload-pack=x]")
+    assert w.does(mate(), editing([.BaseBranch(""), .Notes("")])) == "" && w.m().base_branch.is_none() && w.m().notes.is_none()
+}
+
+test "opening a mission's chat makes it the live one" {
+    let w: World = World.new()?
+    assert w.does(.User, show(.Some(mission_id()))) == ""
+    assert w.boards.boards[0].value.live_mission_id == .Some(mission_id())
+    assert w.told().starts_with("starts a mate\ncaptain: [Clawban] The user switched to mission \"Offline mode\" (phase: Plan). Goal: Saved trails work offline. Decisions so far: D1 When back online.")
+    assert w.does(.User, show(.Some(mission_id()))) == "" && w.told() == "starts a mate\n"
+    assert w.does(.User, show(.None)) == "" && w.boards.boards[0].value.live_mission_id == .Some(mission_id())
+    assert w.does(.User, show(.Some(nil<base.of.Mission>()))).starts_with("That mission no longer exists.")
+    for phase in [data.Phase.Proposed, .Done, .Cancelled] { w.phase(phase); assert w.does(.User, show(.Some(mission_id()))) == "" && w.told() == "" }
+}
+
+test "keys from a newer build stay through every step" {
+    let w: World = World.new()?
+    assert w.does(mate(), submitting(numbered(2), [])) == ""
+    assert w.boards.missions.values_view()[0][0].extras == [json.Extra { key: "fromTheFuture", raw: "{\"kept\":true}" }]
+}
+
+test "each phase takes only its own commands" {
+    let id: base.Id<base.of.Mission> = mission_id()
+    let cases: Vec<(data.Caller, data.MissionCommand, Vec<data.Phase>)> = [
+        (.User, .Plan { mission: id, autonomy: .RunToEnd }, [.Proposed]), (mate(), submitting(numbered(2), []), [.Planning, .Approve])
+        (.User, .Approve { mission: id, plan_revision: .None, skip_review: true }, [.Approve]), (.User, .SendBack { mission: id, plan_revision: .None, note: .None }, [.Approve])
+        (mate(), .Check { mission: id, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Fine" } }, [.Checks]), (.User, .Rerun { mission: id }, [.Checks])
+        (.User, .FinishAnyway { mission: id }, [.Checks]), (.User, .Cancel { mission: id, delete_unstarted: true }, [.Proposed, .Planning, .Approve, .Build, .Checks])
+    ]
+    for phase in [data.Phase.Proposed, .Planning, .Approve, .Build, .Checks, .Done, .Cancelled] {
+        for (by, what, takes) in cases {
+            let w: World = World.new()?
+            let m: data.Mission = w.m()
+            m.phase = phase
+            m.stages = numbered(2).map { s => json.keep(stage_of(s)) }
+            m.check_requested_at = .Some(LATER)
+            w.set(m)
+            assert (w.does(by, what) == "") == takes.contains(phase)
+        }
+    }
+}
+
+/// A mission without what an agent may still change while its plan waits: its notes, its review and what the build missed.
+priv fn frozen(m: data.Mission) -> data.Mission {
+    data.Mission { escapes: [], notes: .None, review: .None, review_requested_at: .None, updated_at: LATER, ..m.clone() }
+}
+
+test "nothing an agent sends changes a plan that waits, but a new plan" {
+    let w: World = World.new()?
+    let id: base.Id<base.of.Mission> = mission_id()
+    assert w.does(mate(), submitting(numbered(2), [.Acceptance([criterion("AC-1", "S1")])])) == ""
+    w.gets_minion()
+    let m: data.Mission = w.m()
+    m.questions = [json.keep(data.Question { id: nil<base.of.Question>(), question: "Which edit wins?" })]
+    w.set(m)
+    let card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 4, lo: 1 } }
+    w.boards.cards.push(json.keep(data.Card { board_id: board_id(), column_id: nil<base.of.Column>(), created_at: LATER, id: card, sort_order: w.boards.boards[0].value.sort_order, title: "Loose", updated_at: LATER }))
+    let edits: Vec<data.MissionEdit> = [.Title("T"), .Goal("G"), .AgentDefaults(["50"]), .BaseBranch("feat/x"), .Scoping([]), .Acceptance([]), .Acceptance([criterion("AC-2", "S2")])]
+    let refused: Vec<data.MissionCommand> = [
+        .Answer { mission: id, question: nil<base.of.Question>(), answer: "The last" }, .Ask { mission: id, question: data.QuestionDraft { question: "Another?" } }
+        .Prove { mission: id, stage: .Some("S1"), card: .None, proof: "Saw it", head: .Some("abc1234567890"), meets: [data.PassingDraft { id: "AC-1", evidence: .Some("Saw it") }] }
+        .Amend { mission: id, amendment: data.AmendmentDraft { affected_stages: ["S1"], reason: "r", summary: "s" } }, .Continue { mission: id, stage: .None }
+        .Check { mission: id, check: data.CheckDraft { kind: .Bugs, passed: true, summary: "Fine" } }, .RequestChecks { mission: id, by: .Mate }, .RequestReview { mission: id }
+    ]
+    for change in edits { refused.push(.Edit { mission: id, edits: [change.clone()] }) }
+    let free: Vec<data.MissionCommand> = [.Edit { mission: id, edits: [.Notes("Changed")] }]
+    free.push(.Escaped { mission: id, escapes: [data.EscapeDraft { description: "Missed", kind: .Scope, stage_tag: "S1" }] })
+    free.push(.Review { mission: id, review: data.ReviewDraft { summary: "Fine", verdict: .Pass } })
+    free.push(.Cards { mission: id, add: [card], remove: [] })
+    let callers: Vec<data.Caller> = [
+        mate(), .Captain { board: board_id() }, .Agent, .Minion { board: board_id() }, .CardAgent { board: board_id(), card }, .MissionMate { board: board_id(), mission: nil<base.of.Mission>() }
+    ]
+    for (all, is_free) in [(refused.clone(), false), (free, true)] {
+        for what in all {
+            for by in callers {
+                for way in [what.clone(), .Together([.Edit { mission: id, edits: [.Notes("n")] }, what.clone()])] {
+                    let own: World = w.clone()
+                    let said: str = own.does(by, way)
+                    assert if by == mate() { (said == "") == is_free } else { is_free || said != "" }
+                    // `does` itself sees to it that a refusal changes nothing at all.
+                    assert frozen(own.m()) == frozen(w.m())
+                }
+            }
+        }
+    }
+    let own: World = w.clone()
+    assert own.does(.User, refused[0]) == "" && own.m().decisions.len() == 2
+}

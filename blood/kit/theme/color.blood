@@ -1,0 +1,105 @@
+/// A colour as themes write it: sRGB, each part from 0 to 1. `ui.Color` is linear and what drawing takes; mixing colours
+/// and working out their contrast belongs here, where the numbers are the Rust kit's.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub struct Srgb {
+    pub r: f64
+    pub g: f64
+    pub b: f64
+    pub a: f64 = 1.0
+}
+
+pub fn rgb(r: f64, g: f64, b: f64) -> Srgb { Srgb { r, g, b } }
+
+pub fn white(a: f64) -> Srgb { Srgb { r: 1.0, g: 1.0, b: 1.0, a } }
+
+pub fn black(a: f64) -> Srgb { Srgb { r: 0.0, g: 0.0, b: 0.0, a } }
+
+priv fn linear(part: f64) -> f64 {
+    if part <= 0.04045 { part / 12.92 } else { std.f64.pow((part + 0.055) / 1.055, 2.4) }
+}
+
+/// For drawing one without opacity. Blood would mix a see-through one too strongly: `Theme.laid` draws those.
+pub fn Srgb.color(c: Srgb) -> ui.Color {
+    ui.Color { r: linear(c.r).to_f32(), g: linear(c.g).to_f32(), b: linear(c.b).to_f32(), a: c.a.to_f32() }
+}
+
+/// As a style sheet writes it: `#FAB838`, and `rgba(255,255,255,0.07)` for one that lets something through. It is made of numbers alone.
+pub fn Srgb.css(c: Srgb) -> str {
+    let parts: Vec<u8> = [(clamp01(part) * 255.0 + 0.5).to_u8() for part in [c.r, c.g, c.b]]
+    let thousandths: u64 = (clamp01(c.a) * 1000.0 + 0.5).to_u64()
+    if thousandths == 1000 { return "#${std.text.ascii_upper_str(std.text.to_hex(parts))}" }
+    let part = if thousandths == 0 { "0" } else { "${thousandths.to_f64() / 1000.0}" }
+    "rgba(${parts[0]},${parts[1]},${parts[2]},$part)"
+}
+
+fn clamp01(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
+
+fn Srgb.faded(c: Srgb, by: f64) -> Srgb { Srgb { a: clamp01(c.a * by), ..c } }
+
+/// How `c` with its opacity looks over `ground`, mixed in sRGB.
+fn Srgb.seen_over(c: Srgb, ground: Srgb) -> Srgb { ground.blended(Srgb { a: 1.0, ..c }, c.a) }
+
+/// What to draw so that `c` looks over `ground` as if it were mixed in sRGB, though Blood mixes in linear light.
+/// Many colours do that, each with its own opacity. This one also changes from there to `other` as much as `c` mixed in
+/// sRGB does, or has the least opacity there is, which keeps it close over the grounds between.
+fn Srgb.over(c: Srgb, ground: Srgb, other: Srgb) -> ui.Color {
+    let (own, under) = (c.color(), ground.color())
+    if c.a <= 0.0 || c.a >= 1.0 { return own }
+    let want = c.seen_over(ground).color()
+    let least = std.num.max(needs(under.r, want.r), std.num.max(needs(under.g, want.g), needs(under.b, want.b)))
+    let far = other.luminance() - brightness(under)
+    let shows = if std.f64.abs(far) < 0.0001 { 1.0 } else { (c.seen_over(other).luminance() - brightness(want)) / far }
+    let a = std.num.clamp(1.0 - shows.to_f32(), least, 1.0)
+    if a <= 0.0 { return own }
+    ui.Color { r: part_of(under.r, want.r, a), g: part_of(under.g, want.g, a), b: part_of(under.b, want.b, a), a }
+}
+
+/// The least opacity that takes one part of a colour from `under` to `want`.
+priv fn needs(under: f32, want: f32) -> f32 {
+    if want > under { (want - under) / (1.0 - under) } else if want < under { (under - want) / under } else { 0.0 }
+}
+
+priv fn part_of(under: f32, want: f32, a: f32) -> f32 { std.num.clamp(under + (want - under) / a, 0.0, 1.0) }
+
+/// Mixes towards `other` by `t`: 0 is this colour, 1 the other.
+pub fn Srgb.blended(c: Srgb, other: Srgb, t: f64) -> Srgb {
+    let u: f64 = clamp01(t)
+    Srgb { r: c.r + (other.r - c.r) * u, g: c.g + (other.g - c.g) * u, b: c.b + (other.b - c.b) * u, a: c.a + (other.a - c.a) * u }
+}
+
+/// Straight-line distance, 0 to √3. Tells whether two surfaces look different.
+pub fn Srgb.distance(c: Srgb, other: Srgb) -> f64 {
+    let (r, g, b): (f64, f64, f64) = (c.r - other.r, c.g - other.g, c.b - other.b)
+    std.f64.sqrt(r * r + g * g + b * b)
+}
+
+/// WCAG 2.1's: 0 is black, 1 is white.
+pub fn Srgb.luminance(c: Srgb) -> f64 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+
+/// The same for a colour that is ready for drawing.
+fn brightness(c: ui.Color) -> f64 { 0.2126 * c.r.to_f64() + 0.7152 * c.g.to_f64() + 0.0722 * c.b.to_f64() }
+
+/// WCAG 2.1's, from 1 to 21. It looks past opacity.
+pub fn Srgb.contrast(c: Srgb, other: Srgb) -> f64 {
+    let (a, b): (f64, f64) = (c.luminance(), other.luminance())
+    (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05)
+}
+
+/// Moves towards `target` until the contrast on `background` reaches `ratio`.
+pub fn Srgb.ensuring_contrast(c: Srgb, background: Srgb, ratio: f64, target: Srgb) -> Srgb {
+    if c.contrast(background) >= ratio { return c }
+    let (low, high): (f64, f64) = (0.0, 1.0)
+    for _ in 0..14 {
+        let middle: f64 = (low + high) / 2.0
+        if c.blended(target, middle).contrast(background) >= ratio { high = middle } else { low = middle }
+    }
+    c.blended(target, high)
+}
+
+/// White or dark ink, whichever reads better on this colour.
+pub fn Srgb.foreground(c: Srgb) -> Srgb {
+    let dark: Srgb = rgb(0.08, 0.08, 0.10)
+    if white(1.0).contrast(c) >= dark.contrast(c) { white(1.0) } else { dark }
+}

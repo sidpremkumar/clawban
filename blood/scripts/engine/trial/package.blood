@@ -1,0 +1,22 @@
+/// Test only: the engine's program as the app starts it, with nothing outside. It never gets into the bundle.
+Package {
+    name: "engine.trial"
+    entry: "engine.trial.main"
+    deps: [
+        Dep { name: "base", source: .Path { path: "../../../base" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../../../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../../../data" }, caps: [] }
+        Dep { name: "outside", source: .Path { path: "../../../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "files", source: .Path { path: "../../../files" }, caps: [.Fs, .Random] }
+        Dep { name: "keys", source: .Path { path: "../../../keys" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "rex", source: .Path { path: "../../../rex" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "store", source: .Path { path: "../../../store" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "rules", source: .Path { path: "../../../rules" }, caps: [] }
+        Dep { name: "missions", source: .Path { path: "../../../missions" }, caps: [], allow_ffi: true }
+        Dep { name: "linear", source: .Path { path: "../../../linear" }, caps: [], allow_ffi: true }
+        Dep { name: "monitor", source: .Path { path: "../../../monitor" }, caps: [.Clock], allow_ffi: true }
+        Dep { name: "engine", source: .Path { path: "../../../engine" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+        Dep { name: "engine.main", source: .Path { path: "../../../engine/main" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["engine_*", "CC_SHA256"] }
+}

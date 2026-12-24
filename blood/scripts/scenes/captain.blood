@@ -1,0 +1,66 @@
+/// The captain's panel in the scene with everything: made-up pages for it, and what it wants done at once.
+namespace scenes
+
+/// The first board has a captain and a minion, whose chats the scene has. The second could have one, and the others have no project.
+fn Scenes.panel_page(s: Scenes) -> Option<data.BoardPage> {
+    let row = s.on_show()?
+    let (home, project) = (s.both.home == row.id, data.T3Workspace { project_id: base.TextId { text: "harbour" }, project_title: "harbour", workspace_root: "/src/harbour" })
+    let page = data.BoardPage { board: data.Board { created_at: NOW, id: row.id, name: row.name.clone(), sort_order: json.Order { value: 1.0 } } }
+    if home || row.id == id(2) { page.board.t3 = .Some(json.keep(project)) }
+    if home || s.both.crewed.contains(row.id) {
+        page.board.captain = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId { text: "captain" } }))
+        page.seats.push(data.SeatRow { seat: .Captain, status: .Some(.Idle) })
+        // The measured scene has one chat.
+        if s.picks {
+            page.board.minion = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId { text: "minion" } }))
+            page.seats.push(data.SeatRow { needs_user: home, seat: .Minion, status: .Some(.Running) })
+        }
+    }
+    if home && s.picks { page.stuck = [.Letter { id: "l1", seat: .Minion, parts: 2, tries: 5, why: "T3 Code didn't answer.", since: NOW }] }
+    .Some(page)
+}
+
+/// After each message: the page of the board on show, and what the panel wants. A captain it starts is there at once.
+fn Scenes.put_panel(mut s: Scenes) {
+    if !(s.scene is .Some(.Both)) { return }
+    for out in std.mem.replace(mut s.both.panel.outs, []) {
+        match out {
+            .Do { n, command } => {
+                let _ = s.both.panel.went(n, .Done)
+                if command is .Crew(.Start { board, seat: .Captain, .. }) { s.both.crewed.push(board) }
+            }
+            .Threads { board, .. } => s.both.panel.found(board, .Ok(few_threads()))
+            .Menu { which, x, y } => s.asks.push(.Menu { win: .Main, x, y, menu: s.both.panel.menu(which, { move what => Msg.Panel { what: move what } }) })
+            _ => {}
+        }
+    }
+    if s.panel_page() is .Some(page) { s.both.panel.show(page, s.both.crewed.len()) }
+    s.both.panel.now = NOW
+    s.both.panel.filled = if s.picks { [(base.TextId { text: "captain" }, data.Filled { tokens: 148_000, limit: 200_000, exact: false })] } else { [] }
+    s.both.panel.inbox = if s.both.shown == .Some(s.both.home) { 2 } else { 0 }
+    if s.chat.len() > 0 && s.both.panel.talk() is .Some(thread) { s.chat[0].now = if thread.text == "minion" && s.chat[0].talks.len() > 1 { 1 } else { 0 } }
+}
+
+/// What a captain can be picked from.
+priv fn few_threads() -> Vec<data.Thread> {
+    let names: [str; 3] = ["Paint the harbour gate", "Tide tables", "Repair the crane"]
+    [data.Thread { id: base.TextId { text: "t$i" }, runtime: .T3, status: if i == 0 { .Running } else { .Idle }, title: names[i].clone(), updated_at: .Some(base.Moment { ms: NOW.ms - i.to_i64() * 7_200_000 }) } for i in 0..3]
+}
+
+/// The room the chat has for its text.
+fn Scenes.chat_room(s: Scenes, window: f32) -> f32 { if s.scene is .Some(.Both) { std.num.max(s.both.panel.room_width(), screens.captain.LEAST) } else { window } }
+
+fn draw_panel(s: Scenes, mut v: ui.View<Msg>) { screens.captain.draw(mut v, "panel", s.both.panel, s.theme, { move what => Msg.Panel { what: move what } }, { mut _v => }) { mut v => draw_room(s, mut v) } }
+
+/// The chat goes on while another board shows, and its box is out of sight until it is drawn again.
+priv fn draw_room(s: Scenes, mut v: ui.View<Msg>) {
+    let t = s.theme
+    match s.both.panel.inside() {
+        .Talk(_) => {
+            if s.both.shown == .Some(s.both.home) && s.chat.len() > 0 { return v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(t, mut v, { mut _v, _item => }) }) }
+            kit.empty_state(mut v, "quiet", .Empty, "bubble.left", "No messages yet", "", t) { _ => }
+        }
+        .Inbox => kit.empty_state(mut v, "inbox", .Empty, "tray", "Inbox", "Another screen draws this.", t) { _ => }
+        _ => kit.empty_state(mut v, "canvas", .Empty, "rectangle.on.rectangle", "Canvas", "Another screen draws this.", t) { _ => }
+    }
+}

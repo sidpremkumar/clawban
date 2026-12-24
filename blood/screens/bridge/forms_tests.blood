@@ -1,0 +1,320 @@
+/// The forms of the Bridge worked with a pointer and a keyboard, without a window.
+namespace screens.bridge
+
+priv fn asks(request: str, kind: data.RequestKind, choices: Vec<str> = [], many: bool = false) -> data.Request {
+    data.Request { id: request.clone(), kind, many, text: "What the agent wants", choices: choices.map({ label => data.InboxOption { label: label.clone() } }) }
+}
+/// A card whose agent waits with these, and a card after it.
+priv fn waiting(requests: Vec<data.Request>, runtime: data.Runtime = .T3) -> Rig {
+    rig([
+        waits(1, true, 3, .Card { row: data.CardRow { runtime: .Some(runtime), says: .Some("It asks"), ..card(4, "Moor the ferry", .Answer) }, requests: requests.clone() })
+        waits(1, false, 30, .Card { row: card(5, "Light the lamps", .Failed), requests: [] })
+    ], 1000.0)
+}
+priv fn Rig.form(r: Rig, ask: str) -> ui.Id { r.a.s.form_id(r.a.s.picked, ask) }
+priv fn Rig.option(r: Rig, ask: str, at: u64) -> ui.Id { r.form(ask).child("option-$at").child("press") }
+priv fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+/// The commands it asked for since the last time. What it only says or shows is left out.
+priv fn Rig.sent(mut r: Rig) -> Vec<data.Command> {
+    let out: Vec<data.Command> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { command, .. } { out.push(command.clone()) } }
+    out
+}
+priv fn answer(request: str, picked: Vec<str>, text: Option<str> = .None) -> Vec<data.Command> {
+    [.Agent(.Answer { thread: base.TextId { text: "t-4" }, request: request.clone(), picked: picked.clone(), text: text.clone() })]
+}
+/// Whether it asked for that page.
+priv fn Rig.opened(r: Rig, page: str) -> bool { r.a.s.outs.view_of().any({ one => one is .Show(.Page { url }) && url == page }) }
+/// All it keeps or asks for, as somebody would find it in a log.
+priv fn Rig.kept(r: Rig) -> str { std.text.join([t.words.value.clone() for t in r.a.s.sent.typed], "|") }
+
+test "a decision is answered with an option or in own words, once, and a typed answer stays when it wasn't sent" {
+    let decides: fn(str) -> Vec<data.Command> = { words => [.Mission(.Answer { mission: id(20), question: id(21), answer: words.clone() })] }
+    let rows = one_of_each()
+    let why = "because ".repeat(40)
+    rows[1].what = .Question { mission: id(20), title: "Pond", question: data.Question { id: id(21), blocks: .Some("S3"), context: .Some(why.clone()), options: ["Two metres (Recommended)", "One"], question: "How deep?" }, waiting: 1 }
+    let r = rig(move rows, 1000.0)
+    r.key(.Down)
+    assert r.says().contains("Blocks S3") && r.says().contains("Two metres, recommended") && !r.says().contains(why.trim())
+    r.click(r.a.s.whole_id(r.a.s.picked).child("form").child("context").child("more").child("press"))
+    assert r.says().contains(why.trim()) && r.sent().is_empty()
+    r.key(.Escape)
+    r.key(.Enter)
+    r.key(.Enter)
+    assert r.focused().starts_with("Your answer") && r.sent().is_empty()
+    r.types(" Waist deep ")
+    // Another item in between takes nothing away.
+    r.key(.Escape)
+    r.key(.Down)
+    r.key(.Up)
+    r.key(.Enter, true)
+    r.key(.Enter, true)
+    assert r.sent() == decides("Waist deep")
+    assert r.a.s.went(1, .Refused(data.Refused { why: "Not now." })) && r.kept() == " Waist deep "
+    r.settle()
+    assert r.says().contains("Not now.")
+    r.click(r.option(id<base.of.Question>(21).text(), 0))
+    assert r.sent() == decides("Two metres (Recommended)")
+}
+
+priv fn stage(n: u64, title: str, after: Vec<str>) -> data.StageRow {
+    data.StageRow { after: after.clone(), stage: data.Stage { brief: "", id: id(70 + n), title: title.clone() }, tag: "S$n", unblocked: after.is_empty() }
+}
+
+test "a Continue lets go the stages on screen, once, and Return alone doesn't press it" {
+    let r = rig(one_of_each(), 1000.0)
+    for _ in 0..2 { r.key(.Down) }
+    r.key(.Enter)
+    assert r.focused().starts_with("Open Mission") && r.sent().is_empty()
+    // What each stage still waits for, once the page of missions is here.
+    let fence = data.Mission { created_at: base.Moment { ms: NOW }, goal: "", id: id(22), title: "Fence" }
+    assert r.a.s.reads().contains(.Missions(id(2)))
+    r.takes(.Missions(data.MissionsPage { missions: [data.MissionRow { done: 0, mission: fence, stages: [stage(1, "Posts", []), stage(2, "Rails", ["S1"]), stage(3, "Gate", [])] }] }))
+    assert r.says().contains("S2: Rails ?? starts once S1 is merged") && r.says().contains("S3: Gate") && !r.says().contains("S1: Posts")
+    r.click(r.button("go"))
+    r.key(.Enter, true)
+    assert r.sent() == [.Mission(.Continue { mission: id(22), stage: .Some("Wave 2 (S2, S3)") })] && wave_name(2, ["S3"]) == "S3"
+    assert r.a.s.went(1, .Gone(data.Gone { may_have_acted: false }))
+    r.settle()
+    assert r.says().contains("Clawban's engine didn't answer.")
+}
+
+test "only a press on what it offers answers an approval, once, and Return alone never does" {
+    let r = waiting([asks("a-1", .Approval, ["Approve", "Decline"])])
+    assert !r.says().contains("Your answer") && !r.says().contains("Answer it in")
+    for cmd in [false, false, true] { r.key(.Enter, cmd) }
+    assert r.focused().starts_with("Open in T3 Code") && r.sent().is_empty()
+    // Neither do words that were never asked for.
+    r.does({ mut s, mut cmds => s.on(.Form { key: s.picked.clone(), ask: "a-1", what: .Send }, mut cmds) })
+    assert r.sent().is_empty()
+    r.click(r.option("a-1", 0))
+    r.click(r.option("a-1", 1))
+    assert r.sent() == answer("a-1", ["Approve"])
+}
+
+test "an answer is for the request that was on screen, and for no other one" {
+    for (kind, what) in [(data.RequestKind.Approval, 0u64), (.Question, 0), (.Question, 1), (.Secret, 1)] {
+        let r = waiting([asks("a-1", kind, ["Yes", "No"])])
+        let key = r.a.s.picked.clone()
+        if kind != .Approval { r.key(.Enter); r.types("hunter2") }
+        let next = waiting([asks("a-2", kind, ["Yes", "No"])])
+        r.rows = next.rows.clone()
+        r.news()
+        // The press was on its way when the next one came.
+        r.does({ mut s, mut cmds => s.on(.Form { key: key.clone(), ask: "a-1", what: if what == 0 { .Pick { ix: 0 } } else { .Send } }, mut cmds) })
+        assert r.sent().is_empty() && r.says().contains("nothing was sent") && r.kept() == ""
+    }
+    // One that is gone by the time it arrives is refused, and that is shown.
+    let r = waiting([asks("a-1", .Approval, ["Yes", "No"])])
+    r.click(r.option("a-1", 0))
+    assert r.sent() == answer("a-1", ["Yes"]) && r.a.s.went(1, .Refused(data.Refused { why: "That request is gone." }))
+    r.settle()
+    assert r.says().contains("That request is gone.")
+    // What a refusal quotes stands behind it when there was no secret.
+    let open = waiting([asks("a-1", .Question, ["Yes"])])
+    open.click(open.option("a-1", 0))
+    assert open.a.s.outs.view_of().any({ one => one is .Do { secret: false, .. } }) && open.a.s.went(1, .Refused(data.Refused { why: "That can't be said:", quoted: "Yes, but" }))
+    open.settle()
+    assert open.says().contains("That can't be said: Yes, but")
+}
+
+test "a page an agent names is opened by a press, and only on the web" {
+    let good = "https://example.com/in"
+    for kind in [data.RequestKind.Link, .Approval, .Secret] {
+        let r = waiting([data.Request { url: .Some(good.clone()), ..asks("a-1", kind) }])
+        r.key(.Enter)
+        assert !r.opened(good)
+        r.click(r.button("page"))
+        assert r.opened(good)
+        for bad in ["file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "x-apple.systempreferences:", "https:///in", "https://example.com/a b", "/Applications", ""] {
+            let other = waiting([data.Request { url: .Some(bad.clone()), ..asks("a-1", kind) }])
+            assert !other.says().contains("Open Page")
+            // Nor when something asks for it all the same.
+            for place in [Place.Page { url: bad.clone() }, .Pull { url: bad.clone() }] { other.does({ mut s, mut cmds => s.on(.Show(place.clone()), mut cmds) }) }
+            assert !other.a.s.outs.view_of().any({ one => one is .Show(_) })
+        }
+    }
+}
+
+test "a secret goes out as it was typed and is in nothing that is kept, said or shown" {
+    let r = waiting([asks("a-1", .Secret)])
+    r.key(.Enter)
+    r.types(" hunter2 ")
+    assert !r.says().contains("hunter2")
+    r.key(.Enter)
+    // The window is told that there is one in it.
+    assert r.a.s.outs.view_of().any({ one => one is .Do { secret: true, .. } })
+    assert r.sent() == answer("a-1", [], .Some(" hunter2 ")) && r.kept() == ""
+    assert r.a.s.went(1, .Refused(data.Refused { why: "It couldn't be sent.", quoted: "hunter2" }))
+    assert !(r.a.s.outs.view_of().any({ one => one is .Say { text } && text.contains("hunter2") }))
+    r.settle()
+    assert r.says().contains("It couldn't be sent.") && !r.says().contains("hunter2") && !r.asked().contains("hunter2")
+    // Nor is it there once another item was looked at.
+    r.key(.Enter)
+    r.types("hunter2")
+    r.key(.Escape)
+    r.key(.Down)
+    assert r.kept() == ""
+    // Nor once the Bridge is left.
+    r.key(.Up)
+    r.key(.Enter)
+    r.types("hunter2")
+    assert r.kept() == "hunter2" && r.a.s.unsent() == ""
+    r.a.s.leave()
+    assert r.kept() == ""
+}
+
+test "a request that is for a secret now, or no longer, starts empty, and what is typed then is treated as what it is" {
+    for kinds in [[data.RequestKind.Secret, .Question], [.Question, .Secret]] {
+        let r = waiting([asks("a-1", kinds[0])])
+        r.key(.Enter)
+        r.types("hunter2")
+        r.news()
+        assert r.kept() == "hunter2"
+        r.rows[0] = waits(1, true, 3, .Card { row: card(4, "Moor the ferry", .Answer), requests: [asks("a-1", kinds[1])] })
+        r.news()
+        assert r.kept() == "" && r.a.s.unsent() == "" && !r.says().contains("hunter2")
+        r.types("made-up-key")
+        assert (r.a.s.unsent() == "") == (kinds[1] == .Secret) && r.says().contains("made-up-key") == (kinds[1] != .Secret)
+    }
+}
+
+test "a secret stays while its form is on show, beside the list or in it, and goes with the form, whatever takes that away" {
+    for way in 0..5u64 {
+        let r = waiting([asks("a-1", .Secret)])
+        r.key(.Enter)
+        r.types("hunter2")
+        // In a narrow window the form stands in the list, and there it also stays when it is scrolled away.
+        for width in [600.0f32, 1000.0, 600.0] {
+            r.a.s.width = width
+            r.settle()
+            assert r.kept() == "hunter2"
+        }
+        r.a.s.list.list.to_end()
+        r.settle()
+        assert r.kept() == "hunter2"
+        match way {
+            // Its coordinator has it for now.
+            0 => {
+                if r.rows[0].what is .Card { row: card, requests } { r.rows[0].what = .Card { row: data.CardRow { held_until: .Some(base.Moment { ms: NOW + HOUR }), ..card.clone() }, requests: requests.clone() } }
+                r.news()
+            }
+            1 => { r.rows[0] = waits(1, true, 3, .Card { row: card(4, "Moor the ferry", .Answer), requests: [asks("a-2", .Secret)] }); r.news() }
+            2 => { let _ = r.rows.try_remove(0); r.news() }
+            3 => { r.key(.Escape); r.key(.Down) }
+            // The window shows something else.
+            _ => { let empty = ui.Scene.open<In>(64, 600.0, 700.0); let _ = r.a.s.measured(empty) }
+        }
+        assert r.kept() == ""
+    }
+}
+
+/// An agent that waits, with these requests in its row.
+priv fn ferry(requests: Vec<data.Request>) -> Vec<data.BridgeRow> { [waits(1, true, 3, .Card { row: card(4, "Moor the ferry", .Answer), requests: requests.clone() })] }
+
+test "a typed answer is there the next time, also before what was asked has come, and goes when that isn't asked any more" {
+    let r = rig(ferry([asks("a-1", .Question)]), 1000.0)
+    r.key(.Enter)
+    r.types("The blue one")
+    r.a.s.leave()
+    assert r.kept() == "The blue one"
+    for (again, stays) in [("a-1", true), ("a-2", false)] {
+        let next = rig([], 1000.0)
+        next.a.s = Bridge { width: 1000.0, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge"), 7) }
+        next.a.s.bring_back(r.a.s.unsent())
+        // Another page comes first, then the rows, and what the agent asks after them.
+        next.takes(.Missions(data.MissionsPage {}))
+        assert next.kept() == "The blue one"
+        next.rows = ferry([])
+        next.news()
+        assert next.kept() == "The blue one"
+        next.rows = ferry([asks(again, .Question)])
+        next.news()
+        assert next.kept() == if stays { "The blue one" } else { "" }
+    }
+}
+
+test "several options go together with the words, in their order" {
+    let r = waiting([asks("a-1", .Question, ["Hemp", "Silk", "Wire"], true)])
+    for at in [2u64, 1, 0, 1] { r.click(r.option("a-1", at)) }
+    assert r.sent().is_empty()
+    r.input(.Focus { id: kit.form_field(r.form("a-1")) })
+    r.types("and tar")
+    r.key(.Enter)
+    assert r.sent() == answer("a-1", ["Hemp", "Wire"], .Some("and tar"))
+}
+
+test "what can't be answered here says where, and never that nothing waits" {
+    for (requests, runtime, app) in [(Vec<data.Request>.new(), data.Runtime.T3, "T3 Code"), ([], .Rex, "Rex"), ([data.Request { url: .Some("https://example.com/in"), ..asks("a-1", .Link) }], .T3, "T3 Code")] {
+        let r = waiting(requests, runtime)
+        assert r.says().contains("Answer it in $app") && !r.says().contains("Nothing needs you") && r.says().contains("Open Page") == !requests.is_empty()
+        r.click(r.button("main"))
+        assert r.a.s.outs.view_of().any({ one => one is .Show(.App { card, is_rex }) && card == id(4) && is_rex == (app == "Rex") })
+    }
+}
+
+test "the button to an agent names its app on the Mac, and on a phone the chat it opens there" {
+    for (device, runtime, name, says) in [(kit.Device.Mac, data.Runtime.T3, "Open in T3 Code", "Answer it in T3 Code"), (.Mac, .Rex, "Open in Rex", "Answer it in Rex"), (.IPhone, .T3, "Open Chat", "Answer it in T3 Code on your Mac"), (.IPhone, .Rex, "Open Chat", "Answer it in Rex on your Mac")] {
+        let r = waiting([], runtime)
+        r.a.t = kit.Theme.new(.Dark, device)
+        r.settle()
+        assert r.w.a11y.speak(r.button("main")) == "$name, button" && r.says().contains(says) && (device is .Mac || !r.says().contains("Open in"))
+        r.click(r.button("main"))
+        assert r.a.s.outs.view_of().any({ one => one is .Show(.App { card, .. }) && card == id(4) })
+    }
+}
+
+test "the wheel over the field for an answer moves what stands around it" {
+    let rows = one_of_each()
+    rows[1].what = .Question { mission: id(20), title: "Pond", question: data.Question { id: id(21), options: ["$n metres" for n in 1..40], question: "How deep?" }, waiting: 1 }
+    let r = rig(move rows, 1000.0)
+    r.key(.Down)
+    r.a.s.pane.to_end()
+    r.settle()
+    let was = r.a.s.pane.offset()
+    let .Some(q) = r.w.rect_of(kit.form_field(r.form(id<base.of.Question>(21).text()))) else { assert false; return }
+    r.input(.Wheel { x: q.x + 20.0, y: q.y + q.h / 2.0, dy: -30.0 })
+    std.test.assert_eq("up", r.a.s.pane.offset() - was, -30.0)
+    assert r.kept() == "" && r.sent().is_empty()
+}
+
+test "a typed answer waits while nobody knows yet what its agent asks, for that agent alone, and says so when it may have arrived" {
+    let unknown = data.CardPage { card: data.Card { board_id: id(1), column_id: id(50), created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 }, id: id(4), sort_order: json.Order {}, title: "Moor the ferry" }, row: card(4, "Moor the ferry", .Answer) }
+    for restarts in [false, true] {
+        for other_agent in [false, true] {
+            let r = rig(ferry([asks("a-1", .Question)]), 1000.0)
+            r.takes(.Card(unknown.clone()))
+            r.key(.Enter)
+            r.types("The blue one")
+            r.key(.Enter)
+            assert r.sent().len() == 1
+            if !restarts { let _ = r.a.s.went(1, .Gone(data.Gone { may_have_acted: true })) }
+            let next = r
+            if restarts {
+                let written = next.a.s.unsent()
+                next = rig([], 1000.0)
+                next.a.s = Bridge { width: 1000.0, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge"), 7) }
+                next.a.s.bring_back(written)
+            }
+            next.rows = ferry([])
+            next.takes(.Card(unknown.clone()))
+            next.news()
+            assert next.kept() == "The blue one"
+            next.rows = ferry([asks("a-1", .Question)])
+            if other_agent && next.rows[0].what is .Card { row, requests } { next.rows[0].what = .Card { row: data.CardRow { thread: .Some(base.TextId { text: "t-9" }), ..row.clone() }, requests: requests.clone() } }
+            next.news()
+            assert next.kept() == if other_agent { "" } else { "The blue one" }
+            assert (other_agent || next.says().contains("It may have been done all the same.")) && next.sent().is_empty()
+        }
+    }
+    for kind in [data.RequestKind.Secret, .Approval, .Link] {
+        let r = rig(ferry([asks("a-1", kind)]), 1000.0)
+        r.takes(.Card(unknown.clone()))
+        let key = r.a.s.picked.clone()
+        r.a.s.on(.Form { key, ask: "a-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } }, mut ui.Cmds.new<In>())
+        assert r.a.s.unsent() == ""
+        r.rows = ferry([])
+        r.news()
+        assert r.kept() == ""
+    }
+}

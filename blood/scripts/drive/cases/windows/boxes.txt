@@ -1,0 +1,152 @@
+# A box to write in, inside a dialog, a popover and a toast, over one that lies behind. "keys" makes the window believe that it
+# has the keyboard, so this shows where keys, clicks and the wheel go once they are in the app, not macOS's text input.
+launch boxes
+win First
+keys
+wait 300
+click 200 250
+type behind
+expect behind
+say Return opens the dialog; its box has the keyboard, and the one behind is gone for VoiceOver
+key 36
+see In the Dialog
+type word
+wait 300
+shot 1-dialog
+see word
+expect word
+gone behind
+ax 1-dialog
+say a word is selected with two clicks and written over
+click 75 241 2
+type front
+gone word
+see front
+say a click beside the box is the dialog's
+click 200 183
+see In the Dialog
+say what the wheel does beside the box: the list goes up, and the box with it, cut off under the title
+wheel 62 205 -5 9
+wait 500
+see In the Dialog
+shot 2-scrolled
+wheel 62 205 5 12
+wait 500
+say a list of names lies over half of the box, which keeps the keyboard; a click on the list is the list's
+click 100 241
+key 125 cmd
+type  and a long line of words, up to @
+see Pick a name
+shot 3-list
+click 230 237
+see 1 clicks
+type x
+expect up to @x
+say a menu hides only what lies under it, and takes the clicks, the keys and VoiceOver
+key 36
+see a menu item
+gone front
+see front
+shot 4-menu
+type nobody
+key 53
+expect up to @x
+say eight lines, of which the last shows under a second dialog, darker
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+type last
+expect last
+wait 500
+wheel 62 205 -5 10
+see last
+key 36 cmd,shift
+see Second dialog
+see last
+gone last
+shot 5-second
+type nobody
+key 53
+see In the Dialog
+type y
+expect lasty
+launch boxes
+win First
+keys
+wait 300
+click 200 250
+type behind
+key 36
+see In the Dialog
+say thirteen lines, more than the box shows: it follows the caret down, and the wheel over it goes back up to the first
+type front
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+key 36 shift
+type tail
+expect tail
+wheel 62 205 -5 10
+see tail
+shot 6-lines
+wheel 62 205 5 12
+wait 500
+wheel 200 260 5 20
+see front
+shot 7-first-line
+say Escape closes, and the box behind has the keyboard again
+key 53
+expect Open Dialog
+type _again
+expect behind_again
+say a click on the row behind only closes the dialog
+click 50 55
+see In the Dialog
+click 200 480
+see The row has 0 clicks
+click 200 480
+see The row has 1 clicks
+launch boxes
+win First
+keys
+wait 300
+say a popover
+click 200 250
+type hidden
+expect hidden
+click 140 55
+see In the Popover
+type word
+wait 300
+shot 8-popover
+see word
+gone hidden
+ax 8-popover
+click 200 450
+see The row has 0 clicks
+say a toast lets the box behind have its clicks and keys
+click 235 55
+see In the Toast
+type word
+see word
+shot 9-toast
+click 30 250
+type behind
+expect behind
+click 200 222
+type more
+expect more
+shot 10-toast

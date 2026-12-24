@@ -1,0 +1,84 @@
+/// MCP over JSON-RPC 2.0, a message a line. What a client may send isn't known beforehand, so its JSON stays JSON.
+namespace mcp.bridge
+
+const PROTOCOL: str = "2025-06-18"
+const INSTRUCTIONS: str = "Clawban is the user's kanban app. Use these tools to plan work as boards and cards, link Linear projects, start coding agents (T3 Code or Rex) on cards, and report progress. Include the clawban:// links from tool results in replies so the user can open the board. Cards are handed to agents that see only the card, so write every card's notes as a complete, explicit brief: Goal, Context, numbered Steps with exact files and commands, Done when (checklist), Verify, Out of scope."
+
+/// What Claude Code calls itself. It waits for a tool as long as it takes.
+const PATIENT: str = "claude-code"
+
+/// JSON-RPC's own numbers.
+const NO_JSON: i64 = -32_700
+const NO_REQUEST: i64 = -32_600
+const NO_METHOD: i64 = -32_601
+const NO_PARAMS: i64 = -32_602
+const INTERNAL: i64 = -32_603
+priv struct Refusal { code: i64, why: str }
+
+struct Bridge { app: App, context: std.json.Value }
+
+/// Where the agent runs, as the server wants to know it.
+fn context(env: Env) -> std.json.Value {
+    let out: std.json.ObjectBuilder = std.json.object()
+    for (key, value) in [("t3ThreadId", env.thread.clone()), ("clawbanAgentId", env.agent.clone()), ("rexBlockId", env.block.clone())] {
+        if !value.is_empty() { out.push(key, .Str { value: value.clone() }) }
+    }
+    out.finish()
+}
+
+priv fn quoted(text: str) -> str { std.json.encode<str>(text) }
+priv fn refused(id: str, code: i64, why: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${quoted(why)}}}" }
+
+/// The answers to one line, none for a notification.
+fn Bridge.answers(mut b: Bridge, line: str) -> Vec<str> needs { World } {
+    if line.trim().is_empty() { return [] }
+    let message: std.json.Value = std.json.Value.parse(line) ?? return [refused("null", NO_JSON, "Parse error")]
+    if message.is_object() { return if b.answer(message) is .Some(answer) { [answer.clone()] } else { [] } }
+    let batch: Vec<std.json.Value> = json.objects_of(message) ?? []
+    if !message.is_array() || batch.len() != message.len() { return [refused("null", NO_REQUEST, "Invalid Request")] }
+    let out: Vec<str> = []
+    for one in batch { if b.answer(one) is .Some(answer) { out.push(answer) } }
+    out
+}
+
+priv fn Bridge.answer(mut b: Bridge, message: std.json.Value) -> Option<str> needs { World } {
+    let id: std.json.Value = message.get_view("id")?.to_owned()
+    if id.is_null() { return .None }
+    let params: std.json.Value = json.object_in(message, "params") ?? std.json.object().finish()
+    let result: str = b.run(json.text_in(message, "method") ?? "", params) catch { Refusal { code, why } => return .Some(refused(id.encode(), code, why)) }
+    .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}")
+}
+
+priv fn Bridge.run(mut b: Bridge, method: str, params: std.json.Value) -> str needs { World, files.Notes } fails { Refusal } {
+    match method {
+        "initialize" => {
+            let asked: str = json.text_in(params, "protocolVersion") ?? ""
+            if json.object_in(params, "clientInfo") is .Some(client) && json.text_in(client, "name") == .Some(PATIENT) { b.app.patience.call = LONG }
+            "{\"protocolVersion\":${quoted(if asked.is_empty() { PROTOCOL } else { asked })},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"clawban\",\"version\":\"${data.BUILD}\"},\"instructions\":${quoted(INSTRUCTIONS)}}"
+        }
+        "ping" => "{}"
+        "tools/list" => {
+            let answer: str = b.app.ask("/tools", .None, b.app.patience.list) catch { Trouble { why, .. } => fail Refusal { code: INTERNAL, why } }
+            "{\"tools\":${member(answer, "tools") ?? "[]"}}"
+        }
+        "tools/call" => {
+            let name: str = json.text_in(params, "name") ?? fail Refusal { code: NO_PARAMS, why: "tools/call needs params.name" }
+            b.call(name, json.object_in(params, "arguments") ?? std.json.object().finish())
+        }
+        _ => fail Refusal { code: NO_METHOD, why: "Method not found: $method" }
+    }
+}
+
+/// What went wrong is a tool's error, so that the agent gets to read it and can tell the user what to do.
+priv fn Bridge.call(mut b: Bridge, name: str, args: std.json.Value) -> str needs { World, files.Notes } {
+    let body: str = "{\"name\":${quoted(name)},\"arguments\":${args.encode()},\"context\":${b.context.encode()}}"
+    let answer: str = b.app.ask("/call", .Some(body), b.app.patience.call) catch {
+        Trouble { why, goes_on } => {
+            let words: str = if goes_on && name.ends_with("ask_board_mate") { TAKES_LONG_TO_SAY.clone() } else { why }
+            return "{\"content\":[{\"type\":\"text\",\"text\":${quoted(words)}}],\"isError\":${!goes_on}}"
+        }
+    }
+    "{\"content\":${member(answer, "content") ?? "[]"},\"isError\":${member(answer, "isError") ?? "false"}}"
+}
+
+priv fn member(answer: str, key: str) -> Option<str> { .Some(json.object_of(answer)?.get_view(key)?.encode()) }

@@ -1,0 +1,204 @@
+/// The plan: its order, what refuses it, and what planning may change.
+namespace missions
+
+priv fn kept(stages: Vec<data.StageDraft>) -> Vec<json.Kept<data.Stage>> { stages.map { s => json.keep(stage_of(s)) } }
+
+test "waves follow the order, and a plan without one goes stage by stage" {
+    assert wave_numbers(kept(numbered(3))) == [1, 2, 3]
+    assert prerequisites(kept(numbered(3)), 2) == [0, 1] && direct(kept(numbered(3)), 2) == [1]
+    let diamond: Vec<json.Kept<data.Stage>> = kept([staged(0, [], []), staged(1, [0], []), staged(2, [0], []), staged(3, [1, 2], [])])
+    assert wave_numbers(diamond) == [1, 2, 2, 3] && waves(diamond) == [[0], [1, 2], [3]]
+    assert named_tags(diamond, 3) == ["S2", "S3"] && runs_side_by_side(diamond)
+    assert wave_numbers(kept([staged(0, [], []), staged(1, [], []), staged(2, [0], []), staged(3, [1, 2], [])])) == [1, 1, 2, 3]
+    // A cycle in a damaged file ends too.
+    assert wave_numbers(kept([staged(0, [1], []), staged(1, [0], [])])).len() == 2
+}
+
+test "an order that doesn't hold is refused by name" {
+    let cases: Vec<(Vec<data.StageDraft>, str)> = [
+        ([staged(0, [1], []), staged(1, [0], [])], "PKT-GRAPH-002: Dependency cycle detected: S1 -> S2 -> S1.")
+        ([staged(0, [1], []), staged(1, [2], []), staged(2, [0], [])], "S1 -> S2 -> S3 -> S1.")
+        ([staged(0, [0], [])], "S1 -> S1.")
+        ([staged(0, [], []), staged(1, [8], [])], "PKT-GRAPH-001: Stage S2 depends on unknown stage")
+    ]
+    for (stages, wanted) in cases {
+        let w: World = World.new()?
+        assert w.does(mate(), submitting(stages, [])).contains(wanted)
+    }
+    let w: World = World.new()?
+    assert w.does(mate(), submitting([plain(0), plain(0)], [])).starts_with("Stages S1 and S2 have the same id.")
+}
+
+test "a plan that isn't ready is refused with what is missing" {
+    let without: str = GOOD_BRIEF[0..(GOOD_BRIEF.find("**Proof**")?)]
+    let thin: data.StageDraft = data.StageDraft { brief: "fix it", ..plain(0) }
+    let unproven: data.StageDraft = data.StageDraft { brief: "${without}**Proof** ", ..plain(1) }
+    let cases: Vec<(Vec<data.StageDraft>, str)> = [
+        ([], "`stages` must be a non-empty array")
+        ([thin], "too thin to hand to an agent: S1. Use these sections")
+        ([plain(0), unproven], "no **Proof** section: S2. Add a **Proof** section")
+        ([data.StageDraft { title: " ", ..plain(0) }], "Stage S1 has no title.")
+        (numbered(13), "At most 12 stages (got 13)")
+        ([staged(0, [], Vec.from_fn(51, { i => "a/$i" }))], "Stage S1 names 51 write_scopes, and at most 50 fit")
+    ]
+    for (stages, wanted) in cases {
+        let w: World = World.new()?
+        assert w.does(mate(), submitting(stages, [])).contains(wanted)
+    }
+    assert has_proof(GOOD_BRIEF) && !has_proof(without)
+    assert has_proof("## Proof\nOpen the app and save a screenshot of the new page to /tmp/x.png\n\n## Verify\nrun tests")
+    assert !has_proof("Proofread the page and save a screenshot of it") && !has_proof("**Proof** short\n**Verify** a long line that is no proof at all")
+}
+
+test "a plan is only taken while it is being planned, and with nothing left to ask" {
+    for (phase, wanted) in [(data.Phase.Proposed, "hasn't started planning"), (.Build, "past approval (Build)"), (.Done, "past approval (Done)"), (.Cancelled, "past approval (Cancelled)")] {
+        let w: World = World.new()?
+        w.phase(phase)
+        assert w.does(mate(), submitting(numbered(2), [])).contains(wanted)
+    }
+    let w: World = World.new()?
+    let m: data.Mission = w.m()
+    m.questions.push(json.keep(data.Question { id: nil<base.of.Question>(), question: "Which edit wins?" }))
+    w.set(m)
+    assert w.does(mate(), submitting(numbered(2), [])).starts_with("1 decision(s) still wait")
+    m.questions.clear()
+    m.original_plan_digest = .Some("sha256:0")
+    w.set(m)
+    assert w.does(mate(), submitting(numbered(2), [])).contains("already frozen")
+}
+
+test "a plan brings its stages, and nothing the build would have to earn" {
+    let w: World = World.new()?
+    assert w.does(mate(), submitting([plain(0), plain(1)], [.AgentDefaults([" 50 trails ", ""]), .Acceptance([criterion("AC-1", "s2")])])) == ""
+    let m: data.Mission = w.m()
+    assert m.phase == .Approve && m.plan_revision == .Some(1) && m.agent_defaults == ["50 trails"]
+    assert m.stages[1].value == stage_of(plain(1))
+    assert m.acceptance[0].value == data.Acceptance { id: "AC-1", proof_signal: "Check it", stage_tag: "S2", text: "Criterion AC-1" }
+    assert w.last.answer.notes[0].contains("(2 stages). The user sees an approve card") && w.last.answer.notes[0].contains("vet it yourself")
+    assert w.told() == ""
+    // The next one counts on, and what was found about the one before is gone.
+    m.review = .Some(json.keep(data.Review { by: .Minion, summary: "wrong goal", verdict: .Blocked }))
+    w.set(m)
+    assert w.does(mate(), submitting(numbered(3), [])) == ""
+    assert w.m().plan_revision == .Some(2) && w.m().review.is_none() && w.m().stages.len() == 3
+    // Criteria that no longer fit the stages refuse the plan.
+    assert w.does(mate(), submitting(numbered(1), [])).contains("valid stages: S1..S1")
+}
+
+test "a minion is asked to vet the plan" {
+    let w: World = World.new()?
+    w.boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: data.LONG_AGO, thread_id: base.TextId<base.of.Thread> { text: "t-min" } }))
+    assert w.does(mate(), submitting([staged(0, [], ["Sources/A.swift"]), staged(1, [0], [])], [])) == ""
+    let told: str = w.told()
+    assert told.starts_with("minion: [Clawban] Vet the plan for mission \"Offline mode\" (plan_revision 1)")
+    assert missing(told, ["D1 When back online", "[W1] S1 Stage 1 (scopes: Sources/A.swift); [W2] S2 Stage 2 (deps: S1)", "`plan_revision: 1`"]) == []
+    assert w.last.answer.notes[0].contains("The minion is vetting it")
+}
+
+test "criteria and scoping are checked" {
+    let silent: data.AcceptanceDraft = data.AcceptanceDraft { proof_signal: "   ", ..criterion("AC-1", "S1") }
+    let many: Vec<data.AcceptanceDraft> = Vec.from_fn(41, { i => criterion("AC-$i", "S1") })
+    let cases: Vec<(Vec<data.AcceptanceDraft>, str)> = [
+        ([criterion("AC-1", "S1"), criterion("ac-1", "S2")], "Invalid acceptance id")
+        ([criterion("AC-1a", "S1"), criterion("AC-1A", "S2")], "Duplicate acceptance id")
+        ([criterion("AC-1", "S9")], "does not exist (valid stages: S1..S2). [S9]")
+        ([criterion("AC-1", "S01")], "Invalid stage tag")
+        ([silent], "`proof_signal`"), (many, "At most 40 acceptance criteria per mission (got 41)")
+    ]
+    for (given, wanted) in cases {
+        let w: World = World.new()?
+        assert w.does(mate(), submitting(numbered(2), [.Acceptance(given.clone())])).contains(wanted)
+    }
+    let covered: data.Scoping = data.Scoping { citations: ["Sources/GPX.swift"], lens: .Code, status: .Covered }
+    let history: data.Scoping = data.Scoping { lens: .History, status: .NotSearched }
+    let lenses: Vec<(Vec<data.Scoping>, str)> = [
+        ([history.clone()], "`history` has status `not_searched` and requires a non-empty `limit_reason`"), ([covered.clone(), covered.clone()], "Duplicate scoping lens `code`")
+        ([data.Scoping { lens: .ProductSurfaces, status: .Covered }], "`product_surfaces` has status `covered` and requires at least one citation")
+    ]
+    for (given, wanted) in lenses {
+        let w: World = World.new()?
+        assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Scoping(given.clone())] }).contains(wanted)
+    }
+    let w: World = World.new()?
+    let known: data.Scoping = data.Scoping { limit_reason: .Some(" No prior code "), ..history }
+    assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Scoping([known, covered])] }) == ""
+    assert w.m().scoping[0].value.lens == .Code && w.m().scoping[1].value.limit_reason == .Some("No prior code")
+}
+
+test "scoping and criteria change only while it is planned" {
+    for (phase, frozen, wanted) in [(data.Phase.Approve, false, "is in Approve"), (.Build, true, "is frozen")] {
+        let w: World = World.new()?
+        let m: data.Mission = w.m()
+        m.phase = phase
+        if frozen { m.original_plan_digest = .Some("sha256:0") }
+        w.set(m)
+        assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Notes("New"), .Acceptance([criterion("AC-1", "S1")])] }).contains(wanted)
+        assert w.does(mate(), .Edit { mission: mission_id(), edits: [.Scoping([])] }).contains(wanted)
+    }
+}
+
+test "a plan is held against the repo's files, and refused when nobody looked them up" {
+    let w: World = World.new()?
+    let two: Vec<data.StageDraft> = [staged(0, [], ["Sources/*.swift"]), staged(1, [], ["Sources/**/Trail.swift"])]
+    w.files = .None
+    assert w.does(mate(), submitting(two, [])).contains("doesn't know which files the repo has")
+    w.files = .Some(["Sources/Trail.swift"])
+    assert w.does(mate(), submitting(two, [])).contains("Sources/Trail.swift")
+    w.files = .Some(["Sources/App.swift", "Sources/Trails/Trail.swift"])
+    assert w.does(mate(), submitting(two, [])) == ""
+}
+
+test "a refusal after the first change leaves the boards as they were" {
+    let w: World = World.new()?
+    assert w.does(mate(), submitting(numbered(2), [.Acceptance([criterion("AC-1", "S2")])])) == ""
+    let before: data.Workspace = w.boards.clone()
+    let id: base.Id<base.of.Mission> = mission_id()
+    let misfit: data.MissionEdit = .Acceptance([criterion("AC-1", "S9")])
+    let good: data.MissionCommand = .Edit { mission: id, edits: [.Notes("Changed")] }
+    let half: data.MissionCommand = .Edit { mission: id, edits: [.Notes("Changed"), misfit.clone()] }
+    let refused: Vec<(data.MissionCommand, str)> = [
+        (submitting(numbered(1), []), "S2"), (submitting(numbered(3), [misfit]), "S9"), (half.clone(), "can only be edited")
+    ]
+    for (what, why) in refused { assert w.does(mate(), what).contains(why) && w.boards == before }
+    assert w.does(mate(), .Together([good.clone(), half])).contains("can only be edited") && w.boards == before
+    assert w.does(mate(), good) == "" && w.boards != before
+}
+
+test "the user's word is only about the plan they read" {
+    let w: World = World.new()?
+    let id: base.Id<base.of.Mission> = mission_id()
+    assert w.does(mate(), submitting(numbered(2), [])) == "" && w.does(mate(), submitting(numbered(3), [])) == ""
+    let others: Vec<Option<u32>> = [.Some(1), .None, .Some(3)]
+    for seen in others {
+        for what in [data.MissionCommand.Approve { mission: id, plan_revision: seen, skip_review: true }, .SendBack { mission: id, plan_revision: seen, note: .None }] {
+            assert w.does(.User, what).starts_with("The plan changed since you opened it. Read it again.") && w.m().phase == .Approve
+        }
+    }
+    let other: World = w.clone()
+    assert w.does(.User, .Approve { mission: id, plan_revision: .Some(2), skip_review: true }) == "" && w.m().phase == .Build
+    assert other.does(.User, .SendBack { mission: id, plan_revision: .Some(2), note: .None }) == "" && other.m().phase == .Planning
+}
+
+test "an agent leaves alone what the user reads beside a plan that waits" {
+    let w: World = World.new()?
+    let id: base.Id<base.of.Mission> = mission_id()
+    let cases: Vec<(data.MissionEdit, str)> = [
+        (.Title("Trails"), "ask them to change it or to press Keep planning"), (.Goal("Trails sync"), "ask them to change it or to press Keep planning"), (.BaseBranch("feat/sync"), "ask them to change it or to press Keep planning")
+        (.AgentDefaults(["50 trails"]), "Send a new plan if this has to change")
+    ]
+    // Free while it is planned, and the user's own at any time.
+    for (change, _) in cases { assert w.does(mate(), .Edit { mission: id, edits: [change.clone()] }) == "" }
+    assert w.does(mate(), submitting(numbered(2), [])) == ""
+    for (change, why) in cases {
+        let edit: data.MissionCommand = .Edit { mission: id, edits: [.Notes("n"), change.clone()] }
+        for by in [mate(), data.Caller.Captain { board: board_id() }, .Agent] {
+            let said: str = w.does(by, edit)
+            assert said.starts_with("The plan waits for the user's approval.") && said.contains(why)
+            assert w.does(by, .Together([edit.clone()])) == said
+        }
+        let own: World = w.clone()
+        assert own.does(.User, edit) == "" && own.m() != w.m()
+    }
+    assert w.does(mate(), .Edit { mission: id, edits: [.Notes("n")] }) == "" && w.m().notes == .Some("n")
+    assert w.does(mate(), submitting(numbered(2), [.AgentDefaults(["80 trails"])])) == "" && w.m().agent_defaults == ["80 trails"]
+}

@@ -1,0 +1,141 @@
+/// Approving a plan, which freezes it and makes its cards, and which of them may start: in order, a few at a time, and
+/// never two that could write the same file.
+namespace missions
+
+/// What counts of a review: the worst of its own verdict and its lenses'.
+fn effective(review: data.Review) -> data.Verdict {
+    let out: data.Verdict = review.verdict
+    for lens in review.lenses {
+        if lens.value.verdict == .Blocked || (lens.value.verdict == .NeedsWork && out == .Pass) { out = lens.value.verdict }
+    }
+    out
+}
+
+/// The review is of the plan as it is. A mission from before plans had revisions counts any.
+fn is_reviewed(m: data.Mission) -> bool {
+    m.review is .Some(review) && (m.plan_revision.is_none() || review.value.plan_revision == m.plan_revision)
+}
+
+/// Whether the user may approve. With a minion on the board they wait for its review or say that they don't; nobody goes
+/// ahead of one that blocks.
+fn check_approval(m: data.Mission, board: data.Board, skip_review: bool) fails { data.Refused } {
+    if m.phase != .Approve || m.stages.is_empty() { fail no("There is no plan to approve.", m.title) }
+    if m.review is .Some(review) && effective(review.value) == .Blocked { fail no("The review blocked this plan. It has to be revised first.", m.title) }
+    if board.minion.is_some() && !skip_review && !is_reviewed(m) { fail no("The minion hasn't reviewed this plan yet.", m.title) }
+}
+
+/// Where the cards start: To do, else Backlog, else the first column that is shown.
+priv fn first_column(board: data.Board) -> Option<base.Id<base.of.Column>> {
+    for role in [data.ColumnRole.Todo, data.ColumnRole.Backlog] {
+        let hidden: Option<base.Id<base.of.Column>> = .None
+        for c in board.columns {
+            if c.value.role != role { continue }
+            if !c.value.hidden { return .Some(c.value.id) }
+            if hidden.is_none() { hidden = .Some(c.value.id) }
+        }
+        if hidden.is_some() { return hidden }
+    }
+    for c in board.columns { if !c.value.hidden { return .Some(c.value.id) } }
+    .None
+}
+
+/// Freezes the plan and moves on to Build. Returns the cards to make, one for each stage.
+fn approve(mut m: data.Mission, board: data.Board, skip_review: bool, now: data.Now, at: base.Moment) -> Vec<data.CardDraft> needs { outside.Hashes } fails { data.Refused } {
+    check_approval(m, board, skip_review)?
+    let column: Option<base.Id<base.of.Column>> = first_column(board)
+    if column.is_none() { fail no("The board has no column to put the cards in.", "") }
+    if m.stages.any({ s => trimmed(s.value.title).is_empty() }) { fail no("A stage has no title.", m.title) }
+    let cards: Vec<data.CardDraft> = []
+    for i in 0..m.stages.len() {
+        let id: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: new_id(now, i)? }
+        cards.push(data.CardDraft {
+            column, edits: [.Notes(m.stages[i].value.brief.clone()), .Mission(.Some(m.id))], id: .Some(id), local_only: false
+            title: trimmed(m.stages[i].value.title)
+        })
+        m.stages[i].value.card_id = .Some(id)
+    }
+    m.phase = .Build
+    m.original_plan_digest = .Some(digest(m, false))
+    m.effective_plan_digest = .Some(digest(m, true))
+    m.frozen_at = .Some(at)
+    m.updated_at = at
+    cards
+}
+
+/// What GitHub says of a pull request, else its agent's app: `open`, `draft`, `merged`, `closed` or `unknown`.
+fn Site.state_word(s: Site, pull: data.PullRequest) -> str {
+    let details: Option<data.Pull> = s.pull(pull.url)
+    let state: Option<data.PrState> = if details is .Some(d) { .Some(d.state) } else { pull.state }
+    if state == .Some(.Open) && details is .Some(d) && d.draft { return "draft" }
+    pull_word(state)
+}
+
+fn pull_word(state: Option<data.PrState>) -> str {
+    match state { .Some(.Open) => "open", .Some(.Merged) => "merged", .Some(.Closed) => "closed", .None => "unknown" }
+}
+
+/// Whether a stage that others build on has really merged. With pull requests GitHub has to say so: a card dragged to Done
+/// isn't enough. Without any, one in Done is.
+priv fn Site.is_merged(s: Site, card: Option<data.Card>) -> bool {
+    let .Some(there) = card else { return false }
+    let states: Vec<str> = pulls_of(card).map { p => s.state_word(p) }
+    if states.is_empty() { return s.is_done(there) }
+    states.contains("merged") && states.all({ w => w == "merged" || w == "closed" })
+}
+
+/// Whether an agent on this card gets a worktree of its own.
+priv fn has_own_worktree(card: Option<data.Card>, board: data.Board) -> bool {
+    let on_rex: bool = board.rex.is_some()
+    let rex: Option<json.Kept<data.RexWorkspace>> = board.rex.clone()
+    let t3: Option<json.Kept<data.T3Workspace>> = board.t3.clone()
+    if card is .Some(there) {
+        on_rex = there.runs_in(board) == .Rex
+        if there.rex.is_some() { rex = there.rex.clone() }
+        if there.t3.is_some() { t3 = there.t3.clone() }
+    }
+    let in_folder: Option<bool> = if on_rex { if rex is .Some(w) { w.value.project_folder } else { .None } } else { if t3 is .Some(w) { w.value.project_folder } else { .None } }
+    in_folder != .Some(true)
+}
+
+/// Whether an agent may start on `card`. One that is no stage only waits while a decision about the plan does. `worktree`
+/// is what the caller asked for.
+fn check_start(m: data.Mission, site: Site, card: base.Id<base.of.Card>, worktree: Option<bool>) fails { data.Refused } {
+    let waiting: u64 = m.questions.len()
+    if m.phase == .Build && waiting > 0 {
+        fail no("The mission is replanning ($waiting unanswered decision${plural(waiting)} waiting on the user). Don't start new stage agents until the user answers.", m.title)
+    }
+    let .Some(i) = m.stages.find_index({ s => s.value.card_id == .Some(card) }) else { return }
+    let me: str = tag(i)
+    let names: str = "${m.title}: $me ${m.stages[i].value.title}"
+    let own: Option<data.Card> = site.card(.Some(card))
+    if m.original_plan_digest.is_some() && own is .Some(there) && normalized(there.notes) != normalized(m.stages[i].value.brief) {
+        fail no("Cannot start $me: card notes drifted from the approved frozen brief. Restore the card's notes to match the frozen stage brief, or propose a plan amendment (`clawban_update_mission` with `pending_amendment` + `updated_briefs`) for the user to approve in the Clawban UI.", names)
+    }
+    let unmerged: Vec<str> = []
+    for k in prerequisites(m.stages, i) {
+        let before: Option<data.Card> = site.card(m.stages[k].value.card_id)
+        if site.is_merged(before) { continue }
+        unmerged.push("${tag(k)} (${if shown_pull(before) is .Some(p) { "PR #${p.number} is ${site.state_word(p)}" } else { "not merged" }})")
+    }
+    if !unmerged.is_empty() {
+        fail no("Cannot start $me: prerequisite stage${plural(unmerged.len())} not yet merged: ${std.text.join(unmerged, ", ")}. Wait for the user to merge before starting dependent stages.", names)
+    }
+    let others: Vec<u64> = site.active(m).filter { k => k != i }
+    if others.is_empty() { return }
+    let running: str = tags(others)
+    if others.len() >= site.most {
+        fail no("Cannot start $me: parallel stage cap (${site.most}) reached ($running already active or starting). Wait for an active stage to finish before starting another.", names)
+    }
+    if !(worktree ?? has_own_worktree(own, site.board)) {
+        fail no("Cannot start $me in parallel with $running: isolated worktrees must be enabled (`worktree` cannot be false) when running concurrent mission stages.", names)
+    }
+    let mine: Vec<str> = m.stages[i].value.write_scopes ?? []
+    if mine.is_empty() {
+        fail no("Cannot start $me in parallel with $running: $me has unknown write_scopes and must run serialized (wait for active stage to finish).", names)
+    }
+    for k in others {
+        let its: Vec<str> = m.stages[k].value.write_scopes ?? []
+        if its.is_empty() { fail no("Cannot start $me in parallel with ${tag(k)}: ${tag(k)} has unknown write_scopes and must run serialized.", names) }
+        if conflict(mine, me, its, tag(k)) is .Some(why) { fail no("Cannot start $me in parallel with ${tag(k)}: they could write the same file.", why) }
+    }
+}

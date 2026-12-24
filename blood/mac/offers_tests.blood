@@ -1,0 +1,117 @@
+/// What the list over the chat's box offers in the app's window.
+namespace mac
+
+test "a / lists what the agent of the open chat has where it works, read once for each place" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    let read: data.Read = .Sources(.Skills { folder: .None, runtime: .T3 })
+    assert r.a.window.reads.contains(read)
+    let rows: Vec<data.Named> = [data.Named { id: "tides", name: "tides", more: "Reads the tide table", skill: .Some(data.SkillOf { from: .Project, is_command: false }) }, data.Named { id: "x", name: "No skill" }]
+    // One for another place comes late, and isn't this chat's.
+    r.came(.Page { it: data.Held { read: .Sources(.Skills { folder: .Some("/tmp/other"), runtime: .T3 }), revision: 1, page: .Named(rows.clone()) } })
+    assert r.a.window.reads.contains(read)
+    r.came(.Page { it: data.Held { read: read.clone(), revision: 1, page: .Named(rows.clone()) } })
+    assert !r.a.window.reads.contains(read)
+    r.writes("/")
+    assert r.says("/tides Reads the tide table") && !r.says("No skill")
+    r.box(.Return)
+    assert r.draft() == "/tides " && r.commands().is_empty()
+    // Another board's agents are in Rex, in a repository of their own.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(2), name: "Board 2", sort_order: json.Order {}, captain: .Some(json.keep(data.Coordinator { runtime: .Some(.Rex), started_at: base.Moment { ms: 0 }, thread_id: chat_of("captain-2") })), rex: .Some(json.keep(data.RexWorkspace { repo_path: "/tmp/garden", repo_title: "garden" })) }
+    r.came(.Page { it: data.Held { read: .Board(number(2)), revision: 2, page: .Board(data.BoardPage { board }) } })
+    if !r.a.window.panel.left.open { r.hear(.Captain) }
+    let there: data.Read = .Sources(.Skills { folder: .Some("/tmp/garden"), runtime: .Rex })
+    assert r.a.window.reads.contains(there)
+    r.writes("/")
+    assert !r.says("/tides")
+    // Nothing is said when they can't be read. What is typed goes out all the same.
+    r.came(.Unread { it: data.Unread { read: there.clone(), why: data.Refused { why: "Not now." } } })
+    assert !r.a.window.reads.contains(there) && !r.says("Not now.")
+}
+
+test "skills that couldn't be read are asked for once more by the next / or when the chat opens again, and a new one turns up" {
+    let r = crewed()
+    let read: data.Read = .Sources(.Skills { folder: .Some("/src/harbour"), runtime: .T3 })
+    let failed: Came = .Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: "Not now." } } }
+    let skill: fn(str) -> data.Named = { name => data.Named { id: name.clone(), name: name.clone(), skill: .Some(data.SkillOf { from: .User, is_command: false }) } }
+    r.came(failed.clone())
+    for text in ["", "Rake", "Rake "] {
+        r.writes(text)
+        assert !r.a.window.reads.contains(read)
+    }
+    r.writes("Rake /")
+    assert r.a.window.reads.contains(read)
+    r.came(failed.clone())
+    // The same "/" doesn't ask twice.
+    r.writes("Rake /t")
+    assert !r.a.window.reads.contains(read)
+    r.writes("")
+    r.presses(.Tab { tab: .Minion, focus: .None })
+    assert r.a.window.reads.contains(read)
+    r.came(failed.clone())
+    r.presses(.Tab { tab: .Chat, focus: .None })
+    assert r.a.window.reads.contains(read)
+    r.came(.Page { it: data.Held { read: read.clone(), revision: 1, page: .Named([skill("tides")]) } })
+    r.writes("/")
+    assert r.says("/tides") && r.a.window.reads.contains(read)
+    r.came(.Page { it: data.Held { read: read.clone(), revision: 1, page: .Named([skill("tides"), skill("ropes")]) } })
+    assert r.says("/ropes") && !r.a.window.reads.contains(read)
+    // A failure takes nothing away.
+    r.writes("")
+    r.writes("/")
+    r.came(move failed)
+    assert r.says("/ropes")
+}
+
+test "a long list over the box scrolls to the skill that is lit" {
+    let r = crewed()
+    r.a.window.chats.screen.take_skills([kit.composer.Offer { kind: "/skill-$i", title: "", link: "/skill-$i", is_command: .Some(false) } for i in 0..40])
+    r.writes("/")
+    assert r.says("/skill-0") && !r.says("/skill-39")
+    r.box(.Up)
+    assert r.says("/skill-39")
+}
+
+test "an @ reads once what this board's chat can name, and the next @ reads it again" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    let read: data.Read = .Names { board: number(1) }
+    assert !r.a.window.reads.contains(read)
+    r.writes("Ask @")
+    assert r.a.window.reads.contains(read)
+    let rows: Vec<data.NameRow> = [
+        data.NameRow { sort: .Card, id: "c-1", title: "Plant [red] roses", board: number(1), board_name: "Board 1", issue: "ENG-7", column: "Doing" }
+        data.NameRow { sort: .Mate, id: "m-1", title: "Offline", board: number(2), board_name: "Board 2" }
+    ]
+    r.came(.Page { it: data.Held { read: read.clone(), revision: 1, page: .Own(.Names(data.NamesPage { rows })) } })
+    assert r.says("ENG-7 Plant [red] roses") && !r.says("Offline")
+    r.writes("Ask @pl")
+    assert !r.a.window.reads.contains(read)
+    r.box(.Return)
+    assert r.draft() == "Ask [ENG-7 Plant (red) roses](clawban://card/c-1) "
+    // The one before still lists until the new one comes.
+    r.writes("Ask @off")
+    assert r.a.window.reads.contains(read) && r.says("mate Offline")
+    r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: "Not now." } } })
+    assert !r.a.window.reads.contains(read) && !r.says("Not now.") && r.says("mate Offline")
+    // Another board's chat never offers this one's.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    r.writes("Ask @pl")
+    assert r.a.window.reads.contains(.Names { board: number(2) }) && !r.says("Plant [red] roses")
+}
+
+test "an issue and a pull request of the board's cards are links in its chat" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let pull = data.Pull { checks: .Passing, number: 12, review: .None, state: .Open, title: "Roses", url: "https://github.com/acme/web/pull/12" }
+    r.a.window.chats.link_to([data.CardRow { board: number(1), column: number(5), id: number(6), issue: .Some("ENG-7"), issue_url: .Some("https://linear.app/acme/issue/ENG-7"), order: json.Order {}, pulls: [pull], title: "Roses" }], base.Moment { ms: 0 })
+    let index = r.a.window.chats.screen.index
+    std.test.assert_eq("issue", index.issue("ENG-7") ?? "", "https://linear.app/acme/issue/ENG-7")
+    std.test.assert_eq("pull", index.pull("12") ?? "", "https://github.com/acme/web/pull/12")
+    std.test.assert_eq("about", r.a.window.chats.screen.about.get_cloned("acme/web#12") ?? "", "acme/web #12\nRoses\nOpen · Checks passing")
+}

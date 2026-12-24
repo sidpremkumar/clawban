@@ -1,0 +1,173 @@
+/// A made-up Linear in memory with a board beside it, for the tests of a sync.
+namespace linear
+
+const START: base.Moment = base.Moment { ms: 1_766_000_000_000 }
+
+priv fn uid<K>(number: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 7, lo: number } } }
+priv fn issue_id(text: str) -> base.TextId<base.of.LinearIssue> { base.TextId<base.of.LinearIssue> { text: text.clone() } }
+priv fn a_state(id: str, name: str, kind: str) -> data.Named { data.Named { id: id.clone(), more: kind.clone(), name: name.clone() } }
+priv fn the_states() -> Vec<data.Named> {
+    [a_state("s-todo", "Todo", "unstarted"), a_state("s-prog", "In Progress", "started"), a_state("s-rev", "In Review", "started")
+        a_state("s-done", "Done", "completed"), a_state("s-cxl", "Canceled", "canceled")]
+}
+
+priv fn an_issue(number: u64, title: str, state: str, at: base.Moment) -> data.Issue {
+    data.Issue {
+        created_at: .Some(at), due: .Some("2026-12-25"), labels: ["bug"]
+        link: data.IssueLink { identifier: "ENG-$number", issue_id: issue_id("i-$number"), remote_updated_at: .Some(at), url: "https://example.com/ENG-$number" }
+        state: base.TextId<base.of.LinearState> { text: state.clone() }, team: base.TextId<base.of.LinearTeam> { text: "t" }, title: title.clone()
+    }
+}
+
+/// How Linear takes what it is sent: as it should, or with that answer. `Lost` does it and the answer never comes, `Cut` doesn't.
+enum Mood { Fine, No(str), Lost, Cut, Away }
+
+struct Side {
+    w: data.Workspace, issues: Vec<data.Issue>, states: Vec<data.Named>, milestones: Option<Vec<data.Named>>
+    at: base.Moment, mood: Mood, writes: Vec<data.IssueChange>, made: u64
+    /// Whether Linear takes our id for a new issue, as with a key.
+    takes_ids: bool
+}
+
+/// A Linear board without cards, and the issues, all in To Do.
+priv fn a_side(titles: Vec<str>) -> Side {
+    let board: data.Board = data.Board { created_at: START, id: uid<base.of.Board>(1), name: "Eng", sort_order: json.Order {} }
+    board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "ENG", team_name: "Eng" }))
+    let issues: Vec<data.Issue> = [an_issue(i + 1, titles[i], "s-todo", START.minus(base.Span.days(1))) for i in 0..titles.len()]
+    Side { w: data.Workspace { boards: [json.keep(board)] }, issues, states: the_states(), milestones: .None, at: START, mood: .Fine, writes: [], made: 0, takes_ids: true }
+}
+
+/// The same after a first sync.
+priv fn synced(titles: Vec<str>) -> Side {
+    let s: Side = a_side(titles)
+    let _ = s.pass()
+    s
+}
+
+fn Side.now(s: Side) -> data.Now {
+    data.Now { seen: data.Seen { at: s.at, zone_minutes: 0 }, ids: [std.Uuid { hi: s.at.ms.to_u64(), lo: i } for i in 0..64] }
+}
+
+fn Side.does(mut s: Side, command: data.Command) -> data.Outcome fails { data.Refused } {
+    let now: data.Now = s.now()
+    provide { Sync } { data.SyncRules.apply(mut s.w, data.Settings {}, command, .Clawban, now)? }
+}
+
+/// What the user does in the app, through the boards' own rules.
+fn Side.asks(mut s: Side, command: data.CardCommand) -> str {
+    let now: data.Now = s.now()
+    provide { rules.Rules } {
+        let _ = data.BoardRules.apply(mut s.w, data.Settings {}, .Card(command.clone()), .User, now) catch { data.Refused { why, .. } => return why }
+    }
+    ""
+}
+
+/// What Linear says of a board as it is linked now.
+priv fn a_list(s: Side, board: u64, issues: Vec<data.Issue>, read_at: base.Moment) -> data.Command {
+    let .Some(json.Kept { value: link, .. }) = s.w.boards[board].value.linear.clone() else { return .Noticed(.LookAtMissions { board: s.w.boards[board].value.id }) }
+    .Noticed(.Issues { board: s.w.boards[board].value.id, team: link.team_id, project: link.project_id, issues: issues.clone(), states: s.states.clone(), milestones: s.milestones.clone(), read_at })
+}
+
+/// Ten minutes later: reads Linear and gives what is to be sent.
+fn Side.reads(mut s: Side, mut told: Vec<str>) -> Vec<data.IssuePush> {
+    s.at = s.at.plus(base.Span.minutes(10))
+    let came: data.Outcome = s.does(a_list(s, 0, s.issues, s.at)) catch {
+        data.Refused { why, .. } => { told.push("REFUSED $why"); return [] }
+    }
+    for note in came.answer.notes { told.push(note.clone()) }
+    let out: Vec<data.IssuePush> = []
+    for command in came.next { if command is .Card(.PushIssue(push)) { out.push(push.clone()) } }
+    out
+}
+
+/// Sends it, and gives what the user hears.
+fn Side.sends(mut s: Side, push: data.IssuePush, mut told: Vec<str>) {
+    let went: data.Went = s.takes(push)
+    let came: data.Outcome = s.does(.Noticed(.IssuePushed { push: push.clone(), went })) catch { data.Refused { why, .. } => { told.push("REFUSED $why"); return } }
+    for note in came.answer.notes { told.push(note.clone()) }
+}
+
+/// A whole sync.
+fn Side.pass(mut s: Side) -> Vec<str> {
+    let told: Vec<str> = []
+    let todo: Vec<data.IssuePush> = s.reads(mut told)
+    for push in todo { s.sends(push, mut told) }
+    told
+}
+
+fn Side.takes(mut s: Side, push: data.IssuePush) -> data.Went {
+    match s.mood { .No(why) => return .Refused(why.clone()), .Cut => return .Unknown, .Away => return .NotSent, _ => {} }
+    let at: u64 = 0
+    if push.issue is .Some(id) {
+        at = issue_at(s.issues, id.text) ?? { return .Refused("no such issue") }
+        if push.archive {
+            let _ = s.issues.try_remove(at)
+            return .Archived
+        }
+    } else {
+        s.made += 1
+        let new: data.Issue = an_issue(99 + s.made, "", "s-todo", s.at)
+        if s.takes_ids { if push.change.id is .Some(id) { new.link.issue_id = id.clone() } }
+        new.labels = []
+        at = s.issues.len()
+        s.issues.push(new)
+    }
+    let change: view data.IssueChange = push.change
+    s.writes.push(push.change.clone())
+    s.edit(at, { mut i =>
+        if change.title is .Some(title) { i.title = title.trim() }
+        if change.description is .Some(text) { i.description = text.trim() }
+        if change.priority is .Some(priority) { i.priority = priority }
+        if change.due is .Some(day) { i.due = if day.is_empty() { .None } else { .Some(day.clone()) } }
+        if change.state is .Some(state) { i.state = state.clone() }
+        if change.milestone is .Some(to) { i.link.milestone_id = if to.text.is_empty() { .None } else { .Some(to.clone()) } }
+    })
+    if s.mood is .Lost { return .Unknown }
+    let now: view data.Issue = s.issues[at]
+    .Saved(data.SavedIssue { link: now.link.clone(), title: .Some(now.title.clone()), text: .Some(now.description.clone()) })
+}
+
+/// Someone changes an issue in Linear.
+fn Side.edit(mut s: Side, at: u64, change: |mut data.Issue|) {
+    change(mut s.issues[at])
+    s.issues[at].link.remote_updated_at = .Some(s.at.plus(base.Span.seconds(1)))
+}
+
+/// The user changes a card.
+fn Side.user(mut s: Side, at: u64, change: |mut data.Card|) {
+    change(mut s.w.cards[at].value)
+    s.w.cards[at].value.dirty = s.w.cards[at].value.local_only != .Some(true)
+}
+
+fn Side.card(s: Side, at: u64) -> view data.Card { s.w.cards[at].value }
+fn Side.column(s: Side, state: str) -> base.Id<base.of.Column> {
+    let columns: view Vec<json.Kept<data.Column>> = s.w.boards[0].value.columns
+    columns[column_of(columns, state) ?? 0].value.id
+}
+fn Side.state_of(s: Side, at: u64) -> str { (card_fields(s.card(at), s.w.boards[0].value, s.now().seen).state ?? base.TextId<base.of.LinearState> { text: "?" }).text }
+fn Side.adds(mut s: Side, title: str) -> u64 {
+    s.w.cards.push(json.keep(data.Card {
+        board_id: uid<base.of.Board>(1), column_id: s.column("s-todo"), created_at: s.at, dirty: true, id: uid<base.of.Card>(500 + s.w.cards.len()), sort_order: json.Order {}
+        title: title.clone(), updated_at: s.at
+    }))
+    s.w.cards.len() - 1
+}
+/// Which fields a change sends, such as `title state`.
+priv fn sent_in(change: data.IssueChange) -> str {
+    let out: Vec<str> = []
+    if change.title.is_some() { out.push("title") }
+    if change.description.is_some() { out.push("text") }
+    if change.priority.is_some() { out.push("priority") }
+    if change.due.is_some() { out.push("due") }
+    if change.state.is_some() { out.push("state") }
+    if change.team.is_some() { out.push("team") }
+    if change.project.is_some() { out.push("project") }
+    if change.milestone.is_some() { out.push("milestone") }
+    std.text.join(out, " ")
+}
+/// What the next sync would send, without a trace.
+fn Side.plan(s: Side) -> str {
+    let (copy, told): (Side, Vec<str>) = (s.clone(), [])
+    let out: Vec<str> = [if push.archive { "archive" } else { sent_in(push.change) } for push in copy.reads(mut told)]
+    std.text.join(out, ", ")
+}

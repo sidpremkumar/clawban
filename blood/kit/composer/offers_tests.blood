@@ -1,0 +1,124 @@
+/// The list over a message box, with a draft and no AppKit.
+namespace kit.composer
+
+fn same(got: str, want: str) needs { std.test.Asserts } { std.test.assert_eq("it", got, want) }
+fn named(kind: str, title: str) -> Offer { Offer { kind: kind.clone(), title: title.clone(), link: "[$kind $title](clawban://card/$kind)" } }
+fn skill(name: str, title: str = "") -> Offer { Offer { kind: "/$name", title: title.clone(), link: "/$name", is_command: .Some(false) } }
+fn listed(o: Offers) -> str { std.text.join([one.kind.clone() for one in o.listed], " ") }
+/// `text` in the box, with the caret at the "|".
+fn put(mut o: Offers, mut d: Draft, text: str) {
+    let at = std.text.find_byte_in(text, 0, text.len(), '|')
+    d.set(text.replace("|", ""))
+    d.set_caret(at)
+    o.look(mut d)
+}
+
+test "what is typed after an @ finds cards by title or number" {
+    // What is typed after the "@", with the caret at "|".
+    for (text, wanted) in [("@|", "="), ("a @rope|", "=rope"), ("a @light the|", "=light the"), ("me@home|", ""), ("@a\nb|", ""), ("none|", ""), ("@ro|pe", "=ro")] {
+        let at = std.text.find_byte_in(text, 0, text.len(), '|')
+        same(if token(text.replace("|", ""), at) is .Some(q) { "=$q" } else { "" }, wanted)
+    }
+    let names = [named("HRB-12", "Mend the rope"), named("HRB-14", "Light the lamps"), named("HRB-17", "Paint the pier"), named("mission", "A pier for the winter")]
+    for (query, first, many) in [("", "Mend the rope", 4u64), ("LAMP", "Light the lamps", 1), ("14", "Light the lamps", 1), ("a pier", "A pier for the winter", 2), ("paint the", "Paint the pier", 1), ("winter pier", "A pier for the winter", 1), ("boat", "", 0)] {
+        let list = called_so(names, query)
+        assert list.len() == many
+        same(if many > 0 { list[0].title.clone() } else { "" }, first)
+    }
+}
+
+test "this board's names come before other boards', and what is found by its branch, number or goal after what is called so" {
+    let far = Offer { is_away: true, ..named("board", "Rope store") }
+    let all = [named("mission", "Winter"), Offer { also: "#12 rope-ends", ..named("card", "Mend the net") }, named("HRB-1", "Splice a rope"), named("HRB-2", "Rope the boat"), far]
+    for (query, want) in [("rope", "Rope the boat, Splice a rope, Mend the net, Rope store"), ("#12", "Mend the net"), ("", "Winter, Mend the net, Splice a rope, Rope the boat"), ("board", "Rope store"), ("miss", "Winter")] {
+        same(std.text.join([one.title.clone() for one in called_so(all, query)], ", "), want)
+    }
+}
+
+test "a / at the start of a word asks for a skill, and a path doesn't" {
+    for (text, wanted) in [("/rev|", "=rev"), ("/|", "="), ("please /sh| now", "=sh"), ("line\n/x|", "=x"), ("🦞 /x|", "=x"), ("a/b|", ""), ("/usr/bin|", ""), ("/rev now|", ""), ("plain|", ""), ("|/x", "")] {
+        let at = std.text.find_byte_in(text, 0, text.len(), '|')
+        same(if slash(text.replace("|", ""), at) is .Some(q) { "=$q" } else { "" }, wanted)
+    }
+}
+
+test "skills are found by their names first, then by what they say of themselves" {
+    let all = [skill("changelog", "Writes what a review needs"), skill("code-review", "Looks at a change"), skill("review", "Looks at a pull request")]
+    for (query, want) in [("", "/changelog /code-review /review"), ("REV", "/review /code-review /changelog"), ("pull", "/review"), ("boat", "")] {
+        same(std.text.join([one.kind.clone() for one in fitting(all, query)], " "), want)
+    }
+    let many = [skill("s$i") for i in 0..80]
+    assert fitting(many, "").len() == 60
+}
+
+test "a pick takes the place of what was typed, with one space after it" {
+    for (text, want, caret) in [("/rev|", "/review ", 8u64), ("do /r| this", "do /review this", 11), ("🦞 /r|", "🦞 /review ", 13)] {
+        let (o, d) = (Offers.new(), Draft {})
+        o.take_skills([skill("review")], mut d)
+        put(mut o, mut d, text)
+        assert o.is_open() && o.key(.Submit, mut d) && !o.is_open()
+        same(d.markdown(), want)
+        assert d.caret() == caret
+        // Now the key is the box's.
+        assert !o.key(.Submit, mut d)
+    }
+}
+
+test "the light goes round, and stays with its skill when others come" {
+    let (o, d, cmds) = (Offers.new(), Draft {}, ui.Cmds.new<OfferIn>())
+    o.take_skills([skill("a"), skill("b"), skill("c")], mut d)
+    put(mut o, mut d, "/|")
+    assert o.key(.Up, mut d) && o.light == 2 && o.key(.Down, mut d) && o.light == 0
+    o.on(.Light { ix: 1 }, mut d, mut cmds, { move what => what })
+    o.take_skills([skill("0"), skill("a"), skill("b")], mut d)
+    same("${listed(o)} ${o.light}", "/0 /a /b 2")
+    // A press was on what was there when it was made.
+    o.on(.Pick { link: "/c" }, mut d, mut cmds, { move what => what })
+    same(d.markdown(), "/c ")
+    put(mut o, mut d, "/|")
+    o.take_skills([], mut d)
+    assert !o.is_open() && !d.list_open
+}
+
+test "Escape closes the list until something else is typed" {
+    let (o, d) = (Offers.new(), Draft {})
+    o.take_skills([skill("a")], mut d)
+    put(mut o, mut d, "/|")
+    assert o.key(.Escape, mut d) && !o.is_open() && !o.key(.Escape, mut d)
+    o.look(mut d)
+    assert !o.is_open()
+    put(mut o, mut d, "/a|")
+    assert o.is_open()
+}
+
+fn draw_offers(o: Offers, mut v: ui.View<OfferIn>) { v.col("all", ui.Box.fill()) { mut v => o.draw("offers", 200.0, kit.Theme.new(.Dark), mut v, { move what => what }) } }
+
+test "a long list is as high as it may be, and scrolls to the light" {
+    let (o, d, w, shell) = (Offers.new(), Draft {}, ui.Scene.open<OfferIn>(8192, 400.0, 600.0), ui.FakeShell {})
+    o.take_skills([skill("s$i") for i in 0..40], mut d)
+    put(mut o, mut d, "/|")
+    let _ = o.key(.Up, mut d)
+    for _ in 0..4 {
+        w.invalidate()
+        let _ = w.step_with(o, mut shell, ui.OutlineText {}, draw_offers)
+        if !o.measured(w, ui.key("all").child("offers")) { break }
+    }
+    let at = w.rect_of(ui.key("all").child("offers")) ?? ui.Rect.zero()
+    assert at.h == 200.0
+    let said = [w.a11y.speak(n.id) for n in w.a11y.curr.nodes]
+    // The first ones aren't drawn any more.
+    assert said.any({ line => line.contains("/s39") }) && !said.any({ line => line.contains("/s0") }) && said.any({ line => line.contains("Skills") })
+}
+
+test "names that come while an @ is typed open the list, and it says when there are more" {
+    let (o, d, w, shell) = (Offers.new(), Draft {}, ui.Scene.open<OfferIn>(8192, 400.0, 600.0), ui.FakeShell {})
+    put(mut o, mut d, "ask @ro|")
+    assert wants_names(d) && !o.is_open()
+    o.take_names([named("HRB-2", "Rope the boat")], 12, mut d)
+    assert o.is_open()
+    let _ = w.step_with(o, mut shell, ui.OutlineText {}, draw_offers)
+    let said = std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n")
+    assert said.contains("Rope the boat") && said.contains("12 more cards on other boards can't be listed")
+    put(mut o, mut d, "ask|")
+    assert !wants_names(d) && !o.is_open()
+}

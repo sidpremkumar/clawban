@@ -1,0 +1,105 @@
+/// The menu bar: every command that has no place on a screen, with its keys. The Rust app's `platform/menu.rs`.
+namespace mac
+
+@derive(Copy, Eq, Show)
+pub enum Command {
+    CheckForUpdates
+    InstallUpdate
+    SwitchUpdateTrack
+    Settings
+    NewBoard
+    NewTask
+    ImportSession
+    NewCard
+    ImportLinearIssue
+    TextBigger
+    TextSmaller
+    TextActual
+    /// A theme by its place in `MenuState.themes`; `.None` follows T3 Code.
+    Theme { at: Option<u64> }
+    Look { mode: base.LookMode }
+    ToggleSidebar
+    Back
+    Forward
+    ToggleBridge
+    PullRequests
+    ToggleShippingYard
+    FindAgent
+    SyncLinear
+    BoardSettings
+    GettingStarted
+    Diagnostics
+}
+
+/// What the menus depend on.
+pub struct MenuState {
+    pub can_update: bool = false
+    /// Rex is on, so sessions aren't T3 Code's alone.
+    pub has_rex: bool = false
+    pub zoom: kit.Zoom = kit.Zoom.actual()
+    pub themes: Vec<str> = ["Clawban Classic"]
+    pub theme: Option<u64> = .Some(0)
+    pub mode: base.LookMode = .System
+    /// The theme comes in dark and light.
+    pub has_both_looks: bool = true
+    pub has_yard: bool = false
+    pub can_sync_linear: bool = false
+}
+
+
+priv fn themes(s: MenuState, mut m: shell.Menu<Msg>) {
+    m.choice("Sync with T3 Code", .Do { it: .Theme { at: .None } }, s.theme is .None)
+    m.line()
+    for i in 0..s.themes.len() { m.choice(s.themes[i], .Do { it: .Theme { at: .Some(i) } }, s.theme == .Some(i)) }
+    // Followed, T3 Code says which side shows.
+    if s.theme is .None || !s.has_both_looks { return }
+    m.line()
+    let looks: [(str, base.LookMode); 3] = [("System", .System), ("Dark", .Dark), ("Light", .Light)]
+    for (name, mode) in looks { m.choice(name, .Do { it: .Look { mode } }, s.mode == mode) }
+}
+
+pub fn menu_bar(s: MenuState) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    m.begin("Clawban")
+    m.item_if(s.can_update, "Check for Updates…", .Do { it: .CheckForUpdates })
+    m.item_if(s.can_update, "Restart to Update", .Do { it: .InstallUpdate })
+    m.item_if(s.can_update, "Switch Between Beta and Stable", .Do { it: .SwitchUpdateTrack })
+    m.line()
+    m.item("Settings…", .Do { it: .Settings }, "⌘,")
+    m.end()
+    m.begin("File")
+    m.item("New Board…", .Do { it: .NewBoard }, "⇧⌘N")
+    m.item(if s.has_rex { "New Agent Session or Board…" } else { "New T3 Session or Board…" }, .Do { it: .NewTask }, "⌘N")
+    m.item(if s.has_rex { "Import Agent Session…" } else { "Import T3 Session…" }, .Do { it: .ImportSession }, "⇧⌘T")
+    m.item("New Card", .Do { it: .NewCard }, "⌥⌘N")
+    m.item("Import Linear Issue…", .Do { it: .ImportLinearIssue }, "⇧⌘I")
+    m.end()
+    m.begin("View")
+    m.item_if(s.zoom.larger() != s.zoom, "Make Text Bigger", .Do { it: .TextBigger }, "⌘+")
+    m.item_if(s.zoom.smaller() != s.zoom, "Make Text Smaller", .Do { it: .TextSmaller }, "⌘-")
+    m.item_if(s.zoom != kit.Zoom.actual(), "Actual Size", .Do { it: .TextActual }, "⌘0")
+    m.line()
+    m.begin("Theme")
+    themes(s, mut m)
+    m.end()
+    m.line()
+    m.item("Toggle Sidebar", .Do { it: .ToggleSidebar }, "⌘B")
+    m.end()
+    m.begin("Board")
+    m.item("Back", .Do { it: .Back }, "⌘[")
+    m.item("Forward", .Do { it: .Forward }, "⌘]")
+    m.line()
+    m.item("The Bridge", .Do { it: .ToggleBridge }, "⇧⌘B")
+    m.item("Pull Requests", .Do { it: .PullRequests })
+    m.item_if(s.has_yard, "Shipping Yard", .Do { it: .ToggleShippingYard }, "⌥⌘Y")
+    m.item("Find Agent…", .Do { it: .FindAgent }, "⌘K")
+    m.line()
+    m.item_if(s.can_sync_linear, "Sync with Linear", .Do { it: .SyncLinear }, "⌘R")
+    m.item("Board Settings…", .Do { it: .BoardSettings }, "⇧⌘,")
+    m.end()
+    m.begin("Help")
+    m.item("Getting Started", .Do { it: .GettingStarted })
+    m.item("Diagnostics", .Do { it: .Diagnostics })
+    m.end()
+    m
+}

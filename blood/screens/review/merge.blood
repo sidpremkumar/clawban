@@ -1,0 +1,127 @@
+/// Merging. The first press says what would go in, where and how, and only the button that stands there merges it, at the commit that was on
+/// show. As an admin it is another button from the start, so a press on Merge never goes past a rule.
+namespace screens.review
+
+const MERGE: str = "merge"
+
+/// What the user was shown when they asked to merge.
+@derive(Copy, Eq) struct Way { method: data.MergeMethod, as_admin: bool }
+@derive(Eq) struct Merging { head: str, base: str, way: Way }
+
+const METHODS: [(data.MergeMethod, str); 3] = [(.Squash, "Squash and merge"), (.Merge, "Create a merge commit"), (.Rebase, "Rebase and merge")]
+fn method_at(method: data.MergeMethod) -> u64 { METHODS[..].find_index({ one => one.0 == method }) ?? 0 }
+
+/// Whether GitHub would take it: `true` only as an admin, past the rules that aren't met. Else why not. An admin can't merge conflicts either.
+fn merges(page: data.PullPage) -> Result<bool, str> {
+    let into: str = if page.base == "" { "its base" } else { page.base.clone() }
+    if page.pull.draft || page.merge is .Draft { return .Err("It is a draft.") }
+    if page.merge is .Dirty || page.pull.conflicts == .Some(true) { return .Err("It has conflicts with $into.") }
+    if (page.pull.head ?? "") == "" { return .Err("GitHub didn't say which commit it is at.") }
+    match page.merge {
+        .Behind | .Blocked if page.as_admin => .Ok(true)
+        .Behind => .Err("It is behind $into, and has to be brought up to date first.")
+        .Blocked => .Err("The rules of $into aren't met yet, such as a review or a check.")
+        _ => .Ok(false)
+    }
+}
+
+/// Whether each of its checks is on the page, or none is. Else nobody can say that nothing speaks against it.
+fn knows_checks(page: data.PullPage) -> bool { !page.checks_cut && !(page.pull.checks is .Unknown) }
+
+/// What speaks against it though GitHub would take it: "1 check failed, 2 are still running.", or "".
+fn unfinished(page: data.PullPage) -> str {
+    let (failed, running) = (page.checks.count { one => one.end is .Failed }, page.checks.count { one => one.end is .Pending })
+    let still = if running == 1 { "is still running." } else { "are still running." }
+    let counted: str = if failed == 0 { if running == 0 { "" } else { "${kit.counted(running, "check")} $still" } } else if running == 0 { "${kit.counted(failed, "check")} failed." } else { "${kit.counted(failed, "check")} failed, $running $still" }
+    if knows_checks(page) { return counted }
+    // What they all came to GitHub can say of those that aren't here, too.
+    let rest = if failed == 0 && page.pull.checks is .Failing { "A check failed that isn't in the list here." } else { "Not every check is in the list here." }
+    if counted == "" { rest } else { "$counted $rest" }
+}
+
+/// Merge is the button that stands out once nothing is left to do, and nothing was begun to be said.
+fn PullScreen.merge_leads(s: PullScreen, page: data.PullPage) -> bool {
+    page.pull.review is .Approved && merges(page) is .Ok(false) && knows_checks(page) && !page.checks.any({ one => one.end is .Failed }) && !s.acts.is_open && s.acts.pending.is_empty()
+}
+
+/// The first press. `as_admin` is what the button said that was pressed.
+fn PullScreen.asks_merge(mut s: PullScreen, as_admin: bool, mut cmds: ui.Cmds<PageIn>) {
+    let .Some(page) = s.known.clone() else { return }
+    if !screens.pulls.is_live(page.pull) || s.acts.sent.is_busy(MERGE) || merges(page) != .Ok(as_admin) { return }
+    s.acts.sent.troubles.retain({ it => it.key != MERGE })
+    s.acts.done = .None
+    s.acts.merging = .Some(Merging { head: page.pull.head.clone() ?? "", base: page.base.clone(), way: Way { method: s.method, as_admin } })
+    cmds.focus(s.merging_id().child("foot").child("cancel").child("press"))
+}
+
+/// Another way. It is the setting from now on, too.
+fn PullScreen.merges_by(mut s: PullScreen, ix: u64) {
+    let .Some(on) = s.acts.merging.clone() else { return }
+    if ix >= METHODS.len() || METHODS[ix].0 == on.way.method { return }
+    s.method = METHODS[ix].0
+    s.acts.merging = .Some(Merging { way: Way { method: s.method, ..on.way }, ..on })
+    // Nobody waits for it: when it can't be kept, the window says so.
+    s.outs.push(.Do { n: 0, command: .App(.Set { key: "review.mergeMethod", value: std.json.encode(s.method) }) })
+}
+
+/// The second press. There is nothing left for a third one to send. `way` is what the button said that was pressed.
+fn PullScreen.merges_now(mut s: PullScreen, way: Way) {
+    let .Some(on) = s.acts.merging.clone() else { return }
+    if on.way != way { return }
+    s.acts.merging = .None
+    // With a merge queue it only waits in line from here on. The page says when it is merged.
+    s.asks(MERGE, .Merge { head: on.head.clone(), method: way.method, as_admin: way.as_admin }, "GitHub took the merge.")
+}
+
+fn PullScreen.leaves_merge(mut s: PullScreen, mut cmds: ui.Cmds<PageIn>) {
+    let .Some(on) = s.acts.merging.clone() else { return }
+    s.acts.merging = .None
+    cmds.focus(s.merge_id(on.way.as_admin))
+}
+
+/// The page is another one: what was on show for the second press has to be still so.
+fn PullScreen.checks_merge(mut s: PullScreen, page: data.PullPage) {
+    let .Some(on) = s.acts.merging.clone() else { return }
+    let is_moved = (page.pull.head ?? "") != on.head
+    if !is_moved && screens.pulls.is_live(page.pull) && page.base == on.base && merges(page) == .Ok(on.way.as_admin) { return }
+    s.acts.merging = .None
+    s.acts.sent.fails(MERGE, if is_moved { "It wasn't merged: it has other commits than when you pressed Merge. Look at them first." } else { "It wasn't merged: the pull request has changed since you pressed Merge. Look at it first." })
+}
+
+fn merge_key(as_admin: bool) -> str { if as_admin { "merge-admin" } else { "merge" } }
+fn PullScreen.merge_id(s: PullScreen, as_admin: bool) -> ui.Id { s.at.child("head").child("strip").child(merge_key(as_admin)).child("press") }
+fn PullScreen.merging_id(s: PullScreen) -> ui.Id { s.at.child("merging") }
+
+fn draw_merge_button(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t: kit.Theme) {
+    let is_busy = s.acts.sent.is_busy(MERGE)
+    match merges(page) {
+        .Err(why) => kit.button(mut v, merge_key(false), "Merge", kit.ButtonLook { icon: "arrow.triangle.merge", disabled: true, busy: is_busy, tip: why }, t, .Merge { as_admin: false })
+        .Ok(as_admin) => {
+            let kind: kit.Kind = if as_admin { .Danger } else if s.merge_leads(page) { .Primary } else { .Plain }
+            let tip: str = if as_admin { "The rules of ${page.base} aren't met. As an admin you can merge past them." } else { "Choose how, and merge it" }
+            kit.button(mut v, merge_key(as_admin), if as_admin { "Merge as Admin" } else { "Merge" }, kit.ButtonLook { kind, icon: "arrow.triangle.merge", busy: is_busy, disabled: s.acts.merging.is_some(), tip }, t, .Merge { as_admin })
+        }
+    }
+}
+
+fn draw_merging(mut v: ui.View<PageIn>, s: PullScreen, on: Merging, t: kit.Theme) {
+    v.col("merging", ui.Box { gap: 8.0, pad: ui.Insets.xy(AROUND, 10.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
+        v.describe(0, "Merge this pull request")
+        v.text_box("what", "Commit ${on.head[..std.num.min(on.head.len(), 7)]} goes into ${if on.base == "" { "its base" } else { on.base }}.", .Fill, .Hug, t.strong(mut v, .Meta, .Text))
+        if on.way.as_admin { v.text_box("admin", "Its rules aren't met, such as a review or a check. As an admin you merge past them.", .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+        // Of the page as it is now, so it goes along while the box is open.
+        if s.known is .Some(page) && unfinished(page) != "" { v.row("checks", ui.Box { gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", "exclamationmark.triangle.fill", t.icon(.Meta), t.color(.AmberText))
+            v.text_box("words", unfinished(page), .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+        } }
+        let names: Vec<str> = [one.1.clone() for one in METHODS]
+        let at = method_at(on.way.method)
+        kit.segmented(mut v, "method", "How to merge", names[..], at, t, { pick => PageIn.MergeBy { ix: pick.ix, focus: pick.focus } }, std.num.max(std.num.min(s.width, t.scaled(WIDEST)) - 2.0 * AROUND, 200.0))
+        v.row("foot", ui.Box { max_w: t.scaled(WIDEST), align: .Center, gap: 6.0 }) { mut v =>
+            v.space()
+            kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .MergeOff)
+            let does = std.text.ascii_lower_str(METHODS[at].1)
+            kit.button(mut v, "now", "Confirm: $does${if on.way.as_admin { " as admin" } else { "" }}", kit.ButtonLook { kind: if on.way.as_admin { .PrimaryDanger } else { .Primary }, icon: "arrow.triangle.merge" }, t, .MergeNow { way: on.way })
+        }
+    }
+}

@@ -1,0 +1,121 @@
+/// What the board says, on a card and to a screen reader.
+namespace board
+
+pub fn Priority.word(p: Priority) -> str {
+    match p { .None => "No Priority", .Urgent => "Urgent", .High => "High", .Medium => "Medium", .Low => "Low" }
+}
+
+pub fn Subtasks.words(s: Subtasks) -> str {
+    if s.all == 0 { return "${s.canceled} canceled" }
+    let noun = kit.counted(s.all, "subtask")
+    if s.all > 0 && s.done == s.all { "$noun · all done" } else { "$noun · ${s.done} done" }
+}
+
+/// The first letters of the first two words.
+pub fn Person.initials(p: Person) -> str {
+    let out = ""
+    let left: u64 = 2
+    for word in p.name.split_whitespace() { if left > 0 { out.push(std.text.upper(word[0..word.next_grapheme(0)])); left -= 1 } }
+    out
+}
+
+pub fn Agent.works(a: Agent) -> bool { a is .Starting | .Working { .. } }
+
+/// It has a chat, and an app it runs in. One that is only starting has none yet.
+fn Agent.is_there(a: Agent) -> bool { !(a is .None { .. } | .Starting) }
+
+/// Someone could look at it now.
+pub fn Pull.open(p: Pull) -> bool { p.state is .Open | .Draft }
+
+fn Pull.signal_words(p: Pull) -> str {
+    if p.failing { return "failing" }
+    match p.signal {
+        .None => ""
+        .Changes => "changes"
+        .Queued { place } => if place == 0 { "queued" } else { "queue #$place" }
+        .Approved => "approved"
+        .AutoMerge => "auto-merge"
+    }
+}
+
+/// The words on a card's pull request button. `short`, beside Answer, is a number or a count.
+pub fn pull_words(pulls: [Pull], short: bool) -> str {
+    let all = pulls.len()
+    if all == 0 { return "" }
+    let first = pulls[0]
+    if short { return if all == 1 { "#${first.number}" } else { kit.counted(all, "PR") } }
+    if all == 1 {
+        return match first.state {
+            .Merged => "Merged · #${first.number}"
+            .Closed => "Closed · #${first.number}"
+            .Draft => "Draft #${first.number}"
+            .Open => if first.signal_words() == "" { "Review #${first.number}" } else { "Review #${first.number} · ${first.signal_words()}" }
+        }
+    }
+    let (open, merged, failing) = (0u64, 0u64, 0u64)
+    let (an_open, a_merged) = (0u64, 0u64)
+    for p in pulls {
+        if p.open() { open += 1; an_open = p.number }
+        if p.state is .Merged { merged += 1; a_merged = p.number }
+        if p.failing { failing += 1 }
+    }
+    if open == 0 {
+        return if merged == 0 { "${kit.counted(all, "PR")} closed" } else if merged == 1 { "Merged · PR #$a_merged" } else { "${kit.counted(merged, "PR")} merged" }
+    }
+    let base = if open == 1 { "Review #$an_open" } else { "Review ${kit.counted(open, "PR")}" }
+    if failing > 0 { "$base · $failing failing" } else if merged > 0 { "$base · $merged merged" } else { base }
+}
+
+/// The icon for all of them, and its colour: the most pressing state there is.
+pub fn pull_icon(pulls: [Pull]) -> (str, kit.Tone) {
+    if pulls.len() > 1 && pulls.any({ p => p.failing }) { return ("exclamationmark.circle.fill", .Red) }
+    if pulls.any({ p => p.state is .Open }) { return ("arrow.triangle.pull", .Green) }
+    if pulls.any({ p => p.state is .Draft }) { return ("circle.dashed", .TextDim) }
+    if pulls.any({ p => p.state is .Merged }) { return ("arrow.triangle.merge", .Purple) }
+    ("xmark.circle", .Red)
+}
+
+/// What a screen reader adds to a card's title.
+pub fn Agent.words(a: Agent) -> str {
+    match a {
+        .None { .. } => ""
+        .Starting => "Starting agent"
+        .Working { .. } => "Agent working"
+        .Holding { says, .. } => says.clone()
+        .Waiting { asks, detail } => if detail == "" { asks.clone() } else { "$asks: $detail" }
+        .Failed { why, detail } => if detail == "" { why.clone() } else { "$why: $detail" }
+        .Quiet { says } => says.clone()
+    }
+}
+
+/// All a screen reader says of a card: what it is, what goes on in it, and where it is.
+fn card_words(cols: [Column], at: Slot) -> str {
+    let col = cols[at.col]
+    let card = col.cards[at.ix]
+    let out = "${card.title}, ${col.title}, ${at.ix + 1} of ${col.cards.len()}"
+    for part in [card.issue.clone(), if card.priority is .None { "" } else { "${card.priority.word()} priority" }, card.stuck.clone(), card.agent.words(), pull_words(card.pulls, false)] {
+        if part != "" { out.push(", "); out.push(part) }
+    }
+    out
+}
+
+/// The same of a column.
+fn column_words(cols: [Column], at: u64) -> str {
+    let c = cols[at]
+    "${c.title}, ${kit.counted(c.cards.len(), "card")}${if c.collapsed { ", collapsed" } else { "" }}, column ${at + 1} of ${cols.len()}"
+}
+
+/// What is said of a move. `at` is the held thing's place among `count`, itself included.
+@derive(Copy, Eq, Show)
+pub enum Said { Lifted, Over, Dropped, Returned }
+
+/// `column` is the one a card is over, and empty for a column in hand.
+fn moved_words(said: Said, title: str, column: str, at: u64, count: u64) -> str {
+    let place = if column == "" { "position ${at + 1} of $count" } else { "$column, position ${at + 1} of $count" }
+    match said {
+        .Lifted => "Picked up $title, $place. Arrow keys move it, Space drops it, Escape puts it back."
+        .Over => "$place."
+        .Dropped => "Dropped $title in $place."
+        .Returned => "$title is back in $place."
+    }
+}

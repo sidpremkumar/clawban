@@ -1,0 +1,74 @@
+/// The models of T3 Code, and how hard one thinks. `all` is the engine's answer to `Read.Models(.T3)`.
+namespace screens.pick
+
+/// One thing to pick. `under` is what it belongs to: a heading where there is more than one.
+@derive(Eq) pub struct Row { pub id: str, pub words: str, pub under: str = "", pub chosen: bool = false, pub can_pick: bool = true }
+
+/// The rows as the entries of a menu, each with its row's id, which a heading hasn't. What rows belong to stands over them where there is
+/// more than one, or `always`.
+pub fn entries(rows: Vec<Row>, always: bool = false) -> Vec<(kit.MenuItem, Option<str>)> {
+    let heads: Vec<str> = []
+    for one in rows { if one.under != "" && !heads.contains(one.under) { heads.push(one.under.clone()) } }
+    let (out, under): (Vec<(kit.MenuItem, Option<str>)>, str) = ([], "")
+    for one in rows {
+        if one.under != under && (always || heads.len() > 1) { out.push((kit.MenuItem { label: one.under.clone(), disabled: true, group: out.len() > 0 }, .None)) }
+        under = one.under.clone()
+        out.push((kit.MenuItem { label: one.words.clone(), on: .Some(one.chosen), disabled: !one.can_pick }, .Some(one.id.clone())))
+    }
+    out
+}
+
+/// What the button of such a menu shows.
+pub fn chosen_of(rows: Vec<Row>) -> str { if rows.find({ one => one.chosen }) is .Some(one) { one.words.clone() } else { "Default" } }
+
+priv fn id_of(m: data.T3Model) -> str { "${m.provider}/${m.model}" }
+
+priv fn known(all: Vec<data.Named>, m: data.T3Model) -> Option<data.Named> { all.find({ one => one.id == id_of(m) }) }
+
+/// The model that the row with this id picks. `.None` is the row for none chosen.
+pub fn model_of(id: str) -> Option<data.T3Model> {
+    let .Ok(both) = try id.split_once("/") else { return .None }
+    .Some(data.T3Model { model: both.after.clone(), provider: both.before.clone() })
+}
+
+/// First the row for none chosen, in the words of who asks. A chosen model that T3 doesn't list any more, or that the user hid there,
+/// comes next and stays chosen. Then all that T3 lists.
+pub fn models(all: Vec<data.Named>, chosen: Option<data.T3Model>, unset: str) -> Vec<Row> {
+    let now: str = if chosen is .Some(m) { id_of(m) } else { "" }
+    let out: Vec<Row> = [Row { id: "", words: unset.clone(), chosen: now == "" }]
+    if chosen is .Some(m) && known(all, m).is_none() { out.push(Row { id: now.clone(), words: m.model.clone(), under: m.provider.clone(), chosen: true }) }
+    for one in all { out.push(Row { id: one.id.clone(), words: one.name.clone(), under: one.more.clone(), chosen: one.id == now }) }
+    out
+}
+
+/// How hard the model can think, each `under` what T3 calls it. Empty when nothing can be set, or nobody knows the model.
+pub fn thinking(all: Vec<data.Named>, model: Option<data.T3Model>, set: Vec<data.ModelOption>) -> Vec<Row> {
+    let choices = thoughts(all, model)
+    let now = choices.view_of().find_index({ c => set.contains(c.sets) })
+    if now.is_none() { now = choices.view_of().find_index({ c => c.is_default }) }
+    [Row { id: choices[i].sets.value.clone(), words: choices[i].label.clone(), under: choices[i].of.clone(), chosen: now == .Some(i) } for i in 0..choices.len()]
+}
+
+priv fn thoughts(all: Vec<data.Named>, model: Option<data.T3Model>) -> Vec<data.ModelChoice> {
+    let .Some(m) = model else { return [] }
+    let .Some(one) = known(all, m) else { return [] }
+    [c.clone() for c in one.choices if c.thinks]
+}
+
+/// What is set on the model once the row with this id of `thinking` was picked.
+pub fn think(all: Vec<data.Named>, model: Option<data.T3Model>, set: Vec<data.ModelOption>, id: str) -> Vec<data.ModelOption> {
+    let out: Vec<data.ModelOption> = set.clone()
+    if thoughts(all, model).find({ c => c.sets.value == id }) is .Some(c) {
+        out.retain({ one => one.id != c.sets.id })
+        out.push(c.sets.clone())
+    }
+    out
+}
+
+/// What stays set when the user goes over to another model: what that one can have too. The same model keeps everything.
+pub fn kept(all: Vec<data.Named>, from: Option<data.T3Model>, to: Option<data.T3Model>, set: Vec<data.ModelOption>) -> Vec<data.ModelOption> {
+    if from == to { return set.clone() }
+    let .Some(m) = to else { return [] }
+    let .Some(new) = known(all, m) else { return [] }
+    [one.clone() for one in set if new.choices.any({ c => c.sets == one })]
+}

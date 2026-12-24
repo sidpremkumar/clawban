@@ -1,0 +1,87 @@
+/// The sessions under way that the prompt seems to be about, to go to instead of starting another. The engine finds them once typing rests.
+namespace screens.session
+
+/// How long typing rests before the engine looks, in milliseconds.
+priv const REST_MS: i64 = 300
+
+/// What the engine found for `prompt`, with the boards' names for the rows.
+struct Found { prompt: str, page: data.SessionsPage, boards: Vec<(base.Id<base.of.Board>, str)> = [] }
+
+fn Session.prompt(s: Session) -> str { s.draft.markdown().trim().clone() }
+
+/// The prompt that the app has the engine look for: `data.Read.Sessions`. What comes of it goes to `finds`.
+pub fn Session.looks_for(s: Session) -> Option<str> { if s.is_over || s.about == "" { .None } else { .Some(s.about.clone()) } }
+
+/// What the engine found, also nothing when it couldn't look.
+pub fn Session.finds(mut s: Session, prompt: str, page: data.SessionsPage, boards: [data.BoardRow]) {
+    if s.is_over || prompt != s.about { return }
+    s.found = .Some(Found { prompt: prompt.clone(), page: page.clone(), boards: [(b.id, b.name.clone()) for b in boards] })
+}
+
+/// After each change of the prompt. The address of a pull request alone is looked for at once, as Return may go to its session.
+fn Session.typed(mut s: Session, mut cmds: ui.Cmds<In>) {
+    s.keys += 1
+    let now = s.prompt()
+    if now == "" || data.is_pull(now) { return s.rested(s.keys) }
+    cmds.after(std.time.millis(REST_MS), .Rested { n: s.keys })
+}
+fn Session.rested(mut s: Session, n: u64) {
+    if n != s.keys { return }
+    s.about = s.prompt()
+    if s.about == "" { s.found = .None }
+}
+
+/// What was found for the prompt as it is now, not for the one before.
+fn Session.answer(s: Session) -> Option<data.SessionsPage> { if s.found is .Some(it) && it.prompt == s.prompt() { .Some(it.page.clone()) } else { .None } }
+
+/// Those the user hasn't hidden. The last ones stay until there are others, so the page doesn't jump at each word.
+fn Session.alike(s: Session) -> Vec<data.Like> {
+    if s.found is .Some(it) { [one.clone() for one in it.page.like if !s.hidden.contains(one.card.id)] } else { [] }
+}
+
+/// The card that has the pull request whose address is all there is in the prompt, and whether that is still being looked for. Hidden means
+/// that the user wants a new session all the same.
+fn Session.pasted(s: Session) -> (Option<base.Id<base.of.Card>>, bool) {
+    // What is attached is for a new one.
+    if !data.is_pull(s.prompt()) || !s.draft.pictures.is_empty() || !s.draft.is_ready() { return (.None, false) }
+    let .Some(page) = s.answer() else { return (.None, true) }
+    for one in page.like { if one.why == .PullRequest { return (if s.hidden.contains(one.card.id) { .None } else { .Some(one.card.id) }, false) } }
+    (.None, false)
+}
+
+/// Goes to a card, or to its agent's chat, and the sheet is done.
+fn Session.goes(mut s: Session, card: base.Id<base.of.Card>, chat: bool) {
+    s.outs.push(.Go { card, chat })
+    s.close()
+}
+
+/// The engine sends a few at most, so all of them are drawn.
+fn draw_alike(mut v: ui.View<In>, s: Session, t: kit.Theme) {
+    let all = s.alike()
+    if all.is_empty() { return }
+    let (says, exact) = if all.any({ one => one.why == .PullRequest }) { ("This PR already has a session", true) } else if all.any({ one => one.why == .Ticket }) { ("This ticket already has a session in progress", true) } else { ("Similar sessions in progress", false) }
+    let tint = t.shade(if exact { .Amber } else { .Accent })
+    let look = ui.Style { bg: .Some(t.laid(tint, 0.07)), border_w: 1.0, border: .Some(if exact { t.laid(tint, 0.35) } else { t.color(.HairlineStrong) }), radius: kit.RADIUS_LG }
+    v.col("alike", ui.Box { gap: 6.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(look) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            v.text_box("says", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+            kit.icon_button(mut v, "hide", "Hide suggestions", "xmark", kit.ButtonLook { tip: "Hide — start a new session anyway" }, t, .HideAlike)
+        }
+        for one in all { draw_one(mut v, s, one, t) }
+    }
+}
+
+priv fn draw_one(mut v: ui.View<In>, s: Session, one: data.Like, t: kit.Theme) {
+    let c = one.card
+    let board = if s.found is .Some(it) { if it.boards.find({ b => b.0 == c.board }) is .Some(b) { b.1.clone() } else { "" } } else { "" }
+    let parts = [part.clone() for part in [if one.why == .Similar { "Similar session" } else { "" }, board, c.says.clone() ?? ""] if part != ""]
+    v.row("card-${c.id.text()}", ui.Box { w: .Fill, align: .Center, gap: 7.0 }) { mut v =>
+        if c.issue is .Some(issue) { v.text("issue", issue, t.words(mut v, .Mono, .TextDim)) }
+        v.col("is", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            kit.one_line(mut v, "title", c.title, t.words(mut v, .Body, .Text))
+            kit.one_line(mut v, "more", std.text.join(parts, " · "), t.words(mut v, .Meta, .TextFaint))
+        }
+        if c.can_chat { kit.button(mut v, "chat", "Open Chat", kit.ButtonLook { tip: "Open the chat of ${c.title}" }, t, .Go { card: c.id, chat: true }) }
+        kit.button(mut v, "card", "Show Card", kit.ButtonLook { tip: "Show the card ${c.title}" }, t, .Go { card: c.id, chat: false })
+    }
+}

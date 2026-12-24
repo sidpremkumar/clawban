@@ -1,0 +1,63 @@
+/// The missions over a chat, on made-up ones, with as much of an engine as its buttons need to show.
+namespace scenes
+
+/// As wide as the captain's panel.
+priv const PANEL_WIDE: f32 = 460.0
+
+pub struct MissionsScene { pub s: screens.missions.Screen, board: data.BoardPage, page: data.MissionsPage, revision: u64 = 1 }
+
+fn MissionsScene.new() -> MissionsScene {
+    let root = ui.key("window").child("scene")
+    let on = MissionsScene { s: screens.missions.Screen.new(root.child("all").child("panel").child("missions"), root.child("all").child("above")), board: samples.board(), page: samples.missions() }
+    samples.change(mut on.page.missions[1])
+    on.board.board.live_mission_id = .Some(on.page.missions[0].mission.id)
+    on.show()
+    on
+}
+
+priv fn MissionsScene.show(mut on: MissionsScene) {
+    on.revision += 1
+    on.s.show(on.board, on.page, on.revision)
+}
+
+fn MissionsScene.draw(on: MissionsScene, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("scene", { move what: screens.missions.In => Msg.Missions { what: move what } }) { mut v =>
+        v.stack("all", ui.Box.fill()) { mut v =>
+            v.col("panel", ui.Box { w: kit.pt(t.scaled(PANEL_WIDE)), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => screens.missions.draw(mut v, "missions", on.s, t) }
+            screens.missions.draw_over(mut v, "above", on.s, t)
+        }
+    }
+}
+
+fn MissionsScene.on(mut on: MissionsScene, move what: screens.missions.In, mut cmds: ui.Cmds<Msg>) {
+    let mine = ui.Cmds.new<screens.missions.In>()
+    on.s.on(move what, mut mine)
+    mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Missions { what: move what } })) })
+    // Every command is taken. A plan that goes back comes again with its next revision, reviewed.
+    for one in std.mem.replace(mut on.s.outs, []) {
+        let .Do(.Mission(command)) = one else { continue }
+        let .Some(id) = command.mission() else { continue }
+        let over = command is .Approve { .. } | .Cancel { .. } | .FinishAnyway { .. }
+        for i in 0..on.page.missions.len() { if on.page.missions[i].mission.id == id {
+            if over { on.page.missions[i].mission.phase = .Done }
+            if command is .SyncToLinear { on: syncs, .. } { on.page.missions[i].mission.sync_to_linear = syncs }
+            if command is .SendBack { .. } { on.reviewed(i) }
+            // A build that was let go asks no more, and one whose change is decided comes to its closing checks.
+            if command is .Continue { .. } { let left = on.page.missions[i].next.filter({ press => !(press is .Continue { .. }) }); on.page.missions[i].next = move left }
+            if command is .ResolveAmendment { seq, approved, .. } {
+                for one in mut on.page.missions[i].mission.amendments { if one.value.seq == seq { one.value.status = if approved { .Approved } else { .Rejected } } }
+                samples.closing(mut on.page.missions[i])
+            }
+        } }
+        on.s.answered(id, "")
+    }
+    on.show()
+}
+
+priv fn MissionsScene.reviewed(mut on: MissionsScene, i: u64) {
+    let next = (on.page.missions[i].mission.plan_revision ?? 0) + 1
+    on.page.missions[i].mission.plan_revision = .Some(next)
+    on.page.missions[i].mission.review = .Some(json.keep(samples.review(next)))
+    on.page.missions[i].verdict = .Some(.NeedsWork)
+    on.page.missions[i].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+}

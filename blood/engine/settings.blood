@@ -1,0 +1,231 @@
+/// The settings, as the user changes and reads them. They are in a file of their own, so a change of one is saved by itself and
+/// never waits for the boards. No agent, rule or watcher changes one.
+namespace engine
+
+const NOT_YET: str = "Clawban's engine can't do that yet."
+const ONLY_THE_USER: str = "Only the user changes how Clawban is set up."
+
+/// Changes the settings that `asks` change, saves again where one asks for that, and gives what came of each, by its place. Every other ask is left out.
+///
+/// The memory follows the disk: when a save fails that one is refused, and everybody goes on with the settings as they were.
+fn Owner.choose(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Map<u64, Result<data.Answer, data.Refused>> needs { data.BoardRules, Keeper } {
+    let out: Map<u64, Result<data.Answer, data.Refused>> = Map.new()
+    for i in 0..asks.len() {
+        let came: Result<Vec<str>, data.Refused> = match asks[i].command {
+            .App(.Set { key, value }) => if asks[i].by == .User { try { o.set(key, value, at)?; [] } } else { .Err(data.Refused { why: "Only the user changes a setting." }) }
+            .App(.SaveAgain) => if asks[i].by == .User { try o.save_again(at) } else { .Err(data.Refused { why: ONLY_THE_USER.clone() }) }
+            _ => continue
+        }
+        out.insert(i, match came { .Ok(notes) => .Ok(data.Answer { made: [], notes: notes.clone() }), .Err(why) => .Err(why.clone()) })
+    }
+    out
+}
+
+priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
+    let next: json.Kept<data.Settings> = with_setting(o.settings, key, value)?
+    // The same once more, as after an answer that got lost.
+    if next == o.settings { return }
+    may_start_with(o.settings.value, next.value)?
+    if (try Keeper.save_settings(o.home, next, at)) is .Err(why) {
+        o.settings_trouble = .Some(still(o.settings_trouble, why, at))
+        o.tell([.Health])
+        fail why
+    }
+    o.settings = next
+    o.revision += 1
+    // What a service said was about the settings before.
+    if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
+    if key == "hex.enabled" { o.stood.retain({ row => row.service != .Hex }) }
+    if key == "rex.enabled" {
+        o.stood.retain({ row => row.service != .Rex })
+        o.needs = []
+    }
+    o.tell([.Settings])
+    if o.settings_trouble.take().is_some() { o.tell([.Health]) }
+    if o.sidebar_changed() { o.tell([.Boards]) }
+}
+
+/// A save that failed: since when, and why the last time.
+priv fn still(was: Option<data.Trouble>, why: data.Refused, at: base.Moment) -> data.Trouble { data.Trouble { since: if was is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true } }
+
+/// The boards and the settings as they are in memory, put on the disk again where that failed last time. The one doesn't wait for the other.
+/// Says what no save mends, so that nobody takes it for mended.
+priv fn Owner.save_again(mut o: Owner, at: base.Moment) -> Vec<str> needs { Keeper } fails { data.Refused } {
+    let stays: Vec<str> = []
+    if o.left_behind is .Some(_) { stays.push("What an older Clawban left is tried again when Clawban's engine starts next.") }
+    if o.without_notes is .Some(_) { stays.push("The disk with your boards still can't mark what Clawban wrote, and saving again doesn't change that.") }
+    if o.trouble.is_none() && o.settings_trouble.is_none() {
+        if stays.is_empty() { return stays }
+        fail data.Refused { why: std.text.join(stays, " ") }
+    }
+    let failed: Option<data.Refused> = .None
+    if o.trouble.is_some() {
+        let came = try Keeper.save(o.home, o.boards)
+        o.trouble = if came is .Err(why) { .Some(still(o.trouble, why, at)) } else { .None }
+        failed = came.err()
+    }
+    if o.settings_trouble.is_some() {
+        let came = try Keeper.save_settings(o.home, o.settings, at)
+        o.settings_trouble = if came is .Err(why) { .Some(still(o.settings_trouble, why, at)) } else { .None }
+        if came is .Err(why) && failed is .None { failed = .Some(why) }
+    }
+    o.tell([.Health])
+    if failed is .Some(why) { fail why }
+    if stays.is_empty() { return stays }
+    let out: Vec<str> = ["Your boards and settings are saved again."]
+    out.append_move(stays)
+    out
+}
+
+/// An agent never starts with what `rex.allowed` leaves out, so nothing of that is added to the settings. What is there already may stay or go.
+priv fn may_start_with(was: data.Settings, next: data.Settings) fails { data.Refused } {
+    for cli in data.CLIS {
+        let known: Vec<str> = left_out(was, cli)
+        for arg in left_out(next, cli) {
+            if known.find_index({ old => old == arg }) is .Some(i) {
+                let _ = known.try_remove(i)
+                continue
+            }
+            // Its name alone: a value may be anything.
+            let name: str = arg.trim().split("=")[0].clone()
+            fail data.Refused { why: if name.starts_with("-") && name != "--" { "Clawban starts no agent with the argument $name. Leave it out, and the others can be saved." } else { "Clawban starts no agent with one of these arguments. Leave it out, and the others can be saved." } }
+        }
+    }
+}
+
+priv fn left_out(settings: data.Settings, cli: data.RexCli) -> Vec<str> {
+    let all: view data.SettingsRexArguments = settings.rex.value.arguments.value
+    let args: Vec<str> = match cli { .Claude => all.claude.clone(), .Codex => all.codex.clone(), .Agy => all.agy.clone() }
+    let (stay, i): (Vec<str>, u64) = (rex.allowed(args, cli), 0)
+    let out: Vec<str> = []
+    // Those that stay are in their order.
+    for arg in args { if i < stay.len() && stay[i] == arg { i += 1 } else { out.push(arg.clone()) } }
+    out
+}
+
+/// `settings` with one other value, which has to be of the kind that its row in `tables` says. Everything else stays, also what
+/// this build doesn't know.
+fn with_setting(settings: json.Kept<data.Settings>, key: str, value: str) -> json.Kept<data.Settings> fails { data.Refused } {
+    if !tables.settings().any({ s => s.key == key }) { fail data.Refused { why: "Clawban has no such setting.", quoted: key.clone() } }
+    let bad: data.Refused = data.Refused { why: "That is no value for this setting.", quoted: key.clone() }
+    // By itself first: in the middle of the others half a value could pass for more than one.
+    let _ = json.located(value) catch { _ => fail bad }
+    let text: str = std.json.encode<json.Kept<data.Settings>>(settings)
+    try {
+        let at: json.Node = json.located(text)?
+        let is_there: bool = for name in key.split(".") {
+            let .Some(inner) = at.get(name) else {
+                // One that isn't set isn't written. Its group always is, so this was the last part of the key.
+                text = json.add(text, at, .Some(name.clone()), value)
+                break false
+            }
+            at = inner
+        } else { true }
+        if is_there { text = json.put(text, at.start, at.end, value) }
+        std.json.decode<json.Kept<data.Settings>>(text)?
+    } catch { std.json.Bad { .. } => fail bad }
+}
+
+/// The page of the settings. No key or token is in it, not even a part of one.
+fn Owner.settings_page(o: Owner) -> data.SettingsPage { data.SettingsPage { needs: o.needs.clone(), hooks: o.hooks.clone(), tools: o.tools.clone(), bridge: o.bridge.clone(), services: o.services(), board_actions: o.board_actions(), ready: o.ready_now(), confirms_grafana: o.confirms_grafana(), settings: o.settings.value.clone() } }
+
+/// Those of the first board with its own, until the user set a list for all.
+priv fn Owner.board_actions(o: Owner) -> Vec<json.Kept<data.ReviewAction>> {
+    if o.settings.value.review.value.actions.is_some() { return [] }
+    for b in o.boards.value.boards { if b.value.review is .Some(review) && !review.value.actions.is_empty() { return review.value.actions.clone() } }
+    []
+}
+
+/// There is a token for Grafana, and it is for another server than the saved one.
+priv fn Owner.is_token_elsewhere(o: Owner) -> bool { (o.ready.lookup(data.GRAFANA_TOKEN) ?? false) && !base.is_same_server(o.grafana_for, o.settings.value.grafana.value.url) }
+
+/// Nobody said yet which server it is for, and there is an address that the user can say so of.
+priv fn Owner.confirms_grafana(o: Owner) -> bool { o.is_token_elsewhere() && o.grafana_for == "" && base.web_address(o.settings.value.grafana.value.url).is_some() }
+
+/// Which secrets there are to use.
+priv fn Owner.ready_now(o: Owner) -> Map<str, bool> {
+    let out: Map<str, bool> = o.ready.clone()
+    if o.is_token_elsewhere() { out.insert(data.GRAFANA_TOKEN.clone(), false) }
+    out
+}
+
+/// A read never waits for a service, so more than the settings say is known only once somebody asked it.
+fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
+    let rex: data.ServiceState = if o.settings.value.rex.value.enabled { .Unchecked } else { .Off }
+    let grafana: data.ServiceState = if o.settings.value.grafana.value.url.is_empty() { .Off } else { .Unchecked }
+    let states: Vec<(data.Service, data.ServiceState)> = [(.T3, .Unchecked), (.Rex, rex), (.Linear, .Unchecked), (.Grafana, grafana), (.Hex, if o.settings.value.hex.value.enabled { .Unchecked } else { .Off })]
+    [if service == .Grafana && state != .Off && o.is_token_elsewhere() { data.ServiceRow { service, state: .NeedsSetup, says: if o.confirms_grafana() { "The saved token is used once you confirm its address." } else { "The token was entered for another address. Enter it again to use it here." } } } else if state == .Off { data.ServiceRow { service, state } } else { o.stood.find({ row => row.service == service }) ?? data.ServiceRow { service, state } } for (service, state) in states]
+}
+
+/// What the foot of the sidebar shows. Of Hex nothing, unless the user turned it on.
+fn Owner.connections(o: Owner) -> data.Connections {
+    let (uses_rex, has_t3): (bool, bool) = (o.settings.value.rex.value.enabled, o.ready.get_cloned_str(data.T3_APP) ?? true)
+    let (needs_linear, sync_failed, synced_at): (bool, Option<str>, Option<base.Moment>) = last_sync(o.boards.value)
+    let rows: Vec<data.ServiceRow> = [if row.service == .Linear { data.ServiceRow { synced_at, ..row.clone() } } else { row.clone() } for row in o.services() if row.service != .Hex || !(row.state is .Off)]
+    data.Connections { rows, offers_rex: o.only_rex && !uses_rex, only_rex: uses_rex && !has_t3, needs_linear, sync_failed, t3: if o.needs_t3() { o.t3 } else { .Fine } }
+}
+
+/// Whether a board syncs with Linear, why the last sync of one failed, and when the newest that didn't ended. A completed board syncs no more.
+fn last_sync(boards: data.Workspace) -> (bool, Option<str>, Option<base.Moment>) {
+    let (needs, failed, newest): (bool, Option<str>, Option<base.Moment>) = (false, .None, .None)
+    for b in boards.boards {
+        let .Some(link) = b.value.linear else { continue }
+        if b.value.completed_at.is_some() { continue }
+        needs = true
+        if failed.is_none() { failed = link.value.last_sync_error.clone() }
+        if link.value.last_synced_at is .Some(at) { if newest.is_none() || newest is .Some(old) && at.ms > old.ms { newest = .Some(at) } }
+    }
+    (needs, failed, newest)
+}
+
+/// Whether agents run in T3 Code: those of a board do, or there is no Rex for them. In a dry run none does.
+priv fn Owner.needs_t3(o: Owner) -> bool { !o.is_dry_run && (!o.settings.value.rex.value.enabled || o.boards.value.boards.any({ b => b.value.completed_at.is_none() && (b.value.rex.is_none() || b.value.t3.is_some()) })) }
+
+/// Takes what `set_up` found out, before the answer goes out. It fails when a new repository can't be saved.
+fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
+    let (rows, ready, hooks, tools): (data.Connections, Map<str, bool>, Vec<data.HookRow>, Vec<data.ToolsRow>) = (o.connections(), o.ready_now(), o.hooks.clone(), o.tools.clone())
+    for row in came.services {
+        o.stood.retain({ old => old.service != row.service })
+        o.stood.push(row.clone())
+        // The first look that finds it closed is enough at a start. Later it may only be starting again, so the next look decides.
+        if row.service == .T3 { o.t3 = if !row.is_closed { .Fine } else if o.t3 is .Fine { .Missed } else { .Closed } }
+    }
+    if came.ready is .Some(now) { o.ready = now.clone() }
+    if came.grafana_for is .Some(address) { o.grafana_for = address.clone() }
+    if !came.hooks.is_empty() { o.hooks = came.hooks.clone() }
+    if came.tools.len() == 1 && !o.tools.is_empty() {
+        for i in 0..o.tools.len() { if o.tools[i].cli == came.tools[0].cli && o.tools[i].of == came.tools[0].of { o.tools[i] = came.tools[0].clone() } }
+    } else if !came.tools.is_empty() { o.tools = came.tools.clone() }
+    let looked: bool = !came.needs.is_empty() && came.needs != o.needs
+    if looked { o.needs = came.needs.clone() }
+    if came.only_rex is .Some(is) { o.only_rex = is }
+    // Whether agents run in it may have changed with a board since the last look, which nobody was told then.
+    let t3: data.T3Stand = o.connections().t3
+    if t3 != std.mem.replace(mut o.t3_told, t3) || o.connections() != rows || o.ready_now() != ready || o.hooks != hooks || o.tools != tools || looked { o.tell([.Settings]) }
+    // Last, so that all else stands also when it can't be saved.
+    if came.repo is .Some(repo) { o.set("rex.localRepos", std.json.encode(with_repo(o.settings.value.rex.value.local_repos, repo)), at)? }
+    let marked: Vec<json.Kept<data.LocalRepo>> = o.settings.value.rex.value.local_repos.clone()
+    // One that the user took out meanwhile stays out.
+    for i in 0..marked.len() { if came.clove.lookup(marked[i].value.path) is .Some(uses) { marked[i].value.uses_clove = uses } }
+    if marked != o.settings.value.rex.value.local_repos { o.set("rex.localRepos", std.json.encode(marked), at)? }
+}
+
+/// Each is there once, by its path, and they go by their names.
+fn with_repo(all: Vec<json.Kept<data.LocalRepo>>, repo: data.LocalRepo) -> Vec<json.Kept<data.LocalRepo>> {
+    let out: Vec<json.Kept<data.LocalRepo>> = all.clone()
+    if out.find_index({ r => r.value.path == repo.path }) is .Some(i) { out[i].value = repo.clone() } else { out.push(json.keep(repo.clone())) }
+    out.sort_by({ a, b => a.value.title.lower().cmp(b.value.title.lower()) })
+    out
+}
+
+/// Which of these `app_done` can do. By name, so that a new one is refused until somebody builds it.
+fn is_built(what: data.AppCommand) -> bool { what is .RexHook { .. } || what is .Clove { .. } }
+
+/// What of the app's own commands happens outside.
+fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fails { outside.Failed } {
+    match what {
+        .RexHook { cli, on } => outside.RexHooks.set_hook(cli, on)?
+        .Clove { folder, on } => outside.Repos.set_clove(folder, on)?
+        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Dictate { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+    }
+}

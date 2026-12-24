@@ -1,0 +1,282 @@
+/// The board from made-up pages, without a window.
+namespace screens.board
+
+priv const NOW: i64 = 1_800_000_000_000
+priv const HOUR: i64 = 3_600_000
+
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn ago(hours: i64) -> base.Moment { base.Moment { ms: NOW - hours * HOUR } }
+fn lane(n: u64, name: str, role: data.ColumnRole) -> data.Column { data.Column { id: id(n), name: name.clone(), role } }
+fn on(columns: Vec<data.Column>) -> data.Board {
+    data.Board { columns: [json.keep(c.clone()) for c in columns], created_at: ago(900), id: id(1), name: "Harbour", sort_order: json.Order { value: 1.0 } }
+}
+/// To Do is 11, Doing 12, In Review 13, Done 14.
+fn harbour() -> data.Board { on([lane(11, "To Do", .Todo), lane(12, "Doing", .InProgress), lane(13, "In Review", .Review), lane(14, "Done", .Done)]) }
+fn row(n: u64, column: u64, title: str) -> data.CardRow {
+    data.CardRow { board: id(1), column: id(column), id: id(n), order: json.Order { value: 1.0 }, title: title.clone() }
+}
+fn with_agent(n: u64, column: u64, title: str, status: data.AgentStatus, needs: Option<data.Needs> = .None, says: str = "Finished") -> data.CardRow {
+    data.CardRow { agent: .Some(status), agent_since: .Some(ago(3)), needs, says: .Some(says.clone()), runtime: .Some(.T3), ..row(n, column, title) }
+}
+fn page(cards: Vec<data.CardRow>) -> data.BoardPage { data.BoardPage { board: harbour(), cards: cards.clone() } }
+fn site() -> Site { Site { now: Now { at: ago(0) }, theme: kit.Theme.new(.Dark) } }
+priv fn bar(from: data.BoardPage, with: Site, inbox: u64 = 0, syncing: bool = false) -> board.NextBar {
+    let b = board.NextBar.new(ui.key("next"))
+    fill_next(mut b, from, inbox, syncing, with)
+    b
+}
+fn pr(number: u64, state: data.PrState = .Open) -> data.Pull {
+    data.Pull { checks: .None, number, review: .None, state, title: "", url: "https://github.com/acme/harbour/pull/$number" }
+}
+
+test "how long ago, in words" {
+    let now = Now { at: ago(0) }
+    let passed: [i64; 12] = [0, 30, 60, 7200, 90_000, 260_000, 700_000, 1_300_000, 3_000_000, 6_000_000, 40_000_000, 70_000_000]
+    let said = [now.ago(now.at.minus(base.Span.seconds(s))) for s in passed]
+    assert said == ["now", "30 seconds ago", "1 minute ago", "2 hours ago", "yesterday", "3 days ago", "last week", "2 weeks ago", "last month", "2 months ago", "last year", "2 years ago"]
+    assert now.ago(now.at.plus(base.Span.hours(1))) == "now"
+}
+
+test "hidden columns never show, and closed ones only when asked for" {
+    let p = page([row(21, 11, "Paint the pier"), row(22, 14, "Moor the ferry"), row(23, 15, "Out of sight")])
+    p.board.columns.push(json.keep(data.Column { hidden: true, ..lane(15, "Ideas", .Backlog) }))
+    let all = columns(p, site())
+    assert [c.title.clone() for c in all] == ["To Do", "Doing", "In Review"]
+    assert all[0].cards.len() == 1 && all[0].cards[0].title == "Paint the pier"
+    let done = columns(p, Site { shows_done: true, ..site() })
+    assert done.len() == 4 && done[3].done && done[3].cards.len() == 1
+}
+
+priv fn first(p: data.BoardPage, s: Site) -> kit.Srgb { columns(p, s)[0].color }
+/// With `roles` the user has a colour for all of To Do, and with `sync` Linear's colours count.
+priv fn with(roles: bool, sync: bool) -> Site {
+    let s = site()
+    if roles { s.look.role_colors.insert("todo", "#0000ff") }
+    s.look.sync_linear_status_colors = sync
+    s
+}
+priv fn hex(text: str) -> kit.Srgb { kit.parse_hex(text) ?? kit.white(0.0) }
+
+test "a column has the user's colour, else Linear's, else the user's for its kind, else the theme's" {
+    let p = page([])
+    assert first(p, with(false, true)) == screens.theme.role_shade(.Todo, site().theme)
+    assert first(p, with(true, true)) == hex("#0000ff")
+    // One that an old board saved, and that isn't Linear's, never counted.
+    p.board.columns[0].value.color_hex = .Some("#00ff00")
+    assert first(p, with(true, true)) == hex("#0000ff")
+    p.board.columns[0].value.color_from_linear = .Some(true)
+    assert first(p, with(true, true)) == hex("#00ff00")
+    assert first(p, with(true, false)) == hex("#0000ff")
+    p.board.columns[0].value.custom_color_hex = .Some("#ff0000")
+    assert first(p, with(true, true)) == hex("#ff0000")
+    // Text that is no colour is as good as none.
+    p.board.columns[0].value.custom_color_hex = .Some("tomato")
+    assert first(p, with(true, true)) == hex("#00ff00")
+}
+
+test "a card shows its issue, whose it is, how urgent, when due, and what it is a part of" {
+    let whole = data.CardRow { issue: .Some("HRB-4"), subtasks: [1, 3], ..row(21, 11, "Paint the pier") }
+    let part = data.CardRow {
+        assignee: .Some(data.Assignee { is_you: true, name: "Ada Pell" }), due: .Some(ago(48)), hands_off: true, labels: ["pier"], parent: .Some(id(21)), priority: 2, ..row(22, 14, "Buy paint")
+    }
+    let cols = columns(page([whole.clone(), part.clone()]), Site { shows_done: true, ..site() })
+    let (a, b) = (cols[0].cards[0].clone(), cols[3].cards[0].clone())
+    assert a.issue == "HRB-4" && a.subtasks == .Some(board.Subtasks { all: 3, done: 1 }) && a.parent == ""
+    assert b.parent == "HRB-4" && b.priority == .High && b.who == .Some(board.Person { name: "Ada Pell", you: true }) && b.hands_off && b.labels == ["pier"]
+    // What is done is never late.
+    assert b.due is .Some(day) && !day.late
+    part.column = id(12)
+    assert columns(page([whole.clone(), part.clone()]), site())[1].cards[0].due is .Some(day) && day.late
+}
+
+priv fn does(r: data.CardRow) -> board.Agent { columns(page([r.clone()]), site())[1].cards[0].agent.clone() }
+
+test "what a card says of a failure and of Linear is a line each, whatever came from outside" {
+    let of: fn(data.CardRow) -> board.Card = { row => columns(page([row.clone()]), site())[1].cards[0].clone() }
+    let broken = data.CardRow { failure: .Some("branch_already_exists\n\n${"x".repeat(900)}"), branch: .Some("mend\nnet"), ..with_agent(21, 12, "Break", .Failed, .Some(.Failed), "The branch is there") }
+    let help = of(broken).help
+    assert help.starts_with("branch_already_exists xxx") && help.contains("A git branch with this name (mend net) already exists") && help.len() < 700
+    assert of(data.CardRow { failure: .None, ..broken.clone() }).help == "Check the error, then Retry in T3"
+    let far = of(data.CardRow { moves: .Reopened, linear_column: .Some(id(14)), linear_sync: .Waiting, canceled: 2, parent_issue: .Some("HRB-90"), turn_dismissed: true, ..row(21, 12, "Rope") })
+    assert far.moves == .Some(false) && far.stays.contains("reopened out of Done") && far.linear_column != "" && far.cloud is .Waiting && far.parent == "HRB-90" && far.parent_id == "" && far.dismissed
+    assert far.subtasks == .Some(board.Subtasks { all: 0, done: 0, canceled: 2 })
+    let plain = of(data.CardRow { moves: .Along, ..row(21, 12, "Rope") })
+    assert plain.moves == .Some(true) && plain.stays == "" && plain.linear_column == "" && plain.cloud is .InStep && plain.subtasks is .None && !plain.archives
+}
+
+test "a card says what its agent does, and why it stays where it is" {
+    assert does(with_agent(21, 12, "Run", .Running)) == .Working { since: "3h" }
+    // Its turn ended, but not what it started.
+    assert does(data.CardRow { background: true, ..with_agent(21, 12, "Watch", .Completed, .None, "Watching PR #12") }) == .Holding { says: "Watching PR #12" }
+    let kept: Option<str> = .Some("Stays in Doing.")
+    assert does(data.CardRow { stays: kept.clone(), ..with_agent(21, 12, "Run", .Running) }) == .Working { since: "3h", help: "Stays in Doing." }
+    assert does(data.CardRow { background: true, stays: kept, ..with_agent(21, 12, "Watch", .Completed, .None, "Watching PR #12") }) == .Holding { says: "Watching PR #12", help: "Stays in Doing." }
+    assert does(with_agent(21, 12, "Ask", .Waiting, .Some(.Answer), "Which rope?")) == .Waiting { asks: "Waiting for you", detail: "Which rope?" }
+    assert does(with_agent(21, 12, "Break", .Failed, .Some(.Failed), "The build broke")) == .Failed { why: "Agent failed", detail: "The build broke" }
+    assert does(with_agent(21, 12, "Your turn", .Completed, .Some(.Look))) == .Waiting { asks: "Agent finished, your turn", detail: "" }
+    assert does(data.CardRow { held_until: .Some(ago(-1)), ..with_agent(21, 12, "Held", .Completed, .Some(.Look)) }) == .Quiet { says: "Agent finished, the captain has it" }
+    assert does(data.CardRow { held_until: .Some(ago(1)), ..with_agent(21, 12, "Let go", .Completed, .Some(.Look)) }) == .Waiting { asks: "Agent finished, your turn", detail: "" }
+    assert does(data.CardRow { finished_at: .Some(ago(2)), ..with_agent(21, 12, "Rest", .Completed) }) == .Quiet { says: "Agent finished 2 hours ago" }
+    assert does(data.CardRow { pulls: [pr(7)], ..with_agent(21, 12, "Open", .Completed) }) == .Quiet { says: "" }
+    assert does(with_agent(21, 12, "Gone", .Missing)) == .Quiet { says: "Thread missing in T3" }
+}
+
+priv fn offers(p: data.BoardPage, closed: bool) -> bool {
+    let at: u64 = if closed { 3 } else { 0 }
+    columns(p, Site { shows_done: true, ..site() })[at].cards[0].agent == .None { can_start: true }
+}
+
+test "a card says what kind of answer is wanted, which loop its agent is stuck in, and whether it is filed away" {
+    let asks = with_agent(21, 12, "Ask", .Waiting, .Some(.Answer), "The key of the pier")
+    let kinds: Vec<(data.RequestKind, str)> = [(.Approval, "Needs your approval"), (.Question, "Asked you a question"), (.Secret, "Needs a secret from you"), (.Link, "Needs a linked environment")]
+    for (kind, words) in kinds { assert does(data.CardRow { asks_for: .Some(kind), ..asks.clone() }) == .Waiting { asks: words.clone(), detail: "The key of the pier" } }
+    let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(ago(1)), summary: .Some("The checks fail") }
+    let stuck = data.CardRow { settled: true, stuck: .Some(guard), ..with_agent(21, 12, "Dig", .Failed, .Some(.Failed)) }
+    let shown = columns(page([stuck.clone()]), site())[1].cards[0].clone()
+    assert (shown.stuck, shown.stuck_by) == ("Loop paused · 3x CI", "The checks fail") && shown.agent == .Failed { why: "Loop paused · 3x CI", detail: "The checks fail" }
+    assert shown.settled == .Some(true)
+    // One that starts anew leaves it behind, and a thread that is gone can't be filed away.
+    let p = page([stuck, with_agent(22, 12, "Gone", .Missing)])
+    p.starting = [id(21)]
+    let cards = columns(p, site())[1].cards.clone()
+    assert cards[0].stuck == "" && cards[1].settled.is_none()
+}
+
+test "an agent is offered only where one can start" {
+    let p = page([row(21, 11, "Paint the pier"), row(22, 14, "Moor the ferry")])
+    assert !offers(p, false)
+    p.board.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p-1" }, project_title: "harbour", workspace_root: "/made-up/harbour" }))
+    assert offers(p, false) && !offers(p, true)
+    p.cards[0].hands_off = true
+    assert !offers(p, false)
+}
+
+test "failed cards come before questions, and those before what is the user's turn" {
+    let p = page([
+        with_agent(21, 11, "Look at it", .Completed, .Some(.Look)), with_agent(22, 11, "Which rope", .Waiting, .Some(.Answer), "Which rope?")
+        with_agent(23, 12, "Light the lamps", .Failed, .Some(.Failed)), with_agent(24, 12, "Dig", .Running), row(25, 14, "Moor the ferry")
+    ])
+    let b = bar(p, site(), 2)
+    assert [(w.title.clone(), w.failed, w.asks) for w in b.waiting] == [("Light the lamps", true, false), ("Which rope", false, true), ("Look at it", false, false)]
+    assert (b.working, b.open, b.inbox) == (1, 4, 2)
+}
+
+test "a quiet board has only its count" {
+    let b = bar(page([row(21, 11, "Paint"), row(22, 12, "Dig")]), site())
+    assert b.open == 2 && b.waiting.is_empty() && b.working == 0 && b.inbox == 0 && b.repo == "" && b.linear.is_none() && b.mission.is_none() && b.canvases.is_empty() && !b.syncing
+}
+
+test "an agent being started counts as working once" {
+    let p = page([row(21, 11, "Paint"), with_agent(22, 12, "Dig", .Running)])
+    p.starting = [id(21), id(22)]
+    assert bar(p, site()).working == 2
+    assert columns(p, site())[0].cards[0].agent == .Starting
+}
+
+test "a picked mission shows its cards alone and says how far it is" {
+    let p = page([data.CardRow { mission: .Some(id(30)), ..row(21, 11, "Paint") }, row(22, 11, "Dig")])
+    let mission = data.MissionRow { done: 1, cards: 2, mission: data.Mission { goal: "", id: id(30), title: "Season start" } }
+    let with = Site { mission: .Some(mission.clone()), ..site() }
+    assert bar(p, with).mission == .Some(board.MissionShown { id: id<base.of.Mission>(30).text(), title: "Season start", cards: 2, done: 1 })
+    let cards = columns(p, with)[0].cards
+    assert cards.len() == 1 && cards[0].title == "Paint"
+}
+
+priv fn said(l: data.LinearLink) -> board.NextBar {
+    let p = page([])
+    p.board.linear = .Some(json.keep(l.clone()))
+    bar(p, site(), 0, true)
+}
+
+test "Linear says its project, then when it synced, then what failed" {
+    let link = data.LinearLink { team_id: base.TextId { text: "team" }, team_key: "HOM", team_name: "Home" }
+    assert said(link).linear == .Some(.Quiet { text: "Home", help: "Home" })
+    assert said(link).syncing
+    assert said(data.LinearLink { last_synced_at: .Some(ago(2)), project_name: .Some("Pier"), ..link.clone() }).linear == .Some(.Quiet { text: "Linear synced 2 hours ago", help: "Pier" })
+    assert said(data.LinearLink { last_synced_at: .Some(ago(2)), last_sync_error: .Some("offline"), ..link.clone() }).linear == .Some(.Failed { error: "offline" })
+    assert !bar(page([]), site(), 0, true).syncing
+}
+
+test "the line names the repository, and whether cards move on their own" {
+    let p = page([])
+    let t3 = data.T3Workspace { project_id: base.TextId { text: "p-1" }, project_title: "harbour", workspace_root: "/made-up/harbour" }
+    p.board.t3 = .Some(json.keep(t3.clone()))
+    assert (bar(p, site()).repo, bar(p, site()).repo_help) == ("harbour (main)", "Cards move on their own as their agents work")
+    p.board.t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, ..t3.clone() }))
+    assert bar(p, site()).repo_help == "Cards stay where you put them"
+}
+
+priv fn captain(needs_user: bool, status: data.AgentStatus) -> board.CaptainIs {
+    let p = page([])
+    p.seats = [data.SeatRow { seat: .Minion, needs_user: true }, data.SeatRow { needs_user, seat: .Captain, status: .Some(status) }]
+    tools(p, false).captain
+}
+
+test "the captain needs the user while its request waits, whatever its run says" {
+    assert captain(true, .Running) == .NeedsUser && captain(false, .Running) == .Working && captain(false, .Completed) == .Quiet
+}
+
+test "a pull request of two cards counts once, and only open ones count" {
+    let failing = data.Pull { checks: .Failing, ..pr(8) }
+    let a = data.CardRow { pulls: [pr(7), failing, pr(9, .Merged)], ..with_agent(21, 12, "Paint", .Completed) }
+    let p = page([a, data.CardRow { pulls: [pr(7)], ..with_agent(22, 12, "Dig", .Completed) }])
+    assert tools(p, true).pulls == .Some(board.PullCount { open: 2, failing: 1 }) && tools(p, true).captain_open
+    assert tools(page([row(21, 11, "Paint")]), false).pulls.is_none()
+}
+
+priv fn signal(p: data.Pull) -> board.Pull { columns(page([data.CardRow { pulls: [p.clone()], ..with_agent(21, 12, "Paint", .Completed) }]), site())[1].cards[0].pulls[0].clone() }
+
+test "one thing is said of a pull request: changes, its place in the queue, approved, then auto-merge" {
+    let all = data.Pull { auto_merge: true, queued: true, place: .Some(3), review: .ChangesRequested, ..pr(7) }
+    assert signal(all).signal == .Changes
+    assert signal(data.Pull { review: .Approved, ..all.clone() }).signal == .Queued { place: 3 }
+    assert signal(data.Pull { review: .Approved, queued: false, ..all.clone() }).signal == .Approved
+    assert signal(data.Pull { review: .None, queued: false, ..all.clone() }).signal == .AutoMerge
+    let merged = signal(data.Pull { state: .Merged, checks: .Failing, ..all.clone() })
+    assert merged.signal == .None && !merged.failing && merged.state == .Merged
+    assert signal(data.Pull { draft: true, ..pr(7) }).state == .Draft
+}
+
+test "a new card goes to the board picked last, else the first that isn't Linear's" {
+    let boards: Vec<data.BoardRow> = [data.BoardRow { id: id(1), linear: true, name: "Synced", symbol: "" }, data.BoardRow { id: id(2), name: "Chores", symbol: "" }]
+    assert board_for(boards, .Some(id(1))) == .Some(boards[0].id)
+    assert board_for(boards, .Some(id(9))) == .Some(boards[1].id) && board_for(boards, .None) == .Some(boards[1].id)
+    assert board_for([boards[0].clone()], .None) == .Some(boards[0].id) && board_for([], .Some(id(1))).is_none()
+}
+
+priv fn takes(columns: Vec<data.Column>) -> str { if column_for(on(columns)) is .Some(c) { c.name.clone() } else { "" } }
+
+test "new work goes into To Do, else Backlog, else the first column in sight" {
+    assert takes([lane(1, "Later", .Backlog), lane(2, "Next", .Todo)]) == "Next"
+    assert takes([lane(1, "Doing", .InProgress), lane(2, "Later", .Backlog)]) == "Later"
+    assert takes([data.Column { hidden: true, ..lane(1, "Old", .Triage) }, lane(2, "Doing", .InProgress)]) == "Doing"
+    assert takes([]) == ""
+}
+
+priv fn draft(n: NewCard) -> Option<data.CardDraft> { if n.command() is .Some(.Card(.Add { cards, .. })) { .Some(cards[0].clone()) } else { .None } }
+
+test "a new card takes what was typed, and a pasted pull request names it" {
+    let new = NewCard { board: .Some(id(1)), column: .Some(id(12)), title: "  Paint the pier " }
+    let plain = data.CardDraft { title: "Paint the pier", column: .Some(id(12)), local_only: false, edits: [] }
+    assert draft(new) == .Some(plain.clone())
+    let link = "https://github.com/acme/harbour/pull/12"
+    assert draft(NewCard { title: link.clone(), ..new.clone() }) == .Some(data.CardDraft { title: "#12 acme/harbour", edits: [.Notes(link.clone())], ..plain.clone() })
+    // Only a link alone, and only a pull request's.
+    let words = "See $link"
+    assert draft(NewCard { title: words.clone(), ..new.clone() }) == .Some(data.CardDraft { title: words, ..plain.clone() })
+    assert NewCard { title: "  ", ..new.clone() }.command().is_none() && NewCard { title: "Paint" }.command().is_none()
+}
+
+test "a card named after a pasted pull request gets its title once GitHub answers, unless the user named it since" {
+    let link = "https://github.com/acme/harbour/pull/12"
+    let new = NewCard { board: .Some(id(1)), title: " $link " }
+    assert new.names_after() == .Some(.Pull(link.clone())) && NewCard { title: "See $link", ..new.clone() }.names_after().is_none()
+    let cases: Vec<(str, str, Option<str>)> = [
+        ("#12 acme/harbour", "Offline maps", .Some("#12 acme/harbour Offline maps")), ("#12 acme/harbour", " ", .None), ("Maps", "Offline maps", .None)
+    ]
+    for (now, title, then) in cases {
+        let page = data.PullPage { pull: data.Pull { title: title.clone(), ..pr(12) } }
+        let wanted: Option<data.Command> = if then is .Some(it) { .Some(.Card(.Edit { card: id(5), edits: [.Title(it.clone())] })) } else { .None }
+        assert new.named(id(5), now, page) == wanted
+    }
+}

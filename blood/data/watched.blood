@@ -1,0 +1,52 @@
+/// What `rules`, `monitor` and the tools ask about a pull request that a coordinator watches. When they differed, news would be lost or told twice.
+namespace data
+
+/// The parts of a pull request a watcher hears about. While GitHub works out whether it conflicts, it doesn't.
+pub fn Pull.stands(pull: Pull) -> PrSeen {
+    PrSeen {
+        checks: pull.checks, conflicting: pull.conflicts ?? false, in_merge_queue: pull.queued, is_draft: pull.draft, review: pull.review, state: pull.state
+    }
+}
+
+/// Somebody can press merge: approved or without a need for it, its checks passed or there are none.
+pub fn PrSeen.can_merge(now: PrSeen) -> bool {
+    now.state == .Open && !now.is_draft && now.review is .Approved | .None && now.checks is .Passing | .None && !now.conflicting && !now.in_merge_queue
+}
+
+/// How it stands for the next look to compare with. While nobody knows the checks, those that failed still have, and nothing is ready.
+pub fn PrSeen.noted(now: PrSeen, last: Option<PrSeen>) -> PrSeen {
+    if !(now.checks is .Unknown) { return now }
+    let failed: bool = if last is .Some(was) { was.checks == .Failing } else { false }
+    PrSeen { checks: if failed { .Failing } else { .Pending }, ..now }
+}
+
+/// `merged`, or `open · approved · checks passing · no conflicts`
+pub fn PrSeen.summary(now: PrSeen) -> str {
+    match now.state { .Merged => return "merged", .Closed => return "closed", .Open => {} }
+    let parts: Vec<str> = [if now.is_draft { "draft" } else { "open" }]
+    match now.review { .Approved => parts.push("approved"), .ChangesRequested => parts.push("changes requested"), .ReviewRequired => parts.push("review pending"), .None => {} }
+    match now.checks { .Passing => parts.push("checks passing"), .Failing => parts.push("checks failing"), .Pending => parts.push("checks running"), .Unknown => parts.push("checks not known"), .None => {} }
+    parts.push(if now.conflicting { "merge conflicts" } else { "no conflicts" })
+    if now.in_merge_queue { parts.push("in merge queue") }
+    std.text.join(parts, " · ")
+}
+
+/// What is news to somebody who was last told `last`. Whoever was told nothing yet, or that it was closed, hears what needs somebody
+/// to act, and not that it still waits. `monitor` asks here too: what is no news is noted at once.
+pub fn PrSeen.news_since(now: PrSeen, last: Option<PrSeen>) -> Vec<str> {
+    if now.state != .Open {
+        if last is .Some(was) && was.state == now.state { return [] }
+        return [if now.state == .Merged { "merged" } else { "closed without merging" }]
+    }
+    let (was, is_first): (PrSeen, bool) = if last is .Some(old) && old.state == .Open { (old, false) } else { (NOTHING_YET, true) }
+    if is_first && now.can_merge() { return ["ready to merge"] }
+    let steps: Vec<(bool, str)> = [
+        (now.review == .Approved && was.review != .Approved && !is_first, "approved"), (now.review == .ChangesRequested && was.review != .ChangesRequested, "changes requested")
+        (now.checks == .Passing && was.checks != .Passing && !is_first, "checks passing"), (now.checks == .Failing && was.checks != .Failing, "checks failing")
+        (now.conflicting && !was.conflicting, "merge conflicts"), (now.in_merge_queue && !was.in_merge_queue, "entered the merge queue")
+        (now.can_merge() && !was.can_merge(), "ready to merge")
+    ]
+    [text.clone() for (is_new, text) in steps if is_new]
+}
+
+const NOTHING_YET: PrSeen = PrSeen { checks: .Pending, conflicting: false, in_merge_queue: false, is_draft: true, review: .None, state: .Open }

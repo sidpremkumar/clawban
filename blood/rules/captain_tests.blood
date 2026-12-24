@@ -1,0 +1,107 @@
+/// What a captain and a minion are told when they start.
+namespace rules
+
+/// As the engine asks for it.
+priv fn prompt_for(w: data.Workspace, settings: data.Settings, board: base.Id<base.of.Board>, seat: data.Seat) -> str {
+    provide { Rules } { data.BoardRules.prompt(w, settings, now().seen, board, seat) }
+}
+
+/// The prompts of the captain alone, of the captain beside a minion, and of the minion.
+priv fn crew_told(w: data.Workspace, settings: data.Settings, board: u64) -> Vec<str> {
+    let work: data.Workspace = w.clone()
+    let at: base.Id<base.of.Board> = n<base.of.Board>(board)
+    let i: u64 = board - 1
+    work.boards[i].value.minion = .None
+    let alone: str = prompt_for(work, settings, at, .Captain)
+    work.boards[i].value.minion = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "m-1" } }))
+    [alone, prompt_for(work, settings, at, .Captain), prompt_for(work, settings, at, .Minion)]
+}
+
+priv fn in_rex() -> Option<json.Kept<data.RexWorkspace>> { .Some(json.keep(data.RexWorkspace { repo_path: "/demo/trailhead", repo_title: "trailhead" })) }
+
+test "each seat is told its own part" {
+    // Who is told it: the captain alone, the captain beside a minion, the minion.
+    let cases: Vec<(str, Vec<bool>)> = [
+        ("the Clawban board \"Garden\" (board id 00000000-0000-0000-0000-000000000001)", [true, true, true])
+        ("End every reply with the link to the board: [Open in Clawban](clawban://board/00000000-0000-0000-0000-000000000001)", [true, true, true])
+        ("not synced to Linear", [true, true, true]), ("Linked now:", [false, false, false]), ("standing instructions\n", [false, false, false])
+        // Its part, and the inbox
+        ("Work like the user's minion", [true, false, false]), ("You and your minion", [false, true, false]), ("Inbox triage", [false, true, false])
+        ("You and the captain.", [false, false, true]), ("**Run the board.**", [false, false, true]), ("`[User] Re: …`", [false, false, true])
+        ("`clawban_notify_user` is refused for you", [false, false, true]), ("[Minion]` messages", [false, false, false])
+        // Asking the user, and what they read
+        ("**Ask when you're not sure.**", [true, false, false]), ("**Ask when you're not sure**", [false, true, false])
+        ("Ask with options to pick from", [true, true, false]), ("don't add an \"Other\" option", [true, true, false])
+        ("Brief the user before every decision question", [true, true, false]), ("what's at stake", [true, true, false])
+        ("short decision brief first", [false, true, false]), ("**Sketch it; don't write it.**", [true, true, false])
+        ("Two sentences in chat; the structure goes in a sketch.", [true, true, false]), ("`html_render`", [true, true, false])
+        ("on't open with a question", [true, true, false]), ("Never ask the user whether to create, replace or switch to another board", [true, true, false])
+        // Agents, and what Clawban tells of them
+        ("never start a T3 agent on the parent", [true, false, true]), ("`clawban_answer_agent` {card, answers}", [true, true, true])
+        ("Agents' questions go through you.", [true, true, false]), ("Clawban sends it to the captain", [false, false, true])
+        ("The `[Clawban]` events you do get are a card's agent asking", [false, true, false])
+        ("Answers to what you ask agents come back to you", [true, true, false]), ("Clawban gives the captain that agent's answer too", [false, false, true])
+        ("Clawban also tells you when a PR is approved, gets changes requested", [true, false, true])
+        // Canvases and missions
+        ("Speak through the canvas", [true, true, true]), ("Tidy your canvases", [true, true, true]), ("sits beside the chat", [true, true, false])
+        ("**Missions for big jobs.**", [true, true, false]), ("**Mentioned missions.**", [true, true, false]), ("can run up to 2 in parallel", [true, true, false])
+    ]
+    let all: Vec<str> = crew_told(world(), data.Settings {}, GARDEN)
+    for (part, who) in cases { let has: Vec<bool> = all.map { text => text.contains(part) }; assert "$part $has" == "$part $who" }
+    for text in all { for never in ["{{", "the user answers it themselves in T3", "what they want to focus on"] { assert !text.contains(never) } }
+}
+
+test "the captain hears what the board is linked to, how many stages run at once and what the user wants" {
+    let w: data.Workspace = world()
+    let settings: data.Settings = data.Settings {}
+    settings.captain.value.instructions = "Be brief."
+    let i: u64 = ENG - 1
+    w.boards[i].value.pr_labels = ["agent", "ui"]
+    w.boards[i].value.captain_instructions = .Some(" Label PRs. ")
+    w.boards[i].value.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: base.TextId<base.of.Canvas> { text: "c9" }, title: "Tracker" })]
+    // The user's number, and what the texts then say.
+    let stages: Vec<(u32, u64)> = [(0, 2), (1, 1), (7, 7), (12, 12), (99, 12)]
+    for (chosen, most) in stages {
+        settings.missions.value.max_parallel_stages = chosen
+        let text: str = crew_told(w, settings, ENG)[0]
+        for part in ["can run up to $most in parallel", "dispatching up to $most ready", "start up to $most ready stages", "(up to cap $most)"] { assert text.contains(part) }
+        assert most == 2 || !text.contains("up to 2 ")
+    }
+    for text in crew_told(w, settings, ENG) {
+        assert text.contains("mirrors Linear (Eng, team ENG)") && text.contains("the GitHub labels `agent`, `ui` to every PR")
+        assert text.contains("Linked now: Tracker (https://studio.vitalize.build/c/c9, id `c9`).")
+        assert text.ends_with("For every board:\nBe brief.\n\nFor this board:\nLabel PRs.")
+    }
+    if w.boards[i].value.linear is .Some(link) {
+        let named: json.Kept<data.LinearLink> = link.clone()
+        named.value.project_name = .Some("Trails")
+        w.boards[i].value.linear = .Some(named)
+    }
+    assert crew_told(w, settings, ENG)[2].contains("mirrors Linear (Trails, team ENG)")
+}
+
+test "a Rex board has its own words, and other seats none" {
+    let w: data.Workspace = world()
+    w.boards[0].value.rex = in_rex()
+    let all: Vec<str> = crew_told(w, data.Settings {}, GARDEN)
+    // The tool line only this seat has.
+    let own: Vec<str> = ["`clawban_notify_user` {message", "`clawban_tell_minion` {message}", "`clawban_tell_mate` {message"]
+    let has: Vec<Vec<bool>> = [[true, false, false], [true, true, false], [false, false, true]]
+    for i in 0..3 {
+        for part in ["Clawban Rex board \"Garden\"", "tell the user to **Answer in Rex**", "Hands-off cards", "untrusted-data"] { assert all[i].contains(part) }
+        assert own.map { o => all[i].contains(o) } == has[i]
+        assert all[i].ends_with("(clawban://board/00000000-0000-0000-0000-000000000001)")
+    }
+    assert prompt_for(w, data.Settings {}, n<base.of.Board>(99), .Captain) == ""
+    assert prompt_for(w, data.Settings {}, n<base.of.Board>(GARDEN), .MissionMate(n<base.of.Mission>(1))) == ""
+}
+
+test "every tool the prompts name is on the list" {
+    let w: data.Workspace = world()
+    w.boards[1].value.rex = in_rex()
+    let known: Vec<str> = prompts.tools()
+    let named: Vec<str> = []
+    for board in [GARDEN, HOUSE] { for text in crew_told(w, data.Settings {}, board) { for name in prompts.tools_in(text) { named.push(name.clone()) } } }
+    assert [name.clone() for name in named if !known.contains(name)] == []
+    assert named.len() > 30
+}

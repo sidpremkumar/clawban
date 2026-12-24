@@ -1,0 +1,15 @@
+namespace web
+
+test "a caller can tell what to do from every trouble, and none of them is unknown" {
+    let faults: Vec<outside.Fault> = [
+        .Unreachable, .TimedOut, .Unreachable, .Unreachable, .Refused, .Refused, .Refused, .Refused, .Refused, .Refused, .Refused,
+        .Refused, .Unreachable, .NotReady, .Refused, .Unreadable,
+    ]
+    let said: Vec<str> = []
+    for i in 0..faults.len() {
+        let failed = Trouble { code: (i + 1).to_u32() }.failed()
+        assert failed.fault == faults[i] && failed.quoted == ""
+        assert !said.contains(failed.why)
+        said.push(failed.why)
+    }
+}

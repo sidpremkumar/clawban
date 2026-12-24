@@ -1,0 +1,225 @@
+/// The review of a plan, the two closing checks once every stage has merged, and cancelling.
+namespace missions
+
+/// Characters in a summary, a finding or a disagreement.
+priv const LINE_MOST: u64 = 400
+priv const FINDINGS_MOST: u64 = 12
+
+priv fn lens_name(lens: data.Lens) -> str { std.json.encode<data.Lens>(lens).replace("\"", "") }
+/// How messages name who reviewed or checked. A file keeps `mate` for what is also the captain.
+fn who_runs(by: data.RunBy) -> str { if by == .Minion { "minion" } else { "captain" } }
+
+/// Keeps a review of the plan as it is now. One with lenses has all five and names the revision it read; one of another
+/// revision doesn't count.
+fn review(mut m: data.Mission, given: data.ReviewDraft, by: data.RunBy, now: base.Moment) fails { data.Refused } {
+    if m.phase != .Approve { fail no("This mission has no plan waiting for approval (phase: ${m.phase.label()}).", m.title) }
+    let .Some(summary) = filled(.Some(given.summary.clone())) else { fail no("Missing `summary`: one line on the verdict's reason.", "") }
+    let current: u32 = m.plan_revision ?? 0
+    if given.plan_revision.is_none() && !given.lenses.is_empty() {
+        fail no("Structured 5-lens `clawban_review_plan` requires `plan_revision` (current plan_revision is $current). Reread the current plan with `clawban_review_plan` and include its `plan_revision`.", "")
+    }
+    let read: u32 = given.plan_revision ?? current
+    if read != current {
+        fail no("Stale plan review: submitted for plan_revision $read, but the mission is now at plan_revision $current. Reread the current plan with `clawban_review_plan` before submitting a verdict.", m.title)
+    }
+    m.review = .Some(json.keep(data.Review {
+        at: now, by, disagreements: entries(given.disagreements, 10, LINE_MOST), findings: entries(given.findings, FINDINGS_MOST, LINE_MOST)
+        lenses: if given.lenses.is_empty() { [] } else { checked_lenses(given.lenses)? }, plan_revision: m.plan_revision, summary: first(summary, LINE_MOST), verdict: given.verdict
+    }))
+    m.updated_at = now
+}
+
+/// All five lenses, each once, in their order.
+priv fn checked_lenses(given: Vec<data.LensVerdict>) -> Vec<json.Kept<data.LensVerdict>> fails { data.Refused } {
+    if given.len() > 5 { fail no("At most 5 lenses allowed in `lenses` (got ${given.len()}). Provide each of the 5 lenses once.", "") }
+    let out: Vec<json.Kept<data.LensVerdict>> = []
+    let missing: Vec<str> = []
+    for lens in data.LENSES {
+        let mine: Vec<data.LensVerdict> = given.filter { g => g.lens == lens }
+        if mine.is_empty() { missing.push(lens_name(lens)); continue }
+        if mine.len() > 1 { fail no("Duplicate lens `${lens_name(lens)}` in `lenses`. Provide each of the 5 lenses once.", "") }
+        let summary: str = first(trimmed(mine[0].summary), LINE_MOST)
+        if summary.is_empty() { fail no("Lens `${lens_name(lens)}` is missing a non-empty `summary`.", "") }
+        out.push(json.keep(data.LensVerdict { findings: entries(mine[0].findings, 10, LINE_MOST), lens, summary, verdict: mine[0].verdict }))
+    }
+    if !missing.is_empty() { fail no("Structured `lenses` review requires all 5 unique lenses; missing: ${std.text.join(missing, ", ")}.", "") }
+    out
+}
+
+/// What the reviewer found.
+fn reviewed(m: data.Mission, r: data.Review) -> str {
+    let worst: data.Verdict = effective(r)
+    let revision: str = if r.plan_revision is .Some(n) { " (rev $n)" } else { "" }
+    let s: str = "[Clawban] The ${who_runs(r.by)} vetted the plan for \"${base.noted(m.title)}\"$revision: ${worst.label()}."
+    if worst != r.verdict { s.push(" (Rolled up from ${r.verdict.label()} by max lens severity.)") }
+    s.push(" ${base.noted(r.summary, SAID_MOST)}")
+    if !r.lenses.is_empty() {
+        s.push(" Lenses: ${std.text.join(r.lenses.map { l => "${l.value.lens.label()} ${l.value.verdict.label()}" }, ", ")}.")
+        let found: Vec<str> = []
+        for l in r.lenses { for f in l.value.findings { found.push("[${l.value.lens.label()}] $f") } }
+        if !found.is_empty() { s.push(" Lens findings: ${noted_all(found, " | ")}") }
+    }
+    if !r.findings.is_empty() { s.push(" Findings: ${noted_all(r.findings, " | ")}") }
+    if !r.disagreements.is_empty() { s.push(" Disagreements: ${noted_all(r.disagreements, " | ")}") }
+    s.push(" The user sees it on the approve card.")
+    if worst != .Pass { s.push(" Fix what you agree with and resubmit with `clawban_submit_plan`, or tell the user why you'd keep it.") }
+    s
+}
+
+/// The review and a check, a line each, for a mate that takes over.
+fn review_line(r: data.Review) -> str {
+    let s: str = "Plan review${if r.plan_revision is .Some(n) { " (rev $n)" } else { "" }}: ${effective(r).label()} by the ${who_runs(r.by)}: ${base.noted(r.summary, SAID_MOST)}"
+    if !r.lenses.is_empty() { s.push(" [Lenses: ${std.text.join(r.lenses.map { l => "${l.value.lens.label()} ${l.value.verdict.label()}" }, ", ")}]") }
+    if !r.disagreements.is_empty() { s.push(" [Disagreements: ${r.disagreements.len()}]") }
+    s
+}
+fn check_line(c: data.Check) -> str {
+    "${c.kind.label()}: ${std.json.encode<data.CheckState>(c.state).replace("\"", "")}${if c.summary.is_empty() { "" } else { " (${base.noted(c.summary, SAID_MOST)})" }}"
+}
+
+/// Both checks, not asked for yet.
+fn restart_checks(mut m: data.Mission, now: base.Moment) {
+    m.checks = [json.keep(data.Check { kind: .Performance }), json.keep(data.Check { kind: .Bugs })]
+    m.check_requested_at = .None
+    m.updated_at = now
+}
+
+/// Adds the check that is missing: a mission that came here in an older build may have none.
+priv fn ensure_checks(mut m: data.Mission) {
+    let all: Vec<json.Kept<data.Check>> = []
+    for kind in [data.CheckKind.Performance, data.CheckKind.Bugs] {
+        if m.checks.find_index({ c => c.value.kind == kind }) is .Some(i) { all.push(m.checks[i].clone()) } else { all.push(json.keep(data.Check { kind })) }
+    }
+    m.checks = all
+}
+
+/// Who runs the closing checks on this board.
+fn runner(board: data.Board) -> data.RunBy { if board.minion.is_some() { .Minion } else { .Mate } }
+
+/// The request got through: they run, but for one that reported meanwhile.
+fn checks_asked(mut m: data.Mission, by: data.RunBy, now: base.Moment) {
+    if m.phase != .Checks { return }
+    ensure_checks(mut m)
+    for check in mut m.checks { if check.value.state == .Pending { check.value.state = .Running; check.value.by = .Some(by) } }
+    m.check_requested_at = .Some(now)
+    m.updated_at = now
+}
+
+/// Records a check's result. The mission is done when both passed.
+fn report(mut m: data.Mission, given: data.CheckDraft, by: data.RunBy, now: base.Moment) -> data.Check fails { data.Refused } {
+    if m.phase != .Checks { fail no("This mission isn't in Checks (phase: ${m.phase.label()}); the closing checks run once every stage is merged.", m.title) }
+    let .Some(summary) = filled(.Some(given.summary.clone())) else { fail no("Missing `summary`: one line on why it passed or failed.", "") }
+    let result: data.Check = data.Check {
+        at: .Some(now), by: .Some(by), findings: entries(given.findings, FINDINGS_MOST, LINE_MOST), kind: given.kind, state: if given.passed { .Passed } else { .Failed }, summary: first(summary, LINE_MOST)
+    }
+    ensure_checks(mut m)
+    for check in mut m.checks { if check.value.kind == given.kind { check.value = result.clone() } }
+    if m.checks.all({ c => c.value.state == .Passed }) { m.phase = .Done }
+    m.updated_at = now
+    result
+}
+
+/// The user may close the mission without waiting for every check to pass.
+fn can_finish(m: data.Mission) -> bool {
+    m.phase == .Checks && !(m.checks.len() >= 2 && m.checks.all({ c => c.value.state == .Passed }))
+}
+
+priv fn result_line(c: data.Check) -> str {
+    let word: str = if c.state == .Passed { "PASS" } else if c.state == .Failed { "FAIL" } else { "not reported yet" }
+    "${c.kind.label()} $word${if c.summary.is_empty() { "" } else { ": ${base.noted(c.summary, SAID_MOST)}" }}"
+}
+
+priv fn result_lines(m: data.Mission) -> str { std.text.join(m.checks.map { c => "${result_line(c.value)}." }, " ") }
+
+/// Asks for both checks, to be run by someone reading the build cold. A proof is its agent's own words, so it is fenced.
+fn check_request(m: data.Mission, site: Site, by: data.RunBy, fence: base.Fence) -> str {
+    let lines: Vec<str> = []
+    let has_proof: bool = false
+    for i in 0..m.stages.len() {
+        let stage: view data.Stage = m.stages[i].value
+        let pull: str = if shown_pull(site.card(stage.card_id)) is .Some(p) { ", PR #${p.number} ${p.url}" } else { ", no PR recorded" }
+        let proof: str = ", no proof recorded"
+        if shown_proof(stage) is .Some(text) {
+            has_proof = true
+            proof = "${if is_from_pull(stage) { ", proof (from PR): " } else { ", proof: " }}${fence.block(first(text, 300))}"
+        }
+        lines.push("${tag(i)} \"${base.noted(stage.title)}\"${card_of(stage)}$pull$proof")
+    }
+    let s: str = "[Clawban] Run the closing checks for mission \"${base.noted(m.title)}\" (id ${m.id.text()}). Every stage is merged. "
+    s.push(if by == .Minion { "You didn't build it, so read it with fresh eyes, as a reviewer looking for what the build got wrong. " }
+        else { "This board has no minion, so run them yourself, rereading the build cold as a reviewer would. " })
+    s.push("Goal: ${base.in_a_line(m.goal)}.")
+    if !m.decisions.is_empty() { s.push(" The user's decisions (binding): ${decisions(m)}.") }
+    s.push(" Stages: ${std.text.join(lines, " | ")}.")
+    s.push(if has_proof { "\n${fence.instruction()}\n" } else { " " })
+    s.push("The checks: ${data.CheckKind.Performance.means()} ${data.CheckKind.Bugs.means()}")
+    s.push(" Call `clawban_check_result` with only `mission` to read every stage, PR, proof and decision again. Then call it once per check with `check` (performance or bugs), `result` (pass or fail), a one-line `summary`, and `findings` (each one sentence, naming the stage and the file or number). Fail only for something that should be fixed before the mission is called done. These are checks, not PRs: don't change code, and never open, merge or push anything. The user sees each result on the mission's Checks card.")
+    s
+}
+
+/// What a check the minion ran found, or that the mission is done.
+fn reported(m: data.Mission, c: data.Check) -> str {
+    if m.phase == .Done {
+        return "[Clawban] Mission \"${base.noted(m.title)}\" is done: both closing checks passed. ${result_lines(m)} Its tab closes. Tell the user in the chat now that the mission is done, in a sentence or two, with what each check found. Don't start anything more for it."
+    }
+    let s: str = "[Clawban] The ${who_runs(c.by ?? .Minion)} ran the ${std.text.lower(c.kind.label())} for mission \"${base.noted(m.title)}\": ${if c.state == .Passed { "PASS" } else { "FAIL" }}. ${base.noted(c.summary, SAID_MOST)}"
+    if !c.findings.is_empty() { s.push(" Findings: ${noted_all(c.findings, " | ")}") }
+    if c.state == .Failed {
+        s.push(" Tell the user what it found and propose fixes. Fixes are new cards: make them with `clawban_add_cards` and attach them with `clawban_update_mission` add_cards; start their agents only once the user agrees. Never merge. When the fix PRs have merged the user presses Run checks again; the mission is done only when both checks pass or the user finishes it.")
+        return s
+    }
+    for other in m.checks { if other.value.kind != c.kind && other.value.state != .Passed { s.push(" ${result_line(other.value)}.") } }
+    s
+}
+
+fn finished_anyway(m: data.Mission) -> str {
+    let open: Vec<str> = []
+    for c in m.checks { if c.value.state != .Passed { for f in c.value.findings { open.push(f.clone()) } } }
+    let left: str = if open.is_empty() { "" } else { " Left open: ${noted_all(open, " | ")}." }
+    "[Clawban] The user pressed Finish anyway on mission \"${base.noted(m.title)}\": it is done, though not every check passed. ${result_lines(m)}$left Its tab closes. Confirm to the user in the chat that it is closed and what was left open. Don't add cards or run the checks again unless they ask."
+}
+
+fn asked_again(m: data.Mission, by: data.RunBy) -> str {
+    "[Clawban] The user pressed Run checks again on mission \"${base.noted(m.title)}\" (after fixes). Clawban has asked the ${who_runs(by)} ${if by == .Mate { "(you) " } else { "" }}to run both checks again from the start; earlier results are cleared. Tell the user they are running."
+}
+
+/// Its cards, and what cancelling it would touch.
+fn touched_by_cancel(m: data.Mission, site: Site) -> (Vec<base.Id<base.of.Card>>, data.CancelPreview) {
+    let (cards, unstarted): (Vec<base.Id<base.of.Card>>, Vec<base.Id<base.of.Card>>) = ([], [])
+    let (running, in_linear, open_prs): (Vec<str>, u32, u32) = ([], 0, 0)
+    for i in 0..site.cards.len() {
+        let card: view data.Card = site.cards[i].value
+        if card.mission_id != .Some(m.id) || card.pending_archive { continue }
+        cards.push(card.id)
+        // Nothing was ever started on it: it had no agent and no pull request, the user hasn't taken it over, and it isn't done.
+        if card.agent.is_none() && card.past_thread_ids.is_empty() && card.labelled_prs.is_empty() && !(card.hands_off ?? false) && !site.is_done(card) {
+            unstarted.push(card.id); if card.linear.is_some() && !(card.local_only ?? false) { in_linear += 1 }
+        }
+        let .Some(agent) = card.agent else { continue }
+        if !(agent.value.settled ?? false) && agent.value.is_live() { running.push(card.title.clone()) }
+        for pull in agent.value.pull_requests { let state: str = site.state_word(pull.value); if state != "merged" && state != "closed" { open_prs += 1 } }
+    }
+    (cards, data.CancelPreview { unstarted, in_linear, running, open_prs })
+}
+
+/// Ends a mission that was started: nothing waits on the user any more, and its cards leave it. Agents and pull requests are
+/// left alone. Returns what to do with the cards, and the message.
+fn cancel(mut m: data.Mission, site: Site, delete_unstarted: bool, now: base.Moment) -> (Vec<data.Command>, str) {
+    let (cards, touched) = touched_by_cancel(m, site)
+    let next: Vec<data.Command> = []
+    for card in cards {
+        next.push(.Card(.Edit { card, edits: [.Mission(.None)] }))
+        if delete_unstarted && touched.unstarted.contains(card) { next.push(.Card(.Delete { card })) }
+    }
+    let deleted: u64 = if delete_unstarted { touched.unstarted.len() } else { 0 }
+    let s: str = "[Clawban] The user cancelled mission \"${base.noted(m.title)}\" (it was in ${m.phase_label()}). Stop work on it: start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no longer part of any mission."
+    if deleted > 0 { s.push(" $deleted unstarted card${plural(deleted)} ${if deleted == 1 { "was" } else { "were" }} deleted.") }
+    if !touched.running.is_empty() { s.push(" These cards still have a running agent, which Clawban did not stop: ${std.text.join(touched.running.map({ title => "\"${base.noted(title)}\"" }), ", ")}. Tell the user, and leave stopping them to them.") }
+    s.push(" Confirm to the user in one line that the mission is cancelled.")
+    m.phase = .Cancelled
+    m.questions = []
+    for a in mut m.amendments { if a.value.status == .Pending { a.value.status = .Rejected } }
+    for stage in mut m.stages { stage.value.card_id = .None }
+    m.updated_at = now
+    (next, s)
+}

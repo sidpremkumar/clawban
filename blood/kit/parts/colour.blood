@@ -1,0 +1,278 @@
+/// Picking a status's or a column's colour: a few good ones, any colour, a hex value, or back to its own.
+namespace kit
+
+pub struct Swatch { name: str, hex: str }
+
+/// The colours offered first, six to a row.
+pub fn swatches() -> [Swatch; 12] {
+    [
+        Swatch { name: "Slate", hex: "#95A2B3" }, Swatch { name: "Stone", hex: "#8E8E93" }, Swatch { name: "Blue", hex: "#3B82F6" }
+        Swatch { name: "Cyan", hex: "#26B5CE" }, Swatch { name: "Teal", hex: "#14B8A6" }, Swatch { name: "Green", hex: "#22C55E" }
+        Swatch { name: "Yellow", hex: "#F2C94C" }, Swatch { name: "Orange", hex: "#F2994A" }, Swatch { name: "Red", hex: "#EB5757" }
+        Swatch { name: "Pink", hex: "#EC4899" }, Swatch { name: "Purple", hex: "#A855F7" }, Swatch { name: "Indigo", hex: "#5E6AD2" }
+    ]
+}
+
+priv fn byte_of(part: f64) -> u64 { (unit(part) * 255.0 + 0.5).to_u64() }
+
+/// `#RRGGBB`, whatever the opacity: how a picked colour is saved.
+pub fn Srgb.hex(c: Srgb) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = "#"
+    for n in [byte_of(c.r), byte_of(c.g), byte_of(c.b)] {
+        out.push(digits[n / 16..n / 16 + 1])
+        out.push(digits[n % 16..n % 16 + 1])
+    }
+    out
+}
+
+/// 0 to 9, a to f or A to F, in ASCII.
+fn hex_digit(b: u8) -> Option<u64> {
+    if b >= 48 && b <= 57 { .Some((b - 48).to_u64()) }
+    else if b >= 97 && b <= 102 { .Some((b - 87).to_u64()) }
+    else if b >= 65 && b <= 70 { .Some((b - 55).to_u64()) }
+    else { .None }
+}
+
+/// A whole colour of 3 or 6 digits, with or without its `#`.
+pub fn parse_hex(text: str) -> Option<Srgb> {
+    let hex: str = base.hex_color(text)?
+    let parts: [f64; 3] = [0.0; 3]
+    for i in 0..3 { parts[i] = (hex_digit(hex.byte(i * 2 + 1))? * 16 + hex_digit(hex.byte(i * 2 + 2))?).to_f64() / 255.0 }
+    .Some(rgb(parts[0], parts[1], parts[2]))
+}
+
+/// Hue, saturation and brightness, each from 0 to 1.
+@derive(Copy, Eq, Show)
+pub struct Hsv { h: f64, s: f64, v: f64 }
+
+priv fn unit(x: f64) -> f64 { std.num.max(0.0, std.num.min(x, 1.0)) }
+
+/// One part of the colour: red for 5, green for 3, blue for 1.
+priv fn Hsv.part(c: Hsv, n: f64) -> f64 {
+    let k = n + c.h * 6.0
+    let turn = if k >= 6.0 { k - 6.0 } else { k }
+    c.v - c.v * c.s * unit(std.num.min(turn, 4.0 - turn))
+}
+
+pub fn Hsv.rgb(c: Hsv) -> Srgb { Srgb { r: c.part(5.0), g: c.part(3.0), b: c.part(1.0) } }
+
+/// The hue alone, `h` of the way round.
+priv fn pure(h: f64) -> ui.Color { (Hsv { h, s: 1.0, v: 1.0 }).rgb().color() }
+
+pub fn Srgb.hsv(c: Srgb) -> Hsv {
+    let most = std.num.max(c.r, std.num.max(c.g, c.b))
+    let span = most - std.num.min(c.r, std.num.min(c.g, c.b))
+    if span <= 0.0 { return Hsv { h: 0.0, s: 0.0, v: most } }
+    let sixth = if most == c.r { (c.g - c.b) / span } else if most == c.g { (c.b - c.r) / span + 2.0 } else { (c.r - c.g) / span + 4.0 }
+    Hsv { h: (if sixth < 0.0 { sixth + 6.0 } else { sixth }) / 6.0, s: span / most, v: most }
+}
+
+/// What the picker is for. The colour itself lives in the app's data.
+pub struct ColourChoice {
+    /// The status or column.
+    pub title: str
+    /// Where its colour comes from, as "Synced from Linear (#F2C94C)".
+    pub subtitle: str = ""
+    /// The one someone picked, or none while it has its own.
+    pub custom: Option<Srgb> = .None
+    /// Its own, and what the button that goes back to it says.
+    pub own: Srgb
+    pub reset: str
+}
+
+pub enum ColourIn {
+    Swatch { ix: u64 }
+    /// In the square: how saturated and how bright. A drag only shows it until it is `done`.
+    Shade { s: f64, v: f64, done: bool }
+    Hue { h: f64, done: bool }
+    /// The drag was taken away: back to what showed before it.
+    Cancel
+    Hex { change: ui.FieldChange }
+    Apply
+    Reset
+}
+
+@derive(Copy, Eq, Show)
+pub enum ColourDo { Pick { colour: Srgb }, Reset }
+
+/// The picker's own state: the hex value being typed, and the colour under its two sliders.
+pub struct ColourPicker {
+    pub hex: ui.TextField
+    pub at: Hsv
+    /// During a drag, what showed before it.
+    priv before: Option<(Hsv, str)> = .None
+}
+
+pub fn ColourPicker.new(colour: Srgb) -> ColourPicker {
+    let p = ColourPicker { hex: ui.TextField {}, at: colour.hsv() }
+    p.hex.set(colour.hex())
+    p
+}
+
+/// Takes a message; what comes back is for the app to save.
+pub fn ColourPicker.on(mut p: ColourPicker, move what: ColourIn, choice: ColourChoice) -> Option<ColourDo> {
+    let (at, done) = match move what {
+        .Hex { change } => {
+            let _ = p.hex.apply_change(change)
+            return .None
+        }
+        .Cancel => {
+            if std.mem.replace(mut p.before, .None) is .Some((at, hex)) {
+                p.at = at
+                p.hex.set(hex)
+            }
+            return .None
+        }
+        .Reset => {
+            p = ColourPicker.new(choice.own)
+            return .Some(.Reset)
+        }
+        .Swatch { ix } => (parse_hex(swatches()[ix].hex)?.hsv(), true)
+        .Apply => (parse_hex(p.hex.value)?.hsv(), true)
+        .Shade { s, v, done } => (Hsv { s, v, ..p.at }, done)
+        .Hue { h, done } => (Hsv { h, ..p.at }, done)
+    }
+    if done { p.before = .None } else if p.before is .None { p.before = .Some((p.at, p.hex.value.clone())) }
+    p.at = at
+    p.hex.set(at.rgb().hex())
+    if done { .Some(.Pick { colour: at.rgb() }) } else { .None }
+}
+
+priv const ACROSS: u64 = 6
+priv const PAD: f32 = 12.0
+priv const SQUARE: f32 = 96.0
+
+/// How wide the picker is, for its popover.
+pub fn colour_wide(t: Theme) -> f32 { std.num.max(t.scaled(214.0), std.num.max(t.touch() * 6.0, 190.0) + PAD * 2.0) }
+
+/// The body of the colour popover.
+pub fn colour_picker<Msg: std.Clone>(mut v: ui.View<Msg>, p: ColourPicker, choice: ColourChoice, t: Theme, send: |move ColourIn| -> Msg from {}) {
+    let wide = colour_wide(t) - PAD * 2.0
+    let gap: f32 = if t.touch() > 0.0 { 0.0 } else { 6.0 }
+    v.col("colour", ui.Box { gap: 10.0, pad: ui.Insets.all(PAD) }) { mut v =>
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("title", choice.title, t.strong(mut v, .Body, .Text))
+            if choice.subtitle != "" { v.text("subtitle", choice.subtitle, t.words(mut v, .Meta, .TextDim)) }
+        }
+        v.col("presets", ui.Box { gap }) { mut v =>
+            v.describe(0, "Presets")
+            for line in 0..12 / ACROSS {
+                v.row_ix(line, ui.Box { gap }) { mut v =>
+                    for i in line * ACROSS..(line + 1) * ACROSS { swatch(mut v, swatches()[i], choice.custom, t, send(.Swatch { ix: i })) }
+                }
+            }
+        }
+        rule(mut v, "line", t)
+        square(mut v, p.at, wide, send)
+        hue(mut v, p.at, wide, t, send)
+        let typed = parse_hex(p.hex.value)
+        let same = typed is .Some(c) && choice.custom is .Some(now) && c.hex() == now.hex()
+        v.row("hex", ui.Box { gap: SPACE_MD, align: .Center }) { mut v =>
+            v.col("field", ui.Box { w: pt(t.scaled(100.0)) }) { mut v =>
+                let look = FieldLook { hint: "#RRGGBB", role: .Mono, invalid: typed is .None && p.hex.value != "" }
+                field(mut v, "hex", "Hex color", p.hex, look, t, { move what => match move what {
+                    .Change { change } => send(.Hex { change: move change })
+                    _ => send(.Apply)
+                } })
+            }
+            button(mut v, "apply", "Apply", ButtonLook { disabled: typed is .None || same }, t, send(.Apply))
+        }
+        if choice.custom is .Some(_) {
+            rule(mut v, "last", t)
+            v.stack("reset", ui.Box { h: pt(t.control()) }) { mut v =>
+                let paint = t.paint(.Bare, .None, false)
+                v.button_box("press", choice.reset, .Fill, .Fill, v.style(ui.Style { focus_for: v.scope_id().child("press"), text_align: .Some(.Left), ..paint.style(t.font(.Meta), ui.Insets { left: 18.0 }) }), send(.Reset))
+                v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 3.0 } }) { mut v => dot(mut v, "dot", 9.0, choice.own.color()) }
+            }
+        }
+    }
+}
+
+priv fn swatch<Msg>(mut v: ui.View<Msg>, s: Swatch, custom: Option<Srgb>, t: Theme, move msg: Msg) {
+    let written = parse_hex(s.hex) ?? white(1.0)
+    let fill = written.color()
+    let on = custom is .Some(c) && c.hex() == s.hex
+    let side = std.num.max(24.0, t.touch())
+    v.stack(s.name, ui.Box { w: pt(side), h: pt(side) }) { mut v =>
+        let id = v.scope_id().child("press")
+        v.button_box("press", s.name, .Fill, .Fill, v.style(unseen()), move msg)
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), s.hex)
+        let edge = t.laid(t.shade(if on { .Text } else { .HairlineStrong }), if on { 0.65 } else { 1.0 })
+        let face = ui.Style {
+            radius: RADIUS_MD, bg: .Some(fill), border_w: if on { 1.25 } else { 0.5 }, border: .Some(edge)
+            hover_border: .Some(t.color(.FocusRing)), inherit_hover: true, focus_for: id
+        }
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.rect("fill", ui.Box { w: pt(24.0), h: pt(24.0), style: v.style(face) })
+        }
+        if on {
+            v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                symbol(mut v, "mark", "checkmark", t.icon(.Micro), written.foreground().color())
+            }
+        }
+        tip(mut v, "${s.name} (${s.hex})")
+    }
+}
+
+priv fn within(x: f32, size: f32) -> f64 { if size > 0.0 { unit((x / size).to_f64()) } else { 0.0 } }
+
+/// Steps of the arrow keys.
+priv const STEP: f64 = 0.05
+
+priv fn shade_at(s: f64, v: f64) -> ColourIn { .Shade { s: unit(s), v: unit(v), done: true } }
+
+/// Left to right more colour, bottom to top brighter.
+priv fn square<Msg: std.Clone>(mut v: ui.View<Msg>, at: Hsv, wide: f32, send: |move ColourIn| -> Msg from {}) {
+    let id = v.scope_id().child("square").child("press")
+    v.stack("square", ui.Box { w: pt(wide), h: pt(SQUARE), style: v.style(ui.Style { focus_for: id, radius: RADIUS_MD, clip_children: true }) }) { mut v =>
+        v.rect("colour", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: white(1.0).color(), to: pure(at.h) }) }) })
+        v.decorative()
+        v.rect("dark", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: black(0.0).color(), to: black(1.0).color(), vertical: true }) }) })
+        v.decorative()
+        handle(mut v, at.s.to_f32() * wide, (1.0 - at.v).to_f32() * SQUARE, at.rgb().color(), wide, SQUARE)
+        v.button_box("press", "Saturation and brightness", .Fill, .Fill, v.style(unseen()), send(shade_at(at.s, at.v)))
+        v.describe(0, at.rgb().hex())
+        v.on_drag({ e => .Some(send(if e.kind is .Cancel { .Cancel } else {
+            .Shade { s: within(e.x - e.rect.x, e.rect.w), v: 1.0 - within(e.y - e.rect.y, e.rect.h), done: e.kind is .End }
+        })) })
+        v.on_key(.Left, ui.Mods {}, send(shade_at(at.s - STEP, at.v)))
+        v.on_key(.Right, ui.Mods {}, send(shade_at(at.s + STEP, at.v)))
+        v.on_key(.Up, ui.Mods {}, send(shade_at(at.s, at.v + STEP)))
+        v.on_key(.Down, ui.Mods {}, send(shade_at(at.s, at.v - STEP)))
+    }
+}
+
+priv fn hue<Msg: std.Clone>(mut v: ui.View<Msg>, at: Hsv, wide: f32, t: Theme, send: |move ColourIn| -> Msg from {}) {
+    let strip: f32 = 12.0
+    let h = std.num.max(strip, t.touch())
+    let id = v.scope_id().child("hue").child("press")
+    v.stack("hue", ui.Box { w: pt(wide), h: pt(h) }) { mut v =>
+        v.row("strip", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            v.row("colours", ui.Box { w: .Fill, h: pt(strip), style: v.style(ui.Style { focus_for: id, corners: .Capsule, clip_children: true }) }) { mut v =>
+                for i in 0..6 {
+                    v.col_ix(i, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: pure(i.to_f64() / 6.0), to: pure((i + 1).to_f64() / 6.0) }) }) }) { _ => }
+                }
+            }
+        }
+        handle(mut v, at.h.to_f32() * wide, h / 2.0, pure(at.h), wide, h)
+        v.button_box("press", "Hue", .Fill, .Fill, v.style(unseen()), send(.Hue { h: at.h, done: true }))
+        v.describe_u64(0, (at.h * 360.0 + 0.5).to_u64())
+        v.on_drag({ e => .Some(send(if e.kind is .Cancel { .Cancel } else { .Hue { h: within(e.x - e.rect.x, e.rect.w), done: e.kind is .End } })) })
+        v.on_key(.Left, ui.Mods {}, send(.Hue { h: std.num.max(at.h - STEP, 0.0), done: true }))
+        v.on_key(.Right, ui.Mods {}, send(.Hue { h: std.num.min(at.h + STEP, 1.0), done: true }))
+    }
+}
+
+/// The ring that shows where a slider is, kept inside it.
+priv fn handle<Msg>(mut v: ui.View<Msg>, x: f32, y: f32, fill: ui.Color, w: f32, h: f32) {
+    let size: f32 = 12.0
+    let pad = ui.Insets { left: std.num.max(0.0, std.num.min(x - size / 2.0, w - size)), top: std.num.max(0.0, std.num.min(y - size / 2.0, h - size)) }
+    v.col("handle", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        v.decorative()
+        v.rect("ring", ui.Box { w: pt(size), h: pt(size), style: v.style(ui.Style { corners: .Circle, bg: .Some(fill), border_w: 2.0, border: .Some(white(1.0).color()), shadow_blur: 2.0, shadow_alpha: 0.4 }) })
+    }
+}

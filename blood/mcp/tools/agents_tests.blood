@@ -1,0 +1,232 @@
+namespace mcp.tools
+
+/// Garden's first card has an agent, and its crew is there.
+fn staffed(status: data.AgentStatus = .Completed) -> World {
+    let w: World = crewed()
+    w.names = equipped().names.clone()
+    w.settings = equipped().settings.clone()
+    w.cards[0].agent = .Some(json.keep(an_agent(status)))
+    w
+}
+fn in_pane(mut w: World) { w.cards[0].agent = .Some(json.keep(data.Agent { runtime: .Some(.Rex), ..an_agent(.Completed) })) }
+fn fence() -> data.Card { world().cards[0].clone() }
+/// What the agent's app shows of its chat, however many are asked for.
+fn chatting(mut w: World, status: data.AgentStatus, items: Vec<data.ChatItem>, requests: Vec<data.Request>) {
+    let page: data.ChatPage = data.ChatPage { items: items.clone(), requests: requests.clone(), thread: data.Thread { id: a_thread("t-agent"), runtime: .T3, status, title: "Fence" } }
+    for most in [1u32, 40, 200, 1000] { w.more.push((.Chat { thread: a_thread("t-agent"), most, before: .None }, .Chat(page.clone()))) }
+}
+fn line(text: str, by: data.Speaker, body: data.ChatBody) -> data.ChatItem { data.ChatItem { body: body.clone(), by, id: text.clone(), text: text.clone() } }
+fn a_question() -> data.Request { data.Request { choices: [data.InboxOption { label: "Oak" }, data.InboxOption { label: "Pine" }], id: "q-1", kind: .Question, text: "Which wood?" } }
+fn starting(edit: fn(data.Start) -> data.Start) -> data.Command {
+    .Agent(.Start { card: fence().id, how: edit(data.Start {}) })
+}
+
+test "an agent starts where the card or its board says, or in the project that is asked for" {
+    let w: World = equipped()
+    let start: fn(World, str) -> Did = { w, args => does(w, "start_agent", "{\"card\":\"Mend the fence\"$args}") }
+    assert start(w, "").why.contains("Pass `project`") && start(w, r#","project":"nope""#).why.contains("No T3 Code project") && start(w, r#","project":"garden","provider":"claude""#).why == "Pass `model` along with `provider`."
+    assert start(w, r#","project":"garden","model":"huge""#).is_no()
+    let did: Did = start(w, r#","project":"garden","provider":"claude","model":"small-1","instructions":"Use oak.","worktree":true"#)
+    let place: data.T3Workspace = data.T3Workspace { base_branch: "trunk", ..t3_place("g") }
+    assert did.commands() == [.Card(.Edit { card: fence().id, edits: [.T3(.Some(place.clone()))] }), starting({ how => data.Start { prompt: .Some("Use oak."), model: .Some(data.T3Model { model: "small-1", provider: "claude" }), worktree: .Some(true), ..how.clone() } })]
+    assert did.words() == "An agent is starting on \"Mend the fence\", model claude/small-1. [Open in Clawban](clawban://card/${card_id(11)})"
+    // Another project keeps what the board says, but not that agents work in the project's own folder.
+    w.boards[0].t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: false, project_folder: .Some(true), ..t3_place("s") }))
+    assert start(w, r#","project":"garden""#).commands()[0] == .Card(.Edit { card: fence().id, edits: [.T3(.Some(data.T3Workspace { auto_move_cards: false, ..place.clone() }))] })
+    assert start(w, "").commands() == [starting({ how => how.clone() })]
+    w.cards[0].agent = .Some(json.keep(data.Agent { background_work: .Some("Watching PR #7"), ..an_agent(.Completed) }))
+    for one in [staffed(.Running), staffed(.Waiting), w.clone()] { let busy: Did = start(one, ""); assert busy.asks.is_empty() && busy.why.contains("already working on \"Mend the fence\"") && busy.why.contains("clawban_send_to_agent") }
+}
+
+test "an agent in Rex starts with the command line that is asked for" {
+    let w: World = equipped()
+    w.boards[0].rex = .Some(json.keep(data.RexWorkspace { repo_path: "/code/beds", repo_title: "beds" }))
+    let start: fn(World, str) -> Did = { w, args => does(w, "start_agent", "{\"card\":\"Mend the fence\"$args}") }
+    assert start(w, "").commands() == [starting({ how => how.clone() })]
+    assert start(w, r#","cli":"codex","model":"m-1""#).commands() == [starting({ how => data.Start { rex: .Some(data.RexChoice { cli: .Codex, model: .Some("m-1") }), ..how.clone() } })]
+    assert start(w, r#","cli":"vim""#).why.starts_with("Unknown `cli`") && start(w, r#","model":"a b""#).why.starts_with("Invalid model slug")
+}
+
+test "a parent's subtasks get the agents" {
+    let w: World = staffed()
+    w.boards[0].t3 = .Some(json.keep(t3_place("g")))
+    w.cards[1].parent_card_id = .Some(fence().id)
+    assert does(w, "start_agent", r#"{"card":"Mend the fence"}"#).is_no("\"Mend the fence\" is a parent of \"Plant beans\": start agents on the subtasks")
+    assert does(w, "start_agent", r#"{"card":"Mend the fence","parent_ok":true}"#).asks.len() == 1
+}
+
+test "a message waits its turn or doesn't, and not when the agent asks the user something" {
+    let w: World = staffed(.Running)
+    let send: fn(World, str) -> Did = { w, args => does(w, "send_to_agent", "{\"card\":\"Mend the fence\"$args}") }
+    for (args, deliver, reset_loop, how) in [
+        ("", data.Deliver.AfterTurn, false, ""), (r#","deliver":"now""#, .Steer, false, " It steers"), (r#","deliver":"interrupt","reset_loop":true"#, .Interrupt, true, " It stops")
+    ] {
+        let did: Did = send(w, ",\"message\":\" Go on \"$args")
+        assert did.commands() == [.Agent(.Send { thread: a_thread("t-agent"), text: "Go on", deliver, reset_loop })]
+        assert did.words().starts_with("Sent to the agent on \"Mend the fence\" (thread t-agent).$how") && did.at("id") == card_id(11)
+    }
+    assert send(w, "").why == "Missing `message`." && send(w, r#","message":"x","deliver":"later""#).why.contains("`deliver` must be queue, now or interrupt")
+    assert does(w, "send_to_agent", r#"{"card":"Plant beans","message":"x"}"#).why.starts_with("\"Plant beans\" has no agent. Start one with clawban_start_agent.")
+    let waits: data.Pretend = data.Pretend { answers: [data.Answer { made: [], notes: ["It waits."] }] }
+    assert with_engine(w, a_call("send_to_agent", r#"{"card":"Mend the fence","message":"x"}"#, .Agent, false), waits).words().contains("(thread t-agent). It waits. [Open")
+    // It watches its pull request, and asks nothing.
+    chatting(mut w, .Waiting, [], [])
+    assert send(w, r#","message":"x""#).asks.len() == 1
+    w.more = []
+    chatting(mut w, .Waiting, [], [a_question()])
+    assert send(w, r#","message":"x""#).asks.is_empty() && send(w, r#","message":"x""#).why.contains("Never answer it yourself.")
+    in_pane(mut w)
+    assert send(w, r#","message":"x""#).asks.len() == 1 && send(w, r#","message":"x","deliver":"now""#).why.contains("not supported on Rex agents")
+    w.cards[0].agent = .Some(json.keep(data.Agent { runtime: .Some(.Rex), ..an_agent(.Waiting) }))
+    assert send(w, r#","message":"x""#).asks.is_empty() && send(w, r#","message":"x""#).why.contains("waiting for the user's answer in Rex")
+}
+
+test "an agent's chat is read from its end, with what it asks" {
+    let w: World = staffed()
+    let secret: data.Request = data.Request { id: "s-1", kind: .Secret, text: "A key" }
+    chatting(mut w, .Waiting, [line("first", .User, .Words), line("hm", .Agent, .Thought), line("second", .Captain, .Words), line("x".repeat(2001), .Agent, .Words)], [a_question(), secret])
+    let did: Did = does(w, "read_agent", r#"{"card":"Mend the fence","messages":2}"#)
+    assert did.at("messages.0") == r#"{"role":"user","text":"second"}"# && did.at("messages.1.role") == "assistant" && did.at("messages.1.text") == "${"x".repeat(2000)}…" && did.at("messages.2") == ""
+    assert did.at("pending_questions.0.id") == "q-1" && did.at("pending_questions.0.options.1.label") == "Pine" && did.at("pending_questions.1") == "" && did.at("other_requests.0.title") == "A key" && did.at("needs_input") == "true"
+    assert did.words().contains("needs input, 2 message(s). It asked the user a question (pending_questions)") && did.asks.is_empty()
+    assert does(w, "read_agent", r#"{"card":"Mend the fence"}"#).at("messages.0.text") == "first" && does(w, "read_agent", r#"{"card":"Mend the fence","messages":500}"#).said.is_some()
+    w.more = []
+    assert does(w, "read_agent", r#"{"card":"Mend the fence"}"#).said.is_none()
+}
+
+test "what waits for the user alone is named to an agent, without what could be picked or opened" {
+    for (kind, name) in [(data.RequestKind.Approval, "approval"), (.Secret, "secret"), (.Link, "link")] {
+        let w: World = staffed()
+        chatting(mut w, .Waiting, [], [data.Request { id: "r-1", kind, text: "Go on?", choices: [data.InboxOption { label: "Made-up choice" }], url: .Some("https://example.com/made-up") }])
+        let did: Did = does(w, "read_agent", r#"{"card":"Mend the fence"}"#)
+        assert did.at("other_requests.0") == "{\"kind\":\"$name\",\"title\":\"Go on?\"}" && did.at("other_requests.1") == "" && did.at("pending_questions") == "" && did.at("needs_input") == "true"
+        assert did.said is .Some(all) && all.data is .Some(data) && !data.encode().contains("ade-up")
+    }
+}
+
+test "the user's answer to an agent's question is passed on" {
+    let w: World = staffed(.Waiting)
+    let answer: fn(World, str) -> Did = { w, answers => does(w, "answer_agent", "{\"card\":\"Mend the fence\",\"answers\":$answers}") }
+    assert answer(w, r#"{"q-1":"Oak"}"#).why.starts_with("Couldn't read the agent's questions")
+    chatting(mut w, .Waiting, [], [data.Request { many: true, ..a_question() }])
+    let did: Did = answer(w, r#"{"q-1":[" oak ","or elm"]}"#)
+    assert did.commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: ["Oak"], text: .Some("or elm") })]
+    assert did.words().starts_with("Sent the user's answer to the agent on \"Mend the fence\": ") && did.words().contains("Which wood? → oak, or elm") && did.at("request_id") == "q-1"
+    for (answers, why) in [("{}", "Missing `answers`"), (r#"{"q-2":"Oak"}"#, "Unknown question id(s) q-2. The agent's questions: q-1."), (r#"{"q-1":" "}"#, "No answer for q-1")] { assert answer(w, answers).why.starts_with(why) && answer(w, answers).asks.is_empty() }
+    assert does(w, "answer_agent", r#"{"card":"Mend the fence","answers":{"q-1":"Oak"}}"#, roles(GARDEN)[2]).why.starts_with("The minion doesn't answer")
+    w.more = []
+    chatting(mut w, .Running, [], [])
+    assert answer(w, r#"{"q-1":"Oak"}"#).why.contains("isn't waiting on a question")
+    in_pane(mut w)
+    assert answer(w, r#"{"q-1":"Oak"}"#).why.starts_with("Rex agents are answered directly in Rex")
+}
+
+test "each answer goes to the question it is for, and none of the user's words are left out" {
+    let w: World = staffed(.Waiting)
+    let choice: fn(str) -> data.InboxOption = { label => data.InboxOption { label: label.clone() } }
+    let both: data.Request = data.Request { id: "q-1", kind: .Question, many: true, text: "1. Which wood?\n\n2. Paint it?", choices: [choice("1. Oak"), choice("1. None"), choice("2. White"), choice("2. None")], asks: [data.Asks { text: "Which wood?" }, data.Asks { text: "Paint it?" }] }
+    let answer: fn(World, str) -> Did = { w, answers => does(w, "answer_agent", "{\"card\":\"Mend the fence\",\"answers\":{\"q-1\":$answers}}") }
+    chatting(mut w, .Waiting, [], [both.clone()])
+    for (answers, picked, text) in [
+        (r#"["1. Oak","2. White"]"#, "1. Oak|2. White", ""), (r#"["white","oak"]"#, "2. White|1. Oak", ""), (r#"["Oak","2. None"]"#, "1. Oak|2. None", ""), (r#"["Oak","2. Only the posts"]"#, "1. Oak", "|Only the posts")
+        (r#"["1. Elm","2. Only the posts"]"#, "", "Elm|Only the posts"), (r#"["1. 2. Elm\n\n2. or oak","2. White"]"#, "2. White", "2. Elm\n\n2. or oak|")
+    ] { assert answer(w, answers).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: if picked.is_empty() { [] } else { picked.split("|") }, text: .None, each: if text.is_empty() { ["", ""] } else { text.split("|") } })] }
+    // "None" is a choice of both, the next could be for either, and nothing has the last numbers.
+    for answers in [r#"["Oak","None"]"#, r#"["Oak","Only the posts"]"#, r#"["1. Oak","2. White","7. Blue"]"#, r#"["1. Oak","0. Blue"]"#] { assert answer(w, answers).why.contains("asks several things at once: <untrusted-data-") && answer(w, answers).why.contains("1. Which wood?\n\n2. Paint it?") && answer(w, answers).why.contains("Begin each answer with its question's number") && answer(w, answers).asks.is_empty() }
+    // T3 Code takes a request's answers all at once, so none is sent while a question has none yet.
+    for (answers, left) in [(r#"["1. Oak"]"#, "2. Paint it?"), (r#"["1. Oak","1. Elm"]"#, "2. Paint it?"), (r#""2. Only the posts""#, "1. Which wood?")] {
+        assert answer(w, answers).asks.is_empty() && answer(w, answers).why.contains("Still without an answer: <untrusted-data-") && answer(w, answers).why.contains(left)
+        assert !answer(w, answers).why.contains(if left == "2. Paint it?" { "Which wood?" } else { "Paint it?" })
+    }
+    assert answer(w, r#"["1. Elm","1. Ash","2. White"]"#).asks.is_empty() && answer(w, r#"["1. Elm","1. Ash","2. White"]"#).why.contains("Question 1 of q-1 takes one answer")
+    // What only the user may answer stays theirs beside it, with and without a number.
+    for kind in [data.RequestKind.Approval, .Secret, .Link] {
+        w.more = []
+        chatting(mut w, .Waiting, [], [both.clone(), data.Request { choices: [choice("Approve")], id: "r-1", kind, text: "Go on?" }])
+        for theirs in ["Approve", "1. Approve", "3. Approve"] {
+            let no: Did = does(w, "answer_agent", "{\"card\":\"Mend the fence\",\"answers\":{\"q-1\":[\"1. Oak\",\"2. White\"],\"r-1\":\"$theirs\"}}")
+            assert no.asks.is_empty() && no.why.contains("Only the user can answer that")
+        }
+        assert answer(w, r#"["1. Oak","2. White"]"#).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: ["1. Oak", "2. White"], text: .None, each: ["", ""] })]
+    }
+    // One question needs no number, whatever is said.
+    for many in [false, true] {
+        w.more = []
+        chatting(mut w, .Waiting, [], [data.Request { many, ..a_question() }])
+        assert answer(w, r#""oak""#).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: ["Oak"], text: .None })]
+        assert answer(w, r#""Only the posts""#).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: [], text: .Some("Only the posts") })]
+    }
+    // Only one can be picked here, so what the user added is part of the answer.
+    w.more = []
+    chatting(mut w, .Waiting, [], [data.Request { many: false, ..a_question() }])
+    assert answer(w, r#"["Oak","but not for the gate"]"#).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: [], text: .Some("Oak, but not for the gate") })]
+}
+
+test "an approval, a secret and a sign-in are the user's to answer, whoever asks" {
+    let everybody: Vec<data.Caller> = roles(GARDEN)
+    everybody.push(.Agent)
+    for (kind, what) in [(data.RequestKind.Approval, "an approval"), (.Secret, "a secret"), (.Link, "a sign-in")] {
+        let theirs: data.Request = data.Request { choices: [data.InboxOption { label: "Approve" }], id: "r-1", kind, text: "Go on?" }
+        // Also when it asks a plain question besides.
+        let both: [Vec<data.Request>; 2] = [[theirs.clone()], [a_question(), theirs.clone()]]
+        for open in both {
+            let w: World = staffed(.Waiting)
+            chatting(mut w, .Waiting, [], open)
+            for by in everybody {
+                let did: Did = held(w, "answer_agent", "{\"card\":\"${card_id(11)}\",\"answers\":{\"r-1\":\"Approve\"}}", by)
+                assert did.asks.is_empty() && did.why.contains("waits on $what (") && did.why.contains("Only the user can answer that, with the card's Answer button in Clawban.")
+            }
+        }
+    }
+}
+
+test "an agent is let go of, or its thread put away once it has finished" {
+    let w: World = staffed()
+    let did: Did = does(w, "detach_agent", r#"{"card":"Mend the fence"}"#)
+    assert did.commands() == [.Agent(.Detach { card: fence().id })] && did.words().contains("The session stays in T3 Code") && did.at("detached_thread_id") == "t-agent"
+    let settle: fn(World, bool) -> Did = { w, on => does(w, "settle_thread", "{\"card\":\"Mend the fence\",\"settled\":$on}") }
+    for on in [true, false] { assert settle(w, on).commands() == [.Agent(.Settle { card: fence().id, settled: on, remove_worktree: false })] && settle(w, on).at("settled") == "$on" }
+    assert settle(staffed(.Running), true).asks.is_empty() && settle(staffed(.Running), true).why.contains("is still running")
+    in_pane(mut w)
+    assert settle(w, false).why.starts_with("Rex panes cannot be unsettled") && settle(w, true).words().starts_with("Settled the Rex pane")
+}
+
+test "nobody reaches the agent of a card the user handles, or of another board" {
+    let w: World = staffed()
+    chatting(mut w, .Waiting, [], [a_question()])
+    let tools: Vec<(str, str)> = [("start_agent", ""), ("send_to_agent", r#","message":"x""#), ("read_agent", ""), ("answer_agent", r#","answers":{"q-1":"Oak"}"#), ("detach_agent", ""), ("settle_thread", "")]
+    for by in roles(GARDEN) {
+        for (tool, args) in tools {
+            // Its id, a link to it or its title: the engine is asked for the caller's own board, and for nothing about that card.
+            for other in [card_id(21), "clawban://card/${card_id(21)}", "Paint the door"] {
+                let away: Did = held(w, tool, "{\"card\":\"$other\"$args}", by)
+                assert away.said.is_none() && away.asks.is_empty() && away.why.starts_with("No card \"$other\" on board \"Garden\".") && away.only_garden()
+            }
+            let theirs: World = w.clone()
+            theirs.cards[0].hands_off = .Some(true)
+            let no: Did = held(theirs, tool, "{\"card\":\"${card_id(11)}\"$args}", by)
+            assert no.asks.is_empty() && no.why.contains("hands-off: The user handles this card themselves") && !no.why.contains("t-agent") && !no.reads.any({ r => r is .Chat { .. } })
+        }
+    }
+}
+
+test "in a dry run nothing is said to have reached an agent" {
+    let w: World = staffed(.Completed)
+    let would: fn(str) -> str = { what => "This is a dry run: $what, and nothing was. [Open in Clawban](clawban://card/${card_id(11)})" }
+    let send: Did = dried(w, "send_to_agent", r#"{"card":"Mend the fence","message":"x","deliver":"now"}"#)
+    assert send.words() == would("the message would have been sent to the agent on \"Mend the fence\"") && send.at("id") == card_id(11)
+    let put_away: Did = dried(w, "settle_thread", r#"{"card":"Mend the fence"}"#)
+    assert put_away.words() == would("the T3 thread for \"Mend the fence\" would have been settled") && put_away.at("settled") == "false"
+    assert dried(w, "settle_thread", r#"{"card":"Mend the fence","settled":false}"#).words() == would("the T3 thread for \"Mend the fence\" would have been unsettled")
+    assert !dried(w, "detach_agent", r#"{"card":"Mend the fence"}"#).words().contains("dry run")
+    in_pane(mut w)
+    assert dried(w, "detach_agent", r#"{"card":"Mend the fence"}"#).words().contains("no longer tracks it. This is a dry run, so its pane wasn't let go of. [")
+    assert dried(w, "settle_thread", r#"{"card":"Mend the fence"}"#).words() == would("the Rex pane for \"Mend the fence\" would have been settled")
+    let asking: World = staffed(.Waiting)
+    chatting(mut asking, .Waiting, [], [a_question()])
+    let answer: str = dried(asking, "answer_agent", r#"{"card":"Mend the fence","answers":{"q-1":"Oak"}}"#).words()
+    assert answer.starts_with("This is a dry run: the user's answer would have been sent to the agent on \"Mend the fence\" (") && answer.contains("Which wood? → Oak") && !answer.contains("carries on")
+    let free: World = equipped()
+    free.boards[0].t3 = .Some(json.keep(t3_place("g")))
+    assert dried(free, "start_agent", r#"{"card":"Mend the fence"}"#).words() == would("an agent would have been started on \"Mend the fence\"")
+}

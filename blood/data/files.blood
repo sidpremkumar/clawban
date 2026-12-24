@@ -1,0 +1,227 @@
+/// `workspace.json`: all boards in one file, saved whole. The engine alone reads and writes it.
+namespace data
+
+pub const SCHEMA: u32 = 3
+/// How many done changes the file remembers, oldest first.
+pub const CHANGES_KEPT: u64 = 200
+
+/// What `store` finds in the folder. That there is no file is never enough to call somebody a new user.
+pub enum Opened {
+    /// No file, and no sign that there ever were boards. Only this may start with an empty board.
+    New
+    Boards(json.Kept<Workspace>)
+    /// The folder or the file is gone, though there were boards.
+    Missing
+    /// Only the old Swift app's file.
+    OldSwift
+    Unreadable { why: str }
+}
+
+/// Why the engine doesn't start, as the user reads it. Then nothing is written either.
+/// `folder` is the path of the data folder.
+pub fn Opened.refusal(found: Opened, folder: str) -> Option<Refused> {
+    match found {
+        .New | .Boards(_) => .None
+        .Missing => .Some(Refused {
+            why: "Your boards aren't in their folder any more, and Clawban wrote nothing. Put them back and open Clawban again. To begin anew, move the file ending in .had-boards beside the folder away too."
+            quoted: folder.clone()
+        })
+        .OldSwift => .Some(Refused { why: "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again." })
+        .Unreadable { why } => .Some(Refused { why: "Your boards can't be read, and Clawban wrote nothing.", quoted: "$folder: $why" })
+    }
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Origin { Own, ImportedFromReal }
+
+/// What a board and Linear agreed on last about an issue.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct AgreedIssue {
+    pub description: str = ""
+    @std.Json(omit_empty: true) pub due: Option<str> = .None
+    pub priority: u8 = 0
+    @std.Json(omit_empty: true) pub state: Option<base.TextId<base.of.LinearState>> = .None
+    pub title: str
+}
+
+/// A change that is in the file, by the id its caller made up. It is saved in the same write as the change itself.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Done {
+    /// What the caller got, so that a second call gets the same.
+    pub answer: str
+    /// `Ask.hash()` of it, so that the same id with another command is refused.
+    pub hash: u64
+    pub id: str
+}
+
+/// `card` is what the line is about: one that goes hands-off takes back its own lines. `by_user`: it comes from something the user
+/// did, so it may reach a pane in Rex that is at work.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct LetterLine {
+    @std.Json(omit_empty: true) pub by_user: Option<bool> = .None
+    @std.Json(omit_empty: true) pub card: Option<base.Id<base.of.Card>> = .None
+    @std.Json(omit_empty: true) pub notes: Vec<Owed> = []
+    pub text: str
+}
+
+/// A message to a captain, a minion or a mission mate. It is saved with the change it comes from and stays until it arrived.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Letter {
+    /// Not before this. Once it is given up, since when.
+    pub at: base.Moment
+    pub board: base.Id<base.of.Board>
+    /// Why it isn't tried any more. Only the user sends it again.
+    @std.Json(omit_empty: true) pub given_up: Option<str> = .None
+    /// The message keeps it at every try.
+    pub id: str
+    /// A send of it began, so it may have arrived.
+    pub is_out: bool = false
+    pub lines: Vec<json.Kept<LetterLine>>
+    /// Whoever has it when the message goes out.
+    pub seat: Seat
+    pub since: base.Moment
+    pub tries: u32 = 0
+}
+
+/// A coordinator that wrote to the agent of a card and waits for its answer, while the card's news goes to somebody else.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Asked {
+    pub at: base.Moment, pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub seat: Seat, pub thread: base.TextId<base.of.Thread>
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Workspace {
+    /// One for a card at most.
+    @std.Json(omit_empty: true) pub asked: Vec<json.Kept<Asked>> = []
+    @std.Json(omit_empty: true) pub before: Option<json.Kept<Before>> = .None
+    pub boards: Vec<json.Kept<Board>> = []
+    pub cards: Vec<json.Kept<Card>> = []
+    @std.Json(omit_empty: true) pub changes: Vec<json.Kept<Done>> = []
+    /// By board id, then by issue id.
+    pub linear_sync: Map<str, Map<str, json.Kept<AgreedIssue>>> = Map.new()
+    /// The file's minor version. A save keeps it.
+    pub minor: u32 = 0
+    /// By board id.
+    pub missions: Map<str, Vec<json.Kept<Mission>>> = Map.new()
+    @std.Json(omit_empty: true) pub origin: Option<Origin> = .None
+    /// In the order they were written. The Rust app keeps the list without knowing it, so it may be old.
+    @std.Json(omit_empty: true) pub outbox: Vec<json.Kept<Letter>> = []
+    pub schema: u32 = SCHEMA
+    pub sections: Vec<json.Kept<Section>> = []
+}
+
+/// How the key of a note begins that a sync keeps in `linear_sync`, among the issues, while it has an issue made for that card:
+/// `new:`, the card, when Linear was asked, and the id made up for the issue.
+pub fn issue_note(card: base.Id<base.of.Card>) -> str { "new:${card.text()}:" }
+
+/// The threads of everybody with a seat, on any board. They outlive any card, so nothing settles them for one.
+pub fn Workspace.live_coordinators(w: Workspace) -> Vec<base.TextId<base.of.Thread>> {
+    let out: Vec<base.TextId<base.of.Thread>> = []
+    for board in w.boards {
+        for (_, who) in w.seats_on(board.value.id) { out.push(who.thread_id.clone()) }
+    }
+    out
+}
+
+/// The board whose sync had an issue made for the card and doesn't know yet how that went: there may be one in Linear. Until it
+/// knows, the card isn't just taken away, and no other board has one made.
+pub fn Workspace.makes_issue(w: Workspace, card: base.Id<base.of.Card>) -> Option<base.Id<base.of.Board>> {
+    let start: str = issue_note(card)
+    for board in w.boards[..] {
+        if board.value.linear.is_none() { continue }
+        let .Some(kept) = w.linear_sync.get_view_str(board.value.id.text()) else { continue }
+        for key in kept.keys() { if key.starts_with(start) { return .Some(board.value.id) } }
+    }
+    .None
+}
+
+/// What is known of the restarts of one thread's session.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Restarted {
+    /// The build of Clawban whose tools the session knows.
+    @std.Json(omit_empty: true) pub build: Option<str> = .None
+    /// The latest one, for whatever reason.
+    @std.Json(omit_empty: true) pub last: Option<base.Moment> = .None
+    /// The last day's restarts because the session had lost Clawban's tools.
+    @std.Json(omit_empty: true) pub recovered: Vec<base.Moment> = []
+}
+
+/// `session-restarts.json`, by the thread's id. Another `version` is refused, and nothing is written over it.
+@derive(std.Json, Eq) pub struct SessionRestarts { pub threads: Map<str, json.Kept<Restarted>> = Map.new(), pub version: u32 }
+
+/// Everybody with a seat on the board: its captain, its minion, and the mates of the missions that are open. One that is filed away has none.
+pub fn Workspace.seats_on(w: Workspace, id: base.Id<base.of.Board>) -> Vec<(Seat, Coordinator)> {
+    let out: Vec<(Seat, Coordinator)> = []
+    for board in w.boards {
+        if board.value.id != id { continue }
+        if board.value.captain is .Some(one) { out.push((.Captain, one.value.clone())) }
+        if board.value.minion is .Some(one) { out.push((.Minion, one.value.clone())) }
+    }
+    for mission in w.missions.lookup(id.text()) ?? [] {
+        if !mission.value.phase.is_open() { continue }
+        if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) { out.push((.MissionMate(mission.value.id), mate.value.clone())) }
+    }
+    out
+}
+
+/// Everybody the boards know who works or ever worked for them, each with the app they are in, or `.None` when that can't be told, which has to
+/// count for either app. The app is the recorded one, and without one what the id says. Settled ones, missions that are over, and what is left of
+/// a board that isn't there any more are in it too. Whoever adds a record that names a thread adds it here.
+pub fn Workspace.everybody(w: Workspace) -> Vec<(base.TextId<base.of.Thread>, Option<Runtime>)> {
+    let (out, seats, named, given): (Vec<(base.TextId<base.of.Thread>, Option<Runtime>)>, Vec<Option<json.Kept<Coordinator>>>, Vec<base.TextId<base.of.Thread>>, Vec<base.TextId<base.of.Thread>>) = ([], [], [], [])
+    for card in w.cards {
+        if card.value.agent is .Some(agent) { out.push((agent.value.thread_id.clone(), app_in(agent.value.runtime, agent.value.rex.is_some(), agent.value.thread_id))) }
+        for past in card.value.past_thread_ids { named.push(past.clone()) }
+    }
+    for board in w.boards {
+        for one in [board.value.captain.clone(), board.value.minion.clone()] { seats.push(one.clone()) }
+        for one in [board.value.handoff_digest.clone(), board.value.minion_handoff_digest.clone()] { if one is .Some(digest) { named.push(digest.value.session_id.clone()) } }
+        for watch in board.value.watched_prs { given.push(watch.value.thread_id.clone()) }
+        if board.value.review is .Some(review) {
+            for buddy in review.value.buddies { seats.push(.Some(buddy.value.thread.clone())) }
+            for key in review.value.threads.keys() { seats.push(review.value.threads.lookup(key)) }
+        }
+    }
+    for key in w.missions.keys() { for mission in w.missions.lookup(key) ?? [] {
+        seats.push(mission.value.mate.clone())
+        if mission.value.handoff_digest is .Some(digest) { named.push(digest.value.session_id.clone()) }
+    } }
+    for one in w.asked { given.push(one.value.thread.clone()) }
+    for seat in seats { if seat is .Some(who) { out.push((who.value.thread_id.clone(), app_in(who.value.runtime, who.value.rex.is_some(), who.value.thread_id))) } }
+    // Only agents and seats are in `out` by now.
+    let named_after: Vec<(base.TextId<base.of.Thread>, Option<Runtime>)> = []
+    for id in given { named_after.push((id.clone(), app_as_seated(id, out))) }
+    for id in named { out.push((id.clone(), app_of(id))) }
+    for one in named_after { out.push(one.clone()) }
+    out
+}
+
+/// The app of somebody who watches a pull request or waits for an answer: the one of the agent or seat with that id. When those don't agree, or one
+/// of them can't be told, it can't be told either. The id can be words that somebody gave, so when nobody has it only a `rex:` is believed.
+fn app_as_seated(id: base.TextId<base.of.Thread>, seated: Vec<(base.TextId<base.of.Thread>, Option<Runtime>)>) -> Option<Runtime> {
+    let same = seated.filter({ one => same_thread(one.0, id) })
+    if same.is_empty() { return if app_of(id) is .Some(.Rex) { .Some(.Rex) } else { .None } }
+    let app: Option<Runtime> = same[0].1
+    if same.all({ one => one.1 == app }) { app } else { .None }
+}
+
+/// The app that was written down, and only without one what the id says.
+fn app_in(runtime: Option<Runtime>, has_pane: bool, id: base.TextId<base.of.Thread>) -> Option<Runtime> {
+    if runtime.is_some() { return runtime }
+    if has_pane { .Some(.Rex) } else { app_of(id) }
+}
+
+/// The app that a thread's id is of, by its shape. Rex's begin with `rex:`, and T3's are a UUID, with or without `mcp:` before it.
+fn app_of(id: base.TextId<base.of.Thread>) -> Option<Runtime> {
+    let text: str = id.text.trim().clone()
+    if text.starts_with("rex:") { return .Some(.Rex) }
+    if text.starts_with("mcp:") { text = text["mcp:".len()..].clone() }
+    if text.len() == 36 && base.Id<base.of.Card>.parse(text).is_some() { .Some(.T3) } else { .None }
+}
+
+/// The pull request's card is the user's own: the one that the watch names, else any card that has it.
+pub fn Workspace.is_left_alone(w: Workspace, watch: PrWatch) -> bool {
+    let key: str = pull_key(watch.url)
+    w.cards.any({ card => (card.value.hands_off ?? false) && (if watch.card_id is .Some(id) { card.value.id == id }
+        else if card.value.agent is .Some(agent) { agent.value.pull_requests.any({ pull => pull_key(pull.value.url) == key }) } else { false }) })
+}
+
+/// A message to that seat about the pull request hasn't got through yet. One that was given up is on its way no more.
+pub fn Workspace.is_on_its_way(w: Workspace, board: base.Id<base.of.Board>, seat: Seat, url: str) -> bool {
+    let key: str = pull_key(url)
+    w.outbox.any({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() && l.value.lines.any({ line =>
+        line.value.notes.any({ note => if note is .Pull { url: told, .. } { pull_key(told) == key } else { false } })
+    }) })
+}

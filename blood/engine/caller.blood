@@ -1,0 +1,137 @@
+/// Who is at the other end of `engine.sock`. Every program of the user's can open it and say that it is the user, so only
+/// what macOS says of it counts.
+///
+/// macOS names the process that used the connection last, and that isn't always who sent what is read: a program can send
+/// its words and then become ours (`exec`), or leave the connection to another. So:
+/// 1. The engine speaks first. Who sent something before it was looked at is hung up on.
+/// 2. After each line the process has to be the one from the start. It gets another token when it becomes another program.
+///
+/// Our programs do their part: they never use a connection they were started with, not even as their output (`begins_clean`).
+///
+/// A program of ours counts only with the hardened runtime. So builds for tests are signed for it too, without a certificate:
+/// `codesign --force --options runtime --sign - <program>`. There is no switch for them in here.
+///
+/// Nor does one count that others can still get into, or that our certificate didn't sign: see `Signs.lets_in`.
+namespace engine
+
+/// The app's program and the MCP server's, in the folder of the engine's own. The bridge beside them, `clawban-mcp`, is what the agents'
+/// command lines start, and a stranger here like any other.
+pub const APP: str = "clawban"
+pub const SERVER: str = "clawban-mcp-server"
+
+pub shareable extern service Codes {
+    fn token(fd: i32, mut out: [u8]) -> i32 = "engine_caller_token";
+    fn caller(token: [u8], real: [u8], mut out: [u8]) -> i32 = "engine_caller_code";
+    fn own_signs(real: [u8]) -> i32 = "engine_own_signs";
+    fn program(path: [u8], mut out: [u8]) -> i32 = "engine_program_code";
+    fn own_path(mut out: [u8]) -> u64 = "engine_own_path";
+    fn user_home(mut out: [u8]) -> u64 = "engine_user_home";
+    fn connect(path: [u8]) -> i32 = "engine_connect";
+    fn begins_clean() -> i32 = "engine_begins_clean";
+}
+
+/// A process while it is one program.
+@derive(Copy, Eq) pub struct Token { a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0 }
+
+/// How a program is signed.
+@derive(Copy, Eq) struct Signs {
+    /// Without a certificate, as anybody can.
+    ad_hoc: bool = false
+    /// It may load a library of anybody's (`disable-library-validation`).
+    loads_any: bool = false
+    /// Anybody may read and change it as it runs (`get-task-allow`), or start it with a library of theirs (`allow-dyld-environment-variables`).
+    is_open: bool = false
+    /// It has the installed app's id, or one below it.
+    is_real: bool = false
+    /// Apple's certificate for the team of this very process signed it. Never so in a process without a team.
+    is_ours: bool = false
+}
+
+/// `.None` for a program that can't be read.
+fn Signs.of(bits: i32) -> Option<Signs> {
+    if bits < 0 { return .None }
+    .Some(Signs { ad_hoc: bits & 1 != 0, loads_any: bits & 2 != 0, is_open: bits & 4 != 0, is_real: bits & 8 != 0, is_ours: bits & 16 != 0 })
+}
+
+/// Whether an engine that is signed as `engine` listens to the program `who` of its own, which is signed as `it`. An engine is made for
+/// development only when it says so itself: without a certificate, and not under the installed app's id. Any other takes only what our
+/// certificate signed, and of that nothing that a stranger's code can get into. One for development takes just this: an app without a certificate that may
+/// load any library, for Sparkle doesn't load into it otherwise. An engine that can't read itself is no development engine.
+fn lets_in(engine: Option<Signs>, who: data.Program, it: Signs) -> bool {
+    if it.is_open { return false }
+    if engine is .Some(own) && own.ad_hoc && !own.is_real { return !it.is_real && (!it.loads_any || who is .App && it.ad_hoc) }
+    it.is_ours && !it.ad_hoc && !it.loads_any
+}
+
+/// The code of the app's programs. It is read once at the start, so one that is put in their place later isn't taken for them.
+pub struct Own { priv app: Option<Vec<u8>>, priv server: Option<Vec<u8>>, priv signs: Option<Signs> = .None }
+
+/// Those beside the engine's own program. Where that is only macOS says. When it doesn't, nobody gets in.
+pub fn Own.read() -> Own needs { Codes, std.sys.Fs } {
+    let folder = own_folder() ?? return Own { app: .None, server: .None }
+    let own = Own.in_folder(folder)
+    // Whatever its signature says, one in the installed app's bundle is that app's. So is one of which nobody can tell.
+    if !((try store.installed_app(own_program() ?? "")) is .Ok(.None)) { own.signs = .None }
+    own
+}
+
+/// The folder of the engine's own program, from macOS and never from an argument or the environment.
+fn own_folder() -> Option<str> needs { Codes } { if own_program() is .Some(program) { .Some(std.path.parent(program) ?? "/") } else { .None } }
+
+/// The whole path of the running program, for `store.Place.for_program` too.
+pub fn own_program() -> Option<str> needs { Codes } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let length: u64 = Codes.own_path(mut out)
+    if length == 0 { .None } else { .Some(std.text.from_utf8_lossy(out.slice(0, length))) }
+}
+
+/// The user's home folder, whatever `HOME` says.
+pub fn user_home() -> Option<str> needs { Codes } {
+    let out: Vec<u8> = Vec.filled(4096, 0)
+    let length: u64 = Codes.user_home(mut out)
+    if length == 0 { .None } else { .Some(std.text.from_utf8_lossy(out.slice(0, length))) }
+}
+
+fn Own.in_folder(folder: str) -> Own needs { Codes } { Own.at(std.path.join(folder, APP), std.path.join(folder, SERVER)) }
+
+fn Own.at(app: str, server: str) -> Own needs { Codes } { Own { app: code_at(app), server: code_at(server), signs: Signs.of(Codes.own_signs(std.bytes.of_str(store.INSTALLED))) } }
+
+/// The first thing in `main` of the app and of the MCP server, before anything else is opened: closes all that the program was
+/// started with but its input and its two outputs. On false it has to end at once: one of those leads to the engine, and
+/// somebody else may speak on it in our name.
+pub fn begins_clean() -> bool needs { Codes } { Codes.begins_clean() == 1 }
+
+priv fn code_at(path: str) -> Option<Vec<u8>> needs { Codes } {
+    let out: Vec<u8> = Vec.filled(20, 0)
+    if Codes.program(std.bytes.of_str(path), mut out) == 1 { .Some(out) } else { .None }
+}
+
+priv fn token_of(fd: std.os.BorrowedFd) -> Option<Vec<u8>> needs { Codes } {
+    let out: Vec<u8> = Vec.filled(32, 0)
+    if Codes.token(fd.raw_fd(), mut out) == 1 { .Some(out) } else { .None }
+}
+
+priv fn packed(bytes: Vec<u8>) -> Token {
+    let parts: Vec<u64> = []
+    for i in 0..4u64 {
+        let part: u64 = 0
+        for b in bytes[i * 8..i * 8 + 8] { part = part << 8 | b.to_u64() }
+        parts.push(part)
+    }
+    Token { a: parts[0], b: parts[1], c: parts[2], d: parts[3] }
+}
+
+/// The real `Who`.
+pub layer Callers(own: Own): Who needs { Codes } {
+    fn is_there(fd: std.os.BorrowedFd) -> Option<Peer> {
+        let token: Vec<u8> = token_of(fd) ?? return .None
+        let code: Vec<u8> = Vec.filled(20, 0)
+        let signs: Option<Signs> = Signs.of(Codes.caller(token, std.bytes.of_str(store.INSTALLED), mut code))
+        let program: Option<data.Program> = .None
+        if own.app == .Some(code.clone()) { program = .Some(.App) }
+        if own.server == .Some(code) { program = .Some(.Server) }
+        if program is .Some(who) && !(signs is .Some(it) && lets_in(own.signs, who, it)) { program = .None }
+        .Some(Peer { program, token: packed(token) })
+    }
+    fn is_still(fd: std.os.BorrowedFd, peer: Peer) -> bool { if token_of(fd) is .Some(now) { packed(now) == peer.token } else { false } }
+}

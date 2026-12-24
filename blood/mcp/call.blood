@@ -1,0 +1,66 @@
+/// The body of `POST /call`: which tool, with what, and where the call comes from.
+namespace mcp
+
+/// `tool` has its name of today, with `clawban_`. `block` and `thread` are what the caller says of itself.
+@derive(Eq) pub struct Request {
+    pub tool: str, pub args: std.json.Value
+    pub block: Option<base.TextId<base.of.RexBlock>>, pub thread: Option<base.TextId<base.of.Thread>>
+}
+
+/// Captains were called masters once, and threads from then still say so.
+const OLD_TOOLS: [(str, str); 2] = [("clawban_set_master", "clawban_set_mate"), ("clawban_tell_master", "clawban_tell_mate")]
+const OLD_KEYS: [(str, str); 3] = [("make_me_master", "make_me_mate"), ("master_thread_id", "mate_thread_id"), ("start_master", "start_mate")]
+
+pub fn Request.read(body: [u8]) -> Request fails { Malformed } {
+    let text: str = std.text.from_utf8_slice(body) ?? fail no_call()
+    let all: std.json.Value = std.json.Value.parse(text) ?? fail no_call()
+    let name: str = json.text_in(all, "name") ?? fail no_call()
+    // Two readers could each go by another one of them, and what was checked isn't what is done then.
+    if twice(all) is .Some(key) { fail bad("\"$key\" is there twice.") }
+    let place: std.json.Value = json.object_in(all, "context") ?? std.json.object().finish()
+    Request {
+        args: with_new_keys(json.object_in(all, "arguments") ?? std.json.object().finish()), tool: new_name(OLD_TOOLS, name)
+        block: id_in<base.of.RexBlock>(place, "rexBlockId"), thread: id_in<base.of.Thread>(place, "t3ThreadId")
+    }
+}
+priv fn no_call() -> Malformed { bad("Body must be JSON {name, arguments, context}.") }
+
+priv fn id_in<K>(place: std.json.Value, key: str) -> Option<base.TextId<K>> {
+    let text: str = json.text_in(place, key) ?? ""
+    if text.is_empty() { .None } else { .Some(base.TextId<K> { text }) }
+}
+
+priv fn new_name(names: [(str, str)], name: str) -> str {
+    for (old, new) in names { if old == name { return new.clone() } }
+    name.clone()
+}
+
+/// The new name counts when both are there. In `by` the table has a captain, whatever it was called.
+priv fn with_new_keys(args: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = args else { return args.clone() }
+    let out: std.json.ObjectBuilder = std.json.object()
+    for i in 0..keys.len() {
+        let key: str = new_name(OLD_KEYS, keys[i])
+        if key != keys[i] && args.get_view(key).is_some() { continue }
+        let is_captain: bool = key == "by" && values[i].as_str() is .Some("master" | "mate")
+        out.push(key, if is_captain { std.json.Value.Str { value: "captain" } } else { values[i].clone() })
+    }
+    out.finish()
+}
+
+/// A key that an object in there has twice. The parser has a limit on how deep it goes.
+priv fn twice(v: std.json.Value) -> Option<str> {
+    match v {
+        .Object { keys, values } => {
+            let seen: Map<str, bool> = Map.new()
+            for i in 0..keys.len() {
+                if seen.lookup(keys[i]).is_some() { return .Some(keys[i].clone()) }
+                seen.insert(keys[i].clone(), true)
+                if twice(values[i]) is .Some(key) { return .Some(key) }
+            }
+        }
+        .List { items } => { for i in 0..items.len() { if twice(items[i]) is .Some(key) { return .Some(key) } } }
+        _ => {}
+    }
+    .None
+}

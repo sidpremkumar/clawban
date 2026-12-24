@@ -1,0 +1,54 @@
+$ ./archive.sh
+ok: built phone.host -> build/iphoneos/libblood.a
+waits: 21 calls, operations wait 0x1000001, wake 0x1000101
+archived: build/BloodTrial.xcarchive, build 1, not signed
+(exit 0)
+$ ./check-archive.sh
+ok    bundle id: dev.clawban.blood.trial
+ok    version: 0.1.0
+ok    build number: 1
+ok    package type: APPL
+ok    lowest iOS: 18.0
+ok    devices (1 is iPhone): [1]
+ok    platform: ["iPhoneOS"]
+ok    made with the iOS SDK: 26.5
+ok    required device features: ["arm64"]
+ok    launch screen colour: LaunchBackground
+ok    orientations: 3
+ok    uses non-exempt encryption: false
+ok    icon name: AppIcon
+ok    1024-pixel icons without transparency: 1
+ok    1024-pixel icons with transparency: 0
+ok    processors: arm64
+ok    built for (2 is iPhone, 7 the simulator): 2
+ok    programs in the app: 1
+ok    libraries outside iOS: none
+ok    signed: not signed at all
+ok    imports: 274
+ok    imports missing from public headers: none
+ok    __ulock names left in the program: none
+ok    private names as text (see README.md): proc_pid_rusage
+ok    privacy manifest declares what is used: SystemBootTime
+ok    tracking: false
+All checks passed
+(exit 0)
+$ ./upload.sh
+Nothing is signed or uploaded. With --the-user-said-yes, this would:
+  1. run archive.sh with the build number, and check-archive.sh
+  2. let Xcode sign dev.clawban.blood.trial for the App Store, making a certificate and profile if there are none
+  3. ask Apple to validate the signed app, and stop if it objects
+  4. upload it to App Store Connect, for internal testers only
+  ASC_KEY_ID: not set
+  ASC_ISSUER_ID: not set
+  ASC_KEY_PATH: not set
+  APPLE_TEAM_ID: not set
+  BUILD_NUMBER: not set
+(exit 0)
+$ tests/proof.sh <simulator id> proof
+ok: built phone.host -> build/iphonesimulator/libblood.a
+waits: 22 calls, operations wait 0x1000001, wake 0x1000101
+Test Case '-[UITests.ListTests testTypeAddAndScroll]' passed (25.571 seconds).
+
+A temporary copy whose phone_look, the call before drawing, faults once a job was added. What the app's log says after adding one:
+with the check after every call: Blood Trial: Blood stopped: trap: assertion_failed in phone:phone.host.look at src/host.blood:82
+as it was before (3ea06e1b):     nothing

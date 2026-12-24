@@ -1,0 +1,45 @@
+namespace mcp
+
+fn asked(body: str) -> Request fails { Malformed } { Request.read(std.bytes.of_str(body))? }
+priv fn args_of(body: str) -> str fails { Malformed } { std.json.encode<std.json.Value>(asked(body)?.args) }
+
+priv fn why_not(body: str) -> str {
+    let _ = asked(body) catch { e => return e.why.clone() }
+    ""
+}
+
+test "the names from when captains were masters still work" {
+    let first: str = "{\"name\":\"clawban_set_master\",\"arguments\":{\"master_thread_id\":\"t\",\"by\":\"master\"}}"
+    assert asked(first)?.tool == "clawban_set_mate"
+    std.test.assert_eq("keys", args_of(first)?, "{\"mate_thread_id\":\"t\",\"by\":\"captain\"}")
+    let second: str = "{\"name\":\"clawban_tell_master\",\"arguments\":{\"by\":\"captain\"}}"
+    assert asked(second)?.tool == "clawban_tell_mate" && args_of(second)? == "{\"by\":\"captain\"}"
+    // What comes out is what the table has: whoever settles an item is the user or the captain.
+    let .Some(tool) = tables.tools().find({ t => t.name == "inbox_resolve" }) else { return assert false }
+    assert tool.args.find({ a => a.name == "by" }) is .Some(arg) && arg.kind is .OneOf(words) && std.text.join(words, " ") == "user captain"
+    for (said, meant) in [("user", "user"), ("captain", "captain"), ("mate", "captain"), ("master", "captain")] {
+        std.test.assert_eq(said, args_of("{\"name\":\"clawban_inbox_resolve\",\"arguments\":{\"by\":\"$said\"}}")?, "{\"by\":\"$meant\"}")
+    }
+    // The new name counts when both are there.
+    std.test.assert_eq("both", args_of("{\"name\":\"x\",\"arguments\":{\"start_master\":true,\"start_mate\":false,\"make_me_master\":true,\"by\":\"user\",\"n\":1}}")?, "{\"start_mate\":false,\"make_me_mate\":true,\"by\":\"user\",\"n\":1}")
+}
+
+test "a call needs only a name" {
+    let bare: Request = asked("{\"name\":\"x\"}")?
+    assert bare.tool == "x" && bare.block.is_none() && bare.thread.is_none() && args_of("{\"name\":\"x\"}")? == "{}"
+    assert args_of("{\"name\":\"x\",\"arguments\":[1],\"context\":null}")? == "{}"
+    let from: Request = asked("{\"name\":\"x\",\"context\":{\"t3ThreadId\":\"t\",\"rexBlockId\":\"\",\"clawbanAgentId\":\"a\"}}")?
+    assert from.thread is .Some(id) && id.text == "t" && from.block.is_none()
+    for bad in ["", "[]", "{}", "{\"name\":1}", "{\"arguments\":{}}", "{\"name\":\"x\"} {}"] { std.test.assert_eq(bad, why_not(bad), "Body must be JSON {name, arguments, context}.") }
+}
+
+test "a key that is there twice is refused, however deep" {
+    let cases: Vec<(str, str)> = [
+        ("{\"name\":\"x\",\"name\":\"y\"}", "name"), ("{\"name\":\"x\",\"arguments\":{\"board\":\"a\",\"board\":\"b\"}}", "board")
+        ("{\"name\":\"x\",\"arguments\":{\"cards\":[{\"a\":1},{\"b\":1,\"c\":{\"b\":2,\"b\":3}}]}}", "b"), ("{\"name\":\"x\",\"context\":{\"rexBlockId\":\"a\",\"rexBlockId\":\"b\"}}", "rexBlockId")
+        // The same key, written with an escape.
+        ("{\"name\":\"x\",\"arguments\":{\"board\":\"a\",\"bo\\u0061rd\":\"b\"}}", "board")
+    ]
+    for (body, key) in cases { std.test.assert_eq(body, why_not(body), "\"$key\" is there twice.") }
+    assert args_of("{\"name\":\"x\",\"arguments\":{\"a\":{\"k\":1},\"b\":{\"k\":2}}}")? == "{\"a\":{\"k\":1},\"b\":{\"k\":2}}"
+}

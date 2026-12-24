@@ -1,0 +1,205 @@
+/// Merging from a pull request's page, without a window or GitHub.
+namespace screens.review
+
+priv const NOW_SHORT: str = "Commit a1b2c3d goes into main."
+priv const NEXT: str = "ffb2c3d4e5f60718293a4b5c6d7e8f9012345678"
+
+/// Approved, and nothing holds it back.
+priv fn ready() -> data.PullPage {
+    let page = at_head()
+    page.checks = []
+    page.merge = .Clean
+    page.pull.review = .Approved
+    page
+}
+priv fn held_back(merge: data.MergeState, as_admin: bool) -> data.PullPage { data.PullPage { merge, as_admin, ..ready() } }
+priv fn on_page(page: data.PullPage) -> Desk { let d = desk(); d.a.s.take(.Pull(page.clone())); d.settle(); d }
+priv fn merge(method: data.MergeMethod, as_admin: bool) -> data.PullAct { .Merge { head: HEAD, method, as_admin } }
+priv fn is_led(d: Desk) -> bool { if d.a.s.known is .Some(page) { d.a.s.merge_leads(page) } else { false } }
+
+test "merging takes a press on Merge and one on what it then says, and goes out once at the commit that was on show" {
+    let d = on_page(ready())
+    d.press("Merge")
+    assert asked(mut d).is_empty() && d.says(NOW_SHORT) && !d.says("As an admin")
+    // The keyboard is on the button that does nothing, and the first one can't be the second press too.
+    assert d.w.focused() == d.a.s.merging_id().child("foot").child("cancel").child("press")
+    tell(mut d, .Merge { as_admin: false })
+    assert asked(mut d).is_empty()
+    d.input(.Key { key: .Enter, mods: ui.Mods {} })
+    assert asked(mut d).is_empty() && !d.says(NOW_SHORT) && d.w.focused() == d.a.s.merge_id(false)
+    d.press("Merge")
+    d.press("Confirm: squash and merge")
+    let way = Way { method: .Squash, as_admin: false }
+    tell(mut d, .MergeNow { way })
+    assert asked(mut d) == [(1, merge(.Squash, false))] && !d.says(NOW_SHORT)
+    // While it is on its way there is no other.
+    tell(mut d, .Merge { as_admin: false })
+    tell(mut d, .MergeNow { way })
+    assert asked(mut d).is_empty() && ends(mut d, 1, .Done) && d.says("GitHub took the merge.")
+    // Until the page was read again nobody knows better.
+    tell(mut d, .Merge { as_admin: false })
+    assert d.a.s.acts.merging.is_none()
+    let merged = ready()
+    merged.pull.state = .Merged
+    d.a.s.take(.Pull(merged))
+    d.settle()
+    assert !d.says("Merge, button") && !d.says("Review, button")
+}
+
+test "a merge that GitHub refused, or of which nobody knows, says so and isn't sent again by itself" {
+    for (how, words) in [
+        (no(false), "GitHub didn't take it."), (no(true), "Look on GitHub before you try again."), (data.How.Gone(data.Gone { may_have_acted: true }), "Look on GitHub before you try again.")
+        (.Refused(data.Refused { why: "This is a dry run, so nothing was sent to GitHub." }), "This is a dry run")
+    ] {
+        let d = on_page(ready())
+        d.press("Merge")
+        d.press("Confirm: squash and merge")
+        assert asked(mut d).len() == 1 && ends(mut d, 1, how) && d.says(words) && !d.says("GitHub took the merge.")
+        d.a.s.take(.Pull(held_back(.Unstable, false)))
+        d.settle()
+        assert asked(mut d).is_empty() && d.a.s.acts.merging.is_none()
+        // The user can, and again with two presses.
+        d.press("Merge")
+        assert asked(mut d).is_empty() && !d.says(words)
+        d.press("Confirm: squash and merge")
+        assert asked(mut d) == [(2, merge(.Squash, false))]
+    }
+}
+
+test "what isn't the pull request that was on show any more takes no second press" {
+    let moved = ready()
+    moved.pull.head = .Some(NEXT)
+    let other_base = data.PullPage { base: "release", ..ready() }
+    for (page, says) in [(moved.clone(), "it has other commits than when you pressed Merge"), (held_back(.Blocked, true), "has changed since you pressed Merge"), (held_back(.Dirty, false), "has changed since you pressed Merge"), (other_base, "has changed since you pressed Merge")] {
+        let d = on_page(ready())
+        d.press("Merge")
+        d.a.s.take(.Pull(page.clone()))
+        d.settle()
+        assert d.a.s.acts.merging.is_none() && d.says(says)
+        // The press that was under way finds nothing.
+        tell(mut d, .MergeNow { way: Way { method: .Squash, as_admin: false } })
+        assert asked(mut d).is_empty()
+    }
+    // What else is on the page may change.
+    let d = on_page(ready())
+    d.press("Merge")
+    d.a.s.take(.Pull(held_back(.Unstable, false)))
+    d.settle()
+    d.press("Confirm: squash and merge")
+    assert asked(mut d) == [(1, merge(.Squash, false))]
+    // After another look the new commit is the one that goes.
+    let again = on_page(ready())
+    again.press("Merge")
+    again.a.s.take(.Pull(moved))
+    again.settle()
+    again.press("Merge")
+    again.press("Confirm: squash and merge")
+    assert asked(mut again) == [(1, .Merge { head: NEXT, method: .Squash, as_admin: false })]
+}
+
+test "past the rules only an admin merges, with a button of its own for each of the two presses" {
+    for state in [data.MergeState.Blocked, .Behind] {
+        let d = on_page(held_back(state, true))
+        assert d.says("Merge as Admin") && !is_led(d)
+        // Not by the button that isn't there.
+        tell(mut d, .Merge { as_admin: false })
+        assert d.a.s.acts.merging.is_none()
+        d.press("Merge as Admin")
+        assert d.says("As an admin you merge past them.") && asked(mut d).is_empty()
+        tell(mut d, .MergeNow { way: Way { method: .Squash, as_admin: false } })
+        assert asked(mut d).is_empty()
+        d.press("Confirm: squash and merge as admin")
+        assert asked(mut d) == [(1, merge(.Squash, true))]
+        // The rules are met meanwhile: then it is no longer an admin's press, and it stops.
+        let met = on_page(held_back(state, true))
+        met.press("Merge as Admin")
+        met.a.s.take(.Pull(ready()))
+        met.settle()
+        assert met.a.s.acts.merging.is_none() && met.says("has changed since you pressed Merge") && !met.says("Merge as Admin")
+    }
+    // Where nothing is held back an admin merges as everybody does, and can't be asked for more.
+    let plain = on_page(held_back(.Clean, true))
+    tell(mut plain, .Merge { as_admin: true })
+    assert plain.a.s.acts.merging.is_none() && !plain.says("Merge as Admin")
+}
+
+test "what GitHub wouldn't take has a button that says why and does nothing" {
+    let (draft, clash, headless) = (ready(), ready(), ready())
+    draft.pull.draft = true
+    clash.pull.conflicts = .Some(true)
+    headless.pull.head = .None
+    // Conflicts and a draft are nothing that an admin can merge past.
+    draft.as_admin = true
+    clash.as_admin = true
+    for (page, why) in [
+        (held_back(.Blocked, false), "aren't met yet"), (held_back(.Behind, false), "is behind main"), (held_back(.Dirty, true), "has conflicts with main"), (held_back(.Draft, true), "is a draft"), (draft, "is a draft"), (clash, "has conflicts with main")
+        (headless, "which commit")
+    ] {
+        let d = on_page(page)
+        assert merges(page) is .Err(said) && said.contains(why)
+        for as_admin in [false, true] { tell(mut d, .Merge { as_admin }) }
+        assert d.a.s.acts.merging.is_none() && asked(mut d).is_empty() && !d.says("Merge as Admin")
+    }
+}
+
+test "how it merges is the setting until the user picks another way, which is kept" {
+    let d = desk()
+    d.a.s.method = .Rebase
+    d.a.s.take(.Pull(ready()))
+    d.settle()
+    d.press("Merge")
+    d.press("Create a merge commit")
+    let kept = d.a.s.outs.filter({ one => one is .Do { command: .App(.Set { key, value }), .. } && key == "review.mergeMethod" && value == "\"merge\"" })
+    assert kept.len() == 1 && d.a.s.method == .Merge
+    // A press on the words that were there before goes nowhere.
+    tell(mut d, .MergeNow { way: Way { method: .Rebase, as_admin: false } })
+    assert asked(mut d).is_empty()
+    d.press("Confirm: create a merge commit")
+    assert asked(mut d) == [(1, merge(.Merge, false))]
+}
+
+test "one button stands out: a review that was begun, or else merging once nothing is missing" {
+    assert is_led(on_page(ready()))
+    let failed = at_head()
+    failed.merge = .Clean
+    failed.pull.review = .Approved
+    let unread = ready()
+    unread.pull.review = .ReviewRequired
+    for page in [failed, held_back(.Blocked, true), held_back(.Dirty, false), unread] { assert !is_led(on_page(page)) }
+    let d = on_page(ready())
+    d.press("Review")
+    assert !is_led(d)
+    d.a.s.acts.is_open = false
+    d.a.s.acts.pending.push(Pending { on: Lines { path: "a", side: .Right, first: 1, last: 1, read: "" }, text: "Why?" })
+    assert !is_led(d)
+}
+
+priv fn runs(ends: Vec<data.CheckEnd>) -> Vec<data.PullCheck> { [data.PullCheck { end: ends[i], name: "check $i" } for i in 0..ends.len()] }
+
+test "the box before the second press says which checks failed or still run, follows them, and stays open" {
+    for (ends, words) in [
+        ([data.CheckEnd.Failed, .Pending, .Passed, .Pending].to_vec(), "1 check failed, 2 are still running."), ([data.CheckEnd.Failed, .Failed, .Pending].to_vec(), "2 checks failed, 1 is still running."), ([data.CheckEnd.Failed, .Skipped].to_vec(), "1 check failed.")
+        ([data.CheckEnd.Pending].to_vec(), "1 check is still running."), ([data.CheckEnd.Pending, .Pending].to_vec(), "2 checks are still running."), ([data.CheckEnd.Passed, .Skipped].to_vec(), ""), (Vec.new<data.CheckEnd>(), "")
+    ] { std.test.assert_eq("words", unfinished(data.PullPage { checks: runs(ends), ..ready() }), words) }
+    // GitHub gives 100 checks at most, and can keep them back. Then Merge doesn't stand out, whatever they all came to.
+    for (all, cut, ends, words) in [
+        (data.PrChecks.Failing, true, [data.CheckEnd.Passed].to_vec(), "A check failed that isn't in the list here."), (.Failing, true, [data.CheckEnd.Failed, .Pending].to_vec(), "1 check failed, 1 is still running. Not every check is in the list here.")
+        (.Passing, true, [data.CheckEnd.Passed].to_vec(), "Not every check is in the list here."), (.Unknown, false, Vec.new<data.CheckEnd>(), "Not every check is in the list here."), (.Passing, false, [data.CheckEnd.Passed].to_vec(), "")
+    ] {
+        let page = data.PullPage { checks: runs(ends), checks_cut: cut, ..ready() }
+        page.pull.checks = all
+        std.test.assert_eq("of all", unfinished(page), words)
+        std.test.assert_eq("Merge stands out", is_led(on_page(page)), words == "")
+    }
+    let d = on_page(data.PullPage { checks: runs([data.CheckEnd.Pending, .Pending]), ..held_back(.Unstable, false) })
+    d.press("Merge")
+    assert d.says("2 checks are still running.")
+    d.a.s.take(.Pull(data.PullPage { checks: runs([data.CheckEnd.Failed, .Pending]), ..held_back(.Unstable, false) }))
+    d.settle()
+    assert d.says("1 check failed, 1 is still running.") && !d.says("2 checks are still running.") && d.a.s.acts.merging.is_some()
+    d.a.s.take(.Pull(data.PullPage { checks: runs([data.CheckEnd.Passed, .Passed]), ..held_back(.Unstable, false) }))
+    d.settle()
+    assert !d.says("still running") && !d.says("1 check failed")
+    d.press("Confirm: squash and merge")
+    assert asked(mut d) == [(1, merge(.Squash, false))]
+}

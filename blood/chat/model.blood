@@ -1,0 +1,108 @@
+/// A conversation as plain values: what the engine will hand over in step 8, and what `scripts/samples` writes itself.
+namespace chat
+
+@derive(Copy, Eq, Show)
+pub enum Who { You, Agent }
+
+/// What a tool call did. A run of them folds into "Edited 2 files, ran 3 commands", in this order.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Tool { Edit, Command, Search, Web, Subagent, Mcp, Other }
+
+@derive(Copy, Eq, Show)
+pub enum State {
+    Done
+    Running
+    /// It waits for the user.
+    Waiting
+    Failed
+    Stopped
+}
+
+/// One answer to pick for a question.
+@derive(Eq, Show)
+pub struct Choice { pub label: str, pub says: str = "" }
+
+/// What an item is. Approvals, secrets, what only T3 can answer, notes between agents and pull requests become cases of
+/// their own in step 8.
+@derive(Eq)
+pub enum Body {
+    /// `text` is Markdown. `pictures` are the paths of those sent along.
+    Words { who: Who, text: str, pictures: Vec<str> }
+    /// `summary` is a line of Markdown, such as "Ran `harbour check`".
+    Call { tool: Tool, summary: str, input: str, output: str, drew: Option<Drew> = .None }
+    Thought { text: str }
+    /// `answer` is what was picked or typed, once it was.
+    /// `parts` are its questions, where it asks several: each choice has its question's number before it.
+    /// What answers a `secret` one is never shown.
+    Question { text: str, choices: Vec<Choice>, many: bool = false, url: str = "", answer: str, secret: bool = false, parts: Vec<kit.Part> = [] }
+    Notice { text: str, error: bool }
+}
+
+@derive(Eq)
+pub struct Item {
+    pub id: str
+    pub body: Body
+    pub state: State = .Done
+    /// The time of day as the user reads it, or nothing. Whoever has the clock and the time zone writes it.
+    pub at: str = ""
+    /// Who says it, when that is neither the user nor the agent, such as "Captain".
+    pub by: str = ""
+    /// A message that the agent gets once its turn is over. It is below the others, and may have another id when it is among them.
+    pub waits: bool = false
+}
+
+pub fn words(id: str, who: Who, text: str, at: str = "") -> Item {
+    Item { id: id.clone(), body: .Words { who, text: text.clone(), pictures: [] }, at: at.clone() }
+}
+
+/// Work rather than conversation: it folds with what is before and after it.
+fn Item.is_work(i: Item) -> bool { i.body is .Call { drew: .None, .. } | .Thought { .. } }
+
+fn Item.is_live(i: Item) -> bool { i.state is .Running | .Waiting }
+
+/// The text it was written as, for "Copy Message" and for a screen reader.
+fn Item.source(i: Item) -> str {
+    match i.body {
+        .Words { text, .. } | .Thought { text } | .Notice { text, .. } => text.clone()
+        .Question { text, answer, .. } => if answer.is_empty() { text.clone() } else { "$text\n\n$answer" }
+        .Call { summary, .. } => summary.clone()
+    }
+}
+
+/// "Edited 2 files, ran 1 command", or "Thought" without tool calls. A step that runs is said instead.
+fn said_of(items: [Item]) -> str {
+    let last = items[items.len() - 1]
+    if last.is_live() { return line_of(last) }
+    let counts: [u64; 7] = [0; 7]
+    for i in items { if i.body is .Call { tool, .. } { counts[std.arena.Ordinal.index(tool)] += 1 } }
+    let out = ""
+    for tool in std.Variants.values<Tool>() {
+        let n = counts[std.arena.Ordinal.index(tool)]
+        if n == 0 { continue }
+        if !out.is_empty() { out.push(", ") }
+        let times = if n == 1 { "" } else { " $n times" }
+        out.push(match tool {
+            .Edit => "edited ${kit.counted(n, "file")}"
+            .Command => "ran ${kit.counted(n, "command")}"
+            .Search => "searched files$times"
+            .Web => "searched the web$times"
+            .Subagent => "used ${kit.counted(n, "subagent")}"
+            .Mcp => "called ${kit.counted(n, "tool")}"
+            .Other => "took ${kit.counted(n, "other step")}"
+        })
+    }
+    if out.is_empty() { return "Thought" }
+    "${std.text.ascii_upper_str(out[..1].clone())}${out[1..]}"
+}
+
+/// The line of one step.
+fn line_of(i: Item) -> str {
+    match i.body {
+        .Call { summary, .. } => plain(summary)
+        .Thought { .. } => if i.is_live() { "Thinking…" } else { "Thought" }
+        _ => ""
+    }
+}
+
+/// Markdown on one line, without its signs.
+fn plain(markdown: str) -> str { kit.text.plain(markdown).replace("\n", " ") }

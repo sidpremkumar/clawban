@@ -1,0 +1,92 @@
+/// The rules of a drag, without a window.
+namespace board
+
+priv fn slot(col: u64, ix: u64) -> Slot { Slot { col, ix } }
+priv const HOME: Slot = Slot { col: 0, ix: 2 }
+priv const AWAY: Slot = Slot { col: 1, ix: 0 }
+priv fn held() -> Held { Held { column: false, from: HOME } }
+
+/// Runs `events` from idle: where that leads, and what the last one asked for.
+priv fn run(events: [DragEvent]) -> (Drag, Effects) {
+    let d: Drag = .Idle
+    let last = Effects {}
+    for e in events { last = d.step(e) }
+    (d, move last)
+}
+
+test "a press lifts only once it travels, and one that doesn't moves nothing" {
+    let (pressed, fx) = run([.Press { held: held() }])
+    assert pressed == .Pressed { held: held() } && fx == Effects {} && pressed.floats() is .None
+    let (lifted, fx) = run([.Press { held: held() }, .Start])
+    assert lifted == .Dragging { held: held(), target: .Some(HOME) } && fx == Effects { lift: .Some(held()) }
+    for end in [DragEvent.Drop { attempt: 1 }, .Cancel { attempt: 1 }] {
+        let (d, fx) = run([.Press { held: held() }, end])
+        assert d is .Idle && fx == Effects {}
+    }
+}
+
+test "a drop commits, lands and says so; a cancel or a drop over nothing puts it back" {
+    let (d, fx) = run([.Press { held: held() }, .Start, .Aim { target: .Some(AWAY) }, .Drop { attempt: 7 }])
+    assert d == .Landing { column: false, to: AWAY, attempt: 7 }
+    assert fx == Effects { commit: .Some((held(), AWAY)), land: .Some(7), say: .Some(.Dropped) }
+    let home = Effects { land: .Some(7), say: .Some(.Returned) }
+    for (target, end) in [(Option<Slot>.Some(AWAY), DragEvent.Cancel { attempt: 7 }), (.None, .Drop { attempt: 7 })] {
+        let (d, fx) = run([.Press { held: held() }, .Start, .Aim { target }, end])
+        assert d == .Landing { column: false, to: HOME, attempt: 7 } && fx == home
+    }
+}
+
+test "the keyboard lifts, steps, drops and cancels aloud" {
+    let (_, fx) = run([.Lift { held: held() }])
+    assert fx == Effects { lift: .Some(held()), say: .Some(.Lifted) }
+    let (_, fx) = run([.Lift { held: held() }, .Step { target: AWAY }])
+    assert fx == Effects { say: .Some(.Over) }
+    let (_, fx) = run([.Lift { held: held() }, .Step { target: HOME }])
+    assert fx == Effects {}
+    let (_, fx) = run([.Lift { held: held() }, .Step { target: AWAY }, .Drop { attempt: 1 }])
+    assert fx.commit == .Some((held(), AWAY)) && fx.say == .Some(.Dropped)
+    let (_, fx) = run([.Lift { held: held() }, .Step { target: AWAY }, .Cancel { attempt: 1 }])
+    assert fx.commit is .None && fx.say == .Some(.Returned)
+}
+
+test "a landing ends with its own attempt, and events out of place change nothing" {
+    let landing: [DragEvent; 3] = [.Press { held: held() }, .Start, .Drop { attempt: 2 }]
+    let (d, _) = run([landing[0], landing[1], landing[2], .Landed { attempt: 1 }])
+    assert d is .Landing { .. }
+    let (d, _) = run([landing[0], landing[1], landing[2], .Landed { attempt: 2 }])
+    assert d is .Idle
+    for e in [DragEvent.Start, .Aim { target: .Some(AWAY) }, .Step { target: AWAY }, .Drop { attempt: 1 }, .Cancel { attempt: 1 }, .Landed { attempt: 1 }] {
+        let (d, fx) = run([e])
+        assert d is .Idle && fx == Effects {}
+    }
+    // The keyboard can't take what the pointer has.
+    let (d, _) = run([.Press { held: held() }, .Start, .Lift { held: Held { column: true, from: AWAY } }, .Step { target: AWAY }])
+    assert d == .Dragging { held: held(), target: .Some(HOME) }
+}
+
+test "where each key goes" {
+    let counts: [u64; 4] = [3, 0, 1, 2]
+    //            from, way, focus goes, a held card goes
+    let table: [(Slot, Way, Slot, Slot); 9] = [
+        (slot(0, 1), .Up, slot(0, 0), slot(0, 0))
+        (slot(0, 0), .Up, slot(0, 0), slot(0, 0))
+        (slot(0, 2), .Down, slot(0, 2), slot(0, 3))
+        (slot(0, 2), .Right, slot(2, 0), slot(1, 0))
+        (slot(2, 0), .Left, slot(0, 0), slot(1, 0))
+        (slot(3, 1), .Right, slot(3, 1), slot(3, 1))
+        (slot(0, 1), .Left, slot(0, 1), slot(0, 1))
+        (slot(0, 0), .Last, slot(0, 2), slot(0, 3))
+        (slot(3, 1), .First, slot(3, 0), slot(3, 0))
+    ]
+    for (from, way, focus, card) in table {
+        assert next_slot(from, way, counts, false) == focus
+        assert next_slot(from, way, counts, true) == card
+    }
+}
+
+test "the nearer the edge, the faster it scrolls, and not at all in the middle" {
+    assert edge_speed(300.0, 600.0) == 0.0 && edge_speed(56.0, 600.0) == 0.0
+    assert edge_speed(0.0, 600.0) == -1080.0 && edge_speed(-40.0, 600.0) == -1080.0 && edge_speed(600.0, 600.0) == 1080.0
+    assert edge_speed(28.0, 600.0) == -270.0 && edge_speed(572.0, 600.0) == 270.0
+    assert edge_speed(10.0, 0.0) == 0.0
+}

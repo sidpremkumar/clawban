@@ -1,0 +1,173 @@
+/// The window for a new card, without a window.
+namespace mac
+
+struct Small { r: Rig, w: ui.Scene<Msg> }
+
+priv fn small() -> Small {
+    let s = Small { r: rig(), w: ui.Scene.open<Msg>(256, 340.0, 128.0) }
+    s.w.prefer(.Instant)
+    s
+}
+
+priv fn drawn(a: Mac, mut v: ui.View<Msg>) { shell.App.draw(a, Win.Quick, mut v) }
+
+priv fn Small.does(mut s: Small, move it: QuickIn) {
+    s.r.hear(.Quick { it: move it })
+    s.draws()
+}
+priv fn Small.draws(mut s: Small) {
+    let host = ui.FakeShell {}
+    s.w.invalidate()
+    let _ = s.w.step_with(s.r.a, mut host, ui.OutlineText {}, drawn)
+    let _ = shell.App.laid_out(mut s.r.a, Win.Quick, s.w, 0)
+}
+priv fn Small.says(s: Small, text: str) -> bool { hands.says(s.w).contains(hands.spoken(text)) }
+priv fn Small.types(mut s: Small, text: str) { s.r.a.window.quick.title.set(text) }
+priv fn Small.ends(mut s: Small, n: u64, move how: Ended) {
+    s.r.came(.Ended { n, how: move how })
+    s.draws()
+}
+priv fn Small.settings(mut s: Small, last: Option<base.Id<base.of.Board>>) {
+    let page = data.SettingsPage { settings: data.Settings { app: json.keep(data.SettingsApp { quick_add_board: last }) } }
+    s.r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(page) } })
+}
+/// With two boards, of which the second was picked last.
+priv fn opened() -> Small {
+    let s = small()
+    s.r.page(boards(2))
+    s.r.hear(.Closed)
+    s.r.hear(.Tray { what: .QuickAdd })
+    let _ = s.r.commands()
+    s.settings(.Some(number(2)))
+    let todo = data.Column { id: number(50), name: "Todo", role: .Todo }
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(2), name: "Board 2", sort_order: json.Order {}, columns: [json.keep(todo)] }
+    s.r.came(.Page { it: data.Held { read: .Board(number(2)), revision: 1, page: .Board(data.BoardPage { board }) } })
+    s.draws()
+    s
+}
+priv fn answer() -> Ended { .Did(data.Answer { made: [], notes: [] }) }
+
+test "a card is added from the menu bar without the window" {
+    let s = opened()
+    assert !s.r.a.open && shell.App.windows(s.r.a).len() == 2 && shell.App.windows(s.r.a)[1].under_tray
+    for ask in shell.App.asks(mut s.r.a) { assert !(ask is .ToFront) }
+    assert s.says("Board 2") && s.says("Return adds it")
+    // Nothing to add yet.
+    s.does(.Field { it: .Submit })
+    assert s.r.commands().is_empty()
+    s.types(" Oil the hinge ")
+    s.does(.Field { it: .Submit })
+    s.does(.Field { it: .Submit })
+    let sent = s.r.commands()
+    let card = data.CardDraft { title: "Oil the hinge", column: .Some(number(50)), local_only: false, edits: [] }
+    std.test.assert_eq("sent", std.text.join([std.json.encode(c.1) for c in sent], " "), std.json.encode(data.Command.Card(.Add { board: number(2), cards: [card] })))
+    assert s.says("Adding it")
+    s.ends(sent[0].0, answer())
+    assert s.says("Added to Board 2") && s.r.a.window.quick.said == "Added to Board 2 → Todo" && s.r.a.window.quick.title.value == ""
+}
+
+test "what is typed stays until its card is there" {
+    let s = opened()
+    for how in [Ended.Refused(data.Refused { why: "That board is gone." }), .Gone(data.Gone { may_have_acted: true })] {
+        s.types("Oil the hinge")
+        s.does(.Field { it: .Submit })
+        s.ends(s.r.a.window.count, how.clone())
+        assert s.r.a.window.quick.title.value == "Oil the hinge" && s.r.a.window.quick.is_bad
+    }
+    // Typed on while the card was on its way.
+    s.does(.Field { it: .Submit })
+    let n = s.r.a.window.count
+    s.types("Oil the hinge and the lock")
+    s.ends(n, answer())
+    assert s.r.a.window.quick.title.value == "Oil the hinge and the lock"
+    // Closed before the answer: the main window tells it.
+    s.does(.Field { it: .Submit })
+    s.does(.Field { it: .Escape })
+    s.r.came(.Ended { n: s.r.a.window.count, how: .Refused(data.Refused { why: "That board is gone." }) })
+    assert shell.App.windows(s.r.a).len() == 1 && s.r.says("That board is gone.")
+    s.r.hear(.Tray { what: .QuickAdd })
+    assert s.r.a.window.quick.title.value == "Oil the hinge and the lock"
+}
+
+/// The app after a fault, with what was left.
+priv fn Small.falls(s: Small) -> Small {
+    let next = small()
+    next.r.a.restore(recover.Start { work: s.r.a.work() })
+    next.r.page(boards(2))
+    next.r.hear(.Closed)
+    next.r.hear(.Tray { what: .QuickAdd })
+    next.settings(.Some(number(2)))
+    next.draws()
+    next
+}
+
+test "after a fault the title is there again, and one that was on its way is named and not added by itself" {
+    assert opened().r.a.work().quick == ""
+    let s = opened()
+    s.types("Oil the hinge")
+    s.does(.Field { it: .Escape })
+    let back = s.falls()
+    assert back.r.a.window.quick.title.value == "Oil the hinge" && back.says("Return adds it") && !back.says("Look first")
+    back.does(.Field { it: .Submit })
+    // It stops before the answer.
+    let again = back.falls()
+    assert again.r.a.window.quick.title.value == "Oil the hinge" && again.says("stopped while it added this. Look first whether it is there.")
+    for one in again.r.commands() { assert !(one.1 is .Card(.Add { .. })) }
+    // A second fault forgets nothing, and typing on ends it.
+    assert again.falls().says("Look first")
+    let typed = back.falls()
+    typed.does(.Field { it: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "!" } } })
+    assert !typed.says("Look first") && typed.says("Return adds it")
+    // Typed on while the first was on its way: both are kept, each as what it is.
+    back.types("Oil the lock")
+    let both = back.falls()
+    assert both.r.a.window.quick.title.value == "Oil the lock" && both.says("while it added ") && both.says("Oil the hinge")
+    both.does(.Field { it: .Submit })
+    both.ends(both.r.a.window.count, answer())
+    assert both.r.a.window.quick.title.value == "" && both.r.a.work().quick == ""
+}
+
+test "the board is picked from a list and kept, and nothing is added before it is known" {
+    let s = small()
+    s.r.hear(.Tray { what: .QuickAdd })
+    s.draws()
+    assert s.says("Opening your boards")
+    s.r.page(boards(2))
+    s.types("Oil the hinge")
+    s.does(.Field { it: .Submit })
+    assert s.r.commands().is_empty() && s.r.a.window.reads.contains(.Settings)
+    s.settings(.None)
+    assert s.r.a.window.reads.contains(.Board(number(1)))
+    s.draws()
+    let _ = shell.App.asks(mut s.r.a)
+    s.does(.Boards)
+    let lists = ""
+    for ask in shell.App.asks(mut s.r.a) { if ask is .Menu { win: .Quick, x, y, menu } { if x > 0.0 && y > 0.0 { lists = menu.lines() } } }
+    assert lists == "0\tec:tray\t\tBoard 1\n0\te:tray\t\tBoard 2\n"
+    s.does(.Pick { board: number(2) })
+    let sent = s.r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.Set { key: "app.quickAddBoard", value: std.json.encode(number<base.of.Board>(2)) })
+    assert s.says("Board 2") && s.r.a.window.reads.contains(.Board(number(2)))
+}
+
+test "each window closes and gets the keyboard by itself" {
+    let s = opened()
+    let here = shell.App.hear(s.r.a, .CloseAsked { win: Win.Quick })
+    assert here is .Some(.Quick { it: .Close })
+    assert shell.App.hear(s.r.a, .CloseAsked { win: Win.Main }) is .Some(.Closed)
+    assert shell.App.hear(s.r.a, .Seen { win: Win.Quick, seen: true }) is .Some(.Quick { it: .Seen })
+    assert shell.App.hear(s.r.a, .Seen { win: Win.Quick, seen: false }) is .None
+    let cmds = ui.Cmds.new<Msg>()
+    shell.App.update(mut s.r.a, Msg.Quick { it: .Seen }, mut cmds)
+    assert !cmds.is_empty() && s.w.rect_of(title_field()) is .Some(_)
+}
+
+test "each board in the list of boards has its icon" {
+    let s = opened()
+    let page = data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Boats", symbol: "tray", icon: .Some(data.BoardIcon { emoji: .Some("⛵") }) }, data.BoardRow { id: number(2), name: "Chores", symbol: "map" }] }
+    s.r.page(.Boards(move page))
+    s.does(.Boards)
+    let lines = ""
+    for ask in shell.App.asks(mut s.r.a) { if ask is .Menu { menu, .. } { lines = menu.lines().replace("\t", "|") } }
+    assert lines == "0|e||⛵ Boats\n0|ec:map||Chores\n"
+}

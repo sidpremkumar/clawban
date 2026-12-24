@@ -1,0 +1,202 @@
+/// How threads are doing. Each query answers for all of them, so many cards cost no more than one.
+namespace t3
+
+const THREADS: str = "SELECT thread_id, payload_json, active_provider_thread_id FROM orchestration_v2_projection_threads
+WHERE thread_id IN (SELECT value FROM json_each(?1)) AND deleted_at IS NULL"
+
+/// What T3's own list shows: nothing that is archived or belongs to a subagent.
+const LISTED: str = "SELECT thread_id, payload_json, project_id FROM orchestration_v2_projection_threads
+WHERE deleted_at IS NULL AND archived_at IS NULL AND (?1 = '' OR project_id = ?1)
+  AND json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+ORDER BY updated_at DESC"
+
+const PENDING: str = "SELECT thread_id, count(*) FROM orchestration_v2_projection_runtime_requests
+WHERE thread_id IN (SELECT value FROM json_each(?1)) AND status = 'pending' GROUP BY thread_id"
+
+const REQUESTS: str = "SELECT thread_id, type, payload_json FROM orchestration_v2_projection_turn_items
+WHERE thread_id IN (SELECT value FROM json_each(?1)) AND status IN ('waiting', 'pending')
+  AND type IN ('user_input_request', 'approval_request', 'secret_request', 'link_request')
+ORDER BY ordinal"
+
+/// SQLite takes the other columns from the row with the highest ordinal. A message still being written is left out, or each of
+/// its words would be news.
+const LAST_SAID: str = "SELECT thread_id, json_extract(payload_json, '$.text'), MAX(ordinal) FROM orchestration_v2_projection_turn_items
+WHERE thread_id IN (SELECT value FROM json_each(?1)) AND type = 'assistant_message' AND status = 'completed'
+GROUP BY thread_id"
+
+/// The latest run of each thread, if it failed, with its newest error first.
+const FAILURES: str = "SELECT r.thread_id, r.completed_at, json_extract(e.payload_json, '$.title'), json_extract(e.payload_json, '$.failure.message')
+FROM orchestration_v2_projection_runs r
+LEFT JOIN orchestration_v2_projection_turn_items e
+  ON e.thread_id = r.thread_id AND e.run_id = r.run_id AND e.type = 'error' AND e.status = 'failed'
+WHERE r.thread_id IN (SELECT value FROM json_each(?1)) AND r.status = 'failed'
+  AND r.ordinal = (SELECT MAX(l.ordinal) FROM orchestration_v2_projection_runs l WHERE l.thread_id = r.thread_id)
+ORDER BY e.updated_at DESC, e.ordinal DESC"
+
+const PROVIDERS: str = "SELECT thread_id, provider_thread_id, payload_json FROM orchestration_v2_projection_provider_threads
+WHERE thread_id IN (SELECT value FROM json_each(?1))"
+
+const SUBAGENTS: str = "SELECT thread_id, json_extract(payload_json, '$.title') FROM orchestration_v2_projection_subagents
+WHERE thread_id IN (SELECT value FROM json_each(?1)) AND status IN ('running', 'starting', 'queued', 'pending') AND updated_at > ?2
+ORDER BY started_at"
+
+/// A subagent that hasn't moved for this long has crashed.
+const ABANDONED: base.Span = base.Span { ms: 43_200_000 }
+/// How long a look counts while T3 writes nothing. Time alone can end a subagent, and `mask` learns new secrets.
+const FRESH: base.Span = base.Span { ms: 60_000 }
+
+/// A look, and what the database was then.
+struct Seen { stamp: str, ids: str, at: base.Moment, agents: Vec<outside.Sight> }
+
+/// Each thread as the database has it. Only one whose own record can't be understood is `Unread`; when the database can't be read,
+/// the whole look fails. A status this version doesn't know is `.Unknown`.
+/// `mask` takes secrets out of what is quoted from a thread. While T3 writes nothing, a look costs one query.
+pub fn Db.look(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, now: base.Moment, mask: |str| -> str) -> Vec<outside.Sight> needs { Sqlite } fails { outside.Failed } {
+    if threads.is_empty() { return [] }
+    db.begin()
+    let ids: str = std.json.encode<Vec<str>>([t.text.clone() for t in threads])
+    let stamp = db.stamp()?
+    if db.seen is .Some(seen) {
+        let age = now.since(seen.at).ms
+        let same = seen.stamp == stamp && seen.ids == ids
+        if same && age >= 0 && age < FRESH.ms { return seen.agents.clone() }
+    }
+    let (found, broken) = db.look_up(ids, now, mask)?
+    let agents: Vec<outside.Sight> = []
+    for t in threads {
+        agents.push(if broken.contains(t.text) { .Unread(failed(.Unreadable, "T3's record of this thread can't be read.")) }
+            else if found.lookup(t.text) is .Some(agent) { .Seen(agent.clone()) } else { .Gone })
+    }
+    db.seen = .Some(Seen { stamp, ids, at: now, agents: agents.clone() })
+    agents
+}
+
+/// The next look reads everything anew. For after every `act`, above all one that lost its connection: what T3 made of it is
+/// only in the database.
+pub fn Db.forget(mut db: Db) { db.seen = .None }
+
+/// Those that are there, and the ids of those whose record can't be understood.
+priv fn Db.look_up(mut db: Db, ids: str, now: base.Moment, mask: |str| -> str) -> (Map<str, data.Agent>, Vec<str>) needs { Sqlite } fails { outside.Failed } {
+    let found: Map<str, data.Agent> = Map.new()
+    let broken: Vec<str> = []
+    let runs = db.runs(ids)?
+    let subagents: Map<str, Vec<str>> = Map.new()
+    for row in db.rows(SUBAGENTS, [ids.clone(), now.minus(ABANDONED).text()])? {
+        let at = subagents.ensure(row.text(0) ?? "", [])
+        subagents.push_at(at, row.text(1) ?? "")
+    }
+    let providers = db.rows(PROVIDERS, [ids.clone()])?
+    for row in db.rows(THREADS, [ids.clone()])? {
+        let id = row.text(0) ?? ""
+        let thread = json.parsed(row.text(1) ?? "")
+        if !thread.is_object() {
+            broken.push(id)
+            continue
+        }
+        let ran = runs.lookup(id) ?? []
+        let agent = agent_of(id, thread, run_status(ran))
+        for run in ran { agent.last_finished_at = later(agent.last_finished_at, run.completed_at) }
+        if !agent.status.is_active() {
+            let tasks: Vec<std.json.Value> = []
+            let active = row.text(2)
+            for provider in providers {
+                if provider.text(0) != .Some(id.clone()) || active.is_some() && provider.text(1) != active { continue }
+                tasks.append_move(json.objects_in(json.parsed(provider.text(2) ?? ""), "pendingBackgroundTasks") ?? [])
+            }
+            if background_work(thread, subagents.lookup(id) ?? [], tasks) is .Some(work) {
+                agent.background_work = .Some(base.first_chars(mask(work), LONGEST))
+            }
+        }
+        found.insert(id, agent)
+    }
+    for row in db.rows(PENDING, [ids.clone()])? {
+        let id = row.text(0) ?? ""
+        let .Some(agent) = found.lookup(id) else { continue }
+        agent.pending_request_count = (row.number(1) ?? 0).to_u32()
+        found.insert(id, agent)
+    }
+    // The newest comes last, and stays.
+    for row in db.rows(REQUESTS, [ids.clone()])? {
+        let id = row.text(0) ?? ""
+        let request = json.parsed(row.text(2) ?? "")
+        let (.Some(agent), .Some(kind)) = (found.lookup(id), request_kind(row.text(1) ?? "")) else { continue }
+        if !still_waits(request) { continue }
+        agent.waiting_kind = .Some(kind)
+        agent.waiting_request = .Some(request_title(kind, request) { text => mask(text) })
+        found.insert(id, agent)
+    }
+    for row in db.rows(LAST_SAID, [ids.clone()])? {
+        let id = row.text(0) ?? ""
+        let (.Some(agent), .Some(text)) = (found.lookup(id), row.text(1)) else { continue }
+        agent.last_message = .Some(mask(text))
+        found.insert(id, agent)
+    }
+    for row in db.rows(FAILURES, [ids.clone()])? {
+        let id = row.text(0) ?? ""
+        let .Some(agent) = found.lookup(id) else { continue }
+        if agent.failure.is_some() { continue }
+        agent.failure = .Some(mask(failure_words(row.text(2) ?? "", row.text(3) ?? "")))
+        agent.failed_at = row.time(1)
+        found.insert(id, agent)
+    }
+    (found, broken)
+}
+
+priv fn later(a: Option<base.Moment>, b: Option<base.Moment>) -> Option<base.Moment> {
+    let (.Some(x), .Some(y)) = (a, b) else { return if a.is_some() { a } else { b } }
+    .Some(std.num.max(x, y))
+}
+
+priv fn agent_of(id: str, thread: std.json.Value, status: data.AgentStatus) -> data.Agent {
+    let updated = time_in(thread, "updatedAt")
+    data.Agent {
+        branch: json.text_in(thread, "branch"), last_visited_at: time_in(thread, "lastVisitedAt"), pull_requests: [json.keep(p.clone()) for p in pulls_of(thread)],
+        runtime: .Some(.T3), settled: .Some(is_settled(thread)), started_at: time_in(thread, "createdAt") ?? updated ?? base.Moment { ms: 0 },
+        status, thread_id: base.TextId<base.of.Thread> { text: id.clone() },
+        thread_title: if json.text_in(thread, "title") is .Some(title) { .Some(title_today(title)) } else { .None },
+        updated_at: updated, worktree_path: json.text_in(thread, "worktreePath"),
+    }
+}
+
+priv fn is_settled(thread: std.json.Value) -> bool { json.text_in(thread, "settledOverride") == .Some("settled") }
+
+/// The thread's pull requests, without those the user dismissed.
+priv fn pulls_of(thread: std.json.Value) -> Vec<data.PullRequest> {
+    let pulls: Vec<data.PullRequest> = []
+    for pull in json.objects_in(thread, "pullRequests") ?? [] {
+        if json.text_in(pull, "source") == .Some("stack-dismissed") { continue }
+        let state: Option<str> = if pull.get_view("snapshot") is .Some(snapshot) { json.text_in(snapshot, "state") } else { .None }
+        if pull_of(pull, state) is .Some(known) { pulls.push(known) }
+    }
+    pulls
+}
+
+/// The threads of one project, or of all: those T3's own list shows, last active first.
+pub fn Db.threads(mut db: Db, project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    let rows = db.rows(LISTED, [if project is .Some(one) { one.text.clone() } else { "" }])?
+    let runs = db.runs(std.json.encode<Vec<str>>([row.text(0) ?? "" for row in rows]))?
+    [thread_of(row, runs.lookup(row.text(0) ?? "") ?? []) for row in rows]
+}
+
+/// From a row with its id, its record and its project.
+fn thread_of(row: Row, runs: Vec<Run>) -> data.Thread {
+    let thread = json.parsed(row.text(1) ?? "")
+    let parent: Option<str> = if thread.get_view("lineage") is .Some(line) { json.text_in(line, "parentThreadId") } else { .None }
+    data.Thread {
+        created_at: time_in(thread, "createdAt"), parent: if parent is .Some(p) { .Some(base.TextId<base.of.Thread> { text: p }) } else { .None },
+        project: if row.text(2) is .Some(p) { .Some(base.TextId<base.of.Project> { text: p }) } else { .None },
+        pulls: pulls_of(thread), runtime: .T3, settled: is_settled(thread), status: run_status(runs),
+        title: title_today(json.filled(thread, "title") ?? "Untitled"), updated_at: time_in(thread, "updatedAt"),
+        id: base.TextId<base.of.Thread> { text: row.text(0) ?? "" },
+    }
+}
+
+/// Whether T3 has written since `since`, a stamp of an earlier answer, for one small query. SQLite doesn't say which threads it
+/// wrote to, so after any write, a new start or an opening the answer is that any may be new. The list is empty only when
+/// nothing was written, and never names a thread.
+pub fn Db.news(mut db: Db, since: str) -> outside.AgentNews needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    let stamp = db.stamp()?
+    outside.AgentNews { threads: if stamp == since { .Some([]) } else { .None }, stamp }
+}

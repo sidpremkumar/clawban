@@ -1,0 +1,239 @@
+/// How an agent on a card starts. The board `Work` is in T3, `Repo` in Rex.
+namespace crew
+
+const NOW: base.Moment = base.Moment { ms: 1_797_336_000_000 }
+
+priv fn id_of<K>(number: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0xabab_0000_0000_0000, lo: number } } }
+priv fn fence() -> base.Fence { base.Fence.new(std.Uuid { hi: 1, lo: 2 }) }
+priv fn usual() -> data.Start { data.Start {} }
+priv fn model(name: str) -> data.T3Model { data.T3Model { model: name.clone(), provider: "codex" } }
+priv fn by_agent<T>(move one: T) -> json.Kept<data.ByRole<T>> { json.keep(data.ByRole<T> { agent: .Some(json.keep(move one)) }) }
+priv fn in_t3() -> data.T3Workspace { data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-1" }, project_title: "P", workspace_root: "/work/p" } }
+priv fn in_rex() -> data.RexWorkspace { data.RexWorkspace { repo_path: "/work/repo", repo_title: "repo" } }
+
+priv fn a_board(name: str) -> data.Board { data.Board { created_at: NOW, id: id_of<base.of.Board>(1), name: name.clone(), sort_order: json.Order { value: 1.0 } } }
+priv fn a_card(title: str, notes: str) -> data.Card {
+    data.Card { board_id: id_of<base.of.Board>(1), column_id: id_of<base.of.Column>(1), created_at: NOW, id: id_of<base.of.Card>(1), notes: notes.clone(), sort_order: json.Order { value: 1.0 }, title: title.clone(), updated_at: NOW }
+}
+priv fn an_issue() -> Option<json.Kept<data.IssueLink>> {
+    .Some(json.keep(data.IssueLink { identifier: "ENG-42", issue_id: base.TextId<base.of.LinearIssue> { text: "i" }, url: "https://example.com/ENG-42" }))
+}
+priv fn an_agent(status: data.AgentStatus) -> data.Agent { data.Agent { started_at: NOW, status, thread_id: base.TextId<base.of.Thread> { text: "t-1" } } }
+
+/// Where the tests start from: a card on a board in T3, or in Rex.
+priv fn world(rex: bool) -> data.Workspace {
+    let board: data.Board = a_board(if rex { "Repo" } else { "Work" })
+    if rex { board.rex = .Some(json.keep(in_rex())) } else { board.t3 = .Some(json.keep(in_t3())) }
+    data.Workspace { boards: [json.keep(board)], cards: [json.keep(a_card("Do it", "Soon"))] }
+}
+
+priv fn start_of(w: data.Workspace, settings: data.Settings, how: data.Start) -> outside.Launch fails { data.Refused } {
+    card_launch(w, settings, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(1), how, .None, fence(), true)?
+}
+priv fn why_not(w: data.Workspace, how: data.Start) -> str {
+    try { let _ = start_of(w, data.Settings {}, how)?; "" } catch { data.Refused { why, .. } => why.clone() }
+}
+
+test "an agent starts in the board's place, on a branch of its own, under the names of board and card" {
+    let t3: outside.Launch = start_of(world(false), data.Settings {}, usual())?
+    let .T3 { project, provider } = t3.works_in else { assert false; return }
+    assert project.text == "p-1" && provider.is_none() && t3.model.is_none() && t3.title == "[🦞 Work] Do it"
+    assert t3.worktree == .Git && t3.base_branch == "main" && t3.branch == .Some("clawban/do-it-abab") && t3.prompt.starts_with("# Do it\n\nSoon\n\n---")
+
+    let w: data.Workspace = world(true)
+    let own: data.RexWorkspace = in_rex()
+    own.session_name = .Some("mine")
+    w.boards[0].value.rex = .Some(json.keep(own))
+    let rex: outside.Launch = start_of(w, data.Settings {}, usual())?
+    let .Rex { folder, cli, args, owner } = rex.works_in else { assert false; return }
+    assert folder == "/work/repo" && cli == .Claude && args.is_empty() && rex.title == "Do it" && rex.worktree == .Clove && rex.branch == .Some("clawban/do-it-abab")
+    assert owner.board == id_of<base.of.Board>(1) && owner.board_name == "Repo" && owner.session == .Some("mine") && owner.seat == .Card(id_of<base.of.Card>(1))
+    assert owner.token_file.is_empty() && owner.agent.text.is_empty()
+}
+
+test "a start is refused while the agent works or is starting, and where there is nowhere to work" {
+    // Its state, what else is known, and whether another may start.
+    let cases: Vec<(data.AgentStatus, bool, bool)> = [
+        (.Running, false, false), (.Queued, false, false), (.Waiting, false, false), (.Completed, false, true), (.Failed, false, true), (.Idle, false, true), (.Completed, true, false)
+    ]
+    for (status, background, may) in cases {
+        let w: data.Workspace = world(false)
+        let agent: data.Agent = an_agent(status)
+        if background { agent.background_work = .Some("Watching checks") }
+        w.cards[0].value.agent = .Some(json.keep(agent))
+        assert why_not(w, usual()) == (if may { "" } else { "This card's agent is already running; open it in T3." })
+    }
+    let leaving: data.Workspace = world(false)
+    leaving.cards[0].value.pending_archive = true
+    assert why_not(leaving, usual()) == "That card is being deleted."
+    let w: data.Workspace = world(true)
+    let seen: data.Seen = data.Seen { at: NOW, zone_minutes: 0, starting: [id_of<base.of.Card>(1)] }
+    let twice = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), usual(), .None, fence(), true)
+    assert twice is .Err(why) && why.why == "This card's agent is already starting; open it once it's up."
+    let anyway: data.Start = data.Start { replace: true, ..usual() }
+    let again = try card_launch(w, data.Settings {}, seen, id_of<base.of.Card>(1), anyway, .None, fence(), true)
+    assert again.is_err()
+    w.cards[0].value.agent = .Some(json.keep(an_agent(.Running)))
+    assert why_not(w, anyway) == "Neither this card nor its board has a T3 Code project. Link one in Board Settings first. Nothing was started."
+    anyway.runtime = .Some(.Rex)
+    assert why_not(w, anyway) == ""
+    w.boards[0].value.rex = .None
+    w.boards[0].value.t3 = .Some(json.keep(in_t3()))
+    assert why_not(w, anyway) == "Neither this card nor its board has a repo for Rex. Link one in Board Settings first. Nothing was started."
+    // It ran in Rex, which isn't there any more. Nobody asked for it, so it starts in T3, under a title as there.
+    let once: data.Agent = an_agent(.Completed)
+    once.runtime = .Some(.Rex)
+    w.cards[0].value.agent = .Some(json.keep(once))
+    assert start_of(w, data.Settings {}, usual())?.title == "[🦞 Repo] Do it"
+    w.boards[0].value.t3 = .None
+    assert why_not(w, usual()) == "Link the board to a project or repo in Board Settings first."
+    w.cards.clear()
+    assert why_not(w, usual()) == "That card no longer exists."
+}
+
+test "an agent works in the project's own folder only where that was chosen" {
+    // What the board says, what was asked for, the board's branch, and what comes of it.
+    let cases: Vec<(Option<bool>, Option<bool>, str, str)> = [
+        (.None, .None, "main", "main"), (.Some(true), .None, "main", "folder"), (.Some(true), .Some(true), "main", "main"), (.None, .Some(false), "main", "folder")
+        (.None, .None, " ", "refused"), (.None, .Some(true), "", "refused"), (.Some(true), .None, "", "folder"), (.None, .Some(false), "", "folder")
+    ]
+    for (in_folder, asked, branch, wanted) in cases { for rex in [false, true] {
+        let w: data.Workspace = world(rex)
+        if rex {
+            w.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { project_folder: in_folder, base_branch: branch.clone(), ..in_rex() }))
+        } else { w.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_folder: in_folder, base_branch: branch.clone(), ..in_t3() })) }
+        let how: data.Start = usual()
+        how.worktree = asked
+        // Whose git is looked at first, which is nobody's when it works in the folder.
+        let looked_at: Option<str> = if wanted == "folder" { .None } else { .Some(if rex { "/work/repo" } else { "/work/p" }) }
+        assert repo_folder(w.cards[0].value, w.boards[0].value, how) == looked_at
+        assert rex || repo_folder(w.cards[0].value, w.boards[0].value, data.Start { runtime: .Some(.Rex), ..how.clone() }).is_none()
+        if wanted == "refused" {
+            assert why_not(w, how) == "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started."
+            w.cards[0].value.rex = w.boards[0].value.rex.clone()
+            w.cards[0].value.t3 = w.boards[0].value.t3.clone()
+            let (what, choose): (str, str) = if rex { ("repo", "Choose a Rex repo…") } else { ("project", "Choose a project…") }
+            assert why_not(w, how) == "This card's $what has no base branch, so the agent can't get its own worktree. Choose it again with \"$choose\" on the card. Nothing was started."
+            continue
+        }
+        let got: outside.Launch = start_of(w, data.Settings {}, how)?
+        if wanted == "folder" { assert got.worktree == .None && got.branch.is_none() && got.base_branch.is_empty() } else { assert got.worktree != .None && got.branch.is_some() && got.base_branch == wanted }
+    } }
+}
+
+test "a worktree starts from the branch asked for, else the mission's, else the board's" {
+    let w: data.Workspace = world(false)
+    let missions: Vec<json.Kept<data.Mission>> = []
+    let branches: Vec<(u64, Option<str>)> = [(1, .Some("feat/learnings")), (2, .Some("  ")), (3, .None)]
+    for (i, branch) in branches {
+        missions.push(json.keep(data.Mission { base_branch: branch.clone(), goal: "g", id: id_of<base.of.Mission>(i), title: "M" }))
+    }
+    w.missions.insert(id_of<base.of.Board>(1).text(), missions)
+    for (mission, wanted) in [(1u64, "feat/learnings"), (2u64, "main"), (3u64, "main"), (4u64, "main")] {
+        w.cards[0].value.mission_id = .Some(id_of<base.of.Mission>(mission))
+        assert start_of(w, data.Settings {}, usual())?.base_branch == wanted
+    }
+    w.cards[0].value.mission_id = .Some(id_of<base.of.Mission>(1))
+    let how: data.Start = usual()
+    how.base_branch = .Some("release")
+    how.branch = .Some("mine")
+    let got: outside.Launch = start_of(w, data.Settings {}, how)?
+    assert got.base_branch == "release" && got.branch == .Some("mine")
+}
+
+priv fn model_in(w: data.Workspace, settings: data.Settings, how: data.Start) -> str fails { data.Refused } { start_of(w, settings, how)?.model ?? "-" }
+
+test "the model is the one asked for, else the board's, else the settings', else the project's" {
+    let (w, settings): (data.Workspace, data.Settings) = (world(false), data.Settings {})
+    let how: data.Start = usual()
+    let named: Vec<str> = [model_in(w, settings, how)?]
+    settings.t3.value.model = .Some("general")
+    named.push(model_in(w, settings, how)?)
+    settings.t3.value.provider = .Some("claude")
+    named.push(model_in(w, settings, how)?)
+    settings.t3.value.models = by_agent(model("settings"))
+    named.push(model_in(w, settings, how)?)
+    w.boards[0].value.models = .Some(by_agent(model("boards")))
+    named.push(model_in(w, settings, how)?)
+    how.model = .Some(model("given"))
+    how.options = [data.ModelOption { id: "effort", value: "high" }]
+    let last: outside.Launch = start_of(w, settings, how)?
+    named.push(model_in(w, settings, how)?)
+    assert named == ["-", "-", "general", "settings", "boards", "given"] && last.works_in is .T3 { provider: .Some(p), .. } && p == "codex"
+    assert last.options == how.options && start_of(world(true), settings, how)?.options.is_empty()
+}
+
+test "in Rex the command line is the one asked for, else the board's, else the settings', each with its own arguments" {
+    let (w, settings): (data.Workspace, data.Settings) = (world(true), data.Settings {})
+    settings.rex.value.default_cli.value.card = .Agy
+    settings.rex.value.arguments.value = data.SettingsRexArguments { agy: ["-a"], claude: ["-c"], codex: ["-x"] }
+    let boards: data.RexWorkspace = in_rex()
+    boards.models = .Some(by_agent(data.RexChoice { cli: .Claude, model: .Some("opus") }))
+    let how: data.Start = usual()
+    how.rex = .Some(data.RexChoice { cli: .Codex })
+    // Whether the board says, whether it was asked for, and what comes of it.
+    let cases: Vec<(bool, bool, data.RexCli, str, str)> = [(false, false, .Agy, "-a", ""), (true, false, .Claude, "-c", "opus"), (true, true, .Codex, "-x", "")]
+    for (board_says, asked, wanted, arg, named) in cases {
+        if board_says { w.boards[0].value.rex = .Some(json.keep(boards.clone())) }
+        let got: outside.Launch = start_of(w, settings, if asked { how } else { usual() })?
+        let .Rex { cli, args, .. } = got.works_in else { assert false; return }
+        assert cli == wanted && args == [arg.clone()] && (got.model ?? "") == named
+    }
+}
+
+test "a card's own project goes before its board's, and its agent's app before both" {
+    let w: data.Workspace = world(true)
+    w.cards[0].value.t3 = .Some(json.keep(in_t3()))
+    assert start_of(w, data.Settings {}, usual())?.works_in is .T3 { .. }
+    let agent: data.Agent = an_agent(.Completed)
+    agent.runtime = .Some(.Rex)
+    w.cards[0].value.agent = .Some(json.keep(agent))
+    assert start_of(w, data.Settings {}, usual())?.works_in is .Rex { .. }
+    let how: data.Start = usual()
+    how.runtime = .Some(.T3)
+    assert start_of(w, data.Settings {}, how)?.works_in is .T3 { .. }
+}
+
+test "a thread is titled after its board and its card, or waits for the title T3 makes up" {
+    // Whether the card follows its thread, has an issue, T3 may be asked later, and the title.
+    let cases: Vec<(bool, bool, bool, str)> = [
+        (false, false, true, "[🦞 Work] Do it"), (false, true, true, "[🦞 Work] ENG-42 Do it"), (true, false, true, ""), (true, false, false, "[🦞 Work] Do it"), (true, true, false, "[🦞 Work] Do it")
+    ]
+    for (follows, has_issue, can_ask, wanted) in cases {
+        let w: data.Workspace = world(false)
+        w.cards[0].value.title_follows_thread = .Some(follows)
+        if has_issue { w.cards[0].value.imported_from = an_issue() }
+        assert card_launch(w, data.Settings {}, data.Seen { at: NOW, zone_minutes: 0 }, id_of<base.of.Card>(1), usual(), .None, fence(), can_ask)?.title == wanted
+    }
+    assert data.with_mark("[🦞 Old] [🦞 Older] Sow", " My\n [big]  board ") == "[🦞 My (big) board] Sow" && data.with_mark("[🦞 open", "[]") == "[🦞 ()] [🦞 open" && data.with_mark("Sow", " \n") == "[🦞 Clawban] Sow" && data.with_mark("[🦞 Old] ## Sow", "Work") == "[🦞 Work] Sow"
+}
+
+test "a branch is named after the issue and the title" {
+    // The title, whether it has an issue, and the branch.
+    let cases: Vec<(str, bool, str)> = [
+        ("Fix the Login page!", false, "clawban/fix-the-login-page-abab"), ("Fix the Login page!", true, "clawban/eng-42-fix-the-login-page"), ("🦞 é", false, "clawban/-abab")
+        ("FRN-8765: Editing a recurring shift with a break", true, "clawban/eng-42-frn-8765-editing-a-recurring-shift-with-")
+    ]
+    for (title, has_issue, wanted) in cases {
+        let card: data.Card = a_card(title, "")
+        if has_issue { card.linear = an_issue() }
+        assert branch_for(card) == wanted
+    }
+}
+
+priv fn allowed(repo: str, yes: Option<bool>) -> data.RexWorkspace { data.RexWorkspace { approve_clove_steps: yes, base_branch: "steam", repo_path: repo.clone(), repo_title: "repo" } }
+
+test "the user allows a repository's commands on each board: the switch of the card's board counts, for its own repository" {
+    // What the card's own place says, if it has one; the board's repository and switch; what counts.
+    let cases: Vec<(Option<Option<bool>>, str, Option<bool>, Option<bool>)> = [
+        (.None, "/work/repo", .Some(true), .Some(true)), (.None, "/work/repo", .None, .None)
+        (.Some(.None), "/work/repo", .Some(true), .Some(true)), (.Some(.Some(true)), "/work/repo", .Some(false), .Some(false))
+        (.Some(.Some(true)), "/work/repo", .None, .None), (.Some(.Some(true)), "/work/pond", .Some(true), .None), (.Some(.None), "/work/pond", .Some(true), .None)
+    ]
+    for (own, repo, switch, counts) in cases {
+        let (card, board): (data.Card, data.Board) = (a_card("Water", ""), a_board("Garden"))
+        board.rex = .Some(json.keep(allowed(repo, switch)))
+        if own is .Some(yes) { card.rex = .Some(json.keep(allowed("/work/repo", yes))) }
+        assert rex_of(card, board) is .Some(place) && place.value == allowed("/work/repo", counts)
+    }
+}

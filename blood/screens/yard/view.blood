@@ -1,0 +1,135 @@
+/// Draws the list: the one thing to do next, the board's chats, its missions and its agents.
+namespace screens.yard
+
+priv const SIDE: f32 = 6.0
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Yard, t: kit.Theme) {
+    v.col(key, ui.Box { w: kit.pt(WIDTH), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.describe(0, "Shipping Yard")
+        let .Some(page) = s.board else { return }
+        kit.head(mut v, "bar", kit.HeadLook { icon: "shippingbox", title: "Shipping Yard", says: page.board.name.clone() }, t) { _ => () }
+        v.col("next", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 10.0, bottom: 8.0 } }) { mut v => draw_next(mut v, s, t) }
+        kit.scroll(mut v, "list", "Missions and agents", s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.List { what } }) { mut v, i =>
+            v.row(key_of(s, page, s.lines[i]), ui.Box { pad: ui.Insets { left: SIDE, right: SIDE, bottom: 2.0 } }) { mut v => draw_line(mut v, s, page, s.lines[i], t) }
+        }
+        kit.rule(mut v, "line", t)
+        v.row("foot", ui.Box { justify: .Center, pad: ui.Insets.all(10.0) }) { mut v => kit.button(mut v, "back", "Show board", kit.ButtonLook { icon: "rectangle.split.3x1", shortcut: "⎋", tip: "Back to the board" }, t, .Close) }
+    }
+}
+
+/// Another line never gets the keyboard of one that moved.
+priv fn key_of(s: Yard, page: data.BoardPage, line: Line) -> str {
+    match line {
+        .Heading { title, .. } => "heading-$title", .Board => "board", .Crew => "crew", .NoMissions => "none"
+        .Mission { at } | .Done { at } => "mission-${s.missions[at].mission.id.text()}"
+        .Fold { part, .. } => "fold-${title_of(part)}", .Agent { at, .. } => "agent-${page.cards[at].id.text()}"
+    }
+}
+
+priv fn title_of(p: Part) -> str { if p.group is .Some(group) { group.label() } else { "Recently done" } }
+
+/// With nothing waiting it says so.
+priv fn draw_next(mut v: ui.View<In>, s: Yard, t: kit.Theme) {
+    let is_free = s.steps.is_empty()
+    let tint = t.shade(if is_free { .Green } else { .Amber })
+    let look = ui.Style { bg: .Some(t.laid(tint, 0.08)), border_w: 1.0, border: .Some(t.laid(tint, if is_free { 0.25 } else { 0.35 })), radius: kit.RADIUS_LG }
+    v.stack("up", ui.Box { style: v.style(look) }) { mut v =>
+        if is_free {
+            let count = s.lines.count { line => line is .Mission { .. } }
+            return draw_words(mut v, "checkmark.circle.fill", .Green, "Nothing waits on you", if count == 0 { "Ask the captain for a mission to start one" } else { "${kit.counted(count, "mission")} shipping" }, t)
+        }
+        let step = s.steps[0].clone()
+        let (action, subject) = (step.action(), step.subject())
+        v.stack("row", ui.Box { h: .Fill }) { mut v => kit.pressable(mut v, "Up next: $action, $subject", kit.RowLook { help: "Open it" }, t, .Take { step: step.clone() }) }
+        v.col("face", ui.Box { }) { mut v =>
+            v.decorative()
+            v.row("top", ui.Box { pad: ui.Insets { left: 10.0, right: 10.0, top: 8.0 } }) { mut v =>
+                v.text("words", "UP NEXT", t.strong(mut v, .Micro, .AmberText))
+                v.space()
+                if s.steps.len() > 1 { v.text("more", "+${s.steps.len() - 1} more", t.words(mut v, .Micro, .TextFaint)) }
+            }
+            draw_words(mut v, step.icon(), .AmberText, action, subject, t)
+        }
+    }
+}
+
+priv fn draw_words(mut v: ui.View<In>, icon: str, tone: kit.Tone, title: str, under: str, t: kit.Theme) {
+    v.row("words", ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+        kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(tone))
+        v.col("lines", ui.Box { gap: 2.0 }) { mut v =>
+            v.text_box("title", title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+            v.text_box("under", under, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+        }
+    }
+}
+
+priv fn draw_line(mut v: ui.View<In>, s: Yard, page: data.BoardPage, line: Line, t: kit.Theme) {
+    match line {
+        .Heading { title, count } => v.row("line", ui.Box { gap: 5.0, pad: ui.Insets { left: 10.0, top: 8.0, bottom: 3.0 } }) { mut v =>
+            v.text("title", std.text.upper(title), t.words(mut v, .Micro, .TextFaint))
+            if count > 0 { v.text("count", "$count", t.words(mut v, .Micro, .TextFaint)) }
+        }
+        .NoMissions => v.text_box("line", "No open missions. Ask the captain for one when a job is big.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
+        .Board => draw_chat(mut v, s, .Board, Face { title: "Board chat", dot: .TextFaint }, t)
+        .Crew => draw_chat(mut v, s, .Crew, Face { title: "Crew", under: if s.messages == 0 { "Message board" } else { "Message board · ${s.messages}" }, dot: .TextFaint }, t)
+        .Mission { at } => {
+            let row = s.missions[at].clone()
+            let waits = waiting(row, page.cards, s.now)
+            let badge = if !row.mission.questions.is_empty() { "asks" } else if row.mission.phase == .Approve { "approve" } else if waits > 0 { "$waits waiting" } else { "" }
+            let under = if row.cards > 0 { "${row.mission.phase_label()} · ${row.done}/${row.cards}" } else { row.mission.phase_label() }
+            draw_chat(mut v, s, .Mission(row.mission.id), Face { title: row.mission.title.clone(), under, dot: if badge == "" { .Green } else { .Amber }, badge }, t)
+        }
+        .Fold { part, count, open } => kit.fold(mut v, "line", title_of(part), open, t, .Fold { group: part.group }) { mut v => v.text("count", "$count", t.words(mut v, .Micro, .TextFaint)) }
+        .Agent { at, group } => {
+            let card = page.cards[at].clone()
+            let under = card.issue.clone() ?? ""
+            if group is .YourTurn {
+                let waited = if card.waiting_since is .Some(since) { s.now.since(since).compact() } else { "" }
+                under = std.text.join([one.clone() for one in [s.stage_of(card), card.says.clone() ?? under, waited] if one != ""], " · ")
+            }
+            let (badge, broken): (str, bool) = if card.stuck is .Some(loop_) { (loop_.badge(), loop_.paused_at.is_some()) } else { ("", false) }
+            draw_chat(mut v, s, .Agent(card.id), Face { title: card.title.clone(), under, dot: tone_of(group), badge, broken }, t)
+        }
+        .Done { at } => v.stack("line", ui.Box { h: kit.pt(t.scaled(24.0)) }) { mut v =>
+            let (mission, clear) = (s.missions[at].mission.clone(), ui.Color.clear())
+            v.row("face", ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                if mission.goal != "" { v.decorative() }
+                kit.symbol(mut v, "icon", "checkmark.circle", t.icon(.Micro), t.color(.TextFaint))
+                kit.one_line(mut v, "title", mission.title, t.words(mut v, .Meta, .TextFaint))
+            }
+            if mission.goal == "" { return }
+            // Its chat is gone, so a press does nothing. Only on what can be pressed the pointer rests, and the keyboard.
+            v.button_box("press", mission.title, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), radius: kit.RADIUS_MD }), .Read)
+            v.describe(0, mission.goal)
+            kit.tip(mut v, mission.goal)
+        }
+    }
+}
+
+priv fn tone_of(group: data.AgentGroup) -> kit.Tone { match group { .Failed => .Red, .NeedsInput | .YourTurn => .Amber, .Running => .Accent, .Background | .WithCaptain => .TextFaint, .ToReview | .RecentlyFinished => .Green } }
+
+/// What a row says. `broken`: the badge names a fault.
+priv struct Face { title: str, under: str = "", dot: kit.Tone, badge: str = "", broken: bool = false }
+
+/// A row that shows a chat beside the list, or with ⌘ names it in the chat's box.
+priv fn draw_chat(mut v: ui.View<In>, s: Yard, chat: Chat, f: Face, t: kit.Theme) {
+    let chosen = s.chat == chat
+    let can_name = chat is .Mission(_) | .Agent(_)
+    let said = f.title.clone()
+    for one in [f.under.clone(), f.badge.clone()] { if one != "" { said.push(", $one") } }
+    v.stack("line", ui.Box { h: kit.pt(std.num.max(t.scaled(if f.under == "" { 28.0 } else { 40.0 }), t.touch())) }) { mut v =>
+        kit.pressable(mut v, said, kit.RowLook { chosen, help: if can_name { "${f.title}\n⌘-click to mention it in the chat" } else { "" } }, t, .Show { chat, mention: false })
+        if can_name { v.on_input { move e => heard(chat, e) } }
+        kit.row_face(mut v, 9.0, 7.0) { mut v =>
+            kit.dot(mut v, "dot", 7.0, t.color(f.dot))
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                kit.one_line(mut v, "title", f.title, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .TextDim) })
+                if f.under != "" { kit.one_line(mut v, "under", f.under, t.words(mut v, .Meta, .TextFaint)) }
+            }
+            if f.badge != "" { kit.badge(mut v, "badge", f.badge, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(if f.broken { .Red } else { .Amber })) }, t) }
+        }
+    }
+}
+
+priv fn heard(chat: Chat, e: ui.InputEvent) -> ui.Reply<In> { if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Show { chat, mention: true }) } else { .Pass } }

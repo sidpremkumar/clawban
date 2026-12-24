@@ -1,0 +1,28 @@
+namespace engine.main
+
+test "the folder the hook is told to write to is the one its states are read from, and it, the prompts and the tokens are this user's alone" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("hook")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let held: store.Held = store.Held.take(place, .Engine)?
+        defer held.release()
+        let setup: rex.Setup = hook_of("/A.app/Contents/MacOS", place, "/Users/sam")
+        assert setup.program == "/A.app/Contents/MacOS/clawban-rex-hook"
+        // Of the bridge only the installed app tells an agent's command line.
+        assert bridge_of("/A.app/Contents/MacOS", true) == .Some("/A.app/Contents/MacOS/clawban-mcp") && bridge_of("/work/build", false).is_none()
+        let (agent, block): (str, str) = ("cb_0123456789abcdef0123456789abcdef", "block:01")
+        let states: files.Folder = held.inner(.States)?
+        std.sys.write_text("${setup.states}/${base.state_file(agent, block)}", "{\"agent_id\":\"$agent\",\"block_id\":\"$block\",\"state\":\"running\",\"updated_at_epoch\":1.5}")?
+        let secrets: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+        defer Shared.release_mutex<keys.Redactor>(move secrets)
+        assert rex.said(states, secrets, agent, block) is .Some(said) && said.state == .Running
+        for which in [store.Inner.States, .Prompts, .Tokens] {
+            let folder: files.Folder = held.inner(which)?
+            folder.save("a.token", "x")?
+            let path: str = folder.path_of("a.token")?
+            // 0600, in a folder of 0700.
+            assert std.sys.Fs.lstat(path)?.mode & 511 == 384 && std.sys.Fs.lstat(std.path.parent(path)?)?.mode & 511 == 448
+        }
+    }
+}

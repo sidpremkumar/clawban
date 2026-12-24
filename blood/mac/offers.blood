@@ -1,0 +1,73 @@
+/// What the list over the chat's box can offer: the skills of the open chat's agent, and what an "@" can name. And what the names in its
+/// messages link to.
+namespace mac
+
+/// Where the open chat's agent works. What it can be told with a "/" is read when the chat opens, and by [[slash_on]].
+fn Chats.works(mut c: Chats, at: Option<(Option<str>, data.Runtime)>) {
+    let read: Option<data.Read> = if at is .Some((folder, runtime)) { .Some(.Sources(.Skills { folder: folder.clone(), runtime })) } else { .None }
+    if c.skills == read { return }
+    c.skills = move read
+    c.has_skills = false
+    c.screen.take_skills([])
+}
+
+/// After each message. Each "/" that begins has the skills read again, once: a skill may be new, or the last try may have failed. Those of the
+/// last time show until then.
+fn Chats.slash_on(mut c: Chats) {
+    let is = c.thread.is_some() && c.screen.wants_skills()
+    if is && !c.has_slash { c.has_skills = false }
+    c.has_slash = is
+}
+
+/// Nothing is said when they can't be read. What came last still lists, and a "/" is sent as it was typed all the same.
+fn Chats.skills_came(mut c: Chats, read: data.Read, rows: Option<Vec<data.Named>>) {
+    if c.skills != .Some(read.clone()) { return }
+    c.has_skills = true
+    if rows is .Some(all) { c.screen.take_skills(screens.pick.skill_offers(all)) }
+}
+
+/// After each message. The names are read once when an "@" begins, not at each key, and again for the next one. Those of the last time show
+/// until then.
+fn Chats.names_on(mut c: Chats, board: Option<base.Id<base.of.Board>>) {
+    if c.names_of != board {
+        c.names_of = board
+        c.screen.take_names([], 0)
+    }
+    let read: Option<data.Read> = if c.thread.is_some() && c.screen.wants_names() && board is .Some(id) { .Some(.Names { board: id }) } else { .None }
+    if c.names == read { return }
+    c.names = move read
+    c.has_names = false
+}
+
+/// Nothing is said when they can't be read. What came last still lists.
+fn Chats.names_came(mut c: Chats, read: data.Read, page: Option<data.NamesPage>) {
+    if c.names != .Some(read.clone()) { return }
+    c.has_names = true
+    if page is .Some(all) && c.names_of is .Some(home) { c.screen.take_names(screens.pick.name_offers(all.rows, home), all.left_out) }
+}
+
+/// The issues and pull requests of the board's cards. A message that has one of them by name then has a link, and a link to such a pull
+/// request tells how it stands.
+fn Chats.link_to(mut c: Chats, cards: [data.CardRow], now: base.Moment) {
+    let linked: Vec<kit.text.LinkedCard> = []
+    c.screen.about = Map.new()
+    for card in cards {
+        for pull in card.pulls { let _ = c.screen.about.insert(chat.pull_key(pull.url), screens.pulls.about(pull, now)) }
+        let pulls = [kit.text.CardPull { number: pull.number, url: pull.url.clone() } for pull in card.pulls]
+        if card.issue.is_none() && pulls.is_empty() { continue }
+        linked.push(kit.text.LinkedCard { link: "clawban://card/${card.id.text()}", issue: card.issue.clone() ?? "", issue_url: card.issue_url.clone() ?? "", pulls })
+    }
+    if c.linked == linked { return }
+    c.linked = move linked
+    c.set_links()
+}
+
+fn runtime_of(who: Option<json.Kept<data.Coordinator>>) -> data.Runtime { if who is .Some(them) { them.value.runs_in() } else { .T3 } }
+
+/// The folder of the board's project, for skills that only this project has.
+fn folder_of(board: data.Board, runs_in: data.Runtime, is_card: bool) -> Option<str> {
+    let t3: Option<str> = if board.t3 is .Some(it) { .Some(it.value.workspace_root.clone()) } else { .None }
+    let rex: Option<str> = if board.rex is .Some(it) { .Some(it.value.repo_path.clone()) } else { .None }
+    // A card's agent works in the repository, also one in T3 Code.
+    if is_card || runs_in == .Rex { if rex.is_some() { rex } else { t3 } } else if t3.is_some() { t3 } else { rex }
+}

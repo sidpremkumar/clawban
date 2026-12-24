@@ -1,0 +1,29 @@
+/// SHA-256, from Apple's CommonCrypto. It is for what protects something: the digest of an approved plan, a sign-in, a token.
+namespace outside
+
+/// It can't fail, and changes nothing outside, so a dry run needs no gate for it.
+pub shareable service Hashes {
+    /// The 32 bytes. Whoever needs text writes them as hex or base64url.
+    fn sha256(bytes: [u8]) -> Vec<u8>;
+}
+
+/// Apple's own. Only an entry provides it, beside `AppleHashes`.
+pub shareable extern service CommonCrypto { fn sha256(@ptr bytes: [u8], count: u32, @ptr mut out: [u8]) -> std.ffi.Ptr<u8> = "CC_SHA256"; }
+
+/// What Apple's function counts in is 32 bits wide.
+priv fn hashed(bytes: [u8], mut out: [u8]) needs { CommonCrypto } requires bytes.len <= 4_294_967_295 && out.len == 32 {
+    let _ = CommonCrypto.sha256(bytes, bytes.len.to_u32(), mut out)
+}
+
+/// How the MCP server proves that it is the one that wrote `mcp.json`, before the bridge shows it any token: `asked` is new each time, and
+/// with the port nobody can pass on what another server says.
+pub fn server_proof(token: str, asked: str, port: u16) -> str needs { Hashes } { std.text.to_hex(Hashes.sha256(std.bytes.of_str("$token\n$asked\n$port"))) }
+
+/// The real one, for the engine and for tests: it needs no fake.
+pub layer AppleHashes: Hashes needs { CommonCrypto } {
+    fn sha256(bytes: [u8]) -> Vec<u8> {
+        let out: Vec<u8> = Vec.from_fn(32, { _ => 0 })
+        hashed(bytes, mut out[..])
+        out
+    }
+}

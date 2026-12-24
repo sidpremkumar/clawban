@@ -1,0 +1,53 @@
+/// The command line of the hook, and the folder it writes to.
+namespace rex.hook
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") enum Cli { Claude, Codex, Agy }
+
+/// What the arguments say.
+@derive(Eq) struct Told {
+    cli: Option<Cli> = .None
+    /// As it was written; [[folder_of]] says where that is.
+    folder: Option<str> = .None
+}
+
+/// Reads `--provider X`, `--state-dir X` and the same with `=`. The last of each counts, and what follows a name is its value, whatever it
+/// looks like. The rest is ignored: a newer app may have written it into the settings.
+fn Told.of(args: Vec<str>) -> Told {
+    let out = Told {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        let cut = arg.find("=") ?? arg.len()
+        let name = arg[0..cut].clone()
+        if name != "--provider" && name != "--state-dir" { continue }
+        if cut == arg.len() { i += 1 }
+        if i > args.len() { break }
+        let value = if cut == arg.len() { args[i - 1].clone() } else { arg[cut + 1..].clone() }
+        if name == "--state-dir" { out.folder = .Some(value) } else {
+            out.cli = .None
+            for cli in [Cli.Claude, .Codex, .Agy] { if name_of(cli) == std.text.ascii_lower_str(value) { out.cli = .Some(cli) } }
+        }
+    }
+    out
+}
+
+fn name_of(cli: Cli) -> str { match cli { .Claude => "claude", .Codex => "codex", .Agy => "agy" } }
+
+/// The full path of `folder`, where `~` is the home folder: in `--state-dir=~/x` no shell replaces it. `.None` for any other path: the
+/// program runs where the agent works, so that would lead into the user's repository.
+fn folder_of(folder: str, home: str) -> Option<str> {
+    let is_at_home = folder == "~" || folder.starts_with("~/")
+    if is_at_home && !home.starts_with("/") { return .None }
+    let path = if is_at_home { "$home${folder[1..]}" } else { folder.clone() }
+    // With a slash at its end, a link would be followed.
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    if path.starts_with("/") { .Some(path) } else { .None }
+}
+
+/// Where the first versions of the installed app's hook wrote. They were put into the settings of the command lines without a folder, and
+/// an update of the app leaves those as they are.
+const ITS_STATES: str = "~/Library/Application Support/Clawban/rex-state"
+
+/// The folder of a hook that isn't told one: only the installed app's has one. `app` is [[store.installed_app]]'s word.
+fn own_folder(app: Option<str>) -> str { if app.is_some() { ITS_STATES } else { "" } }

@@ -1,0 +1,321 @@
+/// The line over the board: what to do next, then how things stand. It drops what matters least as it gets narrower, by the
+/// measured widths of its parts.
+namespace board
+
+priv const PAD: f32 = 14.0
+/// The list of the others shows this many; the rest are on the board.
+priv const LISTED: u64 = 8
+
+/// A card that waits for the user.
+@derive(Eq)
+pub struct Waiter {
+    pub card: str
+    pub title: str
+    /// "Needs a secret from you", and more about it.
+    pub headline: str
+    pub detail: str = ""
+    pub failed: bool = false
+    /// Its agent asked something, which can be answered.
+    pub asks: bool = false
+}
+
+/// The mission whose cards the board shows alone.
+@derive(Eq)
+pub struct MissionShown { pub id: str = "", pub title: str, pub cards: u64, pub done: u64 = 0 }
+
+@derive(Eq)
+pub enum LinearNote {
+    /// "Linear synced 2 minutes ago", or the project's name before the first time.
+    Quiet { text: str, help: str }
+    Failed { error: str }
+}
+
+/// Which cards a count is of.
+@derive(Copy, Eq, Show)
+pub enum Counted { Working, Open, Mission, MissionDone }
+
+@derive(Eq, Show)
+pub enum NextOut {
+    /// The card to go to, and to answer.
+    Show { card: str }
+    Inbox
+    /// The list of these cards, under `NextBar.count_id`.
+    Cards { of: Counted }
+    /// Every card again.
+    ClearMission
+    /// By its place among `canvases`.
+    Canvas { ix: u64 }
+}
+
+@derive(Eq)
+pub enum NextIn { Press { what: NextOut }, More { open: bool } }
+
+pub struct NextBar {
+    /// The id of its view, which `draw_next` gets the last part of as its key.
+    pub at: ui.Id
+    /// Failed ones first, then questions, then what is the user's turn.
+    pub waiting: Vec<Waiter> = []
+    pub inbox: u64 = 0
+    pub mission: Option<MissionShown> = .None
+    /// Agents at work, and those that are being started.
+    pub working: u64 = 0
+    pub open: u64 = 0
+    /// "harbour (main)", and what it means for the cards.
+    pub repo: str = ""
+    pub repo_help: str = ""
+    pub linear: Option<LinearNote> = .None
+    pub canvases: Vec<str> = []
+    pub syncing: bool = false
+    pub outs: Vec<NextOut> = []
+    /// The list of the others, and the button it is under.
+    more: Option<kit.Layer> = .None
+}
+
+pub fn NextBar.new(at: ui.Id) -> NextBar { NextBar { at } }
+
+/// Where a count is, whose list opens under it.
+pub fn NextBar.count_id(b: NextBar, of: Counted) -> ui.Id {
+    match of {
+        .Working => b.at.child("facts").child("counts").child("working"), .Open => b.at.child("facts").child("counts").child("open")
+        .Mission => b.at.child("lead").child("mission").child("cards"), .MissionDone => b.at.child("lead").child("mission").child("done")
+    }
+}
+
+priv fn NextBar.more_id(b: NextBar) -> ui.Id { b.at.child("lead").child("more").child("more") }
+
+pub fn NextBar.on(mut b: NextBar, move what: NextIn, mut cmds: ui.Cmds<NextIn>) {
+    match move what {
+        .More { open } => {
+            if !open && b.more is .Some(_) { cmds.focus(b.more_id().child("press")) }
+            b.more = if open { .Some(kit.Layer { from: b.more_id(), at: ui.Rect.zero() }) } else { .None }
+        }
+        .Press { what: out } => {
+            b.more = .None
+            b.outs.push(move out)
+        }
+    }
+}
+
+/// Notes where the list of the others belongs. True draws it again. The list closes with the last of them.
+pub fn NextBar.measured<Msg>(mut b: NextBar, w: ui.Scene<Msg>) -> bool {
+    let .Some(open) = b.more else { return false }
+    let now: Option<kit.Layer> = if b.waiting.len() < 2 { .None } else if w.rect_of(open.from) is .Some(at) { .Some(kit.Layer { from: open.from, at }) } else { .None }
+    let moved = now != b.more
+    b.more = now
+    moved
+}
+
+// What the line is made of. The same list of pieces says how wide it is and is drawn, so the two can't differ.
+
+/// Everything; without the repository, a sync that went well, the headline and the canvases; without the title and the mission, too.
+@derive(Copy, Eq, Show)
+priv enum Tier { Full, Compact, Narrow }
+
+priv fn Tier.gap(tier: Tier) -> f32 { if tier is .Narrow { 8.0 } else { 10.0 } }
+
+@derive(Copy)
+priv enum Shape { Words, Link { pad: f32 }, Filled { failed: bool }, Mark }
+
+priv struct Piece {
+    key: str
+    text: str = ""
+    help: str = ""
+    shape: Shape = .Words
+    icon: str = ""
+    font: ui.Font
+    ink: ui.Color
+    /// The most room its text may take, or 0.
+    most: f32 = 0.0
+    press: Option<NextOut> = .None
+}
+
+/// Pieces that belong together, `gap` apart.
+priv struct Group { key: str, gap: f32 = 8.0, chip: bool = false, pieces: Vec<Piece> }
+
+priv const CHIP: f32 = 7.0
+priv const MARK: f32 = 5.0
+
+priv fn Piece.wide(p: Piece, mut v: ui.View<NextIn>, t: kit.Theme) -> f32 {
+    let words = if p.text == "" { 0.0 } else { std.f32.ceil(v.measure_text(p.text, p.font)) }
+    if p.most > 0.0 { words = std.num.min(words, p.most) }
+    let icon = if p.icon == "" { 0.0 } else { t.icon(.Meta) * 1.2 + (if p.text == "" { 0.0 } else { MARK }) }
+    icon + words + (match p.shape { .Link { pad } => 2.0 * pad, .Filled { .. } => 20.0, _ => 0.0 })
+}
+
+priv fn wide_of(mut v: ui.View<NextIn>, parts: [Group], gap: f32, t: kit.Theme) -> f32 {
+    let all: f32 = 0.0
+    for part in parts {
+        all += part.gap * (part.pieces.len() - 1).to_f32() + (if part.chip { 2.0 * CHIP } else { 0.0 })
+        for p in part.pieces { all += p.wide(mut v, t) }
+    }
+    all + gap * (if parts.len() > 0 { parts.len() - 1 } else { 0 }).to_f32()
+}
+
+priv fn alone(move p: Piece) -> Group { Group { key: p.key.clone(), pieces: [move p] } }
+
+/// What needs someone.
+priv fn NextBar.lead(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
+    let (meta, medium, bold) = (t.font(.Meta), t.font_in(.Meta, ui.FACE_MEDIUM), t.font_in(.Meta, ui.FACE_SEMIBOLD))
+    let (text, dim) = (t.color(.Text), t.color(.TextDim))
+    let out: Vec<Group> = []
+    if b.waiting.len() > 0 {
+        let w = b.waiting[0]
+        let why = "${w.title}: ${if w.detail != "" { w.detail } else { w.headline }}"
+        let show: Option<NextOut> = .Some(.Show { card: w.card.clone() })
+        let first: Vec<Piece> = [Piece { key: "show", text: if w.asks && !w.failed { "Answer" } else { "Show" }, help: why, shape: .Filled { failed: w.failed }, font: bold, ink: text, press: move show }]
+        if !(tier is .Narrow) { first.push(Piece { key: "title", text: w.title.clone(), font: t.font_in(.Body, ui.FACE_SEMIBOLD), ink: text, most: t.scaled(if tier is .Full { 280.0 } else { 200.0 }) }) }
+        if tier is .Full { first.push(Piece { key: "headline", text: w.headline.clone(), font: meta, ink: dim }) }
+        out.push(Group { key: "first", pieces: move first })
+        let others = b.waiting.len() - 1
+        if others > 0 { out.push(alone(Piece { key: "more", text: "$others more", help: "The other cards that wait on you", shape: .Link { pad: 4.0 }, font: t.font(.Mono), ink: dim })) }
+    }
+    if b.inbox > 0 {
+        let help = "Decisions and actions the minion brought you. Opens the captain panel's Inbox tab."
+        out.push(alone(Piece { key: "inbox", text: if tier is .Narrow { "${b.inbox} inbox" } else { "${b.inbox} in the inbox" }, help, shape: .Link { pad: 0.0 }, font: medium, ink: text, press: .Some(.Inbox) }))
+    } else if b.waiting.len() == 0 { out.push(alone(Piece { key: "nothing", text: "Nothing needs you", font: meta, ink: dim })) }
+    if b.mission is .Some(m) && !(tier is .Narrow) {
+        let (green, mono, link) = (t.color(.Green), t.font(.Mono), Shape.Link { pad: 4.0 })
+        let pieces: Vec<Piece> = [
+            Piece { key: "mark", icon: "line.3.horizontal.decrease", shape: .Mark, font: meta, ink: green }
+            Piece { key: "name", text: "Mission: ${m.title}", font: bold, ink: green, most: t.scaled(220.0) }
+            Piece { key: "cards", text: kit.counted(m.cards, "card"), help: "Show this mission's cards", shape: link, font: mono, ink: green, press: .Some(.Cards { of: .Mission }) }
+        ]
+        if m.done > 0 { pieces.push(Piece { key: "done", text: "${m.done} done", help: "Show this mission's done cards", shape: link, font: mono, ink: green, press: .Some(.Cards { of: .MissionDone }) }) }
+        pieces.push(Piece { key: "clear", icon: "xmark", help: "Clear mission filter", shape: .Link { pad: 2.0 }, font: meta, ink: green, press: .Some(.ClearMission) })
+        out.push(Group { key: "mission", gap: 4.0, chip: true, pieces: move pieces })
+    }
+    out
+}
+
+/// How things stand, at the other end.
+priv fn NextBar.facts(b: NextBar, tier: Tier, t: kit.Theme) -> Vec<Group> {
+    let (mono, faint, full, link) = (t.font(.Mono), t.color(.TextFaint), tier is .Full, Shape.Link { pad: 4.0 })
+    let counts: Vec<Piece> = []
+    if b.working > 0 {
+        let help = if b.working == 1 { "Show the working card" } else { "Show the ${b.working} working cards" }
+        counts.push(Piece { key: "working", text: "${b.working} working", help, shape: link, font: mono, ink: faint, press: .Some(.Cards { of: .Working }) })
+        counts.push(Piece { key: "dot", text: "·", font: mono, ink: faint })
+    }
+    let help = if b.open == 0 { "Show cards on this board" } else if b.open == 1 { "Show the open card" } else { "Show the ${b.open} open cards" }
+    counts.push(Piece { key: "open", text: "${b.open} open", help, shape: link, font: mono, ink: faint, press: .Some(.Cards { of: .Open }) })
+    let out: Vec<Group> = [Group { key: "counts", gap: 2.0, pieces: move counts }]
+    if full && b.repo != "" { out.push(alone(Piece { key: "repo", text: b.repo.clone(), help: b.repo_help.clone(), font: mono, ink: faint })) }
+    match b.linear {
+        // However little room there is.
+        .Some(.Failed { error }) => out.push(alone(Piece { key: "linear", text: "Linear sync failed", help: error.clone(), font: t.font_in(.Mono, ui.FACE_SEMIBOLD), ink: t.color(.RedText) }))
+        .Some(.Quiet { text, help: more }) => if full { out.push(alone(Piece { key: "linear", text: text.clone(), help: more.clone(), font: mono, ink: faint })) }
+        .None => {}
+    }
+    if full {
+        for i in 0..b.canvases.len() {
+            let name = b.canvases[i]
+            out.push(alone(Piece { key: "canvas-$i", text: name.clone(), help: "Open the canvas $name", icon: "rectangle.on.rectangle", shape: .Link { pad: 0.0 }, font: t.font(.Meta), ink: t.color(.TextDim), press: .Some(.Canvas { ix: i }) }))
+        }
+    }
+    out
+}
+
+/// The two ends in the first tier that fits in `wide` points. Where not even the narrowest does, whole parts go, what matters least
+/// first; what the first card needs and a failed sync stay.
+priv fn NextBar.ends(b: NextBar, mut v: ui.View<NextIn>, wide: f32, t: kit.Theme) -> (Tier, Vec<Group>, Vec<Group>) {
+    for tier in [Tier.Full, Tier.Compact] {
+        let (lead, facts) = (b.lead(tier, t), b.facts(tier, t))
+        if fits(mut v, lead, facts, tier, wide, t) { return (tier, move lead, move facts) }
+    }
+    let (lead, facts) = (b.lead(.Narrow, t), b.facts(.Narrow, t))
+    // "3 working" is still there when "12 open" isn't.
+    if !fits(mut v, lead, facts, .Narrow, wide, t) { facts[0].pieces.truncate(1) }
+    for key in ["counts", "more", "inbox"] {
+        if fits(mut v, lead, facts, .Narrow, wide, t) { break }
+        if key != "inbox" || lead.len() > 1 { lead.retain { part => part.key != key } }
+        facts.retain { part => part.key != key }
+    }
+    (.Narrow, move lead, move facts)
+}
+
+/// The two ends need air between them.
+priv fn fits(mut v: ui.View<NextIn>, lead: [Group], facts: [Group], tier: Tier, wide: f32, t: kit.Theme) -> bool {
+    wide_of(mut v, lead, tier.gap(), t) + wide_of(mut v, facts, tier.gap(), t) + tier.gap() * 2.0 + 2.0 * PAD <= wide
+}
+
+/// The line, `wide` points wide. `key` is the last part of `b.at`.
+pub fn draw_next(mut v: ui.View<NextIn>, key: str, b: NextBar, wide: f32, t: kit.Theme) {
+    let (tier, lead, facts) = b.ends(mut v, wide, t)
+    let h = t.bar(.Telemetry)
+    v.stack(key, ui.Box { w: .Fill, h: kit.pt(h), style: v.style(ui.Style { bg: .Some(t.color(.Canvas)), clip_children: true }) }) { mut v =>
+        v.describe(0, "What needs you")
+        for (end, parts, side) in [("lead", lead, ui.Justify.Start), ("facts", facts, .End)] {
+            v.row(end, ui.Box { w: .Fill, h: .Fill, gap: tier.gap(), align: .Center, justify: side, pad: ui.Insets.xy(PAD, 0.0) }) { mut v => for part in parts { draw_part(mut v, part, t) } }
+        }
+        v.col("under", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            if b.syncing { kit.moving(mut v, "syncing", .Loading, .Text, .Fill, kit.pt(2.0)) }
+            kit.rule(mut v, "line", t)
+        }
+    }
+}
+
+priv fn draw_part(mut v: ui.View<NextIn>, part: Group, t: kit.Theme) {
+    let green = t.shade(.Green)
+    let look = if part.chip { v.style(ui.Style { bg: .Some(t.laid(green, 0.12)), border_w: 1.0, border: .Some(t.laid(green, 0.28)), radius: kit.RADIUS_SM }) } else { ui.StyleId.none() }
+    v.row(part.key, ui.Box { w: .Hug, gap: part.gap, align: .Center, pad: ui.Insets.xy(if part.chip { CHIP } else { 0.0 }, 0.0), style: look }) { mut v => for p in part.pieces { draw_piece(mut v, p, t) } }
+}
+
+priv fn draw_piece(mut v: ui.View<NextIn>, p: Piece, t: kit.Theme) {
+    let msg: NextIn = if p.press is .Some(what) { .Press { what: what.clone() } } else { .More { open: true } }
+    let words = v.style(ui.Style { font: p.font, color: .Some(p.ink) })
+    match p.shape {
+        .Mark => kit.symbol(mut v, p.key, p.icon, t.icon(.Meta), p.ink)
+        .Filled { failed } => kit.button(mut v, p.key, p.text, kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(if failed { .Red } else { .Amber })), tip: p.help.clone() }, t, move msg)
+        .Words => {
+            let wide = p.wide(mut v, t)
+            v.stack(p.key, ui.Box { w: if p.most > 0.0 { kit.pt(wide) } else { .Hug }, style: v.style(ui.Style { clip_children: p.most > 0.0 }) }) { mut v =>
+                v.text("words", p.text, words)
+                if p.help != "" { v.describe(0, p.help) }
+                kit.tip(mut v, p.help)
+            }
+        }
+        .Link { pad } => v.stack(p.key, ui.Box { w: .Hug }) { mut v =>
+            let clear = ui.Color.clear()
+            let room = if p.icon == "" { 0.0 } else { p.wide(mut v, t) - 2.0 * pad - (if p.text == "" { 0.0 } else { v.measure_text(p.text, p.font) }) }
+            let style = ui.Style {
+                font: if p.text == "" { ui.Font.sized(0.0, 0) } else { p.font }, color: .Some(p.ink), hover_color: .Some(t.color(.Text)), pad: ui.Insets { left: pad + room, right: pad }, text_trim: .Cap
+                bg: .Some(clear), hover_bg: .Some(t.wash(0.06)), pressed_bg: .Some(t.wash(0.1)), radius: kit.RADIUS_SM, focus_for: v.scope_id().child("press")
+            }
+            v.button_box("press", if p.text == "" { p.help } else { p.text }, .Hug, kit.pt(std.num.max(t.scaled(20.0), t.touch())), v.style(style), move msg)
+            v.describe(0, if p.text == "" { "" } else { p.help })
+            if p.icon != "" {
+                v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+                    v.decorative()
+                    kit.symbol(mut v, "icon", p.icon, t.icon(.Meta), p.ink)
+                }
+            }
+            kit.tip(mut v, p.help)
+        }
+    }
+}
+
+/// The list of the other cards that wait, over the window: the last thing drawn in it.
+pub fn draw_next_over(mut v: ui.View<NextIn>, key: str, b: NextBar, t: kit.Theme) {
+    let .Some(layer) = b.more else { return }
+    if layer.at.w == 0.0 || b.waiting.len() < 2 { return }
+    let wide = t.scaled(320.0)
+    kit.popover(mut v, key, "The other cards that wait on you", layer, wide, t, NextIn.More { open: false }) { mut v =>
+        v.col("rows", ui.Box { pad: ui.Insets.all(6.0) }) { mut v =>
+            for i in 1..std.num.min(b.waiting.len(), LISTED + 1) {
+                let w = b.waiting[i]
+                v.stack(w.card, ui.Box { w: .Fill }) { mut v =>
+                    hidden(mut v, "${w.title}: ${w.headline}", false, t, .Press { what: .Show { card: w.card.clone() } })
+                    v.col("face", ui.Box { w: .Fill, gap: 2.0, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+                        v.decorative()
+                        // One line, cut off where the room ends.
+                        kit.one_line(mut v, "title", w.title, t.strong(mut v, .Body, .Text))
+                        v.text("says", w.headline, t.words(mut v, .Meta, .TextDim))
+                    }
+                }
+            }
+            if b.waiting.len() > LISTED + 1 {
+                v.row("rest", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v => v.text("words", "And ${b.waiting.len() - LISTED - 1} more on the board", t.words(mut v, .Meta, .TextFaint)) }
+            }
+        }
+    }
+}

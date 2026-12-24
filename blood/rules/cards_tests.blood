@@ -1,0 +1,267 @@
+/// Cards: what each command does, and that a refusal changes nothing.
+namespace rules
+
+priv fn c(number: u64) -> base.Id<base.of.Card> { n<base.of.Card>(number) }
+
+test "a refused card command says why and changes nothing" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, GARDEN, 0, "Water")
+    let _ = with_card(mut w, 2, HOUSE, 0, "Paint")
+    let _ = with_synced(mut w, 3, ENG, 0, "Login")
+    let _ = with_synced(mut w, 4, ENG, 0, "Going")
+    w.cards[3].value.pending_archive = true
+    let reference: u64 = with_card(mut w, 5, GARDEN, 0, "Copy")
+    w.cards[reference].value.imported_from = .Some(a_link(3))
+    w.boards.push(json.keep(data.Board { created_at: NOW, id: n<base.of.Board>(9), name: "Empty", sort_order: json.Order {} }))
+    w.boards[4].value.due_today = .Some(json.keep(data.DueToday { day: "2026-03-05" }))
+    let nowhere: base.Id<base.of.Card> = c(99)
+    let drafts: Vec<data.CardDraft> = [
+        data.CardDraft { title: "Good", column: .None, local_only: false, edits: [] }
+        data.CardDraft { title: " \n", column: .None, local_only: false, edits: [] }
+    ]
+    let cases: Vec<(data.CardCommand, str)> = [
+        (.Delete { card: nowhere }, "That card no longer exists.")
+        (.Add { board: n<base.of.Board>(99), cards: [] }, "That board no longer exists.")
+        // One bad card, and none is added.
+        (.Add { board: n<base.of.Board>(GARDEN), cards: drafts.clone() }, "Give it a title.")
+        (.Add { board: n<base.of.Board>(HOUSE), cards: [data.CardDraft { title: "x", column: .Some(col(GARDEN, 0)), local_only: false, edits: [] }] }, "That column no longer exists.")
+        (.Add { board: n<base.of.Board>(9), cards: [data.CardDraft { title: "x", column: .None, local_only: false, edits: [] }] }, "That board has no columns yet. [Empty]")
+        (.Add { board: n<base.of.Board>(GARDEN), cards: [drafts[0].clone() for _ in 0..9] }, "That is too much at once. Do it in parts.")
+        (.Edit { card: c(1), edits: [.Notes("new"), .Title(" \n ")] }, "Give it a title.")
+        (.Edit { card: c(1), edits: [.Labels([]), .Mission(.Some(n<base.of.Mission>(7)))] }, "That mission no longer exists.")
+        (.Edit { card: c(1), edits: [.Priority(5)] }, "A priority is 0 for none, or 1 for urgent to 4 for low.")
+        (.Move { card: c(1), column: col(HOUSE, 0), before: .None }, "That column no longer exists.")
+        (.CreateTicket { card: c(1) }, "Only a local card on a Linear board can become a ticket.")
+        (.CreateTicket { card: c(3) }, "Only a local card on a Linear board can become a ticket.")
+        (.SetParent { card: c(3), parent: .None }, "That card syncs with Linear, so its parent is the issue's parent there: change it in Linear. [Login]")
+        (.SetParent { card: c(1), parent: .Some(c(2).text()) }, "The parent has to be on the same board.")
+        (.SetParent { card: c(1), parent: .Some(c(1).text()) }, "A card can't be under itself. [Water]")
+        (.MoveToBoard { card: c(4), board: n<base.of.Board>(OPS) }, "That card is being deleted.")
+        (.MoveToBoard { card: c(5), board: n<base.of.Board>(OPS) }, "Its issue already syncs on another board. [ENG-3, card \"Login\"]")
+        (.MoveToBoard { card: c(1), board: n<base.of.Board>(9) }, "That board has no columns yet. [Empty]")
+        (.MoveToBoard { card: c(1), board: n<base.of.Board>(AWAY) }, "The board of a day gets its cards from that day, so none is moved there.")
+    ]
+    for (command, why) in cases { assert does(mut w, command) == why }
+}
+
+test "several things done to one card are done all, in their order, or none" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, GARDEN, 0, "Water")
+    let _ = with_card(mut w, 2, GARDEN, 0, "Weed")
+    let (notes, move_on): (data.CardCommand, data.CardCommand) = (.Edit { card: c(1), edits: [.Notes("Deep")] }, .Move { card: c(1), column: col(GARDEN, 1), before: .None })
+    assert does(mut w, .Together([notes.clone(), move_on.clone(), .SetParent { card: c(1), parent: .Some(c(2).text()) }])) == ""
+    let card: view data.Card = w.cards[0].value
+    assert card.notes == "Deep" && card.column_id == col(GARDEN, 1) && card.parent_card_id == .Some(c(2))
+    let one_card: str = "A command that does several things does them to one card."
+    // The first part would go through each time, and nothing of it stays.
+    let again: data.CardCommand = .Edit { card: c(1), edits: [.Notes("Again")] }
+    let cases: Vec<(Vec<data.CardCommand>, str)> = [
+        ([], "That changes nothing."), ([again.clone(), .Edit { card: c(1), edits: [.Title(" ")] }], "Give it a title.")
+        ([again.clone(), .Edit { card: c(2), edits: [.Notes("x")] }], one_card.clone()), ([again.clone(), .Together([move_on])], one_card.clone())
+        ([again.clone(), .MarkRead { card: .None }], one_card.clone()), ([again.clone(), .ImportIssue { board: n<base.of.Board>(ENG), issue: "ENG-1", column: .None }], one_card)
+        ([again, .Delete { card: c(1) }, notes], "That card no longer exists.")
+    ]
+    for (all, why) in cases {
+        let before: data.Workspace = w.clone()
+        assert does(mut w, .Together(all.clone())) == why && w == before
+    }
+}
+
+test "cards are added at the bottom, in the usual column when none is named" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, GARDEN, 0, "Water")
+    let drafts: Vec<data.CardDraft> = [
+        data.CardDraft { title: "  Sow\nseeds ", column: .None, local_only: true, edits: [.Notes("Why"), .Priority(2), .Due(.Some(NOW)), .Labels(["bug"])] }
+        data.CardDraft { title: "Rake", column: .Some(col(GARDEN, 0)), local_only: false, edits: [] }
+        data.CardDraft { title: "Dig", column: .Some(col(GARDEN, 1)), local_only: false, edits: [] }
+    ]
+    assert does(mut w, .Add { board: n<base.of.Board>(GARDEN), cards: drafts }) == ""
+    assert titles(w, GARDEN, 0) == "Water,Sow seeds,Rake" && titles(w, GARDEN, 1) == "Dig"
+    let sown: view data.Card = w.cards[1].value
+    assert sown.notes == "Why" && sown.priority == 2 && sown.due_date == .Some(NOW) && sown.labels == ["bug"]
+    let at: base.Moment = now().seen.at
+    assert sown.created_at == at && !sown.dirty
+    assert sown.local_only.is_none()
+}
+
+test "a card gets the id its draft has, unless another card has it" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, HOUSE, 0, "Water")
+    let draft: data.CardDraft = data.CardDraft { title: "Sow", column: .None, local_only: false, edits: [], id: .Some(c(7)) }
+    let taken: data.CardDraft = data.CardDraft { title: "Rake", column: .None, local_only: false, edits: [], id: .Some(c(1)) }
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    assert does(mut w, .Add { board: garden, cards: [taken] }) == "That card is there already. [Rake]"
+    assert does(mut w, .Add { board: garden, cards: [draft.clone(), draft.clone()] }) == "That card is there already. [Sow]"
+    assert does(mut w, .Add { board: garden, cards: [draft.clone()] }) == "" && w.cards[1].value.id == c(7)
+    assert does(mut w, .Add { board: garden, cards: [draft] }) == "That card is there already. [Sow]" && w.cards.len() == 2
+}
+
+test "only what syncs is waiting for Linear, and only for what Linear has" {
+    let w: data.Workspace = world()
+    let board: base.Id<base.of.Board> = n<base.of.Board>(ENG)
+    let synced: data.CardDraft = data.CardDraft { title: "Synced", column: .None, local_only: false, edits: [] }
+    let local: data.CardDraft = data.CardDraft { title: "Local", column: .None, local_only: true, edits: [] }
+    assert does(mut w, .Add { board, cards: [synced, local] }) == ""
+    assert w.cards[0].value.dirty && !w.cards[1].value.dirty && w.cards[1].value.local_only == .Some(true)
+    let mission: base.Id<base.of.Mission> = n<base.of.Mission>(7)
+    w.missions.insert(board.text(), [json.keep(data.Mission { goal: "Offline", id: mission, title: "Offline" })])
+    // The edit, and whether Linear hears of it.
+    let cases: Vec<(data.CardEdit, bool)> = [
+        (.Title("Synced"), false), (.Title("Renamed"), true), (.Notes("More"), true), (.Priority(1), true), (.Due(.Some(NOW)), true)
+        (.Labels(["bug"]), false), (.T3(.None), false), (.Rex(.None), false), (.Mission(.Some(mission)), false)
+        (.TitleFollowsThread(true), false), (.PrLabels(.Some(["x"])), false)
+    ]
+    for (edit, is_pushed) in cases {
+        for i in 0..2 {
+            w.cards[i].value.dirty = false
+            w.cards[i].value.updated_at = NOW
+            w.cards[i].value.title = "Synced"
+            assert does(mut w, .Edit { card: w.cards[i].value.id, edits: [edit.clone()] }) == ""
+            assert w.cards[i].value.dirty == (is_pushed && i == 0)
+            assert (w.cards[i].value.updated_at != NOW) == is_pushed
+        }
+    }
+    assert w.cards[0].value.mission_id == .Some(mission) && w.cards[0].value.title_follows_thread == .Some(true)
+    // A local card becomes a ticket, and no edit makes it local again.
+    assert does(mut w, .CreateTicket { card: w.cards[1].value.id }) == ""
+    assert does(mut w, .Edit { card: w.cards[1].value.id, edits: [.Priority(3)] }) == ""
+    assert w.cards[1].value.dirty && w.cards[1].value.local_only.is_none()
+}
+
+test "notes from a tool are no command to the agent" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+    w.cards[i].value.allow_slash_passthrough = .Some(true)
+    let same: data.CardCommand = .Edit { card: c(1), edits: [.Notes("/review it all")] }
+    assert does(mut w, same) == "" && w.cards[i].value.allow_slash_passthrough == .Some(true)
+    assert run(mut w, .Card(same), .Agent) == "" && w.cards[i].value.allow_slash_passthrough.is_none()
+}
+
+test "a card's own pull request labels replace the board's, and an edit keeps keys it doesn't know" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+    w.cards[i].value.pr_labels = ["old"]
+    let place: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-1" }, project_title: "Garden", workspace_root: "/work/garden" }
+    w.cards[i].value.t3 = .Some(json.Kept<data.T3Workspace> { value: place.clone(), extras: [json.Extra { key: "new", raw: "1" }] })
+    w.cards[i].extras.push(json.Extra { key: "later", raw: "true" })
+    place.base_branch = "next"
+    assert does(mut w, .Edit { card: c(1), edits: [.T3(.Some(place)), .PrLabels(.Some(["bug", "Bug", " x , y"]))] }) == ""
+    assert w.cards[i].value.pr_label_override == .Some(["bug", "x", "y"]) && w.cards[i].value.pr_labels.is_empty()
+    let written: str = std.json.encode<json.Kept<data.Card>>(w.cards[i])
+    assert written.contains("\"later\":true") && written.contains("\"baseBranch\":\"next\"") && written.contains("\"new\":1")
+    assert does(mut w, .Edit { card: c(1), edits: [.PrLabels(.Some([]))] }) == "" && w.cards[i].value.pr_label_override == .Some([])
+    assert does(mut w, .Edit { card: c(1), edits: [.PrLabels(.None)] }) == "" && w.cards[i].value.pr_label_override.is_none()
+}
+
+test "a deleted card is gone at once, unless Linear has to hear of it" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, ENG, 0, "Local")
+    let _ = with_synced(mut w, 2, ENG, 0, "Synced")
+    w.boards[2].value.due_today = .Some(json.keep(data.DueToday { day: "2026-03-01" }))
+    assert does(mut w, .Delete { card: c(1) }) == "" && w.cards.len() == 1
+    assert does(mut w, .Delete { card: c(2) }) == "" && does(mut w, .Delete { card: c(2) }) == ""
+    assert w.cards[0].value.pending_archive && titles(w, ENG, 0) == ""
+    let .Some(day) = w.boards[2].value.due_today.clone() else { assert false; return }
+    assert day.value.dismissed_issues == [base.TextId<base.of.LinearIssue> { text: "i-2" }]
+}
+
+test "a deleted card waits for the issue that a sync is having made for it" {
+    let w: data.Workspace = world()
+    let note: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
+    for number in 1..=3 {
+        let i: u64 = with_card(mut w, number, if number == 3 { GARDEN } else { ENG }, 0, "card $number")
+        w.cards[i].value.local_only = .None
+    }
+    for number in [1u64, 3] { note.insert("${data.issue_note(c(number))}5:x", json.keep(data.AgreedIssue { title: "t" })) }
+    w.linear_sync.insert(n<base.of.Board>(ENG).text(), note)
+    // One without a note goes at once, and so does one on a board of the user's own.
+    for number in 1..=3 { assert does(mut w, .Delete { card: c(number) }) == "" }
+    assert w.cards.len() == 1 && w.cards[0].value.id == c(1) && w.cards[0].value.pending_archive
+}
+
+test "a card's parent is a card on its board or an issue, never itself" {
+    let w: data.Workspace = world()
+    for number in 1..=3 { let _ = with_card(mut w, number, GARDEN, 0, "card $number") }
+    assert does(mut w, .SetParent { card: c(2), parent: .Some(c(1).text()) }) == ""
+    assert does(mut w, .SetParent { card: c(3), parent: .Some(c(2).text()) }) == ""
+    assert does(mut w, .SetParent { card: c(1), parent: .Some(c(3).text()) }) == "A card can't be under itself. [card 1]"
+    // By its issue, in either case, it is the same parent.
+    w.cards[2].value.imported_from = .Some(a_link(3))
+    assert does(mut w, .SetParent { card: c(1), parent: .Some(" eng-3 ") }) == "A card can't be under itself. [card 1]"
+    assert does(mut w, .SetParent { card: c(3), parent: .Some(" pla-1 ") }) == ""
+    assert w.cards[2].value.parent_card_id.is_none() && w.cards[2].value.parent_identifier == .Some("PLA-1")
+    assert does(mut w, .SetParent { card: c(3), parent: .None }) == "" && w.cards[2].value.parent_identifier.is_none()
+    // A ring that an older build left in the file ends all the same.
+    w.cards[0].value.parent_card_id = .Some(c(2))
+    assert does(mut w, .SetParent { card: c(3), parent: .Some(c(1).text()) }) == ""
+}
+
+test "taking a card from the coordinators drops what they watch for it" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 1, "Water")
+    let agent: data.Agent = an_agent("t-1", .Running)
+    agent.nudge = .Some(json.keep(data.Reminder { count: 1, last_at: NOW, since: NOW }))
+    agent.pull_requests = [json.keep(data.PullRequest { number: 1, url: "https://github.com/acme/garden/pull/1/files" })]
+    w.cards[i].value.agent = .Some(json.keep(agent))
+    let watched: Vec<(u64, Option<base.Id<base.of.Card>>)> = [(1, .None), (2, .Some(c(1))), (3, .None), (11, .None)]
+    for (number, card_id) in watched {
+        let watch: data.PrWatch = data.PrWatch { card_id, number, since: NOW, thread_id: base.TextId<base.of.Thread> { text: "cap" }, url: "https://github.com/acme/garden/pull/$number" }
+        w.boards[0].value.watched_prs.push(json.keep(watch))
+    }
+    assert does(mut w, .SetHandsOff { card: c(1), on: true }) == "" && w.cards[i].value.hands_off == .Some(true)
+    assert [p.value.number for p in w.boards[0].value.watched_prs] == [3, 11]
+    let .Some(left) = w.cards[i].value.agent.clone() else { assert false; return }
+    assert left.value.nudge.is_none()
+    assert does(mut w, .SetHandsOff { card: c(1), on: false }) == "" && w.cards[i].value.hands_off.is_none()
+}
+
+test "a turn is dismissed and taken back, and a finish is read" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 1, "Water")
+    assert does(mut w, .DismissTurn { card: c(1), dismissed: true }) == "" && w.cards[i].value.agent.is_none()
+    w.cards[i].value.agent = .Some(json.keep(an_agent("t-1", .Completed)))
+    for (dismissed, wanted) in [(true, Option<bool>.Some(true)), (false, .None)] {
+        assert does(mut w, .DismissTurn { card: c(1), dismissed }) == ""
+        let .Some(agent) = w.cards[i].value.agent.clone() else { assert false; return }
+        assert agent.value.turn_dismissed == wanted
+    }
+    assert does(mut w, .MarkRead { card: .Some(c(1)) }) == ""
+    let .Some(agent) = w.cards[i].value.agent.clone() else { assert false; return }
+    assert agent.value.finish_acked_at == .Some(now().seen.at)
+}
+
+test "the user allows a repository's commands on each board: a card's own place never has the yes, whoever sets it" {
+    let yes: data.RexWorkspace = data.RexWorkspace { approve_clove_steps: .Some(true), auto_remove_clean_worktree: .Some(true), base_branch: "lid", ..a_rex_folder("shed", false) }
+    let place: data.CardEdit = .Rex(.Some(yes.clone()))
+    let settings: data.Settings = data.Settings {}
+    settings.rex.value.enabled = true
+    // A new session, a new card and an edit, on a board that has the yes and keeps it.
+    for way in 0..3 {
+        let w: data.Workspace = world()
+        w.boards[0].value.rex = .Some(json.keep(yes.clone()))
+        let i: u64 = if way == 2 { with_card(mut w, 1, GARDEN, 0, "Water") } else { 0 }
+        let asks: data.Command = if way == 0 { a_task([place.clone()], .Some(.Rex), .None) }
+            else if way == 1 { .Card(.Add { board: n<base.of.Board>(GARDEN), cards: [data.CardDraft { title: "New", column: .None, local_only: false, edits: [place.clone()] }] }) }
+            else { .Card(.Edit { card: c(1), edits: [place.clone()] }) }
+        let _ = with_issues(mut w, asks, saw([]), settings)?
+        let (.Some(at), .Some(own)) = (w.cards[i].value.rex.clone(), w.boards[0].value.rex.clone()) else { assert false; return }
+        assert w.cards.len() == 1 && at.value == yes.for_another_board() && at.value.approve_clove_steps.is_none() && own.value == yes
+    }
+    // A card that has it from before loses it when its place is set the next time.
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+    w.cards[i].value.rex = .Some(json.Kept<data.RexWorkspace> { value: yes.clone(), extras: [json.Extra { key: "later", raw: "1" }] })
+    assert does(mut w, .Edit { card: c(1), edits: [place] }) == ""
+    let .Some(at) = w.cards[i].value.rex.clone() else { assert false; return }
+    assert at.value == yes.for_another_board() && at.extras.len() == 1
+    assert does(mut w, .Edit { card: c(1), edits: [.Rex(.None)] }) == "" && w.cards[i].value.rex.is_none()
+}
+
+test "a card that is made a ticket twice, before anything is known of the first, is one ticket to be" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, ENG, 0, "Water")
+    w.cards[i].value.local_only = .Some(true)
+    assert does(mut w, .CreateTicket { card: c(1) }) == "" && w.cards[i].value.local_only.is_none() && w.cards[i].value.dirty
+    let after: data.Workspace = w.clone()
+    assert does(mut w, .CreateTicket { card: c(1) }) == "Only a local card on a Linear board can become a ticket." && w == after
+}

@@ -1,0 +1,564 @@
+/// On a real disk, in temporary folders with made-up boards.
+namespace store
+
+/// With an unknown key `new` in objects of every depth, also inside a map.
+const FILE: str = r#"{"boards":[{"columns":[{"hidden":false,"id":"00000000-0000-4000-8000-0000000000C1","name":"Todo","new":1,"role":"todo"}],"createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000B1","name":"Garden","new":{"deep":[1,{"a":null}]},"sortOrder":1.0,"symbol":"leaf"}],"cards":[],"linearSync":{"00000000-0000-4000-8000-0000000000B1":{"i-1":{"description":"","new":2,"priority":0,"title":"Water"}}},"minor":7,"new":"Ü\u001b","schema":3}"#
+
+const CARD: str = r#"{"boardID":"00000000-0000-4000-8000-0000000000B1","columnID":"00000000-0000-4000-8000-0000000000C1","createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000A1","new":1,"sortOrder":1.0,"title":"","updatedAt":"2026-03-01T09:00:00Z"}"#
+
+fn now() -> base.Moment { base.Moment { ms: 1_772_400_000_000 } }
+
+/// A folder's names and content, to see that nothing at all changed.
+fn all_of(path: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<(str, str)> = []
+    for entry in std.sys.Fs.list(path)? {
+        let inner = "$path/${entry.name}"
+        if entry.kind is .Dir { out.push((entry.name.clone(), "a folder")); for (name, text) in all_of(inner)? { out.push(("${entry.name}/$name", text.clone())) } }
+        else { out.push((entry.name.clone(), std.text.from_utf8_lossy(std.sys.Fs.read(inner)?))) }
+    }
+    out
+}
+
+fn left_in(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } { [name.clone() for (name, _) in all_of(path)?] }
+
+fn case_of(found: data.Opened) -> str {
+    match found { .New => "new", .Boards(_) => "boards", .Missing => "missing", .OldSwift => "old swift", .Unreadable { .. } => "unreadable" }
+}
+
+/// Opens as the engine does, and says which case it was; `busy` or `lock` when it didn't get that far.
+fn opened(place: Place) -> str needs { std.sys.Fs, files.Notes } {
+    let held = Held.take(place, .Engine) catch { NotHeld.Busy { .. } => return "busy", NotHeld.Lock { .. } => return "lock", NotHeld.Away { .. } => return "away", NotHeld.Boards(found) => return case_of(found) }
+    let found = held.open()
+    held.release()
+    case_of(found)
+}
+
+/// Why the boards were refused, as the user reads it.
+fn refusal(place: Place) -> str needs { std.sys.Fs, files.Notes } {
+    let held = Held.take(place, .Engine) catch { e => return e.refusal(place).why }
+    let found = held.open()
+    held.release()
+    if found.refusal(place.path()) is .Some(r) { "${r.why} ${r.quoted}" } else { "" }
+}
+
+fn why(saved: Result<(), NotSaved>) -> str { if saved is .Err(e) { e.text() } else { "saved" } }
+
+/// Takes and opens the folder and saves what `change` makes of the boards there.
+fn edit(place: Place, change: (mut data.Workspace) -> ()) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotHeld, NotSaved } {
+    let held = Held.take(place, .Engine)?
+    defer held.release()
+    let boards = match held.open() { .Boards(boards) => boards.clone(), _ => json.keep(data.Workspace {}) }
+    change(mut boards.value)
+    held.save(boards)?
+}
+
+test "opening a folder: each of the five cases, and only a new user's folder is made" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // What lies in the folder, whether the sign lies beside it, and what that is.
+        let nothing: Vec<str> = []
+        let i: u64 = 0
+        for (has_folder, files, has_sign, wanted) in [
+            (false, nothing.clone(), false, "new"), (true, nothing.clone(), false, "new"), (true, ["store.lock", "ui-state.json", ".workspace.json.0a.clawban-tmp"], false, "new")
+            (true, ["workspace.json"], false, "boards"), (true, ["store.json", "workspace.json"], false, "boards"), (true, ["workspace.json"], true, "boards")
+            (false, nothing.clone(), true, "missing"), (true, nothing.clone(), true, "missing"), (true, ["store.json"], true, "missing")
+            (true, ["settings.json"], false, "missing"), (true, ["workspace.backup.json"], false, "missing"), (true, ["canvases/a.html"], false, "missing")
+            (true, ["swift-backup-1/store.json"], false, "missing"), (true, ["older-clawban-1/settings.json"], false, "missing"), (true, ["older-clawban-1/icons/a.png", "ui-state.json"], false, "missing"), (true, ["store.json", "workspace.unreadable-1.json"], false, "missing")
+            (true, [".workspace.backup.json.icloud"], false, "away"), (true, [".settings.json.icloud"], false, "away"), (true, [".workspace.json.icloud"], false, "away")
+            (true, ["store.json"], false, "old swift"), (true, ["store.json", "canvases/a.html"], false, "old swift")
+        ] {
+            i += 1
+            let place = Place.new(dir.join("data$i")?)?
+            if has_folder { std.sys.Fs.make_dir_all(place.path())? }
+            for file in files {
+                let path = "${place.path()}/$file"
+                std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+                std.sys.write_text(path, FILE)?
+            }
+            if has_sign { std.sys.write_text("${place.path()}.had-boards", "")? }
+            let before = if has_folder { all_of(place.path())? } else { [] }
+            let found = opened(place)
+            if found != wanted { dbg("$files, $has_sign") }
+            assert found == wanted
+            if wanted != "new" && wanted != "boards" {
+                assert std.sys.Fs.exists(place.path())? == has_folder
+                if has_folder { assert all_of(place.path())? == before }
+            } else { assert std.sys.Fs.exists("${place.path()}.had-boards")? == (wanted == "boards") }
+        }
+    }
+}
+
+test "every file and folder of an older Clawban tells of it, but how its window was left" {
+    for name in OLDER { assert (tells(name) == .Nothing) == (name == "ui-state.json") }
+    for (name, _) in OLDER_IN { assert tells(name) != .Nothing }
+    assert tells("${COPIES}2026-03-01") == .Likely
+}
+
+test "only the old Swift data: the folder stays as it was, byte for byte, and Clawban says what to do" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all("${place.path()}/canvases")?
+        std.sys.write_text("${place.path()}/store.json", r#"{"version":1,"boards":[{"name":"Garden"}]}"#)?
+        std.sys.write_text("${place.path()}/canvases/a.html", "<p>")?
+        let before = all_of(dir.path())?
+        for who in [Who.App, .Engine] {
+            let e = Held.take(place, who) catch { e => { assert e.refusal(place).why == "Your boards are from an older Clawban. Open Clawban 0.1.515 or newer once, then open this one again."; continue } }
+            e.release()
+            assert false
+        }
+        assert all_of(dir.path())? == before
+    }
+}
+
+test "what can't be read is refused, never quoted and never written over" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        let path = "${place.path()}/workspace.json"
+        let unreadable = "Your boards can't be read, and Clawban wrote nothing. ${place.path()}: workspace.json: "
+        for (broken, says) in [
+            ("", "line 1"), ("{ not json", "line 1"), ("[]", "it isn't a JSON object"), (FILE[0..400], "line 1")
+            (r#"{"boards":[],"cards":[]}"#, "the file doesn't say which schema it has"), (r#"{"schema":4,"boards":"whatever comes next"}"#, "a newer Clawban saved it (schema 4)")
+            (r#"{"schema":3,"cards":[]}"#, "it has no list of boards"), (r#"{"schema":3,"boards":[],"cards":null}"#, "it has no list of cards")
+            // Deep inside, a wrong type, a word nobody knows, half a surrogate pair, and a key twice, in a record and in a map.
+            (FILE.replace("\"priority\":0", "\"priority\":\"tulip\""), "line 1"), (FILE.replace("\"role\":\"todo\"", "\"role\":\"tulip\""), "line 1")
+            (FILE.replace("\"schema\":3", "\"origin\":\"tulip\",\"schema\":3"), "line 1"), (FILE.replace("\"linearSync\":{", "\"linearSync\":7,\"other\":{"), "line 1")
+            (FILE.replace("Garden", "\\ud83e tulip"), "line 1"), (FILE.replace("\"deep\"", "\"\\udd9e\""), "line 1")
+            (FILE.replace("\"new\":1", "\"new\":1,\"new\":2"), "a key stands twice in one object"), (FILE.replace("{\"i-1\":", "{\"i-1\":{\"title\":\"a\"},\"i-1\":"), "a key stands twice in one object")
+        ] {
+            assert broken != FILE
+            std.sys.write_text(path, broken)?
+            let said = refusal(place)
+            if !said.starts_with("$unreadable$says") { dbg(said.clone()) }
+            assert said.starts_with("$unreadable$says") && !said.contains("tulip")
+            let held = Held.take(place, .Engine)?
+            assert why(try held.save(json.keep(data.Workspace {}))) == "Nothing is saved, because the boards aren't open."
+            assert case_of(held.open()) == "unreadable"
+            assert why(try held.save(json.keep(data.Workspace {}))) == "Nothing is saved, because the boards aren't open."
+            held.release()
+            assert std.sys.Fs.read_text(path)? == broken && left_in(place.path())? == ["store.lock", "workspace.json"]
+        }
+        // A byte that isn't UTF-8, in a board's name, a key and a value this build doesn't know, and a string cut within a letter.
+        for (text, byte) in [(FILE.replace("Garden", "tulip~"), 255u8), (FILE.replace("\"deep\"", "\"tulip~\""), 255), (FILE.replace("Ü", "tulip~"), 195)] {
+            let bytes = std.bytes.of_str(text)
+            bytes[std.bytes.find_byte(bytes, 0, bytes.len(), '~')] = byte
+            std.sys.Fs.write(path, bytes)?
+            let said = refusal(place)
+            assert said.starts_with("${unreadable}line 1") && !said.contains("tulip") && !said.contains("\u{fffd}")
+            let held = Held.take(place, .Engine)?
+            assert case_of(held.open()) == "unreadable" && (try held.save(json.keep(data.Workspace {}))).is_err()
+            held.release()
+            assert std.sys.Fs.read(path)? == bytes && left_in(place.path())? == ["store.lock", "workspace.json"]
+        }
+        // An older one gets the words of the old Swift data.
+        for old in [r#"{"schema":2,"boards":[],"cards":[]}"#, r#"{"version":1}"#] {
+            std.sys.write_text(path, old)?
+            assert refusal(place).starts_with("Your boards are from an older Clawban.") && std.sys.Fs.read_text(path)? == old
+        }
+        // A link, and a file that may not be read.
+        std.sys.Fs.rename(path, dir.join("outside")?)?
+        std.sys.Fs.symlink(dir.join("outside")?, path)?
+        assert opened(place) == "unreadable"
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0)?)?
+        assert refusal(place).contains("workspace.json can't be read: macOS doesn't allow it.")
+    }
+}
+
+test "unknown keys at every level come back byte for byte, and a deleted board takes its own along" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        let path = "${place.path()}/workspace.json"
+        let first = std.json.format_pretty(FILE.replace("\"minor\":7,", "\"minor\":7,\"missions\":{},").replace("\"schema\":3", "\"schema\":3,\"sections\":[]"))?
+        std.sys.write_text(path, first)?
+        for _ in 0..3u64 { edit(place) { mut _w => {} }? }
+        assert std.sys.Fs.read_text(path)? == first
+
+        edit(place) { mut w => w.boards[0].value.name = "Next" }?
+        assert std.sys.Fs.read_text(path)? == first.replace("Garden", "Next")
+        edit(place) { mut w => { w.boards.push(w.boards[0].clone()); w.boards[1].extras = [json.Extra { key: "new", raw: "\"the other's\"" }] } }?
+        edit(place) { mut w => { w.boards = [w.boards[1].clone()]; w.origin = .Some(.ImportedFromReal) } }?
+        let left = std.sys.Fs.read_text(path)?
+        assert !left.contains("deep") && left.contains("\"new\": \"the other's\"") && left.contains("\"i-1\"") && left.contains("\"origin\": \"importedFromReal\"")
+        edit(place) { mut w => { assert w.origin == .Some(.ImportedFromReal) } }?
+    }
+}
+
+test "a key that this build has learnt since is written once, and its own value wins" {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        std.sys.Fs.make_dir_all("/home/data")?
+        std.sys.write_text("/home/data/workspace.json", FILE)?
+        let held = Held.take(Place.new("/home/data")?, .Engine)?
+        defer held.release()
+        let .Boards(boards) = held.open() else { assert false; return }
+        boards.value.boards[0].value.name = "Next"
+        boards.value.boards[0].extras.push(json.Extra { key: "name", raw: "\"Old\"" })
+        boards.extras.push(json.Extra { key: "boards", raw: "[]" })
+        held.save(boards)?
+        let text = std.sys.Fs.read_text("/home/data/workspace.json")?
+        assert text.split("\"boards\":").len() == 2 && !text.contains("Old") && text.contains("\"name\": \"Next\"") && text.contains("deep")
+        // The strict reader takes it.
+        assert case_of(held.open()) == "boards"
+    }
+}
+
+test "any text, number and date comes back as it was" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        let place = Place.new("/home/data")?
+        let texts = ["", "👩🏽‍💻 e\u{301} é ﷽ \u{202e}rtl\u{202c}", "\0\u{1}\u{1f}\u{7f}\u{85}\u{2028}\u{fffd}\u{10ffff}", "\"quoted\" \\back\\ /slash/ \\ud800 $$dollar", "\r\n\t"]
+        let boards = json.keep(data.Workspace {})
+        for i in 0..5u64 {
+            let place_in_order = ((seed * 7919 + i * 104_729) % 8000).to_f64() / 4.0 - 1000.0
+            let board = std.json.decode<json.Kept<data.Board>>(FILE[FILE.find("{\"columns")?..FILE.find("],\"cards\"")?])?
+            board.value.name = "${texts[(seed + i) % 5]}${texts[i]}"
+            board.value.sort_order = json.Order { value: place_in_order }
+            board.value.created_at = base.Moment { ms: (seed * 100_003 + i).to_i64() * 86_399_999 }
+            boards.value.boards.push(board)
+            let card = std.json.decode<json.Kept<data.Card>>(CARD)?
+            card.value.title = "${texts[i]}${texts[(seed + i) % 5]}"
+            card.value.due_date = .Some(base.Moment { ms: (seed * 700_001 + i).to_i64() * 86_399_999 / 100 })
+            card.value.sort_order = json.Order { value: 0.0 - place_in_order }
+            boards.value.cards.push(card)
+        }
+        let held = Held.take(place, .Engine)?
+        defer held.release()
+        assert case_of(held.open()) == "new"
+        held.save(boards)?
+        let .Boards(again) = held.open() else { assert false; return }
+        // The spaces inside an unknown value are the file's.
+        let (was, is) = (std.json.encode<json.Kept<data.Workspace>>(boards), std.json.encode<json.Kept<data.Workspace>>(again))
+        assert std.json.format_pretty(is)? == std.json.format_pretty(was)?
+    }
+}
+
+test "the backup holds the boards from before the first save, and stays for a day" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        edit(place) { mut w => w.minor = 1 }?
+        // A new user had nothing to keep.
+        // `NoNotes` is a disk that takes none, so the hash lies beside the boards.
+        assert left_in(place.path())? == ["store.lock", "workspace.json", "workspace.saved"]
+        assert std.sys.Fs.exists("${place.path()}.had-boards")?
+        let first = std.sys.Fs.read_text("${place.path()}/workspace.json")?
+        for n in 2..5u32 { edit(place) { mut w => w.minor = n }? }
+        assert std.sys.Fs.read_text("${place.path()}/workspace.backup.json")? == first
+        // Something else in its place doesn't keep the boards from being saved.
+        std.sys.Fs.remove("${place.path()}/workspace.backup.json")?
+        std.sys.Fs.make_dir_all("${place.path()}/workspace.backup.json/inside")?
+        edit(place) { mut w => w.minor = 9 }?
+        assert std.sys.Fs.read_text("${place.path()}/workspace.json")?.contains("\"minor\": 9")
+    }
+}
+
+test "a backup that iCloud takes away before the first save gets no other in its place, and the boards are saved" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move is_away)
+    provide { std.sys.Host, files.InCloud("/workspace.backup.json", is_away) } {
+        // Its name is there and nothing in it, or another name is there in its place.
+        for is_renamed in [false, true] {
+            let dir = std.r#test.TempDir.with_prefix("store")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            std.sys.Fs.make_dir_all(place.path())?
+            let (backup, placeholder) = ("${place.path()}/workspace.backup.json", "${place.path()}/.workspace.backup.json.icloud")
+            std.sys.write_text("${place.path()}/workspace.json", FILE)?
+            std.sys.write_text(backup, "the good one")?
+            std.sys.Fs.set_times(backup, .Omit, .At(std.time.Timestamp { ns: 1_000_000_000 }))?
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            assert case_of(held.open()) == "boards"
+            if is_renamed { std.sys.Fs.rename(backup, placeholder)? } else { Shared.with_mutex(is_away) { mut a => a = true } }
+            for _ in 0..2u64 { held.save(json.keep(data.Workspace {}))? }
+            assert std.sys.Fs.read_text(if is_renamed { placeholder } else { backup })? == "the good one" && std.sys.Fs.exists(backup)? != is_renamed
+            assert std.sys.Fs.read_text("${place.path()}/workspace.json")? != FILE
+            Shared.with_mutex(is_away) { mut a => a = false }
+        }
+    }
+}
+
+test "a file that was spoiled after it was opened never takes the backup's place, and is kept, as are boards that somebody else changed" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let changed_boards = FILE.replace("Garden", "Elsewhere")
+        // Whether the backup is so old that this run replaces it, and what the copy beside it is called.
+        for (name, now, backup, is_old, copy) in [("spoiled", "{ not json", FILE, true, "workspace.unreadable-"), ("changed", changed_boards.clone(), changed_boards.clone(), true, ""), ("changed-today", changed_boards, FILE, false, "workspace.changed-"), ("same", FILE, FILE, false, "")] {
+            let place = Place.new(dir.join(name)?)?
+            let folder = place.path()
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.write_text("$folder/workspace.json", FILE)?
+            std.sys.write_text("$folder/workspace.backup.json", FILE)?
+            if is_old { std.sys.Fs.set_times("$folder/workspace.backup.json", .Omit, .At(std.time.Timestamp { ns: 1_000_000_000 }))? }
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            assert case_of(held.open()) == "boards"
+            std.sys.write_text("$folder/workspace.json", now)?
+            held.save(json.keep(data.Workspace {}))?
+            assert std.sys.Fs.read_text("$folder/workspace.backup.json")? == backup && case_of(held.open()) == "boards"
+            let kept = [n.clone() for n in left_in(folder)? if n.starts_with("workspace.unreadable-") || n.starts_with("workspace.changed-")]
+            assert kept.len() == (if copy.is_empty() { 0 } else { 1 })
+            if !copy.is_empty() { assert kept[0].starts_with(copy) && std.sys.Fs.read_text("$folder/${kept[0]}")? == now }
+        }
+    }
+}
+
+test "one engine and one app at a time, and the refused one learns who it is" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        if true {
+            let engine = Held.take(place, .Engine)?
+            defer engine.release()
+            let app = Held.take(place, .App)?
+            defer app.release()
+            for who in [Who.Engine, .App, .Engine] {
+                let second = Held.take(place, who) catch { NotHeld.Busy { pid } => { assert pid == .Some(std.os.current_pid().to_u64()); continue }, _ => { assert false; continue } }
+                second.release()
+                assert false
+            }
+            assert std.sys.Fs.lstat("${place.path()}/store.lock")?.mode & 511 == 384 && std.sys.Fs.lstat(place.path())?.mode & 511 == 448
+            // The app never writes boards.
+            assert case_of(app.open()) == "new" && why(try app.save(json.keep(data.Workspace {}))).contains("aren't open")
+        }
+        assert opened(place) == "new"
+
+        // Someone who holds it and left no note.
+        if true {
+            std.sys.write_text("${place.path()}/store.lock", "")?
+            let other = std.sys.Fs.open("${place.path()}/store.lock", .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move other)
+            std.sys.Fs.lock(other, .ExclusiveNonBlocking)?
+            let who = try { Held.take(place, .Engine)?.release(); "nobody" } catch { NotHeld.Busy { pid } => if pid.is_none() { "unknown" } else { "known" }, NotHeld.Boards(_) | NotHeld.Lock { .. } | NotHeld.Away { .. } => "another reason" }
+            assert who == "unknown"
+        }
+        assert opened(place) == "new"
+
+        // A link or a folder where the lock goes: refused rather than risking two writers.
+        std.sys.write_text(dir.join("outside")?, "untouched")?
+        std.sys.Fs.remove("${place.path()}/store.lock")?
+        std.sys.Fs.symlink(dir.join("outside")?, "${place.path()}/store.lock")?
+        assert opened(place) == "lock" && std.sys.Fs.read_text(dir.join("outside")?)? == "untouched"
+        std.sys.Fs.remove("${place.path()}/store.lock")?
+        std.sys.Fs.make_dir_all("${place.path()}/store.lock")?
+        assert opened(place) == "lock"
+    }
+}
+
+test "a save that fails says so, leaves the file, and can be tried again" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        let held = Held.take(place, .Engine)?
+        defer held.release()
+        assert case_of(held.open()) == "new"
+        let boards = json.keep(data.Workspace {})
+        held.save(boards)?
+        std.sys.Fs.remove("${place.path()}/workspace.json")?
+        std.sys.Fs.make_dir_all("${place.path()}/workspace.json/inside")?
+        assert why(try held.save(boards)) == "workspace.json can't be saved: something else has its name."
+        std.sys.Fs.remove_tree("${place.path()}/workspace.json")?
+        held.save(boards)?
+        let was = all_of(place.path())?
+        let broken = boards.clone()
+        broken.extras.push(json.Extra { key: "new", raw: "{" })
+        assert why(try held.save(broken)).contains("can't be written") && all_of(place.path())? == was
+
+        // The folder is moved away, and then another one stands there.
+        std.sys.Fs.rename(place.path(), dir.join("moved")?)?
+        assert why(try held.save(boards)).contains("was moved") && !std.sys.Fs.exists(place.path())?
+        assert opened(place) == "missing"
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text("${place.path()}/store.lock", "")?
+        assert why(try held.save(boards)).contains("was moved") && left_in(place.path())? == ["store.lock"]
+    }
+}
+
+/// Takes a folder with `text` as its boards, and opens it if `is_opened`. Then the folder is moved away, and another put in its
+/// place if `is_replaced`. Says whether `act` left everything as it was, in both places and beside them.
+priv fn is_left_alone(text: str, is_opened: bool, is_replaced: bool, act: (mut Held) -> ()) -> bool
+    needs { std.sys.Fs, std.sys.Env, files.Notes } fails { std.sys.IoError, BadPlace, NotHeld } {
+    let dir = std.r#test.TempDir.with_prefix("store")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let place = Place.new(dir.join("data")?)?
+    if !text.is_empty() {
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text("${place.path()}/workspace.json", text)?
+    }
+    let held = Held.take(place, .Engine)?
+    defer held.release()
+    if is_opened { let _ = held.open() }
+    std.sys.Fs.rename(place.path(), dir.join("moved")?)?
+    if is_replaced {
+        std.sys.Fs.make_dir_all(place.path())?
+        for name in ["store.lock", "settings.json", "workspace.json"] { std.sys.write_text("${place.path()}/$name", if name == "workspace.json" { FILE } else { "{ not json" })? }
+    }
+    let was = all_of(dir.path())?
+    act(mut held)
+    all_of(dir.path())? == was
+}
+
+test "a folder that was moved away, and one put in its place, get nothing" {
+    provide { std.sys.Host, files.NoNotes } {
+        for is_replaced in [false, true] {
+            for text in ["", FILE] {
+                let said = ""
+                // Before the first save, which makes the backup too.
+                assert is_left_alone(text, true, is_replaced) { mut h => said = why(try h.save(json.keep(data.Workspace {}))) }?
+                assert said.contains("was moved")
+                // Before the settings are read, of which it keeps a copy when they don't.
+                assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.prefs<data.Settings>("settings", now())?; "read" } catch { e => e.text() } }?
+                assert said == "settings.json can't be read: its folder is gone."
+                for which in [Inner.Canvases, Inner.Icons, Inner.Logs, Inner.Digests, Inner.Renders, Inner.States, Inner.Prompts, Inner.Tokens, Inner.Attachments] {
+                    assert is_left_alone(text, true, is_replaced) { mut h => said = try { let _ = h.inner(which)?; "opened" } catch { e => e.text() } }?
+                    assert said.contains("its folder is gone")
+                }
+                // Before the boards are opened: another folder's aren't ours, and no folder isn't a new user's.
+                assert is_left_alone(text, false, is_replaced) { mut h => said = case_of(h.open()) }?
+                assert said == "unreadable"
+            }
+        }
+    }
+}
+
+test "boards that turn up after none were found are never written over" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        let path = "${place.path()}/workspace.json"
+        let held = Held.take(place, .Engine)?
+        defer held.release()
+        assert case_of(held.open()) == "new"
+        // A backup put back, something unreadable, and a link that leads nowhere yet.
+        for text in [FILE, "{ not json"] {
+            std.sys.write_text(path, text)?
+            for _ in 0..2u64 { assert why(try held.save(json.keep(data.Workspace {}))).contains("turned up") }
+            assert std.sys.Fs.read_text(path)? == text && left_in(place.path())? == ["store.lock", "workspace.json"]
+        }
+        std.sys.Fs.remove(path)?
+        // Boards that iCloud knows of and this Mac hasn't got. A save beside them would take their place there.
+        let placeholder = "${place.path()}/.workspace.json.icloud"
+        std.sys.write_text(placeholder, FILE)?
+        for _ in 0..2u64 { assert why(try held.save(json.keep(data.Workspace {}))).contains("turned up") }
+        assert std.sys.Fs.read_text(placeholder)? == FILE && left_in(place.path())? == [".workspace.json.icloud", "store.lock"]
+        std.sys.Fs.remove(placeholder)?
+        std.sys.Fs.symlink(dir.join("elsewhere")?, path)?
+        assert why(try held.save(json.keep(data.Workspace {}))).contains("turned up") && std.sys.Fs.lstat(path)?.kind is .Symlink
+        assert !std.sys.Fs.exists("${place.path()}.had-boards")?
+        // Once read, they are the boards.
+        std.sys.Fs.remove(path)?
+        std.sys.write_text(path, FILE)?
+        assert case_of(held.open()) == "boards"
+        held.save(json.keep(data.Workspace {}))?
+        assert std.sys.Fs.read_text("${place.path()}/workspace.backup.json")? == FILE
+    }
+}
+
+test "canvases and icons lie in folders of their own, and no name leads out" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("store")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        let held = Held.take(place, .Engine)?
+        defer held.release()
+        let pages = held.inner(.Canvases)?
+        assert pages.load("abc-1.html", 100)?.is_none()
+        pages.save("abc-1.html", "<p>hi</p>")?
+        let icons = held.inner(.Icons)?
+        icons.save("b.png", "png")?
+        icons.remove("b.png")?
+        assert icons.load("b.png", 100)?.is_none()
+        icons.save("a.png", "png")?
+        assert held.inner(.Canvases)?.load("abc-1.html", 100)? == Option.Some(std.bytes.of_str("<p>hi</p>"))
+        for bad in ["", "..", ".hidden", "../x.png", "a/b.png", "/etc/x", "a\0b"] { assert (try pages.save(bad, "x")).is_err() && (try icons.save(bad, "x")).is_err() && (try icons.load(bad, 1)).is_err() }
+        assert left_in(place.path())? == ["canvases", "canvases/abc-1.html", "icons", "icons/a.png", "store.lock"]
+        pages.remove("abc-1.html")?
+        pages.remove("abc-1.html")?
+        assert pages.load("abc-1.html", 100)?.is_none()
+        std.sys.Fs.remove("${place.path()}/canvases")?
+        std.sys.Fs.symlink(dir.path(), "${place.path()}/canvases")?
+        assert (try held.inner(.Canvases)).is_err() && (try pages.save("abc-1.html", "x")).is_err() && !std.sys.Fs.exists("${dir.path()}/abc-1.html")?
+        // One that was handed out before the data folder was replaced is no way into the other.
+        std.sys.Fs.rename(place.path(), dir.join("moved")?)?
+        std.sys.Fs.make_dir_all("${place.path()}/icons")?
+        assert (try icons.save("c.png", "png")).is_err() && (try icons.load("a.png", 100)).is_err() && left_in(place.path())? == ["icons"]
+    }
+}
+
+test "a folder is bare unless an older Clawban left something in it, and its empty folders don't count" {
+    provide { std.sys.Host, files.NoNotes } {
+        for (name, wanted) in [("", true), ("ui-state.json", true), ("logs/a.log", true), ("canvases/", true), ("icons/", true), ("tokens/", true), ("icons/a.png", false), ("tokens/registry.json", false), ("rex-state/a", false), ("rex-prompts/a", false), ("outbox.json", false), ("secrets.json", false), ("t3-token", false), (".secrets.json.icloud", false), ("session-restarts.json", false)] {
+            let dir = std.r#test.TempDir.with_prefix("store")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            let path = "${place.path()}/$name"
+            std.sys.Fs.make_dir_all(if name == "" || name.ends_with("/") { path } else { std.path.parent(path)? })?
+            if name != "" && !name.ends_with("/") { std.sys.write_text(path, "{}")? }
+            let held = Held.take(place, .Engine)?
+            let before = held.is_bare()
+            let found = held.open()
+            let is_bare = held.is_bare()
+            held.release()
+            // Not before the folder was looked at.
+            std.test.assert_eq(name, !before && found is .New && is_bare == wanted, true)
+        }
+    }
+}
+
+priv fn chmod(path: str, mode: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } { let _ = std.sys.Process.run(std.sys.Command { args: [mode.clone(), path.clone()], ..std.sys.command("/bin/chmod") })? }
+
+test "a link in the place of an older Clawban's folder, and a folder that can't be read, are no empty folders" {
+    provide { std.sys.Host, files.NoNotes } {
+        for name in ["icons", "tokens", "rex-state"] {
+            for is_link in [true, false] {
+                let dir = std.r#test.TempDir.with_prefix("store")?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let place = Place.new(dir.join("data")?)?
+                let path = "${place.path()}/$name"
+                std.sys.Fs.make_dir_all(place.path())?
+                // Both are empty behind it.
+                std.sys.Fs.make_dir_all(if is_link { dir.join("elsewhere")? } else { path })?
+                if is_link { std.sys.Fs.symlink(dir.join("elsewhere")?, path)? } else { chmod(path, "000")? }
+                let is_bare = false
+                // An engine that doesn't start at all makes no first board either.
+                if (try Held.take(place, .Engine)) is .Ok(held) {
+                    let _ = held.open()
+                    is_bare = held.is_bare()
+                    held.release()
+                }
+                if !is_link { chmod(path, "700")? }
+                std.test.assert_eq("$name, a link: $is_link", is_bare, false)
+            }
+        }
+    }
+}
+
+test "a backup from a time when the Mac's clock was wrong is made anew" {
+    provide { std.sys.Host, files.NoNotes } {
+        // Years ahead, as after a wrong clock, and a moment ahead, as every backup is before the boards are saved.
+        for (ahead, is_kept) in [(400_000_000_000_000_000i64, false), (1_000_000_000i64, true)] {
+            let dir = std.r#test.TempDir.with_prefix("store")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            std.sys.Fs.make_dir_all(place.path())?
+            let (boards, backup) = ("${place.path()}/workspace.json", "${place.path()}/workspace.backup.json")
+            std.sys.write_text(boards, FILE)?
+            std.sys.write_text(backup, "long ago")?
+            std.sys.Fs.set_times(backup, .Omit, .At(std.time.Timestamp { ns: std.sys.Fs.lstat(boards)?.modified.ns + ahead }))?
+            edit(place) { mut w => w.minor = 7 }?
+            assert std.sys.Fs.read_text(backup)? == (if is_kept { "long ago" } else { FILE })
+        }
+    }
+}

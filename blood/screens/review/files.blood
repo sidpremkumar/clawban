@@ -1,0 +1,155 @@
+/// The files that a pull request changes: found by their path in a tree, and every diff in one long list, with what was said about its lines.
+namespace screens.review
+
+@derive(Copy, Eq) enum Tab { Talk, Files }
+
+/// A review thread. What was said in it is in `PullScreen.said`. An outdated one has no `place`: its `line` is of an older commit.
+struct Talk { id: str, file: u64, place: Option<(data.DiffSide, u32)>, line: str = "", resolved: bool = false, outdated: bool = false, said: Vec<u64> = [] }
+
+/// A row of the diffs. Files and lines are by their places.
+@derive(Copy, Eq) enum Spot { Head { file: u64 }, Nothing { file: u64 }, Line { file: u64, line: u64 }, Talk { talk: u64 }, Pending { at: u64 }, Write }
+
+pub struct Files {
+    tree: screens.pick.Finder
+    leaves: Vec<Leaf> = []
+    /// Folders and files that are folded, by their paths, and resolved threads that aren't.
+    folded: Vec<str> = []
+    shut: Vec<str> = []
+    shown: Vec<str> = []
+    /// Of each file, in the page's order.
+    lines: Vec<Vec<DiffLine>> = []
+    talks: Vec<Talk> = []
+    spots: Vec<Spot> = []
+    cursor: Option<Cursor> = .None
+    list: kit.Scroll
+}
+
+/// About how high a line of a diff is.
+priv const LINE_HIGH: f32 = 18.0
+const TREE_WIDE: f32 = 270.0
+const TREE_HIGH: f32 = 220.0
+/// The least width a diff can be read at beside the tree. With less, the tree goes above it.
+const DIFF_LEAST: f32 = 320.0
+
+fn Files.new(at: ui.Id) -> Files {
+    let tree = screens.pick.Finder.new(at)
+    tree.clears = true
+    Files { tree: move tree, list: kit.Scroll.new([]) }
+}
+
+/// The page's files, and the threads on them. Those on a file that isn't among them can't be shown.
+fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage) {
+    if s.acts.lines is .Some(on) && !page.files.any({ one => one.path == on.path }) { s.acts.lines = .None }
+    s.files.lines = [lines_of(file.patch.clone() ?? "") for file in page.files]
+    s.files.talks = []
+    for c in page.comments {
+        let (.Some(id), .Some(path)) = (c.thread.clone(), c.path.clone()) else { continue }
+        s.said.push(Said { by: c.by.clone(), at: c.at, does: "commented", url: c.url.clone() ?? "", text: clean(c.text) })
+        let last = s.said.len() - 1
+        if s.files.talks.view_of().find_index({ one => one.id == id }) is .Some(k) { s.files.talks[k].said.push(last); continue }
+        let .Some(file) = page.files.view_of().find_index({ one => one.path == path }) else { continue }
+        let line: str = if c.line is .Some(to) { if c.start_line is .Some(from) && from != to { "$from–$to" } else { "$to" } } else { "" }
+        s.files.talks.push(Talk { id, file, place: if c.line is .Some(to) && !c.outdated { .Some((c.side, to)) } else { .None }, line, resolved: c.resolved, outdated: c.outdated, said: [last] })
+    }
+    s.releaf()
+    s.respot()
+}
+
+/// The tree again, after another word or fold. What is typed looks into every folder.
+fn PullScreen.releaf(mut s: PullScreen) {
+    let .Some(page) = s.known else { return }
+    let asked = s.files.tree.field.value.trim().clone()
+    let folded: Vec<str> = if asked == "" { s.files.folded.clone() } else { [] }
+    s.files.leaves = leaves(page.files, asked, folded)
+    let keys: Vec<Option<str>> = [.Some(one.path.clone()) for one in s.files.leaves]
+    s.files.tree.rows.lay(keys, 32.0)
+}
+
+fn PullScreen.paths(s: PullScreen) -> Vec<str> { if s.known is .Some(page) { [file.path.clone() for file in page.files] } else { [] } }
+
+/// The rows of the diffs again. The one at the top stays there, and when it is folded away its file does.
+fn PullScreen.respot(mut s: PullScreen) {
+    let paths = s.paths()
+    let top = s.files.list.first()
+    let was: Option<Spot> = if top < s.files.spots.len() { .Some(s.files.spots[top]) } else { .None }
+    let spots: Vec<Spot> = []
+    for file in 0..paths.len() {
+        spots.push(.Head { file })
+        if s.files.shut.contains(paths[file]) { continue }
+        let here: Vec<u64> = [k for k in 0..s.files.talks.len() if s.files.talks[k].file == file]
+        // Those on lines that aren't in the diff any more come first.
+        for k in here { if !s.files.lines[file].any({ line => line.place().is_some() && line.place() == s.files.talks[k].place }) { spots.push(.Talk { talk: k }) } }
+        let mine: Vec<(Lines, Spot)> = [(s.acts.pending[at].on.clone(), Spot.Pending { at }) for at in 0..s.acts.pending.len() if s.acts.pending[at].on.path == paths[file]]
+        if s.acts.lines is .Some(on) && on.path == paths[file] { mine.push((on.clone(), .Write)) }
+        for (on, spot) in mine { if !s.still_there(on) { spots.push(spot) } }
+        mine.retain({ one => s.still_there(one.0) })
+        if s.files.lines[file].is_empty() { spots.push(.Nothing { file }) }
+        for line in 0..s.files.lines[file].len() {
+            spots.push(.Line { file, line })
+            if here.is_empty() && mine.is_empty() { continue }
+            let place = s.files.lines[file][line].place()
+            for k in here { if place.is_some() && place == s.files.talks[k].place { spots.push(.Talk { talk: k }) } }
+            for (on, spot) in mine { if place == .Some((on.side, on.last)) { spots.push(spot) } }
+        }
+    }
+    let to: u64 = 0
+    if was is .Some(spot) {
+        let file = match spot { .Head { file } | .Nothing { file } | .Line { file, .. } => file, .Talk { talk } => if talk < s.files.talks.len() { s.files.talks[talk].file } else { 0 }, .Pending { .. } | .Write => 0 }
+        to = spots.view_of().find_index({ one => one == spot }) ?? spots.view_of().find_index({ one => one == Spot.Head { file } }) ?? 0
+    }
+    s.files.spots = spots
+    let sizes: Vec<f32> = [LINE_HIGH for _ in s.files.spots]
+    s.files.list.refill(sizes, to)
+    let on = s.files.cursor
+    s.puts(on)
+}
+
+/// Opens a file's diff and goes to its top.
+fn PullScreen.go_to(mut s: PullScreen, file: u64) {
+    let paths = s.paths()
+    if file >= paths.len() { return }
+    s.files.shut.retain { path => path != paths[file] }
+    s.respot()
+    if s.files.spots.view_of().find_index({ one => one == Spot.Head { file } }) is .Some(row) { s.files.list.to(s.files.list.top(row)) }
+}
+
+fn flip(mut all: Vec<str>, one: str) { if all.contains(one) { all.retain { it => it != one } } else { all.push(one.clone()) } }
+
+/// What is picked in the tree: a file is shown, and a folder folds or unfolds.
+fn PullScreen.take_leaf(mut s: PullScreen) {
+    let on = s.files.tree.rows.on.clone()
+    let .Some(leaf) = s.files.leaves.find { one => one.path == on } else { return }
+    if leaf.file is .Some(file) { return s.go_to(file) }
+    flip(mut s.files.folded, on)
+    s.releaf()
+}
+
+/// Which files were marked viewed. Those that are now fold, and the others unfold.
+pub fn PullScreen.on_board(mut s: PullScreen, viewed: Option<Vec<str>>) {
+    if s.viewed == viewed { return }
+    let was = std.mem.replace(mut s.viewed, viewed.clone()) ?? []
+    let now = viewed ?? []
+    s.files.shut.retain { path => !was.contains(path) || now.contains(path) }
+    for path in now { if !was.contains(path) && !s.files.shut.contains(path) { s.files.shut.push(path.clone()) } }
+    s.respot()
+}
+
+/// The files at that place of the tree, and how many of them are viewed.
+fn PullScreen.under(s: PullScreen, path: str) -> (Vec<str>, u64) {
+    let all: Vec<str> = if path.ends_with("/") { [one.clone() for one in s.paths() if one.starts_with(path)] } else { [path.clone()] }
+    let viewed = s.viewed ?? []
+    let n = [one.clone() for one in all if viewed.contains(one)].len()
+    (all, n)
+}
+
+/// Marks what is at that place of the tree, or takes it back once all of it is marked.
+fn PullScreen.views(mut s: PullScreen, path: str) {
+    let .Some(viewed) = s.viewed else { return }
+    let (all, n) = s.under(path)
+    let files = [one.clone() for one in viewed if !all.contains(one)]
+    if n < all.len() { files.append_move(all.clone()) }
+    files.sort()
+    s.outs.push(.Viewed { url: s.url.clone(), files })
+}
+
+fn PullScreen.is_stacked(s: PullScreen) -> bool { s.width < TREE_WIDE + DIFF_LEAST }

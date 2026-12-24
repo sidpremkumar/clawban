@@ -1,0 +1,90 @@
+/// The order of a board's canvases, and keeping them few: who may delete which, and what an agent hears once there are too
+/// many. Coordinators draw canvas after canvas, and the one that matters gets buried.
+namespace rules
+
+/// With more than this an agent is asked to tidy up.
+const MANY_CANVASES: u64 = 6
+
+/// Favorites first, then the latest.
+priv fn in_order(canvases: Vec<json.Kept<data.Canvas>>) -> Vec<json.Kept<data.Canvas>> {
+    let sorted: Vec<json.Kept<data.Canvas>> = canvases.clone()
+    sorted.sort_by { a, b =>
+        let (one, other): (bool, bool) = (a.value.favorite ?? false, b.value.favorite ?? false)
+        if one != other { other.cmp(one) } else if a.value.updated_at != b.value.updated_at { b.value.updated_at.ms.cmp(a.value.updated_at.ms) } else { a.value.id.text.cmp(b.value.id.text) }
+    }
+    sorted
+}
+
+/// The board's own: the first as they are listed that is no mission's plan.
+priv fn main_canvas(boards: data.Workspace, board: data.Board) -> Option<base.TextId<base.of.Canvas>> {
+    let missions: Vec<json.Kept<data.Mission>> = boards.missions.lookup(board.id.text()) ?? []
+    for canvas in in_order(board.canvases) { if !missions.any({ mission => mission.value.canvas_id == .Some(canvas.value.id.clone()) }) { return .Some(canvas.value.id.clone()) } }
+    .None
+}
+
+/// The mission a canvas was drawn for, else the one that shows it as its plan.
+priv fn drawn_for(missions: Vec<json.Kept<data.Mission>>, canvas: data.Canvas) -> Option<data.Mission> {
+    for mission in missions { if canvas.mission_id == .Some(mission.value.id) { return .Some(mission.value.clone()) } }
+    for mission in missions { if mission.value.canvas_id == .Some(canvas.id.clone()) { return .Some(mission.value.clone()) } }
+    .None
+}
+
+/// Why an agent may not delete the canvas. A mission's mate looks after its canvases, and everyone else after the others.
+priv fn check_delete(missions: Vec<json.Kept<data.Mission>>, canvas: data.Canvas, with_favorite: bool, by: data.Caller) fails { data.Refused } {
+    let owner: Option<data.Mission> = drawn_for(missions, canvas)
+    if by is .MissionMate { mission: own, .. } {
+        let .Some(mission) = owner.clone() else { fail no_for("That canvas is the board's, not your mission's. Ask the board's captain about it.", canvas.title) }
+        if mission.id != own { fail no_for("That canvas belongs to another mission.", mission.title) }
+    }
+    if owner is .Some(mission) {
+        let open: bool = mission.phase.is_open()
+        if open && mission.has_mate() && !(by is .MissionMate { .. }) { fail no_for("That canvas belongs to a mission that is still open and has its own mate.", mission.title) }
+        if open && mission.canvas_id == .Some(canvas.id.clone()) { fail no_for("That canvas is the plan of a mission that is still open. Update it instead.", mission.title) }
+    }
+    if (canvas.favorite ?? false) && !with_favorite { fail no_for("That canvas is a favorite, one of the main ones. Delete it only if the user asked for it, and say so.", canvas.title) }
+}
+
+/// What an agent should tidy up, once it has more than `MANY_CANVASES` to look after. `new` is one it has just published.
+priv fn to_tidy(missions: Vec<json.Kept<data.Mission>>, board: data.Board, new: Option<base.TextId<base.of.Canvas>>, by: data.Caller) -> Option<data.Tidy> {
+    let own: Option<base.Id<base.of.Mission>> = if by is .MissionMate { mission, .. } { .Some(mission) } else { .None }
+    let count: u64 = 0
+    let old: Vec<data.Canvas> = []
+    for canvas in board.canvases {
+        let owner: Option<data.Mission> = drawn_for(missions, canvas.value)
+        let theirs: bool = if own.is_some() {
+            if owner is .Some(mission) { own == .Some(mission.id) } else { false }
+        } else if owner is .Some(mission) { !mission.phase.is_open() || !mission.has_mate() } else { true }
+        if !theirs { continue }
+        count += 1
+        if new == .Some(canvas.value.id.clone()) { continue }
+        let refused: bool = try { check_delete(missions, canvas.value, false, by)?; false } catch { data.Refused { .. } => true }
+        if !refused { old.push(canvas.value.clone()) }
+    }
+    if count <= MANY_CANVASES || old.is_empty() { return .None }
+    old.sort_by { a, b => if a.updated_at != b.updated_at { a.updated_at.ms.cmp(b.updated_at.ms) } else { a.id.text.cmp(b.id.text) } }
+    .Some(data.Tidy { count, mission: own, old })
+}
+
+/// Asks an agent to tidy up after a new canvas.
+priv fn tidy_note(boards: data.Workspace, board: data.Board, new: base.TextId<base.of.Canvas>, by: data.Caller, now: data.Now) -> Option<str> fails { data.Refused } {
+    if by is .User | .Clawban { return .None }
+    let .Some(tidy) = to_tidy(boards.missions.lookup(board.id.text()) ?? [], board, .Some(new.clone()), by) else { return .None }
+    .Some(tidy.words(a_fence(now)?, now.seen.at))
+}
+
+/// Who asked isn't known here, so it says what the board's own agents should tidy up, and what each open mission's mate should.
+priv fn canvases_page(boards: data.Workspace, board: data.Board) -> data.CanvasesPage {
+    let missions: Vec<json.Kept<data.Mission>> = boards.missions.lookup(board.id.text()) ?? []
+    let rows: Vec<data.CanvasRow> = []
+    for canvas in in_order(board.canvases) {
+        let mission: Option<data.DrawnFor> = if drawn_for(missions, canvas.value) is .Some(m) { .Some(data.DrawnFor { id: m.id, is_open: m.phase.is_open(), title: m.title.clone() }) } else { .None }
+        rows.push(data.CanvasRow { canvas: canvas.value.clone(), mission })
+    }
+    let tidy: Vec<data.Tidy> = []
+    if to_tidy(missions, board, .None, .Captain { board: board.id }) is .Some(more) { tidy.push(more) }
+    for m in missions {
+        if !m.value.phase.is_open() || !m.value.has_mate() { continue }
+        if to_tidy(missions, board, .None, .MissionMate { board: board.id, mission: m.value.id }) is .Some(more) { tidy.push(more) }
+    }
+    data.CanvasesPage { canvases: rows, tidy }
+}

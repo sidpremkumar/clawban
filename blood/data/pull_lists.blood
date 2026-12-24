@@ -1,0 +1,9 @@
+/// The page of all pull requests: `Read.AllPulls`.
+namespace data
+
+/// `is_cut`: there are more than were read. The newest come first.
+@derive(std.Json, Eq) pub struct RepoPulls { pub repo: str, pub is_cut: bool = false, pub pulls: Vec<PullRow> = [] }
+
+/// `rest` are those of cards that no repository here has open. `trouble` says why some of it is missing or old, and `paused_until` when
+/// GitHub's limit ends.
+@derive(std.Json, Eq) pub struct PullsPage { pub repos: Vec<RepoPulls> = [], pub rest: Vec<PullRow> = [], pub trouble: Option<str> = .None, pub paused_until: Option<base.Moment> = .None }

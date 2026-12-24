@@ -1,0 +1,41 @@
+/// The tools that read boards.
+namespace mcp.tools
+
+@derive(std.Json) struct BoardsInfo { boards: Vec<BoardInfo> }
+
+priv fn list_boards(_call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let open: Option<base.Id<base.of.Board>> = open_board()?
+    let all: Vec<BoardInfo> = []
+    for row in boards()? {
+        let info: BoardInfo = board_info(board_page(row.id)?)
+        info.selected_in_app = yes(open == .Some(row.id))
+        all.push(info)
+    }
+    said("${all.len()} board(s).", BoardsInfo { boards: all })?
+}
+
+priv fn get_board(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    said("Board \"${page.board.name}\". ${open_in_clawban(board_link(page.board.id))}", call.whole_board(page)?)?
+}
+
+/// Brings the app to the front on a card, a board, or what the caller works on. A caller without any of these gets the board that is
+/// open there already.
+priv fn open(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let card: Option<base.Id<base.of.Card>> = if call.words("card")?.is_some() { .Some(call.card()?.id) } else if call.words("board")?.is_none() && call.by is .CardAgent { card: own, .. } { .Some(own) } else { .None }
+    if card is .Some(id) { return call.opened(.Card(id), card_link(id))? }
+    let board: Option<base.Id<base.of.Board>> = if call.words("board")?.is_some() || call.own_board().is_some() { .Some(call.board_or_own()?.board.id) } else { open_board()? }
+    let id: base.Id<base.of.Board> = board ?? { fail refused("Pass `board` or `card`.") }
+    call.opened(.Board(id), board_link(id))?
+}
+
+priv fn Call.opened(call: Call, at: data.Place, link: str) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let answer: data.Answer = call.act("open", .App(.Open { at: at.clone() })) catch {
+        data.Refused { why, quoted, may_have_happened } => fail data.Refused { why: "$why ${open_in_clawban(link)}", quoted, may_have_happened }, data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+    }
+    if answer.dry_run == .Some(true) { return Said { words: "This is a dry run, so Clawban wasn't opened." } }
+    Said { words: "Opened Clawban. ${open_in_clawban(link)}" }
+}
+
+/// The board that is open in the app, `.None` when it isn't in front.
+priv fn open_board() -> Option<base.Id<base.of.Board>> needs { data.Engine } fails { data.Refused, data.Gone } { if data.Engine.read(.Looking)? is .Looking { board, .. } { board } else { .None } }

@@ -1,0 +1,236 @@
+/// The tools for the agent on a card: starting it, letting go of it, and talking with it.
+namespace mcp.tools
+
+/// Most characters of one message of an agent's.
+const LONGEST_SAID: u64 = 2000
+
+@derive(std.Json) struct DetachedInfo { card: str, detached_thread_id: str }
+@derive(std.Json) struct SettledInfo { card: str, thread_id: str, settled: bool }
+@derive(std.Json) struct AnsweredInfo { card: str, request_id: str, answers: Vec<str> }
+@derive(std.Json) struct MessageInfo { role: str, text: str }
+@derive(std.Json) struct AskedInfo { id: str, question: str, multi_select: bool, options: Vec<data.InboxOption> }
+@derive(std.Json) struct OtherInfo { kind: data.RequestKind, title: str }
+@derive(std.Json) struct SaysInfo {
+    card: str, card_link: str, thread_id: str
+    @std.Json(omit_empty: true) runtime: Option<data.Runtime>
+    status: data.AgentStatus, needs_input: bool
+    @std.Json(omit_empty: true) idle_reason: Option<str>
+    @std.Json(omit_empty: true) branch: Option<str>
+    @std.Json(omit_empty: true) t3_link: Option<str>
+    pull_requests: Vec<PullInfo>, messages: Vec<MessageInfo>
+    @std.Json(omit_empty: true) pending_questions: Vec<AskedInfo>
+    @std.Json(omit_empty: true) other_requests: Vec<OtherInfo>
+}
+
+/// The card and its agent, when the caller may act on them.
+priv fn Call.card_agent(call: Call) -> (data.Card, data.Agent) needs { data.Engine } fails { data.Refused, data.Gone } {
+    let card: data.Card = call.card()?
+    call.leave_alone(card)?
+    let .Some(agent) = card.agent.clone() else { fail refused("\"${card.title}\" has no agent. Start one with clawban_start_agent. ${open_in_clawban(card_link(card.id))}") }
+    (card, agent.value)
+}
+
+/// The words, what else the caller should hear, and the card as it is now.
+priv fn Call.card_now(call: Call, words: str, answer: data.Answer, card: data.Card) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = board_page(card.board_id)?
+    let there: Vec<data.Card> = cards_on(page.board.id)?
+    let now: data.Card = there.find({ one => one.id == card.id }) ?? card
+    said("${with_notes(words, answer)} ${open_in_clawban(card_link(card.id))}", CardInfo { notes: "", ..call.card_info(now, page.board, there) })?
+}
+
+fn with_notes(words: str, answer: data.Answer) -> str { if answer.notes.is_empty() { words.clone() } else { "$words ${std.text.join(answer.notes, " ")}" } }
+
+fn is_dry(answer: data.Answer) -> bool { answer.dry_run == .Some(true) }
+fn dry(would: str) -> str { "This is a dry run: $would, and nothing was." }
+
+/// A card whose parts have cards of their own has its work done there.
+priv fn Call.check_parent(call: Call, card: data.Card, board: data.Board) needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.flag("parent_ok")? ?? false { return }
+    let .Some(parts) = subtasks_info(card, board, cards_on(board.id)?) else { return }
+    let names: Vec<str> = [part.identifier.clone() ?? "\"${part.title}\"" for part in parts.children]
+    let more: str = if names.len() > 6 { ", and ${names.len() - 6} more" } else { "" }
+    let own: str = if data.issue_of(card) is .Some(link) { link.value.identifier } else { "\"${card.title}\"" }
+    fail refused("$own is a parent of ${listed(names.slice(0, std.num.min(6, names.len())))}$more: start agents on the subtasks; pass `parent_ok: true` to start one on the parent anyway. ${open_in_clawban(card_link(card.id))}")
+}
+
+priv fn start_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let card: data.Card = call.card()?
+    call.leave_alone(card)?
+    let board: data.Board = board_page(card.board_id)?.board
+    let before: str = if card.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" }
+    if card.agent is .Some(agent) && agent.value.is_live() {
+        fail refused("An agent is already working on \"${card.title}\" (${call.state_of(agent.value)}, thread $before). Don't start another: message it with clawban_send_to_agent, or open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.")
+    }
+    call.check_parent(card, board)?
+    let how: data.Start = data.Start { prompt: call.words("instructions")?, worktree: call.flag("worktree")? }
+    let (named, provider): (Option<str>, Option<str>) = (call.words("model")?, call.words("provider")?)
+    let place: Option<data.T3Workspace> = .None
+    let model: str = ""
+    if card.runs_in(board) == .Rex {
+        if named is .Some(name) { model = ", model $name" }
+        if named.is_some() || call.words("cli")?.is_some() {
+            let usual: data.RexChoice = data.RexChoice { cli: settings()?.rex.value.default_cli.value.card }
+            if (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }) is .Some(rex) && rex.value.models is .Some(models) && models.value.agent is .Some(own) { usual = own.value.clone() }
+            how.rex = .Some(call.rex_choice(usual)?)
+        }
+    } else {
+        if named is .Some(name) {
+            let chosen: data.T3Model = t3_model(name, provider)?
+            model = ", model ${chosen.provider}/${chosen.model}"
+            how.model = .Some(chosen)
+        } else if provider.is_some() { fail refused("Pass `model` along with `provider`.") }
+        if call.words("project")? is .Some(text) {
+            let new: data.T3Workspace = place_in(call.t3_project(text)?)
+            // As its board has it, but for what is about the project itself.
+            let usual: data.T3Workspace = if board.t3 is .Some(own) { own.value.clone() } else { new.clone() }
+            place = .Some(data.T3Workspace { project_id: new.project_id, project_title: new.project_title, workspace_root: new.workspace_root.clone(), base_branch: usual_branch(new.workspace_root)?, project_folder: .None, ..usual })
+        } else if card.t3.is_none() && board.t3.is_none() {
+            fail refused("\"${card.title}\" has no T3 Code project and board \"${board.name}\" isn't linked to one. Pass `project` (see clawban_list_t3_projects), or link one in Clawban's Board Settings.")
+        }
+    }
+    // Only once all that was asked for is known to be there.
+    if place.is_some() { let _ = call.act("project", .Card(.Edit { card: card.id, edits: [.T3(place)] }))? }
+    let answer: data.Answer = call.act("start", .Agent(.Start { card: card.id, how }))?
+    let new: str = if card_by_id(card.id)? is .Some(now) && now.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" }
+    let words: str = if new.is_empty() || new == before { "An agent is starting on \"${card.title}\"$model." } else { "Started an agent on \"${card.title}\" (thread $new$model)." }
+    call.card_now(if is_dry(answer) { dry("an agent would have been started on \"${card.title}\"") } else { words }, answer, card)?
+}
+
+priv fn detach_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let (card, agent) = call.card_agent()?
+    let answer: data.Answer = call.act("detach", .Agent(.Detach { card: card.id }))?
+    let words: str = "Detached the agent (thread ${agent.thread_id.text}) from \"${card.title}\". The session stays in ${if agent.runs_in() == .Rex { "Rex" } else { "T3 Code" }}; Clawban no longer tracks it."
+    // Nothing has to be let go of in T3 Code.
+    if is_dry(answer) && agent.runs_in() == .Rex { words.push(" This is a dry run, so its pane wasn't let go of.") }
+    said("${with_notes(words, answer)} ${open_in_clawban(card_link(card.id))}", DetachedInfo { card: card.id.text(), detached_thread_id: agent.thread_id.text.clone() })?
+}
+
+/// Its worktree stays: only the user takes that away.
+priv fn settle_thread(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let (card, agent) = call.card_agent()?
+    let settled: bool = call.flag("settled")? ?? true
+    let in_rex: bool = agent.runs_in() == .Rex
+    if in_rex && !settled { fail refused("Rex panes cannot be unsettled; start or re-attach a pane instead.") }
+    if settled && agent.status.is_active() { fail refused("The agent on \"${card.title}\" is still running; settle it once it has finished. ${open_in_clawban(card_link(card.id))}") }
+    let answer: data.Answer = call.act("settle", .Agent(.Settle { card: card.id, settled, remove_worktree: false }))?
+    let whose: str = "the ${if in_rex { "Rex pane" } else { "T3 thread" }} for \"${card.title}\""
+    let words: str = if is_dry(answer) { dry("$whose would have been ${if settled { "settled" } else { "unsettled" }}") } else { "${if settled { "Settled" } else { "Unsettled" }} $whose." }
+    said("${with_notes(words, answer)} ${open_in_clawban(card_link(card.id))}", SettledInfo { card: card.id.text(), thread_id: agent.thread_id.text.clone(), settled: if is_dry(answer) { agent.settled ?? false } else { settled } })?
+}
+
+fn chat(thread: base.TextId<base.of.Thread>, most: u32) -> data.ChatPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Chat { thread: thread.clone(), most, before: .None })? is .Chat(page) { page } else { fail unexpected() }
+}
+
+/// What the agent waits for the user with, as its app has it now. `.None` when the app can't be asked.
+priv fn open_requests(thread: base.TextId<base.of.Thread>) -> Option<Vec<data.Request>> needs { data.Engine } fails { data.Gone } {
+    let page: data.ChatPage = chat(thread, 1) catch { data.Refused { .. } => return .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    .Some(page.requests)
+}
+
+priv fn send_to_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let (card, agent) = call.card_agent()?
+    let text: str = call.needed("message")?
+    let named: str = std.text.lower(call.words("deliver")? ?? "queue")
+    let (deliver, how): (data.Deliver, str) = match named {
+        "queue" => (.AfterTurn, ""), "now" => (.Steer, " It steers the agent's current turn right away."), "interrupt" => (.Interrupt, " It stops the agent's current turn and runs as its next one.")
+        _ => fail call.wrong("deliver", "queue, now or interrupt")
+    }
+    let link: str = open_in_clawban(card_link(card.id))
+    if agent.runs_in() == .Rex {
+        if deliver == .Steer { fail refused("deliver: \"now\" is not supported on Rex agents. Omit `deliver` or use default.") }
+        if agent.needs_input() { fail refused("The Rex agent on \"${card.title}\" is waiting for the user's answer in Rex. Don't answer or steer it. $link") }
+    } else if agent.needs_input() || !(open_requests(agent.thread_id)? ?? []).is_empty() {
+        // One that watches its pull request waits too, but asks nothing and takes messages.
+        fail refused("The agent on \"${card.title}\" is waiting for the user's answer to its question, so it can't take messages now. Read the question with clawban_read_agent, ask the user it with your question tool (same questions and options), then pass on exactly what they answer with clawban_answer_agent. Never answer it yourself. $link")
+    }
+    let answer: data.Answer = call.act("send", .Agent(.Send { thread: agent.thread_id.clone(), text, deliver, reset_loop: call.flag("reset_loop")? ?? false }))?
+    let words: str = if is_dry(answer) { dry("the message would have been sent to the agent on \"${card.title}\"") } else { "Sent to the agent on \"${card.title}\" (thread ${agent.thread_id.text}).$how" }
+    call.card_now(words, answer, card)?
+}
+
+priv fn read_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let (card, agent) = call.card_agent()?
+    let count: u64 = std.num.clamp(call.number("messages")? ?? 10, 1, 50).to_u64()
+    // Between two messages there can be many calls and thoughts.
+    let page: data.ChatPage = chat(agent.thread_id, (count * 20).to_u32())?
+    let messages: Vec<MessageInfo> = [
+        MessageInfo { role: if item.by == .Agent { "assistant" } else { "user" }, text: if item.text.char_count() > LONGEST_SAID { "${base.first_chars(item.text, LONGEST_SAID)}…" } else { item.text.clone() } }
+        for item in page.items if item.body == .Words && !item.text.trim().is_empty()
+    ]
+    if messages.len() > count { messages = messages.slice(messages.len() - count, messages.len()) }
+    let now: data.Agent = data.Agent { status: page.thread.status, pending_request_count: page.requests.len().to_u32(), waiting_request: .None, ..agent.clone() }
+    let idle: Option<str> = idle_reason(now)
+    let note: str = if now.needs_input() { ", needs input" } else if idle == .Some("watching_pr") { ", idle watching its PR (takes messages)" } else if idle.is_some() { ", idle waiting on background work (takes messages)" } else { "" }
+    let asked: Vec<AskedInfo> = [AskedInfo { id: r.id.clone(), question: r.text.clone(), multi_select: r.many, options: r.choices.clone() } for r in page.requests if r.kind == .Question]
+    let asks: str = if asked.is_empty() { "" } else { " It asked the user a question (pending_questions): ask them it with your question tool, then pass on their answer with clawban_answer_agent." }
+    let info: SaysInfo = SaysInfo {
+        card: card.title.clone(), card_link: card_link(card.id), thread_id: agent.thread_id.text.clone(), runtime: if agent.runs_in() == .Rex { .Some(.Rex) } else { .None }
+        status: now.status, needs_input: now.needs_input(), idle_reason: idle, branch: agent.branch.clone(), t3_link: if page.thread.link.is_some() { page.thread.link.clone() } else { agent.link.clone() }
+        pull_requests: [pull_info(pull) for pull in page.thread.pulls], pending_questions: asked, other_requests: [OtherInfo { kind: r.kind, title: r.text.clone() } for r in page.requests if r.kind != .Question]
+        messages: messages.clone()
+    }
+    said("Agent on \"${card.title}\": ${call.state_of(now)}$note, ${messages.len()} message(s).$asks ${open_in_clawban(card_link(card.id))}", info)?
+}
+
+/// 2 and "Yes" of "2. Yes", and all of a text without a number.
+priv fn numbered(text: str) -> (Option<u64>, str) {
+    let .Ok(parts) = (try text.split_once(". ")) else { return (.None, text.clone()) }
+    let number: Option<u64> = try std.text.parse_u64(parts.before)
+    (number, if number.is_some() { parts.after.trim().clone() } else { text.clone() })
+}
+
+priv fn answer_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let (card, agent) = call.card_agent()?
+    if agent.runs_in() == .Rex { fail refused("Rex agents are answered directly in Rex, not through clawban_answer_agent.") }
+    let given: Call = call.record("answers")? ?? { fail refused("Missing `answers`: question id (from clawban_read_agent's pending_questions) to the user's answer.") }
+    let ids: Vec<str> = []
+    if given.args is .Object { keys, .. } { for i in 0..keys.len() { ids.push(keys[i].clone()) } }
+    if ids.is_empty() { fail refused("Missing `answers`: question id (from clawban_read_agent's pending_questions) to the user's answer.") }
+    let link: str = open_in_clawban(card_link(card.id))
+    let open: Vec<data.Request> = open_requests(agent.thread_id)? ?? { fail refused("Couldn't read the agent's questions from T3. Is T3 Code running?") }
+    let questions: Vec<data.Request> = open.filter({ r => r.kind == .Question })
+    // An approval, a secret and a sign-in are the user's alone, whoever passes on what they said.
+    if open.find({ r => r.kind != .Question && (questions.is_empty() || ids.contains(r.id)) }) is .Some(other) {
+        let what: str = match other.kind { .Approval => "an approval", .Secret => "a secret", _ => "a sign-in" }
+        fail refused("The agent on \"${card.title}\" waits on $what (${call.fence.inline(other.text)}), not a question. Only the user can answer that, with the card's Answer button in Clawban. $link")
+    }
+    if call.by is .Minion { .. } { fail refused("The minion doesn't answer agents' questions to the user: the captain asks the user and passes their answer on.") }
+    if questions.is_empty() { fail refused("The agent on \"${card.title}\" isn't waiting on a question (it may have been answered already). $link") }
+    let unknown: Vec<str> = ids.filter({ id => !questions.any({ q => q.id == id }) })
+    if !unknown.is_empty() { fail refused("Unknown question id(s) ${listed(unknown)}. The agent's questions: ${listed([q.id.clone() for q in questions])}. Use the ids from clawban_read_agent's pending_questions.") }
+    if ids.len() > 1 { fail refused("These questions are from several requests. Answer one of them in one call, and the others in the next.") }
+    let asked: data.Request = questions.find({ q => q.id == ids[0] }) ?? { fail unexpected() }
+    let answers: Vec<str> = [one.trim().clone() for one in given.texts(ids[0])? ?? [] if !one.trim().is_empty()]
+    if answers.is_empty() { fail refused("No answer for ${ids[0]} (\"${call.fence.inline(asked.text)}\"). Ask the user, then send what they picked or typed.") }
+    let (picked, typed): (Vec<str>, Vec<str>) = ([], [])
+    // T3 Code gives a request with several questions as one, each choice with its question's number before it.
+    let several: bool = !asked.asks.is_empty()
+    let (done, each): (Vec<u64>, Vec<str>) = ([], ["" for _ in asked.asks])
+    for one in answers {
+        let fits: Vec<str> = [c.label.clone() for c in asked.choices if is_same(c.label, one) || several && is_same(numbered(c.label).1, one)]
+        let is_pick: bool = fits.len() == 1 || !several && !fits.is_empty()
+        let number: u64 = numbered(if is_pick { fits[0] } else { one }).0 ?? 0
+        done.push(number)
+        if is_pick { picked.push(fits[0].clone()) } else if several && (number == 0 || number > asked.asks.len()) {
+            fail refused("${ids[0]} asks several things at once: ${call.fence.inline(asked.text)}. \"${call.fence.inline(one)}\" doesn't say which of them it answers. Begin each answer with its question's number, such as \"2. …\". Nothing was sent.")
+        } else if !several { typed.push(one.clone()) } else {
+            let (at, own): (u64, str) = (number - 1, numbered(one).1)
+            if each[at] != "" && !asked.asks[at].many { fail refused("Question $number of ${ids[0]} takes one answer, and here are two. Nothing was sent.") }
+            each[at] = if each[at] == "" { own } else { "${each[at]}, $own" }
+        }
+    }
+    // T3 Code takes all of them at once, and none can be answered afterwards.
+    let left: Vec<str> = ["${i + 1}. ${asked.asks[i].text}" for i in 0..asked.asks.len() if !done.contains(i + 1)]
+    if !left.is_empty() { fail refused("${ids[0]} takes the answers to all its questions at once. Still without an answer: ${call.fence.inline(std.text.join(left, "\n\n"))}. Ask the user, then send all of them in one call. Nothing was sent.") }
+    // Where only one can be picked, a pick with more words is an answer in the user's own words, or T3 Code would leave them out.
+    if !asked.many && answers.len() > 1 {
+        picked = []
+        typed = answers.clone()
+    }
+    let text: Option<str> = if typed.is_empty() { .None } else { .Some(listed(typed)) }
+    let answer: data.Answer = call.act("answer", .Agent(.Answer { thread: agent.thread_id.clone(), request: asked.id.clone(), picked, text, each }))?
+    let summary: str = call.fence.inline("${asked.text} → ${listed(answers)}")
+    let words: str = if is_dry(answer) { dry("the user's answer would have been sent to the agent on \"${card.title}\" ($summary)") } else { "Sent the user's answer to the agent on \"${card.title}\": $summary. It carries on from here." }
+    said("${with_notes(words, answer)} $link", AnsweredInfo { card: card.id.text(), request_id: asked.id, answers })?
+}

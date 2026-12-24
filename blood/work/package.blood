@@ -1,0 +1,14 @@
+/// Programs on this Mac, other programs' files, git and Clove: `outside.Programs`, `Others` and `Repos` for real.
+Package {
+    name: "work", caps: [.Clock, .Env, .Fs, .Random, .Scheduler], test_caps: [.Process]
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["work_*"]
+        macos: Link { c_sources: ["native/programs.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"] }
+    }
+}

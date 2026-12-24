@@ -1,0 +1,52 @@
+namespace rex
+
+test "a run goes on until its turn or its program ends, and what the user typed is never known" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        provide { outside.FakeSystem(w.system), std.sys.Clock.Test } { provide { Rex(w.known, w.secrets, w.places) } {
+            let at: Option<base.Moment> = .Some(base.Moment { ms: 5_000 })
+            let (done, broke): (Option<data.Run>, Option<data.Run>) = (.Some(.Over { at, cleanly: true }), .Some(.Over { at, cleanly: false }))
+            for (said, run) in [("", Option<data.Run>.None), ("running", .Some(.Active)), ("waiting", .Some(.Active)), ("completed", done), ("failed", broke)] {
+                if !said.is_empty() { w.states.save(base.state_file(AGENT, BLOCK), state(said, ",\"updated_at_epoch\":5"))? }
+                std.test.assert_eq(said, outside.Agents.runs([thread("block:02"), thread()])? == [.None, run], true)
+            }
+            // The end of the program counts before what the hook said earlier.
+            let _ = note_end(w.known, BLOCK, End { code: 0, at: base.Moment { ms: 9_000 } })
+            assert outside.Agents.runs([thread()])? == [.Some(.Over { at: .Some(base.Moment { ms: 9_000 }), cleanly: true })] && outside.Agents.said([thread()])? == [.None] && outside.asked(w.system).is_empty()
+        } }
+    }
+}
+
+/// An answer of Claude Code's with its tokens.
+fn answer(usage: str, model: str = "claude-opus-4-6") -> str { "{\"type\":\"assistant\",\"message\":{\"model\":\"$model\",\"usage\":{$usage}}}\n" }
+
+test "a chat is as full as the last answer in its own transcript says" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let at = w.written()?
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            let first = answer(r#""input_tokens":10000,"cache_read_input_tokens":130000,"cache_creation_input_tokens":8000"#)
+            let big = "$first${line("u", "user", "\"\\\"usage\\\"\"")}${answer("")}${answer("\"input_tokens\":7", "claude-opus-4-6[1m]")}"
+            // Of a long one only the end is read, and the last count stays.
+            let long = "$big${"{}\n".repeat(CHUNK / 3 + 9)}"
+            // Its hook has said nothing yet.
+            assert outside.Agents.filled([thread()])? == [.None]
+            for (text, tokens, limit) in [("$first${answer("")}", 148_000u64, 200_000u64), (big, 7, 1_000_000), (long, 7, 1_000_000), (first.clone(), 148_000, 200_000), (answer("\"input_tokens\":200000"), 200_000, 200_000), (answer("\"input_tokens\": 200001"), 200_001, 1_000_000)] {
+                w.keeps(at.file, text)?
+                assert outside.Agents.filled([thread("block:02"), thread()])? == [.None, .Some(data.Filled { tokens, limit, exact: true })]
+            }
+            // The transcript can leave out what the pane was started with.
+            know(w.known, data.RexPane { model: .Some("opus[1m]"), ..pane() }, at.folder)
+            w.keeps(at.file, first)?
+            assert outside.Agents.filled([thread()])? == [.Some(data.Filled { tokens: 148_000, limit: 1_000_000, exact: true })]
+            // Of another project, and with a command line that writes no counts.
+            w.keeps("/Users/alice/.claude/projects/-other/session.jsonl", first)?
+            assert outside.Agents.filled([thread()])? == [.None]
+            w.keeps(at.file, first)?
+            know(w.known, data.RexPane { cli: .Codex, ..pane() }, "")
+            assert outside.Agents.filled([thread()])? == [.None] && outside.asked(w.system).is_empty()
+        } }
+    }
+}

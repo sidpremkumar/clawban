@@ -1,0 +1,55 @@
+/// A part of a page of settings: its heading, its rows in a well, what they mean under it, and rows that fold away.
+namespace kit
+
+pub struct GroupLook {
+    pub title: str
+    pub icon: str
+    /// What a user should know of its rows, under them.
+    pub note: str = ""
+    /// Someone was just brought here, from a search for example.
+    pub lit: bool = false
+}
+
+@inline
+pub fn group<Msg>(mut v: ui.View<Msg>, key: str, g: GroupLook, t: Theme, body: |mut ui.View<Msg>| -> ()) {
+    let side = t.scaled(20.0)
+    let (ink, fill, edge): (Tone, ui.Color, Tone) = if g.lit { (.Text, t.color(.SelectionFill), .SelectionBorder) } else { (.TextDim, t.wash(0.05), .Hairline) }
+    v.col(key, ui.Box { gap: SPACE_SM }) { mut v =>
+        v.describe(0, g.title)
+        v.row("heading", ui.Box { align: .Center, gap: 7.0, pad: ui.Insets.xy(SPACE_XS, 2.0) }) { mut v =>
+            v.row("mark", ui.Box { w: pt(side), h: pt(side), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(fill), border_w: 1.0, border: .Some(t.color(edge)), radius: RADIUS_SM }) }) { mut v =>
+                symbol(mut v, "icon", g.icon, t.icon(.Meta), t.color(ink))
+            }
+            v.text("title", g.title, t.strong(mut v, .Body, .Text))
+        }
+        let well = ui.Style { bg: .Some(t.color(.Column)), border_w: if g.lit { 1.5 } else { 1.0 }, border: .Some(t.color(if g.lit { .FocusRing } else { .Hairline })), radius: RADIUS_LG }
+        v.col("well", ui.Box { gap: 10.0, pad: ui.Insets.all(14.0), style: v.style(well) }) { mut v => body(mut v) }
+        if g.note != "" { v.row("note", ui.Box { pad: ui.Insets.xy(2.0, 0.0) }) { mut v => v.text("words", g.note, t.words(mut v, .Meta, .TextFaint)) } }
+    }
+}
+
+/// A row of settings: its name at the left, and at the right what changes it.
+@inline
+pub fn labelled<Msg>(mut v: ui.View<Msg>, key: str, name: str, t: Theme, control: |mut ui.View<Msg>| -> ()) {
+    v.row(key, ui.Box { align: .Center, gap: SPACE_LG }) { mut v =>
+        v.row("name", ui.Box { w: .Fill }) { mut v => v.text("words", name, t.words(mut v, .Body, .TextDim)) }
+        control(mut v)
+    }
+}
+
+/// A line that shows and hides what stands under it. `beside` is drawn at its right end, for the eye alone.
+@inline
+pub fn fold<Msg>(mut v: ui.View<Msg>, key: str, label: str, open: bool, t: Theme, move msg: Msg, beside: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, ui.Box { min_h: std.num.max(t.control(), t.touch()) }) { mut v =>
+        let clear = ui.Color.clear()
+        let style = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(t.wash(0.05)), pressed_bg: .Some(t.wash(0.08)), radius: RADIUS_MD, focus_for: v.scope_id().child("press") }
+        v.button_box("press", label, .Fill, .Fill, v.style(style), move msg)
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+        v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: SPACE_MD, pad: ui.Insets.xy(SPACE_XS, 0.0) }) { mut v =>
+            v.decorative()
+            symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextDim))
+            v.text_box("words", label, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+            beside(mut v)
+        }
+    }
+}

@@ -1,0 +1,35 @@
+/// The title of an agent's thread in T3 Code, on a card that follows it. It starts with the card's own, and T3 is asked for a better
+/// one, which then gets the board's mark. Only when a look is due anyway, and without a connection to T3 it stays as it is.
+namespace monitor
+
+/// How long after its start T3 may be asked for a title, or a new one gets its mark when nobody remembers asking.
+const TITLE_WAIT: i64 = 240_000
+
+/// Whether T3 was asked, and how putting the mark on what it made up went.
+@derive(Copy) struct Naming { asked: bool = false, tries: Tries = Tries {} }
+
+fn Watcher.name_threads(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, now: base.Moment) needs { Carries } {
+    let left: Map<str, Naming> = Map.new()
+    for on in agents {
+        let (.Some(title), .Some((card, board))) = (on.agent.thread_title.clone(), on.place) else { continue }
+        let key: str = data.thread_key(on.agent.thread_id)
+        let naming: Naming = w.naming.lookup(key) ?? Naming {}
+        let is_new: bool = now.since(on.agent.started_at).ms < TITLE_WAIT && (boards.cards[card].value.title_follows_thread ?? false)
+        if boards.is_old(on.agent.started_at) || !on.agent.is_ours_in_t3() || !(is_new || naming.asked) { continue }
+        // The user has that thread to themselves.
+        if boards.cards[card].value.hands_off ?? false { continue }
+        let bare: str = data.without_mark(title)
+        if !title.trim().starts_with(data.CARD_MARK) {
+            if !bare.is_empty() && naming.tries.next() is .Some(at) && at.ms <= now.ms {
+                let came: Came = carry(.Agent(.Rename { thread: on.agent.thread_id.clone(), title: .Some(data.with_mark(bare, boards.boards[board].value.name)) }))
+                // Once it has its mark, what the user calls it is theirs.
+                naming.tries = if came is .Done || (came is .Failed(why) && why.fault == .DryRun) { Tries.over() } else { naming.tries.failed(now) }
+            }
+        } else if !naming.asked {
+            let _ = carry(.Agent(.Rename { thread: on.agent.thread_id.clone(), title: .None }))
+            naming.asked = true
+        }
+        let _ = left.put(key, naming)
+    }
+    w.naming = left
+}

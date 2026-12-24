@@ -1,0 +1,387 @@
+/// The list of pull requests worked with a pointer, a keyboard or a screen reader, without a window.
+namespace screens.review
+
+priv struct Shown { s: List, t: kit.Theme }
+priv struct Rig { a: Shown, w: ui.Scene<ListIn> }
+
+const NOW: i64 = 1_800_000_000_000
+const HOUR: i64 = 3_600_000
+
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn address(n: u64) -> str { "https://github.com/acme/${if n >= 90 { "harbour" } else { "garden" }}/pull/$n" }
+/// An open one that waits on a review.
+fn a_pull(n: u64, title: str) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .ReviewRequired, state: .Open, title: title.clone(), url: address(n), branch: .Some("work/$n") } }
+priv fn row(move pull: data.Pull, card: u64 = 0) -> data.PullRow { data.PullRow { card: if card > 0 { .Some(id(card)) } else { .None }, pull } }
+
+/// Of the first repository: one of each sort. Then one of a card, in a repository that no board has.
+priv fn garden() -> Vec<data.PullRow> {
+    [
+        row(data.Pull { state: .Merged, added: .Some(12), removed: .Some(3), merged_at: .Some(base.Moment { ms: NOW - 3 * HOUR }), ..a_pull(41, "Write a trail as text") })
+        row(data.Pull { draft: true, checks: .Pending, ..a_pull(43, "Update the tiles") }), row(data.Pull { review: .Approved, ..a_pull(38, "Ask before deleting a trip") }, 5)
+        row(data.Pull { review: .ChangesRequested, labels: [data.Label { name: "bug", color: .Some("d73a4a") }], ..a_pull(37, "Undo deleting a trip") }, 5)
+        row(data.Pull { checks: .Failing, ..a_pull(36, "Save a search and run it again") }, 4), row(data.Pull { checks: .Pending, ..a_pull(42, "Add an Export button") })
+        row(data.Pull { state: .Closed, ..a_pull(25, "Sign in twice") }), row(a_pull(31, "Draw the chart"))
+    ]
+}
+priv fn harbour() -> Vec<data.PullRow> { [row(a_pull(90, "Light the pier"))] }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<ListIn>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw_list(mut v, "pulls", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+priv fn bare() -> Rig {
+    let window = ui.key("window")
+    let r = Rig { a: Shown { s: List { now: base.Moment { ms: NOW }, ..List.new(window.child("pulls"), window.child("over")) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<ListIn>(16384, 1000.0, 700.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+priv fn page(repos: Vec<Vec<data.PullRow>>, rest: Vec<data.PullRow>) -> data.PullsPage {
+    data.PullsPage { repos: [data.RepoPulls { repo: "acme/${["garden", "shed"][i]}", pulls: repos[i].clone() } for i in 0..repos.len()], rest: rest.clone() }
+}
+priv fn Rig.take(mut r: Rig, page: data.PullsPage) {
+    r.a.s.take(.AllPulls, .AllPulls(page.clone()))
+    r.settle()
+}
+priv fn rig(first: Vec<data.PullRow>, rest: Vec<data.PullRow>) -> Rig {
+    let r = bare()
+    r.take(page(if first.is_empty() { [] } else { [first.clone()] }, rest))
+    r
+}
+priv fn open() -> Rig { rig(garden(), harbour()) }
+
+priv fn Rig.settle(mut r: Rig, now_ns: u64 = 0) { hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w, now_ns) }) }
+priv fn hear(mut a: Shown, move m: ListIn, move cmds: ui.Cmds<ListIn>) -> ui.Cmds<ListIn> {
+    a.s.on(move m, mut cmds)
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
+}
+priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn, cmd: bool = false) { r.input(.Key { key, mods: ui.Mods { cmd } }) }
+priv fn Rig.type_in(mut r: Rig, words: str) { r.input(.Commit { text: words.clone() }) }
+priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+priv fn Rig.to_rows(mut r: Rig) { let to = r.a.s.row_id(r.a.s.picked); r.input(.Focus { id: to }) }
+/// The part of the tabs that shows these.
+priv fn Rig.tab(mut r: Rig, filter: screens.pick.Filter) {
+    let ix = tab_of(filter)
+    let cmds = ui.Cmds.new<ListIn>()
+    r.a.s.on(.Filter { ix, focus: .None }, mut cmds)
+    r.settle()
+}
+priv fn Rig.says(r: Rig, words: str) -> bool { hands.says(r.w).contains(hands.spoken(words)) }
+priv fn Rig.numbers(r: Rig) -> str { std.text.join(["${(data.pull_parts(url) ?? ("", 0)).1}" for url in r.a.s.urls], " ") }
+fn wished(mut outs: Vec<Wish>) -> str {
+    std.text.join([match one { .ToPage => "to the page", .Reviews => "settings", .Viewed { files, .. } => "viewed ${std.text.join(files, " ")}", .Pull(url) => "pull $url", .Web(url) => "web $url", .Link(url) => "link $url", .Linear(url) => "linear $url", .Copy(text) => "copy $text", .Mention(words) => "mention $words", .Again(_) => "again", .Anew(_) => "anew", .Card(card) => if card == id(4) { "card 4" } else { "card" }, .Do { n, .. } => "do $n", .Box { slot, .. } => "box $slot" } for one in std.mem.replace(mut outs, [])], "; ")
+}
+priv fn Rig.outs(mut r: Rig) -> str { wished(mut r.a.s.outs) }
+
+test "the most urgent of a repository comes first, those of the boards before the others, and one with nothing to show says so" {
+    let r = open()
+    assert r.a.s.reads() == [.AllPulls]
+    std.test.assert_eq("rows", r.numbers(), "36 42 31 37 38 43 90")
+    assert r.a.s.lines.len() == 9
+    assert r.says("8 open") == false && r.says("7 open · 1 failing · 1 merged · 1 closed")
+    for (filter, numbers) in [(screens.pick.Filter.NeedsReview, "42 31 90"), (.Failing, "36"), (.Merged, "41"), (.Closed, "25"), (.All, "36 42 31 37 38 43 41 25 90")] {
+        r.tab(filter)
+        std.test.assert_eq("rows", r.numbers(), numbers)
+    }
+    for words in ["Pull request #36, Save a search and run it again, Open, Checks failing", "Pull request #43, Update the tiles, Draft, Checks pending", "Pull request #41, Write a trail as text, Merged", "Show the card of #36", "acme/garden", "acme/harbour"] { std.test.assert_eq(words, r.says(words), true) }
+    let sizes: Vec<bool> = [r.w.rect_of(r.a.s.list_id().child("rows").child("strip").child(address(n)).child("row").child("over").child("face").child("size")).is_some() for n in [41u64, 38]]
+    assert sizes == [true, false]
+    // The card's title stands beside its button where there is room.
+    let named = garden()
+    named[4].card_title = "Searches that stay"
+    let wide = rig(named, harbour())
+    let titled: Vec<bool> = [wide.w.rect_of(wide.a.s.list_id().child("rows").child("strip").child(address(n)).child("row").child("over").child("of")).is_some() for n in [36u64, 38]]
+    assert titled == [true, false]
+    // A search shows only what it finds, by what is most urgent.
+    let more = page([[], [row(a_pull(31, "Draw the chart"))]], [row(data.Pull { checks: .Failing, ..a_pull(90, "Light the pier") })])
+    more.repos[1].is_cut = true
+    r.tab(.Open)
+    r.take(more)
+    std.test.assert_eq("rows", r.numbers(), "31 90")
+    assert r.a.s.lines.len() == 7 && r.says("No open pull requests") && r.says("GitHub has more open pull requests in this repository")
+    r.tab(.Merged)
+    assert r.a.s.urls.is_empty() && r.says("Nothing here") && !r.says("No open pull requests")
+    r.tab(.Open)
+    r.a.s.query = ui.TextField { value: "pull" }
+    r.a.s.relist()
+    std.test.assert_eq("rows", r.numbers(), "90 31")
+    assert r.a.s.lines.len() == 4
+}
+
+test "every word of the search has to be in the number, title, repository, branch or address" {
+    let r = open()
+    r.input(.Focus { id: r.a.s.search_id() })
+    r.tab(.All)
+    for (query, numbers) in [("#36", "36"), ("SEARCH", "36"), ("trip  deleting", "37 38"), ("trip chart", ""), ("harbour", "90"), ("work/42", "42"), ("pull/25", "25"), ("  ", "36 42 31 37 38 43 41 25 90")] {
+        r.a.s.query = ui.TextField { value: query.clone() }
+        r.a.s.relist()
+        std.test.assert_eq(query, r.numbers(), numbers.clone())
+    }
+    r.a.s.query = ui.TextField {}
+    r.type_in("zzz")
+    assert r.says("No matching pull requests")
+    r.press("Show all")
+    assert r.numbers().len() > 20 && r.a.s.query.value == ""
+    // Escape leaves the search, and the keyboard is on the list.
+    r.type_in("trip")
+    std.test.assert_eq("rows", r.numbers(), "37 38")
+    r.key(.Escape)
+    assert r.a.s.query.value == "" && r.w.focused() == r.a.s.row_id(r.a.s.picked)
+}
+
+test "the keyboard goes through the rows, opens one, and copies its link" {
+    let r = open()
+    r.to_rows()
+    r.key(.Down)
+    r.key(.Enter)
+    std.test.assert_eq("wishes", r.outs(), "pull ${address(42)}")
+    r.key(.Char { ch: 'c' }, true)
+    std.test.assert_eq("wishes", r.outs(), "copy ${address(42)}")
+    assert r.a.s.copied.is_on(address(42)) && !r.a.s.copied.is_on(address(36))
+    r.key(.End)
+    assert r.a.s.picked == address(90) && r.w.focused() == r.a.s.row_id(address(90))
+    r.key(.Down)
+    r.key(.Home)
+    r.key(.Up)
+    assert r.a.s.picked == address(36)
+    r.press("Pull request #38")
+    r.press("Show the card of #36")
+    std.test.assert_eq("wishes", r.outs(), "pull ${address(38)}; card 4")
+}
+
+priv fn offered(url: str) -> str { std.text.join([one.0.clone() for one in choices(data.Pull { url: url.clone(), ..a_pull(12, "") })], ", ") }
+
+test "a right click offers what can be done with one, and an address that isn't GitHub's or the web's less" {
+    std.test.assert_eq("choices", offered(address(12)), "Open, Open on GitHub, Open in Linear, Copy Link, Copy #12")
+    std.test.assert_eq("choices", offered("https://example.com/12"), "Open, Open on GitHub, Copy Link, Copy #12")
+    std.test.assert_eq("choices", offered("file:///etc/hosts"), "Open, Copy Link, Copy #12")
+    for url in ["file:///etc/hosts", "javascript:alert(1)", "/etc/hosts", "x-app://do", "", "httpsx://a"] { assert web(url) is .None }
+    assert web("HTTPS://example.com/a") == .Some(.Web("HTTPS://example.com/a"))
+    let r = open()
+    for (button, ctrl, menu) in [(ui.Button.Right, false, true), (.Left, true, true), (.Left, false, false)] {
+        std.test.assert_eq("menu", kit.menu_press(ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 9.0, y: 9.0, rect: ui.Rect.zero(), mods: ui.Mods { ctrl }, time_ns: 0 }).is_some(), menu)
+    }
+    r.input(.Focus { id: r.a.s.row_id(address(42)) })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    assert r.outs() == "" && r.says("Open in Linear")
+    r.key(.Down)
+    r.key(.Down)
+    r.key(.Enter)
+    std.test.assert_eq("wishes", r.outs(), "web ${address(42)}")
+    assert r.a.s.over is .Nothing && r.w.focused() == r.a.s.row_id(address(42))
+    // The number is copied too, but only the link has a button that says so.
+    for (at, copied) in [(4u64, "#42"), (3, address(42))] {
+        r.a.s.on(.Menu { url: address(42) }, mut ui.Cmds.new<ListIn>())
+        r.a.s.on(.Chosen { what: .Pick { ix: at } }, mut ui.Cmds.new<ListIn>())
+        std.test.assert_eq("wishes", r.outs(), "copy $copied")
+        std.test.assert_eq("its button", r.a.s.copied.is_on(address(42)), at == 3)
+    }
+}
+
+test "review opens the only one, or lets the user choose among those that are open" {
+    let one = rig([row(a_pull(7, "Alone")), row(data.Pull { state: .Merged, ..a_pull(8, "Over") })], [])
+    one.press("Review")
+    std.test.assert_eq("wishes", one.outs(), "pull ${address(7)}")
+    let none = rig([row(data.Pull { state: .Merged, ..a_pull(8, "Over") })], [])
+    assert none.w.rect_of(none.a.s.review_id()) is .None && !none.says("Review")
+
+    let r = open()
+    r.press("Review")
+    assert r.outs() == "" && r.says("Review which PR?") && r.a.s.found.len() == 7
+    for words in ["Pull request #90, Light the pier, Open, Checks passing, acme/harbour, Review", "acme/garden, Approved", "acme/garden, Changes"] { std.test.assert_eq(words, r.says(words), true) }
+    r.type_in("trip")
+    assert r.a.s.found.len() == 2
+    r.press("Open all 2")
+    std.test.assert_eq("wishes", r.outs(), "web ${address(37)}; web ${address(38)}")
+    assert !r.says("Review which PR?")
+    r.press("Review")
+    assert r.a.s.found.len() == 7
+    r.key(.Escape)
+    assert r.a.s.over is .Nothing && r.outs() == "" && r.w.focused() == r.a.s.review_id()
+}
+
+test "a right click on one that is offered for a review has the same menu, and the choice stays under it" {
+    let r = open()
+    r.press("Review")
+    r.type_in("trip")
+    let row = r.a.s.opener(address(38))
+    r.input(.Focus { id: row })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    // A screen reader hears what lies on top alone.
+    assert r.outs() == "" && r.says("Open in Linear") && !r.says("Review which PR?") && r.w.rect_of(r.a.s.panel_id()).is_some() && r.a.s.over == .Menu(address(38)) && r.a.s.picked != address(38)
+    // Escape closes the menu alone, and what was searched for stays.
+    r.key(.Escape)
+    assert !r.says("Open in Linear") && r.a.s.over is .Review && r.a.s.found.len() == 2 && r.w.focused() == row
+    for (at, wish, stays) in [(3u64, "copy ${address(38)}", true), (5, "", true), (0, "pull ${address(38)}", false)] {
+        r.a.s.on(.Menu { url: address(38) }, mut ui.Cmds.new<ListIn>())
+        r.a.s.on(.Chosen { what: .Pick { ix: at } }, mut ui.Cmds.new<ListIn>())
+        r.settle()
+        std.test.assert_eq("wishes", r.outs(), wish)
+        if at == 5 {
+            assert r.a.s.over == .Labels(address(38)) && r.says("Labels of #38")
+            r.key(.Escape)
+        }
+        std.test.assert_eq("the choice is there", r.says("Review which PR?") && r.a.s.over is .Review, stays)
+    }
+    assert r.a.s.layers.open.is_empty() && r.a.s.find.value == ""
+}
+
+test "one the pointer rests on says all there is to say" {
+    let r = open()
+    let q = hands.rect(r.w, r.a.s.row_id(address(37)))
+    r.w.input_with(mut r.a, .Move { x: q.x + 200.0, y: q.y + 9.0 }, draw_shown, hear)
+    r.settle(1)
+    assert r.a.s.layers.tip is .None
+    r.settle(600_000_000)
+    assert r.a.s.layers.tip is .Some(tip) && tip.text.contains("Changes requested")
+}
+
+test "of hundreds only those near the view are drawn, and what is read again keeps the place" {
+    let many: Vec<data.PullRow> = [row(a_pull(n, "One of many")) for n in 100u64..400]
+    let r = rig(many, [])
+    assert r.a.s.urls.len() == 300 && r.w.a11y.curr.nodes.count { n => r.w.a11y.speak(n.id).contains("Pull request #") } < 60
+    r.to_rows()
+    r.a.s.list.to(4000.0)
+    r.settle()
+    // The one with the keyboard is still there.
+    assert r.w.focused() == r.a.s.row_id(address(399))
+    let place = r.a.s.list.first()
+    r.take(page([many.clone()], []))
+    assert r.a.s.list.first() == place && place > 50
+    many[299].pull.title = "Another name"
+    r.take(page([many], []))
+    assert r.a.s.list.first() == place
+    r.a.s.list.to(0.0)
+    r.settle()
+    assert r.says("Pull request #399, Another name")
+    // From out of sight the keyboard brings it back.
+    r.a.s.list.to(4000.0)
+    r.settle()
+    r.key(.Home)
+    assert r.a.s.list.first() < place && r.w.focused() == r.a.s.row_id(address(399)) && r.says("Pull request #399, Another name")
+}
+
+test "it says that it reads, why it can't, and that there are none, and keeps what it knew" {
+    let r = bare()
+    assert r.says("Reading the pull requests")
+    r.a.s.refused("GitHub can't be reached.")
+    r.settle()
+    assert r.says("The pull requests can't be read") && r.says("GitHub can't be reached.")
+    r = rig([], [])
+    assert r.says("No pull requests")
+    r = open()
+    r.a.s.refused("GitHub can't be reached.")
+    r.settle()
+    assert r.says("GitHub can't be reached.") && r.a.s.urls.len() == 7
+    r.take(page([], harbour()))
+    std.test.assert_eq("rows", r.numbers(), "90")
+    assert !r.says("GitHub can't be reached.")
+    // What the page itself says is wrong.
+    r.take(data.PullsPage { trouble: .Some("Run `gh auth login`."), ..page([], harbour()) })
+    assert r.says("Run `gh auth login`.") && r.a.s.urls.len() == 1
+    r.a.s.zone_minutes = 60
+    r.take(data.PullsPage { trouble: .Some("Too much."), paused_until: .Some(base.Moment { ms: NOW }), ..page([], []) })
+    assert r.says("The pull requests can't be read") && r.says("GitHub rate limit low · PR updates paused until 9:00 AM")
+}
+
+test "a time is written as a clock has it" {
+    let at = base.Moment.parse("2026-03-01T00:05:00Z") ?? base.Moment { ms: 0 }
+    for (hours, says) in [(0i64, "12:05 AM"), (-8, "4:05 PM"), (12, "12:05 PM"), (9, "9:05 AM")] { std.test.assert_eq("clock", clock(at, hours * 60), says) }
+}
+
+test "Refresh asks GitHub once until it answered, also where the list couldn't be read" {
+    let r = open()
+    r.press("Refresh from GitHub")
+    assert r.outs() == "anew" && r.says("Reading pull requests") && r.a.s.lines.len() == 9
+    tell_list(mut r, .Refresh)
+    assert r.outs() == ""
+    r.take(page([garden()], harbour()))
+    r.press("Refresh from GitHub")
+    assert r.outs() == "anew"
+    let silent = bare()
+    for _ in 0..2u64 {
+        silent.a.s.refused("GitHub can't be reached.")
+        silent.settle()
+        silent.press("Try Again")
+        assert silent.outs() == "anew"
+        tell_list(mut silent, .Refresh)
+        assert silent.outs() == "" && silent.says("GitHub can't be reached.")
+    }
+    silent.take(page([garden()], []))
+    assert !silent.says("GitHub can't be reached.") && !silent.a.s.lines.is_empty()
+}
+priv fn tell_list(mut r: Rig, move what: ListIn) {
+    let cmds = ui.Cmds.new<ListIn>()
+    r.a.s.on(move what, mut cmds)
+    r.settle()
+}
+
+/// A right click on 42, and then its labels.
+priv fn Rig.to_labels(mut r: Rig) {
+    r.input(.Focus { id: r.a.s.row_id(address(42)) })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    r.key(.Up)
+    r.key(.Enter)
+}
+priv fn Rig.changes(mut r: Rig) -> Vec<(u64, Vec<str>, Vec<str>)> {
+    let out: Vec<(u64, Vec<str>, Vec<str>)> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { n, command: .Pull(.Act { pull, act: .Labels { add, remove } }) } && pull == address(42) { out.push((n, add.clone(), remove.clone())) } }
+    out
+}
+priv fn known_labels() -> Vec<data.Named> { [data.Named { id: "bug", name: "bug" }, data.Named { id: "Docs", name: "Docs" }] }
+
+test "a pull request's labels go on and off with one press each, and only once GitHub answered the last one" {
+    let r = open()
+    assert !r.a.s.reads().contains(.Sources(.PullLabels { pull: address(42) }))
+    r.to_labels()
+    assert r.says("Reading the labels…") && r.a.s.reads().contains(.Sources(.PullLabels { pull: address(42) }))
+    // What comes late for another one isn't its.
+    r.a.s.labels_came(address(37), .Ok([data.Named { id: "x", name: "elsewhere" }]))
+    r.settle()
+    assert r.says("Reading the labels…")
+    r.a.s.labels_came(address(42), .Ok(known_labels()))
+    r.settle()
+    assert !r.a.s.has_label(address(42), "docs") && r.changes().is_empty()
+    r.press("Docs")
+    r.press("bug")
+    let first = r.changes()
+    assert first.len() == 1 && first[0].1 == ["Docs"] && first[0].2.is_empty() && !r.a.s.has_label(address(42), "docs")
+    assert r.a.s.went(first[0].0, .Done) && r.a.s.has_label(address(42), "docs") && r.outs() == "anew"
+    r.settle()
+    r.press("Docs")
+    let second = r.changes()
+    assert second.len() == 1 && second[0].1.is_empty() && second[0].2 == ["Docs"]
+    // In a dry run nothing changes, and the list says why.
+    assert r.a.s.went(second[0].0, .Refused(data.Refused { why: "This is a dry run." })) && r.a.s.has_label(address(42), "docs") && r.outs() == ""
+    r.settle()
+    assert r.says("This is a dry run.")
+    // Once they are closed somebody else has to say it.
+    r.press("bug")
+    r.key(.Escape)
+    assert !r.a.s.went(r.changes()[0].0, .Gone(data.Gone { may_have_acted: true })) && !r.a.s.has_label(address(42), "bug")
+}
+
+test "why the labels can't be read stands where they would be" {
+    let r = open()
+    r.to_labels()
+    r.a.s.labels_came(address(42), .Err("GitHub can't be reached."))
+    r.settle()
+    assert r.says("GitHub can't be reached.")
+    r.key(.Escape)
+    assert r.a.s.over is .Nothing && r.w.focused() == r.a.s.row_id(address(42))
+    r.to_labels()
+    r.a.s.labels_came(address(42), .Ok([]))
+    r.settle()
+    assert r.says("No labels in this repository")
+}
+
+test "a repository that is spelled in two ways is one group" {
+    let r = rig([row(a_pull(31, "Draw the chart")), row(data.Pull { url: "https://github.com/Acme/Garden/pull/32", ..a_pull(32, "Paint the gate") })], [])
+    // Its name and both rows.
+    assert r.a.s.lines.len() == 3
+}

@@ -1,0 +1,110 @@
+/// The tools for a board's captain and minion, and for what the crew and the user tell each other. Who may tell whom, and in whose
+/// name it stands there, the rules say.
+namespace mcp.tools
+
+@derive(std.Json) struct ToldInfo { board: str, thread_id: str }
+@derive(std.Json) struct ToldMateInfo { mission: str, thread_id: str }
+@derive(std.Json) struct PostedInfo { mission: str, delivered: bool }
+@derive(std.Json) struct NotifiedInfo { kind: str }
+
+fn captain_link(id: base.Id<base.of.Board>) -> str { "${board_link(id)}/mate" }
+priv fn seat_of(who: Option<json.Kept<data.Coordinator>>) -> str { if who is .Some(one) { one.value.thread_id.text.clone() } else { "" } }
+
+priv fn start_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board(call.words("board")? ?? "")?
+    let board: data.Board = page.board.clone()
+    let link: str = open_in_clawban(captain_link(board.id))
+    if board.captain.is_some() && board.minion.is_some() {
+        return said("Board \"${board.name}\" already has a captain (${seat_of(board.captain)}) and minion (${seat_of(board.minion)}). $link", board_info(page))?
+    }
+    if board.t3.is_none() && board.rex.is_none() { fail refused("Board \"${board.name}\" has no T3 project. Link one with clawban_update_board (t3_project) first.") }
+    let words: str = call.start_crew(board)?
+    said("\"${board.name}\": $words $link", board_info(board_page(board.id)?))?
+}
+
+priv fn set_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.board(call.words("board")? ?? "")?.board
+    let (words, link): (str, str) = ("", open_in_clawban(captain_link(board.id)))
+    let answer: data.Answer = if call.flag("clear")? ?? false {
+        words = "Removed the captain from \"${board.name}\"."
+        link = open_in_clawban(board_link(board.id))
+        call.act("captain", .Crew(.Seat { board: board.id, seat: .Captain, thread: .None }))?
+    } else if board.rex is .Some(rex) {
+        let set: data.SettingsRex = settings()?.rex.value
+        if !set.enabled { fail refused(REX_IS_OFF) }
+        let usual: data.RexChoice = data.RexChoice { cli: set.default_cli.value.captain }
+        if rex.value.models is .Some(models) && models.value.captain is .Some(own) { usual = own.value.clone() }
+        let how: data.Start = data.Start { runtime: .Some(.Rex), rex: .Some(call.rex_choice(usual)?), replace: true }
+        words = "A Rex captain is starting for \"${board.name}\"."
+        call.act("captain", .Crew(.Start { board: board.id, seat: .Captain, how }))?
+    } else {
+        let own: Option<str> = if call.thread is .Some(id) { .Some(id.text.clone()) } else { .None }
+        let id: str = call.words("thread_id")? ?? own ?? { fail refused("Pass `thread_id`: this call didn't come from a T3 thread Clawban could identify.") }
+        words = "Thread $id is now the captain of \"${board.name}\"."
+        call.act("captain", .Crew(.Seat { board: board.id, seat: .Captain, thread: .Some(thread_named(id)) }))?
+    }
+    if is_dry(answer) {
+        if board.rex.is_some() && !(call.flag("clear")? ?? false) { words = dry("a Rex captain would have been started for \"${board.name}\"") }
+        if (call.flag("clear")? ?? false) && board.captain is .Some(old) && old.value.runs_in() == .Rex { words.push(" This is a dry run, so its pane wasn't let go of.") }
+    }
+    said("${with_notes(words, answer)} $link", board_info(board_page(board.id)?))?
+}
+
+/// A question or an update for the user, about the board that is named, else the card's, else the caller's own. The rules make its title.
+priv fn notify_user(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let text: str = call.words("message")? ?? { fail refused("Missing `message`. Say what you need or want to tell the user.") }
+    let named: str = std.text.lower(call.words("kind")? ?? "question")
+    let kind: data.Telling = match named { "question" => .Question, "reply_to_agent" => .ReplyToAgent, "update" => .Update, _ => fail call.wrong("kind", "question, reply_to_agent or update") }
+    let card: Option<base.Id<base.of.Card>> = .None
+    let board: Option<base.Id<base.of.Board>> = .None
+    if call.words("card")?.is_some() {
+        let about: data.Card = call.card()?
+        card = .Some(about.id)
+        board = .Some(about.board_id)
+    }
+    if call.words("board")?.is_some() || (board.is_none() && call.own_board().is_some()) { board = .Some(call.board_or_own()?.board.id) }
+    let answer: data.Answer = call.act("notify", .Crew(.NotifyUser { board, card, mission: .None, title: call.words("title")? ?? "", text, action: .None, kind }))?
+    let about: Option<str> = if card is .Some(id) { .Some(card_link(id)) } else { .None }
+    let chat: Option<str> = if call.by is .MissionMate { board: own, mission } && board == .Some(own) { .Some(mission_link(mission)) } else if board is .Some(id) { .Some(captain_link(id)) } else { .None }
+    // As a click on the notification.
+    let link: Option<str> = if kind == .Update && about.is_some() { about } else if chat.is_some() { chat } else { about }
+    let next: str = if kind == .Update { "" } else {
+        " Now ask it with your question tool (AskUserQuestion) so they can pick an answer, or else stop and wait for their reply in this thread; don't act on it yet."
+    }
+    let words: str = if is_dry(answer) { dry("the user would have been notified") } else { "Notified the user." }
+    said("${with_notes(words, answer)}${if link is .Some(to) { " ${open_in_clawban(to)}" } else { "" }}$next", NotifiedInfo { kind: named })?
+}
+
+priv fn tell_minion(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.board_or_own()?.board
+    let text: str = call.needed("message")?
+    if call.by is .MissionMate { .. } { fail refused("clawban_tell_minion is for the board's captain. You're a mission mate: report to the board with clawban_post_to_board.") }
+    if board.minion.is_none() { fail refused("\"${board.name}\" has no minion: you run the board yourself.") }
+    let answer: data.Answer = call.act("tell", .Crew(.Tell { board: board.id, seat: .Minion, card: .None, text, notes: [] }))?
+    let words: str = if is_dry(answer) { dry("the message would have been sent to the minion of \"${board.name}\"") } else { "Passed on to the minion of \"${board.name}\" (thread ${seat_of(board.minion)})." }
+    said(with_notes(words, answer), ToldInfo { board: board.id.text(), thread_id: seat_of(board.minion) })?
+}
+
+priv fn tell_mission_mate(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.board_or_own()?.board
+    let text: str = call.needed("text")?
+    // Of anybody else it would go there as a question of a chat with the user.
+    let .Captain { board: own } = call.by else { fail refused("clawban_tell_mission_mate is for the board's captain. A mission mate reports with clawban_post_to_board.") }
+    if own != board.id { fail refused("clawban_tell_mission_mate is for \"${board.name}\"'s captain: the thread the user talks to.") }
+    let mission: data.Mission = call.mission(.Some(call.needed("mission")?), board)?
+    if !mission.has_mate() { fail refused("\"${mission.title}\" has no mate of its own yet (it starts when the user starts planning, or when they open the mission's tab). Until then you run it: use the mission tools yourself.") }
+    let answer: data.Answer = call.act("tell", .Crew(.Tell { board: board.id, seat: .MissionMate(mission.id), card: .None, text, notes: [] }))?
+    let words: str = if is_dry(answer) { "Kept on the message board. ${dry("the mate of \"${mission.title}\" would have been told")}" } else { "Passed on to the mate of \"${mission.title}\" and kept on the message board." }
+    said(with_notes(words, answer), ToldMateInfo { mission: mission.title, thread_id: seat_of(mission.mate) })?
+}
+
+priv fn post_to_board(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.board_or_own()?.board
+    let text: str = call.needed("text")?
+    if !(call.by is .MissionMate { .. }) { fail refused("clawban_post_to_board is for a mission's own mate. The board's captain talks to the user directly and reaches a mission mate with clawban_tell_mission_mate.") }
+    let answer: data.Answer = call.act("post", .Crew(.Post { board: board.id, mission: .None, to: .None, text }))?
+    // A note says that it isn't there yet.
+    let is_told: bool = board.captain.is_some() && answer.notes.is_empty() && !is_dry(answer)
+    let words: str = if is_told { "Posted to the board, and the board's captain is told." } else if board.captain.is_some() && is_dry(answer) { "Posted to the board. ${dry("the board's captain would have been told")}" } else if board.captain.is_some() { "Posted to the board, but Clawban couldn't reach the board's captain yet." } else { "Posted to the board. It has no captain to tell, so the user sees it on the message board." }
+    said(with_notes(words, answer), PostedInfo { mission: call.mission(.None, board)?.title, delivered: is_told })?
+}

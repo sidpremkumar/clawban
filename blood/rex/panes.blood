@@ -1,0 +1,137 @@
+/// What Rex prints about sessions, windows and panes.
+namespace rex
+
+/// A window of a session, with its panes.
+struct Window { id: str, label: str, blocks: Vec<Block> }
+struct Block { id: str, label: str, creator: str }
+
+fn Window.has(w: Window, block: str) -> bool { w.blocks.any({ b => b.id == block }) }
+
+/// The sessions in what `rex ls` prints: the id and the label of each.
+priv fn sessions(answer: str, whole: bool) -> Vec<(str, str)> fails { outside.Failed } {
+    let all = json.object_of(answer) ?? fail unreadable("its sessions")
+    if whole && !is_whole(all, "sessions") { fail unreadable("its sessions") }
+    let out: Vec<(str, str)> = []
+    for session in json.objects_in(all, "sessions") ?? fail unreadable("its sessions") {
+        if id_in(session, "session_id", { id => is_session(id) }) is .Some(id) { out.push((id.clone(), json.text_in(session, "label") ?? id)) } else if whole { fail unreadable("a session") }
+    }
+    out
+}
+
+/// The windows in what `rex session inspect` prints. `whole` is for whoever takes a pane that isn't in it for gone: then a list that is
+/// missing, or a window or pane that can't be read, makes all of it unreadable. Else they are left out.
+priv fn windows(answer: str, whole: bool) -> Vec<Window> fails { outside.Failed } {
+    let session = json.object_of(answer) ?? fail unreadable("a session")
+    if id_in(session, "session_id", { id => is_session(id) }).is_none() { fail unreadable("a session") }
+    if whole && !is_whole(session, "windows") { fail unreadable("a session's windows") }
+    let out: Vec<Window> = []
+    for window in json.objects_in(session, "windows") ?? [] {
+        let .Some(id) = id_in(window, "window_id", { id => is_window(id) }) else { if whole { fail unreadable("a window") } else { continue } }
+        if whole && !has_all_blocks(window) { fail unreadable("a window's panes") }
+        let blocks: Vec<Block> = []
+        for block in blocks_in(window) {
+            let .Some(b) = id_in(block, "block_id", { id => base.is_block(id) }) else { if whole { fail unreadable("a pane") } else { continue } }
+            blocks.push(Block { id: b, label: json.text_in(block, "label") ?? "", creator: json.text_in(block, "creator_name") ?? "" })
+        }
+        out.push(Window { label: json.text_in(window, "label") ?? id.clone(), id, blocks })
+    }
+    out
+}
+
+/// Whether `key` is a list of objects and of nothing else.
+priv fn is_whole(from: std.json.Value, key: str) -> bool {
+    let list = from.get_view(key) ?? return false
+    let .Some(all) = json.objects_in(from, key) else { return false }
+    all.len() == list.len()
+}
+
+priv fn has_all_blocks(window: std.json.Value) -> bool {
+    let .Some(layers) = json.objects_in(window, "layers") else { return is_whole(window, "blocks") }
+    is_whole(window, "layers") && layers.all({ layer => is_whole(layer, "blocks") })
+}
+
+/// A window's panes, which are in layers.
+priv fn blocks_in(window: std.json.Value) -> Vec<std.json.Value> {
+    let .Some(layers) = json.objects_in(window, "layers") else { return json.objects_in(window, "blocks") ?? [] }
+    let out: Vec<std.json.Value> = []
+    for layer in layers { out.append_move(json.objects_in(layer, "blocks") ?? []) }
+    out
+}
+
+/// What runs in a pane. What Rex doesn't say is empty.
+struct Program {
+    /// Set once it has ended.
+    exit: Option<i32> = .None
+    name: str = "", argv0: str = "", path: str = "", folder: str = ""
+    /// The path of what the pane was opened with, only when Rex names no program in the foreground: that may be another by now.
+    child: str = ""
+}
+
+/// In what `rex block call process` prints. The exit is a number, or an object with a `code`; of a signal nobody knows more than
+/// that it ended.
+priv fn program_in(answer: str) -> Program fails { outside.Failed } {
+    let all = json.object_of(answer) ?? fail unreadable("a pane's program")
+    let program = Program {}
+    if all.get_view("last_exit") is .Some(exit) {
+        if !exit.is_null() {
+            program.exit = .Some(status_in(exit) ?? -1)
+            if exit.get_view("code") is .Some(code) { program.exit = .Some(status_in(code) ?? -1) }
+        }
+    }
+    if json.object_in(all, "foreground") is .Some(at) {
+        program.name = json.text_in(at, "name") ?? ""
+        program.argv0 = json.text_in(at, "argv0") ?? ""
+        program.path = json.text_in(at, "path") ?? ""
+        program.folder = json.text_in(at, "cwd") ?? ""
+    } else if json.object_in(all, "child") is .Some(at) { program.child = json.text_in(at, "path") ?? "" }
+    program
+}
+
+/// Whether it is the command line, so that a message can't end up in a shell.
+fn Program.is(p: Program, cli: data.RexCli) -> bool {
+    if p.exit.is_some() { return false }
+    for said in [p.name.clone(), last_part(p.argv0), last_part(p.path)] {
+        let lower = std.text.lower(said)
+        for name in [cli.word(), if cli == .Agy { "antigravity" } else { cli.word() }] { if lower == name || lower.starts_with("$name-") { return true } }
+    }
+    // Claude's own installer names the program after its version: `…/claude/versions/2.1.0`.
+    cli == .Claude && [p.path.clone(), p.argv0.clone(), p.child.clone()].any({ path => std.text.lower(path).contains("/claude/versions/") })
+}
+
+/// The name of a file or folder, from its path.
+fn last_part(path: str) -> str {
+    let last = ""
+    for name in path.split("/") { if !name.is_empty() { last = name.clone() } }
+    last
+}
+
+/// Where a new pane is, in what `rex new` and `rex window new` print: at the top, or in the first window it lists. `session` is
+/// the one it was opened in.
+priv fn opened(answer: str, session: Option<str>) -> (str, str, str) fails { outside.Failed } {
+    let all = json.object_of(answer) ?? fail unreadable("the new pane")
+    let places: Vec<std.json.Value> = []
+    for list in ["initial_windows", "window", "windows"] {
+        if json.object_in(all, list) is .Some(one) { places.push(one) } else if json.objects_in(all, list) is .Some(many) { if many.len() > 0 { places.push(many[0].clone()) } }
+    }
+    let window = json.text_in(all, "window_id")
+    let block = named_block(all)
+    for place in places {
+        if window.is_none() { window = json.text_in(place, "window_id") }
+        if block.is_none() { block = named_block(place) }
+        if block.is_none() { block = first_block(place) }
+    }
+    if block.is_none() { block = first_block(all) }
+    let found: (str, str, str) = (json.text_in(all, "session_id") ?? session.clone() ?? "", window ?? "", block ?? "")
+    if !is_session(found.0) || !is_window(found.1) || !base.is_block(found.2) { fail unreadable("the new pane") }
+    found
+}
+
+priv fn named_block(place: std.json.Value) -> Option<str> {
+    for key in ["block_id", "focused_block_id"] { if json.text_in(place, key) is .Some(id) { return .Some(id) } }
+    place.get_view("block_ids")?.at_view(0)?.as_str()
+}
+
+priv fn first_block(window: std.json.Value) -> Option<str> {
+    for block in blocks_in(window) { if json.text_in(block, "block_id") is .Some(id) { return .Some(id) } }
+    .None
+}

@@ -1,0 +1,141 @@
+/// What holds whatever happens, in whatever order. The test keeps its own books of what merged, what runs and which checks
+/// passed, and never reads them back off the mission. The numbers are made up, but the same each time.
+namespace missions
+
+@derive(Copy) priv struct Dice { at: u64 }
+priv fn Dice.below(mut d: Dice, most: u64) -> u64 { d.at = d.at * 48_271 % 2_147_483_647; d.at / 7 % most }
+
+/// Stages on earlier ones at random. Some leave out what they write, and some share a file.
+priv fn plan_of(mut d: Dice) -> Vec<data.StageDraft> {
+    let out: Vec<data.StageDraft> = []
+    let count: u64 = d.below(6) + 1
+    if d.below(5) == 0 { return numbered(count) }
+    for i in 0..count {
+        let deps: Vec<u64> = []
+        for k in 0..i { if d.below(2) == 0 { deps.push(k) } }
+        let scopes: Vec<str> = match d.below(12) { 0 => [], 1 => ["Sources/Shared.swift"], _ => ["Sources/File$i.swift"] }
+        out.push(staged(i, deps, scopes))
+    }
+    out
+}
+
+/// How often the sequences got somewhere, so that the rules can't hold by never being put to the test.
+@derive(Copy) priv struct Seen { started: u64 = 0, held: u64 = 0, together: u64 = 0, by_checks: u64 = 0, anyway: u64 = 0, cancelled: u64 = 0 }
+priv struct Books { w: World, merged: Vec<u64> = [], running: Vec<u64> = [], bugs: bool = false, speed: bool = false, seen: Seen = Seen {} }
+
+priv fn Books.waits_for(b: Books, stage: u64) -> Vec<u64> {
+    let stages: Vec<json.Kept<data.Stage>> = b.w.m().stages.clone()
+    let .Some(deps) = stages[stage].value.deps else { return Vec.from_fn(stage, { i => i }) }
+    deps.map { id => stages.find_index({ s => s.value.id == id }) ?? 99 }
+}
+
+/// Starts a stage's agent if that is allowed: on what has merged, and beside one other at most.
+priv fn Books.start(mut b: Books, i: u64, worktree: Option<bool>) {
+    if b.w.start(i, worktree) != "" { b.seen.held += 1; return }
+    for before in b.waits_for(i) { assert b.merged.contains(before) }
+    b.merged = b.merged.filter { s => s != i }
+    if !b.running.contains(i) { b.running.push(i) }
+    b.w.agent(i, .Running)
+    b.seen.started += 1
+    if b.running.len() == 2 { b.seen.together += 1 }
+    assert b.running.len() <= 2
+}
+
+/// One thing that the user, an agent, GitHub or the engine does.
+priv fn Books.step(mut b: Books, mut d: Dice) {
+    let id: base.Id<base.of.Mission> = mission_id()
+    let minion: data.Caller = .Minion { board: board_id() }
+    let before: data.Mission = b.w.m()
+    let i: u64 = d.below(if b.w.boards.cards.is_empty() { 1 } else { b.w.boards.cards.len() })
+    let has_card: bool = i < b.w.boards.cards.len()
+    let kind: u64 = d.below(52)
+    let asks_checks: bool = false
+    let ends: bool = false
+    b.w.last = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    if kind < 12 {
+        // Seldom again on what has merged, or no build ever ends. Later on an agent may go back to any stage, to put right what the checks found.
+        if has_card && before.phase == .Build && (!b.merged.contains(i) || d.below(20) == 0) { b.start(i, match d.below(6) { 0 => .None, 1 => .Some(false), _ => .Some(true) }) }
+    } else if kind < 17 {
+        if b.running.contains(i) {
+            b.w.pr(i, .Open)
+            if d.below(2) == 0 { b.running = b.running.filter { s => s != i } }
+            else if b.w.boards.cards[i].value.agent.clone() is .Some(agent) { b.w.boards.cards[i].value.agent = .Some(json.keep(data.Agent { status: .Running, ..agent.value })) }
+        }
+    } else if kind < 24 {
+        if has_card && !pulls_of(.Some(b.w.boards.cards[i].value.clone())).is_empty() {
+            b.w.pr(i, .Merged)
+            b.running = b.running.filter { s => s != i }
+            if !b.merged.contains(i) { b.merged.push(i) }
+        }
+    } else if kind < 29 { let _ = b.w.looks() }
+    else if kind < 33 { let _ = b.w.does(.User, .Continue { mission: id, stage: .None }) }
+    else if kind < 39 {
+        let passes: bool = d.below(10) < 7
+        let which: data.CheckKind = if d.below(2) == 0 { .Bugs } else { .Performance }
+        if b.w.does(minion, .Check { mission: id, check: data.CheckDraft { kind: which, passed: passes, summary: "Ran it" } }) == "" {
+            if which == .Bugs { b.bugs = passes } else { b.speed = passes }
+        }
+    } else if kind == 39 { asks_checks = b.w.does(.User, .Rerun { mission: id }) == "" }
+    else if kind == 40 { ends = b.w.does(.User, .FinishAnyway { mission: id }) == "" }
+    else if kind == 41 && d.below(16) == 0 { let _ = b.w.does(.User, .Cancel { mission: id, delete_unstarted: false }) }
+    else if kind == 42 { let _ = b.w.does(.User, .Plan { mission: id, autonomy: .RunToEnd }) }
+    else if kind == 43 { let _ = b.w.does(mate(), submitting(plan_of(mut d), [])) }
+    else if kind == 44 {
+        if b.w.does(.User, .Approve { mission: id, plan_revision: before.plan_revision, skip_review: d.below(2) == 0 }) == "" { assert before.phase == .Approve; b.w.add_cards() }
+    } else if kind == 45 { let _ = b.w.does(.User, .SendBack { mission: id, plan_revision: before.plan_revision, note: .None }) }
+    else if kind == 46 { let _ = b.w.does(mate(), .Ask { mission: id, question: data.QuestionDraft { question: "Which one?" } }) }
+    else if before.questions.len() > 0 { let _ = b.w.does(.User, .Answer { mission: id, question: before.questions[0].value.id, answer: "This one" }) }
+
+    let after: data.Phase = b.w.m().phase
+    // Only an approval makes cards, and only that one starts the build.
+    let adds: bool = b.w.last.next.any({ c => c is .Card(.Add { .. }) })
+    assert adds == (kind == 44 && before.phase == .Approve && after == .Build) && (after != .Build || before.phase == .Build || adds)
+    if before.phase == .Done || before.phase == .Cancelled { assert after == before.phase && !adds }
+    else if after == .Done {
+        assert ends || (b.bugs && b.speed)
+        if ends { b.seen.anyway += 1 } else { b.seen.by_checks += 1 }
+    } else if after == .Cancelled { assert kind == 41; b.seen.cancelled += 1 }
+    if asks_checks || (after == .Checks && before.phase != .Checks) { b.bugs = false; b.speed = false }
+}
+
+/// Plays `runs` missions from a plan, or from their proposal, and counts how far they got.
+priv fn play(seed: u64, runs: u64, from_plan: bool) -> Seen fails { std.json.Bad } {
+    let d: Dice = Dice { at: seed }
+    let all: Seen = Seen {}
+    for _ in 0..runs {
+        let w: World = World.new()?
+        if d.below(2) == 0 { w.gets_minion() }
+        let m: data.Mission = w.m()
+        if d.below(2) == 0 { m.autonomy = .RunToEnd }
+        if !from_plan { m.phase = .Proposed }
+        w.set(m)
+        // A plan may be refused, for two stages that write one file.
+        if from_plan && w.does(mate(), submitting(plan_of(mut d), [])) == "" {
+            assert w.does(.User, .Approve { mission: mission_id(), plan_revision: .Some(1), skip_review: true }) == ""
+            w.add_cards()
+        }
+        let b: Books = Books { w }
+        // A few steps after its end too: nothing may bring it back.
+        let left: u64 = 200
+        while left > 0 {
+            b.step(mut d)
+            left = if b.w.m().phase.is_open() { left - 1 } else if left > 12 { 12 } else { left - 1 }
+        }
+        all = Seen {
+            started: all.started + b.seen.started, held: all.held + b.seen.held, together: all.together + b.seen.together
+            by_checks: all.by_checks + b.seen.by_checks, anyway: all.anyway + b.seen.anyway, cancelled: all.cancelled + b.seen.cancelled
+        }
+    }
+    all
+}
+
+test "the rules hold in any order, and the sequences reach them" {
+    let all: Seen = play(20_261, 70, true)?
+    let counts: Vec<u64> = [all.started, all.held, all.together, all.by_checks, all.anyway, all.cancelled]
+    assert counts.filter({ n => n < 5 }) == []
+}
+
+test "the rules hold from a proposal on" {
+    let all: Seen = play(1_223, 40, false)?
+    assert all.started > 5 && all.cancelled > 2
+}

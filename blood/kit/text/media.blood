@@ -1,0 +1,198 @@
+/// Pictures and videos inside a message, and the text around them.
+///
+/// Nothing is read here: a path stays as it was written, `~` included, and the app loads it.
+namespace kit.text
+
+@derive(Copy, Eq, Show)
+pub enum MediaKind { Image, Video }
+
+@derive(Eq, Show)
+pub struct Media {
+    pub kind: MediaKind
+    pub alt: str
+    /// A path on this machine, which may start with `~/`, or with `remote` an `http` or `https` address.
+    pub at: str
+    pub remote: bool = false
+}
+
+/// What a screen reader calls it.
+pub fn Media.title(m: Media) -> str {
+    if !m.alt.is_empty() { return m.alt.clone() }
+    let path: view str = if m.remote { without_query(m.at) } else { m.at }
+    let name: view str = file_name(path)
+    if !name.is_empty() { name.to_owned() } else { if m.kind is .Image { "Image" } else { "Video" } }
+}
+
+@derive(Eq, Show)
+pub enum Part { Words(str), Shown(Media) }
+
+/// The videos a web address may name; a file can also have one of `MORE_VIDEOS`. With a space on both sides of each.
+priv const VIDEOS: str = " mp4 m4v mov webm mkv avi "
+priv const MORE_VIDEOS: str = " mpg mpeg mpe m2v qt 3gp 3gpp 3g2 mts m2ts flv wmv ogv vob dv "
+priv const SOUNDS_AND_DOCUMENTS: str = " mp3 wav m4a ogg flac aac pdf "
+priv const IMAGES: str = " png jpg jpeg jpe gif webp heic heif avif tiff tif bmp svg ico icns jp2 jxl psd tga dng "
+
+/// No path is longer, in bytes.
+priv const LONGEST: u64 = 8192
+
+fn without_query(url: str) -> view str { url[..url.skip_bytes(0, { b => b != '?' && b != '#' })] }
+
+/// The name of the file at a path or an address.
+pub fn file_name(path: str) -> view str { path[path.rskip_bytes(path.len(), { b => b != '/' })..] }
+
+/// Whether the file `path` names ends as one of `kinds`.
+priv fn is_one_of(path: str, kinds: str) -> bool {
+    let name: view str = file_name(path)
+    let dot = name.rskip_bytes(name.len(), { b => b != '.' })
+    dot > 1 && dot < name.len() && !name[dot..].contains(" ") && kinds.contains(" ${std.text.ascii_lower_str(name[dot..].clone())} ")
+}
+
+/// A `file://`, absolute or `~/` path. One on another computer isn't read as one of this Mac's.
+priv fn local_path(dest: str) -> Option<str> {
+    let path: view str = dest
+    if dest.len() >= 7 && std.text.eq_ignore_ascii_case(dest[..7], "file://") {
+        let start = dest.skip_bytes(7, { b => b != '/' })
+        if start > 7 && !std.text.eq_ignore_ascii_case(dest[7..start], "localhost") { return .None }
+        path = dest[start..]
+    }
+    if !path.starts_with("/") && !path.starts_with("~/") { return .None }
+    .Some(percent_decoded(path.to_owned()))
+}
+
+/// The kind of picture or video a plain path names: a whole one or one that starts with `~/`, with nothing in it still to decode.
+/// One with a zero byte would end there for the system, before the extension that is looked at here.
+pub fn media_kind(path: str) -> Option<MediaKind> {
+    if path.len() > LONGEST || path.contains("\0") || (!path.starts_with("/") && !path.starts_with("~/")) { return .None }
+    if is_one_of(path, IMAGES) { .Some(.Image) } else if is_one_of(path, VIDEOS) || is_one_of(path, MORE_VIDEOS) { .Some(.Video) } else { .None }
+}
+
+/// The picture or video a link's destination names, if it names one. A video's file needn't exist: the player says when it
+/// can't be opened.
+pub fn media_at(raw: str, alt: view str) -> Option<Media> {
+    if raw.len() > LONGEST { return .None }
+    let .Some(dest) = destination(raw) else { return .None }
+    if Web.parse(dest) is .Some(web) {
+        let path = "/${web.path}"
+        if is_one_of(path, SOUNDS_AND_DOCUMENTS) { return .None }
+        return .Some(Media { kind: if is_one_of(path, VIDEOS) { .Video } else { .Image }, alt: alt.to_owned(), at: dest, remote: true })
+    }
+    let .Some(path) = local_path(dest) else { return .None }
+    let .Some(kind) = media_kind(path) else { return .None }
+    .Some(Media { kind, alt: alt.to_owned(), at: path })
+}
+
+/// Splits `text` around its pictures and videos: `![alt](dest)`, `[![alt](dest)](link)`, `<img>` and `<video>`.
+///
+/// Code and escaped marks are left alone. A plain link to a video stays in the text, and the video comes after it. Anything
+/// else (sounds, relative paths, templates) stays text.
+pub fn split_media(text: str) -> Vec<Part> {
+    if !text.contains("](") && !text.contains("<") { return [.Words(text.clone())] }
+    let scan = Scan.of(text)
+    let out: Vec<Part> = []
+    let linked: Vec<Media> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let found: Option<(Media, u64)> = match text.byte(i) {
+            '`' => { i = after_code(text, i); continue }
+            '\\' => { i += 2; continue }
+            '!' => marked(mut scan, text, i)
+            '<' => tagged(mut scan, text, i)
+            '[' => if linked_picture(mut scan, text, i) is .Some(p) { .Some(move p) } else {
+                if scan.link(text, i) is .Some(link) {
+                    if media_at(text[link.dest.from..link.dest.to], text[link.label.from..link.label.to]) is .Some(m) {
+                        if m.kind is .Video {
+                            if !linked.any({ each => each.at == m.at }) { linked.push(move m) }
+                            i = link.end
+                            continue
+                        }
+                    }
+                }
+                .None
+            }
+            _ => .None
+        }
+        if found is .Some(f) {
+            push_words(mut out, text[from..i])
+            out.push(.Shown(f.0.clone()))
+            i = f.1
+            from = i
+        } else { i += 1 }
+    }
+    if out.len() == 0 && linked.len() == 0 { return [.Words(text.clone())] }
+    push_words(mut out, text[from..])
+    for video in move linked {
+        if !out.any({ part => if part is .Shown(m) { m.kind is .Video && m.at == video.at } else { false } }) { out.push(.Shown(move video)) }
+    }
+    out
+}
+
+priv fn push_words(mut out: Vec<Part>, words: str) {
+    if !words.trim_view().is_empty() { out.push(.Words(words.trim())) }
+}
+
+/// `![alt](dest)`, and where it ends.
+priv fn marked(mut scan: Scan, text: str, at: u64) -> Option<(Media, u64)> {
+    let .Some(link) = scan.link(text, at + 1) else { return .None }
+    let .Some(m) = media_at(text[link.dest.from..link.dest.to], text[link.label.from..link.label.to]) else { return .None }
+    .Some((move m, link.end))
+}
+
+/// `[![alt](image)](link)`: the picture, not the link.
+priv fn linked_picture(mut scan: Scan, text: str, at: u64) -> Option<(Media, u64)> {
+    if !text.matches_at(at + 1, "!") { return .None }
+    let .Some(picture) = marked(mut scan, text, at + 1) else { return .None }
+    if !(picture.0.kind is .Image) || !text.matches_at(picture.1, "](") { return .None }
+    let .Some(end) = scan.paren(text, picture.1 + 1) else { return .None }
+    .Some((picture.0.clone(), end + 1))
+}
+
+/// Where the tag at `at` ends, after the next `>` that isn't in quotes, if it is a `<name …>`.
+fn tag_end(mut scan: Scan, text: str, at: u64, name: str) -> Option<u64> {
+    let inside = at + 1 + name.len()
+    if inside >= text.len() || !text.is_char_boundary(inside) || !std.text.eq_ignore_ascii_case(text[at + 1..inside], name) { return .None }
+    let next = text.byte(inside)
+    if !std.text.is_ascii_space(next) && next != '/' && next != '>' { return .None }
+    let quote: u8 = 0
+    let end = scan.until(text, inside, { b =>
+        if quote != 0 { if b == quote { quote = 0 } } else if b == '"' || b == '\'' { quote = b } else if b == '>' { return true }
+        false
+    })
+    if end is .Some(e) { .Some(e + 1) } else { .None }
+}
+
+/// `<img src="…">` or `<video src="…">`, and where it ends.
+priv fn tagged(mut scan: Scan, text: str, at: u64) -> Option<(Media, u64)> {
+    let kind: MediaKind = .Image
+    let end = tag_end(mut scan, text, at, "img")
+    if end is .None {
+        kind = .Video
+        end = tag_end(mut scan, text, at, "video")
+    }
+    let .Some(to) = end else { return .None }
+    let tag: view str = text[at..to]
+    let .Some(source) = attribute("src", tag) else { return .None }
+    let alt = attribute("alt", tag) ?? (attribute("title", tag) ?? "")
+    let .Some(m) = media_at(source, alt) else { return .None }
+    if m.kind != kind { return .None }
+    let after = to + "</video>".len()
+    let closed = kind is .Video && std.text.get_view(text, to, after) is .Some(next) && std.text.eq_ignore_ascii_case(next, "</video>")
+    .Some((move m, if closed { after } else { to }))
+}
+
+/// The value of an attribute of `tag`, in either kind of quotes.
+priv fn attribute(name: str, tag: str) -> Option<str> {
+    let at: u64 = 0
+    while at < tag.len() {
+        let .Some(start) = (try { .Some(std.text.find_fold_from(tag, name, at)?) } catch { NotFound { .. } => .None }) else { return .None }
+        at = start + name.len()
+        if start > 0 && std.text.is_ascii_alnum(tag.byte(start - 1)) { continue }
+        let i = tag.skip_bytes(at, std.text.is_ascii_space)
+        if !tag.matches_at(i, "=") { continue }
+        i = tag.skip_bytes(i + 1, std.text.is_ascii_space)
+        if i >= tag.len() || (tag.byte(i) != '"' && tag.byte(i) != '\'') { continue }
+        let end = tag.skip_bytes(i + 1, { b => b != '"' && b != '\'' })
+        if end < tag.len() { return .Some(decode_entities(tag[i + 1..end].clone())) }
+    }
+    .None
+}

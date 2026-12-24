@@ -1,0 +1,80 @@
+/// What git says about a repository. All of it only reads.
+namespace work
+
+/// Listing every file of a large repository takes longer than the rest.
+const FILES_MS: u64 = 10_000
+
+/// Git in a folder. Its messages are matched, so they are in English, and nobody is there to answer a prompt for a password.
+fn git(folder: str, args: Vec<str>) -> outside.Run {
+    let words: Vec<str> = ["-C", folder.clone()]
+    for arg in args { words.push(arg.clone()) }
+    outside.Run { tool: "git", args: words, env: [("LC_ALL", "C"), ("GIT_TERMINAL_PROMPT", "0")], reads: true }
+}
+
+/// What a program printed. Any other status than 0 fails.
+fn said(run: outside.Run) -> str needs { outside.Programs } fails { outside.Failed } {
+    let ran = outside.Programs.run(run)?
+    if ran.status != 0 { fail unhappy(run.tool, ran) }
+    ran.output
+}
+
+/// Why a program that ended with another status than 0 did, with the first line it said.
+fn unhappy(tool: str, ran: outside.Ran) -> outside.Failed {
+    // Of a worktree whose repository is gone git says `not a git repository: ` and where it was.
+    if ran.errors.contains("not a git repository (or any") { return outside.Failed { fault: .NotFound, why: "That folder isn't a git repository." } }
+    let lines = ran.errors.trim().lines()
+    outside.Failed {
+        fault: .Refused, why: if lines.is_empty() { "$tool failed with status ${ran.status} and didn't say why." } else { "$tool failed." }
+        quoted: if lines.is_empty() { "" } else { lines[0].clone() }
+    }
+}
+
+/// The branch new work starts from: what `origin` calls its default, else the one that is checked out.
+priv fn default_branch(folder: str) -> Option<str> needs { outside.Programs } {
+    let origin = said(git(folder, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])) ?? ""
+    if origin.trim().starts_with("origin/") { return .Some("${origin.trim()["origin/".len()..]}") }
+    // There is no such name without a remote, or before `git remote set-head`.
+    let head = said(git(folder, ["rev-parse", "--abbrev-ref", "HEAD"])) ?? ""
+    if head.trim().is_empty() || head.trim() == "HEAD" { .None } else { .Some(head.trim()) }
+}
+
+fn repo_at(folder: str, home: str) -> outside.Repo needs { outside.Programs, outside.Others, std.sys.Fs } fails { outside.Failed } {
+    let top = said(git(folder, ["rev-parse", "--show-toplevel"]))?
+    let path = real(without_newline(top)) ?? fail outside.Failed { fault: .Unreadable, why: "That folder isn't there." }
+    // Without Clove's list the repository is as good.
+    let known = clove_repos(home) ?? []
+    let layout = if (try outside.Others.load("$folder/t3.json")) is .Ok(file) { layout_of(file) } else { data.Layout.Broken }
+    let project = project_of(path) catch { why => if why.fault == .TimedOut { fail why } else { "" } }
+    outside.Repo { project, default_branch: default_branch(path), layout, in_clove: known.any({ r => r.id == path }), has_clove: outside.Programs.find("clove").is_some(), path }
+}
+
+/// The one new work starts from, then the others, the latest first.
+fn branches(folder: str) -> Vec<data.Named> needs { outside.Programs } fails { outside.Failed } {
+    let all = said(git(folder, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"]))?
+    let first = default_branch(folder)
+    let out: Vec<data.Named> = if first is .Some(name) { [data.Named { id: name.clone(), more: "default", name: name.clone() }] } else { [] }
+    for name in all.lines() { if (first ?? "") != name { out.push(named(name)) } }
+    out
+}
+
+/// Every file tracked at the head commit, by its path from the top.
+fn files(folder: str) -> Vec<data.Named> needs { outside.Programs } fails { outside.Failed } {
+    // Without `--full-tree` a folder further down would give only its own.
+    let run = git(folder, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD"])
+    run.timeout_ms = FILES_MS
+    let all: Vec<data.Named> = []
+    for name in said(run)?.split("\0") { if !name.is_empty() { all.push(named(name)) } }
+    all
+}
+
+fn named(name: str) -> data.Named { data.Named { id: name.clone(), name: name.clone() } }
+
+/// A path can end with a space, so only the newline goes.
+fn without_newline(text: str) -> str { if text.ends_with("\n") { "${text[..text.len() - 1]}" } else { text.clone() } }
+
+/// With all links followed. `.None` when nothing is there.
+fn real(path: str) -> Option<str> needs { std.sys.Fs } {
+    // It also answers for a path of which the end isn't there.
+    let found = std.sys.Fs.resolve(path) ?? return .None
+    if std.sys.Fs.exists(found) ?? false { .Some(found.clone()) } else { .None }
+}

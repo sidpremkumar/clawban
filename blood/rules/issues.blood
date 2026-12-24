@@ -1,0 +1,171 @@
+/// Linear's issues as cards. On a Linear board of the issue's team a card syncs with it; elsewhere it only refers to it.
+namespace rules
+
+/// Notes on a board of the user's own are cut to this many characters; the full text stays in Linear.
+const NOTES_LIMIT: u64 = 4000
+
+/// What a tool or the user gives as an issue, as Linear writes it.
+priv fn asked_issue(now: data.Now, identifier: str) -> data.Issue fails { data.Refused } { now.seen.issue(std.text.ascii_upper_str(identifier.trim()))? }
+
+/// Noon of a day such as `2026-03-14` on this Mac, so that it stays that day when the clocks change.
+priv fn noon(day: Option<str>, seen: data.Seen) -> Option<base.Moment> {
+    let .Some(at) = base.Moment.of_day(day ?? "") else { return .None }
+    .Some(at.minus(base.Span.minutes(seen.zone_minutes)))
+}
+
+/// The day on this Mac, as Linear writes it.
+priv fn today(seen: data.Seen) -> str { seen.at.plus(base.Span.minutes(seen.zone_minutes)).day() }
+
+priv fn check_scope(issue: data.Issue, board: data.Board) fails { data.Refused } {
+    if board.takes(issue) { return }
+    if board.linear is .Some(link) && link.value.team_id != issue.team { fail no_for("That issue is in another team than this board's. It can be on a board of its team, or on one of your own.", issue.link.identifier) }
+    fail no_for("That issue isn't in this board's project, so the next sync would drop it. Add it to the project in Linear first.", issue.link.identifier)
+}
+
+/// A card that syncs with the issue and is on its way out keeps it until Linear has archived it.
+priv fn check_not_going(boards: data.Workspace, issue: data.Issue, but: Option<base.Id<base.of.Card>>) fails { data.Refused } {
+    for card in boards.cards {
+        if !card.value.pending_archive || but == .Some(card.value.id) { continue }
+        if card.value.linear is .Some(link) {
+            if link.value.issue_id == issue.link.issue_id {
+                fail no_for("That issue was just deleted here and is still being archived in Linear. Try again after the next sync.", issue.link.identifier)
+            }
+        }
+    }
+}
+
+/// The card on a board that syncs with an issue or refers to it.
+priv fn having(boards: data.Workspace, board: base.Id<base.of.Board>, issue: base.TextId<base.of.LinearIssue>, but: Option<base.Id<base.of.Card>>) -> Option<u64> {
+    for i in 0..boards.cards.len() {
+        let card: view data.Card = boards.cards[i].value
+        if card.board_id != board || card.pending_archive || but == .Some(card.id) { continue }
+        if data.issue_of(card) is .Some(link) { if link.value.issue_id == issue { return .Some(i) } }
+    }
+    .None
+}
+
+/// The column of the issue's state, on a Linear board.
+priv fn state_column(issue: data.Issue, board: data.Board) -> Option<base.Id<base.of.Column>> {
+    if board.linear.is_none() { return .None }
+    for column in board.columns { if column.value.linear_state_id == .Some(issue.state.clone()) { return .Some(column.value.id) } }
+    .None
+}
+
+/// A new card for an issue. On a Linear board it goes to its state's column, whatever was asked for.
+priv fn card_of_issue(
+    issue: data.Issue, board: data.Board, id: base.Id<base.of.Card>, asked: Option<base.Id<base.of.Column>>, order: json.Order, seen: data.Seen
+) -> data.Card fails { data.Refused } {
+    check_scope(issue, board)?
+    let column: Option<base.Id<base.of.Column>> = state_column(issue, board)
+    if column.is_none() && asked is .Some(wanted) { if column_at(board, wanted).is_some() { column = asked } }
+    let to: base.Id<base.of.Column> = column ?? { usual_column(board)? }
+    let card: data.Card = data.Card { board_id: board.id, column_id: to, created_at: seen.at, id, sort_order: order, title: issue.title.clone(), updated_at: seen.at }
+    if board.linear.is_some() {
+        // All of it: a later push sends the notes back.
+        card.notes = issue.description.clone()
+        card.linear = .Some(issue.to_link())
+    } else {
+        card.notes = short_notes(issue.description, issue.link.url)
+        card.imported_from = .Some(issue.to_link())
+    }
+    take_details(mut card, issue, seen)
+    card
+}
+
+priv fn take_details(mut card: data.Card, issue: data.Issue, seen: data.Seen) {
+    card.priority = issue.priority
+    card.labels = issue.labels.clone()
+    card.due_date = noon(issue.due, seen)
+    card.parent_identifier = issue.parent.clone()
+}
+
+priv fn short_notes(description: str, url: str) -> str {
+    let text: str = description.trim()
+    let head: str = first_chars(text, NOTES_LIMIT)
+    if head == text { return text }
+    // At the last line or word that fits, unless that throws away half.
+    let cut: Option<u64> = try head.rfind("\n")
+    if cut.is_none() { cut = try head.rfind(" ") }
+    if cut is .Some(at) { if first_chars(head[0..at], NOTES_LIMIT / 2 + 1).len() < at { head = head[0..at].clone() } }
+    "${head.trim()}\n\n… (cut short; the full description is in Linear: $url)"
+}
+
+/// The new card, or the one that is there already, with a note that says so.
+priv fn import_issue(
+    mut boards: data.Workspace, id: base.Id<base.of.Board>, asked: str, column: Option<base.Id<base.of.Column>>, now: data.Now
+) -> data.Answer fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    let issue: data.Issue = asked_issue(now, asked)?
+    let of: base.TextId<base.of.LinearIssue> = issue.link.issue_id.clone()
+    if having(boards, id, of, .None) is .Some(i) { return data.Answer { made: [.Card(boards.cards[i].value.id)], notes: ["That issue is on this board already."] } }
+    check_not_going(boards, issue, .None)?
+    // Sync finds cards by their issue on all boards, so a second one would fight the first.
+    if boards.boards[b].value.linear.is_some() {
+        for card in boards.cards {
+            if card.value.linear is .Some(link) {
+                if link.value.issue_id == of { fail no_for("That issue already syncs on another board. Import it onto one of your own instead.", issue.link.identifier) }
+            }
+        }
+    }
+    let card: data.Card = card_of_issue(issue, boards.boards[b].value, fresh<base.of.Card>(now, 0)?, column, json.Order {}, now.seen)?
+    card.sort_order = bottom(boards, card.column_id)
+    let made: Vec<data.Place> = [.Card(card.id)]
+    boards.cards.push(json.keep(card))
+    data.Answer { made, notes: [] }
+}
+
+/// Ties a card without an issue to one. On a Linear board the card then says what the issue says, so nothing is pushed.
+/// On another board it keeps its own words. `onto` is a Linear board to move it to first, all or nothing.
+priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, asked: str, onto: Option<base.Id<base.of.Board>>, take_title: bool, now: data.Now) fails { data.Refused } {
+    let i: u64 = card_at(boards, id)?
+    let card: data.Card = boards.cards[i].value.clone()
+    if card.pending_archive { fail data.card_gone() }
+    let target: base.Id<base.of.Board> = onto ?? card.board_id
+    let b: u64 = board_at(boards, target)?
+    let is_linear: bool = boards.boards[b].value.linear.is_some()
+    if target != card.board_id && !is_linear { fail no_for("That isn't a Linear board, so the card can't sync there.", boards.boards[b].value.name) }
+    if data.issue_of(card) is .Some(link) { fail no_for("This card is linked to an issue already.", link.value.identifier) }
+    // The one that a sync is having made for it would take this one's place, or get a second card.
+    if boards.makes_issue(id).is_some() { fail no_for("Linear is just making a ticket for this card. Try again after the next sync.", card.title) }
+    let issue: data.Issue = asked_issue(now, asked)?
+    check_not_going(boards, issue, .Some(id))?
+    check_scope(issue, boards.boards[b].value)?
+    let other: Option<u64> = if is_linear { syncing(boards, issue.link.issue_id, id) } else { having(boards, target, issue.link.issue_id, .Some(id)) }
+    if other is .Some(o) {
+        let there: view data.Card = boards.cards[o].value
+        let name: str = "${issue.link.identifier}, card \"${there.title}\""
+        if there.board_id == target { fail no_for("Another card has that issue already.", name) }
+        fail no_for("That issue already syncs on another board.", "$name on \"${boards.boards[board_at(boards, there.board_id)?].value.name}\"")
+    }
+    // The last that can refuse, and it does so before it writes.
+    if target != card.board_id {
+        move_to_board(mut boards, id, target, now.seen.at)?
+        card = boards.cards[i].value.clone()
+    }
+
+    if take_title {
+        card.title = issue.title.clone()
+        // The thread's title would take its place, and go to Linear.
+        card.title_follows_thread = .None
+    }
+    card.updated_at = now.seen.at
+    if !is_linear {
+        card.imported_from = .Some(issue.to_link())
+        if issue.parent.is_some() {
+            card.parent_identifier = issue.parent.clone()
+            card.parent_card_id = .None
+        }
+        boards.cards[i].value = card
+        return
+    }
+    card.linear = .Some(issue.to_link())
+    card.local_only = .None
+    card.notes = issue.description.clone()
+    card.parent_card_id = .None
+    take_details(mut card, issue, now.seen)
+    boards.cards[i].value = card
+    if state_column(issue, boards.boards[b].value) is .Some(column) {
+        if column != boards.cards[i].value.column_id { let _ = shift(mut boards, i, column, .Top, "linking the Linear ticket (its status)", now.seen.at)? }
+    }
+    boards.cards[i].value.dirty = false
+}

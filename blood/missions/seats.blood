@@ -1,0 +1,160 @@
+/// A mission's own mate: how it gets the mission, what happens when it can't start, and what goes along with the words the
+/// user writes to a coordinator.
+namespace missions
+
+/// Nothing has happened since the user pressed Start planning. A mate that comes later takes over what is there.
+priv fn is_fresh(m: data.Mission) -> bool {
+    m.phase == .Planning && m.decisions.is_empty() && m.questions.is_empty() && m.stages.is_empty() && filled(m.notes).is_none() && filled(m.plan).is_none()
+}
+
+const TAKEN: str = "Somebody else took that mission over, or its mate left, while this one started."
+const DELETED: str = "That mission was deleted while its new mate started."
+const OVER: str = "That mission was over by the time its new mate had started."
+
+/// A mission's mate was started, replaced or settled. `was` is who had the mission when that began, and `handoff` what they left for
+/// the one that takes over.
+fn Step.seat(mut step: Step, mut m: data.Mission, now: data.Coordinator, was: Option<base.TextId<base.of.Thread>>, handoff: Option<data.HandoffDigest>) fails { data.Refused } {
+    if now.settled ?? false {
+        // Only the mate that is there, and only once the mission is over.
+        if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) && !m.phase.is_open() {
+            m.mate = .Some(json.Kept<data.Coordinator> { value: now.clone(), extras: there.extras.clone() })
+        }
+        return
+    }
+    if !m.phase.is_open() {
+        // Said twice, it had the mission already. Anybody else would stay behind with nothing to do.
+        if m.mate is .Some(there) && data.same_thread(there.value.thread_id, now.thread_id) { return }
+        fail no(OVER, m.title)
+    }
+    if has_mate(m) && m.mate is .Some(there) {
+        if data.same_thread(there.value.thread_id, now.thread_id) {
+            m.mate = .Some(json.Kept<data.Coordinator> { value: now.clone(), extras: there.extras.clone() })
+            return
+        }
+        let is_next: bool = if was is .Some(before) { data.same_thread(there.value.thread_id, before) } else { false }
+        if !is_next { fail no(TAKEN, m.title) }
+        if handoff is .Some(left) { m.handoff_digest = .Some(json.Kept<data.HandoffDigest> { value: left.clone(), extras: if m.handoff_digest is .Some(old) { old.extras.clone() } else { [] } }) }
+        m.mate = .Some(json.keep(now.clone()))
+        return
+    }
+    if was.is_some() { fail no(TAKEN, m.title) }
+    m.mate = .Some(json.keep(now.clone()))
+    if !is_fresh(m) {
+        step.next.push(.Crew(.Post { board: step.board.id, mission: .Some(m.id), to: .Some("mission mate: ${base.noted(m.title)}"), text: "Mission handed to its own mate." }))
+        if step.board.captain.is_some() {
+            step.tell_captain("[Clawban] \"${base.noted(m.title)}\" moved to its own mate. It was handed the mission's phase (${m.phase.label()}), decisions, notes, plan and stages; from now on it plans and builds this mission and the user talks to it in the mission's tab. Reach it with clawban_tell_mission_mate; it reports with clawban_post_to_board.")
+        }
+        return
+    }
+    step.next.push(.Crew(.Post { board: step.board.id, mission: .Some(m.id), to: .Some("mission mate: ${base.noted(m.title)}"), text: "Mission started; it has its own mate." }))
+    step.tell(m, planning_started(m))
+    if step.board.captain is .Some(captain) {
+        if captain.value.thread_id != now.thread_id { step.tell_captain("[Clawban] Mission \"${base.noted(m.title)}\" started planning with its own mate.") }
+    }
+}
+
+priv fn Step.tell_captain(mut step: Step, text: str) {
+    step.next.push(.Crew(.Tell { board: step.board.id, seat: .Captain, card: .None, text: text.clone(), notes: [] }))
+}
+
+/// The captain keeps the mission, and the Inbox says why, once for each mission.
+fn Step.mate_failed(mut step: Step, m: data.Mission, why: str) {
+    let summary: str = "Couldn't start a mate for mission \"${base.noted(m.title)}\""
+    let is_known: bool = step.board.inbox.any { i => i.value.summary == summary && i.value.resolved_at.is_none() }
+    if !is_known && !step.now.ids.is_empty() {
+        let id: base.Id<base.of.InboxItem> = base.Id<base.of.InboxItem> { uuid: step.now.ids[0] }
+        step.next.push(.Inbox(.Add { board: step.board.id, item: data.InboxDraft {
+            id: base.TextId<base.of.InboxItem> { text: id.text() }, kind: .Fyi, summary
+            detail: "$why\n\nThe board's captain keeps the mission for now. Opening the mission's tab tries again in a few minutes."
+        } }))
+    }
+    if !is_known && is_fresh(m) { step.tell_captain(planning_started(m)) }
+}
+
+/// The milestone in Linear as it was last written or read. A name or a description that changed there is taken over, unless
+/// the mission changed it too. Then the mission's goes to Linear, and what it replaces there comes back as lines for the log.
+fn milestone_saved(mut m: data.Mission, board: data.Board, linear: data.MissionLinear) -> Vec<str> {
+    if !m.is_synced() || !is_linked(board, linear.project_id) { return [] }
+    let is_known: bool = if m.linear is .Some(old) { old.value.milestone_id == linear.milestone_id } else { false }
+    // Not under the user's eyes while they read a plan. What was last written stays as it is too, so the change still counts
+    // as one made there, and the next look at Linear after the approval brings it again.
+    if is_known && m.is_being_read() { return [] }
+    let lost: Vec<str> = []
+    let extras: Vec<json.Extra> = if m.linear is .Some(old) { old.extras.clone() } else { [] }
+    // One that was just made is only noted, also while the user reads, or the mission would get a second one. It has the mission's own words.
+    if is_known && m.linear is .Some(old) {
+        let was: data.MissionLinear = old.value.clone()
+        let where: str = "${board.name}: Linear's own change to mission \"${m.title}\" gave way to the one made in Clawban"
+        if m.title == was.pushed_name { m.title = linear.pushed_name.clone() }
+        else if linear.pushed_name != was.pushed_name && linear.pushed_name != m.title { lost.push("$where. Its name there was: ${linear.pushed_name}") }
+        if m.goal == was.pushed_goal { m.goal = linear.pushed_goal.clone() }
+        else if linear.pushed_goal != was.pushed_goal && linear.pushed_goal != m.goal { lost.push("$where. The goal there was: ${linear.pushed_goal}") }
+    }
+    m.linear = .Some(json.Kept<data.MissionLinear> { value: linear.clone(), extras })
+    lost
+}
+
+priv fn is_linked(board: data.Board, project: base.TextId<base.of.LinearProject>) -> bool { if board.linear is .Some(link) { link.value.project_id == .Some(project.clone()) } else { false } }
+
+/// It may come late, as `milestone_saved` may. While the user reads a plan it waits: the next look after that finds it gone again.
+/// `project` is the one that was read. The user may have linked the board to another meanwhile, and the milestone isn't missed there.
+fn milestone_gone(mut m: data.Mission, board: data.Board, milestone: base.TextId<base.of.LinearMilestone>, project: base.TextId<base.of.LinearProject>) {
+    let is_its_own: bool = if m.linear is .Some(to) { to.value.milestone_id == milestone } else { false }
+    if !m.is_synced() || m.is_being_read() || !is_linked(board, project) || !is_its_own { return }
+    m.linear = .None
+    m.sync_to_linear = false
+    m.linear_note = .Some("The Linear milestone was deleted, so sync was turned off.")
+}
+
+// What goes along with the user's words, so that an answer typed in a chat settles what waits elsewhere. The chat hides it
+// by the first line. A title can come from Linear, so it stays on its line and can't look like a note of its own.
+
+priv fn questions_of(m: data.Mission, about: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..m.questions.len() { out.push("- ${about}Q${i + 1} ${one_line(m.questions[i].value.question, 200)}") }
+    out
+}
+
+/// The open questions of the mission, for its own mate.
+priv fn own_questions(m: data.Mission) -> str {
+    if m.questions.is_empty() { return "" }
+    "\n\n${data.NOTE_QUESTIONS} on the user (don't re-ask them. If the message above answers one, record it with clawban_update_mission {decided: [{question: \"Q1\", answer: their words}]}: it becomes the next decision and the card goes away):\n${std.text.join(questions_of(m, ""), "\n")}"
+}
+
+/// Those of every started mission, for the captain.
+priv fn all_questions(missions: Vec<json.Kept<data.Mission>>) -> str {
+    let lines: Vec<str> = []
+    for kept in missions {
+        let m: view data.Mission = kept.value
+        if m.phase == .Proposed || !m.phase.is_open() { continue }
+        for line in questions_of(m, "mission \"${one_line(m.title, 120)}\" (id ${m.id.text()}) ") { lines.push(line.clone()) }
+    }
+    if lines.is_empty() { return "" }
+    "\n\n${data.NOTE_DECISIONS} on the user, shown as cards in this chat (don't re-ask them. If the message above answers one, record it with clawban_update_mission {mission: \"<id>\", decided: [{question: \"Q1\", answer: their words}]}: Clawban passes it to that mission's mate and the card goes away. If they ask about one, help them decide; the mission's mate has the detail, reach it with clawban_tell_mission_mate):\n${std.text.join(lines, "\n")}"
+}
+
+/// The missions that wait for a Continue: the user may say "go on" instead of pressing it.
+priv fn continues(missions: Vec<json.Kept<data.Mission>>, site: Site) -> str {
+    let lines: Vec<str> = []
+    for kept in missions {
+        let m: view data.Mission = kept.value
+        let .Some(next) = waiting_wave(m, site.stands(m)) else { continue }
+        let most: u64 = if next.stages.len() == 1 { 120 } else { 80 }
+        let names: str = std.text.join(next.stages.map { i => "${tag(i)} \"${one_line(m.stages[i].value.title, most)}\"" }, ", ")
+        lines.push("- mission \"${one_line(m.title, 120)}\" (id ${m.id.text()}): Continue to ${if next.stages.len() == 1 { names } else { "Wave ${next.number} ($names)" }}")
+    }
+    if lines.is_empty() { return "" }
+    "\n\n${data.NOTE_CONTINUE} on the user, shown as a \"Continue to …\" card on the Board tab (don't tell them to go press Continue: point them at the card, or ask them. If the message above tells you to go on, press it for them with clawban_update_mission {mission: \"<id>\", continue: \"S…\" or \"W…\"}):\n${std.text.join(lines, "\n")}"
+}
+
+/// What the coordinator in that seat has to know beside what the user writes to it.
+fn reminders_for(missions: Vec<json.Kept<data.Mission>>, site: Site, seat: data.Seat) -> str {
+    match seat {
+        .Captain => "${all_questions(missions)}${continues(missions, site)}"
+        .Minion => ""
+        .MissionMate(id) => {
+            let own: Vec<json.Kept<data.Mission>> = missions.filter { m => m.value.id == id && m.value.phase.is_open() && has_mate(m.value) }
+            if own.is_empty() { "" } else { "${own_questions(own[0].value)}${continues(own, site)}" }
+        }
+    }
+}

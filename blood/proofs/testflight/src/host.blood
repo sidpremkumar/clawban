@@ -1,0 +1,99 @@
+/// The C functions UIKit calls, all on the main thread.
+namespace phone.host
+
+pub struct Host {
+    state: phone.State
+    surface: ui.ios.Surface<phone.Msg>
+}
+
+/// `phone_list` writes this many numbers.
+pub const NUMBERS: u64 = 5
+
+pub fn Host.new() -> phone.host.Host {
+    Host { state: phone.State.sample(60), surface: ui.ios.Surface.new<phone.Msg>(1024, .Dark) }
+}
+
+/// A tick of the display or a new size, then the frame it asks for.
+pub fn Host.turn(mut h: phone.host.Host, handle: u64, ev: ui.engine.HostEvent, reduced: bool) -> u32 needs { ui.WindowHost } {
+    h.surface.window.prefer(if reduced { .Reduced } else { .Full })
+    ui.ios.route(mut h.surface.window, mut h.state, ev)
+    h.surface.frame(h.state, handle)
+    h.surface.requests(0, false)
+}
+
+/// Shows the list from `offset` down, as far as it goes.
+pub fn Host.scroll_to(mut h: phone.host.Host, handle: u64, offset: f32, t_ns: u64) -> u32 needs { ui.WindowHost } {
+    let id = phone.list_id()
+    if h.surface.window.rect_of(id) is .Some(r) {
+        let dy = offset - h.surface.window.scroll_of(id)
+        let at = ui.Input.Wheel { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0, dy, precise: true }
+        h.surface.window.input(mut h.state, .Tick(t_ns))
+        h.surface.window.input(mut h.state, at)
+    }
+    h.surface.frame(h.state, handle)
+    h.surface.requests(0, false)
+}
+
+pub fn Host.set_look(mut h: phone.host.Host, look: phone.Look) {
+    if h.state.look == look { return }
+    h.state.look = look
+    h.surface.shell.core.theme = if look.dark { .Dark } else { .Light }
+    h.surface.window.invalidate()
+}
+
+/// Where the list is, and how far it scrolls.
+pub fn Host.list(h: phone.host.Host, mut out: [f32]) -> bool {
+    let w = h.surface.window
+    let .Some(r) = w.rect_of(phone.list_id()) else { return false }
+    if out.len() < NUMBERS { return false }
+    out[0] = r.x
+    out[1] = r.y
+    out[2] = r.w
+    out[3] = r.h
+    out[4] = if w.scroll_range(r.x + r.w / 2.0, r.y + r.h / 2.0) is .Some(range) { range.most } else { 0.0 }
+    true
+}
+
+@export("phone_open")
+pub fn open() -> u64 { std.hot.box_new<Host>(Host.new()) }
+
+@export("phone_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Host>(handle) }
+
+@export("phone_event")
+pub fn event(handle: u64, kind: u32, a: i32, b: i32, t_ns: u64, reduced: bool) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost } { h.turn(handle, ui.engine.HostEvent { kind, mods: 0, a, b, t_ns }, reduced) }
+}
+
+@export("phone_scroll")
+pub fn scroll(handle: u64, offset: f32, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost } { h.scroll_to(handle, offset, t_ns) }
+}
+
+/// Changes how the next frame looks. It draws nothing itself.
+@export("phone_look")
+pub fn look(handle: u64, dark: bool, text: f32, left: f32, top: f32, right: f32, bottom: f32) {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.set_look(phone.Look { dark, text, left, top, right, bottom })
+}
+
+/// Adds what the text field holds. Whether it did.
+@export("phone_add")
+pub fn add(handle: u64, text: [u8]) -> bool {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return false }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.surface.window.invalidate()
+    h.state.add(std.text.from_utf8_lossy(text))
+}
+
+@export("phone_list")
+pub fn list(handle: u64, mut out: [f32]) -> bool {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return false }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.list(mut out)
+}

@@ -1,0 +1,27 @@
+/// SHA-256 against the values that NIST publishes for it (FIPS 180-2, appendix B), and around the size of a block.
+namespace outside
+
+test "a hash is Apple's SHA-256 of exactly these bytes" {
+    let known: Vec<(str, str)> = [
+        ("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        ("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        ("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+        ("a".repeat(1_000_000), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+    ]
+    provide { CommonCrypto, AppleHashes } {
+        for (text, hash) in known { assert std.enc.hex_str(Hashes.sha256(std.bytes.of_str(text))) == hash }
+        // Two of NIST's own (SHA256ShortMsg), whose bytes are no text.
+        let bytes: Vec<(str, str)> = [
+            ("d3", "28969cdfa74a12c82f3bad960b0b000aca2ac329deea5c2328ebc6f2ba9802c1")
+            ("c98c8e55", "7abc22c0ae5af26ce93dbb94433a0e0b2e119d014f8e7f65bd56c61ccccd9504")
+        ]
+        for (hex, hash) in bytes { assert std.enc.hex_str(Hashes.sha256(std.enc.hex_decode_vec(hex)?)) == hash }
+        // A zero byte is a byte like any other, and one more changes everything.
+        let zeros: Vec<Vec<u8>> = Vec.from_fn(130, { n =>
+            let bytes: Vec<u8> = Vec.from_fn(n, { _ => 0 })
+            Hashes.sha256(bytes[..])
+        })
+        for n in 1..130 { assert zeros[n].len() == 32 && zeros[n] != zeros[n - 1] }
+        assert std.enc.hex_str(zeros[1]) == "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+    }
+}

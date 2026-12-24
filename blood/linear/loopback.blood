@@ -1,0 +1,114 @@
+/// The listener that takes the browser's redirect after a sign-in: on 127.0.0.1 only, and for one answer.
+namespace linear
+
+const CALLBACK: str = "/callback"
+/// How long the user has to agree in the browser.
+const PATIENCE_NS: u64 = 300_000_000_000
+const LOOK_EVERY_MS: i64 = 20
+/// More than any redirect needs.
+const MOST_REQUEST: u64 = 16_384
+const MOST_CALLERS: u64 = 16
+/// How long one has for its request.
+const HEARS_NS: u64 = 10_000_000_000
+
+/// A connection, and what it sent so far.
+struct Caller { fd: i32, sent: std.bytes.Bytes, since: u64 }
+
+priv fn cant_listen() -> outside.Failed { failed(.Unreachable, "Clawban couldn't listen for the browser. Try again.") }
+
+/// On a port that macOS picks.
+priv fn listen() -> std.os.Fd needs { std.sys.Net } fails { outside.Failed } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_addr: false }) catch { _ => fail cant_listen() }
+}
+
+/// The address to give Linear.
+priv fn redirect_to(listener: std.os.Fd) -> str needs { std.sys.Net } fails { outside.Failed } {
+    let port: u16 = std.sys.Net.local_port(listener) catch { _ => fail cant_listen() }
+    "http://127.0.0.1:$port$CALLBACK"
+}
+
+/// The code the redirect brings. `state` is what only the page that Clawban opened knows: without it a request gets a short no and
+/// the wait goes on, so nobody else can bring a code or end the sign-in. `goes_on` is asked all the time; false calls it off.
+priv fn caught(listener: std.os.Fd, state: str, goes_on: || -> bool) -> outside.Secret needs { std.sys.Net, std.sys.Clock } fails { outside.Failed } {
+    std.sys.Net.set_nonblocking(listener, true) catch { _ => fail cant_listen() }
+    let callers: Vec<Caller> = []
+    defer hang_up_all(callers)
+    let start: u64 = std.sys.Clock.now()
+    loop {
+        let now: u64 = std.sys.Clock.now()
+        // First, so that a redirect that comes too late is refused even if it is there already.
+        if now - start >= PATIENCE_NS { fail failed(.TimedOut, "Linear sign-in timed out. Try again.") }
+        if !goes_on() { fail failed(.NotReady, "The Linear sign-in was called off.") }
+        while callers.len() < MOST_CALLERS {
+            let came: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept_nonblocking(listener)
+            match move came {
+                .Ok(fd) => callers.push(Caller { fd: std.os.into_raw(move fd), sent: std.bytes.Bytes.new(), since: now })
+                // Nobody there, or gone again.
+                .Err(_) => break
+            }
+        }
+        // One that a browser opens ahead of time and says nothing on waits beside the others, and not for ever.
+        let i: u64 = 0
+        while i < callers.len() {
+            let is_there: bool = callers[i].hear() && now - callers[i].since < HEARS_NS
+            if is_there && !callers[i].is_whole() { i += 1; continue }
+            let got: Option<Result<outside.Secret, outside.Failed>> = .None
+            if is_there {
+                let (status, text, code): (str, str, Option<Result<outside.Secret, outside.Failed>>) = read(std.text.from_utf8_lossy(callers[i].sent), state)
+                say(callers[i].fd, status, text)
+                got = code
+            }
+            hang_up(callers[i].fd)
+            let _ = callers.try_remove(i)
+            if got is .Some(end) { return match end { .Ok(code) => outside.Secret.new(code.expose()), .Err(why) => fail why.clone() } }
+        }
+        std.sys.Clock.sleep(std.time.millis(LOOK_EVERY_MS))
+    }
+}
+
+fn Caller.is_whole(c: Caller) -> bool { std.text.from_utf8_lossy(c.sent).contains("\r\n\r\n") }
+
+/// Reads what has come. False when the caller is gone or says too much.
+fn Caller.hear(mut c: Caller) -> bool needs { std.sys.Net } {
+    let fd: std.os.Fd = std.os.from_raw(c.fd)
+    let count: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut c.sent, MOST_REQUEST)?) } catch {
+        e => if e.kind is .WouldBlock || e.is_interrupted() { .None } else { .Some(0) }
+    }
+    let _ = std.os.into_raw(move fd)
+    count != .Some(0) && (c.sent.len() <= MOST_REQUEST || c.is_whole())
+}
+
+priv fn hang_up_all(callers: Vec<Caller>) needs { std.sys.Net } { for c in callers { hang_up(c.fd) } }
+priv fn hang_up(raw: i32) needs { std.sys.Net } { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
+
+/// A page this short goes out at once. The browser may have left already; the sign-in goes on either way.
+priv fn say(raw: i32, status: str, text: str) needs { std.sys.Net } {
+    let page: str = "<!doctype html><meta charset=utf-8><title>Clawban</title><body style=\"font:15px -apple-system;padding:40px\">$text</body>"
+    let answer: std.bytes.Bytes = std.bytes.Bytes.new()
+    answer.push_str("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n$page")
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let _ = std.sys.Net.send_from(fd, answer, 0) ?? 0
+    let _ = std.os.into_raw(move fd)
+}
+
+/// What to answer a request, and how the sign-in ends with it; `.None` when it isn't the redirect. Nothing of it is in the answer.
+priv fn read(request: str, state: str) -> (str, str, Option<Result<outside.Secret, outside.Failed>>) {
+    let line: str = request[0..request.find("\r\n") ?? request.len()].clone()
+    let words: Vec<str> = [w.clone() for w in line.split(" ")]
+    let target: str = if words.len() > 1 { words[1].clone() } else { "" }
+    let at: u64 = target.find("?") ?? target.len()
+    let said: Map<str, str> = Map.new()
+    let query: str = target[std.num.min(at + 1, target.len())..].clone()
+    for pair in query.split("&") {
+        let eq: u64 = pair.find("=") ?? pair.len()
+        let name: str = ""
+        let value: str = ""
+        std.enc.push_percent_decode_form_lossy(mut name, pair[0..eq])
+        std.enc.push_percent_decode_form_lossy(mut value, pair[std.num.min(eq + 1, pair.len())..])
+        if !said.contains(name) { said.insert(name, value) }
+    }
+    if words[0] != "GET" || target[0..at] != CALLBACK || said.lookup("state") != .Some(state.clone()) { return ("404 Not Found", "Not found.", .None) }
+    let code: Result<outside.Secret, outside.Failed> = if said.lookup("error") is .Some(why) { .Err(no_sign_in(said.lookup("error_description") ?? why, [state.clone()])) }
+        else if said.lookup("code") is .Some(code) { .Ok(outside.Secret.new(code)) } else { .Err(failed(.Refused, "Linear sign-in failed: the reply didn't match the request.")) }
+    ("200 OK", if code.is_ok() { "Signed in to Linear. You can close this tab and go back to Clawban." } else { "Linear sign-in didn't finish. You can close this tab." }, .Some(code))
+}

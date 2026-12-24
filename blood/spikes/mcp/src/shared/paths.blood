@@ -1,0 +1,53 @@
+/// The installed app's folder, which neither program may touch, whatever the environment says.
+namespace mcp
+
+/// As many links as macOS follows.
+const MOST_LINKS: u64 = 32
+
+pub const SHIPPED_PORT: u16 = 47821
+
+/// The installed app's folder or anything in it, however the case is written: macOS ignores it.
+pub fn is_shipped(path: str) -> bool {
+    let names: Vec<str> = path.split("/").filter { n => !n.is_empty() && n != "." }
+    for i in 1..names.len() {
+        if std.text.lower(names[i - 1]) == "application support" && std.text.lower(names[i]) == "clawban" {
+            return true
+        }
+    }
+    false
+}
+
+/// Where `path` leads, through links that lead to nothing yet too: the file may be there a moment later.
+pub fn resolved(path: str) -> str needs { std.sys.Fs } {
+    let at: str = path.clone()
+    for _ in 0..MOST_LINKS {
+        let (found, is_real): (str, bool) = one_step(at)
+        if is_real { return found }
+        at = found
+    }
+    at
+}
+
+/// `path` with its longest part that exists resolved, or with the first link that leads nowhere followed once.
+priv fn one_step(path: str) -> (str, bool) needs { std.sys.Fs } {
+    let head: str = path.clone()
+    let rest: str = ""
+    loop {
+        let real: Option<str> = try { .Some(std.sys.Fs.resolve(head)?) } catch { std.sys.IoError { .. } => .None }
+        if real is .Some(found) { return (joined(found, rest), true) }
+        let link: Option<str> = try { .Some(std.sys.Fs.read_link(head)?) } catch { std.sys.IoError { .. } => .None }
+        let parent: str = std.path.parent(head) catch { std.NotFound { .. } => return (path.clone(), true) }
+        if link is .Some(to) {
+            let there: str = if to.starts_with("/") { to.clone() } else { std.path.join(parent, to) }
+            return (joined(there, rest), false)
+        }
+        let names: Vec<str> = head.split("/").filter { n => !n.is_empty() }
+        rest = joined(names.get_cloned(names.len().wrapping_sub(1)) ?? "", rest)
+        if parent == head { return (path.clone(), true) }
+        head = parent
+    }
+}
+
+priv fn joined(folder: str, rest: str) -> str {
+    if rest.is_empty() { folder.clone() } else { std.path.join(folder, rest) }
+}

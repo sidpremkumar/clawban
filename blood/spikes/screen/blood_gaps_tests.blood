@@ -1,0 +1,49 @@
+namespace screen
+
+// What Blood 0.0.19 itself does where this screen had to go around it. When one of these fails after an update of Blood,
+// the way around it may no longer be needed.
+
+@derive(Copy)
+priv struct Tall { h: f32 }
+
+priv fn draw_tall(t: Tall, mut v: ui.View<Msg>) {
+    v.scroll("s", ui.Box { w: .Fill, h: .Fixed { pt: 100.0 } }) { mut v => v.spacer("tall", .Fill, .Fixed { pt: t.h }) }
+}
+
+test "Blood's own scroll keeps its offset when the content gets shorter (issue 439)" {
+    let t = Tall { h: 1000.0 }
+    let w = ui.Scene.open<Msg>(64, 200.0, 100.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(t, mut shell, ui.OutlineText {}, draw_tall)
+    w.input_with(mut t, .Wheel { x: 50.0, y: 50.0, dy: 700.0, precise: true }, draw_tall, { _, move _m, move cmds => cmds })
+    let _ = w.step_with(t, mut shell, ui.OutlineText {}, draw_tall)
+    assert w.scroll_of(ui.key("s")) == 700.0
+    t.h = 200.0
+    w.invalidate()
+    let _ = w.step_with(t, mut shell, ui.OutlineText {}, draw_tall)
+    // The most it could be scrolled now is 100.
+    assert w.scroll_of(ui.key("s")) == 700.0
+}
+
+test "Blood's one-line field takes typing and its editor of several lines doesn't" {
+    let w = ui.Scene.open<FieldMsg>(64, 400.0, 260.0)
+    let .Some(f) = Fields.new(w.slab.v.window) else { assert false; return }
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(f, mut shell, ui.OutlineText {}, draw_fields)
+    for name in ["one", "many"] {
+        let id = ui.key("root").child(name)
+        // From no focus each time, so that what is typed into the editor doesn't go to the field.
+        w.input_with(mut f, .Focus { id: ui.Id.none() }, draw_fields, { _, move _m, move cmds => cmds })
+        let .Some(at) = w.rect_of(id) else { assert false; return }
+        for ev in [ui.Input.Down { x: at.x + 5.0, y: at.y + 5.0 }, ui.Input.Up { x: at.x + 5.0, y: at.y + 5.0 }, ui.Input.Commit { text: "typed" }] {
+            w.input_with(mut f, ev, draw_fields, { f, move m, move cmds =>
+                match move m { .One { change } => { let _ = f.one.apply_change(change) } }
+                cmds
+            })
+            let _ = w.step_with(f, mut shell, ui.OutlineText {}, draw_fields)
+        }
+        assert w.focused() == id
+    }
+    assert f.one.value == "typed"
+    assert f.doc.doc.text == "First line\nSecond line"
+}

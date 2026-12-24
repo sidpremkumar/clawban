@@ -1,0 +1,60 @@
+/// Whether Clawban can use the Rex on this Mac, for the settings.
+namespace rex
+
+/// The oldest API revision of Rex that Clawban works with.
+const OLDEST: u64 = 37
+/// How long all of it gets.
+const LACKS_MS: u64 = 10_000
+const NO_REMOTE: str = "Enable Remote Control in Rex.app Settings so Clawban can switch sessions."
+priv const CLI: str = "Rex CLI"
+priv const SERVER: str = "Rex Server & Remote Control"
+priv const SLOW: str = "Rex took too long to answer. Quit Rex.app, open it again and try once more."
+
+/// The command, and the server with Rex.app at it. All of it works when both do; otherwise the first that doesn't says what
+/// mends it. Rex is never started for it.
+pub fn needs(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<data.NeedRow> needs { outside.Programs, std.sys.Clock } {
+    let until = std.sys.Clock.now() + LACKS_MS * MS
+    match (try cli_says(secrets, until)) {
+        .Ok(says) => {
+            let (state, server) = server_says(secrets, until)
+            [data.NeedRow { name: CLI, state: .Works, says }, data.NeedRow { name: SERVER, state, says: server }]
+        }
+        .Err(why) => {
+            let (state, of_server, server): (data.NeedState, data.NeedState, str) = match why.fault {
+                .DryRun => (.Optional, .Optional, why.why.clone()), .TimedOut => (.Warning, .Warning, "Not known: Rex didn't answer in time.")
+                _ => (.Missing, .Warning, "Unavailable until Rex CLI with API revision $OLDEST or newer is installed.")
+            }
+            [data.NeedRow { name: CLI, state, says: why.why.clone() }, data.NeedRow { name: SERVER, state: of_server, says: server }]
+        }
+    }
+}
+
+/// Not marked as `reads`, though it changes nothing: it starts another app's program, and in a dry run `outside.DryRun` holds that back.
+priv fn ask_app(secrets: Shared<std.sync.Mutex<keys.Redactor>>, args: Vec<str>, until: u64) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } { read_rex(secrets, args, until, false)? }
+
+/// The version, or why there is none that Clawban can use.
+priv fn cli_says(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    if outside.Programs.find("rex").is_none() { fail not_usable("Rex CLI not found in trusted directories (~/.local/bin, /opt/homebrew/bin, Rex Server.app). Install Rex.") }
+    let said = json.parsed(ask_app(secrets, ["version", "--json"], until) catch { why =>
+        fail match why.fault { .TimedOut => outside.Failed { fault: .TimedOut, why: SLOW }, .DryRun => why.clone(), _ => unsaid(why.quoted) }
+    })
+    let (.Some(name), .Some(has)) = (json.filled(said, "rex_version"), json.number_in(said, "api_revision")) else {
+        fail not_usable("Unexpected output from `rex version --json`. Clawban needs Rex API revision $OLDEST. Update Rex.")
+    }
+    if has < OLDEST { fail not_usable("Rex API revision $has is older than required minimum $OLDEST. Update Rex.") }
+    "v$name (API rev $has)"
+}
+priv fn unsaid(quoted: str) -> outside.Failed { not_usable("Rex didn't say its version${if quoted == "" { "" } else { " (${quoted.replace("\n", " ")})" }}. Update Rex.") }
+priv fn not_usable(why: str) -> outside.Failed { outside.Failed { fault: .NotReady, why: why.clone() } }
+
+priv fn server_says(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) -> (data.NeedState, str) needs { outside.Programs, std.sys.Clock } {
+    let listed = ask_app(secrets, ["ls", "--json"], until) catch { why =>
+        return (.Warning, if why.fault == .TimedOut { SLOW.clone() } else { "Rex server not running — open Rex.app or start a Rex agent to launch it." })
+    }
+    let count = (sessions(listed, false) catch { why => return (.Warning, "${why.why} Update Rex.") }).len()
+    let found = "$count ${if count == 1 { "session" } else { "sessions" }}"
+    let clients = (try ask_app(secrets, ["client", "ls", "--json"], until))
+    if clients is .Err(why) && why.fault == .TimedOut { return (.Warning, SLOW.clone()) }
+    if clients is .Ok(answer) && client(answer).is_some() { return (.Works, "Running ($found) · Rex.app connected") }
+    (.Warning, "Server running ($found), but Rex.app isn't connected. $NO_REMOTE")
+}

@@ -1,0 +1,259 @@
+/// A card that somebody else moved to another column, carried there by the claw. The data has it in its new place already; this
+/// only shows it getting there. All of a flight is worked out from the time, so nothing has to be kept in step, and a
+/// landing that scrolls away is followed.
+namespace board
+
+/// More than this many at once are simply where they belong.
+const MOST_FLIGHTS: u64 = 6
+/// Between one claw setting off and the next.
+const STAGGER_NS: u64 = 450_000_000
+priv const GRABS: f32 = 0.14
+priv const LETS_GO: f32 = 0.12
+/// How long one that goes on takes to lose what it had of its old way.
+const SETTLES: f32 = 0.24
+priv const FLIES_LEANING: f32 = 0.13962634
+
+/// Points are the board's own.
+struct Flight {
+    card: str
+    /// Its place in its old column, when that was in sight. Otherwise it comes from above.
+    from: Option<Pt>
+    size: ui.Size
+    /// The old column, and the row there that keeps the card's room over it until the claw has lifted it.
+    left: str
+    below: str
+    /// When it sets off, once the clock is known, and where it was going then, which its pace is made for.
+    since: Option<u64> = .None
+    aim: Option<Pt> = .None
+    /// How it was when it was moved again in the air. It goes on from there, still held.
+    caught: Option<Pose> = .None
+}
+
+/// Where a card goes: its top left corner, and whether its row is in sight there. If not, it fades out on its way.
+@derive(Copy, Eq, Show)
+struct Landing { at: Pt, seen: bool }
+
+/// A flight at one moment.
+@derive(Copy)
+struct Pose {
+    at: Pt
+    /// How much of the card there is to see. At 0 its row shows it, or nothing does.
+    shown: f32 = 1.0
+    grip: f32 = 1.0
+    above: f32 = 0.0
+    lean: f32 = 0.0
+    /// Its old column still has room for it.
+    waits: bool = false
+    /// The card is in its row, with only the claw still here; and that is gone too.
+    landed: bool = false
+    done: bool = false
+}
+
+/// How long a way takes.
+fn seconds(way: f32) -> f32 { std.num.min(0.24 + way.abs() / 2200.0, 0.7) }
+
+/// How high a card is carried: clear of both ends, and low enough to keep the fingers on the board.
+fn carry_height(from: f32, to: f32) -> f32 { std.num.max(std.num.min(from, to) - 34.0, 36.0) }
+
+/// How far over a card at `y` the claw is out of sight.
+priv fn raised(y: f32) -> f32 { std.num.max(y, 0.0) + GRIP + 10.0 }
+
+/// How much of a leg is done. What is left of the time is for the next.
+priv fn leg(mut t: f32, long: f32) -> f32 {
+    let p = if t >= long { 1.0 } else { std.num.max(t, 0.0) / long }
+    t -= long
+    p
+}
+
+priv fn both_ends(p: f32) -> f32 { p * p * (3.0 - 2.0 * p) }
+fn between(a: f32, b: f32, p: f32) -> f32 { a + (b - a) * p }
+
+/// `to` is where it goes as things are now. None: its column isn't on screen, and it flies away.
+fn Flight.pose(f: Flight, to: Option<Landing>, now_ns: u64) -> Pose {
+    let .Some(was) = f.caught else { return f.way(to, now_ns) }
+    let .Some(since) = f.since else { return was }
+    let p = f.way(to, now_ns)
+    let new = both_ends(std.num.min((now_ns - since).to_f32() / 1.0e9 / SETTLES, 1.0))
+    Pose { shown: between(was.shown, p.shown, new), grip: between(was.grip, p.grip, new), lean: between(was.lean, p.lean, new), ..p }
+}
+
+priv fn Flight.way(f: Flight, to: Option<Landing>, now_ns: u64) -> Pose {
+    // Over the board, out of sight.
+    let over = -f.size.h - 30.0
+    let waiting = Pose { at: f.from ?? Pt { x: 0.0, y: over }, shown: if f.from is .Some(_) { 1.0 } else { 0.0 }, grip: 0.0, above: 3000.0, waits: true }
+    let .Some(since) = f.since else { return waiting }
+    if now_ns < since { return waiting }
+    let t = (now_ns - since).to_f32() / 1.0e9
+    let end = to ?? Landing { at: f.aim ?? waiting.at, seen: false }
+    let aim = f.aim ?? end.at
+    let from = f.from ?? Pt { x: end.at.x, y: over }
+    let comes = f.from is .None
+    let has_it = comes || f.caught is .Some(_)
+    let reached = if has_it { 1.0 } else { leg(mut t, seconds(raised(from.y))) }
+    let held = if has_it { 1.0 } else { leg(mut t, GRABS) }
+    if to is .None {
+        let up = leg(mut t, seconds(from.y - over))
+        return Pose {
+            at: Pt { x: from.x, y: between(from.y, over, up * up) }, grip: held, above: raised(from.y) * (1.0 - reached) * (1.0 - reached)
+            waits: held < 1.0, landed: up >= 1.0, done: up >= 1.0
+        }
+    }
+    let aside = !comes && (from.x - aim.x).abs() > 1.0
+    let high = if aside { carry_height(from.y, aim.y) } else { from.y }
+    // One that was caught up there has no way up.
+    let up = if aside && (from.y - high).abs() > 1.0 { leg(mut t, seconds(from.y - high)) } else { 1.0 }
+    let along = if aside { leg(mut t, seconds(aim.x - from.x) + 0.1) } else { 1.0 }
+    let down = leg(mut t, seconds(aim.y - high))
+    let let_go = leg(mut t, LETS_GO)
+    let away = leg(mut t, seconds(end.at.y))
+    // It leans back as it sets off, and hangs straight again before it arrives.
+    let lean = if aside { std.num.min(along * 4.0, 1.0) * (1.0 - both_ends(std.num.clamp((along - 0.6) / 0.4, 0.0, 1.0))) } else { 0.0 }
+    Pose {
+        at: Pt {
+            x: between(from.x, end.at.x, if aside { both_ends(along) } else { both_ends(down) })
+            y: if down > 0.0 { between(high, end.at.y, both_ends(down)) } else { between(from.y, high, both_ends(up)) }
+        }
+        shown: if end.seen { 1.0 } else { 1.0 - down }
+        grip: std.num.min(held, 1.0 - let_go)
+        above: raised(from.y) * (1.0 - reached) * (1.0 - reached) * (if comes { 0.0 } else { 1.0 }) + raised(end.at.y) * away * away
+        lean: lean * (if end.at.x < from.x { -FLIES_LEANING } else { FLIES_LEANING })
+        waits: held < 1.0, landed: let_go >= 1.0, done: away >= 1.0
+    }
+}
+
+/// Something that is no card, which the claw carries over the window: from its place there to another one of its middle.
+@derive(Copy) pub struct Trip { pub from: ui.Rect, pub to_x: f32, pub to_y: f32, pub since: u64 }
+
+fn Trip.pose(p: Trip, now_ns: u64) -> Pose {
+    let size = ui.Size { w: p.from.w, h: p.from.h }
+    let f = Flight { card: "", from: .Some(Pt { x: p.from.x, y: p.from.y }), size, left: "", below: "", since: .Some(p.since) }
+    f.pose(.Some(Landing { at: Pt { x: p.to_x - size.w / 2.0, y: p.to_y - size.h / 2.0 }, seen: true }), now_ns)
+}
+/// The claw let go of it, and then the claw is gone too.
+pub fn Trip.landed(p: Trip, now_ns: u64) -> bool { p.pose(now_ns).landed }
+pub fn Trip.done(p: Trip, now_ns: u64) -> bool { p.pose(now_ns).done }
+
+/// It in the claw, over a window. Nothing under it loses the pointer, and a screen reader hears nothing of it.
+pub fn draw_trip<Msg>(mut v: ui.View<Msg>, key: str, p: Trip, now_ns: u64, line: ui.Color, t: kit.Theme, face: |mut ui.View<Msg>| -> ()) {
+    let (is, all) = (p.pose(now_ns), v.vp())
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.decorative()
+        // It shows once the claw has it.
+        if is.grip > 0.0 && !is.landed {
+            let (x, y) = (std.num.clamp(is.at.x, 0.0, std.num.max(all.w - p.from.w, 0.0)), std.num.max(is.at.y, 0.0))
+            v.col("load", ui.Box { w: kit.pt(x + p.from.w), pad: ui.Insets { left: x, top: y } }) { mut v =>
+                v.stack("carried", ui.Box { w: kit.pt(p.from.w) }) { mut v =>
+                    draw_dented(mut v, p.from.w, p.from.h, is.grip, t.color(.Card), line, 1.25, t)
+                    v.row("face", ui.Box { h: kit.pt(p.from.h), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => face(mut v) }
+                }
+            }
+        }
+        let claw = Claw { at: Pt { x: is.at.x + p.from.w / 2.0, y: is.at.y }, grip: is.grip, above: is.above, lean: is.lean, hoisted: true }
+        v.canvas_static("claw", ui.Size { w: all.w, h: all.h }) { mut c => claw.paint(mut c, t.color(.Accent)) }
+    }
+}
+
+// The board's flights.
+
+/// Where a card goes now, in the board's own points.
+fn Board.landing(b: Board, card: str, size: ui.Size) -> Option<Landing> {
+    let at = find_card(b.cols, card)?
+    let column = b.column_rect(at.col)
+    if column.x + column.w < b.area.x || column.x > b.area.x + b.area.w { return .None }
+    let x = column.x + (column.w - size.w) / 2.0 - b.area.x
+    if b.cols[at.col].collapsed { return .Some(Landing { at: Pt { x, y: column.y + HEADER - b.area.y }, seen: false }) }
+    let (r, area) = (b.card_rect(at), b.lanes[at.col].area)
+    let middle = r.y + r.h / 2.0
+    let seen = middle > area.y && middle < area.y + area.h
+    let y = if seen { r.y } else if middle >= area.y + area.h { area.y + area.h - size.h } else { area.y }
+    .Some(Landing { at: Pt { x, y: y - b.area.y }, seen })
+}
+
+fn Board.pose(b: Board, f: Flight) -> Pose { f.pose(b.landing(f.card, f.size), b.clock) }
+
+/// Whether the claw has a card, so that its row shows nothing.
+fn Board.flies(b: Board, card: str) -> bool { b.flights.view_of().any({ f => f.card == card && !b.pose(f).landed }) }
+
+/// The room a row keeps over it for cards the claw hasn't lifted yet.
+fn Board.kept_room(b: Board, col: u64, row: str) -> f32 {
+    let room: f32 = 0.0
+    for f in b.flights { if f.below == row && f.left == b.cols[col].id && b.pose(f).waits { room += f.size.h + HALF_GAP * 2.0 } }
+    room
+}
+
+/// The flight of a card the claw has already, when `next` has it in yet another column. None: only the claw is still there.
+priv fn Board.goes_on(b: Board, f: Flight) -> Option<Flight> {
+    let p = b.pose(f)
+    if p.landed { return .None }
+    // Not lifted yet: only where it goes is new.
+    if p.waits { return .Some(Flight { aim: .None, ..f.clone() }) }
+    .Some(Flight { from: .Some(p.at), since: .None, aim: .None, caught: .Some(p), ..f.clone() })
+}
+
+/// The cards that `next` has in another column than the board does now, with where they are.
+fn Board.leaving(b: Board, next: [Column], held: str) -> Vec<Flight> {
+    let out: Vec<Flight> = []
+    if b.less_motion { return out }
+    // One whose title is being typed stays with the keyboard.
+    let typed = if b.editing is .Some(.Name { of: .Card { at } }) { b.cols[at.col].cards[at.ix].id.clone() } else { "" }
+    for col in 0..b.cols.len() {
+        for ix in 0..b.cols[col].cards.len() {
+            let id = b.cols[col].cards[ix].id
+            if id == held || id == typed { continue }
+            let .Some(to) = find_card(next, id) else { continue }
+            if next[to.col].id == b.cols[col].id { continue }
+            if b.flights.view_of().find_index({ f => f.card == id }) is .Some(i) && b.goes_on(b.flights[i]) is .Some(on) { out.push(move on); continue }
+            if out.len() >= MOST_FLIGHTS { continue }
+            let (r, area) = (b.card_rect(Slot { col, ix }), b.lanes[col].area)
+            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+            let seen = !b.cols[col].collapsed && y > area.y && y < area.y + area.h && x > b.area.x && x < b.area.x + b.area.w
+            let below = FOOT.clone()
+            for i in ix + 1..b.cols[col].cards.len() {
+                let under = b.cols[col].cards[i].id
+                if find_card(next, under) is .Some(at) && next[at.col].id == b.cols[col].id { below = under.clone(); break }
+            }
+            out.push(Flight {
+                card: id.clone(), from: if seen { .Some(Pt { x: r.x - b.area.x, y: r.y - b.area.y }) } else { .None }
+                size: ui.Size { w: r.w, h: r.h }, left: if seen { b.cols[col].id.clone() } else { "" }, below
+            })
+        }
+    }
+    out
+}
+
+/// The user has this card now, so the claw hasn't.
+fn Board.end_flight(mut b: Board, card: str) {
+    if b.flights.view_of().find_index({ f => f.card == card }) is .Some(i) { let _ = b.flights.try_remove(i) }
+}
+
+/// Sends the claw out. A card that has a flight goes on with this one.
+fn Board.send_off(mut b: Board, move flights: Vec<Flight>) {
+    if b.less_motion { b.flights = [] }
+    for f in move flights {
+        if b.flights.view_of().find_index({ one => one.card == f.card }) is .Some(i) { b.flights[i] = f.clone(); continue }
+        if b.flights.len() >= MOST_FLIGHTS { continue }
+        // Nothing to see when neither end is on screen.
+        if f.from is .None && b.landing(f.card, f.size) is .None { continue }
+        b.flights.push(f.clone())
+    }
+}
+
+/// Moves the flights on to now. True when one ended: what is on screen still shows it.
+fn Board.fly(mut b: Board, now_ns: u64) -> bool {
+    b.clock = now_ns
+    if b.flights.len() == 0 { return false }
+    let after = now_ns
+    for i in 0..b.flights.len() {
+        if b.flights[i].aim is .None && b.landing(b.flights[i].card, b.flights[i].size) is .Some(to) { b.flights[i].aim = .Some(to.at) }
+        if b.flights[i].since is .Some(_) { continue }
+        if b.flights[i].caught is .Some(_) { b.flights[i].since = .Some(now_ns); continue }
+        b.flights[i].since = .Some(after)
+        after += STAGGER_NS
+    }
+    let done: Vec<bool> = [b.pose(f).done || find_card(b.cols, f.card) is .None for f in b.flights]
+    for i in 0..done.len() {
+        let at = done.len() - 1 - i
+        if done[at] { let _ = b.flights.try_remove(at) }
+    }
+    b.flights.len() < done.len()
+}

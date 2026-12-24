@@ -1,0 +1,93 @@
+/// The one writer of `logs/hangs.log` and `logs/perf.log`: a thread beside the window's. Nothing from the boards comes into either, each line
+/// goes through the `Redactor`, and a stack is places in the code. Nothing of it leaves this Mac.
+///
+/// While someone sees a window it wakes twice a second and reads two numbers; else every five seconds. The window's thread notes the time at
+/// each pass of its loop. Only a hang costs more: its stack is read once at 2 seconds and once at 30.
+namespace mac
+
+priv const HANGS: str = "hangs.log"
+priv const TIMINGS: str = "perf.log"
+/// Then a log becomes `<name>.1` in place of the last one, so the two of them take 4 MB at most.
+priv const MOST_IN_A_LOG: u64 = 1_000_000
+
+priv const LOOKS_MS: u64 = 500
+priv const LOOKS_RARELY_MS: u64 = 5_000
+/// It woke later than this: the Mac slept or somebody held the whole app. What the window's thread did meanwhile says nothing then.
+priv const LATE_MS: u64 = 1_000
+/// From when on it is a hang, and when its stack is written again: another one then is a loop, the same one a wait.
+priv const HANG_MS: u64 = 2_000
+priv const LONG_HANG_MS: u64 = 30_000
+
+/// The window's thread, as `keep_logs` sees it.
+shareable service Watched {
+    fn seen() -> bool;
+    fn silent_ms() -> u64;
+    fn stack() -> Vec<str>;
+}
+
+layer OnMain: Watched needs { shell.Watch } {
+    fn seen() -> bool { shell.Watch.seen() == 1 }
+    fn silent_ms() -> u64 { shell.Watch.silent_ms() }
+    fn stack() -> Vec<str> { shell.main_stack() }
+}
+
+/// What a look at the window's thread is worth writing down. `Over` has the longest silence that was seen, up to half a second short.
+@derive(Copy, Eq) enum Finding { Stuck { ms: u64 }, Over { ms: u64 } }
+
+@derive(Copy) struct Watching { reports: u64 = 0, longest: u64 = 0 }
+
+fn Watching.look(mut w: Watching, silent: u64, is_late: bool) -> Option<Finding> {
+    if w.reports > 0 && silent < w.longest {
+        let ms = w.longest
+        w = Watching {}
+        return .Some(.Over { ms })
+    }
+    if is_late { return .None }
+    if w.reports > 0 { w.longest = silent }
+    if w.reports > 1 || silent < (if w.reports == 0 { HANG_MS } else { LONG_HANG_MS }) { return .None }
+    w.reports += 1
+    w.longest = silent
+    .Some(.Stuck { ms: silent })
+}
+
+/// For the thread that keeps them: how long something took and how long ago that was, or that the log of hangs is to be read.
+@derive(Copy) enum ForLogs { Timed(Timing, u64), Hangs }
+
+priv fn seconds(ms: u64) -> str { "${ms / 1_000}.${ms / 100 % 10} s" }
+
+/// Writes both until `times` closes, and nothing after that: while the app quits its thread waits for the engine. Without a folder it
+/// closes `times` itself, so that nothing piles up in there.
+fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<ForLogs>, came: std.sync.Channel<Came>) needs { Watched, shell.Waker, std.sys.Clock, std.sys.Fs, files.Notes } {
+    let .Some(folder) = logs else { times.close(); return }
+    let (secrets, w) = (keys.Redactor.new(), Watching {})
+    loop {
+        let is_seen = Watched.seen()
+        let wait = if is_seen { LOOKS_MS } else { LOOKS_RARELY_MS }
+        let before = std.sys.Clock.now()
+        match times.recv_timeout(wait * 1_000_000) {
+            .Ok(.Timed(one, ago)) => {
+                let at = base.Moment.at(std.sys.Clock.wall()).minus(base.Span { ms: (ago / 1_000_000).to_i64() })
+                add(folder, TIMINGS, secrets, one.text(at))
+            }
+            .Ok(.Hangs) => tell(came, read_hangs(folder))
+            .Err(_) => ()
+        }
+        if times.is_closed() { return }
+        if !is_seen && w.reports == 0 { continue }
+        let took = (std.sys.Clock.now() - before) / 1_000_000
+        let .Some(found) = w.look(Watched.silent_ms(), took > wait + LATE_MS) else { continue }
+        let (says, stack): (str, Vec<str>) = match found {
+            .Stuck { ms } => ("Main thread blocked for ${seconds(ms)}", Watched.stack())
+            .Over { ms } => ("Main thread answered again after a ${seconds(ms)} hang", [])
+        }
+        add(folder, HANGS, secrets, screens.tour.Hang { at: base.Moment.at(std.sys.Clock.wall()), build: build.clone(), says, stack }.text())
+    }
+}
+
+/// One that isn't there yet is empty.
+priv fn read_hangs(folder: files.Folder) -> Came needs { std.sys.Fs, files.Notes } {
+    try { .Hangs { text: std.text.from_utf8_lossy(folder.load_here(HANGS, 2 * MOST_IN_A_LOG)? ?? []), why: "" } } catch { why => .Hangs { text: "", why: why.text() } }
+}
+
+/// A log that can't be written is no reason to disturb anybody.
+priv fn add(folder: files.Folder, name: str, secrets: keys.Redactor, entry: str) needs { std.sys.Fs, files.Notes } { let _ = (try folder.append(name, base.seen(secrets.clean(entry)), MOST_IN_A_LOG)).is_ok() }

@@ -1,0 +1,78 @@
+/// Which sessions a prompt finds, and which issue it names.
+namespace rules
+
+/// A card for each: title, issue, pull request, and what its agent is up to.
+priv fn working(cards: Vec<(str, u64, u64, Option<data.AgentStatus>)>) -> data.Workspace {
+    let w: data.Workspace = searched([(title.clone(), issue, pull, "acme/web") for (title, issue, pull, _) in cards])
+    for i in 0..cards.len() {
+        let .Some(agent) = w.cards[i].value.agent.clone() else { continue }
+        agent.value.settled = .None
+        if cards[i].3 is .Some(status) { agent.value.status = status }
+        w.cards[i].value.agent = if cards[i].3.is_some() { .Some(agent) } else { .None }
+    }
+    w
+}
+/// The titles with why they are there, then the issue that is free.
+priv fn like(w: data.Workspace, prompt: str) -> str {
+    let .Some(.Own(.Sessions(page))) = page_for(w, .Sessions(prompt.clone()), now().seen) else { return "NO PAGE" }
+    let names: Vec<str> = ["${match one.why { .PullRequest => "pull", .Ticket => "ticket", .Similar => "like" }}:${one.card.title}" for one in page.like]
+    "${std.text.join(names, ",")}${if page.ticket is .Some(name) { " free $name" } else { "" }}"
+}
+
+test "the issues a prompt names find their sessions, and the first that no card has is said" {
+    let w: data.Workspace = working([("Fix the export", 1234, 0, .Some(.Running)), ("Something else", 12, 0, .Some(.Running)), ("Seven", 7, 0, .None)])
+    for prompt in [
+        "ENG-1234", "eng-1234", "Can you pick up eng-1234, it's blocking the release.", "(ENG-1234)", "https://linear.app/acme/issue/ENG-1234/fix-the-export", "see linear.app/acme/issue/eng-1234 please"
+    ] { std.test.assert_eq(prompt, like(w, prompt), "ticket:Fix the export") }
+    let free: Vec<(str, str)> = [
+        ("", ""), ("no ticket here", ""), ("ENG-12345 and XENG-1234x", " free ENG-12345"), ("Fix PLA-1806 please", " free PLA-1806"), ("pla-1806 is broken", " free PLA-1806")
+        ("see https://linear.app/acme/issue/PLA-42/some-title", " free PLA-42"), ("https://linear.app/acme/issue/P2-42", " free P2-42"), ("Continue eng-7", ""), ("ENG-7 then PLA-8", " free PLA-8")
+        ("a-1, 3ENG-5 and abcdefghijk-5", ""), ("ENG-12, then ENG-1234 and ENG-12", "ticket:Something else,ticket:Fix the export")
+    ]
+    for (prompt, wanted) in free { std.test.assert_eq(prompt, like(w, prompt), wanted) }
+}
+
+test "only what is still under way is found, but a pull request's link finds the session that has it in any case" {
+    let w: data.Workspace = working([
+        ("Settled", 1, 1, .Some(.Completed)), ("Missing", 2, 2, .Some(.Missing)), ("No agent", 3, 0, .None), ("Going", 4, 4, .Some(.Running)), ("Finished", 5, 5, .Some(.Completed))
+    ])
+    if w.cards[0].value.agent.clone() is .Some(agent) { agent.value.settled = .Some(true); w.cards[0].value.agent = .Some(agent) }
+    w.cards[3].value.pending_archive = true
+    assert like(w, "ENG-1 ENG-2 ENG-3 ENG-4") == "" && like(w, "ENG-5") == "ticket:Finished"
+    let url: str = "https://github.com/acme/web/pull"
+    let cases: Vec<(str, str)> = [
+        ("$url/5", "pull:Finished"), ("  $url/5/files\n", "pull:Finished"), ("$url/1", "pull:Settled"), ("$url/4", ""), ("$url/404", ""), ("https://github.com/acme/api/pull/5", ""), ("see $url/5 please", "")
+    ]
+    for (prompt, wanted) in cases { std.test.assert_eq(prompt, like(w, prompt), wanted) }
+    assert page_for(w, .Search("Settled"), now().seen) is .Some(.Search(page)) && page.cards[0].settled
+}
+
+test "titles are close only with all their words, the three closest are said, and none twice" {
+    let w: data.Workspace = working([
+        ("Refactor the billing export", 9, 0, .Some(.Running)), ("Refactor the billing export pipeline for invoices", 0, 0, .Some(.Running)), ("Rename settings toggles", 0, 0, .Some(.Running))
+        ("Bump dependencies", 0, 0, .Some(.Running))
+    ])
+    let both: str = "like:Refactor the billing export,like:Refactor the billing export pipeline for invoices"
+    let cases: Vec<(str, str)> = [
+        ("refactor the billing export", both), ("billing export", ""), ("rf th bllng xprt", ""), ("write some docs please", ""), ("Please bump dependencies today", "")
+        ("Please work on: Rename settings toggles. Keep it small.", "like:Rename settings toggles")
+        ("ENG-9 refactor the billing export", "ticket:Refactor the billing export")
+    ]
+    for (prompt, wanted) in cases { std.test.assert_eq(prompt, like(w, prompt), wanted) }
+    let copies: data.Workspace = working([("Update onboarding copy $i", 0, 0, Option<data.AgentStatus>.Some(.Running)) for i in 1u64..6u64])
+    assert page_for(copies, .Sessions("update onboarding copy"), now().seen) is .Some(.Own(.Sessions(page))) && page.like.len() == 3
+}
+
+test "however many agents there are, only the cards that are said get a row, and of those that fit as well the first are as in a search" {
+    let how: Vec<data.AgentStatus> = [.Completed, .Running, .Failed, .Waiting]
+    let w: data.Workspace = working([("Update onboarding copy ${i % 7}", 0, 0, .Some(how[i % 4])) for i in 1u64..300u64])
+    for i in 0..w.cards.len() {
+        let .Some(agent) = w.cards[i].value.agent.clone() else { continue }
+        agent.value.updated_at = .Some(now().seen.at.plus(base.Span.minutes((i * 37 % 101).to_i64())))
+        w.cards[i].value.agent = .Some(agent)
+    }
+    let prompt: str = "update onboarding copy"
+    let .Some(.Own(.Sessions(page))) = page_for(w, .Sessions(prompt.clone()), now().seen) else { assert false; return }
+    let .Some(.Search(all)) = page_for(w, .Search(""), now().seen) else { assert false; return }
+    assert alike(w, prompt, []).len() == 3 && [one.card.clone() for one in page.like] == all.cards.filter({ row => row.title.starts_with("Update") }).slice(0, 3)
+}

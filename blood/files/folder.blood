@@ -1,0 +1,284 @@
+/// A folder of private files. Whoever reads one, even after a crash or a power cut, sees all of the old content or all of
+/// the new. It writes as `atomic.rs` of the Rust app's `clawban-store` does, so either clears what the other left.
+namespace files
+
+const FILE_MODE: u32 = 384 // 0600
+const FOLDER_MODE: u32 = 448 // 0700
+const TEMP_SUFFIX: str = ".clawban-tmp"
+
+/// Any number of these may lead to one folder: a lock that keeps a second writer out will be a value of its own.
+@derive(Eq)
+pub struct Folder { priv path: str, priv mark: Option<(str, std.sys.FileId)> = .None, priv is_unlinked: bool = false }
+
+/// Makes the folder and whatever is missing above it, private to the user. One that is there stays as it is.
+pub fn Folder.open(path: str) -> Folder needs { std.sys.Fs } fails { Failed } {
+    if !path.starts_with("/") || path.split("/").contains("..") { fail Failed { doing: .Open, name: "", why: .BadName } }
+    try { make_private(path)? } catch { e => fail failed(.Open, "", e.kind) }
+    Folder { path: path.clone() }
+}
+
+/// The same folder, but only while the file at `path` is the one with this `id`. Once it was moved, and perhaps another put in its
+/// place, everything fails with `Gone`. Blood can't write relative to an open folder, so there is a gap after each look. `save`
+/// looks again before it renames, and a rename finds nothing in another folder, so no file gets there; `remove` has the gap of
+/// one call to macOS.
+pub fn Folder.known_by(f: Folder, path: str, id: std.sys.FileId) -> Folder { Folder { mark: .Some((path.clone(), id)), ..f.clone() } }
+
+/// The same folder, but only while no link stands in its place: then everything fails with `NotAFile`, now and at each later step, and
+/// nothing is written, read or cleared where the link leads. It has the same gap as [[known_by]]. Links above it are followed.
+pub fn Folder.unlinked(f: Folder) -> Folder needs { std.sys.Fs } fails { Failed } {
+    let own = Folder { is_unlinked: true, ..f.clone() }
+    let parts = f.path.split("/")
+    own.check() catch { e => fail failed(.Open, parts[parts.len() - 1], e.kind) }
+    own
+}
+
+/// Whether it is still the folder it was. One that isn't known by a file always is.
+pub fn Folder.is_same(f: Folder) -> bool needs { std.sys.Fs } {
+    if f.mark is .Some((path, id)) { (std.sys.Fs.lstat(path) ?? return false).file_id() == Option.Some(id) } else { true }
+}
+
+/// Fails once it isn't the folder it was.
+priv fn Folder.check(f: Folder) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !f.is_same() { fail std.sys.io(.NotFound, f.path) }
+    // One that is missing is told by what is done next.
+    let is_link = f.is_unlinked && try { std.sys.Fs.lstat(f.path)?.kind is .Symlink } catch { std.sys.IoError { .. } => false }
+    if is_link { fail std.sys.io(.NotDir, f.path) }
+}
+
+priv fn make_private(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let missing: Vec<str> = []
+    let at = path.clone()
+    while !std.sys.Fs.exists(at)? {
+        missing.push(at.clone())
+        at = std.path.parent(at) catch { NotFound { .. } => break }
+    }
+    missing.reverse()
+    for dir in missing {
+        std.sys.Fs.create_dir_mode(dir, FOLDER_MODE) catch {
+            // Another process was faster. Whether it made a folder is looked at below.
+            e => if !(e.kind is .Exists) { fail e }
+        }
+    }
+    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir) { fail std.sys.io(.NotDir, path) }
+}
+
+/// Names are the app's own. One that leads elsewhere, or that `clear_leftovers` could take, is a mistake.
+priv fn Folder.file(f: Folder, doing: Doing, name: str) -> str needs { std.sys.Fs } fails { Failed } {
+    if name.is_empty() || name.starts_with(".") || name.contains("/") || name.contains("\0") { fail Failed { doing, name: name.clone(), why: .BadName } }
+    f.check() catch { e => fail failed(doing, name, e.kind) }
+    std.path.join(f.path, name)
+}
+
+/// Where the file `name` is or would be, for what takes a path, such as a picture's view. Write only with `save`.
+pub fn Folder.path_of(f: Folder, name: str) -> str needs { std.sys.Fs } fails { Failed } { f.file(.Load, name)? }
+
+/// Replaces the file `name` with `bytes`. When that fails, it is as it was and nothing is left beside it.
+///
+/// `.Stable` waits until the drive has the bytes for good. `.Ordered` is for what is saved at every key: just as whole after
+/// a power cut, but it may be the content from before.
+pub fn Folder.save(f: Folder, name: str, bytes: [u8], sync: std.os.SyncMode = .Stable) needs { std.sys.Fs, std.sys.Random } fails { Failed } {
+    let _ = f.file(.Save, name)?
+    try { stage(f.path, name, bytes, sync)?.commit(f, sync)? } catch { e => fail failed(.Save, name, e.kind) }
+}
+
+/// [[Folder.save]], with the note. It is on the new file before that waits for the drive and takes its place, so nobody finds the new content
+/// without it. On a disk that takes none the save works all the same, and the file counts as somebody else's. `note` is for a file whose
+/// content means something else under another name.
+pub fn Folder.save_noted(f: Folder, name: str, bytes: [u8], note: Option<Vec<u8>> = .None) needs { std.sys.Fs, std.sys.Random, Notes } fails { Failed } {
+    let _ = f.file(.Save, name)?
+    let hash = note ?? Notes.hash(bytes)
+    try {
+        let (fd, temp) = begin(f.path, name)?
+        let bad: Option<std.sys.IoError> = try {
+            std.sys.Fs.write_all(fd, bytes)?
+            let _ = Notes.put(fd, hash)
+            std.sys.Fs.sync(fd, .Stable)?
+            .None
+        } catch { e => .Some(e) }
+        end(move fd, temp, std.path.join(f.path, name), bad)?.commit(f, .Stable)?
+    } catch { e => fail failed(.Save, name, e.kind) }
+}
+
+/// Whether the file `name` has the note of content with this `hash`. False for whatever can't be opened.
+pub fn Folder.has_note(f: Folder, name: str, hash: [u8]) -> bool needs { std.sys.Fs, Notes } {
+    let path = f.file(.Load, name) ?? return false
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return false
+    defer std.sys.Fs.close_quiet(move fd)
+    Notes.read(fd)[..] == hash
+}
+
+/// Adds `entry` to the file `name`, a log, as it is, and a line break if it doesn't end with one: a log with a line for each needs
+/// the breaks taken out first. Before the file would be bigger than `most`, it becomes `<name>.1` in place of the last one, so no
+/// entry is split over two. What a crash left of a line stays on one of its own.
+/// One caller at a time for each file. It doesn't wait for the drive: a power cut may cost the last lines. Nor does it for iCloud: a log
+/// that only it has isn't written to, and gets no other in its place.
+pub fn Folder.append(f: Folder, name: str, entry: str, most: u64) needs { std.sys.Fs, Notes } fails { Failed } {
+    let path = f.file(.Save, name)?
+    if f.is_away(name)? { fail Failed { doing: .Save, name: name.clone(), why: .Away } }
+    let is_full = try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNoFollow, FILE_MODE)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail std.sys.io(.NotDir, path) }
+        let size = std.sys.Fs.size(fd)?
+        let last = std.bytes.Bytes.new()
+        if size > 0 { let _ = std.sys.Fs.read_at(fd, size - 1, 1, mut last)? }
+        let text = "${if last == b"\n" || size == 0 { "" } else { "\n" }}$entry${if entry.ends_with("\n") { "" } else { "\n" }}"
+        // What was opened may lie in another folder by now.
+        f.check()?
+        let is_full = size > 0 && size + text.len() > most
+        if is_full { std.sys.Fs.rename(path, "$path.1")? } else { let _ = std.sys.Fs.write_at(fd, size, text)? }
+        is_full
+    } catch { e => fail failed(.Save, name, e.kind) }
+    if is_full { f.append(name, entry, most)? }
+}
+
+/// The file's bytes, or `.None` when there is no such file. One with more than `most` bytes isn't read, and a link isn't
+/// followed.
+pub fn Folder.load(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failed } {
+    f.loaded(name, f.file(.Load, name)?, most)?
+}
+
+/// [[Folder.load_here]], also of a file whose name begins with a dot, as another program may have left one.
+pub fn Folder.load_any(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs, Notes } fails { Failed } {
+    if !name.starts_with(".") || name == "." || name == ".." || name.contains("/") || name.contains("\0") { return f.load_here(name, most)? }
+    f.check() catch { e => fail failed(.Load, name, e.kind) }
+    let path = std.path.join(f.path, name)
+    if f.is_only_named(name, path) { fail Failed { doing: .Load, name: name.clone(), why: .Away } }
+    f.loaded(name, path, most)?
+}
+
+/// [[Folder.load]], and `Away` for a file whose content isn't on this Mac, where reading it would wait for iCloud. Then it isn't as if there
+/// were none, and whoever would save it anew has to leave it alone.
+pub fn Folder.load_here(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs, Notes } fails { Failed } {
+    if f.is_away(name)? { fail Failed { doing: .Load, name: name.clone(), why: .Away } }
+    f.load(name, most)?
+}
+
+/// Whether iCloud has the file and this Mac only its name, or a name for it. Nothing is read, and nothing waits.
+pub fn Folder.is_away(f: Folder, name: str) -> bool needs { std.sys.Fs, Notes } fails { Failed } {
+    f.is_only_named(name, f.file(.Load, name)?)
+}
+priv fn Folder.is_only_named(f: Folder, name: str, path: str) -> bool needs { std.sys.Fs, Notes } { !Notes.is_here(f.path) || !Notes.is_here(path) || !is_there(path) && is_there("${f.path}/.$name.icloud") }
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { .. } => false } }
+
+priv fn Folder.loaded(f: Folder, name: str, path: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failed } {
+    let found = read(name, path, most)?
+    // Or it is another folder's file, or missing only there.
+    f.check() catch { e => fail failed(.Load, name, e.kind) }
+    found
+}
+
+priv fn read(name: str, path: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failed } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch {
+        e => if e.kind is .NotFound { return .None } else { fail failed(.Load, name, e.kind) }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let out = std.bytes.Bytes.new()
+    let ordinary = try {
+        let is_file = std.sys.Fs.stat_fd(fd)?.kind is .File
+        while is_file && out.len() <= most && std.sys.Fs.read_some(fd, mut out)? > 0 {}
+        is_file
+    } catch { e => fail failed(.Load, name, e.kind) }
+    if !ordinary { fail Failed { doing: .Load, name: name.clone(), why: .NotAFile } }
+    if out.len() > most { fail Failed { doing: .Load, name: name.clone(), why: .TooBig } }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Takes the file away. One that isn't there is as good.
+pub fn Folder.remove(f: Folder, name: str) needs { std.sys.Fs } fails { Failed } {
+    let path = f.file(.Remove, name)?
+    std.sys.Fs.remove(path) catch { e => if !(e.kind is .NotFound) { fail failed(.Remove, name, e.kind) } }
+}
+
+/// Whether a file of this name is what a save left that was cut off.
+pub fn is_leftover(name: str) -> bool { name.starts_with(".") && name.ends_with(TEMP_SUFFIX) }
+
+/// Deletes what saves that were killed left behind, with the user's text in it. For the start, before anything else writes
+/// here: it would also take a file that is just being saved. With `since` nothing from before that.
+pub fn Folder.clear_leftovers(f: Folder, since: Option<std.time.Timestamp> = .None) needs { std.sys.Fs } fails { Failed } {
+    let _ = f.clear({ name, stat => is_leftover(name) && !(stat.kind is .Dir) && is_after(stat, since) })?
+}
+
+/// Deletes the files whose names end with `ending`, such as ".png", and that were last written before `before`. Only ordinary
+/// files right in this folder: no links, nothing hidden and nothing in a folder inside it. With `start` only those whose names
+/// begin so, with `since` none from before that, and never one of `but`. Says how many went.
+pub fn Folder.remove_older(f: Folder, ending: str, before: std.time.Timestamp, start: str = "", since: Option<std.time.Timestamp> = .None, but: Vec<str> = []) -> u64 needs { std.sys.Fs } fails { Failed } {
+    // Without one it would be every file.
+    if ending.len() < 2 || !ending.starts_with(".") || ending.contains("/") { fail Failed { doing: .Clear, name: ending.clone(), why: .BadName } }
+    f.clear({ name, stat => stat.kind is .File && !name.starts_with(".") && name.starts_with(start) && name.ends_with(ending) && stat.modified.ns < before.ns && is_after(stat, since) && !but.contains(name) })?
+}
+
+priv fn is_after(stat: std.sys.Stat, since: Option<std.time.Timestamp>) -> bool { if since is .Some(at) { stat.modified.ns >= at.ns } else { true } }
+
+/// Deletes what `goes` picks. The others still go when one can't.
+priv fn Folder.clear(f: Folder, goes: |str, std.sys.Stat| -> bool) -> u64 needs { std.sys.Fs } fails { Failed } {
+    f.check() catch { e => fail failed(.Clear, "", e.kind) }
+    let entries = std.sys.Fs.list(f.path) catch { e => fail failed(.Clear, "", e.kind) }
+    let gone: u64 = 0
+    let bad: Option<Failed> = .None
+    for entry in entries {
+        let path = std.path.join(f.path, entry.name)
+        try {
+            // About the name itself: a link isn't followed, neither here nor by `remove`.
+            if goes(entry.name, std.sys.Fs.lstat(path)?) {
+                // Again before each: there may be thousands, and another folder may have files of these names.
+                f.check() catch { e => { bad = .Some(failed(.Clear, "", e.kind)); break } }
+                std.sys.Fs.remove(path)?
+                gone += 1
+            }
+        } catch { e => if !(e.kind is .NotFound) { bad = .Some(failed(.Clear, "", e.kind)) } }
+    }
+    if bad is .Some(e) { fail e }
+    gone
+}
+
+/// New content on the disk beside its target, not yet in its place.
+linear struct Staged { priv temp: str, priv target: str }
+
+fn stage(folder: str, name: str, bytes: [u8], sync: std.os.SyncMode) -> Staged needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let (fd, temp) = begin(folder, name)?
+    let bad: Option<std.sys.IoError> = try {
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, sync)?
+        .None
+    } catch { e => .Some(e) }
+    end(move fd, temp, std.path.join(folder, name), bad)?
+}
+
+/// An empty file beside where `name` is or will be, and its path.
+priv fn begin(folder: str, name: str) -> (std.os.Fd, str) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let random = std.sys.Random.bytes(4) catch { std.os.Errno { code } => fail std.sys.io_of(code, name) }
+    let temp = "$folder/.$name.${std.text.to_hex(random)}$TEMP_SUFFIX"
+    // `CreateNew` is O_EXCL: it neither follows a link planted there nor takes a file that is there. Private from here on.
+    (std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .CreateNew, FILE_MODE)?, temp)
+}
+
+priv fn end(move fd: std.os.Fd, temp: str, target: str, bad: Option<std.sys.IoError>) -> Staged needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.close_quiet(move fd)
+    if bad is .Some(e) {
+        let _ = took_away(temp)
+        fail e.clone()
+    }
+    Staged { temp: temp.clone(), target: target.clone() }
+}
+
+fn Staged.commit(move s: Staged, folder: Folder, sync: std.os.SyncMode) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Staged { temp, target } = move s
+    let renamed = try { folder.check()?; std.sys.Fs.rename(temp, target)? }
+    if renamed is .Err(e) {
+        let _ = took_away(temp)
+        fail e.clone()
+    }
+    // The rename has to reach the drive too. The content is whole either way, so this is no reason to report a failure.
+    if !(sync is .Stable) { return }
+    let _ = synced(std.path.parent(target) ?? "/")
+}
+
+priv fn synced(folder: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(folder))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// The save has failed already and says why. What this can't take away, `clear_leftovers` will.
+priv fn took_away(temp: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(temp)?; true } catch { std.sys.IoError { .. } => false }
+}

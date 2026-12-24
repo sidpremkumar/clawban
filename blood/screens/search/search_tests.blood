@@ -1,0 +1,242 @@
+/// The search worked as someone does with a pointer, a keyboard or a screen reader, without a window.
+namespace screens.search
+
+priv struct Shown { s: Search, t: kit.Theme }
+priv struct Rig { a: Shown, w: ui.Scene<In> }
+
+priv const NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) { v.stack("window", ui.Box.fill()) { mut v => draw(mut v, "search", a.s, a.t) } }
+
+priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn plain(n: u64, title: str, board: u64) -> data.CardRow {
+    data.CardRow { board: id(board), column: id(50), id: id(n), order: json.Order { value: 1.0 }, says: .Some("Next"), title: title.clone() }
+}
+priv fn agent(n: u64, title: str) -> data.CardRow { data.CardRow { agent: .Some(.Completed), can_chat: true, runtime: .Some(.Rex), says: .Some("Finished"), ..plain(n, title, 1) } }
+
+/// What the engine would find: two agents without a query, and for "pier" one of each.
+priv fn page_for(query: str) -> data.SearchPage {
+    let pulls: Vec<data.Pull> = [data.Pull { checks: .None, number: n, review: .None, state: .Open, title: "", url: "https://github.com/acme/harbour/pull/$n" } for n in 1u64..6u64]
+    let pier = data.CardRow { issue: .Some("HRB-4"), pulls, ..agent(1, "Mend the pier") }
+    match query {
+        "" => data.SearchPage { cards: [pier, agent(2, "Light the lamps")] }
+        "pier" => data.SearchPage { boards: [data.BoardRow { id: id(3), name: "Piers", open: 1, symbol: "leaf" }], cards: [pier], plain: [plain(5, "Pier in the pond", 2), plain(6, "Paint the pier", 1)] }
+        "many" => data.SearchPage { cards: [agent(100 + i, "Boat $i") for i in 0u64..70u64] }
+        _ => data.SearchPage {}
+    }
+}
+
+priv fn thread(name: str, title: str, runtime: data.Runtime) -> data.Thread {
+    data.Thread { folder: .Some("/work/harbour"), id: base.TextId<base.of.Thread> { text: name.clone() }, link: .Some("app://$name"), runtime, status: .Completed, title: title.clone(), updated_at: .Some(NOW) }
+}
+priv fn threads_for(query: str) -> data.FoundThreads {
+    match query {
+        "lost" => data.FoundThreads { threads: [thread("a", "A lost buoy", .T3), thread("rex:b", "[🦞 Garden] Lost keys", .Rex)] }
+        "pond" => data.FoundThreads { trouble: .Some("Rex's threads couldn't be read: it didn't answer.") }
+        _ => data.FoundThreads {}
+    }
+}
+
+priv fn rig() -> Rig {
+    let s = Search.new(ui.key("window").child("search"), "", NOW)
+    s.boards = [Known { id: id(1), name: "Harbour", icon: .Emoji { text: "⚓" } }, Known { id: id(2), name: "Garden", icon: .Symbol { name: "leaf" } }]
+    s.on_show = .Some(id(1))
+    let r = Rig { a: Shown { s, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 1000.0, 700.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r.input(.Focus { id: r.a.s.find.field_id() })
+    r.answer()
+    r
+}
+
+priv fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w) }) }
+/// The engine's answer to what the screen reads now.
+priv fn Rig.answer(mut r: Rig) {
+    for read in r.a.s.reads() {
+        if read is .Search(query) { r.a.s.take(query, page_for(query)) }
+        if read is .SearchThreads(query) { r.a.s.take_threads(query, .Ok(threads_for(query))) }
+    }
+    r.settle()
+}
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(m, mut cmds)
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
+}
+priv fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_shown, hear); r.settle() }
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn, cmd: bool = false) { r.input(.Key { key, mods: ui.Mods { cmd } }) }
+priv fn Rig.types(mut r: Rig, words: str) { r.input(.Commit { text: words.clone() }) }
+priv fn Rig.finds(mut r: Rig, words: str) { r.types(words); r.answer() }
+priv fn Rig.click(mut r: Rig, at: ui.Id) { for ev in hands.click(r.w, at) { r.input(ev) } }
+priv fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+priv fn Rig.press_of(r: Rig, i: u64) -> ui.Id { r.a.s.find.at.child("found").child("list").child("rows").child("strip").child(key_of(r.a.s.hits[i])).child("press") }
+priv fn Rig.says(r: Rig) -> str { hands.says(r.w) }
+priv fn Rig.places(mut r: Rig) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Show(place) { out.push(place.clone()) } }
+    out
+}
+
+test "agents come first, then cards with those of the board on show before others, then boards" {
+    let r = rig()
+    assert r.w.focused() == r.a.s.find.field_id()
+    // With agents alone there are no headings.
+    assert r.a.s.lines == [Line.Found { at: 0 }, Line.Found { at: 1 }]
+    r.finds("pier")
+    assert r.a.s.lines == [
+        Line.Heading { title: "Agents" }, Line.Found { at: 0 }, Line.Heading { title: "Cards" }, Line.Found { at: 1 }, Line.Found { at: 2 }, Line.Heading { title: "Boards" }, Line.Found { at: 3 }
+    ]
+    let says = r.says()
+    let at: u64 = 0
+    for words in ["Mend the pier, Harbour ?? Finished", "Paint the pier, Harbour ?? Next", "Pier in the pond, Garden ?? Next", "Piers, 1 open card"] {
+        let next: Option<u64> = try says.find_from(words, at)
+        assert next is .Some(_)
+        at = next ?? 0
+    }
+}
+
+test "the arrows stop at the ends, the keyboard stays in the field, and Return opens what they are on" {
+    let r = rig()
+    r.finds("pier")
+    r.key(.Up)
+    r.key(.Enter)
+    for _ in 0..9 { r.key(.Down) }
+    r.key(.Enter)
+    r.key(.Up)
+    r.key(.Enter)
+    assert r.w.focused() == r.a.s.find.field_id() && r.places() == [Place.Chat(id(1)), Place.Board(id(3)), Place.Card(id(5))]
+    // What was picked is gone from what other words find.
+    r.input(.Key { key: .Char(97), mods: ui.Mods { cmd: true } })
+    r.finds("many")
+    r.key(.Enter)
+    assert r.places() == [Place.Chat(id(100))]
+}
+
+test "a card is shown on its board, and an agent in the app it runs in" {
+    let r = rig()
+    r.key(.Enter, true)
+    r.press("Open the agent in the app it runs in")
+    r.press("Show on Board")
+    assert r.places() == [Place.Card(id(1)), Place.App { card: id(1), thread: .None, is_news: false, is_rex: true }, Place.Card(id(1))]
+    // A card without an agent has no app. The search is another one, as the first closed when it led somewhere.
+    let other = rig()
+    other.finds("pier")
+    other.key(.Down)
+    other.press("Open the agent in the app it runs in")
+    assert other.a.s.current() == .Some(1) && other.places().is_empty()
+}
+
+test "a click picks and leaves the keyboard in the field, and a double click opens" {
+    let r = rig()
+    r.click(r.press_of(1))
+    assert r.w.focused() == r.a.s.find.field_id() && r.places().is_empty() && r.a.s.current() == .Some(1)
+    r.click(r.press_of(1))
+    assert r.places() == [Place.Chat(id(2))]
+}
+
+test "Return before the engine has answered opens what those words find, and a late page changes nothing" {
+    let r = rig()
+    r.types("many")
+    r.key(.Enter)
+    assert r.places().is_empty()
+    r.a.s.take("", page_for("pier"))
+    assert r.a.s.hits.len() == 2 && r.places().is_empty()
+    r.answer()
+    assert r.places() == [Place.Chat(id(100))]
+    // Who types on wants something else.
+    r.types("x")
+    r.key(.Enter)
+    r.types("y")
+    r.answer()
+    assert r.places().is_empty() && r.says().contains("No matching agents.")
+}
+
+test "what changes while the user goes through the list leaves the picked line, wherever it is now" {
+    let r = rig()
+    r.finds("pier")
+    r.key(.Down)
+    let page = page_for("pier")
+    // The picked card has another title, and one more stands before it.
+    page.cards.insert(0, agent(9, "Mend the other pier"))?
+    page.plain[1].title = "Paint the long pier"
+    r.a.s.take("pier", page)
+    r.settle()
+    assert r.a.s.current() == .Some(2) && r.w.focused() == r.a.s.find.field_id() && r.says().contains("Paint the long pier")
+    r.key(.Enter)
+    assert r.places() == [Place.Card(id(6))]
+}
+
+test "a long list shows sixty agents, and more when asked or when the arrows get there" {
+    let r = rig()
+    r.finds("many")
+    assert r.a.s.lines.len() == 61 && r.a.s.lines[60] == .More { hidden: 10 }
+    for _ in 0..60 { r.key(.Down) }
+    assert r.a.s.current() == .Some(60) && r.a.s.lines[61] == .More { hidden: 9 } && r.w.rect_of(r.press_of(60)) is .Some(_)
+    r.a.s.find.rows.list.reveal(61)
+    r.settle()
+    r.press("Show 9 more")
+    assert r.a.s.lines.len() == 70
+}
+
+test "every control is reached with Tab and has a name, and Escape and Close close it" {
+    let r = rig()
+    r.finds("pier")
+    let seen: Vec<str> = []
+    for _ in 0..12 { r.key(.Tab); seen.push(r.w.a11y.speak(r.w.focused())) }
+    let all = std.text.join(seen, "\n")
+    for name in ["Find an agent", "Clear", "Mend the pier", "Show on Board", "Open the agent in the app it runs in", "Close", "Open Chat"] { assert all.contains(name) }
+    r.input(.Focus { id: r.a.s.find.field_id() })
+    r.key(.Escape)
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Close
+    r.press("Clear")
+    assert r.a.s.find.field.value == "" && r.w.focused() == r.a.s.find.field_id()
+}
+
+test "threads that no card has come last and by themselves, open in their app, and have no board" {
+    let r = rig()
+    assert r.a.s.reads().len() == 1
+    r.types("lost")
+    r.a.s.take("lost", page_for("pier"))
+    r.settle()
+    assert r.a.s.current() == .Some(0) && !r.says().contains("THREADS")
+    // Those for other words are late.
+    r.a.s.take_threads("los", .Ok(threads_for("lost")))
+    assert r.a.s.hits.len() == 4
+    r.key(.Down)
+    r.a.s.take_threads("lost", .Ok(threads_for("lost")))
+    r.settle()
+    assert r.a.s.current() == .Some(1) && r.a.s.hits.len() == 6 && r.says().contains("THREADS") && r.says().contains("A lost buoy, T3 Code") && r.says().contains("Lost keys, Rex") && !r.says().contains("Garden]")
+    for _ in 0..4 { r.key(.Down) }
+    r.key(.Enter, true)
+    assert r.places().is_empty() && r.says().contains("Open in Rex")
+    r.key(.Enter)
+    assert r.places() == [Place.Thread { thread: base.TextId<base.of.Thread> { text: "rex:b" }, link: .Some("app://rex:b"), is_rex: true }]
+    r.key(.Up)
+    r.press("Open in T3 Code")
+    assert r.places() == [Place.Thread { thread: base.TextId<base.of.Thread> { text: "a" }, link: .Some("app://a"), is_rex: false }]
+}
+
+test "Return waits for the threads when nothing else was found, and an app that couldn't be read is named" {
+    let r = rig()
+    r.types("lost")
+    r.a.s.take("lost", data.SearchPage {})
+    r.settle()
+    r.key(.Enter)
+    assert r.places().is_empty() && r.says().contains("Looking in T3 Code and Rex") && !r.says().contains("No matching agents.")
+    r.a.s.take_threads("lost", .Ok(threads_for("lost")))
+    assert r.places() == [Place.Thread { thread: base.TextId<base.of.Thread> { text: "a" }, link: .Some("app://a"), is_rex: false }]
+    let other = rig()
+    other.finds("pond")
+    assert other.says().contains("No matching agents.") && other.says().contains("Rex's threads couldn't be read: it didn't answer.")
+    // Other words say nothing of it before their own answer is there.
+    other.types("s")
+    assert !other.says().contains("Rex's threads")
+}
+
+test "an agent's mark is a merge only once all its pull requests are known to be merged, and one that is open comes first" {
+    for (says, state, icon) in [("PR merged", data.PrState.Merged, "arrow.triangle.merge"), ("Finished", .Merged, "checkmark.circle"), ("PR open", .Open, "arrow.triangle.pull")] {
+        let card = data.CardRow { says: .Some(says.clone()), pulls: [data.Pull { checks: .None, number: 7, review: .None, state, title: "", url: "https://github.com/acme/harbour/pull/7" }], ..agent(1, "Mend the pier") }
+        std.test.assert_eq(says, mark(card, NOW).0, icon)
+    }
+}

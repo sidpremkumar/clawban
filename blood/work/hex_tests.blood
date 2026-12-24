@@ -1,0 +1,34 @@
+/// What Hex says of itself, played: the real one is never started here.
+namespace work
+
+const HEX_WELL: str = "{\"status\":\"status\",\"app_version\":\"3.9.1\",\"new\":[1],\"listener\":{\"running\":true},\"permissions\":{\"ready\":true},\"model\":{\"id\":\"m-3\",\"name\":\"Finch v3\",\"installed\":true}}"
+
+test "Hex says how it is doing on one short line, whatever it prints" {
+    let long: str = "no".repeat(300)
+    for (status, output, errors, state, says) in [
+        (0i32, HEX_WELL.clone(), "", data.ServiceState.Works, "Hex 3.9.1 · Finch v3"), (0, HEX_WELL.replace("\"Finch v3\"", "null"), "", .Works, "Hex 3.9.1 · m-3")
+        (0, HEX_WELL.replace("Finch v3", "Finch\\nv3"), "", .Works, "Hex 3.9.1 · Finch v3"), (0, HEX_WELL.replace("\"ready\":true", "\"ready\":false"), "", .NeedsSetup, "Finish setting up Hex's permissions in Hex.app.")
+        (0, HEX_WELL.replace("\"installed\":true", "\"installed\":false"), "", .NeedsSetup, "Download a speech model in Hex.app."), (0, HEX_WELL.replace("\"running\":true", "\"running\":false"), "", .NeedsSetup, "Hex is running, but it isn't listening.")
+        (3, "", "", .NeedsSetup, "Hex isn't running. Open Hex.app first."), (1, "{\"status\":\"error\",\"code\":\"not-running\"}", "", .NeedsSetup, "Hex isn't running. Open Hex.app first.")
+        (1, "{\"status\":\"error\",\"code\":\"x\",\"message\":\"One\\ntwo.\"}", "", .Refused, "Hex didn't do what Clawban asked it for. One two."), (0, "{\"status\":\"done\"}", "", .Refused, "Hex didn't do what Clawban asked it for. ")
+        (2, "not json", "$long\n$long", .Refused, "Hex didn't do what Clawban asked it for. ${long[..HEX_SAYS - 1]}…")
+        (2, "", "${"a ".repeat(72)}AKIA${"IOSFODNN7EXAMPLE"}", .Refused, "Hex didn't do what Clawban asked it for. ${"a ".repeat(72)}[REDACTED]")
+    ] {
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+        defer Shared.release_mutex<outside.System>(move system)
+        Shared.with_mutex(system) { mut s => { s.tools.insert("hex", "/bin/hex"); s.ran.push(outside.Ran { status, output: output.clone(), errors: errors.clone() }) } }
+        provide { outside.FakeSystem(system) } {
+            let (is, said) = hex_stands()
+            std.test.assert_eq(output, said.trim(), says.trim())
+            assert is == state && outside.asked(system) == ["run hex status --json"]
+        }
+    }
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { outside.FakeSystem(system) } {
+        assert hex_stands().1.starts_with("Hex wasn't found")
+        Shared.with_mutex(system) { mut s => s.tools.insert("hex", "/bin/hex") }
+        provide { outside.DryRun(.Dry) } { assert hex_stands().0 is .Unchecked }
+    }
+    assert outside.asked(system).is_empty()
+}

@@ -1,0 +1,46 @@
+namespace rex.hook
+
+priv fn folder(args: Vec<str>, home: str = "/home/sam") -> Option<str> { folder_of(Told.of(args).folder ?? return .None, home) }
+
+test "both ways of writing an argument are read, and the rest is ignored" {
+    let all = Told { cli: .Some(.Agy), folder: .Some("/s") }
+    assert Told.of(["x", "--provider", "AGY", "--help", "--state-dir", "/s"]) == all && Told.of(["--state-dir=/s", "--provider=agy", "-v"]) == all
+    assert Told.of(["--provider=other", "--state-dirs=/s", "--providerx", "claude"]) == Told {} && folder(["--state-dir="]).is_none()
+    // What follows is the value, whatever it looks like.
+    assert Told.of(["--provider", "--state-dir", "/s"]) == Told {} && Told.of(["--state-dir", "/s", "--provider"]) == Told { folder: .Some("/s") }
+    assert Told.of(["--provider=claude", "--provider", "codex"]).cli == .Some(.Codex) && Told.of(["--provider=claude", "--provider=x"]).cli.is_none()
+}
+
+test "a tilde is the home folder" {
+    assert folder(["--state-dir=~/x"]) == .Some("/home/sam/x") && folder(["--state-dir", "~"]) == .Some("/home/sam") && folder(["--state-dir", "/a~/x"]) == .Some("/a~/x")
+    assert folder(["--state-dir=~/x"], "").is_none() && folder(["--state-dir=~/x"], "home").is_none()
+}
+
+test "only a full path to a folder counts" {
+    for bad in ["rel/x", "./x", "../x", ".", "..", "", " ", "a~/x", "~sam/x", "/"] { std.test.assert_eq(bad, folder(["--state-dir", bad.clone()]), .None) }
+    // The last one counts, even when it is no use.
+    assert folder(["--state-dir=/s", "--state-dir=x"]).is_none()
+}
+
+test "only the installed app's hook has a folder when it isn't told one" {
+    assert folder_of(own_folder(.Some("/Applications/Made up.app")), "/home/sam") == .Some("/home/sam/Library/Application Support/Clawban/rex-state")
+    assert own_folder(.None).is_empty() && folder_of(own_folder(.None), "/home/sam").is_none()
+}
+
+test "the hook of any other app writes only where it is told to" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer home.close_quiet()
+        let app = "${home.path()}/A.app/Contents"
+        files.Folder.open("$app/MacOS")?.save("clawban-rex-hook", "")?
+        // Without an id the app can't say which one it is.
+        for (more, id, is_told) in [("-v", "", false), ("-v", "<string>com.example.made-up</string>", false), ("--state-dir=~/told", "", true)] {
+            files.Folder.open(app)?.save("Info.plist", "<key>CFBundleIdentifier</key>$id")?
+            provide { std.sys.Stdio.Capture } {
+                std.sys.Stdio.Capture.feed_text("{\"hook_event_name\":\"UserPromptSubmit\"}")
+                Start { args: ["--provider", "claude", more.clone()], agent: ID, block: "block:1", home: home.path(), program: "$app/MacOS/clawban-rex-hook" }.run()
+            }
+            assert !std.sys.Fs.exists("${home.path()}/Library")? && std.sys.Fs.exists("${home.path()}/told/${base.state_file(ID, "block:1")}")? == is_told
+        }
+    }
+}

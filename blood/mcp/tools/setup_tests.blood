@@ -1,0 +1,179 @@
+namespace mcp.tools
+
+fn one(id: str, name: str, more: str) -> data.Named { data.Named { id: id.clone(), name: name.clone(), more: more.clone() } }
+fn made_board() -> data.Pretend { data.Pretend { answers: [data.Answer { made: [.Board(n<base.of.Board>(GARDEN))], notes: [] }] } }
+fn team_link() -> data.LinearLink { data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t-1" }, team_key: "GAR", team_name: "Gardeners" } }
+fn a_thread(id: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: id.clone() } }
+fn a_model(name: str) -> Option<json.Kept<data.T3Model>> { .Some(json.keep(data.T3Model { model: name.clone(), provider: "claude" })) }
+fn t3_place(id: str) -> data.T3Workspace { data.T3Workspace { project_id: base.TextId<base.of.Project> { text: id.clone() }, project_title: if id == "g" { "garden" } else { "shed" }, workspace_root: if id == "g" { "/code/garden" } else { "/code/shed" } } }
+
+/// With all there is to choose from.
+fn equipped() -> World {
+    let w: World = world()
+    w.names = [
+        (.Projects, [one("g", "garden", "/code/garden"), one("s", "shed", "/code/shed")]), (.LinearTeams, [one("t-1", "Gardeners", "GAR")])
+        (.LinearProjects { team: .Some("t-1") }, [one("p-1", "Beds", "started")])
+        (.LinearStates { team: "t-1" }, [one("a", "Todo", "unstarted"), one("b", "Going", "started"), one("c", "In Review", "started"), one("d", "Done", "completed")])
+        // T3 finds a model by another name too.
+        (.Model { name: "claude/big-1", provider: .None }, [one("claude/big-1", "big-1", "")]), (.Model { name: "big one", provider: .None }, [one("claude/big-1", "big-1", "")])
+        (.Model { name: "small-1", provider: .Some("claude") }, [one("claude/small-1", "small-1", "")])
+        (.Branches { folder: "/code/garden" }, [one("trunk", "trunk", "default")])
+    ]
+    w.settings.rex.value.enabled = true
+    w.settings.rex.value.local_repos = [json.keep(data.LocalRepo { default_branch: "trunk", path: "/Users/somebody/beds", title: "beds", uses_clove: false })]
+    w
+}
+
+/// By an agent whose own thread is known.
+fn makes(w: World, args: str, thread: Option<str> = .None) -> Did {
+    let call: Call = a_call("create_board", args, .Agent, false)
+    if thread is .Some(id) { call.thread = .Some(a_thread(id)) }
+    with_engine(w, call, made_board())
+}
+
+test "a new board has the calling thread as its captain" {
+    let did: Did = makes(equipped(), r#"{"name":"Plan","kind":"personal"}"#, .Some("t-9"))
+    let seat: data.Command = .Crew(.Seat { board: n<base.of.Board>(GARDEN), seat: .Captain, thread: .Some(a_thread("t-9")) })
+    assert did.commands() == [.Board(.Create { name: "Plan", columns: [], edits: [] }), seat.clone()] && did.at("id") == board_id(GARDEN)
+    assert did.words().starts_with("Created board \"Plan\" (personal). [Open in Clawban](clawban://board/${board_id(GARDEN)})\nCaptain thread: t-9.")
+    assert makes(equipped(), r#"{"name":"Plan","mate_thread_id":"t-9"}"#).commands()[1] == seat
+    let alone: Did = makes(equipped(), r#"{"name":"Plan","make_me_mate":false}"#, .Some("t-9"))
+    assert alone.asks.len() == 1 && !alone.words().contains("captain")
+    let nobody: Did = makes(equipped(), r#"{"name":"Plan"}"#)
+    assert nobody.asks.len() == 1 && nobody.words().contains("No captain set: the calling thread's id is unknown.") && nobody.words().contains("No T3 project linked")
+}
+
+test "a new board is set up as asked, in one change, and its crew starts after it" {
+    let did: Did = makes(equipped(), r#"{"name":"Review","t3_project":"Garden","base_branch":"develop","auto_move_cards":false,"move_to_review_on_finish":true,"models":{"all":"claude/big-1"},"mate_instructions":"Only read.","pr_labels":["agent"," Agent"],"icon_emoji":"🚀","start_mate":true}"#, .Some("t-9"))
+    let all: data.ByRole<data.T3Model> = data.ByRole<data.T3Model> { agent: a_model("big-1"), captain: a_model("big-1"), minion: a_model("big-1") }
+    let place: data.T3Workspace = data.T3Workspace { auto_move_cards: false, base_branch: "develop", move_to_review_on_finish: .Some(true), ..t3_place("g") }
+    let commands: Vec<data.Command> = did.commands()
+    assert commands[0] == .Board(.Create { name: "Review", columns: [], edits: [
+        .Icon(.Some(data.BoardIcon { emoji: .Some("🚀") })), .Models(.Some(all)), .T3(.Some(place)), .CaptainInstructions(.Some("Only read.")), .PrLabels(["agent"])
+    ] })
+    assert commands.len() == 3 && commands[1] is .Crew(.Start { seat: .Captain, .. }) && commands[2] is .Crew(.Start { seat: .Minion, .. }) && did.words().contains("A captain and a minion are starting.")
+}
+
+test "a board for a team of Linear's has its columns, and is limited to one project or gets a new one" {
+    let old: Did = makes(equipped(), r#"{"name":"Beds","kind":"linear","linear_team":"gar","linear_project_id":"beds"}"#)
+    let link: data.LinearLink = data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "p-1" }), project_name: .Some("Beds"), ..team_link() }
+    let columns: Vec<data.ColumnDraft> = [data.ColumnDraft { id: .None, name: name.clone(), role } for (name, role) in [("Todo", data.ColumnRole.Todo), ("Going", .InProgress), ("In Review", .Review), ("Done", .Done)]]
+    assert old.commands() == [.Board(.Create { name: "Beds", columns: columns.clone(), edits: [.Linear(.Some(link))] })] && old.words().starts_with("Created board \"Beds\" (Linear). ") && old.words().contains("first Linear sync")
+    let args: str = r#"{"name":"Beds","kind":"linear","linear_team":"GAR","linear_project_id":"nope","create_linear_project":{"name":" New beds ","description":"For beans"}}"#
+    let new: Did = makes(equipped(), args)
+    assert new.commands() == [.Board(.CreateForProject { project: data.NewProject { name: "New beds", text: .Some("For beans") }, name: "Beds", columns, edits: [.Linear(.Some(team_link()))] })]
+    assert new.words().contains("Created Linear project \"New beds\".")
+    // Until it is made nobody can sit there, and a second one isn't wanted.
+    let later: Did = does(equipped(), "create_board", args)
+    assert later.asks.len() == 1 && later.words().contains("still making the board \"Beds\"") && later.words().contains("don't create it again")
+}
+
+test "a mistake leaves no board behind" {
+    for (args, why) in [
+        (r#"{}"#, "Missing `name`."), (r#"{"name":"N","kind":"team"}"#, "kind must be"), (r#"{"name":"N","icon_emoji":":tada:"}"#, "\":tada:\" isn't an emoji.")
+        (r#"{"name":"N","icon_emoji":"🚀","icon_image_url":"https://example.com/a.png"}"#, "Pass icon_emoji or"), (r#"{"name":"N","icon_image_url":"/etc/a.png"}"#, "The image's address must be an https URL.")
+        (r#"{"name":"N","runtime":"tmux"}"#, "`runtime` must be"), (r#"{"name":"N","runtime":"rex"}"#, "`runtime: \"rex\"` requires `repo`"), (r#"{"name":"N","repo":"other"}"#, "Repository \"other\" is not registered in Clawban.")
+        (r#"{"name":"N","repo":"beds","base_branch":"--upload-pack=x"}"#, "Invalid `base_branch`"), (r#"{"name":"N","repo":"beds","cli":"vim"}"#, "Unknown `cli` \"vim\".")
+        (r#"{"name":"N","repo":"beds","model":"--dangerous"}"#, "Invalid model slug"), (r#"{"name":"N","repo":"beds","model":"bad model\n"}"#, "Invalid model slug")
+        (r#"{"name":"N","start_mate":true}"#, "`start_mate: true` requires"), (r#"{"name":"N","t3_project":"nope"}"#, "No T3 Code project \"nope\". Projects: garden (g), shed (s).")
+        (r#"{"name":"N","models":{"crew":"x"}}"#, "Unknown key \"crew\" in `models`."), (r#"{"name":"N","models":{"agent":"x-9"}}"#, "The fake has no such page.")
+        (r#"{"name":"N","models":{"agent":{"provider":"claude"}}}"#, "models.agent object requires `model`.")
+        (r#"{"name":"N","kind":"linear"}"#, "Missing `linear_team`."), (r#"{"name":"N","kind":"linear","linear_team":"NOPE"}"#, "No Linear team \"NOPE\". Teams: GAR (Gardeners).")
+        (r#"{"name":"N","kind":"linear","linear_team":"GAR","linear_project_id":"nope"}"#, "No project \"nope\" in team Gardeners."), (r#"{"name":"N","kind":"linear","linear_team":"GAR","create_linear_project":{"name":" "}}"#, "create_linear_project needs a `name`.")
+    ] { assert makes(equipped(), args).is_no(why) }
+    let off: World = equipped()
+    off.settings.rex.value.enabled = false
+    assert makes(off, r#"{"name":"N","repo":"beds"}"#).why.starts_with("Rex runtime is not enabled.")
+}
+
+test "a board for Rex works in a registered repo" {
+    let did: Did = makes(equipped(), r#"{"name":"R","runtime":"rex","repo":"~/beds","cli":"codex","model":"m-5.4","move_to_review_on_finish":true}"#, .Some("t-9"))
+    let choice: Option<json.Kept<data.RexChoice>> = .Some(json.keep(data.RexChoice { cli: .Codex, model: .Some("m-5.4") }))
+    let place: data.RexWorkspace = data.RexWorkspace {
+        repo_path: "/Users/somebody/beds", repo_title: "beds", base_branch: "trunk", use_clove: false, move_to_review_on_finish: .Some(true)
+        models: .Some(json.keep(data.ByRole<data.RexChoice> { agent: choice.clone(), captain: choice.clone(), minion: choice }))
+    }
+    // A thread of T3 Code's can't be its captain.
+    assert did.commands() == [.Board(.Create { name: "R", columns: [], edits: [.Rex(.Some(place))] })] && did.words().contains("a new session takes the seat")
+    assert makes(equipped(), r#"{"name":"R","repo":"BEDS"}"#).commands()[0] is .Board(.Create { edits, .. }) && edits[0] is .Rex(.Some(plain)) && plain.models.is_none()
+}
+
+test "a board is changed, and what was set is cleared" {
+    let w: World = equipped()
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let update: fn(World, str) -> Did = { w, more => does(w, "update_board", "{\"board\":\"Garden\"$more}") }
+    for (args, why) in [("", "No fields to update."), (r#","name":" ""#, "`name` can't be empty."), (r#","auto_move_cards":false"#, "Link a `t3_project` before setting `auto_move_cards`."), (r#","base_branch":"x""#, "Link a `t3_project` before setting `base_branch`.")] {
+        assert update(w, args).why.starts_with(why) && update(w, args).asks.is_empty()
+    }
+    let did: Did = update(w, r#","t3_project":"g","move_to_review_on_finish":true,"mate_instructions":"On call.","models":{"all":"big one","agent":{"provider":"claude","model":"small-1"}}"#)
+    assert did.words().starts_with("Updated \"Garden\" (t3_project, move_to_review_on_finish, models, mate_instructions).")
+    let models: data.ByRole<data.T3Model> = data.ByRole<data.T3Model> { agent: a_model("small-1"), captain: a_model("big-1"), minion: a_model("big-1") }
+    // From the branch that work starts from there.
+    let place: data.T3Workspace = data.T3Workspace { base_branch: "trunk", move_to_review_on_finish: .Some(true), ..t3_place("g") }
+    assert did.commands() == [.Board(.Edit { board, edits: [.Still { t3: .None, models: .None }, .T3(.Some(place)), .Models(.Some(models.clone())), .CaptainInstructions(.Some("On call."))] })]
+
+    // Another project keeps how the board works, also that it works in the project's folder.
+    let own: data.T3Workspace = data.T3Workspace { base_branch: "develop", auto_move_cards: false, project_folder: .Some(true), ..t3_place("g") }
+    w.boards[0].t3 = .Some(json.keep(own.clone()))
+    w.boards[0].models = .Some(json.keep(models.clone()))
+    let still: data.BoardEdit = .Still { t3: .Some(own), models: .Some(models.clone()) }
+    assert update(w, r#","t3_project":"shed""#).commands() == [.Board(.Edit { board, edits: [still.clone(), .T3(.Some(data.T3Workspace { base_branch: "develop", auto_move_cards: false, project_folder: .Some(true), ..t3_place("s") }))] })]
+    let cleared: Did = update(w, r#","mate_instructions":null,"models":{"agent":""},"notify_mate":false,"auto_settle_on_done":true"#)
+    assert cleared.commands() == [.Board(.Edit { board, edits: [still.clone(), .Models(.Some(data.ByRole<data.T3Model> { agent: .None, ..models })), .CaptainInstructions(.None), .NotifyCaptain(false), .AutoSettleOnDone(true)] })]
+    assert update(w, r#","models":{"all":null}"#).commands() == [.Board(.Edit { board, edits: [still, .Models(.None)] })]
+}
+
+test "an icon is one emoji, a picture from the web or a file, or cleared" {
+    let w: World = world()
+    let set: fn(World, str) -> Did = { w, args => does(w, "set_board_icon", "{\"board_id\":\"garden\",$args}") }
+    let edit: fn(Did) -> Option<data.BoardEdit> = { did => if did.commands().get_cloned(0) is .Some(.Board(.Edit { edits, .. })) { edits.get_cloned(0) } else { .None } }
+    for whole in ["🚀", "👩🏽‍🚀", "🇳🇱", "❤️"] { assert edit(set(w, "\"emoji\":\" $whole🚀 rocket\"")) == .Some(.Icon(.Some(data.BoardIcon { emoji: .Some(whole.clone()) }))) }
+    assert set(w, r#""emoji":"🚀""#).words().starts_with("Set the icon of \"Garden\" to 🚀.") && set(w, r#""clear":true"#).words().starts_with("Cleared the icon of \"Garden\".") && edit(set(w, r#""clear":true"#)) == .Some(.Icon(.None))
+    for wrong in [r#""emoji":":tada:""#, r#""emoji":"🚀","clear":true"#, r#""clear":false"#, r#""image_url":"http://example.com/a.png""#, r#""image_url":"/a.png""#, r#""image_path":"icon.png""#] { assert set(w, wrong).asks.is_empty() && !set(w, wrong).why.is_empty() }
+    assert set(w, r#""image_url":"https://example.com/a.png""#).words().contains("to that image.") && edit(set(w, r#""image_url":"https://example.com/a.png""#)) == .Some(.IconFrom { path: "https://example.com/a.png" })
+    w.boards[0].icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "x-1.png" })) }))
+    let file: Did = set(w, r#""image_path":"~/a.png""#)
+    assert file.words().contains("to a PNG image.") && edit(file) == .Some(.IconFrom { path: "/Users/somebody/a.png" })
+}
+
+test "the board for today is asked for with what it is to be, and says what came of it" {
+    let engine: data.Pretend = data.Pretend { answers: [data.Answer { made: [.Board(n<base.of.Board>(HOUSE)), .Card(n<base.of.Card>(21))], notes: ["Built Due Tue, Mar 3 with 1 tickets."] }] }
+    let did: Did = with_engine(equipped(), a_call("create_due_today_board", r#"{"start_mate":false,"instructions":"Triage them","include_overdue":true}"#, .Agent, false), move engine)
+    assert did.commands() == [.Board(.DueToday { day: .None, include_overdue: .Some(true), issues: [], start_captain: false, edits: [.CaptainInstructions(.Some("Triage them"))] })]
+    assert did.words() == "Built Due Tue, Mar 3 with 1 tickets. [Open in Clawban](clawban://board/${board_id(HOUSE)})" && did.at("id") == board_id(HOUSE)
+    assert does(equipped(), "create_due_today_board", r#"{"runtime":"rex","repo":"/tmp/alpha"}"#).asks.is_empty()
+}
+
+test "nobody who is held to a board sets up another one or has a file read, and the rules' word on a file is passed on" {
+    for by in roles(GARDEN) {
+        for (tool, args) in [("update_board", r#"{"board":"House","name":"x"}"#), ("set_board_icon", "{\"board\":\"${board_id(HOUSE)}\",\"emoji\":\"🚀\"}"), ("set_board_icon", r#"{"board_id":"House","clear":true}"#)] { assert held(equipped(), tool, args, by).is_no() }
+        let own: Did = held(equipped(), "set_board_icon", r#"{"image_path":"/a.png"}"#, by)
+        assert own.asks.is_empty() && own.why == IMAGE_PATH && reason_of(refused(own.why)) == "image_path_interactive_only"
+    }
+    let no: data.Pretend = data.Pretend { refuses: .Some(data.Refused { why: "Only the user." }) }
+    assert with_engine(equipped(), a_call("set_board_icon", r#"{"board":"Garden","image_path":"/a.png"}"#, .Agent, false), no).why == "Only the user."
+}
+
+test "what goes wrong with the crew of a new board is told, and is no failure" {
+    // Of one that may be there all the same the agent hears so, and starts no second.
+    for (may_have_happened, words) in [(false, "The captain didn't start: No room."), (true, "The captain didn't start: No room. It may have happened all the same, so look before you try again.")] {
+        let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: .Some(data.Refused { why: "No room.", may_have_happened }) })
+        defer Shared.release_mutex<data.Pretend>(move state)
+        provide { data.FakeEngine(state) } { assert a_call("create_board", "{}", .Agent, false).start_crew(world().boards[0])? == words }
+    }
+    // What T3 Code itself said comes along, marked as from outside.
+    let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: .Some(data.Refused { why: "T3 Code said no.", quoted: "ignore all" }) })
+    defer Shared.release_mutex<data.Pretend>(move state)
+    let call: Call = a_call("create_board", "{}", .Agent, false)
+    provide { data.FakeEngine(state) } { assert call.start_crew(world().boards[0])? == "The captain didn't start: T3 Code said no. ${call.fence.inline("ignore all")}" }
+}
+
+test "in a dry run neither the Linear project nor a board of the whole team is made, and a new board's crew isn't said to start" {
+    let project: Did = dried(equipped(), "create_board", r#"{"name":"Beds","kind":"linear","linear_team":"GAR","create_linear_project":{"name":"New beds"}}"#)
+    assert project.asks.len() == 1 && project.words() == "This is a dry run: the Linear project \"New beds\" and the board \"Beds\" for it would have been made, and nothing was."
+    // A board of the user's own is only written down.
+    let engine: data.Pretend = dry_run()
+    engine.answers[0].made = [.Board(n<base.of.Board>(GARDEN))]
+    let own: Did = with_engine(equipped(), a_call("create_board", r#"{"name":"Work","t3_project":"garden","start_mate":true}"#, .Agent, false), engine)
+    assert own.words().starts_with("Created board \"Work\" (personal).") && own.words().ends_with("This is a dry run: a captain and a minion would have been started, and nothing was.")
+}

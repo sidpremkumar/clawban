@@ -1,0 +1,214 @@
+/// The MCP server: HTTP for the bridge on one side, the engine's socket on the other. It has no boards of its own.
+namespace proof.server
+
+const LOOPBACK: u32 = 2_130_706_433
+const MOST_CONNECTIONS: u64 = 64
+/// Calls under way take two descriptors each, and macOS gives an app 256.
+const MOST_CALLS: u64 = 64
+const RETRY_NS: u64 = 100_000_000
+/// How long a caller is kept while there is no engine.
+const PATIENCE_NS: u64 = 5 * proof.SECOND_NS
+/// A server that no engine wants any more ends after this.
+const ALONE_NS: u64 = 10 * proof.SECOND_NS
+
+bundle Needs = {
+    std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, Same,
+}
+
+pub struct Call {
+    ask: Ask
+    /// The connection to the engine. `.None` while there is no engine.
+    link: Option<u64>
+    /// How many engines ended with this call.
+    lost: u64
+}
+
+pub struct Server {
+    home: str
+    port: u16
+    token: str
+    /// By the caller's connection.
+    calls: Map<u64, Call>
+    /// The connection that stays open.
+    engine: Option<u64>
+    alone_since: u64
+    retry_at: u64
+}
+
+/// `needs` alone would do but for `Same`, which a program has to provide itself.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, Same } { start() }
+}
+
+priv fn start() -> u8 needs { Needs, std.sys.Process, std.os.Libc } {
+    std.sys.Process.ignore_sigpipe()
+    try {
+        run(proof.home()?)?
+        return 0
+    } catch {
+        proof.Refused { why } => std.sys.Stdio.eprintln("clawban-mcp-server: $why"),
+        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("clawban-mcp-server: $path: ${kind.message()}"),
+    }
+    1
+}
+
+priv fn run(home: str) needs { Needs } fails { proof.Refused, std.sys.IoError } {
+    let here: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(LOOPBACK), 0)
+    let listener: std.os.Fd = std.sys.Net.listen(here, std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port: u16 = std.sys.Net.local_port(listener)?
+    if port == proof.SHIPPED_PORT { fail proof.Refused { why: "that port is the installed Clawban's" } }
+    let secret: Vec<u8> = std.sys.Random.bytes(32) catch { _ => fail proof.Refused { why: "the system gave no random bytes" } }
+    let now: u64 = std.sys.Clock.now()
+    let server: Server = Server {
+        home: home.clone()
+        port: port
+        token: std.text.to_hex(secret)
+        calls: Map.new()
+        engine: .None
+        alone_since: now
+        retry_at: now
+    }
+    let hub: proof.Hub = proof.Hub.open(listener)?
+    server.serve(mut hub, listener)?
+}
+
+priv fn Server.serve(mut s: Server, mut hub: proof.Hub, listener: std.os.Fd) needs { Needs } fails { std.sys.IoError } {
+    loop {
+        let now: u64 = std.sys.Clock.now()
+        if s.engine.is_none() && now >= s.alone_since + ALONE_NS { return }
+        if now >= s.retry_at { s.reach_the_engine(mut hub, now) }
+        let is_whole: bool = s.engine.is_some() && s.caller_of(.None).is_none()
+        for event in hub.next(if is_whole { proof.FOREVER } else { s.retry_at })? {
+            match event {
+                .Knock => s.let_in(mut hub, listener),
+                .Came { id } => if s.engine == .Some(id) {
+                    if !s.engine_says(mut hub, id)? { return }
+                } else { s.came(mut hub, id) },
+                .Gone { id } => s.gone(mut hub, id),
+                .Due { id } => s.give_up(mut hub, id),
+            }
+        }
+    }
+}
+
+/// Whose call it is that has this connection to the engine, or, for `.None`, one that has none.
+pub fn Server.caller_of(s: Server, link: Option<u64>) -> Option<u64> {
+    for id in s.calls.keys_view() {
+        if s.calls.get_view(id) is .Some(call) && call.link == link { return .Some(id) }
+    }
+    .None
+}
+
+/// Connects whatever has no engine.
+priv fn Server.reach_the_engine(mut s: Server, mut hub: proof.Hub, now: u64) needs { Needs } {
+    s.retry_at = now + RETRY_NS
+    if s.engine.is_none() { s.engine = s.ask_engine(mut hub, "{\"do\":\"serve\"}") }
+    for id in s.calls.keys() {
+        let .Some(call) = s.calls.get_cloned(id) else { continue }
+        if call.link.is_some() { continue }
+        call.link = s.ask_engine(mut hub, call.ask.line)
+        if call.link.is_some() { hub.keep(id, proof.FOREVER) }
+        s.calls.insert(id, call)
+    }
+}
+
+priv fn Server.ask_engine(s: Server, mut hub: proof.Hub, line: str) -> Option<u64> needs { Needs } {
+    let fd: std.os.Fd = std.sys.Unix.connect(std.path.join(s.home, "engine.sock")) catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    ask_on(mut hub, move fd, line)
+}
+
+/// The engine may be gone since it was reached: then `Gone` follows, as when it ends later.
+pub fn ask_on(mut hub: proof.Hub, move fd: std.os.Fd, line: str) -> Option<u64> needs { Needs } {
+    let id: u64 = hub.add(move fd, proof.FOREVER)?
+    hub.keep(id, proof.FOREVER)
+    hub.say(id, "$line\n", false)
+    .Some(id)
+}
+
+/// Whether this server goes on: the engine may have another one.
+priv fn Server.engine_says(s: Server, mut hub: proof.Hub, id: u64) -> bool needs { Needs } fails { std.sys.IoError } {
+    let .Some(line) = hub.take_line(id) else { return true }
+    if !line.contains("ok") { return false }
+    let said: str = proof.object([
+        ("bridge", "\"\""), ("pid", "${std.os.current_pid()}"), ("port", "${s.port}"), ("profile", "\"dev\"")
+        ("token", proof.quoted(s.token))
+    ])
+    proof.replace(std.path.join(s.home, "mcp.json"), said)?
+    true
+}
+
+priv fn Server.let_in(s: Server, mut hub: proof.Hub, listener: std.os.Fd) needs { Needs } {
+    loop {
+        let fd: std.os.Fd = std.sys.Net.accept_nonblocking(listener) catch { std.sys.IoError { .. } => return }
+        let _ = hub.add(move fd, MOST_CONNECTIONS + 2 * s.calls.len())
+    }
+}
+
+/// There was no engine for too long, or it is this call that ends them.
+priv fn Server.give_up(mut s: Server, mut hub: proof.Hub, id: u64) needs { Needs } {
+    if s.calls.remove(id) is .Some(call) { hub.say(id, call.ask.unanswered(call.lost > 0), true) }
+}
+
+pub fn Server.gone(mut s: Server, mut hub: proof.Hub, id: u64) needs { Needs } {
+    let now: u64 = std.sys.Clock.now()
+    if s.engine == .Some(id) {
+        s.engine = .None
+        s.alone_since = now
+    }
+    if s.caller_of(.Some(id)) is .Some(caller) && s.calls.remove(caller) is .Some(call) {
+        s.calls.insert(caller, Call { ask: call.ask, link: .None, lost: call.lost + 1 })
+        if call.lost > 0 { s.give_up(mut hub, caller) } else { hub.keep(caller, now + PATIENCE_NS) }
+    }
+    // The caller hung up, which is how a call is cancelled: the engine hears it the same way.
+    if s.calls.remove(id) is .Some(call) && call.link is .Some(link) { hub.drop(link) }
+}
+
+priv fn Server.came(mut s: Server, mut hub: proof.Hub, id: u64) needs { Needs } {
+    if s.caller_of(.Some(id)) is .Some(caller) {
+        let .Some(line) = hub.take_line(id) else { return }
+        proof.trap_if_asked(s.home, "server-before-answer")
+        hub.drop(id)
+        if s.calls.remove(caller) is .Some(call) { hub.say(caller, call.ask.answer(line), true) }
+        return
+    }
+    // Whoever waits for an answer has nothing more to say.
+    if s.calls.contains(id) { return hub.forget(id) }
+    let request: Option<Request> = Request.parse(hub.input(id)) catch {
+        Malformed { status, why } => return hub.say(id, refused(status, why), true),
+    }
+    let .Some(asked) = request else { return }
+    if s.refusal(asked) is .Some(answer) { return hub.say(id, answer, true) }
+    let ask: Ask = Ask.parse(asked.body) catch { proof.Refused { why } => return hub.say(id, tool_says(why, true), true) }
+    if s.calls.len() >= MOST_CALLS { return hub.say(id, tool_says("Too many calls wait. Try again later.", true), true) }
+    hub.keep(id, std.sys.Clock.now() + PATIENCE_NS)
+    s.calls.insert(id, Call { ask: ask, link: .None, lost: 0 })
+    s.retry_at = 0
+}
+
+/// The answer to all that isn't a tool's call from somebody with the token.
+priv fn Server.refusal(s: Server, r: Request) -> Option<str> needs { Same } {
+    let host: str = std.text.lower(r.headers.get_cloned("host") ?? "")
+    // Whatever it says: a web page sent this.
+    if r.headers.contains("origin") { return .Some(refused(403, "Cross-origin requests are not allowed.")) }
+    if host != "127.0.0.1:${s.port}" && host != "localhost:${s.port}" { return .Some(refused(403, "Invalid Host header.")) }
+    if !is_same(r.headers.get_cloned("authorization") ?? "", "Bearer ${s.token}") { return .Some(refused(401, "Missing or wrong bearer token. Read it from mcp.json.")) }
+    match r.asks {
+        "GET /tools" => .Some(response(200, TOOLS)),
+        "GET /health" => .Some(response(200, "{\"ok\":true,\"pid\":${std.os.current_pid()}}")),
+        "POST /call" => .None,
+        asked => .Some(refused(404, "Unknown endpoint $asked")),
+    }
+}
+
+/// macOS's comparison, which takes as long whether or not the first bytes differ. C gets a pointer for `@ptr`, and a pointer
+/// and the length for the other.
+shareable extern service Same {
+    fn cmp(@ptr a: [u8], b: [u8]) -> i32 = "timingsafe_bcmp"
+}
+
+pub fn is_same(shown: str, token: str) -> bool needs { Same } {
+    shown.len() == token.len() && Same.cmp(shown, token) == 0
+}

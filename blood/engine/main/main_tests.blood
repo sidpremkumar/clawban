@@ -1,0 +1,174 @@
+namespace engine.main
+
+/// The bundles are only in memory.
+test "only a program of the installed app acts for real, and one that can't tell doesn't begin" {
+    provide { files.Fake } {
+        for (id, wants) in [("com.sidpremkumar.clawban", true), ("com.sidpremkumar.clawban.dev", false), ("com.example.made-up", false)] {
+            std.sys.Fs.make_dir_all("/A.app/Contents/MacOS")?
+            std.sys.write_text("/A.app/Contents/MacOS/clawban-engine", "")?
+            std.sys.write_text("/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>$id</string>")?
+            assert is_real("/A.app/Contents/MacOS/clawban-engine")? == wants
+        }
+        // When nobody can tell which app it is, it isn't a dry run either: it doesn't begin, and gets no folder.
+        std.sys.write_text("/A.app/Contents/Info.plist", "half a <key>CFBundleId")?
+        for program in ["/A.app/Contents/MacOS/clawban-engine", ""] {
+            assert (try is_real(program)) == .Err(data.Refused { why: store.BadPlace.NoInfo.text() }) && (try store.Place.for_program(program, .Some("/data"), "/me")).is_err()
+        }
+        std.sys.Fs.make_dir_all("/work/build")?
+        std.sys.write_text("/work/build/clawban-engine", "")?
+        assert !is_real("/work/build/clawban-engine")?
+    }
+}
+
+priv fn is_held<T>(came: Result<T, outside.Failed>) -> bool { if came is .Err(why) { why.fault == .DryRun } else { false } }
+
+test "a dry run holds back a message, a start, a push and a key, and a GET passes" {
+    let page: outside.Response = outside.Response { status: 200, headers: Map.new(), body: [] }
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [page] })
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { files.Fake, std.sys.Clock.Test, outside.FakeSystem(system) } { provide { outside.DryRun(.Dry) } { provide { rex.Hooks(rex.Setup { program: "/a/hook", states: "/a/rex-state", home: "/me" }) } {
+        assert outside.Web.ask(outside.Request { url: "a" })?.status == 200
+        assert is_held(try outside.Sockets.send(1, "a message", false)) && is_held(try outside.Programs.run(outside.Run { tool: "rex", args: ["new"] }))
+        assert is_held(try outside.Programs.run(outside.Run { tool: "git", args: ["push"] })) && is_held(try outside.RexHooks.set_hook(.Claude, true))
+        for key in [Option<outside.Secret>.Some(outside.Secret.new("made-up-key")), .None] { assert is_held(try outside.Secrets.set(outside.LINEAR_KEY, key)) }
+        assert outside.Secrets.get(outside.LINEAR_KEY)?.is_none()
+    } } }
+    assert outside.asked(system) == ["GET a"]
+}
+
+test "a list of tokens that can't be read stops the start with a sentence, and stays as it is" {
+    provide { std.sys.Host, engine.Codes, work.Sys, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("main")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(taken(place, 0)?)
+        defer let_go(move held)
+        provide { Told(place.path(), dir.path()) } {
+            let own: Own = Own.of(place, held)?
+            let (is_real, bridge): (bool, Option<str>) = (own.is_real, own.bridge.clone())
+            own.release()
+            assert !is_real && bridge.is_none()
+            let list: str = dir.join("data/tokens/registry.json")?
+            std.sys.write_text(list, "[broken")?
+            match move (try Own.of(place, held)) { .Ok(own) => { own.release(); assert false }, .Err(why) => { assert why.why.starts_with("The list of the agents' tokens can't be read") && why.kind == .Other } }
+            assert std.sys.Fs.read_text(list)? == "[broken"
+            // One that iCloud hasn't brought yet stops nothing, and Settings gets a word.
+            std.sys.Fs.rename(list, dir.join("data/tokens/.registry.json.icloud")?)?
+            let without: Own = Own.of(place, held)?
+            let trouble: Vec<data.Refused> = Shared.with_mutex(without.tokens) { mut t => t.troubles() }
+            without.release()
+            assert trouble.len() == 1 && trouble[0].why.contains(files.AWAY) && !std.sys.Fs.exists(list)?
+        }
+    }
+}
+
+/// Its folder takes settings, or doesn't.
+layer Saves(is_full: bool): engine.Keeper {
+    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {}
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } { if is_full { fail data.Refused { why: "The disk is full." } } }
+    fn folder(home: str, which: engine.Which) -> files.Folder fails { data.Refused } { fail data.Refused { why: "None here." } }
+    fn put(home: str, which: engine.Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }
+    fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { fail files.Failed { doing: .Save, name: name.clone(), why: .Gone } }
+    fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { fail files.Failed { doing: .Load, name: name.clone(), why: .Gone } }
+}
+
+test "Grafana's token goes to the saved address and only if it was entered for that server, also while another isn't saved" {
+    let (old, new): (str, str) = ("https://old.example", "https://new.example")
+    let settings: data.Settings = data.Settings {}
+    settings.grafana.value.url = new.clone()
+    // Whether the new address is saved, for which one the token was entered, and which one is asked, if any.
+    for (is_saved, noted, asks) in [(false, old.clone(), old.clone()), (false, new.clone(), ""), (true, old.clone(), ""), (true, new.clone(), new.clone()), (true, "", ""), (false, "", "")] {
+        let grafana: Shared<std.sync.Mutex<str>> = Shared.new_mutex<str>(old.clone())
+        defer Shared.release_mutex<str>(move grafana)
+        let secrets: Map<str, str> = Map.new()
+        for (name, text) in [(outside.GRAFANA_TOKEN, "made-up-token"), (outside.GRAFANA_ADDRESS, noted.clone())] { if text != "" { secrets.insert(name.clone(), text.clone()) } }
+        let page: outside.Response = outside.Response { status: 200, headers: Map.new(), body: std.bytes.of_str("[]") }
+        let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [page], secrets })
+        defer Shared.release_mutex<outside.System>(move system)
+        provide { std.sys.Clock.Test, outside.FakeSystem(system), Saves(!is_saved) } { provide { Follows(grafana), github.OwnGrafana(grafana) } {
+            assert (try engine.Keeper.save_settings("/data", json.keep(settings.clone()), base.Moment { ms: 0 })).is_ok() == is_saved
+            assert (try outside.Grafana.names(.GrafanaSources)).is_ok() == !asks.is_empty()
+        } }
+        let want: Vec<str> = if asks.is_empty() { [] } else { ["GET $asks/api/datasources"] }
+        assert outside.asked(system) == want
+    }
+}
+
+test "no start writes into the file of keys, and a quiet engine of the installed app renews no sign-in either" {
+    // As `serve` puts them, with a made-up web below. The ordinary one shows that it would be renewed.
+    let text: str = r#"{"GRAFANA":"made-up-token","later":"1","linear-oauth":"{\"accessToken\":\"made-up-old\",\"refreshToken\":\"made-up-once\",\"expiresAt\":\"1970-01-01T00:00:01Z\",\"clientID\":\"made-up\"}"}"#.replace("GRAFANA", data.GRAFANA_TOKEN)
+    assert outside.LINEAR_SIGN_IN == "linear-oauth"
+    provide { std.sys.MemFs, files.NoNotes, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        for (is_real, is_quiet) in [(true, false), (true, true), (false, true), (false, false)] {
+            let folder: files.Folder = files.Folder.open("/data")?
+            folder.save("secrets.json", text)?
+            let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [outside.Response { status: 503, headers: Map.new(), body: [] }] })
+            defer Shared.release_mutex<outside.System>(move system)
+            let redactor: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+            defer Shared.release_mutex<keys.Redactor>(move redactor)
+            let read: str = provide { outside.FakeSystem(system) } { provide { keys.Stored(folder, redactor) } {
+                if (Acts { is_real, is_quiet }).wall() is .Some(wall) { provide { outside.DryRun(wall) } { opened_and_read() } } else { opened_and_read() }
+            } }
+            let now: str = std.text.from_utf8_lossy(folder.load("secrets.json", 10_000)? ?? [])
+            if is_real && !is_quiet {
+                assert now == text && outside.asked(system).len() == 1 && outside.asked(system)[0].contains("/token")
+                continue
+            }
+            assert now == text && outside.asked(system).is_empty()
+            // The user reads which of the two it is.
+            assert read.contains("quiet") == is_quiet && read.contains("dry run") == !is_quiet
+        }
+    } }
+}
+
+test "a first start makes no file of keys" {
+    provide { std.sys.MemFs, files.NoNotes, std.sys.Random.Live } {
+        let folder: files.Folder = files.Folder.open("/data")?
+        let redactor: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+        defer Shared.release_mutex<keys.Redactor>(move redactor)
+        let first: Opened = provide { keys.Stored(folder, redactor) } { open_up() }
+        assert first.is_done && folder.load("secrets.json", 10)? is .None
+    }
+}
+
+priv fn opened_and_read() -> str needs { System, std.sys.Clock } {
+    let _ = open_up()
+    provide { linear.Live } { match (try outside.Linear.who()) { .Ok(who) => who, .Err(why) => why.why } }
+}
+
+/// Told by the app to be quiet.
+layer Hushes: std.sys.Env needs { std.sys.Env } {
+    fn var(name: str) -> Option<str> { if name == engine.QUIET { .Some("1") } else { std.sys.Env.var(name) } }
+    ..
+}
+
+/// Starts as the program does, up to where it would serve, and gives how many boards there are.
+priv fn boards_after_a_start() -> u64 needs { std.sys.Host, engine.Limits, engine.Codes, work.Sys, engine.Rules, files.Notes } fails { data.Refused } {
+    provide { engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
+        let b: Begun = begun("7")?
+        let own: Own = Own.of(b.place, b.held) catch { why => { b.release(); fail why } }
+        let all: u64 = b.server.owner.boards.value.boards.len()
+        own.release()
+        b.release()
+        all
+    }
+}
+
+test "a quiet start in an empty folder leaves no file and no board there, and the next ordinary one makes the first board" {
+    provide { std.sys.Host, engine.Limits, engine.Codes, work.Sys, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "main")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("data")?
+        std.sys.Fs.make_dir_all(home)?
+        provide { Told(home, "/made/up") } {
+            for _ in 0..2 {
+                provide { Hushes } { assert boards_after_a_start()? == 0 }
+                // The lock and the socket are of this start. The folders in there are empty.
+                for entry in std.sys.Fs.list(home)? { if entry.kind is .Dir { assert std.sys.Fs.list("$home/${entry.name}")?.is_empty() } else { assert entry.name == "store.lock" || entry.name == engine.SOCKET } }
+                assert !std.sys.Fs.exists("$home.had-boards")?
+            }
+            for _ in 0..2 { assert boards_after_a_start()? == 1 }
+        }
+    }
+}

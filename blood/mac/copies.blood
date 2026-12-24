@@ -1,0 +1,96 @@
+/// Pictures that go with a message. What was pasted lies in macOS's folder for passing files, so before the message goes to the engine each
+/// is copied to where the agent finds it later, and the message has the copies' names. A copy stays once its message may have been sent.
+/// When Clawban ends before that, the engine clears it a week later: `engine.UNSENT` marks each until the engine has taken its message.
+namespace mac
+
+pub shareable service Copies {
+    /// Copies the pictures at `paths` and gives the names of the copies. If one can't be copied, none stays. An attached file at `paths`
+    /// has its copy already, so there is only its name.
+    fn keep(paths: Vec<str>) -> Vec<str> fails { data.Refused };
+    /// For a message that surely wasn't sent. Attached files stay: they are in the box again.
+    fn drop(names: Vec<str>);
+    /// Copies attached file `id`, until `going` says that it was taken out or `asks` is closed: see [[copy_file]].
+    fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused };
+    /// See [[drop_copy]].
+    fn let_go(path: str);
+    /// The file at `path` was copied, or isn't wanted any more. It goes if another app wrote it for this.
+    fn done(path: str);
+}
+
+/// `all`: the folder of all copies, or none when it can't be used. `pasted`: where other apps write what they promised, if they may.
+layer InFolder(all: Option<files.Folder>, pasted: str): Copies needs { shell.Room, std.sys.Fs, std.sys.Random } {
+    fn keep(paths: Vec<str>) -> Vec<str> fails { data.Refused } {
+        let names: Vec<str> = []
+        for path in paths {
+            if all is .Some(folder) && name_of_copy(folder, path) is .Some(name) {
+                make_young(path)
+                names.push(name)
+                continue
+            }
+            try { names.push(copied(all, path)?) } catch { data.Refused { why, .. } => {
+                remove(all, names)
+                fail data.Refused { why: "$why Nothing was sent." }
+            } }
+        }
+        names
+    }
+    fn drop(names: Vec<str>) { remove(all, names) }
+    fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused } {
+        copy_file(all, id, path, { place => shell.Room.free(std.bytes.of_str(place)) }, asks, going)?
+    }
+    fn let_go(path: str) { drop_copy(all, path) }
+    fn done(path: str) { let _ = pasted != "" && shell.forget_in(pasted, path) }
+}
+
+/// A draft may wait for longer than the week after which the engine takes a marked copy for none any more. Where the mark is gone, a message
+/// has the copy already, or it is being cleared: no mark comes back.
+priv fn make_young(path: str) needs { std.sys.Fs } { let _ = (try std.sys.Fs.set_times_nofollow(std.path.join(std.path.parent(path) ?? "", engine.UNSENT), .Now, .Now)).is_ok() }
+
+priv fn copied(all: Option<files.Folder>, path: str) -> str needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let .Some(folder) = all else { fail data.Refused { why: "Clawban can't use its folder for pictures." } }
+    let picture = read_pasted(path)?
+    let name = try { std.Uuid.v4()?.text().replace("-", "") } catch { std.os.Errno { .. } => fail data.Refused { why: "macOS gave no random number." } }
+    try {
+        let own = files.Folder.open(folder.path_of(name)?)?.unlinked()?
+        own.save(engine.UNSENT, [])?
+        own.save(data.PICTURE_FILE, picture)?
+    } catch { why => {
+        remove(all, [name])
+        fail data.Refused { why: "The picture can't be kept: ${why.text()}" }
+    } }
+    name
+}
+
+priv fn read_pasted(path: str) -> Vec<u8> needs { std.sys.Fs } fails { data.Refused } {
+    let found: Option<Vec<u8>> = try { files.Folder.open(std.path.parent(path) ?? "")?.load(std.path.file_name(path) ?? "", data.MOST_PICTURE)? } catch {
+        files.Failed { why, .. } => fail data.Refused { why: if why is .TooBig { "A picture is over 5 MB." } else { "A picture can't be read." } }
+    }
+    found ?? fail data.Refused { why: "A picture isn't there any more." }
+}
+
+/// What can't be removed stays, and nobody is told: the message is what matters.
+priv fn remove(all: Option<files.Folder>, names: [str]) needs { std.sys.Fs } {
+    let .Some(folder) = all else { return }
+    for name in names {
+        // An attached file's.
+        if name.contains("/") { continue }
+        drop_file(folder, name, data.PICTURE_FILE)
+    }
+}
+
+/// The message or the new session's prompt as the engine gets it, and the names of the copies that were made for it.
+fn with_copies(ask: data.Ask) -> (data.Ask, Vec<str>) needs { Copies } fails { data.Refused } {
+    let given: Vec<str> = match ask.command {
+        .Agent(.Send { pictures, .. }) => pictures.clone()
+        .Agent(.QuickTask { pictures, .. }) => pictures.clone()
+        _ => []
+    }
+    if given.is_empty() { return (ask.clone(), []) }
+    let names: Vec<str> = Copies.keep(given)?
+    let command: data.Command = match ask.command {
+        .Agent(.Send { thread, text, deliver, reset_loop, .. }) => .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: names.clone() })
+        .Agent(.QuickTask { board, column, ticket, hands_off, how, edits, card, .. }) => .Agent(.QuickTask { board, column, ticket, hands_off, how: how.clone(), edits: edits.clone(), card, pictures: names.clone() })
+        other => other.clone()
+    }
+    (data.Ask { command, ..ask.clone() }, names)
+}

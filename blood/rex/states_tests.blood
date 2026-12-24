@@ -1,0 +1,147 @@
+namespace rex
+
+/// What the Rust app's hook writes, taken from the tests of `clawban-rex-protocol/src/state.rs`.
+const OF_RUST: str = "{\"agent_id\":\"cb_0123456789abcdef0123456789abcdef\",\"block_id\":\"block:01ab-02\",\"cwd\":\"/w\",\"event\":\"PermissionRequest\",\"message\":\"a/b \\u0001\\u001f\\n\\\"q\\\" \u{2028}\",\"provider\":\"claude\",\"state\":\"waiting\",\"tool_name\":\"Bash\",\"transcript_path\":\"/t\",\"updated_at\":\"2026-12-15T12:00:00Z\",\"updated_at_epoch\":1797336000.25}"
+
+fn state(state: str, rest: str = "", block: str = BLOCK) -> str { "{\"agent_id\":\"$AGENT\",\"block_id\":\"$block\",\"state\":\"$state\"$rest}" }
+
+test "the state file the Rust app's hook writes is read" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        assert base.state_file("cb_1", "block:01-a") == "cb_1.block_01-a.json" && base.state_file("cb_1", "block:01") != base.state_file("cb_1", "block:02")
+        w.states.save(base.state_file(AGENT, "block:01ab-02"), OF_RUST)?
+        let read = said(w.states, w.secrets, AGENT, "block:01ab-02")
+        assert read == .Some(Said {
+            state: .Waiting, at: base.Moment { ms: 1_797_336_000_250 }, message: .Some("a/b \u{1}\u{1f}\n\"q\" \u{2028}"), tool: .Some("Bash"), transcript: .Some("/t")
+        })
+    }
+}
+
+test "odd fields cost no more than themselves, and a secret in a message is masked" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let told = "a-registered-secret"
+        Shared.with_mutex(w.secrets) { mut redactor => redactor.register(told) }
+        for (text, wanted) in [
+            (state("Waiting", r#","message":5,"updated_at_epoch":"x","updated_at":"2026-12-15T12:00:00Z""#), Said { state: .Waiting, at: base.Moment { ms: 1_797_336_000_000 } })
+            (state("failed", ",\"message\":\"Use $told or AKIAIOSFODNN7EXAMPLE\",\"updated_at_epoch\":1.5"), Said { state: .Failed, at: base.Moment { ms: 1_500 }, message: .Some("Use [REDACTED] or [REDACTED]") })
+            (state("failed", ",\"message\":\"Use a-registered-\\u200bsecret\",\"tool_name\":\"$told\",\"updated_at_epoch\":1.5"), Said { state: .Failed, at: base.Moment { ms: 1_500 }, message: .Some("Use [REDACTED]"), tool: .Some("[REDACTED]") })
+        ] {
+            w.states.save(base.state_file(AGENT, BLOCK), text)?
+            std.test.assert_eq(text, said(w.states, w.secrets, AGENT, BLOCK) == .Some(wanted.clone()), true)
+        }
+        // Without a time in it, that of the file.
+        w.states.save(base.state_file(AGENT, BLOCK), state("running"))?
+        let .Some(plain) = said(w.states, w.secrets, AGENT, BLOCK) else { std.test.fail_msg("no state"); return }
+        assert plain.at.ms > 1_700_000_000_000
+    }
+}
+
+test "a file that could be somebody else's says nothing" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let there = "${w.home.path()}/states"
+        std.sys.write_text("${w.home.path()}/outside.json", state("completed"))?
+        std.sys.Fs.symlink("${w.home.path()}/outside.json", "$there/${base.state_file(AGENT, BLOCK)}")?
+        assert said(w.states, w.secrets, AGENT, BLOCK) == .None
+        w.states.remove(base.state_file(AGENT, BLOCK))?
+        for text in [
+            state("completed", "", "block:02"), state("completed", ",\"message\":\"${"x".repeat(262_144)}\""), state("asleep"), "[]", "{"
+            "{\"block_id\":\"$BLOCK\",\"state\":\"completed\"}"
+        ] {
+            w.states.save(base.state_file(AGENT, BLOCK), text)?
+            std.test.assert_eq(text[..1], said(w.states, w.secrets, AGENT, BLOCK) == .None, true)
+        }
+        w.states.remove(base.state_file(AGENT, BLOCK))?
+        std.sys.Fs.create_dir("$there/${base.state_file(AGENT, BLOCK)}")?
+        assert said(w.states, w.secrets, AGENT, BLOCK) == .None
+        assert said(w.states, w.secrets, "../../x", BLOCK) == .None && said(w.states, w.secrets, AGENT, "../x") == .None
+    }
+}
+
+fn why_of<T>(got: Result<T, files.Failed>) -> Option<files.Why> { if got is .Err(e) { .Some(e.why) } else { .None } }
+
+test "a link in place of the folder is neither read nor cleared" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        w.states.save(base.state_file(AGENT, BLOCK), state("completed"))?
+        assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
+        let home = std.sys.Fs.resolve(w.home.path())?
+        std.sys.Fs.symlink("$home/states", "$home/linked")?
+        let linked = files.Folder.open("$home/linked")?
+        assert said(linked, w.secrets, AGENT, BLOCK) == .None
+        let later = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.days(30))
+        assert if (try clear_old(Places { states: linked.clone(), prompts: w.places.prompts.clone(), logs: w.places.logs.clone(), home: "/" }, later, .None, [])) is .Err(e) { e.why == .NotAFile } else { false }
+        assert if (try forget(w.known, linked, pane())) is .Err(e) { e.why == .NotAFile } else { false }
+        assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
+        // One that was put there after it was opened. Without asking for it a folder may be a link.
+        std.sys.write_text("$home/states/.old.0a1b2c3d.clawban-tmp", "x")?
+        let before = std.sys.Fs.list("$home/states")?.len()
+        for (own, refuses) in [(files.Folder.open("$home/later")?.unlinked()?, true), (files.Folder.open("$home/later")?, false)] {
+            if refuses {
+                std.sys.Fs.rename("$home/later", "$home/moved")?
+                std.sys.Fs.symlink("$home/states", "$home/later")?
+            }
+            let name = base.state_file(AGENT, BLOCK)
+            for why in [
+                why_of(try own.save("new.json", "x")), why_of(try own.append("a.log", "x", 99)), why_of(try own.load(name, MOST)), why_of(try own.clear_leftovers())
+                why_of(try own.remove_older(".json", std.time.Timestamp { ns: std.i64.MAX })), why_of(try own.remove(name))
+            ] { assert why == (if refuses { .Some(.NotAFile) } else { .None }) }
+            assert !refuses || std.sys.Fs.list("$home/states")?.len() == before && w.states.load(name, MOST)?.is_some()
+        }
+    }
+}
+
+test "a state file goes with its agent, or after a week, and so does a prompt" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let other = "cb_22222222222222222222222222222222"
+        for agent in [AGENT, other.clone()] { w.states.save(base.state_file(agent, BLOCK), "{}")? }
+        let _ = note_end(w.known, BLOCK, End { code: 0, at: base.Moment { ms: 5 } })
+        forget(w.known, w.states, pane())?
+        assert end_of(w.known, BLOCK).is_none() && pane_of(w.known, thread()).is_none()
+        assert w.states.load(base.state_file(AGENT, BLOCK), 9)?.is_none() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
+        for name in ["$other.md", "notes.txt", "notes.md"] { w.places.prompts.save(name, "x")? }
+        w.states.save("notes.json", "{}")?
+        let now = base.Moment.at(std.sys.Clock.wall())
+        clear_old(w.places, now.plus(base.Span.days(6)), .None, [])?
+        assert w.places.prompts.load("$other.md", 9)?.is_some()
+        assert w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
+        // From up to the first start here, so it is an older Clawban's.
+        clear_old(w.places, now.plus(base.Span.days(8)), .Some(now.plus(base.Span.days(1))), [])?
+        assert w.places.prompts.load("$other.md", 9)?.is_some() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
+        // The boards still name its pane.
+        clear_old(w.places, now.plus(base.Span.days(8)), .None, [data.RexPane { agent_id: base.TextId { text: other.clone() }, ..pane() }])?
+        assert w.places.prompts.load("$other.md", 9)?.is_some() && w.states.load(base.state_file(other, BLOCK), 9)?.is_some()
+        clear_old(w.places, now.plus(base.Span.days(8)), .Some(now.minus(base.Span.days(1))), [pane()])?
+        assert w.places.prompts.load("$other.md", 9)?.is_none() && w.places.prompts.load("notes.txt", 9)?.is_some() && w.places.prompts.load("notes.md", 9)?.is_some() && w.states.load("notes.json", 9)?.is_some()
+        assert w.states.load(base.state_file(other, BLOCK), 9)?.is_none()
+    }
+}
+
+test "the first word on an end counts, and only the newest thousand are remembered" {
+    let known = Shared.new_mutex<Known>(Known {})
+    defer Shared.release_mutex<Known>(move known)
+    let first = End { code: 1, at: base.Moment { ms: 1 } }
+    assert note_end(known, "block:0", first) == first && note_end(known, "block:0", End { code: 0, at: base.Moment { ms: 9 } }) == first
+    for i in 1..1_001 { let _ = note_end(known, "block:$i", first) }
+    assert end_of(known, "block:0").is_none() && end_of(known, "block:1").is_some() && end_of(known, "block:1000").is_some()
+}
+
+test "a state file that only iCloud has says nothing, and nobody waits for it" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move is_away)
+    provide { std.sys.Host, files.InCloud(base.state_file(AGENT, BLOCK), is_away) } {
+        let w = World.new([])?
+        defer World.close(move w)
+        w.states.save(base.state_file(AGENT, BLOCK), state("completed"))?
+        assert said(w.states, w.secrets, AGENT, BLOCK).is_some()
+        Shared.with_mutex(is_away) { mut a => a = true }
+        assert said(w.states, w.secrets, AGENT, BLOCK) == .None
+    }
+}

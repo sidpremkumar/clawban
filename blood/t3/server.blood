@@ -1,0 +1,180 @@
+/// T3's server on this Mac, over its WebSocket. A connection carries one call and is closed after it.
+///
+/// **What fails as `TimedOut` may have happened**: it was sent, and no answer came. It is never sent again by itself. Whatever
+/// fails in another way has changed nothing.
+namespace t3
+
+/// When something has to be back, by the program's clock. The steps of one action share it, so none starts the time anew.
+@derive(Copy) struct Due { at: u64 }
+
+fn Due.within(ms: u64) -> Due needs { std.sys.Clock } { Due { at: std.sys.Clock.now() + ms * 1_000_000 } }
+/// The milliseconds left.
+fn Due.left(due: Due) -> u64 needs { std.sys.Clock } { due.at.saturating_sub(std.sys.Clock.now()) / 1_000_000 }
+/// This, or `ms` from now when that is sooner.
+fn Due.sooner(due: Due, ms: u64) -> Due needs { std.sys.Clock } { Due { at: std.num.min(due.at, Due.within(ms).at) } }
+
+/// One call, from the connection to T3's answer.
+const CALL_MS: u64 = 15_000
+/// What a connection may take, which `outside.Sockets` sees to. With less left than this nothing is begun.
+const OPEN_MS: u64 = 5_000
+/// How long T3 may be silent until it is asked whether it is still there. macOS can lose a connection and say so only at the
+/// next thing that is sent.
+const PING_MS: u64 = 10_000
+const CHECK_MS: u64 = 5_000
+
+fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
+fn unsure(what: str) -> outside.Failed { failed(.TimedOut, "$what, so Clawban doesn't know whether it happened.") }
+priv fn not_running() -> outside.Failed { failed(.Unreachable, "T3 Code isn't running.") }
+
+/// The port in T3's `server-runtime.json`. The host in it is never used: Clawban only talks to this Mac.
+fn port_in(runtime: str) -> Option<u64> {
+    let known = json.parsed(runtime)
+    let port: u64 = 0
+    if known.get_view("port") is .Some(said) { port = said.as_u64()? } else {
+        let origin = std.url.parse(json.text_in(known, "origin")?) catch { std.Malformed { .. } => return .None }
+        port = origin.port?.to_u64()
+    }
+    if port == 0 || port > 65_535 { .None } else { .Some(port) }
+}
+
+/// T3 can start again on another port, so this is looked up for every call.
+fn port(folder: str) -> u64 needs { outside.Others } fails { outside.Failed } {
+    let runtime = outside.Others.load("$folder/userdata/server-runtime.json")? ?? fail not_running()
+    port_in(std.text.from_utf8_lossy(runtime)) ?? fail not_running()
+}
+
+fn token() -> outside.Secret needs { outside.Secrets } fails { outside.Failed } {
+    outside.Secrets.get(outside.T3_TOKEN)? ?? fail failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.")
+}
+
+priv fn bearer(token: outside.Secret) -> Vec<outside.Header> {
+    [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer ${token.expose()}") }]
+}
+
+/// Asks T3 for `method` and waits until it says that it is done.
+fn call(folder: str, method: str, payload: str, whole: Due) needs { outside.Sockets, outside.Secrets, outside.Others, std.sys.Clock } fails { outside.Failed } {
+    if whole.left() < OPEN_MS { fail failed(.Unreachable, "T3 Code took too long, so Clawban didn't ask it for the rest.") }
+    let due = whole.sooner(CALL_MS)
+    let token = token()?
+    let socket = outside.Sockets.open("ws://127.0.0.1:${port(folder)?}/ws?orchestrationProtocol=2", bearer(token)) catch { e => fail unopened(e) }
+    defer outside.Sockets.close(socket)
+    let request = object([("_tag", quoted("Request")), ("headers", "[]"), ("id", quoted("1")), ("payload", payload.clone()), ("tag", quoted(method))])
+    outside.Sockets.send(socket, request, false) catch { e => fail lost(e) }
+    let pinged = false
+    let quiet = Due.within(PING_MS)
+    loop {
+        let left = due.left()
+        if left == 0 { fail unsure("T3 Code didn't answer in time") }
+        if quiet.left() == 0 && !pinged {
+            pinged = true
+            outside.Sockets.send(socket, "{\"_tag\":\"Ping\"}", true) catch { e => fail lost(e) }
+        }
+        let wait = if pinged { left } else { std.num.min(left, std.num.max(quiet.left(), 1)) }
+        let heard = outside.Sockets.next(socket, wait) catch { e => fail lost(e) }
+        let .Some(text) = heard else { continue }
+        quiet = Due.within(PING_MS)
+        pinged = false
+        match reply_in(json.parsed(text)) {
+            .Some(.Done) => return,
+            .Some(.No(why)) => fail outside.Failed { fault: .Refused, why: "T3 Code refused it.", quoted: why },
+            .None => {}
+        }
+    }
+}
+
+/// Nothing was sent yet, so nothing happened.
+priv fn unopened(why: outside.Failed) -> outside.Failed {
+    match why.fault {
+        .Unreachable => not_running(),
+        .NotReady => failed(.NotReady, "T3 doesn't accept Clawban's token. Connect again in Settings → T3 Code."),
+        .TimedOut => failed(.Unreachable, "T3 Code didn't take the connection in time."),
+        _ => why.clone(),
+    }
+}
+
+/// The request was on its way.
+priv fn lost(why: outside.Failed) -> outside.Failed {
+    if why.fault == .DryRun { why.clone() } else { unsure("The connection to T3 Code was lost") }
+}
+
+enum Reply { Done, No(str) }
+
+/// How our one request ended, if this message says so. A message is one frame or a list of them.
+fn reply_in(said: std.json.Value) -> Option<Reply> {
+    if !said.is_array() { return reply(said) }
+    for i in 0..said.len() { if reply(said.at_view(i)?) is .Some(end) { return .Some(end) } }
+    .None
+}
+
+priv fn reply(frame: std.json.Value) -> Option<Reply> {
+    let tag = json.text_in(frame, "_tag")?
+    if tag == "Defect" {
+        let why: Option<str> = if frame.get_view("defect") is .Some(defect) { words_of(defect) } else { .None }
+        return .Some(.No(why ?? "T3 couldn't run the command."))
+    }
+    if tag != "Exit" || json.text_in(frame, "requestId") != .Some("1") { return .None }
+    let exit = frame.get_view("exit")?
+    match json.text_in(exit, "_tag")? {
+        "Success" => .Some(.Done),
+        "Failure" => {
+            let why: Option<str> = if exit.get_view("cause") is .Some(cause) { reason_in(cause) } else { .None }
+            .Some(.No(why ?? "T3 refused the command."))
+        }
+        _ => .None,
+    }
+}
+
+/// The first reason in what made it fail, which is one part or a list of them.
+priv fn reason_in(cause: std.json.Value) -> Option<str> {
+    if cause.is_array() {
+        for i in 0..cause.len() { if reason_in(cause.at_view(i)?) is .Some(why) { return .Some(why) } }
+        return .None
+    }
+    if cause.get_view("error") is .Some(error) { if json.text_in(error, "message") is .Some(why) { return .Some(why) } }
+    words_of(cause.get_view("defect")?)
+}
+
+priv fn words_of(defect: std.json.Value) -> Option<str> { if defect.as_str() is .Some(text) { .Some(text) } else { json.text_in(defect, "message") } }
+
+/// Whether Clawban can change threads.
+@derive(Copy, Eq) pub enum Link { NotConnected, NotRunning, Connected, TokenRejected, ReadOnly, Unreadable }
+
+/// What Settings says.
+pub fn Link.label(link: Link) -> str {
+    match link {
+        .NotConnected => "Not connected",
+        .NotRunning => "T3 isn't running",
+        .Connected => "Connected",
+        .TokenRejected => "Token rejected (revoked or expired)",
+        .ReadOnly => "Token can't operate threads",
+        .Unreadable => "Unexpected answer from T3",
+    }
+}
+
+/// Whether the token still works.
+pub fn link(folder: str) -> Link needs { outside.Web, outside.Secrets, outside.Others } {
+    let token = try token()
+    let .Ok(known) = token else { return .NotConnected }
+    let port = (try port(folder)).ok() ?? 0
+    if port == 0 { return .NotRunning }
+    let request = outside.Request { url: "http://127.0.0.1:$port/api/auth/session", headers: bearer(known), timeout_ms: CHECK_MS }
+    let answer = try outside.Web.ask(request)
+    if answer is .Ok(said) { link_in(std.text.from_utf8_lossy(said.body)) } else { .NotRunning }
+}
+
+/// Whether its server answers at all. It needs no token for that.
+pub fn answers(folder: str) -> bool needs { outside.Web, outside.Others } {
+    let port = (try port(folder)).ok() ?? 0
+    port != 0 && (try outside.Web.ask(outside.Request { url: "http://127.0.0.1:$port/api/auth/session", headers: [], timeout_ms: CHECK_MS })).is_ok()
+}
+
+/// T3 answers with the status 200 also without a token.
+fn link_in(session: str) -> Link {
+    let said = json.parsed(session)
+    if !said.is_object() { return .Unreadable }
+    if !flag_in(said, "authenticated") { return .TokenRejected }
+    if said.get_view("scopes") is .Some(scopes) {
+        for i in 0..scopes.len() { if scopes.at_view(i) is .Some(scope) { if scope.as_str() == .Some("orchestration:operate") { return .Connected } } }
+    }
+    .ReadOnly
+}

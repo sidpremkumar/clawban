@@ -1,0 +1,142 @@
+/// One HTTP request to the app on this Mac.
+namespace mcp.bridge
+
+/// More than any answer takes: a canvas's picture is the largest.
+const MOST_ANSWER: u64 = 67_108_864
+const READ_AT_ONCE: u64 = 65_536
+const LOOPBACK: u32 = 2_130_706_433
+const SECOND_NS: u64 = 1_000_000_000
+
+/// What is asked: a body makes it a `POST`.
+pub struct Request {
+    pub path: str
+    pub body: Option<str> = .None
+    pub seconds: u64
+}
+
+pub struct Reply {
+    pub status: u64
+    pub body: Vec<u8>
+}
+
+/// Why there is no reply. `was_sent` when the app may have acted on it all the same.
+pub struct Unreached {
+    pub why: str
+    pub was_sent: bool
+}
+
+pub fn send(to: Address, request: Request) -> Reply
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unreached } {
+    let ends: u64 = std.sys.Clock.now() + request.seconds * SECOND_NS
+    let addr: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(LOOPBACK), to.port)
+    // Nothing on this Mac takes seconds to accept.
+    let wait: std.os.Timespec = std.os.Timespec { sec: std.num.min<u64>(request.seconds, 10).to_i64(), nsec: 0 }
+    let fd: std.os.Fd = std.sys.Net.connect(addr, .Some(wait)) catch {
+        e => fail Unreached { why: said(e), was_sent: false },
+    }
+    defer std.sys.Net.close_quiet(move fd)
+    exchange(fd, head(to, request), request.body ?? "", ends)?
+}
+
+priv fn head(to: Address, request: Request) -> str {
+    let out: str = if request.body is .Some(body) {
+        "POST ${request.path} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n"
+    } else {
+        "GET ${request.path} HTTP/1.1\r\n"
+    }
+    out.push("Host: 127.0.0.1:${to.port}\r\nAuthorization: Bearer ${to.token}\r\nConnection: close\r\n\r\n")
+    out
+}
+
+priv fn said(e: std.sys.IoError) -> str {
+    match e.kind {
+        .Other { code } => if code == std.os.ECONNREFUSED { "Connection refused" } else { "error $code" },
+        .TimedOut => "timed out",
+        _ => e.kind.message(),
+    }
+}
+
+priv fn exchange(fd: std.os.Fd, head: str, body: str, ends: u64) -> Reply
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unreached } {
+    let poll: std.sys.Poller = std.sys.Poll.open() catch { e => fail Unreached { why: said(e), was_sent: false } }
+    let result: std.Result<Reply, Unreached> = try exchange_with(fd, mut poll, head, body, ends)
+    let _ = try std.sys.Poll.close(mut poll)
+    move result?
+}
+
+priv fn exchange_with(fd: std.os.Fd, mut poll: std.sys.Poller, head: str, body: str, ends: u64) -> Reply
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Unreached } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(head.len() + body.len())
+    out.push_str(head)
+    out.push_str(body)
+    let got: std.bytes.Bytes = std.bytes.Bytes.new()
+    try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        let at: u64 = 0
+        while at < out.len() {
+            wait(fd, mut poll, .Writable, ends)?
+            let sent: std.Result<u64, std.sys.IoError> = try std.sys.Net.send_from(fd, out, at)
+            match sent {
+                .Ok(n) => { at += n },
+                // The app may refuse a request before it has all of it: its answer is there to be read.
+                .Err(e) => if !is_early(e) { break },
+            }
+        }
+        loop {
+            if whole(got)? is .Some(reply) { return reply }
+            if got.len() > MOST_ANSWER { fail Unreached { why: "the answer is too large", was_sent: true } }
+            wait(fd, mut poll, .Readable, ends)?
+            let read: std.Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut got, READ_AT_ONCE)
+            match read {
+                .Ok(n) => if n == 0 { fail Unreached { why: "the connection was closed", was_sent: true } },
+                .Err(e) => if !is_early(e) { fail Unreached { why: said(e), was_sent: true } },
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, path } => fail Unreached { why: said(std.sys.IoError { kind: kind, path: path }), was_sent: true },
+        Unreached { why, was_sent } => fail Unreached { why: why, was_sent: was_sent },
+    }
+}
+
+/// Nothing to do yet, rather than an error.
+priv fn is_early(e: std.sys.IoError) -> bool { (e.kind is .WouldBlock) || e.is_interrupted() }
+
+priv fn wait(fd: std.os.Fd, mut poll: std.sys.Poller, what: std.sys.InterestFlag, ends: u64)
+    needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let token: std.sys.Token = std.sys.Token { raw: 1 }
+    let interest: std.sys.Interest = std.sys.Interest.of(what)
+    try { std.sys.Poll.modify_fd(mut poll, fd.borrow(), token, interest)? } catch {
+        _ => std.sys.Poll.register_fd(mut poll, fd.borrow(), token, interest)?,
+    }
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(4)
+    loop {
+        let now: u64 = std.sys.Clock.now()
+        if now >= ends { fail std.sys.io(.TimedOut, "") }
+        if std.sys.Poll.wait(mut poll, mut ready, .Some(ends - now))? > 0 { return }
+    }
+}
+
+/// The reply, once all of it is there. The app always says how long it is: without that, half an answer would pass for all.
+pub fn whole(got: std.bytes.Bytes) -> Option<Reply> fails { Unreached } {
+    let bytes: [u8] = got
+    let .Some(end) = mcp.head_end(bytes, 0) else { return .None }
+    let head: str = std.text.from_utf8_lossy(bytes[0..end])
+    let lines: Vec<str> = head.split("\r\n")
+    let words: Vec<str> = lines[0].split(" ")
+    let status: u64 = std.num.parse_u64(words.get_cloned(1) ?? "") ?? 0
+    let given: Option<u64> = .None
+    for i in 1..lines.len() {
+        let parts: std.text.Pair = lines[i].split_once(":") catch { std.NotFound { .. } => continue }
+        if std.text.eq_ignore_ascii_case(parts.before.trim(), "content-length") {
+            given = try { .Some(std.num.parse_u64(parts.after.trim())?) } catch {
+                std.Malformed { .. } => .None, std.Overflow { .. } => .None,
+            }
+        }
+    }
+    let .Some(length) = given else { fail Unreached { why: "the answer doesn't say how long it is", was_sent: true } }
+    let from: u64 = end + 4
+    if bytes.len() - from < length { return .None }
+    let body: Vec<u8> = []
+    body.push_bytes(bytes[from..from + length])
+    .Some(Reply { status: status, body: body })
+}

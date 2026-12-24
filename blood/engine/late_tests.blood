@@ -1,0 +1,171 @@
+namespace engine
+
+test "a late answer goes to everybody who still waits for it, and what it is about is begun once" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let waits: Vec<Waiting> = []
+        defer { for w in move waits { gone(move w) } }
+        // Their numbers are 1 to 4, and 5 for the one that hangs up.
+        let first: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move first)
+        let again: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move again)
+        let speaks: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move speaks)
+        let other: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move other)
+        let ask: data.Ask = data.Ask { change: "in", by: .User, command: .App(.SignIn) }
+        let begun: Vec<bool> = []
+        for id in 1..4u64 { begun.push(b.server.waits(mut b.hub, id, ask)) }
+        assert begun == [true, false, false]
+        // Another command by that name, and whoever speaks while they wait.
+        assert !b.server.waits(mut b.hub, 4, data.Ask { change: "in", by: .User, command: .App(.Clove { folder: "/w", on: true }) })
+        assert is_refused(std.json.decode<Says>(b.line(at.listener, other)?)?.reply, "Another command")
+        assert is_refused(b.ask(at.listener, speaks, .Read(.Boards))?, "One call at a time.") && b.line(at.listener, speaks)? == ""
+        // One that hung up is forgotten, and the engine goes on.
+        if true {
+            let leaves: std.os.Fd = b.joined(at.listener, .Some(.App))?
+            defer std.sys.Net.close_quiet(move leaves)
+            assert !b.server.waits(mut b.hub, 5, ask) && b.server.late[0].guests == [1, 2, 3, 5]
+        }
+        while b.server.guests.len() > 2 { b.server.turn(mut b.hub, at.listener)? }
+        let done: data.Reply = .Did(data.Answer { made: [], notes: ["in"] })
+        provide { InLates(desk.door, desk.bell) } {
+            scope {
+                let worker = fork { Lates.over("in", done) }
+                while b.server.late[0].reply.is_none() {
+                    if (try b.server.turn(mut b.hub, at.listener)).is_err() { break }
+                    b.server.hear(mut b.hub, desk, mut waits)
+                }
+                std.tasks.Task.join_ok(move worker)
+            }
+        }
+        assert std.json.decode<Says>(b.line(at.listener, first)?)?.reply == done && std.json.decode<Says>(b.line(at.listener, again)?)?.reply == done
+        // Who asks once more hears the same, and nothing is begun again.
+        assert !b.server.waits(mut b.hub, 1, ask) && std.json.decode<Says>(b.line(at.listener, first)?)?.reply == done
+    }
+}
+
+test "what is done outside is answered once it is over, asked twice it is done once, and all else is answered at the save" {
+    let works: Works = Works.open()
+    defer works.release()
+    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let first: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move first)
+        let again: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move again)
+        let _ = b.ask(at.listener, first, .Hello { build: "7" })?
+        let _ = b.ask(at.listener, again, .Hello { build: "7" })?
+        let icon: data.Command = .Board(.Edit { board: HOME, edits: [.IconFrom { path: SITE }] })
+        // The second message to the thread waits for the first, and its answer with it.
+        let asks: Vec<data.Ask> = [wrote("t", "one"), wrote("t", "two"), data.Ask { change: "icon", by: .User, command: icon }, data.Ask { change: "merge", by: .User, command: .Pull(.Act { pull: PULL, act: .Merge { head: "abc", method: .Squash, as_admin: false } }) }, data.Ask { change: "answer", by: .User, command: .Agent(.Answer { thread: thread_id("other"), request: "r", picked: ["Yes"], text: .None }) }]
+        for ask in asks {
+            let line: str = "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .Act(ask.clone()) })}\n"
+            send(first, line)?
+            b.server.turn(mut b.hub, at.listener)?
+            send(again, line)?
+            b.server.turn(mut b.hub, at.listener)?
+            assert b.server.late.len() == 1 && b.server.late[0].guests == [1, 2]
+            b.server.over(mut b.hub, ask.change, .Did(data.Answer { made: [.Card(FIRST)], notes: ["Over."] }))
+            let said: data.Reply = .Did(data.Answer { made: [.Card(FIRST)], notes: ["Over."] })
+            assert std.json.decode<Says>(b.line(at.listener, first)?)?.reply == said && std.json.decode<Says>(b.line(at.listener, again)?)?.reply == said
+            b.server.late = []
+        }
+        // An engine that began since doesn't know what came of it, and does it no second time.
+        assert b.ask(at.listener, first, .Act(asks[2].clone()))? == not_known(asks[2].command) && b.server.late.is_empty()
+        assert b.ask(at.listener, first, .Act(asks[3].clone()))? is .Refused(why) && why.may_have_happened && why.why.contains("Look on GitHub") && b.server.late.is_empty()
+        assert b.ask(at.listener, first, .Act(asks[4].clone()))? == not_known(asks[4].command) && b.server.late.is_empty()
+        let given: u64 = Shared.with_mutex(works.todo) { mut t => t.jobs.len() }
+        assert given == 4 && b.server.owner.waiting.len() == 1
+        // Refused by the rules, and one that is done with its save.
+        assert is_refused(b.ask(at.listener, first, .Act(asking("none", "")))?, "A card needs") && b.ask(at.listener, first, .Act(asking("a", "Prune")))? is .Did(_) && b.server.late.is_empty()
+    }
+}
+
+priv fn doubt(command: data.Command) -> str { if not_known(command) is .Refused(why) && why.may_have_happened { why.why.clone() } else { "" } }
+
+test "whoever asked for a picture that got lost is told to look for the picture" {
+    assert doubt(.Canvas(.Draw { board: HOME, canvas: base.TextId { text: "c" }, path: .None, width: 800, scale: 2, pull: .None })).contains("picture")
+    assert doubt(.Card(.MarkRead { card: .None })).contains("Look before") && !doubt(.Card(.MarkRead { card: .None })).contains("picture")
+}
+
+/// Where whoever did it hears that it failed, when the answer doesn't wait for it. "" when it does, and `BOARDS` when nothing is done outside.
+/// By name, so that a new command is decided on.
+priv const BOARDS: str = "nothing outside"
+priv fn heard_in(command: data.Command) -> str {
+    match command {
+        .Agent(what) => match what {
+            .Start { .. } | .QuickTask { .. } | .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .LookAgain { .. } => ""
+            .Import { .. } => "the answer, as it is only read, before anything is saved"
+            .ResetLoop { .. } => BOARDS
+        }
+        .Crew(what) => match what {
+            .Start { .. } | .Replace { .. } | .Review { .. } => ""
+            .Tell { .. } | .SendAgain { .. } | .SendInbox { .. } | .AskForCanvas { .. } => "the board, which keeps the message and says when it is given up"
+            .Seat { .. } | .Settle { .. } | .NotifyUser { .. } => "Health"
+            .FromBefore(_) => "the board's sync, or as with `Tell`"
+            .Post { .. } | .Reviewing { .. } => BOARDS
+        }
+        .Canvas(what) => match what { .Draw { .. } => "", .Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } => BOARDS }
+        .App(what) => match what {
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } => ""
+            .Set { .. } | .SaveAgain => "the answer, which comes after the save"
+            .Look { .. } | .Open { .. } | .Reread { .. } => "the window itself"
+        }
+        .Pull(what) => match what { .Act { .. } => "", .Watch { .. } | .Unwatch { .. } => BOARDS }
+        .Card(what) => match what {
+            .PushIssue(_) => "the board's sync"
+            .MoveIssue { .. } => "the log"
+            .Delete { .. } => "Health"
+            .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .SetParent { .. } | .SetAutoMove { .. } | .CreateTicket { .. } | .LinkIssue { .. } | .ImportIssue { .. } => BOARDS
+            .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_) => BOARDS
+        }
+        .Board(what) => match what {
+            .Sweep { .. } => ""
+            .Create { .. } | .CreateForProject { .. } | .Edit { .. } | .DueToday { .. } => if what.asks_first() { "" } else { BOARDS }
+            .Sync { .. } => "the board's sync"
+            .LabelPulls { .. } | .Complete { .. } | .Delete { .. } => "Health"
+            .CreateReview(_) | .Place { .. } | .SetColumns { .. } | .Together(_) | .EditColumn { .. } | .MoveColumn { .. } | .Review { .. } => BOARDS
+            .AddSection { .. } | .RenameSection { .. } | .MoveSection { .. } | .DeleteSection { .. } => BOARDS
+        }
+        .Mission(_) | .Inbox(_) | .Noticed(_) => BOARDS
+    }
+}
+
+/// One of each that does something outside or could be thought to, all about the agent `t` of the first card.
+fn one_of_each() -> Vec<data.Command> {
+    let (thread, how): (base.TextId<base.of.Thread>, data.Start) = (thread_id("t"), data.Start {})
+    [
+        .Agent(.Start { card: FIRST, how: how.clone() }), .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: how.clone() }), .Agent(.Send { thread: thread.clone(), text: "t", deliver: .Steer })
+        .Agent(.LookAgain { thread: thread.clone() }), .Agent(.Unsend { thread: thread.clone(), message: "m" }), .Agent(.Push { thread: thread.clone(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread.clone(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() }), .Agent(.Show { thread: thread.clone() })
+        .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread.clone(), title: .None }), .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true }), .Agent(.Detach { card: FIRST })
+        .Agent(.Import { board: HOME, thread: thread.clone(), card: .None, column: .None, ticket: .None, hands_off: true }), .Agent(.ResetLoop { card: FIRST })
+        .Crew(.Start { board: HOME, seat: .Captain, how: how.clone() }), .Crew(.Replace { board: HOME, seat: .Captain }), .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: "t", notes: [] }), .Crew(.Settle { board: HOME, seat: .Captain, settled: true })
+        .Crew(.NotifyUser { board: .None, card: .None, mission: .None, title: "", text: "t", action: .None }), .Crew(.Seat { board: HOME, seat: .Captain, thread: .None }), .Crew(.SendAgain { board: HOME }), .Crew(.SendInbox { board: HOME }), .Crew(.AskForCanvas { board: HOME }), wants_chat("", OF_SEVEN).command
+        .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None }), .Pull(.Act { pull: PULL, act: .Comment { text: "t" } }), .Pull(.Unwatch { board: HOME, pull: PULL, thread: .None })
+        .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.T3 { opens: true }), .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.SetSecret { name: "n", value: .None }), .App(.AddRepo { folder: "/w" }), .App(.FindSetting { words: "dark" }), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true })
+        .App(.Dictate { what: .Start }), .App(.Clove { folder: "/w", on: true }), .App(.Set { key: "k", value: "1" }), .App(.Look { at: .None }), .App(.Open { at: .Board(HOME) }), .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+        .Card(.Delete { card: FIRST }), .Card(.CreateTicket { card: FIRST }), .Board(.Sweep { board: HOME, picks: [] }), .Board(.Sync { board: HOME }), .Board(.LabelPulls { board: HOME }), .Board(.Complete { board: HOME, done: true })
+        .Board(.Edit { board: HOME, edits: [.IconFrom { path: "https://example.com/a.png" }] }), .Board(.Edit { board: HOME, edits: [.Name("n")] })
+    ]
+}
+
+test "whatever is done outside is answered once that is over, or its failing is told somewhere else" {
+    let all: Vec<data.Command> = one_of_each()
+    for one in all {
+        assert one.takes_long() == (heard_in(one) == "")
+        if is_outside(one) { assert heard_in(one) != BOARDS }
+    }
+    // What Clawban does by itself waits for nothing, so its failing is a line in Health.
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for one in all { if one is .Agent(.Answer { .. } | .Send { .. }) { assert o.act_all([data.Ask { change: "", by: .Clawban, command: one.clone() }], AT).after.all({ e => e.change == "" }) } }
+    }
+}

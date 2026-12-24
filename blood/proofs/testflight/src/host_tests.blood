@@ -1,0 +1,51 @@
+namespace phone.host
+
+/// A phone 400 by 800 with nothing behind it: what Blood draws goes nowhere.
+priv fn sample() -> phone.host.Host needs { ui.WindowHost } {
+    let h = Host.new()
+    h.set_look(phone.Look { top: 60.0, bottom: 90.0 })
+    let _ = send(mut h, ui.engine.EV_RESIZE, 400.0, 800.0)
+    h
+}
+
+priv fn send(mut h: phone.host.Host, kind: u32, x: f32, y: f32) -> u32 needs { ui.WindowHost } {
+    h.turn(0, ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 1_000_000_000 }, true)
+}
+
+priv fn look_at(h: phone.host.Host) -> [f32; 5] {
+    let out: [f32; 5] = [0.0; 5]
+    assert h.list(mut out)
+    out
+}
+
+test "a job goes on top of the list, and a blank one doesn't" {
+    provide { ui.WindowHost } {
+        let h = sample()
+        assert !h.state.add(" \n ") && h.state.items.len() == 60
+        assert h.state.add("  Buy twine ")
+        assert h.state.items[0] == "Buy twine" && h.state.items.len() == 61
+    }
+}
+
+test "the list ends above the field, and gives up the room when the keyboard comes" {
+    provide { ui.WindowHost } {
+        let h = sample()
+        let at = look_at(h)
+        assert at[1] > 60.0 && at[1] + at[3] == 800.0 - 90.0
+        h.set_look(phone.Look { top: 60.0, bottom: 390.0 })
+        let _ = send(mut h, ui.engine.EV_TICK, 0.0, 0.0)
+        assert look_at(h)[3] == at[3] - 300.0
+    }
+}
+
+test "the list scrolls to where it is told, and no further than its end" {
+    provide { ui.WindowHost } {
+        let h = sample()
+        let most = look_at(h)[4]
+        assert most > 2000.0
+        let _ = h.scroll_to(0, 1234.5, 2_000_000_000)
+        assert h.surface.window.scroll_of(phone.list_id()) == 1234.5
+        let _ = h.scroll_to(0, most + 500.0, 2_100_000_000)
+        assert h.surface.window.scroll_of(phone.list_id()) == most
+    }
+}

@@ -1,0 +1,93 @@
+/// What the app was started for. Nothing here touches the system, so it is all covered by tests.
+namespace packaging
+
+/// The lab's stand-in for a person: checks for an update at once and presses Sparkle's buttons.
+@derive(Copy, Eq)
+pub enum Hands {
+    None
+    /// Up to an installed update.
+    Install
+    /// Only as far as the download, to quit in the middle of it.
+    Download
+}
+
+pub enum Start {
+    Window { hands: packaging.Hands }
+    /// The Rust app's updater starts a downloaded app once so that macOS has checked it before the switch.
+    Warm
+    /// The Rust app's updater starts the downloaded app to put it in place of the installed one.
+    TakeOver { job: packaging.Job }
+    /// `--apply-update` with something missing.
+    BadJob
+}
+
+/// One `--apply-update` run, as `rune-update` writes it.
+@derive(Eq)
+pub struct Job {
+    pub wait: u32 = 0
+    pub dest: str = ""
+    pub staged: str = ""
+    pub ready_dir: str = ""
+    pub exe_rel: str = ""
+    pub version: str = ""
+    pub updates: str = ""
+    pub relaunch: bool = false
+    pub no_activate: bool = false
+}
+
+pub fn parse_start(args: Vec<str>) -> packaging.Start {
+    if args.len() > 0 {
+        if args[0] == "--stage-warm" { return .Warm }
+        if args[0] == "--apply-update" {
+            return match parse_job(args) {
+                .Some(job) => .TakeOver { job }
+                .None => .BadJob
+            }
+        }
+    }
+    if args.contains("--lab-update") { return .Window { hands: .Install } }
+    if args.contains("--lab-download") { return .Window { hands: .Download } }
+    .Window { hands: .None }
+}
+
+/// Flags this build doesn't know are skipped, with their value, so that a later Rust app can add some.
+pub fn parse_job(args: Vec<str>) -> Option<packaging.Job> {
+    let job = packaging.Job {}
+    let i: u64 = 1
+    while i < args.len() {
+        let flag: view str = args[i]
+        if flag == "--" { break }
+        if !flag.starts_with("--") { return .None }
+        if flag == "--relaunch" || flag == "--no-activate" {
+            if flag == "--relaunch" { job.relaunch = true } else { job.no_activate = true }
+            i += 1
+            continue
+        }
+        let has_value = i + 1 < args.len() && !args[i + 1].starts_with("--")
+        if !has_value {
+            i += 1
+            continue
+        }
+        let value = args[i + 1].clone()
+        i += 2
+        if flag == "--wait" {
+            let pid = std.num.parse_u64(value) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+            if pid > 4_294_967_295 { return .None }
+            job.wait = pid.to_u32()
+        } else if flag == "--dest" {
+            job.dest = move value
+        } else if flag == "--staged" {
+            job.staged = move value
+        } else if flag == "--ready-dir" {
+            job.ready_dir = move value
+        } else if flag == "--exe-rel" {
+            job.exe_rel = move value
+        } else if flag == "--version" {
+            job.version = move value
+        } else if flag == "--updates" {
+            job.updates = move value
+        }
+    }
+    if job.dest.is_empty() || job.staged.is_empty() || job.exe_rel.is_empty() || job.updates.is_empty() { return .None }
+    .Some(move job)
+}

@@ -1,0 +1,296 @@
+/// A card without an agent: where one is to work, what is picked and typed for it, and that it starts with that.
+namespace screens.card
+
+priv const HAS_ALL: [str; 2] = [data.T3_APP, data.LINEAR_KEY]
+
+/// The settings with Rex on or off, and what else is there.
+priv fn settings(rex: bool, has: Vec<str>, repos: Vec<data.LocalRepo> = [], set: Option<data.T3Model> = .None) -> data.SettingsPage {
+    let all = data.Settings {}
+    all.rex = json.keep(data.SettingsRex { enabled: rex, local_repos: [json.keep(one.clone()) for one in repos] })
+    if set is .Some(m) { all.t3 = json.keep(data.SettingsT3 { provider: .Some(m.provider.clone()), model: .Some(m.model.clone()) }) }
+    let ready: Map<str, bool> = Map.new()
+    for name in [data.T3_APP, data.LINEAR_KEY, data.LINEAR_SIGN_IN] { ready.insert(name.clone(), has.contains(name)) }
+    data.SettingsPage { settings: all, ready }
+}
+priv fn both() -> Vec<str> { [name.clone() for name in HAS_ALL] }
+
+/// A card with a ticket on a board that works in T3.
+priv fn ticketed() -> Rig { rig({ mut m => m.page.card.linear = .Some(issue("HRB-12")) }) }
+/// One that has no place, nor has its board.
+priv fn homeless(rex: bool) -> Rig {
+    let r = rig({ mut m => m.board.board.t3 = .None })
+    r.a.s.knows(settings(rex, both()))
+    r.settle()
+    let _ = r.outs()
+    r
+}
+
+/// The extra instructions are `text` now.
+fn Rig.instructs(mut r: Rig, text: str) { r.tell(.Typed { at: 1, heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
+fn Rig.hears(mut r: Rig, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    r.a.s.heard(what, came)
+    r.settle()
+}
+priv fn named(id: str, name: str, more: str = "") -> data.Named { data.Named { id: id.clone(), name: name.clone(), more: more.clone() } }
+priv fn thinks(value: str, is_default: bool = false) -> data.ModelChoice { data.ModelChoice { is_default, label: value.clone(), of: "Reasoning", sets: data.ModelOption { id: "effort", value: std.text.ascii_lower_str(value) }, thinks: true } }
+priv fn started(how: data.Start) -> str { std.json.encode(data.Command.Agent(.Start { card: id(2), how: how.clone() })) }
+priv fn edit(what: data.CardEdit) -> str { std.json.encode(what) }
+priv fn folder(path: str) -> data.Command { .App(.AddRepo { folder: path.clone() }) }
+priv fn tap() -> data.LocalRepo { data.LocalRepo { path: "/made-up/tap", title: "Tap", default_branch: "trunk" } }
+
+test "what is typed and picked under the start options starts the agent" {
+    let r = ticketed()
+    r.press("Start options")
+    r.tell(.Typed { at: 1, heard: .Focus })
+    assert r.w.focused() == kit.composer.stop_id(r.a.s.part("agent").child("choices"), "extra")
+    r.instructs("Keep it small.\n\nAnd tidy.")
+    r.tell(.Typed { at: 1, heard: .Paste { text: "\n- one\n- two" } })
+    r.tell(.Typed { at: 1, heard: .Escape })
+    assert r.focus_says().contains("Start options")
+    r.press("New worktree off main")
+    r.press("Linear ticket as the prompt")
+    assert r.a.s.has_draft()
+    r.press("Start agent")
+    assert r.outs() == started(data.Start { prompt: .Some("Keep it small.\n\nAnd tidy.\n- one\n- two"), worktree: .Some(false) })
+    // While it starts nothing more can be typed, and after a refusal the words are there again.
+    assert !r.says().contains("New worktree") && r.went(.Refused(data.Refused { why: "No." })) && r.a.s.has_draft()
+}
+
+test "two quick presses start one agent, and so does one more before the page shows it" {
+    let r = ticketed()
+    for ev in [ui.Input.Key { key: .Enter }, .Key { key: .Enter }, .Key { key: .Char { ch: ' ' } }] { r.w.input_with(mut r.a, ev, draw_shown, hear) }
+    for _ in 0..2 { r.a.s.on(.Start { what: .Go }, mut ui.Cmds.new<In>()) }
+    r.settle()
+    assert r.outs() == started(data.Start { from_ticket: true })
+    // It went well, and the page from before that is still on show; then the board says that it starts.
+    assert !r.went(.Done)
+    r.a.s.on(.Start { what: .Go }, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    r.board.starting = [id(2)]
+    r.news()
+    r.a.s.on(.Start { what: .Go }, mut ui.Cmds.new<In>())
+    assert r.outs() == "" && r.says().contains("Starting thread")
+}
+
+test "an agent starts with the model and the thinking that are picked" {
+    let r = ticketed()
+    assert r.reads == [.Models(.T3), .StartsWith { project: "p1" }]
+    let big = data.Named { choices: [thinks("Low"), thinks("High", true), thinks("Max")], ..named("one/big", "Big", "One") }
+    r.hears(.Models(.T3), .Ok([big, named("one/small", "Small", "One")]))
+    r.hears(.StartsWith { project: "p1" }, .Ok([named("one/small", "Small")]))
+    // An answer about another project says nothing.
+    r.hears(.StartsWith { project: "p2" }, .Ok([named("one/big", "Big")]))
+    r.press("Start options")
+    r.has(["Default (Small)"])
+    assert r.offers("T3 model") == "Default (Small), Big, Small"
+    r.press("T3 model")
+    r.press("Big, button")
+    assert r.offers("Reasoning") == "(Reasoning), Low, High, Max"
+    r.press("Reasoning")
+    r.press("Max, button")
+    r.press("Start agent")
+    assert r.outs() == started(data.Start { model: .Some(data.T3Model { provider: "one", model: "big" }), options: [data.ModelOption { id: "effort", value: "max" }], from_ticket: true })
+    // What the settings have comes before what the project has.
+    r = ticketed()
+    r.hears(.Models(.T3), .Ok([named("one/big", "Big", "One")]))
+    r.a.s.knows(settings(false, both(), [], .Some(data.T3Model { provider: "one", model: "big" })))
+    r.settle()
+    r.press("Start options")
+    r.has(["Default (Big)"])
+}
+
+test "the ticket is the prompt unless the user says otherwise, and one that can't be read starts nothing" {
+    let r = ticketed()
+    // The main button has the keyboard.
+    r.key(.Enter)
+    assert r.outs() == started(data.Start { from_ticket: true }) && r.says().contains("Starting thread")
+    r.key(.Enter)
+    assert r.outs() == ""
+    assert r.went(.Refused(data.Refused { why: "Couldn't fetch HRB-12: no answer." }))
+    r.has(["Couldn't fetch HRB-12: no answer.", "Start agent"])
+    let _ = r.outs()
+    r.press("Start agent")
+    assert r.outs() == started(data.Start { from_ticket: true }) && !r.says().contains("Couldn't fetch")
+    // Without Linear the page says so before anybody tries.
+    r = ticketed()
+    r.a.s.knows(settings(false, [data.T3_APP]))
+    r.settle()
+    r.has([data.NO_LINEAR])
+    r.a.s.on(.Start { what: .Go }, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    r.press("Start options")
+    r.press("Linear ticket as the prompt")
+    assert !r.says().contains(data.NO_LINEAR)
+    r.press("Start agent")
+    assert r.outs() == started(data.Start {})
+    // Keys that can't be read are the engine's to speak of.
+    r = ticketed()
+    let page = settings(false, [data.T3_APP])
+    page.services = [data.ServiceRow { service: .Linear, state: .Unreadable }]
+    r.a.s.knows(page)
+    r.settle()
+    r.press("Start agent")
+    assert r.outs() == started(data.Start { from_ticket: true })
+}
+
+test "a card gets a project of T3's before its agent starts" {
+    let r = homeless(false)
+    assert !r.says().contains("Agent runtime")
+    r.a.s.on(.Start { what: .Go }, mut ui.Cmds.new<In>())
+    assert r.outs() == ""
+    for (came, says) in [(Result<Vec<data.Named>, str>.Ok([]), "(No T3 Code projects. Add the repo in T3 Code first.)"), (.Err("No answer."), "(Couldn't list T3's projects: No answer.)"), (.Ok([named("p7", "Docks", "/made-up/docks")]), "Docks")] {
+        r.press("Choose T3 Code project")
+        r.hears(.Projects, came)
+        let seen = [if one.disabled { "(${one.label})" } else { one.label.clone() } for (one, _) in r.a.s.menu]
+        assert seen == [says.clone()]
+        if says != "Docks" { r.key(.Escape) }
+    }
+    r.press("Docks, button")
+    assert r.outs() == "" && r.reads.contains(.Branches { folder: "/made-up/docks" })
+    // It is on its way, and another folder's answer isn't for it.
+    r.has(["Docks"])
+    r.hears(.Branches { folder: "/made-up/other" }, .Ok([named("x", "x", "default")]))
+    assert r.outs() == ""
+    r.hears(.Branches { folder: "/made-up/docks" }, .Ok([named("trunk", "trunk", "default"), named("b", "b")]))
+    let at = data.T3Workspace { project_id: base.TextId { text: "p7" }, project_title: "Docks", workspace_root: "/made-up/docks", base_branch: "trunk" }
+    assert r.outs() == edit(.T3(.Some(at.clone())))
+    r.page.card.t3 = .Some(json.keep(at))
+    r.news()
+    // The keyboard is at the main button then.
+    r.key(.Enter)
+    assert r.outs() == started(data.Start {})
+}
+
+test "a card goes to Rex or T3 as the user picks, and a folder becomes a repository first" {
+    let r = homeless(true)
+    r.has(["Agent runtime", "Choose T3 Code project"])
+    r.press("Rex")
+    assert r.says().contains("Start in Rex") && !r.says().contains("Choose T3 Code project")
+    assert r.offers("Choose Rex repository") == "(No registered local repositories), -, Choose folder…"
+    r.press("Choose Rex repository")
+    r.press("Choose folder")
+    assert r.outs() == "Wish.Folder"
+    // Nothing comes of a folder for another card, nor of one that is no repository.
+    r.a.s.picked(id(3), "/made-up/tap/src")
+    assert r.outs() == ""
+    r.a.s.picked(id(2), "/made-up/tap/src")
+    assert r.outs() == std.json.encode(folder("/made-up/tap/src"))
+    assert r.went(.Refused(data.Refused { why: "Selected folder is not a git repository." }))
+    r.has(["Selected folder is not a git repository."])
+    let at = data.RexWorkspace { repo_path: "/made-up/tap", repo_title: "Tap", base_branch: "trunk", use_clove: false }
+    for page_first in [false, true] {
+        r.a.s.knows(settings(true, both()))
+        r.settle()
+        r.press("Choose Rex repository")
+        r.press("Choose folder")
+        r.a.s.picked(id(2), "/made-up/tap/src")
+        let _ = r.outs()
+        if page_first { r.a.s.knows(settings(true, both(), [tap()])) }
+        assert r.outs() == "" && !r.went(.Done)
+        if !page_first { r.a.s.knows(settings(true, both(), [tap()])) }
+        assert r.outs() == edit(.Rex(.Some(at.clone())))
+        r.settle()
+    }
+    // The next card finds it in the menu.
+    r.press("Choose Rex repository")
+    r.press("tap, button")
+    assert r.outs() == edit(.Rex(.Some(at.clone())))
+    r.page.card.rex = .Some(json.keep(at))
+    r.news()
+    assert !r.says().contains("Agent runtime")
+    r.key(.Enter)
+    assert r.outs() == started(data.Start {})
+}
+
+test "a folder in a new repository inside a known one ends in the closer one, also when the settings learn of it last" {
+    let near = data.LocalRepo { path: "/made-up/tap/sink", title: "Sink", default_branch: "trunk" }
+    for changed in [false, true] {
+        let r = homeless(true)
+        r.a.s.knows(settings(true, both(), [tap()]))
+        r.settle()
+        r.press("Rex")
+        r.press("Choose Rex repository")
+        r.press("Choose folder")
+        r.a.s.picked(id(2), "/made-up/tap/sink/src")
+        let _ = r.outs()
+        assert !r.went(.Done) && r.outs().contains("\"/made-up/tap\"")
+        // The user picks another place meanwhile, or doesn't.
+        let at = data.RexWorkspace { repo_path: if changed { "/made-up/other" } else { "/made-up/tap" }, repo_title: "Tap", base_branch: "trunk", use_clove: false }
+        r.page.card.rex = .Some(json.keep(at.clone()))
+        r.news()
+        let _ = r.outs()
+        r.a.s.knows(settings(true, both(), [tap(), near.clone()]))
+        std.test.assert_eq("$changed", r.outs().contains("/made-up/tap/sink"), !changed)
+        // Once is enough.
+        r.a.s.knows(settings(true, both(), [tap(), near.clone()]))
+        assert r.outs() == ""
+    }
+}
+
+test "a folder that comes to nothing says so only on the card that asked" {
+    let r = homeless(true)
+    r.press("Rex")
+    r.press("Choose Rex repository")
+    r.press("Choose folder")
+    r.a.s.picked(id(2), "/made-up/docks")
+    r.page = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..r.page.card.clone() }, row: r.board.cards[2].clone() }
+    r.news()
+    let _ = r.outs()
+    assert !r.went(.Refused(data.Refused { why: "Selected folder is not a git repository." })) && !r.says().contains("Selected folder")
+}
+
+test "a Mac without T3 says so, and one with only Rex starts in Rex" {
+    let r = homeless(false)
+    r.a.s.knows(settings(false, []))
+    r.settle()
+    r.has([NO_T3])
+    assert !r.says().contains("Start agent") && !r.says().contains("Choose T3")
+    r.a.s.knows(settings(true, []))
+    r.settle()
+    r.has(["Start in Rex", "Choose Rex repository"])
+    assert !r.says().contains("Agent runtime")
+}
+
+test "every choice for a start is reached with Tab and has a name" {
+    let r = ticketed()
+    r.hears(.Models(.T3), .Ok([data.Named { choices: [thinks("Low", true), thinks("High")], ..named("one/big", "Big", "One") }]))
+    r.hears(.StartsWith { project: "p1" }, .Ok([named("one/big", "Big")]))
+    r.press("Start options")
+    let (seen, stop) = ("", kit.composer.stop_id(r.a.s.part("agent").child("choices"), "extra"))
+    for _ in 0..30 {
+        r.key(.Tab)
+        // The box says its own name, and has the keyboard from here on.
+        let says = if r.w.focused() == stop { "Extra instructions" } else { r.w.a11y.speak(r.w.focused()) }
+        assert says != ""
+        seen.push("$says\n")
+    }
+    for name in ["Start agent", "Start options", "T3 model", "Reasoning", "Extra instructions", "New worktree off main", "Linear ticket as the prompt"] { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
+}
+
+test "words for an agent are a draft until it starts" {
+    let r = ticketed()
+    r.press("Start options")
+    assert !r.a.s.has_draft()
+    r.instructs("Half a thought")
+    // The notes are another box.
+    assert r.a.s.has_draft() && r.a.s.notes.text == "Read-only links."
+    r.press("Start agent")
+    assert r.outs() == started(data.Start { prompt: .Some("Half a thought"), from_ticket: true })
+    r.page.card.agent = .Some(json.keep(agent(.Running)))
+    r.news()
+    // Its agent has them, and the keyboard is at the main button again.
+    assert !r.a.s.has_draft()
+    r.key(.Enter)
+    assert r.outs() == "chat" && r.a.s.extra.text == ""
+    // Another card has none of them.
+    r = ticketed()
+    r.instructs("For this one")
+    let was = r.page.clone()
+    r.page = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..r.page.card.clone() }, row: r.board.cards[2].clone() }
+    r.news()
+    assert r.a.s.extra.text == "" && !r.says().contains("For this one")
+    // They wait for theirs.
+    r.page = was
+    r.news()
+    assert r.a.s.extra.text == "For this one" && r.a.s.has_draft()
+}

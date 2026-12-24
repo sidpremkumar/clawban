@@ -1,0 +1,32 @@
+/// What the loop over the coordinators asks of the engine, which alone knows what the user sees and how to reach a thread.
+namespace crew
+
+/// What was seen of a coordinator's thread.
+@derive(Eq) pub struct Found {
+    pub thread: base.TextId<base.of.Thread>
+    /// How full its session was when it was last measured.
+    pub filled: Option<data.Filled> = .None
+    /// How it was at the last look, and whether it asks the user something. `.None` for one that wasn't looked at, as in Rex, and
+    /// `.Missing` once T3 said twice that it doesn't know the thread any more.
+    pub status: Option<data.AgentStatus> = .None, pub needs_user: bool = false
+}
+
+/// Who is meant by a call. When that thread doesn't have the seat any more, it fails as `NotFound` and nothing is done.
+@derive(Eq) pub struct Sitter { pub board: base.Id<base.of.Board>, pub seat: data.Seat, pub thread: base.TextId<base.of.Thread> }
+
+/// `NotReady` and `Busy` mean "not now" and are asked again soon, `DryRun` never again until Clawban starts anew.
+pub shareable service Keeps {
+    /// The board that the user has before them. `.None` when the app isn't in front, or shows something else.
+    fn shown() -> Option<base.Id<base.of.Board>>;
+    fn rename(who: Sitter, title: str) fails { outside.Failed };
+    /// All that whoever starts in that seat now is told. Empty when there is nothing.
+    fn prompt(who: Sitter) -> str;
+    /// Ends the session, so that the next message starts a new one with the tools of now.
+    fn restart(who: Sitter) fails { outside.Failed };
+    /// Said by Clawban itself once the thread's turn is over, and only once: after `TimedOut` it may have arrived and isn't said again.
+    fn tell(who: Sitter, text: str) fails { outside.Failed };
+    /// Settles the thread of a finished mission's mate, or closes its pane. `Busy` while it works or a message to it still waits.
+    fn let_go(who: Sitter) fails { outside.Failed };
+    /// All that is known of the coordinators at work, in the place of what was said before. Only when something is different.
+    fn saw(all: Vec<Found>);
+}

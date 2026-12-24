@@ -1,0 +1,73 @@
+namespace screen
+
+priv const SAYINGS: [str; 12] = [
+    "The harbour board is ready for a look.",
+    "I moved the lantern card to Done and left a note on it for whoever picks up the pier.",
+    "Two of the seven checks are still running, so nothing has been merged.",
+    "The minion on the bridge asked whether the rope ladder should be longer. I said no, because the drawing already allows for the tide.",
+    "Here is what I found.",
+    "That took longer than I expected: the first try used the old map, so I threw it away and began again from the new one.",
+    "Nothing else is waiting on you.",
+    "The picture looks right in both light and dark, and the words still fit when they are made larger.",
+    "I would start with the smallest card. It has no open questions, and what it teaches us will make the other two quicker.",
+    "All green 🎉 and the kettle is on ☕️.",
+    "Café, naïve and façade came through whole, and so did 港の灯り.",
+    "One thing I could not check is how it feels with a real trackpad.",
+]
+
+priv const TOOLS: [str; 4] = ["Read harbour.txt", "Ran 14 checks", "Looked at the board", "Wrote pier.blood"]
+
+priv const CODE: [str; 3] = [
+    "fn light(lamps: [Lamp]) -> u64 {\n    let lit = [l for l in lamps if l.on]\n    lit.len()\n}",
+    "$ harbour check\nok   pier\nok   lantern\nfail rope: 2 m short\n",
+    "tide: high\nwind: 4\n",
+]
+
+/// Not random: the same number always gives the same message.
+priv fn mix(n: u64) -> u64 { (n * 2_654_435_761 + 12_345) % 4_294_967_296 / 1024 }
+
+priv fn code(text: str) -> Block {
+    let clean = text.trim()
+    .Code { text: clean.clone(), rows: clean.split("\n").len() }
+}
+
+priv fn rich(n: u64) -> Block {
+    let runs: Vec<Run> = [
+        Run { look: .Bold, text: "Next:" },
+        Run { look: .Plain, text: " ${SAYINGS[n % 12]} The details are in " },
+        Run { look: .Link, text: "the harbour notes" },
+        Run { look: .Plain, text: ", and the rope length is set by " },
+        Run { look: .Mono, text: "rope.metres" },
+        Run { look: .Plain, text: ". ${SAYINGS[n / 12 % 12]}" },
+    ]
+    .Rich { runs: part_emoji(runs), lines: [], width: 0.0, scale: 0.0 }
+}
+
+
+/// Message `id`, of any length from one line to three paragraphs and some code.
+pub fn made_up(id: u64) -> Message {
+    let n = mix(id)
+    if n % 5 == 0 { return Message { id, who: .Tool, blocks: [words(TOOLS[n / 5 % 4])] } }
+    if n % 5 == 1 { return Message { id, who: .You, blocks: [words(SAYINGS[n / 5 % 12])] } }
+    let blocks: Vec<Block> = []
+    let text = SAYINGS[n / 7 % 12].clone()
+    for i in 0..n / 11 % 5 {
+        text.push(" ")
+        text.push(SAYINGS[(n / 13 + i * 5) % 12])
+    }
+    blocks.push(words(text))
+    if n / 17 % 3 == 0 { blocks.push(rich(n / 19)) }
+    if n / 23 % 4 == 0 { blocks.push(code(CODE[n / 29 % 3])) }
+    Message { id, who: .Captain, blocks: move blocks }
+}
+
+pub fn made_up_talk(count: u64) -> Vec<Message> {
+    let msgs: Vec<Message> = [made_up(i) for i in 1..count]
+    // The last one has everything in it, so it is on screen when the window opens.
+    msgs.push(Message { id: count, who: .Captain, blocks: [words(SAYINGS[4]), rich(3), code(CODE[0])] })
+    msgs
+}
+
+pub fn reply(n: u64) -> Vec<Block> {
+    if n % 3 == 0 { [words("Done."), rich(n)] } else { [words("${SAYINGS[n * 5 % 12]} That is made-up reply $n.")] }
+}

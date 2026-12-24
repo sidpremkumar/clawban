@@ -1,0 +1,599 @@
+/// The state of the missions over a board's chat, and the one place that changes it. It never draws, reads a clock or asks the
+/// engine: what the user did waits in `outs`. The engine's pages come in through `show`, and `answered` says how it took a command.
+/// Whether something can be pressed is the page's to say, in `MissionRow.next`: it is looked at again at each press.
+namespace screens.missions
+
+@derive(Eq) pub enum Out { Do(data.Command), Wish(Wish) }
+
+/// What only the window can do.
+@derive(Eq) pub enum Wish {
+    /// Shows only this mission's cards on the board, or all of them again.
+    Filter(Option<base.Id<base.of.Mission>>)
+    /// The mission's canvas beside its decisions.
+    Workbench(base.Id<base.of.Mission>)
+    /// Names the mission in the message the user writes.
+    Mention(base.Id<base.of.Mission>)
+    Web(str)
+}
+
+/// What a press does to a mission. Each is one command of the user's.
+@derive(Copy, Eq) pub enum Act {
+    Plan, Decline, Approve, SendBack, ApproveAnyway, Cancel, Continue, Rerun, FinishAnyway, Canvas, Sync
+    /// A change to the approved plan, by its number.
+    Amend { seq: u32, approved: bool }
+    Answer { question: base.Id<base.of.Question> }
+}
+
+/// Those that ask first.
+priv fn asks_first(act: Act) -> bool { act is .Cancel | .ApproveAnyway | .FinishAnyway }
+
+/// What a control of the open mission shows more of, beside it.
+@derive(Copy, Eq) pub enum Peek { Scope(data.ScopeLens), Proof(base.Id<base.of.Stage>), Digest, Decision(u32), Assumed, Details }
+
+pub enum In {
+    /// To a mission's tab, or the board's own.
+    Tab { mission: Option<base.Id<base.of.Mission>> }
+    Act { mission: base.Id<base.of.Mission>, act: Act }
+    /// Asks before one that can't be taken back; `from` gets the focus back. `Yes` goes ahead, `Layer(.Close)` doesn't.
+    Ask { mission: base.Id<base.of.Mission>, act: Act, from: ui.Id }
+    Delete
+    Yes
+    Menu { mission: base.Id<base.of.Mission>, from: ui.Id }
+    Pick { what: kit.MenuIn }
+    Peek { what: Peek, from: ui.Id }
+    Layer { what: kit.LayerIn }
+    Autonomy { mission: base.Id<base.of.Mission>, pick: kit.Pick }
+    Note { mission: base.Id<base.of.Mission>, what: kit.FieldIn }
+    Answer { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, what: kit.FormIn }
+    Background { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question> }
+    Lens { mission: base.Id<base.of.Mission>, lens: data.Lens }
+    Details { mission: base.Id<base.of.Mission> }
+    Whole { mission: base.Id<base.of.Mission> }
+    Amendments { mission: base.Id<base.of.Mission> }
+    /// The newer plan, from its top.
+    Newest
+    Fold
+    Wish(Wish)
+    Tabs { what: kit.ScrollIn }
+    Scroll { what: kit.ScrollIn }
+    Found { what: kit.ScrollIn }
+    /// On the workbench: another question goes first, the chat shows or not, and the two lists at the left.
+    Take { question: base.Id<base.of.Question> }
+    Chat { open: bool }
+    Strip { what: kit.ScrollIn }
+    Page { what: kit.ScrollIn }
+}
+
+/// A lens the user picked or closed, and the review they did it in: a new one opens on its own worst.
+priv struct Picked { of: data.Review, lens: Option<data.Lens> }
+
+/// What the user did with a question, for as long as it is asked.
+struct Asked {
+    id: base.Id<base.of.Question>
+    words: ui.TextField = ui.TextField {}
+    /// Whether all of its background shows.
+    open: bool = false
+    /// The engine has the answer, and the page still asks.
+    done: bool = false
+    refused: str = ""
+}
+
+/// What the user did with one mission, for as long as it is open.
+struct Own {
+    id: base.Id<base.of.Mission>
+    autonomy: Option<data.Autonomy> = .None
+    /// What is missing from the plan, in their words.
+    note: ui.TextField = ui.TextField {}
+    details: bool = false
+    whole: bool = false
+    picked: Option<Picked> = .None
+    /// Whether they opened or folded the amendments, and the newest that waited then: a newer one opens them.
+    amendments: Option<(u32, bool)> = .None
+    asked: Vec<Asked> = []
+    /// What the engine hasn't answered yet, with the note or the answer that went along, and why it didn't take the last one.
+    waits: Option<Act> = .None
+    sent: str = ""
+    refused: str = ""
+}
+
+/// What lies over the window.
+@derive(Copy, Eq) enum Over { Menu(base.Id<base.of.Mission>), Peek { mission: base.Id<base.of.Mission>, what: Peek }, Ask { mission: base.Id<base.of.Mission>, act: Act } }
+
+/// A row of what is under the header.
+@derive(Copy, Eq) enum Part { Overview, Plan, Build, Checks, Asks(base.Id<base.of.Mission>), Waits(base.Id<base.of.Mission>), Proposal(base.Id<base.of.Mission>), CaughtUp }
+
+/// The least a row can be high; the layout finds out how high it is.
+const GUESS: f32 = 60.0
+
+pub struct Screen {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    /// And that of what lies over the window.
+    pub above: ui.Id
+    /// How high the panel is that it stands in. It takes about half of it at most.
+    pub room: f32 = 0.0
+    /// The most that what is under the tabs and the title may take, where a phone has little room. 0 for no such limit.
+    pub most: f32 = 0.0
+    /// The Shipping Yard lists the missions itself.
+    pub has_tabs: bool = true
+    /// The mission on show has the workbench, so its blueprint is beside it.
+    pub is_at_bench: bool = false
+    bench: Bench
+    /// The settings' number of stages at once, as it is there: 0 for the usual one.
+    pub at_once: u32 = 2
+    /// How far the user's clock is ahead of UTC.
+    pub zone_minutes: i64 = 0
+    /// What of the window a phone's clock and keyboard take: what is asked stays between.
+    pub taken: ui.Insets = ui.Insets.zero()
+    pub outs: Vec<Out> = []
+    /// The mission whose tab is open, and the one whose cards alone the board shows.
+    pub on: Option<base.Id<base.of.Mission>> = .None
+    pub filter: Option<base.Id<base.of.Mission>> = .None
+    /// Whether the open mission shows only its header.
+    pub folded: bool = false
+    /// How wide it was at its last layout, 0 before the first.
+    wide: f32 = 0.0
+    revision: Option<u64> = .None
+    /// The one the boards have as live, to follow when it changes.
+    live: Option<base.Id<base.of.Mission>> = .None
+    board: Option<data.BoardPage> = .None
+    rows: Vec<data.MissionRow> = []
+    own: Vec<Own> = []
+    /// What was typed before the last fault or on another board, until its mission is there.
+    kept: Vec<Kept> = []
+    /// The plan that stood before the user, by its revision. Only that one is approved or sent back.
+    reading: Option<(base.Id<base.of.Mission>, Option<u32>)> = .None
+    parts: Vec<Part> = []
+    list: kit.Scroll
+    tabs: kit.Scroll
+    /// The text of a `Peek`, or what is asked.
+    found: kit.Scroll
+    layers: kit.Layers = kit.Layers.new()
+    over: Option<Over> = .None
+    /// Whether cancelling deletes the cards nobody has started.
+    deletes: bool = true
+    /// The question the number keys are for, and the number that is still held down: until it is let go they are for none.
+    lit: Option<(base.Id<base.of.Mission>, base.Id<base.of.Question>)> = .None
+    held: Option<ui.KeyIn> = .None
+}
+
+/// The room in a card, 0 before the first layout.
+fn Screen.inside(s: Screen) -> f32 { std.num.max(s.wide - 48.0, 0.0) }
+/// Too narrow, for text of this size, to have a sentence beside a stage's number and its state.
+fn Screen.is_tight(s: Screen, t: kit.Theme) -> bool { s.wide > 0.0 && s.inside() < t.scaled(250.0) }
+fn is_tight_in(room: f32, t: kit.Theme) -> bool { room > 0.0 && room < t.scaled(250.0) }
+
+pub fn Screen.new(at: ui.Id, above: ui.Id) -> Screen { Screen { at, above, bench: Bench { strip: kit.Scroll.new([], .Across), page: kit.Scroll.new([GUESS]) }, list: kit.Scroll.new([]), found: kit.Scroll.new([]), tabs: kit.Scroll.new([], .Across) } }
+
+fn is_started(m: data.Mission) -> bool { m.phase.is_started() }
+
+fn Screen.row(s: Screen, id: base.Id<base.of.Mission>) -> Option<u64> { s.rows.view_of().find_index({ r => r.mission.id == id }) }
+fn Screen.own_at(s: Screen, id: base.Id<base.of.Mission>) -> Option<u64> { s.own.view_of().find_index({ o => o.id == id }) }
+fn Screen.asked_at(s: Screen, own: u64, id: base.Id<base.of.Question>) -> Option<u64> { s.own[own].asked.view_of().find_index({ a => a.id == id }) }
+
+/// Takes the pages of its board, which costs nothing while their revision is the one it has. What the user typed, picked and opened
+/// stays; what was asked about something that can't be done any more closes.
+pub fn Screen.show(mut s: Screen, board: data.BoardPage, page: data.MissionsPage, revision: u64) {
+    if s.revision == .Some(revision) { return }
+    s.revision = .Some(revision)
+    let other = s.board is .Some(was) && was.board.id != board.board.id
+    if other { s.kept = s.typed(); s.forget() }
+    s.board = .Some(board.clone())
+    s.rows = page.missions.filter({ r => r.mission.phase.is_open() }).map({ r => r.clone() })
+    let there: Vec<base.Id<base.of.Mission>> = [row.mission.id for row in s.rows]
+    s.own.retain({ o => there.contains(o.id) })
+    for i in 0..s.rows.len() {
+        let id = s.rows[i].mission.id
+        if s.own_at(id).is_none() { s.own.push(Own { id }) }
+        let .Some(o) = s.own_at(id) else { continue }
+        // What is asked now, in its order, each with what the user has done with it.
+        let had = std.mem.replace(mut s.own[o].asked, [])
+        for q in s.rows[i].mission.questions {
+            let id = q.value.id
+            s.own[o].asked.push(if had.view_of().find_index({ a => a.id == id }) is .Some(a) { had[a].clone() } else { Asked { id } })
+        }
+    }
+    s.fill_in(board.board.id)
+    if board.board.live_mission_id != s.live {
+        s.live = board.board.live_mission_id
+        if s.live is .Some(id) && s.has_tab(id) { s.turn(s.live) }
+    }
+    if s.on is .Some(id) && !s.has_tab(id) { s.turn(.None) }
+    if s.filter is .Some(id) && s.row(id).is_none() { s.set_filter(.None) }
+    if s.reading is .Some((id, _)) && !s.has_plan(id) { s.reading = .None }
+    let gone = match s.over { .Some(.Menu(id)) => !s.may(id, .Cancel), .Some(.Ask { mission, act }) => !s.may(mission, act), .Some(.Peek { mission, what }) => !s.has_peek(mission, what), .None => false }
+    if gone { s.close() }
+    s.arrange()
+}
+
+/// Another board: nothing of the last one's stays.
+priv fn Screen.forget(mut s: Screen) {
+    s.own = []
+    s.on = .None
+    s.live = .None
+    s.filter = .None
+    s.reading = .None
+    s.close()
+}
+
+/// Closes what lies over the window, without giving the focus back: what had it may be gone.
+priv fn Screen.close(mut s: Screen) {
+    s.over = .None
+    s.layers = kit.Layers.new()
+}
+
+fn Screen.has_tab(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.row(id) is .Some(i) && is_started(s.rows[i].mission) }
+fn Screen.has_plan(s: Screen, id: base.Id<base.of.Mission>) -> bool { s.row(id) is .Some(i) && s.rows[i].mission.phase == .Approve }
+/// Whether what a control of that mission shows is still there.
+fn Screen.has_peek(s: Screen, id: base.Id<base.of.Mission>, what: Peek) -> bool {
+    if s.on != .Some(id) || s.is_folded() { return false }
+    let .Some(r) = s.row(id) else { return false }
+    let m: view data.Mission = s.rows[r].mission
+    match what {
+        .Scope(lens) => (s.is_at_bench || m.phase is .Approve | .Build) && scoped(m, lens).is_some()
+        .Proof(stage) => m.phase == .Build && s.rows[r].stages.any({ one => one.stage.id == stage && has_proof(one.stage) })
+        .Digest => (s.is_at_bench || m.phase == .Build) && m.original_plan_digest.is_some()
+        .Decision(number) => s.is_at_bench && m.decisions.any({ one => one.value.number == number })
+        .Assumed => s.is_at_bench && m.agent_defaults.len() > 0
+        .Details => s.is_at_bench
+    }
+}
+fn Screen.shows_plan(s: Screen) -> bool { s.on is .Some(id) && !s.is_folded() && s.has_plan(id) }
+
+/// The rows under the header. What is at the top of the view stays there while it is one of them.
+fn Screen.arrange(mut s: Screen) {
+    let parts: Vec<Part> = []
+    match s.on {
+        .Some(id) => if s.is_at_bench { if s.row(id) is .Some(r) {
+            parts.push(match rail_of(s.rows[r].mission) { .Question => .Asks(id), .Approve => .Plan, .Build => .Build, .Checks => .Checks, .CaughtUp => .CaughtUp })
+            let pills = s.pills(s.rows[r]).len()
+            if s.bench.strip.len() != pills {
+                let sizes: Vec<f32> = [GUESS for _ in 0..pills]
+                s.bench.strip = kit.Scroll.new(sizes, .Across)
+            }
+        } } else if !s.folded {
+            parts.push(.Overview)
+            if s.row(id) is .Some(r) { match s.rows[r].mission.phase { .Approve => parts.push(.Plan), .Build => parts.push(.Build), .Checks => parts.push(.Checks), _ => () } }
+            if s.row(id) is .Some(r) && s.rows[r].mission.questions.len() > 0 { parts.push(.Asks(id)) }
+        }
+        .None => {
+            for r in s.rows { if r.mission.questions.len() > 0 { parts.push(.Asks(r.mission.id)) } }
+            for r in s.rows { if continue_of(r).is_some() { parts.push(.Waits(r.mission.id)) } }
+            for r in s.rows { if r.mission.phase == .Proposed { parts.push(.Proposal(r.mission.id)) } }
+        }
+    }
+    let count: u64 = s.rows.filter({ r => is_started(r.mission) }).len() + 1
+    if s.tabs.len() != count {
+        let sizes: Vec<f32> = [GUESS for _ in 0..count]
+        s.tabs = kit.Scroll.new(sizes, .Across)
+    }
+    if parts == s.parts { return }
+    let sizes: Vec<f32> = []
+    for part in parts { sizes.push(if s.parts.view_of().find_index({ p => p == part }) is .Some(i) { s.list.size(i) } else { GUESS }) }
+    let first = s.list.first()
+    let stays: Option<u64> = if first < s.parts.len() { parts.view_of().find_index({ p => p == s.parts[first] }) } else { .None }
+    if stays is .Some(row) { s.list.refill(sizes, row) } else { s.list = kit.Scroll.new(sizes) }
+    s.parts = move parts
+}
+
+/// The thread of who has the mission: its own mate, else the captain. None on a board without one.
+fn Screen.runs(s: Screen, m: data.Mission) -> Option<base.TextId<base.of.Thread>> {
+    if m.has_mate() && m.mate is .Some(mate) { return .Some(mate.value.thread_id.clone()) }
+    if s.board is .Some(page) && page.board.captain is .Some(captain) { .Some(captain.value.thread_id.clone()) } else { .None }
+}
+
+/// Whether the plan the page has is the one that stood before the user.
+fn Screen.has_read(s: Screen, m: data.Mission) -> bool { s.reading == .Some((m.id, m.plan_revision)) }
+
+/// Whether the user can do that now: the page says so, and no command of theirs for that mission is on its way.
+fn Screen.may(s: Screen, id: base.Id<base.of.Mission>, act: Act) -> bool {
+    let (Some(r), Some(o)) = (s.row(id), s.own_at(id)) else { return false }
+    let m: view data.Mission = s.rows[r].mission
+    if s.own[o].waits is .Some(_) { return false }
+    match act {
+        // The workbench offers to have it drawn again.
+        .Canvas => return is_started(m) && (s.is_at_bench || s.canvas_of(m).is_none()) && s.runs(m).is_some()
+        .Sync => return s.has_project()
+        .Answer { question } => return s.asked_at(o, question) is .Some(a) && !s.own[o].asked[a].done
+        .Approve | .SendBack | .ApproveAnyway => if !s.has_read(m) { return false }
+        _ => ()
+    }
+    s.rows[r].next.any({ press => match press {
+        .Plan => act == .Plan, .Decline => act == .Decline, .Approve => act == .Approve, .SendBack => act == .SendBack, .ApproveAnyway => act == .ApproveAnyway
+        .Cancel(_) => act == .Cancel, .Continue { .. } => act == .Continue, .Rerun => act == .Rerun, .FinishAnyway => act == .FinishAnyway
+        .ResolveAmendment => act is .Amend { seq, .. } && m.amendments.any({ a => a.value.seq == seq && a.value.status == .Pending })
+    } })
+}
+
+/// Whether the page offers it at all, though it may have to wait.
+fn offers(row: data.MissionRow, act: Act) -> bool {
+    row.next.any({ press => match press { .Approve => act == .Approve, .ApproveAnyway => act == .ApproveAnyway, .FinishAnyway => act == .FinishAnyway, _ => false } })
+}
+
+fn Screen.most(s: Screen) -> u64 { data.stages_at_once(s.at_once) }
+
+fn Screen.has_project(s: Screen) -> bool { s.board is .Some(page) && page.board.linear is .Some(link) && link.value.project_id.is_some() }
+
+/// The title of the mission's canvas, while the board has it.
+fn Screen.canvas_of(s: Screen, m: data.Mission) -> Option<str> {
+    let .Some(page) = s.board else { return .None }
+    let .Some(i) = page.board.canvases.view_of().find_index({ c => m.canvas_id is .Some(id) && id == c.value.id }) else { return .None }
+    .Some(page.board.canvases[i].value.title.clone())
+}
+
+fn Screen.autonomy(s: Screen, m: data.Mission) -> data.Autonomy {
+    if s.own_at(m.id) is .Some(i) && s.own[i].autonomy is .Some(picked) { picked } else { m.autonomy }
+}
+
+/// Whether the amendments are unfolded. By themselves they are while one waits.
+fn Screen.amends(s: Screen, m: data.Mission) -> bool {
+    let newest = newest_pending(m)
+    if s.own_at(m.id) is .Some(i) && s.own[i].amendments is .Some((then, open)) && newest <= then { open } else { newest > 0 }
+}
+
+/// The lens whose findings show.
+fn Screen.lens(s: Screen, id: base.Id<base.of.Mission>, review: data.Review) -> Option<data.Lens> {
+    if s.own_at(id) is .Some(i) && s.own[i].picked is .Some(picked) && picked.of == review { picked.lens } else { worst_lens(review) }
+}
+
+/// `words` are the answer to a question.
+priv fn Screen.act(mut s: Screen, id: base.Id<base.of.Mission>, act: Act, words: str = "") {
+    if !s.may(id, act) { return }
+    let (Some(r), Some(o)) = (s.row(id), s.own_at(id)) else { return }
+    let m = s.rows[r].mission.clone()
+    let revision = m.plan_revision
+    let note = s.own[o].note.value.trim().clone()
+    let command: data.Command = match act {
+        .Plan => .Mission(.Plan { mission: id, autonomy: s.autonomy(m) })
+        .Decline => .Mission(.Cancel { mission: id, delete_unstarted: false })
+        .Approve => .Mission(.Approve { mission: id, plan_revision: revision, skip_review: false })
+        .ApproveAnyway => .Mission(.Approve { mission: id, plan_revision: revision, skip_review: true })
+        .SendBack => .Mission(.SendBack { mission: id, plan_revision: revision, note: if note == "" { .None } else { .Some(note.clone()) } })
+        .Cancel => .Mission(.Cancel { mission: id, delete_unstarted: s.deletes && s.unstarted(id) > 0 })
+        .Continue => {
+            // By its whole name: should other stages wait by then, the engine refuses.
+            let .Some(go) = continue_of(s.rows[r]) else { return }
+            .Mission(.Continue { mission: id, stage: .Some(go.name()) })
+        }
+        .Rerun => .Mission(.Rerun { mission: id })
+        .FinishAnyway => .Mission(.FinishAnyway { mission: id })
+        .Amend { seq, approved } => .Mission(.ResolveAmendment { mission: id, seq, approved })
+        .Sync => .Mission(.SyncToLinear { mission: id, on: !m.sync_to_linear })
+        .Answer { question } => {
+            if words == "" { return }
+            .Mission(.Answer { mission: id, question, answer: words.clone() })
+        }
+        .Canvas => {
+            // Straight into its chat, as if the user had written it there. By its seat it would become a note on the message board.
+            let .Some(thread) = s.runs(m) else { return }
+            .Agent(.Send { thread, text: canvas_request(id), deliver: .AfterTurn })
+        }
+    }
+    s.own[o].waits = .Some(act)
+    s.own[o].sent = if act == .SendBack { note } else { words.clone() }
+    s.own[o].refused = ""
+    if act is .Answer { question } && s.asked_at(o, question) is .Some(a) { s.own[o].asked[a].refused = "" }
+    s.outs.push(.Do(command))
+}
+
+/// How the engine took the last command for that mission: `why` is empty when it did. A note stays until it went through, and one
+/// that was changed meanwhile stays then, too.
+pub fn Screen.answered(mut s: Screen, mission: base.Id<base.of.Mission>, why: str) {
+    let .Some(i) = s.own_at(mission) else { return }
+    let was = std.mem.replace(mut s.own[i].waits, .None)
+    let sent = std.mem.replace(mut s.own[i].sent, "")
+    let asked: Option<u64> = if was is .Some(.Answer { question }) { s.asked_at(i, question) } else { .None }
+    if asked is .Some(a) {
+        // It says so beside its question.
+        s.own[i].asked[a].done = why == ""
+        s.own[i].asked[a].refused = why.clone()
+        if why == "" && s.own[i].asked[a].words.value.trim() == sent { s.own[i].asked[a].words = ui.TextField {} }
+        return
+    }
+    s.own[i].refused = why.clone()
+    if why == "" && sent != "" && s.own[i].note.value.trim() == sent { s.own[i].note = ui.TextField {} }
+}
+
+/// How a question's form stands.
+fn Screen.form(s: Screen, m: data.Mission, q: data.Question) -> kit.FormLook {
+    let look = kit.FormLook { choices: q.options.map({ raw => kit.choice_of(raw) }), disabled: true, lit: s.lit == .Some((m.id, q.id)), room: std.num.max(s.inside() - 18.0, 0.0) }
+    if s.own_at(m.id) is .Some(o) && s.asked_at(o, q.id) is .Some(a) {
+        look.busy = s.own[o].waits == .Some(.Answer { question: q.id })
+        look.disabled = !look.busy && !s.may(m.id, .Answer { question: q.id })
+        look.trouble = s.own[o].asked[a].refused.clone()
+    }
+    look
+}
+
+priv fn Screen.answer(mut s: Screen, mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, move what: kit.FormIn) {
+    let (Some(r), Some(o)) = (s.row(mission), s.own_at(mission)) else { return }
+    let .Some(a) = s.asked_at(o, question) else { return }
+    if what is .Words { what: .Change { change }, .. } { let _ = s.own[o].asked[a].words.apply_change(change); return }
+    let .Some(i) = s.rows[r].mission.questions.view_of().find_index({ q => q.value.id == question }) else { return }
+    let look = s.form(s.rows[r].mission, s.rows[r].mission.questions[i].value)
+    if look.answer(what, s.own[o].asked[a].words.value) is .Some(words) { s.act(mission, .Answer { question }, words) }
+}
+
+/// The first question on show, while it can be answered and nothing lies over the window.
+priv fn Screen.first_asked(s: Screen) -> Option<(base.Id<base.of.Mission>, base.Id<base.of.Question>)> {
+    if s.over is .Some(_) { return .None }
+    for part in s.parts { if part is .Asks(id) && s.row(id) is .Some(r) && s.rows[r].mission.questions.len() > 0 {
+        let first = s.first_of(s.rows[r].mission)
+        let q = s.rows[r].mission.questions[first].value.id
+        return if s.may(id, .Answer { question: q }) { .Some((id, q)) } else { .None }
+    } }
+    .None
+}
+
+/// The window calls it when a key goes down that no text field and no sheet of its own takes, and whenever one is let go. It leaves out
+/// the repeats of a key that is held.
+pub fn Screen.key(mut s: Screen, key: ui.KeyIn, mods: ui.Mods, down: bool) {
+    if !down { if s.held == .Some(key) { s.held = .None }; return }
+    if kit.digit(key, ui.Mods {}).is_none() { return }
+    let lit = std.mem.replace(mut s.lit, .None)
+    s.held = .Some(key)
+    if lit is .Some((mission, question)) && lit == s.first_asked() && kit.digit(key, mods) is .Some(ix) { s.answer(mission, question, .Pick { ix }) }
+}
+
+/// What cancelling would touch, as the page has it now.
+fn Screen.preview(s: Screen, id: base.Id<base.of.Mission>) -> Option<data.CancelPreview> {
+    let .Some(r) = s.row(id) else { return .None }
+    for press in s.rows[r].next { if press is .Cancel(preview) { return .Some(preview.clone()) } }
+    .None
+}
+fn Screen.unstarted(s: Screen, id: base.Id<base.of.Mission>) -> u64 { if s.preview(id) is .Some(preview) { preview.unstarted.len() } else { 0 } }
+
+priv fn Screen.set_filter(mut s: Screen, to: Option<base.Id<base.of.Mission>>) {
+    if s.filter == to { return }
+    s.filter = to
+    s.outs.push(.Wish(.Filter(to)))
+}
+
+/// Another mission is on show: it is seen from its top, and its plan hasn't been read yet.
+priv fn Screen.turn(mut s: Screen, to: Option<base.Id<base.of.Mission>>) {
+    if s.on == to { return }
+    s.on = to
+    s.reading = .None
+    s.parts = []
+    s.bench.picked = .None
+    s.bench.talks = .None
+    s.bench.page = kit.Scroll.new([GUESS])
+}
+
+pub fn Screen.fold(mut s: Screen, is: bool) {
+    if s.folded == is { return }
+    s.folded = is
+    s.reading = .None
+    s.arrange()
+}
+
+/// Opens a tab, which makes its mission the live one. The filter goes with the mission it was for.
+pub fn Screen.open(mut s: Screen, mission: Option<base.Id<base.of.Mission>>) {
+    let .Some(page) = s.board else { return }
+    if mission is .Some(id) && !s.has_tab(id) { return }
+    let board = page.board.id
+    s.turn(mission)
+    if s.filter != mission { s.set_filter(.None) }
+    s.outs.push(.Do(.Mission(.ShowLive { board, mission })))
+    s.arrange()
+}
+
+priv fn Screen.ask(mut s: Screen, mission: base.Id<base.of.Mission>, act: Act, from: ui.Id, mut cmds: ui.Cmds<In>) {
+    if !asks_first(act) || !s.may(mission, act) { return }
+    s.close()
+    s.over = .Some(.Ask { mission, act })
+    s.deletes = true
+    s.found = kit.Scroll.new([GUESS])
+    s.layers.on(.Open { from }, mut cmds)
+    cmds.focus(s.sheet_id().child("foot").child("cancel").child("press"))
+}
+
+fn Screen.sheet_id(s: Screen) -> ui.Id { kit.panel_id(s.above) }
+fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("body").child("mission") }
+fn Screen.tabs_id(s: Screen) -> ui.Id { s.at.child("tabs").child("missions") }
+
+/// The window calls it when it is no longer in front: a key that is let go then is never heard of.
+pub fn Screen.left_front(mut s: Screen) { s.held = .None }
+
+/// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = s.list.measured(w, s.list_id())
+    if w.rect_of(s.at) is .Some(all) && all.w != s.wide { s.wide = all.w; again = true }
+    if s.tabs.measured(w, s.tabs_id()) { again = true }
+    if s.over is .Some(.Peek { .. }) && s.found.measured(w, s.sheet_id().child("found").child("text")) { again = true }
+    if s.over is .Some(.Ask { .. }) && s.found.measured(w, kit.sheet_list(s.above)) { again = true }
+    if s.layers.measured(w, now_ns) { again = true }
+    if s.is_at_bench {
+        if w.rect_of(s.bench.at) is .Some(all) && all.w != s.bench.wide { s.bench.wide = all.w; again = true }
+        if s.bench.strip.measured(w, s.bench.at.child("strip").child("pills").child("all")) { again = true }
+        if s.bench.page.measured(w, s.bench.at.child("page").child("plan")) { again = true }
+    }
+    // The plan stands before the user now. A newer one only does once they asked for it.
+    if s.reading is .None && s.shows_plan() && s.on is .Some(id) && s.row(id) is .Some(r) && w.rect_of(s.plan_id()) is .Some(_) {
+        s.reading = .Some((id, s.rows[r].mission.plan_revision))
+        again = true
+    }
+    // The numbers are for a question whose options are in view, and for none while the user types.
+    let lit: Option<(base.Id<base.of.Mission>, base.Id<base.of.Question>)> = if s.held is .None && w.field_route(w.focused()).is_none() { s.first_asked() } else { .None }
+    if lit is .Some((mission, question)) {
+        let form = s.list_id().child("rows").child("strip").child("asks-${mission.text()}").child("all").child(question.text()).child("form")
+        let seen = w.rect_of(form) is .Some(at) && w.rect_of(s.list_id()) is .Some(view) && at.y >= view.y && at.y + GUESS / 2.0 <= view.y + view.h
+        if !seen { lit = .None }
+    }
+    if lit != s.lit { s.lit = lit; again = true }
+    again
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
+
+fn Screen.plan_id(s: Screen) -> ui.Id { s.list_id().child("rows").child("strip").child("plan") }
+
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
+        .Tab { mission } => s.open(mission)
+        .Act { mission, act } => if !asks_first(act) { s.act(mission, act) }
+        .Ask { mission, act, from } => s.ask(mission, act, from, mut cmds)
+        .Delete => s.deletes = !s.deletes
+        .Yes => if s.over is .Some(.Ask { mission, act }) {
+            s.layers.on(.Close, mut cmds)
+            s.over = .None
+            s.act(mission, act)
+        }
+        .Menu { mission, from } => if s.may(mission, .Cancel) {
+            s.close()
+            s.over = .Some(.Menu(mission))
+            s.layers.on(.Open { from }, mut cmds)
+        }
+        .Pick { what: .Layer { what } } => s.layer(what, mut cmds)
+        .Pick { what: .Pick { .. } } => if s.over is .Some(.Menu(mission)) && s.layers.open.len() > 0 { s.ask(mission, .Cancel, s.layers.open[0].from, mut cmds) }
+        .Peek { what, from } => if s.on is .Some(mission) && s.has_peek(mission, what) {
+            s.close()
+            s.over = .Some(.Peek { mission, what })
+            s.found = kit.Scroll.new([GUESS])
+            s.layers.on(.Open { from }, mut cmds)
+        }
+        .Layer { what } => s.layer(what, mut cmds)
+        .Autonomy { mission, pick } => {
+            if s.own_at(mission) is .Some(i) { s.own[i].autonomy = .Some(if pick.ix == 1 { .RunToEnd } else { .PauseEachStage }) }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Note { mission, what: .Change { change } } => if s.own_at(mission) is .Some(i) { let _ = s.own[i].note.apply_change(change) }
+        .Note { mission, what: .Submit } => s.act(mission, .SendBack)
+        .Note { .. } => ()
+        .Answer { mission, question, what } => s.answer(mission, question, move what)
+        .Background { mission, question } => if s.own_at(mission) is .Some(o) && s.asked_at(o, question) is .Some(a) { s.own[o].asked[a].open = !s.own[o].asked[a].open }
+        .Lens { mission, lens } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) && current(s.rows[r]) is .Some(review) {
+            let open = s.lens(mission, review)
+            s.own[i].picked = .Some(Picked { lens: if open == .Some(lens) { .None } else { .Some(lens) }, of: review.clone() })
+        }
+        .Details { mission } => if s.own_at(mission) is .Some(i) { s.own[i].details = !s.own[i].details }
+        .Whole { mission } => if s.own_at(mission) is .Some(i) { s.own[i].whole = !s.own[i].whole }
+        .Amendments { mission } => if s.own_at(mission) is .Some(i) && s.row(mission) is .Some(r) {
+            let open = s.amends(s.rows[r].mission)
+            s.own[i].amendments = .Some((newest_pending(s.rows[r].mission), !open))
+        }
+        .Newest => {
+            s.reading = .None
+            if s.parts.len() > 1 { s.list.to(s.list.top(1)) }
+        }
+        .Fold => {
+            let is = !s.folded
+            s.fold(is)
+        }
+        .Wish(.Filter(to)) => s.set_filter(to)
+        .Wish(wish) => if !(wish is .Web(url)) || base.is_web(url) { s.outs.push(.Wish(wish.clone())) }
+        .Tabs { what } => s.tabs.on(what, mut cmds, { what => .Tabs { what } })
+        .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+        .Found { what } => s.found.on(what, mut cmds, { what => .Found { what } })
+        .Take { question } => s.bench.picked = .Some(question)
+        .Chat { open } => s.bench.talks = .Some(open)
+        .Strip { what } => s.bench.strip.on(what, mut cmds, { what => .Strip { what } })
+        .Page { what } => s.bench.page.on(what, mut cmds, { what => .Page { what } })
+    }
+}
+
+priv fn Screen.layer(mut s: Screen, what: kit.LayerIn, mut cmds: ui.Cmds<In>) {
+    s.layers.on(what, mut cmds)
+    if s.layers.open.len() == 0 { s.over = .None }
+}

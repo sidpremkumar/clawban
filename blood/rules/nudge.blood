@@ -1,0 +1,78 @@
+/// Work that waits too long: whoever hears of the card is reminded of it, and the user of a card that is theirs. Each reminder is
+/// counted on the card's agent, so that a new start of Clawban doesn't begin again.
+namespace rules
+
+const FIRST_NUDGE: base.Span = base.Span { ms: 600_000 }
+const NUDGE_AGAIN: base.Span = base.Span { ms: 7_200_000 }
+/// Older waits get no reminder.
+const TOO_OLD: base.Span = base.Span { ms: 604_800_000 }
+const REMIND_AGAIN: base.Span = base.Span { ms: 86_400_000 }
+
+/// Everything that is due now, however seldom it is called: what was said is counted by its moments.
+priv fn remind_all(mut boards: data.Workspace, settings: data.Settings, now: data.Now, mut out: data.Outcome) {
+    for i in 0..boards.cards.len() {
+        let b: u64 = board_at(boards, boards.cards[i].value.board_id) ?? { continue }
+        if boards.boards[b].value.completed_at.is_some() || (boards.cards[i].value.hands_off ?? false) { continue }
+        nudge(mut boards, b, i, now.seen.at, mut out)
+        if settings.reminders.value.waiting_threads { remind(mut boards, b, i, settings.reminders.value.after_hours.to_i64(), now.seen.at, mut out) }
+    }
+}
+
+/// Less than `within` ago. One in the future isn't: the clock was set back since.
+priv fn is_recent(then: base.Moment, at: base.Moment, within: base.Span) -> bool { then.ms <= at.ms && at.ms < then.plus(within).ms }
+
+/// `.None` while it is too soon, or when that wait had its three.
+priv fn next_time(last: Option<json.Kept<data.Reminder>>, since: base.Moment, at: base.Moment, every: base.Span) -> Option<data.Reminder> {
+    let count: u32 = 0
+    if last is .Some(sent) && sent.value.since == since {
+        if sent.value.count >= NUDGES || is_recent(sent.value.last_at, at, every) { return .None }
+        count = sent.value.count
+    }
+    .Some(data.Reminder { count: count + 1, last_at: at, since })
+}
+
+/// The agent handed its work back or failed, and nothing since brought that to the user.
+priv fn nudge(mut boards: data.Workspace, b: u64, i: u64, at: base.Moment, mut out: data.Outcome) {
+    let card: data.Card = boards.cards[i].value.clone()
+    let Some(kept) = card.agent.clone() else { return }
+    let agent: data.Agent = kept.value.clone()
+    if is_paused(agent) || is_closed(boards.boards[b].value, card.column_id) { return }
+    let failed: bool = agent.status == .Failed && !(agent.settled ?? false)
+    if !failed && !agent.gave_back() { return }
+    let began: Option<base.Moment> = if failed { agent.failed_at } else { agent.last_finished_at }
+    let since: base.Moment = began ?? agent.updated_at ?? { return }
+    if boards.is_old(since) || at.ms < since.plus(FIRST_NUDGE).ms || at.ms > since.plus(HELD_FOR).ms { return }
+    if boards.boards[b].value.inbox.any({ item => (item.value.resolved_at.is_none() || item.value.created_at.ms >= since.ms) && card_of(item.value) == .Some(card.id) }) { return }
+    let .Some(seat) = heard_by(boards, boards.boards[b].value, card, agent) else { return }
+    let .Some(next) = next_time(agent.nudge, since, at, NUDGE_AGAIN) else { return }
+    put(mut kept.value.nudge, .Some(next))
+    boards.cards[i].value.agent = .Some(kept)
+    let again: str = if next.count > 1 { " (reminder ${next.count} of $NUDGES)" } else { "" }
+    let bring: str = if boards.boards[b].value.minion.is_some() { "put it in the user's Inbox (`clawban_tell_mate`), with its questions as options and your pick" } else { "tell the user (`clawban_notify_user`) and ask them with options" }
+    let waited: str = at.since(since).compact()
+    let words: str = if failed {
+        "still waiting on the user$again: its agent failed $waited ago and nothing in the Inbox is about it. Read the agent (`clawban_read_agent`). If the failure is one you can fix (retry, a fresh agent, a clearer brief), fix it; if it's the user's to sort out, $bring"
+    } else {
+        "still waiting on the user$again: its agent finished $waited ago and is idle until someone messages it, and nothing in the Inbox is about it. Read the agent (`clawban_read_agent`). If it ends with a plan, a proposal or questions for the user, $bring. If it stopped partway, saying what it would do next, send it on (`clawban_send_to_agent`). If its work is done, move the card to Done or settle its thread (`clawban_settle_thread`) so it stops waiting"
+    }
+    out.next.push(.Crew(.Tell { board: card.board_id, seat, card: .Some(card.id), text: message_of([card_line(card, words)]), notes: [] }))
+}
+
+/// Not while a coordinator has the card, or the user talks it through or answered elsewhere.
+priv fn remind(mut boards: data.Workspace, b: u64, i: u64, hours: i64, at: base.Moment, mut out: data.Outcome) {
+    let turn: Turn = turn_of(boards, boards.boards[b].value, boards.cards[i].value)
+    if turn.needs != .Some(.Look) { return }
+    let card: data.Card = boards.cards[i].value.clone()
+    let board: data.Board = boards.boards[b].value.clone()
+    let since: base.Moment = turn.since ?? { return }
+    if boards.is_old(since) || at.ms < since.plus(base.Span.hours(std.num.max<i64>(hours, 1))).ms || at.ms > since.plus(TOO_OLD).ms { return }
+    if turn.held_until is .Some(until) && at.ms <= until.ms { return }
+    if board.inbox.any({ item => is_ask(item.value) && card_of(item.value) == .Some(card.id) && (item.value.discussed_at.is_some() || item.value.user_spoke_at.is_some()) }) { return }
+    let .Some(kept) = card.agent.clone() else { return }
+    let .Some(next) = next_time(kept.value.reminder, since, at, REMIND_AGAIN) else { return }
+    reminded(mut boards, i, at)
+    let waited: str = at.since(since).compact()
+    let text: str = base.noted(card.title, 60)
+    if ask_about(board, card.id) is .Some(item) { text.push(" — ${base.noted(item.summary, 90)}") }
+    out.next.push(.Crew(.NotifyUser { board: .Some(card.board_id), card: .Some(card.id), mission: .None, title: if next.count > 1 { "Still waiting on you ($waited)" } else { "Waiting on you for $waited" }, text, action: .None }))
+}

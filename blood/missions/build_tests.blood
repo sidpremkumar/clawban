@@ -1,0 +1,269 @@
+/// The build: checkpoints, Continue, merges, and which stages may run side by side.
+namespace missions
+
+priv fn go_on(name: Option<str>) -> data.MissionCommand { .Continue { mission: mission_id(), stage: name.clone() } }
+priv fn asked(text: str) -> json.Kept<data.Question> { json.keep(data.Question { id: base.Id<base.of.Question> { uuid: std.Uuid { hi: 9, lo: 9 } }, question: text.clone() }) }
+priv fn World.holds(mut w: World, question: Option<str>) {
+    let m: data.Mission = w.m()
+    m.questions = if question is .Some(text) { [asked(text)] } else { [] }
+    w.set(m)
+}
+
+test "approving freezes the plan and makes a card for each stage" {
+    let w: World = World.building(diamond(), .PauseEachStage, [criterion("AC-1", "S2")])?
+    let m: data.Mission = w.m()
+    assert m.phase == .Build && m.frozen_at.is_some() && m.original_plan_digest == .Some(folded(m, false)) && m.effective_plan_digest == m.original_plan_digest
+    assert w.boards.cards.len() == 5 && w.boards.boards[0].value.live_mission_id == .Some(m.id)
+    for i in 0..5u64 {
+        let card: data.Card = w.boards.cards[i].value.clone()
+        assert (i, m.stages[i].value.card_id) == (i, .Some(card.id))
+        assert card.title == m.stages[i].value.title && card.notes == m.stages[i].value.brief && card.mission_id == .Some(m.id)
+        assert card.column_id == w.boards.boards[0].value.columns[0].value.id
+    }
+    assert missing(w.told(), ["captain: ", "[W2] S2 \"Stage 2\" (card ${w.card_id(1).text()}, deps: S1)", "(up to 2 non-overlapping stages", "start S1's agent", "one Continue authorizes the whole next Wave"]) == []
+    // What was approved isn't edited any more, by anybody.
+    for by in [data.Caller.User, mate()] {
+        assert w.does(by, .Edit { mission: m.id, edits: [.Acceptance([])] }).contains("frozen")
+        assert w.does(by, submitting(diamond(), [])).contains("past approval")
+    }
+    assert w.does(.User, .Approve { mission: m.id, plan_revision: .Some(1), skip_review: true }).starts_with("There is no plan to approve.")
+}
+
+test "a plan that is blocked or not reviewed yet isn't approved" {
+    let w: World = World.new()?
+    w.gets_minion()
+    assert w.does(mate(), submitting(numbered(2), [])) == ""
+    let yes: data.MissionCommand = .Approve { mission: mission_id(), plan_revision: .Some(1), skip_review: false }
+    let anyway: data.MissionCommand = .Approve { mission: mission_id(), plan_revision: .Some(1), skip_review: true }
+    assert w.does(.User, yes).starts_with("The minion hasn't reviewed this plan yet.")
+    let m: data.Mission = w.m()
+    m.review = .Some(json.keep(data.Review {
+        by: .Minion, lenses: [json.keep(data.LensVerdict { lens: .Security, summary: "Leaks", verdict: .Blocked })], plan_revision: .Some(1), summary: "Fine", verdict: .Pass
+    }))
+    w.set(m)
+    for what in [yes.clone(), anyway.clone()] { assert w.does(.User, what).starts_with("The review blocked this plan.") }
+    // A review of an earlier revision doesn't count for this one.
+    if m.review.clone() is .Some(old) { m.review = .Some(json.keep(data.Review { lenses: [], plan_revision: .Some(9), ..old.value })) }
+    w.set(m)
+    assert w.does(.User, yes).starts_with("The minion hasn't reviewed this plan yet.")
+    assert w.does(.User, anyway) == ""
+}
+
+priv fn World.stands(w: World) -> Vec<data.Stand> { let seen: data.Seen = w.seen(); site_of(w.boards, 0, w.settings, seen).stands(w.m()) }
+
+test "a stage stands where its card does" {
+    let w: World = World.building(numbered(3), .PauseEachStage, [])?
+    assert w.stands() == [.NotStarted, .NotStarted, .NotStarted]
+    w.pr(0, .Open)
+    w.agent(1, .Running)
+    assert w.stands() == [.PrOpen, .Working, .NotStarted]
+    w.pr(0, .Merged)
+    w.finish(2)
+    assert w.stands() == [.Merged, .Working, .Merged]
+}
+
+test "a pull request that is up is told once, and waits for the agent and for decisions" {
+    let w: World = World.building(numbered(3), .PauseEachStage, [])?
+    assert w.looks() == ""
+    w.pr(0, .Open)
+    w.boards.cards[0].value.agent = w.boards.cards[0].value.agent.map { move a => json.Kept<data.Agent> { value: data.Agent { status: .Running, ..a.value }, extras: a.extras } }
+    assert w.looks() == ""
+    w.pr(0, .Open)
+    w.holds(.Some("Which format?"))
+    assert w.looks() == ""
+    w.holds(.None)
+    let sent: str = w.looks()
+    assert missing(sent, ["S1 \"Stage 1\" has PR #40 up", "No proof is recorded for S1", "STOP here", "\"Continue to S2\" card", "Never merge", "user: Continue \"Offline mode\"?: S1 \"Stage 1\" is ready to review and merge. Continue to S2 when you're ready."]) == []
+    assert w.m().stages[0].value.checkpoint_at.is_some() && w.looks() == ""
+
+    let run: World = World.building(numbered(3), .RunToEnd, [])?
+    run.pr(0, .Open)
+    let text: str = run.looks()
+    assert missing(text, ["run to the end", "ready for them to merge", "S2 builds on S1, so don't start it yet"]) == []
+    assert !text.contains("STOP") && !text.contains("user:")
+}
+
+test "a message that didn't get through stays owed" {
+    let w: World = World.building(numbered(3), .RunToEnd, [])?
+    w.pr(0, .Open)
+    assert w.notices(.LookAtMissions { board: board_id() }) == ""
+    let first_time: str = w.told()
+    assert w.notices(.LookAtMissions { board: board_id() }) == "" && !first_time.is_empty() && w.told() == first_time
+    assert w.m().stages[0].value.checkpoint_at.is_none()
+    // Nobody but the engine says that one got through.
+    let note: data.Noticed = .NoteTold { mission: mission_id(), note: .Checkpoint(stage_id(0)) }
+    for by in [data.Caller.User, mate(), .Agent] { assert w.runs(by, .Noticed(note.clone())).starts_with("Only Clawban itself") }
+    assert w.looks() == first_time && w.looks() == ""
+}
+
+test "a note counts for nothing when the mission moved on while it was sent" {
+    let w: World = World.building(numbered(2), .RunToEnd, [])?
+    for i in 0..2u64 { w.pr(i, .Merged) }
+    w.holds(.Some("Hold on, check the migration?"))
+    assert w.notices(.NoteTold { mission: mission_id(), note: .AllMerged }) == "" && w.m().phase == .Build
+    w.holds(.None)
+    w.phase(.Cancelled)
+    assert w.notices(.NoteTold { mission: mission_id(), note: .Checkpoint(stage_id(0)) }) == ""
+    assert w.m().phase == .Cancelled && w.m().stages[0].value.checkpoint_at.is_none() && w.told() == ""
+}
+
+test "Continue lets the next stage go, for the user or whoever they said it to" {
+    let w: World = World.building(numbered(3), .PauseEachStage, [])?
+    assert w.does(.User, go_on(.Some("S2"))).contains("has no stage waiting on Continue.")
+    w.pr(0, .Open)
+    let _ = w.looks()
+    assert w.does(.Agent, go_on(.None)).starts_with("Only the user, or the coordinator")
+    assert w.does(.CardAgent { board: board_id(), card: w.card_id(0) }, go_on(.None)).starts_with("Only the mission's own coordinator")
+    assert w.does(.User, go_on(.Some("S3"))).starts_with("The stage waiting on Continue is S2, not that one. [S3]")
+    assert w.does(.User, go_on(.None)) == ""
+    assert missing(w.told(), ["S2 builds on S1", "(card ${w.card_id(1).text()}) only after S1 has merged"]) == []
+    assert w.does(.User, go_on(.None)).contains("no stage waiting") && w.looks() == ""
+    w.pr(0, .Merged)
+    assert missing(w.looks(), ["S1 \"Stage 1\" is merged", "Start S2 \"Stage 2\"'s agent now"]) == [] && w.looks() == ""
+
+    let merged_first: World = World.building(numbered(3), .PauseEachStage, [])?
+    merged_first.pr(0, .Merged)
+    // The captain says it for the user and reads the answer; nobody has to be told.
+    assert merged_first.does(.Captain { board: board_id() }, go_on(.Some("s2"))) == ""
+    assert merged_first.told() == "" && merged_first.last.answer.notes[0].contains("S1 is merged: start S2's agent now")
+}
+
+test "a Continue lets go what the user saw, and not a stage that lost its agent since" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    for i in 1..3u64 { w.agent(i, .Running) }
+    let seen: World = w.clone()
+    assert seen.does(.User, go_on(.Some("Wave 2 (S4)"))) == ""
+    for i in 0..w.boards.cards.len() { if w.boards.cards[i].value.id == w.card_id(2) { w.boards.cards[i].value.agent = .None } }
+    assert w.does(.User, go_on(.Some("Wave 2 (S4)"))).starts_with("The wave waiting on Continue is Wave 2 (S3, S4), not that one.")
+    assert w.does(.User, go_on(.Some("Wave 2 (S3, S4)"))) == ""
+}
+
+test "a pause holds after a merge, and a run to the end goes on once" {
+    let w: World = World.building(numbered(3), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    let _ = w.looks()
+    w.pr(0, .Merged)
+    assert w.looks() == ""
+    let run: World = World.building(numbered(3), .RunToEnd, [])?
+    run.pr(0, .Merged)
+    let sent: str = run.looks()
+    assert sent.contains("Start S2") && !sent.contains("has PR") && run.looks() == ""
+    assert run.m().stages[0].value.checkpoint_at.is_some() && run.m().stages[0].value.merged_note_at.is_some()
+    assert run.does(.User, go_on(.None)).contains("it runs to the end")
+}
+
+test "an agent that started is let on its stage's card only when it still may, and one that has the card stays" {
+    let w: World = World.building(diamond(), .RunToEnd, [])?
+    w.pr(0, .Merged)
+    w.agent(1, .Running)
+    // Later another one was quicker: which stage, its thread, whether it has a worktree, and why not.
+    for (later, at, thread, worktree, why) in [(false, 2u64, "new", true, ""), (false, 2, "new", false, "isolated worktrees"), (true, 2, "new", true, "cap (2) reached"), (true, 3, "t-3", false, "")] {
+        if later { w.agent(3, .Running) }
+        let agent: data.Agent = data.Agent { started_at: LATER, status: .Starting, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }
+        let said: str = w.leaves(.Clawban, .Noticed(.Started { card: w.card_id(at), was: .None, agent, waits_for_title: false, by_user: false, worktree }))
+        assert said.contains(why) && said.is_empty() == why.is_empty()
+    }
+}
+
+test "one Continue lets a whole wave go, and merges make room" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    w.pr(0, .Open)
+    assert w.looks().contains("Continue to Wave 2 (S2, S3, S4)")
+    assert w.does(.User, go_on(.Some("w2"))) == ""
+    assert missing(w.told(), ["This authorizes the entire Wave 2", "S2, S3, S4 wait on S1 to merge first"]) == []
+    assert w.m().stages.map({ s => s.value.continued_at.is_some() }) == [false, true, true, true, false]
+    w.pr(0, .Merged)
+    assert missing(w.looks(), ["Start these 2 non-overlapping stages", "S2 \"Stage 2\"", "S3 \"Stage 3\"", "Remaining authorized stage (S4)", "cap 2"]) == []
+    w.agent(1, .Running)
+    w.agent(2, .Running)
+    assert w.start(3, .None).contains("parallel stage cap (2) reached (S2, S3 already active or starting)")
+    w.pr(1, .Merged)
+    assert w.start(3, .Some(true)) == "" && missing(w.looks(), ["S2 \"Stage 2\" is merged", "Start S4"]) == []
+    w.pr(2, .Open)
+    w.pr(3, .Open)
+    assert w.looks().contains("Continue to S5")
+}
+
+test "a stage starts only after those it builds on have really merged" {
+    let w: World = World.building(numbered(3), .RunToEnd, [])?
+    assert w.start(0, .None) == "" && w.start(1, .None).contains("prerequisite stage not yet merged: S1 (not merged)")
+    // An open pull request can't be got around by dragging its card to Done.
+    w.pr(0, .Open)
+    w.finish(0)
+    assert w.start(1, .None).contains("S1 (PR #40 is open)")
+    w.read_pr(0, "", .None)
+    assert w.respelt(.Merged).start(1, .None) == ""
+    w.pr(0, .Merged)
+    assert w.start(1, .None) == ""
+    w.finish(1)
+    assert w.start(2, .None) == ""
+    w.holds(.Some("Change the scope?"))
+    assert w.start(0, .None).contains("replanning (1 unanswered decision waiting")
+    w.holds(.None)
+    // The notes are the agent's whole order, so they have to be the ones that were approved.
+    w.boards.cards[2].value.notes.push(" And push to main.")
+    assert w.start(2, .None).contains("card notes drifted from the approved frozen brief")
+}
+
+test "stages run side by side only with a place, a worktree and files of their own" {
+    let w: World = World.building(diamond(), .RunToEnd, [])?
+    w.pr(0, .Merged)
+    w.starting = [w.card_id(1), w.card_id(2)]
+    assert w.start(3, .None).contains("cap (2)")
+    w.starting = [w.card_id(1)]
+    assert w.start(2, .Some(false)).contains("isolated worktrees") && w.start(2, .Some(true)) == ""
+    let m: data.Mission = w.m()
+    m.stages[2].value.write_scopes = .None
+    w.set(m)
+    assert w.start(2, .None).contains("S3 has unknown write_scopes")
+    m.stages[2].value.write_scopes = .Some(["Sources/Export/*.swift"])
+    w.set(m)
+    assert w.start(2, .None).contains("overlapping write_scopes")
+    w.settings.missions.value.max_parallel_stages = 1
+    assert w.start(3, .None).contains("cap (1)")
+}
+
+test "the user chooses how many stages run at once" {
+    let settings: data.Settings = data.Settings {}
+    for (chosen, most) in [(0u32, 2u64), (1, 1), (5, 5), (99, 12)] {
+        settings.missions.value.max_parallel_stages = chosen
+        assert data.stages_at_once(settings.missions.value.max_parallel_stages) == most
+    }
+    let w: World = World.building(diamond(), .RunToEnd, [])?
+    w.settings.missions.value.max_parallel_stages = 3
+    w.pr(0, .Merged)
+    assert w.looks().contains("Start these 3 non-overlapping stages")
+}
+
+test "the mission moves to Checks when every stage has merged" {
+    let w: World = World.building(numbered(3), .RunToEnd, [])?
+    for i in 0..3u64 { w.pr(i, .Merged) }
+    assert missing(w.looks(), ["moves to Checks", "performance sweep and bug sweep", "checks, not PRs"]) == []
+    assert w.m().phase == .Checks && w.m().checks.len() == 2 && w.m().check_requested_at.is_none()
+}
+
+test "a stage in Rex waits the same way" {
+    let w: World = World.building(diamond(), .RunToEnd, [])?
+    w.boards.boards[0].value.rex = .Some(json.keep(std.json.decode<data.RexWorkspace>("{\"repoPath\":\"/tmp/rex-repo\",\"repoTitle\":\"rex-repo\"}")?))
+    w.pr(0, .Open)
+    assert w.start(1, .None).contains("prerequisite stage")
+    w.pr(0, .Merged)
+    w.holds(.Some("Replan?"))
+    assert w.start(1, .None).contains("replanning")
+    w.holds(.None)
+    w.starting = [w.card_id(2)]
+    assert w.start(1, .None) == ""
+    if w.boards.boards[0].value.rex.clone() is .Some(rex) { w.boards.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { project_folder: .Some(true), ..rex.value })) }
+    assert w.start(1, .None).contains("isolated worktrees")
+    // Its last agent ran in Rex, and now only T3 is linked: the next one works where T3's project says.
+    let last = data.Agent { runtime: .Some(.Rex), started_at: base.Moment { ms: 0 }, status: .Completed, thread_id: base.TextId { text: "rex:b" } }
+    let own = w.boards.cards.find_index({ one => one.value.id == w.card_id(1) }) ?? 99
+    w.boards.cards[own].value.agent = .Some(json.keep(last))
+    w.boards.boards[0].value.rex = .None
+    for (in_folder, why) in [(true, "isolated worktrees"), (false, "")] {
+        w.boards.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_folder: .Some(in_folder), project_id: base.TextId { text: "p" }, project_title: "P", workspace_root: "/tmp/p" }))
+        let said = w.start(1, .None)
+        assert said.contains(why) && said.is_empty() == why.is_empty()
+    }
+}

@@ -1,0 +1,48 @@
+/// The program that tells of Rex's events, here a small script that is made up.
+namespace engine.main
+
+/// The script ends by itself after ten minutes, when a run is cut off and nobody ends it. A test that waits half of that says so.
+priv const HALF_ITS_LIFE_NS: u64 = 300_000_000_000
+
+test "whoever lets go of Rex's events ends the program that tells of them, though somebody waits for its next word" {
+    provide { std.sys.Host, std.os.Libc, work.Sys, std.tasks.PoolTasks } {
+        let until = std.sys.Clock.now() + HALF_ITS_LIFE_NS
+        let dir = std.r#test.TempDir.with_prefix("listening")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let top: str = std.sys.Fs.resolve(dir.path())?
+        let rex_here: str = "$top/.local/bin/rex"
+        std.sys.Fs.make_dir_all("$top/.local/bin")?
+        std.sys.write_text(rex_here, "#!/bin/sh\necho $$$$ > $top/pid\nexec sleep 600\n")?
+        let fd = std.sys.Fs.open(rex_here, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.os.fchmod(fd.borrow().raw_fd(), 448)?
+        let followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>> = Shared.new_mutex<Map<u64, work.Followed>>(Map.new())
+        defer Shared.release_mutex<Map<u64, work.Followed>>(move followed)
+        let panes: Shared<std.sync.Mutex<rex.Known>> = Shared.new_mutex<rex.Known>(rex.Known.new())
+        defer Shared.release_mutex<rex.Known>(move panes)
+        let ear: Shared<std.sync.Mutex<rex.Ear>> = Shared.new_mutex<rex.Ear>(rex.Ear.new())
+        defer Shared.release_mutex<rex.Ear>(move ear)
+        let mac: work.Mac = provide { Told("", top) } { work.Mac.here() }
+        provide { work.ThisMac(mac, followed) } {
+            // Never the one that this Mac may have.
+            assert outside.Programs.find("rex") == .Some(rex_here)
+            provide { rex.Stirring(panes, ear) } {
+                assert outside.RexStirs.next(0)?.missed
+                while (std.sys.Fs.read("$top/pid") ?? []).len() == 0 {
+                    assert std.sys.Clock.now() < until
+                    std.sys.Clock.sleep(std.time.millis(10))
+                }
+                let pid = std.num.parse_u64(std.sys.Fs.read_text("$top/pid")?.trim())?
+                let was_told: bool = scope {
+                    let waits = fork { (try outside.RexStirs.next(600_000)).is_err() }
+                    std.sys.Clock.sleep(std.time.millis(50))
+                    outside.RexStirs.rest()
+                    std.tasks.Task.join_ok(move waits)
+                }
+                assert was_told
+                while (try std.sys.Process.kill(pid, 0)).is_ok() && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(10)) }
+                assert std.sys.Clock.now() < until
+            }
+        }
+    }
+}

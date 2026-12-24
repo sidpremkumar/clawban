@@ -1,0 +1,157 @@
+/// What stands over the board about its services.
+namespace mac
+
+priv fn stand(service: data.Service, state: data.ServiceState, says: str = "") -> data.ServiceRow { data.ServiceRow { service, state, says: says.clone() } }
+priv fn said(row: data.BoardRow, uses: Uses, rows: Vec<data.ServiceRow>, is_away: bool = false) -> Vec<str> {
+    [if b.button == "" { b.says.clone() } else { "${b.says} [${b.button}]" } for b in banners_for(row, uses, data.Connections { rows: rows.clone(), offers_rex: true }, is_away)]
+}
+
+test "a banner says what keeps a board from Linear, and which of its apps for agents doesn't answer" {
+    let plain = data.BoardRow { id: number(1), name: "Pier", symbol: "tray" }
+    let linear = data.BoardRow { linear: true, ..plain.clone() }
+    let failed = data.BoardRow { trouble: .Some("no answer"), ..linear.clone() }
+    let (t3, both) = (Uses { t3: true }, Uses { t3: true, rex: true })
+    let connect = "Connect Linear in Settings (⌘,) to sync this board."
+    let bad: Vec<data.ServiceRow> = [stand(.T3, .Unreadable, "T3 isn't running"), stand(.Rex, .NeedsSetup, "Rex server not running.")]
+    let cases: Vec<(data.BoardRow, Uses, Vec<data.ServiceRow>, Vec<str>)> = [
+        (plain.clone(), Uses {}, [stand(.Linear, .Off), bad[0].clone(), bad[1].clone()], [])
+        (linear.clone(), Uses {}, [stand(.Linear, .Off)], [connect.clone()]), (failed.clone(), Uses {}, [stand(.Linear, .NeedsSetup)], [connect.clone()])
+        (linear.clone(), Uses {}, [stand(.Linear, .Unchecked)], []), (linear.clone(), Uses {}, [], [])
+        (failed.clone(), Uses {}, [stand(.Linear, .Works)], ["Linear sync failed: no answer"])
+        (data.BoardRow { trouble: .Some("Linear refused the key."), ..linear.clone() }, Uses {}, [], ["Linear refused the key."])
+        (plain.clone(), t3, bad.clone(), ["T3 Code: T3 isn't running"]), (plain.clone(), both, bad.clone(), ["Rex: Rex server not running. [Start Rex]"])
+        (plain.clone(), both, [bad[0].clone(), stand(.Rex, .Works)], ["T3 Code: T3 isn't running"]), (plain.clone(), t3, [stand(.T3, .Unchecked)], [])
+        (plain.clone(), both, [stand(.Rex, .NeedsSetup, "Rex.app isn't connected. Enable Remote Control.")], ["Rex: Rex.app isn't connected. Enable Remote Control. [Enable Remote Control]"])
+        (plain.clone(), both, [stand(.Rex, .NeedsSetup, "Install Rex.")], ["Rex: Install Rex."])
+    ]
+    for (row, uses, rows, want) in cases { assert said(row, uses, rows) == want }
+}
+
+test "Rex is offered on the first board alone, until the user waves it away for good" {
+    let r = rig()
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Chores", symbol: "house" }, data.BoardRow { id: number(2), name: "Pier", symbol: "tray" }] }))
+    r.came(.Page { it: data.Held { read: .Connections, revision: 1, page: .Connections(data.Connections { rows: [stand(.Rex, .Off)], offers_rex: true }) } })
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(1), name: "Chores", sort_order: json.Order {} }
+    let page: Came = .Page { it: data.Held { read: .Board(number(1)), revision: 1, page: .Board(data.BoardPage { board }) } }
+    // Not before the board's own page says that nothing runs its agents.
+    assert r.a.window.reads.contains(.Connections) && !r.says("Rex detected on this Mac")
+    r.came(page.clone())
+    assert r.says("Rex detected on this Mac")
+    r.hear(.Banner { does: .EnableRex })
+    assert r.says("Your settings aren't read yet.")
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert !r.says("Rex detected on this Mac")
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.came(page.clone())
+    assert r.says("Rex detected on this Mac")
+    r.hear(.Banner { does: .Dismiss })
+    let next = Window.new()
+    next.restore(r.a.window.left)
+    assert !r.says("Rex detected on this Mac") && next.left.value.dismissed.value.rex_banner
+}
+
+fn older_page(n: u64, page: data.BeforePage) -> Came { .Page { it: data.Held { read: .Before, revision: n, page: .Own(.Before(page.clone())) } } }
+
+test "one line says what waits from the older Clawban, wherever the window is, and closing it only closes it" {
+    let r = rig()
+    let mission: base.Id<base.of.Mission> = base.Id.parse<base.of.Mission>("00000000-0000-4000-8000-000000000007") ?? return
+    let rows: Vec<data.BeforeRow> = [.Letter { id: "l1", to: "the captain", text: "Paint it", since: base.Moment { ms: 0 } }, .Mission { mission, title: "Dredge", board: "Pier" }, .Linear { cards: 1, missions: 1 }]
+    r.came(older_page(1, data.BeforePage { rows: rows.clone() }))
+    let words = "From before, 1 message, 1 mission, 2 changes for Linear wait for you in Settings"
+    assert r.a.window.reads.contains(.Before) && r.says(words)
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.says(words)
+    r.hear(.Banner { does: .CloseOlder })
+    let asked: Vec<data.Command> = [command.clone() for one in r.a.window.orders if one is .Act { command, .. }]
+    assert asked.contains(.Crew(.FromBefore(.Close)))
+    for page in [data.BeforePage { rows: rows.clone(), is_closed: true }, data.BeforePage {}] {
+        r.came(older_page(r.a.window.count + 2, page))
+        assert !r.says("From before, ")
+    }
+    assert older_line(data.BeforePage { rows: [rows[0].clone()] }) is .Some(b) && b.says.contains("1 message waits for you")
+}
+
+test "a quiet engine is said over every board until the user starts it normally, and what they send meanwhile comes back" {
+    let r = rig()
+    let why = "It ended three times in a row, so it is quiet now."
+    r.came(.Quiet { why: why.clone() })
+    r.came(.Joined)
+    r.page(boards(2))
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert r.says(why)
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.says(why) && !r.a.window.orders.contains(.StartNormally)
+    r.press("Start Normally")
+    assert r.a.window.orders.contains(.StartNormally) && !r.says(why)
+    // It couldn't be ended, so the line is there again.
+    r.came(.Quiet { why: why.clone() })
+    assert r.says(why)
+    r.came(.Quiet { why: "" })
+    assert !r.says("Start Normally")
+}
+
+test "the line's button leads to what waits in Settings, and the user's word there goes to the engine" {
+    let r = rig()
+    r.page(boards(1))
+    r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    let copy = data.OlderCopy { path: "/tmp/made-up/before", bytes: 1_250_000, at: base.Moment { ms: 0 } }
+    let page = data.BeforePage { copy: .Some(copy.clone()), rows: [.Letter { id: "l1", to: "captain of Pier", text: "Paint it", since: base.Moment { ms: 0 } }] }
+    r.came(older_page(1, page))
+    let (title, words) = ("From Before", "For the captain of Pier")
+    // By itself Settings opens elsewhere.
+    r.hear(.Do { it: .Settings })
+    assert r.says("Close Settings") && !r.says(words)
+    r.press("Close Settings")
+    for _ in 0..2 {
+        assert !r.says("Close Settings") && !r.says(title)
+        r.press("Look…")
+        for one in ["Close Settings", title.clone(), words.clone(), "Paint it", "/tmp/made-up/before"] { assert r.says(one) }
+        assert !r.says("isn't in this version yet")
+        r.press("Close Settings")
+    }
+    r.press("Look…")
+    let _ = r.commands()
+    r.press("Send Now")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.FromBefore(.Send("l1")))]
+    // What the engine says of it next is there without opening Settings again.
+    r.came(older_page(2, data.BeforePage { copy: .Some(copy) }))
+    assert r.says(title) && !r.says(words) && !r.says("wait for you in Settings")
+    r.came(older_page(3, data.BeforePage {}))
+    assert !r.says(title) && r.says("Close Settings")
+}
+
+priv fn trouble(at: i64, text: str) -> data.Trouble { data.Trouble { since: base.Moment { ms: at }, text: text.clone() } }
+priv fn health(revision: u64, all: Vec<data.Trouble>) -> Came { .Page { it: data.Held { read: .Health, revision, page: .Health(all.clone()) } } }
+
+test "what is wrong with the engine is said over every board, the latest first, until the user puts it away or it is over" {
+    let r = rig()
+    let (full, mail) = ("Your last change isn't saved. The disk is full.", "A message didn't reach the captain of Pier: no answer.")
+    r.page(boards(2))
+    r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    r.came(health(1, []))
+    assert r.a.window.reads.contains(.Health) && r.a.window.trouble_line() is .None
+    r.came(health(2, [trouble(5, full)]))
+    for place in [sidebar.On.Board(number(2)), .Bridge] {
+        r.hear(.Side { what: .Go(place) })
+        assert r.says(full) && !r.says("Show All")
+    }
+    r.came(health(3, [trouble(5, full), trouble(9, mail), trouble(7, "The disk is slow.")]))
+    assert r.says(mail) && !r.says(full)
+    r.press("Show All 3…")
+    for one in ["Close Settings", full.clone(), mail.clone(), "The disk is slow."] { assert r.says(one) }
+    // What comes while Settings is open is there, too, and what is over isn't.
+    r.came(health(4, [trouble(9, mail)]))
+    assert !r.says(full) && r.says(mail)
+    r.press("Close Settings")
+    r.hear(.Banner { does: .CloseTroubles })
+    assert !r.says(mail)
+    // Settings still has it, and the same at another time is new.
+    r.hear(.Banner { does: .OpenTroubles })
+    assert r.says(mail)
+    r.press("Close Settings")
+    r.came(health(5, [trouble(9, mail), trouble(11, mail)]))
+    assert r.says(mail) && !r.says("Show All")
+    // A quiet engine has one line.
+    r.came(.Quiet { why: "So it is quiet now." })
+    assert r.says("So it is quiet now.") && !r.says(mail)
+}

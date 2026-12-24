@@ -1,0 +1,394 @@
+/// The state of a box a message is written in. AppKit has the text people edit (`shell/native/composer.m`); this has what it
+/// was last told to be, answers its keys and says in `orders` what to do to it. None of it calls the system.
+namespace kit.composer
+
+/// What stands for a pill in the box's text: one character, as the caret sees it.
+pub const PILL: str = "\u{fffc}"
+
+/// What someone did in the box.
+@derive(Eq, Show)
+pub enum Heard {
+    /// The box as it is now, after edit number `edit`. `links` are its pills' Markdown in order, and `height` that of the text.
+    Text { edit: u64, text: str, links: Vec<str>, from: u64, to: u64, height: f32 }
+    Return
+    /// ⌘Return, once however long it is held. In a `plain` box it is the only way to send.
+    Submit
+    Steer
+    NewLine
+    Paste { text: str }
+    /// A picture was pasted. `PastePicture` follows, for some a second or two later.
+    PictureComing
+    /// It is now a PNG file only this user can read. Without a path it couldn't be written.
+    PastePicture { path: str }
+    /// Files were pasted or dropped. What each path leads to nobody has looked at yet.
+    Files { paths: Vec<str> }
+    /// Something was dropped that its app writes now, such as a mail or a photo. `Written` with the same `drop` follows, minutes later perhaps.
+    Promised { drop: u64 }
+    /// The files of that drop, which are this app's to remove. None: the app didn't write them.
+    Written { drop: u64, paths: Vec<str> }
+    /// Files are over it, or not any more.
+    Over { is: bool }
+    Up
+    Down
+    Tab
+    Escape
+    Focus
+    Blur
+}
+
+/// Something to do to the box.
+@derive(Eq)
+pub enum Order {
+    /// Its name for a screen reader, what it says while empty, its size and its colours.
+    Dress { label: str, hint: str, points: f32, colors: [kit.Srgb; 5] }
+    /// `from..to` becomes `parts` in one step to undo, or, when `fresh`, with nothing left to undo. The caret goes to `caret`.
+    Edit { edit: u64, from: u64, to: u64, parts: Vec<Part>, caret: u64, fresh: bool }
+    /// Where each look begins and ends and which it is, by threes.
+    Looks { parts: Vec<u32> }
+    /// Whether a list over the box, such as the cards after "@", takes the arrows and Tab.
+    List { open: bool }
+    Focus
+    /// The box is gone from the screen for good.
+    Close
+    /// Removes a pasted picture's file.
+    Forget { path: str }
+}
+
+/// Keys that a list over the box takes before the box does.
+@derive(Copy, Eq, Show)
+pub enum ListKey { Up, Down, Tab, Escape, Submit }
+
+/// What is left for the app to do.
+@derive(Copy, Eq, Show)
+pub enum Want {
+    Send
+    /// Send into the turn that runs, rather than after it.
+    Steer
+    List { key: ListKey }
+    /// The text or the caret moved: the list after "@" may have to open or close.
+    Look
+    /// A picture was pasted: the last of `pictures`.
+    Picture
+    /// One was pasted and couldn't be kept.
+    NoPicture
+}
+
+/// A file that is being copied for the message. `id` is the screen's own number for it.
+@derive(Eq, Show)
+pub struct Copying { pub id: u64, pub name: str }
+
+pub struct Draft {
+    /// What a screen reader calls the box.
+    pub name: str = "Message"
+    /// Only text: Return starts a line, ⌘Return sends where that means something, nothing becomes a pill, and no picture is taken. For instructions and other long settings.
+    pub plain: bool = false
+    /// The box's own text, with `PILL` for each of `links`.
+    pub text: str = ""
+    pub links: Vec<str> = []
+    /// What goes with the message: the files of the pictures that were pasted, and the copies of attached files. They go with
+    /// `drop_picture` and `close`.
+    pub pictures: Vec<str> = []
+    /// How many more were pasted and are still being made into files.
+    pub coming: u64 = 0
+    /// Attached files that aren't there yet.
+    pub copying: Vec<Copying> = []
+    /// What other apps write now: each drop, and the one of `copying` that it stands as.
+    drops: Vec<(u64, u64)> = []
+    /// What Return asked for meanwhile. It is done once they are all here, and not at all when one can't be kept.
+    pub waiting: Option<Want> = .None
+    pub from: u64 = 0
+    pub to: u64 = 0
+    pub focused: bool = false
+    pub list_open: bool = false
+    /// Files are being dragged over it.
+    pub dropping: bool = false
+    pub height: f32 = 0.0
+    edits: u64 = 0
+    orders: Vec<Order> = []
+}
+
+pub fn Draft.new(markdown: str) -> Draft {
+    let d = Draft {}
+    d.set(markdown)
+    d
+}
+
+/// A box for long text that isn't a message.
+pub fn Draft.plain(name: str, text: str) -> Draft {
+    let d = Draft { name: name.clone(), plain: true }
+    d.set(text)
+    d
+}
+
+priv fn Draft.parted(d: Draft, text: str) -> Vec<Part> { if d.plain && text != "" { [Part { text: cleaned(text) }] } else { parts(text) } }
+
+/// What to do to the box since the last time this was asked.
+pub fn Draft.take_orders(mut d: Draft) -> Vec<Order> { std.mem.replace(mut d.orders, []) }
+
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.trim_view().is_empty() && d.pictures.is_empty() && d.is_ready() }
+
+/// Nothing that goes with the message is still on its way.
+pub fn Draft.is_ready(d: Draft) -> bool { d.coming == 0 && d.copying.is_empty() }
+
+/// The copy of file `id` is at `path`, or there is none. Send or steer, if Return waited for it. A file that was taken out meanwhile
+/// isn't in `copying` any more, so ask that first.
+pub fn Draft.copied(mut d: Draft, id: u64, path: Option<str>) -> Option<Want> {
+    d.copying.retain { one => one.id != id }
+    if path is .Some(at) { d.pictures.push(at.clone()) } else { d.waiting = .None }
+    d.waited()
+}
+
+/// What Return asked for, once all is there.
+priv fn Draft.waited(mut d: Draft) -> Option<Want> { if d.is_ready() { std.mem.replace(mut d.waiting, .None) } else { .None } }
+
+/// Send or steer: now, or once the pictures and files are here, and then `hear` answers with it. For a press of the button too, which may
+/// come right behind a paste, before a frame has turned it off.
+pub fn Draft.go(mut d: Draft, want: Want, sendable: bool) -> Option<Want> {
+    if !sendable { return .None }
+    if d.is_ready() { return .Some(want) }
+    d.waiting = .Some(want)
+    .None
+}
+
+priv fn pills_before(text: str, end: u64) -> u64 {
+    let n: u64 = 0
+    let at: u64 = 0
+    loop {
+        at = std.text.find_sub_in(text, at, end, PILL) ?? break
+        n += 1
+        at += PILL.len()
+    }
+    n
+}
+
+priv fn Draft.markdown_to(d: Draft, end: u64) -> str {
+    let out = ""
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < end {
+        let pill = std.text.find_sub_in(d.text, at, end, PILL) ?? end
+        out.push(d.text[at..pill])
+        if pill == end { break }
+        if n < d.links.len() { out.push(d.links[n]) }
+        n += 1
+        at = pill + PILL.len()
+    }
+    out
+}
+
+/// What the agent receives.
+pub fn Draft.markdown(d: Draft) -> str { d.markdown_to(d.text.len()) }
+
+/// Where the caret is in `markdown`.
+pub fn Draft.caret(d: Draft) -> u64 { d.markdown_to(d.to).len() }
+
+/// Puts the caret at a place in `markdown`; inside a link that is after its pill.
+pub fn Draft.set_caret(mut d: Draft, place: u64) {
+    let at: u64 = 0
+    let left = place
+    let n: u64 = 0
+    while at < d.text.len() && left > 0 {
+        let pill = std.text.find_sub_in(d.text, at, d.text.len(), PILL) ?? d.text.len()
+        if left <= pill - at || pill == d.text.len() {
+            at = d.text.floor_char_boundary(std.num.min(at + left, d.text.len()))
+            break
+        }
+        let link = if n < d.links.len() { d.links[n].len() } else { 0 }
+        left = left - (pill - at) - std.num.min(link, left - (pill - at))
+        n += 1
+        at = pill + PILL.len()
+    }
+    d.edit(at, at, [], at, false)
+}
+
+/// Puts other text in the box, with the caret at its end. What was undone before stays undone. A Return that still waits for a
+/// picture was about the old text, so it is dropped.
+pub fn Draft.set(mut d: Draft, markdown: str) {
+    d.waiting = .None
+    let end = d.text.len()
+    d.edit(0, end, d.parted(markdown), std.u64.MAX, true)
+}
+
+/// Puts Markdown in the place of what is selected, with its links as pills: a mention, a quote, or what was pasted.
+pub fn Draft.insert(mut d: Draft, markdown: str) {
+    let (from, to) = (d.from, d.to)
+    d.edit(from, to, d.parted(markdown), std.u64.MAX, false)
+}
+
+/// Puts a mention in the place of the last `typed` bytes before the caret, such as "@pla".
+pub fn Draft.complete(mut d: Draft, typed: u64, markdown: str) {
+    let to = d.to
+    d.edit(to - std.num.min(typed, to), to, parts(markdown), std.u64.MAX, false)
+}
+
+pub fn Draft.focus(mut d: Draft) { d.orders.push(.Focus) }
+
+/// How the box looks and what it is called. For when it is first shown, and again when the theme, the zoom or the hint changes.
+pub fn Draft.dress(mut d: Draft, hint: str, t: kit.Theme) {
+    d.orders.push(.Dress {
+        label: d.name.clone(), hint: hint.clone(), points: t.scaled(kit.TextRole.Body.points(t.device))
+        colors: [t.shade(.Text), t.shade(.TextFaint), t.shade(.Accent), t.shade(.Hairline), t.shade(.CodeBackground)]
+    })
+    // The letters that are there already take the new colours and size with their looks.
+    d.look()
+}
+
+pub fn Draft.close(mut d: Draft) {
+    for path in d.take_pictures() { d.forget(path) }
+    d.leave()
+}
+
+/// The box goes and the draft stays: its window closes, or another draft takes its slot. Nothing is sent any more, and a picture
+/// that is still coming is lost, as is what another app still writes for it. A new box gets the draft back with `dress` and `set(markdown())`. With a slot of its own for each
+/// chat none of this is needed when the user changes to another one: what was asked for in a box stays with that box.
+pub fn Draft.leave(mut d: Draft) {
+    d.coming = 0
+    for one in std.mem.replace(mut d.drops, []) { d.copying.retain { file => file.id != one.1 } }
+    d.waiting = .None
+    d.orders.push(.Close)
+}
+
+/// Takes one of `pictures` off the draft.
+pub fn Draft.drop_picture(mut d: Draft, at: u64) { if d.pictures.try_remove(at) is .Some(path) { d.forget(path) } }
+
+/// Hands over `pictures` to be sent. Their files stay until `forget`, or a day after a crash.
+pub fn Draft.take_pictures(mut d: Draft) -> Vec<str> { std.mem.replace(mut d.pictures, []) }
+
+pub fn Draft.forget(mut d: Draft, path: str) { d.orders.push(.Forget { path: path.clone() }) }
+
+pub fn Draft.open_list(mut d: Draft, open: bool) {
+    if d.list_open == open { return }
+    d.list_open = open
+    d.orders.push(.List { open })
+}
+
+/// Does an edit here at once, so that the app sees it, and orders the box to do the same. `caret` past the end is behind what
+/// came in.
+fn Draft.edit(mut d: Draft, from: u64, to: u64, move parts: Vec<Part>, caret: u64, fresh: bool) {
+    let text = ""
+    let links: Vec<str> = []
+    for p in parts {
+        text.push(if p.link.is_empty() { p.text } else { PILL })
+        if !p.link.is_empty() { links.push(p.link.clone()) }
+    }
+    let first = pills_before(d.text, from)
+    let last = pills_before(d.text, to)
+    let all: Vec<str> = []
+    for i in 0..std.num.min(first, d.links.len()) { all.push(d.links[i].clone()) }
+    for link in move links { all.push(move link) }
+    for i in last..std.num.max(last, d.links.len()) { all.push(d.links[i].clone()) }
+    d.links = move all
+    let changed = from < to || !text.is_empty()
+    let at = if caret == std.u64.MAX { from + text.len() } else { caret }
+    d.text = "${d.text[..from]}${text}${d.text[to..]}"
+    d.from = at
+    d.to = at
+    d.edits += 1
+    d.orders.push(.Edit { edit: d.edits, from, to, parts: move parts, caret: at, fresh })
+    if changed { d.look() }
+}
+
+priv fn Draft.look(mut d: Draft) {
+    let out: Vec<u32> = []
+    if d.plain {
+        d.orders.push(.Looks { parts: move out })
+        return
+    }
+    for b in code_blocks(d.text) { for n in [b.from.to_u32(), b.to.to_u32(), BLOCK_BOX] { out.push(n) } }
+    for l in looks(d.text) { for n in [l.from.to_u32(), l.to.to_u32(), std.arena.Ordinal.index(l.look).to_u32()] { out.push(n) } }
+    d.orders.push(.Looks { parts: move out })
+}
+
+/// The box round a whole code block, after the numbers of `Look`.
+priv const BLOCK_BOX: u32 = 4
+
+/// Starts a line, going on with a list or into a code block.
+pub fn Draft.new_line(mut d: Draft) {
+    if d.plain { return d.insert("\n") }
+    let (from, to) = (d.from, d.to)
+    let n = if from == to { kit.composer.new_line(d.text, to) } else { NewLine { from, to, text: "\n", caret: from + 1 } }
+    let caret = n.caret
+    let (a, b) = (n.from, n.to)
+    d.edit(a, b, [Part { text: n.text.clone() }], caret, false)
+}
+
+/// Answers what was done in the box. `sendable` is whether there is somebody to send to and something to send.
+pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Want> {
+    match move heard {
+        .Text { edit, text, links, from, to, height } => {
+            // Told before it did the last edit: what it says next is newer.
+            if edit < d.edits { return .None }
+            d.height = height
+            let changed = text != d.text
+            if !changed && d.from == from && d.to == to { return .None }
+            d.text = move text
+            d.links = move links
+            d.from = from
+            d.to = to
+            if changed { d.look() }
+            .Some(.Look)
+        }
+        .Submit if d.plain => d.go(.Send, sendable)
+        .Return if d.plain => {
+            d.new_line()
+            .Some(.Look)
+        }
+        .Return | .Submit => if d.list_open { .Some(.List { key: .Submit }) } else { d.go(.Send, sendable) }
+        .Steer => d.go(.Steer, sendable)
+        .PictureComing => {
+            // Its file is thrown away when it comes, as there is none to wait for.
+            if !d.plain { d.coming += 1 }
+            .None
+        }
+        .NewLine => {
+            d.new_line()
+            .Some(.Look)
+        }
+        .Paste { text } => {
+            d.insert(text)
+            .Some(.Look)
+        }
+        .PastePicture { path } => {
+            if d.coming == 0 {
+                // It was pasted into the draft that had this slot before.
+                if !path.is_empty() { d.forget(path) }
+                return .None
+            }
+            d.coming -= 1
+            if path.is_empty() {
+                d.waiting = .None
+                return .Some(.NoPicture)
+            }
+            d.pictures.push(move path)
+            .Some(d.waited() ?? .Picture)
+        }
+        // The screen has them copied. A box for long text gets their paths.
+        .Files { paths } => {
+            if !d.plain { return .None }
+            d.insert(std.text.join(paths, "\n"))
+            .Some(.Look)
+        }
+        // As with `Files`. Whoever has no use for them, such as a box for long text, has them removed here.
+        .Promised { .. } => .None
+        .Written { paths, .. } => {
+            for path in paths { d.forget(path) }
+            .None
+        }
+        .Over { is } => {
+            d.dropping = is && !d.plain
+            .None
+        }
+        .Up => .Some(.List { key: .Up })
+        .Down => .Some(.List { key: .Down })
+        .Tab => .Some(.List { key: .Tab })
+        .Escape => .Some(.List { key: .Escape })
+        .Focus => {
+            d.focused = true
+            .None
+        }
+        .Blur => {
+            d.focused = false
+            .None
+        }
+    }
+}

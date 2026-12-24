@@ -1,0 +1,118 @@
+namespace rex
+
+priv fn version(revision: u64) -> outside.Ran { ok("{\"rex_version\":\"1.0.2-preview.2\",\"api_revision\":$revision}") }
+priv fn clients(state: str) -> outside.Ran { ok("{\"clients\":[{\"client_id\":\"client:01\",\"info\":{\"kind\":\"app\"},\"connection_state\":\"$state\"}]}") }
+
+/// What the first that doesn't work says.
+priv fn lacking(rows: Vec<data.NeedRow>) -> str { if rows.find({ row => row.state != .Works }) is .Some(row) { row.says } else { "" } }
+
+test "the first thing that keeps Clawban from Rex is said, with what mends it" {
+    let (old, odd, off): (str, str, str) = (
+        "Rex API revision 36 is older than required minimum 37. Update Rex.", "Unexpected output from `rex version --json`. Clawban needs Rex API revision 37. Update Rex."
+        "but Rex.app isn't connected. Enable Remote Control in Rex.app Settings so Clawban can switch sessions."
+    )
+    let down: str = "Rex server not running — open Rex.app or start a Rex agent to launch it."
+    let one = sessions_with("web")
+    // Whether there is a `rex`, what it answers in turn, and what is said.
+    let cases: Vec<(bool, Vec<outside.Ran>, str)> = [
+        (false, [], "Rex CLI not found in trusted directories (~/.local/bin, /opt/homebrew/bin, Rex Server.app). Install Rex.")
+        (true, [version(36)], old), (true, [ok("{}")], odd.clone()), (true, [ok("Rex 1.0")], odd.clone()), (true, [ok("{\"rex_version\":\"\",\"api_revision\":37}")], odd)
+        (true, [no("no such\ncommand")], "Rex didn't say its version (no such command). Update Rex."), (true, [no("")], "Rex didn't say its version. Update Rex.")
+        (true, [version(37), no("no daemon")], down), (true, [version(37), ok("[]")], "Clawban can't read what Rex says about its sessions. Update Rex.")
+        (true, [version(37), one.clone(), ok("{\"clients\":[]}")], "Server running (1 session), $off"), (true, [version(37), ok("{\"sessions\":[]}"), clients("gone")], "Server running (0 sessions), $off")
+        (true, [version(37), one.clone(), no("no")], "Server running (1 session), $off"), (true, [version(37), one.clone(), clients("connected")], ""), (true, [version(40), one, clients("connected")], "")
+    ]
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        provide { outside.FakeSystem(w.system) } {
+            for (has_rex, ran, says) in cases {
+                w.answers(ran)
+                if has_rex { Shared.with_mutex(w.system) { mut s => s.tools.insert("rex", "/opt/homebrew/bin/rex") } }
+                std.test.assert_eq("says", lacking(needs(w.secrets)), says)
+                // It asks no more than it has to, and nothing that starts Rex.
+                let asked = outside.asked(w.system)
+                assert asked.len() == ran.len() && !asked.any({ line => !line.starts_with("run rex --autostart=false ") })
+            }
+        }
+    }
+}
+
+test "a secret in what Rex says isn't passed on" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        Shared.with_mutex(w.secrets) { mut r => r.register("made-up-secret-1234") }
+        w.answers([no("bad token made-up-secret-1234")])
+        Shared.with_mutex(w.system) { mut s => s.tools.insert("rex", "/opt/homebrew/bin/rex") }
+        provide { outside.FakeSystem(w.system) } {
+            let said = lacking(needs(w.secrets))
+            assert said.starts_with("Rex didn't say its version (bad token ") && !said.contains("made-up-secret")
+        }
+    }
+}
+
+/// A Rex that thinks for so long before each answer.
+layer Thinks(each_ms: u64): outside.Programs needs { outside.Programs, std.sys.Clock } {
+    fn find(tool: str) -> Option<str> { .Some("/opt/homebrew/bin/$tool") }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        std.sys.Clock.sleep(std.time.Duration { ns: (std.num.min<u64>(each_ms, what.timeout_ms) * MS).to_i64() })
+        if each_ms > what.timeout_ms { fail outside.Failed { fault: .TimedOut, why: "It took too long." } }
+        outside.Programs.run(what)?
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { 0 }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+test "all that is asked of Rex has one time limit" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        // How long each answer takes, how many come, and when it says something.
+        for (each_ms, answers, ends_ms) in [(3_000u64, 3u64, 9_000u64), (4_000, 2, 10_001), (60_000, 0, 5_000)] {
+            w.answers([version(37), sessions_with("web"), clients("connected")])
+            provide { std.sys.Clock.Test } {
+                let began = std.sys.Clock.now()
+                let said = provide { outside.FakeSystem(w.system) } { provide { Thinks(each_ms) } { lacking(needs(w.secrets)) } }
+                assert said.starts_with("Rex took too long to answer.") == (answers < 3) && outside.asked(w.system).len() == answers
+                std.test.assert_eq("takes", (std.sys.Clock.now() - began) / MS, ends_ms)
+            }
+        }
+    }
+}
+
+test "the command and the server have a row each, and without the command nothing is asked" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        provide { outside.FakeSystem(w.system) } {
+            let none = needs(w.secrets)
+            assert none.map({ row => row.state }) == [data.NeedState.Missing, .Warning] && none[1].says.starts_with("Unavailable until") && outside.asked(w.system).is_empty()
+            Shared.with_mutex(w.system) { mut s => s.tools.insert("rex", "/opt/homebrew/bin/rex") }
+            w.answers([version(37), sessions_with("web"), clients("connected")])
+            assert needs(w.secrets).map({ row => row.says.clone() }) == ["v1.0.2-preview.2 (API rev 37)", "Running (1 session) · Rex.app connected"]
+        }
+    }
+}
+
+test "in a dry run Rex isn't asked anything, and each row says so" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        Shared.with_mutex(w.system) { mut s => s.tools.insert("rex", "/opt/homebrew/bin/rex") }
+        provide { outside.FakeSystem(w.system) } {
+            let calls: Vec<Vec<str>> = [["version", "--json"], ["ls", "--json"], ["client", "ls", "--json"]]
+            let until = std.sys.Clock.now() + LACKS_MS * MS
+            provide { outside.DryRun(.Dry) } {
+                assert needs(w.secrets).map({ row => row.says.clone() }) == ["This is a dry run, so Clawban didn't run rex.", "This is a dry run, so Clawban didn't run rex."]
+                for args in calls { assert if (try ask_app(w.secrets, args, until)) is .Err(why) { why.fault == .DryRun } else { false } }
+            }
+            assert outside.asked(w.system).is_empty()
+            // The same three go out when it is no dry run.
+            w.answers([ok("1"), ok("2"), ok("3")])
+            for args in calls { let _ = ask_app(w.secrets, args, until)? }
+            assert outside.asked(w.system) == ["run rex --autostart=false version --json", "run rex --autostart=false ls --json", "run rex --autostart=false client ls --json"]
+        }
+    }
+}

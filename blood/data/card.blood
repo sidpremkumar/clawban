@@ -1,0 +1,582 @@
+/// A card, its Linear issue and its agent, as `workspace.json` has them; and the thread of a captain, minion or mission mate.
+namespace data
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct Assignee { @std.Json(omit_empty: true, rename: "avatarURL") pub avatar_url: Option<str> = .None, pub is_you: bool, pub name: str }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct IssueLink {
+    @std.Json(omit_empty: true) pub assignee: Option<json.Kept<Assignee>> = .None
+    pub identifier: str
+    @std.Json(rename: "issueID") pub issue_id: base.TextId<base.of.LinearIssue>
+    @std.Json(omit_empty: true, rename: "milestoneID") pub milestone_id: Option<base.TextId<base.of.LinearMilestone>> = .None
+    /// The state the issue stays in although its column stands for another.
+    @std.Json(omit_empty: true, rename: "pinnedStateID") pub pinned_state_id: Option<base.TextId<base.of.LinearState>> = .None
+    @std.Json(omit_empty: true) pub remote_updated_at: Option<base.Moment> = .None
+    pub url: str
+}
+
+/// The board a card came from, until Linear has moved its issue.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct Rehome {
+    pub clear_project: bool
+    @std.Json(rename: "fromBoardID") pub from_board_id: base.Id<base.of.Board>
+    @std.Json(rename: "fromColumnID") pub from_column_id: base.Id<base.of.Column>
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct CardMove { pub at: base.Moment, pub by: str, pub from: str, pub to: str }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum Runtime { T3, Rex }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RexCli { Claude, Codex, Agy }
+
+/// Every command line that runs in Rex, in the order the user sees them.
+pub const CLIS: [RexCli; 3] = [.Claude, .Codex, .Agy]
+
+/// What the user reads.
+pub fn RexCli.title(cli: RexCli) -> str { match cli { .Claude => "Claude Code", .Codex => "Codex", .Agy => "Antigravity" } }
+/// Its program, and what it is in settings and tools.
+pub fn RexCli.word(cli: RexCli) -> str { match cli { .Claude => "claude", .Codex => "codex", .Agy => "agy" } }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum WorktreeKind { Clove, Git, None }
+
+/// The pane an agent runs in.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct RexPane {
+    @std.Json(rename: "agentID") pub agent_id: base.TextId<base.of.Agent>
+    @std.Json(rename: "blockID") pub block_id: base.TextId<base.of.RexBlock>
+    pub cli: RexCli
+    @std.Json(omit_empty: true) pub model: Option<str> = .None
+    @std.Json(omit_empty: true) pub pane_count: Option<u32> = .None
+    @std.Json(rename: "sessionID") pub session_id: base.TextId<base.of.RexSession>
+    @std.Json(rename: "windowID") pub window_id: base.TextId<base.of.RexWindow>
+    pub worktree_kind: WorktreeKind
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum AgentStatus {
+    Idle, Preparing, Queued, Starting, Running, Waiting, Completed, Interrupted, Failed, Cancelled, RolledBack, Unknown, Missing
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RequestKind { Approval, Question, Secret, Link }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum PrState { Open, Merged, Closed }
+/// What they all came to. `Unknown`: GitHub didn't say. That is no news, nothing is ready with it, and it is in no board's file.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum PrChecks { Passing, Failing, Pending, None, Unknown }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum PrReview { Approved, ChangesRequested, ReviewRequired, None }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct PullRequest {
+    pub number: u64
+    @std.Json(omit_empty: true) pub repository: Option<str> = .None
+    @std.Json(omit_empty: true) pub state: Option<PrState> = .None
+    pub url: str
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase")
+pub struct Reminder { pub count: u32, pub last_at: base.Moment, pub since: base.Moment }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum LoopKind { CiLoop, SteerLoop, AuthExpired, MissingExe, BadArgs }
+
+/// An agent that fails the same way again and again isn't started again.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct LoopGuard {
+    pub bounce_count: u32
+    @std.Json(omit_empty: true, rename: "inboxItemID") pub inbox_item_id: Option<base.TextId<base.of.InboxItem>> = .None
+    pub kind: LoopKind
+    @std.Json(omit_empty: true) pub last_failure_signature: Option<str> = .None
+    @std.Json(omit_empty: true) pub paused_at: Option<base.Moment> = .None
+    pub seen_attempt_keys: Vec<str> = []
+    @std.Json(omit_empty: true) pub summary: Option<str> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Agent {
+    @std.Json(omit_empty: true) pub background_work: Option<str> = .None
+    @std.Json(omit_empty: true) pub branch: Option<str> = .None
+    /// `.None` is false, as for every `Option<bool>` of an agent but the two that say otherwise.
+    @std.Json(omit_empty: true) pub done_settle_handled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub failed_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub failure: Option<str> = .None
+    @std.Json(omit_empty: true) pub finish_acked_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub last_finished_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub last_message: Option<str> = .None
+    @std.Json(omit_empty: true) pub last_visited_at: Option<base.Moment> = .None
+    /// `.None` when nobody knows, in an older file.
+    @std.Json(omit_empty: true) pub launched_by_clawban: Option<bool> = .None
+    @std.Json(omit_empty: true) pub link: Option<str> = .None
+    @std.Json(omit_empty: true, rename: "loopState") pub loop_guard: Option<json.Kept<LoopGuard>> = .None
+    @std.Json(omit_empty: true) pub nudge: Option<json.Kept<Reminder>> = .None
+    pub pending_request_count: u32 = 0
+    pub pull_requests: Vec<json.Kept<PullRequest>> = []
+    @std.Json(omit_empty: true) pub reminder: Option<json.Kept<Reminder>> = .None
+    @std.Json(omit_empty: true) pub rex: Option<json.Kept<RexPane>> = .None
+    /// `.None` in older files: ask `runs_in`.
+    @std.Json(omit_empty: true) pub runtime: Option<Runtime> = .None
+    @std.Json(omit_empty: true) pub settled: Option<bool> = .None
+    pub started_at: base.Moment
+    pub status: AgentStatus
+    @std.Json(rename: "threadID") pub thread_id: base.TextId<base.of.Thread>
+    @std.Json(omit_empty: true) pub thread_title: Option<str> = .None
+    @std.Json(omit_empty: true) pub title_baseline: Option<str> = .None
+    /// `.None` when the title was never looked at.
+    @std.Json(omit_empty: true) pub title_prefixed: Option<bool> = .None
+    @std.Json(omit_empty: true) pub turn_dismissed: Option<bool> = .None
+    @std.Json(omit_empty: true) pub updated_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub waiting_kind: Option<RequestKind> = .None
+    @std.Json(omit_empty: true) pub waiting_request: Option<str> = .None
+    @std.Json(omit_empty: true) pub worktree_path: Option<str> = .None
+}
+
+/// A captain, a minion or a mission mate.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Coordinator {
+    @std.Json(omit_empty: true) pub instructions_version: Option<u32> = .None
+    @std.Json(omit_empty: true) pub link: Option<str> = .None
+    @std.Json(omit_empty: true) pub rex: Option<json.Kept<RexPane>> = .None
+    /// `.None` in older files: ask `runs_in`.
+    @std.Json(omit_empty: true) pub runtime: Option<Runtime> = .None
+    /// Only of a mission mate; `.None` is false.
+    @std.Json(omit_empty: true) pub settled: Option<bool> = .None
+    pub started_at: base.Moment
+    @std.Json(rename: "threadID") pub thread_id: base.TextId<base.of.Thread>
+}
+
+/// What a coordinator left for the one who takes over.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct HandoffDigest {
+    @std.Json(rename: "pathOrCanvasID") pub path_or_canvas: str
+    @std.Json(rename: "sessionID") pub session_id: base.TextId<base.of.Thread>
+    pub written_at: base.Moment
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Card {
+    @std.Json(omit_empty: true) pub agent: Option<json.Kept<Agent>> = .None
+    /// `.None` is false, as for every `Option<bool>` of a card but `auto_move`.
+    @std.Json(omit_empty: true) pub allow_slash_passthrough: Option<bool> = .None
+    /// Whether the card moves with its agent; `.None` is true.
+    @std.Json(omit_empty: true) pub auto_move: Option<bool> = .None
+    @std.Json(omit_empty: true) pub auto_move_off_by_move: Option<bool> = .None
+    @std.Json(rename: "boardID") pub board_id: base.Id<base.of.Board>
+    @std.Json(rename: "columnID") pub column_id: base.Id<base.of.Column>
+    pub created_at: base.Moment
+    /// Changed here since Linear last heard of it.
+    pub dirty: bool = false
+    @std.Json(omit_empty: true) pub due_date: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub hands_off: Option<bool> = .None
+    pub id: base.Id<base.of.Card>
+    @std.Json(omit_empty: true) pub imported_from: Option<json.Kept<IssueLink>> = .None
+    @std.Json(omit_empty: true, rename: "labelledPRs") pub labelled_prs: Vec<str> = []
+    pub labels: Vec<str> = []
+    @std.Json(omit_empty: true) pub last_move: Option<json.Kept<CardMove>> = .None
+    @std.Json(omit_empty: true) pub linear: Option<json.Kept<IssueLink>> = .None
+    @std.Json(omit_empty: true) pub local_only: Option<bool> = .None
+    @std.Json(omit_empty: true, rename: "missionID") pub mission_id: Option<base.Id<base.of.Mission>> = .None
+    pub notes: str = ""
+    @std.Json(omit_empty: true, rename: "parentCardID") pub parent_card_id: Option<base.Id<base.of.Card>> = .None
+    @std.Json(omit_empty: true) pub parent_identifier: Option<str> = .None
+    @std.Json(omit_empty: true, rename: "pastThreadIDs") pub past_thread_ids: Vec<base.TextId<base.of.Thread>> = []
+    pub pending_archive: bool = false
+    /// `.None` for the board's labels, an empty list for none.
+    @std.Json(omit_empty: true) pub pr_label_override: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub pr_labels: Vec<str> = []
+    /// Linear's: 0 none, 1 urgent to 4 low.
+    pub priority: u8 = 0
+    @std.Json(omit_empty: true) pub rehome: Option<json.Kept<Rehome>> = .None
+    @std.Json(omit_empty: true) pub rex: Option<json.Kept<RexWorkspace>> = .None
+    pub sort_order: json.Order
+    @std.Json(omit_empty: true) pub t3: Option<json.Kept<T3Workspace>> = .None
+    pub title: str
+    @std.Json(omit_empty: true) pub title_follows_thread: Option<bool> = .None
+    pub updated_at: base.Moment
+}
+
+/// Where it runs. An older file says so only by the pane.
+pub fn Agent.runs_in(agent: Agent) -> Runtime { agent.runtime ?? (if agent.rex.is_some() { .Rex } else { .T3 }) }
+/// Clawban began its thread in T3. One that the user began and put on a card stays theirs. Before that was written down, only a title
+/// that Clawban changed says so.
+pub fn Agent.is_ours_in_t3(agent: Agent) -> bool { agent.runs_in() == .T3 && (agent.launched_by_clawban ?? agent.title_prefixed.is_some()) }
+/// Its thread can be shown as a chat. A pane in Rex that was let go of, or that it no longer has, can't.
+pub fn Agent.can_chat(agent: Agent) -> bool {
+    agent.status != .Missing && !agent.thread_id.text.is_empty() && (agent.runs_in() == .T3 || (agent.rex.is_some() && !(agent.settled ?? false)))
+}
+pub fn Coordinator.runs_in(who: Coordinator) -> Runtime { who.runtime ?? (if who.rex.is_some() { .Rex } else { .T3 }) }
+/// Where the next agent on it runs: as the last one did, else where the card itself says, else as its board. Without a repo for
+/// Rex on either it goes on in T3.
+pub fn Card.runs_in(card: Card, board: Board) -> Runtime {
+    if card.rex.is_none() && board.rex.is_none() { return .T3 }
+    if card.agent is .Some(agent) { return agent.value.runs_in() }
+    if card.rex.is_some() || card.t3.is_none() { .Rex } else { .T3 }
+}
+
+/// Whether cards move with their agents where this one works, and whether one that ends well without a pull request goes to In
+/// Review. A card's own project says the first, its board's too the second.
+pub fn Card.moves_with(card: Card, board: Board, agent: Agent) -> (bool, bool) {
+    if agent.runs_in() == .T3 {
+        let .Some(place) = (if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() }) else { return (false, false) }
+        let on_board: bool = if board.t3 is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
+        return (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))
+    }
+    let .Some(place) = (if card.rex.is_some() { card.rex.clone() } else { board.rex.clone() }) else { return (false, false) }
+    let on_board: bool = if board.rex is .Some(own) { own.value.move_to_review_on_finish ?? false } else { false }
+    (place.value.auto_move_cards, on_board || (place.value.move_to_review_on_finish ?? false))
+}
+/// Its cause is on this Mac, so trying again can't end it.
+pub fn LoopKind.is_of_the_mac(kind: LoopKind) -> bool { kind is .AuthExpired | .MissingExe | .BadArgs }
+/// The loop it can't get out of by itself: one that is paused, or whose cause is on this Mac.
+pub fn Agent.stuck(agent: Agent) -> Option<LoopGuard> {
+    if agent.loop_guard is .Some(guard) && (guard.value.paused_at.is_some() || guard.value.kind.is_of_the_mac()) { .Some(guard.value.clone()) } else { .None }
+}
+/// The worktree Clawban made for an agent in Rex. T3 Code looks after its own, and an agent may work in the project's folder.
+pub fn Agent.own_worktree(agent: Agent) -> Option<str> {
+    if agent.runs_in() == .Rex && agent.rex is .Some(pane) && pane.value.worktree_kind != .None { agent.worktree_path.clone() } else { .None }
+}
+
+/// Its run goes on, or is about to.
+pub fn AgentStatus.ended_badly(status: AgentStatus) -> bool { status is .Failed | .Interrupted | .Cancelled | .RolledBack | .Missing }
+pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing | .Queued | .Starting | .Running }
+
+/// Why a worktree wasn't removed. By its kind a screen knows that the user may take it away all the same, with `keep_forks`.
+pub const HAS_FORKS: str = "The worktree stays, since other clones were made from it."
+/// What an agent of T3 has as its failure when T3 gave no reason. A card doesn't repeat it.
+pub const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."
+
+pub fn Agent.suggested_fix(agent: Agent) -> str { fix_for(agent.failure ?? "", agent.branch) }
+
+/// What to do about a failure, by what the agent's host said and the agent's branch.
+pub fn fix_for(failure: str, branch: Option<str>) -> str {
+    let (why, name): (str, str) = (std.text.lower(failure), if branch is .Some(its) { " ($its)" } else { "" })
+    if why.contains("branch_already_exists") { return "A git branch with this name$name already exists, often from an earlier attempt on this card. Check nothing still needs it, delete or rename it, then Retry in T3" }
+    if why.contains("worktreelayout in t3.json") && why.contains("approved") { return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, Worktree layout), then Retry in T3" }
+    if why.contains("worktree layout command") { return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is installed and `clove init` has run in the repo, then Retry in T3" }
+    "Check the error, then Retry in T3"
+}
+
+/// It can't go on until the user answers. A T3 agent that waits without a request watches something, such as its checks.
+pub fn Agent.needs_input(agent: Agent) -> bool {
+    agent.pending_request_count > 0 || agent.waiting_request.is_some() || (agent.runs_in() == .Rex && agent.status == .Waiting)
+}
+
+/// At work, or waiting for something it started.
+pub fn Agent.is_working(agent: Agent) -> bool {
+    agent.status.is_active() || agent.background_work.is_some() || (agent.runs_in() == .T3 && agent.status == .Waiting && !agent.needs_input())
+}
+
+/// It is in a run, or stopped in the middle of one to wait. In a mission it has one of the parallel places. One whose run is over and
+/// that only watches something, such as its checks, has none: it changes no files, so the next stage needn't wait for it.
+pub fn Agent.holds_a_place(agent: Agent) -> bool { agent.status.is_active() || agent.status == .Waiting || agent.needs_input() }
+
+/// The same, or its run is over and something it started goes on. Another agent beside it would be in its way.
+pub fn Agent.is_live(agent: Agent) -> bool { agent.holds_a_place() || agent.background_work.is_some() }
+
+/// Its own thread sees everything of that pull request but the merge itself. T3 says it as "Watching PR #12" or "Watching PRs #7, #12".
+pub fn Agent.watches_pull(agent: Agent, number: u64) -> bool {
+    let work: str = agent.background_work ?? ""
+    work.starts_with("Watching PR") && work.replace(",", " ").split(" ").any({ word => word == "#$number" })
+}
+
+/// It finished and gave the work back. With a pull request that is open or merged, that is what the work goes on with.
+pub fn Agent.gave_back(agent: Agent) -> bool {
+    if !(agent.status is .Completed | .Idle) || agent.needs_input() || agent.is_working() { return false }
+    if (agent.settled ?? false) || (agent.turn_dismissed ?? false) { return false }
+    !agent.pull_requests.any({ pull => pull.value.state != .Some(.Closed) })
+}
+
+/// The pull request to show for it: the last that is open, else the last.
+pub fn Agent.shown_pull(agent: Agent) -> Option<PullRequest> {
+    let last: Option<PullRequest> = .None
+    for pull in agent.pull_requests { if pull.value.state == .Some(.Open) || !(last is .Some(one) && one.state == .Some(.Open)) { last = .Some(pull.value.clone()) } }
+    last
+}
+
+pub fn Agent.has_open_pull(agent: Agent) -> bool { agent.pull_requests.any { pull => pull.value.state == .Some(.Open) } }
+
+/// At least one is merged, and none is open or unknown.
+pub fn Agent.is_all_merged(agent: Agent) -> bool {
+    agent.pull_requests.any({ pull => pull.value.state == .Some(.Merged) }) && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged | .Closed) })
+}
+
+/// Labels for GitHub: split at commas, trimmed, and each once whatever its case, as it was first spelled.
+pub fn tidy_labels(labels: Vec<str>) -> Vec<str> {
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<str> = []
+    for entry in labels {
+        for part in entry.split(",") {
+            let label: str = part.trim()
+            if !label.is_empty() && seen.insert(std.text.lower(label)) { out.push(label) }
+        }
+    }
+    out
+}
+
+/// The card's own labels in place of the board's, or those of both. Each once whatever its case, as it was first spelled.
+pub fn labels_for(card: Card, board: Board) -> Vec<str> {
+    let asked: Vec<str> = card.pr_label_override ?? board.pr_labels
+    if card.pr_label_override.is_none() { for name in card.pr_labels { asked.push(name.clone()) } }
+    tidy_labels(asked)
+}
+
+/// What it is at, in a word or two. What it asks, and whose turn it is, is for whoever shows it to say.
+pub fn Agent.state(agent: Agent) -> str {
+    if !agent.status.is_active() && agent.background_work is .Some(work) { return work.clone() }
+    agent.status.words([pull.value.state for pull in agent.pull_requests], agent.runs_in() == .Rex)
+}
+
+/// What an agent is at once its pull requests are merged.
+pub const MERGED: str = "PR merged"
+
+/// The same for an agent whose pull requests are in these states. While one isn't known, it may be open, so the others don't count as merged.
+pub fn AgentStatus.words(status: AgentStatus, pulls: Vec<Option<PrState>>, in_rex: bool) -> str {
+    if status.is_active() { return "Running" }
+    let open: u64 = [pull for pull in pulls if pull == .Some(.Open)].len()
+    if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
+    if pulls.any({ pull => pull == .Some(.Merged) }) && !pulls.any({ pull => pull.is_none() }) { return MERGED }
+    match status {
+        .Completed | .Idle => "Finished"
+        .Failed => "Failed"
+        .Interrupted | .Cancelled | .RolledBack => "Stopped"
+        .Missing => if in_rex { "Pane missing" } else { "Thread missing" }
+        .Waiting => "Waiting"
+        _ => "Unknown"
+    }
+}
+
+/// "3x CI", or "Loop paused · 3x CI" once nobody goes on by itself.
+pub fn LoopGuard.badge(guard: LoopGuard) -> str {
+    let (n, paused): (u32, str) = (guard.bounce_count, if guard.paused_at.is_some() { "Loop paused · " } else { "" })
+    match guard.kind {
+        .CiLoop => "$paused${n}x CI"
+        .SteerLoop => "$paused${n}x ${if paused.is_empty() { "retry" } else { "steer" }}"
+        .AuthExpired => "Auth expired"
+        .MissingExe => "Missing CLI"
+        .BadArgs => "Bad CLI args"
+    }
+}
+
+/// Whether `new` failed in a way that `old` hadn't, also when it failed, ran and failed again between two looks. One that has failed
+/// without a reason is an old record.
+pub fn Agent.failed_anew(old: Agent, new: Agent) -> bool {
+    if new.status != .Failed || (old.status == .Failed && old.failure.is_none()) { return false }
+    old.failure.is_none() || new.failed_at != old.failed_at
+}
+
+/// Whether what `old` asked was answered by the time of `new`. Nobody answers one that ended.
+pub fn Agent.was_answered(old: Agent, new: Agent) -> bool { old.needs_input() && !new.needs_input() && !(new.status is .Failed | .Missing) }
+
+/// How far the update time of an agent may move, with nothing else new, before that is news. At work it moves with every look.
+const TIME_SLACK: base.Span = base.Span { ms: 60_000 }
+
+/// Whether `new` tells nothing that `old` didn't.
+pub fn Agent.is_same_but_for_time(old: Agent, new: Agent) -> bool {
+    if (Agent { updated_at: old.updated_at, ..new.clone() }) != old { return false }
+    let (.Some(before), .Some(after)) = (old.updated_at, new.updated_at) else { return old.updated_at == new.updated_at }
+    let moved: i64 = after.since(before).ms
+    moved < TIME_SLACK.ms && moved > -TIME_SLACK.ms
+}
+
+/// Whether both name one thread. T3's go by more than one name; Rex's ids are its own.
+pub fn same_thread(one: base.TextId<base.of.Thread>, other: base.TextId<base.of.Thread>) -> bool {
+    thread_key(one) == thread_key(other)
+}
+
+/// The same for each name of one thread. T3's: without what is before the last colon in some, and in lowercase. Rex's: the whole id.
+pub fn thread_key(id: base.TextId<base.of.Thread>) -> str {
+    if id.text.starts_with("rex:") { return id.text.clone() }
+    let parts: Vec<str> = [part.clone() for part in id.text.trim().split(":") if !part.is_empty()]
+    std.text.lower(if parts.is_empty() { id.text } else { parts[parts.len() - 1] })
+}
+
+/// To compare two addresses of pull requests. GitHub takes them in any case.
+pub fn pull_key(url: str) -> str {
+    let lower: str = std.text.lower(url.trim())
+    if pull_parts(lower) is .Some(parts) { "github.com/${parts.0}/pull/${parts.1}" } else { with_scheme(lower) }
+}
+
+/// People leave out `https://`.
+priv fn with_scheme(url: str) -> str { if std.text.lower(url).starts_with("http") { url.clone() } else { "https://$url" } }
+
+/// The repository and the number of a pull request's address: `acme/garden` and 7, whatever follows them. `.None` for any other address.
+pub fn pull_parts(url: str) -> Option<(str, u64)> {
+    let parts: Vec<str> = [part.clone() for part in with_scheme(url.trim()).split("/") if !part.is_empty()]
+    if parts.len() < 6 || !(std.text.lower(parts[1]) is "github.com" | "www.github.com") || parts[4] != "pull" { return .None }
+    let number: str = parts[5].split("?")[0].split("#")[0].clone()
+    if !is_repo_part(parts[2]) || !is_repo_part(parts[3]) || number.is_empty() { return .None }
+    let digits: [u8] = number[..]
+    for b in digits { if b < 48 || b > 57 { return .None } }
+    let parsed: Option<u64> = try std.text.parse_u64(number)
+    let known: u64 = parsed ?? { return .None }
+    .Some(("${parts[2]}/${parts[3]}", known))
+}
+
+/// That repository in small letters, as GitHub tells no two apart by them. "" for any other address.
+pub fn pull_repo(url: str) -> str { if pull_parts(url) is .Some((repo, _)) { std.text.lower(repo) } else { "" } }
+
+/// The repository and the run of GitHub Actions that a check's address belongs to: `https://github.com/o/r/actions/runs/123/job/456`.
+pub fn actions_run(check: str) -> Option<(str, u64)> {
+    let at = std.url.parse(check) ?? return .None
+    let parts: Vec<str> = [part.clone() for part in at.path.split("/") if !part.is_empty()]
+    if std.text.ascii_lower_str(at.host) != "github.com" || parts.len() < 5 || parts[2] != "actions" || parts[3] != "runs" || !is_repo_part(parts[0]) || !is_repo_part(parts[1]) { return .None }
+    .Some(("${parts[0]}/${parts[1]}", std.num.parse_u64(parts[4]) ?? return .None))
+}
+
+/// Whether a text is the address of a pull request and nothing else.
+pub fn is_pull(text: str) -> bool { pull_parts(text).is_some() && !text.contains(" ") && !text.contains("\n") }
+
+/// A pull request as a review board names it: `acme/garden#7`.
+pub fn pull_name(url: str) -> Option<str> { if pull_parts(url) is .Some((repo, number)) { .Some("$repo#$number") } else { .None } }
+
+/// Whether a text is the name of a Linear issue, such as `ENG-123`. An underscore may be in it, as in Linear's own search.
+/// Never loosen it: `linear.donzo_task` puts such a name into the text of an SQL question, and nothing else keeps a quote out of that.
+pub fn is_issue_name(text: str) -> bool {
+    let parts: Vec<str> = text.split("-")
+    if parts.len() != 2 || parts[0].is_empty() || parts[0].len() > 10 || parts[1].is_empty() || !std.text.is_ascii_alpha(parts[0].byte(0)) { return false }
+    std.bytes.of_str(parts[0]).all({ b => std.text.is_ascii_alnum(b) || b == '_' }) && std.bytes.of_str(parts[1]).all({ b => std.text.is_ascii_digit(b) })
+}
+
+/// The name of a Linear issue in capitals, from that name in any case or from the issue's address, whatever follows it there.
+pub fn issue_named(text: str) -> Option<str> {
+    let name: str = text.trim().clone()
+    if name.contains("/") { name = in_linear_app(name, "issue")? }
+    if is_issue_name(name) { .Some(std.text.upper(name)) } else { .None }
+}
+
+/// What stands behind `linear.app/<workspace>/<kind>/` in an address of Linear's, without what follows it there.
+priv fn in_linear_app(link: str, kind: str) -> Option<str> {
+    let parts: Vec<str> = [part.clone() for part in with_scheme(link).split("?")[0].split("#")[0].split("/") if !part.is_empty()]
+    if parts.len() < 5 || !(std.text.lower(parts[1]) is "linear.app" | "www.linear.app") || parts[3] != kind { return .None }
+    .Some(parts[4].clone())
+}
+
+/// The title in a review link of Linear's, `linear.app/<workspace>/review/<title>-<12 hex digits>`: small letters and digits, with
+/// dashes between the words. The link has to be all of the text.
+pub fn title_in_review(text: str) -> Option<str> {
+    let link: str = text.trim().clone()
+    if link.split_whitespace().len() != 1 { return .None }
+    let name: str = in_linear_app(link, "review")?
+    let words: Vec<str> = name.split("-")
+    let last: str = words[words.len() - 1].clone()
+    let is_id = last.len() == 12 && std.bytes.of_str(last).all({ b => std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'f') })
+    let title: str = if is_id && words.len() > 1 { name[..name.len() - 13].clone() } else { name.clone() }
+    if title.is_empty() { .None } else { .Some(title) }
+}
+
+/// The Linear issues that a text names, in capitals, each once and in that order: `PLA-12` anywhere in it, and an issue's address, which
+/// counts for that issue and not for the words of the title behind it. Not every such name is an issue, as in `SHA-256`.
+pub fn issues_in(text: str) -> Vec<str> {
+    let flat: str = text.clone()
+    for edge in ["\n", "\r", "\t", "<", ">", "(", ")", "[", "]", "\"", "'"] { flat = flat.replace(edge, " ") }
+    let out: Vec<str> = []
+    for word in flat.split(" ") {
+        let linked: Option<str> = if std.text.lower(word).contains("linear.app/") { issue_named(word) } else { .None }
+        let names: Vec<str> = if linked is .Some(name) { [name.clone()] } else { bare_issues(word) }
+        for name in names { if !out.contains(name) { out.push(name.clone()) } }
+    }
+    out
+}
+
+/// Two to ten letters, a dash and one to nine digits anywhere in a word, and no other digit or letter right beside them.
+priv fn bare_issues(word: str) -> Vec<str> {
+    let bytes: [u8] = word[..]
+    let out: Vec<str> = []
+    for dash in 0..bytes.len() {
+        if bytes[dash] != 45 { continue }
+        let (from, to): (u64, u64) = (dash, dash + 1)
+        while from > 0 && std.text.is_ascii_alpha(bytes[from - 1]) { from -= 1 }
+        while to < bytes.len() && std.text.is_ascii_digit(bytes[to]) { to += 1 }
+        let (letters, digits): (u64, u64) = (dash - from, to - dash - 1)
+        let is_apart: bool = !(from > 0 && std.text.is_ascii_digit(bytes[from - 1])) && !(to < bytes.len() && std.text.is_ascii_alpha(bytes[to]))
+        if is_apart && letters >= 2 && letters <= 10 && digits >= 1 && digits <= 9 { out.push(std.text.upper(word[from..to])) }
+    }
+    out
+}
+
+/// An owner or a repository: letters, digits, "-", "_" and ".", and not only dots.
+pub fn is_repo_part(text: str) -> bool {
+    let only_dots: bool = true
+    let bytes: [u8] = text[..]
+    for b in bytes {
+        if b != 46 { only_dots = false }
+        if !(b == 45 || b == 46 || b == 95 || (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { return false }
+    }
+    !only_dots
+}
+
+/// How the titles begin that Clawban gives the threads of cards.
+pub const CARD_MARK: str = "[🦞"
+
+/// The title with the board's name before it, in the place of any such mark it has. The name can't end the mark itself.
+pub fn with_mark(title: str, board: str) -> str {
+    let words: Vec<str> = []
+    for word in board.replace("[", "(").replace("]", ")").replace("\n", " ").replace("\t", " ").split(" ") { if !word.trim().is_empty() { words.push(word.trim().clone()) } }
+    "${CARD_MARK} ${if words.is_empty() { "Clawban" } else { std.text.join(words, " ") }}] ${without_mark(title)}"
+}
+
+/// A thread's title without the marks Clawban put before it, or the `#` of a heading.
+pub fn without_mark(title: str) -> str {
+    let rest: str = title.trim()
+    while rest.starts_with(CARD_MARK) {
+        let at: Option<u64> = try rest.find("]")
+        let .Some(end) = at else { break }
+        rest = rest[end + 1..].trim()
+    }
+    let bare: str = rest.clone()
+    while bare.starts_with("#") { bare = bare[1..].clone() }
+    if bare.len() < rest.len() && bare.trim_start().len() < bare.len() { bare.trim() } else { rest }
+}
+
+/// The issue a card is about: the one it syncs with, else the one it was copied from.
+pub fn issue_of(card: Card) -> Option<json.Kept<IssueLink>> {
+    if card.linear.is_some() { card.linear.clone() } else { card.imported_from.clone() }
+}
+
+/// The card on the board that `card` is a part of: the one it names by id, else the one with the issue it names.
+pub fn parent_of(boards: Workspace, card: Card) -> Option<u64> {
+    if card.parent_card_id.is_none() && card.parent_identifier.is_none() { return .None }
+    let named: Option<u64> = .None
+    for i in 0..boards.cards.len() {
+        let other: view Card = boards.cards[i].value
+        if other.board_id != card.board_id || other.pending_archive { continue }
+        if card.parent_card_id == .Some(other.id) { return if other.id == card.id { .None } else { .Some(i) } }
+        if named.is_none() && card.parent_identifier is .Some(name) {
+            if issue_of(other) is .Some(link) { if std.text.upper(link.value.identifier) == std.text.upper(name) { named = .Some(i) } }
+        }
+    }
+    if named is .Some(i) { if boards.cards[i].value.id == card.id { return .None } }
+    named
+}
+
+/// The places of the board's cards that aren't on their way out.
+pub fn cards_on(boards: Workspace, board: base.Id<base.of.Board>) -> Vec<u64> {
+    [i for i in 0..boards.cards.len() if boards.cards[i].value.board_id == board && !boards.cards[i].value.pending_archive]
+}
+
+/// The cards of one board, to look up [[parent_of]] for each of them: that one walks over all cards every time.
+pub struct Tree { priv by_id: Map<base.Id<base.of.Card>, u64> = Map.new(), priv by_issue: Map<str, u64> = Map.new() }
+
+/// `cards` are all of [[cards_on]].
+pub fn tree_of(boards: Workspace, cards: Vec<u64>) -> Tree {
+    let tree: Tree = Tree {}
+    let by_issue: bool = false
+    for i in cards {
+        let card: view Card = boards.cards[i].value
+        by_issue = by_issue || card.parent_identifier.is_some()
+        if tree.by_id.lookup(card.id).is_none() { tree.by_id.insert(card.id, i) }
+    }
+    if !by_issue { return tree }
+    for i in cards {
+        let .Some(link) = issue_of(boards.cards[i].value) else { continue }
+        let name: str = std.text.upper(link.value.identifier)
+        if tree.by_issue.lookup(name).is_none() { tree.by_issue.insert(name, i) }
+    }
+    tree
+}
+
+pub fn Tree.parent_of(t: Tree, card: Card) -> Option<u64> {
+    let at: Option<u64> = if card.parent_card_id is .Some(id) { t.by_id.lookup(id) } else { .None }
+    if at.is_none() && card.parent_identifier is .Some(name) { at = t.by_issue.lookup(std.text.upper(name)) }
+    // None is a part of itself.
+    if at is .Some(i) && t.by_id.lookup(card.id) == .Some(i) { .None } else { at }
+}
+
+/// [[parent_of]] for many cards of the same boards: a board is walked over once, when the first of its parts is asked for.
+pub struct Trees { priv by_board: Map<base.Id<base.of.Board>, Tree> = Map.new() }
+
+pub fn Trees.new() -> Trees { Trees {} }
+pub fn Trees.parent_of(mut t: Trees, boards: Workspace, card: Card) -> Option<u64> {
+    if card.parent_card_id.is_none() && card.parent_identifier.is_none() { return .None }
+    if t.by_board.get_view(card.board_id) is .None { t.by_board.insert(card.board_id, tree_of(boards, cards_on(boards, card.board_id))) }
+    if t.by_board.get_view(card.board_id) is .Some(tree) { tree.parent_of(card) } else { .None }
+}
+
+/// As agents and the pages they make read it.
+pub fn priority_name(priority: u8) -> str { match priority { 1 => "urgent", 2 => "high", 3 => "medium", 4 => "low", _ => "none" } }

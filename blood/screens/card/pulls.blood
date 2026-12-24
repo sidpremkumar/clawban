@@ -1,0 +1,178 @@
+/// The card's pull requests, the most urgent first. Many get a search, filters and a list that scrolls by itself.
+namespace screens.card
+
+/// More than this many get a search and filters.
+priv const FEW: u64 = 5
+/// What a row may be high, until the layout finds out, and the most of the list that shows, compact and expanded.
+priv const ROW: f32 = 42.0
+priv const MOST: f32 = 228.0
+priv const MOST_WIDE: f32 = 400.0
+
+pub enum PullsIn { Open { url: str }, Copy { url: str }, Copied { turn: u64 }, Widen, Query { what: kit.FieldIn }, Filter { to: screens.pick.Filter, focus: Option<ui.Id> }, Reset, List { what: kit.ScrollIn } }
+
+struct Pulls {
+    all: Vec<data.Pull> = []
+    /// What the filter and the search leave of them.
+    found: Vec<data.Pull> = []
+    filter: screens.pick.Filter = .All
+    query: ui.TextField = ui.TextField {}
+    wide: bool = false
+    list: kit.Scroll
+    copied: kit.Copied<str> = kit.Copied.new<str>()
+    /// How wide the layout made it.
+    room: f32 = 300.0
+}
+fn Pulls.new() -> Pulls { Pulls { list: kit.Scroll.new([]) } }
+
+/// The page has these now. A filter that nothing passes any more goes, and few need no search.
+fn Pulls.take(mut p: Pulls, pulls: Vec<data.Pull>) {
+    let all = screens.pick.listed(pulls)
+    if all == p.all { return }
+    p.all = all
+    if p.all.len() <= FEW { p.query = ui.TextField {} }
+    if p.all.len() <= FEW || !screens.pick.filters(p.all).contains(p.filter) { p.filter = .All }
+    let was = p.found.len()
+    p.found = screens.pick.found(p.all, p.filter, p.query.value)
+    if p.found.len() != was { p.list.refill(p.guesses(), p.list.first()) }
+}
+
+priv fn Pulls.guesses(p: Pulls) -> Vec<f32> { [ROW for _ in 0..p.found.len()] }
+
+/// Another filter or search begins at the top.
+priv fn Pulls.find(mut p: Pulls) {
+    p.found = screens.pick.found(p.all, p.filter, p.query.value)
+    p.list = kit.Scroll.new(p.guesses())
+}
+
+priv fn Pulls.is_narrowed(p: Pulls) -> bool { p.filter != .All || p.query.value.trim() != "" }
+
+/// `at` is the id of its part of the page.
+fn Pulls.measured<Msg>(mut p: Pulls, w: ui.Scene<Msg>, at: ui.Id) -> bool {
+    let again = p.list.measured(w, at.child("place").child("list"))
+    if w.slab.v.decl.find(at.child("place")) is .Some(node) {
+        let wide = w.slab.laid.target[node.to_u64()].w
+        if wide != p.room { p.room = wide; again = true }
+    }
+    again
+}
+
+fn Screen.on_pulls(mut s: Screen, move what: PullsIn, mut cmds: ui.Cmds<In>) {
+    let field = s.part("pulls").child("search").child("field").child("text")
+    match move what {
+        .Open { url } => if base.is_web(url) { s.outs.push(.Pull { url }) }
+        .Copy { url } => {
+            s.outs.push(.Copy { text: url.clone() })
+            s.pulls.copied.shows(url.clone(), mut cmds, { turn => In.Pulls { what: .Copied { turn } } })
+        }
+        .Copied { turn } => s.pulls.copied.ends(turn)
+        .Widen => s.pulls.wide = !s.pulls.wide
+        .Query { what: .Change { change } } => {
+            let was = s.pulls.query.value.clone()
+            let _ = s.pulls.query.apply_change(change)
+            if s.pulls.query.value != was { s.pulls.find() }
+        }
+        // It empties the search, and closes the card once that is empty.
+        .Query { what: .Escape } => if s.pulls.query.value != "" { s.pulls.clear() } else {
+            s.close(false)
+            s.outs.push(.Close)
+        }
+        .Query { .. } => {}
+        .Filter { to, focus } => {
+            s.pulls.filter = to
+            s.pulls.find()
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Reset => {
+            s.pulls.clear()
+            cmds.focus(field)
+        }
+        // At its end the wheel moves the page.
+        .List { what: .Past { dx, dy, t_ns, precise } } => if s.list.ours(dx, dy) is .Some(by) { s.list.on(.Wheel { by, t_ns, precise }, mut cmds, { what => .Scroll { what } }) }
+        .List { what } => s.pulls.list.on(what, mut cmds, { what => .Pulls { what: .List { what } } })
+    }
+}
+
+priv fn Pulls.clear(mut p: Pulls) {
+    p.filter = .All
+    p.query.set("")
+    p.find()
+}
+
+fn draw_pulls(mut v: ui.View<In>, p: Pulls, now: base.Moment, t: kit.Theme) {
+    if p.all.is_empty() { return }
+    let (many, narrowed) = (p.all.len() > FEW, p.is_narrowed())
+    v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        v.text("name", if p.all.len() == 1 { "Pull request" } else { "Pull requests" }, t.strong(mut v, .Meta, .TextDim))
+        if p.all.len() > 1 { kit.badge(mut v, "count", "${p.all.len()}", kit.BadgeLook { as_: .Mono }, t) }
+        kit.one_line(mut v, "summary", if p.all.len() > 1 { screens.pick.summary(p.all) } else { "" }, t.words(mut v, .Meta, .TextFaint))
+        if many { kit.icon_button(mut v, "widen", if p.wide { "Show fewer rows" } else { "Show more rows" }, if p.wide { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" }, kit.ButtonLook {}, t, .Pulls { what: .Widen }) }
+    }
+    if many {
+        v.row("search", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            kit.field(mut v, "field", "Filter pull requests", p.query, kit.FieldLook { hint: "Filter #number, title, repo…", role: .Meta, all_keys: true }, t, { move what => In.Pulls { what: .Query { what: move what } } })
+            if p.query.value != "" { kit.icon_button(mut v, "clear", "Clear the search", "xmark.circle.fill", kit.ButtonLook {}, t, .Pulls { what: .Reset }) }
+        }
+        let filters = screens.pick.filters(p.all)
+        if filters.len() > 0 {
+            let names: Vec<str> = [if f == .All { f.title() } else { "${f.title()} ${f.count(p.all)}" } for f in filters]
+            kit.segmented(mut v, "filters", "Which pull requests", names, filters.view_of().find_index({ f => f == p.filter }) ?? 0, t, { pick => In.Pulls { what: .Filter { to: filters[pick.ix], focus: pick.focus } } }, p.room)
+        }
+        if narrowed && p.found.len() > 0 {
+            v.row("showing", ui.Box { align: .Center }) { mut v =>
+                v.text("words", "Showing ${p.found.len()} of ${p.all.len()}", t.words(mut v, .Meta, .TextFaint))
+                v.space()
+                kit.button(mut v, "reset", "Reset", kit.ButtonLook { kind: .Bare }, t, .Pulls { what: .Reset })
+            }
+        }
+    }
+    if p.found.is_empty() {
+        v.row("none", ui.Box { align: .Center }) { mut v =>
+            v.text("words", "No matching pull requests", t.words(mut v, .Meta, .TextDim))
+            v.space()
+            kit.button(mut v, "clear", "Clear filter", kit.ButtonLook { kind: .Bare }, t, .Pulls { what: .Reset })
+        }
+        return
+    }
+    let several = p.all.any({ one => data.pull_repo(one.url) != data.pull_repo(p.all[0].url) })
+    let tall = std.num.min(p.list.total(), t.scaled(if p.wide { MOST_WIDE } else { MOST }))
+    v.stack("place", ui.Box { h: kit.pt(tall) }) { mut v =>
+        kit.scroll(mut v, "list", "Pull requests", p.list, kit.ScrollLook { inside: p.list.can_move() }, t, { what => In.Pulls { what: .List { what } } }) { mut v, i => draw_pull(mut v, p.found[i], p.copied.is_on(p.found[i].url), several, now, t) }
+    }
+}
+
+priv fn draw_pull(mut v: ui.View<In>, p: data.Pull, is_copied: bool, several: bool, now: base.Moment, t: kit.Theme) {
+    let open = screens.pulls.is_live(p)
+    let (icon, tone, state) = screens.pulls.state_of(p)
+    let title = screens.pulls.title_of(p)
+    let checks: Option<(kit.Tone, str)> = if open && !(p.checks is .None) { .Some(screens.pulls.checks_of(p)) } else { .None }
+    let badges: Vec<(str, str, kit.Tone)> = []
+    if screens.pulls.queue_of(p) != "" { badges.push((screens.pulls.queue_of(p), "", if p.queued { .Purple } else { .Blue })) }
+    if screens.pulls.review_of(p) is .Some(it) { badges.push(it.clone()) }
+    let says: Vec<str> = ["#${p.number}", title.clone(), state]
+    if checks is .Some(it) { says.push(it.1.clone()) }
+    for (name, _, _) in badges { says.push(name.clone()) }
+    v.stack(data.pull_key(p.url), ui.Box {}) { mut v =>
+        kit.pressable(mut v, std.text.join(says, ", "), kit.RowLook { help: screens.pulls.about(p, now) }, t, .Pulls { what: .Open { url: p.url.clone() } })
+        v.row("face", ui.Box { align: .Center, gap: 7.0, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+            v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+                v.decorative()
+                v.row("first", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
+                    v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextDim))
+                    kit.one_line(mut v, "title", title, t.words(mut v, .Body, if open { .Text } else { .TextDim }))
+                    if checks is .Some(it) { kit.dot(mut v, "checks", 6.0, t.color(it.0)) }
+                }
+                let sizes = (p.added ?? 0) + (p.removed ?? 0) > 0
+                if several || badges.len() > 0 || sizes { v.row("second", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                    kit.one_line(mut v, "repo", if several { screens.pulls.repo_of(p) } else { "" }, t.words(mut v, .Mono, .TextFaint))
+                    for (name, sign, tint) in badges { kit.badge(mut v, name, name, kit.BadgeLook { tint: .Some(t.shade(tint)), icon: sign.clone() }, t) }
+                    if sizes {
+                        v.text("added", "+${p.added ?? 0}", t.words(mut v, .Mono, .Green))
+                        v.text("removed", "−${p.removed ?? 0}", t.words(mut v, .Mono, .RedText))
+                    }
+                } }
+            }
+            kit.copy_button(mut v, "Copy PR link", is_copied, t, .Pulls { what: .Copy { url: p.url.clone() } })
+        }
+    }
+}

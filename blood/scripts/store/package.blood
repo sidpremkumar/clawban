@@ -1,0 +1,14 @@
+/// Test only: `store` as a program, so that `check.sh` here can set it against the Rust store and kill it.
+Package {
+    name: "store.rounds"
+    entry: "store.rounds.main"
+    deps: [
+        Dep { name: "base", source: .Path { path: "../../base" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
+        Dep { name: "files", source: .Path { path: "../../files" }, caps: [.Fs, .Random] }
+        Dep { name: "outside", source: .Path { path: "../../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "store", source: .Path { path: "../../store" }, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["CC_SHA256", "fgetxattr", "fsetxattr", "getattrlist"] }
+}

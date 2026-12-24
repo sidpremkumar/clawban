@@ -1,0 +1,671 @@
+/// The plan of a sync, both ways: `pull` brings a board up to date with what Linear has and says what to send, and `settle`
+/// notes what came of each. Neither touches anything outside.
+///
+/// Both work on the boards as they are at that moment, so a change made while Linear was asked is never lost. They compare
+/// three things: the card, its issue, and what both agreed on last (`Workspace.linear_sync`).
+///
+/// - A card without changes of its own follows Linear.
+/// - One with some sends the fields it changed and takes over those only Linear changed. If both changed one, the card wins.
+/// - Labels, parent and assignee always follow Linear.
+/// - Local cards are left alone.
+namespace linear
+
+const MOVED: str = "Linear sync (the ticket's status changed in Linear)"
+
+/// How long a list may lag behind what was saved a moment ago. Until then it takes nothing back.
+const LAG: base.Span = base.Span { ms: 300_000 }
+/// How long after a request with no answer its issue may still turn up.
+const LATE: base.Span = base.Span { ms: 120_000 }
+
+/// All that a sync read for one board, never a part of it: a card whose issue isn't here goes.
+priv struct Remote {
+    board: base.Id<base.of.Board>
+    issues: Vec<data.Issue>
+    states: Vec<data.Named>
+    /// The milestones of the board's project; `.None` when they weren't asked for or couldn't be read.
+    milestones: Option<Vec<data.Named>> = .None
+    /// When the first of it was asked for.
+    read_at: base.Moment
+}
+
+/// What a sync says of issues, for the engine.
+pub layer Sync: data.SyncRules {
+    fn apply(mut boards: data.Workspace, _settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        if by != .Clawban { fail data.Refused { why: "Only Clawban itself syncs a board with Linear." } }
+        let (notes, next): (Vec<str>, Vec<data.Command>) = ([], [])
+        match command {
+            .Noticed(.Issues { board, team, project, issues, states, milestones, read_at }) => {
+                // The user linked it to something else while Linear was read, or to nothing: the list is of another board, so to say.
+                if !is_linked(boards, board, team, project) { return data.Outcome { answer: data.Answer { made: [], notes }, next } }
+                let remote: Remote = Remote { board, issues: issues.clone(), states: states.clone(), milestones: milestones.clone(), read_at }
+                let todo: Vec<data.IssuePush> = pull(mut boards, remote, now, mut notes)
+                for push in move todo { next.push(.Card(.PushIssue(push))) }
+            }
+            .Noticed(.IssuePushed { push, went }) => { if settle(mut boards, push, went, now) is .Some(told) { notes.push(told) } }
+            _ => fail data.Refused { why: "That has nothing to do with a sync." }
+        }
+        data.Outcome { answer: data.Answer { made: [], notes }, next }
+    }
+}
+
+/// What `pull` looks things up in.
+priv struct Look {
+    seen: data.Seen
+    agreed: Map<str, json.Kept<data.AgreedIssue>>
+    /// The missions that sync with a milestone of the board's project, and those milestones that Linear still has.
+    synced: Vec<(base.Id<base.of.Mission>, str)>
+    confirmed: Vec<str>
+}
+
+/// Brings the board up to date, and gives what to send: archiving first, so that a card made anew doesn't meet the old issue.
+/// `told` is what the user should hear. The boards must be saved before any of it is sent: they hold a note of every issue that is about to be made.
+priv fn pull(mut boards: data.Workspace, remote: Remote, now: data.Now, mut told: Vec<str>) -> Vec<data.IssuePush> {
+    let .Some(b) = board_at(boards, remote.board) else { return [] }
+    let .Some(link) = boards.boards[b].value.linear.clone() else { return [] }
+    let used: u64 = 0
+    match_columns(mut boards, b, remote.states, now, mut used)
+    let look: Look = a_look(boards, link.value, remote, now.seen)
+
+    let taken: std.Set<str> = std.Set.new()
+    for card in boards.cards { if card.value.linear is .Some(l) { let _ = taken.insert(l.value.issue_id.text.clone()) } }
+    let (archive, send, gone): (Vec<data.IssuePush>, Vec<data.IssuePush>, Vec<u64>) = ([], [], [])
+    for i in 0..boards.cards.len() {
+        if boards.cards[i].value.board_id != remote.board || boards.cards[i].value.local_only == .Some(true) { continue }
+        let new_id: str = ""
+        if boards.cards[i].value.linear.is_none() {
+            // It came from a board that had an issue made for it. That board's sync finds out, and sends the issue after it.
+            if boards.makes_issue(boards.cards[i].value.id) is .Some(other) { if other != remote.board { continue } }
+            match adopt(mut boards.cards[i].value, mut look, remote, mut taken) {
+                .Go(same) => { new_id = same.clone() }
+                .Wait => continue
+                .Unsure(issue) => if !boards.cards[i].value.pending_archive {
+                    boards.cards[i].value.dirty = false
+                    told.push(unsure(boards.cards[i].value.title, issue))
+                }
+            }
+        }
+        let card: data.Card = boards.cards[i].value.clone()
+        if card.is_unsent() && boards.keeps_unsent(card.id) { continue }
+        let push: data.IssuePush = data.IssuePush { board: remote.board, card: card.id, issue: .None, team: link.value.team_id.clone(), project: link.value.project_id.clone(), sent: card_fields(card, boards.boards[b].value, now.seen) }
+        let .Some(own) = card.linear.clone() else {
+            if card.pending_archive { gone.push(i) } else if card.dirty {
+                push.change = all_of(push.sent)
+                push.change.team = .Some(link.value.team_id.clone())
+                push.change.project = link.value.project_id.clone()
+                if milestone_for(card, look) is .Some(to) { if !to.is_empty() { push.change.milestone = milestone_id(to) } }
+                if new_id.is_empty() {
+                    let .Some(id) = fresh<base.of.Card>(now, mut used) else { break }
+                    new_id = std.text.lower(id.text())
+                }
+                push.change.id = .Some(base.TextId<base.of.LinearIssue> { text: new_id.clone() })
+                look.agreed.insert("${data.issue_note(card.id)}${now.seen.at.ms}:$new_id", json.keep(push.sent.clone()))
+                send.push(push)
+            }
+            continue
+        }
+        push.issue = .Some(own.value.issue_id.clone())
+        let there: Option<u64> = issue_at(remote.issues, own.value.issue_id.text)
+        if there is .Some(at) { push.theirs = .Some(issue_fields(remote.issues[at], boards.boards[b].value, look)) }
+        if card.pending_archive {
+            push.archive = true
+            archive.push(push)
+            continue
+        }
+        if card.rehome is .Some(moved) {
+            push.change = all_of(push.sent)
+            push.change.team = .Some(link.value.team_id.clone())
+            push.change.project = link.value.project_id.clone()
+            if push.change.project.is_none() && moved.value.clear_project { push.change.project = .Some(base.TextId<base.of.LinearProject> { text: "" }) }
+            if milestone_for(card, look) is .Some(to) { if !to.is_empty() { push.change.milestone = milestone_id(to) } }
+            send.push(push)
+            continue
+        }
+        // Read before the last save arrived, so it says nothing about this card.
+        let known: base.Moment = own.value.remote_updated_at ?? base.Moment { ms: 0 }
+        let is_fresh: bool = known.ms > remote.read_at.minus(LAG).ms
+        let .Some(at) = there else {
+            // Linked, imported or edited here since the list was asked for: the next one tells.
+            if is_fresh || card.updated_at.ms >= remote.read_at.ms { continue }
+            // The user's change still goes to the issue, wherever it is now.
+            if card.dirty { push.change = differing(push.sent, agreed_on(look, own.value.issue_id.text)) }
+            if !is_empty(push.change) { send.push(push) } else if !is_working(card) { gone.push(i) }
+            continue
+        }
+        if remote.issues[at].link.remote_updated_at is .Some(listed) { if listed.ms < known.ms && is_fresh { continue } }
+        merge(mut boards, i, b, remote.issues[at], mut push, mut look)
+        if !is_empty(push.change) { send.push(push) }
+    }
+    follow(mut boards, remote, mut look, mut taken, mut told)
+    for at in 0..gone.len() { let _ = boards.cards.try_remove(gone[gone.len() - 1 - at]) }
+
+    // Where Linear gave no order each goes on top, so the last one first.
+    for at in 0..remote.issues.len() {
+        let issue: view data.Issue = remote.issues[remote.issues.len() - 1 - at]
+        if issue.archived || taken.contains(issue.link.issue_id.text) || boards.boards[b].value.columns.is_empty() { continue }
+        let .Some(id) = fresh<base.of.Card>(now, mut used) else { break }
+        let card: data.Card = new_card(issue, boards, b, id, look)
+        look.agreed.insert(issue.link.issue_id.text.clone(), json.keep(issue_fields(issue, boards.boards[b].value, look)))
+        boards.cards.push(json.keep(card))
+    }
+    keep_agreed(mut boards, remote.board, look.agreed)
+    for push in move send { archive.push(push) }
+    archive
+}
+
+/// Notes what came of a request, and gives what the user should hear, which is mostly nothing.
+priv fn settle(mut boards: data.Workspace, push: data.IssuePush, went: data.Went, now: data.Now) -> Option<str> {
+    let agreed: Map<str, json.Kept<data.AgreedIssue>> = boards.linear_sync.get_cloned_str(push.board.text()) ?? Map.new()
+    // Whoever knows how it ended needs no note any more.
+    if push.issue.is_none() && went != .Unknown {
+        for key in agreed.keys() { if key.starts_with(data.issue_note(push.card)) { let _ = agreed.shift_remove(key) } }
+    }
+    // The user linked it to something else meanwhile, or to nothing: the answer is another board's, so to say.
+    if !is_linked(boards, push.board, push.team, push.project) {
+        if boards.linear_sync.get_view_str(push.board.text()).is_some() { boards.linear_sync.insert(push.board.text(), agreed) }
+        return .None
+    }
+    let told: Option<str> = .None
+    if card_at(boards, push.card) is .Some(i) {
+        match went {
+            .Saved(back) => if push.archive { let _ = boards.cards.try_remove(i) } else {
+                let new: data.AgreedIssue = push.sent.clone()
+                if back.title is .Some(kept) { new.title = kept.clone() }
+                if back.text is .Some(kept) { new.description = kept.clone() }
+                saved(mut boards, i, push, back.link, new, mut agreed, now)
+            }
+            .Archived => { let _ = boards.cards.try_remove(i) }
+            .Refused(why) => { told = refused(mut boards, i, push, why, mut agreed, now) }
+            .NotSent | .Unknown => {}
+        }
+    }
+    keep_agreed(mut boards, push.board, agreed)
+    told
+}
+
+// What a card and its issue say
+
+priv fn a_look(boards: data.Workspace, link: data.LinearLink, remote: Remote, seen: data.Seen) -> Look {
+    let board: str = remote.board.text()
+    let synced: Vec<(base.Id<base.of.Mission>, str)> = []
+    if boards.missions.get_view(board) is .Some(missions) {
+        for mission in missions[..] {
+            let .Some(to) = mission.value.linear.clone() else { continue }
+            if !mission.value.is_synced() || link.project_id != .Some(to.value.project_id.clone()) { continue }
+            synced.push((mission.value.id, to.value.milestone_id.text.clone()))
+        }
+    }
+    let confirmed: Vec<str> = if remote.milestones is .Some(all) { [m.id.clone() for m in all] } else { [] }
+    Look { agreed: boards.linear_sync.get_cloned_str(board) ?? Map.new(), confirmed, seen: seen.clone(), synced }
+}
+
+priv fn agreed_on(look: Look, issue: str) -> Option<data.AgreedIssue> {
+    if look.agreed.get_view_str(issue) is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+}
+
+priv fn card_fields(card: data.Card, board: data.Board, seen: data.Seen) -> data.AgreedIssue {
+    let state: Option<base.TextId<base.of.LinearState>> = .None
+    for column in board.columns { if column.value.id == card.column_id { state = column.value.linear_state_id.clone() } }
+    let due: Option<str> = if card.due_date is .Some(at) { .Some(at.plus(base.Span.minutes(seen.zone_minutes)).day()) } else { .None }
+    data.AgreedIssue { description: card.notes.clone(), due, priority: card.priority, state, title: card.title.clone() }
+}
+
+/// A state no column has isn't known, so the last one counts.
+priv fn issue_fields(issue: data.Issue, board: data.Board, look: Look) -> data.AgreedIssue {
+    let state: Option<base.TextId<base.of.LinearState>> = if column_of(board.columns, issue.state.text).is_some() { .Some(issue.state.clone()) } else {
+        if agreed_on(look, issue.link.issue_id.text) is .Some(last) { last.state } else { .None }
+    }
+    data.AgreedIssue { description: issue.description.clone(), due: issue.due.clone(), priority: issue.priority, state, title: issue.title.clone() }
+}
+
+priv fn all_of(fields: data.AgreedIssue) -> data.IssueChange {
+    data.IssueChange {
+        description: .Some(fields.description.clone()), due: .Some(fields.due.clone() ?? ""), priority: .Some(fields.priority)
+        state: fields.state.clone(), title: .Some(fields.title.clone())
+    }
+}
+
+priv fn is_empty(change: data.IssueChange) -> bool { change == (data.IssueChange {}) }
+
+/// The fields that aren't what was agreed on.
+priv fn differing(fields: data.AgreedIssue, last: Option<data.AgreedIssue>) -> data.IssueChange {
+    let change: data.IssueChange = all_of(fields)
+    let .Some(old) = last else { return change }
+    if old.description == fields.description { change.description = .None }
+    if old.due == fields.due { change.due = .None }
+    if old.priority == fields.priority { change.priority = .None }
+    if old.state == fields.state { change.state = .None }
+    if old.title == fields.title { change.title = .None }
+    change
+}
+
+// Merging
+
+@derive(Copy) priv enum Whose { Nobody, Card, Issue }
+
+/// Whose value counts. `is_newer` decides when nothing was agreed on: then only the time tells whether Linear changed.
+priv fn side<T: Eq + std.Clone>(ours: T, theirs: T, last: Option<T>, is_dirty: bool, is_newer: bool) -> Whose {
+    if ours == theirs { return .Nobody }
+    if is_dirty && last != .Some(ours.clone()) { return .Card }
+    if if last is .Some(old) { old != theirs } else { is_newer } { .Issue } else { .Nobody }
+}
+
+/// What a text says, without its spaces, line ends and marks.
+priv fn letters(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
+    out
+}
+
+/// What the user's text is measured by. Linear tidies what it is sent, so a card can differ from the last agreement only in marks. That
+/// is no edit where somebody has written something else in Linear: their words come in.
+priv fn agreed_text(last: str, ours: str, theirs: str) -> str { if last != theirs && letters(last) == letters(ours) { ours.clone() } else { last.clone() } }
+
+/// Compares card `i` with its issue. The card takes over what it should, and `push.change` gets the rest.
+priv fn merge(mut boards: data.Workspace, i: u64, b: u64, issue: data.Issue, mut push: data.IssuePush, mut look: Look) {
+    let card: data.Card = boards.cards[i].value.clone()
+    let .Some(link) = card.linear.clone() else { return }
+    let id: str = issue.link.issue_id.text.clone()
+    let (ours, theirs): (data.AgreedIssue, data.AgreedIssue) = (push.sent.clone(), issue_fields(issue, boards.boards[b].value, look))
+    let last: Option<data.AgreedIssue> = agreed_on(look, id)
+    let is_newer: bool = true
+    if link.value.remote_updated_at is .Some(known) { if issue.link.remote_updated_at is .Some(at) { is_newer = at.ms > known.ms } }
+
+    // What stays the same as it was agreed on, so that the next pass still sees which side changed.
+    let next: data.AgreedIssue = theirs.clone()
+    let take: data.IssueChange = data.IssueChange {}
+    match side<str>(ours.title, theirs.title, if last is .Some(l) { .Some(agreed_text(l.title, ours.title, theirs.title)) } else { .None }, card.dirty, is_newer) {
+        .Card => { push.change.title = .Some(ours.title.clone()); if last is .Some(l) { next.title = l.title.clone() } }
+        .Issue => { take.title = .Some(theirs.title.clone()) }
+        .Nobody => {}
+    }
+    match side<str>(ours.description, theirs.description, if last is .Some(l) { .Some(agreed_text(l.description, ours.description, theirs.description)) } else { .None }, card.dirty, is_newer) {
+        .Card => { push.change.description = .Some(ours.description.clone()); if last is .Some(l) { next.description = l.description.clone() } }
+        .Issue => { take.description = .Some(theirs.description.clone()) }
+        .Nobody => {}
+    }
+    match side<u8>(ours.priority, theirs.priority, if last is .Some(l) { .Some(l.priority) } else { .None }, card.dirty, is_newer) {
+        .Card => { push.change.priority = .Some(ours.priority); if last is .Some(l) { next.priority = l.priority } }
+        .Issue => { take.priority = .Some(theirs.priority) }
+        .Nobody => {}
+    }
+    match side<Option<str>>(ours.due, theirs.due, if last is .Some(l) { .Some(l.due.clone()) } else { .None }, card.dirty, is_newer) {
+        .Card => { push.change.due = .Some(ours.due.clone() ?? ""); if last is .Some(l) { next.due = l.due.clone() } }
+        .Issue => { take.due = .Some(theirs.due.clone() ?? "") }
+        .Nobody => {}
+    }
+
+    // A card that doesn't move with Linear only notes where Linear has it, and being elsewhere is no change of the user's.
+    let is_pinned: bool = !(card.auto_move ?? true)
+    let had_pin: bool = link.value.pinned_state_id.is_some()
+    link.value.pinned_state_id = .None
+    if ours.state.is_some() && theirs.state.is_some() && ours.state != theirs.state {
+        let old: Option<Option<base.TextId<base.of.LinearState>>> = if last is .Some(l) { if l.state.is_some() { .Some(l.state.clone()) } else { .None } } else { .None }
+        let whose: Whose = side<Option<base.TextId<base.of.LinearState>>>(ours.state, theirs.state, old, card.dirty && !(is_pinned && had_pin), is_newer)
+        if whose is .Card {
+            push.change.state = ours.state.clone()
+            if last is .Some(l) { next.state = l.state.clone() }
+        } else if whose is .Issue || had_pin {
+            if is_pinned { link.value.pinned_state_id = theirs.state.clone() } else { take.state = theirs.state.clone() }
+        }
+    }
+
+    link.value.identifier = issue.link.identifier.clone()
+    link.value.url = issue.link.url.clone()
+    if issue.assignee is .Some(who) {
+        let is_same: bool = if link.value.assignee is .Some(old) { old.value == who } else { false }
+        if !is_same { link.value.assignee = .Some(json.keep(who.clone())) }
+    } else { link.value.assignee = .None }
+    if card.labels != issue.labels { card.labels = issue.labels.clone() }
+    if card.parent_identifier != issue.parent {
+        card.parent_identifier = issue.parent.clone()
+        card.parent_card_id = .None
+    }
+    // It was so before the first start, so it waits like the card's other changes.
+    let is_held: bool = boards.keeps_unsent(card.id)
+    merge_milestone(mut card, mut link.value, issue.link.milestone_id, issue.milestone_known, is_held, mut push, look)
+
+    let is_settled: bool = is_empty(push.change)
+    if is_settled {
+        if issue.link.remote_updated_at.is_some() { link.value.remote_updated_at = issue.link.remote_updated_at }
+        card.dirty = false
+    }
+    card.linear = .Some(link)
+    boards.cards[i].value = card
+    take_over(mut boards, i, b, take, issue.link.remote_updated_at, look.seen)
+    // With what has just come in, which is no edit made since.
+    push.sent = card_fields(boards.cards[i].value, boards.boards[b].value, look.seen)
+    // Without an earlier agreement there is none until the card's side has arrived.
+    if is_settled || last.is_some() { agree(mut look.agreed, id, next) }
+}
+
+/// The card takes these from Linear.
+priv fn take_over(mut boards: data.Workspace, i: u64, b: u64, take: data.IssueChange, at: Option<base.Moment>, seen: data.Seen) {
+    if is_empty(take) { return }
+    let card: data.Card = boards.cards[i].value.clone()
+    if take.title is .Some(title) { card.title = title.clone() }
+    if take.description is .Some(text) {
+        card.notes = text.clone()
+        // The user didn't type it, so a slash at its start is no command of theirs.
+        card.allow_slash_passthrough = .None
+    }
+    if take.priority is .Some(priority) { card.priority = priority }
+    if take.due is .Some(day) { card.due_date = noon(day, seen) }
+    if take.state is .Some(state) {
+        let columns: view Vec<json.Kept<data.Column>> = boards.boards[b].value.columns
+        if column_of(columns, state.text) is .Some(to) {
+            if columns[to].value.id != card.column_id {
+                let from: str = "?"
+                for column in columns[..] { if column.value.id == card.column_id { from = column.value.name.clone() } }
+                // From before the first start it is old, and nothing follows from it.
+                let moved_at: base.Moment = if at is .Some(then) && boards.is_old(then) { then } else { seen.at }
+                card.last_move = .Some(json.keep(data.CardMove { at: moved_at, by: MOVED, from, to: columns[to].value.name.clone() }))
+                card.sort_order = top(boards, columns[to].value.id)
+                card.column_id = columns[to].value.id
+            }
+        }
+    }
+    card.updated_at = at ?? seen.at
+    boards.cards[i].value = card
+}
+
+/// The milestone a card's mission puts its issue in: only one just seen in Linear, so that an old id can't make Linear refuse
+/// the rest. Empty for one it has left, and `.None` when that is the user's business.
+priv fn milestone_for(card: data.Card, look: Look) -> Option<str> {
+    if synced_with(card, look) is .Some(own) { return if look.confirmed.contains(own) { .Some(own) } else { .None } }
+    let .Some(link) = card.linear.clone() else { return .None }
+    let .Some(current) = link.value.milestone_id else { return .None }
+    for (_, milestone) in look.synced { if milestone == current.text { return .Some("") } }
+    .None
+}
+
+priv fn synced_with(card: data.Card, look: Look) -> Option<str> {
+    for (mission, milestone) in look.synced { if card.mission_id == .Some(mission) { return .Some(milestone.clone()) } }
+    .None
+}
+
+/// Sends the card's milestone, or takes over the one Linear has.
+priv fn merge_milestone(mut card: data.Card, mut link: data.IssueLink, reported: Option<base.TextId<base.of.LinearMilestone>>, is_said: bool, is_held: bool, mut push: data.IssuePush, look: Look) {
+    let ours: Option<str> = milestone_for(card, look)
+    if !is_said || reported == link.milestone_id {
+        if ours is .Some(to) {
+            let known: str = if link.milestone_id is .Some(m) { m.text.clone() } else { "" }
+            if to != known && !is_held { push.change.milestone = milestone_id(to) }
+        }
+        return
+    }
+    // It moved in Linear: the card follows, unless the user has just put it into a mission.
+    if card.dirty && synced_with(card, look).is_some() {
+        let .Some(to) = ours else { return }
+        if reported != milestone_id(to) {
+            push.change.milestone = milestone_id(to)
+            return
+        }
+    }
+    if synced_with(card, look).is_some() { card.mission_id = .None }
+    link.milestone_id = reported.clone()
+    if mission_of(reported, look) is .Some(mission) { card.mission_id = .Some(mission) }
+}
+
+priv fn mission_of(milestone: Option<base.TextId<base.of.LinearMilestone>>, look: Look) -> Option<base.Id<base.of.Mission>> {
+    let .Some(wanted) = milestone else { return .None }
+    for (mission, own) in look.synced { if own == wanted.text { return .Some(mission) } }
+    .None
+}
+
+priv fn milestone_id(text: str) -> Option<base.TextId<base.of.LinearMilestone>> { .Some(base.TextId<base.of.LinearMilestone> { text: text.clone() }) }
+
+// Issues that are being made. A note is saved before Linear is asked, so that an issue whose answer never came, after a crash
+// or a time-out, is found again instead of made twice. It stands among the agreed issues with what the card said, under
+// `data.issue_note`, and stays on this board when the card moves on: this is where the issue shows up.
+
+/// `Go` has the id to ask with once more, or none. `Unsure` names an issue that may be the card's.
+priv enum Found { Go(str), Wait, Unsure(str) }
+
+/// For a card without an issue. It is given its issue when one that was asked for earlier is there.
+priv fn adopt(mut card: data.Card, mut look: Look, remote: Remote, mut taken: std.Set<str>) -> Found {
+    let start: str = data.issue_note(card.id)
+    for key in look.agreed.keys() {
+        if !key.starts_with(start) { continue }
+        let .Some(note) = look.agreed.get_cloned_str(key) else { continue }
+        let rest: str = key[start.len()..].clone()
+        let colon: u64 = rest.find(":") ?? rest.len()
+        let asked: base.Moment = base.Moment { ms: std.num.parse_i64(rest[0..colon]) ?? 0 }
+        let id: str = if colon < rest.len() { rest[colon + 1..].clone() } else { "" }
+        let maybe: str = ""
+        for issue in remote.issues {
+            if issue.archived || taken.contains(issue.link.issue_id.text) { continue }
+            if issue.link.issue_id.text != id {
+                // The server for a sign-in gives ids of its own. Then all that was sent has to fit, and the time.
+                if issue.title.trim() != note.value.title.trim() { continue }
+                let made: base.Moment = issue.created_at ?? issue.link.remote_updated_at ?? asked
+                if made.ms < asked.minus(LAG).ms { continue }
+                let is_ours: bool = issue.created_at.is_some() && made.ms <= asked.plus(LAG).ms && issue.priority == note.value.priority && issue.due == note.value.due
+                    && issue.description.trim() == note.value.description.trim()
+                if !is_ours {
+                    maybe = issue.link.identifier.clone()
+                    continue
+                }
+            }
+            card.linear = .Some(issue.to_link())
+            let _ = taken.insert(issue.link.issue_id.text.clone())
+            let _ = look.agreed.shift_remove(key)
+            look.agreed.insert(issue.link.issue_id.text.clone(), note)
+            return .Go("")
+        }
+        if maybe.is_empty() && remote.read_at.ms < asked.plus(LATE).ms { return .Wait }
+        let _ = look.agreed.shift_remove(key)
+        return if maybe.is_empty() { .Go(id) } else { .Unsure(maybe) }
+    }
+    .Go("")
+}
+
+/// The issues that were being made here for cards that are on another board now go after them.
+priv fn follow(mut boards: data.Workspace, remote: Remote, mut look: Look, mut taken: std.Set<str>, mut told: Vec<str>) {
+    for i in 0..boards.cards.len() {
+        let card: data.Card = boards.cards[i].value.clone()
+        // One that was linked to another issue meanwhile keeps that.
+        if card.board_id == remote.board || card.linear.is_some() || card.imported_from.is_some() || boards.makes_issue(card.id) != .Some(remote.board) { continue }
+        match adopt(mut card, mut look, remote, mut taken) {
+            .Go(_) | .Wait => if card.linear.clone() is .Some(own) { boards.cards[i].value = sent_after(boards, card, own, remote.board) }
+            .Unsure(issue) => if !card.pending_archive {
+                boards.cards[i].value.dirty = false
+                told.push(unsure(card.title, issue))
+            }
+        }
+    }
+}
+
+priv fn unsure(title: str, issue: str) -> str {
+    "“$title”: $issue may be the ticket Clawban asked for, and it isn't sure. Delete this card, or edit it to make a ticket of its own."
+}
+
+/// The card with an issue that was made on the board it came from. The next sync of its own board moves the issue there; a board of
+/// the user's own only remembers it.
+priv fn sent_after(boards: data.Workspace, card: data.Card, own: json.Kept<data.IssueLink>, from: base.Id<base.of.Board>) -> data.Card {
+    let out: data.Card = card.clone()
+    out.linear = .None
+    let is_linear: bool = if board_at(boards, card.board_id) is .Some(b) { boards.boards[b].value.linear.is_some() } else { false }
+    if !is_linear {
+        out.imported_from = .Some(own.clone())
+        return out
+    }
+    out.linear = .Some(own.clone())
+    if board_at(boards, from) is .Some(b) {
+        let columns: view Vec<json.Kept<data.Column>> = boards.boards[b].value.columns
+        if !columns.is_empty() {
+            out.rehome = .Some(json.keep(data.Rehome { clear_project: true, from_board_id: from, from_column_id: columns[first_shown(columns)].value.id }))
+        }
+    }
+    out
+}
+
+// What came of a request
+
+/// `new` is what the card said, as Linear kept it.
+priv fn saved(mut boards: data.Workspace, i: u64, push: data.IssuePush, link: data.IssueLink, new: data.AgreedIssue, mut agreed: Map<str, json.Kept<data.AgreedIssue>>, now: data.Now) {
+    let card: data.Card = boards.cards[i].value.clone()
+    let own: json.Kept<data.IssueLink> = card.linear.clone() ?? json.keep(link.clone())
+    own.value.identifier = link.identifier.clone()
+    own.value.issue_id = link.issue_id.clone()
+    own.value.url = link.url.clone()
+    own.value.remote_updated_at = link.remote_updated_at
+    if push.change.milestone is .Some(to) { own.value.milestone_id = if to.text.is_empty() { .None } else { .Some(to.clone()) } }
+    if push.change.state.is_some() { own.value.pinned_state_id = .None }
+    let here: Option<u64> = board_at(boards, card.board_id)
+    if card.board_id != push.board {
+        // The card has moved on. A new issue goes after it; one that was there already has gone with it.
+        if push.issue.is_none() && card.linear.is_none() && card.imported_from.is_none() {
+            boards.cards[i].value = sent_after(boards, card, own, push.board)
+        }
+        return
+    }
+    let .Some(b) = here else { return }
+    card.linear = .Some(own)
+    if push.change.team.is_some() { card.rehome = .None }
+    card.dirty = card_fields(card, boards.boards[b].value, now.seen) != push.sent
+    boards.cards[i].value = card.clone()
+
+    let id: str = link.issue_id.text.clone()
+    let both: data.AgreedIssue = if agreed.get_view_str(id) is .Some(old) { old.value.clone() } else { push.theirs.clone() ?? new.clone() }
+    if push.change.title.is_some() { both.title = new.title.clone() }
+    if push.change.description.is_some() { both.description = new.description.clone() }
+    if push.change.priority.is_some() { both.priority = new.priority }
+    if push.change.due.is_some() { both.due = new.due.clone() }
+    if push.change.state.is_some() { both.state = new.state.clone() }
+    agree(mut agreed, id, both)
+    // Its issue has left the board, and Linear has the user's last change.
+    if push.issue.is_some() && push.theirs.is_none() && push.change.team.is_none() && !card.dirty && !card.pending_archive && !is_working(card) {
+        let _ = boards.cards.try_remove(i)
+    }
+}
+
+/// Linear won't have it: the card goes back to what Linear has, but for what the user wrote, and the user is told.
+priv fn refused(mut boards: data.Workspace, i: u64, push: data.IssuePush, why: str, mut agreed: Map<str, json.Kept<data.AgreedIssue>>, now: data.Now) -> Option<str> {
+    let card: data.Card = boards.cards[i].value.clone()
+    let name: str = if card.linear is .Some(link) { link.value.identifier.clone() } else { "“${card.title}”" }
+    if push.archive {
+        // It is gone already.
+        if push.theirs.is_none() { let _ = boards.cards.try_remove(i); return .None }
+        boards.cards[i].value.pending_archive = false
+        return .Some("$name: Linear wouldn't archive it ($why), so the card is back.")
+    }
+    let .Some(b) = board_at(boards, card.board_id) else { return .None }
+    let is_edited: bool = card.board_id != push.board || card_fields(card, boards.boards[b].value, now.seen) != push.sent
+    if push.issue.is_none() {
+        if !is_edited { boards.cards[i].value.dirty = false }
+        return .Some("$name: Linear wouldn't make a ticket for it ($why). Edit the card to try again.")
+    }
+    if push.change == (data.IssueChange { milestone: push.change.milestone.clone() }) {
+        return .Some("$name: couldn't move it to its mission's Linear milestone ($why).")
+    }
+    // The newer change is sent next time; there is nothing to undo yet.
+    if is_edited { return .None }
+    card.dirty = false
+    let (what, keeps): (str, bool) = ("so it was undone", false)
+    let back: Option<data.Rehome> = if card.rehome is .Some(from) { if board_at(boards, from.value.from_board_id).is_some() { .Some(from.value) } else { .None } } else { .None }
+    card.rehome = .None
+    if back is .Some(from) {
+        card.board_id = from.from_board_id
+        card.column_id = from.from_column_id
+        // Its board takes everything from Linear again.
+        if card.linear is .Some(link) {
+            let own: json.Kept<data.IssueLink> = link.clone()
+            own.value.remote_updated_at = .None
+            card.linear = .Some(own)
+        }
+        what = "so the card went back to its board"
+    } else if push.theirs.is_none() {
+        // Nothing to go back to, and without the card the change would be lost.
+        card.linear = .None
+        card.local_only = .Some(true)
+        what = "so the card stays here without a ticket"
+    }
+    boards.cards[i].value = card
+    if back.is_none() && push.theirs is .Some(theirs) && push.issue is .Some(issue) {
+        let take: data.IssueChange = all_of(theirs)
+        take.title = .None
+        take.description = .None
+        if push.change.title.is_some() || push.change.description.is_some() { keeps = true }
+        if push.change.priority.is_none() { take.priority = .None }
+        if push.change.due.is_none() { take.due = .None }
+        if push.change.state.is_none() { take.state = .None }
+        take_over(mut boards, i, b, take, .None, now.seen)
+        agree(mut agreed, issue.text, theirs)
+    }
+    if keeps { return .Some("$name: Linear refused the change ($why). The card keeps your words, and anything else was undone. Change the words to try again.") }
+    .Some("$name: Linear refused the change ($why), $what.")
+}
+
+// Small things
+
+priv fn agree(mut agreed: Map<str, json.Kept<data.AgreedIssue>>, issue: str, fields: data.AgreedIssue) {
+    let kept: json.Kept<data.AgreedIssue> = agreed.get_cloned_str(issue) ?? json.keep(fields.clone())
+    kept.value = fields.clone()
+    agreed.insert(issue.clone(), kept)
+}
+
+/// Saves what was agreed on, without the issues no card here has any more, and with the notes of cards that wait for their issue. A
+/// card elsewhere that was linked meanwhile waits no more; one here with an old link gets an issue like any other.
+priv fn keep_agreed(mut boards: data.Workspace, board: base.Id<base.of.Board>, agreed: Map<str, json.Kept<data.AgreedIssue>>) {
+    let wanted: std.Set<str> = std.Set.new()
+    let starts: Vec<str> = []
+    for card in boards.cards {
+        if card.value.linear.is_none() && (card.value.imported_from.is_none() || card.value.board_id == board) { starts.push(data.issue_note(card.value.id)) } else if card.value.board_id == board {
+            if card.value.linear is .Some(link) { let _ = wanted.insert(link.value.issue_id.text.clone()) }
+        }
+    }
+    let left: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
+    for key in agreed.keys() {
+        if !wanted.contains(key) && !starts.any({ s => key.starts_with(s) }) { continue }
+        if agreed.get_cloned_str(key) is .Some(kept) { left.insert(key.clone(), kept.clone()) }
+    }
+    boards.linear_sync.insert(board.text(), left)
+}
+
+priv fn new_card(issue: data.Issue, boards: data.Workspace, b: u64, id: base.Id<base.of.Card>, look: Look) -> data.Card {
+    let board: view data.Board = boards.boards[b].value
+    let column: base.Id<base.of.Column> = board.columns[column_of(board.columns, issue.state.text) ?? first_shown(board.columns)].value.id
+    data.Card {
+        board_id: board.id, column_id: column, created_at: look.seen.at, due_date: if issue.due is .Some(day) { noon(day, look.seen) } else { .None }, id
+        labels: issue.labels.clone(), linear: .Some(issue.to_link()), mission_id: mission_of(issue.link.milestone_id, look), notes: issue.description.clone()
+        parent_identifier: issue.parent.clone(), priority: issue.priority, sort_order: issue.sort_order ?? top(boards, column), title: issue.title.clone()
+        updated_at: issue.link.remote_updated_at ?? look.seen.at
+    }
+}
+
+/// Above all cards of the column.
+priv fn top(boards: data.Workspace, column: base.Id<base.of.Column>) -> json.Order {
+    let first: f64 = 1.0
+    for card in boards.cards { if card.value.column_id == column && card.value.sort_order.value < first { first = card.value.sort_order.value } }
+    json.Order { value: first - 1.0 }
+}
+
+/// Noon of a day such as `2026-03-14` on this Mac, so that it stays that day when the clocks change.
+priv fn noon(day: str, seen: data.Seen) -> Option<base.Moment> {
+    let .Some(at) = base.Moment.of_day(day) else { return .None }
+    .Some(at.minus(base.Span.minutes(seen.zone_minutes)))
+}
+
+priv fn is_working(card: data.Card) -> bool {
+    if card.agent is .Some(agent) { agent.value.status.is_active() } else { false }
+}
+
+/// Whether the board still syncs with that team and project.
+priv fn is_linked(boards: data.Workspace, board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>) -> bool {
+    if board_at(boards, board) is .Some(b) { boards.boards[b].value.syncs_with(team, project) } else { false }
+}
+
+priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> Option<u64> {
+    for i in 0..boards.boards.len() { if boards.boards[i].value.id == id { return .Some(i) } }
+    .None
+}
+
+priv fn card_at(boards: data.Workspace, id: base.Id<base.of.Card>) -> Option<u64> {
+    for i in 0..boards.cards.len() { if boards.cards[i].value.id == id { return .Some(i) } }
+    .None
+}
+
+priv fn issue_at(issues: Vec<data.Issue>, id: str) -> Option<u64> {
+    for i in 0..issues.len() { if !issues[i].archived && issues[i].link.issue_id.text == id { return .Some(i) } }
+    .None
+}

@@ -1,0 +1,61 @@
+/// A card added as nothing but a pull request's link gets the pull request's own title once GitHub has said it, wherever in the app it was
+/// added. Without an answer it keeps the number and the repository.
+namespace mac
+
+struct Naming {
+    /// The command that makes the card.
+    n: u64
+    new: screens.board.NewCard
+    /// Once it is made.
+    card: Option<base.Id<base.of.Card>> = .None
+    /// What it is called by now: a title that the user changed meanwhile stays.
+    title: Option<str> = .None
+    pull: Option<data.PullPage> = .None
+}
+
+/// `.None` for every other command.
+fn naming(n: u64, command: data.Command) -> Option<Naming> {
+    let .Card(.Add { board, cards }) = command else { return .None }
+    if cards.len() != 1 || cards[0].edits.len() != 1 { return .None }
+    let .Notes(link) = cards[0].edits[0] else { return .None }
+    let new = screens.board.NewCard { board: .Some(board), column: cards[0].column, title: link.clone() }
+    if new.names_after().is_some() && new.command() == .Some(command.clone()) { .Some(Naming { n, new }) } else { .None }
+}
+
+/// What to read until the cards have their names.
+fn Window.naming_reads(w: Window) -> Vec<data.Read> {
+    let out: Vec<data.Read> = []
+    for one in w.namings { if one.card is .Some(card) && one.new.names_after() is .Some(pull) { out.append_move([data.Read.Card(card), pull]) } }
+    out
+}
+
+/// True when only a card's name was waiting for it: the user didn't ask for that, so nobody is told that it can't be read.
+fn Window.names(mut w: Window, what: Came) -> bool {
+    match what {
+        .Ended { n, how } => {
+            let made: Option<base.Id<base.of.Card>> = .None
+            if how is .Did(answer) { for at in answer.made { if at is .Card(id) { made = .Some(id) } } }
+            for one in mut w.namings { if one.n == n { one.card = made } }
+            if made.is_none() { w.namings.retain { one => one.n != n } }
+        }
+        .Page { it } => {
+            for one in mut w.namings {
+                if it.page is .Card(page) && one.card == .Some(page.card.id) { one.title = .Some(page.card.title.clone()) }
+                if it.page is .Pull(page) && one.new.names_after() == .Some(it.read.clone()) { one.pull = .Some(page.clone()) }
+            }
+            for one in w.namings.clone() {
+                if one.card is .Some(card) && one.title is .Some(title) && one.pull is .Some(pull) {
+                    w.namings.retain { other => other.n != one.n }
+                    if one.new.named(card, title, pull) is .Some(command) { w.act(move command) }
+                }
+            }
+        }
+        .Unread { it } => {
+            let had = w.namings.len()
+            w.namings.retain { one => one.new.names_after() != .Some(it.read.clone()) && !(one.card is .Some(card) && it.read == .Card(card)) }
+            return had > w.namings.len() && it.read is .Pull(_)
+        }
+        _ => ()
+    }
+    false
+}

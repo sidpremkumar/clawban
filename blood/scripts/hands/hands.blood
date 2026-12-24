@@ -1,0 +1,75 @@
+/// For the tests of every screen: what a scene says, where something is, and the events of a press. A test keeps its own state and its
+/// own `Rig`, and sends the events through it.
+namespace hands
+
+/// Draws until the screen has taken every size it goes by. `measured` is the screen's own, true when it has to be drawn again.
+@inline
+pub fn settle<A: std.Storable, Msg: std.Storable>(mut a: A, mut w: ui.Scene<Msg>, draw: |A, mut ui.View<Msg>| -> () from { draw }, measured: |mut A, ui.Scene<Msg>| -> bool from {}, turns: u64 = 6) {
+    w.invalidate()
+    for _ in 0..turns {
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, draw)
+        if !measured(mut a, w) { return }
+        w.invalidate()
+    }
+    // It never came to rest.
+    assert false
+}
+
+/// All that a screen reader finds, a line each.
+pub fn says<Msg>(w: ui.Scene<Msg>) -> str { std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n") }
+
+/// Words as Blood's `speak` gives them back: each byte of a letter that isn't ASCII is a `?`.
+pub fn spoken(words: str) -> str {
+    let out = ""
+    for c in words.chars() { if c < 128 { std.text.push_char(mut out, c) } else { out.push(if c < 0x800 { "??" } else if c < 0x10000 { "???" } else { "????" }) } }
+    out
+}
+
+/// The first thing that a screen reader calls `name` or something longer. Plain text isn't one: a button often has the same words over it.
+pub fn find<Msg>(w: ui.Scene<Msg>, name: str) -> ui.Id {
+    let wanted = spoken(name)
+    for n in w.a11y.curr.nodes {
+        let words = w.a11y.speak(n.id)
+        if words.starts_with(wanted) && !words.ends_with(", text") { return n.id }
+    }
+    ui.Id.none()
+}
+
+/// Where it is. What isn't on screen has no size.
+pub fn rect<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> ui.Rect { w.rect_of(at) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
+
+/// A click in the middle of it.
+pub fn click<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> [ui.Input; 3] {
+    let q = rect(w, at)
+    assert q.w > 0.0
+    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
+    [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }]
+}
+
+/// The wheel over the middle of it. Down is more than 0.
+pub fn wheel<Msg>(w: ui.Scene<Msg>, at: ui.Id, dy: f32) -> ui.Input {
+    let q = rect(w, at)
+    assert q.w > 0.0 && q.y >= 0.0
+    ui.Input.Wheel { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0, dy }
+}
+
+/// A click on what `find` finds. When there is none, the test ends with all that is on screen.
+pub fn press<Msg>(w: ui.Scene<Msg>, name: str) -> [ui.Input; 3] needs { std.test.Asserts } {
+    let at = find(w, name)
+    if at.is_none() { std.test.assert_eq("$name in ${says(w)}", false, true) }
+    click(w, at)
+}
+
+/// Takes out what was to come after a pause, for the test to send when it likes, and gives back the rest.
+pub fn timers<Msg: std.Storable>(mut cmds: ui.Cmds<Msg>) -> (Vec<Msg>, ui.Cmds<Msg>) {
+    let (due, rest): (Vec<Msg>, ui.Cmds<Msg>) = ([], ui.Cmds.new<Msg>())
+    while cmds.pop() is .Some(effect) { match move effect { .After { msg, .. } => due.push(move msg), other => rest.push(move other) } }
+    (move due, move rest)
+}
+
+/// Where they ask the keyboard to go.
+pub fn focuses<Msg>(mut cmds: ui.Cmds<Msg>) -> Vec<ui.Id> {
+    let out: Vec<ui.Id> = []
+    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { out.push(key) } }
+    out
+}

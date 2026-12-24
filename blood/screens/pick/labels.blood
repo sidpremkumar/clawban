@@ -1,0 +1,135 @@
+/// The labels of a repository on GitHub, of which some are picked: for a card's pull requests, and for a board's. Without a list, as
+/// when `gh` is signed out, their names are typed.
+namespace screens.pick
+
+pub struct Labels {
+    /// `at` is the box that `draw_labels` is drawn in.
+    pub finder: Finder
+    /// The names as they are typed, with commas between them, where there is no list.
+    names: ui.TextField = ui.TextField {}
+    /// What the repository is called, and "" when there is none to ask.
+    repo: str
+    /// As the user sees them, each once whatever its case.
+    picked: Vec<str>
+    all: Option<Result<Vec<data.Named>, str>> = .None
+    /// Of what kind the refusal in `all` was.
+    kind: data.RefusedKind = .Other
+    lines: Vec<data.Named> = []
+}
+
+/// `Again`: the engine is to be asked again for the `Source.Labels`, as it is once for each new `Labels` that has a `repo`.
+@derive(Copy, Eq) pub enum LabelDid { Nothing, Changed, Again, Submit }
+
+pub enum LabelIn { Find { what: FindIn }, Names { what: kit.FieldIn } }
+
+pub fn Labels.new(at: ui.Id, repo: str, picked: Vec<str>) -> Labels {
+    let l = Labels { finder: Finder.new(at), repo: repo.clone(), picked: [] }
+    l.finder.clears = true
+    l.pick(picked)
+    l
+}
+
+pub fn Labels.picked(l: Labels) -> Vec<str> { l.picked.clone() }
+/// Of what kind that is.
+pub fn Labels.kind(l: Labels) -> data.RefusedKind { l.kind }
+/// Why there is no list, "" when there is one, and `.None` while nobody knows.
+pub fn Labels.trouble(l: Labels) -> Option<str> { match l.all { .None => .None, .Some(.Ok(_)) => .Some(""), .Some(.Err(why)) => .Some(why.clone()) } }
+/// The user types the names.
+pub fn Labels.is_typed(l: Labels) -> bool { l.repo == "" || l.all is .Some(.Err(_)) }
+/// What has the keyboard.
+pub fn Labels.field_id(l: Labels) -> ui.Id { if l.is_typed() { l.finder.at.child("names").child("text") } else { l.finder.field_id() } }
+
+/// These are picked now, and no others.
+pub fn Labels.pick(mut l: Labels, names: Vec<str>) {
+    l.picked = data.tidy_labels(names)
+    l.names.set(std.text.join(l.picked, ", "))
+    l.lay()
+}
+
+pub fn Labels.came(mut l: Labels, all: Result<Vec<data.Named>, str>, kind: data.RefusedKind = .Other) {
+    l.all = .Some(all.clone())
+    l.kind = kind
+    l.lay()
+}
+
+/// Two lists that name the same labels, whatever their order and case.
+pub fn same_labels(one: Vec<str>, other: Vec<str>) -> bool {
+    let (a, b): (Vec<str>, Vec<str>) = ([std.text.lower(name) for name in data.tidy_labels(one)], [std.text.lower(name) for name in data.tidy_labels(other)])
+    a.len() == b.len() && a.all({ name => b.contains(name) })
+}
+
+/// Those that are picked and not in the repository come first, as nothing can be done with them but to let go of them.
+priv fn Labels.lay(mut l: Labels) {
+    l.finder.ticked = Set.new()
+    for name in l.picked { let _ = l.finder.ticked.insert(std.text.lower(name)) }
+    let all: Vec<data.Named> = if l.all is .Some(.Ok(found)) { found.clone() } else { [] }
+    let words = std.text.lower(l.finder.field.value.trim())
+    let lines: Vec<data.Named> = if l.all is .Some(.Ok(_)) { [data.Named { id: "", name: name.clone() } for name in l.picked if !all.any({ one => std.text.lower(one.name) == std.text.lower(name) })] } else { [] }
+    for one in all { lines.push(one.clone()) }
+    l.lines = [one.clone() for one in lines if std.text.lower(one.name).contains(words) || std.text.lower(one.more).contains(words)]
+    l.finder.rows.lay([.Some(std.text.lower(one.name)) for one in l.lines], 30.0)
+}
+
+priv fn Labels.turn(mut l: Labels, key: str) {
+    let left: Vec<str> = [name.clone() for name in l.picked if std.text.lower(name) != key]
+    if left.len() == l.picked.len() && l.lines.find({ one => std.text.lower(one.name) == key }) is .Some(one) { left.push(one.name.clone()) }
+    l.pick(left)
+}
+
+/// Return in the field turns the first that it found.
+pub fn Labels.on<Msg>(mut l: Labels, move what: LabelIn, mut cmds: ui.Cmds<Msg>, wrap: |move LabelIn| -> Msg from {}) -> LabelDid {
+    match move what {
+        .Names { what: .Change { change } } => {
+            let _ = l.names.apply_change(change)
+            l.picked = data.tidy_labels([l.names.value.clone()])
+            .Changed
+        }
+        .Names { what: .Submit } => .Submit
+        .Names { .. } => .Nothing
+        .Find { what: .Tick { key } } => {
+            l.turn(key)
+            .Changed
+        }
+        .Find { what } => match l.finder.on(what, mut cmds, { move what => wrap(.Find { what: move what }) }) {
+            .Typed => {
+                l.lay()
+                .Nothing
+            }
+            .Take => {
+                if l.finder.field.value.trim() == "" || l.lines.is_empty() { return .Nothing }
+                l.turn(std.text.lower(l.lines[0].name))
+                .Changed
+            }
+            .Again => {
+                l.all = .None
+                .Again
+            }
+            _ => .Nothing
+        }
+    }
+}
+
+pub fn Labels.measured<Msg>(mut l: Labels, w: ui.Scene<Msg>) -> bool { l.finder.measured(w) }
+
+/// The caller draws it in a `v.scope` that makes its own message of a `LabelIn`, and `finder.at` ends with that scope's key.
+pub fn draw_labels(mut v: ui.View<LabelIn>, l: Labels, t: kit.Theme) {
+    if l.is_typed() {
+        kit.field(mut v, "names", "Labels", l.names, kit.FieldLook { hint: "security-audit, ai-generated" }, t, { move what => LabelIn.Names { what: move what } })
+        if l.all is .Some(.Err(why)) { v.row("failed", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text_box("why", "Couldn't load labels: $why", .Fill, .Hug, t.words(mut v, .Meta, .RedText))
+            kit.button(mut v, "retry", "Try Again", kit.ButtonLook {}, t, .Find { what: .Again })
+        } }
+        return
+    }
+    ask(mut v, "Search labels", "Search labels", l.finder, t, { move what => LabelIn.Find { what: move what } }) { mut _v => }
+    let found: Found = if l.all.is_none() { .Looking { title: "Loading labels…" } } else if l.lines.len() > 0 { .Here }
+        else if l.finder.field.value.trim() != "" { .Nothing { icon: "tag", title: "No labels match.", why: "" } } else { .Nothing { icon: "tag", title: "${l.repo} has no labels.", why: "Create them on GitHub." } }
+    results(mut v, "Labels", l.finder.rows, found, t, { move what => LabelIn.Find { what: move what } }) { mut v, i =>
+        let one = l.lines[i].clone()
+        tick(mut v, std.text.lower(one.name), one.name, l.finder, t, { move what => LabelIn.Find { what: move what } }) { mut v =>
+            if kit.parse_hex(one.color ?? "") is .Some(shade) { kit.dot(mut v, "shade", 9.0, shade.color()) }
+            if one.id == "" { kit.one_line(mut v, "gone", "Not in ${l.repo}: create it on GitHub, or untick it.", t.words(mut v, .Meta, .AmberText)) }
+            else if one.more != "" { kit.one_line(mut v, "more", one.more, t.words(mut v, .Meta, .TextDim)) }
+        }
+    }
+}

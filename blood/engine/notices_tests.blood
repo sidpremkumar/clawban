@@ -1,0 +1,200 @@
+namespace engine
+
+priv fn telling(mission: Option<base.Id<base.of.Mission>>, card: Option<base.Id<base.of.Card>>, kind: data.Telling, board: Option<base.Id<base.of.Board>> = .Some(HOME)) -> data.CrewCommand {
+    .NotifyUser { board, card, mission, title: "A question", text: "Which way?", action: .None, kind }
+}
+priv fn seeing(move at: Option<data.Place>, chat: str = "") -> data.Page { .Looking { at, board: .None, chat: if chat.is_empty() { .None } else { .Some(thread_id(chat)) }, since: .None } }
+
+test "a notification names the board and who asks, and a click opens what it is about" {
+    let boards: data.Workspace = staffed()?
+    boards.boards[0].value.name = "Garden"
+    boards.cards[0].value.title = "Dig a pond that is deep enough for all the frogs of the garden"
+    boards.cards[0].value.mission_id = .Some(MISSION)
+    boards.cards[1].value.agent = .None
+    boards.cards[1].value.title = "Rake"
+    let agent: str = "Garden › 🎯 Mission: Grow › 🤖 Agent · Dig a pond that is deep enough for all …"
+    let captain: data.Place = .Thread(thread_id("mcp:T-Cap"))
+    let cases: Vec<(data.CrewCommand, Option<data.Place>, str)> = [
+        (telling(.None, .Some(FIRST), .Notice), .Some(.Card(FIRST)), agent.clone()), (telling(.None, .Some(SECOND), .Update), .Some(.Card(SECOND)), "Garden › Rake")
+        (telling(.None, .Some(FIRST), .Question), .Some(captain.clone()), "Garden › ⛵ Captain"), (telling(.None, .None, .Update), .Some(captain), "Garden › ⛵ Captain")
+        (telling(.Some(MISSION), .Some(FIRST), .ReplyToAgent), .Some(.Mission(MISSION)), "Garden › 🎯 Mission: Grow")
+        (telling(.None, .Some(FIRST), .Question, .None), .Some(.Card(FIRST)), agent), (telling(.None, .None, .Notice, .None), .None, "")
+    ]
+    for (command, at, from) in cases {
+        let text: str = if from.is_empty() { "Which way?" } else { "$from\nWhich way?" }
+        // Only an update makes no sound.
+        let sound: bool = !(command is .NotifyUser { kind: .Update, .. })
+        assert notice(boards, command, seeing(.None), "n", keys.Redactor.new()) == .Some(.Notify { id: "n", title: "A question", text, at: at.clone(), board: if at.is_some() { .Some(HOME) } else { .None }, sound })
+    }
+    // A board without a captain, and a card that is gone.
+    boards.boards[0].value.captain = .None
+    assert notice(boards, telling(.None, .None, .Question), seeing(.None), "n", keys.Redactor.new()) is .Some(.Notify { at: .Some(.Board(on)), .. }) && on == HOME
+    boards.cards = []
+    assert notice(boards, telling(.None, .Some(FIRST), .Notice), seeing(.None), "n", keys.Redactor.new()) is .Some(.Notify { text, .. }) && text == "Which way?"
+}
+
+test "nobody is notified of what is before them, and of everything else they are" {
+    let boards: data.Workspace = staffed()?
+    // One that was put aside has no seat, and nobody asks there any more.
+    let mate: data.Coordinator = data.Coordinator { started_at: AT, thread_id: thread_id("t-mate") }
+    boards.missions.with_value_mut(0) { mut all => all[0].value.mate = .Some(json.keep(mate.clone())) }
+    let (card, chat, mission): (data.CrewCommand, data.CrewCommand, data.CrewCommand) = (telling(.None, .Some(FIRST), .Notice), telling(.None, .None, .Question), telling(.Some(MISSION), .None, .Question))
+    // The place itself, or the chat with whoever it is about, by any name of its thread.
+    for (command, seen) in [(card.clone(), seeing(.Some(.Card(FIRST)))), (card.clone(), seeing(.Some(.Board(HOME)), "t-1")), (chat.clone(), seeing(.Some(.Board(HOME)), "t-cap")), (mission.clone(), seeing(.Some(.Mission(MISSION)))), (mission.clone(), seeing(.None, "t-mate"))] {
+        assert notice(boards, command, seen, "n", keys.Redactor.new()).is_none()
+    }
+    // The board alone shows neither a card's agent nor what the captain asks.
+    for command in [card, chat, mission] {
+        for seen in [seeing(.None), seeing(.Some(.Board(HOME))), seeing(.Some(.Card(SECOND)), "rex:2")] { assert notice(boards, command, seen, "n", keys.Redactor.new()).is_some() }
+    }
+}
+
+test "the number on the Dock is what waits on the Bridge now, and none while the user has it off" {
+    let settings: data.Settings = data.Settings {}
+    let row: data.BridgeRow = data.BridgeRow { blocking: true, board: HOME, board_name: "Garden", what: .Continue { mission: MISSION, title: "Grow", wave: 1, stages: [] } }
+    assert dock_number(settings, [row.clone(), row.clone()], AT) == 2 && dock_number(settings, [], AT) == 0
+    // A coordinator still has this one.
+    let held: data.CardRow = data.CardRow { board: HOME, column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, held_until: .Some(AT), id: FIRST, needs: .Some(.Look), order: json.Order {}, title: "Dig" }
+    let bridge: Vec<data.BridgeRow> = [row.clone(), data.BridgeRow { what: .Card { row: held, requests: [] }, ..row.clone() }]
+    assert dock_number(settings, bridge, AT) == 1 && dock_number(settings, bridge, base.Moment { ms: AT.ms + 1 }) == 2
+    settings.app.value.dock_badge = false
+    assert dock_number(settings, [row], AT) == 0
+}
+
+test "an agent's words are cut, and the notification of an Inbox item leads there and goes once it is settled" {
+    let boards: data.Workspace = staffed()?
+    let long: str = std.text.join(["water" for _ in 0..200u64], " ")
+    let what: data.CrewCommand = .NotifyUser { board: .Some(HOME), card: .Some(FIRST), mission: .None, title: "Dig\nhere $long", text: long, action: .None, item: .Some(base.TextId<base.of.InboxItem> { text: "i-1" }) }
+    let .Some(.Notify { id, title, text, at, .. }) = notice(boards, what, seeing(.None), "n", keys.Redactor.new()) else { assert false; return }
+    assert id == "inbox-i-1" && at == .Some(.Inbox(HOME)) && title.starts_with("Dig here water") && title.ends_with("…") && base.first_chars(title, 100) == title
+    // Not while the user has that inbox open, as `Look` says it.
+    assert notice(boards, what, seeing(.Some(.Inbox(HOME))), "n", keys.Redactor.new()).is_none() && notice(boards, what, seeing(.Some(.Board(HOME))), "n", keys.Redactor.new()).is_some()
+    assert text.starts_with("${boards.boards[0].value.name} › 📥 Inbox\nwater") && text.ends_with("…") && base.first_chars(text, 460) == text
+    let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
+    boards.boards[0].value.inbox = [json.keep(item.clone())]
+    let after: data.Workspace = boards.clone()
+    assert done_with(boards, after).is_empty()
+    item.resolved_at = .Some(AT)
+    after.boards[0].value.inbox = [json.keep(item)]
+    assert done_with(boards, after) == ["inbox-i-1"] && done_with(after, after).is_empty()
+    after.boards = []
+    assert done_with(boards, after) == ["inbox-i-1"]
+}
+
+test "a notification has no secret, whichever name or word it stands in and however it is cut" {
+    let secret: str = "made-up-secret-1234"
+    let redactor: keys.Redactor = keys.Redactor.new()
+    redactor.register(secret)
+    // The first ends in the middle of the secret once it is cut, the others have it whole, also with what nobody sees in it.
+    for name in ["Dig the pond by the old shed $secret", "Pond $secret", "Pond made-up-\u{200b}secret-1234", "Pond\n$secret"] {
+        let boards: data.Workspace = staffed()?
+        boards.boards[0].value.name = name.clone()
+        boards.cards[0].value.title = name.clone()
+        boards.cards[0].value.mission_id = .Some(MISSION)
+        boards.missions.with_value_mut(0) { mut all => all[0].value.title = name.clone() }
+        let what: data.CrewCommand = .NotifyUser { board: .Some(HOME), card: .Some(FIRST), mission: .None, title: name.clone(), text: name.clone(), action: .None, kind: .Update }
+        let .Some(.Notify { title, text, .. }) = notice(boards, what, seeing(.None), "n", redactor) else { assert false; return }
+        for words in [title.clone(), text.clone()] { assert !words.contains("made-up") && !words.contains("secret") }
+        assert text.contains("🎯 Mission: ") && text.contains("🤖 Agent · ")
+    }
+}
+
+test "a notification goes to the app by the way of all that is outside, and one that nobody answered is said" {
+    let errand: Errand = Errand { command: .Crew(telling(.None, .Some(FIRST), .Notice)), by_user: false }
+    let came: Seen = does([errand.clone()], false, outside.Known {})?
+    assert came.failed.is_empty() && came.asked.len() == 1 && came.asked[0].starts_with("app.grant {\"Notify\":") && came.asked[0].contains("Which way?")
+    assert does([errand], false, failing("app.grant", .TimedOut))?.failed.len() == 1
+}
+
+test "a dry run shows no notification and sets no Dock number" {
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { boards: .Some(with_agent(false)?) })
+    defer Shared.release_mutex<data.Pretend>(move boards)
+    let passes: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move passes)
+    provide { data.FakeEngine(boards), outside.FakeSystem(system), Passed(passes) } {
+        provide { outside.DryRun(.Dry) } {
+            assert notify(telling(.None, .Some(FIRST), .Notice))? is .Err(why) && why.fault == .DryRun
+            show(.Badge(2))
+        }
+        assert outside.asked(system).is_empty()
+        // Without it both get there.
+        assert notify(telling(.None, .Some(FIRST), .Notice))?.is_ok()
+        show(.Badge(2))
+        assert outside.asked(system).len() == 2
+    }
+}
+
+/// Keeps what the app is to show.
+layer Shown(state: Shared<std.sync.Mutex<Vec<data.Wish>>>): Outside {
+    fn after(errands: Vec<Errand>) {}
+    fn send(messages: Vec<Message>) {}
+    fn show(wish: data.Wish) { Shared.with_mutex(state) { mut all => all.push(wish.clone()) } }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {}
+    fn read(what: data.Read, wants: Needed) {}
+}
+
+/// What came since it was looked at last.
+priv fn to_show(state: Shared<std.sync.Mutex<Vec<data.Wish>>>) -> Vec<data.Wish> { Shared.with_mutex(state) { mut all => std.mem.replace(mut all, []) } }
+
+test "the app hears the Dock number once it listens and when it changes, a new app anew, and what was settled is taken back" {
+    let state: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move state)
+    provide { std.sys.Host, Titles, Stranger, Shown(state), NoBearers } { provide { Boards(.Bridge([paused()])) } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let s: Server = bench(at.dir.path(), at.listener)?.server
+        let peer: Peer = Peer { program: .Some(.App), token: Token {} }
+        s.guests.insert(1, Guest { peer })
+        s.tell_app()
+        assert to_show(state).is_empty()
+        for _ in 0..2 {
+            s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
+            s.tell_app()
+            assert to_show(state) == [.Badge(1)]
+            s.tell_app()
+            assert to_show(state).is_empty()
+            let _ = s.guests.remove(1)
+            s.tell_app()
+        }
+        s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
+        s.tell_app()
+        assert (try s.owner.act(data.Ask { change: "off", by: .User, command: .App(.Set { key: "app.dockBadge", value: "false" }) }, AT)).is_ok()
+        s.tell_app()
+        assert to_show(state) == [.Badge(1), .Badge(0)]
+        let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
+        s.owner.boards.value.boards[0].value.inbox = [json.keep(item)]
+        let next: json.Kept<data.Workspace> = s.owner.boards.clone()
+        next.value.boards[0].value.inbox = []
+        assert s.owner.commit(next, AT).is_none()
+        s.tell_app()
+        assert to_show(state) == [.Clear { ids: ["inbox-i-1"] }]
+        s.tell_app()
+        assert to_show(state).is_empty()
+    } }
+}
+
+test "an app that comes takes back what was settled in the last day while none was open, once" {
+    let state: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move state)
+    provide { std.sys.Host, Titles, Stranger, Shown(state), NoBearers } { provide { Boards(.Bridge([])) } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let s: Server = bench(at.dir.path(), at.listener)?.server
+        let now: base.Moment = today()
+        let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
+        let all: Vec<json.Kept<data.InboxItem>> = [json.keep(item.clone())]
+        for (id, ago) in [("i-2", 1i64), ("i-3", 30)] { all.push(json.keep(data.InboxItem { id: base.TextId<base.of.InboxItem> { text: id.clone() }, resolved_at: .Some(now.minus(base.Span.hours(ago))), ..item.clone() })) }
+        s.owner.boards.value.boards[0].value.inbox = all
+        let peer: Peer = Peer { program: .Some(.App), token: Token {} }
+        s.guests.insert(1, Guest { peer })
+        s.tell_app()
+        std.test.assert_eq("before it listens", to_show(state).len(), 0)
+        s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
+        s.tell_app()
+        assert to_show(state).contains(.Clear { ids: ["inbox-i-2"] })
+        s.tell_app()
+        assert to_show(state).is_empty()
+    } }
+}

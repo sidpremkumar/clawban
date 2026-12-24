@@ -1,0 +1,184 @@
+/// The time in which a new app has to show that it works, with the older one kept beside it.
+///
+/// `.clawban-update`, in the folder of the app, has the other of the two bundles, a lock and a note. The note is written before the two change
+/// places, so which app is where is read from the place itself, by its build. A cut at any point leaves one whole app there.
+namespace takeover
+
+priv const FOLDER: str = ".clawban-update"
+
+/// An app's start that hasn't come up yet: which process, and in which login.
+@derive(Copy, Eq, Show, std.Json) struct Begun { pid: u64, born: u64, session: u64 }
+
+@derive(Eq, std.Json) struct State {
+    /// The builds of the app on trial and of the one that is kept.
+    new: u64 = 0, old: u64 = 0
+    /// The kept one's program within its bundle.
+    exe_rel: str = ""
+    note: Note = Note {}
+    begun: Option<Begun> = .None
+    /// The window was there, and the engine had answered or said why not.
+    is_up: bool = false
+}
+
+/// Whoever has it, has its lock.
+linear struct Trial { app: str, fd: std.os.Fd, state: State = State {} }
+
+priv fn folder_for(app: str) -> str { "${std.path.parent(app) ?? ""}/$FOLDER" }
+
+/// Not `.app`: macOS could find it by its id, and open it for a link.
+fn Trial.kept(t: Trial) -> str { "${folder_for(t.app)}/kept" }
+
+/// Nobody can be at the trial now: another one is, or its files can't be used.
+@derive(Copy) priv struct NotFree { is_held: bool }
+
+priv fn locked(app: str) -> std.os.Fd needs { std.sys.Fs } fails { NotFree } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${folder_for(app)}/lock"), .ReadWriteCreateNoFollow, 384) catch { _ => fail NotFree { is_held: false } }
+    if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)).is_ok() { return move fd }
+    std.sys.Fs.close_quiet(move fd)
+    fail NotFree { is_held: true }
+}
+
+/// For a change that begins. What a cut one left goes: the app at the place is whole and is the one that ran.
+fn Trial.make(app: str) -> Trial needs { std.sys.Fs } fails { Refused } {
+    let folder = folder_for(app)
+    let is_there = std.sys.Fs.exists(folder) ?? false
+    if is_there && (std.sys.Fs.resolve(folder) ?? "") != folder { fail Refused { why: "The folder beside the app leads somewhere else." } }
+    if !is_there && (try std.sys.Fs.create_dir_mode(folder, 448)).is_err() { fail Refused { why: "Clawban may not write to the folder that the app is in." } }
+    let t = Trial { app: app.clone(), fd: locked(app) catch { _ => fail Refused { why: "Another update is under way." } } }
+    if (try std.sys.Fs.remove_tree(t.kept())).is_err() && (std.sys.Fs.exists(t.kept()) ?? true) {
+        t.release()
+        fail Refused { why: "What an earlier update left can't be taken away." }
+    }
+    t
+}
+
+/// The trial that the app at `app` is on.
+priv fn Trial.of(app: str) -> Trial needs { std.sys.Fs } fails { NotFree } {
+    let state = read_state(app) ?? fail NotFree { is_held: false }
+    Trial { app: app.clone(), fd: locked(app)?, state }
+}
+
+fn read_state(app: str) -> Option<State> needs { std.sys.Fs } {
+    let bytes: Option<Vec<u8>> = try { files.Folder.open(folder_for(app))?.load("state.json", 65_536)? } catch { files.Failed { .. } => .None }
+    (try std.json.decode<State>(std.text.from_utf8_lossy(bytes ?? return .None))).ok()
+}
+
+fn Trial.save(t: Trial) -> bool needs { std.sys.Fs, std.sys.Random } { save_state(t.app, t.state) }
+
+fn save_state(app: str, state: State) -> bool needs { std.sys.Fs, std.sys.Random } {
+    try { files.Folder.open(folder_for(app))?.save("state.json", std.bytes.of_str(std.json.encode(state)))?; true } catch { files.Failed { .. } => false }
+}
+
+fn Trial.release(move t: Trial) needs { std.sys.Fs } {
+    let Trial { fd, .. } = move t
+    std.sys.Fs.close_quiet(move fd)
+}
+
+fn Trial.clear(move t: Trial) needs { std.sys.Fs } {
+    let _ = (try std.sys.Fs.remove_tree(folder_for(t.app))).is_ok()
+    t.release()
+}
+
+/// Opens the new app in its place, and changes back when it doesn't come up.
+fn Trial.runs(t: Trial, id: str, limits: Limits) -> Went needs { Native, std.sys.Fs, std.sys.Random } {
+    let (app, program) = (std.bytes.of_str(t.app), std.bytes.of_str("${t.app}/${t.state.exe_rel}"))
+    match Native.start(program, app, std.bytes.of_str(ON_TRIAL), limits.up_ms) {
+        // Quit before it was up: it tries again when it is opened the next time.
+        UP | QUIT => .Done
+        STAYS => .Stuck { why: "The new app didn't open and can't be ended, so nothing was changed back. Restart the Mac and open Clawban again." }
+        _ => t.back(id, limits)
+    }
+}
+
+priv const WAS_UP: str = "The new version opened, but ended again at once. Open Clawban again."
+
+/// It noted that it was up, and only its word for it came too late. By then it may have what was the older app's.
+priv fn Trial.was_up(t: Trial) -> bool needs { std.sys.Fs } { read_state(t.app) is .Some(now) && now.is_up }
+
+/// The older app into its place again, once nothing of the new one runs any more. Its boards are as the new one left them.
+priv fn Trial.back(t: Trial, id: str, limits: Limits) -> Went needs { Native, std.sys.Fs, std.sys.Random } {
+    if t.was_up() { return .Stuck { why: WAS_UP } }
+    if !is_ours(t.kept(), id) || build_of(t.kept()) != .Some(t.state.old) { return .Stuck { why: "The new app didn't open, and the older one beside it isn't whole. Install Clawban again." } }
+    // First, or the older one would put the same update in again. A kill can come before the change, so these words don't say that it was made.
+    if !t.state.note.tell("The new version didn't open. Your boards are as it left them.", CRASHED) {
+        return .Stuck { why: "The new app didn't open, and the older one can't be told. Open Clawban again." }
+    }
+    let why = t.trades_back(limits)
+    if why != "" {
+        t.state.note.take_back()
+        return .Stuck { why }
+    }
+    opened(Found { path: t.app.clone(), id: id.clone(), build: t.state.old }, t.state.exe_rel)
+}
+
+/// Why the older one isn't in its place, or "".
+priv fn Trial.trades_back(t: Trial, limits: Limits) -> str needs { Native, std.sys.Fs } {
+    // Directly before it, as the user may have opened the new one again. Such a start ends by itself, see [[began]].
+    if Native.alone(std.bytes.of_str(t.app), limits.alone_ms) != 1 { return "The new app didn't open the last time, and a part of it is still running. Open Clawban again in a minute." }
+    if t.was_up() { return WAS_UP }
+    let error = Native.trade(std.bytes.of_str(t.kept()), std.bytes.of_str(t.app))
+    if error != 0 { "The new app didn't open, and the older one can't go back (macOS error $error)." } else { "" }
+}
+
+/// An app that is on trial opens. When the start before this one never came up, in this login, and wasn't quit, the older app goes back and
+/// opens instead.
+pub fn began(is_on_trial: bool, limits: Limits = Limits {}) -> Option<Answer> needs { Native, std.sys.Fs, std.sys.Random } {
+    let own = app_at(program_of(0)) ?? return .None
+    let state = read_state(own.path) ?? return .None
+    if state.is_up || state.new != own.build { return .None }
+    let session = Native.session()
+    if !is_on_trial && state.begun is .Some(b) && b.session == session {
+        // It is open, and this is a second one.
+        if Native.born(b.pid) == b.born { return .None }
+        // Somebody has the lock, so the older app is about to go back and to open.
+        let t = Trial.of(own.path) catch { n => return if n.is_held { .Some(.Ends(0)) } else { .None } }
+        // Whoever had the lock until now may have changed back already, and opened the older app.
+        if !program_of(0).starts_with("${own.path}/") {
+            t.release()
+            return .Some(.Ends(0))
+        }
+        let went = t.back(own.id, limits)
+        t.release()
+        return .Some(if went is .Stuck { why } { .Says(why.clone()) } else { .Ends(0) })
+    }
+    // Without the note this start would count for nothing, and the next one is as good.
+    let _ = save_state(own.path, State { begun: .Some(Begun { pid: std.os.current_pid().to_u64(), born: Native.born(0), session }), ..state.clone() })
+    .None
+}
+
+/// The window is there, and the engine has answered or said in words why it can't: no older app would mend that.
+pub fn came_up(is_on_trial: bool) needs { Native, std.sys.Fs, std.sys.Random } {
+    if app_at(program_of(0)) is .Some(own) && read_state(own.path) is .Some(state) && state.new == own.build && !state.is_up {
+        // One that a cut way back left. It goes first: a cut here has the next start write it again, or nobody.
+        state.note.take_back()
+        let _ = save_state(own.path, State { begun: .None, is_up: true, ..state.clone() })
+    }
+    if is_on_trial { Native.say_up() }
+}
+
+/// Whether the older app may still come back by itself into the place of the app that `program` lies in. That ends with [[came_up]]. A program
+/// in no app has none before it.
+pub fn may_go_back(program: str) -> bool needs { std.sys.Fs } {
+    if (try store.bundle_of(program)) is .Ok(.None) { return false }
+    let own = app_at(program) ?? return true
+    if !(std.sys.Fs.exists("${folder_for(own.path)}/state.json") ?? true) { return false }
+    let state = read_state(own.path) ?? return true
+    state.new == own.build && !state.is_up
+}
+
+/// The user quit it before it was up, or the Mac is being switched off. That is no failed start.
+pub fn quit_early() needs { Native, std.sys.Fs, std.sys.Random } {
+    if app_at(program_of(0)) is .Some(own) && read_state(own.path) is .Some(state) && !state.is_up && state.begun is .Some(b) && b.pid == std.os.current_pid().to_u64() { let _ = save_state(own.path, State { begun: .None, ..state.clone() }) }
+}
+
+/// The app has been well for ten minutes, so the older one goes.
+pub fn is_well() needs { Native, std.sys.Fs } {
+    let own = app_at(program_of(0)) ?? return
+    if !(std.sys.Fs.exists("${folder_for(own.path)}/state.json") ?? true) { return }
+    let fd = locked(own.path) catch { NotFree { .. } => return }
+    // One that can't be read is about nothing any more. It goes too, or the older app's messages would wait for good, see [[may_go_back]].
+    let t = Trial { app: own.path.clone(), fd, state: read_state(own.path) ?? State {} }
+    // A note about neither of the two is an older trial's: another update came in before that one was up.
+    let is_over = t.state.is_up || t.state.new != own.build && t.state.old != own.build
+    if is_over { t.clear() } else { t.release() }
+}

@@ -1,0 +1,89 @@
+/// What both ways to Linear have in common: the request, its limits, and what goes wrong. No key or token ever gets into a
+/// failure's words, whatever a server repeats of what it was sent.
+namespace linear
+
+const NOT_READABLE: str = "Linear's answer couldn't be read."
+const DAY_MS: i64 = 86_400_000
+
+priv fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
+priv fn unreadable() -> outside.Failed { failed(.Unreadable, NOT_READABLE) }
+/// `changes`: the request would change something, and what answered so may be in front of a Linear that did it.
+priv fn unavailable(status: u32, changes: bool = false) -> outside.Failed {
+    if changes { failed(.TimedOut, "Linear returned HTTP $status, so nobody knows whether it was done.") } else { failed(.Unreachable, "Linear returned HTTP $status.") }
+}
+
+priv fn too_long() -> outside.Failed { failed(.Refused, "That is more than 6000 issues. Link the board to a project in Linear instead of the whole team.") }
+const MOST_MILESTONE_PAGES: u64 = 10
+priv fn too_many_milestones() -> outside.Failed { failed(.Refused, "The project has more milestones than Clawban reads.") }
+priv fn not_connected() -> outside.Failed { failed(.NotReady, "Linear isn't connected. Sign in, or add an API key, in Settings.") }
+priv fn no_issue(name: str) -> outside.Failed { failed(.NotFound, "Linear has no issue $name.") }
+
+/// Linear understood and said no, in its own words. Only this and `NotFound` undo what the user changed.
+priv fn refused_with(words: str, secrets: Vec<str>) -> outside.Failed {
+    outside.Failed { fault: .Refused, why: "Linear said no.", quoted: without(words, secrets) }
+}
+
+/// The start of it, with none of the secrets.
+priv fn without(words: str, secrets: Vec<str>) -> str {
+    let clean: str = words.clone()
+    for secret in secrets { if !secret.is_empty() { clean = clean.replace(secret, "[redacted]") } }
+    base.start_of(clean, 300)
+}
+
+/// No more than its first `most` bytes, and no half letter.
+priv fn cut(text: str, most: u64) -> str { text[0..text.floor_char_boundary(std.num.min(text.len(), most))].clone() }
+
+/// The most of one comment that is handed on, and how one ends that had more. Whoever reads it, an agent too, must not take a part for all.
+const MOST_SAID: u64 = 20_000
+const CUT: str = "\n\n[Clawban cut this comment here. The rest is in Linear.]"
+priv fn comment_text(text: str) -> str { if text.len() <= MOST_SAID { text.clone() } else { "${cut(text, MOST_SAID - CUT.len())}$CUT" } }
+
+priv fn number(answer: outside.Response, header: str) -> Option<i64> {
+    if answer.headers.get_view_str(header) is .Some(text) { try std.num.parse_i64(text.trim()) } else { .None }
+}
+
+/// Too many requests, until when it says.
+priv fn too_many(answer: outside.Response) -> outside.Failed needs { std.sys.Clock } {
+    let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+    let until: Option<base.Moment> = .None
+    if number(answer, "retry-after") is .Some(seconds) { until = .Some(now.plus(base.Span.seconds(std.num.min(std.num.max(seconds, 0), 86_400)))) }
+    else if number(answer, "x-ratelimit-requests-reset") is .Some(ms) { until = .Some(base.Moment { ms: std.num.min(std.num.max(ms, now.ms), now.ms + DAY_MS) }) }
+    outside.Failed { fault: .Busy { until }, why: "Linear is getting too many requests from you. Try again later." }
+}
+
+/// Asks. That the Mac wouldn't send it is not Linear's word, so it never comes back as `Refused`.
+priv fn send(request: outside.Request) -> outside.Response needs { outside.Web } fails { outside.Failed } {
+    let reads: bool = request.reads
+    outside.Web.ask(request) catch { outside.Failed { fault, why, .. } => match fault {
+        .DryRun => fail failed(.DryRun, why)
+        .TimedOut => fail failed(.TimedOut, if reads { "Linear took too long to answer." } else { "No answer came from Linear, so nobody knows whether it was done." })
+        _ => fail failed(.Unreachable, "Linear can't be reached. $why")
+    } }
+}
+
+priv fn plain(name: str, value: str) -> outside.Header { outside.Header { name: name.clone(), value: outside.Secret.new(value) } }
+
+/// Whether it is a day such as `2026-03-14`.
+priv fn is_day(text: str) -> bool { base.Moment.of_day(text).is_some() }
+
+/// As JSON.
+priv fn quote(text: str) -> str { std.json.encode<str>(text) }
+priv fn id_only(id: str) -> str { "{\"id\":${quote(id)}}" }
+
+/// The members of a JSON object, one after the other.
+struct Fields { text: str }
+fn Fields.put(mut f: Fields, key: str, raw: str) {
+    if !f.text.is_empty() { f.text.push(",") }
+    f.text.push("${quote(key)}:$raw")
+}
+fn Fields.say(mut f: Fields, key: str, text: Option<str>) { if text is .Some(t) { f.put(key, quote(t)) } }
+/// An empty text takes the thing away.
+fn Fields.say_or_null(mut f: Fields, key: str, text: Option<str>) {
+    if text is .Some(t) { f.put(key, if t.is_empty() { "null" } else { quote(t) }) }
+}
+/// Of something new, what is empty is left out.
+fn Fields.say_kept(mut f: Fields, is_new: bool, key: str, text: Option<str>) {
+    if is_new && text is .Some(t) { if t.is_empty() { return } }
+    f.say_or_null(key, text)
+}
+fn Fields.object(f: Fields) -> str { "{${f.text}}" }

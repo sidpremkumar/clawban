@@ -1,0 +1,271 @@
+/// What Clawban tells T3 to do with a thread: `outside.Agents.act`.
+namespace t3
+
+/// One action with all its steps.
+const ACT_MS: u64 = 75_000
+/// How long a stopped turn may take to end, and a message to show in the queue.
+const STOP_MS: u64 = 10_000
+const SHOWS_MS: u64 = 3_000
+/// Between two looks at the queue.
+const PAUSE: std.time.Duration = std.time.Duration { ns: 250_000_000 }
+
+const SESSIONS: str = "SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions WHERE thread_id = ?1 AND status = 'ready'"
+
+/// The provider the thread uses now. Older versions of T3 gave it other names.
+const PROVIDER: str = "SELECT COALESCE(json_extract(t.payload_json, '$.modelSelection.instanceId'), json_extract(t.payload_json, '$.modelSelection.providerInstanceId'),
+       json_extract(t.payload_json, '$.modelSelection.provider'), json_extract(p.payload_json, '$.nativeMetadata.modelSelection.instanceId'))
+FROM orchestration_v2_projection_threads t
+LEFT JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
+WHERE t.thread_id = ?1 AND t.deleted_at IS NULL"
+
+/// What T3 holds for a session until the user has answered, whatever it asks. `OPEN` has those that the chat shows.
+const HELD: str = "SELECT request_id FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ?1 AND status = 'pending'"
+
+/// One action on one thread. The database is its own, so one that takes long keeps nobody from looking.
+struct Errand {
+    folder: str, thread: str, db: Db, due: Due
+    /// Whether it may ask T3 for a token when Clawban has none. Without that it fails as `NotReady`.
+    connects: bool
+    /// It is the user's own doing, not an agent's.
+    by_user: bool
+}
+
+/// Does it, within 75 seconds. **When it fails as `TimedOut` it may have happened all the same**: then look at the thread again,
+/// and don't do it twice. After `TurnGoesOn` the message is there. With every other failure nothing has changed. `folder` is T3's, `~/.t3`. Only what the user did
+/// connects Clawban first, and neither a new title nor a restart does.
+pub fn act(folder: str, thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool)
+    needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    let connects = by_user && !(what is .Rename(_) | .Restart)
+    let e = Errand { folder: folder.clone(), thread: thread.text.clone(), db: Db.at("$folder/userdata/statev2.sqlite"), due: Due.within(ACT_MS), connects, by_user }
+    let done = try e.do_it(what)
+    e.db.close()
+    done?
+}
+
+priv fn Errand.do_it(mut e: Errand, what: outside.AgentAct)
+    needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    // Each can end the question. T3 withdraws one that is answered by a message when the thread is settled, and closes the session that
+    // holds one for another provider, for some models of the same one too. A new title, un-settling and taking a message out of the
+    // queue touch none.
+    if what is .Stop | .Restart | .SetModel { .. } | .Settle(true) && e.is_asking()? { fail asks_user() }
+    match what {
+        .Send { text, deliver } => match e.allowed(deliver)? {
+            .AfterTurn => e.say(text)?,
+            .Steer => e.steer(text)?,
+            .Interrupt => e.interrupt(text)?,
+        },
+        .Unsend { message } => {
+            if !e.queue()?.holds(message) { fail picked_up() }
+            e.tell("queued-run.cancel", [("runId", quoted(message))])?
+        }
+        .Push { message, deliver } => e.push(message, deliver)?,
+        .Answer { request, picked, text, each } => e.answer(request, picked, text, each)?,
+        .Stop => if e.queue()?.active is .Some(run) { e.stop(run, "Stopped by the user", true)? },
+        .SetModel { model, options } => {
+            let set = checked(e.folder, model, options)?
+            let rows = e.rows(PROVIDER)?
+            let now: str = if rows.is_empty() { "" } else { rows[0].text(0) ?? "" }
+            let choice: Vec<(str, str)> = [("instanceId", quoted(model.provider)), ("model", quoted(model.model))]
+            if !set.is_empty() { choice.push(("options", "[${std.text.join([object([("id", quoted(id)), ("value", raw.clone())]) for (id, raw) in set], ",")}]")) }
+            let same = now == "" || now == model.provider
+            e.tell(if same { "thread.model-selection.set" } else { "provider.switch" }, [("modelSelection", object(choice))])?
+        }
+        .Settle(true) => {
+            if e.is_running() { fail failed(.Refused, "This thread is still running. Settle it once the agent has finished.") }
+            e.tell("thread.settle", [])?
+        }
+        .Settle(false) => e.tell("thread.unsettle", [("reason", quoted("user"))])?,
+        .LetGo => {}
+        .Rename(.Some(title)) => e.tell("thread.metadata.update", [("title", quoted(title))])?,
+        .Rename(.None) => e.tell("thread.metadata.update", [("regenerateTitle", "true")])?,
+        .Restart => {
+            let ended: u64 = 0
+            for row in e.rows(SESSIONS)? {
+                e.tell("provider-session.detach", [("providerSessionId", quoted(row.text(0) ?? "")), ("reason", quoted("client-requested"))]) catch { why => {
+                    if ended == 0 { fail why.clone() }
+                    fail outside.Failed { fault: .TimedOut, why: "Only some of the agent's sessions were ended. ${why.why}", quoted: why.quoted.clone() }
+                } }
+                ended += 1
+            }
+        }
+        .Show => e.show()?,
+    }
+}
+
+/// In T3's own app, or in the browser when that isn't installed. Only the command knows a thread's address.
+priv fn Errand.show(e: Errand) needs { outside.Programs, outside.Desktop, std.sys.Clock } fails { outside.Failed } {
+    let said = json.parsed(t3(["thread", "show", "--messages", "1", "--json", as_id(e.thread)?], "", e.due, .Look)?)
+    let link: str = (if said.get_view("thread") is .Some(thread) { json.text_in(thread, "link") } else { Option<str>.None }) ?? ""
+    // Any other address could start something the user doesn't expect.
+    let .Some(page) = base.thread_page(link, e.thread) else { fail failed(.Refused, "T3 Code gave no address of this thread that Clawban knows, so nothing was opened.") }
+    if outside.Desktop.grant(.Show { what: page.clone(), app: .Some(data.T3_BUNDLE) })? { return }
+    if !outside.Desktop.grant(.Show { what: page, app: .None })? { fail failed(.NotReady, "Clawban's window didn't open that thread.") }
+}
+
+priv fn asks_user() -> outside.Failed { failed(.NotReady, "The agent waits for the user's answer, so nothing else reaches it until then.") }
+
+/// Whether it waits for the user while somebody else acts. Fails when T3's database can't say.
+priv fn Errand.is_asking(mut e: Errand) -> bool needs { Sqlite, std.sys.Clock } fails { outside.Failed } {
+    if e.by_user { return false }
+    !e.rows(HELD)?.is_empty() || e.rows(OPEN)?.any({ row => still_waits(json.parsed(row.text(2) ?? "")) })
+}
+
+/// How a message may go. **While the agent waits for the user, nobody else's reaches it**: it could take that for the answer. It
+/// waits in T3's queue for the end of the turn. With no turn it would begin one, ahead of the answer, so it isn't sent.
+priv fn Errand.allowed(mut e: Errand, deliver: data.Deliver) -> data.Deliver needs { Sqlite, std.sys.Clock } fails { outside.Failed } {
+    let asking = (try e.is_asking()).ok()
+    if asking == .Some(false) { return deliver }
+    if asking == .Some(true) && ((try e.queue()).ok() ?? Queue {}).active.is_none() { fail asks_user() }
+    .AfterTurn
+}
+
+/// Sends a command of `kind` for the thread, with a new id that T3 knows it by.
+fn Errand.tell(e: Errand, kind: str, more: Vec<(str, str)>)
+    needs { outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    e.connected()?
+    let fields = more.clone()
+    for (key, value) in [("type", quoted(kind)), ("threadId", quoted(e.thread)), ("commandId", quoted(new_id()?))] { fields.push((key.clone(), value.clone())) }
+    call(e.folder, "orchestration.dispatchCommand", object(fields), e.due)?
+}
+
+fn new_id() -> str needs { std.sys.Random } fails { outside.Failed } {
+    let id = std.Uuid.v4() catch { e => fail failed(.Refused, "Couldn't make an id for the request.") }
+    id.text()
+}
+
+/// The time the database may take, of what is left.
+fn Errand.begin(mut e: Errand) needs { Sqlite, std.sys.Clock } { e.db.until = Sqlite.until(std.num.max(1, std.num.min(MOST_MS, e.due.left()))) }
+
+fn Errand.rows(mut e: Errand, sql: str) -> Vec<Row> needs { Sqlite, std.sys.Clock } fails { outside.Failed } {
+    e.begin()
+    e.db.rows(sql, [e.thread.clone()])?
+}
+
+priv fn Errand.queue(mut e: Errand) -> Queue needs { Sqlite, std.sys.Clock } fails { outside.Failed } {
+    e.begin()
+    e.db.queue(e.thread)?
+}
+
+/// Whether the database says so. When it can't say, T3 decides.
+priv fn Errand.is_running(mut e: Errand) -> bool needs { Sqlite, std.sys.Clock } {
+    e.begin()
+    let runs = (try e.db.runs(std.json.encode<Vec<str>>([e.thread.clone()]))).ok() ?? Map.new()
+    run_status(runs.lookup(e.thread) ?? []).is_active()
+}
+
+/// The message waits for its turn when the thread is busy.
+priv fn Errand.say(e: Errand, text: str) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let _ = t3(["thread", "send", as_id(e.thread)?, "-"], text, e.due, .Change)?
+}
+
+/// Into the running turn: the agent reads it between two steps. An idle thread starts a turn with it.
+fn Errand.steer(e: Errand, text: str) needs { outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    e.tell("message.dispatch", [
+        ("attachments", "[]"), ("createdBy", quoted("agent")), ("creationSource", quoted("mcp")), ("deliveryIntent", quoted("steer")),
+        ("dispatchMode", object([("type", quoted("queue_after_active"))])), ("messageId", quoted(new_id()?)), ("text", quoted(text)),
+    ])?
+}
+
+/// With `hold` nothing that is queued starts, as with T3's own Stop.
+priv fn Errand.stop(e: Errand, run: str, why: str, hold: bool)
+    needs { outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    let fields: Vec<(str, str)> = [("runId", quoted(run)), ("reason", quoted(why))]
+    if hold { fields.push(("holdQueue", "true")) }
+    e.tell("run.interrupt", fields)?
+}
+
+/// Sends `text` and stops the running turn, so that it comes next, before all that is queued.
+priv fn Errand.interrupt(mut e: Errand, text: str)
+    needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    let before = e.queue()?
+    let idle = before == Queue {}
+    // Better no message than one that can't stop the turn.
+    if !idle { e.connected()? }
+    e.say(text)?
+    if idle { return }
+    e.put_first(text, before) catch { why => fail if why.fault == .TurnGoesOn { why.clone() } else { outside.Failed {
+        fault: .TurnGoesOn, why: "The message is in T3's queue, but Clawban couldn't stop the agent's old turn. ${why.why}", quoted: why.quoted.clone(),
+    } } }
+}
+
+priv fn Errand.put_first(mut e: Errand, text: str, before: Queue)
+    needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    let shows = e.due.sooner(SHOWS_MS)
+    let queue = e.queue()?
+    let run = queue.newest_with(text, before)
+    while run.is_none() {
+        // The agent has it already, or T3 is slow to write it down. Either way it isn't lost.
+        if queue.active.is_none() || shows.left() == 0 { return }
+        std.sys.Clock.sleep(PAUSE)
+        queue = e.queue()?
+        run = queue.newest_with(text, before)
+    }
+    // It may have asked meanwhile. Then the message stays in the queue.
+    if (try e.is_asking()).ok() != .Some(false) { return }
+    let began = false
+    e.go_next(queue, run ?? "", mut began)?
+}
+
+priv fn picked_up() -> outside.Failed { failed(.NotFound, "That message isn't queued any more: the agent has already picked it up.") }
+
+/// Has the queued run `run` go into the turn, or in its place. With no turn it starts.
+priv fn Errand.push(mut e: Errand, run: str, deliver: data.Deliver)
+    needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    let queue = e.queue()?
+    if !queue.holds(run) {
+        // The old turn ended by itself, which is all that the user wanted.
+        if deliver == .Interrupt && e.db.has_taken(e.thread, run)? { return }
+        fail picked_up()
+    }
+    // It waits for the end of the turn already.
+    if deliver == .AfterTurn || (try e.is_asking()).ok() != .Some(false) { return }
+    if queue.active is .Some(active) {
+        if deliver == .Steer { return e.tell("queued-message.promote-to-steer", [("queuedRunId", quoted(run)), ("targetRunId", quoted(active))])? }
+    }
+    if queue.active.is_none() { return e.start_run(run)? }
+    let began = false
+    e.go_next(queue, run, mut began) catch { why => {
+        if !began || why.fault == .TurnGoesOn { fail why.clone() }
+        fail outside.Failed { fault: .TurnGoesOn, why: "The message is the first in T3's queue now, but Clawban couldn't stop the agent's old turn. ${why.why}", quoted: why.quoted.clone() }
+    } }
+}
+
+/// Has the queued run start, as no turn goes on. T3 may do it by itself just before, which is as good.
+priv fn Errand.start_run(mut e: Errand, run: str) needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    e.tell("queued-run.start", [("runId", quoted(run))]) catch { why => {
+        let now: Queue = e.queue() catch { _ => fail why.clone() }
+        if now.holds(run) { fail why.clone() }
+    } }
+}
+
+/// The same once the message is there and the old turn has ended.
+priv fn Errand.start_next(mut e: Errand, run: str) needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    e.start_run(run) catch { why => fail outside.Failed { fault: .TurnGoesOn, why: "The agent's old turn has ended, but the message couldn't start. It waits first in T3's queue until somebody presses Send now. ${why.why}", quoted: why.quoted.clone() } }
+}
+
+/// Stops the turn so that the queued run `mine` comes next. `began` once T3 has changed something.
+priv fn Errand.go_next(mut e: Errand, queue: Queue, mine: str, mut began: bool)
+    needs { Sqlite, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    let .Some(active) = queue.active else { return e.start_next(mine)? }
+    // T3 starts no queued run while another goes, so this one has to be the first when the turn ends.
+    let head = queue.waiting[0].run.clone()
+    if head != mine {
+        e.tell("queued-run.reorder", [("runId", quoted(mine)), ("beforeRunId", quoted(head))])?
+        began = true
+    }
+    e.stop(active, "Interrupted to send a message now", false) catch { why => {
+        // A turn that has ended by itself meanwhile can't be stopped, and needn't be.
+        let now: Queue = e.queue() catch { _ => fail why.clone() }
+        if now.active == .Some(active.clone()) { fail why.clone() }
+    } }
+    began = true
+    let ends = e.due.sooner(STOP_MS)
+    while ends.left() > 0 {
+        std.sys.Clock.sleep(PAUSE)
+        let now = e.queue()?
+        if !now.holds(mine) { return }
+        // T3 holds the queue after a stop, so it has to be started here.
+        if now.active.is_none() { return e.start_next(mine)? }
+    }
+    fail failed(.TimedOut, "It didn't stop within ten seconds, and the message stays first in the queue.")
+}

@@ -1,0 +1,188 @@
+/// When a board is synced with Linear, and what is read of it then.
+namespace monitor
+
+/// From the end of a pass to the next.
+const BETWEEN: base.Span = base.Span { ms: 60_000 }
+/// From the last edit to the pass that sends it, so that a burst of edits goes together.
+const AFTER_EDIT: base.Span = base.Span { ms: 1_500 }
+/// How long the list of open changes may stay as it is, which must be longer than one change can take, or the next pass begins while it is
+/// out. The longest is a save over MCP that is read back: two calls, each of which renews the sign-in (30 s), asks (60 s), is turned down,
+/// renews and asks again. That is 360 s, and 480 s when each renewal first waits for somebody else's.
+const ANSWER: base.Span = base.Span { ms: 600_000 }
+
+enum Stage {
+    New
+    /// Linear is being read. Whoever does that says how it ended, so there is no limit here.
+    Reads
+    /// The cards whose change has no answer yet, and since when it is these.
+    Sends { cards: Vec<base.Id<base.of.Card>>, since: base.Moment }
+    Over(base.Moment)
+}
+
+struct Pass {
+    stage: Stage = .New
+    /// Someone wants the next one at this moment already.
+    soon: Option<base.Moment> = .None
+}
+
+/// The passes of all boards: never two of one board at a time. Pure; whoever runs the loop tells it what happened and when.
+pub struct Passes {
+    priv boards: Map<str, Pass> = Map.new()
+    /// Linear asked to be left alone until then.
+    priv held: base.Moment = base.Moment { ms: 0 }
+    /// The last time anybody gave.
+    priv seen: base.Moment = base.Moment { ms: 0 }
+    /// Nobody is signed in. Only `at_once` ends that.
+    priv is_off: bool = false
+    /// The changed cards Linear hasn't heard of, each with the time of its change.
+    priv edits: std.Set<str> = std.Set.new()
+}
+
+priv fn later(a: base.Moment, b: base.Moment) -> base.Moment { if a.ms > b.ms { a } else { b } }
+
+priv fn Passes.of(p: Passes, board: base.Id<base.of.Board>) -> Pass { p.boards.lookup(board.text()) ?? Pass {} }
+
+/// The boards whose pass is due, and when the next one is. `.None` when nothing will be due by itself. Ask `begin` before each: after
+/// the first, Linear may want a pause.
+pub fn Passes.due(mut p: Passes, boards: data.Workspace, now: base.Moment) -> (Vec<base.Id<base.of.Board>>, Option<base.Moment>) {
+    let linked: Vec<base.Id<base.of.Board>> = [b.value.id for b in boards.boards if b.value.linear.is_some()]
+    p.keep(linked)
+    p.at(now)
+    p.hear(boards, linked, now)
+    let (due, then): (Vec<base.Id<base.of.Board>>, Option<base.Moment>) = ([], .None)
+    for board in linked {
+        let .Some(at) = p.next(board) else { continue }
+        if at.ms <= now.ms { due.push(board); continue }
+        if then is .Some(first) && first.ms <= at.ms { continue }
+        then = .Some(at)
+    }
+    (due, then)
+}
+
+/// A card says itself that Linear hasn't heard of its last change. One that Linear didn't take stays so, and only waits for the next
+/// regular pass.
+priv fn Passes.hear(mut p: Passes, boards: data.Workspace, linked: Vec<base.Id<base.of.Board>>, now: base.Moment) {
+    let there: std.Set<str> = std.Set.new()
+    for card in boards.cards {
+        if !(card.value.dirty || card.value.pending_archive) || !linked.contains(card.value.board_id) { continue }
+        let edit: str = "${card.value.id.text()} ${card.value.updated_at.ms} ${card.value.pending_archive}"
+        if !p.edits.contains(edit) { p.edited(card.value.board_id, now) }
+        let _ = there.insert(edit)
+    }
+    p.edits = there
+}
+
+/// When the clock was set back, all moments go back as far: else nothing would be due for as long, and a pause would grow.
+priv fn Passes.at(mut p: Passes, now: base.Moment) {
+    let by: base.Span = p.seen.since(now)
+    p.seen = now
+    if by.ms <= 0 { return }
+    p.held = p.held.minus(by)
+    for key in p.boards.keys() {
+        let pass: Pass = p.boards.lookup(key) ?? Pass {}
+        let stage: Stage = match pass.stage {
+            .Over(at) => .Over(at.minus(by)), .Sends { cards, since } => .Sends { cards: cards.clone(), since: since.minus(by) }, .New => .New, .Reads => .Reads
+        }
+        let soon: Option<base.Moment> = if pass.soon is .Some(at) { .Some(at.minus(by)) } else { .None }
+        p.boards.insert(key.clone(), Pass { stage, soon })
+    }
+}
+
+/// When the board's next pass is due. `.None` while Linear is read for it, and while nobody is signed in. Changes nobody answers end the pass at last.
+pub fn Passes.next(p: Passes, board: base.Id<base.of.Board>) -> Option<base.Moment> {
+    if p.is_off { return .None }
+    let pass: Pass = p.of(board)
+    let end: base.Moment = match pass.stage {
+        .New => return .Some(p.held)
+        .Reads => return .None
+        .Sends { since, .. } => since.plus(ANSWER)
+        .Over(at) => at
+    }
+    let next: base.Moment = end.plus(BETWEEN)
+    if pass.soon is .Some(at) && at.ms < next.ms { next = later(at, end) }
+    .Some(later(next, p.held))
+}
+
+/// Whether a pass begins now. Then it is under way until `sends` gets an empty list, or `failed`.
+pub fn Passes.begin(mut p: Passes, board: base.Id<base.of.Board>, now: base.Moment) -> bool {
+    p.at(now)
+    let is_due: bool = if p.next(board) is .Some(at) { at.ms <= now.ms } else { false }
+    if is_due { p.boards.insert(board.text(), Pass { stage: .Reads }) }
+    is_due
+}
+
+/// During a pass an edit means another one after it.
+fn Passes.edited(mut p: Passes, board: base.Id<base.of.Board>, now: base.Moment) {
+    let pass: Pass = p.of(board)
+    pass.soon = .Some(now.plus(AFTER_EDIT))
+    p.boards.insert(board.text(), pass)
+}
+
+/// The user wants all boards synced now, also when Linear asked for a pause; or the settings changed, and with them the sign-in.
+pub fn Passes.at_once(mut p: Passes, now: base.Moment) {
+    p.at(now)
+    p.held = base.Moment { ms: 0 }
+    p.is_off = false
+    for key in p.boards.keys() {
+        let pass: Pass = p.boards.lookup(key) ?? Pass {}
+        pass.soon = .Some(now)
+        p.boards.insert(key.clone(), pass)
+    }
+}
+
+/// The user wants this board synced now, also when Linear asked for a pause or nobody was signed in.
+pub fn Passes.wanted(mut p: Passes, board: base.Id<base.of.Board>, now: base.Moment) {
+    p.at(now)
+    p.held = base.Moment { ms: 0 }
+    p.is_off = false
+    let pass: Pass = p.of(board)
+    pass.soon = .Some(now)
+    p.boards.insert(board.text(), pass)
+}
+
+/// The cards whose change the engine still has to send or to hear of, as `Read.Pushes` lists them: once after the engine got what was
+/// read, and each time the list changes. With an empty one the pass is over.
+pub fn Passes.sends(mut p: Passes, board: base.Id<base.of.Board>, cards: Vec<base.Id<base.of.Card>>, now: base.Moment) {
+    p.at(now)
+    let pass: Pass = p.of(board)
+    match pass.stage {
+        .Reads => {}
+        .Sends { cards: before, .. } => if cards == before { return }
+        _ => return
+    }
+    pass.stage = if cards.is_empty() { .Over(now) } else { .Sends { cards: cards.clone(), since: now } }
+    p.boards.insert(board.text(), pass)
+}
+
+/// Linear couldn't be read, so this pass is over. `link` is the one it was for. Gives what to say to the engine: why, for the board to show.
+pub fn Passes.failed(mut p: Passes, board: base.Id<base.of.Board>, link: data.LinearLink, why: outside.Failed, now: base.Moment) -> data.Noticed {
+    p.at(now)
+    let pass: Pass = p.of(board)
+    pass.stage = .Over(now)
+    p.boards.insert(board.text(), pass)
+    if why.fault is .NotReady { p.is_off = true }
+    if why.fault is .Busy { until } { p.held = later(p.held, until ?? now.plus(BETWEEN)) }
+    .Synced { board, team: link.team_id.clone(), project: link.project_id.clone(), trouble: .Some(words(why)) }
+}
+
+/// Forgets the boards that aren't linked any more, once their pass is over.
+fn Passes.keep(mut p: Passes, linked: Vec<base.Id<base.of.Board>>) {
+    let wanted: Vec<str> = [board.text() for board in linked]
+    for key in p.boards.keys() {
+        let is_over: bool = if p.boards.lookup(key) is .Some(pass) { pass.stage is .New | .Over(_) } else { true }
+        if is_over && !wanted.contains(key) { let _ = p.boards.remove(key) }
+    }
+}
+
+/// All that a pass needs of Linear, or a failure: with a part of it cards would go. `milestones` are those that
+/// `sync_missions` just read; without them no card changes its mission. `.None` when the board isn't linked.
+pub fn read_linear(boards: data.Workspace, board: base.Id<base.of.Board>, milestones: Option<Vec<data.Named>>) -> Option<data.Noticed> needs { outside.Linear, std.sys.Clock } fails { outside.Failed } {
+    let .Some(on) = boards.boards.find({ b => b.value.id == board }) else { return .None }
+    let .Some(kept) = on.value.linear else { return .None }
+    let link: data.LinearLink = kept.value
+    // From before the first request, so that nothing newer than the list is taken for gone.
+    let read_at: base.Moment = base.Moment.at(std.sys.Clock.wall())
+    let states: Vec<data.Named> = outside.Linear.names(.LinearStates { team: link.team_id.text.clone() })?
+    let issues: Vec<data.Issue> = outside.Linear.issues(.Of { team: link.team_id.text.clone(), project: link.project_id.clone().map({ move p => p.text }) })?
+    .Some(.Issues { board, team: link.team_id, project: link.project_id, issues, states, milestones: milestones.clone(), read_at })
+}

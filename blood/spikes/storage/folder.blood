@@ -1,0 +1,231 @@
+/// The data folder: where it is, how a file in it is replaced, and the lock that keeps a second writer out. It does what
+/// `paths.rs`, `atomic.rs` and `lock.rs` of `clawban-store` do, so either app respects the other's files and lock.
+namespace storage
+
+const FILE_MODE: u32 = 384 // 0600
+const FOLDER_MODE: u32 = 448 // 0700
+/// The Rust app clears leftovers with this ending when it takes the lock. `std.sys.AtomicFile` ends them its own way.
+const TEMP_SUFFIX: str = ".clawban-tmp"
+
+/// Why a folder can't hold Clawban's data.
+@derive(Copy, Eq, Show)
+pub enum RootError {
+    /// `CLAWBAN_HOME` is unset or empty.
+    NotSet
+    /// It has to be an absolute path without `..`.
+    NotAbsolute
+    /// The installed Clawban's own folder, or something in it.
+    ShippedApp
+    Io { kind: std.sys.IoKind }
+}
+
+/// A folder this trial may write to.
+@derive(Eq)
+pub struct Root {
+    priv path: str
+}
+
+pub fn Root.path(r: Root) -> str { r.path.clone() }
+pub fn Root.workspace(r: Root) -> str { std.path.join(r.path, "workspace.json") }
+pub fn Root.lock_file(r: Root) -> str { std.path.join(r.path, "store.lock") }
+
+/// The installed app's folder or anything in it, however the case is written: macOS ignores it.
+priv fn is_shipped(path: str) -> bool {
+    let names: Vec<str> = path.split("/").filter { n => !n.is_empty() && n != "." }
+    for i in 1..names.len() {
+        if std.text.lower(names[i - 1]) == "application support" && std.text.lower(names[i]) == "clawban" {
+            return true
+        }
+    }
+    false
+}
+
+/// `path` with the links in the part of it that exists followed.
+priv fn resolved(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let head: str = path.clone()
+    let rest: str = ""
+    loop {
+        let found: Option<str> = try { .Some(std.sys.Fs.resolve(head)?) } catch {
+            // A link that leads nowhere is still a link something could be written through.
+            e => if (e.kind is .NotFound) && !is_there(head)? { .None } else { fail e },
+        }
+        if found is .Some(real) {
+            return if rest.is_empty() { real.clone() } else { std.path.join(real, rest) }
+        }
+        let name: str = last_name(head)
+        rest = if rest.is_empty() { name } else { std.path.join(name, rest) }
+        head = std.path.parent(head) catch { _ => fail std.sys.io(.NotFound, path) }
+    }
+}
+
+priv fn last_name(path: str) -> str {
+    let names: Vec<str> = path.split("/").filter { n => !n.is_empty() }
+    names.get_cloned(names.len().wrapping_sub(1)) ?? ""
+}
+
+/// Whether something has this name, a link that leads nowhere included.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        e => if e.kind is .NotFound { false } else { fail e },
+    }
+}
+
+pub fn Root.new(path: str) -> Root needs { std.sys.Fs } fails { RootError } {
+    if path.is_empty() { fail .NotSet }
+    if !path.starts_with("/") || path.split("/").contains("..") { fail .NotAbsolute }
+    let real: str = try { resolved(path)? } catch { e => fail .Io { kind: e.kind } }
+    if is_shipped(path) || is_shipped(real) { fail .ShippedApp }
+    Root { path: path.clone() }
+}
+
+pub fn Root.from_env() -> Root needs { std.sys.Fs, std.sys.Env } fails { RootError } {
+    Root.new(std.sys.Env.var("CLAWBAN_HOME") ?? "")?
+}
+
+/// Makes the folder and whatever is missing above it, private to the user.
+pub fn create_private_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let missing: Vec<str> = []
+    let at: str = path.clone()
+    while !std.sys.Fs.exists(at)? {
+        missing.push(at.clone())
+        at = std.path.parent(at) catch { NotFound { .. } => break }
+    }
+    missing.reverse()
+    for dir in missing {
+        std.sys.Fs.create_dir_mode(dir, FOLDER_MODE)?
+    }
+    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is .Dir) { fail std.sys.io(.NotDir, path) }
+}
+
+/// The file's content, or `.None` when there is no file. A link is an error.
+pub fn read_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = try { std.sys.Fs.open(path, .ReadNonBlockNoFollow)? } catch {
+        e => if e.kind is .NotFound { return .None } else { fail e },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail std.sys.io(.Invalid, path) }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    while std.sys.Fs.read_some(fd, mut out)? > 0 {}
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// New content on disk beside its target, not yet in its place.
+pub linear struct Staged {
+    priv temp: str
+    priv target: str
+}
+
+/// Writes `bytes` beside `target` and waits until the disk has them.
+pub fn stage(target: str, bytes: [u8]) -> Staged
+    needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let random: Vec<u8> = try { std.sys.Random.bytes(4)? } catch { std.os.Errno { code } => fail std.sys.io_of(code, target) }
+    let folder: str = std.path.parent(target) catch { _ => fail std.sys.io(.Invalid, target) }
+    let temp: str = std.path.join(folder, ".${last_name(target)}.${std.text.to_hex(random)}$TEMP_SUFFIX")
+    // `CreateNew` is O_EXCL: it neither follows a link planted there nor reuses a file.
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .CreateNew, FILE_MODE)?
+    let failed: Option<std.sys.IoError> = try {
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if failed is .Some(e) {
+        let _ = try std.sys.Fs.remove(temp)
+        fail std.sys.io(e.kind, target)
+    }
+    Staged { temp: temp, target: target.clone() }
+}
+
+/// Puts the new content in its place. When that fails, the target is as it was and nothing is left beside it.
+pub fn Staged.commit(move s: Staged) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Staged { temp, target } = move s
+    try { std.sys.Fs.rename(temp, target)? } catch {
+        e => {
+            let _ = try std.sys.Fs.remove(temp)
+            fail std.sys.io(e.kind, target)
+        },
+    }
+    // The rename has to reach the disk too. The content is safe either way, so this is no reason to report a failure.
+    let _ = try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(target) ?? "."))
+}
+
+/// Leaves the target alone and takes the new content away.
+pub fn Staged.abandon(move s: Staged) needs { std.sys.Fs } {
+    let Staged { temp, .. } = move s
+    let _ = try std.sys.Fs.remove(temp)
+}
+
+/// Replaces `path` with `bytes`: whoever reads it, even after a crash, sees all of the old file or all of the new.
+pub fn write_file(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    stage(path, bytes)?.commit()?
+}
+
+/// Why the data folder can't be used.
+@derive(Copy, Eq, Show)
+pub enum LockError {
+    /// Another Clawban has it; `pid` is its process, when it left a note.
+    Held { pid: Option<u64> }
+    /// Refused rather than risking two writers.
+    Unopenable { kind: std.sys.IoKind }
+    Folder { kind: std.sys.IoKind }
+}
+
+/// A data folder only this value may write to. The lock goes with the process, however that ends.
+pub linear struct Locked {
+    priv fd: std.os.Fd
+    pub root: Root
+}
+
+/// Makes the folder when it's missing and locks it. Doesn't wait for another copy to finish.
+pub fn Locked.acquire(root: Root) -> Locked needs { std.sys.Fs } fails { LockError } {
+    try { create_private_dir(root.path)? } catch { e => fail .Folder { kind: e.kind } }
+    let path: std.path.OsPath = std.path.OsPath.from_str(root.lock_file())
+    let fd: std.os.Fd = try {
+        std.sys.Fs.open_mode_os(path, .ReadWriteCreateNoFollow, FILE_MODE)?
+    } catch { e => fail .Unopenable { kind: e.kind } }
+    let refused: Option<LockError> = try {
+        std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+        .None
+    } catch {
+        e => .Some(if e.kind is .WouldBlock { LockError.Held { pid: note_in(fd) } } else { LockError.Unopenable { kind: e.kind } }),
+    }
+    if refused is .Some(why) {
+        std.sys.Fs.close_quiet(move fd)
+        fail why
+    }
+    // Only a note for the other copy's message: the lock holds without it.
+    let _ = try leave_note(fd)
+    remove_leftovers(root.path)
+    Locked { fd: move fd, root: root.clone() }
+}
+
+pub fn Locked.release(move l: Locked) needs { std.sys.Fs } {
+    let Locked { fd, .. } = move l
+    std.sys.Fs.close_quiet(move fd)
+}
+
+priv fn note_in(fd: std.os.Fd) -> Option<u64> needs { std.sys.Fs } {
+    let note: std.bytes.Bytes = std.bytes.Bytes.new()
+    let _ = try std.sys.Fs.read_at(fd, 0, 32, mut note)
+    let text: str = note.to_str() ?? ""
+    try { .Some(std.num.parse_u64(text.trim())?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
+}
+
+priv fn leave_note(fd: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.truncate(fd, 0)?
+    let _ = std.sys.Fs.write_at(fd, 0, "${std.os.current_pid()}")?
+}
+
+/// Deletes what a crash between writing and renaming left. Only for the lock's holder.
+priv fn remove_leftovers(folder: str) needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        if entry.name.starts_with(".") && entry.name.ends_with(TEMP_SUFFIX) && !(entry.kind is .Dir) {
+            let _ = try std.sys.Fs.remove(std.path.join(folder, entry.name))
+        }
+    }
+}

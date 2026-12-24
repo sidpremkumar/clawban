@@ -1,0 +1,14 @@
+namespace json
+
+test "an odd field is none, and loses nothing of the rest" {
+    let all = object_of(r#"{"a":"x","n":7,"o":{"a":1},"l":[1,{"a":"y"},null,{}],"z":null}"#) ?? std.json.Value.Null
+    assert text_in(all, "a") == .Some("x") && text_in(all, "n").is_none() && text_in(all, "z").is_none() && text_in(all, "b").is_none()
+    assert number_in(all, "n") == .Some(7) && number_in(all, "a").is_none()
+    assert object_in(all, "o").is_some() && object_in(all, "l").is_none() && object_in(all, "z").is_none()
+    assert (objects_in(all, "l") ?? []).len() == 2 && objects_in(all, "o").is_none() && objects_in(all, "b").is_none()
+    assert objects_of(std.json.Value.parse("[7,{}]")?).map({ move l => l.len() }) == .Some(1) && objects_of(all).is_none()
+    let more = parsed(r#"{"t":" x ","e":" ","n":7}"#)
+    assert filled(more, "t") == .Some("x") && filled(more, "e").is_none() && filled(more, "n").is_none() && keys_in(more) == ["t", "e", "n"]
+    for none in ["", "{", "[1]", "7"] { assert keys_in(parsed(none)).is_empty() }
+    for bad in ["", "[]", "7", "{\"a\":", "null"] { std.test.assert_eq(bad, object_of(bad).is_none(), true) }
+}

@@ -1,0 +1,30 @@
+namespace iosspike
+
+test "a draft becomes the first card in To do, trimmed" {
+    let s = State.sample(6)
+    s.draft = "  Buy twine "
+    assert s.can_add()
+    assert s.add()
+    assert s.cards.len() == 7
+    assert s.cards[0].title == "Buy twine"
+    assert s.cards[0].column == .Todo
+    assert s.cards[0].id == 7
+    assert s.draft == "" && s.taken == 1
+}
+
+test "a blank draft makes no card" {
+    let s = State.sample(3)
+    s.draft = " \n "
+    assert !s.can_add()
+    assert !s.add()
+    assert s.cards.len() == 3 && s.taken == 0
+}
+
+test "cards are found by their number and split over the columns" {
+    let s = State.sample(120)
+    assert s.count(.Todo) == 40 && s.count(.Doing) == 40 && s.count(.Done) == 40
+    let .Some(first) = s.find(1) else { assert false; return }
+    assert first.canvas
+    assert s.find(0) is .None
+    assert s.find(121) is .None
+}

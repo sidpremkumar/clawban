@@ -1,0 +1,21 @@
+/// The theme that is picked in T3 Code, as T3 has it: names, and colours as CSS. The palette is worked out from it in `kit`.
+namespace data
+
+/// A theme the user made there, with colours for light, dark or both, by T3's names for them.
+@derive(std.Json, Eq) pub struct MadeTheme {
+    pub dark: Map<str, str> = Map.new()
+    pub id: str
+    pub is_light: bool
+    pub light: Map<str, str> = Map.new()
+    pub name: str
+}
+
+@derive(std.Json, Eq) pub struct T3Theme {
+    /// `.None` when none was picked, which is T3's own.
+    pub id: Option<str> = .None
+    /// The themes to use instead in light and dark, if the user picked one for each.
+    pub light: Option<str> = .None, pub dark: Option<str> = .None
+    /// By name.
+    pub made: Vec<MadeTheme> = []
+    pub mode: base.LookMode
+}

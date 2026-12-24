@@ -1,0 +1,274 @@
+/// T3 Code is a fake here, and Rex is the real package on a system that is one.
+namespace engine.main
+
+const PANE: str = "rex:block:01a2726e-b61e-7f43-9f7e-50d7a73c0b42"
+
+linear struct Both {
+    boards: Shared<std.sync.Mutex<data.Pretend>>
+    t3: Shared<std.sync.Mutex<outside.Known>>
+    system: Shared<std.sync.Mutex<outside.System>>
+    panes: Shared<std.sync.Mutex<rex.Known>>
+    secrets: Shared<std.sync.Mutex<keys.Redactor>>
+    places: rex.Places
+}
+
+/// Rex knows one pane.
+fn Both.new(move t3: outside.Known, move system: outside.System = outside.System {}, house: Option<data.Workspace> = .None) -> Both needs { std.sys.Fs } fails { files.Failed } {
+    let panes = Shared.new_mutex<rex.Known>(rex.Known.new())
+    rex.know(panes, data.RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "cb_0123456789abcdef0123456789abcdef" }, block_id: base.TextId<base.of.RexBlock> { text: PANE[4..].clone() }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "session:01a2726e-b61e-7e66-9b31-597c4e9d9d77" }
+        window_id: base.TextId<base.of.RexWindow> { text: "window:01a2726e-b62f-72e9-a4b5-76d02c01e3ab" }, worktree_kind: .None
+    }, "")
+    let folder = files.Folder.open("/data") catch { e => { Shared.release_mutex<rex.Known>(move panes); fail e } }
+    Both {
+        boards: Shared.new_mutex<data.Pretend>(data.Pretend { boards: house.clone() })
+        t3: Shared.new_mutex<outside.Known>(move t3), system: Shared.new_mutex<outside.System>(move system), panes: move panes, secrets: Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+        places: rex.Places { states: folder.clone(), prompts: folder.clone(), logs: folder.clone(), home: "/Users/alice/" }
+    }
+}
+
+fn Both.close(move b: Both) {
+    let Both { boards, t3, system, panes, secrets, .. } = move b
+    Shared.release_mutex<data.Pretend>(move boards)
+    Shared.release_mutex<outside.Known>(move t3)
+    Shared.release_mutex<outside.System>(move system)
+    Shared.release_mutex<rex.Known>(move panes)
+    Shared.release_mutex<keys.Redactor>(move secrets)
+}
+
+fn id(text: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: text.clone() } }
+fn agent(text: str) -> data.Agent { data.Agent { started_at: base.Moment { ms: 0 }, status: .Running, thread_id: id(text) } }
+priv fn down(fault: outside.Fault) -> outside.Failed { outside.Failed { fault, why: "T3 is down." } }
+
+/// A word for each: who was seen, or why not.
+fn words(of: Vec<outside.Sight>) -> Vec<str> {
+    [match one { .Seen(who) => who.thread_id.text.clone(), .Gone => "gone", .Unread(why) => why.why.clone() } for one in of]
+}
+priv fn asked_t3(b: Both) -> Vec<str> { Shared.with_mutex(b.t3) { mut k => { let all = k.asked.clone(); k.asked = []; all } } }
+
+test "each app is asked about its own threads, and the answers come in the order of the question" {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
+        let known = outside.Known { agents: [agent("t-1"), agent("t-2")] }
+        known.runs.insert("t-2", .Active)
+        known.said.insert("t-2", .Nothing)
+        known.filled.insert("t-1", data.Filled { tokens: 9, limit: 10, exact: true })
+        let b = Both.new(move known)?
+        defer Both.close(move b)
+        provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+            let all: Vec<base.TextId<base.of.Thread>> = [id("t-2"), id("rex:block:unknown"), id("t-9"), id("t-1")]
+            assert words(outside.Agents.look(all)?) == ["t-2", "Clawban hasn't read that pane.", "gone", "t-1"]
+            assert asked_t3(b) == [r#"agents.look ["t-2","t-9","t-1"]"#]
+            assert outside.Agents.said(all)? == [.Some(.Nothing), .None, .None, .None]
+            assert outside.Agents.runs(all)? == [.Some(.Active), .None, .None, .None]
+            assert outside.Agents.filled(all)? == [.None, .None, .None, .Some(data.Filled { tokens: 9, limit: 10, exact: true })]
+            assert outside.asked(b.system).is_empty()
+            let _ = asked_t3(b)
+            // T3 isn't asked when nobody asks about one of its threads.
+            assert words(outside.Agents.look([id("rex:block:unknown")])?).len() == 1 && outside.Agents.said([id(PANE)])? == [.None]
+            assert outside.Agents.runs([id(PANE)])? == [.None] && outside.Agents.filled([id(PANE)])? == [.None] && outside.Agents.look([])?.is_empty()
+            assert asked_t3(b).is_empty()
+        } }
+    }
+}
+
+test "an app that isn't there says nothing about the other's agents, and only without any answer does the whole fail" {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
+        for is_down in [false, true] {
+            let b = Both.new(outside.Known { agents: [agent("t-1")], fails: if is_down { [("agents.", down(.TimedOut))] } else { [] } })?
+            defer Both.close(move b)
+            provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+                // Rex answers about a pane it was never told of, and isn't there for the other.
+                assert words(outside.Agents.look([id("rex:block:unknown"), id("t-1")])?) == ["Clawban hasn't read that pane.", if is_down { "T3 is down." } else { "t-1" }]
+                let both = try outside.Agents.look([id(PANE), id("t-1")])
+                if is_down { assert both == .Err(down(.TimedOut)) } else { assert words(given(both)) == ["The fake has no answer for rex.", "t-1"] }
+                assert (try outside.Agents.look([id(PANE)])).is_err() && (try outside.Agents.look([id("t-1")])).is_err() == is_down
+                assert (try outside.Agents.said([id("t-1")])).is_err() == is_down && (try outside.Agents.filled([id("t-1")])).is_err() == is_down
+                assert outside.Agents.runs([id("t-1"), id(PANE)])? == [.None, .None]
+            } }
+        }
+    }
+}
+
+test "what is done to an agent goes to its own app, and a new one starts where it works" {
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
+        let b = Both.new(outside.Known {
+            started: [agent("t-3")], names: [(.Models(.T3), [data.Named { id: "m", name: "M" }])], news: [outside.AgentNews { stamp: "7", threads: .Some([id("t-1")]) }]
+        })?
+        defer Both.close(move b)
+        provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+            assert outside.Agents.news("6")?.threads == .Some([id("t-1")])
+            assert outside.Agents.names(.Models(.T3))?.len() == 1 && outside.Agents.names(.Models(.Rex))?.is_empty()
+            outside.Agents.act(id("t-1"), .Stop, true)?
+            let refused = try outside.Agents.act(id(PANE), .Stop, true)
+            assert if refused is .Err(e) { e.why == "Rex can't do that." } else { false }
+            assert (try outside.Agents.chat(id("t-1"), 5, .None)).is_err() && (try outside.Agents.chat(id("rex:block:unknown"), 5, .None)).is_err()
+            let launch = outside.Launch {
+                title: "Fix login", prompt: "Fix it.", works_in: .T3 { project: base.TextId<base.of.Project> { text: "p" }, provider: .None }, model: .None, base_branch: "main", branch: .None, worktree: .None
+            }
+            assert outside.Agents.start(launch)?.thread_id == id("t-3")
+            let owner = outside.PaneOwner {
+                agent: base.TextId<base.of.Agent> { text: "cb_0123456789abcdef0123456789abcdef" }, token_file: "/data/tokens/a", board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }
+                board_name: "Garden", seat: .Seat(.Captain)
+            }
+            // The fake system has no such program, which only Rex looks for.
+            let pane = try outside.Agents.start(outside.Launch { works_in: .Rex { folder: "/work/garden", cli: .Claude, args: [], owner }, ..launch.clone() })
+            assert if pane is .Err(e) { e.why.starts_with("claude CLI was not found") } else { false }
+            assert asked_t3(b) == ["agents.news 6", r#"agents.names {"Models":{"0":"t3"}}"#, r#"agents.act t-1 "Stop" by the user"#, "agents.chat t-1", "agents.start in T3"]
+        } }
+    }
+}
+
+test "all threads are both apps', an app that isn't set up is left out, and any other failure is told" {
+    let one = data.Thread { id: id("t-1"), project: .Some(base.TextId<base.of.Project> { text: "p" }), runtime: .T3, status: .Running, title: "One" }
+    let empty = outside.Ran { status: 0, output: "{\"sessions\":[]}", errors: "" }
+    let broken = outside.Ran { status: 1, output: "", errors: "no" }
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
+        // What T3 fails with, what Rex says, and how many come, if any do.
+        let cases: Vec<(Option<outside.Fault>, Vec<outside.Ran>, Option<u64>)> = [
+            (.None, [empty.clone()], .Some(1)), (.None, [], .Some(1)), (.None, [broken], .None)
+            (.Some(.NotReady), [empty.clone()], .Some(0)), (.Some(.NotReady), [], .None), (.Some(.TimedOut), [empty], .None)
+        ]
+        for (t3, ran, count) in cases {
+            let b = Both.new(outside.Known { threads: [one.clone()], fails: if t3 is .Some(fault) { [("agents.threads", down(fault))] } else { [] } }, outside.System { ran: ran.clone() })?
+            defer Both.close(move b)
+            provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+                let come: Option<u64> = if (try outside.Agents.threads(.None, .None)) is .Ok(all) { .Some(all.len()) } else { .None }
+                assert come == count
+                let before = outside.asked(b.system).len()
+                assert (try outside.Agents.threads(one.project, .None)).is_ok() == t3.is_none() && outside.asked(b.system).len() == before
+            } }
+        }
+    }
+}
+
+test "one app's threads come from it alone, and what is wrong with it is the answer" {
+    let one = data.Thread { id: id("t-1"), runtime: .T3, status: .Running, title: "One" }
+    let empty = outside.Ran { status: 0, output: "{\"sessions\":[]}", errors: "" }
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
+        // Whether T3 is down, what Rex says, and how many come from T3 and from Rex.
+        let cases: Vec<(bool, Vec<outside.Ran>, Option<u64>, Option<u64>)> = [(false, [empty.clone()], .Some(1), .Some(0)), (true, [empty], .None, .Some(0)), (false, [], .Some(1), .None)]
+        for (is_down, ran, of_t3, of_rex) in cases {
+            let b = Both.new(outside.Known { threads: [one.clone()], fails: if is_down { [("agents.threads \"t3\"", down(.TimedOut))] } else { [] } }, outside.System { ran: ran.clone() })?
+            defer Both.close(move b)
+            provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+                let come: Option<u64> = if (try outside.Agents.threads(.None, .Some(.T3))) is .Ok(all) { .Some(all.len()) } else { .None }
+                assert come == of_t3 && outside.asked(b.system).is_empty() && asked_t3(b).len() == 1
+                let come: Option<u64> = if (try outside.Agents.threads(.None, .Some(.Rex))) is .Ok(all) { .Some(all.len()) } else { .None }
+                assert come == of_rex && !outside.asked(b.system).is_empty() && asked_t3(b).is_empty()
+            } }
+        }
+    }
+}
+
+priv fn says(text: str) -> outside.Ran { outside.Ran { status: 0, output: text.clone(), errors: "" } }
+
+test "who is at work is known of both apps or not at all: a Rex session that doesn't answer beside one that does makes it fail" {
+    let mine: outside.AtWork = outside.AtWork { folder: "/work/pond", title: "Dig" }
+    let broken = outside.Ran { status: 1, output: "", errors: "no" }
+    let two = "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"},{\"session_id\":\"session:b\",\"label\":\"b\"}]}"
+    let first = "{\"session_id\":\"session:a\",\"windows\":[{\"window_id\":\"window:1\",\"blocks\":[{\"block_id\":\"block:1\"}]}]}"
+    let runs = "{\"foreground\":{\"name\":\"zsh\",\"cwd\":\"/work/hill\"}}"
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
+        // What T3 fails with, what Rex says, and the folders that come, if any do. Without an answer of Rex it isn't on this Mac.
+        let cases: Vec<(Option<outside.Fault>, Vec<outside.Ran>, Option<Vec<str>>)> = [
+            (.None, [says(two), says(first), says(runs), says("{\"session_id\":\"session:b\",\"windows\":[]}")], .Some(["/work/pond", "/work/hill"]))
+            (.None, [says(two), says(first), says(runs), broken.clone()], .None), (.None, [broken], .None), (.None, [], .Some(["/work/pond"]))
+            (.Some(.NotReady), [], .Some([])), (.Some(.TimedOut), [], .None), (.Some(.Unreadable), [says("{\"sessions\":[]}")], .None)
+        ]
+        for (t3, ran, folders) in cases {
+            let b = Both.new(outside.Known { at_work: [mine.clone()], fails: if t3 is .Some(fault) { [("agents.at_work", down(fault))] } else { [] } }, outside.System { ran: ran.clone() })?
+            defer Both.close(move b)
+            Shared.with_mutex(b.boards) { mut p => p.boards = .Some(data.Workspace {}) }
+            provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+                let come: Option<Vec<str>> = if (try outside.Agents.at_work()) is .Ok(all) { .Some([one.folder.clone() for one in all]) } else { .None }
+                assert come == folders
+            } }
+        }
+    }
+}
+
+test "a pane of Rex with somebody at work is named, also when only its bare id is written down" {
+    let sessions: str = "{\"sessions\":[{\"session_id\":\"session:a\",\"label\":\"a\"}]}"
+    let bare: str = PANE["rex:block:".len()..].clone()
+    let session: str = "{\"session_id\":\"session:a\",\"windows\":[{\"window_id\":\"window:1\",\"blocks\":[{\"block_id\":\"block:$bare\"}]}]}"
+    let runs: str = "{\"foreground\":{\"name\":\"claude\",\"cwd\":\"/work/hill\"}}"
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
+        for kind in ["handoff", "past thread", "watch", "asked"] {
+            let b = Both.new(outside.Known {}, outside.System { ran: [says(sessions), says(session), says(runs)] })?
+            defer Both.close(move b)
+            let boards: data.Workspace = known_only_as(id(bare), kind)
+            assert boards.everybody().len() == 1
+            Shared.with_mutex(b.boards) { mut p => p.boards = .Some(boards) }
+            provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+                let folders: Vec<str> = [one.folder.clone() for one in outside.Agents.at_work()?]
+                std.test.assert_eq(kind, folders == ["/work/hill"], true)
+            } }
+        }
+    }
+}
+
+/// Boards on which one thread is known by nothing but its id.
+fn known_only_as(who: base.TextId<base.of.Thread>, kind: str) -> data.Workspace {
+    let at = base.Moment { ms: 0 }
+    let (home, card) = (base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 3 } })
+    let board: data.Board = data.Board { created_at: at, id: home, name: "Garden", sort_order: json.Order { value: 1.0 }, columns: [] }
+    let w: data.Workspace = data.Workspace {}
+    match kind {
+        "handoff" => board.handoff_digest = .Some(json.keep(data.HandoffDigest { path_or_canvas: "/tmp/h.md", session_id: who.clone(), written_at: at }))
+        "watch" => board.watched_prs = [json.keep(data.PrWatch { number: 7, since: at, thread_id: who.clone(), url: "https://example.com/7" })]
+        "asked" => w.asked = [json.keep(data.Asked { at, board: home, card, seat: .Captain, thread: who.clone() })]
+        _ => w.cards = [json.keep(data.Card { past_thread_ids: [who.clone()], board_id: home, column_id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 1, lo: 2 } }, created_at: at, id: card, sort_order: json.Order { value: 1.0 }, title: "Dig", updated_at: at })]
+    }
+    w.boards = [json.keep(board)]
+    w
+}
+
+test "an app that isn't there has nobody at work only while no card and no seat has an agent in it" {
+    let at = base.Moment { ms: 0 }
+    let mine: outside.AtWork = outside.AtWork { folder: "/work/pond", title: "Dig" }
+    let home = base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }
+    let empty: data.Workspace = data.Workspace { boards: [json.keep(data.Board { created_at: at, id: home, name: "Garden", sort_order: json.Order { value: 1.0 }, columns: [] })] }
+    provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
+        for app in [data.Runtime.T3, .Rex] {
+            let (on_card, in_seat, other): (data.Workspace, data.Workspace, data.Workspace) = (empty.clone(), empty.clone(), empty.clone())
+            for (one, runtime) in [(0u64, app), (1, if app == .T3 { data.Runtime.Rex } else { .T3 })] {
+                let who: data.Agent = data.Agent { runtime: .Some(runtime), started_at: at, status: .Completed, thread_id: id("t-1") }
+                let card = json.keep(data.Card { agent: .Some(json.keep(who)), board_id: home, column_id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 1, lo: 2 } }, created_at: at, id: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 3 } }, sort_order: json.Order { value: 1.0 }, title: "Dig", updated_at: at })
+                if one == 0 { on_card.cards.push(card) } else { other.cards.push(card) }
+            }
+            in_seat.boards[0].value.minion = .Some(json.keep(data.Coordinator { runtime: .Some(app), started_at: at, thread_id: id("t-2") }))
+            // The mates of missions that are over, one that is settled, and one whose board isn't there any more were there too.
+            let cases: Vec<(Option<data.Workspace>, bool)> = [(.Some(empty.clone()), false), (.Some(other), false), (.Some(on_card), true), (.Some(in_seat), true), (.None, true)]
+            let gone = base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 9 } }
+            for (phase, settled, board) in [(data.Phase.Done, false, home), (.Cancelled, false, home), (.Build, true, home), (.Build, false, gone), (.Done, true, gone)] {
+                let boards: data.Workspace = empty.clone()
+                let mate: data.Coordinator = data.Coordinator { runtime: .Some(app), settled: .Some(settled), started_at: at, thread_id: id("t-3") }
+                boards.missions.insert(board.text(), [json.keep(data.Mission { goal: "Grow", id: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 1, lo: 4 } }, mate: .Some(json.keep(mate)), phase, title: "Grow" })])
+                cases.push((.Some(boards), true))
+            }
+            // Somebody who is known by an id alone: T3's shape counts for T3, and for Rex too where the id can be words that somebody gave.
+            let uuid: str = PANE["rex:block:".len()..].clone()
+            for kind in ["handoff", "past thread", "watch", "asked"] {
+                let is_given: bool = kind == "watch" || kind == "asked"
+                for (text, for_t3, for_rex) in [(uuid.clone(), true, is_given), ("mcp:$uuid", true, is_given), (PANE.clone(), false, true), ("block:$uuid", true, true)] {
+                    cases.push((.Some(known_only_as(id(text), kind)), if app == .T3 { for_t3 } else { for_rex }))
+                }
+            }
+            // T3's database is gone, or Rex's command. The other one answers.
+            let why: str = if app == .T3 { "T3 Code's database isn't where it was." } else { "Rex's command isn't where it was." }
+            // Boards that can't be read tell nothing, so everything stays.
+            for (boards, stays) in cases {
+                let b = Both.new(outside.Known { at_work: [mine.clone()], fails: if app == .T3 { [("agents.at_work", down(.NotReady))] } else { [] } }, outside.System { ran: if app == .T3 { [says("{\"sessions\":[]}")] } else { [] } })?
+                defer Both.close(move b)
+                Shared.with_mutex(b.boards) { mut p => p.boards = boards.clone() }
+                provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
+                    match (try outside.Agents.at_work()) {
+                        .Ok(all) => assert !stays && all.len() == (if app == .T3 { 0 } else { 1 })
+                        .Err(e) => assert stays && e.why == why
+                    }
+                } }
+            }
+        }
+    }
+}

@@ -1,0 +1,214 @@
+namespace engine
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// A board with two canvases and an icon, and their files in `home`. The second canvas's name leads out of the folder.
+fn furnished(home: str) -> Owner needs { Rules, Saves } fails { files.Failed, std.json.Bad, data.Refused } {
+    let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
+    for id in ["Beds", "../workspace"] {
+        o.boards.value.boards[0].value.canvases.push(json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: id.clone() }, title: "Beds", updated_at: AT }))
+    }
+    o.boards.value.boards[0].value.icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "leaf.png" })) }))
+    files.Folder.open(std.path.join(home, "canvases"))?.save("Beds.html", std.bytes.of_str("beds"))?
+    files.Folder.open(std.path.join(home, "canvases"))?.save("other.html", std.bytes.of_str("other"))?
+    files.Folder.open(std.path.join(home, "icons"))?.save("leaf.png", std.bytes.of_str("leaf"))?
+    files.Folder.open(home)?.save("workspace.html", std.bytes.of_str("not a canvas"))?
+    o
+}
+
+test "files go once what they belong to is gone and that is saved, and nothing else goes" {
+    provide { files.Fake, Titles } {
+        let o: Owner = furnished(FOLDER)?
+        let _ = o.act(asking("a", "Mow"), AT)?
+        assert there("/boards/canvases/Beds.html") && there("/boards/icons/leaf.png")
+        let _ = o.act(asking("b", "clear"), AT)?
+        assert !there("/boards/canvases/Beds.html") && !there("/boards/icons/leaf.png")
+        assert there("/boards/canvases/other.html") && there("/boards/workspace.html") && noted(o.boards) == .Some([])
+    }
+}
+
+test "files stay when the change isn't saved, and the next engine takes away what this one didn't" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o: Owner = furnished(dir.path())?
+        // A folder has the file's name, so the save fails.
+        std.sys.Fs.create_dir_mode(dir.join("workspace.json")?, 448)?
+        assert (try o.act(asking("a", "clear"), AT)).is_err() && there(dir.join("canvases/Beds.html")?) && there(dir.join("icons/leaf.png")?)
+        std.sys.Fs.remove_tree(dir.join("workspace.json")?)?
+        // As an engine leaves it that ended right after the save. One of the names isn't ours, and one is needed again.
+        set_noted(mut o.boards, ["canvases/beds.html", "canvases/../workspace.html", "canvases/other.html", "logs/x"])
+        let left: json.Kept<data.Workspace> = o.boards.clone()
+        let next: Owner = Owner.new("two", dir.path(), left, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
+        assert there(dir.join("canvases/Beds.html")?) && there(dir.join("workspace.html")?) && !there(dir.join("canvases/other.html")?)
+        assert noted(next.boards) == .Some([])
+    }
+}
+
+test "a list of files that can't be read stays as it is, and stops no change" {
+    provide { files.Fake, Titles } {
+        let o: Owner = furnished(FOLDER)?
+        let odd: json.Extra = json.Extra { key: REMOVALS, raw: "[1]" }
+        o.boards.extras = [odd.clone()]
+        let _ = o.act(asking("a", "clear"), AT)?
+        assert o.boards.extras == [odd] && titles(o)[0] == "clear" && there("/boards/canvases/Beds.html")
+    }
+}
+
+test "a link in the place of a folder leads nowhere" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o: Owner = furnished(dir.join("home")?)?
+        std.sys.Fs.rename(dir.join("home/canvases")?, dir.join("elsewhere")?)?
+        std.sys.Fs.symlink(dir.join("elsewhere")?, dir.join("home/canvases")?)?
+        let _ = o.act(asking("a", "clear"), AT)?
+        assert there(dir.join("elsewhere/Beds.html")?) && !there(dir.join("home/icons/leaf.png")?)
+    }
+}
+
+test "every move gets a line once it is saved, also two in one save" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let log: str = dir.join("logs/moves.log")?
+        let o: Owner = Owner.new("one", dir.path(), std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 })?
+        let done: Done = o.act_all([asking("a", "to Do\ning"), asking("b", ""), asking("c", "to Done")], AT)
+        assert done.answers[0].is_ok() && done.answers[2].is_ok()
+        let _ = o.act(asking("d", "Mow"), AT)?
+        let lines: str = "${AT.text()} Garden: “to Do ing” To Do → Do ing by you\n${AT.text()} Garden: “to Done” To Do → Done by you\n"
+        assert std.sys.Fs.read_text(log)? == lines && std.sys.Fs.stat(log)?.mode.to_u32() % 512 == 384
+        // A move that isn't saved leaves none.
+        std.sys.Fs.rename(dir.join(FILE)?, dir.join("away")?)?
+        std.sys.Fs.create_dir_mode(dir.join(FILE)?, 448)?
+        assert (try o.act(asking("e", "to Trash"), AT)).is_err() && std.sys.Fs.read_text(log)? == lines
+        std.sys.Fs.remove_tree(dir.join(FILE)?)?
+        // The log starts anew when it is full, and one that can't be written stops nothing.
+        std.sys.write_text(log, std.text.repeat("x", MOST_LOG))?
+        let _ = o.act(asking("f", "to Trash"), AT)?
+        assert std.sys.Fs.read_text(log)?.ends_with("→ Trash by you\n") && std.sys.Fs.stat("$log.1")?.len == MOST_LOG
+        std.sys.Fs.remove_tree(dir.join("logs")?)?
+        std.sys.write_text(dir.join("logs")?, "in the way")?
+        let _ = o.act(asking("g", "to Done"), AT)?
+        assert titles(o)[0] == "to Done"
+    }
+}
+
+test "a card that the user takes from its coordinators or gives back gets a line, with the watches that ended" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        for n in 1..3u64 {
+            o.boards.value.boards[0].value.watched_prs.push(json.keep(data.PrWatch {
+                number: n, since: AT, thread_id: base.TextId<base.of.Thread> { text: "captain" }, url: "https://github.com/acme/garden/pull/$n"
+            }))
+        }
+        for title in ["take", "Mow", "give", "take"] { let _ = o.act(asking(title, title), AT)? }
+        let _ = o.act(asking("again", "take"), AT)?
+        let start: str = "${AT.text()} Garden:"
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "$start “take” hands-off ON (cleared 2 PR watch(es))\n$start “give” hands-off OFF\n$start “take” hands-off ON\n"
+    }
+}
+
+test "what a rule left out is in the log, also when nothing else came of it, but not when the change was refused" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let line: str = "${AT.text()} Garden: left out\n"
+        let _ = o.act(asking("a", "leave"), AT)?
+        // A watcher's news isn't kept among the changes, so this one changes nothing at all.
+        let last: u64 = o.last()
+        let _ = o.act(data.Ask { change: "", by: .Clawban, command: titled(FIRST, "leave") }, AT)?
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "$line$line" && o.last() == last
+        // Asked again, the first answer is given and nothing is left out anew.
+        let _ = o.act(asking("a", "leave"), AT)?
+        let done: Done = o.act_all([asking("b", "spoil"), asking("c", "Mow")], AT)
+        assert done.answers[0].is_err() && done.answers[1].is_ok()
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "$line$line"
+    }
+}
+
+test "no secret gets into the log, whole or cut off, and none makes a second line" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        o.redactor.register("made-up-secret-of-the-user")
+        let long: str = "to x ${std.text.repeat("y", 40)} made-up-secret-of-the-user"
+        let _ = o.act(asking("a", long), AT)?
+        let _ = o.act(asking("b", "to -----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"), AT)?
+        // One of two lines is known on one line, too.
+        let key: str = "first-half-of-a-key\nsecond-half-of-it"
+        o.redactor.register(key)
+        assert !o.redactor.clean(key.replace("\n", " ")).contains("half")
+        let _ = o.act(asking("c", "to $key"), AT)?
+        let log: str = std.sys.Fs.read_text("/boards/logs/moves.log")?
+        assert !log.contains("made-up") && !log.contains("abc") && !log.contains("half") && log.split("\n").len() == 4
+        // Nor one with a hidden character in it, and no hidden character at all.
+        let _ = o.act(asking("d", "to made-up-\u{200E}secret-of-the-user \u{202E}now"), AT)?
+        let after: str = std.sys.Fs.read_text("/boards/logs/moves.log")?
+        assert !after.contains("made-up") && !after.contains("secret-of") && !after.contains("\u{200E}") && !after.contains("\u{202E}") && after.split("\n").len() == 5
+    }
+}
+
+fn drawn_on(change: str, id: str, html: str) -> data.Ask {
+    data.Ask { change: change.clone(), by: .Captain { board: HOME }, command: .Canvas(.Publish { board: HOME, canvas: data.CanvasDraft { id: .Some(base.TextId<base.of.Canvas> { text: id.clone() }) }, html: html.clone() }) }
+}
+
+test "a canvas's page is saved before the boards, and when they can't be saved the one before it is there again" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o: Owner = Owner.new("one", dir.path(), std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        let (plan, beds): (str, str) = (dir.join("canvases/plan.html")?, dir.join("canvases/beds.html")?)
+        assert o.act(drawn_on("a", "plan", "<p>One</p>"), AT)?.made == [data.Place.Canvas(base.TextId<base.of.Canvas> { text: "plan" })]
+        assert std.sys.Fs.read_text(plan)? == "<p>One</p>"
+        // Of two at once the last counts, and one that is gone again leaves nothing.
+        let gone: data.Ask = data.Ask { change: "e", by: .User, command: .Canvas(.Delete { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "beds" } }) }
+        let done: Done = o.act_all([drawn_on("b", "plan", "<p>Two</p>"), drawn_on("c", "plan", "<p>Three</p>"), drawn_on("d", "beds", "<p>Beds</p>"), gone], AT)
+        assert done.answers.all({ a => a.is_ok() }) && std.sys.Fs.read_text(plan)? == "<p>Three</p>" && !there(beds)
+        // A page that the rules refuse is nowhere.
+        assert (try o.act(drawn_on("f", "../out", "<p>Out</p>"), AT)).is_err() && !there(dir.join("out.html")?)
+        // A folder has the boards' name, so their save fails.
+        std.sys.Fs.rename(dir.join("workspace.json")?, dir.join("kept.json")?)?
+        std.sys.Fs.create_dir_mode(dir.join("workspace.json")?, 448)?
+        let failed: Done = o.act_all([drawn_on("g", "plan", "<p>Four</p>"), drawn_on("h", "beds", "<p>Beds</p>"), drawn_on("i", "plan", "<p>Five</p>")], AT)
+        assert failed.answers.all({ a => a.is_err() }) && std.sys.Fs.read_text(plan)? == "<p>Three</p>" && !there(beds)
+        assert o.boards.value.boards[0].value.canvases.len() == 1
+        // Nor are the boards changed when the page can't be saved.
+        std.sys.Fs.remove_tree(dir.join("workspace.json")?)?
+        std.sys.Fs.rename(dir.join("kept.json")?, dir.join("workspace.json")?)?
+        std.sys.Fs.create_dir_mode(beds, 448)?
+        assert (try o.act(drawn_on("j", "beds", "<p>Beds</p>"), AT)) is .Err(why) && why.why == "The canvas's page couldn't be saved, so nothing was changed."
+        assert o.boards.value.boards[0].value.canvases.len() == 1 && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
+        // A link in its place is neither followed nor replaced.
+        std.sys.Fs.remove_tree(beds)?
+        // Nor while only iCloud has the page that is there: it would go with the new one, if the boards couldn't be saved then.
+        let away: str = "${std.path.parent(beds) ?? ""}/.beds.html.icloud"
+        std.sys.write_text(away, "x")?
+        assert (try o.act(drawn_on("j2", "beds", "<p>Beds</p>"), AT)) is .Err(no) && no.why.contains("couldn't be saved") && !there(beds) && std.sys.Fs.read_text(away)? == "x"
+        std.sys.Fs.remove(away)?
+        let elsewhere: str = dir.join("elsewhere.html")?
+        std.sys.write_text(elsewhere, "<p>Not ours</p>")?
+        std.sys.Fs.symlink(elsewhere, beds)?
+        assert (try o.act(drawn_on("k", "beds", "<p>Beds</p>"), AT)).is_err() && std.sys.Fs.read_text(elsewhere)? == "<p>Not ours</p>" && std.sys.Fs.lstat(beds)?.kind is .Symlink
+        // Nor does the id of an old canvas lead anywhere else.
+        o.boards.value.boards[0].value.canvases.push(json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "../elsewhere" }, title: "Old", updated_at: AT }))
+        assert (try o.act(drawn_on("l", "../elsewhere", "<p>Out</p>"), AT)) is .Err(why) && why.why == OLD_ID && std.sys.Fs.read_text(elsewhere)? == "<p>Not ours</p>"
+        // What the rules refuse writes nothing, also over a page that is there: a page too big, and one for a board that isn't there.
+        assert (try o.act(drawn_on("m", "plan", std.text.repeat("x", 2_000_001)), AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
+        let nowhere: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }
+        let lost: data.Ask = data.Ask { change: "n", by: .Captain { board: HOME }, command: .Canvas(.Publish { board: nowhere, canvas: data.CanvasDraft { id: .Some(base.TextId<base.of.Canvas> { text: "plan" }) }, html: "<p>Six</p>" }) }
+        assert (try o.act(lost, AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
+    }
+}
+
+test "a line that a rule wrote goes through the helper as it is written" {
+    let redactor: keys.Redactor = keys.Redactor.new()
+    redactor.register("first-half-of-a-key\nsecond-half-of-it")
+    redactor.register("made-up-secret-of-the-user")
+    let m: Moves = Moves.new(std.json.decode<json.Kept<data.Workspace>>(START)?.value, Map.new(), redactor)
+    for name in ["first-half-of-a-key\nsecond-half-of-it", "first-half-\u{200B}of-a-key\nsecond-half-of-it", "made-up-secret-\u{200D}of-the-user", "made-up-secret-\u{1b}[31mof-the-user\u{1b}[0m", "made-up-secret-\u{1b}\u{200B}[31mof-the-user", "made-up-secret-\u{206A}of-the-user", "made-up-secret-\u{FE0F}of-the-user", "made-up-secret-\u{E0041}of-the-user", "${std.text.repeat("x", MOST_LINE - 40)} made-up-secret-of-the-user"] {
+        m.log(AT, "Garden: “$name” left out")
+        let line: str = m.lines[m.lines.len() - 1].clone()
+        if line.contains("half") || line.contains("made-up") || line.lines().len() != 1 { std.test.assert_eq(line, "a", "b") }
+    }
+    m.log(AT, std.text.repeat("x", MOST_LINE + 1))
+    assert m.lines[m.lines.len() - 1].ends_with("x…\n")
+}

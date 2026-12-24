@@ -1,0 +1,40 @@
+/// What can be dragged, where it can be let go, and what that does.
+namespace sidebar
+
+@derive(Copy, Eq) pub enum Moving { Board(base.Id<base.of.Board>), Section(base.Id<base.of.Section>) }
+
+@derive(Copy, Eq) pub enum Target {
+    /// Before this board, which is in this section.
+    Board(base.Id<base.of.Board>, Option<base.Id<base.of.Section>>)
+    /// A section's title; `.None` is that of the boards in no section.
+    Section(Option<base.Id<base.of.Section>>)
+}
+
+/// What letting go of `what` here does, if anything.
+pub fn Target.drop(to: Target, what: Moving) -> Option<data.BoardCommand> {
+    match what {
+        .Board(board) => match to {
+            .Board(before, section) => if before == board { .None } else { .Some(.Place { board, before: .Some(before), section }) }
+            .Section(section) => .Some(.Place { board, before: .None, section })
+        }
+        .Section(section) => match to {
+            .Section(.Some(before)) => if before == section { .None } else { .Some(.MoveSection { section, before: .Some(before) }) }
+            _ => .None
+        }
+    }
+}
+
+/// Points a pressed pointer travels before it drags.
+priv const SLOP: f32 = 4.0
+
+@derive(Copy, Eq) pub struct Pt { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+fn Pt.is_near(a: Pt, b: Pt) -> bool { (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) < SLOP * SLOP }
+
+/// What the pointer has, by its id: rows may come, go and change places meanwhile.
+@derive(Copy, Eq) pub enum Hold {
+    Free
+    /// Down on a row, and not moved yet: letting go presses it.
+    Pressed { what: Moving, from: Pt }
+    Dragging { what: Moving, target: Option<Target> }
+}

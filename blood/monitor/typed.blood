@@ -1,0 +1,48 @@
+/// What the user typed to an agent in T3 themselves.
+namespace monitor
+
+/// What the user typed since `before`, which is the last that T3 could say, `.None` if it never could. Then it may be old, so it is
+/// only to be remembered.
+pub fn newly_typed(before: Option<data.Typed>, now: Option<data.Typed>) -> Option<data.Said> {
+    if before is .Some(was) && now is .Some(.Last { said }) {
+        return if was is .Last { said: old } && old.id == said.id { .None } else { .Some(said.clone()) }
+    }
+    .None
+}
+
+/// Asks what the user typed to the agents that were just looked at, and says what is new. T3 has news of a thread when they type, so
+/// this needs no time of its own. An answer to a question is told as one instead. What they say to a coordinator, which can be on a card too, is between the two.
+fn Watcher.hear_user(mut w: Watcher, agents: Vec<OnCard>, coordinators: Vec<base.TextId<base.of.Thread>>) needs { data.Engine, outside.Agents } fails { data.Gone } {
+    let due: Vec<OnCard> = [on.clone() for on in agents if w.owes(on) && !is_seated(on, coordinators)]
+    if due.is_empty() { return }
+    let threads: Vec<base.TextId<base.of.Thread>> = [on.agent.thread_id.clone() for on in due]
+    // When it fails they are still owed, and asked for in the next round.
+    let found: Vec<Option<data.Typed>> = try { outside.Agents.said(threads)? } catch { outside.Failed { .. } => { return } }
+    for i in 0..std.num.min<u64>(due.len(), found.len()) {
+        let news: Option<data.Said> = .None
+        let _ = w.heard.modify(due[i].card.text(), { mut heard =>
+            // From before the watching began, so it answers nothing that is asked from now on.
+            if heard.last.is_none() && found[i] is .Some(.Last { said }) { heard.answer = said.id.clone() }
+            news = newly_typed(heard.last, found[i])
+            if found[i].is_some() { heard.last = found[i].clone() }
+            heard.owed = false
+        })
+        if news is .Some(said) && !said.is_answer { let _ = w.say(.UserWrote { card: due[i].card, text: said.text.clone(), via: .T3 })? }
+    }
+}
+
+fn is_seated(on: OnCard, coordinators: Vec<base.TextId<base.of.Thread>>) -> bool { coordinators.any({ one => data.same_thread(one, on.agent.thread_id) }) }
+
+/// What the user answered, when T3 kept a message of it. Each is the answer to one question only. T3 is asked only when what was typed
+/// before is known.
+fn Watcher.answer(mut w: Watcher, on: OnCard) -> Option<str> needs { outside.Agents } {
+    let last_answer: str = if w.heard.get_view(on.card.text()) is .Some(heard) && heard.last.is_some() { heard.answer.clone() } else { return .None }
+    let found: Vec<Option<data.Typed>> = try { outside.Agents.said([on.agent.thread_id.clone()])? } catch { outside.Failed { .. } => { return .None } }
+    if found.is_empty() { return .None }
+    let .Some(.Last { said }) = found[0].clone() else { return .None }
+    if last_answer == said.id || !said.is_answer || said.text.is_empty() { return .None }
+    let _ = w.heard.modify(on.card.text(), { mut heard => heard.answer = said.id.clone() })
+    .Some(said.text)
+}
+
+fn Watcher.owes(w: Watcher, on: OnCard) -> bool { if w.heard.get_view(on.card.text()) is .Some(heard) { heard.owed } else { false } }

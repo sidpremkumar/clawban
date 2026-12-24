@@ -1,0 +1,161 @@
+namespace kit
+
+test "every tone has one row, and the drawn colour is the one written" {
+    let rows: [u64; 35] = [0; 35]
+    for s in shades() { rows[std.arena.Ordinal.index(s.tone)] += 1 }
+    for n in rows { assert n == 1 }
+    let drawn = rgb(92.0 / 255.0, 133.0 / 255.0, 1.0).color()
+    assert ui.linear_to_srgb_u8(drawn.r) == 92 && ui.linear_to_srgb_u8(drawn.g) == 133 && ui.linear_to_srgb_u8(drawn.b) == 255
+}
+
+test "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom" {
+    let sizes: Vec<f32> = [r.points(.Mac) for r in std.Variants.values<TextRole>()]
+    assert sizes == [14.0, 12.5, 11.0, 11.0, 10.0]
+    for r in std.Variants.values<TextRole>() { assert r.points(.IPhone) > r.points(.Mac) }
+    let zoom = Zoom.actual()
+    for _ in 0..7 { zoom = zoom.larger() }
+    assert zoom.factor() == 1.7
+    for _ in 0..7 { zoom = zoom.smaller() }
+    assert zoom == Zoom.actual()
+    for _ in 0..5 { zoom = zoom.larger() }
+    assert Theme.new(.Dark, .Mac, zoom).font(.Title).effective_pt() == 21.0
+    for _ in 0..20 { zoom = zoom.larger() }
+    assert zoom.factor() == 1.8
+    for _ in 0..20 { zoom = zoom.smaller() }
+    assert zoom.factor() == 0.7
+}
+
+test "the look follows the system or overrides it" {
+    assert Look.of(.System, true) is .Dark
+    assert Look.of(.System, false) is .Light
+    assert Look.of(.Light, true) is .Light
+    assert Look.of(.Dark, false) is .Dark
+}
+
+test "buttons and bars follow the zoom, and a finger keeps its 44 points" {
+    for (size, factor) in [(0.7f64, 0.7f32), (1.0, 1.0f32), (1.5, 1.5f32), (1.8, 1.8f32), (0.0, 0.7f32), (9.0, 1.8f32), (std.f64.NAN, 1.0f32)] {
+        let mac = Theme.new(.Dark, .Mac, Zoom.nearest(size))
+        let phone = Theme.new(.Dark, .IPhone, Zoom.nearest(size))
+        for (have, points) in [
+            (mac.icon_button(), 24.0f32), (mac.bar(.Telemetry), 32.0f32), (mac.bar(.Header), 36.0f32), (mac.bar(.Sheet), 44.0f32),
+            (mac.bar(.Footer), 28.0f32), (mac.icon(.Title), 16.1f32),
+        ] {
+            assert std.f32.abs(have - points * factor) < 0.001
+        }
+        assert mac.touch() == 0.0
+        assert phone.touch() == 44.0 && phone.icon_button() >= 44.0
+    }
+}
+
+test "surfaces differ and text is readable in both looks" {
+    for look in [Look.Dark, .Light] {
+        let t = Theme.new(look)
+        for (text, on, least) in [
+            (Tone.AmberText, Tone.Card, 4.5f64), (.AmberText, .Canvas, 4.5), (.AmberText, .Column, 4.5),
+            (.RedText, .Card, 4.5), (.RedText, .Canvas, 4.5), (.RedText, .Column, 4.5), (.AccentForeground, .Accent, 3.3),
+        ] {
+            assert t.shade(text).contrast(t.shade(on)) >= least
+        }
+        // The dark look's text is see-through white, so what counts is how it lands on a card.
+        let card = t.shade(.Card)
+        for (text, least) in [(Tone.Text, 6.9f64), (.TextDim, 4.4)] {
+            assert t.shade(text).seen_over(card).contrast(card) >= least
+        }
+        assert t.shade(.Card).distance(t.shade(.Column)) >= 0.035
+        assert t.shade(.Card).distance(t.shade(.CardHover)) >= 0.015
+        // Selection and focus are neutral, never amber.
+        for tone in [Tone.SelectionFill, .SelectionBorder, .FocusRing] {
+            let c = t.shade(tone)
+            assert c.r == c.g && c.g == c.b
+        }
+        assert t.shade(.SelectionFill).a >= 0.09 && t.shade(.SelectionFill).a <= 0.15
+        assert t.shade(.SelectionBorder).a == 0.24
+    }
+}
+
+test "contrast is WCAG's, and a colour moves until it reads" {
+    assert std.f64.abs(white(1.0).contrast(black(1.0)) - 21.0) < 0.0001
+    let grey = rgb(0.5, 0.5, 0.5)
+    let readable = grey.ensuring_contrast(white(1.0), 7.0, black(1.0))
+    assert readable.contrast(white(1.0)) >= 7.0 && readable.contrast(white(1.0)) < 7.01
+    assert black(1.0).ensuring_contrast(white(1.0), 7.0, black(1.0)) == black(1.0)
+    let amber = Theme.new(.Dark).shade(.Amber)
+    assert amber.foreground().luminance() < 0.05 && amber.foreground().contrast(amber) >= 4.5
+}
+
+/// How far a drawn colour is from `c` mixed in sRGB over `ground`, in steps of the screen, of which there are 255.
+priv fn off(drawn: ui.Color, c: Srgb, ground: Srgb) -> i64 {
+    let (want, under) = (c.seen_over(ground).color(), ground.color())
+    let worst: i64 = 0
+    for (top, below, meant) in [(drawn.r, under.r, want.r), (drawn.g, under.g, want.g), (drawn.b, under.b, want.b)] {
+        let seen = ui.linear_to_srgb_u8(top * drawn.a + below * (1.0 - drawn.a)).to_i64()
+        let right = ui.linear_to_srgb_u8(meant).to_i64()
+        worst = std.num.max(worst, std.num.max(seen - right, right - seen))
+    }
+    worst
+}
+
+/// The app's own and every built-in theme, in both looks, each with its grounds, and how far a wash may be from its
+/// colour mixed in sRGB, in steps of the screen. T3's dark themes have grounds much further apart, and one drawn colour can't be exact over all of them.
+priv fn themes() -> Vec<(Theme, Vec<Srgb>, i64)> {
+    let out: Vec<(Theme, Vec<Srgb>, i64)> = []
+    for look in [Look.Dark, .Light] {
+        let all: Vec<Theme> = [Theme.new(look)]
+        for s in built_in_themes() { all.push(Theme.of(s.palette(look))) }
+        for t in all { let (grounds, most): (Vec<Srgb>, i64) = ([t.shade(g) for g in GROUNDS], if out.is_empty() || look is .Light { 6 } else { 15 }); out.push((move t, move grounds, most)) }
+    }
+    out
+}
+
+/// How bright a drawn colour is over `ground`, as `Srgb.luminance` counts.
+priv fn light_of(drawn: ui.Color, ground: Srgb) -> f64 {
+    let a = drawn.a.to_f64()
+    brightness(drawn) * a + ground.luminance() * (1.0 - a)
+}
+
+priv fn contrast_of(a: f64, b: f64) -> f64 { (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05) }
+
+test "text keeps the contrast the theme's own colour has over every ground, to about a hundredth, and is close to it" {
+    for (t, grounds, _) in themes() {
+        for tone in [Tone.Text, .TextDim, .TextFaint] { for by in [1.0f64, 0.85, 0.78] { for g in grounds {
+            let (c, drawn) = (t.shade(tone).faded(by), t.written(t.shade(tone), by))
+            assert contrast_of(light_of(drawn, g), g.luminance()) >= c.seen_over(g).contrast(g) * 0.985
+            assert off(drawn, c, g) <= 13
+        } } }
+    }
+    // The sidebar's also on the row that is selected, and what `color` gives is the same.
+    for t in [Theme.new(.Dark), Theme.new(.Light)] {
+        let side = t.shade(.Sidebar)
+        for tone in [Tone.SidebarText, .SidebarMuted] { for g in [side, t.shade(.SidebarRowSelected).seen_over(side)] {
+            assert contrast_of(light_of(t.color(tone), g), g.luminance()) >= t.shade(tone).seen_over(g).contrast(g) - 0.005
+        } }
+        assert t.color(.TextDim) == t.written(t.shade(.TextDim))
+    }
+}
+
+test "a see-through colour looks as if mixed in sRGB over every ground of a theme, dark, light and coloured" {
+    for (t, grounds, most) in themes() {
+        // The tones that are see-through themselves, and black or white and every tint at any opacity. Nothing lays a surface
+        // over a surface.
+        let all: Vec<Srgb> = [t.shade(s.tone) for s in shades() if t.shade(s.tone).a < 1.0]
+        for by in [0.03f64, 0.05, 0.08, 0.14, 0.2, 0.3, 0.45, 0.65, 0.8, 0.9] {
+            all.push(Srgb { a: by, ..t.ink() })
+            for tone in [Tone.Accent, .Blue, .Indigo, .Amber, .Green, .Purple, .Red, .Cyan, .AmberText, .RedText, .Spark] { all.push(Srgb { a: by, ..t.shade(tone) }) }
+        }
+        for c in all { for g in grounds { assert off(t.laid(c), c, g) <= most } }
+        // Shadows, by the strengths the Rust app gives them.
+        for on_dark in [0.16f64, 0.25, 0.28, 0.35, 0.6] {
+            let c = black(if t.look is .Dark { on_dark } else { on_dark * 0.32 })
+            for g in grounds { assert t.shadow_alpha(on_dark) == c.a && off(t.shadow(on_dark), c, g) <= most }
+        }
+    }
+}
+
+test "a colour without opacity, and one nobody sees, are drawn as they are" {
+    for t in [Theme.new(.Dark), Theme.new(.Light)] {
+        for s in shades() {
+            let own = Srgb { a: 1.0, ..t.shade(s.tone) }
+            assert t.laid(own) == own.color() && t.laid(own, 0.0) == (Srgb { a: 0.0, ..own }).color()
+        }
+    }
+}

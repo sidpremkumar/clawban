@@ -1,0 +1,96 @@
+namespace mcp.tools
+
+/// Something that kind allows.
+fn sample(kind: tables.Kind) -> str {
+    match kind {
+        .Text | .TextOrTexts => "\"x\""
+        .Flag => "true"
+        .Count { min, .. } => "${min ?? 1}"
+        .TextOrCount => "1"
+        .OneOf(words) => std.json.encode<str>(words[0])
+        .ListOf(each) => "[${sample(each.view())}]"
+        .Few { each, .. } => "[${sample(each.view())}]"
+        .ByName(each) => "{\"x\":${sample(each.view())}}"
+        .Record { members, .. } => samples(members)
+    }
+}
+fn samples(args: Vec<tables.Arg>) -> str { "{${std.text.join([ "\"${arg.name}\":${sample(arg.kind)}" for arg in args], ",")}}" }
+
+test "every tool takes what its row says, and passes over what it doesn't know" {
+    let known: u64 = 0
+    for tool in tables.tools() {
+        let all: str = samples(tool.args)
+        let more: str = if tool.args.is_empty() { "{\"else\":[1]}" } else { "${all[..all.len() - 1]},\"else\":[1]}" }
+        for args in [samples(tool.args.filter({ arg => arg.needed })), all, more] {
+            let did: Did = does(world(), tool.name, args)
+            assert !did.why.contains("See the tool's schema")
+            if !did.why.starts_with("Unknown tool") { known += 1 }
+        }
+    }
+    assert known == 55 * 3
+    assert does(world(), "nope", "{}").why == "Unknown tool \"clawban_nope\". Call tools/list to see the clawban_* tools."
+}
+
+test "an argument of the wrong kind is refused by its name" {
+    let call: Call = a_call("add_cards", r#"{"n":5,"t":"yes","half":1.5,"list":["a",2],"objects":[{},3],"none":null,"blank":"  "}"#, .Agent, false)
+    assert (try call.text("n")) is .Err(no) && no.why == "clawban_add_cards: `n` must be text. See the tool's schema for what it takes."
+    assert (try call.words("n")).is_err() && (try call.flag("t")) is .Err(yes) && yes.why.contains("`t` must be true or false")
+    assert (try call.number("half")).is_err() && (try call.number("t")).is_err() && (try call.texts("list")).is_err() && (try call.texts("n")).is_err()
+    assert (try call.records("objects")).is_err() && (try call.records("t")).is_err() && (try call.record("list")).is_err()
+    // Nothing there is no mistake, and isn't the same as nothing in it.
+    for name in ["none", "missing"] {
+        assert call.text(name)?.is_none() && call.flag(name)?.is_none() && call.number(name)?.is_none() && call.texts(name)?.is_none() && call.records(name)?.is_none() && call.record(name)?.is_none()
+        assert (try call.needed(name)) is .Err(gone) && gone.why == "Missing `$name`."
+    }
+    assert call.text("blank")? == .Some("  ") && call.words("blank")?.is_none()
+}
+
+test "arguments are read in the ways agents write them" {
+    let call: Call = a_call("add_cards", r#"{"yes":" True ","no":false,"n":-3,"one":"bug, help","none":[],"cards":[{"title":" A "},{"title":"B"}],"in":{"n":7}}"#, .Agent, false)
+    assert call.flag("yes")? == .Some(true) && call.flag("no")? == .Some(false) && call.number("n")? == .Some(-3)
+    assert call.texts("one")? == .Some(["bug, help"]) && call.texts("none")? == .Some([])
+    assert data.tidy_labels(["bug, help", " Bug", "", "new"]) == ["bug", "help", "new"]
+    let cards: Vec<Call> = call.records("cards")? ?? []
+    assert cards.len() == 2 && cards[0].needed("title")? == "A" && cards[1].tool == "add_cards" && cards[1].change == "call-1"
+    assert call.record("in")? is .Some(inner) && inner.number("n")? == .Some(7)
+}
+
+test "a change is asked for once, under a name that is the same when the call is tried again" {
+    let call: Call = a_call("update_board", "{}", .Minion { board: n<base.of.Board>(GARDEN) }, true)
+    let what: data.Command = .Board(.Delete { board: n<base.of.Board>(GARDEN) })
+    for gone in [Option<data.Gone>.None, .Some(data.Gone { may_have_acted: true })] {
+        let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { gone })
+        defer Shared.release_mutex<data.Pretend>(move state)
+        provide { data.FakeEngine(state) } {
+            let (came, lost): (bool, bool) = try { call.act("add", what)?; (true, false) } catch { data.Refused { .. } => (false, false), data.Gone { may_have_acted } => (false, may_have_acted) }
+            assert came == gone.is_none() && lost == gone.is_some()
+        }
+        assert Shared.with_mutex(state) { mut s => s.asks.clone() } == [data.Ask { change: "call-1/add", by: call.by, command: what.clone() }]
+    }
+    let again: Call = a_call("update_board", "{}", .Agent, false)
+    let other: Call = Call { change: "call-2", ..call.clone() }
+    assert call.made_id("stage-1") == again.made_id("stage-1")
+    assert call.made_id("stage-1") != call.made_id("stage-2") && call.made_id("stage-1") != other.made_id("stage-1")
+    // It is written like any other UUID, and can be read again.
+    let made: base.Id<base.of.Stage> = base.Id<base.of.Stage> { uuid: call.made_id("stage-1") }
+    assert made.text()[14..15] == "8" && base.Id.parse<base.of.Stage>(made.text()) == .Some(made)
+}
+
+test "what goes wrong after a change never reads as if nothing was done" {
+    let args: str = r#"{"board":"Garden","cards":[{"title":"Water the roses"}]}"#
+    let call: Call = a_call("add_cards", args, .Agent, false)
+    let before: u64 = with_engine(world(), call, data.Pretend { refuses: .Some(data.Refused { why: "No." }) }).reads.len()
+    // The engine takes the cards and is gone when the tool looks at them.
+    let lost: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before) })
+    assert lost.asks.len() == 1 && lost.gone == .Some(data.Gone { may_have_acted: true })
+    // Gone before that, refused, or only tried: nothing was done.
+    let early: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before - 1) })
+    assert early.asks.is_empty() && early.gone == .Some(data.Gone { may_have_acted: false })
+    let no: Did = with_engine(world(), call, data.Pretend { refuses: .Some(data.Refused { why: "No." }) })
+    assert no.why == "No." && !no.unsure
+    let dry: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before), answers: [data.Answer { made: [], notes: [], dry_run: .Some(true) }] })
+    assert dry.gone != .Some(data.Gone { may_have_acted: true })
+    // The app was asked to come to the front, and nobody knows whether it did.
+    let open: Did = with_engine(world(), a_call("open", r#"{"board":"Garden"}"#, .Agent, false), data.Pretend { refuses: .Some(data.Refused { why: "No answer in time.", quoted: "sample trouble", may_have_happened: true }) })
+    assert open.why.starts_with("No answer in time.") && open.unsure && open.quoted == "sample trouble"
+}

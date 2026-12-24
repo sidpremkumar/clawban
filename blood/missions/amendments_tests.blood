@@ -1,0 +1,130 @@
+/// Changing a plan after the user approved it: only by an amendment, and only they approve that.
+namespace missions
+
+priv fn instead(old: str, new: str, stage: str) -> data.Supersession {
+    data.Supersession { id: old.clone(), proof_signal: "Check it", replacement_id: new.clone(), replacement_text: "Better", stage_tag: stage.clone() }
+}
+priv fn change(stages: Vec<str>) -> data.AmendmentDraft { data.AmendmentDraft { affected_stages: stages.clone(), reason: "The build showed it", summary: "Names too" } }
+priv fn amending(a: data.AmendmentDraft) -> data.MissionCommand { .Amend { mission: mission_id(), amendment: a.clone() } }
+priv fn deciding(seq: u32, approved: bool) -> data.MissionCommand { .ResolveAmendment { mission: mission_id(), seq, approved } }
+priv fn two() -> World fails { std.json.Bad } { World.building([staged(0, [], ["a/*"]), staged(1, [0], ["b/*"])], .RunToEnd, [criterion("AC-1", "S1"), criterion("AC-2", "S2")])? }
+
+test "an approved plan changes only through an amendment that the user approves" {
+    let w: World = two()?
+    let first_digest: Option<str> = w.m().original_plan_digest
+    let moved: data.Command = .Card(.MoveToBoard { card: w.card_id(1), board: board_id() })
+    assert w.leaves(mate(), moved).starts_with("Cannot detach frozen stage card S2") && w.leaves(.User, moved) == "" && w.leaves(.Clawban, moved) == ""
+    let part: data.Command = .Card(.Together([.Edit { card: w.card_id(1), edits: [.Notes("n")] }, .MoveToBoard { card: w.card_id(1), board: board_id() }]))
+    assert w.leaves(mate(), part).starts_with("Cannot detach frozen stage card S2") && w.leaves(.User, part) == ""
+    let one: data.AmendmentDraft = change(["s2", "S2"])
+    one.supersedes = [instead("ac-2", "AC-2b", "s2")]
+    assert w.does(mate(), amending(one)) == "" && w.told() == "user: Amendment #1 proposed for \"Offline mode\": Names too\n"
+    let kept: data.Amendment = w.m().amendments[0].value.clone()
+    assert kept.status == .Pending && kept.approved_at.is_none() && kept.seq == 1 && kept.affected_stages == ["S2"]
+    assert w.m().effective_plan_digest == first_digest && w.m().acceptance.len() == 2
+    for by in [data.Caller.Agent, mate(), .Captain { board: board_id() }] { assert w.does(by, deciding(1, true)).starts_with("Only the user decides that") }
+
+    assert w.does(.User, deciding(1, false)) == "" && missing(w.told(), ["rejected Amendment #1", "Keep the frozen plan as-is"]) == []
+    assert w.m().amendments[0].value.status == .Rejected && w.m().effective_plan_digest == first_digest && w.leaves(mate(), moved) != ""
+    assert w.does(.User, deciding(1, true)).starts_with("That amendment isn't waiting any more.")
+
+    assert w.does(mate(), amending(one)) == "" && w.does(.User, deciding(2, true)) == ""
+    assert missing(w.told(), ["approved Amendment #2", "Superseded ACs: AC-2 → AC-2b", "Effective plan digest is now "]) == []
+    let m: data.Mission = w.m()
+    assert m.original_plan_digest == first_digest && m.effective_plan_digest == .Some(folded(m, true)) && m.effective_plan_digest != first_digest
+    assert m.acceptance.map({ c => "${c.value.id} ${c.value.stage_tag} ${c.value.superseded_by ?? ""}" }) == ["AC-1 S1 ", "AC-2 S2 AC-2b", "AC-2b S2 "]
+    assert w.leaves(mate(), moved) == ""
+}
+
+test "a new brief goes on the card, and lets a stage start whose notes had drifted" {
+    let w: World = two()?
+    let brief: str = "$GOOD_BRIEF\n- [ ] Names too"
+    w.boards.cards[0].value.notes = brief.clone()
+    let one: data.AmendmentDraft = change(["S1"])
+    one.updated_briefs = [(data.StageBrief { brief: brief.clone(), stage_tag: "s1" })]
+    assert w.does(mate(), amending(one)) == "" && w.start(0, .None).contains("drifted")
+    assert w.does(.User, deciding(1, true)) == "" && w.start(0, .None) == ""
+    assert w.last.next.contains(.Card(.Edit { card: w.card_id(0), edits: [.Notes(brief)] }))
+}
+
+test "approving an amendment leaves the notes of the stages alone that it says nothing of" {
+    let w: World = two()?
+    for (stage, brief) in [("S1", "Version one"), ("S2", "Names too")] {
+        let one: data.AmendmentDraft = change([stage.clone()])
+        one.updated_briefs = [(data.StageBrief { brief: brief.clone(), stage_tag: stage.clone() })]
+        assert w.does(mate(), amending(one)) == ""
+    }
+    assert w.does(.User, deciding(1, true)) == "" && w.last.next.contains(.Card(.Edit { card: w.card_id(0), edits: [.Notes("Version one")] }))
+    // The user goes on writing on the first card.
+    assert w.does(.User, deciding(2, true)) == "" && w.last.next.contains(.Card(.Edit { card: w.card_id(1), edits: [.Notes("Names too")] }))
+    assert !w.last.next.any({ c => c is .Card(.Edit { card, .. }) && card == w.card_id(0) }) && w.m().stages[0].value.brief == "Version one"
+}
+
+test "amendments apply in the order of their numbers, however they were approved" {
+    let w: World = two()?
+    let one: data.AmendmentDraft = change(["S1"])
+    one.supersedes = [instead("AC-1", "AC-1b", "S1")]
+    one.updated_briefs = [(data.StageBrief { brief: "Version one", stage_tag: "S1" })]
+    let two_: data.AmendmentDraft = change(["S1", "S2"])
+    two_.supersedes = [instead("AC-2", "AC-2b", "S2")]
+    two_.updated_briefs = [(data.StageBrief { brief: "Version two", stage_tag: "S1" })]
+    assert w.does(mate(), amending(one)) == ""
+    let clash: data.AmendmentDraft = change(["S1"])
+    clash.supersedes = [instead("AC-1", "AC-1c", "S1")]
+    assert w.does(mate(), amending(clash)).contains("already targeted by pending Amendment #1")
+    clash.supersedes = [instead("AC-2", "ac-1b", "S1")]
+    assert w.does(mate(), amending(clash)).contains("Invalid `replacement_id`")
+    clash.supersedes = [instead("AC-2", "AC-1B", "S1")]
+    assert w.does(mate(), amending(clash)).contains("collides with pending Amendment #1")
+    assert w.does(mate(), amending(two_)) == ""
+    let other: World = World { boards: w.boards.clone() }
+    for (world_first, world_then) in [(2u32, 1u32)] { assert w.does(.User, deciding(world_first, true)) == "" && w.does(.User, deciding(world_then, true)) == "" }
+    assert other.does(.User, deciding(1, true)) == "" && other.does(.User, deciding(2, true)) == ""
+    assert w.m().stages[0].value.brief == "Version two" && w.m().effective_plan_digest == other.m().effective_plan_digest
+    assert w.m().acceptance.map({ c => c.value.id.clone() }) == ["AC-1", "AC-2", "AC-1b", "AC-2b"] && w.m().acceptance == other.m().acceptance
+}
+
+test "an amendment that doesn't hold up is refused" {
+    let w: World = two()?
+    let long: str = "x".repeat(16_001)
+    let brief: data.StageBrief = data.StageBrief { brief: "New", stage_tag: "S1" }
+    for (a, why) in [
+        (data.AmendmentDraft { reason: " ", ..change(["S1"]) }, "non-empty `reason`"), (data.AmendmentDraft { summary: "", ..change(["S1"]) }, "non-empty `summary`"), (change([]), "non-empty `affected_stages`")
+        (change(["S3"]), "does not exist"), (change(["two"]), "Invalid stage tag"), (change(Vec.filled(13, "S1")), "At most 12 `affected_stages`")
+        (data.AmendmentDraft { supersedes: [instead("AC-9", "AC-3", "S1")], ..change(["S1"]) }, "unknown AC"), (data.AmendmentDraft { supersedes: [instead("AC-1", "AC-2", "S1")], ..change(["S1"]) }, "collides with an existing")
+        (data.AmendmentDraft { supersedes: [instead("AC-1", "AC-3", "S1"), instead("AC-1", "AC-4", "S1")], ..change(["S1"]) }, "listed more than once")
+        (data.AmendmentDraft { supersedes: Vec.filled(21, instead("AC-1", "AC-3", "S1")), ..change(["S1"]) }, "At most 20"), (data.AmendmentDraft { updated_briefs: [brief.clone(), brief.clone()], ..change(["S1"]) }, "Duplicate `updated_briefs`")
+        (data.AmendmentDraft { updated_briefs: Vec.filled(13, brief), ..change(["S1"]) }, "At most 12 `updated_briefs`")
+        (data.AmendmentDraft { updated_briefs: [data.StageBrief { brief: long, stage_tag: "S1" }], ..change(["S1"]) }, "exceeds 16000 characters (got 16001)")
+    ] { assert w.does(mate(), amending(a)).contains(why) }
+    for phase in [data.Phase.Checks, .Done, .Cancelled] {
+        w.phase(phase)
+        assert w.does(mate(), amending(change(["S1"]))).contains("only be proposed during Build")
+    }
+    let m: data.Mission = w.m()
+    m.phase = .Build
+    m.amendments = Vec.from_fn(30, { i => json.keep(data.Amendment { affected_stages: ["S1"], reason: "r", seq: (i + 1).to_u32(), status: .Rejected, summary: "s" }) })
+    w.set(m)
+    assert w.does(mate(), amending(change(["S1"]))).contains("already has 30 amendments")
+    let early: World = World.new()?
+    assert early.does(mate(), amending(change(["S1"]))).contains("not frozen yet")
+}
+
+test "what planning missed is kept, all of it or none" {
+    let w: World = two()?
+    let missed: data.EscapeDraft = data.EscapeDraft { description: " The cache has a limit ", kind: .Scope, stage_tag: "s2" }
+    assert w.does(mate(), .Escaped { mission: mission_id(), escapes: [missed.clone(), data.EscapeDraft { description: " ", ..missed.clone() }] }).contains("non-empty `description`")
+    assert w.does(mate(), .Escaped { mission: mission_id(), escapes: [missed.clone(), missed.clone()] }) == "" && w.last.answer.notes == ["Recorded 2 escapes."]
+    let all: Vec<json.Kept<data.Escape>> = w.m().escapes.clone()
+    assert all.len() == 2 && all[0].value.stage_tag == "S2" && all[0].value.description == "The cache has a limit" && all[0].value.id != all[1].value.id
+    assert w.does(mate(), .Escaped { mission: mission_id(), escapes: Vec.filled(49, missed) }).contains("currently 2, attempted to add 49")
+}
+
+test "a stage whose card the user deleted holds nothing up" {
+    let w: World = two()?
+    w.boards.cards = w.boards.cards.filter { c => c.value.title != "Stage 1" }
+    let one: data.AmendmentDraft = change(["S1"])
+    one.updated_briefs = [data.StageBrief { brief: "New", stage_tag: "S1" }]
+    assert w.does(mate(), amending(one)) == "" && w.does(.User, deciding(1, true)) == "" && w.m().stages[0].value.brief == "New"
+    assert !w.last.next.any({ c => c is .Card(.Edit { .. }) }) && w.looks() == ""
+}

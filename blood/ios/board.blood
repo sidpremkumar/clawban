@@ -1,0 +1,185 @@
+/// Every card of the board in its columns, with what needs the user first. A tap opens a card; holding one picks it up.
+namespace ios
+
+pub const ROOT: str = "app"
+/// Two columns are side by side when there is this much room for them; else one, with the next one looking in.
+priv const ROOM_FOR_TWO: f32 = 500.0
+priv const GAP: f32 = 10.0
+priv const EDGE: f32 = 14.0
+/// Beside the cards in a column.
+priv const INSET: f32 = 8.0
+/// This near the edge, a card in hand has the columns go by, so many points a second.
+priv const NEAR: f32 = 36.0
+priv const PACE: f32 = 520.0
+
+fn column_width(wide: f32) -> f32 {
+    let room = wide - 2.0 * EDGE
+    if room >= ROOM_FOR_TWO { (room - GAP) / 2.0 } else { room * 0.86 }
+}
+
+fn columns_id(at: ui.Id) -> ui.Id { at.child("page").child("main").child("board").child("columns") }
+fn lane_id(at: ui.Id, col: u64) -> ui.Id { columns_id(at).child("rows").child("strip").child("column-$col").child("body").child("cards") }
+
+fn draw_board(mut v: ui.View<In>, p: Phone, board: data.BoardPage, wide: f32) {
+    let t = p.t
+    v.col("board", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if board.cards.is_empty() {
+            return kit.empty_state(mut v, "none", .Empty, "rectangle.split.3x1", "No cards yet", "Cards added on your Mac show up here.", t) { mut _ => {} }
+        }
+        let long = column_width(wide)
+        kit.scroll(mut v, "columns", "Columns", p.across, kit.ScrollLook {}, t, { what => In.Across { what } }) { mut v, col =>
+            let first = if col == 0 { EDGE } else { 0.0 }
+            let last = if col + 1 == p.lanes.len() { EDGE } else { GAP }
+            v.row("column-$col", ui.Box { w: kit.pt(first + long + last), h: .Fill, pad: ui.Insets { left: first, right: last, top: 12.0, bottom: 12.0 } }) { mut v => draw_column(mut v, p, board, col) }
+        }
+    }
+}
+
+priv fn draw_column(mut v: ui.View<In>, p: Phone, board: data.BoardPage, col: u64) {
+    let t = p.t
+    let name = p.columns[col].name.clone()
+    let target = p.held is .Some(held) && held.to.0 == col
+    let look = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(if target { .SelectionBorder } else { .CardBorder })), radius: kit.RADIUS_LG, clip_children: true }
+    v.col("body", ui.Box { w: .Fill, h: .Fill, style: v.style(look) }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, min_h: 40.0, gap: 7.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            kit.dot(mut v, "dot", 8.0, color_of(p.columns[col], t).color())
+            v.text("name", name, t.strong(mut v, .Body, .Text))
+            v.text("count", "${p.lanes[col].0.len()}", t.words(mut v, .Mono, .TextDim))
+        }
+        v.describe(0, "$name, ${kit.counted(p.lanes[col].0.len(), "card")}")
+        if p.lanes[col].0.is_empty() {
+            v.row("none", ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 8.0) }) { mut v => small(mut v, "words", "Nothing here", t.color(.TextFaint), ui.FACE_MEDIUM, t) }
+        }
+        kit.scroll(mut v, "cards", "Cards in $name", p.lanes[col].1, kit.ScrollLook { inside: true }, t, { what => In.Lane { col, what } }) { mut v, i =>
+            let at = p.lanes[col].0[i]
+            let row = board.cards[at].clone()
+            let gone = p.held is .Some(held) && held.card == at
+            // Where a card in hand would go, a line shows.
+            let here = p.held is .Some(held) && held.to == (col, i)
+            v.col("card-${row.id.text()}", ui.Box { w: .Fill, pad: ui.Insets.xy(INSET, 4.0) }) { mut v =>
+                if here { v.rect("line", ui.Box { w: .Fill, h: kit.pt(2.0), style: v.style(ui.Style { bg: .Some(t.color(.Accent)), corners: .Capsule }) }) }
+                v.stack("in", ui.Box { w: .Fill, style: v.style(ui.Style { opacity: if gone { 0.35 } else { 1.0 } }) }) { mut v =>
+                    tap(mut v, "tap", card_words(row, p.now), .Fill, ui.Box {}, t, .Open { card: row.id }) { mut v => face(mut v, p, row) }
+                }
+            }
+        }
+    }
+}
+
+/// What a card's face says to VoiceOver.
+priv fn card_words(row: data.CardRow, now: base.Moment) -> str {
+    let says = headline_of(row, now)
+    let detail = row.says ?? ""
+    "${row.issue ?? ""} ${row.title}${if says != "" { ". $says" } else { "" }}${if detail != "" { ". $detail" } else { "" }}".trim()
+}
+
+priv fn headline_of(row: data.CardRow, now: base.Moment) -> str {
+    match row.asks(now) { .Some(.Answer) => "Agent has a question for you", .Some(.Review) => "Ready for your review", .Some(.Look) => "Waiting for you", .Some(.Failed) => "The agent failed", .None => "" }
+}
+
+fn runs_in(row: data.CardRow) -> str { if row.runtime == .Some(.Rex) { "Rex" } else { "T3 Code" } }
+
+/// The face of a card, as wide as its box: its issue, title, and what it wants or does.
+priv fn face(mut v: ui.View<In>, p: Phone, row: data.CardRow) {
+    let t = p.t
+    let pull = if row.pulls.len() > 0 { " · #${row.pulls[0].number}" } else { "" }
+    let (issue, runs) = ((row.issue ?? "").clone(), "${runs_in(row)}$pull")
+    let sign = if row.priority > 0 { t.icon(.Micro) * 1.3 + 6.0 } else { 0.0 }
+    let widths = [v.measure_text(issue, t.font(.Mono)) + sign, v.measure_text(runs, t.font(.Micro))]
+    let (done, wants) = (p.column_of(row) is .Some(c) && c.role is .Done, headline_of(row, p.now))
+    let edge = if row.asks(p.now) == .Some(.Failed) { t.laid(t.shade(.Red), 0.8) } else if wants != "" { t.laid(t.shade(.Amber), 0.8) } else { t.color(.CardBorder) }
+    let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(edge), radius: kit.RADIUS_LG, pad: ui.Insets.xy(11.0, 9.0) }
+    v.col("card", ui.Box { w: .Fill, gap: 5.0, style: v.style(look) }) { mut v =>
+        kit.flow(mut v, "meta", column_width(p.wide) - 2.0 * (INSET + 12.0), 6.0, widths) { mut v, i =>
+            if i == 1 { return v.text("labels", runs, t.words(mut v, .Micro, .TextFaint)) }
+            if issue != "" { v.text("issue", issue, t.words(mut v, .Mono, .TextFaint)) }
+            if row.priority > 0 { kit.symbol(mut v, "priority", if row.priority == 1 { "exclamationmark.square.fill" } else { "cellularbars" }, t.icon(.Micro), t.color(match row.priority { 1 => .RedText, 2 => .AmberText, _ => .TextFaint })) }
+        }
+        v.text_box("title", row.title, .Fill, .Hug, t.strong(mut v, .Body, if done { .TextDim } else { .Text }))
+        if wants != "" { v.text_box("wants", wants, .Fill, .Hug, t.strong(mut v, .Meta, .Text)) }
+        if row.says is .Some(says) && !done { v.text_box("says", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+    }
+}
+
+/// The card in hand, under the finger and over all else.
+fn draw_held(mut v: ui.View<In>, p: Phone, board: data.BoardPage, held: Held) {
+    let at = ui.Insets { left: std.num.max(held.x - held.grip.0, 0.0), top: std.num.max(held.y - held.grip.1, 0.0) }
+    v.row("held", ui.Box { w: .Fill, h: .Fill, pad: at, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.col("card", ui.Box { w: kit.pt(held.size.w), style: v.style(ui.Style { opacity: 0.95 }) }) { mut v => face(mut v, p, board.cards[held.card]) }
+    }
+}
+
+/// The finger rested on a card: it is in hand now. False when there is none under it.
+pub fn Phone.pick_up(mut p: Phone, w: ui.Scene<In>, x: f32, y: f32) -> bool {
+    if p.card.is_some() || p.place != .Board || p.is_covered(w) { return false }
+    let .Some(board) = p.board.clone() else { return false }
+    for col in 0..p.lanes.len() {
+        for i in 0..p.lanes[col].0.len() {
+            let at = p.lanes[col].0[i]
+            let .Some(r) = w.rect_of(row_id(p.at, col, board.cards[at].id).child("in")) else { continue }
+            let .Some(lane) = w.rect_of(lane_id(p.at, col)) else { continue }
+            if x < r.x || x >= r.x + r.w || y < r.y || y >= r.y + r.h || y < lane.y || y >= lane.y + lane.h { continue }
+            p.held = .Some(Held { card: at, size: ui.Size { w: r.w, h: r.h }, grip: (x - r.x, y - r.y), x, y, to: (col, i) })
+            return true
+        }
+    }
+    false
+}
+
+fn row_id(at: ui.Id, col: u64, card: base.Id<base.of.Card>) -> ui.Id { lane_id(at, col).child("rows").child("strip").child("card-${card.text()}") }
+
+/// The finger is there now, `seconds` after it was last looked at. Near an edge the columns go by, also when it rests.
+pub fn Phone.carry(mut p: Phone, w: ui.Scene<In>, x: f32, y: f32, seconds: f32) {
+    let (.Some(held), .Some(board)) = (p.held, p.board.clone()) else { return }
+    if w.rect_of(columns_id(p.at)) is .Some(all) {
+        let way = if x < all.x + NEAR { -1.0f32 } else if x > all.x + all.w - NEAR { 1.0 } else { 0.0 }
+        if way != 0.0 { p.across.to(std.num.clamp(p.across.offset() + way * PACE * seconds, 0.0, p.across.most())) }
+    }
+    let to = held.to
+    for col in 0..p.lanes.len() {
+        // The last column under the finger or left of it, and in it the first card whose middle is further down.
+        let .Some(lane) = w.rect_of(lane_id(p.at, col)) else { continue }
+        if x < lane.x && col != 0 { continue }
+        let place = p.lanes[col].0.len()
+        for i in 0..p.lanes[col].0.len() {
+            let .Some(r) = w.rect_of(row_id(p.at, col, board.cards[p.lanes[col].0[i]].id)) else { continue }
+            if y < r.y + r.h / 2.0 { place = i; break }
+        }
+        to = (col, place)
+    }
+    p.held = .Some(Held { x, y, to, ..held })
+}
+
+/// A card in hand by what doesn't change with the next page of the board, as its places in the lists do: which card, over which column and
+/// before which other one.
+struct InHand { held: Held, card: base.Id<base.of.Card>, from: base.Id<base.of.Column>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Card>> }
+
+fn Phone.in_hand(p: Phone) -> Option<InHand> {
+    let (held, board) = (p.held?, p.board.clone()?)
+    let (col, i) = held.to
+    let lane = p.lanes[col].0.clone()
+    .Some(InHand { held, card: board.cards[held.card].id, from: board.cards[held.card].column, column: p.columns[col].id, before: if i < lane.len() { .Some(board.cards[lane[i]].id) } else { .None } })
+}
+
+/// Finds it on the new page. When the card or the column is gone, or somebody else moved the card, nothing is in hand any more.
+fn Phone.hold_on(mut p: Phone, move was: Option<InHand>) {
+    p.held = .None
+    let (.Some(it), .Some(board)) = (move was, p.board.clone()) else { return }
+    let (.Some(card), .Some(col)) = (board.cards.view_of().find_index({ row => row.id == it.card && row.column == it.from }), p.columns.view_of().find_index({ c => c.id == it.column })) else { return }
+    let lane = p.lanes[col].0.clone()
+    let place = lane.view_of().find_index({ i => it.before == .Some(board.cards[i].id) }) ?? lane.len()
+    p.held = .Some(Held { card, to: (col, place), ..it.held })
+}
+
+/// The finger let go, or the phone took it away: only then nothing moves.
+pub fn Phone.put_down(mut p: Phone, dropped: bool) {
+    let (.Some(held), .Some(board)) = (p.held, p.board.clone()) else { return }
+    p.held = .None
+    if !dropped { return }
+    let (col, i) = held.to
+    let lane = p.lanes[col].0.clone()
+    // On its own place, or right after itself.
+    if (i < lane.len() && lane[i] == held.card) || (i > 0 && lane[i - 1] == held.card) { return }
+    let before: Option<base.Id<base.of.Card>> = if i < lane.len() { .Some(board.cards[lane[i]].id) } else { .None }
+    p.wants(.Card(.Move { card: board.cards[held.card].id, column: p.columns[col].id, before }))
+}

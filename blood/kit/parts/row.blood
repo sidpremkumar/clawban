@@ -1,0 +1,43 @@
+/// A row in a list at the window's side that is pressed and can be chosen: a board, a page of the settings, something found.
+namespace kit
+
+/// `lit` is for one that someone was just brought to. `help` is its tooltip.
+pub struct RowLook { pub chosen: bool = false, pub lit: bool = false, pub help: str = "" }
+
+/// The part that is pressed, in the row's stack. The name is for a screen reader; what is seen lies over it. The button is the last
+/// node, for whoever adds an `on_input`.
+pub fn pressable<Msg>(mut v: ui.View<Msg>, label: str, look: RowLook, t: Theme, move msg: Msg) {
+    let clear = ui.Color.clear()
+    let over = t.color(if look.chosen { .SelectionFill } else { .SidebarRowHover })
+    let style = ui.Style {
+        font: ui.Font.sized(0.0, 0), color: .Some(clear), radius: RADIUS_MD, border_w: 1.0
+        border: .Some(if look.lit { t.color(.FocusRing) } else if look.chosen { t.color(.SelectionBorder) } else { clear })
+        bg: .Some(if look.chosen { over } else { clear }), hover_bg: .Some(over), pressed_bg: .Some(over), focus_for: v.scope_id().child("press")
+    }
+    tip(mut v, look.help)
+    v.button_box("press", label, .Fill, .Fill, v.style(style), move msg)
+    if look.chosen || look.help != "" { v.describe(if look.chosen { ui.SELECTED } else { 0u8 }, look.help) }
+}
+
+/// What a row shows, from its left: over its press, and nothing to a screen reader.
+@inline
+pub fn row_face<Msg>(mut v: ui.View<Msg>, side: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, gap, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
+        v.decorative()
+        body(mut v)
+    }
+}
+
+pub fn row_name<Msg>(mut v: ui.View<Msg>, text: str, opacity: f32, style: ui.StyleId) { one_line(mut v, "name", text, style, opacity) }
+
+/// One line, cut off where the room ends. Text that is given less room than it needs goes on in a second line, so it gets more than any needs.
+pub fn one_line<Msg>(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId, opacity: f32 = 1.0) {
+    v.row(key, ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true, opacity }) }) { mut v =>
+        v.row("line", ui.Box { w: .Hug, min_w: 100_000.0 }) { mut v => v.text("words", text, style) }
+    }
+}
+
+/// The same, no wider than its text is in `font`, so that something can stand right behind it.
+pub fn short_line<Msg>(mut v: ui.View<Msg>, key: str, text: str, style: ui.StyleId, font: ui.Font) {
+    v.row(key, ui.Box { w: .Fill, max_w: std.f32.ceil(v.measure_text(text, font)) + 1.0 }) { mut v => one_line(mut v, "cut", text, style) }
+}

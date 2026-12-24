@@ -1,0 +1,117 @@
+/// What the page opens over itself: the menus of its column, its priority and what else can be done, and the calendar.
+namespace screens.card
+
+/// Linear's, by their numbers.
+priv const PRIORITIES: [str; 5] = ["No Priority", "Urgent", "High", "Medium", "Low"]
+fn priority_word(n: u8) -> str { if n < 5 { PRIORITIES[n.to_u64()].clone() } else { PRIORITIES[0].clone() } }
+
+/// What an entry or a button does.
+@derive(Eq) pub enum Act {
+    Nothing, Do(data.Command), Wish(Wish), Reveal { path: str }, Chat, App, Page { url: str }
+    /// For an agent that is to start: where it works, in a folder the user has yet to pick, and with which model.
+    Into(screens.pick.Place), Folder, Model { id: str }, Think { id: str }
+}
+
+/// Something of this sort is under way for the card.
+fn Screen.is_at(s: Screen, k: Known, what: About) -> bool { s.asked.any({ one => one.card == k.card.id && one.about == what }) }
+
+fn Screen.does(mut s: Screen, k: Known, act: Act) {
+    match act {
+        .Nothing => {}
+        .Do(command) => {
+            let what = about(command)
+            if what != .Else && s.is_at(k, what) { return }
+            if s.trouble is .Some(it) && it.about == what { s.trouble = .None }
+            s.run(k, command)
+        }
+        .Wish(wish) => s.outs.push(.Wish { card: k.card.id, wish })
+        .Reveal { path } => s.outs.push(.Reveal { path: path.clone() })
+        .Chat => s.outs.push(.Chat(k.card.id))
+        .App => s.outs.push(.App { card: k.card.id, is_rex: k.card.agent is .Some(agent) && agent.value.runs_in() is .Rex })
+        .Into(place) => s.goes_to(k, place)
+        .Folder => s.wants_folder(k)
+        .Model { id } => s.picks_model(k, id)
+        .Think { id } => s.picks_thinking(k, id)
+        .Page { url } => if base.is_web(url) { s.outs.push(.Page { url: url.clone() }) }
+    }
+}
+
+/// A card without a date is due today until another day is picked.
+fn Screen.opens(mut s: Screen, k: Known, which: Under, mut cmds: ui.Cmds<In>) {
+    s.under = which
+    if which is .Due {
+        let today = s.now.day_in(s.zone)
+        let day = if k.card.due_date is .Some(due) { due.day_in(s.zone) } else { today }
+        if k.card.due_date.is_none() { s.sets_due(k, .Some(base.noon_in(day, s.zone))) }
+        s.calendar = kit.Calendar { at: day, chosen: .Some(day), today }
+        return cmds.focus(kit.day_button(s.calendar_id(), day))
+    }
+    if which is .Place { return s.opens_places(k) }
+    s.menu = match which { .Model => s.models_menu(k), .Thinking => s.thinking_menu(k), .Column => k.columns_menu(), .Priority => k.priorities_menu(), _ => s.more_menu(k) }
+}
+
+priv fn Known.columns_menu(k: Known) -> Vec<(kit.MenuItem, Act)> {
+    let out: Vec<(kit.MenuItem, Act)> = []
+    for i in 0..k.columns.len() {
+        let here = k.columns[i].id == k.card.column_id
+        out.push((kit.MenuItem { label: k.columns[i].name.clone(), on: .Some(here) }, if here { .Nothing } else { .Do(.Card(.Move { card: k.card.id, column: k.columns[i].id, before: k.tops[i] })) }))
+    }
+    out
+}
+
+priv fn Known.priorities_menu(k: Known) -> Vec<(kit.MenuItem, Act)> {
+    [(kit.MenuItem { label: priority_word(n), on: .Some(n == k.card.priority) }, Act.Do(.Card(.Edit { card: k.card.id, edits: [.Priority(n)] }))) for n in 0..5u8]
+}
+
+priv fn item(label: str, act: Act, group: bool = false) -> (kit.MenuItem, Act) { (kit.MenuItem { label: label.clone(), group }, act.clone()) }
+
+/// The entry of a thing that is on or off, which turns it.
+priv fn switch(label: str, on: bool, act: Act, group: bool = false) -> (kit.MenuItem, Act) { (kit.MenuItem { label: label.clone(), on: .Some(on), group }, act.clone()) }
+
+/// The entry of what lets go of the agent, which waits while that is under way.
+priv fn lets_go(busy: bool, label: str, command: data.AgentCommand) -> (kit.MenuItem, Act) { (kit.MenuItem { label: label.clone(), disabled: busy }, .Do(.Agent(command.clone()))) }
+
+priv fn Screen.more_menu(s: Screen, k: Known) -> Vec<(kit.MenuItem, Act)> {
+    let (card, id) = (k.card.clone(), k.card.id)
+    let out: Vec<(kit.MenuItem, Act)> = []
+    if card.agent is .Some(kept) {
+        let agent: data.Agent = kept.value.clone()
+        let (in_rex, busy) = (agent.runs_in() is .Rex, s.is_at(k, .LetsGo))
+        out.push(item("Refresh status", .Wish(.Look)))
+        if agent.worktree_path is .Some(path) { out.push(item("Reveal worktree", .Reveal { path: path.clone() })) }
+        let settled = agent.settled ?? false
+        if settled && !in_rex { out.push(lets_go(busy, "Unsettle thread", .Settle { card: id, settled: false, remove_worktree: false })) }
+        if !settled && !agent.status.is_active() {
+            out.push(lets_go(busy, if in_rex { "Settle pane" } else { "Settle thread" }, .Settle { card: id, settled: true, remove_worktree: false }))
+            if agent.own_worktree().is_some() { out.push(lets_go(busy, "Settle pane & remove worktree", .Settle { card: id, settled: true, remove_worktree: true })) }
+        }
+        let moves = card.auto_move ?? true
+        if k.auto_moves { out.push(switch("Auto-move with agent", moves, .Do(.Card(.SetAutoMove { card: id, on: !moves })))) }
+        if agent.loop_guard.is_some() { out.push(item("Reset Loop & Resume", .Do(.Agent(.ResetLoop { card: id })))) }
+        out.push(lets_go(busy, if in_rex { "Detach pane" } else { "Detach thread" }, .Detach { card: id }))
+    }
+    let (hands_off, issue) = (card.hands_off ?? false, data.issue_of(card))
+    out.push(switch("Hands-off: the captain leaves this card alone", hands_off, .Do(.Card(.SetHandsOff { card: id, on: !hands_off })), card.agent.is_some()))
+    if card.agent.is_some() || k.has_place { out.push(item("PR labels…", .Wish(.Labels))) }
+    if issue.is_none() && !card.pending_archive { out.push(item("Link Linear ticket…", .Wish(.LinkIssue))) }
+    if k.in_linear && issue.is_none() && (card.local_only ?? false) { out.push(item("Create Linear ticket", .Do(.Card(.CreateTicket { card: id })))) }
+    let (last, act) = item(if card.linear.is_some() { "Delete card (archives the Linear issue)" } else { "Delete card" }, .Wish(.Delete), true)
+    out.push((kit.MenuItem { kind: .Danger, ..last }, act))
+    out
+}
+
+/// What lies over the window: what is open, and the tooltip. The window draws it last, in a stack that fills it; `key` is the last part
+/// of `s.over`.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if s.layers.open.len() > 0 {
+        let layer = s.layers.open[0]
+        if s.under is .Due {
+            kit.popover(mut v, key, "Due date", layer, t.calendar_wide(), t, In.Under { which: .Due, what: .Close }) { mut v => kit.calendar(mut v, "calendar", "Due date", s.calendar, t, { what => In.Day { what } }) }
+        } else {
+            let items: Vec<kit.MenuItem> = [one.clone() for (one, _) in s.menu]
+            let (label, wide): (str, f32) = match s.under { .Column => ("Card column", 200.0), .Priority => ("Card priority", 160.0), .Place => ("Where the agent works", 330.0), .Model => ("T3 model", 260.0), .Thinking => ("How hard it thinks", 200.0), _ => ("Card actions", 330.0) }
+            kit.menu(mut v, key, label, layer, items, t.scaled(wide), t, { what => In.Pick { what } })
+        }
+    }
+    kit.tooltip(mut v, s.layers, t)
+}

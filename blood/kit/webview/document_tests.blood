@@ -1,0 +1,23 @@
+namespace kit
+
+/// Pages written in many ways, also wrong ones. shell/page_tests.blood loads each.
+pub const WEB_PAGES: [str; 8] = [
+    "<header>Title</header><p>body</p>",
+    "<HEADER class=\"x\">Title</HEADER><p>body</p>",
+    "<!doctype html><html lang=\"en\"><head><title>t</title><style>p{color:red}</style></head><body class=\"b\"><p>x</p></body></html>",
+    "<!-- <head> --><p>real content</p>",
+    "<!--><p>x</p><head> -->",
+    "<html data-a='>'><head></head>",
+    "just some text, no tags",
+    "<htmlx><headline>Hi</headline></htmlx>",
+]
+
+test "the policy is there once and first, whatever the page" {
+    let first = "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"$WEB_POLICY\">"
+    for page in WEB_PAGES {
+        let shown = web_document(page)
+        assert shown.starts_with(first)
+        assert shown.split(WEB_POLICY).len() == 2
+        assert shown.ends_with("</head><body>$page</body></html>")
+    }
+}

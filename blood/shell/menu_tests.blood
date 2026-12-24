@@ -1,0 +1,23 @@
+namespace shell
+
+test "a menu is lines of depth, flags, keys and title, and each line has its message" {
+    let m = Menu.new<u64>()
+    m.begin("Theme")
+    m.choice("Light", 1, true)
+    m.choice("Dark", 2, false, "moon.\tfill")
+    m.end()
+    m.item_if(false, "Sync", 3, "⌘R")
+    m.line()
+    m.danger("Delete\tBoard\nnow", 4)
+    assert m.lines() == "0\te\t\tTheme\n1\tec\t\tLight\n1\te:moon. fill\t\tDark\n0\t\t⌘R\tSync\n0\t\t\t-\n0\ted\t\tDelete Board now\n"
+    let sent: Vec<u64> = [sent_by(m, i) ?? 0 for i in -1i64..7]
+    assert sent == [0, 0, 1, 2, 3, 0, 4, 0]
+}
+
+priv fn item(count: u64, label: str) -> Tray<u64> { Tray { menu: Menu.new<u64>(), count, label: label.clone() } }
+test "the item in the menu bar is put up again only when something in it is another" {
+    let (was, longer, other) = (item(1, "One"), item(1, "One"), item(1, "One"))
+    longer.menu.item("Open", 1)
+    other.menu.item("Quit", 1)
+    assert was.is_like(item(1, "One")) && !was.is_like(item(2, "One")) && !was.is_like(item(1, "Two")) && !was.is_like(longer) && !longer.is_like(other)
+}

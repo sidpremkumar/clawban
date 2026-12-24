@@ -1,0 +1,182 @@
+/// Draws the panel: the bar, what a board without a captain says, and the edge.
+namespace screens.captain
+
+/// The slim line under the bar.
+const LINE: f32 = 24.0
+priv const DOT: f32 = 6.0
+
+/// `key` is the last part of `s.at`. `wrap` makes the window's own message of one of these. `room` draws what is under the bar, as
+/// `Panel.inside` says: a chat with what stands above it, the inbox or a canvas. It is called only if there is any. `yard` draws the list of
+/// the Shipping Yard, `Panel.yard` wide.
+pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |move In| -> Msg, yard: |mut ui.View<Msg>|, room: |mut ui.View<Msg>|) {
+    let .Some(k) = s.known else { return }
+    if !s.is_on() { return }
+    let in_yard = s.in_yard()
+    v.stack(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)), clip_children: true }) }) { mut v =>
+        v.describe(0, "Captain panel")
+        v.col("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: s.list_wide() } }) { mut v =>
+            let nobody = s.inside() is .Nobody
+            v.scope("own", { move what => wrap(what) }) { mut v =>
+                if in_yard && k.agent.is_none() { draw_yard_bar(mut v, s, t) } else { draw_bar(mut v, s, k, t) }
+                if k.captain.is_some() || k.agent.is_some() { draw_strips(mut v, s, k, t) }
+                if nobody { draw_nobody(mut v, s, k, t) }
+            }
+            if !nobody { v.col("room", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(s.room_margin(), 0.0) }) { mut v => room(mut v) } }
+        }
+        if in_yard {
+            v.row("yard", ui.Box { w: kit.pt(s.list_wide()), h: .Fill }) { mut v =>
+                yard(mut v)
+                v.col("line", ui.Box { w: kit.pt(RULE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) }) { _ => }
+            }
+            // A field, a menu or a sheet inside takes Escape first.
+            v.key(.Escape, ui.Mods {}, wrap(.Close))
+            return
+        }
+        // Over the panel's first points, so that nothing in it moves for them.
+        v.scope("side", { move what => wrap(what) }) { mut v => kit.edge(mut v, "edge", "Captain panel", s.edge, s.wide(), t.color(.Hairline)) { what => In.Edge { what } } }
+    }
+}
+
+fn Panel.own_id(s: Panel) -> ui.Id { s.at.child("inside").child("own") }
+fn Panel.edge_id(s: Panel) -> ui.Id { s.at.child("side").child("edge") }
+
+fn Standing.words(is: Standing) -> str {
+    match is {
+        .Unseen => "not seen yet", .Ready => "ready", .Starting => "starting", .Working => "working", .NeedsUser => "needs you"
+        .Failed => "failed", .Interrupted => "interrupted", .Gone => "its thread is gone"
+    }
+}
+
+/// The same for the eye, beside a dot, where there is something to say.
+priv fn draw_word(mut v: ui.View<In>, is: Standing, t: kit.Theme) {
+    if is is .Ready | .Unseen { return }
+    v.text("word", is.words(), t.words(mut v, .Meta, match is { .NeedsUser => .AmberText, .Working | .Starting => .TextDim, _ => .RedText }))
+    v.decorative()
+}
+
+/// How somebody is, as a dot, with their name beside it where `named`. A screen reader hears both.
+fn draw_state(mut v: ui.View<In>, key: str, who: str, is: Standing, named: bool, t: kit.Theme) {
+    v.stack(key, ui.Box { w: .Hug, h: kit.pt(t.scaled(16.0)) }) { mut v =>
+        let says = "$who: ${is.words()}"
+        v.row("shown", ui.Box { w: .Hug, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
+            v.decorative()
+            let side = t.scaled(DOT)
+            v.row("dot", ui.Box { w: kit.pt(t.scaled(9.0)), align: .Center, justify: .Center }) { mut v =>
+                match is {
+                    .Working | .Starting => kit.spinner(mut v, "busy", .Blue, t.scaled(9.0))
+                    .NeedsUser => kit.moving(mut v, "waits", .Pulse, .Amber, kit.pt(side), kit.pt(side))
+                    .Failed | .Interrupted | .Gone => kit.dot(mut v, "wrong", side, t.color(.Red))
+                    .Ready => kit.dot(mut v, "ready", side, t.color(.Green))
+                    .Unseen => kit.dot(mut v, "unseen", side, t.color(.TextFaint))
+                }
+            }
+            if named { v.text("name", who, t.words(mut v, .Meta, .TextDim)) }
+        }
+        v.text_box("says", "", .Fill, .Fill, v.style(ui.Style { skip_text_measure: true }))
+        v.describe(ui.READ_ONLY, says)
+        kit.tip(mut v, says)
+    }
+}
+
+/// The tabs in their order. A captain without a minion has no tab for one.
+priv fn tab_at(ix: u64, alone: bool) -> Tab { match if alone && ix > 0 { ix + 1 } else { ix } { 0 => .Chat, 1 => .Minion, 2 => .Inbox, _ => .Canvas } }
+
+/// "Inbox · 3".
+fn tab_words(tab: Tab, waits: u64) -> str {
+    match tab { .Chat => "Chat", .Minion => "Minion", .Canvas => "Canvas", .Inbox => if waits > 99 { "Inbox · 99+" } else if waits > 0 { "Inbox · $waits" } else { "Inbox" } }
+}
+
+priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
+    let look = if k.agent is .None && k.captain is .None { kit.HeadLook { icon: "sailboat", title: "Captain" } } else { kit.HeadLook {} }
+    kit.head(mut v, "bar", look, t) { mut v =>
+        let pulls: Vec<data.Pull> = if s.row_on_show(k) is .Some(row) { row.pulls.clone() } else { [] }
+        if k.agent is .Some((title, who)) { draw_agent(mut v, title, who, k.captain is .Some(_), s.chats().len() > 0, pulls, t) }
+        else if k.captain is .Some(captain) {
+            let (alone, bare) = (k.minion is .None, !s.has_line(k))
+            // Where there is little room the menu alone has it.
+            let app = s.room_width() >= t.scaled(340.0)
+            if bare { draw_state(mut v, "state", "Captain", captain.is, false, t) }
+            let (n, now): (u64, Tab) = (if alone { 3 } else { 4 }, s.tab())
+            let names: Vec<str> = [tab_words(tab_at(i, alone), s.inbox + k.waiting) for i in 0..n]
+            let on: u64 = 0
+            for i in 0..n { if tab_at(i, alone) == now { on = i } }
+            let buttons: f32 = if app { 3.0 } else { 2.0 }
+            let most = s.room_width() - 2.0 * kit.SPACE_LG - buttons * t.icon_button() - kit.SPACE_MD * (buttons + (if bare { 2.0 } else { 1.0 })) - (if bare { t.scaled(9.0) } else { 0.0 })
+            kit.segmented(mut v, "tabs", "Captain panel", names, on, t, { pick => In.Tab { tab: tab_at(pick.ix, alone), focus: pick.focus } }, most)
+            v.space()
+            if app && s.on_seat() is .Some((seat, who)) { kit.icon_button(mut v, "app", "Open the ${seat.name()} in ${short_name(who.app)}", "arrow.up.right.square", kit.ButtonLook {}, t, .OpenChat { seat }) }
+            kit.icon_button(mut v, "options", "Captain options", "ellipsis", kit.ButtonLook {}, t, .Menu { which: .Options })
+        }
+        kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook { tip: "Close the panel" }, t, .Close)
+    }
+    if s.has_line(k) { draw_line(mut v, s, k, t) }
+}
+
+/// The bar over the board's chat, a mission's or the message board. Over a chat it says how whoever has it is.
+priv fn draw_yard_bar(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
+    let seat: Option<(data.Seat, Sitter)> = if s.inside() is .Crew { .None } else { s.on_seat() }
+    let says = if seat is .Some((_, who)) { who.is.words() } else { "" }
+    let look = if s.inside() is .Crew { kit.HeadLook { title: "Crew", says: "the message board" } } else { kit.HeadLook { title: if s.left.mission.is_some() { "Mission chat" } else { "Board chat" }, says } }
+    kit.head(mut v, "bar", look, t) { mut v =>
+        if seat is .Some((on, who)) { draw_state(mut v, "state", if on is .Captain { "Captain" } else { "Mission mate" }, who.is, false, t) }
+        draw_stuck_button(mut v, s.stuck_lines(), t)
+        if seat is .Some((on, who)) {
+            draw_full_button(mut v, s, t)
+            kit.icon_button(mut v, "app", "Open the ${on.name()} in ${short_name(who.app)}", "arrow.up.right.square", kit.ButtonLook {}, t, .OpenChat { seat: on })
+        }
+        if s.on_board_chat() { kit.icon_button(mut v, "canvas", if s.left.board_canvas_hidden { "Show the board canvas" } else { "Hide the board canvas" }, "rectangle.split.2x1", kit.ButtonLook {}, t, .Canvas) }
+        if seat is .Some(_) { kit.icon_button(mut v, "options", "More", "ellipsis", kit.ButtonLook {}, t, .Menu { which: .Options }) }
+        kit.icon_button(mut v, "close", "Back to the board", "xmark", kit.ButtonLook { tip: "Back to the board" }, t, .Close)
+    }
+}
+
+/// The bar over the chat of a card's agent.
+priv fn draw_agent(mut v: ui.View<In>, title: str, who: Sitter, has_captain: bool, has_more: bool, pulls: [data.Pull], t: kit.Theme) {
+    if has_captain { kit.icon_button(mut v, "back", "Back to the captain", "chevron.left", kit.ButtonLook {}, t, .Back) }
+    draw_state(mut v, "state", title, who.is, false, t)
+    draw_word(mut v, who.is, t)
+    // It takes what the buttons leave, and is cut off there.
+    kit.one_line(mut v, "title", title, t.words(mut v, .Title, .Text))
+    if pulls.len() == 1 { kit.button(mut v, "pulls", "#${pulls[0].number}", kit.ButtonLook { tip: "Open ${pulls[0].title}" }, t, .Pull { url: pulls[0].url.clone() }) }
+    if pulls.len() > 1 { kit.button(mut v, "pulls", "${pulls.len()} PRs", kit.ButtonLook { tip: "The pull requests of this agent" }, t, .Menu { which: .Pulls }) }
+    if has_more { kit.icon_button(mut v, "switch", "Switch to the captain or an agent's chat", "chevron.down", kit.ButtonLook {}, t, .Menu { which: .Chats }) }
+    kit.icon_button(mut v, "app", "Open in ${short_name(who.app)}", "arrow.up.right.square", kit.ButtonLook {}, t, .ShowAgent)
+    kit.icon_button(mut v, "card", "Show the card", "square.stack", kit.ButtonLook {}, t, .ShowCard)
+    kit.icon_button(mut v, "options", "More", "ellipsis", kit.ButtonLook {}, t, .Menu { which: .Options })
+}
+
+/// What a captain is, or what starting one does.
+fn Known.about(k: Known, has_rex: bool) -> str {
+    let two = "a captain you talk to, and a minion that runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and brings the captain only what needs you."
+    let plans = "that plans and coordinates this board through Clawban's MCP tools."
+    match k.works {
+        .Rex { repo } => "Start two Rex panes in $repo: $two"
+        .T3 { project, .. } => "Start two T3 Code threads in $project: $two"
+        .Nowhere => if has_rex { "A captain is a Rex pane or T3 Code thread $plans Link the board to a repository or T3 project first." } else { "A captain is a T3 Code thread $plans Link the board to a T3 Code project first." }
+    }
+}
+
+priv fn draw_nobody(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
+    kit.empty_state(mut v, "nobody", .Empty, "sailboat", "No captain for this board", k.about(s.has_rex), t) { mut v =>
+        v.col("buttons", ui.Box { w: .Hug, align: .Center, gap: kit.SPACE_LG }) { mut v =>
+            if k.works is .Nowhere { return kit.button(mut v, "settings", "Board Settings…", kit.ButtonLook { kind: .Primary }, t, .Settings) }
+            let starting = s.is_changing(k, .Captain)
+            kit.button(mut v, "start", if starting { "Starting…" } else { "Start captain session" }, kit.ButtonLook { kind: .Primary, icon: "sparkles", tint: .Some(t.shade(.Amber)), busy: starting }, t, .Start)
+            // In Rex a new pane always takes the seat.
+            if k.works is .T3 { .. } { kit.button(mut v, "existing", "Use existing thread…", kit.ButtonLook { disabled: starting }, t, .PickThread) }
+            if s.trouble is .Some(why) && why.board == k.id { draw_trouble(mut v, why, t) }
+        }
+    }
+}
+
+fn draw_trouble(mut v: ui.View<In>, why: Trouble, t: kit.Theme) {
+    v.col("trouble", ui.Box { w: .Hug, max_w: t.scaled(340.0), align: .Center, gap: kit.SPACE_MD }) { mut v =>
+        let words = ui.Style { text_align: .Some(.Center), font: t.font(.Meta), color: .Some(t.color(.RedText)) }
+        v.text("why", why.why, v.style(words))
+        if why.quoted != "" { v.text("quoted", why.quoted, v.style(ui.Style { color: .Some(t.color(.TextDim)), ..words })) }
+        if why.look is .Some(app) {
+            v.text("unsure", why.unsure_words(app), v.style(words))
+            kit.button(mut v, "look", "Open ${app_name(app)}", kit.ButtonLook {}, t, .OpenApp)
+        }
+    }
+}

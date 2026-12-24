@@ -1,0 +1,153 @@
+/// Guarded downloads. Names stand for made-up public addresses, and connections to those are led to our own server.
+namespace webtest
+
+/// Nothing ever connects to these.
+const PUBLIC: str = "1.2.3.4"
+const PUBLIC_TOO: str = "1.2.3.5"
+const PRIVATE: str = "The address points to a private or reserved network."
+const HTTPS: str = "The address must start with https://."
+
+pub shareable service Asked { fn lookups() -> u64; }
+
+/// Every name stands for `first` when it is asked for the first time, and for `then` afterwards.
+layer Rebinding(move first: Vec<str>, move then: Vec<str>): web.Names, Asked {
+    let count: Shared<std.sync.Atomic<u64>> = Shared.new_atomic<u64>(0)
+    fn addresses(host: str, timeout_ms: u64) -> Vec<str> fails { web.Trouble } {
+        let before = Shared.with(count) { c => c.fetch_add(1, .SeqCst) }
+        if before == 0 { first.clone() } else { then.clone() }
+    }
+    fn lookups() -> u64 { Shared.with(count) { c => c.load(.SeqCst) } }
+}
+
+/// Leads what goes to [[PUBLIC]] at 443 to `port` on this Mac, and all else to nobody. `web` has no such switch: it takes
+/// something between it and its native side.
+layer Detour(port: u64, nobody: u64): web.Native needs { web.Native } {
+    fn pipe(address: [u8], port_asked: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64 {
+        let to = if address.eq(std.bytes.of_str(PUBLIC)) && port_asked == 443 { port } else { nobody }
+        web.Native.pipe(b"127.0.0.1", to.to_u32(), name, request, timeout_ms, max_bytes)
+    }
+    ..
+}
+
+priv fn picture(url: str) -> outside.Request {
+    outside.Request { url: url.clone(), guarded: .Some("image/"), timeout_ms: 3_000, max_bytes: 100_000 }
+}
+
+/// What comes of a request, and how many lookups it took.
+priv fn detoured(ports: Ports, port: u64, first: Vec<str>, then: Vec<str>, request: outside.Request) -> str needs { web.Native, std.sys.Poll, std.sys.Clock } {
+    provide { Detour(port, ports.closed), Rebinding(move first.clone(), move then.clone()), web.Apple } {
+        "${outcome(request)}, ${Asked.lookups()}"
+    }
+}
+
+priv fn follow(url: str) -> outside.Request {
+    let request = picture(url)
+    request.redirects = 1
+    request
+}
+
+priv fn any(url: str) -> outside.Request {
+    let request = picture(url)
+    request.guarded = .Some("")
+    request
+}
+
+struct Guarded { name: str, first: Vec<str> = [PUBLIC], then: Vec<str> = [], port: u64, request: outside.Request, expected: str }
+
+priv fn guarded_cases(ports: Ports) -> Vec<Guarded> {
+    let good = ports.good
+    let base = "https://pictures.example"
+    let pic = "$base/picture"
+    let to = "$base/redirect?to="
+    let quick = any("$base/silent")
+    quick.timeout_ms = 300
+    let post_it = picture(pic)
+    post_it.method = "POST"
+    let plain_header = "A guarded download is a GET without headers., 0"
+    [
+        Guarded { name: "a picture", port: good, request: picture(pic), expected: "200 PNG made up, 1" },
+        Guarded { name: "a name that changes to this Mac after the check", then: ["127.0.0.1"], port: good, request: picture(pic), expected: "200 PNG made up, 1" },
+        Guarded { name: "the first address doesn't answer", first: [PUBLIC_TOO, PUBLIC], port: good, request: picture(pic), expected: "200 PNG made up, 1" },
+        Guarded { name: "a name that stands for nothing", first: [], port: good, request: picture(pic), expected: "The server couldn't be found., 1" },
+        // One bad address is enough.
+        Guarded { name: "this Mac among them", first: [PUBLIC, "127.0.0.1"], port: good, request: picture(pic), expected: "$PRIVATE, 1" },
+        Guarded { name: "a cloud's own", first: [PUBLIC, "169.254.169.254"], port: good, request: picture(pic), expected: "$PRIVATE, 1" },
+        Guarded { name: "this network", first: ["192.168.1.1"], port: good, request: picture(pic), expected: "$PRIVATE, 1" },
+        Guarded { name: "IPv6 loopback", first: ["::1"], port: good, request: picture(pic), expected: "$PRIVATE, 1" },
+        Guarded { name: "IPv4 inside IPv6", first: ["::ffff:10.0.0.1"], port: good, request: picture(pic), expected: "$PRIVATE, 1" },
+        Guarded { name: "wrong name", port: ports.wrong_name, request: picture(pic), expected: "The server's certificate is for another name., 1" },
+        Guarded { name: "expired", port: ports.expired, request: picture(pic), expected: "The server's certificate has expired., 1" },
+        Guarded { name: "untrusted", port: ports.stranger, request: picture(pic), expected: "The server's certificate isn't trusted, or is for another name., 1" },
+        Guarded { name: "http", port: ports.plain, request: picture("http://pictures.example/picture"), expected: "$HTTPS, 0" },
+        Guarded { name: "http to this Mac", port: ports.plain, request: picture("http://127.0.0.1:${ports.plain}/picture"), expected: "$HTTPS, 0" },
+        Guarded { name: "a file", port: good, request: picture("file:///etc/hosts"), expected: "$HTTPS, 0" },
+        Guarded { name: "no scheme", port: good, request: picture("pictures.example/picture"), expected: "$HTTPS, 0" },
+        Guarded { name: "a password", port: good, request: picture("https://user:word@pictures.example/picture"), expected: "Addresses with a user name or password are not allowed., 0" },
+        Guarded { name: "another port", port: good, request: picture("https://pictures.example:8443/picture"), expected: "Addresses must use port 443., 0" },
+        Guarded { name: "443, spelled out, and spaces", port: good, request: picture(" https://pictures.example:443/picture\n"), expected: "200 PNG made up, 1" },
+        Guarded { name: "a header", port: good, request: with_token(picture(pic)), expected: plain_header.clone() },
+        Guarded { name: "a POST", port: good, request: post_it, expected: plain_header },
+        Guarded { name: "a redirect, handed back", port: good, request: picture("${to}/picture"), expected: "302 {\"moved\": true}, 1" },
+        Guarded { name: "a redirect, followed", then: [PUBLIC], port: good, request: follow("${to}/picture"), expected: "200 PNG made up, 2" },
+        Guarded { name: "a redirect to a private address", then: ["127.0.0.1"], port: good, request: follow("${to}/picture"), expected: "$PRIVATE, 2" },
+        Guarded { name: "a redirect to http", then: [PUBLIC], port: good, request: follow("${to}http%3A%2F%2Fpictures.example%2Fpicture"), expected: "$HTTPS, 1" },
+        Guarded { name: "one redirect too many", then: [PUBLIC], port: good, request: follow("$base/loop"), expected: "The server redirects too often., 2" },
+        Guarded { name: "not a picture", port: good, request: picture("$base/json"), expected: "The server sent something else., 1" },
+        Guarded { name: "a 404", port: good, request: picture("$base/nothing"), expected: "404 {\"error\": \"no such page\"}, 1" },
+        Guarded { name: "at the limit", port: good, request: any("$base/big?bytes=100000&length=0"), expected: "200 100000 bytes, 1" },
+        Guarded { name: "over it", port: good, request: any("$base/big?bytes=100001&length=0"), expected: "The answer is over the limit., 1" },
+        Guarded { name: "over it, and says so", port: good, request: any("$base/big?bytes=100001&length=1"), expected: "The answer is over the limit., 1" },
+        Guarded { name: "cut short", port: good, request: any("$base/cut"), expected: "The connection was lost., 1" },
+        Guarded { name: "silent", port: good, request: quick, expected: "The server took too long to answer., 1" },
+    ]
+}
+
+test "guarded downloads: addresses, redirects, certificates and limits" {
+    provide { std.sys.Host, Sys, Trusting } {
+        with_server<std.tasks.NoError> { ports =>
+            for case in guarded_cases(ports) {
+                assert "${case.name}: ${detoured(ports, case.port, case.first, case.then, case.request)}" == "${case.name}: ${case.expected}"
+            }
+        }?
+    }
+}
+
+/// With the system's own lookup and no detour, as the app has it. `localhost` and numbers ask no server.
+test "a guarded download can't reach this Mac in any spelling" {
+    provide { std.sys.Host, web.Sys, web.Native.Live, web.Names.Live, web.Apple } {
+        for host in ["localhost", "127.0.0.1", "2130706433", "0x7f.1", "0177.0.0.1", "169.254.169.254", "10.0.0.1", "[::1]", "[::ffff:127.0.0.1]"] {
+            assert "$host ${outcome(picture("https://$host/a.png"))}" == "$host $PRIVATE"
+        }
+        // A name where a number belongs would be a second lookup.
+        let id = web.Native.pipe(b"localhost", 443, b"localhost", b"", 1_000, 1_000)
+        let buffer: [u8; 8] = [0u8; 8]
+        let len: u64 = 0
+        let number: u32 = 0
+        let _ = web.Native.take(id, mut buffer, mut len, mut number)
+        web.Native.close(id)
+        assert number == web.E_ADDRESS
+    }
+}
+
+/// With the system's own lookup, but the tests' native side: a test that forgets to make up its names asks no server for them.
+test "in a test build a guarded request looks up nothing but this Mac" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
+        assert outcome(picture("https://pictures.example/a.png")) == CANT_ASK
+        assert outcome(picture("https://localhost/a.png")) == PRIVATE
+    }
+}
+
+/// In the address and in a redirect's, raw and encoded.
+test "a line break in a guarded address starts no header" {
+    provide { std.sys.Host, Sys, Trusting } {
+        with_server<std.tasks.NoError> { ports =>
+            for url in [
+                "https://pictures.example/a\r\nX-Other: $TOKEN\r\n/b?key=split", "https://pictures.example/c%0D%0AX-Other:%20$TOKEN?key=split",
+                "https://pictures.example/redirect?to=%2Fd%0DX-Other%3A%20$TOKEN%3Fkey%3Dsplit",
+            ] {
+                let _ = detoured(ports, ports.good, [PUBLIC], [PUBLIC], follow(url))
+            }
+            provide { web.Names.Live, web.Apple } { assert !arrived(ports, "split").contains("+token") }
+        }?
+    }
+}

@@ -1,0 +1,497 @@
+/// The state of the card's page, and the one place that changes it. It never draws, reads a clock or calls the system: what the user
+/// did waits in `outs`. The engine's pages come in through `show`, and `went` says how a command ended. What is typed is saved once the
+/// typing rests, and before anything that could take it away.
+namespace screens.card
+
+priv const PAUSE_MS: i64 = 300
+/// What a section may be high; the layout finds out how high it is.
+priv const GUESS: f32 = 120.0
+/// The sections, from the top.
+const PARTS: [str; 5] = ["head", "agent", "facts", "pulls", "notes"]
+const AGENT: u64 = 1
+
+/// What only the window can do for the card.
+@derive(Copy, Eq, Show) pub enum Wish {
+    /// The sheets for the labels of its pull requests, and for the issue in Linear that it is to have.
+    Labels, LinkIssue
+    /// The engine looks at its agent now.
+    Look
+    /// The user wants it gone. The window asks first.
+    Delete
+    /// macOS's dialog for a folder with a repository for its agent. What the user picks goes to `picked`.
+    Folder
+}
+
+pub enum Out {
+    /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it, as it does
+    /// for the chat.
+    Do { n: u64, command: data.Command, secret: bool = false }
+    /// Also for the engine. Its answer goes to `heard`.
+    Ask(data.Source)
+    Wish { card: base.Id<base.of.Card>, wish: Wish }
+    /// Shows a folder in the Finder.
+    Reveal { path: str }
+    OpenIssue { name: str, url: str }
+    Show(base.Id<base.of.Card>)
+    /// The chat of the card's agent, and the app it runs in: T3 Code or Rex.
+    Chat(base.Id<base.of.Card>)
+    App { card: base.Id<base.of.Card>, is_rex: bool }
+    /// A page that its agent asks the user to open, and a pull request, where the user reads them. Always an `http` or `https` address.
+    Page { url: str }
+    Pull { url: str }
+    Copy { text: str }
+    Box { slot: u32, order: kit.composer.Order }
+    /// For a screen reader: it stands on the page already.
+    Say { text: str }
+    Close
+}
+
+/// What opens over the page, from its button.
+@derive(Copy, Eq, Show) pub enum Under { Column, Priority, More, Due, Place, Model, Thinking }
+
+pub enum In {
+    Close, OpenIssue, ShowParent, EditTitle, Fold, ClearDue
+    Title { what: kit.FieldIn }
+    /// What was done in a native box, and that Tab came to it: `at` is 0 for the notes and 1 for an agent's extra instructions.
+    Typed { at: u64 = 0, heard: kit.composer.Heard }
+    Focus { at: u64 }
+    Save { n: u64 }
+    /// What was typed and couldn't be saved goes out again.
+    Again
+    Dismiss
+    Under { which: Under, what: kit.LayerIn }
+    Pick { what: kit.MenuIn }
+    /// A button for the card's agent.
+    Act { act: Act }
+    /// `ask` is the request that was on screen.
+    Form { ask: str, what: kit.FormIn }
+    /// Shows and hides that request while something else has to be done first, and the rest of what the agent said last.
+    FoldAsk, FoldReply
+    Start { what: StartIn }
+    Pulls { what: PullsIn }
+    Day { what: kit.CalendarIn }
+    Scroll { what: kit.ScrollIn }
+}
+
+/// What the page takes from the card's and the board's.
+struct Known {
+    card: data.Card, row: data.CardRow, children: Vec<data.CardRow>
+    /// Those of its board, and the first card of each that isn't this one.
+    columns: Vec<data.Column>, tops: Vec<Option<base.Id<base.of.Card>>>
+    parent: Option<data.CardRow>, board: data.Board
+    /// The board moves cards by their agents, it has a place for them to work in, and it is one of Linear's.
+    auto_moves: bool, has_place: bool, in_linear: bool
+    /// What its agent waits with, whether one can be started in Rex, and whether one is being started.
+    requests: Vec<data.Request>, has_rex: bool, starting: bool
+}
+
+/// The title while it is edited, and as it was when that began or when it was last saved: what differs was typed since.
+struct Typing { field: ui.TextField, was: str }
+
+/// The thread of its agent, "" without one, and whether that waits for an answer.
+fn Known.thread(k: Known) -> str { if k.card.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" } }
+fn Known.waits(k: Known) -> bool { k.card.agent is .Some(agent) && agent.value.needs_input() }
+
+/// What a command is about. Of each but `Else` only one is under way at a time.
+@derive(Copy, Eq) enum About { Else, Words, LetsGo, Answers, Starts, Resets, Folder, Ticket }
+fn about(command: data.Command) -> About {
+    match command { .Agent(.Settle { .. } | .Detach { .. }) => .LetsGo, .Agent(.Answer { .. }) => .Answers, .Agent(.Start { .. }) => .Starts, .Agent(.ResetLoop { .. }) => .Resets, .App(.AddRepo { .. }) => .Folder, .Card(.CreateTicket { .. }) => .Ticket, _ => .Else }
+}
+
+/// A command that no page shows the end of yet, with the words it saves. `removes`: the user asked for the worktree to go. An answer has the request it is for, and one
+/// to a plain question what was in the field.
+struct Asked { n: u64, board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, revision: u64, about: About, title: Option<str>, notes: Option<str>, secret: bool, removes: bool, is_over: bool = false, ask: str = "", words: Vec<str> = [] }
+
+/// What it did stands on the page. Nothing else than words is looked for there: any page since will do.
+priv fn Asked.shows(one: Asked, k: Known, revision: u64) -> bool {
+    if one.about != .Words { return one.about == .Folder || revision > one.revision }
+    (one.title ?? k.card.title) == k.card.title && (one.notes ?? k.card.notes) == k.card.notes
+}
+
+/// Words that couldn't be saved after their card was left. They come back when it is on show again.
+struct Lost { one: Asked, trouble: Trouble }
+
+struct Trouble { about: About, why: str, quoted: str, unsure: bool, removes: bool, kind: data.RefusedKind = .Other }
+
+pub struct Screen {
+    /// The id of its view, which `draw` gets the last part of as its key, and the same of `draw_over`.
+    pub at: ui.Id
+    pub over: ui.Id
+    /// The native box of the notes. The next slot is for an agent's extra instructions, so the page takes two.
+    pub slot: u32
+    /// The time, and how far the user's clock is ahead of UTC. The window sets both before each message and each layout.
+    pub now: base.Moment = base.Moment { ms: 0 }
+    pub zone: base.Span = base.Span { ms: 0 }
+    /// The colours of the board's columns, as the board has them.
+    pub colors: Vec<(base.Id<base.of.Column>, kit.Srgb)> = []
+    pub outs: Vec<Out> = []
+    known: Option<Known> = .None
+    revision: u64 = 0
+    list: kit.Scroll
+    title: Option<Typing> = .None
+    notes: kit.composer.Draft
+    notes_was: str = ""
+    notes_open: bool = false
+    /// Something was typed since the last time it went out. Counted by key, so that only the pause after the last one saves.
+    typed: bool = false
+    keys: u64 = 0
+    asked: Vec<Asked> = []
+    count: u64 = 0
+    trouble: Option<Trouble> = .None
+    lost: Vec<Lost> = []
+    aside: Vec<Aside> = []
+    layers: kit.Layers = kit.Layers.new()
+    under: Under = .More
+    /// The menu as it was when it opened, so that a page that comes in meanwhile changes nothing under the pointer.
+    menu: Vec<(kit.MenuItem, Act)> = []
+    calendar: kit.Calendar = kit.Calendar { at: 0, today: 0 }
+    /// The request whose form is on show, of which kind it is, and what is in it. While the agent waits and nobody knows yet with what, a plain question's stays.
+    ask: str = ""
+    kind: data.RequestKind = .Question
+    draft: kit.FormDraft = kit.FormDraft {}
+    ask_open: bool = false
+    reply_open: bool = false
+    pulls: Pulls
+    start: Start = Start {}
+    around: Around = Around {}
+    placing: Option<Placing> = .None
+    /// The extra instructions for the agent that is to start.
+    extra: kit.composer.Draft
+}
+
+pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, slot, list: kit.Scroll.new([GUESS; 5]), pulls: Pulls.new(), notes: kit.composer.Draft.plain("Card notes", ""), extra: no_extra() } }
+
+/// The card on show.
+pub fn Screen.card(s: Screen) -> Option<base.Id<base.of.Card>> { if s.known is .Some(k) { .Some(k.card.id) } else { .None } }
+
+/// The boxes again in the theme's colours and size.
+pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
+    s.notes.dress("Add notes…", t)
+    s.extra.dress("Extra instructions (optional)", t)
+    s.order()
+}
+
+priv fn Screen.order(mut s: Screen) {
+    for order in s.notes.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
+    for order in s.extra.take_orders() { s.outs.push(.Box { slot: s.slot + 1, order: order.clone() }) }
+}
+
+/// Takes the card's page and its board's. `revision` goes up with each new one of either; with the one it has, that costs nothing.
+/// Another card saves what was typed for the last one, and the keyboard goes to its menu.
+pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, revision: u64, t: kit.Theme, mut cmds: ui.Cmds<In>) {
+    let same = s.card() == .Some(page.card.id)
+    if page.card.board_id != board.board.id || same && s.revision == revision { return }
+    if !same { s.close(false) }
+    s.revision = revision
+    let (was, asks) = (s.known.clone(), s.asked.any({ one => one.card == page.card.id && one.about == .Starts }))
+    s.asked.retain({ one => !one.is_over })
+    let k = known_of(page, board)
+    s.known = .Some(k.clone())
+    s.pulls.take(page.row.pulls)
+    let is_theirs = same && was is .Some(old) && old.thread() == k.thread()
+    let (ask, kind): (str, data.RequestKind) = if !k.requests.is_empty() { (k.requests[0].id.clone(), k.requests[0].kind) } else if is_theirs && s.kind == .Question && k.waits() { (s.ask.clone(), .Question) } else { ("", .Question) }
+    // Words for a secret are never an answer to anything else, whatever the request is called.
+    if ask != s.ask || kind != s.kind || !is_theirs {
+        s.draft = kit.FormDraft {}
+        if s.trouble is .Some(it) && it.about == .Answers { s.trouble = .None }
+    }
+    s.ask = ask
+    s.kind = kind
+    // Words for a card that isn't there any more hold up nothing.
+    s.lost.retain({ it => it.one.board != board.board.id || board.cards.any({ row => row.id == it.one.card }) })
+    s.aside.retain({ it => it.board != board.board.id || board.cards.any({ row => row.id == it.card }) })
+    if !same {
+        s.notes = kit.composer.Draft.plain("Card notes", page.card.notes)
+        s.notes_was = page.card.notes.clone()
+        s.extra = no_extra()
+        s.takes_up(k)
+        s.dress(t)
+        s.list = kit.Scroll.new([GUESS; 5])
+        cmds.focus(s.first(k))
+        let lost: Vec<Lost> = [it.clone() for it in s.lost if it.one.card == page.card.id]
+        s.lost.retain({ it => it.one.card != page.card.id })
+        for it in lost {
+            // It was saved, and only the answer didn't come.
+            if it.one.shows(k, revision) { continue }
+            if it.one.notes is .Some(text) { s.notes.set(text) }
+            s.takes_back(it.one, it.trouble)
+        }
+    }
+    if same && was is .Some(old) && old.card.agent.is_none() && k.card.agent.is_some() {
+        // Its agent has the words.
+        s.start = Start {}
+        s.extra.set("")
+        s.extra.leave()
+        s.order()
+        if asks { cmds.focus(s.first(k)) }
+    }
+    if s.start.is_placed && k.has_place {
+        s.start.is_placed = false
+        cmds.focus(s.first(k))
+    }
+    s.asks_for_start(k)
+    s.refill()
+}
+
+priv fn known_of(page: data.CardPage, board: data.BoardPage) -> Known {
+    let (card, b) = (page.card.clone(), board.board.clone())
+    let (t3, rex) = (if card.t3.is_some() { card.t3.clone() } else { b.t3.clone() }, if card.rex.is_some() { card.rex.clone() } else { b.rex.clone() })
+    let columns: Vec<data.Column> = [one.value.clone() for one in b.columns]
+    let tops: Vec<Option<base.Id<base.of.Card>>> = []
+    for column in columns { tops.push(if board.cards.find({ row => row.column == column.id && row.id != card.id }) is .Some(first) { .Some(first.id) } else { .None }) }
+    Known {
+        row: page.row.clone(), children: page.children.clone(), columns, tops
+        parent: if page.row.parent is .Some(id) { board.cards.find({ row => row.id == id }) } else { .None }
+        auto_moves: card.agent is .Some(agent) && card.moves_with(b, agent.value).0
+        requests: page.requests.clone(), has_rex: rex.is_some(), starting: board.starting.contains(card.id)
+        has_place: t3.is_some() || rex.is_some(), in_linear: b.linear.is_some(), card, board: b
+    }
+}
+
+/// The notes as the card has them now, which an agent may have written, but not while the user has the box or theirs aren't saved.
+priv fn Screen.refill(mut s: Screen) {
+    let .Some(k) = s.known else { return }
+    let now = k.card.notes.clone()
+    if s.notes.focused || s.notes.text != s.notes_was || s.asked.any({ one => one.card == k.card.id && one.notes.is_some() }) { return }
+    s.notes_was = now.clone()
+    if s.notes.text != now { s.notes.set(now) }
+    s.order()
+}
+
+/// The page goes, and the box is let go of. What was typed is saved, unless the card is `gone`: then nothing waits for its words.
+pub fn Screen.close(mut s: Screen, gone: bool) {
+    let .Some(k) = s.known else { return }
+    if gone { s.asked.retain({ one => one.card != k.card.id }) } else {
+        s.typed = true
+        s.save()
+        s.sets_aside()
+    }
+    s.notes.close()
+    s.extra.close()
+    s.order()
+    s.known = .None
+    s.title = .None
+    s.notes_open = false
+    s.typed = false
+    s.trouble = .None
+    s.layers = kit.Layers.new()
+    s.ask = ""
+    s.kind = .Question
+    s.draft = kit.FormDraft {}
+    s.ask_open = false
+    s.reply_open = false
+    s.pulls = Pulls.new()
+    s.start = Start {}
+}
+
+fn Typing.is_new(t: Typing) -> bool { t.field.value != t.was && t.field.value.trim() != "" }
+
+/// There are words that no card has yet.
+pub fn Screen.has_draft(s: Screen) -> bool { s.title is .Some(t) && t.is_new() || s.known.is_some() && s.notes.text != s.notes_was || s.asked.any({ one => one.about == .Words }) || s.lost.len() > 0 || s.aside.len() > 0 || s.has_extra() }
+
+/// What was typed goes to the engine now. The window calls it before a command that needs the card as the user sees it, and before it
+/// quits. A card keeps its title while the field is empty.
+pub fn Screen.save(mut s: Screen) {
+    if !std.mem.replace(mut s.typed, false) { return }
+    let .Some(k) = s.known else { return }
+    let edits: Vec<data.CardEdit> = []
+    let (title, notes): (Option<str>, Option<str>) = (.None, .None)
+    if s.title is .Some(t) && t.is_new() {
+        title = .Some(t.field.value.clone())
+        edits.push(.Title(t.field.value.clone()))
+        s.title = .Some(Typing { field: t.field.clone(), was: t.field.value.clone() })
+    }
+    if s.notes.text != s.notes_was {
+        s.notes_was = s.notes.text.clone()
+        notes = .Some(s.notes_was.clone())
+        edits.push(.Notes(s.notes_was.clone()))
+    }
+    if edits.len() > 0 { s.run(k, .Card(.Edit { card: k.card.id, edits }), title, notes) }
+}
+
+fn Screen.run(mut s: Screen, k: Known, command: data.Command, title: Option<str> = .None, notes: Option<str> = .None) {
+    s.count += 1
+    let what = if title.is_some() || notes.is_some() { About.Words } else { about(command) }
+    let secret = command is .Agent(.Answer { request, .. }) && k.requests.any({ one => one.id == request && one.kind == .Secret })
+    let (ask, words): (str, Vec<str>) = if command is .Agent(.Answer { request, .. }) { (request.clone(), if s.kind == .Question { s.draft.fields() } else { [] }) } else { ("", []) }
+    s.asked.push(Asked { n: s.count, ask, words, board: k.card.board_id, card: k.card.id, revision: s.revision, about: what, title: title.clone(), notes: notes.clone(), secret, removes: command is .Agent(.Settle { remove_worktree: true, .. }) })
+    s.outs.push(.Do { n: s.count, command: command.clone(), secret })
+}
+
+/// How a command of this page ended. True when the page says what there is to say: then the window needn't. Words that weren't saved
+/// stay as they were typed, also for a card that was left meanwhile, and go out again with the next key, a press of Try Again, or when the card is left.
+pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
+    let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
+    if how is .Done && s.asked[i].ask != "" { s.arrived(s.asked[i].clone()) }
+    if how is .Done && s.known is .Some(k) && k.card.id == s.asked[i].card && !s.asked[i].shows(k, s.revision) {
+        s.asked[i].is_over = true
+        return false
+    }
+    let .Some(one) = s.asked.try_remove(i) else { return false }
+    if one.about == .Folder { s.took_folder(how is .Done) }
+    // The card is gone, and its words with it.
+    if how is .Refused(data.Refused { kind: .Gone, .. }) { return false }
+    // What is quoted may be the secret itself.
+    let (why, quoted, unsure) = match how { .Refused(it) => (it.why.clone(), if one.secret { "" } else { it.quoted.clone() }, it.may_have_happened), .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted), .Done => return false }
+    let trouble = Trouble { about: one.about, why, quoted, unsure, removes: one.removes, kind: if how is .Refused(it) { it.kind } else { .Other } }
+    if s.card() != .Some(one.card) {
+        if unsure { for it in mut s.aside { if it.card == one.card && it.ask == one.ask { it.why = trouble.why.clone() } } }
+        if one.about == .Words { s.lost.push(Lost { one, trouble }) }
+        return false
+    }
+    s.outs.push(.Say { text: trouble.words() })
+    s.takes_back(one, trouble)
+    true
+}
+
+/// The words of a command that failed count as typed and not saved.
+priv fn Screen.takes_back(mut s: Screen, one: Asked, trouble: Trouble) {
+    let .Some(k) = s.known else { return }
+    if one.title is .Some(text) {
+        let field = ui.TextField {}
+        field.set(text)
+        s.title = .Some(Typing { field: if s.title is .Some(t) { t.field.clone() } else { field }, was: k.card.title.clone() })
+    }
+    if one.notes.is_some() { s.notes_was = k.card.notes.clone() }
+    s.trouble = .Some(trouble.clone())
+}
+
+fn Trouble.words(t: Trouble) -> str {
+    if t.about == .Words { "Not saved: ${t.why}" } else if t.unsure { "${t.why} It may have happened all the same: look before you try again." } else { t.why.clone() }
+}
+
+/// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again; `next_due` is for a tooltip.
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    s.drop_unseen(w)
+    let again = s.list.measured(w, s.at.child("page"))
+    if s.pulls.measured(w, s.part("pulls")) { again = true }
+    s.layers.measured(w, now_ns) || again
+}
+/// The keyboard goes to the menu of the card, from where its sheets open.
+pub fn Screen.to_menu(s: Screen, mut cmds: ui.Cmds<In>) { if s.known.is_some() { cmds.focus(s.button(.More)) } }
+pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
+
+fn Screen.part(s: Screen, name: str) -> ui.Id { s.at.child("page").child("rows").child("strip").child(name).child("all") }
+/// The button that opens each of these.
+fn Screen.button(s: Screen, which: Under) -> ui.Id {
+    let facts = s.part("facts").child("well")
+    let start = s.part("agent")
+    (match which { .Place => start.child("where"), .Model => start.child("choices").child("models").child("model"), .Thinking => start.child("choices").child("models").child("thinking"), .More => s.part("head").child("crumbs").child("more"), .Column => facts.child("status").child("column"), .Priority => facts.child("status").child("priority"), .Due => facts.child("due").child("date") }).child("press")
+}
+fn Screen.calendar_id(s: Screen) -> ui.Id { kit.panel_id(s.over).child("calendar") }
+
+/// The title as it is typed, or as it is on its way to the card.
+fn Screen.shown_title(s: Screen, k: Known) -> str {
+    let out = k.card.title.clone()
+    for one in s.asked { if one.card == k.card.id && one.title is .Some(text) { out = text.clone() } }
+    out
+}
+
+/// The title's field goes. Its words are on their way by then.
+priv fn Screen.ends_title(mut s: Screen) {
+    if s.title is .None { return }
+    s.typed = true
+    s.save()
+    s.title = .None
+}
+
+priv fn Screen.typed_one(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    s.typed = true
+    s.keys += 1
+    cmds.after(std.time.millis(PAUSE_MS), .Save { n: s.keys })
+}
+
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    let .Some(k) = s.known else { return }
+    match move input {
+        .Close => {
+            s.close(false)
+            s.outs.push(.Close)
+        }
+        .OpenIssue => if data.issue_of(k.card) is .Some(link) && k.ticket_url() is .Some(url) { s.outs.push(.OpenIssue { name: link.value.identifier.clone(), url }) }
+        .ShowParent => if k.parent is .Some(row) { s.outs.push(.Show(row.id)) }
+        .EditTitle => {
+            let now = s.shown_title(k)
+            let field = ui.TextField {}
+            field.set(now)
+            s.title = .Some(Typing { field, was: now })
+            cmds.focus(s.part("head").child("title").child("field").child("text"))
+        }
+        .Title { what: .Change { change } } => if s.title is .Some(t) {
+            let field = t.field.clone()
+            let _ = field.apply_change(change)
+            let is_new = field.value != t.field.value
+            s.title = .Some(Typing { field, was: t.was.clone() })
+            if is_new { s.typed_one(mut cmds) }
+        }
+        .Title { what: .Leave } => s.ends_title()
+        .Title { .. } => {
+            s.ends_title()
+            cmds.focus(s.part("head").child("title").child("press"))
+        }
+        .Fold => {
+            s.save()
+            s.notes_open = !s.notes_open
+        }
+        .Typed { at: 1, heard } => {
+            if heard is .Focus { cmds.focus(kit.composer.stop_id(s.part("agent").child("choices"), "extra")) }
+            if heard is .Escape { cmds.focus(s.part("agent").child("go").child("options").child("press")) }
+            let _ = s.extra.hear(move heard, false)
+            s.order()
+        }
+        .Typed { heard, .. } => {
+            let was = s.notes.text.clone()
+            // Tab goes on from there when it leaves the box.
+            if heard is .Focus { cmds.focus(kit.composer.stop_id(s.part("notes"), "box")) }
+            if heard is .Escape { cmds.focus(s.part("notes").child("fold").child("press")) }
+            let leaves = heard is .Blur
+            let _ = s.notes.hear(move heard, false)
+            if s.notes.text != was { s.typed_one(mut cmds) }
+            if leaves {
+                s.save()
+                s.refill()
+            }
+            s.order()
+        }
+        .Focus { at } => {
+            if at == 1 { s.extra.focus() } else { s.notes.focus() }
+            s.order()
+        }
+        .Save { n } => if n == s.keys { s.save() }
+        .Again => {
+            s.typed = true
+            s.trouble = .None
+            s.save()
+        }
+        .Dismiss => s.trouble = .None
+        .ClearDue => {
+            s.save()
+            s.sets_due(k, .None)
+        }
+        .Under { which, what } => {
+            s.layers.on(what, mut cmds)
+            if what is .Open { .. } {
+                s.save()
+                s.opens(k, which, mut cmds)
+            }
+        }
+        .Pick { what: .Layer { what } } => s.layers.on(what, mut cmds)
+        .Pick { what: .Pick { ix } } => {
+            s.layers.on(.Close, mut cmds)
+            if ix < s.menu.len() { s.does(k, s.menu[ix].1.clone()) }
+        }
+        .Day { what } => if s.calendar.on(what, s.calendar_id(), mut cmds) is .Some(day) {
+            s.layers.on(.Close, mut cmds)
+            s.sets_due(k, .Some(base.noon_in(day, s.zone)))
+        }
+        .Act { act } => s.does(k, act)
+        .Form { ask, what } => s.hears(k, ask, move what, mut cmds)
+        .FoldAsk => s.ask_open = !s.ask_open
+        .FoldReply => s.reply_open = !s.reply_open
+        .Start { what } => s.on_start(k, move what, mut cmds)
+        .Pulls { what } => s.on_pulls(move what, mut cmds)
+        .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+    }
+}
+
+fn Screen.sets_due(mut s: Screen, k: Known, due: Option<base.Moment>) { s.run(k, .Card(.Edit { card: k.card.id, edits: [.Due(due)] })) }

@@ -1,0 +1,262 @@
+/// A review board in the app's window: its queue in the board's place, and the page of the one that is picked beside it.
+namespace mac
+
+priv const GATES: u64 = 6
+priv fn gate(n: u64) -> data.Pull { data.Pull { url: gate_url(n), number: n, title: "Oil gate $n", state: .Open, checks: .None, review: .None, by: .Some("ada") } }
+priv fn gate_url(n: u64) -> str { "https://github.com/acme/garden/pull/$n" }
+priv fn gate_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .Clean, text: "Gate $n squeaks.", pull: gate(n), files: [data.PullFile { path: "gate.txt", patch: .Some("@@ -1 +1 @@\n-old\n+new"), added: 1, removed: 1 }], changed: 1 } }
+priv fn gates(config: data.ReviewConfig, crewed: bool = false) -> data.BoardPage {
+    let page = board_page(GATES, crewed)
+    page.board.review = .Some(json.keep(config.clone()))
+    page.board.columns = [json.keep(data.Column { id: number(70), name: "To Do", role: .Todo })]
+    page
+}
+/// The board remembers that 7 is picked, and what was seen. Its chats are folded away.
+priv fn known(cards: bool = false) -> data.ReviewConfig {
+    let config = data.ReviewConfig { selected: .Some(json.keep(data.ReviewPr { number: 7, repo: "acme/garden" })), chat_hidden: .Some(true), shows_kanban: .Some(cards) }
+    for n in [7u64, 8, 9] { let _ = config.seen.insert("acme/garden#$n", base.Moment { ms: 1 }) }
+    config
+}
+/// These boards are there, and no other.
+priv fn Rig.lists_boards(mut r: Rig, all: [u64]) {
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n), name: "Board $n", symbol: "tray", review: if n == GATES { .Some(.Mine) } else { .None } } for n in all] }))
+}
+/// The window on that board, without the pages of its pull requests.
+priv fn on_gates(page: data.BoardPage) -> Rig {
+    let r = rig()
+    r.lists_boards([1, GATES])
+    r.hear(.Side { what: .Go(.Board(number(GATES))) })
+    r.shows(page.clone())
+    r
+}
+priv fn Rig.heard_of(mut r: Rig, read: data.Read, move page: data.Page) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: read.clone(), revision: r.revision, page: move page } })
+}
+priv fn Rig.queues(mut r: Rig) { r.heard_of(.Pulls(number(GATES)), .Pulls(data.PullsPage { rest: [data.PullRow { group: "acme/garden", pull: gate(n) } for n in [7u64, 8, 9]] })) }
+/// With the queue read, and the page of 7.
+priv fn at_seven() -> Rig {
+    let r = on_gates(gates(known()))
+    r.queues()
+    r.heard_of(.Pull(gate_url(7)), .Pull(gate_page(7)))
+    let _ = r.commands()
+    r
+}
+priv fn Rig.has_gate(r: Rig, n: u64) -> bool { r.a.window.pulls.is_on(gate_url(n)) }
+priv fn Rig.types_words(mut r: Rig) { if shell.App.typed(r.a, Win.Main, PULL_SLOT, .Text { edit: 100_000, text: "Half a thought", links: [], from: 14, to: 14, height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) } }
+priv fn Rig.has_no_queue(r: Rig) -> bool {
+    !r.a.window.queue.screen.has_draft() && !r.a.window.queue.screen.has_form() && r.a.window.queue.screen.of_board() is .None && !r.a.window.reads.contains(.Pulls(number(GATES))) && !r.says("Oil gate 8")
+}
+/// What the board is told, and nothing else may be sent.
+priv fn Rig.board_hears(mut r: Rig) -> Vec<data.ReviewEdit> needs { std.test.Asserts } {
+    let out: Vec<data.ReviewEdit> = []
+    for one in r.commands() { if one.1 is .Board(.Review { board, edit }) && board == number<base.of.Board>(GATES) { out.push(edit.clone()) } else { assert false } }
+    out
+}
+priv fn picks(n: u64) -> data.ReviewEdit { .Selected(.Some(data.ReviewPr { number: n, repo: "acme/garden" })) }
+
+test "a review board shows its queue, and beside it the page of the one that is picked" {
+    let r = on_gates(gates(known()))
+    assert r.says("Reading the pull requests") && r.a.window.reads.contains(.Pulls(number(GATES))) && r.a.window.reads.contains(.Pull(gate_url(7)))
+    r = at_seven()
+    assert r.says("Oil gate 8") && r.says("Oil gate 9") && r.says("Gate 7 squeaks.") && r.a.window.side.on == .Board(number(GATES))
+    // Not the list over all boards, and no card: there is nothing to filter, and nothing to close beside the queue.
+    assert !r.a.window.reads.contains(.AllPulls) && !r.says("Rotate the lamps") && !r.says("Close the pull request")
+    r.hear(.Queue { what: .Find { what: .Line { key: "acme/garden#8", takes: false } } })
+    assert r.has_gate(8) && r.a.window.side.on == .Board(number(GATES)) && r.board_hears() == [picks(8)]
+    // Nobody asks GitHub for what nobody sees.
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert !r.a.window.reads.contains(.Pulls(number(GATES))) && !r.a.window.reads.contains(.Pull(gate_url(8)))
+    r.hear(.Side { what: .Go(.Board(number(GATES))) })
+    r.shows(gates(known()))
+    r.hear(.Closed)
+    assert !r.a.window.reads.contains(.Pulls(number(GATES)))
+}
+
+test "the page that a queue opens by itself is no way of the user's, so an agent's place still opens, and leaving the board is one" {
+    for goes in [false, true] {
+        let r = rig()
+        r.lists_boards([1, GATES])
+        r.hear(.Side { what: .Go(.Board(number(GATES))) })
+        r.hear(.Chat { it: .Seen { seen: false } })
+        r.hear(.Front { is: false })
+        r.hear(.Leads { at: .Board(number(1)) })
+        assert r.a.window.pulls.page.is_empty() && r.a.window.led.next is .Some(_)
+        r.shows(gates(known()))
+        assert r.has_gate(7)
+        if goes { r.hear(.Do { it: .PullRequests }) }
+        r.hear(.Chat { it: .Seen { seen: true } })
+        r.hear(.Led)
+        assert r.a.window.side.on == (if goes { .Pulls } else { sidebar.On.Board(number(1)) }) && r.a.toasts.is_empty() == !goes
+    }
+}
+
+test "unsent words keep their page until the user says so, also on a review board" {
+    let r = at_seven()
+    r.types_words()
+    let to_eight = Msg.Queue { what: .Find { what: .Line { key: "acme/garden#8", takes: false } } }
+    r.hear(to_eight.clone())
+    assert r.a.window.pulls.asking == .Some(.To(gate_url(8))) && r.has_gate(7) && r.says("What you wrote about pull request #7 isn't on GitHub yet.")
+    r.press("Keep Writing")
+    assert r.has_gate(7) && r.a.window.pulls.has_draft() && r.a.window.side.on == .Board(number(GATES)) && r.board_hears() == [picks(8), picks(7)]
+    r.hear(to_eight.clone())
+    r.press("Discard")
+    assert r.has_gate(8) && !r.a.window.pulls.has_draft()
+    // Whoever comes to the board with words about another one still has them.
+    r = at_seven()
+    r.hear(.Do { it: .PullRequests })
+    r.hear(.Pulls { what: .List { what: .Open { url: gate_url(9) } } })
+    r.types_words()
+    r.hear(.Side { what: .Go(.Board(number(GATES))) })
+    r.shows(gates(known()))
+    assert r.a.window.pulls.asking is .None && r.has_gate(9) && r.a.window.pulls.has_draft()
+    // A press on the picked row is a wish for its page.
+    r.hear(.Queue { what: .Find { what: .Line { key: "acme/garden#7", takes: false } } })
+    assert r.a.window.pulls.asking == .Some(.To(gate_url(7)))
+}
+
+test "an open question about merging stays behind with its pull request when the board's picked one changes, and the next press merges nothing" {
+    let ready: fn(u64) -> data.PullPage = { n =>
+        let page = gate_page(n)
+        page.pull.head = .Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678")
+        page.pull.review = .Approved
+        page
+    }
+    for way in ["a press on its row", "a page from the engine"] {
+        let r = at_seven()
+        r.heard_of(.Pull(gate_url(7)), .Pull(ready(7)))
+        r.press("Merge")
+        assert r.says("Confirm: squash and merge") && r.commands().is_empty()
+        if way == "a press on its row" { r.hear(.Queue { what: .Find { what: .Line { key: "acme/garden#8", takes: false } } }) } else {
+            let config = known()
+            config.selected = .Some(json.keep(data.ReviewPr { number: 8, repo: "acme/garden" }))
+            r.shows(gates(config))
+        }
+        let _ = r.commands()
+        assert r.has_gate(8) && !r.says("Confirm: squash and merge")
+        r.heard_of(.Pull(gate_url(8)), .Pull(ready(8)))
+        assert r.says("Gate 8 squeaks.") && !r.says("Confirm: squash and merge")
+        // A press that was on its way to the question, and one on the button that is there now, which only asks.
+        r.hear(.Pulls { what: .Page { what: .MergeNow { way: screens.review.Way { method: .Squash, as_admin: false } } } })
+        r.press("Merge")
+        std.test.assert_eq("$way: what went out", (r.commands().len(), r.says("Confirm: squash and merge")), (0u64, true))
+        // Back at the first one nothing is open either.
+        r.hear(.Queue { what: .Find { what: .Line { key: "acme/garden#7", takes: false } } })
+        r.heard_of(.Pull(gate_url(7)), .Pull(ready(7)))
+        assert r.has_gate(7) && !r.says("Confirm: squash and merge")
+    }
+}
+
+test "unsent words outlive another board, one that goes, a queue without their pull request and their own board" {
+    let r = at_seven()
+    r.types_words()
+    r.heard_of(.Pulls(number(GATES)), .Pulls(data.PullsPage {}))
+    assert r.has_gate(7) && r.a.window.pulls.has_draft() && r.a.window.pulls.asking is .None
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert r.a.window.pulls.has_draft()
+    r.lists_boards([GATES])
+    assert r.has_gate(7) && r.a.window.pulls.has_draft() && r.a.work().pulls.contains("Half a thought")
+    // They belong to the pull request, and the list over all boards still leads there.
+    r.lists_boards([1])
+    assert r.a.window.pulls.has_draft() && r.a.work().pulls.contains("Half a thought")
+    r.hear(.Do { it: .PullRequests })
+    assert r.has_gate(7) && r.says("Gate 7 squeaks.") && r.a.window.pulls.asking is .None
+}
+
+test "an agent that opens a place leaves the user at the queue while a sheet is open there or words are unsent" {
+    for has_sheet in [true, false] {
+        let r = at_seven()
+        if has_sheet { r.hear(.Queue { what: .Add }) } else { r.types_words() }
+        r.hear(.Front { is: false })
+        assert r.is_led(1) && r.a.window.side.on == .Board(number(GATES)) && r.says("An agent wants to show you something.")
+        assert if has_sheet { r.a.window.queue.screen.has_form() } else { r.has_gate(7) && r.a.window.pulls.has_draft() }
+    }
+}
+
+test "a board that is deleted takes its queue and its sheet with it, and a queue that comes late brings nothing back" {
+    let r = at_seven()
+    r.hear(.Queue { what: .Add })
+    r.hear(.Queue { what: .Form { what: .Link { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "acme/garden#41" } } } } })
+    assert r.a.window.queue.screen.has_draft()
+    r.lists_boards([1])
+    assert r.has_no_queue() && r.a.window.side.on == .Board(number(1))
+    r.queues()
+    assert r.has_no_queue()
+    // Brought back, it reads its queue anew.
+    r.lists_boards([1, GATES])
+    r.hear(.Side { what: .Go(.Board(number(GATES))) })
+    r.shows(gates(known()))
+    assert r.says("Reading the pull requests") && !r.a.window.queue.screen.has_form()
+}
+
+test "the page and the captain's panel share the one chat, and where there is too little room the queue or the page has it" {
+    let r = on_gates(gates(known(), true))
+    r.queues()
+    assert r.has_gate(7) && !r.a.window.pulls.has_chat()
+    r.press("Chat about this pull request")
+    assert r.a.window.pulls.has_chat() && r.a.window.pulls.has_list() && r.board_hears() == [data.ReviewEdit.ChatHidden(false)]
+    r.a.window.panel.width = 500.0
+    r.press("Captain")
+    assert r.a.window.panel.is_on() && !r.a.window.pulls.has_chat() && r.a.window.chats.thread == .Some(chat_of("captain-6"))
+    // Beside the panel only one of the two fits: the page, which can be closed now.
+    assert !r.a.window.pulls.has_list()
+    r.press("Close the pull request")
+    assert r.a.window.pulls.page.is_empty() && r.says("Oil gate 8") && r.a.window.panel.is_on()
+    r.hear(.Queue { what: .Find { what: .Line { key: "acme/garden#7", takes: false } } })
+    assert r.has_gate(7) && !r.says("Oil gate 8")
+    // The user wants to talk about it, so the panel makes room.
+    r.press("Chat about this pull request")
+    assert !r.a.window.panel.is_on() && r.a.window.pulls.has_chat() && r.says("Oil gate 8")
+    // The board says whether its chats are there at first.
+    let config = known()
+    config.chat_hidden = .None
+    r = on_gates(gates(config))
+    r.queues()
+    assert r.a.window.pulls.has_chat()
+}
+
+test "what is marked viewed goes to the board, and its page shows it" {
+    let r = at_seven()
+    r.hear(.Pulls { what: .Page { what: .Viewed { path: "gate.txt" } } })
+    assert r.board_hears() == [data.ReviewEdit.Viewed { pull: "acme/garden#7", files: ["gate.txt"] }]
+    assert r.a.window.pulls.page[0].viewed == .Some(["gate.txt"])
+    // No board keeps it under Pull Requests.
+    r.hear(.Do { it: .PullRequests })
+    assert r.a.window.pulls.page[0].viewed is .None
+}
+
+test "a review board turns to its cards and back, and asks before the reviews end" {
+    let r = at_seven()
+    r.press("Cards")
+    assert r.board_hears() == [data.ReviewEdit.ShowsKanban(true)]
+    r.shows(gates(known(true)))
+    assert r.says("Rotate the lamps") && !r.says("Oil gate 8") && !r.a.window.reads.contains(.Pulls(number(GATES)))
+    // The question lies over the cards, too.
+    r.hear(.Cards { what: .Option(.Review { is: false }) })
+    assert r.says("Review Board Settings") && r.board_hears().is_empty()
+    r.presses_key(.Escape)
+    assert r.board_hears().is_empty()
+    r.press("Review")
+    assert r.board_hears() == [data.ReviewEdit.ShowsKanban(false)]
+    r.shows(gates(known()))
+    assert r.says("Oil gate 8")
+    // A new card needs the cards.
+    r.hear(.Do { it: .NewCard })
+    assert r.board_hears() == [data.ReviewEdit.ShowsKanban(true)]
+}
+
+test "why a queue can't be read stands in it, and the user's press asks GitHub anew" {
+    let r = on_gates(gates(known()))
+    r.came(.Unread { it: data.Unread { read: .Pulls(number(GATES)), why: data.Refused { why: "GitHub didn't answer." } } })
+    assert r.says("The pull requests can't be read") && r.says("GitHub didn't answer.") && r.a.toasts.to_say().is_empty()
+    r.queues()
+    let _ = r.commands()
+    r.press("Read the queue again")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.Reread {})
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    let reads = [n for one in r.a.window.orders if one is .Fresh { n, read } && read == .Pulls(number(GATES))]
+    assert reads.len() == 1
+    r.came(.Fresh { n: reads[0], it: .Err(data.Refused { why: "GitHub is asleep." }) })
+    assert r.says("GitHub is asleep.") && r.says("Oil gate 8")
+}

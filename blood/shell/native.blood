@@ -1,0 +1,125 @@
+/// The Objective-C under native/. A function a card adds for its own view goes in a service of its own, not here,
+/// unless the loop calls it: then every app would have to provide it.
+namespace shell
+
+/// Where a slot is in the frame about to be shown: points from the content's top left.
+@repr(C, nopad)
+@derive(Copy)
+pub struct SlotAt {
+    id: u32
+    /// Bits: 1 is shown, 2 is in something drawn over the rest, such as a dialog, and 4 has such a thing over it that takes its
+    /// clicks and keys.
+    is: u32
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    clip_x: f32
+    clip_y: f32
+    clip_w: f32
+    clip_h: f32
+    radius: f32
+    /// The piece of it that something later in the front hides. Nothing at all is no such piece.
+    cut_x: f32
+    cut_y: f32
+    cut_w: f32
+    cut_h: f32
+    /// How much of its light is left under a second dialog that darkens it: 1 for all.
+    light: f32
+}
+
+/// For threads beside the main one, which has all the rest of this. The loop's wait ends, now or as soon as it begins, and `Loop.turn`
+/// comes back: put what the main thread shall find there first.
+pub shareable extern service Waker { fn wake() = "shell_wake"; }
+/// How many bytes the disk with this folder still has, 0 if macOS doesn't say.
+pub shareable extern service Room { fn free(path: [u8]) -> u64 = "shell_room_free"; }
+
+pub extern service Native {
+    fn start() = "shell_start";
+    fn wake() = "shell_wake";
+    /// 1 while the app is the one in front.
+    fn front() -> u64 = "shell_front";
+    /// Lets go of what AppKit handed out since the last time.
+    fn drain() = "shell_drain";
+    /// Brings another program with windows to the front, by its pid.
+    fn show_other(pid: u64) = "shell_show_other";
+    /// Lets the next events in. They wait for this after a press that the app has to answer first.
+    fn listen() = "shell_listen";
+    /// `System` as bits.
+    fn system() -> u64 = "shell_system";
+    fn watch(host: u64) = "shell_watch";
+    /// Whether the window's own field that has its keyboard takes a secret. 1 has macOS give the keys to no other program for as long
+    /// as they go to that window.
+    fn secret(host: u64, is: u64) = "shell_secret";
+    /// 1 while a native view of the window has its keyboard: a box to write in, or a page.
+    fn typing(host: u64) -> u64 = "shell_typing";
+    /// What the user types in is gone from the window. The keys they press go nowhere until they press somewhere, go on with Tab, or
+    /// pause.
+    fn typing_gone(host: u64) = "shell_typing_gone";
+    /// It is there again, so their keys count.
+    fn typing_back(host: u64) = "shell_typing_back";
+    /// What macOS draws for the window is dark, or light with 0: its menus, its dialogs and its buttons. What the system is itself stays.
+    fn dress(host: u64, dark: u64) = "shell_dress";
+    fn lights(host: u64, x: f32, y: f32) = "shell_lights";
+    fn seen(host: u64) -> u64 = "shell_seen";
+    /// Waits until the window's last frame can't cover the next one any more. 0 if that took too long.
+    fn frame_out(host: u64) -> u64 = "shell_frame_out";
+    fn slots_place(host: u64, slots: [SlotAt]) = "shell_slots_place";
+    fn moving_run(host: u64, run: u64) = "shell_moving_run";
+    fn tints(parts: [f32]) = "shell_tints";
+    fn bar(lines: [u8]) = "shell_bar";
+    fn bar_picked() -> i64 = "shell_bar_picked";
+    /// The next press of the mouse's own back button, 1, or its forward button, 2. 0 when there is none left.
+    fn side_next() -> u64 = "shell_side_next";
+    /// Puts the app's item in the menu bar, or changes it: its menu, the number beside the icon and what VoiceOver says.
+    fn tray(lines: [u8], count: [u8], label: [u8]) = "shell_tray";
+    fn tray_picked() -> i64 = "shell_tray_picked";
+    fn to_front() = "shell_to_front";
+    /// Blood brings the app to the front with each window that it shows. Not between 1 and 0: the window comes up behind the app that is there.
+    fn stay_back(on: u64) = "shell_stay_back";
+    /// The same when the user did nothing for it: once the window has the keyboard, what they type and click doesn't count for a moment.
+    fn lead() = "shell_lead";
+    /// The app doesn't quit after all, and whoever asked for that hears it. Without this they wait until the program ends.
+    fn stays() = "shell_stays";
+    /// Shows a window under the item, with the keyboard. It is asked to close once it loses that.
+    fn under_tray(host: u64) = "shell_under_tray";
+    /// It is about to close by itself, so nothing is to ask it any more.
+    fn left_tray(host: u64) = "shell_left_tray";
+    fn picture_ask(host: u64, number: u64, path: [u8], most_w: u64, most_h: u64, moves: u64) = "shell_picture_ask";
+    /// Moves on the pictures that are due in that window, and puts into `next` when the next one is, or 0. 1 when one of them changed.
+    fn pictures_step(host: u64, now_ns: u64, mut next: [u64]) -> u64 = "shell_pictures_step";
+    fn picture_next(mut out: [u64]) -> u64 = "shell_picture_next";
+    fn picture_drop(host: u64, number: u64) = "shell_picture_drop";
+    fn pictures_drop(host: u64) = "shell_pictures_drop";
+    fn open_media(path: [u8]) = "shell_open_media";
+    fn open_web(url: [u8]) = "shell_open_web";
+    /// 0 if no app takes such an address, 1 if one got it, and 2 if one takes it but macOS couldn't open it.
+    fn open_app(url: [u8]) -> u64 = "shell_open_app";
+    /// 1 if an app takes such an address. Nothing is opened.
+    fn takes(url: [u8]) -> u64 = "shell_takes";
+    /// 1 when the app is there and was asked: 1 is T3 Code, also with a thread's page, and 2 is Rex, only without.
+    fn open_in(app: u64, page: [u8]) -> u64 = "shell_open_in";
+    /// Only for tests: what follows when the app could or couldn't, and the browser then could or couldn't. Nothing is opened.
+    fn open_went(page: [u8], ok: u64, browser: u64) -> u64 = "shell_open_went";
+    /// Files if `files` is 1, a picture if it is 2, else a folder.
+    fn pick(host: u64, files: u64) = "shell_pick";
+    fn picked_next(mut head: [u64]) -> u64 = "shell_picked_next";
+    fn picked_take(mut text: [u8]) = "shell_picked_take";
+    fn popup(host: u64, x: f32, y: f32, lines: [u8]) -> i64 = "shell_popup";
+    fn page_show(host: u64, slot: u32, html: [u8], clear: u64) -> u64 = "shell_page_show";
+    fn page_zoom(host: u64, slot: u32, zoom: f32) = "shell_page_zoom";
+    fn page_tell(host: u64, slot: u32, name: [u8], json: [u8]) = "shell_page_tell";
+    fn page_keep(host: u64, slots: [u32]) = "shell_page_keep";
+    fn page_next(mut head: [u64]) -> u64 = "shell_page_next";
+    fn pages_command(down: u64) = "shell_pages_command";
+    fn page_take(mut text: [u8]) = "shell_page_take";
+    /// The next four are for the page of a picture, which `page_show` made: how large it is, `late` after so many seconds, its measures
+    /// after a while, and the picture as a new file. `shot_next` says what came of them.
+    fn shot_size(slot: u32, w: f64, h: f64) = "shell_shot_size";
+    fn shot_late(slot: u32, seconds: u64) = "shell_shot_late";
+    fn shot_measure(slot: u32, part: [u8], seconds: f64) = "shell_shot_measure";
+    fn shot_take(slot: u32, is: [f64], path: [u8]) = "shell_shot_take";
+    fn shot_next(mut is: [f64]) -> u64 = "shell_shot_next";
+    fn page_passes(up: u64, down: u64, dx: f64, dy: f64) -> u64 = "shell_page_passes";
+    fn page_opens(url: [u8], since: f64) -> u64 = "shell_page_opens";
+}

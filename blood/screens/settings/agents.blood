@@ -1,0 +1,276 @@
+/// Where agents run: T3 Code, Rex with its hooks, arguments and repositories, and Clawban's own tools in each command line.
+namespace screens.settings
+
+const REX: str = "rex.enabled"
+const REPOS: str = "rex.localRepos"
+/// The menu of the command line whose arguments show, and their fold.
+const ARGS: str = "arguments"
+
+struct Agents {
+    needs: Vec<data.NeedRow> = []
+    hooks: Vec<data.HookRow> = [], tools: Vec<data.ToolsRow> = [], bridge: str = ""
+    t3: Option<Said> = .None, tool: Option<Said> = .None, hex: Option<Said> = .None, hook: Option<Said> = .None, repo: Option<Said> = .None
+    /// Whose arguments show, the one that is typed, and why the last one wasn't taken.
+    cli: data.RexCli = .Claude
+    arg: ui.TextField = ui.TextField {}
+    not_taken: str = ""
+}
+
+fn Screen.show_agents(mut s: Screen, page: data.SettingsPage) {
+    s.agents.needs = page.needs.clone()
+    s.agents.hooks = page.hooks.clone()
+    s.agents.tools = page.tools.clone()
+    s.agents.bridge = page.bridge.clone()
+}
+
+/// One at a time: they change files that the command lines read whole.
+priv fn Screen.agents_busy(s: Screen) -> bool { s.services.busy.view_of().any({ one => one is .Tools(_, _) || one is .Hook(_) }) }
+priv fn Screen.t3_busy(s: Screen) -> bool { s.is_busy(.T3) || s.is_busy(.Key(data.T3_TOKEN.clone())) }
+
+fn Screen.press_agents(mut s: Screen, what: Press) {
+    match what {
+        .ConnectT3 => if !s.t3_busy() {
+            s.agents.t3 = .None
+            s.start(.ConnectT3)
+        }
+        .LeaveT3 => if !s.t3_busy() {
+            s.agents.t3 = .None
+            s.start(.SetSecret { name: data.T3_TOKEN.clone(), value: .None })
+        }
+        .Tools { cli, on, of } => if !s.agents_busy() {
+            if of == .Hex { s.agents.hex = .None } else { s.agents.tool = .None }
+            s.start(.Tools { cli, on, of })
+        }
+        .Hook { cli, on } => if !s.agents_busy() {
+            s.agents.hook = .None
+            s.start(.RexHook { cli, on })
+        }
+        .AddRepo => if !s.is_busy(.Repo) {
+            s.agents.repo = .None
+            s.outs.push(.Wish(.PickRepo))
+        }
+        .RemoveRepo(at) => s.remove_repo(at)
+        .AddArg => s.add_arg()
+        .RemoveArg(at) => s.remove_arg(at)
+        _ => ()
+    }
+}
+
+fn Screen.told_agents(mut s: Screen, job: Job, move said: Option<Said>) {
+    match job {
+        .T3 | .Key(_) => s.agents.t3 = move said, .Tools(_, .Hex) => s.agents.hex = move said, .Tools(_, _) => s.agents.tool = move said, .Hook(_) => s.agents.hook = move said, .Repo => s.agents.repo = move said
+        _ => ()
+    }
+}
+
+/// The folder the user picked for a repository; the engine finds out which one it is in.
+pub fn Screen.picked(mut s: Screen, folder: str) { if !s.is_busy(.Repo) { s.start(.AddRepo { folder: folder.clone() }) } }
+
+priv fn Screen.repos(s: Screen) -> Vec<json.Kept<data.LocalRepo>> { std.json.decode<Vec<json.Kept<data.LocalRepo>>>(s.value(REPOS)) ?? [] }
+
+priv fn Screen.remove_repo(mut s: Screen, at: u64) {
+    let all = s.repos()
+    if all.try_remove(at) is .Some(_) { s.set(REPOS, std.json.encode(all)) }
+}
+
+priv fn Screen.args_key(s: Screen) -> str { "rex.arguments.${s.agents.cli.word()}" }
+priv fn Screen.args(s: Screen) -> Vec<str> { std.json.decode<Vec<str>>(s.value(s.args_key())) ?? [] }
+
+/// One argument as a program gets it. No shell ever reads it, so spaces would become part of it.
+priv fn Screen.add_arg(mut s: Screen) {
+    let arg = s.agents.arg.value.trim().clone()
+    if arg == "" { return }
+    s.agents.not_taken = if std.bytes.of_str(arg).any({ c => c <= ' ' }) { "Enter one argument at a time, without spaces." } else if arg == "--" { "A bare \"--\" isn't allowed: it would end the options." } else { "" }
+    if s.agents.not_taken != "" { return }
+    let all = s.args()
+    all.push(arg)
+    s.agents.arg = ui.TextField {}
+    s.set(s.args_key(), std.json.encode(all))
+}
+
+priv fn Screen.remove_arg(mut s: Screen, at: u64) {
+    let all = s.args()
+    s.agents.not_taken = ""
+    if all.try_remove(at) is .Some(_) { s.set(s.args_key(), std.json.encode(all)) }
+}
+
+fn Screen.pick_args(mut s: Screen, id: str) {
+    for cli in data.CLIS { if cli.word() == id { s.agents.cli = cli } }
+    s.agents.arg = ui.TextField {}
+    s.agents.not_taken = ""
+}
+fn arg_choices() -> Vec<(str, str)> { [(cli.word(), cli.title()) for cli in data.CLIS] }
+
+fn draw_t3(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    draw_stands(mut v, s, .T3, t)
+    if s.is_unreadable(.T3) { return }
+    let busy = s.t3_busy()
+    let kept = s.has_secret(data.T3_TOKEN)
+    let refused = s.services.rows.view_of().any({ row => row.service == .T3 && row.state is .Refused | .NeedsSetup })
+    kit.labelled(mut v, "control", "Thread control", t) { mut v =>
+        v.row("line", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("is", if kept { "Connected" } else { "Not connected" }, t.words(mut v, .Meta, if kept && !refused { .Green } else { .TextDim }))
+            if !kept || refused { kit.button(mut v, "connect", if kept { "Reconnect" } else { "Connect" }, kit.ButtonLook { busy: s.is_busy(.T3), disabled: busy }, t, .Press(.ConnectT3)) }
+            if kept { kit.button(mut v, "leave", "Disconnect", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.LeaveT3)) }
+        }
+    }
+    if s.agents.t3 is .Some(said) { draw_said(mut v, "said", said.words, said.bad, t) }
+}
+
+/// A mark and a name, with room for what comes after it.
+priv fn draw_line(mut v: ui.View<In>, key: str, name: str, icon: str, tone: kit.Tone, says: str, t: kit.Theme, rest: |mut ui.View<In>| -> ()) {
+    v.row(key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
+        v.text("name", name, t.words(mut v, .Body, .Text))
+        v.space()
+        if says != "" { v.text("says", says, t.words(mut v, .Meta, if tone is .AmberText { .AmberText } else { .TextDim })) }
+        rest(mut v)
+    }
+}
+
+fn draw_mcp(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.agents.tools.is_empty() && s.agents.bridge == "" { return v.text("wait", "Checking…", t.words(mut v, .Meta, .TextDim)) }
+    draw_tools(mut v, s, .Clawban, t)
+    if s.agents.bridge == "" { return }
+    kit.rule(mut v, "line", t)
+    for (key, title, text) in snippets(s.agents.bridge) {
+        v.row("$key-title", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("words", title, t.strong(mut v, .Meta, .TextDim))
+            v.space()
+            kit.button(mut v, "copy", "Copy for ${if key == "codex" { "Codex" } else { "Other Clients" }}", kit.ButtonLook {}, t, .Copy { text: text.clone() })
+        }
+        let code = ui.Style { bg: .Some(t.color(.CodeBackground)), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) }
+        v.col("$key-code", ui.Box { pad: ui.Insets.all(8.0), style: v.style(code) }) { mut v => v.text("words", text, t.words(mut v, .Mono, .CodeForeground)) }
+    }
+}
+
+/// One MCP server in each command line: how it stands, the files it is in, and the button that adds it or takes it out.
+fn draw_tools(mut v: ui.View<In>, s: Screen, of: data.McpServer, t: kit.Theme) {
+    let busy = s.agents_busy()
+    for row in s.agents.tools {
+        // Clawban's agents run in Codex and Antigravity only with Rex. Hex's server is for the user's own, too.
+        if row.of != of || of == .Clawban && row.cli != .Claude && !s.is_on(REX) { continue }
+        let (icon, tone, says, label): (str, kit.Tone, str, str) = match row.state {
+            .Some(.Installed) => ("checkmark.circle.fill", .Green, "Added", "Remove from"), .Some(.Elsewhere) => if of == .Hex {
+                // The name is a common one: it may be a server the user set up.
+                ("exclamationmark.triangle", .AmberText, "Another entry is named hex", "Replace in")
+            } else { ("exclamationmark.triangle", .AmberText, "Points at another copy of Clawban", "Repair in") }
+            .Some(.Missing) => ("circle", .TextFaint, "Not added", "Add to"), .Some(.NoProgram) => ("circle", .TextFaint, "Not installed", ""), .None => ("exclamationmark.triangle", .AmberText, "Can't be read", "")
+        }
+        let name = row.cli.title()
+        let (cli, on) = (row.cli, !(row.state is .Some(.Installed)))
+        draw_line(mut v, cli.word(), name, icon, tone, says, t) { mut v =>
+            if label != "" { kit.button(mut v, "set", "$label $name", kit.ButtonLook { busy: s.is_busy(.Tools(cli, of)), disabled: busy }, t, .Press(.Tools { cli, on, of })) }
+        }
+        if !row.files.is_empty() { v.text("${cli.word()}-files", "In ${std.text.join(row.files, " and ")}", t.words(mut v, .Meta, .TextFaint)) }
+        if row.trouble is .Some(why) { draw_said(mut v, "${cli.word()}-why", why, true, t) }
+    }
+    let last: Option<Said> = if of == .Hex { s.agents.hex.clone() } else { s.agents.tool.clone() }
+    if last is .Some(said) { draw_said(mut v, "said", said.words, said.bad, t) }
+}
+
+/// What other clients need to start the bridge. JSON escapes all that TOML's basic strings do, in the same way.
+fn snippets(bridge: str) -> [(str, str, str); 2] {
+    let path = std.json.encode<str>(bridge)
+    [("codex", "Codex (~/.codex/config.toml)", "[mcp_servers.clawban]\ncommand = $path")
+     ("json", "Other MCP clients (JSON)", "{\n  \"mcpServers\": {\n    \"clawban\": {\n      \"command\": $path\n    }\n  }\n}")]
+}
+
+fn draw_rex(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if !s.is_on(REX) { return }
+    kit.rule(mut v, "line", t)
+    v.row("ready", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.text("words", "Readiness", t.strong(mut v, .Body, .Text))
+        v.space()
+        kit.button(mut v, "refresh", "Refresh", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look))
+    }
+    if s.agents.needs.is_empty() { draw_stands(mut v, s, .Rex, t) } else { draw_needs(mut v, s, t) }
+    draw_hooks(mut v, s, t)
+    kit.rule(mut v, "above-repos", t)
+    draw_repos(mut v, s, t)
+    kit.rule(mut v, "above-args", t)
+    draw_args(mut v, s, t)
+}
+
+priv fn draw_needs(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    for i in 0..s.agents.needs.len() {
+        let row = s.agents.needs[i].clone()
+        let (icon, tone): (str, kit.Tone) = match row.state {
+            .Works => ("checkmark.circle.fill", .Green), .Warning => ("exclamationmark.triangle", .AmberText), .Missing => ("xmark.octagon.fill", .RedText), .Optional => ("info.circle", .TextDim)
+        }
+        // What is to be done takes a line of its own.
+        let is_short = row.state is .Works | .Optional
+        draw_line(mut v, "need-$i", row.name, icon, tone, if is_short { row.says.clone() } else { "" }, t) { _ => () }
+        if !is_short { v.text("need-$i-why", row.says, t.words(mut v, .Meta, tone)) }
+    }
+}
+
+priv fn draw_hooks(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let busy = s.agents_busy()
+    for row in s.agents.hooks {
+        let (icon, tone, says, puts, takes): (str, kit.Tone, str, str, bool) = match row.state {
+            .Some(.Installed) => ("checkmark.circle.fill", .Green, "", "", true), .Some(.Missing) => ("circle", .TextFaint, "", "Install", false)
+            .Some(.Outdated) => ("exclamationmark.triangle", .AmberText, "Outdated", "Repair", true), .Some(.Untrusted) => ("exclamationmark.triangle", .AmberText, "Not trusted yet: start Codex once and allow it", "", true)
+            .None => ("exclamationmark.triangle", .AmberText, "Can't be read", "", false)
+        }
+        let (cli, name) = (row.cli, row.cli.title())
+        draw_line(mut v, "hook-${cli.word()}", name, icon, tone, says, t) { mut v =>
+            if puts != "" { kit.button(mut v, "put", "$puts $name Hook", kit.ButtonLook { busy: s.is_busy(.Hook(cli)), disabled: busy }, t, .Press(.Hook { cli, on: true })) }
+            if takes { kit.button(mut v, "take", "Uninstall $name Hook", kit.ButtonLook { busy: puts == "" && s.is_busy(.Hook(cli)), disabled: busy }, t, .Press(.Hook { cli, on: false })) }
+        }
+        if row.trouble is .Some(why) { draw_said(mut v, "hook-${cli.word()}-why", why, true, t) }
+    }
+    if s.agents.hook is .Some(said) { draw_said(mut v, "hook-said", said.words, said.bad, t) }
+    v.text("hook-note", "Through the hooks Clawban hears when an agent in Rex waits or is done. Your own hooks stay as they are.", t.words(mut v, .Meta, .TextFaint))
+}
+
+priv fn draw_repos(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.row("repos", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.text("words", "Local Repositories", t.strong(mut v, .Body, .Text))
+        v.space()
+        kit.button(mut v, "add", "Add Repository…", kit.ButtonLook { busy: s.is_busy(.Repo) }, t, .Press(.AddRepo))
+    }
+    let all = s.repos()
+    if all.len() == 0 { v.text("no-repos", "No local repositories yet. Add a git repository here or in Board Settings.", t.words(mut v, .Meta, .TextFaint)) }
+    for i in 0..all.len() {
+        let repo = all[i].value.clone()
+        v.row("repo-$i", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.col("what", ui.Box { w: .Fill, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.row("line", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    kit.short_line(mut v, "title", repo.title, t.words(mut v, .Body, .Text), t.font(.Body))
+                    if repo.uses_clove { kit.badge(mut v, "clove", "clove", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Accent)) }, t) }
+                    kit.badge(mut v, "branch", repo.default_branch, kit.BadgeLook { as_: .Mono }, t)
+                }
+                kit.one_line(mut v, "path", repo.path, t.words(mut v, .Mono, .TextDim))
+            }
+            kit.icon_button(mut v, "remove", "Remove repository ${repo.title}", "trash", kit.ButtonLook { tint: .Some(t.shade(.RedText)) }, t, .Press(.RemoveRepo(i)))
+        }
+    }
+    if s.refused.get_cloned_str(REPOS) is .Some(why) { draw_said(mut v, "repos-refused", why, true, t) }
+    if s.agents.repo is .Some(said) { draw_said(mut v, "repo-said", said.words, said.bad, t) }
+}
+
+priv fn draw_args(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let open = s.is_open(ARGS)
+    kit.fold(mut v, "args", "Custom CLI Arguments (Advanced)", open, t, .Fold { key: ARGS.clone() }) { _ => () }
+    if !open { return }
+    kit.labelled(mut v, "args-cli", "CLI", t) { mut v =>
+        kit.menu_button(mut v, "control", "CLI for custom arguments", s.agents.cli.title(), kit.pt(t.scaled(180.0)), s.layers, t, { what => In.Menu { key: ARGS.clone(), what } })
+    }
+    let all = s.args()
+    if all.len() == 0 { v.text("no-args", "No custom arguments for ${s.agents.cli.title()}.", t.words(mut v, .Meta, .TextFaint)) }
+    for i in 0..all.len() {
+        v.row("arg-$i", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            kit.badge(mut v, "is", all[i], kit.BadgeLook { as_: .Mono }, t)
+            v.space()
+            kit.icon_button(mut v, "remove", "Remove argument ${all[i]}", "minus", kit.ButtonLook {}, t, .Press(.RemoveArg(i)))
+        }
+    }
+    v.row("new-arg", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        kit.field(mut v, "control", "New custom argument", s.agents.arg, kit.FieldLook { hint: "One argument, such as --verbose", role: .Mono }, t, { move what => In.Entry { which: .Arg, what: move what } })
+        kit.button(mut v, "add", "Add", kit.ButtonLook { disabled: s.agents.arg.value.trim() == "" }, t, .Press(.AddArg))
+    }
+    let why = if s.agents.not_taken != "" { s.agents.not_taken.clone() } else { s.refused.get_cloned_str(s.args_key()) ?? "" }
+    if why != "" { draw_said(mut v, "arg-why", why, true, t) }
+    v.text("args-note", "Each goes to the program as it is; no shell reads it. Arguments that no agent starts with aren't taken.", t.words(mut v, .Meta, .TextFaint))
+}

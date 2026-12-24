@@ -1,0 +1,347 @@
+/// Where a board's agents work, how its cards follow them, and the models they start with. Nothing here draws or asks anything.
+namespace screens.board_settings
+
+@derive(Copy, Eq) pub enum Role { Captain, Minion, Card }
+const ROLES_OF: [Role; 3] = [.Captain, .Minion, .Card]
+
+/// The command line and its model that panes of a role start with. Without a command line the settings hold.
+struct InRex { cli: Option<data.RexCli> = .None, model: ui.TextField = ui.TextField {} }
+
+struct Agents {
+    on: bool = false
+    runtime: data.Runtime = .T3
+    /// Each runtime keeps its own while the user looks at the other.
+    project: Option<screens.pick.Place> = .None
+    repo: Option<screens.pick.Place> = .None
+    base: ui.TextField = ui.TextField {}
+    worktrees: bool = true
+    moves: bool = true
+    to_review: bool = false
+    settles: bool = true
+    clove: bool = true
+    steps: bool = false
+    cleans: bool = false
+    models: data.ByRole<data.T3Model> = none_set()
+    captain: InRex = InRex {}
+    minion: InRex = InRex {}
+    card: InRex = InRex {}
+    /// The runtime the user picked while agents still run in the other, until they say yes.
+    asks: Option<data.Runtime> = .None
+    /// A new board's captain and minion start once it is made.
+    starts: bool = false
+    /// The base branch is the user's own, so the usual one of another folder doesn't take its place.
+    is_own_base: bool = false
+    /// Those two of the runtime that isn't on show.
+    other_base: str = "main"
+    is_other_own: bool = false
+    /// A folder that was just added, until the settings have its repository, and the paths of those they had before. `is_taken` once the engine
+    /// said that it is one.
+    added: str = ""
+    had: Vec<str> = []
+    is_taken: bool = false
+    projects: Option<Vec<data.Named>> = .None
+    branches: Option<Vec<data.Named>> = .None
+    all_models: Option<Vec<data.Named>> = .None
+    /// What T3 Code's project has in its folder, and whether the user wants Clove there otherwise than it is. That is written into the
+    /// project's own `t3.json` when they save.
+    look: Option<data.RepoPage> = .None
+    turns_clove: Option<bool> = .None
+    /// What was asked of the engine and has no answer yet, and what got none, with why. That waits for the user to try again.
+    asked: Vec<data.Source> = []
+    failed: Vec<(data.Source, str)> = []
+}
+
+priv fn none_set() -> data.ByRole<data.T3Model> { data.ByRole<data.T3Model> {} }
+
+fn Agents.of(board: data.Board) -> Agents {
+    let a = Agents { settles: board.auto_settle_on_done ?? true }
+    a.base.set("main")
+    if board.models is .Some(models) { a.models = models.value.clone() }
+    if board.rex is .Some(kept) {
+        let rex = kept.value.clone()
+        a.on = true
+        a.runtime = .Rex
+        a.repo = .Some(.Repo { path: rex.repo_path.clone() })
+        a.follows(rex.base_branch, rex.auto_move_cards, rex.move_to_review_on_finish, rex.project_folder)
+        a.clove = rex.use_clove
+        a.steps = rex.approve_clove_steps ?? false
+        a.cleans = rex.auto_remove_clean_worktree ?? false
+        if rex.models is .Some(models) {
+            a.captain = InRex.of(models.value.captain)
+            a.minion = InRex.of(models.value.minion)
+            a.card = InRex.of(models.value.agent)
+        }
+    } else if board.t3 is .Some(kept) {
+        let t3 = kept.value.clone()
+        a.on = true
+        a.project = .Some(.Project { id: t3.project_id.clone(), title: t3.project_title.clone(), folder: t3.workspace_root.clone() })
+        a.follows(t3.base_branch, t3.auto_move_cards, t3.move_to_review_on_finish, t3.project_folder)
+    }
+    a
+}
+
+priv fn Agents.follows(mut a: Agents, base: str, moves: bool, to_review: Option<bool>, in_folder: Option<bool>) {
+    a.base.set(base)
+    a.is_own_base = true
+    a.moves = moves
+    a.to_review = to_review ?? false
+    a.worktrees = !(in_folder ?? false)
+}
+
+priv fn InRex.of(kept: Option<json.Kept<data.RexChoice>>) -> InRex {
+    let .Some(choice) = kept else { return InRex {} }
+    InRex { cli: .Some(choice.value.cli), model: field_of(choice.value.model.clone() ?? "") }
+}
+
+fn InRex.is_wrong(r: InRex) -> bool { r.cli is .Some(_) && r.model.value.trim() != "" && !base.is_model(r.model.value.trim()) }
+
+fn Agents.in_rex(a: Agents, role: Role) -> InRex { match role { .Captain => a.captain.clone(), .Minion => a.minion.clone(), .Card => a.card.clone() } }
+fn Agents.set_rex(mut a: Agents, role: Role, to: InRex) { match role { .Captain => a.captain = to.clone(), .Minion => a.minion = to.clone(), .Card => a.card = to.clone() } }
+
+fn Agents.model(a: Agents, role: Role) -> Option<data.T3Model> {
+    let kept = match role { .Captain => a.models.captain.clone(), .Minion => a.models.minion.clone(), .Card => a.models.agent.clone() }
+    if kept is .Some(m) { .Some(m.value.clone()) } else { .None }
+}
+fn Agents.set_model(mut a: Agents, role: Role, to: Option<data.T3Model>) {
+    if a.model(role) == to { return }
+    let kept: Option<json.Kept<data.T3Model>> = if to is .Some(m) { .Some(json.keep(m.clone())) } else { .None }
+    match role { .Captain => a.models.captain = kept.clone(), .Minion => a.models.minion = kept.clone(), .Card => a.models.agent = kept.clone() }
+}
+
+/// Where its agents work now, as far as that is chosen.
+fn Agents.place(a: Agents) -> Option<screens.pick.Place> { if a.runtime is .Rex { a.repo.clone() } else { a.project.clone() } }
+fn Agents.folder(a: Agents) -> str { if a.place() is .Some(p) { p.folder() } else { "" } }
+
+/// All there is to choose from in this runtime. For Rex that is what the settings have.
+fn Agents.places(a: Agents, settings: data.Settings) -> Vec<screens.pick.Place> {
+    if a.runtime is .Rex { [screens.pick.Place.Repo { path: repo.value.path.clone() } for repo in settings.rex.value.local_repos] } else { screens.pick.projects(a.projects ?? []) }
+}
+
+/// The same project, whatever it is called now, or the same repository.
+priv fn is_same(one: screens.pick.Place, other: screens.pick.Place) -> bool {
+    match (one, other) {
+        (.Project { id, .. }, .Project { id: now, .. }) => id == now
+        (.Repo { path }, .Repo { path: now }) => path == now
+        _ => false
+    }
+}
+
+/// Another place, whose branches aren't known yet. The user's yes to a repository's own commands was for that one alone. The same place again
+/// changes nothing.
+fn Agents.work_in(mut a: Agents, place: Option<screens.pick.Place>) {
+    a.added = ""
+    let is_same: bool = if place is .Some(to) && a.place() is .Some(old) { is_same(old, to) } else { false }
+    if a.runtime is .Rex { a.repo = place.clone() } else { a.project = place.clone() }
+    if is_same { return }
+    if a.runtime is .Rex { a.steps = false }
+    a.is_own_base = false
+    a.base.set("main")
+    a.anew()
+}
+
+fn Agents.go_over(mut a: Agents, to: data.Runtime) {
+    a.asks = .None
+    if a.runtime == to { return }
+    a.added = ""
+    a.runtime = to
+    let (text, is_own) = (a.other_base.clone(), a.is_other_own)
+    a.other_base = a.base.value.clone()
+    a.is_other_own = a.is_own_base
+    a.base.set(text)
+    a.is_own_base = is_own
+    a.anew()
+}
+
+priv fn Agents.anew(mut a: Agents) {
+    a.branches = .None
+    a.look = .None
+    a.turns_clove = .None
+    a.failed.retain({ bad => !(bad.0 is .Branches { .. } | .Repo { .. }) })
+}
+
+/// Works in the repository of the folder the user added, once the engine took it. When that is one there was before, a newer one inside it may
+/// still come with the settings, so the folder is kept until then, or until the user picks something else.
+fn Agents.look_for_added(mut a: Agents, settings: data.Settings) {
+    if a.added == "" || !a.is_taken { return }
+    let (folder, had) = (a.added.clone(), a.had.clone())
+    let .Some((repo, is_last)) = screens.pick.added_repo([repo.value.clone() for repo in settings.rex.value.local_repos], folder, had) else { return }
+    if a.runtime is .Rex && a.folder() == repo.path { return }
+    a.go_over(.Rex)
+    a.work_in_repo(repo)
+    if !is_last { a.added = folder }
+}
+
+/// A repository of the settings, which say how it is used.
+fn Agents.work_in_repo(mut a: Agents, repo: data.LocalRepo) {
+    let old = a.folder()
+    a.work_in(.Some(.Repo { path: repo.path.clone() }))
+    if a.folder() == old { return }
+    a.clove = repo.uses_clove
+    a.base.set(repo.default_branch)
+}
+
+/// Threads of T3 can start on the board: it hands cards to T3, or models are set, or its cards have some.
+fn Agents.shows_models(a: Agents, has_threads: bool) -> bool { if a.on { a.runtime is .T3 } else { has_threads || a.models != none_set() } }
+
+/// What nobody was asked for yet.
+fn Agents.wants(a: Agents, has_threads: bool) -> Vec<data.Source> {
+    let all: Vec<data.Source> = []
+    if a.on && a.runtime is .T3 && a.projects is .None { all.push(.Projects) }
+    if a.on && a.folder() != "" && a.branches is .None { all.push(.Branches { folder: a.folder() }) }
+    if a.on && a.runtime is .T3 && a.folder() != "" && a.look is .None { all.push(.Repo { folder: a.folder() }) }
+    if a.shows_models(has_threads) && a.all_models is .None { all.push(.Models(.T3)) }
+    [one.clone() for one in all if !a.asked.contains(one) && !a.failed.any({ bad => bad.0 == one })]
+}
+
+/// An answer. One about another folder says nothing any more.
+fn Agents.hear(mut a: Agents, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    a.asked.retain({ one => one != what })
+    if what is .Branches { folder } && folder != a.folder() { return }
+    a.failed.retain({ bad => bad.0 != what })
+    let .Ok(all) = came else {
+        if came is .Err(why) { a.failed.push((what.clone(), why.clone())) }
+        return
+    }
+    match what {
+        .Projects => a.projects = .Some(all.clone())
+        .Models(_) => a.all_models = .Some(all.clone())
+        .Branches { .. } => {
+            a.branches = .Some(all.clone())
+            // The first is the one that new work starts from.
+            if !a.is_own_base && !all.is_empty() { a.base.set(all[0].id) }
+        }
+        _ => ()
+    }
+}
+
+/// One about another folder says nothing any more.
+fn Agents.looked(mut a: Agents, folder: str, page: data.RepoPage) {
+    a.asked.retain({ one => one != .Repo { folder: folder.clone() } })
+    if folder == a.folder() { a.look = .Some(page) }
+}
+
+/// Whether T3 Code makes the project's worktrees with Clove, as the switch shows it.
+fn Agents.is_clove(a: Agents) -> bool { a.turns_clove ?? (if a.look is .Some(it) { it.layout is .Clove } else { false }) }
+/// Clove has to be there to turn it on. A command of the user's own and a file that can't be read stay as they are.
+fn Agents.can_clove(a: Agents) -> bool { if a.look is .Some(it) { it.layout is .Clove || (it.layout is .Plain && it.has_clove) } else { false } }
+/// Back to how it is in the project is no change.
+fn Agents.turn_clove(mut a: Agents) {
+    if !a.can_clove() { return }
+    a.turns_clove = if a.turns_clove is .Some(_) { .None } else { .Some(!a.is_clove()) }
+}
+/// What the user changed of it, while its switch can be seen.
+fn Agents.clove_command(a: Agents) -> Option<data.Command> {
+    if !a.on || !(a.runtime is .T3) || !a.worktrees || !a.can_clove() { return .None }
+    let on = a.turns_clove?
+    if a.look is .Some(it) && (it.layout is .Clove) == on { return .None }
+    .Some(.App(.Clove { folder: a.folder(), on }))
+}
+
+/// Why a list isn't there, or nothing.
+fn Agents.trouble(a: Agents, is_it: |data.Source| -> bool) -> str {
+    for bad in a.failed { if is_it(bad.0) { return bad.1.clone() } }
+    ""
+}
+
+/// Why it can't be saved as it is, or nothing.
+fn Agents.wrong(a: Agents) -> str {
+    if !a.on { return "" }
+    if a.place() is .None { return if a.runtime is .Rex { "Choose the repository its agents work in." } else { "Choose the project its agents work in." } }
+    if a.runtime is .Rex && (a.captain.is_wrong() || a.minion.is_wrong() || a.card.is_wrong()) { return NO_MODEL }
+    ""
+}
+
+const NO_MODEL: str = "A model has only letters, digits and . _ : / -, begins with a letter or digit, and is 80 long at most."
+
+/// As it was when nothing else is meant, since a missing one is false too.
+priv fn turned(was: Option<bool>, on: bool) -> Option<bool> { if (was ?? false) == on { was } else if on { .Some(true) } else { .None } }
+
+/// The base branch is `main` when the user left it empty.
+priv fn Agents.base_branch(a: Agents) -> str { if a.base.value.trim() == "" { "main" } else { a.base.value.trim().clone() } }
+
+/// What the sheet doesn't show stays as the board has it.
+fn Agents.t3(a: Agents, was: data.Board) -> Option<data.T3Workspace> {
+    if !a.on || !(a.runtime is .T3) { return .None }
+    let .Some(place) = a.project else { return .None }
+    let .Some(new) = place.in_t3(a.base_branch()) else { return .None }
+    let old = if was.t3 is .Some(kept) { kept.value.clone() } else { new.clone() }
+    .Some(data.T3Workspace {
+        auto_move_cards: a.moves, move_to_review_on_finish: turned(old.move_to_review_on_finish, a.to_review), project_folder: turned(old.project_folder, !a.worktrees), ..new
+    })
+}
+
+fn Agents.rex(a: Agents, was: data.Board, settings: data.Settings) -> Option<data.RexWorkspace> {
+    if !a.on || !(a.runtime is .Rex) { return .None }
+    let .Some(place) = a.repo else { return .None }
+    let .Some(new) = place.in_rex(a.base_branch(), a.clove) else { return .None }
+    for repo in settings.rex.value.local_repos { if repo.value.path == new.repo_path { new.repo_title = repo.value.title.clone() } }
+    let old = if was.rex is .Some(kept) { kept.value.clone() } else { new.clone() }
+    let is_same = old.repo_path == new.repo_path
+    if is_same { new.repo_title = old.repo_title.clone() }
+    // Never turned on while its switch is out of sight.
+    let had_yes: Option<bool> = if is_same { old.approve_clove_steps } else { .None }
+    let steps = if a.steps && !(a.worktrees && a.clove) { had_yes } else { turned(had_yes, a.steps) }
+    .Some(data.RexWorkspace {
+        auto_move_cards: a.moves, move_to_review_on_finish: turned(old.move_to_review_on_finish, a.to_review), project_folder: turned(old.project_folder, !a.worktrees)
+        approve_clove_steps: steps, auto_remove_clean_worktree: turned(old.auto_remove_clean_worktree, a.cleans)
+        session_name: old.session_name.clone(), models: a.rex_models(old.models), ..new
+    })
+}
+
+priv fn Agents.rex_models(a: Agents, was: Option<json.Kept<data.ByRole<data.RexChoice>>>) -> Option<json.Kept<data.ByRole<data.RexChoice>>> {
+    let all = was.clone() ?? json.keep(data.ByRole<data.RexChoice> {})
+    all.value.captain = a.captain.choice(all.value.captain)
+    all.value.minion = a.minion.choice(all.value.minion)
+    all.value.agent = a.card.choice(all.value.agent)
+    if was.is_none() && all.value == (data.ByRole<data.RexChoice> {}) { .None } else { .Some(all) }
+}
+
+priv fn InRex.choice(r: InRex, was: Option<json.Kept<data.RexChoice>>) -> Option<json.Kept<data.RexChoice>> {
+    let .Some(cli) = r.cli else { return .None }
+    let typed = r.model.value.trim().clone()
+    let new = data.RexChoice { cli, model: if typed == "" { .None } else { .Some(typed) } }
+    if was is .Some(kept) && kept.value == new { was.clone() } else { .Some(json.keep(new)) }
+}
+
+/// What makes the board so. Where to work comes first, as the rules read a model after it.
+fn Agents.edits(a: Agents, was: data.Board, settings: data.Settings) -> Vec<data.BoardEdit> {
+    let edits: Vec<data.BoardEdit> = []
+    let (t3, rex) = (a.t3(was), a.rex(was, settings))
+    let had_t3: Option<data.T3Workspace> = if was.t3 is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+    let had_rex: Option<data.RexWorkspace> = if was.rex is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+    if t3 != had_t3 { edits.push(.T3(t3)) }
+    if rex != had_rex { edits.push(.Rex(rex)) }
+    let had = if was.models is .Some(kept) { kept.value.clone() } else { data.ByRole<data.T3Model> {} }
+    if a.models != had { edits.push(.Models(if a.models == none_set() { .None } else { .Some(a.models.clone()) })) }
+    if a.settles != (was.auto_settle_on_done ?? true) { edits.push(.AutoSettleOnDone(a.settles)) }
+    edits
+}
+
+/// The board's agents work elsewhere now, by another hand. What the user changed here stays.
+fn Draft.follow_agents(mut d: Draft, now: data.Board, settings: data.Settings) {
+    let was = d.was.clone()
+    if now.t3 == was.t3 && now.rex == was.rex && now.models == was.models && now.auto_settle_on_done == was.auto_settle_on_done { return }
+    if !d.agents.edits(was, settings).is_empty() { return }
+    let new = Agents.of(now)
+    if !new.on { new.runtime = d.agents.runtime }
+    if new.folder() == d.agents.folder() {
+        new.branches = d.agents.branches.clone()
+        new.look = d.agents.look
+        new.turns_clove = d.agents.turns_clove
+    }
+    new.projects = d.agents.projects.clone()
+    new.all_models = d.agents.all_models.clone()
+    new.asked = d.agents.asked.clone()
+    new.failed = d.agents.failed.clone()
+    d.agents = move new
+    d.was.t3 = now.t3.clone()
+    d.was.rex = now.rex.clone()
+    d.was.models = now.models.clone()
+    d.was.auto_settle_on_done = now.auto_settle_on_done
+}
+
+/// Whether anybody works on the board, whom another runtime wouldn't reach.
+fn is_busy(page: data.BoardPage) -> bool {
+    let works = page.cards.any({ card => card.background || (if card.agent is .Some(status) { status.is_active() || status is .Waiting } else { false }) })
+    works || !page.starting.is_empty() || page.board.captain is .Some(_) || page.board.minion is .Some(_)
+}

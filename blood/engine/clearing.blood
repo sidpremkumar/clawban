@@ -1,0 +1,98 @@
+/// Clears copies of pasted pictures and attached files that never went out, because the app ended before it sent them. This deletes the user's files, so whenever
+/// anything is in doubt they stay.
+namespace engine
+
+/// What the mark is called once its copy is being cleared. No file of the user's in there has a dot in front.
+const CLEARING: str = ".clearing"
+/// As much as `store` reads of the boards.
+const MOST_NAMING: u64 = 1_073_741_824
+
+fn a_week_before(at: base.Moment) -> std.time.Timestamp { std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 } }
+
+/// Takes away each copy that has been marked [[UNSENT]] for a week, that nothing names and that is from after `since`. It runs beside the
+/// engine, which never waits for it: [[attached]] takes none that is as old. One that can't be removed stays, and nobody is told.
+pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool, since: Option<base.Moment> = .None) needs { Keeper, std.sys.Fs, files.Notes } {
+    if is_dry_run { return }
+    let .Ok(kept) = (try Keeper.folder(home, .Attachments)) else { return }
+    let .Ok(all) = (try kept.unlinked()) else { return }
+    let old: Vec<(str, str)> = []
+    // Listing one that only iCloud has would wait for it.
+    if !files.Notes.is_here(std.path.join(home, "attachments")) { return }
+    for entry in std.sys.Fs.list(std.path.join(home, "attachments")) ?? [] {
+        if is_name(entry.name) && unsent_in(all, entry.name, a_week_before(at), if since is .Some(t) { t.ms * 1_000_000 } else { std.i64.MIN }) is .Some(file) { old.push((entry.name.clone(), file)) }
+    }
+    if old.is_empty() { return }
+    let .Some(texts) = naming(home) else { return }
+    for (name, file) in old { if !texts.any({ text => text.contains(name) }) { let _ = (try clear(all, name, file, a_week_before(at))).is_ok() } }
+}
+
+/// What the copy in it is called, if all that lies in it is what the app puts there, the mark too, and all of it from after `since` and
+/// before `before`. That is
+/// one plain file: a pasted picture, or under a name that [[file_name]] gives. Empty when no copy is there any more.
+priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp, since: i64) -> Option<str> needs { std.sys.Fs, files.Notes } {
+    let path: str = all.path_of(name) catch { files.Failed { .. } => return .None }
+    if (all.is_away(name) ?? true) || !((std.sys.Fs.lstat(path) ?? return .None).kind is .Dir) { return .None }
+    // An engine that ended in the midst of `clear` left the mark under that name. With its own again, what is left goes as it would have, and
+    // a file that a draft names by now can be sent.
+    let _ = (try std.sys.Fs.rename(std.path.join(path, CLEARING), std.path.join(path, UNSENT))).is_ok()
+    let (is_marked, file): (bool, str) = (false, "")
+    let all_in: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) ?? return .None
+    for entry in all_in {
+        let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? return .None
+        if !(stat.kind is .File) || stat.modified.ns >= before.ns || stat.modified.ns <= since { return .None }
+        if entry.name == UNSENT { is_marked = true } else if !files.is_leftover(entry.name) {
+            if !file.is_empty() || entry.name != data.PICTURE_FILE && file_name(entry.name) != entry.name { return .None }
+            file = entry.name.clone()
+        }
+    }
+    if is_marked { .Some(file) } else { .None }
+}
+
+/// Between the look at a copy and this, its message may go out after all: the app makes the mark young again, and [[take]] removes it. So the
+/// mark is renamed first, in one step: whoever has it has the copy.
+priv fn clear(all: files.Folder, name: str, file: str, before: std.time.Timestamp) needs { std.sys.Fs } fails { files.Failed } {
+    let own: files.Folder = files.Folder.open(all.path_of(name)?)?.unlinked()?
+    let (mark, mine): (str, str) = (own.path_of(UNSENT)?, std.path.join(all.path_of(name)?, CLEARING))
+    if (try std.sys.Fs.rename(mark, mine)) is .Err(_) { return }
+    let .Ok(is) = (try std.sys.Fs.lstat(mine)) else { return }
+    if is.modified.ns >= before.ns {
+        let _ = (try std.sys.Fs.rename(mine, mark)).is_ok()
+        return
+    }
+    own.clear_leftovers()?
+    if !file.is_empty() { own.remove(file)? }
+    // The mark goes last, so that the next start goes on with what this one couldn't finish.
+    let _ = (try std.sys.Fs.remove(mine)).is_ok()
+    all.remove(name)?
+}
+
+/// All that could name a copy: the boards with the messages that wait to go out, and what the user wrote in the chats and didn't send.
+/// None when one of them can't be read whole.
+priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs, files.Notes } {
+    let .Ok(top) = (try Keeper.folder(home, .Data)) else { return .None }
+    let boards: str = read_whole(top, "workspace.json")?
+    if boards.is_empty() { return .None }
+    let out: Vec<str> = [boards]
+    // As `recover` keeps it. `Folder.open` would make one that is missing.
+    let path: str = std.path.join(home, "recovery")
+    if top.is_away("recovery") ?? true { return .None }
+    let is_there: bool = try { std.sys.Fs.lstat(path)?; true } catch { e => if e.kind is .NotFound { false } else { return .None } }
+    if is_there {
+        let work: files.Folder = files.Folder.open(path) catch { files.Failed { .. } => return .None }
+        let plain: files.Folder = work.unlinked() catch { files.Failed { .. } => return .None }
+        out.push(read_whole(plain, "work.json")?)
+        // What couldn't be read when the app opened was put aside under such a name, or only iCloud has it: nobody knows what it names.
+        let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return .None }
+        if all.any({ e => e.name.contains("work-broken") }) { return .None }
+    }
+    .Some(out)
+}
+
+/// Empty when there is no such file, and none when it isn't whole or only iCloud has it.
+priv fn read_whole(folder: files.Folder, name: str) -> Option<str> needs { std.sys.Fs, files.Notes } {
+    let found: Option<Vec<u8>> = folder.load_here(name, MOST_NAMING) catch { files.Failed { .. } => return .None }
+    let .Some(bytes) = found else { return .Some("") }
+    // A mark in place of a damaged byte could stand in the very name that is looked for.
+    let text: str = std.text.from_utf8(bytes) ?? return .None
+    if (try std.json.Value.parse(text)) is .Ok(_) { .Some(text) } else { .None }
+}

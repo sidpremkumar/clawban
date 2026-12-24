@@ -1,0 +1,194 @@
+/// The message board, read and written to without a window. What AppKit's box would tell is told here.
+namespace screens.inbox
+
+fn message(n: u64, from: str, to: Option<str>, about: Option<u64> = .None) -> data.CrewMessage {
+    data.CrewMessage { created_at: ago(2), from: from.clone(), id: id(1000 + n), mission_id: if about is .Some(at) { .Some(id(at)) } else { .None }, text: "Words $n", to: to.clone() }
+}
+fn coordinator(settled: bool = false) -> json.Kept<data.Coordinator> { json.keep(data.Coordinator { settled: .Some(settled), started_at: ago(5), thread_id: base.TextId { text: "t-9" } }) }
+fn mission(n: u64, title: str, mate: Option<json.Kept<data.Coordinator>>, phase: data.Phase = .Build) -> data.MissionRow {
+    data.MissionRow { done: 0, mission: data.Mission { goal: "Light", id: id(n), mate: mate.clone(), phase, title: title.clone() } }
+}
+
+fn Rig.crew(mut r: Rig, crew: Vec<data.CrewMessage>, missions: Vec<data.MissionRow> = []) {
+    r.a.s.take_missions(id(1), data.MissionsPage { crew: crew.clone(), missions: missions.clone() })
+    r.settle()
+}
+fn Rig.captain(mut r: Rig, n: u64) { r.takes(.Board(data.BoardPage { board: data.Board { captain: .Some(coordinator()), created_at: ago(99), id: id(n), name: "Harbour", sort_order: json.Order { value: 1.0 } } })) }
+
+/// The second page, of a board with a captain and one mission whose mate is there.
+fn on_board(crew: Vec<data.CrewMessage>) -> Rig needs { std.test.Asserts } {
+    let r = rig([])
+    r.captain(1)
+    r.crew(crew, [mission(20, "Light the pier", .Some(coordinator())), mission(21, "Paint", .Some(coordinator(true))), mission(22, "Dredge", .Some(coordinator()), .Done), mission(23, "Rope", .None)])
+    r.a.s.dress(r.a.t)
+    r.press(if crew.is_empty() { "Message board" } else { "Message board · ${crew.len()}" })
+    r
+}
+fn Rig.does(mut r: Rig, move what: CrewIn) {
+    r.a.s.on(.Crew { what: move what }, mut ui.Cmds.new<In>())
+    r.settle()
+}
+fn Rig.writes(mut r: Rig, text: str) { r.does(.Typed { heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
+fn Rig.box(r: Rig) -> str { r.a.s.crew.draft.text.clone() }
+fn tells(seat: data.Seat, text: str) -> Vec<(data.Command, bool)> { [(.Crew(.Tell { board: id(1), seat, card: .None, text: text.clone(), notes: [] }), false)] }
+
+test "the message board shows who told whom, about which mission, and says when there is nothing" {
+    let r = on_board([])
+    assert r.says().contains("Nothing on the message board yet.") && !r.says().contains("Inbox zero")
+    r.crew([message(1, "mission mate: Light the pier", .Some("board captain"), .Some(20)), message(2, "board captain", .None), message(3, "user", .Some("mission mate: Old"), .Some(99))], [mission(20, "Light the pier", .None)])
+    assert r.in_order(["mission mate to board captain, about Light the pier, 2h", "Words 1", "board captain to everyone, 2h", "Words 2", "user to mission mate: Old, 2h", "Words 3"])
+    // The page of another board does nothing.
+    r.a.s.take_missions(id(2), data.MissionsPage {})
+    assert r.a.s.crew.messages.len() == 3
+    r.press("Needs you")
+    assert r.says().contains("Inbox zero") && !r.says().contains("Words 1")
+}
+
+test "a long message board shows its newest, earlier ones on request, and stays where the user reads" {
+    let r = on_board([message(n, "user", .None) for n in 1..201])
+    let first: fn(Rig) -> str = { r => if r.a.s.crew.at_line(r.a.s.crew.scroll.first()) is .Some(it) { it.text } else { "" } }
+    assert r.says().contains("Words 200") && !r.says().contains("Words 121\n") && r.a.s.crew.scroll.at_end()
+    // At the end a new one comes into sight.
+    r.crew([message(n, "user", .None) for n in 1..202])
+    assert r.says().contains("Words 201") && r.a.s.crew.hidden() == 121
+    r.a.s.crew.scroll.to(0.0)
+    r.settle()
+    r.press("Show earlier messages (121 hidden)")
+    assert r.a.s.crew.hidden() == 41 && first(r) == "Words 122"
+    r.crew([message(n, "user", .None) for n in 1..210])
+    assert r.a.s.crew.hidden() == 41 && first(r) == "Words 122" && !r.says().contains("Words 209")
+    r.a.s.crew.scroll.to(0.0)
+    r.settle()
+    r.press("Show earlier messages (41 hidden)")
+    assert r.a.s.crew.hidden() == 0 && !r.says().contains("Show earlier")
+}
+
+test "a message goes once to the captain or to a mission's mate, and only to one who is there" {
+    let r = on_board([])
+    assert r.a.s.crew.hint == "Write to the board's captain…"
+    r.writes("  ")
+    r.does(.Typed { heard: .Return })
+    r.does(.Send)
+    assert r.sent().is_empty()
+    r.writes("Which lamp?")
+    // ⌘Return sends too.
+    r.does(.Typed { heard: .Submit })
+    r.does(.Typed { heard: .Return })
+    r.press("Send")
+    assert r.sent() == tells(.Captain, "Which lamp?") && r.box() == "Which lamp?"
+    assert !r.a.s.went(1, .Done) && r.box() == ""
+    r.crew([message(1, "user", .Some("board captain"))], [mission(20, "Light the pier", .Some(coordinator()))])
+    r.press("To")
+    assert r.says().contains("Mission: Light the pier") && !r.says().contains("Mission: Paint") && !r.says().contains("Mission: Dredge") && !r.says().contains("Mission: Rope")
+    r.press("Mission: Light the pier")
+    assert r.a.s.crew.hint == "Write to the mate of \"Light the pier\"…"
+    r.writes("Use the tall one")
+    // The mate goes: its words go to nobody else, until the user picks somebody.
+    r.crew([], [])
+    assert r.a.s.crew.hint == "Pick who it is for"
+    r.does(.Send)
+    assert r.sent().is_empty()
+    r.crew([], [mission(20, "Light the pier", .Some(coordinator()))])
+    r.press("Send")
+    assert r.sent() == tells(.MissionMate(id(20)), "Use the tall one")
+    // Who is picked is who the menu showed, whoever came in between.
+    assert !r.a.s.went(2, .Done)
+    r.crew([], [mission(20, "Light the pier", .Some(coordinator()))])
+    r.press("To")
+    r.crew([], [mission(24, "Dig", .Some(coordinator())), mission(20, "Light the pier", .Some(coordinator()))])
+    r.press("Mission: Light the pier")
+    assert r.a.s.crew.hint == "Write to the mate of \"Light the pier\"…"
+    // Without anybody there is no one to pick.
+    r.a.s.show(.Some(id(2)))
+    r.settle()
+    assert r.a.s.crew.hint == "No one to write to" && !r.says().contains("To, ")
+}
+
+test "a message that couldn't be sent stays in the box, and so does what is typed after it or on another board" {
+    let r = on_board([])
+    r.writes("One\nTwo")
+    r.press("Send")
+    assert r.sent().len() == 1 && r.a.s.went(1, .Refused(data.Refused { why: "Not now." }))
+    r.settle()
+    assert r.says().contains("Not now.") && r.box() == "One\nTwo" && r.a.s.sent.unsent().len() == 1
+    r.a.s.show(.Some(id(2)))
+    r.captain(2)
+    assert r.box() == ""
+    r.writes("For the other board")
+    r.a.s.show(.Some(id(1)))
+    r.captain(1)
+    r.crew([], [])
+    assert r.box() == "One\nTwo"
+    r.press("Send")
+    r.writes("One\nTwo\nThree")
+    assert r.sent().len() == 1 && !r.a.s.went(2, .Done) && r.box() == "One\nTwo\nThree"
+    // The app opens again: the words are there for whom they were.
+    let again = rig([])
+    again.a.s.show(.None)
+    again.a.s.sent.bring_back(r.a.s.sent.unsent())
+    again.a.s.show(.Some(id(2)))
+    again.captain(2)
+    assert again.box() == "For the other board" && again.a.s.crew.hint == "" && again.a.s.can_write()
+    again.a.s.show(.Some(id(1)))
+    assert again.box() == "One\nTwo\nThree"
+}
+
+test "Tab reaches the message board, and its box and menu can be left by the keyboard" {
+    let r = on_board([message(1, "user", .None)])
+    r.writes("Hello")
+    let seen: Vec<str> = []
+    for _ in 0..12 { r.key(.Tab); seen.push(r.w.a11y.speak(r.w.focused())) }
+    for name in ["Message board", "To", "Send"] { assert seen.view_of().any({ one => one.starts_with(name) }) }
+    let cmds = ui.Cmds.new<In>()
+    r.a.s.on(.Crew { what: .Typed { heard: .Escape } }, mut cmds)
+    assert hands.focuses(mut cmds) == [r.a.s.at.child("foot").child("page").child("tools").child("whom").child("to").child("press")]
+    // That is the menu's button, as it stands in the page.
+    assert r.w.a11y.speak(r.a.s.at.child("foot").child("page").child("tools").child("whom").child("to").child("press")).starts_with("To")
+    r.press("To")
+    r.key(.Escape)
+    assert r.a.s.layers.open.is_empty()
+}
+
+test "the message board stays in its page, however narrow that is and large the text is" {
+    for (wide, text) in [(760.0f32, 1.0f32), (375.0, 1.0), (375.0, 1.8), (320.0, 1.8), (320.0, 2.4)] {
+        let r = on_board([message(n, "mission mate: Light the pier", .Some("board captain"), .Some(20)) for n in 1..2001])
+        r.a.tab = wide
+        r.a.tray = wide
+        r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+        r.w.input_with(mut r.a, .Resize { width: 2.0 * wide, height: 900.0 }, draw_shown, hear)
+        r.settle()
+        r.a.s.crew.scroll.to(0.0)
+        r.settle()
+        r.is_inside(wide)
+        for name in ["Needs you", "Message board · 2000", "Show earlier messages", "Send"] { std.test.assert_eq("$name at $wide, $text", r.says().contains(hands.spoken(name)), true) }
+        // Its words go over several lines before any of them is cut.
+        let more = r.w.rect_of(r.a.s.at.child("messages").child("rows").child("strip").child("head").child("line").child("earlier").child("more").child("press"))
+        assert more is .Some(at) && (text < 2.0 || at.h > r.a.t.control() * 1.5)
+        // The menu and Send, under each other or beside each other.
+        r.writes("Light it")
+        assert r.w.a11y.speak(r.a.s.at.child("foot").child("page").child("tools").child("whom").child("to").child("press")).starts_with("To")
+        r.press("Send")
+        assert r.sent().len() == 1
+    }
+}
+
+test "words on the message board are selected and copied as they were written, one message at a time" {
+    let (first, second) = (message(1, "user", .None), message(2, "board captain", .None))
+    first.text = "Light *both*\nlamps"
+    let r = on_board([first.clone(), second.clone()])
+    let words: fn(Rig, data.CrewMessage) -> ui.Rect = { r, one => hands.rect(r.w, r.a.s.at.child("messages").child("rows").child("strip").child(message_key(one)).child("line").child("well").child("text")) }
+    let (at, other) = (words(r, first), words(r, second))
+    assert at.h > other.h && other.h > 0.0
+    r.drags((at.x + 1.0, at.y + 3.0), (at.x + at.w - 1.0, at.y + at.h - 3.0))
+    r.command('c')
+    assert r.copied() == ["Light *both*\nlamps"]
+    r.drags((other.x + 1.0, other.y + 3.0), (other.x + other.w - 1.0, other.y + 3.0))
+    r.command('c')
+    assert r.copied() == ["Words 2"]
+    // New messages leave it, and another page has none.
+    r.crew([first, second, message(3, "user", .None)])
+    r.command('c')
+    assert r.copied() == ["Words 2"]
+    r.press("Needs you")
+    assert r.a.s.chosen.of == 0 && r.a.s.told.is_empty()
+}

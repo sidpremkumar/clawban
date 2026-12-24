@@ -1,0 +1,215 @@
+/// Counts how often an agent or its checks failed. After the third time nothing steers the agent by itself until the checks pass,
+/// its work merges or the user writes to it, and the user hears of it in the inbox. The same failure seen again counts once.
+namespace rules
+
+const FAILURES: u32 = 3
+const SEEN_ATTEMPTS: u64 = 24
+const PAUSED: str = "Loop paused: "
+
+/// One failure. `attempt` names the run, or the commit whose checks failed.
+priv struct Failure { attempt: str, text: str, usual: data.LoopKind, summary: str }
+
+/// The words of a failure that trying again can't mend.
+const NO_LOGIN: [str; 7] = ["gh auth", "token expired", "expired token", "authentication failed", "not logged into any github hosts", "bad credentials", "unauthorized"]
+const NO_PROGRAM: [str; 4] = ["command not found", "no such file", "executable not found", "not recognized as an internal or external command"]
+const NO_OPTION: [str; 6] = ["unknown flag", "invalid option", "unknown option", "unrecognized option", "unrecognized arguments", "unexpected argument"]
+
+priv fn loop_kind(text: str, usual: data.LoopKind) -> data.LoopKind {
+    let lower: str = std.text.lower(text)
+    let has_401: bool = false
+    let bytes: [u8] = lower
+    for at in 0..bytes.len() { if has_at(bytes, at, "401") && (at == 0 || !in_token(bytes[at - 1])) && ends_token(bytes, at + 3) { has_401 = true } }
+    if has_401 { return .AuthExpired }
+    for says in NO_LOGIN { if lower.contains(says) { return .AuthExpired } }
+    for says in NO_PROGRAM { if lower.contains(says) { return .MissingExe } }
+    for says in NO_OPTION { if lower.contains(says) { return .BadArgs } }
+    usual
+}
+
+/// Its name in the file and for agents.
+priv fn loop_name(kind: data.LoopKind) -> str {
+    match kind { .CiLoop => "ci_loop", .SteerLoop => "steer_loop", .AuthExpired => "auth_expired", .MissingExe => "missing_exe", .BadArgs => "bad_args" }
+}
+
+/// Counts the run of an agent that failed.
+priv fn count_run(mut agent: data.Agent, card: data.Card, mut board: data.Board, at: base.Moment) {
+    if agent.status != .Failed || (agent.settled ?? false) { return }
+    let when: Option<base.Moment> = if agent.failed_at.is_some() { agent.failed_at } else { agent.updated_at }
+    let run: str = if when is .Some(moment) { "${moment.ms / 1000}" } else { "unknown" }
+    let text: str = if agent.failure is .Some(why) { why.clone() } else { data.NO_DETAILS.clone() }
+    let summary: str = failure_words(agent.failure) ?? text.clone()
+    count(mut agent, card, mut board, Failure { attempt: "agent:${agent.thread_id.text}|$run", text, usual: .SteerLoop, summary }, at)
+}
+
+/// What a pull request's checks mean for the agent that opened it. `known` is what GitHub said of the others.
+priv fn after_checks(mut agent: data.Agent, card: data.Card, mut board: data.Board, pull: data.Pull, known: [data.Pull], at: base.Moment) {
+    let of_checks: bool = if agent.loop_guard is .Some(guard) { guard.value.kind == .CiLoop } else { false }
+    if pull.state == .Merged && of_checks { forgive(mut agent, mut board, "PR #${pull.number} merged", at); return }
+    if pull.state != .Open { return }
+    if pull.checks == .Passing {
+        for other in agent.pull_requests {
+            let key: str = data.pull_key(other.value.url)
+            if key != data.pull_key(pull.url) && known.any({ p => data.pull_key(p.url) == key && p.state == .Open && p.checks == .Failing }) { return }
+        }
+        forgive(mut agent, mut board, "PR #${pull.number} checks passing", at)
+    } else if pull.checks == .Failing {
+        let commit: str = pull.head ?? ""
+        let head: str = if !commit.is_empty() { commit.clone() } else if pull.branch is .Some(branch) && !branch.is_empty() { branch.clone() } else { "pr-${pull.number}" }
+        let short: str = if commit.is_empty() { "" } else { " (${first_chars(commit, 7)})" }
+        count(mut agent, card, mut board, Failure {
+            attempt: "pr:${pull.url}|$head", text: "PR #${pull.number} CI checks failing: ${pull.title}", usual: .CiLoop
+            summary: "PR #${pull.number} checks failing$short"
+        }, at)
+    }
+}
+
+/// Forgets the failures, and closes the inbox item about them.
+priv fn forgive(mut agent: data.Agent, mut board: data.Board, why: str, at: base.Moment) {
+    let .Some(guard) = agent.loop_guard.clone() else { return }
+    agent.loop_guard = .None
+    let open: Option<u64> = board.inbox.find_index { item => guard.value.inbox_item_id == .Some(item.value.id.clone()) && item.value.resolved_at.is_none() }
+    if open is .Some(i) { settle(mut board, i, why, at) }
+}
+
+priv fn count(mut agent: data.Agent, card: data.Card, mut board: data.Board, failure: Failure, at: base.Moment) {
+    // Nothing steers a hands-off card, so nothing has to stop.
+    if card.hands_off ?? false { return }
+    let kind: data.LoopKind = loop_kind(failure.text, failure.usual)
+    let mark: str = signature(failure.text, kind)
+    let key: str = "${std.text.lower(failure.attempt.trim())}|$mark"
+    let guard: data.LoopGuard = if agent.loop_guard is .Some(old) { old.value.clone() } else { data.LoopGuard { bounce_count: 0, kind } }
+    if guard.seen_attempt_keys.contains(key) { return }
+    guard.seen_attempt_keys.push(key)
+    while guard.seen_attempt_keys.len() > SEEN_ATTEMPTS { let _ = guard.seen_attempt_keys.try_remove(0) }
+    guard.bounce_count += 1
+    guard.last_failure_signature = .Some(mark)
+    // Once it is known that something on the Mac has to change, only another such thing says more.
+    if kind.is_of_the_mac() || !guard.kind.is_of_the_mac() { guard.kind = kind }
+    let summary: str = one_line(failure.summary)
+    if !summary.is_empty() { guard.summary = .Some(cap(summary, 180)) }
+    if guard.paused_at.is_none() && guard.bounce_count >= FAILURES { guard.paused_at = .Some(at) }
+    put(mut agent.loop_guard, .Some(guard.clone()))
+    if guard.paused_at.is_none() { return }
+    guard.inbox_item_id = .Some(tell_of_loop(agent, guard, card, mut board, at))
+    put(mut agent.loop_guard, .Some(guard))
+}
+
+/// The open inbox item about the card's loop, a new one when there is none.
+priv fn tell_of_loop(agent: data.Agent, guard: data.LoopGuard, card: data.Card, mut board: data.Board, at: base.Moment) -> base.TextId<base.of.InboxItem> {
+    for item in board.inbox { if item.value.resolved_at.is_none() && guard.inbox_item_id == .Some(item.value.id.clone()) { return item.value.id.clone() } }
+    for item in board.inbox {
+        if item.value.resolved_at.is_none() && item.value.kind == .Action && card_of(item.value) == .Some(card.id) && item.value.summary.starts_with(PAUSED) { return item.value.id.clone() }
+    }
+    let name: str = if card.linear is .Some(link) { link.value.identifier.clone() } else { card.title.clone() }
+    let detail: str = "Automated steering and nudges are paused for [Open in Clawban](clawban://card/${card.id.text()}) after **${guard.bounce_count}** distinct failed attempts (`${loop_name(guard.kind)}`)."
+    if guard.summary is .Some(last) { detail.push("\n\nLatest failure: $last") }
+    detail.push("\n\nOpen the card to fix the blocker and click **Reset Loop & Resume** (or send with `reset_loop: true`).")
+    // From the card and the moment, as a command that sees many pull requests may need more new ids than it was given.
+    let id: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: "loop-${first_chars(card.id.text(), 8)}-${at.ms / 1000}" }
+    // Reviewed, so that it doesn't wait for the captain.
+    board.inbox.push(json.keep(data.InboxItem {
+        card_id: .Some(card.id), created_at: at, detail, id: id.clone(), kind: .Action, reviewed_at: .Some(at)
+        summary: base.noted("$PAUSED$name — ${paused_words(agent)}", SUMMARY_LIMIT)
+    }))
+    id
+}
+
+/// An error without what changes from one time to the next (times, ids, commits, durations and spacing), so that the same one
+/// always reads the same.
+priv fn signature(text: str, kind: data.LoopKind) -> str {
+    let lower: str = std.text.lower(text.trim())
+    let bytes: [u8] = lower
+    let out: str = ""
+    let (from, at): (u64, u64) = (0, 0)
+    let in_word: bool = false
+    while at < bytes.len() {
+        let (len, mark): (u64, str) = changing(bytes, at, in_word)
+        if len == 0 {
+            in_word = in_token(bytes[at])
+            at += 1
+            continue
+        }
+        out.push(lower[from..at])
+        out.push(mark)
+        at += len
+        from = at
+        in_word = true
+    }
+    out.push(lower[from..])
+    let flat: str = first_chars(one_line(out), 160).trim()
+    if flat.is_empty() { loop_name(kind) } else { flat }
+}
+
+/// The length of what changes at `at` and what stands for it, or 0.
+priv fn changing(text: [u8], at: u64, in_word: bool) -> (u64, str) {
+    let time: u64 = time_len(text, at)
+    if time > 0 { return (time, "<ts>") }
+    if in_word { return (0, "") }
+    if fits(text, at, "hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh") && ends_token(text, at + 36) { return (36, "<uuid>") }
+    let (end, is_hex): (u64, bool) = (at, true)
+    while end < text.len() && in_token(text[end]) {
+        if !std.text.is_ascii_hexdigit(text[end]) { is_hex = false }
+        end += 1
+    }
+    if is_hex && end - at >= 7 && end - at <= 40 { return (end - at, "<sha>") }
+    let span: u64 = span_len(text, at)
+    if span > 0 && ends_token(text, at + span) { (span, "<dur>") } else { (0, "") }
+}
+
+priv fn in_token(b: u8) -> bool { b == '_' || is_word(b.to_u32()) }
+priv fn ends_token(text: [u8], at: u64) -> bool { at >= text.len() || !in_token(text[at]) }
+priv fn has_at(text: [u8], at: u64, word: str) -> bool {
+    let wanted: [u8] = word
+    if at + wanted.len() > text.len() { return false }
+    for i in 0..wanted.len() { if text[at + i] != wanted[i] { return false } }
+    true
+}
+
+/// Whether the text at `at` has this shape: `0` is a digit, `h` a hexadecimal one, `t` a t or a space, anything else itself.
+priv fn fits(text: [u8], at: u64, shape: str) -> bool {
+    let wanted: [u8] = shape
+    if at + wanted.len() > text.len() { return false }
+    for i in 0..wanted.len() {
+        let b: u8 = text[at + i]
+        let is_so: bool = match wanted[i] { '0' => std.text.is_ascii_digit(b), 'h' => std.text.is_ascii_hexdigit(b), 't' => b == 't' || b == ' ', _ => b == wanted[i] }
+        if !is_so { return false }
+    }
+    true
+}
+
+priv fn digits(text: [u8], from: u64) -> u64 {
+    let end: u64 = from
+    while end < text.len() && std.text.is_ascii_digit(text[end]) { end += 1 }
+    end - from
+}
+
+/// "2026-12-20t18:10:01.5z", also with a zone in digits.
+priv fn time_len(text: [u8], at: u64) -> u64 {
+    if !fits(text, at, "0000-00-00t00:00:00") { return 0 }
+    let end: u64 = at + 19
+    if has_at(text, end, ".") {
+        let part: u64 = digits(text, end + 1)
+        if part > 0 { end += part + 1 }
+    }
+    let has_zone: bool = has_at(text, end, "+") || has_at(text, end, "-")
+    if has_at(text, end, "z") { end += 1 } else if has_zone && fits(text, end + 1, "00:00") { end += 6 } else if has_zone && fits(text, end + 1, "0000") { end += 5 }
+    end - at
+}
+
+/// "4m12s", "12.4s", "350ms", "3h".
+priv fn span_len(text: [u8], at: u64) -> u64 {
+    let whole: u64 = digits(text, at)
+    if whole == 0 { return 0 }
+    let end: u64 = at + whole
+    if has_at(text, end, ".") {
+        let part: u64 = digits(text, end + 1)
+        if part == 0 { return 0 }
+        end += part + 1
+    }
+    if has_at(text, end, "ms") { return end + 2 - at }
+    if has_at(text, end, "m") {
+        let seconds: u64 = digits(text, end + 1)
+        return if seconds > 0 && has_at(text, end + 1 + seconds, "s") { end + 2 + seconds - at } else { end + 1 - at }
+    }
+    if has_at(text, end, "s") || has_at(text, end, "h") { end + 1 - at } else { 0 }
+}

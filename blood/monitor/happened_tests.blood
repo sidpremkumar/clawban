@@ -1,0 +1,170 @@
+/// What happened, from made-up looks: how it stood at first is no news, and nothing is said twice.
+namespace monitor
+
+priv fn name(what: data.Happening) -> str {
+    match what {
+        .Asks => "asks", .Answered { text } => "answered ${text ?? "?"}", .Finished => "finished", .Stopped => "stopped", .Failed => "failed"
+        .PullWasThere { pull } => "found $pull", .PullOpened { pull } => "opened $pull", .PullMerged { pull } => "merged $pull", .PullReady { pull, .. } => "ready $pull", .ChecksFail { pull, .. } => "red $pull"
+        .PullChanged { change, .. } => match change {
+            .Approved => "approved", .ChangesRequested => "sent back", .Queued => "queued", .Closed => "closed", .ReadyToMerge => "can go in"
+        }
+        .UserWrote { .. } => "wrote"
+    }
+}
+
+priv fn names(all: Vec<data.Happening>) -> str { std.text.join([name(what) for what in all], ", ") }
+
+priv fn fails_at(second: i64) -> data.Agent { data.Agent { failed_at: .Some(at(second)), failure: .Some("Out of seeds."), ..an_agent("t-1", .Failed) } }
+
+test "what happens to an agent is told once, a finish at the end of its run and its pull request after the watch" {
+    let runs: data.Agent = an_agent("t-1", .Running)
+    let asks: data.Agent = data.Agent { last_message: .Some("Which bed?"), pending_request_count: 1, status: .Waiting, ..runs.clone() }
+    let asks_more: data.Agent = data.Agent { last_message: .Some("Which seeds?"), ..asks.clone() }
+    let done: data.Agent = data.Agent { last_message: .Some("Sown."), status: .Completed, ..runs.clone() }
+    let opened: data.Agent = with_pull(done, 7, .Open)
+    let watches_it: data.Agent = data.Agent { background_work: .Some("Watching PR #7"), ..opened.clone() }
+    let pane: data.Agent = in_rex(data.Agent { updated_at: .Some(at(5)), ..asks.clone() })
+    let cases: Vec<(str, Vec<(data.Agent, str)>)> = [
+        ("a second question is news, and the first again isn't", [(runs.clone(), ""), (asks.clone(), "asks"), (runs.clone(), "answered ?"), (asks.clone(), ""), (runs.clone(), ""), (asks_more, "asks")])
+        ("the end of a watch isn't one of a run", [(runs.clone(), ""), (watches_it.clone(), "finished"), (opened.clone(), "opened u/7"), (watches_it, ""), (opened, "")])
+        ("T3 waits with it for its checks", [(data.Agent { status: .Waiting, ..runs.clone() }, ""), (done.clone(), "finished"), (runs.clone(), ""), (done.clone(), "")])
+        ("a merge", [(with_pull(runs, 7, .Open), "opened u/7"), (with_pull(runs, 7, .Merged), "merged u/7"), (with_pull(runs, 7, .Open), ""), (with_pull(runs, 7, .Merged), "")])
+        ("it was stopped", [(data.Agent { status: .Interrupted, ..runs.clone() }, "stopped"), (data.Agent { status: .Cancelled, ..runs.clone() }, "")])
+        ("each failure", [(an_agent("t-1", .Failed), "failed"), (an_agent("t-1", .Failed), ""), (runs.clone(), ""), (an_agent("t-1", .Failed), "failed")])
+        ("one failure after another between two looks", [(fails_at(1), "failed"), (fails_at(1), ""), (fails_at(2), "failed"), (fails_at(2), "")])
+        ("a question that ends in a failure wasn't answered", [(asks.clone(), "asks"), (an_agent("t-1", .Failed), "failed")]), ("nor when its thread is gone", [(asks.clone(), "asks"), (an_agent("t-1", .Missing), "stopped")])
+        ("one that still asks isn't finished", [(data.Agent { status: .Completed, ..asks.clone() }, "asks"), (done.clone(), "answered ?")])
+        ("Rex asks the same words again", [(pane.clone(), "asks"), (in_rex(runs), "answered ?"), (data.Agent { updated_at: .Some(at(9)), ..pane.clone() }, "asks")])
+    ]
+    for (why, looks) in cases {
+        let told: Told = Told { thread: "t-1" }
+        let old: data.Agent = if why.starts_with("Rex") { in_rex(runs) } else { runs.clone() }
+        for (now, want) in looks {
+            std.test.assert_eq(why, names(told.compare(old, now)), want)
+            old = now.clone()
+        }
+    }
+}
+
+test "a thread that is gone is no news, and a pane that is gone was stopped unless it had ended" {
+    let (runs, done): (data.Agent, data.Agent) = (an_agent("t-1", .Running), an_agent("t-1", .Completed))
+    let missing: Option<data.Agent> = .Some(an_agent("t-1", .Missing))
+    let settled: data.Agent = in_rex(data.Agent { settled: .Some(true), ..runs.clone() })
+    for (old, seen, want) in [
+        (runs.clone(), Option<data.Agent>.None, ""), (runs.clone(), missing.clone(), ""), (in_rex(runs), .None, "stopped"), (in_rex(runs), missing, "stopped")
+        (in_rex(done), .None, ""), (settled, .Some(in_rex(done)), "")
+    ] {
+        let told: Told = Told { thread: "t-1" }
+        assert (if news_of(old, seen) is .Some(now) { names(told.compare(old, now)) } else { "" }) == want
+    }
+}
+
+test "what a read of a pull request says is new, and what its agent sees by itself" {
+    let mine: data.Agent = with_pull(an_agent("t-1", .Completed), 7, .Open)
+    let watches_it: data.Agent = data.Agent { background_work: .Some("Watching PR #7"), ..mine.clone() }
+    let another: data.Agent = data.Agent { background_work: .Some("Watching PR #71"), ..mine.clone() }
+    let green: data.Pull = a_pull(7, .Open, .Passing).pull
+    let red: data.Pull = data.Pull { checks: .Failing, ..green.clone() }
+    let approved: data.Pull = data.Pull { review: .Approved, ..green.clone() }
+    let clear: data.Pull = data.Pull { conflicts: .Some(false), ..approved.clone() }
+    let sent_back: data.Pull = data.Pull { review: .ChangesRequested, ..green.clone() }
+    assert is_ready(green) && ![red.clone(), approved.clone(), sent_back.clone(), data.Pull { draft: true, ..green.clone() }, data.Pull { checks: .Unknown, ..green.clone() }].any({ pull => is_ready(pull) })
+    let (merged, closed): (data.Pull, data.Pull) = (a_pull(7, .Merged, .Passing).pull, a_pull(7, .Closed, .Failing).pull)
+    // What was read before, what now, whether it was there at the start, whose it is, and what is said.
+    let cases: Vec<(Option<data.Pull>, data.Pull, bool, data.Agent, str)> = [
+        (.None, merged.clone(), false, mine.clone(), ""), (.Some(green.clone()), merged.clone(), false, in_rex(watches_it), "merged u/7"), (.Some(green.clone()), merged.clone(), false, mine.clone(), ""), (.Some(merged.clone()), merged.clone(), false, mine.clone(), "")
+        // Its card has it as merged.
+        (.Some(green.clone()), merged, false, in_rex(with_pull(an_agent("t-1", .Completed), 7, .Merged)), "")
+        (.Some(green.clone()), red.clone(), false, watches_it.clone(), "red u/7"), (.Some(red.clone()), red.clone(), false, mine.clone(), ""), (.None, red.clone(), false, mine.clone(), "red u/7"), (.None, red.clone(), true, mine.clone(), "")
+        (.Some(green.clone()), approved.clone(), false, mine.clone(), "approved"), (.Some(green.clone()), clear.clone(), false, mine.clone(), "can go in"), (.Some(approved.clone()), clear.clone(), false, mine.clone(), "can go in")
+        (.Some(green.clone()), data.Pull { checks: .Unknown, ..clear.clone() }, false, mine.clone(), "approved"), (.Some(data.Pull { checks: .Unknown, ..clear.clone() }), clear.clone(), false, mine.clone(), "can go in")
+        (.Some(green.clone()), sent_back.clone(), false, mine.clone(), "sent back"), (.Some(green.clone()), sent_back.clone(), false, another, "sent back"), (.Some(green.clone()), sent_back, false, watches_it.clone(), "")
+        (.Some(green.clone()), closed, false, mine.clone(), "closed"), (.Some(clear.clone()), data.Pull { queued: true, ..clear }, false, mine, "queued"), (.Some(green), approved, false, an_agent("t-2", .Completed), "")
+    ]
+    for (old, now, is_old, agent, want) in cases { std.test.assert_eq("${now.number}", names(pull_news(old, now, is_old, agent)), want) }
+}
+
+/// What was said to have happened by now, on any card.
+priv fn told_by(night: Night) -> str {
+    let out: Vec<str> = []
+    for ask in night.asks {
+        if ask.command is .Noticed(.Agent { happened, .. }) { for what in happened { out.push(name(what)) } }
+        if ask.command is .Noticed(.Pulls { happened, .. }) { for one in happened { out.push(name(one.what)) } }
+    }
+    std.text.join(out, ", ")
+}
+
+test "how things stood when the watching began is no news, and a look that was thrown away loses none" {
+    let runs: data.Agent = data.Agent { pending_request_count: 1, ..an_agent("t-1", .Waiting) }
+    let done: data.Agent = an_agent("t-1", .Completed)
+    let h: ByHand = by_hand(Watcher.new(true, [.T3]), boards([an_agent("t-1", .Running)]), outside.Known { agents: [runs.clone()] })
+    let _ = h.known.said.put("t-1", .Nothing)
+    provide { std.sys.Clock.Test } { let _ = h.round(boards([an_agent("t-1", .Running)]), 100)? }
+    assert told_by(h.night) == ""
+    // It was answered, but the card changed while its agent was looked at.
+    h.known.agents = [done.clone()]
+    let _ = h.known.said.put("t-1", .Last { said: data.Said { id: "turn-item:message:async-answer%3Ar-1", is_answer: true, text: "The left one." } })
+    h.night.boards = boards([data.Agent { branch: .Some("sow"), ..runs.clone() }])
+    provide { std.sys.Clock.Test } { let _ = h.round(boards([runs.clone()]), 110)? }
+    assert told_by(h.night) == ""
+    h.night.boards = boards([runs.clone()])
+    provide { std.sys.Clock.Test } { let _ = h.round(boards([runs]), 120)? }
+    assert told_by(h.night) == "answered The left one., finished"
+    // One that was started since is compared with how it began.
+    let new: data.Agent = data.Agent { started_at: at(125), ..an_agent("t-2", .Starting) }
+    h.known.agents = [an_agent("t-2", .Failed)]
+    h.night.boards = boards([new.clone()])
+    provide { std.sys.Clock.Test } { let _ = h.round(boards([new]), 130)? }
+    assert told_by(h.night) == "answered The left one., finished, failed"
+}
+
+test "a pull request that came between the start and the first read of GitHub is new" {
+    let red: data.Workspace = boards([with_pull(an_agent("t-1", .Completed), 7, .Open)])
+    for (first, said) in [(boards([an_agent("t-1", .Completed)]), "red u/7"), (red.clone(), "")] {
+        let h: ByHand = by_hand(Watcher.new(true, [.GitHub]), red, outside.Known { pulls: [a_pull(7, .Open, .Failing)] })
+        h.w.start_from(first)
+        provide { std.sys.Clock.Test } { let _ = h.round(red, 5)? }
+        assert told_by(h.night) == said
+    }
+}
+
+test "checks that nobody knew for a while haven't failed anew" {
+    let on: data.Workspace = boards([with_pull(an_agent("t-1", .Completed), 7, .Open)])
+    let h: ByHand = by_hand(Watcher.new(true, [.GitHub]), on, outside.Known { pulls: [] })
+    let looks: Vec<(data.PrChecks, str)> = [(.Passing, ""), (.Failing, "red u/7"), (.Unknown, "red u/7"), (.Failing, "red u/7"), (.Passing, "red u/7"), (.Unknown, "red u/7"), (.Failing, "red u/7, red u/7")]
+    for i in 0..looks.len() {
+        h.known.pulls = [a_pull(7, .Open, looks[i].0)]
+        provide { std.sys.Clock.Test } { let _ = h.round(on, 5 + i.to_i64() * 700)? }
+        std.test.assert_eq("look $i", told_by(h.night), looks[i].1)
+    }
+}
+
+test "a pull request is ready once it stayed so for two minutes and its agent stopped, and only once" {
+    let (works, done): (data.Agent, data.Agent) = (with_pull(an_agent("t-1", .Running), 7, .Open), with_pull(an_agent("t-1", .Completed), 7, .Open))
+    // By the second: the agent, the checks, whether changes were asked for, and how often it was said to be ready by then.
+    let nights: Vec<Vec<(i64, data.Agent, data.PrChecks, bool, u64)>> = [
+        [(0, done.clone(), .Pending, false, 0), (300, done.clone(), .Passing, false, 0), (415, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1), (800, done.clone(), .Pending, false, 1), (1200, done.clone(), .Passing, false, 1), (1400, done.clone(), .Passing, false, 1)]
+        // More checks turned up.
+        [(0, done.clone(), .Pending, false, 0), (300, done.clone(), .Passing, false, 0), (400, done.clone(), .Pending, false, 0), (500, done.clone(), .Pending, false, 0)]
+        [(0, works.clone(), .Pending, false, 0), (300, works.clone(), .Passing, false, 0), (500, works, .Passing, false, 0), (505, done.clone(), .Passing, false, 1)]
+        // It was so when the watching began.
+        [(0, done.clone(), .Passing, false, 0), (300, done.clone(), .Passing, false, 0)]
+        // It came later, and its checks had passed.
+        [(0, an_agent("t-1", .Completed), .Passing, false, 0), (300, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1)]
+        // Its card lost it for a while, which is no news, and then for longer than anything is kept.
+        [(0, an_agent("t-1", .Completed), .Passing, false, 0), (300, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1), (430, an_agent("t-1", .Completed), .Passing, false, 1), (440, done.clone(), .Passing, false, 1), (700, done.clone(), .Passing, false, 1), (710, an_agent("t-1", .Completed), .Passing, false, 1), (1310, an_agent("t-1", .Completed), .Passing, false, 1), (1320, done.clone(), .Passing, false, 1), (1440, done.clone(), .Passing, false, 2)]
+        // Somebody asked for changes, so the next time is news.
+        [(0, done.clone(), .Pending, false, 0), (300, done.clone(), .Passing, false, 0), (420, done.clone(), .Passing, false, 1), (800, done.clone(), .Passing, true, 1), (1200, done.clone(), .Passing, false, 1), (1400, done, .Passing, false, 2)]
+    ]
+    for rounds in nights {
+        let h: ByHand = by_hand(Watcher.new(true, [.GitHub]), data.Workspace {}, outside.Known {})
+        for (when, agent, checks, is_back, want) in rounds {
+            let pull: data.Pull = a_pull(7, .Open, checks).pull
+            if is_back { pull.review = .ChangesRequested }
+            h.known.pulls = [data.PullPage { pull: pull.clone() }]
+            let next: Option<base.Moment> = provide { std.sys.Clock.Test } { h.round(boards([agent.clone()]), when)? }
+            assert told_by(h.night).split("ready").len() - 1 == want
+            if when == 300 && rounds[0].2 == .Pending && checks == .Passing && next is .Some(due) { assert due.ms <= at(420).ms }
+        }
+    }
+}

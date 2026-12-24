@@ -1,0 +1,27 @@
+/// A canvas as it is shown: in the app's colours, with what agents are told a page can use.
+namespace kit
+
+/// The names of the colours in a page.
+priv const COLOURS: [(str, Tone); 19] = [
+    ("bg", .Column), ("panel", .Card), ("panel2", .CardHover), ("line", .Hairline), ("line2", .HairlineStrong), ("text", .Text), ("dim", .TextDim),
+    ("faint", .TextFaint), ("accent", .Accent), ("blue", .Blue), ("indigo", .Indigo), ("amber", .Amber), ("amber-text", .AmberText), ("green", .Green),
+    ("purple", .Purple), ("red", .Red), ("red-text", .RedText), ("cyan", .Cyan), ("code-bg", .CodeBackground),
+]
+
+/// `html` with the styles before it, and the script too unless it `only_reads`, as a page in the inbox does, where it is also
+/// tighter and ⌘ picks no part of it. `web_document` still goes around it, so the policy comes first. Only numbers of the theme get into the page.
+pub fn themed_page(html: str, p: Palette, only_reads: bool = false) -> str {
+    let (look, ink, subtle, bar) = if p.look is .Dark { ("dark", "255,255,255", "07", "08") } else { ("light", "0,0,0", "06", "09") }
+    let root = "color-scheme:$look;--subtle:rgba($ink,.$subtle);--bar:rgba($ink,.$bar)"
+    for (name, tone) in COLOURS { root.push(";--$name:${p.shade(tone).css()}") }
+    let tight = if only_reads { ":root{--asks:none}body{padding:8px 10px 10px;max-width:none}" } else { DIAGRAM_STYLES }
+    let script = if only_reads { "" } else { "<script>${RUNTIME.replace("PALETTE", series(p))}\n$DIAGRAM\n})();</script>" }
+    "<style>:root{$root}\n$PAGE_STYLES\n$tight</style>$script<script>$READABLE</script>$html"
+}
+
+/// The colours of a chart, in the order it takes them.
+priv fn series(p: Palette) -> str {
+    let mixed = p.shade(.Amber).blended(p.shade(.Red), 0.45).css()
+    let all: Vec<str> = [p.shade(tone).css() for tone in [Tone.Blue, .Green, .Amber, .Purple, .Cyan, .Red, .Indigo]]
+    "['${std.text.join(all, "','")}','$mixed']"
+}

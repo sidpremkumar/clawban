@@ -1,0 +1,163 @@
+namespace screen
+
+@derive(Copy, Eq, Show)
+pub enum Who { You, Captain, Tool }
+
+@derive(Eq, Show)
+pub enum Block {
+    /// Words in one look: Blood breaks these into lines itself.
+    Words { text: str }
+    /// Words with a link, code or an emoji in them, and the lines they were last broken into, for a width and a text size.
+    Rich { runs: Vec<Run>, lines: Vec<Line>, width: f32, scale: f32 }
+    Code { text: str, rows: u64 }
+}
+
+@derive(Eq, Show)
+pub struct Message { id: u64, who: Who, blocks: Vec<Block> }
+
+/// A block for plain words, whichever way they have to be drawn.
+pub fn words(text: str) -> Block {
+    let runs = part_emoji([Run { look: .Plain, text: text.clone() }])
+    for r in runs { if r.look is .Emoji { return .Rich { runs: move runs, lines: [], width: 0.0, scale: 0.0 } } }
+    .Words { text: text.clone() }
+}
+
+pub const BODY_PT: f32 = 14.0
+pub const CODE_PT: f32 = 12.0
+/// The line height Blood gives a text of BODY_PT.
+pub const LINE: f32 = 16.5
+pub const CODE_LINE: f32 = 16.0
+pub const CODE_PAD: f32 = 10.0
+pub const NAME: f32 = 18.0
+pub const BLOCK_GAP: f32 = 8.0
+pub const ROW_GAP: f32 = 18.0
+/// Rows laid out beyond each edge of the view.
+priv const OVER: f32 = 300.0
+
+/// The conversation: every message, and where the list of them is scrolled.
+pub struct Talk {
+    msgs: Vec<Message>
+    list: ui.VList
+    /// The list shows the messages from here on.
+    first: u64
+    width: f32
+    scale: f32
+    /// Whether it stays at the end as messages arrive.
+    at_end: bool
+}
+
+priv fn guess_lines(letters: u64, width: f32, scale: f32) -> f32 { (letters.to_f32() * 6.9 * scale / width).ceil() }
+
+priv fn run_bytes(runs: [Run]) -> u64 {
+    let n: u64 = 0
+    for r in runs { n += r.text.len() }
+    n
+}
+
+/// A guess at a message's height, from its letters alone; the layout corrects it when the message is first drawn.
+priv fn guess(m: Message, width: f32, scale: f32) -> f32 {
+    let h: f32 = ROW_GAP
+    if m.who is .Tool { return h + LINE * scale }
+    h += NAME * scale
+    for b in m.blocks {
+        h += BLOCK_GAP + match b {
+            .Words { text } => guess_lines(text.len(), width, scale) * LINE * scale
+            .Rich { runs, .. } => guess_lines(run_bytes(runs), width, scale) * LINE * scale
+            .Code { rows, .. } => rows.to_f32() * CODE_LINE * scale + CODE_PAD * 2.0
+        }
+    }
+    h
+}
+
+pub fn Talk.new(move msgs: Vec<Message>, width: f32, view_h: f32) -> Talk {
+    let t = Talk {
+        msgs: move msgs, list: ui.VList.from(1, 0, [], [], view_h, OVER), first: 0, width, scale: 1.0, at_end: true
+    }
+    t.relist()
+    t
+}
+
+/// Makes the list again from guessed heights.
+priv fn Talk.relist(mut t: Talk) {
+    let heights: Vec<i64> = []
+    for i in t.first..t.msgs.len() { heights.push(ui.engine.height_units(guess(t.msgs[i], t.width, t.scale))) }
+    let heads: Vec<bool> = [false for _ in 0..heights.len()]
+    let view = ui.engine.points(t.list.view)
+    t.list = ui.VList.from(heights.len() * 2 + 64, 0, heights, heads, view, OVER)
+    if t.at_end { t.to_end() }
+}
+
+pub fn Talk.most(t: Talk) -> i64 {
+    let most = t.list.rows.total() - t.list.view
+    if most > 0 { most } else { 0 }
+}
+
+pub fn Talk.to_end(mut t: Talk) {
+    t.at_end = true
+    let _ = t.list.scroll_to(t.most())
+}
+
+/// Scrolls by points and notes whether that is the end. A point short of it counts, as a trackpad stops anywhere.
+pub fn Talk.scroll(mut t: Talk, dy: f32) {
+    let _ = t.list.scroll_by(dy)
+    t.at_end = t.list.offset() + 64 >= t.most()
+}
+
+pub fn Talk.add(mut t: Talk, who: Who, move blocks: Vec<Block>) {
+    let id = t.msgs.len() + 1
+    let m = Message { id, who, blocks: move blocks }
+    let h = guess(m, t.width, t.scale)
+    t.msgs.push(move m)
+    if !t.list.push(h, false) { t.relist() }
+    if t.at_end { t.to_end() }
+}
+
+/// Takes a new size. The message at the top stays there, or the end stays at the bottom.
+pub fn Talk.fit(mut t: Talk, width: f32, view_h: f32, scale: f32) -> bool {
+    let view = ui.engine.height_units(view_h)
+    if width == t.width && view == t.list.view && scale == t.scale { return false }
+    let top = t.list.anchor
+    let again = width != t.width || scale != t.scale
+    t.width = width
+    t.scale = scale
+    t.list.view = view
+    if again {
+        t.relist()
+        if !t.at_end { let _ = t.list.scroll_to(t.list.rows.top(top.row)) }
+    }
+    if t.at_end { t.to_end() } else { t.scroll(0.0) }
+    true
+}
+
+/// Shows only the last `n` messages, or all of them for `.None`.
+pub fn Talk.keep(mut t: Talk, n: Option<u64>) {
+    let len = t.msgs.len()
+    let k = n ?? len
+    t.first = if k < len { len - k } else { 0 }
+    t.at_end = true
+    t.relist()
+}
+
+/// Breaks the lines of the messages about to be drawn; the ones done for this width are left alone.
+pub fn Talk.prepare(mut t: Talk, measure: |str, Look, f32| -> f32) {
+    let rows = t.list.shown()
+    let (w, s) = (t.width, t.scale)
+    for i in rows.first..rows.end {
+        let at = t.first + i
+        for j in 0..t.msgs[at].blocks.len() {
+            let again: Option<Block> = if t.msgs[at].blocks[j] is .Rich { runs, width, scale, .. } && (width != w || scale != s) {
+                let lines = wrap(runs, w, { text, look => measure(text, look, s) })
+                .Some(.Rich { runs: runs.clone(), lines: move lines, width: w, scale: s })
+            } else { .None }
+            if move again is .Some(b) { t.msgs[at].blocks[j] = move b }
+        }
+    }
+}
+
+/// Takes the heights the layout found. True when one was not as guessed: then the frame has to be laid out again.
+pub fn Talk.measured(mut t: Talk, decl: ui.engine.Decl, laid: ui.engine.Laid, list: ui.Id) -> bool {
+    let .Some(node) = decl.find(list) else { return false }
+    let changed = t.list.measured(decl, laid, node)
+    if changed && t.at_end { t.to_end() }
+    changed
+}

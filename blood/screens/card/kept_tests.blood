@@ -1,0 +1,235 @@
+/// What is typed on a card's page while the user goes elsewhere, and what never stays.
+namespace screens.card
+
+priv fn asks(kind: data.RequestKind) -> Rig {
+    rig({ mut m =>
+        m.page.card.agent = .Some(json.keep(data.Agent { pending_request_count: 1, started_at: base.Moment { ms: 0 }, status: .Waiting, thread_id: base.TextId { text: "t1" }, waiting_request: .Some("Which map?") }))
+        m.page.requests = [data.Request { id: "q1", kind, text: "Which map?" }]
+    })
+}
+priv fn Rig.answers(mut r: Rig, text: str) { r.tell(.Form { ask: "q1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }) }
+/// To another card of the board and back.
+priv fn Rig.leaves(mut r: Rig) {
+    let was = r.page.clone()
+    let other = data.Card { agent: .None, notes: "", title: "Weather", ..was.card.clone() }
+    other.id = r.board.cards[2].id
+    r.page = data.CardPage { card: other, row: r.board.cards[2].clone() }
+    r.news()
+    assert !r.says().contains("Which map?")
+    r.page = was
+    r.news()
+}
+
+test "an answer half typed waits for its card, for that question alone, and is there when the app opens again" {
+    let r = asks(.Question)
+    r.answers("The coast")
+    r.leaves()
+    assert r.a.s.draft.words.value == "The coast" && r.a.s.aside.is_empty()
+    let kept = r.a.s.unsent()
+    assert kept.len() == 1 && kept[0].answer == "The coast" && kept[0].ask == "q1" && kept[0].title is .None
+    let next = asks(.Question)
+    next.a.s.close(true)
+    next.a.s.bring_back(kept)
+    next.news()
+    assert next.a.s.draft.words.value == "The coast" && next.a.s.unsent() == kept
+    // The agent asks something else by the time that it is on show.
+    next.a.s.close(false)
+    next.page.requests[0].id = "q2"
+    next.news()
+    assert next.a.s.draft.words.value == "" && next.a.s.unsent().is_empty()
+}
+
+test "a secret half typed goes when its card, its form or the engine goes, and is never among what is kept" {
+    for way in 0..3u64 {
+        let r = asks(.Secret)
+        r.answers("made-up-key")
+        assert r.a.s.draft.words.value == "made-up-key" && r.a.s.unsent().is_empty()
+        match way {
+            0 => r.leaves()
+            1 => r.a.s.drop_secrets()
+            // The loop guard stops the agent, so that the question gives way to that and is folded.
+            _ => {
+                let stuck = r.page.card.agent
+                if stuck is .Some(agent) { r.page.card.agent = .Some(json.keep(data.Agent { loop_guard: .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: 0 }) })), ..agent.value.clone() })) }
+                r.news()
+            }
+        }
+        std.test.assert_eq("$way", r.a.s.draft.words.value.clone(), "")
+        if way < 2 { continue }
+        // Unfolded, it can be typed there, and goes when it is folded again.
+        r.tell(.FoldAsk)
+        r.answers("made-up-key")
+        assert r.a.s.draft.words.value == "made-up-key"
+        r.tell(.FoldAsk)
+        assert r.a.s.draft.words.value == ""
+    }
+}
+
+test "a secret half typed stays while its form is scrolled away, and goes there too when nobody asks for it any more" {
+    let r = asks(.Secret)
+    r.w = ui.Scene.open<In>(8192, 420.0, 60.0)
+    r.w.prefer(.Instant)
+    r.settle()
+    // The keyboard is elsewhere, so nothing else holds the form.
+    r.answers("made-up-key")
+    for _ in 0..3 {
+        r.a.s.list.to_end()
+        r.settle()
+        assert r.a.s.list.first() > AGENT && r.a.s.draft.words.value == "made-up-key" && r.a.s.unsent().is_empty()
+        r.a.s.list.to(0.0)
+        r.settle()
+        assert r.a.s.draft.words.value == "made-up-key"
+    }
+    r.a.s.list.to_end()
+    r.settle()
+    r.page.requests = []
+    r.news()
+    assert r.a.s.draft.words.value == "" && r.a.s.list.kept.is_none()
+}
+
+test "words typed for a question aren't there once the same request is for a secret, and the other way round" {
+    for (was, now) in [(data.RequestKind.Question, data.RequestKind.Secret), (.Secret, .Question)] {
+        let r = asks(was)
+        r.answers("The coast")
+        r.page.requests[0].kind = now
+        r.news()
+        assert r.a.s.draft.words.value == "" && r.a.s.unsent().is_empty() && r.a.s.aside.is_empty()
+    }
+}
+
+test "words that couldn't be saved come back as not saved, and those that were saved after all say nothing" {
+    let r = rig({ mut _m => })
+    r.writes("Bring a rope.")
+    let kept = r.a.s.unsent()
+    assert kept.len() == 1 && kept[0].notes == .Some("Bring a rope.")
+    for saved in [false, true] {
+        let next = rig({ mut m => if saved { m.page.card.notes = "Bring a rope." } })
+        next.a.s.close(true)
+        next.a.s.bring_back(kept)
+        next.news()
+        assert next.says().contains("Not saved") == !saved && next.a.s.notes.text == "Bring a rope." && next.a.s.unsent().is_empty() == saved
+    }
+}
+
+priv fn Rig.asks_now(mut r: Rig, all: Vec<(str, data.RequestKind)>) {
+    r.page.requests = [data.Request { id: one.0.clone(), kind: one.1, text: "Which map?" } for one in all]
+    r.news()
+}
+/// The app opens again with what the last one wrote down, and nobody knows yet what the agent waits with.
+priv fn again(r: Rig) -> Rig {
+    let written = std.json.encode(r.a.s.unsent())
+    let next = asks(.Question)
+    next.a.s.close(true)
+    next.a.s.bring_back(std.json.decode<Vec<Kept>>(written) ?? [])
+    next.asks_now([])
+    let _ = next.outs()
+    next
+}
+
+test "while nobody knows yet what the agent asks, a typed answer waits, and it comes back into the field of that question alone" {
+    for restarts in [false, true] {
+        for way in ["the same", "another", "a secret now", "an approval now", "another agent", "waits no more"] {
+            let r = asks(.Question)
+            r.answers("The coast")
+            if restarts { r = again(r) } else { r.asks_now([]) }
+            std.test.assert_eq("$way, $restarts: kept", r.a.s.unsent().len(), 1)
+            assert !r.says().contains("The coast")
+            match way {
+                "another" => r.asks_now([("q2", .Question)])
+                "a secret now" => r.asks_now([("q1", .Secret)])
+                "an approval now" => r.asks_now([("q1", .Approval)])
+                "another agent" => {
+                    if r.page.card.agent is .Some(agent) { r.page.card.agent = .Some(json.keep(data.Agent { thread_id: base.TextId { text: "t2" }, ..agent.value.clone() })) }
+                    r.asks_now([("q1", .Question)])
+                }
+                "waits no more" => {
+                    r.page.card.agent = .Some(json.keep(data.Agent { started_at: base.Moment { ms: 0 }, status: .Running, thread_id: base.TextId { text: "t1" } }))
+                    r.asks_now([])
+                    r.asks_now([("q1", .Question)])
+                }
+                _ => r.asks_now([("q1", .Question)])
+            }
+            let stays = way == "the same"
+            std.test.assert_eq("$way, $restarts", r.a.s.draft.words.value.clone(), if stays { "The coast" } else { "" })
+            assert r.says().contains("The coast") == stays && r.a.s.unsent().is_empty() == !stays
+            // It is there to be sent, and nothing is sent by itself.
+            assert r.outs() == ""
+        }
+    }
+}
+
+test "nothing typed for a secret, an approval or a link is kept, neither once its request is gone nor in what is written down" {
+    for kind in [data.RequestKind.Secret, .Approval, .Link] {
+        let r = asks(kind)
+        r.answers("made-up-key")
+        assert !std.json.encode(r.a.s.unsent()).contains("made-up-key")
+        let next = again(r)
+        next.asks_now([("q1", kind)])
+        assert next.a.s.draft.words.value == "" && !next.says().contains("made-up-key")
+        r.asks_now([])
+        assert r.a.s.draft.words.value == "" && r.a.s.unsent().is_empty()
+        r.asks_now([("q1", .Question)])
+        assert r.a.s.draft.words.value == "" && !r.says().contains("made-up-key")
+        // Nor does one that is on its way stay longer than its command.
+        let sent = asks(kind)
+        sent.answers("made-up-key")
+        sent.tell(.Form { ask: "q1", what: .Send })
+        assert !sent.a.s.asked.any({ one => !one.words.is_empty() })
+    }
+}
+
+test "an answer that may have arrived comes back with that said, and one that did is gone" {
+    let unsure = data.How.Gone(data.Gone { may_have_acted: true })
+    for way in ["here", "on another card", "app closed", "app closed later"] {
+        let r = asks(.Question)
+        r.answers("The coast")
+        r.tell(.Form { ask: "q1", what: .Send })
+        assert r.outs().contains("The coast")
+        if way == "on another card" {
+            let was = r.page.clone()
+            r.page = data.CardPage { card: data.Card { agent: .None, notes: "", title: "Weather", id: r.board.cards[2].id, ..was.card.clone() }, row: r.board.cards[2].clone() }
+            r.news()
+            let _ = r.went(unsure)
+            r.page = was
+        } else if way != "app closed" { assert r.went(unsure) }
+        if way.starts_with("app closed") { r = again(r) } else { r.asks_now([]) }
+        let _ = r.outs()
+        r.asks_now([("q1", .Question)])
+        std.test.assert_eq(way, r.a.s.draft.words.value.clone(), "The coast")
+        assert r.says().contains("look before you try again") && r.outs() == ""
+    }
+    // The page can be here before the engine's word, and more may be typed meanwhile.
+    for (since, left) in [("", ""), (", or not", "The coast, or not")] {
+        for goes in [false, true] {
+            let r = asks(.Question)
+            r.answers("The coast")
+            r.tell(.Form { ask: "q1", what: .Send })
+            if since != "" { r.a.s.draft.words.set(left) }
+            if goes { r.leaves() }
+            r.asks_now([])
+            assert !r.went(.Done)
+            r.asks_now([("q1", .Question)])
+            std.test.assert_eq("$since, $goes", r.a.s.draft.words.value.clone(), left)
+        }
+    }
+}
+
+priv fn two(mut m: data.CardPage) { m.requests[0] = data.Request { id: "q1", kind: .Question, many: true, text: "1. Which map?\n\n2. Which scale?", choices: [data.InboxOption { label: "1. The coast" }], asks: [data.Asks { text: "Which map?" }, data.Asks { text: "Which scale?" }] } }
+
+test "the answers to several questions stay each with its own, on the card and when the app opens again" {
+    let r = asks(.Question)
+    two(mut r.page)
+    r.news()
+    r.tell(.Form { ask: "q1", what: .Words { of: 1, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "1. 1:50" } } } })
+    r.tell(.Form { ask: "q1", what: .Send })
+    assert r.outs() == ""
+    r.leaves()
+    let next = asks(.Question)
+    next.a.s.close(true)
+    next.a.s.bring_back(r.a.s.unsent())
+    two(mut next.page)
+    next.news()
+    next.tell(.Form { ask: "q1", what: .Pick { ix: 0 } })
+    next.tell(.Form { ask: "q1", what: .Send })
+    assert next.outs() == std.json.encode(data.Command.Agent(.Answer { thread: base.TextId { text: "t1" }, request: "q1", picked: ["1. The coast"], text: .None, each: ["", "1. 1:50"] }))
+}

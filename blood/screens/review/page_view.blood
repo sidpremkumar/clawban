@@ -1,0 +1,310 @@
+/// Draws one pull request: what it is, its checks and reviewers when asked for, and what was said about it.
+namespace screens.review
+
+fn tabs_of(page: data.PullPage) -> [str; 2] { ["Conversation", "Files ${page.files.len()}"] }
+
+/// Puts the keyboard on the page, once it is there.
+pub fn PullScreen.to_page<Msg>(s: PullScreen, mut cmds: ui.Cmds<Msg>) { if s.known is .Some(page) { cmds.focus(s.at.child("head").child("tabs").child(tabs_of(page)[if s.tab is .Talk { 0u64 } else { 1 }])) } }
+
+/// `key` is the last part of `s.at`.
+pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) {
+    v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        let .Some(page) = s.known else {
+            if s.why == "" { return kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull request…", "", t) { _ => } }
+            return kit.empty_state(mut v, "empty", .Failed, "", "The pull request can't be read", s.why, t) { mut v =>
+                kit.button(mut v, "again", "Try Again", kit.ButtonLook { busy: s.is_reading }, t, .Again)
+                draw_github(mut v, s, t)
+            }
+        }
+        v.describe(0, "Pull request #${page.pull.number}, ${page.pull.title}")
+        draw_head(mut v, s, page, t)
+        kit.rule(mut v, "under", t)
+        if s.acts.has_keys is .Some(field) { v.key(.Enter, ui.Mods { cmd: true }, .Send { field }) }
+        if s.acts.is_open {
+            v.col("review", ui.Box { pad: ui.Insets { top: 10.0 }, style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v => draw_write(mut v, s, .Summary, t) }
+            kit.rule(mut v, "after", t)
+        }
+        if s.acts.merging is .Some(on) {
+            draw_merging(mut v, s, on, t)
+            kit.rule(mut v, "after-merging", t)
+        }
+        if s.tab is .Files { return draw_files(mut v, s, page, t) }
+        v.col("body", ui.Box.fill()) { mut v =>
+            kit.scroll(mut v, "list", "The pull request", s.list, kit.ScrollLook { takes_keys: true }, t, { what => PageIn.Scroll { what } }) { mut v, i =>
+                match s.rows[i] {
+                    .Reviewers => draw_reviewers(mut v, s, page, t)
+                    .Check(at) => draw_check(mut v, s, at, page.checks[at], t)
+                    .Said(at) => draw_said(mut v, s, i, at, page, t)
+                    .Write => draw_write(mut v, s, .Comment, t)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_github(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
+    if on_github(s.url) is .Some(wish) { kit.button(mut v, "github", "Open on GitHub", kit.ButtonLook { icon: "arrow.up.right.square" }, t, .Do(wish)) }
+}
+
+/// What the title needs beside the badge and the buttons before it goes over them.
+priv const LEAST: f32 = 260.0
+
+priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t: kit.Theme) {
+    let p: view data.Pull = page.pull
+    // Where the title would have less than this beside the badge and the buttons, it stands over them.
+    let room = s.width - 2.0 * AROUND
+    let link = if on_github(s.url).is_some() { kit.button_width(mut v, "Open on GitHub", t, true) + 8.0 } else { 0.0 }
+    let buttons = 2.0 * t.icon_button() + 8.0 + link
+    let (icon, tone, state) = screens.pulls.state_of(p)
+    let first = kit.badge_width(mut v, state, t, .Pill, true) + v.measure_text("#${p.number}", t.font(.Mono)) + 8.0
+    let left = room - first - buttons - 16.0
+    let narrow = s.width > 0.0 && left < std.num.min(t.scaled(LEAST), v.measure_text(screens.pulls.title_of(p), t.font(.Title)) + 1.0)
+    let top: Vec<f32> = if narrow { [first, buttons] } else { [first] }
+    let facts = facts_of(p, page, s.now)
+    let wide: Vec<f32> = [fact_width(mut v, one, t) for one in facts]
+    let (checks, people) = (checks_line(page), reviewers_line(page.reviewers))
+    let fold = "$checks · $people"
+    let apart = s.width > 0.0 && kit.button_width(mut v, fold, t, true) > room
+    if apart { fold = checks.clone() }
+    let most = if s.open { 0u64 } else { std.num.min(p.labels.len(), 3) }
+    let labels: f32 = if p.labels.len() > 3 { t.scaled(28.0) } else { 0.0 }
+    for i in 0..most { labels += kit.badge_width(mut v, p.labels[i].name, t, .Chip) + (if i > 0 { 8.0 } else { 0.0 }) }
+    let n = s.acts.pending.len()
+    let review = if s.acts.is_open { "Hide Review" } else if n > 0 { "Submit Review ($n)" } else { "Review" }
+    let does = kit.button_width(mut v, review, t, true) + kit.button_width(mut v, if merges(page) is .Ok(true) { "Merge as Admin" } else { "Merge" }, t, true) + 8.0
+    let strip: Vec<f32> = [kit.button_width(mut v, fold, t, true)]
+    if apart { strip.push(v.measure_text(people, t.font(.Meta))) }
+    if most > 0 { strip.push(labels) }
+    if screens.pulls.is_live(p) { strip.push(does) }
+    v.col("head", ui.Box { gap: 7.0, pad: ui.Insets.xy(AROUND, 10.0) }) { mut v =>
+        if narrow { v.text_box("words", screens.pulls.title_of(p), .Fill, .Hug, t.words(mut v, .Title, .Text)) }
+        kit.flow(mut v, "title", room, 8.0, top, { mut v, i =>
+            if i == 0 {
+                kit.badge(mut v, "state", state, kit.BadgeLook { as_: .Pill, icon: icon.clone(), tint: .Some(t.shade(tone)) }, t)
+                if !narrow { v.text_box("words", screens.pulls.title_of(p), .Fill, .Hug, t.words(mut v, .Title, .Text)) }
+                v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
+            }
+            if i == 1 || !narrow {
+                kit.icon_button(mut v, "again", "Read it again", "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Again)
+                kit.copy_button(mut v, "Copy the link", s.copied.is_on(p.url), t, PageIn.CopyLink)
+                draw_github(mut v, s, t)
+            }
+        }, .Apart)
+        kit.flow(mut v, "about", room, 8.0, wide) { mut v, i => draw_fact(mut v, facts[i], t) }
+        kit.flow(mut v, "strip", room, 8.0, strip, { mut v, i =>
+            if i == 0 {
+                kit.button(mut v, "fold", fold, kit.ButtonLook { kind: .Bare, icon: if s.open { "chevron.down" } else { "chevron.right" }, tip: "The checks, the reviewers and the labels" }, t, .Fold)
+                v.describe(if s.open { ui.EXPANDED } else { 0u8 }, "")
+            } else if apart && i == 1 { v.text("people", people, t.words(mut v, .Meta, .TextDim)) }
+            else if screens.pulls.is_live(p) && i + 1 == strip.len() {
+                kit.button(mut v, "review", review, kit.ButtonLook { kind: if n > 0 && !s.acts.is_open { .Primary } else { .Plain }, icon: "text.bubble" }, t, .Review { on: !s.acts.is_open })
+                draw_merge_button(mut v, s, page, t)
+            } else { screens.pulls.draw_labels(mut v, p.labels, 3, t) }
+        }, .Apart)
+        draw_own(mut v, s, t)
+        // What came of a form that isn't on show any more.
+        for (key, is_shown) in [(REVIEW, s.acts.is_open), (LINE, s.acts.lines.is_some()), (MERGE, s.acts.merging.is_some())] { if !is_shown && s.acts.note(key).0 != "" { v.row("came-$key", ui.Box {}) { mut v => draw_came(mut v, s.acts.note(key), t) } } }
+        let tabs = tabs_of(page)
+        kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
+        for i in 0..page.lacks.len() { v.row_at("lacks", i, ui.Box {}) { mut v => v.text_box("words", page.lacks[i], .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) } }
+        if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
+    }
+}
+
+/// What there is to say of it in short: a key, the words, and for a badge its icon and colour.
+priv struct Fact { key: str, words: str, icon: str = "", tone: kit.Tone = .TextDim, tip: str = "" }
+
+priv fn facts_of(p: data.Pull, page: data.PullPage, now: base.Moment) -> Vec<Fact> {
+    let all: Vec<Fact> = []
+    if p.by is .Some(by) { all.push(Fact { key: "by", words: by.clone() }) }
+    if p.branch.clone() is .Some(branch) { all.push(Fact { key: "branch", words: if page.base == "" { cut(branch) } else { "${cut(branch)} → ${cut(page.base)}" }, tip: if page.base == "" { branch.clone() } else { "$branch → ${page.base}" } }) }
+    if screens.pulls.size_of(p) != "" { all.push(Fact { key: "size", words: "${screens.pulls.size_of(p)} in ${kit.counted(page.changed.to_u64(), "file")}" }) }
+    if screens.pulls.is_live(p) && p.conflicts == .Some(true) { all.push(Fact { key: "conflicts", words: "Conflicts", tone: .Red }) }
+    if p.review is .Approved | .ChangesRequested && screens.pulls.review_of(p) is .Some((words, icon, tone)) { all.push(Fact { key: "verdict", words, icon, tone }) }
+    if screens.pulls.queue_of(p) != "" { all.push(Fact { key: "queue", words: screens.pulls.queue_of(p) }) }
+    if p.updated_at is .Some(at) { all.push(Fact { key: "updated", words: "updated ${long_ago(at, now)}", tone: .TextFaint }) }
+    all
+}
+
+priv fn fact_width(mut v: ui.View<PageIn>, f: Fact, t: kit.Theme) -> f32 {
+    match f.key {
+        "branch" => kit.badge_width(mut v, f.words, t, .Mono)
+        "conflicts" | "verdict" => kit.badge_width(mut v, f.words, t, .Pill, f.icon != "")
+        "by" => v.measure_text(f.words, t.font_in(.Meta, ui.FACE_SEMIBOLD))
+        "size" => v.measure_text(f.words, t.font(.Mono))
+        _ => v.measure_text(f.words, t.font(.Meta))
+    }
+}
+
+priv fn draw_fact(mut v: ui.View<PageIn>, f: Fact, t: kit.Theme) {
+    match f.key {
+        "branch" => kit.badge(mut v, f.key, f.words, kit.BadgeLook { as_: .Mono, tip: f.tip.clone() }, t)
+        "conflicts" | "verdict" => kit.badge(mut v, f.key, f.words, kit.BadgeLook { as_: .Pill, icon: f.icon.clone(), tint: .Some(t.shade(f.tone)) }, t)
+        "by" => v.text(f.key, f.words, t.strong(mut v, .Meta, .TextDim))
+        "size" => v.text(f.key, f.words, t.words(mut v, .Mono, f.tone))
+        _ => v.text(f.key, f.words, t.words(mut v, .Meta, f.tone))
+    }
+}
+
+/// A long branch keeps its end, which tells it from the others.
+fn cut(branch: str) -> str {
+    let from: u64 = 0
+    let left = branch.len()
+    while left > 34 { left -= branch.next_grapheme(from) - from; from = branch.next_grapheme(from) }
+    if from == 0 { branch.clone() } else { "…${branch[from..]}" }
+}
+
+fn long_ago(at: base.Moment, now: base.Moment) -> str {
+    let span = now.since(at)
+    if span.ms < 60_000 { "now" } else if span.ms < 30 * 86_400_000 { "${span.compact()} ago" } else { at.day() }
+}
+
+/// "2 failed, 1 running, 5 passed"
+fn checks_line(page: data.PullPage) -> str {
+    let some: Vec<str> = []
+    for (end, word) in [(data.CheckEnd.Failed, "failed"), (.Pending, "running"), (.Passed, "passed")] {
+        let n = page.checks.count { one => one.end == end }
+        if n > 0 { some.push("$n $word") }
+    }
+    if !knows_checks(page) { if some.is_empty() { "Checks not known" } else { "Checks: ${std.text.join(some, ", ")}, and more" } } else if page.checks.is_empty() { "No checks" } else if some.is_empty() { "Checks skipped" } else { "Checks: ${std.text.join(some, ", ")}" }
+}
+
+/// "1 of 3 approved"
+fn reviewers_line(all: Vec<data.Reviewer>) -> str {
+    if all.is_empty() { return "no reviewers" }
+    let changes = all.count { one => one.verdict == .Some(.ChangesRequested) }
+    "${all.count { one => one.verdict == .Some(.Approved) }} of ${all.len()} approved${if changes > 0 { ", $changes asked for changes" } else { "" }}"
+}
+
+priv fn draw_reviewers(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t: kit.Theme) {
+    v.col("reviewers", ui.Box { gap: 6.0, pad: ui.Insets.xy(AROUND, 10.0) }) { mut v =>
+        if page.pull.labels.len() > 0 { v.row("labels", ui.Box { gap: 6.0, style: v.style(ui.Style { clip_children: true }) }) { mut v => screens.pulls.draw_labels(mut v, page.pull.labels, 12, t) } }
+        for i in 0..page.reviewers.len() { v.row_at("reviewer", i, ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            let one: view data.Reviewer = page.reviewers[i]
+            let (icon, tone, says): (str, kit.Tone, str) = match one.verdict {
+                .Some(.Approved) => ("checkmark.circle.fill", .Green, "approved"), .Some(.ChangesRequested) => ("arrow.uturn.left.circle.fill", .Amber, "asked for changes")
+                .Some(.Commented) => ("bubble.left", .TextDim, "commented"), .Some(.Dismissed) => ("xmark.circle", .TextFaint, "review dismissed"), .None => ("circle", .TextFaint, "hasn't reviewed yet")
+            }
+            kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
+            v.text("name", if one.is_team { "${one.name} (team)" } else { one.name }, t.words(mut v, .Body, .Text))
+            v.text("says", says, t.words(mut v, .Meta, .TextDim))
+            draw_asked(mut v, s, one, t)
+        } }
+        draw_people(mut v, s, t)
+        if page.checks.is_empty() { v.text("none", if knows_checks(page) { "No CI checks reported yet." } else { "GitHub didn't say how the checks stand." }, t.words(mut v, .Meta, .TextFaint)) }
+    }
+}
+
+priv fn draw_check(mut v: ui.View<PageIn>, s: PullScreen, i: u64, c: data.PullCheck, t: kit.Theme) {
+    let (icon, tone, says): (str, kit.Tone, str) = match c.end { .Failed => ("xmark.circle.fill", .Red, "failed"), .Pending => ("clock", .Amber, "running"), .Passed => ("checkmark.circle.fill", .Green, "passed"), .Skipped => ("minus.circle", .TextFaint, "skipped") }
+    v.stack("check-$i", ui.Box { h: kit.pt(t.scaled(26.0)), pad: ui.Insets.xy(AROUND - 8.0, 0.0) }) { mut v =>
+        let note = c.note.clone() ?? ""
+        let label = "${c.name}, $says${if c.required { ", required" } else { "" }}${if c.took_ms is .Some(ms) { ", ${took(ms)}" } else { "" }}${if note == "" { "" } else { ", $note" }}"
+        // Whoever set the check up chose where its details are.
+        if c.url is .Some(url) && web(url) is .Some(wish) { kit.pressable(mut v, label, kit.RowLook { help: "Open its page" }, t, .Do(wish)) } else { v.text_box("press", "", .Fill, .Fill, v.style(ui.Style {})); v.describe(ui.READ_ONLY, label) }
+        let named = of_check(c)
+        v.on_input { move e => mentions(e, named) }
+        v.row("over", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
+            kit.row_face(mut v, 8.0, 7.0) { mut v =>
+                kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
+                kit.row_name(mut v, c.name, 1.0, t.words(mut v, .Meta, .Text))
+                if note != "" { kit.one_line(mut v, "note", note, t.words(mut v, .Meta, .TextFaint)) }
+                if c.required { v.text("required", "required", t.words(mut v, .Micro, .TextFaint)) }
+                if c.took_ms is .Some(ms) { v.text("took", took(ms), t.words(mut v, .Mono, .TextFaint)) }
+            }
+            draw_rerun(mut v, s, i, c, t)
+        }
+    }
+}
+
+fn took(ms: u64) -> str { let s = ms / 1000; if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m ${s % 60}s" } else { "${s / 3600}h ${s / 60 % 60}m" } }
+
+priv fn draw_said(mut v: ui.View<PageIn>, s: PullScreen, row: u64, at: u64, page: data.PullPage, t: kit.Theme) {
+    v.col("said-$at", ui.Box { max_w: t.scaled(WIDEST), gap: 10.0, pad: ui.Insets { left: AROUND, right: AROUND, top: 12.0 } }) { mut v =>
+        // Only what is near the view is drawn of a long one.
+        let top = s.list.offset() - s.list.top(row) - 400.0
+        draw_card(mut v, "card", s, at, top, top + s.list.view() + 800.0, t)
+        let (all, open) = s.threads()
+        if at == 0 && all > 0 { v.row("threads", ui.Box {}) { mut v => kit.button(mut v, "go", "${kit.counted(all, "review thread")}, $open unresolved", kit.ButtonLook { kind: .Bare, tip: "Show them in the files" }, t, .Tab { ix: 1, focus: .None }) } }
+    }
+}
+
+/// One thing that somebody said, of which what is from `top` to `bottom` is drawn.
+fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32, bottom: f32, t: kit.Theme) {
+    let one: view Said = s.said[at]
+    let (talk, beside, _) = s.laid_for ?? (0.0f32, 0.0f32, 1.0f32)
+    v.col(key, ui.Box { gap: 8.0, pad: ui.Insets.all(INSIDE), style: v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: kit.RADIUS_LG }) }) { mut v =>
+        v.row("who", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", one.icon, t.icon(.Meta), t.color(one.tone))
+            v.text("by", if one.by == "" { "Somebody" } else { one.by }, t.strong(mut v, .Meta, .Text))
+            v.text("does", one.does, t.words(mut v, .Meta, .TextDim))
+            if one.at is .Some(when) { v.text("when", long_ago(when, s.now), t.words(mut v, .Meta, .TextFaint)) }
+            v.space()
+            if web(one.url) is .Some(wish) { kit.icon_button(mut v, "open", "Open this comment on GitHub", "arrow.up.right.square", kit.ButtonLook {}, t, .Do(wish)) }
+        }
+        let named = s.said_named(at)
+        v.on_input { move e => mentions(e, named) }
+        if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
+        one.laid.draw(kit.text.Paint { bands: [], top, bottom, copied: one.copied(s.copied) }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, named, e) })
+    }
+}
+
+/// A press on a link opens it. A wheel that moves code sideways moves it, and else the list takes it.
+fn hears(l: kit.text.Laid, at: u64, named: str, e: ui.InputEvent) -> ui.Reply<PageIn> {
+    if e.mods.cmd && e.kind is .Down { .. } { return mentions(e, named) }
+    match e.kind {
+        .Down { button: .Left, .. } => { let link = l.link_under(e.x, e.y); if link > 0 { .Send(.Link { at, link }) } else { .Pass } }
+        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(.Slide { at, x: e.x, y: e.y, by: dx }) } else { .Pass }
+        _ => .Pass
+    }
+}
+
+/// A box to write in, with its buttons and what came of the last one. ⌘Return sends from its buttons too.
+fn draw_write(mut v: ui.View<PageIn>, s: PullScreen, field: Field, t: kit.Theme) {
+    let key = s.acts.key(field)
+    let is_busy = s.acts.sent.is_busy(key)
+    let has_words = !s.acts.words(key).trim_view().is_empty()
+    let (title, away, send, can, lines): (str, Option<(str, PageIn)>, str, bool, u32) = match field {
+        .Comment => ("Leave a comment", .None, "Post Comment", has_words, 4)
+        .Reply => ("", .Some(("Cancel", .Reply { thread: "" })), "Post Reply", has_words, 3)
+        .Line => (if s.acts.lines is .Some(on) { "Comment on ${on.words()}" } else { "" }, .Some(("Cancel", .OffLines)), "Comment Now", has_words, 4)
+        .Summary => ("Finish your review", .Some(("Hide", .Review { on: false })), "Submit Review", s.can_review(), 3)
+    }
+    let around = match field { .Reply => ui.Insets.all(0.0), .Summary => ui.Insets { left: AROUND, right: AROUND, bottom: 10.0 }, _ => ui.Insets.xy(AROUND, if field == .Line { 8.0 } else { 14.0 }) }
+    v.col("write", ui.Box { max_w: t.scaled(WIDEST), gap: 8.0, pad: around }) { mut v =>
+        if title != "" { v.text("name", title, t.strong(mut v, .Meta, .TextDim)) }
+        s.acts.boxes[field.ix()].draw_plain("box", s.slot + field.ix().to_u32(), lines, t, mut v, .Focus { field })
+        if field == .Summary {
+            for at in 0..s.acts.pending.len() { draw_pending(mut v, s, at, true, t) }
+            let all = s.verdicts()
+            let names: Vec<str> = [one.1.clone() for one in all]
+            kit.segmented(mut v, "verdict", "What the review says", names[..], all.view_of().find_index({ one => one.0 == s.acts.verdict }) ?? 0, t, { pick => PageIn.Verdict { ix: pick.ix, focus: pick.focus } }, std.num.max(std.num.min(s.width, t.scaled(WIDEST)) - 2.0 * AROUND, 200.0))
+        }
+        v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            draw_came(mut v, s.acts.note(key), t)
+            if away is .Some(one) { kit.button(mut v, "cancel", one.0, kit.ButtonLook {}, t, one.1.clone()) }
+            if field == .Line { kit.button(mut v, "later", "Add to Review", kit.ButtonLook { disabled: !can || is_busy, tip: "It goes out with your review" }, t, .Later) }
+            kit.button(mut v, "send", send, kit.ButtonLook { busy: is_busy, disabled: !can, shortcut: "⌘⏎" }, t, .Send { field })
+        }
+    }
+}
+
+/// A comment that waits for the review: under its lines, or in the review's form with its place.
+fn draw_pending(mut v: ui.View<PageIn>, s: PullScreen, at: u64, in_form: bool, t: kit.Theme) {
+    let one: view Pending = s.acts.pending[at]
+    v.row("pending-$at", ui.Box { max_w: t.scaled(WIDEST), align: .Center, gap: 8.0, pad: if in_form { ui.Insets.all(0.0) } else { ui.Insets.xy(AROUND, 8.0) } }) { mut v =>
+        v.describe(0, "Pending comment on ${one.on.words()} of ${one.on.path}")
+        kit.symbol(mut v, "icon", "text.bubble", t.icon(.Meta), t.color(.AmberText))
+        v.col("said", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            let place = if in_form { "${one.on.path}, ${one.on.words()}" } else { "Pending, goes out with your review" }
+            v.text_box("place", if s.still_there(one.on) { place } else { "$place. Its lines have changed since" }, .Fill, .Hug, t.words(mut v, .Meta, .AmberText))
+            v.text_box("text", one.text, .Fill, .Hug, t.words(mut v, .Body, .Text))
+        }
+        kit.icon_button(mut v, "remove", "Remove pending comment ${at + 1}", "trash", kit.ButtonLook { disabled: s.acts.sent.is_busy(REVIEW) }, t, .Unpend { at })
+    }
+}
+
+fn draw_came(mut v: ui.View<PageIn>, came: (str, bool), t: kit.Theme) {
+    let (words, is_trouble) = came
+    if words == "" { v.space() } else { v.text_box("note", words, .Fill, .Hug, t.words(mut v, .Meta, if is_trouble { .RedText } else { .Green })) }
+}

@@ -1,0 +1,149 @@
+namespace t3
+
+const UNSURE: str = "so Clawban doesn't know whether it happened."
+
+priv fn refused(cause: str) -> str { "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":$cause}}" }
+
+test "a frame says how our request ended, or nothing" {
+    for (text, want) in [
+        (DONE.clone(), "done"),
+        ("[{\"_tag\":\"Chunk\"},$DONE]", "done"),
+        (refused("[{\"_tag\":\"Fail\",\"error\":{\"message\":\"No projection for thread x\"}}]"), "No projection for thread x"),
+        (refused("{\"error\":{\"message\":\"one part\"}}"), "one part"),
+        (refused("[{\"_tag\":\"Die\",\"defect\":\"boom\"}]"), "boom"),
+        (refused("[]"), "T3 refused the command."),
+        (DONE.replace("\"1\"", "\"2\""), "nothing"),
+        ("{\"_tag\":\"Pong\"}", "nothing"),
+        ("not json", "nothing"),
+        ("{\"_tag\":\"Defect\",\"defect\":\"boom\"}", "boom"),
+        ("{\"_tag\":\"Defect\",\"defect\":{\"message\":\"bang\"}}", "bang"),
+        ("{\"_tag\":\"Defect\"}", "T3 couldn't run the command."),
+    ] {
+        let got: str = match reply_in(json.parsed(text)) { .Some(.Done) => "done", .Some(.No(why)) => why, .None => "nothing" }
+        std.test.assert_eq(text, got, want.clone())
+    }
+}
+
+test "Clawban only talks to this Mac, whatever host T3 names" {
+    let cases: Vec<(str, u64)> = [
+        ("{\"host\":\"0.0.0.0\",\"port\":3773,\"origin\":\"http://192.0.2.5:4000\"}", 3773), ("{\"origin\":\"http://127.0.0.1:4000\"}", 4000), ("{\"origin\":\"http://[::1]:4000\"}", 4000), ("{\"origin\":\"4000\"}", 0),
+        ("", 0), ("{}", 0), ("{\"port\":70000}", 0), ("{\"origin\":\"http://example.com\"}", 0),
+    ]
+    for (runtime, want) in cases { std.test.assert_eq(runtime, port_in(runtime) ?? 0, want) }
+}
+
+test "a command goes out once, with an id, and is over when T3 says so" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let done = went(World {}, "", "thread-maps", .Rename(.Some("New \"name\"")))?
+        assert done.failed.is_none() && done.took_ms == 0
+        assert done.said == ["{\"_tag\":\"Request\",\"headers\":[],\"id\":\"1\",\"payload\":{\"commandId\":\"ID\",\"threadId\":\"thread-maps\",\"title\":\"New \\\"name\\\"\",\"type\":\"thread.metadata.update\"},\"tag\":\"orchestration.dispatchCommand\"}"]
+        let id = new_id()?
+        assert id.len() == 36 && id[14..15] == "4" && id != new_id()?
+    }
+}
+
+test "every call comes back in time, says whether it may have happened, and is never sent twice" {
+    // How T3 behaves, the fault, what it says of it, how often it was asked, the longest it may take and the pings.
+    provide { std.sys.Host, Sqlite, Writer } {
+        let cases: Vec<(str, Play, outside.Fault, str, u64, u64, u64)> = [
+            ("refuses", Play.Refuses("No such thread"), outside.Fault.Refused, "T3 Code refused it.", 1, 0, 0),
+            ("isn't there", .Shut(.Unreachable), .Unreachable, "T3 Code isn't running.", 0, 0, 0),
+            ("refuses the token", .Shut(.NotReady), .NotReady, "T3 doesn't accept Clawban's token. Connect again in Settings → T3 Code.", 0, 0, 0),
+            ("takes the connection and never opens it", .Shut(.TimedOut), .Unreachable, "T3 Code didn't take the connection in time.", 0, 5_000, 0),
+            ("never answers", .Silent, .TimedOut, "T3 Code didn't answer in time, $UNSURE", 1, 15_000, 1),
+            ("only says other things", .Chats, .TimedOut, "T3 Code didn't answer in time, $UNSURE", 1, 15_000, 0),
+            ("stops in the middle of the answer", .Cuts, .TimedOut, "T3 Code didn't answer in time, $UNSURE", 1, 15_000, 1),
+            ("hangs up after it was asked", .HangsUp, .TimedOut, "The connection to T3 Code was lost, $UNSURE", 1, 0, 0),
+            // Nobody says that it is gone until the ping, after ten seconds of silence.
+            ("is gone without a word", .Vanishes, .TimedOut, "The connection to T3 Code was lost, $UNSURE", 1, 10_000, 1),
+        ]
+        for (name, play, fault, why, sent, most_ms, pings) in cases {
+            let it = went(World { plays: [play.clone()] }, "", "thread-maps", .Settle(false))?
+            let .Some(failed) = it.failed else { std.test.assert_eq(name, "it didn't fail", why.clone()); continue }
+            std.test.assert_eq(name, failed.why, why.clone())
+            assert failed.fault == fault && it.said.len() == sent && it.took_ms == most_ms && it.pings == pings
+            assert failed.quoted == (if name == "refuses" { "No such thread" } else { "" })
+        }
+    }
+}
+
+test "without a token only what the user did connects first, and a new title or a restart never does" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let asks = "t3 auth session issue --scope orchestration:read --scope orchestration:operate --label Clawban --subject clawban --ttl 365d --token-only < "
+        let push: outside.AgentAct = .Push { message: "r3", deliver: .Steer }
+        let model = data.T3Model { model: "m", provider: "p" }
+        // How much is sent once it is connected: the command for the token, and what the act takes.
+        let cases: Vec<(str, outside.AgentAct, u64)> = [
+            ("t", outside.AgentAct.Settle(false), 2), ("t", .Stop, 2), ("t", .Send { text: "x", deliver: .Steer }, 2), ("t", .Send { text: "first", deliver: .Interrupt }, 3),
+            ("t", .Unsend { message: "r3" }, 2), ("t", push, 2), ("t", .SetModel { model, options: [] }, 2),
+            ("thread-cleanup", .Answer { request: "item-cleanup-1", picked: ["Approve once"], text: .None }, 2),
+            ("thread-weather", .Answer { request: "item-weather-1", picked: [], text: .Some("s") }, 2),
+            ("t", .Rename(.Some("x")), 0), ("thread-maps", .Restart, 0),
+        ]
+        for (id, what, sent) in cases {
+            for by_user in [true, false] {
+                let ran: Vec<outside.Ran> = [outside.Ran { status: 0, output: "sample-token\n", errors: "" }, outside.Ran { status: 0, output: "", errors: "" }]
+                let it = went(World { token: .None, by_user, ran, pauses: [set("r2", "running")] }, "$BUSY${if what is .Restart { ANSWERED } else { "" }}", id, what)?
+                let connects = by_user && sent > 0
+                assert it.token == (if connects { Option<str>.Some("sample-token") } else { .None })
+                if connects { assert it.failed.is_none() && it.said.len() == sent && it.said[0] == asks } else {
+                    assert it.said.is_empty() && it.failed == .Some(if what is .Answer { .. } { failed(.Refused, "Only the user answers that, in Clawban or T3.") } else { failed(.NotReady, "Clawban isn't connected to T3. Connect it in Settings → T3 Code.") })
+                }
+            }
+        }
+    }
+}
+
+test "a token never gets into an error" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let answer: outside.AgentAct = .Answer { request: "item-cleanup-1", picked: ["Decline"], text: .None }
+        // Nothing, two words, a failure that still printed it, and a command that never ends.
+        let cases: Vec<Vec<outside.Ran>> = [
+            [outside.Ran { status: 0, output: "", errors: "" }], [outside.Ran { status: 0, output: "two words", errors: "" }],
+            [outside.Ran { status: 1, output: "sample-token", errors: "" }], [],
+        ]
+        for ran in cases {
+            let it = went(World { token: .None, by_user: true, ran: ran.clone() }, "", "thread-cleanup", answer)?
+            let .Some(why) = it.failed else { assert false; continue }
+            assert !why.why.contains("sample-token") && !why.quoted.contains("sample-token") && it.token.is_none() && it.said.len() == 1
+            assert it.took_ms == (if ran.is_empty() { 60_000 } else { 0 })
+        }
+    }
+}
+
+test "Settings says how the connection is" {
+    for (session, want) in [
+        ("{\"authenticated\":true,\"scopes\":[\"orchestration:read\",\"orchestration:operate\"]}", Link.Connected),
+        ("{\"authenticated\":false}", .TokenRejected), ("{\"authenticated\":true,\"scopes\":[\"orchestration:read\"]}", .ReadOnly), ("<html>", .Unreadable),
+    ] { std.test.assert_eq(session, link_in(session).label(), want.label()) }
+    let files: Map<str, Vec<u8>> = Map.new()
+    let secrets: Map<str, str> = Map.new()
+    let cases: Vec<(str, Link, u64)> = [("nothing", Link.NotConnected, 0), ("a token", .NotRunning, 0), ("a port too", .NotRunning, 1)]
+    for (what, want, asked) in cases {
+        if what != "nothing" { secrets.insert(outside.T3_TOKEN.clone(), "sample-token") }
+        if what == "a port too" { files.insert("/t3/userdata/server-runtime.json", std.bytes.of_str("{\"port\":3773}")) }
+        let system = Shared.new_mutex<outside.System>(outside.System { files: files.clone(), secrets: secrets.clone() })
+        defer Shared.release_mutex<outside.System>(move system)
+        provide { outside.FakeSystem(system) } { std.test.assert_eq(what, link("/t3").label(), want.label()) }
+        assert outside.asked(system) == (if asked == 1 { ["GET http://127.0.0.1:3773/api/auth/session"] } else { [] })
+        // Whether it runs is known without a token, too.
+        assert !(provide { outside.FakeSystem(system) } { answers("/t3") }) && outside.asked(system).len() == asked * 2
+    }
+}
+
+test "after a lost connection the thread is looked at anew" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = Db.at(made(home.path(), sample(true)?)?)
+        let _ = look(mut db, ["thread-maps"])?
+        let before = db.asked
+        let _ = look(mut db, ["thread-maps"])?
+        // The same stamp, so one question was enough.
+        assert db.asked == before + 1
+        db.forget()
+        let _ = look(mut db, ["thread-maps"])?
+        assert db.asked > before + 2
+        db.close()
+    }
+}

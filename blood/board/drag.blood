@@ -1,0 +1,182 @@
+/// A drag as a state machine: what is happening, and what each event asks for. Cards and columns are dragged by the same
+/// rules. Places and springs live outside it, so every rule about when something moves is tested without a window.
+namespace board
+
+/// What is in hand, and where it came from.
+@derive(Copy, Eq, Show)
+pub struct Held { pub column: bool, pub from: Slot }
+
+@derive(Copy, Eq, Show)
+pub enum Drag {
+    Idle
+    /// The pointer is down but hasn't travelled far enough to lift anything.
+    Pressed { held: Held }
+    /// It follows the pointer. No `target`: it is over nothing, and a drop puts it back.
+    Dragging { held: Held, target: Option<Slot> }
+    /// Picked up with the keyboard. It always has somewhere to go.
+    Lifted { held: Held, target: Slot }
+    /// Let go: it springs into `to`, where the data already has it.
+    Landing { column: bool, to: Slot, attempt: u64 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum DragEvent {
+    Press { held: Held }
+    /// The pressed pointer travelled past the threshold.
+    Start
+    /// The pointer or what is under it moved.
+    Aim { target: Option<Slot> }
+    /// Picked up with the keyboard.
+    Lift { held: Held }
+    /// An arrow key while lifted.
+    Step { target: Slot }
+    Drop { attempt: u64 }
+    /// Escape, or the system took the pointer or the focus away.
+    Cancel { attempt: u64 }
+    Landed { attempt: u64 }
+}
+
+/// What the caller carries out after a step, in this order.
+@derive(Eq, Show)
+pub struct Effects {
+    /// Take its size from its list, so that the others close up round a gap.
+    pub lift: Option<Held> = .None
+    /// Move it in the data.
+    pub commit: Option<(Held, Slot)> = .None
+    /// Spring it into place, then send `Landed` with this attempt.
+    pub land: Option<u64> = .None
+    pub say: Option<Said> = .None
+}
+
+/// Applies `event`. One that means nothing in this state changes nothing.
+pub fn Drag.step(mut d: Drag, event: DragEvent) -> Effects {
+    let was = d
+    match event {
+        .Press { held } => {
+            if was is .Idle { d = .Pressed { held } }
+            Effects {}
+        }
+        .Start => {
+            let .Pressed { held } = was else { return Effects {} }
+            d = .Dragging { held, target: .Some(held.from) }
+            Effects { lift: .Some(held) }
+        }
+        .Aim { target } => {
+            if was is .Dragging { held, .. } { d = .Dragging { held, target } }
+            Effects {}
+        }
+        .Lift { held } => {
+            if !(was is .Idle) { return Effects {} }
+            d = .Lifted { held, target: held.from }
+            Effects { lift: .Some(held), say: .Some(.Lifted) }
+        }
+        .Step { target } => {
+            let .Lifted { held, target: old } = was else { return Effects {} }
+            d = .Lifted { held, target }
+            Effects { say: if old == target { .None } else { .Some(.Over) } }
+        }
+        .Drop { attempt } => match was {
+            .Dragging { held, target } => d.land(held, target ?? held.from, attempt)
+            .Lifted { held, target } => d.land(held, target, attempt)
+            _ => d.let_go()
+        }
+        .Cancel { attempt } => match was {
+            .Dragging { held, .. } => d.land(held, held.from, attempt)
+            .Lifted { held, .. } => d.land(held, held.from, attempt)
+            _ => d.let_go()
+        }
+        .Landed { attempt } => {
+            if was is .Landing { attempt: current, .. } && current == attempt { d = .Idle }
+            Effects {}
+        }
+    }
+}
+
+/// A press that never became a drag ends; a landing goes on.
+priv fn Drag.let_go(mut d: Drag) -> Effects {
+    if d is .Pressed { .. } { d = .Idle }
+    Effects {}
+}
+
+priv fn Drag.land(mut d: Drag, held: Held, to: Slot, attempt: u64) -> Effects {
+    d = .Landing { column: held.column, to, attempt }
+    if held.from == to { return Effects { land: .Some(attempt), say: .Some(.Returned) } }
+    Effects { commit: .Some((held, to)), land: .Some(attempt), say: .Some(.Dropped) }
+}
+
+/// What was taken, from the press on, and where the data has it now.
+pub fn Drag.held(d: Drag) -> Option<Held> { if d is .Pressed { held } { .Some(held) } else { d.floats() } }
+
+/// The same drag with other data: what is in hand is at `now`, and what it was over at `to`. With the keyboard it is always
+/// over something, so it goes back over its place when that is gone.
+pub fn Drag.follow(mut d: Drag, now: Slot, to: Option<Slot>) {
+    let .Some(was) = d.held() else { return }
+    let held = Held { from: now, ..was }
+    d = match d {
+        .Pressed { .. } => .Pressed { held }
+        .Dragging { .. } => .Dragging { held, target: to }
+        .Lifted { .. } => .Lifted { held, target: to ?? now }
+        .Landing { attempt, .. } => .Landing { column: held.column, to: now, attempt }
+        .Idle => .Idle
+    }
+}
+
+/// What floats, and where the data has it now. Its row has no size as long as it floats.
+pub fn Drag.floats(d: Drag) -> Option<Held> {
+    match d {
+        .Idle | .Pressed { .. } => .None
+        .Dragging { held, .. } => .Some(held)
+        .Lifted { held, .. } => .Some(held)
+        .Landing { column, to, .. } => .Some(Held { column, from: to })
+    }
+}
+
+/// Where the gap is open: nowhere while it is over nothing.
+pub fn Drag.gap(d: Drag) -> Option<Slot> {
+    match d {
+        .Idle | .Pressed { .. } => .None
+        .Dragging { target, .. } => target
+        .Lifted { target, .. } => .Some(target)
+        .Landing { to, .. } => .Some(to)
+    }
+}
+
+/// Which way a key asks to go.
+@derive(Copy, Eq, Show)
+pub enum Way { Up, Down, Left, Right, First, Last }
+
+/// The slot one key press away. `counts` is how many cards each column shows, without the held one, and 0 for one that is
+/// collapsed. A held card may also go after the last one, and into a column that is empty.
+pub fn next_slot(at: Slot, way: Way, counts: [u64], held: bool) -> Slot {
+    let room = if held { counts[at.col] + 1 } else { counts[at.col] }
+    let last = if room == 0 { 0 } else { room - 1 }
+    match way {
+        .Up => Slot { ix: if at.ix == 0 { 0 } else { at.ix - 1 }, ..at }
+        .Down => Slot { ix: std.num.min(at.ix + 1, last), ..at }
+        .First => Slot { ix: 0, ..at }
+        .Last => Slot { ix: last, ..at }
+        .Left | .Right => {
+            let col = at.col
+            loop {
+                if way is .Left && col == 0 || way is .Right && col + 1 >= counts.len() { return at }
+                col = if way is .Left { col - 1 } else { col + 1 }
+                if held { return Slot { col, ix: std.num.min(at.ix, counts[col]) } }
+                // The focus has nowhere to go in a column without cards.
+                if counts[col] > 0 { return Slot { col, ix: std.num.min(at.ix, counts[col] - 1) } }
+            }
+        }
+    }
+}
+
+/// How near an edge the pointer has to be for what is under it to scroll, and the points a second at the very edge.
+priv const EDGE: f32 = 56.0
+priv const EDGE_SPEED: f32 = 1080.0
+
+/// How fast something `long` scrolls with the pointer at `at` along it: towards its start is negative.
+pub fn edge_speed(at: f32, long: f32) -> f32 {
+    let zone = std.num.min(EDGE, long / 2.0)
+    if zone <= 0.0 { return 0.0 }
+    let back = std.num.clamp((zone - at) / zone, 0.0, 1.0)
+    let on = std.num.clamp((at - (long - zone)) / zone, 0.0, 1.0)
+    (on * on - back * back) * EDGE_SPEED
+}

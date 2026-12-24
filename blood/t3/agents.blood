@@ -1,0 +1,120 @@
+/// `outside.Agents` for T3 Code: the pieces of this package put together, with secrets taken out of all that they quote.
+namespace t3
+
+/// What `t3` may take altogether when a look has to ask it.
+const ASK_MS: u64 = 10_000
+
+/// What is kept between calls.
+pub struct Known {
+    /// The one that stays open. Whoever reads takes it out meanwhile, so that nobody waits for a lock; another then opens its own.
+    priv kept: Vec<Db>
+    /// Something was sent to T3, so what the last look saw doesn't count any more.
+    priv stale: bool = false
+    /// What `t3` said of threads whose status the database has in a word this version doesn't know, and when they had changed last.
+    priv told: Map<str, (Option<base.Moment>, data.AgentStatus)>
+}
+
+/// `folder` is T3's, `~/.t3`. Nothing is opened yet.
+pub fn Known.new(folder: str) -> Known { Known { kept: [Db.at("$folder/userdata/statev2.sqlite")], told: Map.new() } }
+
+/// Closes the database, for when the engine ends.
+pub fn Known.close(mut known: Known) needs { Sqlite } {
+    for db in mut known.kept { db.close() }
+    known.kept = []
+}
+
+pub layer T3(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, folder: str): outside.Agents
+    needs { Sqlite, outside.Desktop, outside.Sockets, outside.Programs, outside.Secrets, outside.Others, std.sys.Clock, std.sys.Random } {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } {
+        let now = base.Moment.at(std.sys.Clock.wall())
+        let seen = with_db(state, folder) { mut db => try db.look(threads, now) { text => masked(secrets, text) } } catch { why => fail quietly(secrets, why) }
+        asked_too(state, seen)
+    }
+    fn news(since: str) -> outside.AgentNews fails { outside.Failed } { with_db(state, folder) { mut db => try db.news(since) } catch { why => fail quietly(secrets, why) } }
+    fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } {
+        start(folder, launch, base.Moment.at(std.sys.Clock.wall())) catch { why => fail quietly(secrets, why) }
+    }
+    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } {
+        let done = try act(folder, thread, what, by_user)
+        // Also when it failed: only the database knows what T3 made of it.
+        Shared.with_mutex(state) { mut known => known.stale = true }
+        if done is .Err(why) { fail quietly(secrets, why) }
+    }
+    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } {
+        with_db(state, folder) { mut db => try db.chat(folder, thread.text, most, before) { text => masked(secrets, text) } } catch { why => fail quietly(secrets, why) }
+    }
+    fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { outside.Failed } {
+        with_db(state, folder) { mut db => try db.threads(project) } catch { why => fail quietly(secrets, why) }
+    }
+    fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } { with_db(state, folder) { mut db => try db.at_work() } catch { why => fail quietly(secrets, why) } }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } {
+        with_db(state, folder) { mut db => try db.said(threads) { text => masked(secrets, text) } } catch { why => fail quietly(secrets, why) }
+    }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } {
+        with_db(state, folder) { mut db => try db.ran(threads) } catch { why => fail quietly(secrets, why) }
+    }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } {
+        with_db(state, folder) { mut db => try db.filled(threads) } catch { why => fail quietly(secrets, why) }
+    }
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
+        match what {
+            .Projects => with_db(state, folder) { mut db => try db.projects() } catch { why => fail quietly(secrets, why) },
+            .StartsWith { project } => with_db(state, folder) { mut db => try { [db.starts_with(folder, project)?] } } catch { why => fail quietly(secrets, why) },
+            .Models(.T3) => model_names(folder) catch { why => fail quietly(secrets, why) },
+            .Model { name, provider } => {
+                let all = models(folder) catch { why => fail quietly(secrets, outside.Failed { why: "Clawban couldn't read T3 Code's models. ${why.why}", ..why }) }
+                let found = named(all, name, provider) catch { why => fail quietly(secrets, why) }
+                [data.Named { id: "${found.provider}/${found.model}", name: found.model.clone() }]
+            },
+            _ => fail failed(.Refused, "T3 Code has no such list."),
+        }
+    }
+}
+
+/// Reads with the database that stays open, or with one of its own while that is taken.
+priv fn with_db<T>(state: Shared<std.sync.Mutex<Known>>, folder: str, read: |mut Db| -> Result<T, outside.Failed>) -> T needs { Sqlite } fails { outside.Failed } {
+    let (kept, stale) = Shared.with_mutex(state) { mut known =>
+        let kept = (try known.kept.pop()).ok()
+        let stale = known.stale
+        if kept.is_some() { known.stale = false }
+        (kept, stale)
+    }
+    let is_own = kept.is_none()
+    let db = kept ?? Db.at("$folder/userdata/statev2.sqlite")
+    if stale { db.forget() }
+    let got = read(mut db)
+    if is_own { db.close() } else { Shared.with_mutex(state) { mut known => known.kept.push(db) } }
+    got?
+}
+
+/// `seen`, with `t3` asked for each status that this version doesn't know, once until the thread changes. When it can't say either,
+/// the status stays unknown.
+priv fn asked_too(state: Shared<std.sync.Mutex<Known>>, seen: Vec<outside.Sight>) -> Vec<outside.Sight> needs { outside.Programs, std.sys.Clock } {
+    let due = Due.within(ASK_MS)
+    let out: Vec<outside.Sight> = []
+    for sight in seen {
+        let .Seen(found) = sight else { out.push(sight.clone()); continue }
+        let agent = found.clone()
+        if agent.status == .Unknown {
+            let id = agent.thread_id.text.clone()
+            let told = Shared.with_mutex(state) { mut known => known.told.lookup(id) }
+            let is_known = if told is .Some((at, _)) { at == agent.updated_at } else { false }
+            if !is_known && !id.starts_with("-") {
+                let said = json.parsed((try t3(["thread", "show", "--messages", "1", "--json", id.clone()], "", due, .Look)).ok() ?? "")
+                let status = if said.get_view("thread") is .Some(thread) { status_of(json.text_in(thread, "status") ?? "") } else { data.AgentStatus.Unknown }
+                told = .Some((agent.updated_at, status))
+                Shared.with_mutex(state) { mut known => known.told.insert(id.clone(), (agent.updated_at, status)) }
+            }
+            if told is .Some((_, status)) { agent.status = status }
+        }
+        out.push(.Seen(agent))
+    }
+    out
+}
+
+priv fn masked(secrets: Shared<std.sync.Mutex<keys.Redactor>>, text: str) -> str { Shared.with_mutex(secrets) { mut redactor => redactor.clean(text) } }
+
+/// A failure without secrets in what it quotes.
+priv fn quietly(secrets: Shared<std.sync.Mutex<keys.Redactor>>, why: outside.Failed) -> outside.Failed {
+    outside.Failed { fault: why.fault, why: masked(secrets, why.why), quoted: masked(secrets, why.quoted) }
+}

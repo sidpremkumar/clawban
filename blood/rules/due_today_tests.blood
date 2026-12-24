@@ -1,0 +1,165 @@
+/// The board of a day: what is on it, and what a new one takes from where.
+namespace rules
+
+/// Thursday the 5th of March 2026 in New York, with these issues due: number, priority, day and state.
+priv fn due(list: Vec<(u64, u8, str, str)>) -> data.Seen {
+    let issues: Vec<data.Issue> = []
+    for (number, priority, day, in_state) in list {
+        let issue: data.Issue = an_issue(number, "T$number")
+        issue.priority = priority
+        issue.due = .Some(day.clone())
+        issue.state = state(in_state)
+        issues.push(issue)
+    }
+    let names: Vec<str> = [issue.link.identifier.clone() for issue in issues]
+    // Still the 5th there.
+    data.Seen { at: base.Moment.parse("2026-03-06T02:00:00Z") ?? NOW, zone_minutes: -300, issues, due: .Some(names) }
+}
+priv fn fill_up(overdue: bool, chosen: Vec<str>) -> data.Command { .Board(.DueToday { day: .None, include_overdue: .Some(overdue), issues: chosen.clone(), start_captain: true, edits: [] }) }
+priv fn issues_on(w: data.Workspace, board: base.Id<base.of.Board>) -> str {
+    let names: Vec<str> = []
+    for card in w.cards { if card.value.board_id == board { if data.issue_of(card.value) is .Some(link) { names.push(link.value.identifier.clone()) } } }
+    std.text.join(names, ",")
+}
+
+test "today's board is made once, the most urgent first, and then filled up" {
+    let w: data.Workspace = world()
+    let today: str = "2026-03-05"
+    let list: Vec<(u64, u8, str, str)> = [(2, 3, today.clone(), "a"), (1, 1, today.clone(), "a"), (3, 0, today.clone(), "a"), (4, 1, "2026-03-04", "a")]
+    let first: data.Outcome = with_issues(mut w, fill_up(false, []), due(list), data.Settings {})?
+    let board: base.Id<base.of.Board> = w.boards[5].value.id
+    assert first.answer.notes == ["Built Due Thu, Mar 5 with 3 tickets."] && first.answer.made[0] == .Board(board) && first.answer.made.len() == 4
+    assert column_names(w.boards[5].value) == "To Do,Doing,Done" && w.boards[5].value.linear.is_none() && issues_on(w, board) == "ENG-1,ENG-2,ENG-3"
+
+    // The user takes one off: it stays off until they choose it.
+    assert does(mut w, .Delete { card: w.cards[1].value.id }) == ""
+    assert with_issues(mut w, fill_up(false, []), due(list), data.Settings {})?.answer.notes == ["Up to date."]
+    assert with_issues(mut w, fill_up(false, ["ENG-2"]), due(list), data.Settings {})?.answer.notes == ["Added 1 new tickets."]
+    assert with_issues(mut w, fill_up(true, []), due(list), data.Settings {})?.answer.notes == ["Added 1 new tickets."]
+    assert issues_on(w, board) == "ENG-1,ENG-3,ENG-2,ENG-4" && w.boards.len() == 6
+}
+
+test "today's board has the states as columns, and needs to know what is due" {
+    let w: data.Workspace = world()
+    let seen: data.Seen = due([(1, 0, "2026-03-05", "s1"), (7, 0, "2026-03-05", "s3")])
+    seen.states = [
+        data.Named { id: "s5", more: "completed", name: "Done" }, data.Named { id: "s1", more: "unstarted", name: "Todo" }
+        data.Named { id: "s2", more: "started", name: "In Progress" }, data.Named { id: "s3", more: "started", name: "In Review" }
+        data.Named { id: "s6", more: "canceled", name: "Canceled" }, data.Named { color: .Some("#e2e2e2"), id: "x1", more: "unstarted", name: "todo" }
+    ]
+    let _ = with_issues(mut w, fill_up(false, []), seen, data.Settings {})?
+    let board: view data.Board = w.boards[5].value
+    assert column_names(board) == "Todo,In Progress,In Review,Done,Canceled" && board.columns[4].value.hidden && board.columns[2].value.role == .Review
+    assert board.columns[0].value.color_hex == .Some("#E2E2E2") && board.columns[0].value.color_from_linear == .Some(true) && board.columns[1].value.color_from_linear.is_none()
+    assert w.cards[0].value.column_id == board.columns[0].value.id && w.cards[1].value.column_id == board.columns[2].value.id
+
+    let fresh_one: data.Workspace = world()
+    let unread: str = "Clawban hasn't read from Linear what is due today, so nothing was changed."
+    assert why_not(mut fresh_one, fill_up(false, []), read([an_issue(1, "One")])) == unread
+    assert why_not(mut fresh_one, fill_up(false, []), due([(4, 1, "2026-03-04", "a")])) == "No open tickets assigned to you are due today."
+    assert why_not(mut fresh_one, fill_up(false, ["ENG-9"]), due([(1, 1, "2026-03-05", "a")])) == "That issue isn't due that day. [ENG-9]"
+}
+
+test "a captain starts only for a new board with instructions and a place to work" {
+    // Whether there is a "Misc" to take the place from, the instructions, the setting, and whether a captain starts.
+    let cases: Vec<(bool, str, bool, bool)> = [
+        (true, " Triage by urgency. ", true, true), (true, "", true, false), (true, "Triage.", false, false), (false, "Triage.", true, false)
+    ]
+    for (has_misc, instructions, wants, starts) in cases {
+        let w: data.Workspace = world()
+        if has_misc {
+            w.boards[1].value.name = "Misc"
+            w.boards[1].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/misc", repo_title: "misc" }))
+        }
+        let settings: data.Settings = data.Settings {}
+        settings.due_today.value.instructions = instructions.clone()
+        settings.due_today.value.start_captain = wants
+        let seen: data.Seen = due([(1, 1, "2026-03-05", "a")])
+        let came: data.Outcome = with_issues(mut w, fill_up(false, []), seen, settings)?
+        let how: data.Start = data.Start {}
+        assert came.next == (if starts { [.Crew(.Start { board: w.boards[5].value.id, seat: .Captain, how })] } else { [] })
+        assert w.boards[5].value.rex.is_some() == has_misc
+        assert with_issues(mut w, fill_up(false, []), seen, settings)?.next.is_empty()
+    }
+}
+
+test "the user allows a repository's commands on each board: a day's board never has the yes of the one it takes its place from" {
+    let there: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/misc", repo_title: "misc", approve_clove_steps: .Some(true), auto_remove_clean_worktree: .Some(true), base_branch: "steam" }
+    let seen: data.Seen = due([(1, 1, "2026-03-05", "a")])
+    let settings: data.Settings = data.Settings {}
+    settings.due_today.value.instructions = "Triage."
+    // By the user, by an agent, by a board's captain and by itself; from "Misc", and from the last day's board.
+    for by in [data.Caller.User, .Agent, .Captain { board: b(HOUSE) }, .Clawban] {
+        for from_day in [false, true] {
+            let w: data.Workspace = world()
+            w.boards[1].value.name = "Misc"
+            w.boards[1].value.rex = .Some(json.keep(there.clone()))
+            if from_day {
+                w.boards[1].value.name = "Due yesterday"
+                w.boards[1].value.due_today = .Some(json.keep(data.DueToday { day: "2026-03-04" }))
+            }
+            let ids: Vec<std.Uuid> = [std.Uuid { hi: 1, lo: i } for i in 0..20]
+            let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, settings, fill_up(false, []), by, data.Now { seen: seen.clone(), ids })? }
+            assert w.boards.len() == 6 && came.next.len() == 1
+            // All else of the place comes along, and the old board keeps its yes.
+            assert w.boards[5].value.rex == .Some(json.keep(data.RexWorkspace { approve_clove_steps: .None, ..there.clone() }))
+            assert w.boards[1].value.rex == .Some(json.keep(there.clone()))
+        }
+    }
+    // The place that the user picks for the new board has the yes that they give it there.
+    let w: data.Workspace = world()
+    let picked: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/pond", repo_title: "pond", approve_clove_steps: .Some(true) }
+    let _ = with_issues(mut w, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.Rex(.Some(picked.clone()))] }), seen, settings)?
+    assert w.boards[5].value.rex is .Some(rex) && rex.value.approve_clove_steps == .Some(true) && rex.value.repo_path == picked.repo_path
+}
+
+test "a board for another day takes what was asked for over the last such board" {
+    let model: fn(str) -> json.Kept<data.T3Model> = { name => json.keep(data.T3Model { model: name.clone(), provider: "codex" }) }
+    let w: data.Workspace = world()
+    w.boards[1].value.name = "Misc"
+    w.boards[1].value.t3 = .Some(json.keep(a_place("p-1")))
+    w.boards[1].value.models = .Some(json.keep(data.ByRole<data.T3Model> { agent: .Some(model("a")), captain: .Some(model("a")) }))
+    let settings: data.Settings = data.Settings {}
+    settings.due_today.value.instructions = "Triage."
+    settings.due_today.value.include_overdue = true
+    let seen: data.Seen = due([(1, 1, "2026-12-10", "a"), (2, 1, "2026-12-12", "a")])
+    let asks: fn(str, Vec<data.BoardEdit>) -> data.Command = { day, edits =>
+        .Board(.DueToday { day: .Some(day.clone()), include_overdue: .None, issues: [], start_captain: false, edits: edits.clone() })
+    }
+    let picked: data.ByRole<data.T3Model> = data.ByRole<data.T3Model> { agent: .Some(model("b")) }
+    let came: data.Outcome = with_issues(mut w, asks("2026-12-12", [.Models(.Some(picked)), .CaptainInstructions(.Some(" ")), .Name(" ")]), seen, settings)?
+    assert came.answer.notes == ["Built Due Sat, Dec 12 with 2 tickets."] && came.next.is_empty()
+    let board: data.Board = w.boards[5].value.clone()
+    let .Some(models) = board.models.clone() else { assert false; return }
+    assert models.value.agent == .Some(model("b")) && models.value.captain == .Some(model("a")) && models.value.minion.is_none()
+    assert board.captain_instructions == .Some("Triage.") && board.t3 == w.boards[1].value.t3
+
+    // Another place to work leaves the models of the old one behind.
+    let place: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "garden" }
+    let edits: Vec<data.BoardEdit> = [.Name("Friday push"), .CaptainInstructions(.Some("Ship.")), .Rex(.Some(place.clone()))]
+    let _ = with_issues(mut w, asks("2026-12-10", edits), seen, settings)?
+    let other: view data.Board = w.boards[6].value
+    assert other.name == "Friday push" && other.captain_instructions == .Some("Ship.") && other.rex.is_some() && other.t3.is_none() && other.models.is_none()
+
+    // What is there already keeps its name, and whether it has what is overdue.
+    if w.boards[5].value.due_today.clone() is .Some(link) { link.value.include_overdue = false; w.boards[5].value.due_today = .Some(link) }
+    let more: data.Seen = due([(3, 1, "2026-12-11", "a"), (4, 1, "2026-12-12", "a")])
+    assert with_issues(mut w, asks("2026-12-12", [.Name("New")]), more, settings)?.answer.notes == ["Added 1 new tickets."]
+    assert w.boards[5].value.name == "Due Sat, Dec 12" && w.boards.len() == 7
+    assert why_not(mut w, asks("Friday", []), seen) == "That is no day. Write it like 2026-03-14. [Friday]"
+    // Nothing is made without the icon that was asked for.
+    let web: data.BoardEdit = .IconFrom { path: "https://example.com/a.png" }
+    assert why_not(mut w, asks("2026-12-11", [web]), more) == "Give today's board an icon from the web once it is there." && w.boards.len() == 7
+
+    // In Rex, too, the roles nobody chose a model for have those of the last such board.
+    let old: data.RexChoice = data.RexChoice { cli: .Claude, model: .Some("opus") }
+    let new: data.RexChoice = data.RexChoice { cli: .Codex, model: .Some("gpt") }
+    let last: data.RexWorkspace = data.RexWorkspace { models: .Some(json.keep(data.ByRole<data.RexChoice> { agent: .Some(json.keep(old.clone())), captain: .Some(json.keep(old.clone())) })), ..place.clone() }
+    w.boards[5].value.t3 = .None
+    w.boards[5].value.rex = .Some(json.keep(last))
+    let mine: data.RexWorkspace = data.RexWorkspace { models: .Some(json.keep(data.ByRole<data.RexChoice> { agent: .Some(json.keep(new.clone())) })), ..place.clone() }
+    let _ = with_issues(mut w, asks("2026-12-11", [.Rex(.Some(mine))]), more, settings)?
+    let .Some(rex) = w.boards[7].value.rex.clone() else { assert false; return }
+    let .Some(chosen) = rex.value.models.clone() else { assert false; return }
+    assert chosen.value.agent == .Some(json.keep(new)) && chosen.value.captain == .Some(json.keep(old)) && chosen.value.minion.is_none()
+}

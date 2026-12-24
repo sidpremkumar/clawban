@@ -1,0 +1,165 @@
+/// The whole program, on made-up events in folders of the test's own.
+namespace rex.hook
+
+const PANE: str = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0001"
+const SIBLING: str = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0002"
+const STOP: str = "{\"hook_event_name\":\"Stop\"}"
+
+/// What came of one call.
+struct Came { answer: str, unread: u64 }
+
+/// Calls the program at the home folder `home`.
+priv fn call(home: str, args: Vec<str>, says: str, agent: str = ID, block: str = PANE) -> Came needs { std.sys.Fs, std.sys.Random, std.test.Asserts } {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Test } {
+        for arg in args { std.sys.Env.Test.push_arg(arg) }
+        for (name, value) in [("HOME", home.clone()), (AGENT, agent.clone()), (BLOCK, block.clone())] { if !value.is_empty() { std.sys.Env.Test.set(name, value) } }
+        std.sys.Stdio.Capture.feed_text(says)
+        Start.now().run()
+        std.test.assert_eq("it complains to nobody", std.sys.Stdio.CaptureControl.stderr_bytes().len(), 0)
+        Came { answer: std.sys.Stdio.CaptureControl.stdout_text() ?? "not text", unread: std.sys.Stdio.CaptureControl.stdin_left() }
+    }
+}
+
+priv fn args(cli: str, folder: str) -> Vec<str> { ["--provider", cli.clone(), "--state-dir", folder.clone()] }
+
+/// The state in the file of a pane, or nothing without one.
+priv fn state(folder: str, block: str = PANE) -> str needs { std.sys.Fs } {
+    let file = json.object_of(std.sys.Fs.read_text("$folder/${base.state_file(ID, block)}") ?? return "") ?? return ""
+    json.text_in(file, "state") ?? ""
+}
+
+priv fn mode(path: str) -> u16 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.lstat(path)?.mode & 511 }
+
+/// The names in `folder` and below.
+priv fn tree(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        let path = "$folder/${entry.name}"
+        if std.sys.Fs.lstat(path)?.kind is .Dir { for below in tree(path)? { out.push(below.clone()) } }
+        out.push(path)
+    }
+    out.sort()
+    out
+}
+
+test "outside a pane of ours it does nothing, and doesn't even read the event" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer home.close_quiet()
+        let states = "${home.path()}/states"
+        for (agent, block) in [("", ""), ("", PANE), ("cb_nope", PANE), (ID, ""), (ID, "block:../../x")] {
+            let came = call(home.path(), args("claude", states), STOP, agent, block)
+            assert came.answer.is_empty() && came.unread == STOP.len() && !std.sys.Fs.exists(states)?
+        }
+        for cli in ["other", ""] { assert call(home.path(), args(cli, states), STOP).answer.is_empty() && !std.sys.Fs.exists(states)? }
+    }
+}
+
+test "a pane beside the agent's has a file of its own, and only the user can read them" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer home.close_quiet()
+        let states = "${home.path()}/a/states"
+        let _ = call(home.path(), args("claude", states), r#"{"hook_event_name":"PermissionRequest","message":"Approve git push?"}"#)
+        let _ = call(home.path(), args("claude", states), STOP, ID, SIBLING)
+        assert state(states) == "waiting" && state(states, SIBLING) == "completed"
+        assert std.sys.Fs.read_text("$states/${base.state_file(ID, PANE)}")?.contains("\"message\":\"Approve git push?\"")
+        assert mode(states)? == 448 && mode("${home.path()}/a")? == 448 && mode("$states/${base.state_file(ID, PANE)}")? == 384
+        std.test.assert_eq("nothing else is left", tree(states)?.len(), 2)
+    }
+}
+
+test "only Antigravity gets an answer, and always the same" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer home.close_quiet()
+        let states = "${home.path()}/states"
+        for (says, then) in [
+            (r#"{"hookEventName":"PreInvocation","invocationNum":2}"#, ""), (r#"{"hookEventName":"PreInvocation","invocationNum":0}"#, "running")
+            ("{", "running"), (r#"{"hookEventName":"Stop"}"#, "completed")
+        ] {
+            std.test.assert_eq(says, call(home.path(), args("agy", states), says).answer, "{}\n")
+            std.test.assert_eq(says, state(states), then)
+        }
+        assert call(home.path(), ["--provider=agy"], "", "", "").answer == "{}\n" && call(home.path(), args("codex", states), STOP).answer.is_empty()
+    }
+}
+
+test "a link in place of the folder or of the file leads to nothing being written there" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer home.close_quiet()
+        let real = home.join("real")?
+        std.sys.Fs.create_dir(real)?
+        std.sys.Fs.symlink(real, home.join("linked")?)?
+        std.sys.Fs.symlink("${home.path()}/nowhere", home.join("lost")?)?
+        for link in ["linked", "linked/", "linked//", "lost"] {
+            let _ = call(home.path(), args("claude", "${home.path()}/$link"), STOP)
+            assert std.sys.Fs.list(real)?.is_empty() && !std.sys.Fs.exists("${home.path()}/nowhere")?
+        }
+        let theirs = home.join("theirs.json")?
+        std.sys.Fs.write(theirs, b"mine")?
+        std.sys.Fs.symlink(theirs, "$real/${base.state_file(ID, PANE)}")?
+        let _ = call(home.path(), args("claude", real), STOP)
+        // The link itself is replaced.
+        assert std.sys.Fs.read_text(theirs)? == "mine" && state(real) == "completed" && std.sys.Fs.list(real)?.len() == 1
+    }
+}
+
+@derive(std.Json) struct Sample { name: str, says: str, file: str }
+
+test "it writes the same bytes as the hooks before it" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer home.close_quiet()
+        let (written, silent) = (0u64, 0u64)
+        for line in std.sys.Fs.read_text("rex/hook/samples/events.jsonl")?.trim().split("\n") {
+            let sample = std.json.decode<Sample>(line)?
+            let states = "${home.path()}/${sample.name}"
+            let _ = call(home.path(), args(sample.name.split("-")[0], states), sample.says)
+            if sample.file.is_empty() { assert !std.sys.Fs.exists(states)?; silent += 1; continue }
+            // The times are last, and blank in the samples.
+            let ours = std.sys.Fs.read_text("$states/${base.state_file(ID, PANE)}")?
+            std.test.assert_eq(sample.name, ours.split("\"updated_at\":")[0], sample.file.split("\"updated_at\":")[0])
+            written += 1
+        }
+        assert written == 11 && silent == 4
+    }
+}
+
+test "an event that is too large is as good as none" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer home.close_quiet()
+        let states = "${home.path()}/states"
+        let rest = MOST - "{\"event\":\"Stop\",\"m\":\"\"}".len()
+        for (more, then) in [(1u64, ""), (MOST, ""), (0, "completed")] {
+            let _ = call(home.path(), args("claude", states), "{\"event\":\"Stop\",\"m\":\"${"x".repeat(rest + more)}\"}")
+            assert state(states) == then
+        }
+    }
+}
+
+test "without a full path to a folder it writes nothing, not in the home folder and not where the agent works" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.new()?
+        defer home.close_quiet()
+        let shipped = "${home.path()}/Library/Application Support/Clawban/rex-state"
+        files.Folder.open(shipped)?.save(base.state_file(ID, PANE), "theirs")?
+        let (before, here) = (tree(home.path())?, std.sys.Fs.list("rex/hook")?.len())
+        for cli in ["claude", "codex", "agy"] {
+            let useless: Vec<Vec<str>> = [
+                [], ["--state-dir"], ["--state-dir="], ["--state-dir", "rel/new"], ["--state-dir=./rel/x"], ["--state-dir", "."], ["--state-dir=.."], ["--state-dir", "../x"]
+                ["--state-dir", " "], ["--state-dir=rex/hook"]
+            ]
+            for more in useless {
+                let all: Vec<str> = ["--provider", cli.clone()]
+                for arg in more { all.push(arg.clone()) }
+                std.test.assert_eq(cli, call(home.path(), all, STOP).answer, if cli == "agy" { "{}\n" } else { "" })
+                assert tree(home.path())? == before && std.sys.Fs.list("rex/hook")?.len() == here && !std.sys.Fs.exists("rel")?
+            }
+        }
+        let _ = call(home.path(), args("claude", "~/ours"), STOP)
+        assert state("${home.path()}/ours") == "completed" && std.sys.Fs.read_text("$shipped/${base.state_file(ID, PANE)}")? == "theirs"
+    }
+}

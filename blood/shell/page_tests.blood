@@ -1,0 +1,604 @@
+/// Real pages in WebKit, without a window: `CFRunLoop` runs where the app's loop would. What needs a window, such as the wheel,
+/// a click and a popover, is played in scripts/drive/cases/windows/canvas.txt.
+namespace shell
+
+extern service RunLoop {
+    fn text(none: u64, name: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString";
+    fn run(mode: u64, seconds: f64, once: u8) -> i32 = "CFRunLoopRunInMode";
+}
+
+/// No window has it, so the pages are in none.
+priv const HOST: u64 = 77
+priv const SAY: str = "<script>const say = t => webkit.messageHandlers.clawban.postMessage(t);</script>"
+/// A port of this Mac: nothing real is asked, even without a policy. Not one of those WebKit itself refuses, such as 9.
+priv const AWAY: str = "http://127.0.0.1:59009/x"
+
+priv fn open(html: str, slot: u32 = 1) -> u64 needs { Native } { Native.page_show(HOST, slot, std.bytes.of_str(kit.web_document("$SAY$html")), 0) }
+priv fn tell(name: str, json: str) needs { Native } { Native.page_tell(HOST, 1, std.bytes.of_str(name), std.bytes.of_str(json)) }
+priv fn said(text: str) -> kit.WebEvent { .Said { text: text.clone() } }
+priv fn refused(what: str) -> kit.WebEvent { .Refused { what: what.clone() } }
+
+/// Lets WebKit work until the pages did `wanted`, for ten seconds at most. What they did before that.
+priv fn until(wanted: kit.WebEvent) -> Vec<kit.WebEvent> needs { Native, RunLoop, std.test.Asserts } {
+    let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
+    let before: Vec<kit.WebEvent> = []
+    for _ in 0..1000 {
+        while next_page_event() is .Some(one) {
+            if one.it == wanted { return before }
+            before.push(one.it.clone())
+        }
+        let _ = RunLoop.run(mode, 0.01, 1)
+    }
+    std.test.fail_msg("no $wanted, only $before")
+    before
+}
+
+priv fn saw(wanted: kit.WebEvent) -> bool needs { Native, RunLoop, std.test.Asserts } {
+    let _ = until(wanted)
+    true
+}
+
+/// For each `html`, what it says when it was kept from what it tried.
+priv fn all_refused(cases: [(str, str)]) -> bool needs { Native, RunLoop, std.test.Asserts } {
+    for (html, says) in cases {
+        let _ = open("<script>addEventListener('securitypolicyviolation', e => say(e.effectiveDirective))</script>${html.replace("AWAY", AWAY)}")
+        assert saw(said(says))
+    }
+    Native.page_keep(HOST, [])
+    true
+}
+
+test "a page can't load anything from the network" {
+    provide { Native, RunLoop } {
+        // Each says which part of the policy refused it, which a Mac that is offline wouldn't. Not here: sound and
+        // video, as WebKit doesn't even try to load them in a page that nobody can see.
+        assert all_refused([
+            ("<script>fetch('AWAY').catch(() => {})</script>", "connect-src"),
+            ("<script>new EventSource('AWAY')</script>", "connect-src"),
+            ("<script>navigator.sendBeacon('AWAY')</script>", "connect-src"),
+            ("<script>try { new WebSocket('ws://127.0.0.1:59009/x') } catch (e) {}</script>", "connect-src"),
+            ("<img src='AWAY'>", "img-src"),
+            ("<script src='AWAY'></script>", "script-src-elem"),
+            ("<link rel='stylesheet' href='AWAY'>", "style-src-elem"),
+            ("<style>@import 'AWAY';</style>", "style-src-elem"),
+            ("<style>@font-face { font-family: f; src: url('AWAY') } p { font-family: f }</style><p>x</p>", "font-src"),
+            ("<object data='AWAY'></object>", "object-src"),
+            // WebRTC isn't there at all, nor in an empty frame.
+            ("<iframe></iframe><script>say(typeof RTCPeerConnection + ' ' + typeof frames[0].RTCPeerConnection)</script>", "undefined undefined"),
+        ])
+    }
+}
+
+test "a page can't load a file" {
+    provide { Native, RunLoop } {
+        assert all_refused([
+            // This picture is on every Mac.
+            ("<img onload=\"say('seen')\" onerror=\"say('not seen')\" src='file:///System/Library/CoreServices/DefaultDesktop.heic'>", "not seen"),
+            ("<script>fetch('file:///etc/hosts').then(() => say('read'), () => say('not read'))</script>", "not read"),
+            // WebKit refuses to go there before it asks us, so the page says that it is still here.
+            ("<script>location.href = 'file:///etc/hosts'; setTimeout(() => say('here'), 200)</script>", "here"),
+        ])
+    }
+}
+
+test "a page can't load anything into a frame, and an empty one can't speak for it" {
+    provide { Native, RunLoop } {
+        assert all_refused([
+            ("<iframe src='AWAY'></iframe>", "frame-src"),
+            ("<iframe src='data:text/html,x'></iframe>", "frame-src"),
+        ])
+        let _ = open("<iframe srcdoc=\"<script>parent.say2('in a frame')</script>\"></iframe><script>window.say2 = say; setTimeout(() => say('still here'), 200)</script>")
+        assert saw(refused("about:srcdoc"))
+        assert !until(said("still here")).contains(said("in a frame"))
+        let _ = open("<iframe></iframe><script>frames[0].webkit.messageHandlers.clawban.postMessage('forged')</script>")
+        assert !until(refused("a message from a frame")).contains(said("forged"))
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a page can't go anywhere, and a script's click on a link opens nothing" {
+    provide { Native, RunLoop } {
+        let link = "document.body.append(Object.assign(document.createElement('a'), { href: 'AWAY', target: '', id: 'a' })); document.getElementById('a').click()"
+        let cases: [(str, kit.WebEvent); 10] = [
+            ("location.href = 'AWAY'", refused(AWAY)),
+            ("location.href = 'about:blank'", refused("about:blank")),
+            ("location.reload()", refused("about:blank")),
+            ("say('a new window: ' + open('AWAY'))", said("a new window: null")),
+            ("document.body.innerHTML = '<form action=AWAY></form>'; document.forms[0].submit()", said("form-action")),
+            (link.clone(), refused(AWAY)),
+            // Events a page made up itself.
+            (link.replace(".click()", ".dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))"), refused(AWAY)),
+            (link.replace("document.getElementById('a').click()", "document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); a.click()"), refused(AWAY)),
+            (link.replace("target: ''", "target: '_blank'"), refused(AWAY)),
+            (link.replace("AWAY", "clawban://card/7"), refused("clawban://card/7")),
+        ]
+        for (js, event) in cases {
+            let _ = open("<script>addEventListener('securitypolicyviolation', e => say(e.effectiveDirective)); addEventListener('load', () => setTimeout(() => { ${js.replace("AWAY", AWAY)}; setTimeout(() => say('still here'), 100) }))</script>")
+            assert saw(event.clone())
+            assert saw(said("still here"))
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "the policy holds however the page is written, and the page keeps what is its own" {
+    provide { Native, RunLoop } {
+        for page in kit.WEB_PAGES {
+            let _ = open("$page<script>addEventListener('securitypolicyviolation', () => say(document.head.querySelectorAll('meta[http-equiv]').length + ' rules')); fetch('$AWAY').catch(() => {})</script>")
+            assert saw(said("2 rules"))
+        }
+        Native.page_show(HOST, 1, std.bytes.of_str(kit.web_document("<!doctype html><html lang='fr'><head><title>Mine</title><style>.b p{color:rgb(200, 10, 20)}</style></head><body class='b'><p>x</p>$SAY<script>say([document.documentElement.lang, document.body.className, document.title, document.getElementsByTagName('body').length, getComputedStyle(document.querySelector('p')).color].join())</script></body></html>")), 0)
+        assert saw(said("fr,b,Mine,1,rgb(200, 10, 20)"))
+        // A script that comes before anything to show finds a body all the same.
+        let _ = open("<script>document.body.dataset.ok = '1'; say('ok ' + document.body.dataset.ok)</script><p>x</p>")
+        assert saw(said("ok 1"))
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "the app and a page talk, also before the page is there, and a page can't speak for the app's own scripts" {
+    provide { Native, RunLoop } {
+        let _ = open("<script>window.board = b => say(b.cards + ' ' + b.name); window.say2 = say; say(['clawban', 'ours'].map(n => !!webkit.messageHandlers[n]).join())</script>")
+        // Text that would end a script, if it were ever put into one.
+        tell("board", "{\"cards\":7,\"name\":\"'</script>\\\"\"}")
+        // No such function: nothing happens.
+        tell("nothing", "1")
+        assert saw(said("true,false"))
+        assert saw(said("7 '</script>\""))
+        assert saw(kit.WebEvent.Loaded { height: 600.0 })
+        tell("board", "{\"cards\":8,\"name\":\"b\"}")
+        assert saw(said("8 b"))
+        for odd in ["{ type: 'open' }", "4", "null", "'x'.repeat(5e6)"] {
+            let _ = open("<script>say($odd)</script>")
+            assert saw(refused("a message that isn't text, or is too long"))
+        }
+        // More than anyone reads is dropped. The page and the app go on.
+        let _ = open("<script>for (let i = 0; i < 1500; i++) say('' + i); window.board = b => say('still here')</script>")
+        let many = until(said("999")).len()
+        assert many >= 999
+        tell("board", "1")
+        assert saw(said("still here"))
+        Native.page_keep(HOST, [])
+    }
+}
+
+/// A canvas as the app shows it. Each of `looks` is the body of a function in the page, and what it gives, which `answers` asks for. The
+/// policy lets no page turn text into script, so they are there from the start.
+priv fn canvas(html: str, looks: [(str, str)], look: kit.Look = .Dark) needs { Native } {
+    let all = std.text.join(["() => { ${one.0} }" for one in looks], ",\n")
+    let ask = r#"<script>let wrong = []; window.onerror = why => { wrong.push(why) };
+        const one = q => document.querySelector(q), many = q => document.querySelectorAll(q).length, colour = q => getComputedStyle(one(q)).color;
+        window.ask = i => { try { say(String(wrong.length ? wrong : looks[i]())) } catch (e) { say('wrong: ' + e) } }</script>"#
+    let _ = open(kit.themed_page("$ask$html<script>const looks = [$all]</script>", kit.Palette.plain(look)))
+}
+
+/// What the page answers to each of `looks`, one after the other.
+priv fn answers(looks: [(str, str)]) -> bool needs { Native, RunLoop, std.test.Asserts } {
+    for i in 0..looks.len {
+        tell("ask", "$i")
+        assert saw(said(looks[i].1))
+    }
+    true
+}
+
+test "a canvas hears its board and what its queries found, and shows that it waits" {
+    provide { Native, RunLoop } {
+        let state = "return [__clawbanBusy(), many('.cb-skel'), document.documentElement.className].join()"
+        let looks: Vec<(str, str)> = [
+            (state.clone(), "2,3,cb-busy"), ("return one('#b .cb-empty').textContent", "Couldn't load: no <b>answer</b>"), (state, "0,1,")
+            ("clawban.open('https://example.com/a'); return 'asked'", "asked")
+        ]
+        canvas(r#"<div id=a></div><div id=b></div><div id=n></div><script>clawban.chart.line('#n', null);
+            clawban.onBoard(b => say('board ' + b.name)); clawban.live('up', { el: '#a' }, r => say('found ' + r.rows.length));
+            clawban.live('down', { el: '#b', range: '6h' }, () => {})</script>"#, looks)
+        assert saw(said(r#"{"type":"query","id":1,"name":"up","range":"1h"}"#))
+        assert saw(said(r#"{"type":"query","id":2,"name":"down","range":"6h"}"#))
+        tell("ask", "0")
+        assert saw(said(looks[0].1))
+        tell("__clawbanBoard", r#"{"name":"Harbour"}"#)
+        assert saw(said("board Harbour"))
+        tell("__clawbanReply", r#"{"id":1,"found":{"rows":[[1,2]]}}"#)
+        assert saw(said("found 1"))
+        tell("__clawbanReply", r#"{"id":2,"error":"no <b>answer</b>"}"#)
+        tell("__clawbanReply", r#"{"id":9,"error":"nobody asked"}"#)
+        for i in [1u64, 2] {
+            tell("ask", "$i")
+            assert saw(said(looks[i].1))
+        }
+        // Only what the user pressed opens a link, however the page asks.
+        tell("ask", "3")
+        assert saw(refused("https://example.com/a"))
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a chart is as wide as its card and says what is under the pointer" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 3] = [
+            ("return one('#c svg').viewBox.baseVal.width", "300"), ("return [many('#o circle'), one('#o text').textContent, one('#r .dim').textContent].join()", "2,4,<i>x</i>")
+            (r#"const s = one('#c svg'), r = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + r.width / 2, clientY: r.top + 20 }));
+                return one('#c .cb-tip').style.display + many('#c .cb-tip div')"#, "2")
+        ]
+        canvas(r#"<div id=c style='width:300px'></div><div id=o></div><div id=r></div><script>
+            clawban.chart.line('#c', { columns: ['time', 'a', 'b'], rows: [[1000, 1, 5], [2000, 3, 6], [3000, 2, 4]] });
+            clawban.chart.donut('#o', [{ label: 'x', value: 3 }, { label: 'y', value: 1 }]); clawban.chart.bar('#r', [{ label: '<i>x</i>', value: 3 }])</script>"#, looks)
+        assert answers(looks)
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a diagram is walked, and its parts are looked into" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 5] = [
+            ("return ['.cbf-n', '.cbf-e', '.cbf-g', '.cbf-mini'].map(many).join() + one('.cbf-lg').textContent", "7,7,1,1open alreadyRunningBlocked")
+            ("const n = [...document.querySelectorAll('.cbf-n')].map(n => n.offsetLeft); return n[0] < n[1] && n[1] < n[2]", "true")
+            ("one('#d').__flow.select('c'); return one('.cbf-panel p').textContent + one('.cbf-panel').textContent.includes('Hall') + step()", "Lets in the crew onlytrue0,4,3,0")
+            ("press('next'); return one('.cbf-say').textContent + one('.cbf-pay').textContent + step()", "Opens itkey 41,2,1,1")
+            ("press('next'); press('next'); const end = many('[data-a=next]:disabled'); press('back'); return end + one('.cbf-say').textContent", "1Checks the list")
+        ]
+        canvas(r#"<div id=d></div><script>clawban.diagram('#d', { nodes: [{ id: 'a', label: 'Engineer', status: 'done', group: 'Edge' }, { id: 'b', label: 'Door', sub: 'inside', status: 'done', group: 'Edge' },
+            { id: 'c', label: 'Guard', status: 'running', detail: 'Lets in the crew only' }, { id: 'd', label: 'Hall' }, { id: 'e', label: 'Cellar' }, { id: 'f', label: 'Lift' }, { id: 'g', label: 'Roof', status: 'blocked' }],
+            edges: [['a', 'b', 'knocks'], ['b', 'c'], { from: 'c', to: 'd', live: true }, ['c', 'e'], ['d', 'f'], ['e', 'f'], ['f', 'g', 'goes up']], legend: { done: 'open already' },
+            steps: [{ from: 'a', to: 'b', say: 'Opens it', payload: 'key 4' }, { node: 'c', say: 'Checks the list' }, { from: 'f', to: 'g', say: 'Rides' }] });
+            const press = a => one('[data-a=' + a + ']').click(), step = () => ['.cbf-pkt', '.cbf-n.on', '.cbf-e.hot', '.cbf-panel[hidden]'].map(many).join()</script>"#, looks)
+        assert answers(looks)
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "what an agent wrote is text on the page, in a diagram and in a chart, and never markup" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 3] = [
+            ("one('#d').__flow.select(x); return one('.cbf-panel h4').textContent == x && one('.cbf-panel p').textContent == x && one('.cbf-st').textContent == x", "true")
+            ("one('[data-a=next]').click(); return ['.cbf-say', '.cbf-pay', '.cbf-n b', '.cbf-n span', '.cbf-n em', '.cbf-g', '.cbf-el', '.cbf-lg', '#r .dim', '#o text'].filter(q => one(q).textContent != x).join()", "")
+            ("return [many('.cbf-e'), many('.cbf-lg span'), many('img'), window.hit].join()", "1,1,0,")
+        ]
+        canvas(r#"<div id=d></div><div id=r></div><div id=o></div><script>const x = '<img src=x onerror="window.hit=1">', bad = 'red"><img src=x onerror="window.hit=1">';
+            clawban.diagram('#d', { nodes: [{ id: x, label: x, sub: x, detail: x, group: x, status: 'done' }, { id: 'constructor', label: 'B', status: 'constructor' }], edges: [[x, 'constructor', x]],
+                legend: { done: x, other: 'nobody uses this' }, steps: [{ from: x, to: 'constructor', say: x, payload: x }] });
+            clawban.chart.bar('#r', [{ label: x, value: 1, color: bad }]); clawban.chart.donut('#o', [{ label: x, value: 1, color: bad }], { center: x })</script>"#, looks)
+        assert answers(looks)
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "text for the other look becomes readable, also when it comes later, and what can be read stays" {
+    provide { Native, RunLoop } {
+        let looks: [(str, str); 2] = [
+            ("return colour('#t') + colour('#b')", "rgba(24, 24, 28, 0.9)rgb(255, 255, 255)")
+            ("one('#root').innerHTML = '<b id=x style=color:#eee>late</b>'; setTimeout(() => say(colour('#x')), 200); return 'set'", "set")
+        ]
+        canvas(r#"<h1 id=t style='color:rgba(255,255,255,.92)'>Status</h1><div style='background:#1D1D22'><span id=b style='color:#fff'>dark</span></div><div id=root></div>"#, looks, .Light)
+        assert saw(kit.WebEvent.Loaded { height: 600.0 }) && answers(looks)
+        assert saw(said("rgba(24, 24, 28, 0.9)"))
+        let stays: [(str, str); 1] = [("return colour('#a')", "rgb(250, 184, 56)")]
+        canvas("<p id=a style='color:#FAB838'>warn</p>", stays)
+        assert saw(kit.WebEvent.Loaded { height: 600.0 }) && answers(stays)
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "loading again shows the last page, and a zoomed page keeps its height" {
+    provide { Native, RunLoop } {
+        for n in 1..4 { open("<script>addEventListener('load', () => setTimeout(() => say('$n'), 200))</script>") }
+        let before = until(said("3"))
+        assert !before.contains(said("1")) && !before.contains(said("2"))
+        for zoom in [1.0f32, 1.5] {
+            Native.page_zoom(HOST, 1, zoom)
+            let _ = open("<style>body { margin: 0 }</style><div style='height:900px'>x</div>")
+            assert saw(kit.WebEvent.Loaded { height: 900.0 })
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "only the pages the app no longer lists are closed" {
+    provide { Native, RunLoop } {
+        for slot in [1u32, 2] { open("<script>window.ask = n => say('page ' + n)</script>", slot) }
+        for _ in 0..2 { assert saw(kit.WebEvent.Loaded { height: 600.0 }) }
+        Native.page_keep(HOST, [2])
+        tell("ask", "1")
+        Native.page_tell(HOST, 2, std.bytes.of_str("ask"), std.bytes.of_str("2"))
+        assert !until(said("page 2")).contains(said("page 1"))
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a page keeps the wheel until it has no room that way" {
+    provide { Native } {
+        // Room up and down, the wheel's sideways and up, and whether it goes on.
+        let cases: [(u64, u64, f64, f64, u64); 8] = [
+            (0, 1, 0.0, 4.0, 1),
+            (0, 1, 0.0, -4.0, 0),
+            (1, 0, 0.0, 4.0, 0),
+            (1, 0, 0.0, -4.0, 1),
+            (1, 0, -9.0, -4.0, 0),
+            (1, 0, 0.0, 0.0, 0),
+            (1, 1, 0.0, -4.0, 0),
+            (0, 0, 0.0, -4.0, 1),
+        ]
+        for (up, down, dx, dy, passes) in cases { assert Native.page_passes(up, down, dx, dy) == passes }
+    }
+}
+
+test "a link opens only just after a press, and only on the web or in Clawban" {
+    provide { Native } {
+        let cases: [(str, f64, u64); 11] = [
+            ("https://example.com/trails", 0.1, 1), ("HTTP://example.com", 0.1, 1), ("clawban://card/7", 0.9, 1),
+            ("https://example.com/trails", 1.0, 0), ("https://example.com/trails", 5000.0, 0), ("https://example.com/trails", -1.0, 0),
+            ("file:///etc/hosts", 0.1, 0), ("mailto:someone@example.com", 0.1, 0), ("javascript:1", 0.1, 0), ("clawbans://x", 0.1, 0), ("", 0.1, 0),
+        ]
+        for (url, since, opens) in cases { assert Native.page_opens(std.bytes.of_str(url), since) == opens }
+    }
+}
+
+/// Objects by their address, 0 for none.
+extern service Objects {
+    fn class(name: std.ffi.CStr) -> u64 = "objc_getClass";
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName";
+    fn ask(object: u64, selector: u64) -> u64 = "objc_msgSend";
+    fn give(object: u64, selector: u64, other: u64) = "objc_msgSend";
+    fn with(object: u64, selector: u64, a: u64, b: u64, c: u64) -> u64 = "objc_msgSend";
+    fn mouse(class: u64, selector: u64, kind: u64, x: f64, y: f64, keys: u64, at: f64, window: i64, none: u64, number: i64, clicks: i64, pressure: f32) -> u64 = "objc_msgSend";
+    fn fill(content: u64, slot: u32, view: u64) = "shell_slot_fill";
+    fn lay(content: u64, slots: [SlotAt]) = "shell_slots_lay";
+    fn covered(view: u64) -> u8 = "shell_slot_covered";
+    fn pool() -> u64 = "objc_autoreleasePoolPush";
+    fn drain(pool: u64) = "objc_autoreleasePoolPop";
+    fn key(object: u64, selector: u64, kind: u64, x: f64, y: f64, flags: u64, at: f64, window: i64, context: u64, text: u64, plain: u64, repeats: u8, code: u16) -> u64 = "objc_msgSend";
+}
+
+/// How many of the objects in a table that doesn't hold them are left.
+priv fn left(table: u64) -> u64 needs { Objects } {
+    let pool = Objects.pool()
+    let n = Objects.ask(Objects.ask(table, Objects.selector(c"allObjects")), Objects.selector(c"count"))
+    Objects.drain(pool)
+    n
+}
+
+test "a closed page is gone, and its process with it, however often one is opened" {
+    provide { Native, RunLoop, Objects } {
+        // No one ever sees the window.
+        let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
+        let content = Objects.ask(window, Objects.selector(c"contentView"))
+        let pages = Objects.ask(Objects.ask(Objects.class(c"NSHashTable"), Objects.selector(c"weakObjectsHashTable")), Objects.selector(c"retain"))
+        for _ in 0..3 {
+            // Emptied when the page is closed, as the loop's is each turn. What the page left in it would keep the page.
+            let pool = Objects.pool()
+            let page = open("<p>Trail map</p><script>say('here')</script>")
+            Objects.give(pages, Objects.selector(c"addObject:"), page)
+            Objects.fill(content, 1, page)
+            assert saw(said("here"))
+            tell("board", "{}")
+            assert left(pages) == 1
+            Native.page_keep(HOST, [])
+            Objects.drain(pool)
+            let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
+            for _ in 0..200 { if left(pages) > 0 { let _ = RunLoop.run(mode, 0.01, 1) } }
+            assert left(pages) == 0
+        }
+    }
+}
+
+test "a page's right-click menu keeps only what it knows, and nothing that opens or downloads" {
+    provide { Native, RunLoop, Objects } {
+        // The names are WebKit's own, but for the last.
+        let menu = Objects.ask(Objects.class(c"NSMenu"), Objects.selector(c"new"))
+        for name in [c"Copy", c"OpenLink", c"OpenLinkInNewWindow", c"DownloadLinkedFile", c"SearchWeb", c"ShareMenu", c"LookUp", c"New"] {
+            let title = RunLoop.text(0, name, 0x0800_0100)
+            let item = Objects.with(menu, Objects.selector(c"addItemWithTitle:action:keyEquivalent:"), title, 0, RunLoop.text(0, c"", 0x0800_0100))
+            let id = Objects.with(RunLoop.text(0, c"WKMenuItemIdentifier", 0x0800_0100), Objects.selector(c"stringByAppendingString:"), title, 0, 0)
+            Objects.give(item, Objects.selector(c"setIdentifier:"), id)
+        }
+        let _ = Objects.with(open("x"), Objects.selector(c"willOpenMenu:withEvent:"), menu, 0, 0)
+        assert Objects.ask(menu, Objects.selector(c"numberOfItems")) == 2
+        for kept in [c"Copy", c"LookUp"] {
+            assert Objects.with(menu, Objects.selector(c"itemWithTitle:"), RunLoop.text(0, kept, 0x0800_0100), 0, 0) != 0
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+/// A left click as AppKit sends it, somewhere in the page.
+priv fn click(page: u64, keys: u64 = 0) needs { Objects } {
+    for (kind, selector) in [(1u64, c"mouseDown:"), (2, c"mouseUp:")] {
+        let make = Objects.selector(c"mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:")
+        let event = Objects.mouse(Objects.class(c"NSEvent"), make, kind, 200.0, 200.0, keys, 0.0, 0, 0, 1, 1, 1.0)
+        Objects.give(page, Objects.selector(selector), event)
+    }
+}
+
+test "a real click opens one link, whatever the page does with the event, and nothing from a frame" {
+    provide { Native, RunLoop, Objects } {
+        // No one ever sees the window. The links are as big as the page.
+        let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
+        let content = Objects.ask(window, Objects.selector(c"contentView"))
+        let big = "<style>a, iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0 }</style>"
+        let again = "<a id='again' href='https://example.com/again' style='width:0'></a>"
+        let link = "<a id='first' href='https://example.com/first'>x</a>"
+        let twice = "first.addEventListener('click', () => { again.click(); setTimeout(() => again.click(), 100) })"
+        let stops = "for (const on of ['mousedown', 'mouseup', 'click']) addEventListener(on, e => e.stopImmediatePropagation(), true)"
+        let frame = "const d = frames[0].document; d.body.innerHTML = '<a href=\"https://example.com/first\" target=\"_top\" style=\"position:fixed;inset:0\">x</a>'"
+        let first = "https://example.com/first"
+        let next = "https://example.com/again"
+        let cases: [(str, Vec<kit.WebEvent>); 4] = [
+            ("$link<script>addEventListener('click', () => {})</script>", [.Link { url: first.clone() }]),
+            // The page's own handler comes first here, so its script's click has the press, and the real link gets nothing.
+            ("$link$again<script>$twice</script>", [.Link { url: next.clone() }, refused(first), refused(next)]),
+            ("$link<script>$stops</script>", [.Link { url: first.clone() }]),
+            ("<iframe></iframe><script>$frame</script>", [refused(first)]),
+        ]
+        for (html, wanted) in cases {
+            let page = open("$big$html")
+            Objects.give(content, Objects.selector(c"addSubview:"), page)
+            let _ = until(kit.WebEvent.Loaded { height: 600.0 })
+            click(page)
+            for event in wanted { assert until(event.clone()).len() == 0 }
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "what the app calls in a page is no press of the user's, so the page may copy only after a real one" {
+    provide { Native, RunLoop, Objects } {
+        let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
+        let content = Objects.ask(window, Objects.selector(c"contentView"))
+        // It only asks whether it may: nothing in here copies.
+        let may = "const may = () => say([navigator.userActivation.isActive, navigator.userActivation.hasBeenActive, document.queryCommandEnabled('copy')].join())"
+        // Both before it is there and after, with what the app tells a canvas and what it asks of any page.
+        let page = open("<style>p { position: fixed; inset: 0 }</style><p>x</p><script>$may; window.board = () => { may(); setTimeout(may) }; addEventListener('click', may)</script>")
+        Objects.give(content, Objects.selector(c"addSubview:"), page)
+        tell("board", "{\"cards\":7}")
+        for is_there in [false, true] {
+            if is_there {
+                for down in [1u64, 0] { Native.pages_command(down) }
+                tell("board", "{\"cards\":8}")
+            }
+            // That it is there is told somewhere between.
+            for _ in 0..2 { assert until(said("false,false,false")).all({ one => one is .Loaded { .. } }) }
+        }
+        click(page)
+        assert until(said("true,true,true")).is_empty()
+        Native.page_keep(HOST, [])
+    }
+}
+
+/// How many have connected since the last time.
+priv fn heard(listener: std.os.Fd) -> u64 needs { std.sys.Net } {
+    let n: u64 = 0
+    while move (try std.sys.Net.accept_nonblocking(listener)) is .Ok(one) {
+        std.sys.Net.close_quiet(move one)
+        n += 1
+    }
+    n
+}
+
+test "a page connects to nothing ahead of a click" {
+    provide { Native, RunLoop, Objects, std.sys.Host } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Net.set_nonblocking(listener, true)?
+        let port = std.sys.Net.local_port(listener)?
+        let at = "http://127.0.0.1:$port"
+        let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
+        for link in [
+            "<link rel='preconnect' href='$at'>", "<link rel='preconnect' href='$at' crossorigin>", "<link rel='dns-prefetch' href='$at'>"
+            "<script>const l = document.createElement('link'); l.rel = 'preconnect'; l.href = '$at'; document.head.append(l)</script>"
+        ] {
+            let _ = open("$link<a href='$at/x'>x</a>")
+            assert saw(kit.WebEvent.Loaded { height: 600.0 })
+            let began = std.sys.Clock.now()
+            while std.sys.Clock.now() < began + 300_000_000 { let _ = RunLoop.run(mode, 0.01, 1) }
+            assert "$link: ${heard(listener)}" == "$link: 0"
+        }
+        // It does hear who connects.
+        let own = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move own)
+        // Its own connection may take a moment to arrive on a busy Mac.
+        let (came, until): (u64, u64) = (0, std.sys.Clock.now() + 5_000_000_000)
+        while came == 0 && std.sys.Clock.now() < until {
+            came = heard(listener)
+            if came == 0 { let _ = RunLoop.run(mode, 0.01, 1) }
+        }
+        assert came == 1
+        // WebKit still has both by these names, and they are off.
+        let preferences = Objects.ask(Objects.ask(open("x"), Objects.selector(c"configuration")), Objects.selector(c"preferences"))
+        let features = Objects.ask(Objects.class(c"WKPreferences"), Objects.selector(c"_features"))
+        for name in [c"LinkPreconnect", c"LinkDNSPrefetchEnabled"] {
+            let (wanted, states): (u64, Vec<u64>) = (RunLoop.text(0, name, 0x0800_0100), [])
+            for i in 0..Objects.ask(features, Objects.selector(c"count")) {
+                let one = Objects.with(features, Objects.selector(c"objectAtIndex:"), i, 0, 0)
+                // A BOOL is only the lowest byte.
+                if Objects.with(Objects.ask(one, Objects.selector(c"key")), Objects.selector(c"isEqualToString:"), wanted, 0, 0) & 255 == 0 { continue }
+                states.push(Objects.with(preferences, Objects.selector(c"_isEnabledForFeature:"), one, 0, 0) & 255)
+            }
+            assert states == [0]
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+/// NSEventModifierFlagCommand.
+const COMMAND: u64 = 1 << 20
+
+test "a real click with ⌘ held picks the part it is on, and a script's never does" {
+    provide { Native, RunLoop, Objects } {
+        let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
+        let content = Objects.ask(window, Objects.selector(c"contentView"))
+        let big = "<style>.cap, a, #plan { position: fixed; inset: 0; display: block }</style>"
+        let cap = "<p class='cap'><b style='position:absolute;inset:0'>WAL  cap\nat &lt;4 GB&gt;</b></p>"
+        let forged = "for (const on of ['mousemove', 'click']) document.querySelector('b').dispatchEvent(new MouseEvent(on, { bubbles: true, metaKey: true, detail: 1 }))"
+        let picked = kit.WebEvent.Picked(kit.WebPart { tag: "p", at: "p.cap", words: "WAL cap at <4 GB>" })
+        let link = "https://example.com/first"
+        // What it does as it loads, and then after the click.
+        let cases: [(str, u64, Vec<kit.WebEvent>, kit.WebEvent); 6] = [
+            ("$cap<script>addEventListener('click', () => say('the page heard it'), true)</script>", COMMAND, [], picked.clone())
+            // Nothing is outlined or taken on a page that nobody can quote.
+            ("<style>:root{--asks:none}</style>$cap<script>addEventListener('click', () => say('the page heard it'), true)</script>", COMMAND, [], said("the page heard it"))
+            // Without ⌘ it is the page's own click.
+            ("$cap<script>addEventListener('click', () => say('the page heard it'), true)</script>", 0, [], said("the page heard it"))
+            // Neither the script's click nor its pointer leaves a trace, and the real one after it is the first to pick.
+            ("$cap<script>$forged; say(document.documentElement.children.length + ' as before')</script>", COMMAND, [said("2 as before")], picked)
+            ("<a href='$link'>x</a>", COMMAND, [], .Link { url: link.clone() })
+            ("<div id='plan' data-ask='The plan'></div><script>window.command = 1</script>", COMMAND, [], .Picked(kit.WebPart { tag: "div", at: "div#plan", words: "The plan" }))
+        ]
+        for (html, keys, before, wanted) in cases {
+            let page = open("$big$html")
+            Objects.give(content, Objects.selector(c"addSubview:"), page)
+            assert until(kit.WebEvent.Loaded { height: 600.0 }) == before
+            Native.pages_command(1)
+            Native.pages_command(0)
+            click(page, keys)
+            assert until(wanted.clone()).len() == 0
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+/// Return as AppKit sends it to what has the keyboard.
+priv fn press_return(to: u64, repeats: u8 = 0) needs { Objects, RunLoop } {
+    let make = Objects.selector(c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    let text = RunLoop.text(0, c"\r", 0x0800_0100)
+    Objects.give(to, Objects.selector(c"keyDown:"), Objects.key(Objects.class(c"NSEvent"), make, 10, 0.0, 0.0, 0, 0.0, 0, 0, text, text, repeats, 36))
+}
+
+test "Return in a page opens one link, and holding it opens no more" {
+    provide { Native, RunLoop, Objects } {
+        let again = "https://example.com/again"
+        let page = open("<a id='again' href='$again'></a><script>addEventListener('keydown', e => { say(e.key); again.click(); })</script>")
+        let _ = until(kit.WebEvent.Loaded { height: 600.0 })
+        for (repeats, does) in [(0u8, kit.WebEvent.Link { url: again.clone() }), (1, refused(again))] {
+            press_return(page, repeats)
+            assert saw(said("Enter")) && until(does).len() == 0
+        }
+        Native.page_keep(HOST, [])
+    }
+}
+
+test "a page that has the keyboard gets no keys under a popover, and gets them back after it" {
+    provide { Native, RunLoop, Objects } {
+        // No one ever sees the window.
+        let window = Objects.ask(Objects.class(c"NSWindow"), Objects.selector(c"new"))
+        let content = Objects.ask(window, Objects.selector(c"contentView"))
+        let blood = Objects.ask(Objects.class(c"UiMetalView"), Objects.selector(c"new"))
+        Objects.give(content, Objects.selector(c"addSubview:"), blood)
+        let page = open("<script>addEventListener('keydown', e => say(e.key)); say('here')</script>")
+        Objects.fill(content, 1, page)
+        assert saw(said("here"))
+        let at = SlotAt { id: 1, is: 1, x: 0.0, y: 0.0, w: 90.0, h: 90.0, clip_x: 0.0, clip_y: 0.0, clip_w: 0.0, clip_h: 0.0, radius: 0.0, cut_x: 0.0, cut_y: 0.0, cut_w: 0.0, cut_h: 0.0, light: 1.0 }
+        Objects.lay(content, [at])
+        Objects.give(window, Objects.selector(c"makeFirstResponder:"), page)
+        let deep = Objects.ask(Objects.class(c"NSView"), Objects.selector(c"new"))
+        Objects.give(page, Objects.selector(c"addSubview:"), deep)
+        // Shown, under something, and shown again.
+        for (is, has) in [(1u32, page), (5, blood), (1, page)] {
+            at.is = is
+            Objects.lay(content, [at])
+            assert Objects.ask(window, Objects.selector(c"firstResponder")) == has
+            assert (Objects.covered(deep) == 1) == (is == 5) && Objects.covered(content) == 0
+        }
+        press_return(Objects.ask(window, Objects.selector(c"firstResponder")))
+        assert saw(said("Enter"))
+        Native.page_keep(HOST, [])
+    }
+}

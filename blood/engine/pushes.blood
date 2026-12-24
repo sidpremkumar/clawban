@@ -1,0 +1,126 @@
+/// What the engine does for the loop that syncs with Linear: which cards have something on their way there and what Linear said to it, so
+/// that the loop knows when a pass is over and how it went, and the projects to suggest.
+namespace engine
+
+/// What came back since a board's issues were taken last.
+struct Heard { board: base.Id<base.of.Board>, refused: Vec<str> = [], unsure: bool = false }
+
+/// Each card once, however many of its pushes are on their way.
+fn Owner.pushing(o: Owner, board: base.Id<base.of.Board>) -> data.Pushing {
+    let out: data.Pushing = data.Pushing {}
+    for (home, card) in o.pushes { if home == board && !out.cards.contains(card) { out.cards.push(card) } }
+    for h in o.heard { if h.board == board { out = data.Pushing { cards: out.cards, refused: h.refused.clone(), unsure: h.unsure } } }
+    out
+}
+
+/// After a batch: what was answered is off the list, and what is sent now is on it. It is the same step as the save, so nobody
+/// reads an empty list between the two, or one without what Linear said last.
+///
+/// An answer counts even when a rule refused it or it couldn't be saved: nobody gives it a second time, and whoever waits for
+/// the end of the pass would wait for good.
+fn Owner.follow_pushes(mut o: Owner, asks: Vec<data.Ask>, answers: Vec<Result<data.Answer, data.Refused>>, errands: Vec<Errand>) {
+    let before: Vec<(base.Id<base.of.Board>, data.Pushing)> = []
+    for i in 0..asks.len() {
+        if asks[i].command is .Noticed(.Issues { board, .. }) && answers[i].is_ok() {
+            before.push((board, o.pushing(board)))
+            o.heard.retain({ h => h.board != board })
+        }
+        let .Noticed(.IssuePushed { push, went }) = asks[i].command else { continue }
+        // The last of them, so that the others keep their order.
+        let place: Option<u64> = .None
+        for n in 0..o.pushes.len() { if o.pushes[n] == (push.board, push.card) { place = .Some(n) } }
+        let .Some(last) = place else { continue }
+        before.push((push.board, o.pushing(push.board)))
+        let _ = o.pushes.try_remove(last)
+        let heard: Heard = Heard { board: push.board }
+        for h in o.heard { if h.board == push.board { heard = h.clone() } }
+        match answers[i] {
+            .Ok(said) => {
+                for note in said.notes { heard.refused.push(note.clone()) }
+                if went is .NotSent | .Unknown { heard.unsure = true }
+            }
+            .Err(_) => { heard.unsure = true }
+        }
+        o.heard.retain({ h => h.board != push.board })
+        if heard.unsure || !heard.refused.is_empty() { o.heard.push(heard) }
+    }
+    for errand in errands {
+        let .Card(.PushIssue(push)) = errand.command else { continue }
+        before.push((push.board, o.pushing(push.board)))
+        o.pushes.push((push.board, push.card))
+    }
+    let told: Vec<base.Id<base.of.Board>> = []
+    for (board, old) in before {
+        // The first of a board is from before all of it.
+        if told.contains(board) { continue }
+        told.push(board)
+        if old != o.pushing(board) { o.tell([.Pushes(board)]) }
+    }
+}
+
+/// The page with the user's projects that have no board, in Linear's order. One without a team can't be linked to a board. Those the
+/// user doesn't want to see again are left out by the app, which keeps them.
+fn with_suggested(page: data.Page, boards: data.Workspace, projects: Vec<data.Named>, is_rex_on: bool) -> data.Page {
+    let .Boards(it) = page else { return page.clone() }
+    let linked: Vec<str> = []
+    for b in boards.boards { if b.value.linear is .Some(link) && link.value.project_id is .Some(project) { linked.push(project.text.clone()) } }
+    let suggested: Vec<data.Named> = [p.clone() for p in projects if !p.teams.is_empty() && !linked.contains(p.id)]
+    .Boards(data.BoardsPage { starts: [board_start(p, boards, is_rex_on) for p in suggested], suggested, ..it.clone() })
+}
+
+fn board_start(project: data.Named, boards: data.Workspace, is_rex_on: bool) -> data.BoardStart {
+    let start: data.BoardStart = data.BoardStart { project: project.id.clone(), team: project.teams[0].clone() }
+    let newest: Option<f64> = .None
+    for b in boards.boards {
+        let .Some(link) = b.value.linear else { continue }
+        let rex: Option<data.RexWorkspace> = if is_rex_on && b.value.rex is .Some(kept) { .Some(kept.value.for_another_board()) } else { .None }
+        let t3: Option<data.T3Workspace> = if b.value.t3 is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+        if !project.teams.contains(link.value.team_id.text) || rex.is_none() && t3.is_none() { continue }
+        if newest is .Some(order) && order > b.value.sort_order.value { continue }
+        newest = .Some(b.value.sort_order.value)
+        start = data.BoardStart { project: project.id.clone(), rex, t3, team: link.value.team_id.text.clone() }
+    }
+    start
+}
+
+/// What the sidebar shows now, and whether it showed something else before.
+fn Owner.sidebar_changed(mut o: Owner) -> bool needs { data.BoardRules } {
+    if o.sidebar_at == o.revision { return false }
+    o.sidebar_at = o.revision
+    let now: Option<data.Page> = .None
+    if data.BoardRules.page(o.boards.value, o.settings.value, .Boards, o.seen) is .Some(page) { now = .Some(with_suggested(page, o.boards.value, o.projects, o.settings.value.rex.value.enabled)) }
+    let is_new: bool = now != o.sidebar
+    o.sidebar = now
+    is_new
+}
+
+/// Keeps what the loops saw outside, the user's projects and pull requests. In memory only, so a batch that can't be saved keeps it all
+/// the same. Gives the pages that show other pull requests now, without the sidebar.
+fn Owner.see(mut o: Owner, asks: Vec<data.Ask>) -> Vec<data.Topic> {
+    let (news, listed): (Set<str>, Vec<data.Topic>) = (Set.new(), [])
+    for ask in asks {
+        if ask.by != .Clawban { continue }
+        if ask.command is .Noticed(.Fleeting(.Suggested { projects })) {
+            if o.projects != projects { o.revision += 1 }
+            o.projects = projects.clone()
+        }
+        let .Noticed(.Pulls { pulls, .. }) = ask.command else { continue }
+        for pull in pulls {
+            for topic in o.relist(pull) { if !listed.contains(topic) { listed.push(topic.clone()) } }
+            let key: str = data.pull_key(pull.url)
+            let i: Option<u64> = o.seen.pulls.find_index({ p => data.pull_key(p.url) == key })
+            if i is .Some(n) {
+                if o.seen.pulls[n] == pull { continue }
+                o.seen.pulls[n] = pull.clone()
+            } else { o.seen.pulls.push(pull.clone()) }
+            let _ = news.insert(key)
+        }
+    }
+    if news.is_empty() { return listed }
+    o.revision += 1
+    let (topics, keys): (Vec<data.Topic>, Set<str>) = shown_with(o.boards.value, news)
+    // What nobody has any more was only in the way.
+    o.seen.pulls = o.seen.pulls.filter({ p => keys.contains_str(data.pull_key(p.url)) || news.contains_str(data.pull_key(p.url)) })
+    for topic in listed { if !topics.contains(topic) { topics.push(topic.clone()) } }
+    topics
+}

@@ -1,0 +1,376 @@
+/// What lies over a screen: sheets, popovers, menus and the tooltip, and where the focus goes when one closes.
+///
+/// A screen draws its layers last, in one stack as large as the window. Blood gives keys and the pointer to the topmost
+/// one, so Escape closes that one and Tab stays in it.
+namespace kit
+
+priv const EDGE: f32 = 8.0
+priv const BELOW: f32 = 6.0
+priv const TIP_NS: u64 = 500_000_000
+priv const TIP_WIDE: f32 = 280.0
+
+@derive(Copy, Eq, Show)
+pub enum LayerIn {
+    /// Opens the layer that belongs to this control, which gets the focus back.
+    Open { from: ui.Id }
+    /// Closes the topmost.
+    Close
+    /// Arrow keys in a menu.
+    Focus { id: ui.Id }
+}
+
+@derive(Copy, Eq)
+pub struct Layer {
+    /// The control that opened it, and where that is.
+    pub from: ui.Id
+    pub at: ui.Rect
+}
+
+@derive(Eq)
+pub struct Tip { text: str, at: ui.Rect }
+
+/// Which layers are open, bottom first, and what the pointer rests on.
+pub struct Layers {
+    pub open: Vec<Layer> = []
+    pub tip: Option<Tip> = .None
+    priv over: ui.Id = ui.Id.none()
+    priv over_ns: u64 = 0
+    /// Was pressed: whoever pressed it knows what it is, so it says nothing more until the pointer has left it.
+    priv hushed: ui.Id = ui.Id.none()
+}
+
+pub fn Layers.new() -> Layers { Layers {} }
+
+pub fn Layers.on<Msg>(mut l: Layers, what: LayerIn, mut cmds: ui.Cmds<Msg>) {
+    l.tip = .None
+    match what {
+        .Open { from } => {
+            if l.find(from) is .Some(_) { return }
+            l.open.push(Layer { from, at: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } })
+        }
+        .Close => {
+            if l.open.len() == 0 { return }
+            cmds.focus(l.open[l.open.len() - 1].from)
+            l.open.truncate(l.open.len() - 1)
+        }
+        .Focus { id } => cmds.focus(id)
+    }
+}
+
+/// The layer a control opened, while it is open.
+pub fn Layers.find(l: Layers, from: ui.Id) -> Option<Layer> {
+    for each in l.open { if each.from == from { return .Some(each) } }
+    .None
+}
+
+/// Notes where the pointer is and where the open layers' controls went. The main loop calls this after a
+/// layout; for true it lays out again.
+pub fn Layers.measured<Msg>(mut l: Layers, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let changed = false
+    for i in 0..l.open.len() {
+        if w.rect_of(l.open[i].from) is .Some(at) && at != l.open[i].at {
+            l.open[i].at = at
+            changed = true
+        }
+    }
+    let hovered = w.hovered()
+    if !w.pressed().is_none() { l.hushed = hovered } else if hovered != l.hushed { l.hushed = ui.Id.none() }
+    let over = if l.hushed.is_none() { hovered } else { ui.Id.none() }
+    if over != l.over {
+        l.over = over
+        l.over_ns = now_ns
+        if l.tip is .Some(_) { changed = true }
+        l.tip = .None
+    }
+    if l.tip is .None && l.next_due() is .Some(due) && due <= now_ns {
+        l.tip = tip_of(w, over)
+        if l.tip is .Some(_) { changed = true } else { l.over_ns = 0 }
+    }
+    changed
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Layers.next_due(l: Layers) -> Option<u64> {
+    if l.over.is_none() || l.over_ns == 0 || l.tip is .Some(_) { .None } else { .Some(l.over_ns + TIP_NS) }
+}
+
+/// Leaves a control's tooltip where `Layers` finds it: a node beside the control that nobody sees. The parts do it themselves;
+/// a screen does it for a control of its own, in the control's box.
+pub fn tip<Msg>(mut v: ui.View<Msg>, text: str) {
+    if text == "" { return }
+    v.text_box("tip", text, pt(0.0), pt(0.0), v.style(ui.Style { color: .Some(ui.Color.clear()), skip_text_measure: true }))
+    v.decorative()
+}
+
+priv fn tip_of<Msg>(w: ui.Scene<Msg>, over: ui.Id) -> Option<Tip> {
+    let d = w.slab.v.decl
+    let node = d.find(over)?.to_u64()
+    // The box around the control: the nearest node before it that ends after it.
+    let box_ = node
+    while box_ > 0 {
+        box_ -= 1
+        if d.end[box_].to_u64() > node { break }
+    }
+    let text = d.find(d.id[box_].child("tip"))?.to_u64()
+    let from = d.text_at[text].to_u64()
+    let bytes = d.bytes.view_of()[from..from + d.text_len[text].to_u64()]
+    let .Some(at) = w.rect_of(over) else { return .None }
+    .Some(Tip { text: std.text.from_utf8_slice(bytes) ?? "", at })
+}
+
+/// Where something `wide` goes to be beside `at`: its left, and the insets that hold it under that, or over it where there
+/// is more room.
+@derive(Copy)
+priv struct Place { left: f32, top: f32, bottom: f32, under: bool }
+
+priv fn place(at: ui.Rect, wide: f32, need: f32, window: ui.Size) -> Place {
+    let left = std.num.max(std.num.min(at.x, window.w - wide - EDGE), EDGE)
+    let below = window.h - (at.y + at.h)
+    let under = below >= need + BELOW + EDGE || below >= at.y
+    Place { left, under, top: if under { at.y + at.h + BELOW } else { EDGE }, bottom: if under { EDGE } else { window.h - at.y + BELOW } }
+}
+
+/// How often black is laid behind the edge of what floats. A pixel that the edge covers in part would come out brighter than the
+/// edge and what is under it, as macOS lays Blood's upper layer over the window: Blood has already lightened it, and macOS adds the
+/// window to it. Black behind it lets less of the window through, and where the edge covers all, nothing of it shows. Once is too
+/// little where it covers little of a pixel.
+pub const COATS: u64 = 2
+
+/// The shadow of what floats, in a stack of its size and before it. `round` is how round it is, for the black behind its edge.
+///
+/// The shadow's box has no round corners: Blood shows a step where each begins. Its strength is a plain number and no colour of
+/// the theme's, as macOS mixes the upper layer with the colours as the screen has them.
+pub fn draw_shadow<Msg>(mut v: ui.View<Msg>, blur: f32, down: f32, on_dark: f64, round: Option<f32>, t: Theme) {
+    v.rect("shadow", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { shadow_blur: blur, shadow_dy: down, shadow_alpha: t.shadow_alpha(on_dark).to_f32() }) })
+    let .Some(radius) = round else { return }
+    let dark = v.style(ui.Style { bg: .Some(black(1.0).color()), radius })
+    for i in 0..COATS { v.rect("dark-${i}", ui.Box { w: .Fill, h: .Fill, style: dark }) }
+}
+
+/// What `body` draws, with the look of `floating`, over its shadow.
+@inline
+fn raised<Msg>(mut v: ui.View<Msg>, w: ui.Sizing, radius: f32, t: Theme, body: |mut ui.View<Msg>| -> ()) {
+    v.stack("raised", ui.Box { w }) { mut v =>
+        draw_shadow(mut v, 14.0, 6.0, 0.35, .Some(radius), t)
+        body(mut v)
+    }
+}
+
+/// The look of something that floats: a surface and an edge. `raised` has its shadow.
+fn floating(t: Theme, surface: Tone, radius: f32, pad: ui.Insets) -> ui.Style {
+    ui.Style {
+        overlay: true, bg: .Some(t.color(surface)), border_w: 1.0, border: .Some(t.color(.HairlineStrong)), radius, pad, clip_children: true
+    }
+}
+
+/// A layer over the whole window that takes the pointer and the keys. Escape and, where `outside` says so, a press beside
+/// what it holds close it.
+@inline
+fn cover<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, dim: Option<ui.Color>, outside: bool, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: dim }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, close.clone())
+        if outside {
+            // Whatever takes the pointer is a stop for Tab in Blood, so this one has a name, and its ring is around the panel.
+            v.button_box("outside", "Close", .Fill, .Fill, v.style(unseen()), move close)
+        }
+        body(mut v)
+    }
+}
+
+/// Where a `popover`, a `menu` or a `sheet` with that id draws what is in it. A `sheet` has its body under `body` there.
+pub fn panel_id(at: ui.Id) -> ui.Id { at.child("place").child("raised").child("panel") }
+
+/// A panel under the control that opened it.
+@inline
+pub fn popover<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, layer: Layer, wide: f32, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    let w = std.num.min(wide, v.vp().w - EDGE * 2.0)
+    let p = place(layer.at, w, 280.0, v.vp())
+    let outside = v.scope_id().child(key).child("outside")
+    cover(mut v, key, .None, true, move close) { mut v =>
+        v.col("place", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom } }) { mut v =>
+            raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
+                v.col("panel", ui.Box { w: pt(w), h: .Hug, style: v.style(floating(t, .Column, RADIUS_LG, ui.Insets.zero()).with_focus_for(outside)) }) { mut v => body(mut v) }
+                v.describe(ui.EXPANDED, label)
+            }
+        }
+    }
+}
+
+pub struct SheetLook {
+    pub title: str
+    pub icon: str = ""
+    pub subtitle: str = ""
+    pub w: f32 = 520.0
+    /// 0 for one that is as high as what it says.
+    pub h: f32 = 420.0
+    /// How high its body is, if that scrolls: then the sheet is as high as that needs.
+    pub fits: f32 = 0.0
+    /// What of the window is something else's, such as a phone's clock and its keyboard. The sheet stays between.
+    pub taken: ui.Insets = ui.Insets.zero()
+}
+
+/// How wide the sheet is in that window. Its `foot` goes by it.
+pub fn SheetLook.wide(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0) }
+
+/// How high it is there.
+fn SheetLook.high(s: SheetLook, window: ui.Size) -> f32 {
+    let most = window.h - s.taken.top - s.taken.bottom - EDGE * 2.0
+    if s.h > 0.0 { std.num.min(s.h, most) } else { most }
+}
+
+/// How many sheets lay over the window in its last layout: forms, questions, Settings. It is asked of what is drawn, so a new sheet counts by
+/// itself. A menu, a `popover` and a tooltip are none.
+pub fn sheets<Msg>(w: ui.Scene<Msg>) -> u64 {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let count: u64 = 0
+    for m in decl.marks { if m.is_dialog { count += 1 } }
+    count
+}
+
+/// Where the title of the sheet in front is, whichever that is.
+pub fn sheet_head<Msg>(w: ui.Scene<Msg>) -> Option<ui.Rect> {
+    let front = ui.Id.none()
+    for id in w.slab.v.decl.id { if w.a11y.node(id) is .Some(sem) && sem.role is .Dialog { front = id } }
+    w.rect_of(front.child("head"))
+}
+
+/// A sheet over the window that draws all of its inside itself. Every sheet is made with this or with `sheet`, or `sheets` misses it.
+@inline
+pub fn plain_sheet<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: SheetLook, t: Theme, move close: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let (w, h) = (s.wide(v.vp()), s.high(v.vp()))
+    let panel = ui.Box { w: pt(w), h: pt(h), style: v.style(floating(t, .Canvas, RADIUS_LG, ui.Insets.zero())) }
+    if s.h <= 0.0 { panel.h = .Hug; panel.max_h = h }
+    cover(mut v, key, .Some(t.laid(black(if t.look is .Dark { 0.5 } else { 0.25 }))), false, move close) { mut v =>
+        v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: s.taken }) { mut v =>
+            raised(mut v, pt(w), RADIUS_LG, t) { mut v =>
+                v.col("panel", panel) { mut v =>
+                    v.describe_dialog()
+                    v.describe(0, s.title)
+                    body(mut v)
+                }
+            }
+        }
+    }
+}
+
+/// A sheet over the window: a bar with its title, a body, and a bar whose last button is the one thing it is for. `head`
+/// draws at the right of the first bar and `foot` across the second.
+@inline
+pub fn sheet<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: SheetLook, t: Theme, move close: Msg,
+    head: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>| -> (), foot: |mut ui.View<Msg>| -> (),
+) {
+    // Where the window is too low for the sheet, its bars and a title in very large text would leave its body no room.
+    let look = s.clone()
+    let (title, tall) = (t.font(.Title).size_pt, t.bar(.Sheet))
+    if s.fits > 0.0 {
+        // A line of the title breaks between words, so it holds a little less than its width.
+        let lines = std.f32.ceil(v.measure_text(s.title, t.font(.Title)) / ((s.wide(v.vp()) - 2.0 * SPACE_XL) * 0.85))
+        look.h = std.num.max(tall, lines * title * 1.3 + 12.0) + tall + 2.0 + s.fits
+    }
+    let h = look.high(v.vp())
+    if h < look.h || look.h <= 0.0 { title = std.num.min(title, h / 12.0); tall = std.num.min(tall, h / 6.0) }
+    let inside = ui.Box.fill()
+    // The buttons stay in the window, however much it says.
+    if look.h <= 0.0 { inside.h = .Hug; inside.max_h = h - 2.0 * tall - 2.0; inside.style = v.style(ui.Style { clip_children: true }) }
+    plain_sheet(mut v, key, look, t, move close) { mut v =>
+        let bar = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
+        let pad = ui.Insets.xy(SPACE_XL, 6.0)
+        v.row("head", ui.Box { min_h: tall, gap: 10.0, align: .Center, style: bar, pad }) { mut v =>
+            if s.icon != "" { symbol(mut v, "icon", s.icon, t.icon(.Title), t.color(.Text)) }
+            v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("title", s.title, v.style(ui.Style { font: ui.Font.sized(title, TextRole.Title.face()), color: .Some(t.color(.Text)) }))
+                if s.subtitle != "" { v.text("subtitle", s.subtitle, t.words(mut v, .Meta, .TextDim)) }
+            }
+            head(mut v)
+        }
+        rule(mut v, "under", t)
+        v.col("body", inside) { mut v => body(mut v) }
+        rule(mut v, "over", t)
+        v.row("foot", ui.Box { min_h: tall, gap: SPACE_MD, align: .Center, style: bar, pad }) { mut v => foot(mut v) }
+    }
+}
+
+/// The body of a `sheet` that scrolls where it is higher than its room, also with Page Up and Down and as Tab goes through it. The
+/// screen has `list`, a `Scroll` of one row, and calls its `measured` with `sheet_list`.
+@inline
+pub fn sheet_body<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, list: Scroll, t: Theme, send: |ScrollIn| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+    scroll(mut v, "list", title, list, ScrollLook { takes_keys: true }, t, { what => send(what) }) { mut v, _ => body(mut v) }
+}
+
+/// Where the list of a `sheet_body` is, by the sheet's own id.
+pub fn sheet_list(id: ui.Id) -> ui.Id { panel_id(id).child("body").child("list") }
+
+pub struct Foot {
+    /// What will happen, or which keys there are.
+    pub words: str = ""
+    /// The words say what is wrong.
+    pub wrong: bool = false
+    pub close: str = "Cancel"
+    /// What the sheet is for, and the key of that button.
+    pub go: str
+    pub key: str = "yes"
+    /// It takes something away for good.
+    pub danger: bool = false
+    pub can_go: bool = true
+    /// It is on its way, and can't be sent twice.
+    pub busy: bool = false
+    /// How wide the sheet is, by its `SheetLook.wide`. At 0 it is as wide as the window lets it.
+    pub wide: f32 = 0.0
+}
+
+/// The end of a `sheet`: a few words, the button that closes it, which is `cancel`, and the one that does what it is for.
+pub fn foot<Msg>(mut v: ui.View<Msg>, f: Foot, t: Theme, move close: Msg, move go: Msg) {
+    // Where the sheet leaves too little for both beside each other, each has half of it, and its words go on in a second line.
+    let wide = if f.wide > 0.0 { f.wide } else { v.vp().w - 2.0 * EDGE }
+    let half = (wide - 2.0 * SPACE_XL - SPACE_MD) / 2.0
+    let room = if button_width(mut v, f.close, t) + button_width(mut v, f.go, t, f.busy) > half * 2.0 { half } else { 0.0 }
+    if f.words != "" || room == 0.0 { v.row("says", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if f.words != "" { v.text_box("words", f.words, .Fill, .Hug, t.words(mut v, .Meta, if f.wrong { .RedText } else { .TextFaint })) }
+    } }
+    button(mut v, "cancel", f.close, ButtonLook { room }, t, move close)
+    button(mut v, f.key, f.go, ButtonLook { kind: if f.danger { .PrimaryDanger } else { .Primary }, disabled: !f.can_go, busy: f.busy, room }, t, move go)
+}
+
+/// A question over the window, as high as what it says.
+pub fn question<Msg: std.Clone>(mut v: ui.View<Msg>, title: str, words: str, f: Foot, t: Theme, move close: Msg, move go: Msg) {
+    let look = SheetLook { title: title.clone(), w: t.scaled(440.0), h: 0.0 }
+    let below = Foot { wide: look.wide(v.vp()), ..f.clone() }
+    sheet(mut v, "question", look, t, close.clone(), { mut _v => }, { mut v =>
+        v.col("words", ui.Box { w: .Fill, pad: ui.Insets.all(SPACE_XL) }) { mut v => v.text_box("text", words, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
+    }, { mut v => foot(mut v, below, t, close.clone(), go.clone()) })
+}
+
+/// A line across.
+pub fn rule<Msg>(mut v: ui.View<Msg>, key: str, t: Theme, tone: Tone = .Hairline) {
+    v.rect(key, ui.Box { w: .Fill, h: pt(1.0), style: v.style(ui.Style { bg: .Some(t.color(tone)) }) })
+}
+
+/// What the pointer rests on, in words. A first line of its own is a title.
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, l: Layers, t: Theme) {
+    if l.tip is .Some(tip) { tooltip_at(mut v, tip.text, tip.at, t) }
+}
+
+/// The same for a place that is no control, such as a link in a text. Whoever draws it knows when the pointer rests there.
+pub fn tooltip_at<Msg>(mut v: ui.View<Msg>, text: str, at: ui.Rect, t: Theme) {
+    let lines: Vec<str> = text.split("\n")
+    let font = t.font(.Meta)
+    let wide: f32 = 0.0
+    for line in lines { wide = std.num.max(wide, v.measure_text(line, font)) }
+    let w = std.num.min(wide + 21.0, TIP_WIDE)
+    let p = place(at, w, 40.0, v.vp())
+    v.col("tooltip", ui.Box { w: .Fill, h: .Fill, justify: if p.under { .Start } else { .End }, pad: ui.Insets { left: p.left, top: p.top, bottom: p.bottom }
+        style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.decorative()
+        raised(mut v, pt(w), RADIUS_MD, t) { mut v =>
+            v.col("card", ui.Box { w: pt(w), gap: SPACE_XS, style: v.style(floating(t, .Card, RADIUS_MD, ui.Insets.xy(10.0, 6.0))) }) { mut v =>
+                for i in 0..lines.len() {
+                    let style = if i == 0 && lines.len() > 1 { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, if lines.len() > 1 { .TextDim } else { .Text }) }
+                    v.item_styled(i, lines[i], style)
+                }
+            }
+        }
+    }
+}

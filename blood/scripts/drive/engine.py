@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""The engine in a case with a line "engine": play.sh puts it beside the app as its `clawban-engine`. It has two made-up boards with a captain
+each. What the user sends is in the chat at once, and the captain answers. It saves nothing, asks nobody, and ends with its app or ten seconds
+after it. `mac/drive_tests.blood` holds it to the words that the app speaks."""
+import json, os, socket, socketserver, threading, time
+
+HOME = os.environ["CLAWBAN_HOME"]
+PATH = os.path.join(HOME, "engine.sock")
+BUILD, NAME = "dev", "made-up"
+CODE = "```sh\nharbour check --lamp 9\nharbour light --berth 9\n```"
+LAST = f"The pier is ready. See the [harbour notes](https://example.com/notes) first.\n\nThen comes the lamp.\n\n{CODE}\n\nOnly the lamp at berth 9 is left."
+BOARDS = [("Harbour", 1), ("Garden", 2)]
+news, seen, talks, alone = threading.Condition(), set(), {}, [time.monotonic()]
+events = []
+
+
+def of(name, value): return {name: {"0": value}}  # As Blood writes a case with one value and no name for it.
+
+
+def plain(what):
+    if isinstance(what, dict): return plain(what["0"]) if list(what) == ["0"] else {k: plain(v) for k, v in what.items()}
+    return [plain(w) for w in what] if isinstance(what, list) else what
+
+
+DID = of("Did", {"made": [], "notes": []})
+def board_id(n): return f"00000000-0000-4000-8000-0000000000B{n}"
+def entry(by, text): return {"id": f"m{time.monotonic_ns()}", "by": by, "text": text}
+
+
+for name, n in BOARDS:
+    talk = talks[f"captain-{n}"] = []
+    for i in range(1, 31):
+        talk.append(entry("user", f"How far is berth {i} of the {name}?"))
+        talk.append(entry("agent", f"Berth {i} has new boards, and **{i} of 30** ropes are mended.\n\n- the ladder is painted\n- the ring holds"))
+    talk.append(entry("agent", LAST))
+
+
+# A case with the line "engine full" has a board with cards and missions, any other an empty one.
+FULL = os.path.join(HOME, "missions.json")
+MISSIONS = json.load(open(FULL)) if os.path.exists(FULL) else {}
+# There while T3 Code doesn't run, in a case with the line "engine closed".
+CLOSED = os.path.join(HOME, "t3-closed")
+
+
+def moving(colours, side=16):
+    """A GIF of a picture in each colour, half a second each."""
+    out = b"GIF89a" + bytes([side, 0, side, 0, 0x91, 0, 0]) + b"".join(bytes.fromhex(c) for c in (colours + ["000000"] * 4)[:4]) + b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0"
+    for i in range(len(colours)):
+        # Codes of 3 bits, with a new table (4) after two pixels, so that they never get longer. 5 is the end.
+        codes = [4, i, i] * (side * side // 2) + [5]
+        bits = sum(code << 3 * at for at, code in enumerate(codes)).to_bytes(len(codes) * 3 // 8 + 1, "little")
+        blocks = b"".join(bytes([len(bits[at:at + 255])]) + bits[at:at + 255] for at in range(0, len(bits), 255))
+        out += b"\x21\xf9\x04\0\x32\0\0\0\x2c\0\0\0\0" + bytes([side, 0, side, 0, 0, 2]) + blocks + b"\0"
+    return out + b";"
+
+
+# The Garden of such a case: its captain drew a page and a canvas and has little room left, and its mission asks. Who sits in a seat can change,
+# and a board can go.
+seats, gone = {n: f"captain-{n}" for _, n in BOARDS}, set()
+PLAN = "<html><body><h1>The beds</h1><p>Beans in the south, kale in the north.</p></body></html>"
+def drew(title, what): return {**entry("agent", title), "body": {"Call": {"tool": "mcp", "input": "", "output": "", "drawn": what}}}
+ASKS = [
+    {"id": "00000000-0000-4000-8000-0000000000E1", "question": "Which beds first?", "context": "The south ones get the sun earlier.", "options": ["The south beds (Recommended)", "The north beds"]},
+    {"id": "00000000-0000-4000-8000-0000000000E2", "question": "Who waters them?", "options": ["The crew", "A timer"]},
+]
+BEDS = {
+    "id": "00000000-0000-4000-8000-0000000000E0", "title": "Plant the beds", "goal": "Something grows in each bed by June.", "phase": "planning", "autonomy": "pause_each_stage",
+    "canvasID": "berths", "questions": ASKS, "decisions": [], "mate": {"startedAt": "2026-03-01T09:00:00Z", "threadID": "mate-2"},
+}
+if MISSIONS:
+    talks["captain-2"] += [
+        drew("Drew the plan of the beds", {"Page": {"height": 160, "path": "/made-up/beds.html", "title": "The plan of the beds"}}), entry("agent", "That is the plan. The berths beside the garden are on a canvas."),
+        drew("Drew a canvas", {"Canvas": {"canvas": "berths"}}), entry("agent", "Both are up to date."),
+    ]
+    talks["mate-2"] = [entry("user", "Plan the beds."), entry("agent", "I ask for one decision at a time.")]
+    os.makedirs(os.path.join(HOME, "icons"), exist_ok=True)
+    with open(os.path.join(HOME, "icons", "lamp.gif"), "wb") as lamp: lamp.write(moving(["d03030", "3050d0"]))
+
+
+def column_id(n): return f"00000000-0000-4000-8000-0000000000C{n}"
+def card_id(n): return f"00000000-0000-4000-8000-0000000000{n:02X}"
+def ago(minutes): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - minutes * 60))
+
+
+# A case with the line "engine pulls" has a review board and pull requests. `{"ago": 5}` in that file is five minutes before now.
+PULLS = os.path.join(HOME, "pulls.json")
+def dated(what): return ago(what["ago"]) if "ago" in what else what
+pulls = json.load(open(PULLS), object_hook=dated) if os.path.exists(PULLS) else {}
+if pulls: talks["review-37"] = [entry(by, text) for by, text in pulls["talk"]]
+# How often the list was read, and whether GitHub answers. The first press on Refresh finds that it doesn't, and the next one that it does.
+reads, away = [0], [False]
+DOWN = "GitHub can't be reached. Clawban tries again by itself."
+
+
+COLUMNS = [("To Do", "todo", {}), ("Doing", "inProgress", {}), ("Review", "review", {}), ("Done", "done", {})]
+ROPES = "00000000-0000-4000-8000-000000000002"
+PULL = {"checks": "passing", "number": 12, "state": "open", "review": "none", "title": "Count the ropes", "url": "https://example.com/harbour/pull/12"}
+CARDS = [
+    (0, "Splice the long ones", {"mission": ROPES, "priority": 2, "labels": ["ropes"]}), (0, "Label the hooks", {"mission": ROPES, "priority": 3}),
+    (0, "Order white paint for the crane and for both of the small sheds behind it", {"due": ago(60 * 30), "labels": ["paint", "harbour"], "priority": 1}),
+    (0, "Oil the gate", {"due": ago(-60 * 24)}), (0, "Grease the winch", {}), (0, "Read the tide tables", {}), (0, "Fix the third ladder", {}), (0, "Hang a new bell", {}),
+    (0, "Paint the bench", {}), (0, "Mend the net", {}), (0, "Rake the slip", {}),
+    (1, "Rotate the lamps", {"agent": "running", "agent_since": ago(12), "thread": "agent-1", "can_chat": True, "runtime": "t3", "says": "Turning the lamp at berth 4", "branch": "lamps"}),
+    (1, "Moor the ferry", {"agent": "waiting", "agent_since": ago(50), "thread": "agent-2", "can_chat": True, "runtime": "t3", "needs": "answer", "waiting_since": ago(8), "says": "Which of the two bollards?"}),
+    (2, "Count the ropes", {"mission": ROPES, "agent": "completed", "agent_since": ago(300), "thread": "agent-3", "can_chat": True, "runtime": "t3", "needs": "review", "pulls": [PULL], "to_review": True}),
+    (3, "Sweep the pier", {}), (3, "Weed the path", {"mission": ROPES}),
+]
+# The cards of the stages in missions.json. drive_tests.blood compares them.
+STAGES = {"Count the ropes": 30, "Splice the long ones": 31, "Label the hooks": 32}
+cards = [{"board": board_id(1), "column": column_id(c), "id": card_id(STAGES.get(title, 40 + i)), "order": i + 1, "title": title, **more} for i, (c, title, more) in enumerate(CARDS if MISSIONS else [])]
+
+
+def inbox_item(n, kind, summary, detail, **more): return {"board": board_id(1), "needs_user": True, "item": {"id": f"note-{n}", "kind": kind, "summary": summary, "detail": detail, "createdAt": ago(20 * n), **more}}
+INBOX = [
+    inbox_item(1, "decision", "Which paint for the crane?", "The old tin is empty. **White** is there today, blue comes on Friday.", options=[{"label": "White", "detail": "There today"}, {"label": "Blue", "detail": "On Friday"}], pick=0),
+    inbox_item(2, "action", "Sign the order for the new bell", "The foundry waits for it until the evening. See the [order](https://example.com/order)."),
+    inbox_item(3, "fyi", "The ferry is moored", "It lies at berth 4 for the night."),
+]
+CREW = [{"id": f"00000000-0000-4000-8000-0000000000{0xD0 + i:X}", "createdAt": ago(60 - 9 * i), "from": who, "text": text} for i, (who, text) in enumerate([
+    ("captain", "The crane comes first today."), ("minion", "All eleven cards of the first column have a size now."),
+    ("captain", "Then the ropes, and after them the lamps along the whole of the long pier up to the lighthouse."), ("minion", "Noted.")])]
+DRAWN = {"id": "tides", "title": "Tides this week", "description": "High and low water", "updatedAt": ago(30), "favorite": True}
+CANVASES = [DRAWN, {"id": "berths", "title": "Berths", "updatedAt": ago(400)}]
+HTML = "<html><body><h1>Tides this week</h1><p>High water at 6:12 and 18:40.</p><table><tr><th>Day</th><th>High</th></tr><tr><td>Monday</td><td>4.1 m</td></tr><tr><td>Tuesday</td><td>4.3 m</td></tr></table></body></html>"
+BERTHS = "<html><body><h1>Berths</h1><ul><li>Berth 1 is free</li><li>Berth 4 has the ferry</li><li>Berth 9 waits for its lamp</li></ul></body></html>"
+# For New Session.
+SOURCES = {
+    "Projects": [{"id": "harbour", "name": "harbour", "more": "/src/harbour"}, {"id": "garden", "name": "garden", "more": "/src/garden"}], "Branches": [{"id": "main", "name": "main"}, {"id": "lamps", "name": "lamps"}],
+    "Models": [{"id": "large", "name": "The large one"}, {"id": "small", "name": "The small one"}],
+}
+NOTES = "Three lamps stand the wrong way round.\n\n- [x] Berth 1\n- [ ] Berth 4\n- [ ] Berth 9\n\nThe ladder is in the shed. `harbour light --berth 4` tries one."
+SERVICES = [{"service": "t3", "state": "works"}, {"service": "rex", "state": "off"}, {"service": "linear", "state": "needsSetup", "says": "Sign in"}, {"service": "grafana", "state": "off"}]
+
+
+def card_page(row):
+    card = {"boardID": row["board"], "columnID": row["column"], "id": row["id"], "createdAt": ago(4000), "updatedAt": ago(12), "title": row["title"], "sortOrder": row["order"], "notes": NOTES, "labels": row.get("labels", []), "priority": row.get("priority", 0)}
+    asks = []
+    if row.get("agent"):
+        card["agent"] = {"startedAt": row["agent_since"], "status": row["agent"], "threadID": row["thread"], "pullRequests": [], "runtime": "t3", "threadTitle": row["title"]}
+    if row.get("agent") == "waiting": asks = [{"id": "q1", "kind": "question", "text": "Which of the two bollards?", "choices": [{"label": "The left one"}, {"label": "The right one", "detail": "It was painted in May"}]}]
+    return {"card": card, "requests": asks, "row": row}
+
+
+for n in range(1, 4): talks[f"agent-{n}"] = [entry("user", "Please begin."), entry("agent", LAST)]
+
+
+def moved(what):
+    """Whether a command did something to the cards."""
+    if "Together" in what: return any([moved(one) for one in what["Together"]])
+    if "Move" in what:
+        go = what["Move"]
+        one = next(c for c in cards if c["id"] == go["card"])
+        cards.remove(one)
+        one["column"] = go["column"]
+        cards.insert(next((i for i, c in enumerate(cards) if c["id"] == go.get("before")), len(cards)), one)
+        for i, c in enumerate(cards): c["order"] = i + 1
+        return True
+    if "Add" in what:
+        for one in what["Add"]["cards"]: cards.append({"board": board_id(1), "column": one.get("column") or column_id(0), "id": card_id(60 + len(cards)), "order": len(cards) + 1, "title": one["title"]})
+        return True
+    if "Delete" in what:
+        cards[:] = [c for c in cards if c["id"] != what["Delete"]["card"]]
+        return True
+    return False
+
+
+def reviewed(edit):
+    """What the user does with the queue of the review board."""
+    review = pulls["board"]["review"]
+    for name, key in [("Selected", "selected"), ("ShowsKanban", "showsKanban"), ("ChatHidden", "chatHidden"), ("CollapsedRepos", "collapsedRepos")]:
+        if name in edit: review[key] = edit[name]
+    if "Seen" in edit: review.setdefault("seen", {}).update({one: ago(0) for one in edit["Seen"]["pulls"]})
+
+
+def changes(command):
+    """What else a command changes, and the pages that are new after it."""
+    on_board = command.get("Board", {})
+    if "Delete" in on_board:
+        gone.add(on_board["Delete"]["board"])
+        return ["Boards"]
+    if "Review" in on_board and pulls:
+        reviewed(on_board["Review"]["edit"])
+        return [of("Board", pulls["board"]["id"])]
+    if "Replace" in command.get("Crew", {}):
+        n = next(n for _, n in BOARDS if board_id(n) == command["Crew"]["Replace"]["board"])
+        seats[n] = f"captain-{n}-next"
+        talks[seats[n]] = [entry("agent", "I have the notes of the captain before me.")]
+        return [of("Board", board_id(n)), "Boards"]
+    if "Answer" in command.get("Mission", {}):
+        said = command["Mission"]["Answer"]
+        one = next(q for q in ASKS if q["id"] == said["question"])
+        ASKS.remove(one)
+        BEDS["decisions"].append({"answer": said["answer"], "answeredAt": ago(0), "number": len(BEDS["decisions"]) + 1, "question": one["question"]})
+        return [of("Missions", board_id(2))]
+    return []
+
+
+# As the user has them. The menu has Dark and Light only for a theme with both: not while it follows T3 Code's, and not for Clawban Classic.
+settings = {"appearance": {"theme": "t3-default", "mode": "system"}}
+
+
+def pull_page(read):
+    """What a case about pull requests reads besides the boards."""
+    if read == "Boards": return page(read, [{"id": pulls["board"]["id"], "name": pulls["board"]["name"], "symbol": "eye", "review": pulls["board"]["review"]["preset"]}])
+    if read == "AllPulls":
+        reads[0] += 1
+        # So that there is a picture of the wait.
+        if reads[0] == 1: time.sleep(pulls["wait"])
+        return of("AllPulls", {**pulls["all"], "trouble": DOWN if away[0] else None})
+    if read == "Settings": return of("Settings", {"settings": {**pulls["settings"], **settings}})
+    if "Board" in read and read["Board"] == pulls["board"]["id"]: return of("Board", {"board": pulls["board"], "cards": []})
+    if "Pulls" in read:
+        repo = pulls["all"]["repos"][0]
+        return of("Pulls", {"rest": [{**row, "group": repo["repo"]} for row in repo["pulls"]], "trouble": DOWN if away[0] else None})
+    if "Pull" in read: return next((of("Pull", one) for one in pulls["pages"] if one["pull"]["url"] == read["Pull"]), None)
+    if "Sources" in read and "Reviewers" in read["Sources"]: return of("Named", pulls["people"])
+    if "Sources" in read and "PullLabels" in read["Sources"]: return of("Named", pulls["labels"])
+    return page(read)
+
+
+def page(read, more=()):
+    if read == "Boards":
+        return of("Boards", {"boards": [{"id": board_id(n), "name": name, "symbol": "tray", "open": n, **({"icon": {"image": {"fileName": "lamp.gif"}}} if MISSIONS and n == 2 else {})} for name, n in BOARDS if board_id(n) not in gone] + list(more)})
+    if "Board" in read:
+        for name, n in BOARDS:
+            if read["Board"] == board_id(n) and read["Board"] not in gone:
+                captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": seats[n]}
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if MISSIONS and n == 1 else [], "captain": captain, "localCanvases": CANVASES[1:] if MISSIONS and n == 2 else [], "crewMessages": CREW if MISSIONS and n == 1 else []}, "cards": cards if n == 1 else []})
+    if "Chat" in read and read["Chat"]["thread"] in talks:
+        what = read["Chat"]
+        items = talks[what["thread"]]
+        if what.get("before"):
+            items = items[:[i["id"] for i in items].index(what["before"])]
+        thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain" if what["thread"].startswith("captain") else "Review"}
+        full = {"filled": {"tokens": 172_000, "limit": 200_000, "exact": True}} if MISSIONS and what["thread"] == "captain-2" else {}
+        return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread, **full})
+    if "Card" in read:
+        row = next((c for c in cards if c["id"] == read["Card"]), None)
+        return row and of("Card", card_page(row))
+    if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in (CANVASES if read["Canvases"]["board"] == board_id(1) else CANVASES[1:])] if MISSIONS else []})
+    if "Canvas" in read:
+        one = next((c for c in CANVASES if c["id"] == read["Canvas"]["canvas"]), None)
+        return one and of("Canvas", {"canvas": one, "html": HTML if one is DRAWN else BERTHS})
+    if "Sources" in read: return of("Named", SOURCES.get(what if isinstance(what := read["Sources"], str) else next(iter(what)), []) if MISSIONS else [])
+    if "Names" in read: return of("Own", of("Names", {}))
+    if "Sessions" in read: return of("Own", of("Sessions", {}))
+    if "Inbox" in read: return of("Inbox", INBOX if MISSIONS and read["Inbox"] in (None, board_id(1)) else [])
+    if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {"missions": [{"done": 0, "mission": BEDS}]} if MISSIONS else {})
+    if "Drawn" in read: return of("Own", of("Drawn", PLAN))
+    if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
+    if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else []})
+    if read == "Before": return of("Own", of("Before", {}))
+    if read == "Health": return of("Health", [])
+    return of("Bridge", []) if read == "Bridge" else None
+
+
+def says(thread, by, text):
+    with news:
+        talks[thread].append(entry(by, text))
+        events.append(of("Changed", of("Chat", thread)))
+        news.notify_all()
+
+
+def answer(call, gone):
+    if "Read" in call:
+        found = pull_page(call["Read"]) if pulls else page(call["Read"])
+        if not found and "Card" in call["Read"]: return of("Refused", {"why": "That card no longer exists.", "kind": "Gone"})
+        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200], "kind": "Other"})
+    if "News" in call:
+        what, until = call["News"], time.monotonic() + call["News"]["wait_ms"] / 1000
+        with news:
+            missed = what["engine"] != NAME
+            while not missed and len(events) <= what["after"] and time.monotonic() < until and not gone():
+                alone[0] = time.monotonic()
+                news.wait(0.5)
+            return of("News", {"engine": NAME, "last": len(events), "missed": missed, "events": [] if missed else events[what["after"]:]})
+    if "Act" in call:
+        command, change = call["Act"]["command"], call["Act"]["change"]
+        sent = command.get("Agent", {})
+        # The same change once more gets its answer, and does nothing.
+        if change in seen: return DID
+        seen.add(change)
+        if "Reread" in command.get("App", {}): away[0] = not away[0]
+        if command.get("App", {}).get("T3", {}).get("opens") and os.path.exists(CLOSED):
+            # Nothing opens for real. It takes a moment, so that there is a picture of the wait.
+            time.sleep(1)
+            os.unlink(CLOSED)
+            with news:
+                events.append(of("Changed", "Connections"))
+                news.notify_all()
+        on_pull = command.get("Pull", {}).get("Act", {}).get("act", {})
+        if "Run" in on_pull: return of("Did", {"made": [], "notes": ["Staged at https://stage.example.com/37"]})
+        # GitHub takes nothing here, so what a page says then can be seen.
+        if on_pull: return of("Refused", {"why": "GitHub didn't take it: your sign-in may only read acme/garden."})
+        with news:
+            if "Set" in command.get("App", {}):
+                group, _, key = command["App"]["Set"]["key"].partition(".")
+                settings.setdefault(group, {})[key] = json.loads(command["App"]["Set"]["value"])
+                events.append(of("Changed", "Settings"))
+                news.notify_all()
+            if "Card" in command and moved(command["Card"]):
+                events.append(of("Changed", of("Board", board_id(1))))
+                if "Delete" in command["Card"]: events.append(of("Changed", of("Card", command["Card"]["Delete"]["card"])))
+                news.notify_all()
+            for topic in changes(command):
+                events.append(of("Changed", topic))
+                news.notify_all()
+        if "Send" in sent:
+            thread, text = sent["Send"]["thread"], sent["Send"]["text"]
+            says(thread, "user", text)
+            threading.Timer(1, says, (thread, "agent", f"I read {len(text.split())} words.")).start()
+    return DID
+
+
+def is_ours():
+    """The next play of a case begins with a new folder and an engine of its own."""
+    try: return os.stat(PATH).st_ino == mine
+    except FileNotFoundError: return False
+
+
+class Caller(socketserver.StreamRequestHandler):
+    def say(self, reply): self.wfile.write(json.dumps({"v": 1, "reply": reply}).encode() + b"\n")
+
+    def gone(self):
+        try: return self.request.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+        except BlockingIOError: return False
+
+    def handle(self):
+        alone[0] = time.monotonic()
+        self.say({"Hello": {"build": BUILD, "engine": NAME}})
+        for line in self.rfile:
+            call = plain(json.loads(line)["call"])
+            if call == "Quit":
+                if is_ours(): os.unlink(PATH)
+                self.say(DID)
+                os._exit(0)
+            self.say({"Hello": {"build": BUILD, "engine": NAME}} if "Hello" in call else answer(call, self.gone))
+
+
+class Engine(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+    def handle_error(self, request, address): pass  # An app that died hangs up in the middle of a line.
+
+    def service_actions(self):
+        if not is_ours(): os._exit(0)
+        if time.monotonic() - alone[0] > 10:
+            os.unlink(PATH)
+            os._exit(0)
+
+
+if "/Library/" in HOME:
+    raise SystemExit("not in an app's own folder")
+if os.path.exists(PATH):
+    os.unlink(PATH)
+server = Engine(PATH, Caller)
+mine = os.stat(PATH).st_ino
+server.serve_forever()

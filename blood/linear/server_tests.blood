@@ -1,0 +1,110 @@
+/// A made-up server for Linear's answers, and what was sent to it.
+namespace linear
+
+struct Server {
+    /// Status and body, one for each request; the last one stays.
+    answers: Vec<(u32, str)> = []
+    headers: Map<str, str> = Map.new()
+    /// The request never gets an answer, but this.
+    fault: Option<outside.Failed> = .None
+    /// Sends back all it hears, one of the ways a server can.
+    echo: Option<u64> = .None
+    secrets: Map<str, str> = Map.new()
+    /// The sign-in's server: what its tools say, a refusal after `!`, and what it answers who asks for a token. It is on when it has a tool.
+    tools: Map<str, str> = Map.new()
+    token: Option<(u32, str)> = .None
+    /// The user signs out while a token is asked for.
+    signs_out: bool = false
+    /// Whether a secret can be saved.
+    keeps: bool = true
+    /// The variables, the whole body and the authorization of each request, and what else is worth a look.
+    said: Vec<str> = [], bodies: Vec<str> = [], keys: Vec<str> = [], reads: Vec<bool> = [], urls: Vec<str> = []
+}
+
+fn Server.answers_with(mut s: Server, status: u32, body: str) {
+    s.answers = [(status, body.clone())]
+    s.said = []
+    s.bodies = []
+}
+
+priv fn echoed(shape: u64, heard: str) -> str {
+    let said: str = quote(heard)
+    match shape {
+        0 => "{\"errors\":[{\"message\":$said}]}"
+        1 => "{\"error\":{\"code\":-32602,\"message\":$said}}"
+        2 => "{\"result\":{\"isError\":true,\"content\":[{\"text\":$said}]}}"
+        3 => "{\"error\":$said,\"error_description\":$said}"
+        _ => said
+    }
+}
+
+/// What the server for a sign-in says. It takes only "Bearer fresh".
+fn Server.by_tool(mut s: Server, url: str, key: str, body: str) -> (u32, str) {
+    if url.ends_with("/register") { return (200, r#"{"client_id":"client-9"}"#) }
+    if url.ends_with("/token") {
+        if s.signs_out { s.secrets.clear() }
+        return if s.token is .Some(said) { said.clone() } else { (200, r#"{"access_token":"fresh","expires_in":3600}"#) }
+    }
+    if key != "Bearer fresh" { return (401, "") }
+    // `"params":{"name":"…","arguments":…}}`
+    let (start, to): (u64, u64) = ((body.find("\"params\":{\"name\":\"") ?? 0) + 18, body.find("\",\"arguments\":") ?? 18)
+    let name: str = body[start..to].clone()
+    s.said.push("$name ${body[to + 14..body.len() - 2]}")
+    let text: str = s.tools.lookup(name) ?? r#"!{"error":"invalid_request","message":"Could not find referenced Issue.","status":400}"#
+    let is_error: bool = text.starts_with("!")
+    let from: u64 = if is_error { 1 } else { 0 }
+    (200, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":${quote(text[from..])}}],\"isError\":$is_error}}\n\n")
+}
+
+layer Made(state: Shared<std.sync.Mutex<Server>>): outside.Web, outside.Secrets, outside.Programs {
+    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } {
+        Shared.with_mutex(state) { mut s =>
+            let body: str = std.text.from_utf8_lossy(request.body)
+            let key: str = ""
+            for header in request.headers { if header.name == "Authorization" { key = header.value.expose() } }
+            let at: u64 = body.find(",\"variables\":") ?? body.len()
+            let is_tools: bool = !s.tools.is_empty()
+            if !is_tools { s.said.push(if at < body.len() { body[at + 13..body.len() - 1].clone() } else { "" }) }
+            s.bodies.push(body.clone())
+            s.keys.push(key.clone())
+            s.reads.push(request.reads)
+            s.urls.push("${request.method} ${request.url}")
+            if s.fault is .Some(why) { fail why.clone() }
+            let (status, text): (u32, str) = if is_tools { s.by_tool(request.url, key, body) } else if s.answers.len() > 1 { s.answers.remove(0) ?? (500, "") } else { s.answers[0].clone() }
+            if s.echo is .Some(shape) && (!is_tools || status != 200) { text = echoed(shape, "$key $body") }
+            outside.Response { status, headers: s.headers.clone(), body: std.bytes.of_str(text) }
+        }
+    }
+    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } {
+        Shared.with_mutex(state) { mut s => if s.secrets.lookup(name) is .Some(text) { .Some(outside.Secret.new(text)) } else { .None } }
+    }
+    fn may_set() fails { outside.Failed } {}
+    // Nothing here starts a program.
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } { fail failed(.NotFound, "No program here.") }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail failed(.NotFound, "No program here.") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
+        Shared.with_mutex(state) { mut s =>
+            if !s.keeps { fail failed(.Refused, "The disk is full.") }
+            if value is .Some(secret) { s.secrets.insert(name.clone(), secret.expose()) } else { let _ = s.secrets.remove(name) }
+        }
+    }
+}
+
+/// With the user's key.
+priv fn a_server() -> Server {
+    let s: Server = Server { answers: [(200, "{}")] }
+    s.secrets.insert("linear-api-key", " lin_api_ok ")
+    s
+}
+
+/// An issue as Linear writes it, with more fields if need be.
+priv fn issue_json(id: str, more: str) -> str {
+    "{\"id\":\"$id\",\"identifier\":\"ENG-$id\",\"title\":\"First\",\"description\":null,\"priority\":2,\"url\":\"https://example.com/$id\",\"updatedAt\":\"2026-12-01T10:00:00.000Z\",\"state\":{\"id\":\"s\"},\"team\":{\"id\":\"t\"}$more}"
+}
+priv fn page_json(issues: str, next: str) -> str {
+    let more: bool = !next.is_empty()
+    "{\"data\":{\"issues\":{\"nodes\":[$issues],\"pageInfo\":{\"hasNextPage\":$more,\"endCursor\":${quote(next)}}}}}"
+}

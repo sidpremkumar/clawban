@@ -1,0 +1,164 @@
+namespace ios
+
+/// The button that is named so in that part of the screen.
+fn Rig.button_in(r: Rig, part: ui.Id, name: str) -> Option<ui.Rect> {
+    for id in r.w.slab.v.decl.id { if is_in(r.w, id, part) && r.w.a11y.speak(id).contains(name) && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { return r.w.rect_of(id) } }
+    .None
+}
+priv fn Rig.button_there(r: Rig, name: str) -> Option<ui.Rect> { r.button_in(tray_id(r.p.at), name) }
+
+/// A tap in one go: the engine has its turn only after it, or after the second.
+fn Rig.press_in(mut r: Rig, part: ui.Id, name: str, times: u64 = 1) -> bool {
+    let .Some(at) = r.button_in(part, name) else { return false }
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    for _ in 0..times { for ev in [ui.Input.Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.p, ev, draw, hear) } }
+    assert r.p.todo.len() <= 1
+    r.settle()
+    true
+}
+priv fn Rig.press_there(mut r: Rig, name: str, times: u64 = 1) -> bool { r.press_in(tray_id(r.p.at), name, times) }
+
+/// Goes into the tray's first field.
+priv fn Rig.goes_in(mut r: Rig) -> ui.Id {
+    for id in r.w.slab.v.decl.id {
+        if !is_in(r.w, id, tray_id(r.p.at)) || !r.w.a11y.speak(id).contains("text field") { continue }
+        r.input(.Focus { id })
+        return id
+    }
+    ui.Id.none()
+}
+
+test "Open Inbox leads to the item over its captain's chat, and an answer there is the last of it" {
+    let r = rig(.Inbox, 0, 393.0, 3000.0)
+    let waited = r.p.waiting()
+    r.tap("Open Inbox")
+    assert r.p.place == .Captain && r.p.on == .Some(ios.made_up.board_id(3)) && r.p.crew.on is .None && r.p.tray_open
+    assert r.says("Is the digest right like this?") && r.p.next_look().is_some()
+    assert r.press_there("Send it like this")
+    assert r.made.items[0].1.resolution == .Some("Send it like this") && r.p.waiting() == waited - 1 && r.p.trouble == ""
+    // A mission's mate has no tray, and the board of a captain who left has none.
+    let q = rig()
+    assert q.says("Inbox: 1 agent waiting") && !q.p.tray_open
+    q.p.on(.OpenMission { mission: ios.made_up.mission_id(0) }, mut ui.Cmds.new<In>())
+    q.settle()
+    assert !q.says("Inbox: 1 agent waiting") && q.p.tray_reads().is_empty()
+}
+
+test "an agent is answered from the tray, a refusal is said there, and Open leads to its card" {
+    let r = rig(.Captain, 0, 393.0, 1600.0)
+    assert r.press_there("Inbox: 1 agent waiting") && r.p.tray_open
+    let lost = std.mem.replace(mut r.made.talks, [])
+    assert r.press_there("Only warn, and let me merge anyway")
+    assert r.says("That chat is gone.") && r.p.trouble == ""
+    r.made.talks = move lost
+    assert r.press_there("Only warn, and let me merge anyway")
+    assert r.row(212).column == ios.made_up.column_id(ios.made_up.WORKING) && !r.says("agent waiting")
+    let q = rig(.Captain, 0, 393.0, 1600.0)
+    assert q.press_there("Inbox: 1 agent waiting") && q.press_there("Open")
+    assert q.p.card == .Some(ios.made_up.card_id(212))
+}
+
+test "what is typed in the tray stands over the keyboard, is kept, and a secret is gone with the screen" {
+    for secret in [false, true] {
+        let r = rig()
+        for i in 0..r.made.talks.len() {
+            if r.made.talks[i].requests.is_empty() || r.made.talks[i].by != .Agent { continue }
+            if secret { r.made.talks[i].requests = [data.Request { id: "key", kind: .Secret, text: "The key?" }] }
+        }
+        r.made.touched(0, ios.made_up.card_id(212))
+        r.settle()
+        assert r.press_there("Inbox: 1 agent waiting")
+        let field = r.goes_in()
+        assert r.w.focused() == field && kit.types_secret(r.w) == secret
+        let _ = r.p.types(r.w)
+        let _ = r.p.set_room(Room { top: 59.0, bottom: 336.0, typing: true })
+        r.settle()
+        assert r.w.focused() == field && r.w.rect_of(field) is .Some(at) && at.h >= 44.0 && at.y > 59.0 && at.y + at.h <= 852.0 - 336.0
+        r.input(.Commit { text: "hunter2" })
+        assert r.p.unsent().contains("hunter2") == !secret
+        for place in [Place.Board, .Captain] {
+            r.p.on(.Go { place }, mut ui.Cmds.new<In>())
+            r.settle()
+        }
+        assert r.p.unsent().contains("hunter2") == !secret
+        let next = Phone.new(ui.key(ROOT))
+        next.bring_back(r.p.unsent())
+        assert next.unsent() == r.p.unsent()
+    }
+}
+
+/// How often the user said that to the agent of a card.
+priv fn Rig.heard(r: Rig, words: str) -> u64 { let n: u64 = 0; for t in r.made.talks { n += t.items.count({ i => i.by == .User && i.text == words }) }; n }
+
+test "a double tap in the tray answers once, and what was answered elsewhere meanwhile is said and not sent again" {
+    let first = "Only warn, and let me merge anyway"
+    let r = rig(.Captain, 0, 393.0, 1600.0)
+    assert r.press_there("Inbox: 1 agent waiting") && r.press_there(first, 2)
+    assert r.heard(first) == 1 && r.p.trouble == ""
+    // Once elsewhere right before the tap, and once so late that only the engine knows.
+    for told in [true, false] {
+        let q = rig(.Inbox, 0, 393.0, 3000.0)
+        q.tap("Open Inbox")
+        q.made.items[0].1.resolved_at = .Some(q.now)
+        q.made.items[0].1.resolution = .Some("Not yet")
+        if told { q.made.changed(.Inbox(ios.made_up.board_id(3))) }
+        assert q.press_there("Send it like this")
+        assert q.made.items[0].1.resolution == .Some("Not yet") && q.says("That was answered already")
+        // What shows of the answer is what the engine says.
+        q.made.changed(.Inbox(ios.made_up.board_id(3)))
+        q.settle()
+        assert !q.says("Send it like this")
+        assert q.says("Hide resolved") && q.says("Not yet")
+    }
+}
+
+test "a secret typed in the tray goes to its agent and is in no words, kept text, page or announcement" {
+    let r = rig()
+    for i in 0..r.made.talks.len() { if r.made.talks[i].by == .Agent && r.made.talks[i].requests.len() > 0 { r.made.talks[i].requests = [data.Request { id: "key", kind: .Secret, text: "The key?" }] } }
+    r.made.touched(0, ios.made_up.card_id(212))
+    r.settle()
+    assert r.press_there("Inbox: 1 agent waiting") && r.goes_in() == r.w.focused()
+    let typing = r.p.types(r.w)
+    assert typing.on && typing.secret
+    r.input(.Commit { text: "hunter2" })
+    let says = r.p.says.clone()
+    r.input(.Key { key: .Enter })
+    assert r.row(212).column == ios.made_up.column_id(ios.made_up.WORKING) && says.is_empty()
+    r.p.on(.Open { card: ios.made_up.card_id(212) }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert !r.says("hunter2") && !r.p.unsent().contains("hunter2") && !r.p.says.any({ one => one.contains("hunter2") }) && !r.p.trouble.contains("hunter2")
+    assert !r.made.talks.any({ t => t.items.any({ i => i.text.contains("hunter2") }) })
+}
+
+test "the captain's box says whose it is while the tray reads the cards of agents, and a card's box never names another card" {
+    let r = rig()
+    assert r.p.trayed.any({ one => one.0 == .Card(ios.made_up.card_id(212)) }) && r.p.hint() == "Message the captain" && r.p.open is .None
+    r.p.on(.Open { card: ios.made_up.card_id(208) }, mut ui.Cmds.new<In>())
+    assert r.p.hint() == "Message the agent"
+    r.settle()
+    assert r.p.hint() == "Message the agent on CLW-208"
+}
+
+test "the page of an item stands in the tray, and leads to the web only while the tray is open" {
+    let r = rig(.Captain, 0, 393.0, 3000.0)
+    r.p.to_tray(ios.made_up.board_id(3))
+    r.settle()
+    assert r.says("Is the digest right like this?") && r.p.web().is_empty() && r.press_there("Full message")
+    let all = r.p.web().filter({ page => page.slot >= TRAY_SLOT })
+    assert all.len() == 1 && r.p.web_html(all[0].slot).contains("Digest, Thursday edition") && r.w.surface(all[0].slot).is_some()
+    let slot = all[0].slot
+    r.p.page_heard(slot, .Loaded { height: 300.0 })
+    r.settle()
+    assert r.w.surface(slot) is .Some(at) && at.rect.h == 300.0
+    // Closed, under a sheet or elsewhere nobody sees it, so nothing opens.
+    for (way, back, opens) in [(In.Look, In.Look, true), (.Tray { what: .Tray }, .Tray { what: .Tray }, false), (.Sheet { which: .Some(.Boards) }, .Sheet { which: .None }, false), (.Go { place: .Board }, .Go { place: .Captain }, false)] {
+        r.p.on(way.clone(), mut ui.Cmds.new<In>())
+        r.settle()
+        let before = r.p.links.len()
+        r.p.page_heard(slot, .Link { url: "https://example.com/digest" })
+        r.settle()
+        assert (r.p.links.len() > before) == opens
+        r.p.on(back.clone(), mut ui.Cmds.new<In>())
+        r.settle()
+    }
+}

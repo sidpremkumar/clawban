@@ -1,0 +1,119 @@
+/// The pictures in a message.
+namespace t3
+
+const ATTACHMENTS: str = "userdata/attachments"
+/// T3 names an image in the text as `![name](t3-context://v1/image/<id>)`.
+const IMAGE_LINK: str = "](t3-context://v1/image/"
+
+/// T3's folder, and what lies in the one of its attachments, which is listed at most once for a page.
+struct Shelf {
+    folder: str
+    listed: bool = false
+    /// The name of a file by the id it begins with.
+    names: Map<str, str> = Map.new()
+}
+
+/// The user's own words, and the pictures of the message: attached ones, those T3 names in the text, then those sent as paths. The
+/// text is somebody else's and can be long and full of links, so each part of it is looked at once.
+fn pictures_of(mut shelf: Shelf, text: str, payload: std.json.Value) -> (str, Vec<data.ChatPicture>) needs { outside.Others } {
+    let (words, sent) = data.own_words(text)
+    let attached: std.Set<str> = std.Set.new()
+    let out: Vec<data.ChatPicture> = []
+    for record in json.objects_in(payload, "attachments") ?? [] {
+        let id = json.text_in(record, "id") ?? ""
+        if json.text_in(record, "type") != .Some("image") || !is_plain(id) { continue }
+        out.push(shelf.stored(id, record))
+        let _ = attached.insert(id)
+    }
+    // The place of each image's record by the id the text names it by. The first of an id counts.
+    let known: Map<str, u64> = Map.new()
+    let records: Vec<std.json.Value> = if payload.get_view("context") is .Some(context) { json.objects_in(context, "records") ?? [] } else { [] }
+    for i in 0..records.len() {
+        let id = json.text_in(records[i], "contextId") ?? ""
+        if json.text_in(records[i], "kind") == .Some("image") && is_plain(json.text_in(records[i], "attachmentId") ?? "") && !known.contains(id) { known.insert(id, i) }
+    }
+    let had_some = !attached.is_empty()
+    let kept = ""
+    let done: u64 = 0
+    let named = false
+    while next_link(words, done) is .Some((start, id, end)) {
+        kept.push(words[done..start])
+        named = true
+        if known.lookup(id) is .Some(i) {
+            let attachment = json.text_in(records[i], "attachmentId") ?? ""
+            if attached.insert(attachment.clone()) { out.push(shelf.stored(attachment, records[i])) }
+        } else if !had_some {
+            // Probably one of those attached. Without any, the user should see that something is missing.
+            kept.push(words[start..end])
+        }
+        done = end
+    }
+    kept.push(words[done..])
+    for picture in sent { out.push(picture.clone()) }
+    (if named { tidied(kept) } else { kept }, out)
+}
+
+/// The next image T3 names from `begin` on: where it starts, its id, and where it ends. Neither its name nor its id has a `]`, and
+/// with one the look at that link ends, so no part of the text is looked at again for the next.
+priv fn next_link(text: str, begin: u64) -> Option<(u64, str, u64)> {
+    let b: [u8] = text
+    let from = begin
+    loop {
+        let at = from + (text[from..].find(IMAGE_LINK) catch { std.NotFound { .. } => return .None })
+        let id_at = at + IMAGE_LINK.len()
+        let start = at
+        while start > from && b[start - 1] != ']' && !(b[start] == '[' && b[start - 1] == '!') { start -= 1 }
+        let end = id_at
+        while end < b.len() && b[end] != ')' && b[end] != ']' && b[end] != ' ' && b[end] != '\n' { end += 1 }
+        let is_named = start > from && start < at && b[start] == '[' && b[start - 1] == '!'
+        if is_named && end > id_at && end < b.len() && b[end] == ')' { return .Some((start - 1, text[id_at..end].clone(), end + 1)) }
+        from = id_at
+    }
+}
+
+/// Without the empty lines that taking an image out left.
+priv fn tidied(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.lines() {
+        let blank = line.trim() == ""
+        if blank && !lines.is_empty() { if lines[lines.len() - 1] == "" { continue } }
+        lines.push(if blank { "" } else { line.clone() })
+    }
+    std.text.join(lines, "\n").trim().clone()
+}
+
+/// Whether `id` could be one of T3's, and not a way out of its folder.
+fn is_plain(id: str) -> bool {
+    let b: [u8] = id
+    for c in b { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false } }
+    b.len() > 0
+}
+
+const MOST_FILES: u32 = 20_000
+
+/// T3 names a file `<id>.<ext>`. The ending comes from the name or the type, or else from what is in the folder.
+priv fn Shelf.stored(mut shelf: Shelf, id: str, record: std.json.Value) -> data.ChatPicture needs { outside.Others } {
+    let name = json.text_in(record, "name") ?? json.text_in(record, "label") ?? "image"
+    let ending: str = if name.contains(".") { last_of(name, ".") } else { last_of(json.text_in(record, "mimeType") ?? "", "/") }
+    ending = std.text.ascii_lower_str(ending)
+    if !is_plain(ending) { ending = "png" }
+    if ending == "jpeg" { ending = "jpg" }
+    let all = "${shelf.folder}/$ATTACHMENTS"
+    let path = "$all/$id.$ending"
+    let there = try outside.Others.part(path, all, 0, 0)
+    if there is .Ok(.None) {
+        if !shelf.listed {
+            shelf.listed = true
+            for file in (outside.Others.list(all, all, MOST_FILES, false) catch { outside.Failed { .. } => .None }) ?? [] {
+                shelf.names.insert(file.name[..file.name.find(".") ?? file.name.len()].clone(), file.name.clone())
+            }
+        }
+        if shelf.names.lookup(id) is .Some(found) { path = "$all/$found" }
+    }
+    data.ChatPicture { name, path }
+}
+
+priv fn last_of(text: str, sign: str) -> str {
+    let parts = text.split(sign)
+    parts[parts.len() - 1].clone()
+}

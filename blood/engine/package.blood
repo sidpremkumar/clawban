@@ -1,0 +1,29 @@
+/// The one owner of the boards: it takes commands in turn, saves, tells what changed and answers pages, over `engine.sock`.
+Package {
+    name: "engine", caps: [.Clock, .Fs, .Net, .Random], test_caps: [.Env, .Process, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "crew", source: .Path { path: "../crew" }, caps: [.Clock], allow_ffi: true }
+        Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
+        Dep { name: "keys", source: .Path { path: "../keys" }, caps: [.Fs, .Random] }
+        Dep { name: "rex", source: .Path { path: "../rex" }, caps: [.Clock, .Fs, .Random], allow_ffi: true }
+        Dep { name: "skills", source: .Path { path: "../skills" }, caps: [], allow_ffi: true }
+        Dep { name: "store", source: .Path { path: "../store" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "tables", source: .Path { path: "../tables" }, caps: [] }
+        Dep { name: "themes", source: .Path { path: "../themes" }, caps: [], allow_ffi: true }
+    ]
+    // What a message resets, and who speaks for a mission, goes through the real rules there.
+    test_deps: [
+        Dep { name: "linear", source: .Path { path: "../linear" }, caps: [], allow_ffi: true }
+        Dep { name: "missions", source: .Path { path: "../missions" }, caps: [], allow_ffi: true }
+        Dep { name: "monitor", source: .Path { path: "../monitor" }, caps: [.Clock], allow_ffi: true }
+        Dep { name: "rules", source: .Path { path: "../rules" }, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["engine_*"]
+        macos: Link { c_sources: ["native/caller.c"], c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"], frameworks: ["CoreFoundation", "Security"] }
+    }
+}

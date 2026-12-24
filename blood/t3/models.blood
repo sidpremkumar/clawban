@@ -1,0 +1,157 @@
+/// The models T3 Code offers and what can be set on them. Its command can't list them, so this reads the files where T3 keeps
+/// what each provider said, and leaves out the models that the user hid.
+namespace t3
+
+/// The most files there can be of providers.
+const MOST_PROVIDERS: u32 = 200
+
+/// Names of the option that says how hard a model thinks, in the order T3 looks for them.
+const THINKING: [str; 7] = ["reasoningEffort", "effort", "reasoning", "variant", "reasoning_effort", "thinking_level", "thought_level"]
+
+struct Model {
+    /// T3's id of the provider, and what to call it.
+    provider: str, label: str
+    /// The label, with the id when another provider has the same one.
+    from: str
+    slug: str, name: str, aliases: Vec<str>
+    /// In T3's own list. It still works by name.
+    hidden: bool
+    choices: Vec<data.ModelChoice>
+    /// The options that are on or off, which T3 takes as true or false and not as a text.
+    switches: Vec<str>
+}
+
+/// What T3 keeps of a provider.
+struct Provider { id: str, label: str, said: std.json.Value }
+
+/// All models of the providers that are on. A file that can't be understood is left out.
+fn models(folder: str) -> Vec<Model> needs { outside.Others } fails { outside.Failed } {
+    let caches = "$folder/caches"
+    let found: Vec<Provider> = []
+    let settings = json.parsed(text_of("$folder/userdata/settings.json")?)
+    for file in outside.Others.list(caches, caches, MOST_PROVIDERS, false)? ?? [] {
+        if file.is_folder || !file.name.ends_with(".json") { continue }
+        let provider = json.parsed(text_of("$caches/${file.name}")?)
+        let id = json.text_in(provider, "instanceId") ?? ""
+        if id == "" || !flag_in(provider, "enabled") || (json.objects_in(provider, "models") ?? []).is_empty() { continue }
+        found.push(Provider { label: json.text_in(provider, "displayName") ?? id, id, said: provider })
+    }
+    found.sort_by { a, b => "${std.text.ascii_lower_str(a.label)}\n${a.id}".cmp("${std.text.ascii_lower_str(b.label)}\n${b.id}") }
+    let out: Vec<Model> = []
+    for p in found {
+        // Two accounts of the same provider have the same name.
+        let from: str = if found.count({ other => other.label == p.label }) > 1 { "${p.label} (${p.id})" } else { p.label.clone() }
+        let hidden = hidden_of(settings, p.id)
+        for model in json.objects_in(p.said, "models") ?? [] {
+            let slug = json.text_in(model, "slug") ?? ""
+            if slug == "" { continue }
+            let options: Vec<std.json.Value> = if model.get_view("capabilities") is .Some(can) { json.objects_in(can, "optionDescriptors") ?? [] } else { [] }
+            out.push(Model {
+                provider: p.id.clone(), label: p.label.clone(), from: from.clone(), name: json.text_in(model, "name") ?? slug, aliases: texts_in(model, "aliases"), hidden: hidden.contains(slug),
+                choices: choices_of(options), switches: [json.filled(o, "id") ?? "" for o in options if json.text_in(o, "type") == .Some("boolean")], slug,
+            })
+        }
+    }
+    out
+}
+
+/// The text of a file of T3's, empty when there is none.
+priv fn text_of(path: str) -> str needs { outside.Others } fails { outside.Failed } {
+    std.text.from_utf8_lossy(outside.Others.load(path)? ?? [])
+}
+
+priv fn hidden_of(settings: std.json.Value, provider: str) -> Vec<str> {
+    let .Some(all) = settings.get_view("providerModelPreferences") else { return [] }
+    if all.get_view(provider) is .Some(its) { texts_in(its, "hiddenModels") } else { [] }
+}
+
+/// Every value of every option. Those that only work as words in a message aren't among them.
+fn choices_of(options: Vec<std.json.Value>) -> Vec<data.ModelChoice> {
+    let thinks = thinking(options)
+    let out: Vec<data.ModelChoice> = []
+    for option in options {
+        let .Some(id) = json.filled(option, "id") else { continue }
+        let of = json.filled(option, "label") ?? id
+        let now = value_in(option, "currentValue") ?? ""
+        let values: Vec<(str, str, bool)> = if json.text_in(option, "type") == .Some("boolean") {
+            [("true", "On", now == "true"), ("false", "Off", now != "true")]
+        } else { selectable(option, now) }
+        for (value, label, is_default) in values {
+            out.push(data.ModelChoice { is_default, label: label.clone(), of: of.clone(), sets: data.ModelOption { id: id.clone(), value: value.clone() }, thinks: thinks == .Some(id.clone()) })
+        }
+    }
+    out
+}
+
+/// The values to pick from, each with its label and whether the model has it by itself. What the provider reports counts first.
+priv fn selectable(option: std.json.Value, now: str) -> Vec<(str, str, bool)> {
+    if json.text_in(option, "type") != .Some("select") { return [] }
+    let words = texts_in(option, "promptInjectedValues")
+    let all = [each.clone() for each in json.objects_in(option, "options") ?? [] if json.filled(each, "id").is_some() && !words.contains(json.filled(each, "id") ?? "")]
+    let known = all.any { each => json.filled(each, "id") == .Some(now.clone()) }
+    let own = now.clone()
+    if !known { own = if all.find({ each => flag_in(each, "isDefault") }) is .Some(first) { json.filled(first, "id") ?? "" } else { "" } }
+    [(json.filled(each, "id") ?? "", json.filled(each, "label") ?? json.filled(each, "id") ?? "", json.filled(each, "id") == .Some(own.clone())) for each in all]
+}
+
+/// The option that says how hard the model thinks: the one T3 marks so, else by its name, else a switch.
+priv fn thinking(options: Vec<std.json.Value>) -> Option<str> {
+    let selects = [o.clone() for o in options if !selectable(o, "").is_empty()]
+    for option in selects { if json.text_in(option, "role") == .Some("reasoning") { return json.filled(option, "id") } }
+    for name in THINKING { if selects.any({ o => json.filled(o, "id") == .Some(name.clone()) }) { return .Some(name.clone()) } }
+    if options.any({ o => json.filled(o, "id") == .Some("thinking") && json.text_in(o, "type") == .Some("boolean") }) { .Some("thinking") } else { .None }
+}
+
+/// What the screens list, without what the user hid. An id is `provider/model`, as [[start]] takes it.
+pub fn model_names(folder: str) -> Vec<data.Named> needs { outside.Others } fails { outside.Failed } {
+    [data.Named { id: "${m.provider}/${m.slug}", name: m.name.clone(), more: m.from.clone(), choices: m.choices.clone() } for m in models(folder)? if !m.hidden]
+}
+
+/// `options` for T3: each id, and its value as JSON. Refuses what the model doesn't list, so that no other word gets to T3.
+fn checked(folder: str, model: data.T3Model, options: Vec<data.ModelOption>) -> Vec<(str, str)> needs { outside.Others } fails { outside.Failed } {
+    if options.is_empty() { return [] }
+    let known = models(folder)?.find { m => m.provider == model.provider && m.slug == model.model }
+        ?? fail failed(.Refused, "T3 Code doesn't list the model \"${model.provider}/${model.model}\", so Clawban can't set anything on it.")
+    let out: Vec<(str, str)> = []
+    for option in options {
+        let values = [c.sets.value.clone() for c in known.choices if c.sets.id == option.id]
+        if values.is_empty() { fail failed(.Refused, "The model ${known.name} has no option \"${option.id}\".") }
+        if !values.contains(option.value) {
+            fail failed(.Refused, "The model ${known.name} doesn't take \"${option.value}\" for \"${option.id}\". It takes ${std.text.join(values, ", ")}.")
+        }
+        if out.any({ set => set.0 == option.id }) { fail failed(.Refused, "\"${option.id}\" is set twice.") }
+        out.push((option.id.clone(), if known.switches.contains(option.id) { option.value.clone() } else { quoted(option.value) }))
+    }
+    out
+}
+
+/// The model someone names: by its id, its name or another name, from `provider`, an id or a name, when that is given. Also
+/// takes `provider/model`. A model may have a slash in its id, a provider can't.
+fn named(all: Vec<Model>, model: str, provider: Option<str>) -> data.T3Model fails { outside.Failed } {
+    let from = provider.clone()
+    let wanted = model.trim().clone()
+    let slash = wanted.find("/") ?? 0
+    if from.is_none() && slash > 0 && slash + 1 < wanted.len() && (all.is_empty() || all.any({ m => same(m.provider, wanted[..slash]) })) {
+        from = .Some(wanted[..slash].trim().clone())
+        wanted = wanted[slash + 1..].trim().clone()
+    }
+    if all.is_empty() {
+        let .Some(id) = from else { fail failed(.Refused, "Clawban couldn't read T3 Code's models, so say which of T3's providers \"$wanted\" is from.") }
+        return data.T3Model { provider: id, model: wanted }
+    }
+    let found: Vec<data.T3Model> = []
+    for by_id in [true, false] {
+        for m in all {
+            if from is .Some(name) { if !same(m.provider, name) && !same(m.label, name) { continue } }
+            if found.any({ f => f.provider == m.provider }) { continue }
+            let fits = if by_id { same(m.slug, wanted) } else { same(m.name, wanted) || m.aliases.any({ a => same(a, wanted) }) }
+            if fits { found.push(data.T3Model { provider: m.provider.clone(), model: m.slug.clone() }) }
+        }
+    }
+    if found.len() == 1 { return found[0].clone() }
+    if found.len() > 1 { fail failed(.Refused, "Several of T3's providers offer \"$wanted\". Say which: ${std.text.join([f.provider.clone() for f in found], ", ")}.") }
+    let shown = ["${m.provider}/${m.slug}" for m in all if !m.hidden]
+    fail failed(.Refused, "T3 Code has no model \"$wanted\"${if from is .Some(name) { " from \"$name\"" } else { "" }}. It has ${std.text.join(shown, ", ")}.")
+}
+
+priv fn same(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }

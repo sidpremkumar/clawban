@@ -1,0 +1,288 @@
+/// Starting an agent for a card that has none: where it is to work, with which model, and what it hears. The engine does the rest.
+namespace screens.card
+
+priv const NO_T3: str = "T3 Code isn't installed (~/.t3/bin/t3)."
+priv const NO_PROJECTS: str = "No T3 Code projects. Add the repo in T3 Code first."
+priv const NO_REPOS: str = "No registered local repositories"
+
+/// What the settings say for a start. Before they are known nothing is ruled out, and the engine says what is wrong.
+struct Around { has_rex: bool = false, has_t3: bool = true, has_linear: bool = true, repos: Vec<data.LocalRepo> = [], settings: Option<data.Settings> = .None }
+
+/// What is picked and typed for the card on show, and what T3 said for it. `own` is what an agent in `project` gets when nobody chose.
+struct Start {
+    choices: screens.pick.Choices = screens.pick.Choices {}
+    open: bool = false
+    models: Vec<data.Named> = []
+    own: Option<data.Named> = .None
+    project: str = ""
+    has_asked: bool = false
+    projects: Option<Result<Vec<data.Named>, str>> = .None
+    /// The card gets its place now, and the keyboard goes on to the main button with it.
+    is_placed: bool = false
+}
+
+/// A place that was picked for the card in `k`, which may be off the page by now: a project whose branch isn't known yet, or a folder
+/// that the settings take as a repository first. `had` are those they had before. `led` is one of those that the folder is in: the card has
+/// that for now, and until `ends` it goes on to a new one inside it.
+struct Placing { k: Known, project: Option<screens.pick.Place> = .None, folder: Option<str> = .None, had: Vec<str> = [], is_done: bool = false, led: str = "", ends: base.Moment = base.Moment { ms: 0 } }
+
+pub enum StartIn { In { pick: kit.Pick }, Options, Worktree, Ticket, Go }
+
+/// Takes the page of the settings, each new one.
+pub fn Screen.knows(mut s: Screen, page: data.SettingsPage) {
+    let all = page.settings.clone()
+    // Keys that can't be read, or that nobody looked for yet, say so when the ticket is fetched.
+    let keys = [page.ready.get_cloned_str(data.LINEAR_KEY), page.ready.get_cloned_str(data.LINEAR_SIGN_IN)]
+    let unread = keys[0].is_none() || page.services.any({ row => row.service == .Linear && row.state == .Unreadable })
+    s.around = Around {
+        has_rex: all.rex.value.enabled, has_t3: page.ready.get_cloned_str(data.T3_APP) ?? true
+        has_linear: unread || keys[..].any({ one => one == .Some(true) })
+        repos: [one.value.clone() for one in all.rex.value.local_repos], settings: .Some(all)
+    }
+    s.finds_repo()
+    if s.known is .Some(k) { s.asks_for_start(k) }
+}
+
+/// The engine's answer to an `Out.Ask`.
+pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    match what {
+        .Models(_) => if came is .Ok(all) { s.start.models = all.clone() }
+        // A project that T3 can't be asked about starts with T3's own choice.
+        .StartsWith { project } => if project == s.start.project { s.start.own = if came is .Ok(all) && all.len() > 0 { .Some(all[0].clone()) } else { .None } }
+        .Projects => {
+            s.start.projects = .Some(came.clone())
+            if s.known is .Some(k) && s.under is .Place && s.layers.open.len() > 0 { s.menu = s.places_menu(k) }
+        }
+        .Branches { folder } => {
+            let .Some(p) = s.placing.clone() else { return }
+            let .Some(place) = p.project else { return }
+            if place.folder() != folder { return }
+            // The first one is what new work starts from, if the repository says so.
+            let branch = if came is .Ok(all) && all.len() > 0 && all[0].more.contains("default") { all[0].name.clone() } else { "main" }
+            if place.in_t3(branch) is .Some(at) { s.places(p.k, .T3(.Some(at))) }
+        }
+        _ => {}
+    }
+}
+
+/// The folder the user picked after `Wish.Folder` for that card. The engine finds out which repository it is in.
+pub fn Screen.picked(mut s: Screen, card: base.Id<base.of.Card>, folder: str) {
+    let .Some(p) = s.placing.clone() else { return }
+    if p.k.card.id != card || p.folder.is_some() || p.project.is_some() { return }
+    s.placing = .Some(Placing { folder: .Some(folder.clone()), ..p.clone() })
+    s.run(p.k, .App(.AddRepo { folder: folder.clone() }))
+}
+
+/// The settings have the folder, or not: `is_kept`. Their page may come before the answer or after it.
+fn Screen.took_folder(mut s: Screen, is_kept: bool) {
+    let .Some(p) = s.placing.clone() else { return }
+    if p.folder.is_none() { return }
+    s.placing = if is_kept { .Some(Placing { is_done: true, ..p.clone() }) } else { .None }
+    s.finds_repo()
+}
+
+priv fn Screen.finds_repo(mut s: Screen) {
+    let .Some(p) = s.placing.clone() else { return }
+    let .Some(folder) = p.folder else { return }
+    if !p.is_done { return }
+    if p.led != "" && s.now.ms > p.ends.ms { s.placing = .None; return }
+    let .Some((repo, is_last)) = screens.pick.added_repo(s.around.repos, folder, p.had) else { return }
+    if repo.path == p.led { return }
+    let k = if s.known is .Some(now) && now.card.id == p.k.card.id { now.clone() } else { p.k.clone() }
+    if p.led != "" && k.card.rex is .Some(at) && at.value.repo_path != p.led && !(p.k.card.rex is .Some(was) && was.value.repo_path == at.value.repo_path) {
+        // It is somewhere else by now.
+        s.placing = .None
+        return
+    }
+    s.places(k, rex_at(repo))
+    if !is_last { s.placing = .Some(Placing { led: repo.path.clone(), ends: s.now.plus(base.Span.minutes(2)), ..p.clone() }) }
+}
+
+priv fn rex_at(repo: data.LocalRepo) -> data.CardEdit {
+    let at = screens.pick.Place.Repo { path: repo.path.clone() }.in_rex(repo.default_branch, repo.uses_clove)
+    .Rex(at.map({ move it => data.RexWorkspace { repo_title: repo.title.clone(), ..it } }))
+}
+
+priv fn Screen.places(mut s: Screen, k: Known, edit: data.CardEdit) {
+    s.placing = .None
+    if s.card() == .Some(k.card.id) { s.start.is_placed = true }
+    s.run(k, .Card(.Edit { card: k.card.id, edits: [edit.clone()] }))
+}
+
+/// A place was picked from the menu.
+fn Screen.goes_to(mut s: Screen, k: Known, place: screens.pick.Place) {
+    match place {
+        .Project { folder, .. } => {
+            s.placing = .Some(Placing { k: k.clone(), project: .Some(place.clone()) })
+            s.outs.push(.Ask(.Branches { folder: folder.clone() }))
+        }
+        .Repo { path } => if s.around.repos.find({ repo => repo.path == path }) is .Some(repo) { s.places(k, rex_at(repo)) }
+    }
+}
+
+fn Screen.wants_folder(mut s: Screen, k: Known) {
+    s.placing = .Some(Placing { k: k.clone(), had: [repo.path.clone() for repo in s.around.repos] })
+    s.outs.push(.Wish { card: k.card.id, wish: .Folder })
+}
+
+/// Where the card's agent would run, and whether the user is asked: when neither the card nor its board has a place and both are here.
+fn Screen.runtime(s: Screen, k: Known) -> (data.Runtime, bool) {
+    if k.has_place { return (k.card.runs_in(k.board), false) }
+    let asks = s.around.has_rex && s.around.has_t3
+    (if asks { s.start.choices.runtime ?? .T3 } else if s.around.has_rex { .Rex } else { .T3 }, asks)
+}
+
+/// The project in T3, the branch that a worktree starts from, and whether agents work in the folder itself when nobody says anything.
+priv fn Known.place(k: Known, runtime: data.Runtime) -> (str, str, bool) {
+    if runtime == .Rex {
+        let at = if k.card.rex.is_some() { k.card.rex.clone() } else { k.board.rex.clone() }
+        return if at is .Some(rex) { ("", rex.value.base_branch.clone(), rex.value.project_folder ?? false) } else { ("", "main", false) }
+    }
+    let at = if k.card.t3.is_some() { k.card.t3.clone() } else { k.board.t3.clone() }
+    if at is .Some(t3) { (t3.value.project_id.text.clone(), t3.value.base_branch.clone(), t3.value.project_folder ?? false) } else { ("", "main", false) }
+}
+
+/// What T3 has to say before the user can pick: once for each card on show, and again when its project is another.
+fn Screen.asks_for_start(mut s: Screen, k: Known) {
+    if k.card.agent.is_some() || !s.around.has_t3 || k.has_place && s.runtime(k).0 == .Rex { return }
+    if !s.start.has_asked {
+        s.start.has_asked = true
+        s.outs.push(.Ask(.Models(.T3)))
+    }
+    let (project, _, _) = k.place(.T3)
+    if project == s.start.project { return }
+    s.start.project = project.clone()
+    s.start.own = .None
+    if project != "" { s.outs.push(.Ask(.StartsWith { project })) }
+}
+
+priv fn Screen.offer(s: Screen, k: Known) -> screens.pick.Offer {
+    screens.pick.Offer { models: s.start.models.clone(), own: s.start.own.clone(), set: if s.around.settings is .Some(all) { all.card_model(k.board) } else { .None } }
+}
+
+priv fn Screen.is_starting(s: Screen, k: Known) -> bool { k.starting || s.is_at(k, .Starts) }
+/// The ticket is to be the prompt, and it can't be read.
+priv fn Screen.lacks_linear(s: Screen, k: Known) -> bool { data.issue_of(k.card).is_some() && !s.start.choices.skips_ticket && !s.around.has_linear }
+priv fn Screen.can_start(s: Screen, k: Known) -> bool { k.has_place && !s.is_starting(k) && !s.lacks_linear(k) }
+priv fn Screen.can_place(s: Screen, k: Known) -> bool { !k.has_place && (s.around.has_t3 || s.around.has_rex) }
+
+/// What has the keyboard when a card without an agent opens.
+fn Screen.first_of_start(s: Screen, k: Known) -> ui.Id {
+    if s.can_start(k) { s.part("agent").child("go").child("start").child("press") } else if s.can_place(k) { s.button(.Place) } else { s.button(.More) }
+}
+
+/// There are words for an agent that hasn't started.
+fn Screen.has_extra(s: Screen) -> bool { s.known is .Some(k) && k.card.agent.is_none() && s.extra.text.trim() != "" }
+
+fn no_extra() -> kit.composer.Draft { kit.composer.Draft.plain("Extra instructions", "") }
+
+fn Screen.on_start(mut s: Screen, k: Known, move what: StartIn, mut cmds: ui.Cmds<In>) {
+    if k.card.agent.is_some() { return }
+    let (runtime, _) = s.runtime(k)
+    match move what {
+        .In { pick } => {
+            s.start.choices.runtime = .Some(if pick.ix == 0 { .Rex } else { .T3 })
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Options => if !s.is_starting(k) { s.start.open = !s.start.open }
+        .Go => if s.can_start(k) {
+            let c = s.start.choices.clone()
+            // Which app it is has the card's place in it by now.
+            c.runtime = .None
+            s.does(k, .Do(.Agent(.Start { card: k.card.id, how: c.start(runtime, data.issue_of(k.card).is_some(), s.extra.text) })))
+            // What is typed from here on would reach nobody. After a refusal it is all there again.
+            s.start.open = false
+        }
+        .Worktree => s.start.choices.worktree = .Some(!s.in_worktree(k, runtime))
+        .Ticket => if !s.is_starting(k) { s.start.choices.skips_ticket = !s.start.choices.skips_ticket }
+    }
+}
+
+priv fn Screen.in_worktree(s: Screen, k: Known, runtime: data.Runtime) -> bool { s.start.choices.worktree ?? !k.place(runtime).2 }
+
+fn Screen.picks_model(mut s: Screen, k: Known, id: str) {
+    let o = s.offer(k)
+    s.start.choices.pick_model(o, id)
+}
+fn Screen.picks_thinking(mut s: Screen, k: Known, id: str) {
+    let o = s.offer(k)
+    s.start.choices.think(o, id)
+}
+
+priv fn says_only(words: str) -> (kit.MenuItem, Act) { (kit.MenuItem { label: words.clone(), disabled: true }, .Nothing) }
+
+priv fn entries(rows: Vec<screens.pick.Row>, always: bool, act: |str| -> Act) -> Vec<(kit.MenuItem, Act)> {
+    [(it.clone(), if id is .Some(own) { act(own) } else { .Nothing }) for (it, id) in screens.pick.entries(rows, always)]
+}
+
+fn Screen.models_menu(s: Screen, k: Known) -> Vec<(kit.MenuItem, Act)> { entries(s.start.choices.models(s.offer(k)), false, { id => .Model { id: id.clone() } }) }
+fn Screen.thinking_menu(s: Screen, k: Known) -> Vec<(kit.MenuItem, Act)> { entries(s.start.choices.thinking(s.offer(k)), true, { id => .Think { id: id.clone() } }) }
+
+/// Opens the menu of places. T3 is asked each time, so a project that was just added there is in it.
+fn Screen.opens_places(mut s: Screen, k: Known) {
+    if s.runtime(k).0 == .T3 {
+        s.start.projects = .None
+        s.outs.push(.Ask(.Projects))
+    }
+    s.menu = s.places_menu(k)
+}
+
+priv fn Screen.places_menu(s: Screen, k: Known) -> Vec<(kit.MenuItem, Act)> {
+    let rex = s.runtime(k).0 == .Rex
+    let all: Vec<screens.pick.Place> = []
+    if rex { all = [screens.pick.Place.Repo { path: repo.path.clone() } for repo in s.around.repos] } else {
+        match s.start.projects {
+            .None => return [says_only("Asking T3 Code…")]
+            .Some(.Err(why)) => return [says_only("Couldn't list T3's projects: $why")]
+            .Some(.Ok(found)) => all = screens.pick.projects(found)
+        }
+        if all.is_empty() { return [says_only(NO_PROJECTS)] }
+    }
+    let out: Vec<(kit.MenuItem, Act)> = if all.is_empty() { [says_only(NO_REPOS)] } else { [] }
+    for one in screens.pick.places(all, .None, "", rex) {
+        match screens.pick.spot_of(all, .None, one.id) {
+            .Some(.At(place)) => out.push((kit.MenuItem { label: one.words.clone() }, .Into(place.clone())))
+            .Some(.ChooseFolder) => out.push((kit.MenuItem { label: one.words.clone(), group: true }, .Folder))
+            _ => {}
+        }
+    }
+    out
+}
+
+fn draw_start(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    let (runtime, asks) = s.runtime(k)
+    let rex = runtime == .Rex
+    if asks { kit.segmented(mut v, "runtime", "Agent runtime", ["Rex", "T3 Code"], if rex { 0 } else { 1 }, t, { pick => In.Start { what: .In { pick } } }) }
+    if !k.has_place {
+        if !rex && !s.around.has_t3 { return note(mut v, "no-t3", NO_T3, .TextDim, t) }
+        // The one that was picked stands there until the card has it.
+        let on_way: Option<str> = if s.placing is .Some(p) && p.k.card.id == k.card.id { if p.project is .Some(place) { .Some(place.name()) } else { p.folder.clone() } } else { .None }
+        kit.menu_button(mut v, "where", if rex { "Choose Rex repository for card" } else { "Choose T3 Code project for card" }, on_way ?? (if rex { "Choose a Rex repo…" } else { "Choose a project…" }), .Fill, s.layers, t, { what => In.Under { which: .Place, what } })
+    }
+    let (busy, issue) = (s.is_starting(k), data.issue_of(k.card))
+    let hears = if issue.is_some() && !s.start.choices.skips_ticket { "Linear ticket" } else { "card" }
+    let tip = if !k.has_place { if rex { "Pick a local git repository first." } else { "Pick a T3 Code project first." } }
+        else if s.lacks_linear(k) { data.NO_LINEAR } else { "Starts a ${if rex { "Rex pane" } else { "thread" }} with the $hears as the prompt." }
+    v.row("go", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        kit.button(mut v, "start", if busy { if rex { "Starting Rex pane…" } else { "Starting thread…" } } else if rex { "Start in Rex" } else { "Start agent" }, kit.ButtonLook { kind: .Primary, icon: "play.fill", busy, disabled: !s.can_start(k), tip }, t, .Start { what: .Go })
+        kit.icon_button(mut v, "options", "Start options", "slider.horizontal.3", kit.ButtonLook { on: .Some(s.start.open), disabled: busy }, t, .Start { what: .Options })
+    }
+    // A tip needs a pointer over it, and this is why nothing can start.
+    if s.lacks_linear(k) { note(mut v, "no-linear", data.NO_LINEAR, .AmberText, t) }
+    if s.start.open { v.col("choices", ui.Box { gap: 6.0 }) { mut v => draw_choices(mut v, s, k, runtime, t) } }
+}
+
+priv fn draw_choices(mut v: ui.View<In>, s: Screen, k: Known, runtime: data.Runtime, t: kit.Theme) {
+    if runtime == .T3 {
+        let o = s.offer(k)
+        let (models, thinking) = (s.start.choices.models(o), s.start.choices.thinking(o))
+        if !o.models.is_empty() || s.start.choices.uses(o).0.is_some() { v.row("models", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("name", "Model", t.words(mut v, .Meta, .TextDim))
+            kit.menu_button(mut v, "model", "T3 model", screens.pick.chosen_of(models), .Fill, s.layers, t, { what => In.Under { which: .Model, what } })
+            if thinking.len() > 0 { kit.menu_button(mut v, "thinking", thinking[0].under, screens.pick.chosen_of(thinking), .Fill, s.layers, t, { what => In.Under { which: .Thinking, what } }) }
+        } }
+    }
+    s.extra.draw_plain("extra", s.slot + 1, 1, t, mut v, .Focus { at: 1 })
+    kit.toggle(mut v, "worktree", "New worktree off ${k.place(runtime).1}", kit.ToggleLook { on: s.in_worktree(k, runtime) }, t, .Start { what: .Worktree })
+    if data.issue_of(k.card).is_some() { kit.toggle(mut v, "ticket", "Linear ticket as the prompt", kit.ToggleLook { on: !s.start.choices.skips_ticket }, t, .Start { what: .Ticket }) }
+}

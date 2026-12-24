@@ -1,0 +1,88 @@
+/// Marks what came from outside in a tool's answer as data: a card's notes, agents' words, inbox items, a mission's plan. Ids, titles,
+/// names and links stay as they are, since the caller hands them back to other tools.
+namespace mcp
+
+/// Prose from outside wherever it stands.
+const PROSE: [str; 21] = [
+    "notes", "description", "detail", "failure", "last_failure_signature", "text", "question", "answer", "reply", "why", "sync_error", "pr_label_error"
+    "post_error", "goal", "plan", "brief", "reason", "limit_reason", "proof_signal", "replacement_text", "evidence"
+]
+/// Lists, however deep, whose every text is prose. The last three are what a query found; a board's columns are no texts, so their names
+/// stay.
+const PROSE_LISTS: [str; 8] = ["findings", "disagreements", "citations", "agent_defaults", "waiting_on_user", "columns", "series", "rows"]
+/// Under these a `summary` is prose. Under `subtasks` it is Clawban's own count.
+const PROSE_SUMMARIES: [str; 8] = ["open", "resolved", "inbox", "checks", "review", "lenses", "amendments", "loop_state"]
+
+priv fn has(names: [str], name: str) -> bool { names.any({ one => one == name }) }
+
+priv fn is_prose(key: str, under: str, text: str) -> bool {
+    match key {
+        // Clawban's own word for a proof nobody has given.
+        "proof" => text != "missing"
+        "summary" => has(PROSE_SUMMARIES, under)
+        "label" => under == "options"
+        "title" => under == "other_requests" || under == "pull"
+        _ => has(PROSE, key)
+    }
+}
+
+/// `under` is the key the value stands under, "" for none.
+fn marked(value: std.json.Value, under: str, fence: base.Fence) -> std.json.Value {
+    match value {
+        .Object { keys, values } => {
+            let out: std.json.ObjectBuilder = std.json.object()
+            for i in 0..keys.len() {
+                // An answer stands under its question's id, as one text or as several.
+                let all: bool = has(PROSE_LISTS, keys[i]) || under == "answers"
+                out.push(keys[i], match values[i] {
+                    .Str { value: text } => if all || is_prose(keys[i], under, text) { in_fence(text, fence) } else { values[i].clone() }
+                    _ => if all { all_marked(values[i], keys[i], fence) } else { marked(values[i], keys[i], fence) }
+                })
+            }
+            out.finish()
+        }
+        .List { items } => {
+            let all: Vec<std.json.Value> = [marked(items[i], under, fence) for i in 0..items.len()]
+            .List { items: all.items }
+        }
+        _ => value.clone()
+    }
+}
+
+/// Every text in the list `key`.
+priv fn all_marked(value: std.json.Value, key: str, fence: base.Fence) -> std.json.Value {
+    match value {
+        .Str { value: text } => in_fence(text, fence)
+        .List { items } => {
+            let all: Vec<std.json.Value> = [all_marked(items[i], key, fence) for i in 0..items.len()]
+            .List { items: all.items }
+        }
+        _ => marked(value, key, fence)
+    }
+}
+
+priv fn in_fence(text: str, fence: base.Fence) -> std.json.Value { .Str { value: if text.is_empty() { "" } else { fence.block(text) } } }
+
+/// `words`, whose prose is marked already, and `found` below them. `under` is the key `found` would stand under, when that decides what
+/// is prose in it.
+pub fn in_words(words: str, found: Option<std.json.Value>, under: str, fence: base.Fence) -> str {
+    if found is .Some(value) { "$words\n\n${std.json.encode_pretty<std.json.Value>(marked(value, under, fence))}" } else { words.clone() }
+}
+
+/// Why nothing was done, or that nobody knows and the agent has to look.
+pub fn refusal(why: data.Refused, fence: base.Fence) -> str { if why.quoted.is_empty() { why.to_agent() } else { "${why.to_agent()}\n${fence.block(why.quoted)}" } }
+pub fn unanswered(gone: data.Gone) -> str {
+    if gone.may_have_acted { "Clawban didn't answer in time. It may have happened all the same, so look before you try again." } else { "Clawban isn't running, or it didn't answer. Nothing was done." }
+}
+
+@derive(std.Json) priv struct Text { r#type: str, text: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Content { content: Vec<Text>, is_error: bool }
+
+/// The body of an answer to a call. When anything in it is marked, a line above says what that means.
+pub fn content(said: str, is_error: bool, fence: base.Fence) -> str {
+    let text: str = if base.Fence.found_in(said).contains(fence) { "${fence.instruction()}\n$said" } else { said.clone() }
+    std.json.encode<Content>(Content { content: [Text { r#type: "text", text }], is_error })
+}
+
+/// The body of an answer to `GET /tools`.
+pub fn definitions(tools: Vec<tables.Tool>) -> str { "{\"tools\":[${std.text.join(tools.map { t => t.definition() }, ",")}]}" }

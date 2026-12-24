@@ -1,0 +1,47 @@
+namespace screens.pick
+
+priv fn repo(path: str) -> Place { .Repo { path: path.clone() } }
+
+test "each project and repository has a row that picks it, and the one that is chosen has a star" {
+    let of_t3 = projects([data.Named { id: "p1", more: "/work/boats", name: "Boats" }, data.Named { id: "p2", more: "/work/docks", name: "Docks" }])
+    let of_rex = repos([data.Named { id: "/work/boats", name: "boats" }, data.Named { id: "/work/docks", name: "docks" }])
+    let cases: Vec<(Vec<Place>, Option<Place>, str, bool, str)> = [
+        (of_t3.clone(), .Some(of_t3[1].clone()), "None", false, "None | Boats | Docks*"), (of_rex.clone(), .None, "None", true, "None* | boats | docks | Choose folder…")
+        // Without words for none, one has to be chosen.
+        (of_rex.clone(), .None, "", true, "boats | docks | Choose folder…"), ([], .None, "None", false, "None*")
+        // A folder the user chose, and a project that is gone, whose name changed or that has another's name.
+        (of_rex.clone(), .Some(repo("/other/sails/")), "None", true, "None | sails* | boats | docks | Choose folder…")
+        (of_t3.clone(), .Some(.Project { id: base.TextId { text: "p1" }, title: "Old name", folder: "/work/boats" }), "None", false, "None | Boats* | Docks")
+        (of_rex.clone(), .Some(repo("/other/boats")), "", false, "boats (/other/boats)* | boats (/work/boats) | docks"), ([repo("/")], .None, "", false, "/")
+    ]
+    for (all, chosen, unset, has_folder, words) in cases {
+        let rows = places(all, chosen, unset, has_folder)
+        assert said(rows) == words
+        for r in rows {
+            let picks = spot_of(all, chosen, r.id)
+            assert picks is .Some(_)
+            if r.id == "" { assert picks == .Some(.Unset) }
+            if r.words == "Choose folder…" { assert picks == .Some(.ChooseFolder) }
+            // Whoever picks what is chosen stays where they are.
+            if r.chosen && chosen is .Some(now) && picks is .Some(.At(p)) { assert p.row_id() == now.row_id() }
+        }
+    }
+    assert spot_of(of_rex, .None, "repo /work/boats") == .Some(.At(of_rex[0].clone())) && spot_of(of_rex, .None, "repo /gone") is .None
+    // A project and a repository in one folder are two places.
+    assert spot_of(of_t3, .None, "repo /work/boats") is .None && of_t3[0].folder() == "/work/boats" && of_t3[0].name() == "Boats"
+}
+
+test "a folder's repository is the innermost there is, and one that was there before is only for now" {
+    let had: Vec<str> = ["/work", "/work/boats"]
+    let cases: Vec<(Vec<str>, str, Option<(str, bool)>)> = [
+        (["/work", "/work/boats"], "/work/boats/keel/src", .Some(("/work/boats", false)))
+        (["/work", "/work/boats/keel", "/work/boats"], "/work/boats/keel/src", .Some(("/work/boats/keel", true)))
+        (["/work", "/work/boats"], "/work/boatshed", .Some(("/work", false)))
+        // Reached by a link: it is the one that is new.
+        (["/work", "/work/boats", "/disk/keel"], "/link", .Some(("/disk/keel", true))), (["/work", "/work/boats"], "/link", .None)
+    ]
+    for (all, folder, wanted) in cases {
+        let found = added_repo([data.LocalRepo { default_branch: "main", path: path.clone(), title: "Boats" } for path in all], folder, had)
+        assert (if found is .Some((repo, is_last)) { Option<(str, bool)>.Some((repo.path.clone(), is_last)) } else { Option<(str, bool)>.None }) == wanted
+    }
+}

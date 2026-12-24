@@ -1,0 +1,16 @@
+/// Test only: `web` against a server on this Mac, with a second build of its native side that trusts that server's authority.
+Package {
+    name: "webtest"
+    deps: [
+        Dep { name: "outside", source: .Path { path: "../../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "web", source: .Path { path: "../../web" }, caps: [.Clock, .Net], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["webt_*"]
+        macos: Link {
+            c_sources: ["trusting.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
+            frameworks: ["Foundation", "Network", "Security"]
+        }
+    }
+}

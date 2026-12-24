@@ -1,0 +1,312 @@
+/// Linear, Grafana and Hex: signing in, their keys, and how each stands. A key that is typed stays here until its button is pressed, and is
+/// forgotten once it is kept. The page only ever says whether there is one.
+namespace screens.settings
+
+/// What takes a while. Its answer goes to `told`.
+@derive(Eq) pub enum Job { Key(str), SignIn, Look, T3, Tools(data.RexCli, data.McpServer), Hook(data.RexCli), Repo, Find }
+
+/// What a command makes the window wait for, if anything.
+pub fn Job.of(command: data.Command) -> Option<Job> {
+    match command {
+        .App(.SetSecret { name, .. }) => .Some(.Key(name.clone())), .App(.SignIn) => .Some(.SignIn), .App(.Recheck { .. }) => .Some(.Look), .App(.ConnectT3) => .Some(.T3), .App(.ConfirmGrafana { .. }) => .Some(.Key(data.GRAFANA_TOKEN.clone()))
+        .App(.Tools { cli, of, .. }) => .Some(.Tools(cli, of)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo), .App(.FindSetting { .. }) => .Some(.Find)
+        _ => .None
+    }
+}
+
+/// The fields here, none of which is saved while it is typed.
+@derive(Copy, Eq, Show) pub enum Entry { LinearKey, Address, Token, Arg }
+
+@derive(Copy, Eq) pub enum Press {
+    SignIn, SignOut, GiveUp, KeepKey, RemoveKey, KeepGrafana, ConfirmToken, RemoveToken, Look
+    ConnectT3, LeaveT3, Tools { cli: data.RexCli, on: bool, of: data.McpServer = .Clawban }, Hook { cli: data.RexCli, on: bool }, AddRepo, RemoveRepo(u64), AddArg, RemoveArg(u64)
+}
+
+@derive(Eq) struct Said { words: str, bad: bool }
+
+struct Services {
+    key: ui.TextField = ui.TextField {}
+    address: ui.TextField = ui.TextField {}
+    token: ui.TextField = ui.TextField {}
+    /// The address was typed and isn't saved.
+    typed: bool = false
+    /// Grafana is tried with this token as soon as its address is saved, or with the one that is kept for "".
+    tries: Option<str> = .None
+    busy: Vec<Job> = []
+    /// Sign-ins that were given up and haven't answered yet.
+    given_up: u32 = 0
+    linear: Option<Said> = .None
+    grafana: Option<Said> = .None
+    rows: Vec<data.ServiceRow> = []
+    ready: Map<str, bool> = Map.new()
+    /// The kept token is used once the user says that it belongs to the saved address.
+    confirms: bool = false
+}
+
+priv const ADDRESS: str = "grafana.url"
+/// The fold of the key, among `Screen.folds`.
+priv const BY_KEY: str = "linear-key"
+
+fn Screen.has_secret(s: Screen, name: str) -> bool { s.services.ready.get_cloned_str(name) ?? false }
+fn Screen.is_busy(s: Screen, job: Job) -> bool { s.services.busy.view_of().any({ one => one == job }) }
+
+fn Screen.is_unreadable(s: Screen, service: data.Service) -> bool { s.services.rows.view_of().any({ row => row.service == service && row.state is .Unreadable }) }
+
+fn Screen.show_services(mut s: Screen, page: data.SettingsPage) {
+    let had = s.has_secret(data.LINEAR_KEY)
+    s.services.rows = page.services.clone()
+    s.services.ready = page.ready.clone()
+    s.services.confirms = page.confirms_grafana
+    if !had && s.has_secret(data.LINEAR_KEY) && !s.is_open(BY_KEY) { s.folds.push(BY_KEY.clone()) }
+    s.fill_address()
+}
+
+fn Screen.fill_address(mut s: Screen) {
+    if !s.services.typed && s.services.address.value != s.text(ADDRESS) { s.services.address.set(s.text(ADDRESS)) }
+}
+
+fn Screen.type_in(mut s: Screen, which: Entry, move what: kit.FieldIn) {
+    match move what {
+        .Change { change } => {
+            let _ = match which { .LinearKey => s.services.key.apply_change(change), .Address => s.services.address.apply_change(change), .Token => s.services.token.apply_change(change), .Arg => s.agents.arg.apply_change(change) }
+            if which is .Address { s.services.typed = true }
+            if which is .LinearKey { s.keep_row("linear") } else if which is .Token { s.keep_row("grafana") }
+        }
+        .Submit => s.press(match which { .LinearKey => .KeepKey, .Arg => .AddArg, _ => .KeepGrafana })
+        _ => ()
+    }
+}
+
+fn Screen.start(mut s: Screen, command: data.AppCommand) {
+    let what = data.Command.App(command.clone())
+    if Job.of(what) is .Some(job) { s.services.busy.push(move job) }
+    s.outs.push(.Do(move what))
+}
+
+fn Screen.press(mut s: Screen, what: Press) {
+    match what {
+        .SignIn => if !s.linear_busy() {
+            s.services.linear = .None
+            s.start(.SignIn)
+        }
+        .GiveUp => if s.is_busy(.SignIn) {
+            s.services.busy.retain({ one => one != Job.SignIn })
+            s.services.given_up += 1
+            s.start(.EndSignIn)
+        }
+        .SignOut => s.start(.SetSecret { name: data.LINEAR_SIGN_IN.clone(), value: .None })
+        .KeepKey => if s.services.key.value.trim() != "" && !s.linear_busy() {
+            s.services.linear = .None
+            // Out of its field at once, so that a refusal can't bring it back.
+            let key = std.mem.replace(mut s.services.key, ui.TextField {}).value.trim().clone()
+            s.start(.SetSecret { name: data.LINEAR_KEY.clone(), value: .Some(key) })
+        }
+        .RemoveKey => s.start(.SetSecret { name: data.LINEAR_KEY.clone(), value: .None })
+        .KeepGrafana => s.keep_grafana()
+        .ConfirmToken => if s.asks_for_token() && !s.grafana_busy() {
+            s.services.grafana = .None
+            s.start(.ConfirmGrafana { address: s.text(ADDRESS) })
+        }
+        .RemoveToken => {
+            s.services.token = ui.TextField {}
+            s.start(.SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .None })
+        }
+        .Look => if !s.is_busy(.Look) { s.start(.Recheck {}) }
+        _ => s.press_agents(what)
+    }
+}
+
+priv fn Screen.linear_busy(s: Screen) -> bool { s.is_busy(.SignIn) || s.is_busy(.Key(data.LINEAR_KEY.clone())) || s.is_busy(.Key(data.LINEAR_SIGN_IN.clone())) }
+priv fn Screen.grafana_busy(s: Screen) -> bool { s.services.tries.is_some() || s.is_busy(.Look) || s.is_busy(.Key(data.GRAFANA_TOKEN.clone())) }
+priv fn Screen.can_keep_grafana(s: Screen) -> bool {
+    !s.grafana_busy() && base.web_address(s.services.address.value) is .Some(_) && (s.is_token_for(s.services.address.value) || s.services.token.value.trim() != "")
+}
+
+/// Whether the page asks if the kept token belongs to the saved address: not while the field holds another one.
+priv fn Screen.asks_for_token(s: Screen) -> bool { s.services.confirms && s.services.address.value.trim() == s.text(ADDRESS).trim() }
+
+/// Whether the token that is kept may go to this address: only to the one it was entered for, by scheme, host and port. The engine
+/// holds to the same, and says that there is none when the saved address is another one by now.
+priv fn Screen.is_token_for(s: Screen, typed: str) -> bool {
+    if !s.has_secret(data.GRAFANA_TOKEN) { return false }
+    base.is_same_server(typed, s.text(ADDRESS))
+}
+
+/// The address goes first: a token is only tried where the user wants it to go.
+priv fn Screen.keep_grafana(mut s: Screen) {
+    if !s.can_keep_grafana() { return }
+    s.services.grafana = .None
+    s.services.typed = false
+    let address = std.json.encode<str>(s.services.address.value.trim())
+    let token = std.mem.replace(mut s.services.token, ui.TextField {}).value.trim().clone()
+    if s.value(ADDRESS) == address { s.try_grafana(token) } else {
+        s.services.tries = .Some(token)
+        s.set(ADDRESS, address)
+    }
+}
+
+priv fn Screen.try_grafana(mut s: Screen, token: str) {
+    s.start(if token == "" { .Recheck {} } else { .SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .Some(token.clone()) } })
+}
+
+/// How the engine took the address.
+fn Screen.address_answered(mut s: Screen, why: str) {
+    if why != "" { s.services.typed = true }
+    if std.mem.replace(mut s.services.tries, .None) is .Some(token) && why == "" { s.try_grafana(token) }
+}
+
+/// How something that took a while went, in words without a key or a part of one.
+pub fn Screen.told(mut s: Screen, job: Job, words: str, failed: bool) {
+    if job is .SignIn && s.services.given_up > 0 {
+        s.services.given_up -= 1
+        return
+    }
+    s.services.busy.retain({ one => one != job })
+    let said: Option<Said> = if words == "" { .None } else { .Some(Said { words: words.clone(), bad: failed }) }
+    match job {
+        .Key(name) => if name == data.GRAFANA_TOKEN {
+            s.services.grafana = move said
+        } else if name == data.T3_TOKEN { s.told_agents(job, move said) } else {
+            s.services.linear = move said
+        }
+        .SignIn => s.services.linear = move said
+        .Look => if failed { s.services.grafana = move said }
+        .Find => s.claude_told(words, failed)
+        _ => s.told_agents(job, move said)
+    }
+}
+
+/// Without a window or an engine nobody can take a key.
+pub fn Screen.drop_secrets(mut s: Screen) {
+    s.services.tries = .None
+    s.services.key = ui.TextField {}
+    s.services.token = ui.TextField {}
+}
+
+/// After each layout: no field on show, no key. It may have gone with its page, its fold, or a file of keys that can't be read any more.
+/// One that is only scrolled away is still drawn: see `Scroll.kept`.
+fn Screen.drop_unseen<Msg>(mut s: Screen, w: ui.Scene<Msg>) {
+    if !kit.is_there(w, s.section_id("linear").child("key").child("text")) { s.services.key = ui.TextField {} }
+    if !kit.is_there(w, s.section_id("grafana").child("token").child("text")) { s.services.token = ui.TextField {} }
+    if s.services.key.value == "" && s.services.token.value == "" { s.list.kept = .None }
+}
+
+priv const NO_PART: u64 = 256
+
+/// Whether anybody on the way could read a token that goes there: `http` to a host with a full name, which is out on the internet.
+priv fn is_open(typed: str) -> bool {
+    let .Some(url) = base.web_address(typed) else { return false }
+    let is_number = url.host.starts_with("[") || url.host.contains(":") || !url.host.split(".").any({ part => (std.num.parse_u64(part) ?? NO_PART) > 255 })
+    url.scheme == "http" && url.host.contains(".") && !is_number
+}
+
+/// One line: how a service stands, as the engine says it.
+fn draw_stands(mut v: ui.View<In>, s: Screen, service: data.Service, t: kit.Theme) {
+    for row in s.services.rows {
+        if row.service != service { continue }
+        let (icon, tone, words): (str, kit.Tone, str) = match row.state {
+            .Off => ("circle", .TextDim, "Not set up"), .Unchecked => ("questionmark.circle", .TextDim, "Not checked yet"), .Works => ("checkmark.circle.fill", .Green, "Works")
+            .NeedsSetup => ("exclamationmark.triangle", .AmberText, "Needs to be set up"), .Refused => ("xmark.octagon.fill", .RedText, "Doesn't answer")
+            .Unreadable => ("xmark.octagon.fill", .RedText, "Clawban's file of keys can't be read")
+        }
+        draw_mark(mut v, "stands", icon, if row.says == "" { words } else { row.says }, tone, t)
+        if row.state is .Unreadable { buttons(mut v, "again") { mut v => kit.button(mut v, "look", "Try Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look)) } }
+    }
+}
+
+@inline
+fn buttons(mut v: ui.View<In>, key: str, body: |mut ui.View<In>| -> ()) { v.row(key, ui.Box { align: .Center, gap: 8.0 }) { mut v => body(mut v) } }
+
+priv fn secret_look(is_kept: bool, hint: str, busy: bool) -> kit.FieldLook {
+    kit.FieldLook { hint: if is_kept { "Saved — type to replace" } else { hint.clone() }, role: .Mono, secret: true, disabled: busy }
+}
+
+/// Whether the field of a section's key is shown, if the section is.
+fn Screen.shows_key(s: Screen, section: str) -> bool { if section == "linear" { !s.is_unreadable(.Linear) && s.is_open(BY_KEY) } else { section == "grafana" && !s.is_unreadable(.Grafana) } }
+
+/// The field of a section's key. It stands alone where its section is scrolled away: there is a point of room, and the field has to be in it.
+fn draw_key(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
+    if section == "linear" {
+        kit.field(mut v, "key", "Linear API key", s.services.key, secret_look(s.has_secret(data.LINEAR_KEY), "lin_api_…", s.linear_busy()), t, { move what => In.Entry { which: .LinearKey, what: move what } })
+    } else {
+        let kept = s.has_secret(data.GRAFANA_TOKEN)
+        let moved = kept && base.web_address(s.services.address.value) is .Some(_) && !s.is_token_for(s.services.address.value)
+        kit.field(mut v, "token", "Service-account token", s.services.token, secret_look(kept && !moved, if moved { "Enter it again for this address" } else { "glsa_…" }, s.grafana_busy()), t, { move what => In.Entry { which: .Token, what: move what } })
+    }
+}
+
+fn draw_linear(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    draw_stands(mut v, s, .Linear, t)
+    // Without its file of keys nobody knows what is kept, and saving one would lose the others.
+    if s.is_unreadable(.Linear) { return }
+    let busy = s.linear_busy()
+    buttons(mut v, "sign-in") { mut v =>
+        let is_in = s.has_secret(data.LINEAR_SIGN_IN)
+        // One that has run out can be renewed right here.
+        if is_in && !s.services.rows.view_of().any({ row => row.service == .Linear && row.state is .NeedsSetup }) {
+            kit.symbol(mut v, "mark", "checkmark.circle.fill", t.icon(.Meta), t.color(.Green))
+            v.text("in", "Signed in with Linear", t.words(mut v, .Body, .Text))
+            v.space()
+        } else {
+            let waits = s.is_busy(.SignIn)
+            kit.button(mut v, "go", if waits { "Waiting for Linear in your browser…" } else { "Sign in with Linear" }, kit.ButtonLook { kind: .Primary, busy: waits, disabled: busy && !waits }, t, .Press(.SignIn))
+            if waits { kit.button(mut v, "cancel", "Cancel", kit.ButtonLook {}, t, .Press(.GiveUp)) }
+        }
+        if is_in { kit.button(mut v, "out", "Sign Out", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.SignOut)) }
+    }
+    kit.rule(mut v, "line", t)
+    let open = s.is_open(BY_KEY)
+    kit.fold(mut v, "by-key", "Use a personal API key instead", open, t, .Fold { key: BY_KEY.clone() }) { _ => () }
+    if open {
+        let kept = s.has_secret(data.LINEAR_KEY)
+        draw_key(mut v, s, "linear", t)
+        buttons(mut v, "with-key") { mut v =>
+            kit.button(mut v, "test", "Save & Test", kit.ButtonLook { busy: s.is_busy(.Key(data.LINEAR_KEY.clone())), disabled: busy || s.services.key.value.trim() == "" }, t, .Press(.KeepKey))
+            if kept { kit.button(mut v, "remove", "Remove Key", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.RemoveKey)) }
+            v.space()
+            kit.button(mut v, "page", "Open Linear API Settings", kit.ButtonLook {}, t, .Wish(.LinearKeys))
+        }
+    }
+    if s.services.linear is .Some(said) { draw_said(mut v, "said", said.words, said.bad, t) }
+}
+
+/// The row of the address.
+fn draw_address(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
+    let typed = s.services.address.value
+    v.text("name", title, t.words(mut v, .Body, .TextDim))
+    let look = kit.FieldLook { hint: "https://grafana.example.com", role: .Mono, invalid: typed.trim() != "" && base.web_address(typed) is .None, disabled: s.grafana_busy() }
+    kit.field(mut v, "control", title, s.services.address, look, t, { move what => In.Entry { which: .Address, what: move what } })
+    if is_open(typed) { draw_warning(mut v, "open", "This address isn't encrypted, so anyone on the way there can read the token. Use https:// if your Grafana has it.", t) }
+}
+
+fn draw_grafana(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    draw_stands(mut v, s, .Grafana, t)
+    if s.is_unreadable(.Grafana) { return }
+    let kept = s.has_secret(data.GRAFANA_TOKEN)
+    let busy = s.grafana_busy()
+    if s.asks_for_token() {
+        v.text("confirm", "There is a saved token. It is used only once you confirm that it belongs to ${s.text(ADDRESS)}.", t.words(mut v, .Body, .Text))
+        buttons(mut v, "confirms") { mut v => kit.button(mut v, "yes", "Yes, Use It There", kit.ButtonLook { kind: .Primary, busy, disabled: busy }, t, .Press(.ConfirmToken)) }
+    }
+    v.text("token-name", "Service-account token", t.words(mut v, .Body, .TextDim))
+    draw_key(mut v, s, "grafana", t)
+    buttons(mut v, "buttons") { mut v =>
+        kit.button(mut v, "test", "Save & Test", kit.ButtonLook { busy, disabled: !busy && !s.can_keep_grafana() }, t, .Press(.KeepGrafana))
+        if kept || s.services.confirms { kit.button(mut v, "remove", "Remove Token", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.RemoveToken)) }
+    }
+    if s.services.grafana is .Some(said) { draw_said(mut v, "said", said.words, said.bad, t) }
+}
+
+const HEX: str = "hex.enabled"
+
+fn draw_hex(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.is_on(HEX) {
+        draw_stands(mut v, s, .Hex, t)
+        kit.rule(mut v, "line", t)
+        draw_tools(mut v, s, .Hex, t)
+    }
+    buttons(mut v, "buttons") { mut v =>
+        kit.button(mut v, "site", "Get Hex", kit.ButtonLook {}, t, .Wish(.HexSite))
+        if s.is_on(HEX) { kit.button(mut v, "look", "Check Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look)) }
+    }
+}

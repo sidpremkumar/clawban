@@ -1,0 +1,90 @@
+/// How long the window takes to show what the user did, for `logs/perf.log`. Only while "Record timings" is on; else all there is to it is
+/// one look at the setting. It has fixed words and numbers in it, and nothing from the boards.
+///
+/// The clock starts when the loop's wait ended with what the user did, and stops when the first frame with it went to the display.
+namespace mac
+
+@derive(Copy, Eq) enum Timed { Switch, Open, Close, Pick, Sidebar, Width }
+
+fn Timed.name(t: Timed) -> str { match t { .Switch => "switch", .Open => "panel.open", .Close => "panel.close", .Pick => "panel.pick", .Sidebar => "sidebar", .Width => "panel.width" } }
+
+/// One line. Dragging the panel's edge is one from its first move to the last, with its frames and the longest between two of them.
+@derive(Copy, Eq) struct Timing { what: Timed, ns: u64, cards: u64 = 0, frames: u64 = 0, longest: u64 = 0, ended: u64 = 0 }
+
+/// The edge stood still for this long, so the drag is over.
+priv const STILL_NS: u64 = 250_000_000
+
+/// What is on show, as far as its changes are timed.
+@derive(Eq) struct OnShow {
+    board: Option<base.Id<base.of.Board>> = .None, open: bool = false, width: f32 = 0.0, hidden: bool = false
+    tab: screens.captain.Tab = .Chat, mission: Option<base.Id<base.of.Mission>> = .None, agent: Option<base.Id<base.of.Card>> = .None, yard: bool = false
+}
+
+fn Window.on_show(w: Window) -> OnShow {
+    let board: Option<base.Id<base.of.Board>> = if w.side.on is .Board(id) { .Some(id) } else { .None }
+    let left = w.panel.left
+    OnShow { board, open: left.open, width: w.panel.width, hidden: w.side.hidden, tab: left.tab, mission: left.mission, agent: left.agent_card, yard: left.shipping_yard }
+}
+
+/// What the user did to get from `was` to `is`: the largest of the changes.
+priv fn change(was: OnShow, is: OnShow) -> Option<Timed> {
+    if was.board != is.board { .Some(.Switch) } else if was.open != is.open { .Some(if is.open { .Open } else { .Close }) } else if was.width != is.width { .Some(.Width) }
+    else if was.tab != is.tab || was.mission != is.mission || was.agent != is.agent || was.yard != is.yard { .Some(.Pick) } else if was.hidden != is.hidden { .Some(.Sidebar) } else { .None }
+}
+
+@derive(Copy) priv struct Drag { start: u64, moved: u64, is_new: bool = true, frames: u64 = 0, last: u64 = 0, longest: u64 = 0 }
+
+pub struct Timings {
+    on: bool = false
+    priv was: Option<OnShow> = .None
+    /// When the loop last came back from its wait.
+    priv woke: u64 = 0
+    /// What no frame shows yet, and since when.
+    priv waits: Option<(Timed, u64)> = .None
+    priv drag: Option<Drag> = .None
+    done: Vec<Timing> = []
+}
+
+/// After each wait and after each answer. Between the two is what the user did.
+fn Timings.look(mut t: Timings, is: OnShow, now: u64) {
+    if !t.on {
+        if t.was.is_some() { t = Timings {} }
+        return
+    }
+    let what: Option<Timed> = if t.was is .Some(was) { change(was, is) } else { .None }
+    if what is .Some(.Width) {
+        let drag = t.drag ?? Drag { start: t.woke, moved: now }
+        t.drag = .Some(Drag { moved: now, is_new: true, ..drag })
+    } else if what is .Some(one) { t.waits = .Some((one, t.woke)) } else { t.woke = now }
+    if t.drag is .Some(drag) && now > drag.moved + STILL_NS {
+        t.done.push(Timing { what: .Width, ns: drag.moved - drag.start, frames: drag.frames, longest: drag.longest, ended: now })
+        t.drag = .None
+    }
+    t.was = .Some(is.clone())
+}
+
+/// The look after a wait, and what is done goes to the thread that writes the log, each with how long ago it ended.
+fn Timings.hand_on(mut t: Timings, is: OnShow, now: u64, times: std.sync.Channel<ForLogs>) {
+    t.look(is, now)
+    for one in std.mem.replace(mut t.done, []) { let _ = times.send(.Timed(one, now - one.ended)) }
+}
+
+/// A frame went to the display.
+fn Timings.shown(mut t: Timings, is: OnShow, cards: u64, now: u64) {
+    t.look(is, now)
+    if t.waits is .Some((what, since)) {
+        t.waits = .None
+        t.done.push(Timing { what, ns: now - since, cards, ended: now })
+    }
+    if t.drag is .Some(drag) && drag.is_new {
+        t.drag = .Some(Drag { is_new: false, frames: drag.frames + 1, last: now, longest: if drag.frames == 0 { 0 } else { std.num.max(drag.longest, now - drag.last) }, ..drag })
+    }
+}
+
+fn Timing.text(t: Timing, at: base.Moment) -> str {
+    let ms = ns_text(t.ns)
+    if t.what is .Width { "${at.text()} ${t.what.name()} drag_ms=$ms frames=${t.frames} longest_ms=${ns_text(t.longest)}" } else { "${at.text()} ${t.what.name()} shown_ms=$ms cards=${t.cards}" }
+}
+
+/// Milliseconds with one digit after the point.
+priv fn ns_text(ns: u64) -> str { "${ns / 1_000_000}.${ns / 100_000 % 10}" }

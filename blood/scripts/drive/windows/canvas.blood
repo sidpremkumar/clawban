@@ -1,0 +1,100 @@
+/// The page of `windows canvas`: two made-up web pages in a list, with a popover over them.
+namespace windows
+
+/// The canvas, and a page as small as one in a chat.
+priv const MAP: u32 = 1
+priv const SIGN: u32 = 2
+
+@derive(Copy, Eq, Show)
+pub enum CanvasMsg { Toggle, Load, Ask { open: bool }, Tell }
+
+pub struct Canvas {
+    /// What a page or a button did last.
+    said: str = "Nothing yet"
+    shown: bool = true
+    asking: bool = false
+    version: u64 = 1
+}
+
+priv const STYLE: str = "<style>body{margin:0;padding:16px;font:14px -apple-system;color:#ddd}button{font:inherit}li{padding:9px 0}a{color:#8af}</style>"
+priv const TRAILS: [str; 6] = ["Larch loop", "Goat steps", "Old quarry", "Upper lake", "Ridge line", "Mill creek"]
+
+priv fn map_html(version: u64) -> str {
+    let rows = ""
+    for i in 0..24 { rows.push("<li>${TRAILS[i % 6]}, section ${i + 1}</li>") }
+    let script = "let n=0;addEventListener('keydown',e=>{if(e.key=='Enter')again.click()});const say=t=>webkit.messageHandlers.clawban.postMessage(t);window.board=b=>{document.getElementById('b').textContent=b.cards+' cards on the board'};"
+    "$STYLE<h2>Trail map, version $version</h2><button onclick=\"say('Pressed '+(++n)+' times in the page')\">Count</button> <a href='https://example.com/trails' onclick='setTimeout(()=>again.click(),500)'>All trails</a><a id='again' href='https://example.com/again'></a><p id='b'>No board yet</p><ol>$rows</ol><p>End of the map</p><script>$script</script>"
+}
+
+fn Canvas.update(mut c: Canvas, it: CanvasMsg, mut asks: Vec<shell.Ask<Win, Msg>>) {
+    match it {
+        .Toggle => c.shown = !c.shown
+        .Load => c.version += 1
+        .Ask { open } => c.asking = open
+        .Tell => asks.push(.Tell { win: .First, slot: MAP, name: "board", json: "{\"cards\":3}" })
+    }
+    c.said = "$it"
+}
+
+fn Canvas.pages(c: Canvas) -> Vec<kit.WebPage> {
+    if !c.shown { return [] }
+    [kit.WebPage { slot: MAP, version: c.version, clear: true }, kit.WebPage { slot: SIGN, version: 1 }]
+}
+
+fn Canvas.html(c: Canvas, slot: u32) -> str {
+    if slot == MAP { map_html(c.version) } else { "<body style='margin:0;height:100vh;box-sizing:border-box;border:2px solid #5c85ff'>" }
+}
+
+/// What a page did, as the line at the top of the window.
+fn page_says(slot: u32, it: kit.WebEvent) -> str {
+    let which = if slot == MAP { "The map" } else { "The sign" }
+    match it {
+        .Loaded { .. } => "$which is there"
+        .Failed { why } => "$which failed: $why"
+        .Said { text } => "$which says: $text"
+        .Link { url } => "$which has a link to $url"
+        .Picked(part) => "$which was asked about: ${part.words}"
+        .Refused { what } => "$which may not: $what"
+    }
+}
+
+fn Canvas.draw(c: Canvas, t: kit.Theme, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_XL) })
+    let card = v.style(ui.Style { bg: .Some(t.color(.Card)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_LG) })
+    let words = v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.Text)) })
+    v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("window", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_LG, style: back }) { mut v =>
+            v.row("top", ui.Box { h: .Fixed { pt: 16.0 } }) { mut _v => }
+            v.text("said", c.said, v.style(ui.Style { font: t.font(.Title), color: .Some(t.color(.Text)) }))
+            let buttons: [(str, CanvasMsg); 4] = [("Open or close", .Toggle), ("Load again", .Load), ("Ask something", .Ask { open: true }), ("Send the board", .Tell)]
+            v.row("buttons", ui.Box { gap: kit.SPACE_XL }) { mut v =>
+                // Keeps the words out of the column in which scripts/drive/film.swift looks for the cards.
+                v.row("free", ui.Box { w: .Fixed { pt: 1.0 } }) { mut _v => }
+                for (name, it) in buttons {
+                    v.row(name, ui.Box { w: .Fixed { pt: 120.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
+                        v.on_click(.Canvas { it })
+                        v.text("name", name, words)
+                    }
+                }
+            }
+            v.scroll("rows", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD }) { mut v =>
+                for row in 0..24 {
+                    v.row("card-$row", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, gap: kit.SPACE_LG, align: .Center, style: card }) { mut v =>
+                        // Both kinds of native view, as large and in the same column, for film.swift.
+                        if row != 5 { kit.moving(mut v, "moves", .Comet, .Blue, .Fixed { pt: 60.0 }, .Fixed { pt: 24.0 }, kit.RADIUS_MD) } else if c.shown { v.surface("sign", SIGN, .Fixed { pt: 60.0 }, .Fixed { pt: 24.0 }) }
+                        v.text("says", "Row ${row + 1} beside the canvas", words)
+                    }
+                    if row == 3 && c.shown { v.surface("map", MAP, .Fixed { pt: 700.0 }, .Fixed { pt: 360.0 }) }
+                }
+            }
+        }
+        let look: ui.tokens.Theme = if t.look is .Dark { .Dark } else { .Light }
+        ui.kit.popover(mut v, "asks", c.asking, look, ui.kit.PopoverConfig { side: .Left, align: .Center }, .Canvas { it: .Ask { open: false } }) { mut v =>
+            v.text("q", "Is the upper lake open?", words)
+            v.row("yes", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 } }) { mut v =>
+                v.on_click(.Canvas { it: .Ask { open: false } })
+                v.text("name", "It is", words)
+            }
+        }
+    }
+}

@@ -1,0 +1,115 @@
+/// The server as an agent has it: found when it is first needed, and again when another took its place.
+namespace mcp.bridge
+
+/// Runs `/usr/bin/open` with what [[opening]] gave.
+shareable service Opens { fn open(args: [str]) -> bool; }
+
+/// How long it waits, in milliseconds. Many an agent's program gives up on a tool after a minute and tells the agent only that it failed,
+/// so a call is answered before that, with looking for the server included. One that waits as long as it takes has [[LONG]].
+@derive(Copy) struct Patience {
+    health: u64 = 2_000, list: u64 = 15_000, call: u64 = 50_000
+    /// Between two looks for a server that is starting, and how often it looks. After `alone` of them the app is opened, if there was
+    /// a server until now: then the engine is most likely starting anew.
+    look: u64 = 400, looks: u64 = 30, alone: u64 = 10
+    /// Between two tries with the token of a pane that is just starting.
+    token: u64 = 300, tokens: u64 = 6
+}
+
+/// The server gives up on the engine sooner than that.
+const LONG: u64 = 350_000
+
+bundle World = { Net, Opens, std.sys.Fs, std.sys.Random, files.Notes, outside.Hashes }
+
+struct App { finder: Finder, patience: Patience, known: Option<Server> = .None }
+
+const REJECTED: str = "Clawban returned HTTP 401: Scoped Clawban token was rejected; refusing fallback to mcp.json."
+
+/// Asked for as often as `Patience.tokens` says, and then no more.
+const PENDING: str = "Clawban has no card or seat with this agent on it. Nothing was done. If you just started, try again in a minute. If it says so again, stop: you were taken off."
+
+/// The server does what it was asked also when nobody waits for its answer any more.
+const TAKES_LONG: str = "Clawban hasn't finished this yet, and goes on with it. This isn't its result, which won't be sent. Don't ask for the same again: it could be done twice. Do something else, then look whether it is done: clawban_board_status, clawban_get_board and clawban_read_agent show it. If it still isn't after a few minutes, tell the user."
+/// A question to a captain or a mission's mate waits for what they say, and no board shows that.
+const TAKES_LONG_TO_SAY: str = "No answer yet. The question is delivered or on its way, and won't be taken back. Don't ask it again. The answer won't be sent to you: it will be in the chat of the captain or mate you asked, in Clawban. Tell the user that, and carry on without it."
+
+/// The body of the server's answer. With `body` it does something, so it is sent anew only when the server surely didn't get it.
+fn App.ask(mut a: App, path: str, body: Option<str>, ms: u64) -> str needs { World } fails { Trouble } {
+    let (before, end): (Option<Server>, u64) = (a.known.clone(), std.sys.Clock.now() + ms * MS)
+    a.known = .None
+    if before is .Some(address) {
+        let reply: Reply = a.tried(address, path, body, ms)
+        let is_stale: bool = match reply { .Unheard => true, .Cut => body.is_none(), .Said { status, .. } => status == 401 && !a.finder.is_scoped(), .Late => false }
+        if !is_stale {
+            a.known = .Some(address.clone())
+            return said(reply, body.is_some())?
+        }
+    }
+    let address: Server = a.connect(before.is_some())?
+    a.known = .Some(address.clone())
+    // Looking for it took some of the time.
+    said(a.tried(address, path, body, std.num.max<u64>(end.saturating_sub(std.sys.Clock.now()) / MS, a.patience.health)), body.is_some())?
+}
+
+priv fn said(reply: Reply, acts: bool) -> str fails { Trouble } {
+    match reply {
+        .Said { status: 200, body } => body.clone()
+        .Said { status, body } => {
+            let why: str = if json.object_of(body) is .Some(all) { (json.text_in(all, "error") ?? "") } else { "" }
+            fail no("Clawban returned HTTP $status: $why")
+        }
+        .Unheard => fail no("Clawban's server can't be reached. Nothing was done. Open Clawban, then try again.")
+        .Late if acts => fail Trouble { why: TAKES_LONG, goes_on: true }
+        .Cut | .Late => fail no(if acts { "Lost Clawban before it answered. What was asked may have been done, so check before trying again." } else { "Clawban didn't answer. Try again." })
+    }
+}
+
+/// Whether it is the server that wrote `mcp.json`. After a crash another program can have its port, and no token is for that one: a
+/// pane's counts for the next server too.
+priv fn App.is_proven(a: App, address: Server) -> bool needs { World } {
+    let asked: str = std.text.to_hex(std.sys.Random.bytes(16) ?? return false)
+    let .Said { status: 200, body } = send(address.port, "", "/health?n=$asked", .None, a.patience.health) else { return false }
+    let .Some(all) = json.object_of(body) else { return false }
+    json.text_in(all, "proof") == .Some(outside.server_proof(address.own, asked, address.port))
+}
+
+/// One request, to the server alone.
+priv fn App.sent(a: App, address: Server, path: str, body: Option<str>, ms: u64) -> Reply needs { World } { if a.is_proven(address) { send(address.port, address.shown, path, body, ms) } else { .Unheard } }
+
+/// A pane that is just starting may have to wait until its token counts.
+priv fn App.tried(a: App, address: Server, path: str, body: Option<str>, ms: u64) -> Reply needs { World } {
+    let reply: Reply = a.sent(address, path, body, ms)
+    if a.finder.is_scoped() {
+        for _ in 0..a.patience.tokens {
+            // The server hasn't looked at what is asked then.
+            if !(reply is .Said { status: 503, .. }) { break }
+            pause(a.patience.token)
+            reply = a.sent(address, path, body, ms)
+        }
+    }
+    reply
+}
+
+fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: (ms * MS).to_i64() }) }
+
+/// The server as the file has it now, if it answers.
+priv fn App.look(a: App) -> Option<Server> needs { World } fails { Trouble } {
+    let address: Server = a.finder.find()? ?? return .None
+    match a.tried(address, "/health", .None, a.patience.health) {
+        .Said { status: 200, .. } => .Some(address)
+        .Said { status: 401, .. } if a.finder.is_scoped() => fail no(REJECTED)
+        .Said { status: 503, .. } if a.finder.is_scoped() => fail no(PENDING)
+        _ => .None
+    }
+}
+
+priv fn App.connect(a: App, was_there: bool) -> Server needs { World } fails { Trouble } {
+    let open_at: u64 = if was_there { a.patience.alone } else { 0 }
+    if a.look()? is .Some(address) { return address.clone() }
+    if !was_there && a.finder.opens.is_none() { fail no("Clawban isn't running: nothing answers. Open Clawban, then try again.") }
+    for i in 0..a.patience.looks {
+        if i == open_at && a.finder.opens is .Some(args) && !Opens.open(args) { fail no("Couldn't launch Clawban. Open the Clawban app, then try again.") }
+        pause(a.patience.look)
+        if a.look()? is .Some(address) { return address.clone() }
+    }
+    fail no("Clawban's server didn't come up in time. Open Clawban, then try again.")
+}

@@ -1,0 +1,457 @@
+/// One conversation: its items, the rows they make, where it is scrolled to, and the few rows near the view that are laid out.
+namespace chat
+
+pub struct Talk {
+    pub key: str
+    /// What the header calls it, and who is at work in "The captain is working…".
+    pub name: str
+    pub who: str
+    /// The board it is on, for links that lead back here.
+    pub board: str = ""
+    /// Which seat or card it is the chat of, for what is half written there when somebody else has that.
+    pub place: str = ""
+    /// Why it can't be read, until a page of it comes.
+    pub unread: str = ""
+    /// Something else for the line over the box, such as "Interrupted".
+    pub note: str = ""
+    pub note_tone: kit.Tone = .TextFaint
+    pub running: bool = false
+    /// A message can go into the turn that runs.
+    pub steers: bool = false
+    /// The user stops it, and nobody said yet how that went.
+    stopping: bool = false
+    pub settings: Vec<Setting> = []
+    /// Its first page is still to come, so nobody knows yet whether there is anything in it.
+    pub opening: bool = false
+    /// A page came, be it an empty one.
+    is_known: bool = false
+    /// There is more above that isn't loaded; `Out.Older` asks for it.
+    pub has_older: bool = false
+    asked_older: bool = false
+    items: Vec<Item> = []
+    /// What the user sent and answered that no page has yet, and which of a page's messages were found to be one of them.
+    sent: Vec<Sent> = []
+    found: Vec<str> = []
+    answers: Vec<Answered> = []
+    asking: Vec<Asking> = []
+    /// Counts what was sent, for its id.
+    count: u64 = 0
+    /// The number of `items[0]`. It goes down as older items come in, so that every item keeps its own.
+    first: u64 = 4_294_967_296
+    rows: Vec<Row> = []
+    scroll: kit.Scroll
+    open: Vec<u64> = []
+    near: Vec<Near> = []
+    laid_for: Room = Room { w: 0.0, zoom: 0.0 }
+    sel: Selection = Selection {}
+    /// How large the pictures seen so far are, so that they keep their room while they are away.
+    pictures: Map<str, (f32, f32)> = Map.new()
+    /// How high what an entry drew is, by its id, as `size_drawn` said.
+    drawn: Map<str, f32> = Map.new()
+    /// The messages that `hang` said have something under them.
+    live: Vec<str> = []
+    /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
+    draft: kit.composer.Draft
+    dressed: Option<(u64, str)> = .None
+    /// Why the picture or file that came last doesn't go with the message.
+    trouble: str = ""
+    /// The question that waits, by its number and what it asks, and what is typed or picked for it.
+    asked: Option<u64> = .None
+    asked_for: str = ""
+    /// Counts the questions that waited.
+    asks: u64 = 0
+    own: ui.TextField = ui.TextField {}
+    picked: Vec<u64> = []
+    /// The same where it asks several questions, and how far its form is scrolled.
+    form: kit.FormDraft = kit.FormDraft {}
+    roll: kit.Scroll
+    aside: bool = false
+}
+
+pub const GROUP: u64 = 0
+pub const STEP: u64 = 1
+const ALL: u64 = 2
+
+pub fn fold_id(key: u64, kind: u64) -> u64 { key * 4 + kind }
+
+priv const BETWEEN: f32 = 12.0
+/// How wide text is taken to be until the first layout.
+priv const GUESS: f32 = 800.0
+
+/// Its name within a sentence: "Message the captain".
+fn Talk.called(c: Talk) -> str { if c.who.starts_with("The ") { "the ${c.who[4..]}" } else { c.who.clone() } }
+
+/// What the empty box says.
+fn Talk.hint(c: Talk) -> str {
+    let who = c.called()
+    if c.draft.pictures.len() + c.draft.copying.len() > 0 { "Add a message, or just send the files" }
+    else if c.aside && c.waiting() is .Some(_) { "Message $who (waits until you've answered)…" }
+    else if c.running { "Message $who (⏎ waits for the end of the turn${if c.steers { ", ⌘⇧⏎ steers" } else { "" }})…" }
+    else { "Message $who, @ for a card, / for a skill…" }
+}
+
+/// The line over the box.
+fn Talk.line(c: Talk) -> str {
+    if !c.running { return c.note.clone() }
+    let waiting = c.items.filter({ i => i.waits }).len()
+    "${c.who} is working…${if waiting > 0 { " · ${kit.counted(waiting, "message")} waiting" } else { "" }}"
+}
+
+/// Whether the box to write in shows. A question that waits takes its place.
+fn Talk.has_box(c: Talk) -> bool { c.waiting() is .None || c.aside }
+
+pub fn Talk.new(key: str, name: str, who: str, move items: Vec<Item>) -> Talk {
+    let c = Talk { key: key.clone(), name: name.clone(), who: who.clone(), scroll: kit.Scroll.new([]), roll: kit.Scroll.new([0.0]), draft: kit.composer.Draft.new(""), items: move items }
+    c.rows = c.all_rows()
+    let sizes = [c.guess(r) for r in c.rows]
+    c.scroll = kit.Scroll.new(sizes)
+    c.scroll.to_end()
+    c.seek_question()
+    c
+}
+
+pub fn Talk.len(c: Talk) -> u64 { c.items.len() }
+pub fn Talk.is_empty(c: Talk) -> bool { c.items.len() == 0 }
+
+fn Talk.item(c: Talk, seq: u64) -> view Item { c.items[seq - c.first] }
+
+fn Talk.is_open(c: Talk, key: u64, kind: u64) -> bool { c.open.contains(fold_id(key, kind)) }
+
+fn Talk.size_of(c: Talk, path: str) -> Option<(f32, f32)> { c.pictures.get_cloned(path) }
+
+/// The row an item is in, or the first of its rows.
+fn Talk.row_of(c: Talk, seq: u64, part: u32 = 0) -> u64 {
+    let (low, high) = (0u64, c.rows.len())
+    while low < high {
+        let middle = (low + high) / 2
+        let r = c.rows[middle]
+        if r.seq + r.count.to_u64() <= seq || (r.seq == seq && r.part < part) { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// The row at `y` in the list.
+fn Talk.row_at(c: Talk, y: f32) -> u64 {
+    let (low, high) = (0u64, std.num.max(c.rows.len(), 1) - 1)
+    while low < high {
+        let middle = (low + high + 1) / 2
+        if c.scroll.top(middle) <= y { low = middle } else { high = middle - 1 }
+    }
+    low
+}
+
+/// The room under a row, which its height includes. It is under and not above, so that what comes in above moves nothing.
+fn Talk.under(c: Talk, ix: u64) -> f32 {
+    if ix + 1 >= c.rows.len() || c.rows[ix + 1].seq != c.rows[ix].seq { return BETWEEN }
+    if c.rows[ix + 1].tight { 4.0 } else { 10.0 }
+}
+
+/// About how high a row will be. The layout corrects it once the row is near.
+fn Talk.guess(c: Talk, r: Row) -> f32 {
+    let w = if c.laid_for.w > 0.0 { c.laid_for.w } else { GUESS }
+    let bytes: u64 = match c.item(r.seq).body {
+        .Words { who, text, .. } => if who is .Agent { (r.to - r.from).to_u64() } else { std.num.min(text.len(), 900) }
+        .Question { text, .. } | .Notice { text, .. } => text.len()
+        _ => 0
+    }
+    (bytes.to_f32() * 6.8 / w).ceil() * 20.0 + BETWEEN + (if c.item(r.seq).body is .Words { who: .You, .. } | .Question { .. } { 18.0 } else { 0.0 }) + (c.room_under(r) ?? 0.0)
+}
+
+/// Whether an item goes into the run of work the last row is.
+priv fn joins(rows: [Row], items: [Item], at: u64) -> bool {
+    rows.len() > 0 && at > 0 && items[at].is_work() && items[at - 1].is_work()
+}
+
+fn Talk.all_rows(c: Talk) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for i in 0..c.items.len() {
+        if joins(rows, c.items, i) { rows[rows.len() - 1].count += 1 } else { rows.append_copy(rows_of(c.items[i], c.first + i)) }
+    }
+    rows
+}
+
+/// Takes other rows. One that was there keeps its height, and the one at the top of the view its place.
+fn Talk.take_rows(mut c: Talk, move rows: Vec<Row>) {
+    let held = c.scroll.at_end()
+    let edge = c.rows[c.scroll.first()]
+    let sizes: Vec<f32> = []
+    let at: u64 = 0
+    for r in rows {
+        while at < c.rows.len() && c.rows[at].key() < r.key() { at += 1 }
+        sizes.push(if at < c.rows.len() && c.rows[at].key() == r.key() { c.scroll.size(at) } else { c.guess(r) })
+    }
+    c.rows = move rows
+    c.scroll.refill(sizes, c.row_of(edge.seq, edge.part))
+    if held { c.scroll.to_end() }
+}
+
+/// Puts others in the place of the rows of item `at` from row `from` on.
+priv fn Talk.swap_rows(mut c: Talk, at: u64, from: u64, fresh: [Row]) {
+    let rows = [r for r in c.rows[..from]]
+    for r in fresh { rows.push(r) }
+    for r in c.rows[c.last_row(at) + 1..] { rows.push(r) }
+    c.take_rows(move rows)
+}
+
+priv fn Talk.push_row(mut c: Talk, r: Row) {
+    let size = c.guess(r)
+    c.rows.push(r)
+    c.scroll.push(size)
+}
+
+/// Adds an item at the end, or takes it in place of the one with its id. The view stays at the end if it was there.
+pub fn Talk.put(mut c: Talk, move item: Item) {
+    let asks = item.body is .Question { .. }
+    let there = c.find(item.id)
+    if there is .Some(at) && c.items[at] == item { return }
+    // The call that drew the same canvas before shows it no more.
+    let drew = item.drew()
+    if drew is .Some(.Canvas { .. }) { for i in 0..c.items.len() { if c.items[i].drew() == drew { c.touch(i) } } }
+    if there is .Some(at) {
+        let old = std.mem.replace(mut c.items[at], move item)
+        c.changed(at, old)
+        if asks || old.body is .Question { .. } { c.seek_question() }
+        return
+    }
+    c.items.push(move item)
+    let i = c.items.len() - 1
+    if joins(c.rows, c.items, i) {
+        let last = c.rows.len() - 1
+        c.rows[last].count += 1
+        c.rows[last].rev += 1
+        return
+    }
+    for r in rows_of(c.items[i], c.first + i) { c.push_row(r) }
+    if asks { c.seek_question() }
+}
+
+/// Where an item is. What changes is nearly always among the last few, but a call may end long after it began.
+fn Talk.find(c: Talk, id: str) -> Option<u64> {
+    let n = c.items.len()
+    for i in 0..n { if c.items[n - 1 - i].id == id { return .Some(n - 1 - i) } }
+    .None
+}
+
+/// An item is another now. The rows of a message whose text went on stay as they are, but for the last.
+priv fn Talk.changed(mut c: Talk, at: u64, old: Item) {
+    let (row, rev) = (c.row_of(c.first + at), c.rows[c.last_row(at)].rev + 1)
+    if c.items[at].body is .Words { who: .Agent, text, .. } && old.body is .Words { who: .Agent, text: before, .. } {
+        if text.starts_with(before) { c.cut_end(at) } else {
+            let fresh = [Row { rev, ..r } for r in rows_of(c.items[at], c.first + at)]
+            return c.swap_rows(at, row, fresh)
+        }
+    } else if c.items[at].kind() != old.kind() {
+        // What folds together may be another run now.
+        c.near.clear()
+        return c.take_rows(c.all_rows())
+    }
+    c.touch(at)
+}
+
+/// Whether it is work, which folds, or something the agent says, which is cut into parts, or neither.
+priv fn Item.kind(i: Item) -> u8 { if i.is_work() { 1 } else if i.body is .Words { who: .Agent, .. } { 2 } else { 0 } }
+
+/// Something about an item changed that its first or its last row shows.
+fn Talk.touch(mut c: Talk, at: u64) {
+    let (first, last) = (c.row_of(c.first + at), c.last_row(at))
+    c.rows[first].rev += 1
+    if last != first { c.rows[last].rev += 1 }
+}
+
+priv fn Talk.last_row(c: Talk, at: u64) -> u64 {
+    let row = c.row_of(c.first + at)
+    while row + 1 < c.rows.len() && c.rows[row + 1].seq == c.rows[row].seq { row += 1 }
+    row
+}
+
+/// Adds to a message that is being written. Only its last part is looked at, so a long answer costs no more a word than a
+/// short one. In a part that is one long paragraph or table, a word costs as much as that is long.
+pub fn Talk.grow(mut c: Talk, id: str, more: str) {
+    let .Some(at) = c.find(id) else { return }
+    match move std.mem.replace(mut c.items[at].body, .Thought { text: "" }) {
+        .Words { who, text, pictures } => {
+            text.push(more)
+            c.items[at].body = .Words { who, text, pictures }
+        }
+        other => c.items[at].body = move other
+    }
+    c.cut_end(at)
+}
+
+/// Cuts the last part of a message again.
+priv fn Talk.cut_end(mut c: Talk, at: u64) {
+    let last = c.last_row(at)
+    let r = c.rows[last]
+    let (starts, len) = match c.items[at].body { .Words { text, .. } => (cuts(text, r.from.to_u64()), text.len()), _ => return }
+    let fresh: Vec<Row> = []
+    for i in 0..starts.len() {
+        let to = (if i + 1 < starts.len() { starts[i + 1].0 } else { len }).to_u32()
+        fresh.push(if i == 0 { Row { to, ..r } } else { Row { seq: r.seq, part: r.part + i.to_u32(), from: starts[i].0.to_u32(), to, tight: starts[i].1 } })
+    }
+    // Something was sent meanwhile, and stands under it.
+    if fresh.len() > 1 && last + 1 < c.rows.len() { return c.swap_rows(at, last, fresh) }
+    c.rows[last] = fresh[0]
+    for i in 1..fresh.len() { c.push_row(fresh[i]) }
+}
+
+/// A message is whole. Gives what a screen reader should say of it.
+pub fn Talk.finish(mut c: Talk, id: str) -> str {
+    let .Some(at) = c.find(id) else { return "" }
+    c.items[at].state = .Done
+    c.touch(at)
+    c.items[at].said(c.name)
+}
+
+/// What is announced of a new message: who it is from and its words, unless that would take long.
+fn Item.said(i: Item, name: str) -> str {
+    let text = ""
+    for block in kit.text.parse_blocks(i.source()) {
+        let one = match block {
+            .Paragraph { text } | .Heading { text, .. } | .Quote { text } => plain(text)
+            .List { items } => {
+                let all = ""
+                for it in items { all.push("${plain(it.text)}. ") }
+                all.trim()
+            }
+            .Code { .. } => "Code"
+            .Rows { .. } => "A table"
+            .Picture { media } => media.title()
+            .Rule => ""
+        }
+        if one.is_empty() { continue }
+        if !text.is_empty() { text.push(" ") }
+        text.push(one)
+        if text.char_count() > 300 { break }
+    }
+    if text.char_count() > 300 { "$name: a long message, ${text[..text.floor_char_boundary(300)]}…" } else { "$name: $text" }
+}
+
+/// Puts older items above. What is on screen stays where it is.
+pub fn Talk.older(mut c: Talk, move items: Vec<Item>, more: bool) {
+    c.has_older = more
+    c.asked_older = false
+    // The engine may have cut elsewhere since.
+    items.retain { i => c.find(i.id) is .None }
+    let n = items.len()
+    if n == 0 { return }
+    let was = std.mem.replace(mut c.items, move items)
+    c.items.append_move(move was)
+    c.first -= n
+    let rows: Vec<Row> = []
+    for i in 0..n { if joins(rows, c.items, i) { rows[rows.len() - 1].count += 1 } else { rows.append_copy(rows_of(c.items[i], c.first + i)) } }
+    for i in 0..rows.len() {
+        let size = c.guess(rows[rows.len() - 1 - i])
+        c.scroll.prepend(size)
+    }
+    rows.append_copy(c.rows)
+    c.rows = move rows
+    if c.asked is .None { c.seek_question() }
+}
+
+/// Folds or unfolds.
+fn Talk.toggle(mut c: Talk, id: u64) {
+    if c.open.view_of().find_index({ o => o == id }) is .Some(at) { let _ = c.open.try_remove(at) } else { c.open.push(id) }
+    let row = c.row_of(id / 4 / 65536)
+    c.rows[row].rev += 1
+    c.sel.forget(c.rows[row])
+}
+
+/// Lays out the rows near the view that aren't yet, and lets go of the others. This is all the chat has laid out.
+fn Talk.lay_near(mut c: Talk, room: Room, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: kit.text.Sizes, measure: |str, ui.Font| -> f32) {
+    if c.laid_for != room {
+        c.laid_for = room
+        c.near.clear()
+    }
+    c.scroll.kept = if c.sel.grip is .Some((seq, part, _)) { .Some(c.row_of(seq, part)) } else { .None }
+    let shown = c.scroll.shown()
+    let had = std.mem.replace(mut c.near, [])
+    let now: Vec<Near> = []
+    for i in shown.first..shown.end {
+        let row = c.rows[i]
+        match had.view_of().find_index({ n => n.row.seq == row.seq && n.row.part == row.part }) {
+            .Some(at) => {
+                let .Some(old) = had.try_remove(at) else { continue }
+                if old.row == row { now.push(move old); continue }
+                if c.item(row.seq).body is .Words { who: .Agent, text, .. } && old.go_on(row, text, room.zoom, { text, f => sizes.of(text, f, measure) }) {
+                    c.sel.stale = true
+                    now.push(move old)
+                    continue
+                }
+                let new = c.lay(row, room, t, index, mut sizes, measure)
+                c.sel.check(old, new)
+                now.push(move new)
+            }
+            .None => {
+                now.push(c.lay(row, room, t, index, mut sizes, measure))
+                c.sel.stale = true
+            }
+        }
+    }
+    c.near = move now
+}
+
+fn Talk.near_of(c: Talk, r: Row) -> Option<u64> { c.near.view_of().find_index({ n => n.row.seq == r.seq && n.row.part == r.part }) }
+
+fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() }
+
+/// Whether Stop was pressed and nobody said yet how that went.
+pub fn Talk.is_stopping(c: Talk) -> bool { c.stopping }
+
+/// The user's last message isn't in the chat yet.
+pub fn Talk.is_sending(c: Talk) -> bool { c.sent.any({ one => !one.is_unsure && one.held.is_none() }) }
+pub fn Talk.is_written(c: Talk) -> bool { !c.draft.is_empty() }
+pub fn Talk.waits_for_user(c: Talk) -> bool { c.waiting().is_some() }
+/// Whether what it waits for is, or was just now, answered here. Before its first page nobody knows better.
+pub fn Talk.is_answered_here(c: Talk) -> bool { c.opening || c.waiting().is_some() || !c.answers.is_empty() }
+/// The start of the newest message, in one line without its marks.
+pub fn Talk.latest(c: Talk) -> str {
+    for i in 0..c.items.len() { if c.items[c.items.len() - 1 - i].body is .Words { text, .. } {
+        let words = base.one_line(kit.text.plain(base.first_chars(text.trim(), 400)))
+        if words != "" { return words }
+    } }
+    ""
+}
+
+/// The question that waits for the user: the newest, whatever came after it.
+fn Talk.waiting(c: Talk) -> Option<u64> { if c.asked is .Some(seq) { .Some(seq - c.first) } else { .None } }
+
+/// The form for what waits, where it asks several questions.
+fn Talk.look(c: Talk) -> Option<kit.FormLook> {
+    let .Question { choices, parts, .. } = c.items[c.waiting()?].body else { return .None }
+    if parts.is_empty() { return .None }
+    .Some(kit.FormLook { choices: [kit.choice_in(one.label, one.says) for one in choices], parts: parts.clone(), picked: c.form.marks.clone(), rest: c.form.rest.clone() })
+}
+
+/// What is typed for a question that isn't about a secret stays.
+fn Talk.drop_secret(mut c: Talk) { if c.waiting() is .Some(at) && c.items[at].body is .Question { secret: true, .. } { c.own = ui.TextField {} } }
+
+/// Looks for the question that waits. What was picked or typed for another one goes. The same one may stand further down than before, as
+/// what an agent says comes above it. One that is a secret no longer is another one, or what was typed for it would show and be kept.
+fn Talk.seek_question(mut c: Talk) {
+    let (seq, all): (Option<u64>, str) = (.None, "")
+    for i in 0..c.items.len() {
+        let at = c.items.len() - 1 - i
+        if c.items[at].state is .Waiting && c.items[at].body is .Question { text, choices, url, secret, .. } {
+            seq = .Some(c.first + at)
+            all = "${c.items[at].id}\n$secret\n$text\n$url"
+            for choice in choices { all.push("\n${choice.label}\n${choice.says}") }
+            break
+        }
+    }
+    c.asked = seq
+    if c.asked_for == all { return }
+    c.asked_for = move all
+    c.asks += 1
+    c.picked = []
+    c.own = ui.TextField {}
+    c.form = kit.FormDraft {}
+    c.roll = kit.Scroll.new([0.0])
+    c.aside = false
+}
+
+/// The paths of the pictures in the rows near the view, of those that may be read.
+fn Talk.wanted(c: Talk) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in c.near { for s in n.shots { if !out.contains(s.path) && (s.video || readable(s.path)) { out.push(s.path.clone()) } } }
+    out
+}

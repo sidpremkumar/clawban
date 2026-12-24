@@ -1,0 +1,160 @@
+/// The only file that talks to C. Everything crosses as numbers and bytes, so nothing here needs `std.Unsafe`.
+namespace web
+
+/// `native/web.h`.
+pub shareable extern service Sys {
+    fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64 = "web_ask";
+    fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64 = "web_connect";
+    fn say(id: u64, bytes: [u8]) -> i32 = "web_say";
+    fn lookup(host: [u8], timeout_ms: u64) -> u64 = "web_lookup";
+    fn pipe(address: [u8], port: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64 = "web_pipe";
+    fn watch(id: u64) -> i32 = "web_watch";
+    fn unwatch(fd: i32) = "web_unwatch";
+    fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 = "web_take";
+    fn close(id: u64) = "web_close";
+}
+
+/// The same, so that something else can stand in: `scripts/web` has one that trusts the certificates of its own server.
+pub shareable service Native {
+    fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64;
+    fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64;
+    fn say(id: u64, bytes: [u8]) -> i32;
+    fn lookup(host: [u8], timeout_ms: u64) -> u64;
+    fn pipe(address: [u8], port: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64;
+    fn watch(id: u64) -> i32;
+    fn unwatch(fd: i32);
+    fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32;
+    fn close(id: u64);
+}
+
+pub layer Native.Live: Native needs { Sys } {
+    fn ask(url: [u8], headers: [u8], body: [u8], post: u32, typed: u32, timeout_ms: u64, max_bytes: u64, redirects: u32) -> u64 {
+        Sys.ask(url, headers, body, post, typed, timeout_ms, max_bytes, redirects)
+    }
+    fn connect(url: [u8], headers: [u8], timeout_ms: u64, max_bytes: u64) -> u64 { Sys.connect(url, headers, timeout_ms, max_bytes) }
+    fn say(id: u64, bytes: [u8]) -> i32 { Sys.say(id, bytes) }
+    fn lookup(host: [u8], timeout_ms: u64) -> u64 { Sys.lookup(host, timeout_ms) }
+    fn pipe(address: [u8], port: u32, name: [u8], request: [u8], timeout_ms: u64, max_bytes: u64) -> u64 {
+        Sys.pipe(address, port, name, request, timeout_ms, max_bytes)
+    }
+    fn watch(id: u64) -> i32 { Sys.watch(id) }
+    fn unwatch(fd: i32) { Sys.unwatch(fd) }
+    fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 { Sys.take(id, mut buffer, mut len, mut number) }
+    fn close(id: u64) { Sys.close(id) }
+}
+
+// `WEB_*` in `native/web.h`.
+priv const PENDING: i32 = 0
+pub const HEAD: i32 = 1
+pub const BYTES: i32 = 2
+pub const DONE: i32 = 3
+priv const FAILED: i32 = 4
+pub const OPENED: i32 = 5
+pub const TEXT: i32 = 6
+priv const MORE: i32 = 0x100
+pub const E_LOST: u32 = 1
+pub const E_TIMED_OUT: u32 = 2
+pub const E_NOT_FOUND: u32 = 3
+pub const E_UNREACHABLE: u32 = 4
+pub const E_TOO_LARGE: u32 = 5
+pub const E_REDIRECTS: u32 = 6
+pub const E_ADDRESS: u32 = 12
+pub const E_STOPPED: u32 = 13
+/// Not from C: what `http1.blood` can't read.
+pub const E_UNREADABLE: u32 = 16
+
+/// One of `WEB_E_*`. Callers of this package get it as an `outside.Failed`.
+@derive(Copy, Eq) pub struct Trouble { pub code: u32 }
+
+/// What it means and what to say. Never names the address, a header or anything else that was sent.
+pub fn Trouble.failed(t: Trouble) -> outside.Failed {
+    let (fault, why): (outside.Fault, str) = match t.code {
+        2 => (.TimedOut, "The server took too long to answer."),
+        3 => (.Unreachable, "The server couldn't be found."),
+        4 => (.Unreachable, "The server couldn't be reached."),
+        5 => (.Refused, "The answer is over the limit."),
+        6 => (.Refused, "The server redirects too often."),
+        7 => (.Refused, "The server redirects to somewhere that isn't allowed."),
+        8 => (.Refused, "The server's certificate has expired."),
+        9 => (.Refused, "The server's certificate is for another name."),
+        10 => (.Refused, "The server's certificate isn't trusted, or is for another name."),
+        11 => (.Refused, "The secure connection failed."),
+        12 => (.Refused, "The address can't be requested."),
+        13 => (.Unreachable, "The connection was closed."),
+        14 => (.NotReady, "The server doesn't accept the token."),
+        15 => (.Refused, "The server doesn't offer this connection."),
+        16 => (.Unreadable, "The server's answer can't be read."),
+        _ => (.Unreachable, "The connection was lost."),
+    }
+    outside.Failed { fault, why }
+}
+
+/// The same for a request that changes something. When its answer is lost, or can't be taken, it may be done all the same.
+fn Trouble.of_change(t: Trouble) -> outside.Failed {
+    let why = t.failed()
+    if t.code is 1 | 5 | 13 | 16 { outside.Failed { fault: .TimedOut, why: "${why.why} Nobody knows whether it was done." } } else { why }
+}
+
+/// Waits for what an exchange brings. It ends with [[Watch.close]], and the exchange itself with `Native.close`.
+pub linear struct Watch {
+    priv id: u64
+    priv fd: i32
+    priv poller: std.sys.Poller
+}
+
+pub struct Taken {
+    pub kind: i32
+    pub number: u32
+    pub bytes: Vec<u8>
+}
+
+pub fn Watch.open(id: u64) -> Watch needs { Native, std.sys.Poll } fails { Trouble } {
+    let fd = Native.watch(id)
+    if fd < 0 { fail Trouble { code: E_LOST } }
+    try {
+        let poller = std.sys.Poll.open()?
+        std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        Watch { id, fd, poller }
+    } catch {
+        std.sys.IoError { .. } => {
+            Native.unwatch(fd)
+            fail Trouble { code: E_LOST }
+        }
+    }
+}
+
+/// The next event, or `.None` when none came in `wait_ms`. A request needs no such limit: its own always brings an event. A
+/// cancelled task fails here at once.
+pub fn Watch.next(mut w: Watch, wait_ms: Option<u64>) -> Option<Taken> needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let start = std.sys.Clock.now()
+    let bytes: Vec<u8> = []
+    let events: Vec<std.sys.PollEvent> = []
+    let buffer: [u8; 65536] = [0u8; 65536]
+    loop {
+        if std.tasks.scope_cancelled() { fail Trouble { code: E_STOPPED } }
+        let len: u64 = 0
+        let number: u32 = 0
+        let kind = Native.take(w.id, mut buffer, mut len, mut number)
+        if kind == PENDING {
+            let left: Option<u64> = .None
+            if wait_ms is .Some(ms) {
+                let gone = std.sys.Clock.now() - start
+                if gone >= ms * 1_000_000 { return .None }
+                left = .Some(ms * 1_000_000 - gone)
+            }
+            let _ = std.sys.Poll.wait(mut w.poller, mut events, left) catch {
+                std.sys.IoError { .. } => fail Trouble { code: E_LOST },
+            }
+            continue
+        }
+        if kind == FAILED { fail Trouble { code: number } }
+        bytes.push_bytes(buffer[0..len])
+        if kind < MORE { return .Some(Taken { kind, number, bytes }) }
+    }
+}
+
+pub fn Watch.close(move w: Watch) needs { Native, std.sys.Poll } {
+    let Watch { fd, poller, .. } = move w
+    let _ = try { std.sys.Poll.close(mut poller)?; true } catch { std.sys.IoError { .. } => false }
+    Native.unwatch(fd)
+}

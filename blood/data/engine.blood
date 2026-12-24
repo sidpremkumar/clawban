@@ -1,0 +1,219 @@
+/// The engine's edge. The same words go over the socket, one JSON line each way, and between parts of one process.
+namespace data
+
+/// The first number of every line between the app, the engine and the MCP server. A program that is told another number
+/// says that Clawban has to be restarted, and nothing else.
+pub const WIRE: u32 = 1
+
+/// The name of this build, which all programs of one bundle say in `Hello`. Packing the app puts its own here.
+pub const BUILD: str = "dev"
+
+/// A command and who wants it. `change` is a name the caller makes up for this one change, such as a UUID: when the answer
+/// was lost, the same `Ask` again gets the first answer and changes nothing.
+@derive(std.Json, Eq) pub struct Ask { pub change: str, pub by: Caller, pub command: Command }
+
+/// What came of a command. It is sent once the change is on the disk.
+@derive(std.Json, Eq) pub struct Answer {
+    /// What was made, in the order it was asked for.
+    pub made: Vec<Place>
+    /// What the caller should hear besides, in Clawban's words.
+    pub notes: Vec<str>
+    /// What a `Draw` came to.
+    @std.Json(omit_empty: true) pub drawn: Option<Drawn> = .None
+    /// What a `Sweep` came to.
+    @std.Json(omit_empty: true) pub swept: Option<Swept> = .None
+    /// `.Some(true)`: this engine only shows what it would do. Nobody was told anything, and nothing outside was changed.
+    @std.Json(omit_empty: true) pub dry_run: Option<bool> = .None
+}
+
+/// Worktrees by their paths. Of `unsure` nobody knows whether it went, as no answer came in time: the sweep stopped there.
+@derive(std.Json, Eq) pub struct Swept { pub gone: Vec<str> = [], pub stayed: Vec<Stayed> = [], pub unsure: Option<str> = .None }
+@derive(std.Json, Eq) pub struct Stayed { pub path: str, pub why: str }
+
+/// A canvas as a PNG in a file. `width` and `height` are the page's, `across` and `down` the picture's own pixels.
+@derive(std.Json, Eq) pub struct Drawn {
+    pub across: u32, pub bytes: u64, pub down: u32, pub height: u32
+    /// The page is longer than a picture may be, so its end is missing.
+    pub is_cut: bool = false
+    /// Why it isn't on the pull request. The file is there all the same.
+    pub not_posted: Option<Refused> = .None
+    pub path: str
+    /// It is on the pull request, and this Markdown shows it anywhere else there.
+    pub posted: Option<str> = .None, pub width: u32
+}
+
+/// What a page or a part of one shows. An event names those that changed, so nobody goes through all boards to find out.
+@derive(std.Json, Eq, Hash) pub enum Topic {
+    /// The sidebar: which boards there are, their order, names and counts, and the agents at work or waiting.
+    Boards
+    Board(base.Id<base.of.Board>)
+    Card(base.Id<base.of.Card>)
+    Inbox(base.Id<base.of.Board>)
+    Missions(base.Id<base.of.Board>)
+    /// Which pull requests a board has, and their rows. One request's own page is `Pull`, by its address.
+    Pulls(base.Id<base.of.Board>)
+    Pull(str)
+    /// One of the list of all of them reads differently.
+    AllPulls
+    /// A canvas's page, title or queries. What it shows of the live board comes with `Board`, so a card that moves asks
+    /// Grafana nothing.
+    Canvas(base.TextId<base.of.Canvas>)
+    Chat(base.TextId<base.of.Thread>)
+    /// The settings, the theme, and what is signed in or installed.
+    Settings
+    /// What is wrong and lasts: a failed save, a dead connection, a full rate limit.
+    Health
+    /// `Read.Pushes` of this board says something else now.
+    Pushes(base.Id<base.of.Board>)
+    /// The user looks at another place or chat than before, or at none. Only what runs in the engine's process hears of it.
+    Looking
+    /// Clawban just did something with this pull request or this agent, or may have. Whoever watches it looks at once, and nothing is
+    /// changed yet. Once for each act, also only within the process.
+    LookAtPull(str)
+    LookAtThread(base.TextId<base.of.Thread>)
+}
+
+@derive(std.Json, Eq) pub enum Event {
+    Changed(Topic)
+    /// The app's to do, once. It says how that went with `Call.Granted` and the same number.
+    Wished { number: u64, wish: Wish }
+    /// The user wants this board synced with Linear now, or its pull requests labelled. Only within the engine's process.
+    SyncNow { board: base.Id<base.of.Board> }, LabelNow { board: base.Id<base.of.Board> }
+    /// What came of it, once, for the screen that waits. Whoever `missed` events waits no longer.
+    PullsLabelled { board: base.Id<base.of.Board>, went: LabelsWent }
+}
+
+/// Whether only what runs in the engine's own process hears of it. Over the socket it isn't said.
+pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .LabelNow { .. } | .Changed(.Pushes(_) | .Looking | .LookAtPull(_) | .LookAtThread(_)) }
+
+/// The two apps that agents run in, by their bundle ids. T3 Code's shows the pages of its web app. No other app is ever opened.
+pub const T3_BUNDLE: str = "com.t3tools.t3code"
+pub const REX_BUNDLE: str = "com.superlogical.rex"
+
+/// What only a Mac app can do for the engine, which has no window.
+@derive(std.Json, Eq) pub enum Wish {
+    /// Another one with the same `id` takes its place. A click opens `at`, which is on `board`.
+    Notify { id: str, title: str, text: str, at: Option<Place>, board: Option<base.Id<base.of.Board>>, sound: bool }
+    Clear { ids: Vec<str> }, Badge(u32), Play(Sound), ComeForward(Place)
+    /// A thread's page by `base.thread_page`, in the app `T3_BUNDLE` or, without one, in the browser. Or an empty `what`, which brings
+    /// one of the two to the front. The app refuses anything else, and what its user didn't just press for. False: that app isn't there.
+    Show { what: str, app: Option<str> }
+    /// That board's canvas as a PNG in the new file `path`, among Clawban's own, which `engine.draw` names and empties. The app reads
+    /// the canvas as it is by then, and refuses when it is gone. `part` is a CSS selector, and the first thing it fits is drawn instead of the page. It is an agent's text, so it goes to the page as a value
+    /// and never into a script.
+    Draw { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: str, width: u32, scale: u32, theme: DrawTheme, part: Option<str> }
+}
+
+@derive(std.Json, Copy, Eq) pub enum Sound { Finished, NeedsYou, Refused }
+
+/// Events after a number the caller has. The numbers start anew with every engine, so `engine` says whose they are.
+@derive(std.Json, Eq) pub struct News {
+    pub engine: str
+    pub last: u64
+    /// The caller missed some, or knew another engine: it reads again all it shows.
+    pub missed: bool = false
+    pub events: Vec<Event>
+}
+
+/// Clawban's own words for the user or the agent. Text from outside never stands in `why`; it comes as `quoted`. With
+/// `may_have_happened` nobody knows whether it was done outside, as no answer came in time: a screen says so and offers a look, and
+/// nothing asks for it again by itself.
+@derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "", pub may_have_happened: bool = false, pub kind: RefusedKind = .Other }
+/// For who does more about it than say it. Whoever refuses sets it, and nobody guesses it from words, which may change. `Other` is that
+/// nobody said, so whoever asks takes the careful way. That is also how one from another build reads that this one doesn't know.
+/// `Gone`: what it was about isn't there any more. `HasForks`: a worktree stays, since other clones were made from it. `GrafanaUnset`: it has no
+/// address, or no token for that one. `NoGh`: `gh` isn't installed, and `GhSignedOut`: nobody is signed in with it. `Held`: another Clawban has the data
+/// folder. `Away`: iCloud hasn't brought a file to this Mac yet, so what is in it isn't known.
+@derive(Copy, Eq, Show) pub enum RefusedKind { Other, Gone, HasForks, GrafanaUnset, NoGh, GhSignedOut, Held, Away }
+pub const KINDS: [RefusedKind; 8] = [.Other, .Gone, .HasForks, .GrafanaUnset, .NoGh, .GhSignedOut, .Held, .Away]
+/// Its bare name: `"$kind"` has the enum's before it.
+priv fn RefusedKind.word(kind: RefusedKind) -> str { "$kind".replace("RefusedKind.", "") }
+impl std.Json for RefusedKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, x.word()) }
+    fn from_json(bytes: [u8], mut at: u64) -> RefusedKind fails { std.json.Bad } {
+        let start: u64 = at
+        std.json.skip_value(bytes, mut at)?
+        let said = std.text.from_utf8_lossy(bytes[start..at]).trim()
+        for kind in KINDS { if said == "\"${kind.word()}\"" { return kind } }
+        .Other
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> RefusedKind fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
+    fn absent() -> RefusedKind fails { std.json.Bad } { .Other }
+}
+/// Why, and that it may be done, if so.
+pub fn Refused.words(no: Refused) -> str { if no.may_have_happened { "${no.why} It may have happened all the same." } else { no.why.clone() } }
+/// The same for an agent, which hears what to do about it, too.
+pub fn Refused.to_agent(no: Refused) -> str {
+    if no.may_have_happened && !no.why.contains("look before you try again") { "${no.why} It may have happened all the same, so look before you try again." } else { no.why.clone() }
+}
+
+/// No engine answered. With `may_have_acted` the caller asks again with the same `change`.
+@derive(std.Json, Copy, Eq, Show) pub struct Gone { pub may_have_acted: bool }
+
+/// How a command of a screen ended. An engine that only shows what it would do did nothing: that is `Refused`, or a button would wait
+/// for what never comes.
+pub enum How { Done, Refused(Refused), Gone(Gone) }
+
+pub shareable service Engine {
+    fn act(ask: Ask) -> Answer fails { Refused, Gone };
+    fn read(what: Read) -> Page fails { Refused, Gone };
+    /// Waits up to `wait_ms` when there is nothing yet.
+    fn news(engine: str, after: u64, wait_ms: u64) -> News fails { Gone };
+}
+
+/// The boards for whoever runs in the engine's own process. All of them look at one copy, which nobody can change: a change makes a new one,
+/// and the old one goes once the last has let go of it.
+pub shareable service Boards {
+    /// As they are after the last whole batch of changes. `.None` when the engine has none to give now.
+    fn now() -> Option<Shared<Workspace>> fails { Gone };
+}
+
+/// What `pick` takes from the boards as they are now. `.None` when the engine has none to give.
+pub fn of_boards<T>(pick: |Workspace| -> T) -> Option<T> needs { Boards } fails { Gone } {
+    let .Some(all) = move Boards.now()? else { return .None }
+    defer Shared.release(move all)
+    .Some(Shared.with(all, pick))
+}
+
+/// One line to the engine and one from it.
+@derive(std.Json, Eq) pub enum Call {
+    /// The first on every connection, with the caller's build.
+    Hello { build: str }
+    /// The app quits, or replaces this engine.
+    Quit
+    Act(Ask)
+    Read(Read)
+    /// `granted` is whether it was done; `why` when it wasn't.
+    Granted { number: u64, granted: bool, why: str }
+    News { engine: str, after: u64, wait_ms: u64 }
+    /// The MCP server refused somebody a tool. It is only written down.
+    Denied(Denial)
+}
+
+/// `tool` and `block` may be the caller's own words, so whoever writes them down cuts and cleans them. `reason` is a word of the server's,
+/// such as `cross_board`.
+@derive(std.Json, Eq) pub struct Denial {
+    pub by: Caller, pub tool: str, pub reason: str
+    pub agent: Option<base.TextId<base.of.Agent>> = .None, pub block: Option<base.TextId<base.of.RexBlock>> = .None
+}
+
+/// `Hello` has the engine's build, `engine` as in `News`, and whether it is a quiet one.
+@derive(std.Json, Eq) pub enum Reply { Hello { build: str, engine: str, is_quiet: bool = false }, Did(Answer), Page(Page), News(News), Refused(Refused) }
+
+/// Tells one command from another under the same `change`. It leaves out what may be a secret: from the hash of a short one it
+/// could be guessed, and the hash is in the file.
+pub fn Ask.hash(ask: Ask) -> u64 {
+    let command: Command = match ask.command {
+        .Agent(.Answer { thread, request, picked, .. }) => .Agent(.Answer { thread: thread.clone(), request: request.clone(), picked: picked.clone(), text: .None })
+        .App(.SetSecret { name, .. }) => .App(.SetSecret { name: name.clone(), value: .None })
+        _ => ask.command.clone()
+    }
+    plain_hash(std.json.encode<Ask>(Ask { change: ask.change.clone(), by: ask.by, command }))
+}
+
+/// FNV-1a. It tells texts apart, and keeps nobody from guessing one.
+pub fn plain_hash(text: str) -> u64 {
+    let h: u64 = 14_695_981_039_346_656_037
+    for b in std.bytes.of_str(text) { h = std.u64.wrapping_mul(h ^ b.to_u64(), 1_099_511_628_211) }
+    h
+}

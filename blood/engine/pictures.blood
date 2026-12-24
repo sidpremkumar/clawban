@@ -1,0 +1,124 @@
+/// The files that belong to a change: a canvas's page, and a board's icon from a file on this Mac. For an icon the rules say who may ask
+/// and give `IconFrom` back in `Outcome.next`. The engine then reads the file and has them set `Icon` instead, in the same save; when that
+/// can't be, the whole command is refused.
+namespace engine
+
+pub shareable service Pictures {
+    /// The file at `path`, which the user named.
+    fn read(path: str) -> Vec<u8> fails { data.Refused };
+}
+
+pub layer OnThisMac: Pictures needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { data.Refused } {
+        if !path.starts_with("/") { fail data.Refused { why: "A picture needs its whole path.", quoted: path.clone() } }
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        // A pipe would keep the engine waiting, so this looks what it is before it reads.
+        let is_file: bool = try {
+            let fd: std.os.Fd = std.sys.Fs.open(path, .ReadNonBlock)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let is_file: bool = std.sys.Fs.stat_fd(fd)?.kind is .File
+            while is_file && out.len() <= data.MOST_PICTURE && std.sys.Fs.read_some(fd, mut out)? > 0 {}
+            is_file
+        } catch { e => fail data.Refused { why: if e.kind is .NotFound { "There is no such picture." } else { "The picture can't be read." }, quoted: path.clone() } }
+        if !is_file { fail data.Refused { why: "That is no picture but something else.", quoted: path.clone() } }
+        std.bytes.Bytes.into_vec(move out)
+    }
+}
+
+/// The end of its file name, by its first bytes.
+priv fn kind_of(picture: Vec<u8>) -> str fails { data.Refused } {
+    if picture.is_empty() { fail data.Refused { why: "The picture is empty." } }
+    if picture.len() > data.MOST_PICTURE { fail data.Refused { why: "The picture is over 5 MB." } }
+    if has(picture, 0, [137, 80, 78, 71]) { return "png" }
+    if has(picture, 0, [255, 216, 255]) { return "jpg" }
+    if has(picture, 0, std.bytes.of_str("GIF8")) { return "gif" }
+    if has(picture, 0, std.bytes.of_str("RIFF")) && has(picture, 8, std.bytes.of_str("WEBP")) { return "webp" }
+    fail data.Refused { why: "That is no PNG, JPEG, GIF or WebP picture." }
+}
+
+priv fn has(picture: Vec<u8>, at: u64, sign: Vec<u8>) -> bool { picture.len() >= at + sign.len() && picture[at..at + sign.len()].to_vec() == sign }
+
+/// The board and the file, when the rules ask for a picture.
+fn wanted(command: data.Command) -> Option<(base.Id<base.of.Board>, str)> {
+    if command is .Board(.Edit { board, edits }) && edits.len() == 1 && edits[0] is .IconFrom { path } && !data.is_web(path) { .Some((board, path.clone())) } else { .None }
+}
+
+/// Reads it, and keeps it with what the batch leaves. The answer sets it.
+fn Moves.picture(mut m: Moves, board: base.Id<base.of.Board>, path: str) -> data.Command needs { Pictures, std.sys.Random } fails { data.Refused } {
+    let picture: Vec<u8> = Pictures.read(path)?
+    let kind: str = kind_of(picture)?
+    // A new name each time, so nobody shows one kept from the last.
+    let file_name: str = "${board.text()}-${new_ids(1)?[0].text()[0..8]}.$kind"
+    m.pictures.push((file_name.clone(), picture))
+    .Board(.Edit { board, edits: [.Icon(.Some(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name })) }))] })
+}
+
+/// Before the save, so that no saved icon is without its file. Not one that something later in the batch replaced.
+fn Moves.save_pictures(m: Moves, home: str, next: data.Workspace) needs { Keeper } fails { data.Refused } {
+    let now: Map<str, str> = needed(next)
+    for (name, bytes) in m.pictures {
+        if !now.contains_str("icons/${name.lower()}") { continue }
+        let _ = Keeper.put(home, .Icons, name, bytes)?
+    }
+}
+
+/// An id that is no plain name could lead out of the folder.
+const OLD_ID: str = "This canvas is an old one whose id can't be the name of a file, so its page can't be saved and nothing was changed. Publish it without an id to make a new canvas."
+
+/// A page as it was: the file's name, what was in it, and whether this Clawban had written that.
+struct OldPage { name: str, page: Option<Vec<u8>>, was_noted: bool }
+
+/// The pages, also before the save. It gives those files as they were, for [[put_back]]. A canvas that something later in the batch took
+/// away gets none, and of two pages for one canvas the last counts.
+fn Moves.save_pages(m: Moves, home: str, next: data.Workspace) -> Vec<OldPage> needs { Keeper, std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let was: Vec<OldPage> = []
+    if m.pages.is_empty() { return was }
+    let now: Map<str, str> = needed(next)
+    let folder: files.Folder = Keeper.folder(home, .Canvases)?
+    for (id, html) in m.pages {
+        let name: str = "$id.html"
+        if !next.boards.any({ b => b.value.canvases.any({ c => c.value.id.text == id }) }) { continue }
+        if !now.contains_str("canvases/${name.lower()}") {
+            let _ = put_back(home, was)
+            fail data.Refused { why: OLD_ID }
+        }
+        try {
+            // One that only iCloud has fails: it would be lost with the new one, when the boards can't be saved.
+            let page: Option<Vec<u8>> = Keeper.read(folder, name, MOST_BYTES)?
+            let was_noted: bool = Keeper.put(home, .Canvases, name, std.bytes.of_str(html))?
+            was.push(OldPage { name, page, was_noted })
+        } catch { files.Failed { .. } | data.Refused { .. } => {
+            let _ = put_back(home, was)
+            fail data.Refused { why: "The canvas's page couldn't be saved, so nothing was changed." }
+        } }
+    }
+    was
+}
+
+/// The boards weren't saved, so each canvas has the page it had before. The first in the list is the oldest.
+/// A page of an older Clawban stays somebody else's, or the next start would take it for one of ours.
+fn put_back(home: str, was: Vec<OldPage>) -> bool needs { Keeper, std.sys.Fs, std.sys.Random } {
+    if was.is_empty() { return true }
+    try {
+        let folder: files.Folder = Keeper.folder(home, .Canvases)?
+        for i in 0..was.len() {
+            let old: OldPage = was[was.len() - 1 - i].clone()
+            let .Some(page) = old.page else {
+                folder.remove(old.name)?
+                continue
+            }
+            if old.was_noted { let _ = Keeper.put(home, .Canvases, old.name, page)? } else { folder.save(old.name, page)? }
+        }
+        true
+    } catch { files.Failed { .. } | data.Refused { .. } => false }
+}
+
+/// The boards weren't saved, so nobody needs them. One that can't be removed only takes room.
+fn Moves.drop_pictures(m: Moves, home: str) -> bool needs { Keeper, std.sys.Fs } {
+    if m.pictures.is_empty() { return true }
+    try {
+        let folder: files.Folder = Keeper.folder(home, .Icons)?
+        for (name, _) in m.pictures { folder.remove(name)? }
+        true
+    } catch { files.Failed { .. } | data.Refused { .. } => false }
+}

@@ -1,0 +1,131 @@
+/// What is wrong with the services of the board on show, over its columns, and there the offer to use Rex.
+namespace mac
+
+/// What the board's own page says of its services.
+@derive(Copy, Eq) struct Uses { t3: bool = false, rex: bool = false, is_first: bool = false }
+
+fn uses_of(board: data.Board) -> Uses {
+    let (t3, rex) = (board.t3.is_some(), board.rex.is_some())
+    // The board that a first launch makes, while nothing runs its agents.
+    Uses { t3, rex, is_first: !t3 && !rex && board.linear is .None && board.name == data.FIRST_BOARD }
+}
+
+@derive(Copy, Eq) enum BannerDo { OpenRex, EnableRex, Dismiss, OpenOlder, CloseOlder, OpenTroubles, CloseTroubles, StartNormally, CloseLanding }
+
+@derive(Eq) struct Banner {
+    id: str, says: str, icon: str, tone: kit.Tone = .Amber
+    /// The words of its button.
+    button: str = "", does: BannerDo = .OpenRex
+    /// What its cross does, if it has one.
+    closes: Option<BannerDo> = .None
+}
+
+fn banners_for(row: data.BoardRow, uses: Uses, known: data.Connections, is_away: bool) -> Vec<Banner> {
+    let out: Vec<Banner> = []
+    if known.offers_rex && uses.is_first && !is_away {
+        out.push(Banner { id: "offer", says: "Rex detected on this Mac. Enable Rex Runtime to launch and import active Rex sessions.", icon: "terminal", tone: .Accent, button: "Enable Rex…", does: .EnableRex, closes: .Some(.Dismiss) })
+    }
+    if row.linear {
+        if known.row_of(.Linear) is .Some(r) && !r.is_connected() {
+            out.push(Banner { id: "linear", says: "Connect Linear in Settings (⌘,) to sync this board.", icon: "key.fill" })
+        } else if row.trouble is .Some(why) {
+            out.push(Banner { id: "linear", says: if why.contains("Linear refused") { why.clone() } else { "Linear sync failed: $why" }, icon: "exclamationmark.triangle.fill" })
+        }
+    }
+    // One of them is enough to act on.
+    if uses.rex && known.row_of(.Rex) is .Some(r) && r.is_failing() {
+        out.push(Banner { id: "agents", says: "Rex: ${r.says}", icon: "exclamationmark.octagon.fill", tone: .Red, button: rex_words(r.says) })
+    } else if uses.t3 && known.row_of(.T3) is .Some(r) && r.is_failing() {
+        out.push(Banner { id: "agents", says: "T3 Code: ${r.says}", icon: "exclamationmark.octagon.fill", tone: .Red })
+    }
+    out
+}
+
+
+/// What opening Rex's app does about it, if that helps.
+priv fn rex_words(says: str) -> str {
+    let why = std.text.ascii_lower_str(says)
+    if why.contains("remote control") { return "Enable Remote Control" }
+    if ["not running", "isn't running", "not reachable", "connect", "daemon"].any({ w => why.contains(w) }) { "Start Rex" } else { "" }
+}
+
+fn Window.banners(w: Window) -> Vec<Banner> {
+    let .Some(row) = w.board() else { return [] }
+    let uses = if w.page is .Some((page, _)) { uses_of(page.board) } else { Uses {} }
+    banners_for(row, uses, w.services, w.left.value.dismissed.value.rex_banner)
+}
+
+fn Window.heed_banner(mut w: Window, does: BannerDo) {
+    match does {
+        .OpenRex => w.brings_rex()
+        .EnableRex => w.prefs.to = .Some("rex")
+        .OpenOlder => w.prefs.to = .Some(screens.settings.OLDER)
+        // That starts nothing: what waits goes on waiting, and Settings still has it.
+        .CloseOlder => w.act(.Crew(.FromBefore(.Close)))
+        .OpenTroubles => w.prefs.to = .Some("diagnostics")
+        .CloseTroubles => w.read_troubles = w.troubles.clone()
+        .CloseLanding => w.landed = .None
+        // Until the next engine says how it was started.
+        .StartNormally => {
+            w.quiet = ""
+            w.orders.push(.StartNormally)
+        }
+        .Dismiss => {
+            w.left.value.dismissed.value.rex_banner = true
+            w.rests += 1
+        }
+    }
+}
+
+fn draw_banners(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.landing() is .Some(b) { draw_banner(b, t, mut v) }
+    for b in w.banners() { draw_banner(b, t, mut v) }
+}
+
+/// Over every board and the Bridge: how much waits from before, and where.
+fn older_line(page: data.BeforePage) -> Option<Banner> {
+    let (letters, missions, cards): (u32, u32, u32) = (0, 0, 0)
+    for row in page.rows { match row { .Letter { .. } => letters += 1, .Mission { .. } => missions += 1, .Linear { cards: n, missions: m } => cards += n + m } }
+    let parts: Vec<str> = []
+    for (n, one, many) in [(letters, "message", "messages"), (missions, "mission", "missions"), (cards, "change for Linear", "changes for Linear")] { if n > 0 { parts.push("$n ${if n == 1 { one } else { many }}") } }
+    if page.is_closed || parts.len() == 0 { return .None }
+    let verb = if letters + missions + cards == 1 { "waits" } else { "wait" }
+    .Some(Banner {
+        id: "older", says: "From before, ${std.text.join(parts, ", ")} $verb for you in Settings (⌘,). Nothing of it goes out by itself.", icon: "clock.arrow.circlepath", tone: .Accent
+        button: "Look…", does: .OpenOlder, closes: .Some(.CloseOlder)
+    })
+}
+
+/// Over every board and the Bridge while the engine is quiet. Nothing but its button ends that.
+fn quiet_line(why: str) -> Option<Banner> {
+    if why.is_empty() { return .None }
+    .Some(Banner { id: "quiet", says: why.clone(), icon: "moon.zzz.fill", button: "Start Normally", does: .StartNormally })
+}
+
+/// Over every board and the Bridge: what is wrong with the engine and the user hasn't put away, the latest of it in its words. A quiet engine has its
+/// own line, and one is enough.
+fn Window.trouble_line(w: Window) -> Option<Banner> {
+    if !w.quiet.is_empty() { return .None }
+    let latest: Option<data.Trouble> = .None
+    let count: u32 = 0
+    for one in w.troubles {
+        if w.read_troubles.contains(one) { continue }
+        count += 1
+        if latest is .None || latest is .Some(had) && one.since.ms > had.since.ms { latest = .Some(one.clone()) }
+    }
+    let .Some(it) = latest else { return .None }
+    .Some(Banner {
+        id: "trouble", says: it.text.clone(), icon: "exclamationmark.triangle.fill", tone: .Red
+        button: if count > 1 { "Show All $count…" } else { "" }, does: .OpenTroubles, closes: .Some(.CloseTroubles)
+    })
+}
+
+fn draw_banner(b: Banner, t: kit.Theme, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(t.laid(t.shade(b.tone), 0.1)), pad: ui.Insets.xy(kit.SPACE_LG, 7.0) })
+    v.row("banner-${b.id}", ui.Box { w: .Fill, gap: kit.SPACE_MD, align: .Center, style }) { mut v =>
+        kit.symbol(mut v, "icon", b.icon, t.icon(.Body), t.color(b.tone))
+        v.col("words", ui.Box { w: .Fill }) { mut v => v.text("says", b.says, t.words(mut v, .Body, .Text)) }
+        if b.button != "" { kit.button(mut v, "do", b.button, kit.ButtonLook {}, t, .Banner { does: b.does }) }
+        if b.closes is .Some(does) { kit.icon_button(mut v, "dismiss", "Dismiss", "xmark", kit.ButtonLook {}, t, .Banner { does }) }
+    }
+}

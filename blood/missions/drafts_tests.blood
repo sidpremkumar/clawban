@@ -1,0 +1,26 @@
+/// What a command about a mission can't carry. The same for a plan's stages and an amendment is in `data/peer_tests.blood`.
+namespace missions
+
+test "a draft for a mission has no room for what only the rules know" {
+    let at: str = "\"2026-03-01T09:00:00Z\""
+    let ours: str = "\"status\":\"Passing\",\"status\":\"passing\",\"evidence\":\"Saw it\",\"verified_at\":$at,\"verifiedAt\":$at,\"superseded_by\":\"AC-2\","
+    let made: str = "\"id\":\"00000000-0000-4000-8000-000000000001\",\"by\":\"minion\",\"at\":$at,\"asked_at\":$at,\"recorded_at\":$at,"
+    let criterion: data.AcceptanceDraft = data.AcceptanceDraft { id: "AC-1", proof_signal: "p", stage_tag: "S1", text: "t" }
+    let mine: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0, lo: 1 } }
+    let sly: Vec<(data.Command, str, str)> = [
+        (.Mission(.Edit { mission: mine, edits: [.Acceptance([criterion.clone()])] }), "\"text\":", "$ours\"text\":")
+        (.Mission(.Submit { mission: mine, plan: "p", stages: [], edits: [.Acceptance([criterion])] }), "\"text\":", "$ours\"text\":")
+        (.Mission(.Prove { mission: mine, stage: .None, card: .None, proof: "p", head: .None, meets: [data.PassingDraft { id: "AC-1" }] }), "\"id\":", "\"status\":\"passing\",\"verified_at\":$at,\"stage_tag\":\"S2\",\"id\":")
+        (.Mission(.Review { mission: mine, review: data.ReviewDraft { summary: "s", verdict: .Pass } }), "\"summary\":", "$made\"summary\":")
+        (.Mission(.Check { mission: mine, check: data.CheckDraft { kind: .Bugs, passed: false, summary: "s" } }), "\"summary\":", "$made\"state\":\"passed\",\"summary\":")
+        (.Mission(.Ask { mission: mine, question: data.QuestionDraft { question: "q" } }), "\"question\":\"q\"", "$made\"question\":\"q\"")
+        (.Mission(.Escaped { mission: mine, escapes: [data.EscapeDraft { description: "d", kind: .Scope, stage_tag: "S1" }] }), "\"description\":", "$made\"description\":")
+    ]
+    for (command, before, more) in sly {
+        let plain: str = std.json.encode<data.Command>(command)
+        let text: str = plain.replace(before, more)
+        assert text != plain && std.json.decode<data.Command>(plain)? == command
+        // The words are lost on the way in: what the rules get is the plain draft.
+        assert std.json.decode<data.Command>(text)? == command
+    }
+}

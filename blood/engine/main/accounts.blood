@@ -1,0 +1,106 @@
+/// `outside.Accounts` for real: a key that was just typed is tried at its own service and nowhere else, and each service says how it stands.
+/// No key is in anything that goes back. All it does goes through the services below it, so a dry run holds it back there. It lies over `linear.Live`, so that all who use a sign-in share its refresh.
+namespace engine.main
+
+layer OwnAccounts(home: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>): outside.Accounts
+    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, outside.Linear, std.sys.Net, std.sys.Random, std.sys.Clock } {
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } {
+        hide(secrets, key.expose())
+        if name == data.LINEAR_KEY { return linear.try_key(key)? }
+        if name != data.GRAFANA_TOKEN { fail outside.Failed { fault: .Refused, why: "That token isn't typed in. Connect to T3 Code in Settings instead." } }
+        let organisation: str = github.organisation_by(address, key)?
+        "$organisation${told_sources(try github.sources_by(address, key))}"
+    }
+    fn sign_in() -> outside.SignedIn fails { outside.Failed } {
+        let mine: u64 = Shared.with_mutex(signing_in) { mut s => s.last }
+        let (keep, name): (outside.Secret, str) = linear.sign_in({ => is_last(signing_in, mine) })?
+        hide(secrets, keep.expose())
+        outside.SignedIn { keep: move keep, name }
+    }
+    fn connect_t3() fails { outside.Failed } { t3.connect()? }
+    fn stands(service: data.Service) -> data.ServiceRow {
+        let is_closed: bool = false
+        let (state, says): (data.ServiceState, str) = match service {
+            .T3 => if !is_found(.T3) { (.NeedsSetup, "T3 Code's command wasn't found (~/.t3/bin/t3).") } else if without([data.T3_TOKEN]) is .Some(off) && off.0 is .Unreadable { off } else {
+                let link: t3.Link = t3.link("$home/.t3")
+                is_closed = link is .NotRunning || link is .NotConnected && !t3.answers("$home/.t3")
+                match link {
+                    .Connected => (.Works, "Connected")
+                    .NotConnected => (.NeedsSetup, "Clawban can see threads but can't settle or rename them until you connect it.")
+                    .NotRunning => (.Refused, "Not reachable. Is T3 Code running?")
+                    other => (.Refused, other.label())
+                }
+            }
+            .Rex => rex_by(rex.needs(secrets))
+            .Linear => if without([data.LINEAR_SIGN_IN, data.LINEAR_KEY]) is .Some(off) { off } else { by_whom(try outside.Linear.who()) }
+            .Grafana => if without([data.GRAFANA_TOKEN]) is .Some(off) { off } else { by_whom(try grafana()) }
+            .Hex => work.hex_stands()
+        }
+        data.ServiceRow { service, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) }, is_closed }
+    }
+    fn needs() -> outside.Needs {
+        let rows: Vec<data.NeedRow> = rex.needs(secrets)
+        let (state, says): (data.ServiceState, str) = rex_by(rows)
+        for row in work.needs(home) { rows.push(row.clone()) }
+        let clean: Vec<data.NeedRow> = []
+        for row in rows { clean.push(data.NeedRow { name: row.name.clone(), state: row.state, says: Shared.with_mutex(secrets) { mut r => r.clean(row.says) } }) }
+        outside.Needs { rex: data.ServiceRow { service: .Rex, state, says: Shared.with_mutex(secrets) { mut r => r.clean(says) } }, rows: clean }
+    }
+    fn is_here(app: data.Runtime) -> bool { is_found(app) }
+}
+
+/// Rex works when all of its own things do. Otherwise the first that doesn't says why. One that is only `Optional` wasn't looked at.
+priv fn rex_by(rows: Vec<data.NeedRow>) -> (data.ServiceState, str) { if rows.find({ row => row.state != .Works }) is .Some(row) { (if row.state is .Optional { .Unchecked } else { .NeedsSetup }, row.says) } else { (.Works, "Connected") } }
+
+priv fn is_found(app: data.Runtime) -> bool needs { outside.Programs } { outside.Programs.find(if app == .Rex { "rex" } else { "t3" }).is_some() }
+
+/// Whether the user still waits for sign-in number `mine`.
+priv fn is_last(signing_in: Shared<std.sync.Mutex<engine.SignIns>>, mine: u64) -> bool { Shared.with_mutex(signing_in) { mut s => s.last == mine } }
+
+priv fn hide(secrets: Shared<std.sync.Mutex<keys.Redactor>>, key: str) { Shared.with_mutex(secrets) { mut r => r.register(key) } }
+
+/// Whose the kept token for Grafana is, at the address it was typed for.
+priv fn grafana() -> str needs { outside.Web, outside.Secrets } fails { outside.Failed } { github.organisation((outside.Secrets.get(data.GRAFANA_ADDRESS)? ?? outside.Secret.new("")).expose())? }
+
+/// Behind the organisation's name. A token whose sources can't be read now works all the same.
+priv fn told_sources(count: Result<u32, outside.Failed>) -> str {
+    match count { .Ok(0) => ": no data sources", .Ok(1) => ": 1 data source for canvases", .Ok(n) => ": $n data sources for canvases", .Err(_) => ". Its data sources couldn't be read" }
+}
+
+/// How a service stands without a key: when none of `names` is kept, or that can't be told.
+priv fn without(names: Vec<str>) -> Option<(data.ServiceState, str)> needs { outside.Secrets } {
+    for name in names { match (try outside.Secrets.get(name)) { .Ok(.Some(_)) => return .None, .Ok(.None) => {}, .Err(why) => return .Some((.Unreadable, why.why.clone())) } }
+    .Some((.Off, "Not set up"))
+}
+
+priv fn by_whom(whose: Result<str, outside.Failed>) -> (data.ServiceState, str) {
+    match whose {
+        .Ok(who) => (.Works, "Connected as $who.")
+        .Err(why) => (if why.fault == .NotReady { .NeedsSetup } else { .Refused }, why.why.clone())
+    }
+}
+
+/// `outside.Accounts`, and what can't be read now of the agents' tokens is said under Rex: without them its agents can't use Clawban's tools.
+layer WithTokens(tokens: Shared<std.sync.Mutex<engine.Tokens>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>): outside.Accounts needs { outside.Accounts, std.sys.Fs, files.Notes } {
+    fn stands(service: data.Service) -> data.ServiceRow {
+        let row: data.ServiceRow = outside.Accounts.stands(service)
+        if service == .Rex { troubled(row, trouble_in(tokens, secrets)) } else { row }
+    }
+    fn needs() -> outside.Needs {
+        let (all, trouble): (outside.Needs, str) = (outside.Accounts.needs(), trouble_in(tokens, secrets))
+        if trouble != "" { all.rows.push(data.NeedRow { name: "Agents' tokens", state: .Warning, says: trouble.clone() }) }
+        outside.Needs { rex: troubled(all.rex, trouble), rows: all.rows }
+    }
+    ..
+}
+
+/// What else is wrong with Rex is said first.
+priv fn troubled(row: data.ServiceRow, trouble: str) -> data.ServiceRow {
+    if trouble == "" || row.state != .Works { row.clone() } else { data.ServiceRow { state: .NeedsSetup, says: trouble.clone(), ..row.clone() } }
+}
+
+/// The first thing that can't be read, or "".
+priv fn trouble_in(tokens: Shared<std.sync.Mutex<engine.Tokens>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> str needs { std.sys.Fs, files.Notes } {
+    let all: Vec<data.Refused> = Shared.with_mutex(tokens) { mut t => { Shared.with_mutex(secrets) { mut r => t.look_again(mut r) }; t.troubles() } }
+    if all.is_empty() { "" } else { all[0].why.clone() }
+}

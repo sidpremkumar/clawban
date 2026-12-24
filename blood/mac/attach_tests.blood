@@ -1,0 +1,104 @@
+/// Copying what the user attaches, in folders that the test makes.
+namespace mac
+
+/// Another program writes into the file, the same one, while its first part is copied.
+priv layer Busy(path: str, text: str): std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let n = std.sys.Fs.read_at(fd, at, len, mut into)?
+        if at == 0 {
+            let out = std.sys.Fs.open(path, .Truncate)?
+            defer std.sys.Fs.close_quiet(move out)
+            std.sys.Fs.write_all(out, std.bytes.of_str(text))?
+        }
+        n
+    }
+    ..
+}
+priv const ROOMY: u64 = 1_000_000_000_000
+
+priv fn copies_at(dir: str) -> files.Folder needs { std.sys.Fs } fails { files.Failed } { files.Folder.open("$dir/attachments")? }
+priv fn tries(dir: str, path: str, free: u64 = ROOMY, wanted: bool = true) -> Result<Copied, str> needs { std.sys.Fs, std.sys.Random } fails { files.Failed } {
+    let all = copies_at(dir)?
+    let asks = std.sync.Channel.unbounded<FileNeed>()
+    defer asks.release()
+    let going = Shared.new_mutex<UnderWay>(UnderWay { stopped: if wanted { [] } else { [1] } })
+    defer Shared.release_mutex<UnderWay>(move going)
+    try { .Ok(copy_file(.Some(all), 1, path, { _ => free }, asks, going)?) } catch { data.Refused { why, quoted, .. } => .Err("$why$quoted") }
+}
+priv fn refusal_of(came: Result<Copied, str>) -> str { match came { .Ok(_) => "", .Err(why) => why.clone() } }
+
+test "an attached file is copied whole under its own name, for this user alone, with the mark beside it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let long = "0123456789".repeat(150_000)
+        std.sys.write_text(dir.join("The plan]\n.txt")?, long)?
+        std.sys.write_text(dir.join("empty")?, "")?
+        std.sys.Fs.symlink(dir.join("The plan]\n.txt")?, dir.join("holiday.jpg")?)?
+        // A link is followed, and the copy is called like the file that was read.
+        for (path, name, text) in [("The plan]\n.txt", "The plan) .txt", long.clone()), ("holiday.jpg", "The plan) .txt", long.clone()), ("empty", "empty", "")] {
+            let .Ok(it) = tries(dir.path(), dir.join(path)?)? else { assert false; return }
+            let parts = it.path.split("/")
+            let own = "${dir.path()}/attachments/${parts[parts.len() - 2]}"
+            assert engine.is_copy(parts[parts.len() - 2]) && it.size == text.len()
+            std.test.assert_eq(path, it.path, "$own/$name")
+            assert std.sys.Fs.read_text("$own/$name")? == text && std.sys.Fs.list(own)?.len() == 2 && std.sys.Fs.exists("$own/${engine.UNSENT}")?
+            assert std.sys.Fs.lstat("$own/$name")?.mode.to_u32() % 512 == ONLY_USER && std.sys.Fs.lstat(own)?.mode.to_u32() % 512 == 448
+        }
+        assert std.sys.Fs.read_text(dir.join("The plan]\n.txt")?)? == long
+    }
+}
+
+/// A file of this size with nothing in it.
+priv fn make_big(path: str, size: u64) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.truncate(fd, size)?
+}
+
+test "what can't be attached is refused in a sentence without its path, and nothing of it stays" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("plan.pdf")?, "plan")?
+        std.sys.Fs.make_dir_all(dir.join("Notes.app")?)?
+        std.sys.Fs.symlink(dir.join("nowhere")?, dir.join("lost")?)?
+        make_big(dir.join("big.mov")?, engine.MOST_FILE + 1)?
+        for (path, why) in [
+            (dir.join("Notes.app")?, "Folders can't be attached, only the files in them."), (dir.join("big.mov")?, "The file is over 200 MB."), ("/dev/null", "Only plain files can be attached.")
+            (dir.join("lost")?, "The file isn't there any more."), (dir.join("gone")?, "The file isn't there any more."), ("plan.pdf", "The file can't be read."), ("${dir.path()}/plan.pdf\0", "The file can't be read.")
+        ] { std.test.assert_eq(path, refusal_of(tries(dir.path(), path)?), why) }
+        let plan = dir.join("plan.pdf")?
+        assert refusal_of(tries(dir.path(), plan, LEAST_FREE + 3)?) == "The disk has less than 2 GB left with this file." && tries(dir.path(), plan, LEAST_FREE + 4)?.is_ok()
+        // Taken out of the box while it was copied.
+        assert refusal_of(tries(dir.path(), plan, ROOMY, false)?) == "It was taken out."
+        for text in ["other words", "PLAN", ""] {
+            std.sys.write_text(plan, "plan")?
+            let came = provide { Busy(plan, text) } { tries(dir.path(), plan)? }
+            std.test.assert_eq(text, refusal_of(came), "The file changed while it was copied.")
+        }
+        assert std.sys.Fs.list(dir.join("attachments")?)?.len() == 1
+    }
+}
+
+test "a copy that is taken out of the box goes, and neither one that was sent nor anything else" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("plan.pdf")?, "plan")?
+        let all = copies_at(dir.path())?
+        let at = "${dir.path()}/attachments"
+        let copies: Vec<str> = []
+        for _ in 0..3 { if tries(dir.path(), dir.join("plan.pdf")?)? is .Ok(it) { copies.push(it.path.clone()) } }
+        assert copies.len() == 3
+        drop_copy(.Some(all.clone()), copies[0])
+        assert !std.sys.Fs.exists(std.path.parent(copies[0]) ?? "")?
+        // The engine has taken the second. The third has a file beside it that isn't ours.
+        std.sys.Fs.remove("${std.path.parent(copies[1]) ?? ""}/${engine.UNSENT}")?
+        std.sys.write_text("${std.path.parent(copies[2]) ?? ""}/more.txt", "x")?
+        for path in [copies[1].clone(), dir.join("plan.pdf")?, "$at/../plan.pdf", std.path.parent(copies[1]) ?? "", "", copies[2].replace(dir.path(), "/tmp"), copies[2].replace("plan.pdf", "unsent")] { drop_copy(.Some(all.clone()), path) }
+        for path in [copies[1].clone(), copies[2].clone(), dir.join("plan.pdf")?] { assert std.sys.Fs.read_text(path)? == "plan" }
+        drop_copy(.Some(all), copies[2])
+        assert std.sys.Fs.read_text("${std.path.parent(copies[2]) ?? ""}/more.txt")? == "x"
+    }
+}

@@ -1,0 +1,159 @@
+namespace engine
+
+fn found(what: Vec<Lookup>, move known: outside.Known) -> (Result<data.Seen, outside.Failed>, Vec<str>) {
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let came: Result<data.Seen, outside.Failed> = provide { outside.FakeAgents(state), outside.FakeLinear(state), outside.FakeRepos(state) } { try looked_up(what) }
+    (came, Shared.with_mutex(state) { mut k => k.asked.clone() })
+}
+
+fn thread_of(id: str, runtime: data.Runtime) -> data.Thread {
+    data.Thread { id: text_id(id), project: .Some(base.TextId<base.of.Project> { text: "p" }), runtime, status: .Running, title: id.clone() }
+}
+
+fn due_on(day: Option<str>) -> data.Command { .Board(.DueToday { day: day.clone(), include_overdue: .Some(false), issues: [], start_captain: false, edits: [] }) }
+fn importing(change: str) -> data.Call { .Act(data.Ask { change: change.clone(), by: .User, command: .Card(.ImportIssue { board: HOME, issue: "ENG-1", column: .None }) }) }
+fn as_line(call: data.Call) -> str { "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n" }
+fn given(works: Works) -> u64 { Shared.with_mutex(works.todo) { mut t => t.jobs.len() } }
+
+test "each command says what has to be read for it, and nothing more" {
+    let boards: data.Workspace = std.json.decode<json.Kept<data.Workspace>>(START)?.value
+    boards.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, phase: .Planning, title: "Grow" })])
+    let submit: data.MissionCommand = .Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] }
+    let take: data.CardCommand = .LinkIssue { card: FIRST, issue: " eng-1 ", take_title: false, board: .None }
+    let cases: Vec<(data.Command, Vec<Lookup>)> = [
+        (due_on(.None), [.Due { day: "2026-03-14" }]), (due_on(.Some("2026-03-20")), [.Due { day: "2026-03-20" }]), (due_on(.Some("soon")), [])
+        (.Card(take.clone()), [.Issue("ENG-1")]), (.Card(.ImportIssue { board: HOME, issue: "ENG-2", column: .None }), [.Issue("ENG-2")])
+        (.Card(.Together([.SetAutoMove { card: FIRST, on: true }, take])), [.Issue("ENG-1")])
+        (.Agent(.Import { board: HOME, thread: text_id("t"), card: .None, column: .None, ticket: .None, hands_off: false }), [.Thread(text_id("t"))])
+        (.Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("t")) }), [.Thread(text_id("t"))]), (.Crew(.Seat { board: HOME, seat: .Captain, thread: .None }), [])
+        (.Mission(submit.clone()), [.Files { folder: "" }]), (.Mission(.RequestReview { mission: MISSION }), []), (titled(FIRST, "Prune"), [])
+    ]
+    for (command, wanted) in cases { assert lookups(boards, command, "2026-03-14") == wanted }
+    // The board's repository, T3 Code's before Rex's.
+    boards.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/rex", repo_title: "Garden" }))
+    assert lookups(boards, .Mission(submit.clone()), "") == [.Files { folder: "/work/rex" }]
+    boards.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Garden", workspace_root: "/work/t3" }))
+    assert lookups(boards, .Mission(.Together([submit])), "") == [.Files { folder: "/work/t3" }]
+}
+
+test "what is read is all that the rules ask for, and a part that is missing fails the whole" {
+    let states: Vec<data.Named> = [data.Named { id: "s", more: "started", name: "Doing" }]
+    let (due, asked) = found([.Due { day: "2026-03-14" }], outside.Known { issues: [issue("1"), issue("2")], names: [(.LinearStates { team: "t" }, states.clone())] })
+    let .Ok(seen) = due else { assert false; return }
+    // The team's states once.
+    assert seen.due == .Some(["ENG-1", "ENG-2"]) && seen.issues.len() == 2 && seen.states == states && asked.len() == 2 && asked[0].contains("\"overdue\":true")
+    assert found([.Due { day: "2026-03-14" }], failing("linear.names", .Unreachable)).0 is .Ok(none) && none.due == .Some([])
+    assert found([.Due { day: "2026-03-14" }], outside.Known { issues: [issue("1")], ..failing("linear.names", .Unreachable) }).0.is_err()
+
+    assert found([.Issue("ENG-1")], outside.Known { issues: [issue("1")] }).0 is .Ok(one) && one.issues == [issue("1")]
+    assert found([.Issue("ENG-1")], outside.Known {}).0 is .Err(why) && why.fault == .NotFound
+    assert found([.Issue("ENG-1")], outside.Known { issues: [issue("9")] }).0 is .Err(moved) && moved.quoted == "ENG-9"
+
+    let projects: Vec<data.Named> = [data.Named { id: "o", more: "/work/other", name: "Other" }, data.Named { id: "p", more: "/work/garden", name: "Garden" }]
+    let known: outside.Known = outside.Known { threads: [thread_of("a", .T3), thread_of("rex:b", .Rex)], names: [(.Projects, projects)] }
+    let (in_t3, _) = found([.Thread(text_id("old:A"))], known.clone())
+    let place: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Garden", workspace_root: "/work/garden" }
+    assert in_t3 is .Ok(t3) && t3.threads == [thread_of("a", .T3)] && t3.projects == [place]
+    let (in_rex, only) = found([.Thread(text_id("rex:b"))], known.clone())
+    assert in_rex is .Ok(rex) && rex.threads == [thread_of("rex:b", .Rex)] && rex.projects.is_empty() && only == ["agents.threads \"rex\""]
+    assert found([.Thread(text_id("c"))], known.clone()).0 is .Err(gone) && gone.fault == .NotFound
+    // Whatever is wrong with one app, the other's threads are found, and its own say what it is.
+    for (down, other, id) in [("rex", "a", "rex:b"), ("t3", "rex:b", "a")] { for fault in [outside.Fault.NotReady, .TimedOut] {
+        let half: outside.Known = outside.Known { fails: [("agents.threads \"$down\"", failed(fault, "Not now."))], ..known.clone() }
+        assert found([.Thread(text_id(other))], half.clone()).0 is .Ok(there) && there.threads.len() == 1
+        assert found([.Thread(text_id(id))], half).0 is .Err(why) && why.fault == fault && why.why == "Not now."
+    } }
+
+    let files: Lookup = .Files { folder: "/work/garden" }
+    let listed: outside.Known = outside.Known { names: [(.Files { folder: "/work/garden" }, [data.Named { id: "a.txt", name: "a.txt" }])] }
+    assert found([files.clone()], listed).0 is .Ok(all) && all.files == .Some(["a.txt"])
+    // Without a repository there are none, and one that can't be read isn't taken for that.
+    let (without, no_one) = found([.Files { folder: "" }], failing("repos", .TimedOut))
+    assert without is .Ok(bare) && bare.files == .Some([]) && no_one.is_empty()
+    assert found([files.clone()], failing("repos.names", .NotFound)).0 is .Ok(plain) && plain.files == .Some([])
+    assert found([files], failing("repos.names", .TimedOut)).0.is_err()
+}
+
+test "whoever carries it out hands back what was read, or why nothing was changed, and does nothing else" {
+    let send: data.Command = .Agent(.Send { thread: text_id("t"), text: "Hi", deliver: .Steer })
+    let reads: Errand = Errand { command: send, by_user: true, change: "a", looks: [.Issue("ENG-1")] }
+    let good: Seen = does([reads.clone()], false, outside.Known { issues: [issue("1")] })?
+    assert good.asked.len() == 2 && good.asked[1] == "lates.found a 1 0 0 0 - -" && good.told.is_empty() && good.failed.is_empty()
+    // Nothing was done, so it surely didn't happen.
+    let late: Seen = does([reads], false, failing("linear.issues", .TimedOut))?
+    assert late.asked.len() == 2 && late.asked[1].starts_with("lates.over a ") && late.asked[1].contains("Nothing was changed.") && !late.asked[1].contains("true")
+}
+
+test "a command that needs an issue changes nothing until it is read, goes on without the engine waiting, and is done once" {
+    let works: Works = Works.open()
+    defer works.release()
+    provide { std.sys.Host, rules.Rules, missions.Rules, Syncs, Plain, files.NoNotes, OnThisMac, outside.CommonCrypto, outside.AppleHashes, Ahead, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        b.server.owner.boards.value.boards[0].value.columns = [json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, name: "Todo", role: .Todo })]
+        let first: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move first)
+        let again: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move again)
+        let _ = b.ask(at.listener, first, .Hello { build: "7" })?
+        let _ = b.ask(at.listener, again, .Hello { build: "7" })?
+        send(first, as_line(importing("a")))?
+        b.server.turn(mut b.hub, at.listener)?
+        send(again, as_line(importing("a")))?
+        b.server.turn(mut b.hub, at.listener)?
+        assert given(works) == 1 && b.server.late[0].guests == [1, 2] && b.server.owner.boards.value.cards.len() == 2
+
+        let seen: data.Seen = data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0, issues: [issue("1")] }
+        b.server.found(mut b.hub, "a", seen)
+        let said: data.Reply = std.json.decode<Says>(b.line(at.listener, first)?)?.reply
+        assert said is .Did(answer) && answer.made.len() == 1 && std.json.decode<Says>(b.line(at.listener, again)?)?.reply == said
+        // It counts for that command alone, and a second answer changes nothing.
+        b.server.found(mut b.hub, "a", seen)
+        assert b.server.owner.boards.value.cards.len() == 3 && b.server.owner.seen.issues.is_empty()
+        // Once more, also when only the file knows it: nothing is read.
+        assert b.ask(at.listener, first, importing("a"))? == said
+        b.server.late = []
+        assert b.ask(at.listener, first, importing("a"))? == said && given(works) == 1
+
+        // What the rules say to it then is the answer.
+        send(first, as_line(importing("b")))?
+        b.server.turn(mut b.hub, at.listener)?
+        assert given(works) == 2
+        b.server.found(mut b.hub, "b", data.Seen { issues: [], ..seen.clone() })
+        assert is_refused(std.json.decode<Says>(b.line(at.listener, first)?)?.reply, "Clawban hasn't read that issue") && b.server.owner.boards.value.cards.len() == 3
+        // Whoever may not do it is told so at once, and nothing is read for them.
+        b.server.owner.boards.value.cards[0].value.hands_off = .Some(true)
+        b.server.owner.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: text_id("theirs") }))
+        let folder: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "Garden", workspace_root: "/work/garden", project_folder: .Some(true) }
+        let (nowhere, gone): (base.Id<base.of.Board>, base.Id<base.of.Card>) = (base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } }, base.Id<base.of.Card> { uuid: std.Uuid { hi: 9, lo: 9 } })
+        b.server.owner.boards.value.cards[1].value.imported_from = .Some(json.keep(issue("7").link.clone()))
+        let denied: Vec<(data.Caller, data.Command)> = [
+            (.Agent, .Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("theirs")) })), (.Captain { board: HOME }, .Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("t")) }))
+            (.Agent, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .None, column: .None, ticket: .None, hands_off: false }))
+            (.Agent, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.T3(.Some(folder))] }))
+            (.CardAgent { board: HOME, card: FIRST }, .Mission(.Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] }))
+            // What no answer from outside could change is refused before anybody asks there, whoever it is.
+            (.User, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.IconFrom { path: "https://example.com/a.png" }] }))
+            (.Captain { board: HOME }, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.IconFrom { path: "/a.png" }] }))
+            (.User, .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [.Linear(.None)] }))
+            (.User, .Card(.ImportIssue { board: nowhere, issue: "ENG-1", column: .None })), (.User, .Card(.LinkIssue { card: gone, issue: "ENG-1", take_title: false, board: .None }))
+            (.User, .Card(.LinkIssue { card: SECOND, issue: "ENG-1", take_title: false, board: .None }))
+            (.User, .Agent(.Import { board: nowhere, thread: text_id("t"), card: .None, column: .None, ticket: .None, hands_off: false }))
+            (.User, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .None, column: .None, ticket: .None, hands_off: false }))
+            (.User, .Agent(.Import { board: HOME, thread: text_id("theirs"), card: .Some(SECOND), column: .None, ticket: .None, hands_off: false }))
+            (.User, .Mission(.Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] }))
+        ]
+        let waiting: u64 = b.server.late.len()
+        for i in 0..denied.len() {
+            let (by, command) = denied[i]
+            assert b.server.looks_first(mut b.hub, 1, data.Ask { change: "no $i", by, command: command.clone() }, AT) && given(works) == 2 && b.server.late.len() == waiting
+            assert std.json.decode<Says>(b.line(at.listener, first)?)?.reply is .Refused(why) && !why.why.contains("hasn't read") && !why.why.contains("doesn't know which")
+        }
+        assert b.server.owner.refuses(data.Ask { change: "yes", by: .Agent, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: .Some(text_id("t")) }) }, AT).is_none()
+        // Whoever may not hand in a plan is refused in the same words with the files as without.
+        let plan: data.Ask = asked_by(.CardAgent { board: HOME, card: FIRST }, .Submit { mission: MISSION, plan: "Dig.", stages: [], edits: [] })
+        assert b.server.owner.act_with(plan, data.Seen { files: .Some(["a.txt"]), ..seen.clone() }, AT).answers == b.server.owner.act_with(plan, seen, AT).answers && b.server.owner.act_with(plan, seen, AT).answers[0].is_err()
+    }
+}

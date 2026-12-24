@@ -1,0 +1,77 @@
+namespace mcp.tools
+
+fn page_for(spec: str) -> str { drawn(json.object_of(spec) ?? .Null) catch { data.Refused { why, .. } => "refused: $why" } }
+fn many(one: str, count: u64) -> str { std.text.join([one.clone() for _ in 0..count], ",") }
+fn times(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+/// What the page's script is given.
+fn given_to(page: str) -> Did {
+    let (_, rest): (str, str) = if (try page.split_once("var s=")) is .Ok(cut) { (cut.before, cut.after) } else { ("", "") }
+    let data: str = if (try rest.split_once(";if(window.clawban")) is .Ok(cut) { cut.before } else { "" }
+    Did { said: .Some(Said { words: "", data: json.object_of(data) }) }
+}
+
+test "a flow hands the page its data, and keeps a plain list" {
+    let page: str = page_for(r#"{"title":"Cutover <plan> & \"more\"","subtitle":"s","blocks":[{"type":"Flow","caption":"c<",
+        "nodes":[{"id":"a","label":"Access rules","note":"needs your OK","tone":"warn"},{"id":"b","label":"Move 36 apps","tone":"good"},{"id":"c","label":"Retire"}],
+        "edges":[{"from":"a","to":"b","label":"then"},{"from":"b","to":"c","dashed":true},{"from":"c","to":"a"}]}]}"#)
+    assert page.contains("clawban.diagram('#nkf0',s)") && times(page, "<script>") == 1 && page.contains("<figcaption>c&lt;</figcaption></figure></div>")
+    assert page.contains("<h1 class=\"nk-title\">Cutover &lt;plan&gt; &amp; &quot;more&quot;</h1><p class=\"nk-sub\">s</p>") && !page.contains("<plan>")
+    assert page.contains("<li>Access rules → Move 36 apps (then)</li><li>Move 36 apps → Retire</li><li>Retire → Access rules</li>")
+    let did: Did = given_to(page)
+    assert did.at("nodes.0") == r#"{"id":"a","label":"Access rules","status":"warn","sub":"needs your OK"}"# && did.at("nodes.1.status") == "done"
+    assert did.at("edges.1") == r#"{"dashed":true,"from":"b","to":"c"}"# && did.at("edges.2.to") == "a" && did.at("steps") == ""
+}
+
+test "what an agent wrote can't end the script" {
+    let page: str = page_for(r#"{"blocks":[{"type":"flow","direction":" tb ","height":300,"legend":{"done":"live already","bogus":"x","warn":3},
+        "nodes":[{"id":"a","label":"</script><b>A","status":"running","detail":"Reads <!-- it\u2028now","group":"Prod"},{"id":"b","label":"B","status":"nonsense"},{"id":"a","label":"again"}],
+        "edges":[{"from":"a","to":"b","live":true},{"from":"a","to":"gone"}]}]}"#)
+    assert times(page, "</script>") == 1 && !page.contains("<!--") && !page.contains("\u{2028}") && !page.contains("<b>")
+    let did: Did = given_to(page)
+    std.test.assert_eq("nodes", did.at("nodes"), "[{\"detail\":\"Reads <!-- it\\u2028now\",\"group\":\"Prod\",\"id\":\"a\",\"label\":\"</script><b>A\",\"status\":\"running\"},{\"id\":\"b\",\"label\":\"B\"}]".replace("\\u2028", "\u{2028}"))
+    assert did.at("edges") == r#"[{"from":"a","live":true,"to":"b"}]"# && did.at("direction") == "TB" && did.at("legend") == r#"{"done":"live already"}"# && did.at("height").starts_with("300")
+}
+
+test "a walkthrough keeps only the steps that lead somewhere" {
+    let did: Did = given_to(page_for(r#"{"blocks":[{"type":"flow","nodes":[{"id":"b"},{"id":"g"},{"id":"o"}],"steps":[
+        {"from":"b","to":"g","say":"POST","payload":"{\"cart\":1}"},{"from":"g","to":"o","say":"Forward"},{"node":"o","say":"Owns it"},{"from":"g","to":"nope","say":"nowhere"},{"from":"b","to":"g"},{"node":"zzz","say":"nowhere"}]}]}"#))
+    assert did.at("steps.0") == r#"{"from":"b","payload":"{\"cart\":1}","say":"POST","to":"g"}"# && did.at("steps.2") == r#"{"node":"o","say":"Owns it"}"# && did.at("steps.3") == ""
+}
+
+test "there is an end to how much is drawn" {
+    let nodes: str = std.text.join([ "{\"id\":\"n$i\",\"label\":\"${"é".repeat(300)}\"}" for i in 0..45], ",")
+    let edges: str = std.text.join([ "{\"from\":\"n$i\",\"to\":\"n${i + 1}\"}" for i in 0..44], ",")
+    let did: Did = given_to(page_for("{\"blocks\":[{\"type\":\"flow\",\"nodes\":[$nodes],\"edges\":[$edges]}]}"))
+    assert did.at("nodes.39.label") == "é".repeat(240) && did.at("nodes.40") == "" && did.at("edges.38.to") == "n39" && did.at("edges.39") == ""
+    assert times(page_for("{\"blocks\":[${many(r#"{"type":"note","text":"x"}"#, 9)}]}"), "<p class") == 8
+    let options: str = page_for("{\"blocks\":[{\"type\":\"compare\",\"columns\":[${many("{\"title\":\"t\",\"points\":[${many("\"p\"", 7)}]}", 5)}]},{\"type\":\"steps\",\"items\":[${many(r#"{"label":"l"}"#, 15)}]}]}")
+    assert times(options, "<h2>") == 4 && times(options, "<li>p</li>") == 24 && times(options, "class=\"st-todo\"") == 14
+}
+
+test "options, checklists and notes are drawn" {
+    let page: str = page_for(r#"{"blocks":[{"type":"compare","columns":[{"title":"Wait","points":["one <pause>",7," "],"verdict":"my pick","tone":"Good"},{"title":"Move 35"}]},
+        {"type":"steps","items":[{"label":"Open it","status":"doing"},{"label":"Apply","status":"bogus","note":"n"},{"status":"done"}]},{"type":"note","text":"Say go","tone":"ask"},{"type":"note"}]}"#)
+    assert page.contains("<div class=\"nk-cols\"><div class=\"nk-card t-good\"><h2>Wait</h2><ul><li>one &lt;pause&gt;</li></ul><p class=\"nk-verdict\">my pick</p></div><div class=\"nk-card\"><h2>Move 35</h2></div></div>")
+    assert page.contains("<ol class=\"nk-steps\"><li class=\"st-doing\"><span class=\"nk-box\">…</span><span>Open it</span></li><li class=\"st-todo\"><span class=\"nk-box\"> </span><span>Apply<small>n</small></span></li></ol>")
+    assert page.ends_with("<p class=\"nk-sticky t-ask\">Say go</p></div>")
+}
+
+test "a block that can't be drawn says why, and slips are passed over" {
+    for (spec, why) in [
+        ("{}", "The sketch needs `blocks`"), (r#"{"blocks":"none"}"#, "The sketch needs `blocks`"), (r#"{"blocks":[{"type":"pie"}]}"#, "Unknown block type \"pie\". Use flow, compare, steps or note.")
+        (r#"{"blocks":[{"type":"flow","nodes":[]}]}"#, "A flow needs `nodes`: [{id, label}]."), (r#"{"blocks":[{"type":"compare"}]}"#, "A compare needs `columns`"), (r#"{"blocks":[{"type":"steps"}]}"#, "Steps needs `items`")
+    ] { assert page_for(spec).starts_with("refused: $why") }
+    let page: str = page_for(r#"{"title":7,"blocks":[{"type":"flow","height":"tall","nodes":[{"id":"x","label":"X","note":3},{"id":"x","label":"again"},{"note":"nameless"}],"edges":[{"from":"x","to":"nope"},{"from":"x","to":"x"},{}]}]}"#)
+    assert !page.contains("<h1") && given_to(page).said.clone().map({ move said => (said.data ?? .Null).encode() }) == .Some(r#"{"edges":[],"nodes":[{"id":"x","label":"X"}]}"#)
+}
+
+test "a sketch is put up as a canvas, and again as the same one" {
+    let e: Easel = easel([a_canvas("plan", "Plan")])
+    e.made = [.Canvas(PLAN)]
+    let did: Did = e.captain("sketch", r#"{"id":"plan","title":"Plan","blocks":[{"type":"note","text":"Hello"}],"description":"All of it","favorite":"true"}"#)
+    assert did.words().starts_with("Published canvas \"Plan\" (id plan, version 1)") && did.words().ends_with("\n\n$AFTER_DRAWING")
+    let .Some(.Publish { canvas, html, .. }) = did.drawn().get_cloned(0) else { assert false; return }
+    assert canvas == data.CanvasDraft { id: .Some(PLAN), title: .Some("Plan"), summary: .Some("All of it"), favorite: .Some(true) } && html.contains("<h1 class=\"nk-title\">Plan</h1><p class=\"nk-sticky\">Hello</p>")
+    let bad: Did = e.captain("sketch", r#"{"blocks":[]}"#)
+    assert bad.why.starts_with("The sketch needs `blocks`") && bad.asks.is_empty()
+}

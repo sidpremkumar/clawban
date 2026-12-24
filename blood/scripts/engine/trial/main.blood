@@ -1,0 +1,185 @@
+/// `clawban-engine` for trials: the same order from `engine.main`, and everything outside is made up. Nobody answers there, so no T3 Code,
+/// Rex, GitHub or Linear is ever asked. The folder in `CLAWBAN_HOME` is a throwaway one. What an agent would be told, and whose chat is read, is written to standard error instead.
+/// With `WITH_SERVER` it keeps the MCP server running beside it, for `scripts/mcp/check.sh`. The panes' tokens in that folder count, and
+/// a refused tool goes into the log there, as with the real one. A few threads there wait for somebody's answer.
+/// Without that server, Linear is asked at once and never answers, as an app in trouble does. A message to `trap` is a mistake of ours that ends the engine.
+/// With `DIES_AT`, a number from 1 on, it kills itself right before that change to a file or a folder, for `back.py`.
+namespace engine.trial
+
+priv fn nothing() -> outside.Failed { outside.Failed { fault: .NotReady, why: "This is a trial, with nothing outside." } }
+
+/// These threads wait for an answer of that kind, whoever may give it.
+const WAITING: [(str, data.RequestKind); 4] = [("asks", .Question), ("approval", .Approval), ("secret", .Secret), ("link", .Link)]
+
+layer NoAgents: outside.Agents needs { std.sys.Stdio } {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } { fail nothing() }
+    fn news(since: str) -> outside.AgentNews fails { outside.Failed } { fail nothing() }
+    fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } { fail nothing() }
+    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } {
+        if what is .Answer { request, .. } { std.sys.Stdio.eprintln("answer by ${if by_user { "the user" } else { "somebody else" }}: $request") }
+        if thread.text == "trap" {
+            let nothing_there: Vec<str> = []
+            std.sys.Stdio.eprintln(nothing_there[0])
+        }
+        fail nothing()
+    }
+    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } {
+        std.sys.Stdio.eprintln("chat of ${thread.text}")
+        for (name, kind) in WAITING { if thread.text == name { return data.ChatPage { requests: [data.Request { id: "r-$name", kind, text: "Go on?" }], thread: data.Thread { id: thread.clone(), runtime: .T3, status: .Waiting, title: "" } } } }
+        fail nothing()
+    }
+    fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { outside.Failed } { fail nothing() }
+    fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } { fail nothing() }
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { fail nothing() }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { fail nothing() }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { fail nothing() }
+}
+layer NoGitHub: outside.GitHub {
+    fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { fail nothing() }
+    fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { outside.Failed } { fail nothing() }
+    fn search(query: str) -> outside.FoundPulls fails { outside.Failed } { fail nothing() }
+    fn open(pull: str) -> data.PullPage fails { outside.Failed } { fail nothing() }
+    fn act(pull: str, what: data.PullAct) fails { outside.Failed } { fail nothing() }
+    fn run(pull: str, command: str) -> str fails { outside.Failed } { fail nothing() }
+    fn picture(pull: str, picture: outside.Picture, in_text: bool) -> str fails { outside.Failed } { fail nothing() }
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn repo(folder: str) -> str fails { outside.Failed } { fail nothing() }
+}
+layer NoGrafana: outside.Grafana {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { outside.Failed } { fail nothing() }
+}
+/// No file of another app is there, wherever it is looked for, and none is made.
+layer NoFiles: outside.Others, engine.Looks {
+    fn look(picked: str, picks: bool) -> data.ThemePage { data.ThemePage {} }
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { .None }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } { fail nothing() }
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } { fail nothing() }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } { fail nothing() }
+}
+layer NoLinear(is_quick: bool): outside.Linear needs { std.sys.Stdio, std.sys.Clock } {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
+        if is_quick { fail nothing() }
+        std.sys.Stdio.eprintln("waiting for Linear")
+        std.sys.Clock.sleep(std.time.Duration { ns: 3_600_000_000_000 })
+        fail nothing()
+    }
+    fn issues(what: outside.IssueQuery) -> Vec<data.Issue> fails { outside.Failed } { fail nothing() }
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { outside.Failed } { fail nothing() }
+    fn archive(issue: base.TextId<base.of.LinearIssue>) fails { outside.Failed } { fail nothing() }
+    fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { outside.Failed } { fail nothing() }
+    fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } { fail nothing() }
+    fn who() -> str fails { outside.Failed } { fail nothing() }
+    fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { data.Opening {} }
+}
+layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes, engine.SettingUp, engine.Drawer {
+    fn draw(errand: engine.Errand) -> data.Drawn fails { outside.Failed } { fail nothing() }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: engine.Uses) {}
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
+    fn repo(folder: str) -> outside.Repo fails { outside.Failed } { fail nothing() }
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> outside.Made fails { outside.Failed } { fail nothing() }
+    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> fails { outside.Failed } { fail nothing() }
+    fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { fail nothing() }
+    fn remove(worktree: str, why: outside.Going, allowed: Option<str>) fails { outside.Failed } { fail nothing() }
+    fn set_clove(folder: str, on: bool) fails { outside.Failed } { fail nothing() }
+    fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { fail nothing() }
+    fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { fail nothing() }
+    fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { outside.Failed } { fail nothing() }
+    fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { outside.Failed } { fail nothing() }
+    fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } { fail data.Refused { why: nothing().why } }
+    fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } {}
+    fn revoke(agent: base.TextId<base.of.Agent>) {}
+    fn end_on(board: base.Id<base.of.Board>) {}
+    fn clean(text: str) -> str { text.clone() }
+    fn redactor() -> keys.Redactor { keys.Redactor.new() }
+}
+/// It holds no key, and keeps none.
+layer NoKeys: outside.Secrets {
+    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } { .None }
+    fn may_set() fails { outside.Failed } { fail nothing() }
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { fail nothing() }
+}
+layer NoWeb: outside.Web, outside.Desktop {
+    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } { fail nothing() }
+    fn grant(wish: data.Wish) -> bool { false }
+}
+/// No Rex, so nothing happens there.
+layer NoRex: outside.RexStirs needs { std.sys.Clock, std.sys.Stdio } {
+    fn next(wait_ms: u64) -> outside.Stirs fails { outside.Failed } { std.sys.Clock.sleep(std.time.Duration { ns: (wait_ms * 1_000_000).to_i64() }); outside.Stirs {} }
+    fn rest() { std.sys.Stdio.eprintln("nobody listens to Rex") }
+}
+layer NoHex: outside.Dictation {
+    fn start() fails { outside.Failed } { fail nothing() }
+    fn stop() -> str fails { outside.Failed } { fail nothing() }
+    fn cancel() fails { outside.Failed } { fail nothing() }
+    fn rest() {}
+}
+layer Utc: engine.Zone { fn minutes() -> i64 { 0 } }
+
+/// Every change to the disk that this Clawban's own files are made with. `done` counts them, from whichever thread they come.
+layer Dies(at: u64, done: Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs, std.sys.Process } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.rename(from, to)? }
+    fn remove(path: str) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.remove(path)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.remove_tree(path)? }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.create_dir_mode(path, mode)? }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        if !(how is .Read || how is .ReadNonBlock || how is .ReadNonBlockNoFollow) { one_more(at, done) }
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.write_all(fd, bytes)? }
+    fn write_at(fd: std.os.Fd, at_byte: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.write_at(fd, at_byte, bytes)? }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } { one_more(at, done); std.sys.Fs.truncate(fd, len)? }
+    ..
+}
+priv fn one_more(at: u64, done: Shared<std.sync.Mutex<u64>>) needs { std.sys.Process } {
+    let n: u64 = Shared.with_mutex(done) { mut d => d += 1; d }
+    if n == at { let _ = (try std.sys.Process.kill(std.os.current_pid().to_u64(), 9)).is_ok() }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, outside.CommonCrypto, store.Attributes, engine.Codes, engine.Limits, std.tasks.PoolTasks } { provide { outside.AppleHashes } { provide { store.FileNotes } {
+        let at: u64 = std.num.parse_u64(std.sys.Env.var("DIES_AT") ?? "") ?? 0
+        if at == 0 { begin() } else {
+            let done: Shared<std.sync.Mutex<u64>> = Shared.new_mutex<u64>(0)
+            defer Shared.release_mutex<u64>(move done)
+            provide { Dies(at, done) } { begin() }
+        }
+    } } }
+}
+
+bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, engine.Codes, engine.Limits, outside.Hashes, files.Notes, std.tasks.Tasks }
+
+priv fn begin() -> u8 needs { Needs } {
+    std.sys.Process.ignore_sigpipe()
+    if engine.main.is_led_astray() { return 1 }
+    provide { rules.Rules, missions.Rules, linear.Sync, engine.OnThisMac, Utc } {
+        let b: engine.main.Begun = engine.main.begun(data.BUILD) catch { why => {
+            let _ = (try std.sys.Stdio.write_out(engine.main.said(why))).is_ok()
+            return 1
+        } }
+        let folders: Vec<files.Folder> = Shared.with_mutex(b.held) { mut h => try { [h.inner(.Logs)?, h.inner(.Tokens)?, h.inner(.States)?, h.inner(.Prompts)?] } catch { files.Failed { .. } => [] } }
+        let secrets: keys.Redactor = keys.Redactor.new()
+        let tokens: Shared<std.sync.Mutex<engine.Tokens>> = Shared.new_mutex<engine.Tokens>(engine.Tokens.open(folders[1], mut secrets))
+        defer Shared.release_mutex<engine.Tokens>(move tokens)
+        let redactor: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(secrets)
+        defer Shared.release_mutex<keys.Redactor>(move redactor)
+        let panes: Shared<std.sync.Mutex<rex.Known>> = Shared.new_mutex<rex.Known>(rex.Known.new())
+        defer Shared.release_mutex<rex.Known>(move panes)
+        let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
+        defer std.sync.Channel.release(move denials)
+        let denied: std.sync.Sink<data.Denial> = denials.sink()
+        defer denied.release()
+        provide { engine.KnownBearers(tokens, redactor, denied), engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InView(b.desk.door, b.desk.bell, b.desk.shelf), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear(std.sys.Env.var("WITH_SERVER").is_some()), NoRepos, NoRex, NoHex, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
+            provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
+                let home: str = std.sys.Env.var("HOME") ?? ""
+                let places: rex.Places = rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[0].clone(), home: home.clone() }
+                engine.main.run(mut b, engine.main.open_up(), engine.Homes { home }, std.sys.Env.var("WITH_SERVER").is_some(), denials, panes, redactor, places)
+            }
+        }
+        b.release()
+    }
+    0
+}

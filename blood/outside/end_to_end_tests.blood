@@ -1,0 +1,144 @@
+/// A command from one end to the other, on fakes: a card is moved, saved once, and a listener hears of it. The engine and
+/// the rule here are as small as can be; what is tested is that the interfaces are enough for them.
+namespace outside
+
+const BOARD: str = "00000000-0000-4000-8000-0000000000B1"
+const TODO: str = "00000000-0000-4000-8000-0000000000C1"
+const DONE: str = "00000000-0000-4000-8000-0000000000C2"
+const CARD: str = "00000000-0000-4000-8000-0000000000A1"
+const PATH: str = "/boards/workspace.json"
+
+const FILE: str = r#"{"boards":[{"columns":[{"id":"00000000-0000-4000-8000-0000000000C1","name":"Todo","role":"todo"},{"id":"00000000-0000-4000-8000-0000000000C2","name":"Done","role":"done"}],"createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000B1","name":"Garden","sortOrder":1.0}],"cards":[{"boardID":"00000000-0000-4000-8000-0000000000B1","columnID":"00000000-0000-4000-8000-0000000000C1","createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000A1","sortOrder":1.0,"title":"Water","updatedAt":"2026-03-01T09:00:00Z","fromTheFuture":{"kept":true}}],"schema":3}"#
+
+priv fn id<K>(text: str) -> base.Id<K> { base.Id.parse<K>(text) ?? base.Id<K> { uuid: std.Uuid { hi: 0, lo: 0 } } }
+
+/// Stands in for `rules`: it knows one command.
+layer MovesOnly: data.BoardRules {
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { data.Aside {} }
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let .Card(.Move { card, column, before }) = command else { fail data.Refused { why: "Only moves." } }
+        for c in mut boards.cards {
+            if c.value.id != card { continue }
+            c.value.column_id = column
+            c.value.updated_at = now.seen.at
+            return data.Outcome { answer: data.Answer { made: [], notes: ["Moved."] }, next: [.App(.Look { at: .Some(.Card(card)) })] }
+        }
+        fail data.Refused { why: "That card no longer exists." }
+    }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { "" }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+struct Tiny {
+    file: json.Kept<data.Workspace>
+    events: Vec<data.Event>, saves: u64
+}
+
+/// Stands in for `engine`, with the order of things that `docs/interfaces.md` promises.
+layer TinyEngine(state: Shared<std.sync.Mutex<Tiny>>): data.Engine, data.Boards needs { data.BoardRules, Desktop, std.sys.Fs } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let tiny: Tiny = Shared.with_mutex(state) { mut s => Tiny { file: s.file.clone(), events: s.events.clone(), saves: s.saves } }
+        for done in tiny.file.value.changes {
+            if done.value.id != ask.change { continue }
+            if done.value.hash != ask.hash() { fail data.Refused { why: "That change id was used for something else." } }
+            return std.json.decode<data.Answer>(done.value.answer) catch { _ => fail data.Refused { why: "The first answer can't be read." } }
+        }
+        let now: data.Now = data.Now { seen: data.Seen { at: base.Moment { ms: 1_772_400_000_000 }, zone_minutes: 0 }, ids: [] }
+        let came: data.Outcome = data.BoardRules.apply(mut tiny.file.value, data.Settings {}, ask.command, ask.by, now)?
+        let answer: str = std.json.encode<data.Answer>(came.answer)
+        tiny.file.value.changes.push(json.keep(data.Done { answer, hash: ask.hash(), id: ask.change.clone() }))
+        std.sys.write_text(PATH, std.json.encode<json.Kept<data.Workspace>>(tiny.file)) catch { _ => fail data.Refused { why: "The boards couldn't be saved." } }
+        tiny.saves += 1
+        // Only now does anybody hear of it, and does anything happen outside.
+        if ask.command is .Card(.Move { card, column, before }) { tiny.events.push(.Changed(.Card(card))) }
+        for next in came.next {
+            if next is .App(.Look { at }) { let _ = Desktop.grant(.Badge(1)) ?? false }
+        }
+        Shared.with_mutex(state) { mut s => s = tiny }
+        came.answer
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Refused { why: "It has no such page." } }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(state) { mut s => s.file.value.clone() }
+        .Some(Shared.new(all))
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        Shared.with_mutex(state) { mut s =>
+            let last: u64 = s.events.len()
+            data.News { engine: "tiny", last, missed: engine != "tiny", events: s.events.slice(std.num.min(after, last), last) }
+        }
+    }
+}
+
+priv fn tiny(file: json.Kept<data.Workspace>) -> Shared<std.sync.Mutex<Tiny>> {
+    Shared.new_mutex<Tiny>(Tiny { file: file.clone(), events: [], saves: 0 })
+}
+
+priv fn is_refused(ask: data.Ask) -> bool needs { data.Engine } {
+    let got: Option<data.Answer> = try data.Engine.act(ask)
+    got.is_none()
+}
+
+priv fn saves(state: Shared<std.sync.Mutex<Tiny>>) -> u64 { Shared.with_mutex(state) { mut s => s.saves } }
+
+test "a card is moved once, saved once, and a listener hears of it once" {
+    let file: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(FILE)?
+    let system: Shared<std.sync.Mutex<System>> = Shared.new_mutex<System>(System {})
+    defer Shared.release_mutex<System>(move system)
+    let first: Shared<std.sync.Mutex<Tiny>> = tiny(file)
+    defer Shared.release_mutex<Tiny>(move first)
+    provide { std.sys.MemFs, FakeSystem(system), MovesOnly, TinyEngine(first) } {
+        std.sys.Fs.make_dir_all("/boards")?
+        let start: data.News = data.Engine.news("tiny", 0, 0)?
+        assert start.last == 0 && !start.missed
+
+        let command: data.Command = .Card(.Move { card: id<base.of.Card>(CARD), column: id<base.of.Column>(DONE), before: .None })
+        let ask: data.Ask = data.Ask { change: "change-1", by: .User, command }
+        // As it goes over the socket.
+        let .Act(heard) = std.json.decode<data.Call>(std.json.encode<data.Call>(.Act(ask.clone())))? else { assert false; return }
+        assert data.Engine.act(heard)?.notes == ["Moved."]
+
+        let saved: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(std.sys.Fs.read_text(PATH)?)?
+        assert saved.value.cards[0].value.column_id == id<base.of.Column>(DONE)
+        assert saved.value.cards[0].extras[0].key == "fromTheFuture"
+        assert data.Engine.news("tiny", start.last, 0)?.events == [.Changed(.Card(id<base.of.Card>(CARD)))]
+        assert asked(system) == ["wish {\"Badge\":{\"0\":1}}"]
+
+        // The answer was lost, and the caller asks again.
+        assert data.Engine.act(ask)?.notes == ["Moved."]
+        assert saves(first) == 1 && asked(system).len() == 1
+        assert data.Engine.news("tiny", 1, 0)?.events.is_empty()
+
+        // The same id for another change, and a change the rules refuse.
+        let other: data.Ask = data.Ask { change: "change-1", by: .User, command: .Card(.Delete { card: id<base.of.Card>(CARD) }) }
+        assert is_refused(other)
+        let gone: data.Command = .Card(.Move { card: id<base.of.Card>(BOARD), column: id<base.of.Column>(TODO), before: .None })
+        assert is_refused(data.Ask { change: "change-2", by: .User, command: gone })
+        assert saves(first) == 1 && data.Engine.news("tiny", 0, 0)?.last == 1
+
+        // Someone who listened to an engine before this one reads all again.
+        assert data.Engine.news("an older one", 7, 0)?.missed
+
+        // This engine dies. A new one reads the file: what was confirmed is there, and the same change id changes nothing.
+        let after: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(std.sys.Fs.read_text(PATH)?)?
+        let second: Shared<std.sync.Mutex<Tiny>> = tiny(after)
+        defer Shared.release_mutex<Tiny>(move second)
+        provide { TinyEngine(second) } {
+            assert data.of_boards({ boards => boards.cards[0].value.column_id })? == .Some(id<base.of.Column>(DONE))
+            assert data.Engine.act(ask)?.notes == ["Moved."] && saves(second) == 0
+        }
+    }
+}
+
+test "the fakes answer from what they were given, and show no secret" {
+    let system: Shared<std.sync.Mutex<System>> = Shared.new_mutex<System>(System { web: [Response { status: 404, headers: Map.new(), body: [] }] })
+    defer Shared.release_mutex<System>(move system)
+    provide { FakeSystem(system) } {
+        let request: Request = Request { url: "https://example.com/a", headers: [Header { name: "authorization", value: Secret.new("made-up-key") }] }
+        assert Web.ask(request)?.status == 404
+        assert (try Web.ask(request)).is_err()
+        Secrets.set("linear", .Some(Secret.new("made-up-key")))?
+        assert Secrets.get("linear")?.is_some() && Secrets.get("grafana")?.is_none()
+        assert asked(system) == ["GET https://example.com/a", "GET https://example.com/a", "keep linear"]
+    }
+}

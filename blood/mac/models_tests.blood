@@ -1,0 +1,101 @@
+/// The model of the captain's chat, from the buttons under its box to the engine and back.
+namespace mac
+
+priv fn on(slug: str) -> Option<data.T3Model> { .Some(data.T3Model { model: slug.clone(), provider: "one" }) }
+priv fn effort(value: str) -> data.ModelOption { data.ModelOption { id: "effort", value: value.clone() } }
+priv fn offers(id: str, name: str, more: str) -> data.Named {
+    data.Named { id: id.clone(), name: name.clone(), more: more.clone(), choices: [data.ModelChoice { label: l.clone(), of: "Effort", sets: effort(v), thinks: true, is_default: v == "low" } for (l, v) in [("Low", "low"), ("High", "high")]] }
+}
+priv fn Rig.uses(mut r: Rig, slug: str, options: Vec<data.ModelOption> = [], pane: Option<data.RexPane> = .None) {
+    let thread = data.Thread { id: chat_of("captain-1"), runtime: if pane.is_some() { .Rex } else { .T3 }, status: .Completed, title: "Captain", pane: pane.clone() }
+    let page = data.ChatPage { thread, model: if pane.is_some() { .None } else { on(slug) }, options: options.clone() }
+    r.came(.Page { it: data.Held { read: .Chat { thread: chat_of("captain-1"), most: 100, before: .None }, revision: 1, page: .Chat(page) } })
+}
+/// Presses the button, and gives the menu that opens there as `shell.Menu` writes it.
+priv fn Rig.opens(mut r: Rig, name: str) -> str needs { std.test.Asserts } {
+    r.a.window.chats.asks.clear()
+    r.press(name)
+    for one in r.a.window.chats.asks { if one is .Menu { menu, y, .. } { return if y > 400.0 { menu.lines().replace("\t", "|") } else { "not at the box" } } }
+    "no menu"
+}
+priv fn Rig.picks(mut r: Rig, id: str, thinks: bool = false) -> Vec<(u64, data.Command)> {
+    r.hear(.Model { it: Choice { key: "captain-1", thinks, id: id.clone() } })
+    r.commands()
+}
+priv fn chatting() -> Rig {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.uses("big")
+    assert r.a.window.reads.contains(MODELS)
+    assert r.says("big")
+    r.came(.Page { it: data.Held { read: MODELS, revision: 1, page: .Named([offers("one/big", "Big", "One"), offers("one/small", "Small", "One"), offers("two/deep", "Deep", "Two")]) } })
+    let _ = r.commands()
+    r
+}
+
+test "a picked model and level show at once, go to the engine once, and go back when T3 Code won't have them" {
+    let r = chatting()
+    assert r.opens("Big") == "0|||One\n0|ec||Big\n0|e||Small\n0|||-\n0|||Two\n0|e||Deep\n"
+    assert r.opens("Low") == "0|||Effort\n0|ec||Low\n0|e||High\n"
+    assert r.picks("one/big").is_empty()
+    let sent = r.picks("high", true)
+    let big: data.Command = .Agent(.SetModel { thread: chat_of("captain-1"), model: data.T3Model { model: "big", provider: "one" }, options: [effort("high")] })
+    assert sent.len() == 1 && sent[0].1 == big && r.says("High")
+    // One at a time.
+    assert r.picks("one/small").is_empty()
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The agent asks you something." }) })
+    assert r.says("Low") && !r.says("High") && r.says("The agent asks you something.")
+    // What was taken shows until T3 Code says what it is now, also when that is something else.
+    let again = r.picks("one/small")
+    r.came(.Ended { n: again[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    r.uses("big")
+    assert r.says("Small") && !r.says("Big")
+    r.uses("deep-2")
+    assert r.says("deep-2") && !r.says("Small") && !r.says("Low")
+}
+
+test "a model that can't be changed here is only shown, and a long name leaves the send button its place" {
+    let r = chatting()
+    let send = r.a.window.panel.room_id().child("foot").child("chat").child("write").child("middle").child("box").child("tools").child("send").child("press")
+    let place = hands.rect(r.w, send)
+    r.uses("a-model-with-a-name-that-is-much-longer-than-the-panel-is-wide-and-goes-on")
+    // Its beginning is on the button, and all of it in what the button says of itself.
+    assert hands.rect(r.w, send) == place && r.says("a-model-with") && r.says("goes-on")
+    r.came(.Unread { it: data.Unread { read: MODELS, why: data.Refused { why: "T3 Code isn't running." } } })
+    assert r.says("The models can't be listed: T3 Code isn't running.")
+    let pane = data.RexPane { agent_id: base.TextId { text: "a" }, block_id: base.TextId { text: "b" }, cli: .Codex, model: .Some("deep-2"), session_id: base.TextId { text: "s" }, window_id: base.TextId { text: "w" }, worktree_kind: .None }
+    r.uses("", [], .Some(pane))
+    assert r.says("deep-2") && r.opens("Codex · deep-2") == "no menu" && !r.a.window.reads.contains(MODELS)
+}
+
+test "Settings that open beside a chat have the models that it read, and hear why there are none" {
+    for (why, says) in [("", "T3 Code has no models."), ("T3 Code doesn't answer.", "T3 Code doesn't answer. What is chosen here stays.")] {
+        let r = chatting()
+        r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+        if why == "" { r.came(.Page { it: data.Held { read: MODELS, revision: 2, page: .Named([]) } }) } else { r.came(.Unread { it: data.Unread { read: MODELS, why: data.Refused { why: why.clone() } } }) }
+        r.hear(.Do { it: .Settings })
+        r.hear(.Prefs { what: .Page { id: "t3" } })
+        r.hear(.Prefs { what: .Jump { section: "models" } })
+        assert r.a.window.reads.contains(MODELS) && r.says(says)
+    }
+}
+
+test "a chat and New Session wait for one list of models, and both get it or hear why not" {
+    let models: data.Source = .Models(.T3)
+    let no: Came = .Unread { it: data.Unread { read: MODELS, why: data.Refused { why: "T3 Code isn't running." } } }
+    // How the chat stands when the sheet opens: it has the list, it was refused, or it still waits.
+    for stands in 0..3 {
+        let r = if stands == 0 { chatting() } else { rig() }
+        if stands != 0 { r.page(boards(1)); r.board(1); r.uses("big") }
+        if stands == 1 { r.came(no.clone()) }
+        r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+        r.a.window.making.card = .Some(number(77))
+        r.hear(.Do { it: .NewTask })
+        assert r.a.window.making.is_open() && r.a.window.reads.contains(MODELS) && r.a.window.making.lists.contains(models) == (stands == 2)
+        if stands == 2 {
+            r.came(no.clone())
+            assert !r.a.window.making.lists.contains(models) && r.a.window.chats.models.trouble != "" && r.a.toasts.is_empty()
+        }
+    }
+}

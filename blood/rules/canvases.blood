@@ -1,0 +1,172 @@
+/// The pages coordinators draw on a board, and the pages elsewhere it is linked to. The engine keeps the HTML itself: it
+/// writes that of a `Publish` under the id in the answer, and removes that of a canvas that is gone.
+namespace rules
+
+const PAGE_LIMIT: u64 = 2_000_000
+const UNTITLED: str = "Canvas"
+
+priv fn canvas_command(mut boards: data.Workspace, command: data.CanvasCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let made: Vec<data.Place> = []
+    let notes: Vec<str> = []
+    let next: Vec<data.Command> = []
+    match command {
+        .Publish { board, canvas, html } => {
+            if html.len() > PAGE_LIMIT { fail no("The canvas HTML is over 2 MB. Make it smaller (no embedded images or fonts).") }
+            let b: u64 = board_at(boards, board)?
+            let id: base.TextId<base.of.Canvas> = publish(mut boards, b, canvas, by, now)?
+            // The pile grows with a new one, so that is when to ask.
+            let there: data.Board = boards.boards[b].value.clone()
+            if there.canvases[canvas_at(there, id)?].value.version == 1 { if tidy_note(boards, there, id, by, now)? is .Some(note) { notes.push(note) } }
+            note_handoff(mut boards, board, by, "canvas:${id.text}", html, now.seen.at)
+            made = [.Canvas(id)]
+        }
+        .Favorite { board, canvas, on } => {
+            let b: u64 = board_at(boards, board)?
+            let i: u64 = canvas_at(boards.boards[b].value, canvas)?
+            boards.boards[b].value.canvases[i].value.favorite = flag(on)
+        }
+        .Delete { board, canvas, .. } => {
+            let b: u64 = board_at(boards, board)?
+            let _ = boards.boards[b].value.canvases.try_remove(canvas_at(boards.boards[b].value, canvas)?)
+            if boards.missions.lookup(board.text()) is .Some(list) {
+                for mission in mut list { if mission.value.canvas_id == .Some(canvas.clone()) { mission.value.canvas_id = .None } }
+                boards.missions.insert(board.text(), list)
+            }
+        }
+        .ForMission { mission, canvas } => set_plan(mut boards, mission, canvas, now.seen.at)?
+        .Link { board, canvas, title } => {
+            let b: u64 = board_at(boards, board)?
+            let name: str = (title ?? "").trim()
+            let there: Option<u64> = boards.boards[b].value.linked_canvases.find_index({ old => old.value.id == canvas })
+            if there is .Some(i) {
+                if !name.is_empty() { boards.boards[b].value.linked_canvases[i].value.title = name }
+            } else {
+                boards.boards[b].value.linked_canvases.push(json.keep(data.LinkedCanvas { added_at: now.seen.at, id: canvas.clone(), title: if name.is_empty() { UNTITLED } else { name } }))
+            }
+        }
+        .Unlink { board, canvas } => {
+            let b: u64 = board_at(boards, board)?
+            let linked: Vec<json.Kept<data.LinkedCanvas>> = boards.boards[b].value.linked_canvases.clone()
+            linked.retain({ old => old.value.id != canvas })
+            boards.boards[b].value.linked_canvases = linked
+        }
+        .Draw { board, canvas, path, width, scale, pull, part, theme, caption, alt, in_text, .. } => {
+            let _ = canvas_at(boards.boards[board_at(boards, board)?].value, canvas)?
+            // Whether the file may be written the engine says, which looks at it.
+            if width < 320 || width > 2400 { fail data.Refused { why: "A picture is 320 to 2400 wide." } }
+            if scale < 1 || scale > 3 { fail data.Refused { why: "A picture's scale is 1, 2 or 3." } }
+            next = [.Canvas(.Draw {
+                board, canvas: canvas.clone(), path: path.clone(), width, scale, pull: pull.clone(), part: part.clone(), theme, caption: caption.clone(), alt: alt.clone(), in_text
+                into: draw_places(boards, by)
+            })]
+        }
+    }
+    data.Outcome { answer: data.Answer { made, notes }, next }
+}
+
+/// Where the caller's pictures may go: into its card's own worktree, the repo of its board and `/tmp`. Nowhere for one that is on no
+/// board. The user picks any place.
+priv fn draw_places(boards: data.Workspace, by: data.Caller) -> Vec<str> {
+    let home: base.Id<base.of.Board> = match by { .Captain { board } | .Minion { board } | .MissionMate { board, .. } | .CardAgent { board, .. } => board, _ => return [] }
+    let out: Vec<str> = []
+    for b in boards.boards {
+        if b.value.id == home && b.value.t3 is .Some(at) { out.push(at.value.workspace_root.clone()) }
+        if b.value.id == home && b.value.rex is .Some(at) { out.push(at.value.repo_path.clone()) }
+    }
+    for c in boards.cards {
+        if !(by is .CardAgent { card, .. } && c.value.id == card) || c.value.agent is .None { continue }
+        // Rex can say a folder that is no worktree, and one that holds the repo is none, whatever says so.
+        if c.value.agent is .Some(agent) && agent.value.worktree_path is .Some(tree) && !(agent.value.rex is .Some(pane) && pane.value.worktree_kind == .None)
+            && !out.any({ repo => "$repo/".starts_with("$tree/") }) { out.push(tree.clone()) }
+    }
+    out.push("/tmp")
+    out
+}
+
+/// A page that a board's own coordinator publishes is noted as its handoff. A sketch doesn't take the place of a whole one that the
+/// same session left a moment ago. Who wrote it is who sits there, whatever the page says.
+priv fn note_handoff(mut boards: data.Workspace, board: base.Id<base.of.Board>, by: data.Caller, place: str, html: str, at: base.Moment) {
+    let (on, seat): (base.Id<base.of.Board>, data.Seat) = match by {
+        .Captain { board: own } => (own, .Captain), .Minion { board: own } => (own, .Minion), .MissionMate { board: own, mission } => (own, .MissionMate(mission))
+        _ => { return }
+    }
+    let .Some(writer) = sits(boards, board, seat) else { return }
+    if on != board { return }
+    let new: data.HandoffDigest = data.HandoffDigest { path_or_canvas: place.clone(), session_id: writer.thread_id.clone(), written_at: at }
+    if seat is .MissionMate(id) {
+        let list: Vec<json.Kept<data.Mission>> = boards.missions.lookup(board.text()) ?? { return }
+        for mission in mut list { if mission.value.id == id && replaces(new, mission.value.handoff_digest, html) { put(mut mission.value.handoff_digest, .Some(new.clone())) } }
+        boards.missions.insert(board.text(), list)
+        return
+    }
+    for kept in mut boards.boards {
+        if kept.value.id != board { continue }
+        if seat == .Minion {
+            if replaces(new, kept.value.minion_handoff_digest, html) { put(mut kept.value.minion_handoff_digest, .Some(new.clone())) }
+        } else if replaces(new, kept.value.handoff_digest, html) { put(mut kept.value.handoff_digest, .Some(new.clone())) }
+    }
+}
+
+priv fn replaces(new: data.HandoffDigest, last: Option<json.Kept<data.HandoffDigest>>, html: str) -> bool {
+    let .Some(old) = last else { return true }
+    if old.value.session_id != new.session_id || new.written_at.ms - old.value.written_at.ms > prompts.HANDOFF_AGE { return true }
+    prompts.missing_sections(prompts.page_text(html)).is_empty()
+}
+
+priv fn canvas_at(board: data.Board, id: base.TextId<base.of.Canvas>) -> u64 fails { data.Refused } {
+    for i in 0..board.canvases.len() { if board.canvases[i].value.id == id { return i } }
+    fail gone("canvas")
+}
+
+/// A new canvas, or the next version of the one with that id. A next version keeps what isn't given: a blank title, no
+/// summary, no word on being a favorite. An empty summary takes the old one away. Its queries are always those given.
+priv fn publish(mut boards: data.Workspace, b: u64, asked: data.CanvasDraft, by: data.Caller, now: data.Now) -> base.TextId<base.of.Canvas> fails { data.Refused } {
+    let there: Option<u64> = if asked.id is .Some(id) { boards.boards[b].value.canvases.find_index({ old => old.value.id == id }) } else { .None }
+    let new: json.Kept<data.Canvas> = json.keep(data.Canvas { id: base.canvas_id(fresh<base.of.Message>(now, 0)?.uuid), title: UNTITLED, updated_at: now.seen.at })
+    if there is .Some(i) {
+        new = boards.boards[b].value.canvases[i].clone()
+        new.value.version += 1
+        new.value.updated_at = now.seen.at
+    } else if asked.id is .Some(id) {
+        // Pages are kept by id alone, and macOS takes "a" and "A" for one file, and so "é" and "É". Older ids may have such
+        // letters and stay as they are; a new one may not, as only plain letters are compared here.
+        if !base.names_a_canvas(id.text) || !is_plain(id.text) { fail no("A new canvas's id is letters from a to z, digits and dashes only.") }
+        for board in boards.boards {
+            if board.value.canvases.any({ old => old.value.id.text.eq_ignore_ascii_case(id.text) }) {
+                fail no_for("Another canvas already has that id. Leave the id out to make a new one.", id.text)
+            }
+        }
+        new.value.id = id.clone()
+    }
+    let title: str = (asked.title ?? "").trim()
+    if !title.is_empty() { new.value.title = title }
+    if asked.summary is .Some(text) { new.value.summary = if typed(text) is .Some(line) { .Some(cap(line, 200)) } else { .None } }
+    if asked.favorite is .Some(on) { new.value.favorite = flag(on) }
+    if new.value.mission_id.is_none() { new.value.mission_id = if by is .MissionMate { mission, .. } { .Some(mission) } else { asked.mission } }
+    new.value.queries = Map.new()
+    for (name, query) in asked.queries.entries() { new.value.queries.insert(name.clone(), json.keep(query.clone())) }
+    let id: base.TextId<base.of.Canvas> = new.value.id.clone()
+    if there is .Some(i) { boards.boards[b].value.canvases[i] = new } else { boards.boards[b].value.canvases.push(new) }
+    id
+}
+
+priv fn is_plain(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) >= 128 { return false } }
+    true
+}
+
+/// The canvas a mission shows as its plan. It has to be on the mission's board.
+priv fn set_plan(mut boards: data.Workspace, id: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>>, at: base.Moment) fails { data.Refused } {
+    for b in 0..boards.boards.len() {
+        let key: str = boards.boards[b].value.id.text()
+        let list: Vec<json.Kept<data.Mission>> = boards.missions.lookup(key) ?? { continue }
+        let i: u64 = list.find_index({ mission => mission.value.id == id }) ?? { continue }
+        if canvas is .Some(page) { let _ = canvas_at(boards.boards[b].value, page)? }
+        if list[i].value.canvas_id == canvas { return }
+        list[i].value.canvas_id = canvas.clone()
+        list[i].value.updated_at = at
+        boards.missions.insert(key, list)
+        return
+    }
+    fail gone("mission")
+}

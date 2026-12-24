@@ -1,0 +1,47 @@
+/// Web pages an app shows, such as a canvas, and what they say back. `shell` shows them.
+namespace kit
+
+/// One page an app shows. It draws the slot itself, with `v.surface`, as big as the page should be. A screen lists its own in
+/// `web(s) -> Vec<WebPage>`, none while it isn't on show, and gives their HTML in `web_html(s, slot)`. The app gives a screen its first
+/// slot when it makes it, and no two screens the same ones, as boxes to write in have slots too. The screen counts from there, here and in
+/// `v.surface` alike. A page has the same slot for as long as it shows, or it loads anew.
+@derive(Copy, Eq, Show)
+pub struct WebPage {
+    pub slot: u32
+    /// Another number loads the page again, with the HTML the app has then.
+    pub version: u64
+    /// How many times its own size it is drawn.
+    pub zoom: f32 = 1.0
+    /// Whether the window shows where the page paints nothing. Else that is white, as in a browser.
+    pub clear: bool = false
+}
+
+/// A part of a page: its element, where that is as a CSS selector, and what it says. All of it is the page's text.
+@derive(Eq, Show) pub struct WebPart { pub tag: str, pub at: str, pub words: str }
+
+@derive(Eq, Show)
+pub enum WebEvent {
+    /// The page is there. `height` is its content's in points at a zoom of 1, or the slot's if that is more.
+    Loaded { height: f32 }
+    /// It isn't, or it stopped. Another `WebPage.version` tries again.
+    Failed { why: str }
+    /// It posted this to `webkit.messageHandlers.clawban`. Any script in the page can, so it says nothing about the user
+    /// and answers nothing for them.
+    Said { text: str }
+    /// The user pressed something in the page, and that leads to this `https`, `http` or `clawban` address. Nothing has opened it.
+    Link { url: str }
+    /// The user clicked this part of the page with ⌘ held, to ask about it.
+    Picked(WebPart)
+    /// It tried something a page may not do: an address it wanted to go to, or a message that isn't one.
+    Refused { what: str }
+}
+
+/// What the user presses on the frame of a page that stands in something longer: all of it or less, once more after it failed, its data
+/// anew, the place where it lives, or what is to be set up for its data.
+@derive(Copy, Eq, Show) pub enum WebPress { Flip, Again, Refresh, Open, Settings }
+
+/// A part the user picked on a page, as a line for the box of a chat. `source` says which page.
+pub fn page_quote(source: str, part: WebPart) -> str {
+    let says = if part.words != "" { ": \"${part.words.replace("\n", " ")}\"" } else if part.tag != "" { ": a <${part.tag}>" } else { "" }
+    "> On $source$says${if part.at == "" { "" } else { " (`${part.at.replace("`", "'")}`)" }}"
+}

@@ -1,0 +1,101 @@
+/// How a captain, a minion or a mission's mate starts. They work in the project's own folder, where they write
+/// nothing: their agents have the worktrees.
+namespace crew
+
+const MINION_MARK: str = "[🤖 minion]"
+const CAPTAIN_MARK: str = "[⚓ captain]"
+const MATE_MARK: str = "[⚓ mate]"
+const REVIEW_MARK: str = "[🔍 review]"
+
+priv fn board_of(boards: data.Workspace, id: base.Id<base.of.Board>) -> data.Board fails { data.Refused } {
+    for kept in boards.boards[..] { if kept.value.id == id { return kept.value.clone() } }
+    fail no("That board no longer exists.")
+}
+
+/// The missions of the board that the seat is for: a mate's own, and for the others all that are open.
+priv fn missions_for(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat) -> Vec<data.Mission> {
+    let out: Vec<data.Mission> = []
+    for kept in boards.missions.lookup(board.text()) ?? [] {
+        let is_open: bool = kept.value.phase.is_open()
+        if (if seat is .MissionMate(id) { kept.value.id == id } else { is_open }) { out.push(kept.value.clone()) }
+    }
+    out
+}
+
+/// Who has the seat. A mate that was settled has left it.
+priv fn sitting(board: data.Board, missions: Vec<data.Mission>, seat: data.Seat) -> Option<data.Coordinator> {
+    let held: Option<json.Kept<data.Coordinator>> = match seat {
+        .Captain => board.captain.clone(), .Minion => board.minion.clone(), .MissionMate(_) => if missions.is_empty() { .None } else { missions[0].mate.clone() }
+    }
+    let .Some(one) = held else { return .None }
+    if one.value.settled ?? false { .None } else { .Some(one.value.clone()) }
+}
+
+/// The start of a coordinator, or why there can be none. `prompt` is all it is told: what `BoardRules` or `MissionRules` say, and
+/// after a handover what [[handover]] adds. In Rex the owner's id and token file are left empty for the engine.
+pub fn seat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<base.of.Board>, seat: data.Seat, how: data.Start, prompt: str) -> outside.Launch fails { data.Refused } {
+    let board: data.Board = board_of(boards, id)?
+    let missions: Vec<data.Mission> = missions_for(boards, id, seat)
+    let mission: str = ""
+    if seat is .MissionMate(_) {
+        if missions.is_empty() || !missions[0].phase.is_open() { fail no("That mission is over or no longer exists.") }
+        mission = missions[0].title.clone()
+    }
+    if board.rex.is_none() && board.t3.is_none() { fail no("Link the board to a project or repo in Board Settings first.") }
+    // A board with a repo for Rex has its coordinators there, also when it has a project in T3 Code.
+    if how.runtime is .Some(asked) {
+        if (asked == .Rex) != board.rex.is_some() { fail no("This board's coordinators run in ${if board.rex.is_some() { "Rex" } else { "T3 Code" }}. Choose where in Board Settings. Nothing was started.") }
+    }
+    if board.rex is .Some(at) {
+        let usual: Option<data.RexChoice> = if at.value.models is .Some(by) { role_of<data.RexChoice>(by.value, seat) } else { .None }
+        let defaults: view data.SettingsRexDefaultCli = settings.rex.value.default_cli.value
+        let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: if seat == .Minion { defaults.minion } else { defaults.captain } }
+        let owner: outside.PaneOwner = outside.PaneOwner {
+            agent: base.TextId<base.of.Agent> { text: "" }, token_file: "", board: board.id, board_name: board.name.clone()
+            session: at.value.session_name.clone(), seat: .Seat(seat)
+        }
+        let works_in: outside.Works = .Rex { folder: at.value.repo_path.clone(), cli: choice.cli, args: rex_args(settings, choice.cli), owner }
+        let title: str = if seat is .MissionMate(_) { "mission: $mission" } else { seat.name() }
+        return outside.Launch { title, prompt: prompt.clone(), works_in, model: filled(choice.model), base_branch: "", branch: .None, worktree: .None }
+    }
+    let .Some(at) = board.t3 else { fail no("Link the board to a project or repo in Board Settings first.") }
+    let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else { t3_model(board, settings, seat) }
+    let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
+    let title: str = match seat { .Captain => "$CAPTAIN_MARK: ${board.name}", .Minion => "$MINION_MARK: ${board.name}", .MissionMate(_) => "$MATE_MARK: $mission (${board.name})" }
+    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, options: how.options.clone(), base_branch: "", branch: .None, worktree: .None }
+}
+
+/// A chat beside a pull request, with the captain's model. It is only ever in T3 Code, in the board's project.
+pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<base.of.Board>, with: data.ReviewChat, prompt: str) -> outside.Launch fails { data.Refused } {
+    let board: data.Board = board_of(boards, id)?
+    let .Some(at) = board.t3 else { fail no("Link a T3 Code project in Board Settings first.") }
+    let title: str = match with {
+        .Pull { pull, title } => {
+            let .Some((repo, number)) = data.pull_parts(pull) else { fail no("That isn't a pull request on GitHub.") }
+            "$REVIEW_MARK ${base.noted(title, 60)} (${repo.split("/")[1]}#$number)"
+        }
+        .NewBuddy { emoji, name } => buddy_title(emoji, name)
+        .Buddy(buddy) => {
+            let .Some(review) = board.review else { fail no("This board isn't a review board.") }
+            let .Some(one) = review.value.buddies.find({ b => b.value.id == buddy }) else { fail no("This buddy isn't on the board any more.") }
+            buddy_title(one.value.emoji, one.value.name)
+        }
+    }
+    let model: Option<data.T3Model> = t3_model(board, settings, .Captain)
+    let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
+    outside.Launch { title, prompt: prompt.clone(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name, base_branch: "", branch: .None, worktree: .None }
+}
+priv fn buddy_title(emoji: str, name: str) -> str { "[$emoji $name] review buddy" }
+
+/// A mission's mate has the captain's.
+priv fn role_of<T: std.Clone>(by: data.ByRole<T>, seat: data.Seat) -> Option<T> {
+    let own: Option<json.Kept<T>> = if seat == .Minion { by.minion.clone() } else { by.captain.clone() }
+    if own is .Some(one) { .Some(one.value.clone()) } else { .None }
+}
+
+/// The board's model for the seat, else the settings', else the settings' for all. `.None` leaves it to the project.
+priv fn t3_model(board: data.Board, settings: data.Settings, seat: data.Seat) -> Option<data.T3Model> {
+    if board.models is .Some(by) { if role_of<data.T3Model>(by.value, seat) is .Some(own) { return .Some(own.clone()) } }
+    if role_of<data.T3Model>(settings.t3.value.models.value, seat) is .Some(own) { return .Some(own.clone()) }
+    settings.any_model()
+}

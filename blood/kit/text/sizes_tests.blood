@@ -1,0 +1,20 @@
+namespace kit.text
+
+test "a word is measured once for each font, and a width of nothing isn't kept" {
+    let s = Sizes {}
+    let asked: u64 = 0
+    let body = ui.Font { size_pt: 13.0, face: 0 }
+    let bold = ui.Font { size_pt: 13.0, face: 1 }
+    let cases: [(str, ui.Font, u64); 5] = [("one", body, 1), ("one", body, 1), ("one", bold, 2), ("two", body, 3), ("one", bold, 3)]
+    for c in cases {
+        let w = s.of(c.0, c.1, { text, f => asked += 1; wide(text) + f.size_pt })
+        assert w == 43.0 && asked == c.2
+    }
+    for n in 1..3 {
+        assert s.of("", body, { _, _ => asked += 1; 0.0 }) == 0.0
+        assert asked == 3 + n
+    }
+    // Many words later it still answers right.
+    for i in 0..9000 { assert s.of("$i", body, { text, _ => wide(text) }) == wide("$i") }
+    assert s.count <= MOST
+}

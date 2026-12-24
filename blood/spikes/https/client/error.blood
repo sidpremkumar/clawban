@@ -1,0 +1,66 @@
+namespace https
+
+/// Why there is no answer. Never names the address or anything that was sent.
+@derive(std.Eq, Copy)
+pub enum Error {
+    TimedOut
+    HostNotFound
+    TooLarge
+    TooManyRedirects
+    CertificateExpired
+    CertificateWrongHost
+    CertificateUntrusted
+    Tls
+    Unreachable
+    Lost
+    InvalidRequest
+    Cancelled
+    RedirectRefused
+    /// A WebSocket the server answered with this HTTP status instead.
+    Refused(u32)
+    /// Only in programs that link the test kit.
+    NotAllowedHere
+}
+
+/// `CW_E_*` in `native/https.h`. `number` is the status that comes with a refusal.
+pub fn Error.of_code(code: u32, number: u64) -> Error {
+    match code {
+        1 => .TimedOut,
+        2 => .HostNotFound,
+        3 => .TooLarge,
+        4 => .TooManyRedirects,
+        5 => .CertificateExpired,
+        6 => .CertificateWrongHost,
+        7 => .CertificateUntrusted,
+        8 => .Tls,
+        9 => .Unreachable,
+        11 => .InvalidRequest,
+        12 => .Cancelled,
+        13 => .RedirectRefused,
+        14 => .Refused(number.to_u32()),
+        15 => .NotAllowedHere,
+        _ => .Lost,
+    }
+}
+
+impl std.Show for Error {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .TimedOut => s.push("the server took too long to answer"),
+            .HostNotFound => s.push("the server couldn't be found"),
+            .TooLarge => s.push("the answer is over the limit"),
+            .TooManyRedirects => s.push("too many redirects"),
+            .CertificateExpired => s.push("the server's certificate has expired"),
+            .CertificateWrongHost => s.push("the server's certificate is for another name"),
+            .CertificateUntrusted => s.push("the server's certificate isn't trusted"),
+            .Tls => s.push("the secure connection failed"),
+            .Unreachable => s.push("the server couldn't be reached"),
+            .Lost => s.push("the connection was lost"),
+            .InvalidRequest => s.push("the address can't be requested"),
+            .Cancelled => s.push("cancelled"),
+            .RedirectRefused => s.push("the redirect leads somewhere that isn't allowed"),
+            .Refused(status) => s.push("the server answered HTTP $status"),
+            .NotAllowedHere => s.push("this program may only talk to this machine"),
+        }
+    }
+}

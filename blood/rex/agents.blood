@@ -1,0 +1,335 @@
+/// `outside.Agents` for Rex: starting agents, telling them something, and closing their panes.
+namespace rex
+
+/// Our own folders that it writes to, and the user's home.
+pub struct Places {
+    /// The hook's: [[STATES]].
+    pub states: files.Folder
+    /// Prompts too long for a command. An agent's goes with it, or after a week with [[clear_old]].
+    pub prompts: files.Folder
+    pub logs: files.Folder
+    pub home: str
+}
+
+const PROMPT: str = ".md"
+/// What an agent is told in the place of a prompt that is too long for a command.
+const LONG_PROMPT: str = "Read and execute the task instructions in "
+/// How often, and how long after each other, it looks whether a closed pane is gone.
+const LOOKS: u32 = 8
+const AGAIN: std.time.Duration = std.time.Duration { ns: 50_000_000 }
+/// How long a start waits for others that are opening a pane.
+const TURN_MS: u64 = 20_000
+
+pub layer Rex(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places): outside.Agents
+    needs { outside.Programs, outside.Others, outside.Desktop, std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } { look(state, places.states, secrets, threads)? }
+    /// Rex has no mark for what is new.
+    fn news(since: str) -> outside.AgentNews fails { outside.Failed } { outside.AgentNews { stamp: "", threads: .None } }
+    fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } { start(state, secrets, places, launch)? }
+    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } {
+        let pane = pane_of(state, thread) ?? fail unread(thread)
+        match what {
+            .Send { text, .. } => send(state, secrets, places, pane, text, by_user)?,
+            .Settle(true) => settle(state, secrets, places, pane)?,
+            .LetGo => clean_up(state, secrets, places, pane, "detach"),
+            .Show => show(secrets, pane)?,
+            .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop | .SetModel { .. } | .Settle(false) | .Rename(_) | .Restart => { fail refused("Rex can't do that.") }
+        }
+    }
+    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } {
+        chat(state, secrets, places, pane_of(state, thread) ?? fail unread(thread), most, before)?
+    }
+    fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { outside.Failed } { panes(state, secrets)? }
+    fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } { at_work(secrets)? }
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
+    /// What is typed into a pane, Rex doesn't tell.
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { [.None for _ in threads] }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { [run_of(state, places.states, secrets, t) for t in threads] }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { [filled_of(state, secrets, places, t) for t in threads] }
+}
+
+fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
+
+/// Opens a pane in the folder the engine chose, in the session of its board, and starts the command line in it. The engine made
+/// the worktree, if there is one, and takes it away again when this fails.
+fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, launch: outside.Launch) -> data.Agent
+    needs { outside.Programs, std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } fails { outside.Failed } {
+    let .Rex { folder, cli, args, owner } = launch.works_in else { fail refused("That is no place in Rex.") }
+    let agent = owner.agent.text.clone()
+    let model = (launch.model.clone() ?? "").trim().clone()
+    if !base.is_agent(agent) { fail refused("That isn't the id of an agent in Rex.") }
+    if !folder.starts_with("/") || folder.contains("\0") { fail refused("The folder of an agent in Rex has to be a whole path.") }
+    if !model.is_empty() && !base.is_model(model) { fail outside.Failed { fault: .Refused, why: "That isn't the name of a model.", quoted: model } }
+    let program = outside.Programs.find(cli.word()) ?? fail outside.Failed { fault: .NotReady, why: "${cli.word()} CLI was not found in a trusted directory." }
+    let title = one_line(launch.title, 48)
+    let label = if title.is_empty() { "agent-${agent[29..]}" } else { title }
+    let env: Vec<str> = [
+        "CLAWBAN_AGENT_ID=$agent", "CLAWBAN_BOARD_ID=${owner.board.text()}", "CLAWBAN_ROLE=${role_of(owner.seat)}"
+        "CLAWBAN_RUNTIME=rex", "CLAWBAN_TOKEN_FILE=${owner.token_file}", "PATH=${path_for(places.home)}"
+    ]
+    for entry in env { if entry.ends_with("=") || entry.contains("\0") || entry.contains("\n") || entry.contains("\r") { fail refused("An agent in Rex can't be told that.") } }
+    let prompt = if launch.prompt.len() <= LONGEST_PROMPT { launch.prompt.clone() } else {
+        try {
+            places.prompts.unlinked()?.save("$agent$PROMPT", launch.prompt)?
+            "$LONG_PROMPT${places.prompts.path_of("$agent$PROMPT")?}"
+        } catch { e => fail refused(e.text()) }
+    }
+    take_turn(state)?
+    let place = try open(secrets, session_label(owner), label, folder, env, command(cli, program, model, args, prompt))
+    Shared.with_mutex(state) { mut known => known.opening = false }
+    let (session, window, block) = match place { .Ok(p) => p, .Err(e) => {
+        // Where nobody knows whether the pane is there, its agent may still have to read its prompt.
+        if !(e.fault is .TimedOut | .Unreadable) { let _ = drop_prompt(places, agent) }
+        fail e
+    } }
+    let pane = data.RexPane {
+        agent_id: owner.agent.clone(), block_id: base.TextId<base.of.RexBlock> { text: block }, cli, model: if model.is_empty() { .None } else { .Some(model) }
+        pane_count: .Some(1), session_id: base.TextId<base.of.RexSession> { text: session }, window_id: base.TextId<base.of.RexWindow> { text: window }
+        worktree_kind: launch.worktree,
+    }
+    know(state, pane, folder)
+    let entry = Entry.of("spawn", pane)
+    entry.role = .Some(role_of(owner.seat))
+    entry.board_id = .Some(owner.board.text())
+    if owner.seat is .Card(card) { entry.card_id = .Some(card.text()) }
+    entry.note(state, secrets, places.logs)
+    let now = base.Moment.at(std.sys.Clock.wall())
+    let made = plain(pane, .Running, now)
+    made.started_at = now
+    made.branch = launch.branch.clone()
+    if launch.worktree != .None { made.worktree_path = .Some(folder.clone()) }
+    made
+}
+
+/// As it stands in the pane and in the log. A mission's mate is a mate like a captain, as in the Rust app.
+priv fn role_of(seat: outside.PaneRole) -> str { match seat { .Card(_) => "card", .Seat(.Minion) => "minion", .Seat(_) => "mate" } }
+
+/// Where a pane finds programs. Written out in full, since nothing there would put a home folder for a `~`.
+priv fn path_for(home: str) -> str {
+    let at = bare(home)
+    "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$at/.local/bin:$at/.cargo/bin:$at/.bun/bin"
+}
+
+fn bare(home: str) -> str { if home.ends_with("/") { home[..home.len() - 1].clone() } else { home.clone() } }
+
+/// One start at a time asks which sessions there are and opens its pane, or two would each make the board's session.
+priv fn take_turn(state: Shared<std.sync.Mutex<Known>>) needs { std.sys.Clock } fails { outside.Failed } {
+    let until = std.sys.Clock.now() + TURN_MS * MS
+    while std.sys.Clock.now() < until {
+        let is_mine = Shared.with_mutex(state) { mut known => { let free = !known.opening; known.opening = true; free } }
+        if is_mine { return }
+        std.sys.Clock.sleep(AGAIN)
+    }
+    fail outside.Failed { fault: .Busy { until: .None }, why: "Other agents are just being started in Rex." }
+}
+
+/// The session, window and block of a new pane, in the session `label` names. That one is made when it isn't there, which also
+/// starts Rex.
+priv fn open(secrets: Shared<std.sync.Mutex<keys.Redactor>>, label: str, window: str, folder: str, env: Vec<str>, command: Vec<str>) -> (str, str, str)
+    needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let there: Option<str> = .None
+    try {
+        for (id, name) in sessions(read_rex(secrets, ["ls", "--json"], std.sys.Clock.now() + LOOK_MS * MS)?, false)? { if name == label && there.is_none() { there = .Some(id.clone()) } }
+    } catch { e => if !(e.fault is .Unreachable | .NotFound) { fail e } }
+    let args: Vec<str> = if there is .Some(id) {
+        ["--autostart=true", "window", "new", window.clone(), "-s", id.clone(), "-c", folder.clone(), "--shell=none", "--focus=false"]
+    } else {
+        ["--autostart=true", "new", label.clone(), "--window", window.clone(), "--cwd", folder.clone(), "--shell=none"]
+    }
+    for entry in env {
+        args.push("--env")
+        args.push(entry.clone())
+    }
+    args.push("--json")
+    args.push("--")
+    for part in command { args.push(part.clone()) }
+    opened(change_rex(secrets, args, "", "opened the pane")?, there)?
+}
+
+/// Submits a message to the command line in a pane: on its input, never as an argument, and only when the command line still runs
+/// there, so that nothing is ever typed into a shell. What the user didn't type waits until the agent asks nothing.
+fn send(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, text: str, by_user: bool)
+    needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
+    let message = base.printable(text).trim().clone()
+    if message.is_empty() { fail refused("There is nothing to send.") }
+    let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
+    if !by_user { asks_nothing(places, secrets, pane)? }
+    let program = program_of(secrets, session, block, std.sys.Clock.now() + LOOK_MS * MS)?
+    if program.exit is .Some(code) { fail refused("The agent's program has ended (status $code).") }
+    if !program.is(pane.cli) { fail outside.Failed { fault: .Refused, why: "${pane.cli.word()} doesn't run in that pane now, so Clawban typed nothing into it.", quoted: program.name.clone() } }
+    // Rex took its time to say that, and the agent may wait for a yes by now.
+    if !by_user { asks_nothing(places, secrets, pane)? }
+    let _ = change_rex(secrets, ["--autostart=false", "send", "--submit", "-s", session, "-b", block], "$message\n", "passed the message on")?
+    let entry = Entry.of("send", pane)
+    entry.reason = .Some(if by_user { "interactive" } else { "automated" })
+    entry.note(state, secrets, places.logs)
+}
+
+/// Refuses while a message could pass for an answer or a yes: only the user gives those. Goes by what the hook says at this moment.
+priv fn asks_nothing(places: Places, secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) needs { std.sys.Fs, files.Notes } fails { outside.Failed } {
+    let why = match said(places.states, secrets, pane.agent_id.text, pane.block_id.text).map({ move s => s.state }) {
+        .None => "hasn't said how it is doing",
+        .Some(.Waiting) => "waits for the user in Rex",
+        .Some(.Failed) => "has failed",
+        .Some(.Running) => if pane.cli == .Agy { "has to finish first" } else { "" },
+        .Some(.Completed) => "",
+    }
+    if !why.is_empty() { fail outside.Failed { fault: .Busy { until: .None }, why: "The agent $why, so Clawban sent it nothing by itself." } }
+}
+
+/// Closes the pane, and comes back once it is gone. `Unreachable` says that Rex doesn't run: nothing was closed, and nobody knows
+/// whether the program is still there. Nothing happens when there are other panes in its window: they would lose their place, and
+/// may be the user's.
+fn settle(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane)
+    needs { outside.Programs, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
+    let count = beside(secrets, pane)?
+    if count > 1 { fail refused("Rex window has $count panes; close the extra panes in Rex or detach this card.") }
+    if count == 1 {
+        let trouble = outside.Failed { fault: .TimedOut, why: "Rex closes the pane, but it isn't gone yet. Try again in a moment." }
+        let _ = change_rex(secrets, ["--autostart=false", "block", "close", "-s", pane.session_id.text.clone(), pane.block_id.text.clone()], "", "closed the pane") catch {
+            // It may be gone all the same, which the looks tell.
+            e => if e.fault is .NotFound | .Unreachable { trouble.why = e.why.clone(); trouble.quoted = e.quoted.clone(); "" } else { fail e }
+        }
+        let looks: u32 = 0
+        while beside(secrets, pane)? > 0 {
+            looks += 1
+            if looks == LOOKS { fail trouble }
+            std.sys.Clock.sleep(AGAIN)
+        }
+    }
+    clean_up(state, secrets, places, pane, "settle")
+}
+
+/// How many panes there are in the window of this one, with it; 0 when Rex says that it is gone. `Unreachable` only when Rex doesn't
+/// run, which is so when it doesn't even list its sessions.
+priv fn beside(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane) -> u64 needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let until = std.sys.Clock.now() + LOOK_MS * MS
+    let windows = inspect(secrets, pane.session_id.text, true, until) catch { e => {
+        if e.fault != .Unreachable { fail e }
+        if (try read_rex(secrets, ["ls", "--json"], until)) is .Err(why) && why.fault == .Unreachable {
+            fail outside.Failed { fault: .Unreachable, why: "Rex isn't running, so nobody knows whether the agent's program has gone. Try again once it runs.", quoted: e.quoted.clone() }
+        }
+        fail outside.Failed { fault: .Unreadable, why: e.why.clone(), quoted: e.quoted.clone() }
+    } }
+    for window in windows { if window.has(pane.block_id.text) { return window.blocks.len() } }
+    0
+}
+
+priv fn drop_prompt(places: Places, agent: str) -> bool needs { std.sys.Fs } {
+    try { places.prompts.unlinked()?.remove("$agent$PROMPT")?; true } catch { files.Failed { .. } => false }
+}
+
+/// Forgets the pane, with the files that were kept about it. What can't be deleted goes after a week.
+priv fn clean_up(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, event: str)
+    needs { std.sys.Clock, std.sys.Fs, files.Notes } {
+    let _ = base.is_agent(pane.agent_id.text) && drop_prompt(places, pane.agent_id.text)
+    let _ = try { forget(state, places.states, pane)?; true } catch { files.Failed { .. } => false }
+    Entry.of(event, pane).note(state, secrets, places.logs)
+}
+
+/// Brings the pane to the front in Rex.
+fn show(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane)
+    needs { outside.Programs, outside.Desktop, std.sys.Clock } fails { outside.Failed } {
+    let (session, block) = (pane.session_id.text.clone(), pane.block_id.text.clone())
+    if !is_session(session) || !base.is_block(block) { fail refused("That isn't a pane in Rex.") }
+    let trouble: Option<outside.Failed> = .None
+    let app = client(read_rex(secrets, ["client", "ls", "--json"], std.sys.Clock.now() + LOOK_MS * MS) ?? "")
+    if app is .Some(id) {
+        let _ = change_rex(secrets, ["--autostart=false", "-C", id, "do", "session.select", "session_id=$session"], "", "switched to the session") catch {
+            e => {
+                trouble = .Some(if e.fault == .DryRun { e } else { outside.Failed { fault: .NotReady, why: NO_REMOTE, quoted: e.quoted.clone() } })
+                ""
+            }
+        }
+    }
+    // It takes the block by position; with `-b` it fails.
+    let _ = change_rex(secrets, ["--autostart=false", "block", "focus", "-s", session, block], "", "switched to the pane") catch {
+        e => { if trouble.is_none() { trouble = .Some(e) }; "" }
+    }
+    let is_here = outside.Desktop.grant(.Show { what: "", app: .Some(data.REX_BUNDLE) })?
+    if trouble is .Some(e) { fail e }
+    if !is_here { fail outside.Failed { fault: .NotReady, why: "Rex.app isn't on this Mac, so there is nothing to show its pane in." } }
+}
+
+/// Rex.app in what `rex client ls` prints, if it is there and connected.
+priv fn client(answer: str) -> Option<str> {
+    for one in json.objects_in(json.object_of(answer)?, "clients")? {
+        let kind: Option<str> = if json.object_in(one, "info") is .Some(info) { json.text_in(info, "kind") } else { .None }
+        if kind == .Some("app") && json.text_in(one, "connection_state") == .Some("connected") {
+            if id_in(one, "client_id", { id => base.has_form(id, "client:") }) is .Some(id) { return .Some(id) }
+        }
+    }
+    .None
+}
+
+/// Every pane in Rex, in the order of the names the user sees. Rex isn't started for it. A session that doesn't answer is left out, as
+/// in the Rust app; it fails when that leaves nothing.
+fn panes(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<data.Thread>
+    needs { outside.Programs, std.sys.Clock, std.sys.Random } fails { outside.Failed } {
+    let until = std.sys.Clock.now() + LOOK_MS * MS
+    let all: Vec<(str, str, str, data.Thread)> = []
+    let trouble: Option<outside.Failed> = .None
+    for (session, session_name) in sessions(read_rex(secrets, ["ls", "--json"], until)?, false)? {
+        let hangs = false
+        let windows = inspect(secrets, session, false, until) catch { e => {
+            trouble = .Some(e)
+            continue
+        } }
+        for window in windows {
+            for block in window.blocks {
+                let program = if hangs { Program {} } else { program_of(secrets, session, block.id, until) catch { e => { hangs = e.fault == .TimedOut; Program {} } } }
+                let id = base.TextId<base.of.RexBlock> { text: block.id.clone() }
+                let known = pane_of(state, thread_of(id))
+                let pane = known ?? data.RexPane {
+                    agent_id: base.agent_id(std.Uuid.v4() catch { _ => fail refused("This Mac gave no random numbers.") }), block_id: id, cli: guess(program, block, window.label), worktree_kind: .None
+                    session_id: base.TextId<base.of.RexSession> { text: session.clone() }, window_id: base.TextId<base.of.RexWindow> { text: window.id.clone() }
+                }
+                pane.pane_count = .Some(window.blocks.len().to_u32())
+                // So that it keeps its id until it is put on a card. Which folder it belongs to only the engine says.
+                Shared.with_mutex(state) { mut known => known.panes.insert(thread_of(pane.block_id).text.clone(), pane.clone()) }
+                let status: data.AgentStatus = if program.exit is .Some(code) { if code == 0 { .Completed } else { .Failed } } else if program.name.is_empty() { .Unknown } else { .Running }
+                let title = title_of(block, window, program.folder, session_name)
+                all.push((session_name.clone(), window.label.clone(), block.id.clone(), data.Thread {
+                    folder: if program.folder.is_empty() { .None } else { .Some(program.folder.clone()) }, id: thread_of(pane.block_id), pane: .Some(pane), runtime: .Rex, status, title
+                }))
+            }
+        }
+    }
+    if trouble is .Some(e) { if all.is_empty() { fail e } }
+    all.sort_by_key({ one => (one.0.clone(), one.1.clone(), one.2.clone()) })
+    [thread.clone() for (_, _, _, thread) in all]
+}
+
+/// Every pane whose program goes on, whatever it is: a plain shell too. One session, window or pane that can't be read makes all of it fail,
+/// also one that closed since Rex listed it: the next look is without it.
+fn at_work(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<outside.AtWork> needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let until = std.sys.Clock.now() + LOOK_MS * MS
+    let out: Vec<outside.AtWork> = []
+    let listed = read_rex(secrets, ["ls", "--json"], until) catch { e => fail if e.fault == .Unreachable { outside.Failed { fault: .Unreachable, why: "Rex doesn't answer. Open Rex.app.", quoted: e.quoted.clone() } } else { e } }
+    for (session, name) in sessions(listed, true)? {
+        for window in windows(read_rex(secrets, ["session", "inspect", session.clone(), "--json"], until)?, true)? {
+            for block in window.blocks {
+                let program = program_of(secrets, session, block.id, until)?
+                if program.exit.is_none() { out.push(outside.AtWork { folder: program.folder.clone(), title: title_of(block, window, program.folder, name) }) }
+            }
+        }
+    }
+    out
+}
+
+/// The command line that the names around a pane tell of, else Claude Code.
+priv fn guess(program: Program, block: Block, window: str) -> data.RexCli {
+    let hints = std.text.lower("${program.name} ${program.argv0} ${program.path} ${block.creator} ${block.label} $window")
+    if hints.contains("codex") { .Codex } else if hints.contains("agy") || hints.contains("antigravity") { .Agy } else { .Claude }
+}
+
+priv fn says(label: str) -> bool { !label.is_empty() && !(std.text.lower(label) is "shell" | "terminal" | "zsh" | "bash") }
+
+/// Its own label, else its window's or its folder's name, whichever first says something.
+fn title_of(block: Block, window: Window, folder: str, session: str) -> str {
+    let (label, beside) = (block.label.trim().clone(), window.label.trim().clone())
+    let lower = std.text.lower(beside)
+    if says(label) { label }
+    else if says(beside) && !lower.starts_with("window:") && !lower.starts_with("window ") { beside }
+    else if !last_part(folder).is_empty() { last_part(folder) } else { session.clone() }
+}

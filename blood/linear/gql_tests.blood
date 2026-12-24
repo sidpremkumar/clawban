@@ -1,0 +1,286 @@
+/// Linear's GraphQL API, against a made-up server.
+namespace linear
+
+const TEAM: outside.IssueQuery = .Of { team: "t", project: .None }
+
+/// How a question went: the names it got, or what went wrong.
+priv fn teams() -> str needs { outside.Linear } { told_names(try outside.Linear.names(.LinearTeams)) }
+priv fn told_names(got: Result<Vec<data.Named>, outside.Failed>) -> str {
+    match got {
+        .Ok(found) => std.text.join(["${n.name}/${n.more}/${n.color ?? "-"}" for n in found], " ")
+        .Err(why) => told_failure(why)
+    }
+}
+priv fn told_failure(why: outside.Failed) -> str {
+    let kind: str = match why.fault {
+        .NotReady => "NotReady", .NotFound => "NotFound", .Refused => "Refused", .DryRun => "DryRun", .Busy { until } => if until.is_some() { "BusyUntil" } else { "Busy" }
+        .TimedOut => "TimedOut", .TurnGoesOn => "TurnGoesOn", .Unreachable => "Unreachable", .Unreadable => "Unreadable"
+    }
+    "$kind: ${why.why}${if why.quoted.is_empty() { "" } else { " | ${why.quoted}" }}"
+}
+priv fn an_id(id: str) -> Option<base.TextId<base.of.LinearIssue>> { .Some(issue_id(id)) }
+priv fn set(state: Shared<std.sync.Mutex<Server>>, status: u32, body: str) { Shared.with_mutex(state) { mut s => s.answers_with(status, body) } }
+priv fn last(state: Shared<std.sync.Mutex<Server>>) -> str { Shared.with_mutex(state) { mut s => s.said.pop() ?? "" } }
+
+test "the key goes bare, only in its header; without one nothing is asked" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        set(state, 200, r#"{"data":{"teams":{"nodes":[{"id":"2","key":"OPS","name":"Ops"},{"id":"1","key":"ENG","name":"Eng"}]}}}"#)
+        assert teams() == "Eng/ENG/- Ops/OPS/-"
+        let (keys, urls, bodies): (Vec<str>, Vec<str>, Vec<str>) = Shared.with_mutex(state) { mut s => (s.keys.clone(), s.urls.clone(), s.bodies.clone()) }
+        assert keys == ["lin_api_ok"] && urls == ["POST https://api.linear.app/graphql"] && !bodies[0].contains("lin_api")
+        for none in ["", "  "] {
+            Shared.with_mutex(state) { mut s => s.secrets.insert("linear-api-key", none.clone()) }
+            assert teams().starts_with("NotReady: Linear isn't connected.")
+        }
+        assert Shared.with_mutex(state) { mut s => s.keys.len() } == 1
+        Shared.with_mutex(state) { mut s => s.secrets.insert("linear-api-key", "k") }
+        set(state, 200, r#"{"data":{"viewer":{"name":"Ada"}}}"#)
+        assert outside.Linear.who()? == "Ada"
+    } }
+}
+
+test "what goes wrong is told apart, and only Linear's own no is a refusal" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        let auth: str = r#"{"errors":[{"message":"Authentication required","extensions":{"code":"AUTHENTICATION_ERROR"}}]}"#
+        let no: str = r#"{"errors":[{"message":"Argument Validation Error","extensions":{"code":"INPUT_ERROR","userPresentableMessage":"A duplicate needs the issue it duplicates."}},{"message":"And more."}]}"#
+        for (status, body, wanted) in [
+            (400u32, auth, "NotReady: Linear rejected the API key."), (401, "", "NotReady: Linear rejected the API key.")
+            (400, r#"{"errors":[{"message":"x","extensions":{"code":"RATELIMITED"}}]}"#, "Busy: Linear is getting too many requests from you. Try again later.")
+            (200, no, "Refused: Linear said no. | A duplicate needs the issue it duplicates.; And more.")
+            (200, "{\"errors\":[{\"message\":\"${"a ".repeat(142)}AKIA${"IOSFODNN7EXAMPLE"}\",\"extensions\":{\"code\":\"INPUT_ERROR\"}}]}", "Refused: Linear said no. | ${"a ".repeat(142)}[REDACTED]")
+            (503, "<html>", "Unreachable: Linear returned HTTP 503."), (404, "<html>", "Unreachable: Linear returned HTTP 404.")
+            (200, r#"{"errors":[{"message":"x","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}"#, "Unreachable: Linear returned HTTP 200.")
+            (200, "<html>", "Unreadable: Linear's answer couldn't be read."), (200, r#"{"data":{"teams":null}}"#, "Unreadable: Linear's answer couldn't be read.")
+            (200, r#"{"data":{"teams":{"nodes":[{"id":"1","name":"cut o"#, "Unreadable: Linear's answer couldn't be read.")
+        ] {
+            set(state, status, body)
+            assert teams() == wanted
+            // Nothing is tried again by itself.
+            assert Shared.with_mutex(state) { mut s => s.said.len() } == 1
+        }
+        // Done, with a complaint beside it: a refusal would undo what the user changed.
+        for (done, wanted) in [("true", "Unreadable"), ("false", "Refused")] {
+            set(state, 200, "{\"data\":{\"done\":{\"success\":$done}},\"errors\":[{\"message\":\"x\"}]}")
+            assert told_failure((try outside.Linear.archive(issue_id("i"))).error()?).starts_with(wanted)
+        }
+        // The time it names, in the two ways it does. Nonsense is no more than a day.
+        let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+        set(state, 429, "")
+        for (header, value, after) in [
+            ("retry-after", "30", 30_000i64), ("retry-after", "999999999999999999", 86_400_000), ("x-ratelimit-requests-reset", "${now.ms + 300_000}", 300_000)
+            ("x-ratelimit-requests-reset", "9223372036854775807", 86_400_000)
+        ] {
+            Shared.with_mutex(state) { mut s =>
+                s.headers = Map.new()
+                s.headers.insert(header.clone(), value.clone())
+            }
+            let why: outside.Failed = (try outside.Linear.names(.LinearTeams)).error()?
+            assert why.fault == .Busy { until: .Some(base.Moment { ms: now.ms + after }) }
+        }
+        // Whatever stops the Mac from sending it isn't Linear's word, so it undoes nothing.
+        for (fault, wanted) in [(outside.Fault.Refused, "Unreachable"), (.NotFound, "Unreachable"), (.Unreachable, "Unreachable"), (.TimedOut, "TimedOut"), (.DryRun, "DryRun")] {
+            Shared.with_mutex(state) { mut s => s.fault = .Some(failed(fault, "The certificate is wrong.")) }
+            assert teams().starts_with("$wanted: ")
+        }
+        Shared.with_mutex(state) { mut s => s.fault = .Some(failed(.TimedOut, "")) }
+        assert told_failure((try outside.Linear.archive(issue_id("i"))).err() ?? unreadable()) == "TimedOut: No answer came from Linear, so nobody knows whether it was done."
+        // Something in front of Linear may answer for it once the change is there.
+        Shared.with_mutex(state) { mut s => s.fault = .None }
+        for (status, body) in [(503u32, ""), (200, r#"{"errors":[{"message":"x","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}"#)] {
+            set(state, status, body)
+            assert told_failure((try outside.Linear.archive(issue_id("i"))).err() ?? unreadable()) == "TimedOut: Linear returned HTTP $status, so nobody knows whether it was done."
+        }
+    } }
+}
+
+test "issues are read page by page, all of them or none" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        let full: str = issue_json("1", r#","createdAt":"2026-11-30T10:00:00Z","dueDate":"2026-12-25","sortOrder":1,"archivedAt":null,"project":{"id":"p"},"projectMilestone":{"id":"ms-1"},"labels":{"nodes":[{"name":"bug"}]},"parent":null,"assignee":{"name":"Ada","isMe":true,"avatarUrl":null}"#)
+        let small: str = issue_json("2", r#","priority":9,"dueDate":"2026-02-30","projectMilestone":null,"parent":{"identifier":"ENG-1"},"assignee":{"name":""},"archivedAt":"2026-12-01T10:00:00Z""#).replace("\"priority\":2,", "")
+        Shared.with_mutex(state) { mut s => s.answers = [(200, page_json(full, "next")), (200, page_json(small, ""))] }
+        let found: Vec<data.Issue> = outside.Linear.issues(.Of { team: "t", project: .Some("p\"") })?
+        assert found.len() == 2
+        let (a, b): (data.Issue, data.Issue) = (found[0].clone(), found[1].clone())
+        assert a.link.identifier == "ENG-1" && a.priority == 2 && a.description == "" && a.link.remote_updated_at == base.Moment.parse("2026-12-01T10:00:00Z") && a.created_at == base.Moment.parse("2026-11-30T10:00:00Z")
+        assert a.due == .Some("2026-12-25") && a.labels == ["bug"] && a.link.milestone_id == .Some(base.TextId<base.of.LinearMilestone> { text: "ms-1" }) && a.sort_order == .Some(json.Order { value: 1.0 })
+        assert a.assignee == .Some(data.Assignee { is_you: true, name: "Ada" }) && a.parent.is_none() && !a.archived && a.team.text == "t" && a.state.text == "s"
+        assert b.priority == 0 && b.due.is_none() && b.parent == .Some("ENG-1") && b.assignee.is_none() && b.link.milestone_id.is_none() && b.milestone_known && b.archived
+        assert Shared.with_mutex(state) { mut s => s.said.clone() } == [
+            r#"{"filter":{"team":{"id":{"eq":"t"}},"project":{"id":{"eq":"p\""}}},"after":null}"#, r#"{"filter":{"team":{"id":{"eq":"t"}},"project":{"id":{"eq":"p\""}}},"after":"next"}"#
+        ]
+        // A later page that fails, an end that isn't told and a list without end: never a part of it.
+        for (second, asked, wanted) in [("<html>", 2u64, "Unreadable"), (page_json("", "").replace("false", "true").replace("\"\"", "null"), 2, "Unreadable"), (page_json(full, "next"), 60, "Refused")] {
+            Shared.with_mutex(state) { mut s =>
+                s.said = []
+                s.answers = [(200, page_json(full, "next")), (200, second.clone())]
+            }
+            assert told_failure((try outside.Linear.issues(TEAM)).error()?).starts_with(wanted) && Shared.with_mutex(state) { mut s => s.said.len() } == asked
+        }
+        // One field short of an issue, and a board that isn't there.
+        for body in [page_json(small.replace("\"state\":{\"id\":\"s\"},", ""), ""), r#"{"data":{"issues":null}}"#, r#"{"data":null}"#] {
+            set(state, 200, body)
+            assert (try outside.Linear.issues(TEAM)).error()?.fault == .Unreadable
+        }
+    } }
+}
+
+test "one issue, a search, and what is due" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        set(state, 200, "{\"data\":{\"issue\":${issue_json("42", r#","comments":{"nodes":[{"body":"Sow","createdAt":"2026-12-01T10:00:00Z","user":{"name":"Ana"}},{"body":"LONG","user":null}],"pageInfo":{"hasNextPage":false,"endCursor":null}}"#).replace("LONG", "é".repeat(20_000))}}}")
+        let one: data.Issue = outside.Linear.issues(.One("ENG-42"))?[0].clone()
+        assert one.comments[0] == data.IssueComment { at: base.Moment.parse("2026-12-01T10:00:00Z"), by: .Some("Ana"), text: "Sow" } && one.comments[1].by.is_none()
+        assert one.comments[1].text == comment_text("é".repeat(20_000)) && one.comments[1].text.ends_with("é\n\n[Clawban cut this comment here. The rest is in Linear.]")
+        // Wherever the end falls in a letter of two bytes, no half of it stays; what just fits is left as it is.
+        for start in ["", "x"] {
+            let said: str = comment_text("$start${"é".repeat(10_000)}x")
+            assert said.len() <= 20_000 && said.len() >= 19_999 && said.starts_with("${start}é") && said.ends_with("é$CUT")
+        }
+        assert comment_text("é".repeat(10_000)) == "é".repeat(10_000)
+        assert !one.more_comments && Shared.with_mutex(state) { mut s => s.bodies[0].contains("pageInfo { hasNextPage") }
+        assert one.link.issue_id.text == "42" && last(state) == r#"{"id":"ENG-42"}"#
+        set(state, 200, "{\"data\":{\"issue\":${issue_json("42", r#","comments":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"c"}}"#)}}}")
+        assert outside.Linear.issues(.One("ENG-42"))?[0].more_comments
+        set(state, 200, r#"{"data":{"issue":null}}"#)
+        assert told_failure((try outside.Linear.issues(.One("ENG-9"))).error()?) == "NotFound: Linear has no issue ENG-9."
+        set(state, 200, "{\"data\":{\"searchIssues\":{\"nodes\":[${issue_json("7", "")}]}}}")
+        assert outside.Linear.issues(.Words("sow \"beans\""))?.len() == 1 && last(state) == r#"{"term":"sow \"beans\"","first":25}"#
+        set(state, 200, page_json("", ""))
+        for (overdue, word) in [(false, "eq"), (true, "lte")] {
+            assert outside.Linear.issues(.Due { day: "2026-12-25", overdue })?.is_empty()
+            assert last(state) == "{\"filter\":{\"assignee\":{\"isMe\":{\"eq\":true}},\"dueDate\":{\"$word\":\"2026-12-25\"},\"state\":{\"type\":{\"nin\":[\"completed\",\"canceled\"]}}},\"after\":null}"
+        }
+    } }
+}
+
+test "states come in Linear's order, and projects and milestones with what they say" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        set(state, 200, r##"{"data":{"team":{"states":{"nodes":[{"id":"b","name":"Done","type":"completed","position":2,"color":"#5e6ad2"},{"id":"a","name":"Todo","type":"unstarted","position":1.5,"color":"none"},{"id":"c","name":"Later","type":"brand-new","position":3,"color":null}]}}}}"##)
+        assert told_names(try outside.Linear.names(.LinearStates { team: "t" })) == "Todo/unstarted/- Done/completed/#5E6AD2 Later/brand-new/-"
+        set(state, 200, r#"{"data":{"team":{"projects":{"nodes":[{"id":"p","name":"Beds","state":"started"}]}}}}"#)
+        assert told_names(try outside.Linear.names(.LinearProjects { team: .Some("t") })) == "Beds/started/-" && last(state) == r#"{"id":"t"}"#
+        set(state, 200, r#"{"data":{"projects":{"nodes":[{"id":"p","name":"Beds","url":"https://example.com/p","teams":{"nodes":[{"id":"t","key":"HRB","name":"Harbour"},{"id":"u","key":"PIE","name":"Pier"}]}}],"pageInfo":{"hasNextPage":false}}}}"#)
+        let mine: Vec<data.Named> = outside.Linear.names(.LinearProjects { team: .None })?
+        assert mine.len() == 1 && mine[0].more == "HRB" && mine[0].teams == ["t", "u"]
+        assert last(state) == r#"{"filter":{"or":[{"members":{"some":{"isMe":{"eq":true}}}},{"lead":{"isMe":{"eq":true}}}],"completedAt":{"null":true},"canceledAt":{"null":true}},"after":null}"#
+        set(state, 200, r#"{"data":{"project":{"url":"https://example.com/p","projectMilestones":{"nodes":[{"id":"ms-1","name":"Alpha","description":"first"},{"id":"ms-2","name":"Beta","description":null}],"pageInfo":{"hasNextPage":false}}}}}"#)
+        let found: Vec<data.Named> = outside.Linear.names(.LinearMilestones { project: "p" })?
+        assert found[0] == data.Named { id: "ms-1", more: "first", name: "Alpha", url: .Some("https://example.com/p") } && found[1].more == "" && found.len() == 2
+        // It goes on where the page before ended, and a part of them is no list: the rest would count as deleted.
+        set(state, 200, r#"{"data":{"project":{"projectMilestones":{"nodes":[{"id":"ms-1","name":"Alpha"}],"pageInfo":{"hasNextPage":true,"endCursor":"c"}}}}}"#)
+        assert told_names(try outside.Linear.names(.LinearMilestones { project: "p" })).starts_with("Refused: The project has more milestones") && last(state) == r#"{"id":"p","after":"c"}"#
+        assert (try outside.Linear.names(.Repos)).error()?.fault == .Refused
+    } }
+}
+
+test "a change says only what changes, and empty takes a thing away" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        set(state, 200, r#"{"data":{"done":{"success":true,"issue":{"id":"i1","identifier":"ENG-1","url":"u","updatedAt":"2026-12-05T10:00:00Z","title":"x","description":null}}}}"#)
+        let none: Option<base.TextId<base.of.LinearMilestone>> = .Some(base.TextId<base.of.LinearMilestone> { text: "" })
+        let ms: Option<base.TextId<base.of.LinearMilestone>> = .Some(base.TextId<base.of.LinearMilestone> { text: "ms-1" })
+        let no_project: Option<base.TextId<base.of.LinearProject>> = .Some(base.TextId<base.of.LinearProject> { text: "" })
+        for (change, wanted) in [
+            (data.IssueChange { title: .Some("t"), milestone: ms.clone() }, r#"{"title":"t","projectMilestoneId":"ms-1"}"#), (data.IssueChange { milestone: none.clone() }, r#"{"projectMilestoneId":null}"#)
+            (data.IssueChange {}, "{}"), (data.IssueChange { due: .Some(""), project: no_project.clone(), description: .Some("") }, r#"{"description":"","dueDate":null,"projectId":null}"#)
+        ] {
+            let _ = outside.Linear.save(an_id("i1"), change)?
+            assert last(state) == "{\"id\":\"i1\",\"input\":$wanted}"
+        }
+        let new: data.IssueChange = data.IssueChange {
+            id: an_id("0-1"), description: .Some(""), due: .Some(""), milestone: none.clone(), priority: .Some(0), project: no_project.clone(), team: .Some(base.TextId<base.of.LinearTeam> { text: "t" }), title: .Some("x")
+        }
+        let saved: data.SavedIssue = outside.Linear.save(.None, new)?
+        assert last(state) == r#"{"input":{"id":"0-1","teamId":"t","title":"x","priority":0}}"#
+        assert saved.link.identifier == "ENG-1" && saved.link.remote_updated_at == base.Moment.parse("2026-12-05T10:00:00Z") && saved.title == .Some("x") && saved.text == .Some("")
+        new.milestone = ms.clone()
+        let _ = outside.Linear.save(.None, new)?
+        assert last(state).contains(r#""projectMilestoneId":"ms-1""#)
+
+        set(state, 200, r#"{"data":{"done":{"success":true,"projectMilestone":{"id":"ms-new","name":"Gamma"},"project":{"id":"p-new","name":"Beds","url":"u"}}}}"#)
+        assert outside.Linear.save_milestone("p", .None, "Gamma", "")? == data.Named { id: "ms-new", name: "Gamma" } && last(state) == r#"{"input":{"projectId":"p","name":"Gamma"}}"#
+        let _ = outside.Linear.save_milestone("p", .Some("ms-1"), "Alpha 2", "x")?
+        assert last(state) == r#"{"id":"ms-1","input":{"name":"Alpha 2","description":"x"}}"#
+        assert outside.Linear.new_project("Beds", .Some("Six"), ["t", "u"])?.id == "p-new" && last(state) == r#"{"input":{"name":"Beds","teamIds":["t","u"],"description":"Six"}}"#
+
+        // It says it did nothing.
+        set(state, 200, r#"{"data":{"done":{"success":false}}}"#)
+        assert told_failure((try outside.Linear.archive(issue_id("i1"))).error()?) == "Refused: Linear did not archive the issue." && last(state) == r#"{"id":"i1"}"#
+    } }
+}
+
+test "a new issue whose id is taken was made by an earlier try, and isn't made again" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        let taken: (u32, str) = (400, r#"{"errors":[{"message":"The id is taken."}]}"#)
+        let new: data.IssueChange = data.IssueChange { id: an_id("9"), title: .Some("First") }
+        for (second, wanted) in [
+            ((200u32, "{\"data\":{\"issue\":${issue_json("9", "")}}}"), "ENG-9"), ((200, r#"{"data":{"issue":null}}"#), "Refused: Linear said no. | The id is taken.")
+            // Whether it is there can't be told, so the card isn't touched.
+            ((503, ""), "TimedOut: Linear returned HTTP 503.")
+        ] {
+            Shared.with_mutex(state) { mut s =>
+                s.answers = [taken.clone(), second.clone()]
+                s.reads = []
+            }
+            let told: str = match (try outside.Linear.save(.None, new)) {
+                .Ok(saved) => saved.link.identifier.clone()
+                .Err(why) => told_failure(why)
+            }
+            assert told == wanted && Shared.with_mutex(state) { mut s => s.reads.clone() } == [false, true]
+        }
+    } }
+}
+
+test "a dry run reads Linear and changes nothing there" {
+    let state: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move state)
+    provide { outside.FakeSystem(state), std.sys.Clock.Test } { provide { outside.DryRun(.Dry) } { provide { Live } {
+        Shared.with_mutex(state) { mut s => s.secrets.insert("linear-api-key", "k") }
+        let change: data.IssueChange = data.IssueChange { title: .Some("x") }
+        let whys: Vec<outside.Failed> = [
+            (try outside.Linear.save(.None, change)).error()?, (try outside.Linear.save(an_id("i"), change)).error()?, (try outside.Linear.archive(issue_id("i"))).error()?
+            (try outside.Linear.save_milestone("p", .None, "n", "")).error()?, (try outside.Linear.save_milestone("p", .Some("m"), "n", "")).error()?, (try outside.Linear.new_project("n", .None, ["t"])).error()?
+        ]
+        assert whys.all({ why => why.fault == .DryRun }) && Shared.with_mutex(state) { mut s => s.asked.len() } == 0
+        let _ = try outside.Linear.issues(TEAM)
+        let _ = try outside.Linear.issues(.One("ENG-1"))
+        let _ = try outside.Linear.issues(.Words("x"))
+        let _ = try outside.Linear.names(.LinearTeams)
+        assert Shared.with_mutex(state) { mut s => s.asked.len() } == 4
+    } } }
+}
+
+test "a server that repeats all it hears gets no key into what goes wrong" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_server())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        Shared.with_mutex(state) { mut s => s.secrets.insert("linear-api-key", "lin_api_tops3cret") }
+        let refusals: u64 = 0
+        for status in [200u32, 302, 400, 401, 403, 404, 429, 500] {
+            for shape in 0..5 {
+                Shared.with_mutex(state) { mut s =>
+                    s.answers = [(status, "")]
+                    s.echo = .Some(shape)
+                }
+                for why in [(try outside.Linear.names(.LinearTeams)).error()?, (try outside.Linear.save(.None, data.IssueChange {})).error()?, (try outside.Linear.archive(issue_id("i"))).error()?] {
+                    assert !told_failure(why).contains("tops3cret")
+                    if why.quoted.contains("[redacted]") { refusals += 1 }
+                }
+            }
+        }
+        // It did come back, and was taken out.
+        assert refusals > 0
+    } }
+}

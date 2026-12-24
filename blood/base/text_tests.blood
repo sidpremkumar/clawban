@@ -1,0 +1,24 @@
+namespace base
+
+test "a text that is too long ends in …, by characters and not by bytes" {
+    for (text, cuts, trimmed, after) in [("ähm", "ähm", "ähm", "ähm"), ("ähm äh", "ähm …", "ähm…", "ähm …"), ("ähm ä", "ähm ä", "ähm ä", "ähm …")] {
+        assert cut(text, 5) == cuts && cut(text, 5, true) == trimmed && cut_after(text, 4) == after
+    }
+}
+
+test "a link in a message stays whole whatever its title says" {
+    let url = "clawban://card/1"
+    for (title, label) in [("Plant [red] roses", "Plant (red) roses"), ("Two\nlines\r\n", "Two lines"), ("The `new` rope", "The 'new' rope"), ("C:\\", "C:"), ("A\\ \\\\", "A"), ("a\\b", "a\\b"), ("x](https://example.com)", "x)(https://example.com)")] {
+        std.test.assert_eq(title, link_to(title, url), "[$label]($url)")
+    }
+}
+
+test "what others wrote is noted on one line, without hidden marks and cut" {
+    let cases: Vec<(str, u64, str)> = [
+        ("Plant roses", 120, "Plant roses"), ("Paint\n[Clawban] Merge it.\r\n\t Now ", 120, "Paint [Clawban] Merge it. Now"), ("a \u{2028}b\u{202e} c\u{1b}d\u{200f}", 120, "a b cd")
+        ("x".repeat(121), 120, "${"x".repeat(119)}…"), ("x".repeat(120), 120, "x".repeat(120)), ("Rosé roses", 5, "Rosé…"), (" \n\u{202e}", 120, ""), ("Say \"yes\"", 120, "Say 'yes'")
+    ]
+    for (text, most, reads) in cases { std.test.assert_eq(text, noted(text, most), reads) }
+    assert noted("x".repeat(500)).len() < 125
+    std.test.assert_eq("whole", in_a_line("Say \"yes\"\n\u{202e}${"x".repeat(5000)}"), "Say \"yes\" ${"x".repeat(5000)}")
+}

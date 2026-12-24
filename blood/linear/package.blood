@@ -1,0 +1,13 @@
+/// Linear: the plan of a sync, which touches nothing outside, and all Clawban asks Linear.
+Package {
+    name: "linear", caps: [], test_caps: [.Clock, .Net, .Random, .Scheduler]
+    ffi: Ffi { symbols: ["CC_SHA256"] }
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+    ]
+    // What the user does goes through the real rules there.
+    test_deps: [Dep { name: "rules", source: .Path { path: "../rules" }, caps: [] }]
+}

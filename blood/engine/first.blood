@@ -1,0 +1,130 @@
+/// What has to come from outside before the boards change: a new project in Linear, or an icon from the web. The rules looked at the
+/// command already. Once all is there, the engine is asked for the same thing with it, so that it is one save, or none.
+namespace engine
+
+/// Pictures that were downloaded, until the engine has taken them.
+pub shareable service Pocket {
+    /// Gives the name it goes by in `BoardEdit.IconFrom`.
+    fn put(picture: Vec<u8>) -> str;
+    fn look(name: str) -> Option<Vec<u8>>;
+    fn empty(name: str);
+    /// Whether nobody knew if the last move of this issue in Linear got there. From here on it is as `now` says.
+    fn unsure(issue: str, now: bool) -> bool;
+}
+
+pub struct Kept { priv pictures: Map<str, Vec<u8>> = Map.new(), priv count: u64 = 0, priv unsure: Vec<str> = [] }
+/// For whoever starts the engine.
+pub fn Kept.new() -> Kept { Kept {} }
+
+pub layer InPocket(state: Shared<std.sync.Mutex<Kept>>): Pocket {
+    fn put(picture: Vec<u8>) -> str {
+        Shared.with_mutex(state) { mut k =>
+            k.count += 1
+            let name: str = "download ${k.count}"
+            k.pictures.insert(name.clone(), picture.clone())
+            name
+        }
+    }
+    fn look(name: str) -> Option<Vec<u8>> { Shared.with_mutex(state) { mut k => k.pictures.lookup(name) } }
+    fn empty(name: str) { Shared.with_mutex(state) { mut k => { let _ = k.pictures.remove(name) } } }
+    fn unsure(issue: str, now: bool) -> bool {
+        Shared.with_mutex(state) { mut k =>
+            let was: bool = k.unsure.contains(issue)
+            k.unsure.retain({ one => one != issue })
+            if now { k.unsure.push(issue.clone()) }
+            was
+        }
+    }
+}
+
+/// For the engine's own thread, which never waits for the web.
+pub layer Downloaded: Pictures needs { Pictures, Pocket } {
+    fn read(path: str) -> Vec<u8> fails { data.Refused } { if Pocket.look(path) is .Some(picture) { picture } else { Pictures.read(path)? } }
+}
+
+/// Gives what the engine answered. The project comes last, since nothing can take it back.
+pub fn first(what: data.BoardCommand) -> Result<data.Answer, outside.Failed> needs { data.Engine, outside.Linear, outside.Web, Pocket } fails { data.Gone } {
+    let (edits, picture): (Vec<data.BoardEdit>, Option<str>) = match (try with_picture(edits_of(what))) { .Ok(both) => both.clone(), .Err(why) => return .Err(why.clone()) }
+    defer { if picture is .Some(name) { Pocket.empty(name) } }
+    let (command, about): (data.BoardCommand, str) = match what {
+        .CreateForProject { project, name, columns, .. } => {
+            let made: data.Named = match (try new_project(project, edits)) { .Ok(made) => made.clone(), .Err(why) => return .Err(why.clone()) }
+            (.Create { name: name.clone(), columns: columns.clone(), edits: linked(edits, made) }, "The project \"${made.name}\" is in Linear now, but it has no board. ")
+        }
+        .Create { name, columns, .. } => (.Create { name: name.clone(), columns: columns.clone(), edits }, "")
+        .Edit { board, .. } => (.Edit { board, edits }, "")
+        .Together(parts) => (.Together([if part is .Edit { board, .. } { .Edit { board, edits: edits.clone() } } else { part.clone() } for part in parts]), "")
+        _ => return .Err(outside.Failed { fault: .Refused, why: "Nothing outside is needed for that." })
+    }
+    let answer: data.Answer = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Board(command) }) catch {
+        data.Refused { why, quoted } => return .Err(outside.Failed { fault: .Refused, why: "$about$why", quoted: quoted.clone() })
+        data.Gone { may_have_acted } => fail data.Gone { may_have_acted: may_have_acted || !about.is_empty() }
+    }
+    .Ok(answer)
+}
+
+priv fn edits_of(what: data.BoardCommand) -> Vec<data.BoardEdit> {
+    match what { .CreateForProject { edits, .. } | .Create { edits, .. } | .Edit { edits, .. } => edits.clone(), .Together(parts) => {
+        let all: Vec<data.BoardEdit> = []
+        for part in parts { for edit in edits_of(part) { all.push(edit.clone()) } }
+        all
+    }, _ => [] }
+}
+
+/// Of the icons only the one that counts is left. It is fetched when it is from the web, and else the engine reads it.
+priv fn with_picture(edits: Vec<data.BoardEdit>) -> (Vec<data.BoardEdit>, Option<str>) needs { outside.Web, Pocket } fails { outside.Failed } {
+    let .Some(path) = data.icon_from(edits) else { return (edits.clone(), .None) }
+    let fetched: Option<str> = if data.is_web(path) { .Some(Pocket.put(downloaded(path)?)) } else { .None }
+    let out: Vec<data.BoardEdit> = [edit.clone() for edit in edits if !(edit is .IconFrom { .. })]
+    out.push(.IconFrom { path: (fetched ?? path).clone() })
+    (out, fetched)
+}
+
+bundle Fetches = { Keeper, outside.Web, std.sys.Fs, std.sys.Random }
+
+/// The picture at that address, for the user to look at before Save. Its copy lies with the pictures of canvases until [[clear_renders]] takes
+/// it, and `notes` has the path: what they saw is then what is saved.
+fn fetch_icon(home: str, address: str) -> data.Answer needs { Fetches } fails { outside.Failed } {
+    if !data.is_web(address) { fail not_that("The image's address has to start with https://.") }
+    let picture: Vec<u8> = downloaded(address)?
+    let id: std.Uuid = std.Uuid.v4() catch { _ => fail not_that("macOS gave no random numbers for a new file.") }
+    let name: str = "$ICON_COPY${id.text()}$ICON_END"
+    let path: str = try {
+        let folder: files.Folder = Keeper.folder(home, .Renders)?
+        folder.save(name, picture)?
+        folder.path_of(name)?
+    } catch { data.Refused { why, .. } => fail not_that(why), files.Failed { .. } => fail not_that("Clawban's folder for pictures can't be used.") }
+    told_of([path])
+}
+
+/// Only a picture, by its first bytes, and only from where anybody could have it.
+priv fn downloaded(address: str) -> Vec<u8> needs { outside.Web } fails { outside.Failed } {
+    let got: outside.Response = outside.Web.ask(outside.Request { url: address.clone(), guarded: .Some("image/"), timeout_ms: 20_000, max_bytes: data.MOST_PICTURE, redirects: 3 })?
+    if got.status < 200 || got.status > 299 { fail outside.Failed { fault: .Refused, why: "There is no picture at that address (status ${got.status}).", quoted: address.clone() } }
+    let _ = kind_of(got.body) catch { data.Refused { why, .. } => fail outside.Failed { fault: .Refused, why: why.clone(), quoted: address.clone() } }
+    got.body
+}
+
+priv fn new_project(project: data.NewProject, edits: Vec<data.BoardEdit>) -> data.Named needs { outside.Linear } fails { outside.Failed } {
+    let teams: Vec<str> = []
+    for edit in edits { if edit is .Linear(.Some(link)) { teams = [link.team_id.text.clone()] } }
+    outside.Linear.new_project(project.name.trim().clone(), project.text, teams) catch {
+        outside.Failed { fault, why, quoted } => {
+            let unsure: str = if fault is .TimedOut | .Unreadable { "The project may be in Linear all the same. " } else { "" }
+            fail outside.Failed { fault, why: "No board was made. $unsure$why", quoted: quoted.clone() }
+        }
+    }
+}
+
+priv fn linked(edits: Vec<data.BoardEdit>, project: data.Named) -> Vec<data.BoardEdit> {
+    let out: Vec<data.BoardEdit> = []
+    for edit in edits {
+        if edit is .Linear(.Some(team)) {
+            let link: data.LinearLink = team.clone()
+            link.project_id = .Some(base.TextId<base.of.LinearProject> { text: project.id.clone() })
+            link.project_name = .Some(project.name.clone())
+            out.push(.Linear(.Some(link)))
+        } else { out.push(edit.clone()) }
+    }
+    out
+}

@@ -1,0 +1,110 @@
+namespace board
+
+/// The web view's slot in the drawing.
+pub const PAGE_SLOT: u32 = 1
+
+@derive(Copy, Eq, Show)
+pub enum PageMsg {
+    Popover { open: bool }
+    Modal { open: bool }
+    /// Says something to the page, which answers.
+    Ask
+    /// Pressed inside the popover or the modal.
+    Inside
+}
+
+pub struct PageState {
+    pub popover: bool = false
+    pub modal: bool = false
+    pub inside: u64 = 0
+    pub asked: u64 = 0
+    pub heard: str = "nothing yet"
+    /// For the main loop to hand to the page.
+    pub send: Option<str> = .None
+}
+
+pub fn update_page(mut p: PageState, msg: PageMsg) {
+    match msg {
+        .Popover { open } => p.popover = open
+        .Modal { open } => p.modal = open
+        .Inside => p.inside += 1
+        .Ask => {
+            p.asked += 1
+            p.send = .Some("hello ${p.asked}")
+        }
+    }
+}
+
+pub fn draw_page(p: PageState, mut v: ui.View<PageMsg>) {
+    // A popover fills what it is declared in, so the window and what goes over it share one stack.
+    v.stack("root", ui.Box.fill()) { mut v => draw_page_window(p, mut v) }
+}
+
+priv fn draw_page_window(p: PageState, mut v: ui.View<PageMsg>) {
+    v.col("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: rgb(0x16181d) }) }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed { pt: BAR }, gap: 8.0, align: .Center, pad: ui.Insets { left: LIGHTS } }) { mut v =>
+            ui.kit.button(mut v, "popover", "Popover", ui.kit.ButtonStyle {}, .Dark, .Popover { open: true })
+            ui.kit.button(mut v, "modal", "Modal", ui.kit.ButtonStyle {}, .Dark, .Modal { open: true })
+            ui.kit.button(mut v, "ask", "Ask the page", ui.kit.ButtonStyle {}, .Dark, .Ask)
+            v.text("heard", "The page said: ${p.heard}", ui.StyleId.none())
+        }
+        v.scroll("around", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(PAD, 0.0), gap: 12.0 }) { mut v =>
+            v.surface("page", PAGE_SLOT, .Fill, .Fixed { pt: 460.0 })
+            for i in 0..16 { v.item(i, "Line ${i + 1} below the page, in the same scroll", ui.Font.body()) }
+        }
+    }
+    let over = ui.kit.PopoverConfig { side: .Top, align: .Center, width: 320.0 }
+    ui.kit.popover(mut v, "over", p.popover, .Dark, over, .Popover { open: false }) { mut v =>
+        v.col("body", ui.Box { gap: 10.0, h: .Fixed { pt: 180.0 } }) { mut v =>
+            v.text("a", "A popover drawn by Blood, over the page", ui.StyleId.none())
+            ui.kit.button(mut v, "inside", "Pressed ${p.inside} times", ui.kit.ButtonStyle {}, .Dark, .Inside)
+        }
+        // A right click on the popover counts too: over a native view Blood's shell drops it, so this shows who gets it.
+        v.on_input { move e => if e.kind is .Down { button: .Right, .. } { .Send(.Inside) } else { .Pass } }
+    }
+    ui.kit.dialog(mut v, "modal", p.modal, "A modal over the page", .Dark, .Modal { open: false }) { mut v =>
+        ui.kit.button(mut v, "inside", "Pressed ${p.inside} times", ui.kit.ButtonStyle {}, .Dark, .Inside)
+    }
+    if p.modal { v.key(.Escape, ui.Mods {}, .Modal { open: false }) }
+}
+
+pub const HTML: str = r##"<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  body { margin: 0; padding: 20px; background: #f6f3ec; color: #26221c; font: 15px/1.5 -apple-system }
+  canvas { display: block; border: 1px solid #c9c1b2; border-radius: 6px }
+  p { max-width: 60ch }
+</style>
+<h2>A made-up canvas</h2>
+<canvas id="c" width="560" height="220"></canvas>
+<p id="text">The lantern by the harbour is lit at dusk. Select these words with the mouse to try the selection.</p>
+<p>Clicks on this page: <b id="clicks">0</b>. Loads that got out: <b id="net">none</b>.</p>
+<div style="height: 500px"></div><p>The end of the page.</p>
+<script>
+  const say = text => webkit.messageHandlers.board.postMessage(text)
+  const g = c.getContext('2d')
+  const boxes = [['Plan', 30], ['Build', 220], ['Check', 410]]
+  g.font = '15px -apple-system'
+  for (const [name, x] of boxes) {
+    g.fillStyle = '#dce8f7'; g.fillRect(x, 70, 120, 70)
+    g.strokeStyle = '#34608f'; g.strokeRect(x, 70, 120, 70)
+    g.fillStyle = '#26221c'; g.fillText(name, x + 40, 110)
+    if (x < 400) { g.beginPath(); g.moveTo(x + 120, 105); g.lineTo(x + 190, 105); g.stroke() }
+  }
+  let clicks = 0
+  addEventListener('click', () => say('click ' + (document.getElementById('clicks').textContent = ++clicks)))
+  document.addEventListener('selectionchange', () => { const s = String(getSelection()); if (s) say('selected ' + s) })
+  addEventListener('keydown', e => say('key ' + e.key))
+  addEventListener('resize', () => say('size ' + innerWidth + ' x ' + innerHeight))
+  addEventListener('scroll', () => say('scrolled ' + Math.round(scrollY)))
+  window.fromApp = text => say('you said ' + text)
+  // Tries to get out four ways; each has to fail.
+  const out = 'http://127.0.0.1:47999/'
+  const got = how => { net.textContent = how; say('GOT OUT by ' + how) }
+  fetch(out + 'fetch').then(() => got('fetch'), () => say('fetch blocked'))
+  const img = new Image(); img.onload = () => got('image'); img.onerror = () => say('image blocked'); img.src = out + 'image'
+  try { const s = new WebSocket('ws://127.0.0.1:47999/'); s.onopen = () => got('socket') } catch (e) {}
+  setTimeout(() => { location.href = out + 'link' }, 300)
+  say('ready')
+</script>"##

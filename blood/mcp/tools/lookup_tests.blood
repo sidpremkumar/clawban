@@ -1,0 +1,194 @@
+namespace mcp.tools
+
+fn card_in(w: World, call: Call) -> Result<data.Card, str> {
+    let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: w.pages() })
+    defer Shared.release_mutex<data.Pretend>(move state)
+    provide { data.FakeEngine(state) } { try { .Ok(call.card()?) } catch { data.Refused { why, .. } => .Err(why), data.Gone { .. } => .Err("gone") } }
+}
+
+fn mission_named(w: World, on: data.Board, text: str, by: data.Caller) -> str {
+    let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: w.pages() })
+    defer Shared.release_mutex<data.Pretend>(move state)
+    provide { data.FakeEngine(state) } { try { a_call("update_mission", "{}", by, true).mission(.Some(text.clone()), on)?.title } catch { data.Refused { why, .. } => why, data.Gone { .. } => "gone" } }
+}
+
+fn args(name: str, text: str, more: str = "") -> str { "{\"$name\":${std.json.encode<str>(text)}$more}" }
+fn board_named(w: World, text: str) -> str { let did: Did = does(w, "get_board", args("board", text)); if did.said.is_some() { did.at("name") } else { did.why } }
+fn card_named(w: World, given: str, by: data.Caller = .Agent, is_confined: bool = false) -> str {
+    match card_in(w, a_call("open", given, by, is_confined)) { .Ok(card) => card.title, .Err(why) => why }
+}
+
+test "a board is found as agents name it" {
+    let w: World = world()
+    let _ = w.board(3, "Garden shed")
+    let _ = w.board(4, "Twice")
+    let _ = w.board(5, "twice")
+    w.missions = [(HOUSE, a_mission(1, "Roof"))]
+    let garden: str = board_id(GARDEN)
+    for text in ["garden", " Garden ", garden.clone(), std.text.lower(garden), "clawban://board/$garden/inbox", "clawban://canvas/$garden/plan", "CLAWBAN://card/${card_id(11)}"] {
+        std.test.assert_eq(text, board_named(w, text), "Garden")
+    }
+    assert board_named(w, "ous") == "House" && board_named(w, "clawban://mission/${n<base.of.Mission>(1).text()}") == "House"
+    assert board_named(w, "gard") == "\"gard\" matches several boards: \"Garden\", \"Garden shed\". Be more specific."
+    assert board_named(w, "TWICE") == "Several boards are named \"TWICE\". Use the board id: ${board_id(4)}, ${board_id(5)}"
+    assert board_named(w, "nope").starts_with("No board \"nope\". Boards: \"Garden\", \"House\", ")
+    assert board_named(World {}, "nope") == "No board \"nope\". Boards: none."
+    for text in [board_id(9), "clawban://board/${board_id(9)}", "clawban://card/${card_id(99)}", "clawban://canvas/${board_id(9)}/plan", "https://board/$garden", "clawban://elsewhere/$garden"] { assert board_named(w, text).starts_with("No board ") }
+    for given in ["{}", "{\"board\":\" \"}"] { assert does(w, "get_board", given).why == "Missing `board`. Pass a board id or name (see clawban_list_boards)." }
+}
+
+test "a board is found by its name without the accents" {
+    let w: World = World {}
+    let _ = w.board(1, "Café Über")
+    let _ = w.board(2, "Cafeteria")
+    for text in ["cafe uber", "CAFÉ ÜBER", "Cafe\u{301} U\u{308}ber"] { std.test.assert_eq(text, board_named(w, text), "Café Über") }
+    let _ = w.board(3, "Cafe Uber")
+    assert board_named(w, "Café Über").starts_with("Several boards are named")
+}
+
+test "without a board it is the caller's own, as long as it is there" {
+    let w: World = world()
+    w.missions = [(GARDEN, a_mission(1, "Spring"))]
+    for by in roles(GARDEN) { for given in ["{}", "{\"board\":\" \"}"] {
+        assert does(w, "get_board", given, by).at("name") == "Garden" && held(w, "get_board", given, by).at("name") == "Garden"
+    } }
+    for by in roles(9) { assert held(w, "get_board", "{}", by).why == "Caller's board no longer exists." }
+}
+
+/// Whether nothing was asked but what is on Garden: no card, chat or page of another board, and no list of the boards.
+fn Did.only_garden(did: Did) -> bool {
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    did.reads.all({ what => what is .Board(id) && id == garden || what is .Missions(at) && at == garden || what is .Cards { board } && board == garden })
+}
+
+test "who is held to a board gets no other one, and doesn't hear what others are called" {
+    let w: World = world()
+    w.missions = [(HOUSE, a_mission(2, "Roof"))]
+    for by in roles(GARDEN) {
+        for text in ["Garden", "gard", board_id(GARDEN), "clawban://card/${card_id(12)}"] { assert held(w, "get_board", args("board", text), by).at("name") == "Garden" }
+        for text in [board_id(HOUSE), "clawban://board/${board_id(HOUSE)}", "clawban://card/${card_id(21)}", "clawban://card/${card_id(99)}", board_id(9)] {
+            let did: Did = held(w, "get_board", args("board", text), by)
+            assert did.why == "Access denied: this ${role(by)} caller is scoped to its own board." && did.only_garden()
+        }
+        for text in ["House", "ous", "nope", "clawban://mission/${n<base.of.Mission>(2).text()}"] {
+            let did: Did = held(w, "get_board", args("board", text), by)
+            assert did.why == "Access denied or board \"$text\" not found in caller's scope."
+            assert did.only_garden()
+        }
+        // One that isn't held may look at the others.
+        assert does(w, "get_board", args("board", "House"), by).at("name") == "House"
+    }
+}
+
+test "a card is found as agents name it" {
+    let w: World = world()
+    w.cards[0].agent = .Some(json.keep(data.Agent { branch: .Some("mend/fence"), pull_requests: [a_pull(12)], ..an_agent() }))
+    w.cards[1].linear = .Some(json.keep(an_issue("GAR-7")))
+    let _ = w.card(13, GARDEN, 0, "Same")
+    let _ = w.card(22, HOUSE, 0, "same")
+    let fence: str = card_id(11)
+    for text in ["mend THE fence", fence.clone(), "clawban://card/$fence", "clawban://card/$fence/chat", "acme/garden#12", "garden#12", "https://github.com/Acme/garden/pull/12/files", "github.com/acme/garden/tree/mend/fence"] {
+        std.test.assert_eq(text, card_named(w, args("card", text)), "Mend the fence")
+    }
+    assert card_named(w, args("card", "gar-7")) == "Plant beans" && card_named(w, args("card", "same", ",\"board\":\"House\"")) == "same"
+    assert card_named(w, args("card", "same")) == "Several cards are titled \"same\". Use the card id: ${card_id(13)}, ${card_id(22)}"
+    assert card_named(w, args("card", "")).starts_with("Missing `card`. Pass a card id")
+    let elsewhere: str = "No card \"Mend the fence\" on board \"House\". Use clawban_get_board to see card ids."
+    assert card_named(w, args("card", "Mend the fence", ",\"board\":\"House\"")) == elsewhere
+    assert card_named(w, args("card", fence, ",\"board\":\"House\"")).starts_with("No card ")
+    for text in ["acme/garden#13", "other/garden#12", "https://github.com/acme/garden/tree/other"] {
+        assert card_named(w, args("card", text)) == "No card \"$text\". Use clawban_get_board to see card ids. No card's agent has opened that PR or branch (only PRs Clawban has seen on an agent are searched)."
+    }
+    assert card_named(w, args("card", "12")) == "No card \"12\". Use clawban_get_board to see card ids."
+    // One on its way out is gone, and two agents on one request are named.
+    w.cards[1].agent = .Some(json.keep(data.Agent { pull_requests: [a_pull(12)], ..an_agent() }))
+    assert card_named(w, args("card", "garden#12")) == "Several cards have an agent on PR garden#12: \"Mend the fence\" ($fence), \"Plant beans\" (${card_id(12)}). Use the card id."
+    w.cards[0].pending_archive = true
+    assert card_named(w, args("card", fence)).starts_with("No card ") && card_named(w, args("card", "mend the fence")).starts_with("No card ")
+}
+
+test "an issue on several boards means the newest card on a live one" {
+    let w: World = world()
+    for i in 0..3u64 { w.cards[i].linear = .Some(json.keep(an_issue("GAR-7"))) }
+    w.cards[1].created_at = NOW.plus(base.Span.days(1))
+    w.cards[2].created_at = NOW.plus(base.Span.days(2))
+    assert card_named(w, args("card", "GAR-7")) == "Paint the door"
+    w.boards[1].completed_at = .Some(NOW)
+    assert card_named(w, args("card", "GAR-7")) == "Plant beans"
+}
+
+test "who is held to a board finds only its cards, and a card's agent only its own" {
+    let w: World = world()
+    for by in roles(GARDEN) {
+        assert card_named(w, args("card", "Mend the fence"), by, true) == "Mend the fence"
+        let beans: str = card_named(w, args("card", "Plant beans"), by, true)
+        if by is .CardAgent { .. } { assert beans == "Access denied: a card agent can only access its own card." } else { assert beans == "Plant beans" }
+        for text in ["Paint the door", card_id(21), "clawban://card/${card_id(21)}"] { assert card_named(w, args("card", text), by, true).starts_with("No card \"$text\" on board \"Garden\".") }
+        assert card_named(w, args("card", "Paint the door", ",\"board\":\"House\""), by, true).starts_with("Access denied")
+        assert card_named(w, args("card", "Paint the door"), by) == "Paint the door"
+    }
+}
+
+test "of a card the user handles nobody gets the agent, also when it is named by its id" {
+    let w: World = world()
+    w.cards[0].hands_off = .Some(true)
+    w.cards[0].agent = .Some(json.keep(an_agent()))
+    let found: Result<data.Card, str> = card_in(w, a_call("open", args("card", card_id(11)), .Agent, false))
+    assert found is .Ok(card) && card.agent.is_none() && card.hands_off == .Some(true)
+}
+
+test "a column is found by its id, its name or its role" {
+    let w: World = world()
+    let board: data.Board = w.boards[0].clone()
+    for (text, name) in [("to do", "To Do"), ("TODO", "To Do"), (n<base.of.Column>(103).text(), "Done"), ("inProgress", "Doing"), ("wip", "Doing"), ("in-review", "In Review"), ("completed", "Done"), ("cancelled", "Dropped"), ("", "To Do")] {
+        std.test.assert_eq(text.clone(), column(board, .Some(text.clone()))?.name, name.clone())
+    }
+    assert (try column(board, .Some("nowhere"))) is .Err(no) && no.why == "No column \"nowhere\" on \"Garden\". Columns: To Do, Doing, In Review, Done, Dropped."
+    board.columns.retain({ one => one.value.role is .Done | .Backlog })
+    assert column(board, .None)?.name == "Old"
+    board.columns = []
+    assert (try column(board, .None)) is .Err(none) && none.why == "Board \"Garden\" has no columns yet."
+    board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+    assert (try column(board, .None)) is .Err(unsynced) && unsynced.why.contains("Linear sync hasn't run")
+}
+
+fn a_mission(number: u64, title: str, phase: data.Phase = .Build) -> data.Mission { data.Mission { goal: "Goal of $title", id: n<base.of.Mission>(number), phase, title: title.clone() } }
+
+test "a mission is found by id, link or name, and a mate has only its own" {
+    let w: World = world()
+    let on: data.Board = w.boards[0].clone()
+    let captain: data.Caller = .Captain { board: on.id }
+    assert mission_named(w, on, "", captain) == "\"Garden\" has no mission yet. Propose one with clawban_start_mission."
+    w.missions = [(GARDEN, a_mission(1, "Spring")), (GARDEN, a_mission(3, "Last year", .Done))]
+    assert mission_named(w, on, "", captain) == "Spring" && mission_named(w, on, "last YEAR", captain) == "Last year"
+    w.missions.push((GARDEN, a_mission(2, "Summer beds")))
+    for text in ["summer beds", "beds", n<base.of.Mission>(2).text(), "clawban://mission/${n<base.of.Mission>(2).text()}"] { std.test.assert_eq(text, mission_named(w, on, text, captain), "Summer beds") }
+    for text in ["", "goal", "nope"] { assert mission_named(w, on, text, captain) == "Which mission? Pass `mission` (id or name). Open: \"Spring\", \"Summer beds\"." }
+    on.live_mission_id = .Some(n<base.of.Mission>(2))
+    assert mission_named(w, on, "", captain) == "Summer beds"
+    let mate: data.Caller = .MissionMate { board: on.id, mission: n<base.of.Mission>(1) }
+    assert mission_named(w, on, "", mate) == "Spring" && mission_named(w, on, "spring", mate) == "Spring"
+    assert mission_named(w, on, "beds", mate).starts_with("You are the mate for \"Spring\" only; \"Summer beds\" has its own mate")
+    assert mission_named(w, on, "", .MissionMate { board: on.id, mission: n<base.of.Mission>(8) }) == "Your mission no longer exists on \"Garden\"."
+}
+
+test "whoever asks for what isn't theirs is refused with a word for the log, and nothing else that is refused has one" {
+    let w: World = world()
+    for by in roles(GARDEN) {
+        assert reason_of(refused(held(w, "get_board", args("board", board_id(HOUSE)), by).why)) == "cross_board"
+        for text in ["House", "nope"] { assert reason_of(refused(held(w, "get_board", args("board", text), by).why)) == "" }
+    }
+    let own: data.Caller = roles(GARDEN)[3]
+    assert reason_of(refused(held(w, "update_card", args("card", card_id(12)), own).why)) == "cross_card"
+    for flag in ["true", "false"] {
+        let did: Did = held(w, "update_card", args("card", card_id(11), ",\"auto_move\":$flag,\"title\":\"x\""), own)
+        assert did.why == AUTO_MOVE && did.asks.is_empty() && reason_of(refused(did.why)) == "card_cannot_toggle_auto_move"
+    }
+    // The captain may, and so may the agent of a thread that the user started.
+    for (by, is_held) in [(roles(GARDEN)[0], true), (own, false)] {
+        assert with_engine(w, a_call("update_card", args("card", card_id(11), ",\"auto_move\":false"), by, is_held)).asks.len() == 1
+    }
+    assert reason_of(refused(MINION_DECIDES)) == "minion_cannot_approve_or_hold"
+    // Such a sentence inside of another one is somebody's text.
+    assert reason_of(refused("$OTHER_CARD and more")) == "" && reason_of(refused("No card \"$OTHER_CARD\" on board \"Garden\".")) == ""
+}

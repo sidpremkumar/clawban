@@ -1,0 +1,265 @@
+/// The strip along the top of the window, beside the sidebar: what is on show, the board's own buttons, and the way to the
+/// sidebar and to any agent. What a button does is for whoever keeps the window.
+namespace board
+
+/// With less room than this, buttons with an icon lose their words. A board that has more of them needs more.
+priv const ROOMY: f32 = 780.0
+priv const ROOMY_MORE: f32 = 130.0
+priv const FIELD: f32 = 170.0
+priv const FIELD_LEAST: f32 = 90.0
+
+@derive(Copy, Eq, Show)
+pub enum CaptainIs { Quiet, Working, NeedsUser }
+
+/// The board's pull requests that are open, and those that fail.
+@derive(Copy, Eq, Show)
+pub struct PullCount { pub open: u64 = 0, pub failing: u64 = 0 }
+
+/// The buttons only a board has.
+@derive(Copy, Eq)
+pub struct Tools {
+    /// A board that reviews pull requests, which has another screen for them.
+    pub review: bool = false
+    /// That one is on show now. It leads to the cards itself, and there are none to filter.
+    pub queue: bool = false
+    /// `.None` for a board without agents or a repository.
+    pub pulls: Option<PullCount> = .None
+    pub captain: CaptainIs = .Quiet
+    pub captain_open: bool = false
+    /// How many steps of its missions wait for the user, on a board that has a Shipping Yard.
+    pub yard: Option<u64> = .None
+    pub yard_open: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tool { Sidebar, Options, Review, Pulls, NewSession, NewMore, Captain, Yard, FindAgent }
+
+@derive(Eq, Show)
+pub enum ToolOut {
+    /// `Options` and `NewMore` open a menu under their button: at this point of the window.
+    Pressed { what: Tool, x: f32 = 0.0, y: f32 = 0.0 }
+    /// The board is to show only the cards that `narrowed` finds with this.
+    Filter { text: str }
+    /// Escape in the filter: the keyboard goes back to the board.
+    Leave
+}
+
+pub enum ToolIn { Press { what: Tool }, Filter { what: kit.FieldIn } }
+
+pub struct Toolbar {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    pub title: str = ""
+    pub icon: Option<kit.BoardIcon> = .None
+    pub sidebar_hidden: bool = false
+    /// `.None` for any screen but a board.
+    pub tools: Option<Tools> = .None
+    /// Something else has the board's place, so its tools aren't there, but for the Shipping Yard's.
+    pub is_away: bool = false
+    pub outs: Vec<ToolOut> = []
+    filter: ui.TextField = ui.TextField {}
+    /// Where the menus open.
+    options: Pt = Pt {}
+    more: Pt = Pt {}
+}
+
+pub fn Toolbar.new(at: ui.Id) -> Toolbar { Toolbar { at } }
+
+/// The button for pull requests, whose list opens under it.
+pub fn Toolbar.pulls_id(b: Toolbar) -> ui.Id { b.at.child("pulls") }
+
+/// Another board starts without a filter.
+pub fn Toolbar.clear(mut b: Toolbar) { b.filter = ui.TextField {} }
+
+pub fn Toolbar.on(mut b: Toolbar, move what: ToolIn) {
+    match move what {
+        .Press { what: tool } => {
+            let at = match tool { .Options => b.options, .NewMore => b.more, _ => Pt {} }
+            b.outs.push(.Pressed { what: tool, x: at.x, y: at.y })
+        }
+        .Filter { what: .Change { change } } => {
+            let was = b.filter.value.clone()
+            let _ = b.filter.apply_change(change)
+            if b.filter.value != was { b.outs.push(.Filter { text: b.filter.value.clone() }) }
+        }
+        .Filter { what: .Escape } => {
+            if b.filter.value != "" { b.outs.push(.Filter { text: "" }) }
+            b.clear()
+            b.outs.push(.Leave)
+        }
+        .Filter { .. } => {}
+    }
+}
+
+/// Notes where the buttons with a menu are.
+pub fn Toolbar.measured<Msg>(mut b: Toolbar, w: ui.Scene<Msg>) {
+    if w.rect_of(b.at.child("options")) is .Some(r) { b.options = Pt { x: r.x, y: r.y + r.h } }
+    if w.rect_of(b.at.child("new").child("more")) is .Some(r) { b.more = Pt { x: r.x, y: r.y + r.h } }
+}
+
+/// Whether the filter finds a card: by its title, its issue or a label.
+priv fn Card.found(c: Card, wanted: str) -> bool {
+    has(c.title, wanted) || has(c.issue, wanted) || c.labels.view_of().any({ l => has(l, wanted) })
+}
+
+priv fn has(text: str, wanted: str) -> bool { std.text.lower(text).contains(wanted) }
+
+/// The columns with only the cards the filter finds. A card dropped among them says its place among these.
+pub fn narrowed(cols: [Column], text: str) -> Vec<Column> {
+    let wanted = std.text.lower(text.trim())
+    [if wanted == "" { c.clone() } else { Column { cards: [card.clone() for card in c.cards if card.found(wanted)], ..c.clone() } } for c in cols]
+}
+
+/// The strip, `wide` points wide, beside the window's own buttons if those are over it. `key` is the last part of `b.at`.
+pub fn draw_toolbar(mut v: ui.View<ToolIn>, key: str, b: Toolbar, wide: f32, t: kit.Theme) {
+    v.row(key, ui.Box { w: .Fill, h: kit.pt(kit.TOP_BAR), gap: 8.0, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+        v.describe(0, "Toolbar")
+        let (name, tip) = if b.sidebar_hidden { ("Show Sidebar", "Show the sidebar (⌘B)") } else { ("Hide Sidebar", "Hide the sidebar (⌘B)") }
+        kit.icon_button(mut v, "sidebar", name, "rectangle.split.2x1", kit.ButtonLook { tip }, t, .Press { what: .Sidebar })
+        // It takes what the buttons leave, and is cut off there.
+        v.row("title", ui.Box { w: .Fill, gap: 7.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if b.icon is .Some(icon) { kit.board_icon(mut v, "icon", icon, t.scaled(16.0), t.color(.TextDim)) }
+            kit.one_line(mut v, "name", b.title, t.words(mut v, .Title, .Text))
+        }
+        if b.tools is .Some(tools) && !b.is_away {
+            let needs = ROOMY + (if tools.review { ROOMY_MORE } else { 0.0 }) + (if tools.yard is .Some(_) { ROOMY_MORE } else { 0.0 })
+            draw_tools(mut v, b, tools, wide >= t.scaled(needs), t)
+        } else if b.tools is .Some(tools) {
+            draw_yard(mut v, tools, wide >= t.scaled(ROOMY), t)
+        }
+        kit.icon_button(mut v, "find", "Find Agent", "magnifyingglass", kit.ButtonLook { tip: "Find an agent (⌘K)" }, t, .Press { what: .FindAgent })
+    }
+}
+
+/// A button that is only its icon where there is little room.
+priv fn worded(mut v: ui.View<ToolIn>, key: str, label: str, roomy: bool, look: kit.ButtonLook, t: kit.Theme, what: Tool) {
+    if roomy { kit.button(mut v, key, label, look, t, .Press { what }) } else { kit.icon_button(mut v, key, label, look.icon, look, t, .Press { what }) }
+}
+
+priv fn draw_tools(mut v: ui.View<ToolIn>, b: Toolbar, tools: Tools, roomy: bool, t: kit.Theme) {
+    let tip = "Board options: Done column, Linear, canvases and settings"
+    kit.icon_button(mut v, "options", "Board Options", "ellipsis", kit.ButtonLook { tip }, t, .Press { what: .Options })
+    if tools.review && !tools.queue {
+        // The other one is this board, so only it says anything.
+        kit.segmented(mut v, "review", "View", ["Review", "Cards"], 1, t, { _ => ToolIn.Press { what: .Review } })
+    }
+    if tools.pulls is .Some(n) {
+        let look = kit.ButtonLook { icon: "arrow.triangle.pull", tip: "Pull requests: ${n.words()}", tint: if n.failing > 0 { .Some(t.shade(.RedText)) } else { .None } }
+        kit.button(mut v, "pulls", "${n.open}", look, t, .Press { what: .Pulls })
+    }
+    v.row("new", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+        worded(mut v, "session", "New Session", roomy, kit.ButtonLook { icon: "plus", tip: "New session: start a coding agent on its own card (⌘N)" }, t, .NewSession)
+        kit.icon_button(mut v, "more", "More ways to add a card", "chevron.down", kit.ButtonLook {}, t, .Press { what: .NewMore })
+    }
+    let (needs, amber) = (tools.captain is .NeedsUser, t.shade(.AmberText))
+    let does = "show or hide the chat with the agent that runs this board (⌥⌘M)"
+    let captain = kit.ButtonLook {
+        icon: "sailboat", tip: if tools.captain is .Working { "Captain, working: $does" } else { "Captain: $does" }, on: .Some(tools.captain_open)
+        // On the filled button amber can't be read.
+        tint: if needs && !tools.captain_open { .Some(amber) } else { .None }
+    }
+    worded(mut v, "captain", if needs { "Captain needs you" } else { "Captain" }, roomy, captain, t, .Captain)
+    draw_yard(mut v, tools, roomy, t)
+    if tools.queue { return }
+    v.row("filter", ui.Box { w: kit.pt(t.scaled(if roomy { FIELD } else { FIELD_LEAST })) }) { mut v =>
+        kit.field(mut v, "field", "Filter", b.filter, kit.FieldLook { hint: "Filter", all_keys: true }, t, { move what => ToolIn.Filter { what: move what } })
+    }
+}
+
+priv fn draw_yard(mut v: ui.View<ToolIn>, tools: Tools, roomy: bool, t: kit.Theme) {
+    let .Some(n) = tools.yard else { return }
+    let look = kit.ButtonLook {
+        icon: "shippingbox", tip: if n > 0 { "Shipping Yard, $n waiting on you" } else { "The board's missions and how far they are" }, on: .Some(tools.yard_open)
+        tint: if n > 0 && !tools.yard_open { .Some(t.shade(.AmberText)) } else { .None }
+    }
+    worded(mut v, "yard", if n > 0 { "Shipping Yard · $n" } else { "Shipping Yard" }, roomy, look, t, .Yard)
+}
+
+pub fn PullCount.words(n: PullCount) -> str {
+    let open = if n.open == 0 { "none open" } else { "${n.open} open" }
+    if n.failing > 0 { "$open, ${n.failing} failing" } else { open }
+}
+
+// The two menus.
+
+@derive(Eq)
+pub struct LinkedCanvas { pub id: str, pub title: str }
+
+/// What the board's menu offers.
+pub struct Options {
+    pub shows_done: bool = false
+    pub review: bool = false
+    /// Its cards come from Linear.
+    pub linear: bool = false
+    pub syncing: bool = false
+    /// There is a key to Linear.
+    pub can_sync: bool = false
+    /// The board's place in Linear is known.
+    pub opens_linear: bool = false
+    pub due_today: bool = false
+    pub canvases: Vec<LinkedCanvas> = []
+    /// The captain made one of its own.
+    pub captains_canvas: bool = false
+}
+
+@derive(Eq, Show)
+pub enum OptionPick {
+    ShowDone { is: bool }
+    Sync
+    OpenLinear
+    MissingTickets
+    CaptainsCanvas
+    OpenCanvas { id: str }
+    LinkCanvas
+    CopyCanvas { id: str }
+    UnlinkCanvas { id: str }
+    Review { is: bool }
+    Settings
+}
+
+pub fn Options.menu<Msg>(o: Options, send: |OptionPick| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    m.choice("Show Done Column", send(.ShowDone { is: !o.shows_done }), o.shows_done)
+    m.line()
+    if o.linear { m.item_if(o.can_sync && !o.syncing, if o.syncing { "Syncing with Linear…" } else { "Sync with Linear" }, send(.Sync)) }
+    if o.linear && o.opens_linear { m.item("Open in Linear", send(.OpenLinear)) }
+    if o.due_today { m.item("Check Linear for Missing Tickets…", send(.MissingTickets)) }
+    if o.canvases.len() == 0 && !o.captains_canvas { m.item("Link Canvas…", send(.LinkCanvas)) } else {
+        m.begin("Canvas")
+        if o.captains_canvas {
+            m.item("Show the Captain's Canvas", send(.CaptainsCanvas))
+            m.line()
+        }
+        for c in o.canvases { m.item(c.title, send(.OpenCanvas { id: c.id.clone() })) }
+        if o.canvases.len() > 0 { m.line() }
+        m.item("Link Canvas…", send(.LinkCanvas))
+        if o.canvases.len() > 0 {
+            m.begin("Copy Link")
+            for c in o.canvases { m.item(c.title, send(.CopyCanvas { id: c.id.clone() })) }
+            m.end()
+            m.begin("Unlink")
+            for c in o.canvases { m.item(c.title, send(.UnlinkCanvas { id: c.id.clone() })) }
+            m.end()
+        }
+        m.end()
+    }
+    m.line()
+    m.item(if o.review { "Stop Reviewing PRs on This Board" } else { "Use as a PR Review Board" }, send(.Review { is: !o.review }))
+    m.item("Board Settings…", send(.Settings))
+    m
+}
+
+/// Another way to get a card. `from` is where the session is: "T3" or "Rex".
+@derive(Eq, Show)
+pub enum NewPick { Session, Card, Import { from: str }, Issue }
+
+/// `apps` are those agents run in on this board: first the one it starts them in.
+pub fn new_menu<Msg>(apps: [str], send: |NewPick| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    if apps.len() > 0 { m.item("New ${apps[0]} Session…", send(.Session)) }
+    m.item("New Card", send(.Card))
+    m.line()
+    for from in apps { m.item("Import $from Session…", send(.Import { from: from.clone() })) }
+    m.item("Import Linear Issue…", send(.Issue))
+    m
+}

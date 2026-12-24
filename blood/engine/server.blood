@@ -1,0 +1,48 @@
+/// Keeps the MCP server running beside the engine. It ends by itself when its engine does.
+namespace engine
+
+/// How long after its end the server is started again: longer each time, so that one that dies at once doesn't take the Mac's time.
+const FIRST_PAUSE: u64 = SECOND_NS
+const MOST_PAUSE: u64 = 60 * SECOND_NS
+/// One that ran this long was well, so the next pause is the first again.
+const WAS_WELL: u64 = 60 * SECOND_NS
+
+fn pause_after(before: u64, ran: u64) -> u64 { if before == 0 || ran >= WAS_WELL { FIRST_PAUSE } else { std.num.min<u64>(before * 2, MOST_PAUSE) } }
+
+/// For a thread of its own: it returns only when macOS doesn't say where the engine's own program is. `place` is the engine's own,
+/// and `home` the user's.
+pub fn keep_server(place: store.Place, home: str) needs { Codes, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if own_folder() is .Some(folder) { keep(std.path.join(folder, SERVER), server_env(place, home), std.u64.MAX) }
+}
+
+/// All of the server's environment. By `HOME` the installed app's server knows that the folder is its own to use.
+fn server_env(place: store.Place, home: str) -> Vec<str> { ["CLAWBAN_HOME=${place.path()}", "HOME=$home"] }
+
+/// Starts it `times` times, one after the other. What keeps it from starting is said once, and not again at each try.
+fn keep(program: str, env: Vec<str>, times: u64) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let command: std.sys.Command = std.sys.command(program)
+    command.env = .Some(env.clone())
+    let (pause, left): (u64, u64) = (0, times)
+    let trouble: str = ""
+    while left > 0 {
+        left -= 1
+        let begun: u64 = std.sys.Clock.now()
+        let now: str = run_once(command)
+        if !now.is_empty() && now != trouble { std.sys.Stdio.eprintln(now) }
+        trouble = now
+        pause = pause_after(pause, std.sys.Clock.now() - begun)
+        if left > 0 { std.sys.Clock.sleep(std.time.Duration { ns: pause.to_i64() }) }
+    }
+}
+
+/// Until it ends. Only one that is over makes room for the next, so there are never two. It returns why it didn't start, else "".
+priv fn run_once(command: std.sys.Command) -> str needs { std.sys.Process } {
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    let child: std.sys.IoChild = std.sys.spawn_io(command, options) catch { why => return "Clawban's MCP server can't be started: ${why.kind.message()}" }
+    let is_over: bool = false
+    while !is_over {
+        is_over = match (try child.wait_within(3_600 * SECOND_NS)) { .Ok(exit) => exit.is_some(), .Err(_) => true }
+    }
+    std.sys.IoChild.abort(move child)
+    ""
+}

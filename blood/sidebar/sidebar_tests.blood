@@ -1,0 +1,752 @@
+/// The sidebar worked as someone does with a pointer, a keyboard or a screen reader, without a window.
+namespace sidebar
+
+/// `timers` are those that were set. None goes off here.
+priv struct Shown { s: Sidebar, t: kit.Theme, timers: u64 = 0 }
+priv struct Rig { a: Shown, w: ui.Scene<In>, p: data.BoardsPage, revision: u64 = 1 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.row("screens", ui.Box.fill()) { mut v => draw(mut v, "sidebar", a.s, a.t) }
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+priv fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn board(n: u64, name: str) -> data.BoardRow { data.BoardRow { id: id(n), name: name.clone(), symbol: "tray" } }
+
+/// Trips and Chores in no section, Trailhead of Linear's, Garden in the section Home, Old completed.
+priv fn page() -> data.BoardsPage {
+    data.BoardsPage {
+        boards: [
+            data.BoardRow { needs_user: 2, open: 5, ..board(1, "Trips") }, data.BoardRow { open: 3, ..board(2, "Chores") }
+            data.BoardRow { linear: true, ..board(3, "Trailhead") }, data.BoardRow { section: .Some(id(11)), ..board(4, "Garden") }
+            data.BoardRow { completed: true, ..board(5, "Old") }
+        ]
+        sections: [data.Section { id: id(11), name: "Home", sort_order: json.Order { value: 1.0 } }, data.Section { id: id(12), name: "Work", sort_order: json.Order { value: 2.0 } }]
+    }
+}
+
+priv fn offers(names: [str]) -> Vec<data.Named> { [data.Named { id: n.lower(), more: "TRL", name: n.clone() } for n in names] }
+
+priv fn rig(move p: data.BoardsPage) -> Rig {
+    let at = ui.key("window")
+    let r = Rig { a: Shown { s: Sidebar.new(at.child("screens").child("sidebar"), at.child("over")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 1000.0, 700.0), p: move p }
+    r.w.prefer(.Instant)
+    r.a.s.show(r.p, 1)
+    r.settle()
+    r
+}
+
+/// Lays out until nothing changes, as the main loop does.
+priv fn Rig.settle(mut r: Rig) {
+    let shell = ui.FakeShell {}
+    r.w.invalidate()
+    for _ in 0..4 {
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+        if !r.a.s.measured(r.w) { return }
+        r.w.invalidate()
+    }
+    assert false
+}
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, mut cmds)
+    let rest = ui.Cmds.new<In>()
+    while cmds.pop() is .Some(effect) { match move effect { .After { .. } => a.timers += 1, other => rest.push(move other) } }
+    rest
+}
+
+priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+
+/// The engine has other boards.
+priv fn Rig.news(mut r: Rig) {
+    r.revision += 1
+    r.a.s.show(r.p, r.revision)
+    r.settle()
+}
+
+/// Something from a menu. What it does to the focus comes first.
+priv fn Rig.pick(mut r: Rig, move what: In) {
+    let cmds = ui.Cmds.new<In>()
+    r.a.s.on(move what, mut cmds)
+    r.settle()
+    while cmds.pop() is .Some(effect) { if effect is .Focus { key } { r.input(.Focus { id: key }) } }
+}
+
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key }) }
+priv fn Rig.shift_f10(mut r: Rig) { r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } }) }
+priv fn Rig.focus(mut r: Rig, at: ui.Id) { r.input(.Focus { id: at }) }
+priv fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+
+priv fn Rig.rect(r: Rig, at: ui.Id) -> ui.Rect { r.w.rect_of(at) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
+priv fn Rig.middle(r: Rig, at: ui.Id) -> Pt {
+    let .Some(q) = r.w.rect_of(at) else { return Pt { x: -9999.0, y: -9999.0 } }
+    Pt { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0 }
+}
+
+priv fn Rig.moves(mut r: Rig, to: Pt) { r.input(.Move { x: to.x, y: to.y }) }
+priv fn Rig.down(mut r: Rig, at: ui.Id) {
+    let p = r.middle(at)
+    assert p.x > 0.0
+    r.moves(p)
+    r.input(.Down { x: p.x, y: p.y })
+}
+priv fn Rig.up(mut r: Rig) { let p = r.a.s.pointer; r.input(.Up { x: p.x, y: p.y }) }
+priv fn Rig.click(mut r: Rig, at: ui.Id) {
+    r.down(at)
+    let p = r.middle(at)
+    r.input(.Up { x: p.x, y: p.y })
+}
+/// Takes one row to the middle of another and holds it there.
+priv fn Rig.carry(mut r: Rig, from: ui.Id, to: ui.Id) {
+    r.down(from)
+    r.moves(r.middle(to))
+}
+
+priv fn Rig.outs(mut r: Rig) -> Vec<Out> { std.mem.replace(mut r.a.s.outs, []) }
+priv fn did(move what: data.BoardCommand) -> Vec<Out> { [Out.Do(move what)] }
+priv fn Rig.board(r: Rig, n: u64) -> ui.Id { r.a.s.board_id(id(n)) }
+priv fn Rig.section(r: Rig, n: u64) -> ui.Id { r.a.s.section_id(id(n)) }
+priv fn Rig.has(r: Rig, at: ui.Id) -> bool { r.w.rect_of(at) is .Some(_) }
+
+/// All a screen reader finds, a line each.
+priv fn Rig.says(r: Rig) -> str {
+    let out = ""
+    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
+    out
+}
+
+/// The keys of the rows, top to bottom.
+priv fn Rig.names(r: Rig) -> str {
+    let out = ""
+    for row in r.a.s.rows { out.push(match row { .Board { at, .. } => r.a.s.page.boards[at].name.clone(), .Section { at } => "[${r.a.s.page.sections[at].name}]", other => "[${other.key(r.a.s.page)}]" }); out.push(" ") }
+    out
+}
+
+/// What each item sends isn't in the lines, so any message does.
+priv fn Rig.menu(r: Rig, of: Of) -> str { r.a.s.menu(of, { _what => 0u8 }).lines() }
+
+test "a board goes before another or to the end of a section" {
+    let (a, b, s): (base.Id<base.of.Board>, base.Id<base.of.Board>, base.Id<base.of.Section>) = (id(1), id(2), id(11))
+    assert Target.Board(b, .Some(s)).drop(.Board(a)) == .Some(.Place { board: a, before: .Some(b), section: .Some(s) })
+    assert Target.Board(a, .None).drop(.Board(a)) is .None
+    assert Target.Section(.Some(s)).drop(.Board(a)) == .Some(.Place { board: a, before: .None, section: .Some(s) })
+    assert Target.Section(.None).drop(.Board(a)) == .Some(.Place { board: a, before: .None, section: .None })
+}
+
+test "a section goes only before another section" {
+    let (a, b): (base.Id<base.of.Section>, base.Id<base.of.Section>) = (id(11), id(12))
+    assert Target.Section(.Some(b)).drop(.Section(a)) == .Some(.MoveSection { section: a, before: .Some(b) })
+    for to in [Target.Section(.Some(a)), Target.Section(.None), Target.Board(id(1), .None)] { assert to.drop(.Section(a)) is .None }
+}
+
+test "boards stand in their groups, and one whose section is gone in none" {
+    let r = rig(page())
+    assert r.names() == "[bridge] [boards] Trips Chores [linear] Trailhead [reviews] [create-review] [create-mine] [Home] Garden [Work] "
+    let _ = r.p.sections.remove(0)?
+    r.news()
+    assert r.names() == "[bridge] [boards] Trips Chores Garden [linear] Trailhead [reviews] [create-review] [create-mine] [Work] "
+}
+
+test "review boards stand under PR Review, which offers the one that isn't there" {
+    let r = rig(page())
+    assert r.names().contains("Trailhead [reviews] [create-review] [create-mine] [Home]")
+    r.p.boards.push(data.BoardRow { review: .Some(.Mine), ..board(6, "My PRs") })
+    r.news()
+    assert r.names().contains("Trailhead [reviews] My PRs [create-review] [Home]")
+    r.click(r.a.s.press_id("create-review"))
+    assert r.outs() == did(.CreateReview(.NeedsReview)) && r.says().contains("Create a PR review board, button")
+    r.p.boards.push(data.BoardRow { review: .Some(.NeedsReview), ..board(7, "Needs My Review") })
+    r.news()
+    assert r.names().contains("Trailhead [reviews] My PRs Needs My Review [Home]")
+    let _ = r.p.boards.remove(6)?
+    // In a section or completed it is no longer under that title.
+    for how in 0..2 {
+        let one = r.p.boards[5].clone()
+        r.p.boards[5] = if how == 0 { data.BoardRow { section: .Some(id(12)), ..one } } else { data.BoardRow { section: .None, completed: true, ..one } }
+        r.news()
+        assert r.names().contains("[reviews] [create-review] [create-mine] [Home]") && r.names().contains("[Work] My PRs") == (how == 0)
+    }
+}
+
+test "a click on a board shows it, and it is marked" {
+    let r = rig(page())
+    r.click(r.board(3))
+    assert r.outs() == [Out.Show(.Board(id(3)))] && r.says().contains("Trailhead, button, selected")
+    r.click(r.a.s.press_id("bridge"))
+    assert r.outs() == [Out.Show(.Bridge)] && !r.says().contains("Trailhead, button, selected")
+}
+
+test "Return and VoiceOver open the board they are on" {
+    let r = rig(page())
+    r.focus(r.board(2))
+    r.key(.Enter)
+    r.input(.Activate { id: r.board(3) })
+    assert r.outs() == [Out.Show(.Board(id(2))), Out.Show(.Board(id(3)))]
+}
+
+test "a press counts although new boards come and move the row before it ends" {
+    let r = rig(page())
+    let was = r.middle(r.board(2))
+    r.down(r.board(2))
+    r.p.boards.insert(0, board(9, "New"))?
+    r.news()
+    assert r.middle(r.board(2)).y > was.y + 10.0
+    r.input(.Up { x: was.x, y: was.y })
+    assert r.outs() == [Out.Show(.Board(id(2)))]
+    // One that is gone by then isn't pressed, nor what stands there now.
+    r.down(r.board(2))
+    let _ = r.p.boards.remove(2)?
+    r.news()
+    r.input(.Up { x: was.x, y: was.y })
+    // It was on show, so the first one is now.
+    assert r.outs() == [Out.Show(.Board(id(9)))]
+}
+
+test "a row says what waits, or else what is open" {
+    let r = rig(page())
+    r.a.s.waiting = 4
+    r.settle()
+    let says = r.says()
+    for line in ["Trips, 2 waiting for you, button", "Chores, 3 open, button", "Trailhead, button", "The Bridge, 4 waiting, button", "group, Sidebar"] { assert says.contains(line) }
+    r.a.s.waiting = 5
+    r.p.boards[2].trouble = .Some("no network")
+    r.news()
+    assert r.says().contains("Trailhead, sync failed: no network, button")
+    assert r.says().contains("The Bridge, 5 waiting, button")
+    // Every count ends on one line, whatever kind of row it is in.
+    let counts = [("bridge", "face", "badge"), (board_key(id(1)), "count", "waiting"), (board_key(id(2)), "count", "open"), ("fold-completed", "face", "count")]
+    let ends = [if r.w.rect_of(r.a.s.row_id(row).child(part).child(name)) is .Some(q) { q.x + q.w } else { 0.0 } for (row, part, name) in counts]
+    assert ends[0] > 100.0
+    for x in ends { assert (x - ends[0]).abs() < 0.6 }
+}
+
+test "a card that a coordinator has counts once its time is over, without another page" {
+    let r = rig(page())
+    let until = base.Moment { ms: 1_000_000 }
+    r.p.boards[0].held = [until, base.Moment { ms: 9_000_000 }]
+    r.p.boards[1].held = [until]
+    r.news()
+    let made = r.a.s.made
+    let tip = r.a.s.row_id(board_key(id(2))).child("tip")
+    r.a.s.now = until
+    r.settle()
+    assert r.says().contains("Trips, 2 waiting for you, button") && r.says().contains("Chores, 3 open, button") && !r.has(tip)
+    r.a.s.now = base.Moment { ms: until.ms + 60_000 }
+    r.settle()
+    assert r.says().contains("Trips, 3 waiting for you, button") && r.says().contains("Chores, 1 waiting for you, button") && r.has(tip)
+    assert r.a.s.made == made
+}
+
+test "a row's tooltip says what its signs mean" {
+    let r = rig(page())
+    r.p.boards[2].trouble = .Some("no network")
+    r.news()
+    for (key, has) in [(board_key(id(1)), true), (board_key(id(2)), false), (board_key(id(3)), true), ("bridge", true), ("create-mine", true)] { assert r.has(r.a.s.row_id(key).child("tip")) == has }
+}
+
+test "a completed board has a check in its row, under a title that folds" {
+    let r = rig(page())
+    r.p.suggested = offers(["Billing"])
+    r.news()
+    assert !r.has(r.board(5)) && r.says().contains("Completed, 1, button, Boards you completed.")
+    r.click(r.a.s.press_id("fold-completed"))
+    assert r.outs() == [Out.Keep] && !r.a.s.folded.completed && r.has(r.board(5))
+    assert r.a.s.icon_of(r.p.boards[4]) is .Emoji { text } && text == "✅"
+    assert r.a.s.icon_of(r.p.boards[0]) is .Symbol { .. }
+    // Completed boards come first, and fold by themselves.
+    let (title, row, next) = (r.middle(r.a.s.press_id("fold-completed")).y, r.middle(r.board(5)).y, r.middle(r.a.s.press_id("fold-suggested")).y)
+    assert title < row && row < next
+    r.click(r.a.s.press_id("fold-completed"))
+    assert !r.has(r.board(5)) && r.has(r.a.s.press_id("offer-billing"))
+    // The line over them ends where the edge begins, which is 5 points wide, and they have 4 points above and below, over the foot with its own line.
+    r = rig(page())
+    r.click(r.a.s.press_id("fold-completed"))
+    let (line, edge, first, end) = (r.rect(r.a.s.at.child("inside").child("line")), r.rect(r.a.s.edge_id()), r.rect(r.a.s.press_id("fold-completed")), r.rect(r.board(5)))
+    assert line.x == 0.0 && line.w == r.a.s.width - 5.0 && line.w == edge.x && line.h == 1.0
+    assert first.y == line.y + 5.0 && end.y + end.h == 696.0 - 29.0
+}
+
+test "a board is renamed in its row" {
+    let r = rig(page())
+    r.click(r.a.s.row_id(board_key(id(2))).child("tools").child("rename").child("press"))
+    assert r.w.focused() == r.a.s.name_id(id(2)) && r.outs() == []
+    r.types(" Home ")
+    // The board gets another name and another place meanwhile, and what is typed stays.
+    r.p.boards[1].name = "Errands"
+    r.p.boards.insert(0, board(9, "New"))?
+    r.news()
+    assert r.w.focused() == r.a.s.name_id(id(2))
+    r.key(.Enter)
+    assert r.outs() == did(.Edit { board: id(2), edits: [.Name("Home")] }) && r.w.focused() == r.board(2)
+}
+
+test "Escape, an empty name and one nobody touched leave a board's name alone, and a click elsewhere saves it" {
+    for how in 0..5 {
+        let r = rig(page())
+        r.pick(.Rename(id(2)))
+        assert r.w.focused() == r.a.s.name_id(id(2))
+        if how == 0 { r.types("Home"); r.key(.Escape) } else if how == 1 { r.types(" "); r.key(.Enter) } else if how == 2 { r.key(.Enter) }
+        else if how == 3 { r.types("Home"); r.click(r.board(1)) } else {
+            r.types("Home")
+            let _ = r.p.boards.remove(1)?
+            r.news()
+        }
+        let outs = r.outs()
+        if how == 3 { assert outs.len() == 2 && outs[0] == Out.Do(.Edit { board: id(2), edits: [.Name("Home")] }) } else { assert outs == [] }
+        assert r.a.s.renaming is .None
+    }
+}
+
+test "a section is named in a dialog" {
+    let r = rig(page())
+    r.pick(.Ask(.Section(.None)))
+    r.key(.Enter)
+    // Without a name nothing happens.
+    assert r.a.s.asking is .Some(_) && r.outs() == []
+    r.types(" Ideas ")
+    r.key(.Enter)
+    assert r.outs() == did(.AddSection { name: "Ideas" }) && r.a.s.asking is .None && r.w.focused() == r.a.s.new_id()
+    r.pick(.Ask(.Section(.Some(id(11)))))
+    assert r.a.s.typed.value == "Home" && r.says().contains("Rename Section")
+    r.types("House")
+    r.click(r.a.s.sheet_id().child("foot").child("yes").child("press"))
+    assert r.outs() == did(.RenameSection { section: id(11), name: "House" }) && r.w.focused() == r.section(11)
+}
+
+test "a board is deleted, completed and reopened after a question" {
+    let r = rig(page())
+    r.a.s.folded.completed = false
+    r.a.s.on = .Board(id(2))
+    r.news()
+    let (yes, no) = (r.a.s.sheet_id().child("foot").child("yes").child("press"), r.a.s.sheet_id().child("foot").child("cancel").child("press"))
+    r.pick(.Ask(.Delete(id(2))))
+    assert r.says().contains("Deletes the board and its cards.") && r.says().contains("Chores") && r.w.focused() == no
+    r.key(.Enter)
+    assert r.outs() == [] && r.a.s.asking is .None && r.w.focused() == r.board(2)
+    r.pick(.Ask(.Delete(id(2))))
+    r.key(.Escape)
+    assert r.outs() == [] && r.a.s.asking is .None
+    let asked: [(Question, data.BoardCommand)] = [
+        (.Complete { board: id(1), done: true }, .Complete { board: id(1), done: true }), (.Complete { board: id(5), done: false }, .Complete { board: id(5), done: false })
+        (.Delete(id(2)), .Delete { board: id(2) })
+    ]
+    for (q, command) in asked {
+        r.pick(.Ask(q))
+        r.click(yes)
+        assert r.outs() == did(command.clone())
+    }
+    // The one on show is gone, so the first takes its place. A question about one that goes does too.
+    r.pick(.Ask(.Delete(id(2))))
+    let _ = r.p.boards.remove(1)?
+    r.news()
+    assert r.a.s.asking is .None && r.outs() == [Out.Show(.Board(id(1)))]
+}
+
+test "before a board is completed the user reads who is settled and who is skipped" {
+    let end = " The board's captain and minion get no more updates until you reopen it. Cards stay editable."
+    let skips = " still running, waiting on you, failed, or with an open PR."
+    let cases: [(data.Closing, str)] = [
+        (data.Closing {}, "No agent to settle.")
+        (data.Closing { skipped: 1 }, "No agent to settle. Skips 1 agent$skips")
+        (data.Closing { captain: true, mates: 1 }, "Settles 2 T3 threads (the captain and 1 mission's mate).")
+        (data.Closing { captain: true, mates: 2, minion: true }, "Settles 4 T3 threads (the captain, the minion and 2 missions' mates).")
+        (data.Closing { agents: 1, panes: 1, skipped: 2 }, "Settles 1 Rex pane (1 finished agent). Skips 2 agents$skips")
+        (data.Closing { agents: 3, minion: true, panes: 2 }, "Settles 4 agents (the minion and 3 finished agents).")
+    ]
+    let r = rig(page())
+    r.pick(.Ask(.Complete { board: id(1), done: true }))
+    for (closing, says) in cases {
+        // It follows what happens while it is open.
+        r.p.boards[0].closing = closing
+        r.news()
+        assert r.says().contains("$says$end")
+    }
+    // All of it fits above the buttons.
+    r.p.boards[0].closing = data.Closing { agents: 12, captain: true, mates: 12, minion: true, panes: 4, skipped: 12 }
+    r.news()
+    let body = r.a.s.sheet_id().child("body")
+    assert r.w.rect_of(body) is .Some(room) && r.w.rect_of(body.child("words").child("text")) is .Some(text) && text.y + text.h <= room.y + room.h
+    r.key(.Escape)
+    r.pick(.Ask(.Complete { board: id(5), done: false }))
+    assert !r.says().contains("ettle")
+}
+
+test "a board is dragged before another, to the end of a section, and to none" {
+    let r = rig(page())
+    //                   to, what it does
+    let drops: [(ui.Id, Option<data.BoardCommand>)] = [
+        (r.board(4), .Some(.Place { board: id(1), before: .Some(id(4)), section: .Some(id(11)) })), (r.section(12), .Some(.Place { board: id(1), before: .None, section: .Some(id(12)) }))
+        (r.a.s.row_id("boards"), .Some(.Place { board: id(1), before: .None, section: .None })), (r.a.s.row_id("linear"), .None), (r.a.s.press_id("bridge"), .None)
+    ]
+    for (to, wanted) in drops {
+        r.carry(r.board(1), to)
+        assert r.a.s.hold is .Dragging { target, .. } && (target is .Some(_)) == (wanted is .Some(_))
+        r.up()
+        assert r.a.s.hold is .Free && (if wanted is .Some(command) { r.outs() == did(command.clone()) } else { r.outs() == [] })
+    }
+    r.carry(r.section(12), r.section(11))
+    r.up()
+    assert r.outs() == did(.MoveSection { section: id(12), before: .Some(id(11)) })
+}
+
+test "a drag goes by ids while boards come and go under it, and ends with its board" {
+    let r = rig(page())
+    r.carry(r.board(1), r.board(4))
+    r.p.boards.insert(0, board(9, "New"))?
+    r.news()
+    // A row more above it, so the pointer is over the title of the section now, and the same board is in hand.
+    assert r.a.s.hold is .Dragging { what: .Board(held), target: .Some(.Section(over)) } && held == id(1) && over == .Some(id(11))
+    r.moves(r.middle(r.board(4)))
+    r.up()
+    assert r.outs() == did(.Place { board: id(1), before: .Some(id(4)), section: .Some(id(11)) })
+    r.carry(r.board(1), r.board(4))
+    let _ = r.p.boards.remove(1)?
+    r.news()
+    assert r.a.s.hold is .Free
+    r.up()
+    assert r.outs() == []
+}
+
+test "what is held is let go when it is scrolled out of reach" {
+    for drags in [false, true] {
+        let p = page()
+        for n in 0..60 { p.boards.push(board(100 + n, "Extra $n")) }
+        let r = rig(move p)
+        r.down(r.board(1))
+        if drags { r.moves(r.middle(r.board(2))) }
+        for _ in 0..10 { r.input(.Wheel { x: 50.0, y: 200.0, dy: 200.0 }) }
+        assert r.a.s.hold is .Free && r.a.s.upper.offset() > 600.0
+        r.up()
+        assert r.outs() == []
+    }
+}
+
+test "Escape and a lost pointer end a drag, and a completed board can't be dragged" {
+    for how in 0..3 {
+        let r = rig(page())
+        r.a.s.folded.completed = false
+        r.news()
+        r.carry(if how == 2 { r.board(5) } else { r.board(1) }, r.board(4))
+        if how == 0 { r.key(.Escape) } else if how == 1 { r.input(.Cancel) }
+        assert r.a.s.hold is .Free
+        r.up()
+        assert r.outs() == []
+    }
+}
+
+test "a menu opens by right click, by ⇧F10 and for a section by Return, below its row" {
+    let r = rig(page())
+    r.focus(r.board(2))
+    r.shift_f10()
+    r.focus(r.section(11))
+    r.shift_f10()
+    r.key(.Enter)
+    let (b, s) = (r.w.rect_of(r.board(2)) ?? ui.Rect.zero(), r.w.rect_of(r.section(11)) ?? ui.Rect.zero())
+    let below = Out.Menu { of: .Section(id(11)), x: s.x, y: s.y + s.h }
+    assert r.outs() == [Out.Menu { of: .Board(id(2)), x: b.x, y: b.y + b.h }, below.clone(), below]
+    let right = ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: 4.0, y: 5.0, rect: b, mods: ui.Mods {}, time_ns: 0 }
+    assert heard(r.a.s, .Board(id(2)), right) is .Send(.Menu { of: .Board(of), at: .Some(at) }) && of == id(2) && at == Pt { x: b.x + 4.0, y: b.y + 5.0 }
+}
+
+test "a board's menu has what it can do, and syncing only where Linear is connected" {
+    let r = rig(page())
+    let chores = r.menu(.Board(id(2)))
+    for line in ["Board Settings…", "Move to Section", "Complete Board…", "Delete Board…"] { assert chores.contains(line) }
+    assert !chores.contains("Sync Now") && r.menu(.Board(id(5))).contains("Reopen Board…")
+    assert r.menu(.Board(id(3))).contains("0\t\t\tSync Now")
+    r.a.s.can_sync = true
+    assert r.menu(.Board(id(3))).contains("0\te\t\tSync Now")
+    assert r.menu(.Board(id(4))).contains("1\tec\t\tHome\n1\te\t\tWork")
+    // Its board may be gone by the time it opens.
+    assert r.menu(.Board(id(99))) == ""
+    r.pick(.File { board: id(4), section: .None })
+    r.pick(.Sync(id(3)))
+    r.pick(.DeleteSection(id(11)))
+    assert r.outs() == [Out.Do(.Place { board: id(4), before: .None, section: .None }), Out.Do(.Sync { board: id(3) }), Out.Do(.DeleteSection { section: id(11) })]
+}
+
+test "the New menu opens over the sidebar" {
+    let r = rig(page())
+    r.click(r.a.s.new_id())
+    r.focus(r.a.s.new_id())
+    r.key(.Enter)
+    r.key(.Space)
+    let outs = r.outs()
+    assert outs.len() == 3
+    for one in outs { assert one is .Menu { of: .New, x, y } && x > 100.0 && y > 0.0 }
+    let lines = r.menu(.New)
+    assert lines.contains("New Board…") && lines.contains("New Section…")
+}
+
+test "projects without a board are offered until they have one or are dismissed" {
+    let r = rig(data.BoardsPage { boards: page().boards.slice(0, 2) })
+    assert r.a.s.pinned.len() == 0
+    r.p.suggested = offers(["Offline", "Billing"])
+    r.news()
+    let (offline, billing) = (r.a.s.press_id("offer-offline"), r.a.s.press_id("offer-billing"))
+    assert r.has(offline) && r.has(billing) && r.says().contains("Billing, TRL, button, Make a board for Billing and start its captain")
+    r.click(r.a.s.row_id("offer-billing").child("tools").child("dismiss").child("press"))
+    r.click(offline)
+    assert r.outs() == [Out.Unsuggest { project: "billing" }, Out.NewBoardFor { project: "offline" }]
+    r.p.suggested = []
+    r.news()
+    assert !r.has(offline) && r.a.s.pinned.len() == 0
+}
+
+test "the suggested projects fold up" {
+    let r = rig(data.BoardsPage { suggested: offers(["Offline", "Billing"]) })
+    r.click(r.a.s.press_id("fold-suggested"))
+    assert r.a.s.folded.suggested && r.outs() == [Out.Keep] && !r.has(r.a.s.press_id("offer-billing"))
+    r.click(r.a.s.press_id("fold-suggested"))
+    assert !r.a.s.folded.suggested && r.has(r.a.s.press_id("offer-billing"))
+}
+
+test "a suggested project's menu is there from the keyboard too" {
+    let r = rig(data.BoardsPage { suggested: offers(["Offline"]) })
+    r.focus(r.a.s.press_id("offer-offline"))
+    r.shift_f10()
+    assert r.outs()[0] is .Menu { of: .Offer { project }, .. } && project == "offline"
+    let lines = r.menu(.Offer { project: "offline" })
+    assert lines.contains("Make Board and Start Captain…") && lines.contains("Don't Suggest") && !lines.contains("Open in Linear")
+    r.p.suggested[0].url = .Some("https://linear.app/example/project/offline")
+    r.news()
+    assert r.menu(.Offer { project: "offline" }).contains("Open in Linear")
+    for what in [In.NewBoardFor { project: "offline" }, In.Browse { url: "https://linear.app/example" }, In.Unsuggest { project: "offline" }] { r.pick(what.clone()) }
+    assert r.outs() == [Out.NewBoardFor { project: "offline" }, Out.Browse { url: "https://linear.app/example" }, Out.Unsuggest { project: "offline" }]
+}
+
+test "a board comes and goes" {
+    let r = rig(page())
+    r.p.boards.push(board(9, "Zeppelin"))
+    r.news()
+    assert r.says().contains("Zeppelin, button")
+    r.p.boards[5].name = "Airship"
+    r.news()
+    assert !r.says().contains("Zeppelin") && r.says().contains("Airship, button")
+    let _ = r.p.boards.remove(5)?
+    r.news()
+    assert !r.says().contains("Airship")
+}
+
+test "a redraw lists nothing again, and more boards draw no more rows" {
+    let drawn: Vec<u64> = []
+    for more in [60u64, 600] {
+        let p = page()
+        for n in 0..more { p.boards.push(board(100 + n, "Extra $n")) }
+        let r = rig(move p)
+        let made = r.a.s.made
+        for _ in 0..100 {
+            r.a.s.show(r.p, r.revision)
+            r.settle()
+        }
+        assert r.a.s.made == made && r.a.timers == 0
+        drawn.push(r.w.a11y.curr.nodes.len())
+    }
+    assert drawn[0] == drawn[1]
+}
+
+test "new boards leave the rows on screen where they are" {
+    let p = page()
+    for n in 0..60 { p.boards.push(board(100 + n, "Extra $n")) }
+    let r = rig(move p)
+    r.a.s.upper.to(800.0)
+    r.settle()
+    let was = r.middle(r.board(130)).y
+    assert was > 0.0
+    r.p.boards.insert(0, board(9, "New"))?
+    r.news()
+    assert (r.middle(r.board(130)).y - was).abs() < 1.0
+}
+
+test "its edge makes it wider within limits, Escape puts it back, and the arrow keys do it too" {
+    let r = rig(page())
+    let edge = r.a.s.edge_id()
+    r.down(edge)
+    r.moves(Pt { x: 300.0, y: 200.0 })
+    assert (r.a.s.width - 302.5).abs() < 3.0 && r.outs() == []
+    r.moves(Pt { x: 900.0, y: 200.0 })
+    assert r.a.s.wide() == MOST
+    r.input(.Up { x: 900.0, y: 200.0 })
+    assert r.outs() == [Out.Keep]
+    r.down(edge)
+    r.moves(Pt { x: 10.0, y: 200.0 })
+    assert r.a.s.width == LEAST
+    r.key(.Escape)
+    r.input(.Up { x: 10.0, y: 200.0 })
+    assert r.a.s.width == MOST && r.outs() == []
+    r.focus(edge)
+    r.key(.Left)
+    r.key(.Right)
+    r.key(.Right)
+    assert r.a.s.width == MOST && r.outs() == [Out.Keep, Out.Keep]
+    assert within(std.f32.NAN) == WIDTH && within(50.0) == LEAST
+}
+
+test "⌘B hides it and shows it again, and saves the name being typed" {
+    let r = rig(page())
+    r.pick(.Rename(id(2)))
+    r.types("Home")
+    r.pick(.Toggle)
+    assert r.a.s.wide() == 0.0 && !r.has(r.board(1)) && r.outs() == did(.Edit { board: id(2), edits: [.Name("Home")] })
+    r.pick(.Toggle)
+    assert r.a.s.wide() == WIDTH && r.has(r.board(1))
+}
+
+test "everything in the sidebar is reached with Tab, and has a name" {
+    let p = page()
+    p.suggested = offers(["Offline"])
+    let r = rig(move p)
+    r.a.s.can_back = true
+    r.a.s.can_forward = true
+    r.settle()
+    let stops: Vec<ui.Id> = []
+    r.key(.Tab)
+    while !stops.contains(r.w.focused()) {
+        assert !r.w.focused().is_none() && stops.len() < 60
+        stops.push(r.w.focused())
+        r.key(.Tab)
+    }
+    let count: u64 = 0
+    for n in r.w.a11y.curr.nodes {
+        if !(n.role is .Button) { continue }
+        count += 1
+        assert stops.contains(n.id) && !r.w.a11y.speak(n.id).starts_with("button")
+    }
+    // Back, Forward and New, the services and the settings, the Bridge, four boards with their pencils, two sections, two offers of a review board, two folds, an offer and its cross.
+    assert count == 22 && stops.contains(r.a.s.edge_id())
+}
+
+// Agents, services and history.
+
+priv fn pull(n: u64) -> data.Pull { data.Pull { checks: .None, number: n, review: .None, state: .Open, title: "", url: "https://github.com/acme/widgets/pull/$n/files" } }
+
+priv fn agent(n: u64, title: str, status: data.AgentStatus) -> data.CardRow {
+    data.CardRow { id: id(n), title: title.clone(), agent: .Some(status), agent_since: .Some(base.Moment { ms: 0 }), thread: .Some(base.TextId { text: "t$n" }), can_chat: true, runtime: .Some(.T3), board: id(1), column: id(50), order: json.Order { value: 1.0 } }
+}
+
+test "agents of all boards are listed by what they are up to, and move as the time passes without another page" {
+    let p = page()
+    p.agents = [
+        agent(31, "Runs", .Running), data.CardRow { needs: .Some(.Failed), says: .Some("The build broke"), ..agent(32, "Broke", .Failed) }
+        data.CardRow { needs: .Some(.Answer), held_until: .Some(base.Moment { ms: 5000 }), ..agent(33, "Asks", .Waiting) }
+        data.CardRow { finished_at: .Some(base.Moment { ms: 0 }), ..agent(34, "Done", .Completed) }
+    ]
+    let r = rig(move p)
+    assert r.names().contains("[fold-agents] [group-Failed] [${agent_key(id(32))}] [group-With the Captain] [${agent_key(id(33))}] [group-Running] [${agent_key(id(31))}] [group-Recently Finished] [${agent_key(id(34))}]")
+    let says = r.says()
+    assert says.contains("Active Agents, 4") && says.contains("Runs, Running, button") && says.contains("The build broke")
+    // A second later is no reason for new rows. The end of what the captain holds is, and then each whole minute is drawn again.
+    for (ms, made) in [(1000i64, 1u64), (5000, 1), (5001, 2), (60_000, 2), (725_000, 2)] {
+        r.a.s.now = base.Moment { ms }
+        r.a.s.show(r.p, r.revision)
+        r.settle()
+        assert r.a.s.made == made
+    }
+    assert r.names().contains("[group-Needs Input] [${agent_key(id(33))}]") && r.has(r.a.s.row_id(agent_key(id(31))).child("face").child("time")) && !r.has(r.a.s.row_id(agent_key(id(32))).child("face").child("time"))
+    assert [ran(ms) for ms in [0i64, 59_000, 60_000, 725_000, 7_500_000]] == ["<1m", "<1m", "1m", "12m", "2h 5m"]
+    r.click(r.a.s.press_id(agent_key(id(31))))
+    r.click(r.a.s.row_id("group-Recently Finished").child("clear").child("press"))
+    assert r.outs() == [Out.Agent { card: id(31), what: .Chat }, .Read { card: .None }]
+    r.click(r.a.s.press_id("fold-agents"))
+    assert !r.names().contains("group-") && r.outs() == [Out.Keep]
+    // Folded, only the count changes, once the finished one is no news.
+    let made = r.a.s.made
+    r.a.s.now = base.Moment { ms: data.UNREAD_FINISH_MS }
+    r.a.s.show(r.p, r.revision)
+    assert r.a.s.made == made + 1
+}
+
+test "an agent with work to review opens its pull request, and of several the user picks one" {
+    let p = page()
+    p.agents = [data.CardRow { to_review: true, pulls: [pull(42)], ..agent(31, "One", .Completed) }, data.CardRow { to_review: true, pulls: [pull(42), pull(43)], ..agent(32, "Two", .Completed) }]
+    let r = rig(move p)
+    r.click(r.a.s.press_id(agent_key(id(31))))
+    assert r.outs() == [Out.Agent { card: id(31), what: .Review { url: pull(42).url, on_github: false } }]
+    r.click(r.a.s.press_id(agent_key(id(32))))
+    assert r.outs()[0] is .Menu { of: .Reviews(card), y, .. } && card == id(32) && y > 0.0
+    let (two, one) = (r.a.s.menu(.Reviews(id(32)), { what => what.clone() }).lines(), r.a.s.menu(.Agent(id(31)), { what => what.clone() }).lines())
+    assert two.contains("widgets #42") && two.contains("widgets #43") && one.contains("Open PR on GitHub") && one.contains("Open Chat") && !one.contains("Mark as Read")
+    // One whose chat can't be shown leads to its card.
+    let gone = data.CardRow { can_chat: false, ..agent(33, "Three", .Missing) }
+    assert press_of(gone) == .Some(.Card)
+    // Also of a repository with the name of a part of the address.
+    assert pull_name(data.Pull { url: "https://github.com/acme/pull/pull/7", ..pull(7) }) == "pull #7" && pull_name(data.Pull { url: "", ..pull(7) }) == "#7"
+}
+
+priv fn of(service: data.Service, state: data.ServiceState) -> data.ServiceRow { data.ServiceRow { service, state } }
+
+test "the foot says how the services stand, lists them, and offers Rex when told to" {
+    let r = rig(page())
+    assert services_words([]) == "Set up integrations" && services_words([of(.T3, .Works), of(.Linear, .Unchecked), of(.Grafana, .Off)]) == "1 integration connected"
+    assert services_words([of(.T3, .Unchecked), of(.Rex, .Off)]) == "Integrations not checked yet" && services_words([of(.T3, .Off)]) == "Set up integrations"
+    assert services_words([of(.T3, .Works), of(.Linear, .NeedsSetup)]) == "Linear needs setup" && services_words([of(.T3, .Refused), of(.Linear, .Unreadable)]) == "2 integrations need attention"
+    r.a.s.services = [of(.T3, .Works), of(.Rex, .Off)]
+    r.settle()
+    assert !r.has(r.a.s.at.child("inside").child("rex"))
+    r.click(r.a.s.services_id().child("press"))
+    let list = r.a.s.over.child("services")
+    assert r.has(list)
+    let at = base.Moment { ms: 1_000_000 }
+    for (ms, says) in [(0i64, "Synced just now"), (59_999, "Synced just now"), (300_000, "Synced 5m ago"), (7_200_000, "Synced 2h ago"), (-5_000, "Synced just now")] { assert synced(base.Moment { ms: at.ms + ms }, at) == says }
+    r.a.s.now = base.Moment { ms: at.ms + 300_000 }
+    r.a.s.services = [data.ServiceRow { service: .Linear, state: .Works, says: "Connected as Ada.", synced_at: .Some(at) }]
+    r.settle()
+    assert r.says().contains("Synced 5m ago") && !r.says().contains("Connected as Ada.")
+    r.key(.Escape)
+    assert !r.has(list)
+    r.a.s.offers_rex = true
+    r.settle()
+    r.click(r.a.s.at.child("inside").child("rex").child("press"))
+    assert r.outs() == [Out.OfferRex]
+}
+
+test "Back and Forward skip what is gone and where the user is already, and a new place drops what was ahead" {
+    let h = History.new<u64>()
+    for n in [1u64, 1, 2, 3] { h.visit(n) }
+    assert h.step(true, { p => if p == 2 { .None } else { .Some(p) } }) == .Some(1) && !h.can_back()
+    // Asked anew each time.
+    assert h.step(false, { p => .Some(p) }) == .Some(2) && h.step(true, { _ => .Some(2) }) is .None && h.can_forward()
+    h.visit(4)
+    assert !h.can_forward() && h.step(true, { p => .Some(p) }) == .Some(2) && h.step(true, { _ => .None }) is .None
+    for n in 10..200 { h.visit(n) }
+    assert h.places.len() == 100 && h.places[99] == 199 && !h.can_forward()
+}
+
+test "a press with Command names a board only while a chat wants it, and else goes there" {
+    let r = rig(page())
+    let e = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect.zero(), mods: ui.Mods { cmd: true }, time_ns: 0 }
+    assert heard(r.a.s, .Board(id(2)), e) is .Send(.Down { .. })
+    r.a.s.names = true
+    assert heard(r.a.s, .Board(id(2)), e) is .Send(.NameBoard(of)) && of == id(2)
+    assert heard(r.a.s, .Section(id(11)), e) is .Send(.Down { .. }) && heard(r.a.s, .Board(id(2)), ui.InputEvent { mods: ui.Mods {}, ..e }) is .Send(.Down { .. })
+    r.pick(.NameBoard(id(2)))
+    assert r.outs() == [Out.Name(id(2))]
+}
+
+test "the wheel over a board's name that is being changed moves the boards" {
+    let p = page()
+    for n in 0..60 { p.boards.push(board(100 + n, "Extra $n")) }
+    let r = rig(move p)
+    r.pick(.Rename(id(2)))
+    let q = r.rect(r.a.s.name_id(id(2)))
+    r.input(.Wheel { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0, dy: 30.0 })
+    assert r.a.s.upper.offset() == 30.0 && r.a.s.renaming is .Some(_)
+}
+
+test "the wheel over a completed board moves the list it is in, and leaves the one above" {
+    let p = page()
+    for n in 0..60 { p.boards.push(data.BoardRow { completed: n >= 30, ..board(100 + n, "Extra $n") }) }
+    let r = rig(move p)
+    r.click(r.a.s.press_id("fold-completed"))
+    let at = r.middle(r.board(5))
+    r.input(.Wheel { x: at.x, y: at.y, dy: 30.0 })
+    assert r.a.s.lower.offset() == 30.0 && r.a.s.upper.offset() == 0.0
+    let over = r.middle(r.board(1))
+    r.input(.Wheel { x: over.x, y: over.y, dy: 20.0 })
+    assert r.a.s.lower.offset() == 30.0 && r.a.s.upper.offset() == 20.0
+}

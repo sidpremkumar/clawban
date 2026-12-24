@@ -1,0 +1,437 @@
+/// The state of Settings, and the one place that changes it. It never draws, reads a clock or calls the system: what the user
+/// did waits in `outs`. The engine's page comes in through `show`; what the app itself knows, such as updates, stands in `around`.
+/// A setting changes here at once, and `answered` says how the engine took it.
+namespace screens.settings
+
+/// How long after the last key a text is saved, and how long a section that someone was brought to stays lit.
+priv const PAUSE_MS: i64 = 400
+priv const LIT_MS: i64 = 1400
+/// The long texts, which are native boxes, each in the slot after `Screen.slot`.
+pub const LONG: [str; 2] = ["captain.instructions", "dueToday.instructions"]
+const TEMPLATE: str = "links.pullRequestTemplate"
+/// How the menus that aren't a setting's are called: a button's icon and a kind's colour, each before its id.
+const ICON_OF: str = "icon of "
+const COLOUR_OF: str = "color of "
+
+/// What only the app can do.
+@derive(Copy, Eq, Show) pub enum Wish {
+    AskAlerts, OpenAlerts, TestAlert
+    CheckUpdates, Restart, LookByItself(bool)
+    Tour, CheckFiles
+    /// The page where Linear makes keys.
+    LinearKeys
+    /// Where Hex is to be had.
+    HexSite
+    /// Lets the user pick a folder; what they picked goes to `Screen.picked`.
+    PickRepo
+}
+
+@derive(Eq) pub enum Out {
+    /// For the engine. Its answer to a setting goes to `answered`.
+    Do(data.Command)
+    Wish(Wish)
+    /// To the clipboard.
+    Copy { text: str }
+    Box { slot: u32, order: kit.composer.Order }
+    Close
+}
+
+/// Whether macOS lets Clawban notify. `Quiet` goes to the Notification Centre only.
+@derive(Copy, Eq) pub enum Alerts { Unknown, Allowed, Quiet, Off, NotAsked }
+
+/// `waits` is a new version that the user may have now. None goes in without them, so there is no switch for that.
+@derive(Eq) pub struct Updates { pub by_itself: bool = true, pub waits: Option<str> = .None, pub says: str = "" }
+
+/// What the app knows and the engine doesn't.
+@derive(Eq) pub struct Around {
+    pub version: str = ""
+    /// None for a build that doesn't update itself.
+    pub updates: Option<Updates> = .None
+    pub alerts: Alerts = .Unknown
+    /// The apps that links could open in, by their names in the menus, and that aren't on this Mac.
+    pub lacks: Vec<str> = []
+    /// The test notification went out.
+    pub sent: bool = false
+    /// What the engine says is wrong.
+    pub troubles: Vec<data.Trouble> = []
+    /// Today's board is being made; and how the last one went.
+    pub building: bool = false
+    pub built: str = ""
+}
+
+pub enum In {
+    Page { id: str }
+    /// To a section, which is lit for a moment.
+    Jump { section: str }
+    Dim { n: u64 }
+    Set { key: str, value: str }
+    Menu { key: str, what: kit.LayerIn }
+    Pick { what: kit.MenuIn }
+    Search { what: kit.FieldIn }
+    ClearSearch, Ask
+    Template { what: kit.FieldIn }
+    /// What was done in the native box of `LONG[at]`, and that Tab came to it.
+    Typed { at: u64, heard: kit.composer.Heard }
+    Focus { at: u64 }
+    Save { n: u64 }
+    Build
+    /// One of a few that stand side by side; the arrow keys take the focus along.
+    Choose { key: str, ix: u64, focus: Option<ui.Id> }
+    Fold { key: str }
+    Entry { which: Entry, what: kit.FieldIn }
+    Press(Press)
+    Bot { login: str }
+    Act(ActionIn)
+    Colour { what: kit.ColourIn }
+    Wish(Wish)
+    Before { act: data.BeforeAct }
+    Copy { text: str }
+    Scroll { what: kit.ScrollIn }
+    Close
+}
+
+/// A text of the page: what is typed of it that no answer has come for.
+priv struct Text { draft: kit.composer.Draft, changed: bool = false }
+
+pub struct Screen {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    pub slot: u32
+    pub around: Around = Around {}
+    pub page: str = "appearance"
+    pub outs: Vec<Out> = []
+    revision: Option<u64> = .None
+    /// Each setting's value as JSON, by its key: as the engine has it, and as it shows here.
+    saved: Map<str, str> = Map.new()
+    now: Map<str, str> = Map.new()
+    /// How many changes of a setting the engine hasn't answered. Until then a page that comes in says nothing new of it.
+    waits: Map<str, u32> = Map.new()
+    /// Why the engine didn't take a setting.
+    refused: Map<str, str> = Map.new()
+    texts: Vec<Text>
+    template: ui.TextField = ui.TextField {}
+    template_changed: bool = false
+    /// Counts keys, so that only the pause after the last one saves.
+    keys: u64 = 0
+    query: ui.TextField = ui.TextField {}
+    asked: Asked = Asked {}
+    lit: Option<str> = .None
+    lights: u64 = 0
+    list: kit.Scroll
+    /// The section to bring to the top, once a layout has found out how high those above it are.
+    goal: Option<u64> = .None
+    layers: kit.Layers = kit.Layers.new()
+    /// The setting whose menu is open, or what else is changed there.
+    menu: str = ""
+    /// What is folded out.
+    folds: Vec<str> = []
+    services: Services = Services {}
+    agents: Agents = Agents {}
+    models: Models = Models {}
+    known: data.ThemePage = data.ThemePage {}
+    system_dark: bool = false
+    tiles: Vec<Tile> = []
+    /// The theme's colours for the kinds of columns.
+    kinds: Vec<kit.Srgb> = []
+    picker: kit.ColourPicker = kit.ColourPicker.new(kit.white(1.0))
+    actions: Vec<Action> = []
+    /// What `actions` were made from, or last saved as.
+    actions_from: str = ""
+    actions_changed: bool = false
+    board_actions: Vec<json.Kept<data.ReviewAction>> = []
+    before: data.BeforePage = data.BeforePage {}
+}
+
+pub fn Screen.new(at: ui.Id, slot: u32, t: kit.Theme) -> Screen {
+    let s = Screen { at, slot, texts: [], list: kit.Scroll.new([]) }
+    for key in LONG { s.texts.push(Text { draft: kit.composer.Draft.plain(setting(key).title, "") }) }
+    s.dress(t)
+    s.open(s.page.clone(), "")
+    s
+}
+
+/// The boxes again in the theme's colours and size.
+pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
+    for text in mut s.texts { text.draft.dress("", t) }
+    s.fill_kinds(t)
+    s.order()
+}
+
+/// One without a row has no words and no choices.
+fn setting(key: str) -> tables.Setting {
+    for one in tables.settings() { if one.key == key { return one.clone() } }
+    tables.Setting { key: key.clone(), kind: "", start: "", section: "", title: "", about: "", choices: [] }
+}
+
+fn Screen.sections_of(s: Screen, page: str) -> Vec<tables.Section> {
+    let out: Vec<tables.Section> = []
+    for one in s.sections() { if one.page == page { out.push(one.clone()) } }
+    out
+}
+
+fn long_at(key: str) -> Option<u64> {
+    for i in 0..LONG.len() { if LONG[i] == key { return .Some(i) } }
+    .None
+}
+
+/// The menu that is open. `choices` are as they are saved and as they are said, and `now` is the one that is picked.
+struct Menu { title: str, choices: Vec<(str, str)>, now: str }
+
+fn Screen.menu_of(s: Screen) -> Menu {
+    let choices: Vec<(str, str)> = []
+    if s.menu.starts_with(ICON_OF) {
+        let now = ICONS[0].0.clone()
+        for a in s.actions { if "$ICON_OF${a.kept.value.id}" == s.menu && a.kept.value.symbol is .Some(icon) { now = icon.clone() } }
+        for (icon, name) in ICONS { choices.push((icon.clone(), name.clone())) }
+        // One of a newer version's stays on offer.
+        if icon_name(now) == now { choices.push((now.clone(), now.clone())) }
+        return Menu { title: "Icon", choices, now }
+    }
+    if s.menu == ARGS { return Menu { title: "CLI", choices: arg_choices(), now: s.agents.cli.word() } }
+    if s.menu.starts_with(MODEL_OF) { return s.models_menu(s.menu[MODEL_OF.len()..]) }
+    let one = setting(s.menu)
+    if s.menu == THEME { for tile in s.tiles { choices.push((std.json.encode<str>(tile.offer.id), tile.offer.name.clone())) } } else { choices = s.choices(one) }
+    Menu { title: one.title.clone(), choices, now: s.value(s.menu) }
+}
+
+/// What there is to choose from, with a word at each app that isn't on this Mac. It can be chosen all the same: the link then opens elsewhere.
+fn Screen.choices(s: Screen, row: tables.Setting) -> Vec<(str, str)> { [(value.clone(), if s.around.lacks.contains(words) { "$words (not installed)" } else { words.clone() }) for (value, words) in row.choices] }
+
+/// The value of a setting as JSON. One that nobody set is `null`.
+fn Screen.value(s: Screen, key: str) -> str { s.now.get_cloned_str(key) ?? "null" }
+fn Screen.is_on(s: Screen, key: str) -> bool { s.value(key) == "true" }
+fn Screen.is_open(s: Screen, fold: str) -> bool { s.folds.view_of().any({ one => one == fold }) }
+fn Screen.text(s: Screen, key: str) -> str { std.json.decode<str>(s.value(key)) ?? "" }
+fn Screen.stages(s: Screen) -> u64 { data.stages_at_once(std.json.decode<u32>(s.value("missions.maxParallelStages")) ?? 0) }
+
+/// Below `from`, the value at a key such as `app.dockBadge`.
+priv fn value_at(from: std.json.Value, parts: [str], i: u64) -> str {
+    if i == parts.len() { return std.json.encode(from) }
+    if from.get_view(parts[i]) is .Some(next) { value_at(next, parts, i + 1) } else { "null" }
+}
+
+/// Takes the page, which costs nothing while its revision is the one it has. What is typed and not saved yet stays.
+pub fn Screen.show(mut s: Screen, page: data.SettingsPage, revision: u64) {
+    if s.revision == .Some(revision) { return }
+    s.revision = .Some(revision)
+    let all = std.json.decode<std.json.Value>(std.json.encode(page.settings)) ?? return
+    for one in tables.settings() {
+        let value = value_at(all, one.key.split("."), 0)
+        s.saved.insert(one.key.clone(), value.clone())
+        if (s.waits.get_cloned_str(one.key) ?? 0) == 0 { s.now.insert(one.key.clone(), move value) }
+    }
+    s.board_actions = page.board_actions.clone()
+    s.show_services(page)
+    s.show_agents(page)
+    s.fill()
+}
+
+/// The texts as they are saved, but for those someone is typing.
+priv fn Screen.fill(mut s: Screen) {
+    for i in 0..s.texts.len() {
+        let text = s.text(LONG[i])
+        if !s.texts[i].changed && s.texts[i].draft.text != text { s.texts[i].draft.set(text) }
+    }
+    if !s.template_changed && s.template.value != s.text(TEMPLATE) { s.template.set(s.text(TEMPLATE)) }
+    s.fill_actions()
+    s.fill_tiles()
+    s.order()
+}
+
+/// How the engine took a change of a setting: `why` is empty when it did. A switch goes back; a text stays as it was typed.
+pub fn Screen.answered(mut s: Screen, key: str, why: str) {
+    let left = s.waits.get_cloned_str(key) ?? 0
+    if left > 1 { s.waits.insert(key.clone(), left - 1) } else { let _ = s.waits.remove(key) }
+    // Its page may come later, and until then a refusal of the next change has to go back to this one.
+    if left == 1 && why == "" { s.saved.insert(key.clone(), s.value(key)) }
+    if key == "grafana.url" { s.address_answered(why) }
+    s.model_answered(key, why)
+    // What it says of itself is there without another press.
+    if key == HEX && why == "" && s.is_on(HEX) { s.press(.Look) }
+    if why == "" { return }
+    s.refused.insert(key.clone(), why.clone())
+    if left <= 1 { s.now.insert(key.clone(), s.saved.get_cloned_str(key) ?? "null") }
+    if long_at(key) is .Some(i) { s.texts[i].changed = true }
+    if key == TEMPLATE { s.template_changed = true }
+    if key == ACTIONS {
+        s.actions_changed = true
+        s.actions_from = ""
+    }
+    if key == MODE { s.fill_tiles() }
+}
+
+fn Screen.set(mut s: Screen, key: str, value: str) {
+    let _ = s.refused.remove(key)
+    s.asked.leads = false
+    if s.value(key) == value { return }
+    s.now.insert(key.clone(), value.clone())
+    s.waits.insert(key.clone(), (s.waits.get_cloned_str(key) ?? 0) + 1)
+    s.outs.push(.Do(.App(.Set { key: key.clone(), value: value.clone() })))
+    if key == MODE { s.fill_tiles() }
+}
+
+/// Everything typed goes to the engine now: after a pause, with another page, before what goes by it and on closing.
+fn Screen.save(mut s: Screen) {
+    for i in 0..s.texts.len() {
+        if std.mem.replace(mut s.texts[i].changed, false) { s.set(LONG[i], std.json.encode<str>(s.texts[i].draft.text)) }
+    }
+    if std.mem.replace(mut s.template_changed, false) { s.set(TEMPLATE, std.json.encode<str>(s.template.value)) }
+    s.save_actions()
+}
+
+fn Screen.typed_one(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    s.keys += 1
+    cmds.after(std.time.millis(PAUSE_MS), .Save { n: s.keys })
+}
+
+/// What the boxes are to do, for the window.
+priv fn Screen.order(mut s: Screen) {
+    for i in 0..s.texts.len() {
+        for order in s.texts[i].draft.take_orders() { s.outs.push(.Box { slot: s.slot + i.to_u32(), order: order.clone() }) }
+    }
+}
+
+/// The least a section can be high; the layout finds out how high it is.
+priv const GUESS: f32 = 60.0
+
+/// Shows a page, with `section` at its top.
+fn Screen.open(mut s: Screen, page: str, section: str) {
+    s.asked.leads = false
+    let kept: Option<u64> = if page == s.page { s.list.kept } else { .None }
+    s.page = page.clone()
+    let sections = s.sections_of(page)
+    let sizes: Vec<f32> = [GUESS for _ in sections]
+    s.list = kit.Scroll.new(sizes)
+    s.list.kept = kept
+    s.goal = sections.view_of().find_index({ x => x.id == section })
+}
+
+/// Ends it: what is typed is saved and the boxes go.
+pub fn Screen.close(mut s: Screen) {
+    s.save()
+    s.drop_secrets()
+    for text in mut s.texts { text.draft.close() }
+    s.order()
+    s.outs.push(.Close)
+}
+
+fn Screen.jump(mut s: Screen, section: str, mut cmds: ui.Cmds<In>) {
+    for one in s.sections() {
+        if one.id == section {
+            s.save()
+            s.open(one.page, section)
+            s.lit = .Some(section.clone())
+            s.lights += 1
+            cmds.after(std.time.millis(LIT_MS), .Dim { n: s.lights })
+        }
+    }
+}
+
+/// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    s.drop_unseen(w)
+    let again = s.list.measured(w, s.list_id())
+    if !again && s.goal is .Some(row) {
+        s.goal = .None
+        s.list.to(s.list.top(row))
+        again = true
+    }
+    s.layers.measured(w, now_ns) || again
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
+
+/// The section with a key that is being typed is drawn also out of sight, so that the field has the keyboard until the key is sent.
+fn Screen.keep_row(mut s: Screen, section: str) { s.list.kept = s.sections_of(s.page).view_of().find_index({ x => x.id == section }) }
+
+fn Screen.list_id(s: Screen) -> ui.Id { s.at.child("pane").child("page") }
+fn Screen.section_id(s: Screen, section: str) -> ui.Id { s.list_id().child("rows").child("strip").child(section).child("section").child("well") }
+/// Where Blood's focus is while someone types in the native box of `LONG[at]`.
+fn Screen.box_id(s: Screen, at: u64) -> ui.Id { kit.composer.stop_id(s.section_id(setting(LONG[at]).section).child(LONG[at]), "control") }
+pub fn Screen.search_id(s: Screen) -> ui.Id { s.at.child("rail").child("find").child("line").child("search").child("text") }
+
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    // A page isn't to go away under someone who writes there.
+    if input is .Entry { .. } | .Template { .. } | .Typed { .. } | .Act(_) { s.asked.leads = false }
+    match move input {
+        .Page { id } => {
+            s.save()
+            s.open(id, "")
+        }
+        .Jump { section } => s.jump(section, mut cmds)
+        .Dim { n } => if n == s.lights { s.lit = .None }
+        .Set { key, value } => s.set(key, value)
+        .Menu { key, what } => {
+            if what is .Open { .. } && kind_of(key) is .Some(i) { s.open_colour(i) }
+            s.menu = move key
+            s.layers.on(what, mut cmds)
+        }
+        .Pick { what: .Layer { what } } => s.layers.on(what, mut cmds)
+        .Pick { what: .Pick { ix } } => {
+            s.layers.on(.Close, mut cmds)
+            let choices = s.menu_of().choices
+            if ix < choices.len() {
+                let value = choices[ix].0.clone()
+                if s.menu.starts_with(ICON_OF) { s.pick_icon(s.menu[ICON_OF.len()..].clone(), value) } else if s.menu.starts_with(MODEL_OF) { s.pick_model(s.menu[MODEL_OF.len()..].clone(), value) } else if s.menu == ARGS { s.pick_args(value) } else { s.set(s.menu.clone(), value) }
+            }
+        }
+        .Search { what: .Change { change } } => {
+            let _ = s.query.apply_change(change)
+            s.forget_asked()
+        }
+        .Ask => s.ask_claude()
+        .Search { what: .Submit } => {
+            let best = found(s.sections(), s.query.value)
+            if best.len() > 0 { s.jump(best[0].id, mut cmds) } else if s.asked.found.len() > 0 { s.jump(s.asked.found[0].clone(), mut cmds) } else { s.ask_claude() }
+        }
+        .Search { .. } => ()
+        .ClearSearch => {
+            s.query = ui.TextField {}
+            s.forget_asked()
+            cmds.focus(s.search_id())
+        }
+        .Template { what: .Change { change } } => {
+            let _ = s.template.apply_change(change)
+            s.template_changed = true
+            s.typed_one(mut cmds)
+        }
+        .Template { .. } => s.save()
+        .Typed { at, heard } => if at < s.texts.len() {
+            let was = s.texts[at].draft.text.clone()
+            let leaves = heard is .Blur
+            // Tab goes on from there when it leaves the box.
+            if heard is .Focus { cmds.focus(s.box_id(at)) }
+            let _ = s.texts[at].draft.hear(move heard, false)
+            if s.texts[at].draft.text != was {
+                s.texts[at].changed = true
+                s.typed_one(mut cmds)
+            }
+            if leaves { s.save() }
+        }
+        .Focus { at } => if at < s.texts.len() { s.texts[at].draft.focus() }
+        .Save { n } => if n == s.keys { s.save() }
+        .Build => {
+            // Its captain goes by the instructions.
+            s.save()
+            s.outs.push(.Do(.Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: s.is_on("dueToday.startCaptain"), edits: [] })))
+        }
+        .Choose { key, ix, focus } => {
+            let one = setting(key)
+            if ix < one.choices.len() { s.set(key, one.choices[ix].0) }
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Fold { key } => if s.is_open(key) { s.folds.retain({ one => one != key }) } else { s.folds.push(move key) }
+        .Entry { which, what } => s.type_in(which, move what)
+        .Press(what) => s.press(what)
+        .Bot { login } => s.flip_bot(login)
+        .Act(what) => s.act(move what, mut cmds)
+        .Colour { what } => s.colour(move what)
+        .Wish(wish) => s.outs.push(.Wish(wish))
+        .Before { act } => s.outs.push(.Do(.Crew(.FromBefore(act))))
+        .Copy { text } => s.outs.push(.Copy { text })
+        .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+        .Close => s.close()
+    }
+    s.order()
+}

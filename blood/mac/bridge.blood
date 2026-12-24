@@ -1,0 +1,62 @@
+/// The Bridge in the window: it gets its pages while it shows, and what the user does there goes to the engine once.
+namespace mac
+
+/// The first slot of its web pages. A chat's boxes have the low ones.
+const BRIDGE_SLOT: u32 = 1_000_000
+
+/// The user comes to the Bridge: the time is right and the keyboard is on the list.
+fn Mac.show_bridge(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.window.bridge.look(a.window.side.now)
+    a.ask_bridge(mut cmds) { mut s, mut asked => s.to_list(mut asked) }
+}
+
+/// Lets the Bridge do something, and passes on what it wants of the keyboard and the clock.
+fn Mac.ask_bridge(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.bridge.Bridge, mut ui.Cmds<screens.bridge.In>|) {
+    kit.hand_on(mut cmds, { move what => Msg.Bridge { what: move what } }) { mut asked => act(mut a.window.bridge, mut asked) }
+}
+
+/// What the engine's threads brought, of which the Bridge takes its pages. While it is hidden that is only what waits, and it doesn't get
+/// the keyboard for it.
+fn Mac.bridge_reads(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
+    let .Page { it } = came else { return }
+    let waits = it.page is .Bridge(_)
+    if a.window.side.on is .Bridge { a.ask_bridge(mut cmds) { mut s, mut asked => s.take(it.page, mut asked) } } else if waits { a.window.bridge.take(it.page, mut ui.Cmds.new<screens.bridge.In>()) }
+    if waits { a.window.count_waiting() }
+}
+
+/// How a command ended. True when it was the Bridge's and the Bridge says why.
+fn Window.bridge_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(own) = take_own(mut w.bridge_asked, n) else { return false }
+    w.bridge.went(own, how.plain())
+}
+
+/// Does what the Bridge gave out. Whatever the app can't do yet is named.
+fn Window.heed_bridge(mut w: Window) {
+    for out in std.mem.replace(mut w.bridge.outs, []) {
+        match out {
+            .Do { n, command, secret } => {
+                w.act(command.clone(), secret)
+                w.bridge_asked.push((w.count, n))
+            }
+            .Show(place) => {
+                match place {
+                    .Board(id) => w.heads(.Some(.Board(id)))
+                    .Card(id) => w.heads(.Some(.Card(id)))
+                    .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
+                    .Inbox { board, .. } => w.heads(.Some(.Board(board)), .Some(.Tab(.Inbox)))
+                    .Mission { board, mission } => w.heads(.Some(.Board(board)), .Some(.Tab(.Chat)), .Some((board, mission)))
+                    .App { card, .. } => w.show_app(card)
+                    // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
+                    .Page { url } | .Pull { url } => w.open_web(url)
+                }
+            }
+            .Keep => {
+                w.left.value.bridge.value.group_by_board = w.bridge.by_board
+                w.rests += 1
+            }
+            .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
+        }
+    }
+    // Only the user's click in a page gives one out, and it is read like every other link.
+    for out in std.mem.replace(mut w.bridge.pages.outs, []) { if out is .Follow { url } { w.press_link(url) } }
+}

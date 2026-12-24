@@ -1,0 +1,46 @@
+/// What else agents in Rex use on this Mac: Clove, and each command line they run.
+namespace work
+
+/// The oldest Clove that Clawban works with.
+const OLDEST_CLOVE: [u64; 3] = [0, 1, 48]
+const VERSION_MS: u64 = 5_000
+
+/// `home` is shown as `~`.
+pub fn needs(home: str) -> Vec<data.NeedRow> needs { outside.Programs } {
+    let out: Vec<data.NeedRow> = [clove_row()]
+    for (tool, name) in [("claude", "Claude Code CLI"), ("codex", "Codex CLI"), ("agy", "Antigravity CLI")] {
+        out.push(match outside.Programs.find(tool) {
+            .Some(path) => data.NeedRow { name: name.clone(), state: .Works, says: if path.starts_with("$home/") { "~${path[home.len()..]}" } else { path } }
+            .None => data.NeedRow { name: name.clone(), state: .Optional, says: "Not found" }
+        })
+    }
+    out
+}
+
+/// Not marked as `reads`, though it changes nothing: it starts another app's program, and in a dry run `outside.DryRun` holds that back.
+priv fn clove_row() -> data.NeedRow needs { outside.Programs } {
+    let (state, says): (data.NeedState, str) = if outside.Programs.find("clove").is_none() { (.Optional, "Not installed (optional: Clawban makes git worktrees without it).") } else {
+        match (try said(outside.Run { tool: "clove", args: ["--version"], timeout_ms: VERSION_MS })) {
+            .Ok(text) => clove_says(text), .Err(why) if why.fault == .DryRun => (.Optional, why.why.clone()), .Err(why) => (.Warning, if why.fault == .TimedOut { "Clove didn't answer in time." } else if why.quoted == "" { why.why.clone() } else { "${why.why} (${why.quoted})" })
+        }
+    }
+    data.NeedRow { name: "Clove", state, says }
+}
+
+/// By the first `1.2.3` in what Clove prints. `0.1.48-beta` counts as `0.1.48`.
+fn clove_says(text: str) -> (data.NeedState, str) {
+    for word in text.replace("\n", " ").split(" ") {
+        let plain = word.split("-")[0].split("+")[0].clone()
+        let numbers: Vec<u64> = []
+        for part in plain.split(".") {
+            let n: Option<u64> = try std.num.parse_u64(part)
+            if n is .Some(n) { numbers.push(n) }
+        }
+        if numbers.len() != 3 || plain.split(".").len() != 3 { continue }
+        let is_old = false
+        // The first number that differs decides.
+        for i in 0..3 { if numbers[i] != OLDEST_CLOVE[i] { is_old = numbers[i] < OLDEST_CLOVE[i]; break } }
+        return if is_old { (.Warning, "Clove $plain is older than required minimum 0.1.48. Update Clove.") } else { (.Works, "v$plain") }
+    }
+    (.Warning, "Couldn't read Clove's version from \"${base.in_a_line(base.start_of(text, 80))}\".")
+}

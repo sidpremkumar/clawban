@@ -1,0 +1,60 @@
+namespace monitor
+
+test "an agent's fields stand for one state" {
+    let done: data.Agent = an_agent("t", .Completed)
+    let cases: Vec<(data.Agent, Stand)> = [
+        (an_agent("t", .Running), .Running), (an_agent("t", .Queued), .Queued), (an_agent("t", .Missing), .Missing)
+        (data.Agent { pending_request_count: 1, ..done.clone() }, .Asks)
+        (data.Agent { background_work: .Some("CI"), ..done.clone() }, .Background)
+        (an_agent("t", .Waiting), .Background), (in_rex(an_agent("t", .Waiting)), .Asks)
+        (data.Agent { failure: .Some("x"), ..an_agent("t", .Failed) }, .Failed)
+        (data.Agent { settled: .Some(true), ..done.clone() }, .Settled), (done.clone(), .YourTurn)
+        (data.Agent { turn_dismissed: .Some(true), ..done.clone() }, .Idle), (with_pull(done, 7, .Open), .Idle)
+        (with_pull(done, 7, .Closed), .YourTurn), (data.Agent { settled: .Some(true), ..in_rex(an_agent("t", .Running)) }, .Settled)
+    ]
+    for (agent, want) in cases { std.test.assert_eq("${want}", stand(agent), want) }
+}
+
+test "how long an agent isn't looked at hangs on what it does" {
+    let done: data.Agent = an_agent("t", .Completed)
+    let merged: data.Agent = with_pull(done, 7, .Merged)
+    let filed: data.Agent = data.Agent { settled: .Some(true), ..done.clone() }
+    // The agent, the wait in front and behind, in seconds; -1 is never.
+    let cases: Vec<(data.Agent, i64, i64)> = [
+        (an_agent("t", .Running), 5, 20), (an_agent("t", .Failed), 5, 20), (done.clone(), 60, 60), (with_pull(done, 7, .Open), 60, 60)
+        (merged.clone(), 600, 600), (with_pull(merged, 8, .Open), 60, 60), (an_agent("t", .Missing), -1, -1), (in_rex(filed), -1, -1)
+        (filed.clone(), 60, 60), (data.Agent { last_finished_at: .Some(at(150)), ..merged.clone() }, 0, 0)
+    ]
+    for (agent, front, behind) in cases {
+        for (in_front, wait) in [(true, front), (false, behind)] {
+            let want: Option<base.Moment> = if wait < 0 { .None } else { .Some(at(100 + wait)) }
+            assert next_look(agent, .Some(at(100)), in_front) == want
+        }
+    }
+    assert next_look(done, .None, false) == .Some(at(0)) && next_look(an_agent("t", .Missing), .None, true) == .None
+}
+
+test "how long a pull request isn't read hangs on what moves" {
+    let open: data.Pull = a_pull(7, .Open, .Passing).pull
+    let read: Read = Read { pull: .Some(open.clone()), at: .Some(at(1000)) }
+    // The pull request, and its wait with an agent at work and without, in seconds; -1 is never.
+    let cases: Vec<(data.Pull, i64, i64)> = [
+        (open.clone(), 60, 180), (data.Pull { draft: true, ..open.clone() }, 60, 300), (data.Pull { queued: true, ..open.clone() }, 60, 60)
+        (data.Pull { checks: .Pending, ..open.clone() }, 60, 60), (data.Pull { state: .Closed, ..open.clone() }, 1800, 1800)
+        (data.Pull { state: .Merged, ..open.clone() }, 1800, -1)
+    ]
+    for (pull, working, idle) in cases {
+        for (at_work, wait) in [(true, working), (false, idle)] {
+            let want: Option<base.Moment> = if wait < 0 { .None } else { .Some(at(1000 + wait)) }
+            assert next_read(Read { pull: .Some(pull.clone()), ..read.clone() }, at_work, at(1010)) == want
+        }
+    }
+    assert next_read(Read { changed_at: .Some(at(900)), ..read.clone() }, false, at(1010)) == .Some(at(1060))
+    assert next_read(Read { changed_at: .Some(at(400)), ..read.clone() }, false, at(1010)) == .Some(at(1180))
+    assert next_read(Read { failed_at: .Some(at(1000)), ..read.clone() }, true, at(1010)) == .Some(at(1300))
+    assert next_read(Read {}, false, at(1010)) == .Some(at(0))
+}
+
+test "what is past half its wait goes along" {
+    assert rides_along(.Some(at(0)), at(60), at(30)) && !rides_along(.Some(at(0)), at(60), at(29)) && rides_along(.None, at(0), at(29))
+}

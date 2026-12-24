@@ -1,0 +1,146 @@
+/// `web.AppleSockets` against our own server.
+namespace webtest
+
+/// What the socket brings next, in a word or two.
+priv fn heard(socket: u64, wait_ms: u64) -> str needs { outside.Sockets } {
+    let text = outside.Sockets.next(socket, wait_ms) catch { outside.Failed { why, .. } => return why }
+    if text is .Some(said) { if said.len() > 100 { "${said.len()} bytes" } else { said } } else { "nothing" }
+}
+
+/// Opens a socket, says each of `lines` and tells what is heard after each.
+priv fn talk(url: str, headers: Vec<outside.Header>, lines: Vec<str>) -> str needs { outside.Sockets } {
+    let socket = outside.Sockets.open(url, headers) catch { outside.Failed { why, .. } => return why }
+    let told: Vec<str> = ["opened"]
+    for line in lines {
+        let sent = try outside.Sockets.send(socket, line, true)
+        told.push(if sent is .Err(failed) { "can't send: ${failed.why}" } else { heard(socket, 10_000) })
+    }
+    outside.Sockets.close(socket)
+    std.text.join(told, ", ")
+}
+
+priv fn bearer(token: str) -> Vec<outside.Header> {
+    [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer $token") }]
+}
+
+struct Talk { name: str, url: str, headers: Vec<outside.Header> = [], lines: Vec<str> = [], expected: str }
+
+test "sockets: a token, messages, and every way they end" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple, web.AppleSockets } {
+        with_server<std.tasks.NoError> { ports =>
+            let at = "ws://127.0.0.1:${ports.plain}/ws"
+            let closed = "The connection was closed."
+            for case in [
+                Talk { name: "a token and messages", url: "$at?token=$TOKEN", headers: bearer(TOKEN), lines: ["hello", "{\"é\":1}", "binary"], expected: "opened, hello, {\"é\":1}, {}" },
+                Talk { name: "a wrong token", url: "$at?token=$TOKEN", headers: bearer("another"), expected: "The server doesn't accept the token." },
+                Talk { name: "no token", url: "$at?token=$TOKEN", expected: "The server doesn't accept the token." },
+                Talk { name: "no socket there", url: "ws://127.0.0.1:${ports.plain}/json", expected: "The server doesn't offer this connection." },
+                Talk { name: "nobody there", url: "ws://127.0.0.1:${ports.closed}/ws", expected: "The server couldn't be reached." },
+                Talk { name: "by name", url: "ws://localhost:${ports.plain}/ws", headers: bearer(TOKEN), expected: CANT_ASK },
+                Talk { name: "with TLS", url: "wss://localhost:${ports.good}/ws", headers: bearer(TOKEN), expected: CANT_ASK },
+                Talk { name: "elsewhere", url: "ws://cards.example/ws", headers: bearer(TOKEN), expected: CANT_ASK },
+                Talk { name: "a large message", url: at.clone(), lines: ["send 5000000"], expected: "opened, 5000000 bytes" },
+                Talk { name: "one over the limit", url: at.clone(), lines: ["send 67108865"], expected: "opened, The answer is over the limit." },
+                Talk { name: "the server closes", url: at.clone(), lines: ["bye", "more"], expected: "opened, $closed, can't send: $closed" },
+                Talk { name: "the server vanishes", url: at.clone(), lines: ["drop"], expected: "opened, The connection was lost." },
+            ] {
+                assert "${case.name}: ${talk(case.url, case.headers, case.lines)}" == "${case.name}: ${case.expected}"
+            }
+            // None of the refused ones reached the server.
+            assert arrived(ports, "").split(" ").filter({ note => note == "GET/ws+token" }).len() == 1
+        }?
+    }
+}
+
+test "messages that come at once are all heard, in order, and a socket stays open while nothing comes (timed)" {
+    provide { std.sys.Host, Sys, Trusting, web.AppleSockets } {
+        with_server<std.tasks.NoError> { ports =>
+            let socket = outside.Sockets.open("ws://127.0.0.1:${ports.plain}/ws", []) catch { outside.Failed { .. } => { assert false; return } }
+            let start = std.perf.now_ns()
+            // Longer than the time a socket has to open.
+            assert heard(socket, 5_500) == "nothing"
+            let ms = ms_since(start)
+            assert ms >= 5_490 && ms < 7_000
+            assert (try outside.Sockets.send(socket, "three", true)).is_ok()
+            assert [heard(socket, 10_000), heard(socket, 10_000), heard(socket, 10_000), heard(socket, 0)] == ["1", "2", "3", "nothing"]
+            outside.Sockets.close(socket)
+            assert heard(socket, 10_000) == "The connection was lost."
+        }?
+    }
+}
+
+test "what the server said before it closed is heard, also by a reader who comes late" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple, web.AppleSockets } {
+        with_server<std.tasks.NoError> { ports =>
+            // What the server does, and what it has seen or done before the reader comes.
+            let cases: [(str, str)] = [("last words", ""), ("last words", "gone"), ("last words, then the end", ""), ("last words, then the end", "said")]
+            for n in 0..cases.len() {
+                let (does, after) = cases[n].clone()
+                let name = "$does, late: $after"
+                let socket = outside.Sockets.open("ws://127.0.0.1:${ports.plain}/ws?key=late$n", []) catch { outside.Failed { .. } => { assert false; return } }
+                assert (try outside.Sockets.send(socket, does, true)).is_ok()
+                assert after == "" || arrived(ports, "late$n:$after&wait=5") == after
+                let said = "${heard(socket, 10_000)}, ${heard(socket, 10_000)}, ${heard(socket, 10_000)}"
+                assert "$name: $said" == "$name: one, two, The connection was closed."
+                // Whoever has heard the end has answered it.
+                assert "$name: ${arrived(ports, "late$n:gone&wait=5")}" == "$name: gone"
+                outside.Sockets.close(socket)
+            }
+        }?
+    }
+}
+
+/// Sets `flag` when a task has found nothing on a socket, and so goes to wait for it.
+layer Watched(flag: Shared<std.sync.WaitFlag>): web.Native needs { web.Native } {
+    fn take(id: u64, mut buffer: [u8], mut len: u64, mut number: u32) -> i32 {
+        let kind = web.Native.take(id, mut buffer, mut len, mut number)
+        // Nothing yet.
+        if kind == 0 { Shared.with(flag) { f => f.notify_all() } }
+        kind
+    }
+    ..
+}
+
+priv fn close_the_awaited(socket: u64, flag: Shared<std.sync.WaitFlag>) -> bool needs { outside.Sockets } {
+    let waits = Shared.with(flag) { f => f.wait_timeout(10_000_000_000) }
+    outside.Sockets.close(socket)
+    waits
+}
+
+test "closing a socket wakes the task that waits for it, and the server sees it go" {
+    let flag: Shared<std.sync.WaitFlag> = Shared.new<std.sync.WaitFlag>(std.sync.WaitFlag.new())
+    defer Shared.release<std.sync.WaitFlag>(move flag)
+    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Names.Live, web.Apple, web.AppleSockets } {
+        with_server<std.tasks.NoError> { ports =>
+            let at = "ws://127.0.0.1:${ports.plain}/ws"
+            let socket = outside.Sockets.open("$at?key=left", []) catch { outside.Failed { .. } => { assert false; return } }
+            let start = std.perf.now_ns()
+            // Not around `open`, which waits as well.
+            provide { Watched(flag), web.AppleSockets } {
+                let (said, waited) = scope {
+                    let closing = fork { close_the_awaited(socket, flag) }
+                    let said = heard(socket, 30_000)
+                    (said, std.tasks.Task.join_ok(move closing))
+                }
+                assert said == "The connection was closed." && waited && ms_since(start) < 10_000
+            }
+            assert talk(at, [], ["back"]) == "opened, back"
+            assert gone(ports, "left")
+        }?
+    }
+}
+
+test "in a dry run a socket opens and hears, and says only what reads" {
+    let fake: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move fake)
+    provide { std.sys.Host, Sys, Trusting, outside.FakeSystem(fake) } { provide { web.AppleSockets } { provide { outside.DryRun(.Dry) } {
+        with_server<std.tasks.NoError> { ports =>
+            let socket = outside.Sockets.open("ws://127.0.0.1:${ports.plain}/ws", []) catch { outside.Failed { .. } => { assert false; return } }
+            assert (try outside.Sockets.send(socket, "a change", false)).is_err()
+            assert (try outside.Sockets.send(socket, "a query", true)).is_ok()
+            // The server sends back all it hears, in order.
+            assert heard(socket, 10_000) == "a query"
+            outside.Sockets.close(socket)
+        }?
+    } } }
+}

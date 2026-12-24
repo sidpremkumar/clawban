@@ -1,0 +1,779 @@
+/// The main loop: input, update, layout, placing native views, showing the frame, waiting. Blood's own `ui.app.Runner`
+/// lays out and shows in one go, so a native view would trail by a frame.
+///
+/// A window draws only when something in it changed and someone can see it. Timers run either way.
+namespace shell
+
+/// While something moves, the display's ticks end the wait; this is for a display that went away.
+priv const TICK_MS: u64 = 100
+priv const LONG_MS: u64 = 60_000
+/// How soon to try again when the display took no picture: quickly at first, then rarely, as a display that sleeps takes none
+/// for hours.
+priv const AGAIN_MS: [u64; 6] = [4, 8, 16, 60, 250, 1_000]
+/// How often one frame may be drawn again because rows turned out higher or lower than guessed.
+priv const PASSES: u64 = 4
+/// How many views a window starts out with room for. It grows by itself.
+priv const ROOM: u64 = 256
+
+priv struct Pane<Win, Msg> {
+    win: Win
+    title: str
+    lights: Option<(f32, f32)> = .None
+    shell: ui.Window
+    scene: ui.Scene<Msg>
+    /// Whether the app wants it on screen, whether it has been put there, and whether anyone can see it.
+    wanted: bool = false
+    shown: bool = false
+    seen: bool = false
+    /// Whether its keyboard is in a field for a secret, as `Native` was told.
+    secret: bool = false
+    /// Whether the user could type in it at its last frame, and whether that went with this one, by itself.
+    typing: bool = false
+    lost: bool = false
+    /// Where the keyboard was at its last frame, and the field that went by itself last.
+    at: ui.Id = ui.Id.none()
+    missing: ui.Id = ui.Id.none()
+    /// It went in the middle of what is being answered, so the keys left in there are none for what is there now.
+    deaf: bool = false
+    /// Whether they went elsewhere since the last frame, with a click, Escape or a pick, or pressed a key that may bring them on.
+    left: bool = false
+    moved: bool = false
+    /// How macOS was told to draw what it draws itself.
+    look: Option<kit.Look> = .None
+    /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
+    gone: bool = false
+    /// The size the app last got `prepare` for, while nothing in it changed since.
+    ready: Option<ui.Size> = .None
+    under_tray: bool = false
+    /// It comes up behind the app that the user is in.
+    behind: bool = false
+    /// Whether the display wakes us for each of its frames.
+    ticking: bool = false
+    /// How many times in a row its newest frame didn't get on screen.
+    misses: u64 = 0
+    /// A picture in it moved on, so the frame that is there is to be shown again.
+    stale: bool = false
+    /// The web pages as `native/page.m` has them.
+    pages: Vec<kit.WebPage> = []
+}
+
+pub struct Loop<A, Win, Msg> {
+    priv seat: Seat<A, Win>
+    priv panes: Vec<Pane<Win, Msg>> = []
+    /// What AppKit was last told, so that it hears only of changes.
+    priv system: Option<System> = .None
+    /// What the app was last told.
+    priv front: Option<bool> = .None
+    priv tints: Vec<f32> = []
+    priv bar: Menu<Msg>
+    priv tray: Option<Tray<Msg>> = .None
+    /// Whether the app may want another menu bar than `bar`, or another item in it than `tray`.
+    priv bar_old: bool = false
+    /// The same for web pages.
+    priv pages_old: bool = false
+    priv shots: Shots = Shots {}
+    priv opened: u64 = 0
+    /// The last of the app's own times that was answered.
+    priv looked: Option<u64> = .None
+    /// The windows that open first leave the user in the app they are in. Whatever opens later comes to the front.
+    pub is_behind: bool = false
+    priv live: std.ffi.CFn<ui.LiveEventCAbi>
+    priv quit: bool = false
+}
+
+/// `live` is the app's own exported function that calls `live_frame`: C can't call a generic one.
+pub fn Loop.open<A: App<Win, Msg>, Win, Msg>(move app: A, live: std.ffi.CFn<ui.LiveEventCAbi>) -> Loop<A, Win, Msg> needs { Native } {
+    Native.start()
+    Loop { live, bar: Menu.new<Msg>(), seat: Seat { app: move app, win: .None } }
+}
+
+/// For an app's own tests: one window that is on no screen, and counts as seen. `beat` is all of a turn that it can do.
+pub fn Loop.unseen<A: App<Win, Msg>, Win: std.Copy, Msg>(move app: A, win: Win, size: ui.Size) -> Loop<A, Win, Msg> needs { ui.WindowHost } {
+    let pane = Pane { win, title: "", seen: true, shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Msg>(4096, size.w, size.h) }
+    Loop { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Msg>(), seat: Seat { app: move app, win: .None }, panes: [move pane] }
+}
+
+/// The app itself, also for its tests.
+pub fn Loop.look<A, Win, Msg>(mut l: Loop<A, Win, Msg>, at: |mut A|) { at(mut l.seat.app) }
+
+/// The app as Blood's own functions take it: they know nothing of windows, so it says which one is being drawn.
+@derive(Copy)
+priv struct Seat<A, Win> { app: A, win: Option<Win>, changed: bool = true }
+
+impl<A: App<Win, Msg>, Win, Msg> ui.App<Msg> for Seat<A, Win> {
+    fn draw(s: Self, mut v: ui.View<Msg>) {
+        if s.win is .Some(win) { App.draw(s.app, win, mut v) }
+    }
+    fn on(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        s.changed = true
+        App.update(mut s.app, msg, mut cmds)
+    }
+}
+
+/// Hands the app what was done in a window: first in its boxes to write in, then the rest. A click ends what is read at once
+/// (`Native.listen`), so what was typed came before it, and Send finds all of it.
+fn Loop.answer<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, move boxes: Vec<(u32, kit.composer.Heard)>, events: [ui.engine.HostEvent]) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
+    let win = l.panes[i].win
+    for (slot, heard) in move boxes { l.hear_box(win, slot, move heard) }
+    l.panes[i].deaf = false
+    for ev in events { l.route(i, ev) }
+}
+
+/// The message goes to the box's own window, whose keyboard focus it may move.
+fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, slot: u32, move heard: kit.composer.Heard) needs { Composers, std.sys.Fs } {
+    // What was heard before this may have ended the window, and the app can't draw it then. Nobody gets its picture any more.
+    if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) {
+        if heard is .PastePicture { path } { forget(path) }
+        if heard is .Written { paths, .. } { for path in paths { forget(path) } }
+        return
+    }
+    let key: Option<ui.KeyIn> = match heard { .Escape => .Some(.Escape), .Return | .Submit | .Steer => .Some(.Enter), .Tab => .Some(.Tab), _ => .None }
+    if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }
+    if key is .Some(which) { for p in mut l.panes { if p.win == win { p.did(which) } } }
+}
+
+priv fn Loop.send_to<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, win: Win, move msg: Msg) {
+    for p in mut l.panes {
+        if p.win != win || p.gone { continue }
+        l.seat.win = .Some(p.win)
+        ui.dispatch(mut p.scene, mut l.seat, msg)
+        if p.scene.quit { l.quit = true }
+    }
+}
+
+/// What the user picked from a menu, with its shortcut too, is a step of their own, like a click.
+fn Loop.hear_pick<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move msg: Msg) {
+    for p in mut l.panes { p.left = true }
+    l.send(msg)
+}
+
+/// Hands the app a message, as if a view had sent it.
+pub fn Loop.send<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move msg: Msg) {
+    if l.panes.len() == 0 { return }
+    l.seat.win = .Some(l.panes[0].win)
+    ui.dispatch(mut l.panes[0].scene, mut l.seat, msg)
+    if l.panes[0].scene.quit { l.quit = true }
+}
+
+/// Hands the app what came from outside its windows, and shows it to `keep` right after, whether a window is seen or not.
+pub fn Loop.tell<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move all: Vec<Msg>, keep: |mut A|) {
+    if all.is_empty() { return }
+    for msg in move all { l.send(move msg) }
+    keep(mut l.seat.app)
+}
+
+priv fn Loop.hear<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, event: Event<Win>) {
+    if App.hear(l.seat.app, event) is .Some(msg) { l.send(msg) }
+}
+
+/// Opens, shows and names windows as the app lists them now. It runs inside AppKit's own loops too, where the places in
+/// `panes` have to stay, so it only marks what is to close.
+priv fn Loop.sync_windows<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let specs = App.windows(l.seat.app)
+    let look: ui.tokens.Theme = if App.theme(l.seat.app).look is .Dark { .Dark } else { .Light }
+    for p in mut l.panes { p.gone = !specs.view_of().any({ s => s.win == p.win }) }
+    for spec in move specs {
+        let win = spec.win
+        if !l.panes.view_of().any({ p => p.win == win }) {
+            let mode: ui.SurfaceMode = if spec.under_tray { .FloatingPanel { start_hidden: true, min_w_pt: spec.min_w, min_h_pt: spec.min_h } } else { .Standard { start_hidden: true, min_w_pt: spec.min_w, min_h_pt: spec.min_h } }
+            let sh = ui.Window.open(spec.w, spec.h, spec.title, look, mode)
+            if !sh.is_open() { continue }
+            for f in kit.text.slanted() { let _ = sh.font(f.0, f.1, 0) }
+            Native.watch(sh.host_handle())
+            l.opened += 1
+            let scene = ui.Scene.open_in<Msg>(l.opened, ROOM, spec.w, spec.h)
+            if l.system is .Some(is) { scene.prefer(motion_of(is)) }
+            l.panes.push(Pane { win, title: spec.title.clone(), shell: move sh, scene: move scene, under_tray: spec.under_tray, behind: l.is_behind && !spec.under_tray })
+        }
+        for p in mut l.panes {
+            if p.win != win { continue }
+            let _ = p.shell.set_theme(look)
+            if p.title != spec.title {
+                p.title = spec.title.clone()
+                let _ = p.shell.set_title(spec.title)
+            }
+            if p.lights != spec.lights {
+                p.lights = spec.lights
+                let (x, y) = spec.lights ?? (0.0, 0.0)
+                Native.lights(p.shell.host_handle(), x, y)
+            }
+            // It comes up in `Pane.frame`, with its first frame already in it.
+            p.wanted = spec.shown
+            if p.shown && !p.wanted {
+                p.shell.set_visible(false)
+                p.shown = false
+            }
+        }
+    }
+    l.is_behind = false
+}
+
+/// Closes the windows the app no longer lists. Only `turn` may, as nothing holds a place in `panes` there.
+fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let many = l.panes.len()
+    for i in 0..many {
+        let at = many - 1 - i
+        if !l.panes[at].gone { continue }
+        if l.panes.try_remove(at) is .Some(old) {
+            Native.page_keep(old.shell.host_handle(), [])
+            Native.pictures_drop(old.shell.host_handle())
+            Native.left_tray(old.shell.host_handle())
+            old.keep_keys(false)
+            old.scene.close()
+            old.shell.close()
+        }
+    }
+}
+
+/// Tells AppKit what the app's state says now: windows and the colours of what moves. The menu bar waits for `sync_bar`.
+fn Loop.refresh<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    if !l.seat.changed { return }
+    l.seat.changed = false
+    l.sync_windows()
+    for p in mut l.panes {
+        p.ready = .None
+        p.scene.invalidate()
+    }
+    l.bar_old = true
+    l.pages_old = true
+    let tints: Vec<f32> = []
+    for tone in std.Variants.values<kit.Tone>() {
+        let c = App.theme(l.seat.app).color(tone)
+        for part in [c.r, c.g, c.b, c.a] { tints.push(part) }
+    }
+    if tints != l.tints {
+        Native.tints(tints)
+        l.tints = move tints
+    }
+}
+
+/// Puts up the menu bar the app wants now. Only `turn` may, once it has answered what was picked: a pick is a line of the bar
+/// it was made in, and the user may have that one open while AppKit is in a loop of its own.
+priv fn Loop.sync_bar<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { Native } {
+    if !l.bar_old { return }
+    l.bar_old = false
+    let bar = App.menus(l.seat.app)
+    if bar.lines() != l.bar.lines() { Native.bar(bar.lines()) }
+    l.bar = move bar
+    if App.tray(l.seat.app) is .Some(tray) {
+        if !(l.tray is .Some(was) && was.is_like(tray)) { Native.tray(tray.menu.lines(), if tray.count > 0 { "${tray.count}" } else { "" }, tray.label) }
+        l.tray = .Some(move tray)
+    }
+}
+
+/// Opens, reloads and closes web pages as the app lists them now, before the frame that has their slots.
+fn Loop.sync_pages<A: App<Win, Msg>, Win: std.Copy, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    if !l.pages_old { return }
+    l.pages_old = false
+    for p in mut l.panes {
+        if p.gone { continue }
+        let host = p.shell.host_handle()
+        let pages = App.pages(l.seat.app, p.win)
+        for page in pages {
+            let slot = page.slot
+            let was: Option<kit.WebPage> = .None
+            for old in p.pages { if old.slot == slot { was = .Some(old) } }
+            if !(was is .Some(old) && old.version == page.version) {
+                let _ = Native.page_show(host, slot, std.bytes.of_str(kit.web_document(App.page_html(l.seat.app, p.win, slot))), if page.clear { 1 } else { 0 })
+            }
+            if !(was is .Some(old) && old.zoom == page.zoom) { Native.page_zoom(host, slot, page.zoom) }
+        }
+        let slots: Vec<u32> = [page.slot for page in pages]
+        Native.page_keep(host, slots)
+        p.pages = move pages
+    }
+}
+
+/// Hands the app what its pages said.
+priv fn Loop.hear_pages<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    while next_page_event() is .Some(said) {
+        if said.host == APART {
+            if said.it is .Loaded { .. } | .Said(_) { l.hear(.PageApart { slot: said.slot, it: said.it.clone() }) }
+            if said.it is .Loaded { .. } { l.goes_on(said.slot, .Loaded) }
+            if said.it is .Failed { .. } { l.goes_on(said.slot, .Failed) }
+            continue
+        }
+        let .Some(win) = l.win_of(said.host) else { continue }
+        l.hear(.Page { win, slot: said.slot, it: said.it.clone() })
+    }
+}
+
+/// Takes the pictures on, and hands the app each that is done.
+priv fn Loop.hear_shots<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    while next_shot_news() is .Some((slot, news)) { l.goes_on(slot, news) }
+}
+
+priv fn Loop.goes_on<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, slot: u32, news: ShotNews) needs { ui.WindowHost, Native } {
+    if l.shots.goes_on(slot, news) is .Some(why) { l.hear(.Shot { slot, why }) }
+}
+
+priv fn motion_of(is: System) -> ui.MotionPref { if is.less_motion { .Reduced } else { .Full } }
+
+/// Has the display stop waking us. Blood tells it so only with a frame, so the last one is shown again.
+priv fn Pane.rest<Win, Msg>(mut p: Pane<Win, Msg>) needs { ui.WindowHost } {
+    let _ = p.shell.present(mut p.scene, .Idle, false)
+    p.ticking = false
+}
+
+/// Reads the bits of `read_system` in `native/app.m`.
+priv fn system_of(bits: u64) -> System {
+    System { dark: (bits & 1) != 0, contrast: (bits & 2) != 0, less_motion: (bits & 4) != 0, bars: if (bits & 8) != 0 { .Always } else { .WhenScrolling } }
+}
+
+/// Tells the app what changed around it.
+fn Loop.look_around<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let bits = Native.system()
+    let is = system_of(bits)
+    if l.system is .None || l.system is .Some(was) && was != is {
+        l.system = .Some(is)
+        for p in mut l.panes { p.scene.prefer(motion_of(is)) }
+        l.hear(.System { is })
+    }
+    let front = Native.front() == 1
+    if l.front != .Some(front) {
+        l.front = .Some(front)
+        l.hear(.Front { is: front })
+    }
+    for i in 0..l.panes.len() {
+        let host = l.panes[i].shell.host_handle()
+        let seen = l.panes[i].shown && Native.seen(host) == 1
+        if seen == l.panes[i].seen { continue }
+        l.panes[i].seen = seen
+        if !seen && l.panes[i].ticking { l.panes[i].rest() }
+        Native.moving_run(host, if seen { 1 } else { 0 })
+        let win = l.panes[i].win
+        // To the window itself, whose keyboard focus the app may move.
+        if App.hear(l.seat.app, .Seen { win, seen }) is .Some(msg) { l.send_to(win, msg) }
+    }
+}
+
+/// Runs the timers that are due. Blood's own time only moves with events, and there may be none.
+priv fn Loop.run_timers<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) {
+    for p in mut l.panes {
+        if p.gone { continue }
+        p.scene.rebase_clock(now)
+        if p.scene.next_deadline_ns() is .Some(due) && due <= now {
+            l.seat.win = .Some(p.win)
+            p.scene.input(mut l.seat, .Tick { now_ns: now })
+        }
+    }
+}
+
+/// Has the windows drawn again when the app's own time has come.
+priv fn Loop.look_again<A: App<Win, Msg>, Win, Msg>(mut l: Loop<A, Win, Msg>, now: u64) {
+    let due = App.due(l.seat.app)
+    if due == l.looked || !(due is .Some(at) && at <= now) { return }
+    l.looked = due
+    for p in mut l.panes { p.scene.invalidate() }
+}
+
+priv fn Loop.host_of<A, Win: std.Eq, Msg>(l: Loop<A, Win, Msg>, win: Win) -> Option<u64> {
+    let i = l.panes.view_of().find_index({ p => p.win == win && !p.gone })?
+    .Some(l.panes[i].shell.host_handle())
+}
+
+/// The window that something from `native` is for, unless it is going.
+priv fn Loop.win_of<A, Win: std.Copy, Msg>(l: Loop<A, Win, Msg>, host: u64) -> Option<Win> {
+    let i = l.panes.view_of().find_index({ p => p.shell.host_handle() == host && !p.gone })?
+    .Some(l.panes[i].win)
+}
+
+/// Whether one of these addresses got open. `open` answers as `Native.open_app` does. An app that takes one but doesn't open it ends the
+/// search: a second app would be a guess.
+priv fn opens_first(apps: Vec<str>, open: |str| -> u64) -> bool {
+    for app in apps { match open(app) { 0 => {}, came => return came == 1 } }
+    false
+}
+
+/// Moves on the animated pictures of a window that can be seen, unless they are to stand still, and says when the next one is due. `step`
+/// answers whether one changed, and that moment or 0.
+fn Pane.move_pictures<Win, Msg>(mut p: Pane<Win, Msg>, still: bool, step: |u64| -> (bool, u64)) -> Option<u64> needs { ui.WindowHost } {
+    if !p.seen || still { return .None }
+    let (moved, next) = step(p.shell.host_handle())
+    if moved { p.stale = true }
+    if next == 0 { .None } else { .Some(next) }
+}
+
+/// Whether that is all that this app may be given.
+fn is_for(app: AgentApp, page: str) -> bool { if page == "" { true } else if app == .Rex { false } else if base.thread_in(page) is .Some((_, thread)) { base.thread_page(page, thread) == .Some(page.clone()) } else { false } }
+
+/// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
+fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
+    let asks = App.asks(mut l.seat.app)
+    for ask in move asks {
+        match move ask {
+            .Menu { win, x, y, menu } => {
+                if l.panes.view_of().find_index({ p => p.win == win && !p.gone }) is .Some(i) {
+                    let picked = Native.popup(l.panes[i].shell.host_handle(), x, y, menu.lines())
+                    if sent_by(menu, picked) is .Some(msg) { l.hear_pick(msg) }
+                }
+            }
+            // The window may be gone by now, and the draft's file has to go all the same.
+            .Box { order: .Forget { path }, .. } => forget(path)
+            .Box { win, slot, order } => {
+                if l.host_of(win) is .Some(host) { compose(host, slot, order) }
+            }
+            .Picture { win, id, path, most_w, most_h, moves } => {
+                if l.host_of(win) is .Some(host) { Native.picture_ask(host, id, std.bytes.of_str(path), most_w.to_u64(), most_h.to_u64(), if moves { 1 } else { 0 }) }
+            }
+            .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
+            .ToFront => Native.to_front()
+            .Lead => Native.lead()
+            .Stays => Native.stays()
+            .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
+            .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
+            .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
+            .OpenIn { app, page, opened, missing } => l.send(if is_for(app, page) && Native.open_in(if app == .T3 { 1 } else { 2 }, std.bytes.of_str(page)) == 1 { opened } else { missing })
+            .Lacks { url, missing } => if Native.takes(std.bytes.of_str(url)) == 0 { l.send(missing) }
+            .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
+            .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
+            .Shoot(shot) => l.shots.begin(move shot)
+            .TellApart { slot, name, json } => Native.page_tell(APART, slot, std.bytes.of_str(name), std.bytes.of_str(json))
+            .PickPicture { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 2) } }
+            // Any window will do for these.
+            .Paste { win } => if l.host_of(win) is .Some(host) && ui.engine.host_clipboard_read(host) is .Some(text) { l.hear(.Pasted { win, text }) }
+            .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
+            .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
+            .Tell { win, slot, name, json } => if l.panes.view_of().find_index({ p => p.win == win }) is .Some(i) {
+                Native.page_tell(l.panes[i].shell.host_handle(), slot, std.bytes.of_str(name), std.bytes.of_str(json))
+            }
+        }
+    }
+}
+
+/// Tells the app of the pictures that are ready, which Blood has by then.
+priv fn Loop.hear_pictures<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let is: [u64; 6] = [0; 6]
+    while Native.picture_next(mut is) == 1 {
+        if l.win_of(is[0]) is .Some(win) { l.hear(picture_of(win, is)) }
+    }
+}
+
+/// Tells the app of the folder or the files that were picked. The window may be gone since.
+fn Loop.hear_picked<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native } {
+    let is: [u64; 3] = [0; 3]
+    if Native.picked_next(mut is) == 0 { return }
+    let bytes = Vec.zeroed_u8(is[1])
+    Native.picked_take(mut bytes)
+    let paths = paths_in(std.text.from_utf8_lossy(bytes))
+    if l.win_of(is[0]) is .Some(win) && !paths.is_empty() { l.hear(match is[2] { 1 => .Files { win, paths }, 2 => .PictureFile { win, path: paths[0].clone() }, _ => .Folder { win, path: paths[0].clone() } }) }
+}
+
+/// Reads what `shell_picture_next` in `native/picture.m` says.
+priv fn picture_of<Win: std.Copy>(win: Win, is: [u64]) -> Event<Win> {
+    if is[2] == 0 { return .NoPicture { win, id: is[1] } }
+    .Picture { win, id: is[1], image: ui.ImageId { raw: is[2].to_u32() }, w: is[3].to_u32(), h: is[4].to_u32(), ms: is[5] }
+}
+
+/// How long to wait for the next event, in milliseconds. `misses` is for a frame that is drawn but not on screen: no
+/// event comes for it, so a longer wait would leave the old picture there.
+priv fn wait_ms(misses: u64, moving: bool, due: Option<u64>, now: u64) -> u64 {
+    let most = if misses > 0 { AGAIN_MS[std.num.min(misses, AGAIN_MS.len()) - 1] } else if moving { TICK_MS } else { LONG_MS }
+    let .Some(at) = due else { return most }
+    if at <= now { 0 } else { std.num.min((at - now) / 1_000_000 + 1, most) }
+}
+
+/// `took` is the time Blood says showing a frame took, 0 when it dropped it. It forgets the frame then, but still has it to show
+/// again. One that the frame before may lie over, as that wasn't out yet, is shown again too: a later frame ends up on top.
+priv fn misses_after(misses: u64, took: u64, out: bool) -> u64 { if took == 0 || !out { misses + 1 } else { 0 } }
+
+/// Has the app lay out its text, unless it did for this size and nothing changed since. A key may come before `refresh` could
+/// say that something did.
+fn Pane.lay_text<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost } {
+    let size = p.scene.vp()
+    let ready = p.ready is .Some(was) && was.w == size.w && was.h == size.h
+    if ready && !seat.changed { return }
+    p.ready = .Some(size)
+    let host = p.shell.host_handle()
+    App.prepare(mut seat.app, p.win, size, { text, f => p.shell.measure_text(text, f.size_pt, f.face, "") }, { text, f, at =>
+        let out: Vec<f32> = []
+        let _ = ui.host_field_offsets(host, std.bytes.of_str(text), f.size_pt, f.face.to_u64(), at, mut out)
+        out
+    })
+}
+
+/// Said again with every frame while it is so, as a native view may have taken the keyboard since.
+priv fn Pane.keep_keys<Win, Msg>(mut p: Pane<Win, Msg>, secret: bool) needs { Native } {
+    if secret || p.secret { Native.secret(p.shell.host_handle(), if secret { 1 } else { 0 }) }
+    p.secret = secret
+}
+
+/// Notices when what the user types in goes: a question that was answered elsewhere, or that another one follows. The rest of an answer
+/// would else move, open or answer something. That goes for another field too that has the keyboard by itself then: Return would send it. Whoever clicks elsewhere, picks from a
+/// menu or closes the field with Escape left it themselves, so their next key counts. Tab and Return may bring the keyboard to something else,
+/// and then it counts there. When it is nowhere after a Return, what they sent took the field along, and a second Return or a digit is to
+/// answer nothing. No other key brings anybody out of a field that goes, and one that is still there, such as the search over a list, went
+/// nowhere. When the field that went is back with the keyboard in it, they write on.
+priv fn Pane.notice_typing<Win, Msg>(mut p: Pane<Win, Msg>) needs { Native } {
+    let (host, at) = (p.shell.host_handle(), p.scene.focused())
+    let was = std.mem.replace(mut p.typing, p.scene.field_route(at).is_some() || Native.typing(host) == 1)
+    let from = std.mem.replace(mut p.at, at)
+    let stays = p.typing && (at == from || from.is_none())
+    p.lost = was && !stays && !p.left && (at.is_none() || !p.moved && !kit.is_there(p.scene, from))
+    p.left = false
+    p.moved = false
+    if p.lost {
+        p.missing = from
+        Native.typing_gone(host)
+    } else if p.typing && at == p.missing && !at.is_none() {
+        p.missing = ui.Id.none()
+        Native.typing_back(host)
+    }
+}
+
+fn Pane.did<Win, Msg>(mut p: Pane<Win, Msg>, key: ui.KeyIn) {
+    if key is .Escape { p.left = true }
+    if key is .Tab | .Enter { p.moved = true }
+}
+
+/// Whether the app is to end. What it still does then, such as stopping its engine, may take a while, and no key is kept for that.
+fn Loop.ends<A, Win, Msg>(mut l: Loop<A, Win, Msg>) -> bool needs { Native } {
+    if l.quit { for p in mut l.panes { p.keep_keys(false) } }
+    l.quit || l.panes.len() == 0
+}
+
+/// Lays out what changed, puts the native views where the new frame has their slots, and then shows both at once.
+fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
+    let kind: ui.engine.FrameKind = .Idle
+    seat.win = .Some(p.win)
+    kit.hide_marked(mut p.scene)
+    for _pass in 0..PASSES {
+        p.lay_text(mut seat)
+        let k = p.scene.step_host(seat, mut p.shell)
+        if k is .Idle { break }
+        kind = k
+        if !App.laid_out(mut seat.app, p.win, p.scene, ui.WindowHost.now_ns()) { break }
+        p.ready = .None
+        p.scene.invalidate()
+    }
+    // A layout may bring a page into view, or take one out, and the app hears nothing else for it.
+    if App.pages(seat.app, p.win) != p.pages { seat.changed = true }
+    let moving = p.scene.wants_frame_now()
+    if !(kind is .Idle) || p.misses > 0 || p.stale || p.ticking != moving {
+        p.stale = false
+        let slots: Vec<SlotAt> = [slot_at(p.scene, i) for i in 0..p.scene.surfaces().len]
+        let out = Native.frame_out(p.shell.host_handle()) == 1
+        Native.slots_place(p.shell.host_handle(), slots)
+        // What moves in it begins at once, and `look_around` only tells of a change.
+        if !p.seen { Native.moving_run(p.shell.host_handle(), 0) }
+        p.misses = misses_after(p.misses, p.shell.present(mut p.scene, kind, moving), out)
+        p.ticking = moving
+        if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }
+    }
+    p.keep_keys(kit.types_secret(p.scene))
+    p.notice_typing()
+    let look: kit.Look = App.theme(seat.app).look
+    if p.look != .Some(look) {
+        p.look = .Some(look)
+        Native.dress(p.shell.host_handle(), if look is .Dark { 1 } else { 0 })
+    }
+    if p.wanted && !p.shown {
+        if p.under_tray { Native.under_tray(p.shell.host_handle()) }
+        if p.behind { Native.stay_back(1) }
+        p.shell.set_visible(true)
+        if p.behind { Native.stay_back(0) }
+        p.behind = false
+        p.shown = true
+    }
+}
+
+priv fn slot_at<Msg>(w: ui.Scene<Msg>, i: u64) -> SlotAt {
+    let s = w.surfaces()[i]
+    let node = w.slab.v.decl.surfaces[i].node
+    let part = ui.engine.clip_to(s.clip, s.rect)
+    let under = w.slab.out.hits.view_of().any({ h => h.blocks && h.node > node && ui.engine.clip_to(h.at, part) == part })
+    let (cut, light): (ui.Rect, f32) = if s.overlay { covered(w, node.to_u64(), part) } else { (ui.Rect.zero(), 1.0) }
+    let is: u32 = (if s.visible { 1 } else { 0 }) + (if s.overlay { 2 } else { 0 }) + (if under { 4 } else { 0 })
+    SlotAt {
+        id: s.slot_id, is, x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h
+        clip_x: s.clip.x, clip_y: s.clip.y, clip_w: s.clip.w, clip_h: s.clip.h, radius: s.radii.tl
+        cut_x: cut.x, cut_y: cut.y, cut_w: cut.w, cut_h: cut.h, light
+    }
+}
+
+/// The piece of `part` that lies behind something solid drawn after `node`, such as a list, a menu or a second dialog's panel: one
+/// box round it if there are several. And how much light what darkens all of `part`, as a second dialog does, leaves of it.
+priv fn covered<Msg>(w: ui.Scene<Msg>, node: u64, part: ui.Rect) -> (ui.Rect, f32) {
+    let light: f32 = 1.0
+    let shown = w.slab.shown
+    let (left, top, right, bottom): (f32, f32, f32, f32) = (part.x + part.w, part.y + part.h, part.x, part.y)
+    for k in node + 1..shown.presented.len() {
+        if !shown.style[k].overlay { continue }
+        let solid = if shown.style[k].bg is .Some(bg) { bg.a * shown.alpha[k] } else { 0.0 }
+        let both = ui.engine.clip_to(ui.engine.clip_to(shown.clip[k], shown.presented[k]), part)
+        if !(solid > 0.0 && both.w > 0.0 && both.h > 0.0) { continue }
+        if solid < 0.9 {
+            if both == part { light *= 1.0 - solid }
+            continue
+        }
+        left = std.num.min(left, both.x)
+        top = std.num.min(top, both.y)
+        right = std.num.max(right, both.x + both.w)
+        bottom = std.num.max(bottom, both.y + both.h)
+    }
+    (if left < right && top < bottom { ui.Rect { x: left, y: top, w: right - left, h: bottom - top } } else { ui.Rect.zero() }, light)
+}
+
+/// Runs the timers that are due and draws what changed: how often the newest frame missed the screen, whether something moves, and when the
+/// next timer is due. Every message has all windows laid out anew, also when nothing in them looks different, so `laid_out` always follows.
+pub fn Loop.beat<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, now: u64) -> (u64, bool, Option<u64>) needs { ui.WindowHost, Native } {
+    l.run_timers(now)
+    l.look_again(now)
+    l.refresh()
+    l.sync_pages()
+    let misses: u64 = 0
+    let moving = false
+    let due: Option<u64> = .None
+    let still = if l.system is .Some(is) { is.less_motion } else { false }
+    for p in mut l.panes {
+        if p.gone { continue }
+        let next = p.move_pictures(still, { host =>
+            let next: [u64; 1] = [0]
+            let moved = Native.pictures_step(host, now, mut next) == 1
+            (moved, next[0])
+        })
+        if next is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+        if p.seen || p.wanted && !p.shown { p.frame(mut l.seat) }
+        // The window that missed least decides how soon to try again.
+        if p.seen && p.misses > 0 && (misses == 0 || p.misses < misses) { misses = p.misses }
+        moving = moving || p.seen && p.scene.wants_frame_now()
+        if p.scene.next_deadline_ns() is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+    }
+    // Only now, as `laid_out` may have just set it.
+    let own = App.due(l.seat.app)
+    if own != l.looked && own is .Some(at) && at < (due ?? std.u64.MAX) { due = .Some(at) }
+    (misses, moving, due)
+}
+
+/// One turn: draws what changed, waits for something to happen, and lets the app answer it. False when the app is to end.
+pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } { l.turn_keeping({ mut _ => }) }
+
+/// A turn that also shows the app to `keep`, to save what the user would miss after a fault: once what was typed is in it and
+/// before any press is answered, and again when all is. What `keep` takes out of the app then draws nothing anew.
+pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |mut A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
+    l.refresh()
+    if l.ends() { return false }
+    l.look_around()
+    let (misses, moving, due) = l.beat(ui.WindowHost.now_ns())
+    l.sync_bar()
+    l.do_asks()
+    l.close_gone()
+    if l.panes.len() == 0 { return false }
+    let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    let events: [ui.engine.HostEvent; 32] = [none; 32]
+    let wait = if l.seat.changed { 0 } else { wait_ms(misses, moving, due, ui.WindowHost.now_ns()) }
+    // Every order of the last turn is done, so a key finds the box as it is to be, and the one that has the keyboard now.
+    Native.listen()
+    Native.drain()
+    for i in 0..l.panes.len() {
+        // The first one's wait ends for an event of any window.
+        let n = l.poll(i, if i == 0 { wait } else { 0 }, mut events)
+        l.answer(i, composed(l.panes[i].shell.host_handle()), [])
+        keep(mut l.seat.app)
+        l.answer(i, [], events[0..n])
+    }
+    l.hear_pictures()
+    l.hear_picked()
+    loop {
+        let line = Native.bar_picked()
+        if line < 0 { break }
+        if sent_by(l.bar, line) is .Some(msg) { l.hear_pick(msg) }
+    }
+    loop {
+        let side = Native.side_next()
+        if side == 0 { break }
+        l.hear(.Stepped { back: side == 1 })
+    }
+    loop {
+        let line = Native.tray_picked()
+        if line < 0 { break }
+        let sent: Option<Msg> = if l.tray is .Some(tray) { sent_by(tray.menu, line) } else { .None }
+        if sent is .Some(msg) { l.send(msg) }
+    }
+    l.hear_pages()
+    l.hear_shots()
+    keep(mut l.seat.app)
+    !l.ends()
+}
+
+/// Waits for a window's events. While someone drags the window's edge or has a menu open, AppKit doesn't come back from
+/// here; it calls `live_frame` instead, for which the whole loop has to lie where that can find it.
+priv fn Loop.poll<A: std.Storable, Win: std.Storable, Msg: std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, wait: u64, mut events: [ui.engine.HostEvent]) -> u64 needs { ui.WindowHost } {
+    let host = l.panes[i].shell.host_handle()
+    let live = l.live
+    let place = std.hot.box_new<Loop<A, Win, Msg>>(move l)
+    let n = ui.WindowHost.poll_live(host, wait, mut events, .Some(live), place)
+    l = std.hot.box_into_inner<Loop<A, Win, Msg>>(place)
+    n
+}
+
+/// Draws a window at its new size, or its next frame, from inside AppKit's own loop. 1 when that was done.
+pub fn live_frame<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.WindowHost, Native } {
+    let l = std.hot.box_take<Loop<A, Win, Msg>>(place)
+    let found = l.panes.view_of().find_index({ p => p.shell.host_handle() == host })
+    if found is .Some(i) {
+        l.route(i, ev)
+        let changed = l.seat.changed
+        l.refresh()
+        if l.panes[i].seen && !l.panes[i].gone { l.panes[i].frame(mut l.seat) }
+        // What only `turn` does, such as closing a window or loading a page that the new size brought into view, shouldn't wait for the
+        // next event.
+        if changed || l.seat.changed { Native.wake() }
+    }
+    std.hot.box_put<Loop<A, Win, Msg>>(place, move l)
+    if found is .Some(_) { 1 } else { 0 }
+}
+
+/// Gives one event to the window it is for.
+fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, i: u64, ev: ui.engine.HostEvent) needs { ui.WindowHost, Native } {
+    let win = l.panes[i].win
+    let quits = ev.kind == ui.engine.EV_QUIT
+    if quits && (ev.mods & ui.QUIT_APP) != 0 { return l.hear(.QuitAsked) }
+    if ev.kind == ui.EV_REOPEN { return l.hear(.Reopened) }
+    // An event before this one may have ended the window, and the app can't draw it then.
+    if l.panes[i].gone || l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) { return }
+    if quits { return l.hear(.CloseAsked { win }) }
+    if !l.panes[i].lays_out(mut l.seat, ev) || is_held_press(l.panes[i].scene, ev) { return }
+    let is_free = is_free(l.panes[i].scene)
+    let goes_on = l.panes[i].take(mut l.seat, ev)
+    if ev.kind == ui.engine.EV_DOWN {
+        l.panes[i].left = true
+        l.panes[i].deaf = false
+    }
+    if ev.kind == ui.engine.EV_KEY { l.panes[i].did(ui.engine.mac_key(ev.a)) }
+    if !goes_on { l.quit = true }
+    let down = ev.kind == ui.engine.EV_KEY && (ev.mods & ui.engine.MOD_REPEAT) == 0 && is_free
+    if goes_on && (down || ev.kind == ui.engine.EV_KEY_UP) { l.hear(.Key { win, key: ui.engine.mac_key(ev.a), mods: ui.engine.mac_mods(ev.mods), down }) }
+}
+
+/// Whether a key goes to no text field, and to nothing that lies over the whole window.
+pub fn is_free<Msg>(w: ui.Scene<Msg>) -> bool {
+    let all = w.vp()
+    w.field_route(w.focused()).is_none() && !w.slab.out.hits.view_of().any({ h => h.blocks && h.at.w >= all.w && h.at.h >= all.h })
+}
+
+/// Return or Space that stays down. It presses no button a second time: what it opened may have the keyboard at a button of its own by
+/// then, such as the one that starts an agent. A field gets its spaces. Native boxes and pages have their keys from AppKit.
+priv fn is_held_press<Msg>(w: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool {
+    if (ev.mods & ui.engine.MOD_REPEAT) == 0 { return false }
+    let key = ui.engine.mac_key(ev.a)
+    key is .Enter || key is .Space && w.field_route(w.focused()).is_none()
+}
+
+/// Before an event that has to find what the ones before it changed. False for a key that was meant for a field which has gone.
+priv fn Pane.lays_out<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Native } {
+    let types = ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT
+    // A key has to find what the click before it opened. And where the user typed, the field may have gone or lost the keyboard.
+    let at = p.scene.focused()
+    if p.seen && (p.scene.needs_routes_step() && ui.engine.ev_needs_routes(ev) || types && p.typing && (at != p.at || p.scene.field_route(at).is_none())) {
+        p.frame(mut seat)
+        if p.lost && types { p.deaf = true }
+    }
+    !(p.deaf && types)
+}
+
+/// False when the app asked to end.
+priv fn Pane.take<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    seat.win = .Some(p.win)
+    p.shell.route_event(ev, mut p.scene, mut seat)
+}

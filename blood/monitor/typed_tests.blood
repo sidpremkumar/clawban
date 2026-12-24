@@ -1,0 +1,74 @@
+namespace monitor
+
+test "a message is news after none, and not when it may have been there before" {
+    let (a, b): (data.Said, data.Said) = (data.Said { id: "m-1", text: "Water them." }, data.Said { id: "m-2", text: "Stop." })
+    // What T3 says look by look, and what is news of it.
+    let cases: Vec<(Vec<Option<data.Typed>>, Vec<data.Said>)> = [
+        ([.Some(.Nothing), .Some(.Last { said: a.clone() })], [a.clone()])
+        ([.None, .Some(.Last { said: a.clone() })], [])
+        ([.Some(.Last { said: a.clone() })], [])
+        // The same again, and one after a look that failed.
+        ([.Some(.Last { said: a.clone() }), .Some(.Last { said: a.clone() }), .None, .Some(.Last { said: b.clone() })], [b.clone()])
+        ([.Some(.Nothing), .None, .Some(.Last { said: b.clone() })], [b.clone()])
+    ]
+    for (looks, want) in cases {
+        let (before, news): (Option<data.Typed>, Vec<data.Said>) = (.None, [])
+        for look in looks {
+            if newly_typed(before, look) is .Some(said) { news.push(said) }
+            if look.is_some() { before = look.clone() }
+        }
+        assert news == want
+    }
+}
+
+test "what the user types to an agent in T3 is said once, and an answer isn't, but what they write right after it is" {
+    let (a, b): (data.Typed, data.Typed) = (.Last { said: data.Said { id: "m-1", text: "Water them." } }, .Last { said: data.Said { id: "m-2", text: "" } })
+    let answer: data.Typed = .Last { said: data.Said { id: "turn-item:message:async-answer%3Ar-1", is_answer: true, text: "Which bed?\nThe left one." } }
+    let feedback: data.Typed = .Last { said: data.Said { id: "turn-item:message:approval-feedback%3Ar-2", is_answer: true, text: "Not that one." } }
+    // Round by round: when, whether its card says that it asks, what T3 says was typed, and what was said by then.
+    let cases: Vec<Vec<(i64, bool, Option<data.Typed>, Vec<str>)>> = [
+        // The second one is only a picture.
+        [(100, false, .Some(.Nothing), []), (105, false, .Some(a.clone()), ["Water them."]), (110, false, .Some(a.clone()), ["Water them."]), (115, false, .Some(b.clone()), ["Water them.", ""])]
+        // It was there before.
+        [(100, false, .None, []), (105, false, .Some(a.clone()), []), (110, false, .Some(b.clone()), [""])]
+        // They answer, and write once more within seconds.
+        [(100, true, .Some(.Nothing), []), (105, false, .Some(answer), []), (110, false, .Some(b.clone()), [""]), (115, false, .Some(feedback), [""])]
+        // An answer with a button that T3 keeps no message of.
+        [(100, true, .Some(.Nothing), []), (105, false, .Some(.Nothing), []), (110, false, .Some(a.clone()), ["Water them."])]
+    ]
+    for rounds in cases {
+        let runs: data.Agent = an_agent("t-1", .Running)
+        let asks: data.Agent = data.Agent { pending_request_count: 1, status: .Waiting, ..runs.clone() }
+        let h: ByHand = by_hand(Watcher.new(true, [.T3]), boards([runs.clone()]), outside.Known { agents: [runs.clone()] })
+        // The captain's own thread isn't asked for.
+        let seated: data.Workspace = boards([runs.clone()])
+        seated.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: at(0), thread_id: runs.thread_id.clone() }))
+        let another: ByHand = by_hand(Watcher.new(true, [.T3]), seated, outside.Known { agents: [runs.clone()] })
+        provide { std.sys.Clock.Test } { let _ = another.round(seated, 0)? }
+        assert !(another.known.asked.any { line => line.starts_with("agents.said") })
+        // Nor is it for an answer, when it was an agent's before and what the user typed to it is known.
+        seated.cards[0].value.agent = .Some(json.keep(asks.clone()))
+        let _ = another.w.heard.put(n<base.of.Card>(1).text(), Heard { last: .Some(.Nothing), thread: "t-1" })
+        another.night.boards = seated.clone()
+        provide { std.sys.Clock.Test } { let _ = another.round(seated, 50)? }
+        assert another.night.asks.any { ask => ask.command is .Noticed(.Agent { happened, .. }) && happened == [.Answered { text: .None }] }
+        assert !(another.known.asked.any { line => line.starts_with("agents.said") })
+        for (when, is_asking, typed, want) in rounds {
+            let there: data.Workspace = boards([if is_asking { asks.clone() } else { runs.clone() }])
+            // Once the mate of an open mission, which it has left.
+            let left: data.Coordinator = data.Coordinator { settled: .Some(true), started_at: at(0), thread_id: runs.thread_id.clone() }
+            let _ = there.missions.put(there.boards[0].value.id.text(), [json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: .Some(json.keep(left)), phase: .Build, title: "Grow" })])
+            h.night.boards = there.clone()
+            h.known.said = Map.new()
+            if typed is .Some(last) { let _ = h.known.said.put("t-1", last.clone()) }
+            // A round in which T3 can't say it loses nothing.
+            h.known.fails = [("agents.said", outside.Failed { fault: .TimedOut, why: "T3 took too long." })]
+            provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
+            h.known.fails = []
+            provide { std.sys.Clock.Test } { let _ = h.round(there, when)? }
+            let said: Vec<str> = []
+            for ask in h.night.asks { if ask.command is .Noticed(.UserWrote { text, .. }) { said.push(text.clone()) } }
+            std.test.assert_eq("said by $when", said, want)
+        }
+    }
+}

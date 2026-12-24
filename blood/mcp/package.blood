@@ -1,0 +1,16 @@
+/// The MCP server: a program beside the engine that lets agents use Clawban's tools. It says who calls and what they may use; what a tool
+/// does is in `mcp.tools`.
+Package {
+    name: "mcp", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Stdio], test_caps: [.Env, .Process]
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "engine", source: .Path { path: "../engine" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+        Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "skills", source: .Path { path: "../skills" }, caps: [] }
+        Dep { name: "tables", source: .Path { path: "../tables" }, caps: [] }
+    ]
+    ffi: Ffi { symbols: ["engine_*", "timingsafe_bcmp"] }
+}

@@ -1,0 +1,96 @@
+/// What a coordinator still waits for or should know: an agent's answer, a message that never arrived, a question that is open.
+namespace rules
+
+/// After this long nobody waits for an answer any more.
+const ANSWER_WITHIN: base.Span = base.Span { ms: 43_200_000 }
+
+/// Notes that it waits for the agent's answer, unless it hears of the agent anyway.
+priv fn asked(mut boards: data.Workspace, card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: data.Seat, at: base.Moment) {
+    boards.asked = boards.asked.filter({ old => old.value.card != card && still_waits(boards, old.value, at) })
+    let i: u64 = card_at(boards, card) ?? { return }
+    let there: view data.Card = boards.cards[i].value
+    let b: u64 = board_at(boards, there.board_id) ?? { return }
+    let .Some(agent) = there.agent else { return }
+    if heard_by(boards, boards.boards[b].value, there, agent.value) is .Some(hears) && hears != seat {
+        let new: data.Asked = data.Asked { at, board: there.board_id, card, seat, thread: thread.clone() }
+        if still_waits(boards, new, at) { boards.asked.push(json.keep(new)) }
+    }
+}
+
+/// The card is there, on the same board and with the same agent, and so is whoever wrote: a mission's mate while that is open.
+priv fn still_waits(boards: data.Workspace, one: data.Asked, at: base.Moment) -> bool {
+    let i: u64 = card_at(boards, one.card) ?? { return false }
+    let is_its: bool = if boards.cards[i].value.agent is .Some(agent) { data.same_thread(agent.value.thread_id, one.thread) } else { false }
+    let is_there: bool = if one.seat is .MissionMate(id) { if mission_of(boards, one.board, id) is .Some(mission) { mission.phase.is_open() } else { false } } else { true }
+    is_its && is_there && boards.cards[i].value.board_id == one.board && at.since(one.at).ms < ANSWER_WITHIN.ms
+}
+
+/// Drops whoever doesn't wait any more, after every change, so that nothing stays in the file for good.
+priv fn tidy_asked(mut boards: data.Workspace, at: base.Moment) { if !boards.asked.is_empty() { boards.asked = boards.asked.filter({ one => still_waits(boards, one.value, at) }) } }
+
+/// The agent's run is over: who waited for that. They don't after it. A run that ended before they wrote is not their answer.
+priv fn answer_for(mut boards: data.Workspace, card: data.Card, agent: data.Agent, at: base.Moment) -> Option<data.Seat> {
+    tidy_asked(mut boards, at)
+    let ended: Option<base.Moment> = match agent.status { .Completed | .Interrupted => agent.last_finished_at, .Failed => agent.failed_at, _ => .None }
+    for i in 0..boards.asked.len() {
+        let one: data.Asked = boards.asked[i].value.clone()
+        if one.card == card.id && (ended ?? at).ms >= one.at.ms {
+            boards.asked = [kept.clone() for kept in boards.asked if kept.value.card != card.id]
+            return .Some(one.seat)
+        }
+    }
+    .None
+}
+
+priv fn stuck_on(boards: data.Workspace, board: data.Board) -> Vec<data.Stuck> {
+    if board.completed_at.is_some() { return [] }
+    let letters: Vec<data.Letter> = [l.value.clone() for l in boards.outbox if l.value.board == board.id && l.value.given_up.is_some()]
+    letters.sort_by { a, b => a.at.ms.cmp(b.at.ms) }
+    let items: Vec<data.InboxItem> = [item.value.clone() for item in board.inbox if awaits_captain(board, item.value)]
+    items.sort_by { a, b => a.created_at.ms.cmp(b.created_at.ms) }
+    let out: Vec<data.Stuck> = []
+    for l in letters { out.push(.Letter { id: l.id.clone(), seat: l.seat, parts: l.lines.len().to_u32(), tries: l.tries, why: l.given_up.clone() ?? "", since: l.at }) }
+    for item in items { out.push(.Item { item: item.id.clone(), summary: item.summary.clone(), was_sent: item.digested_at.is_some(), since: item.digested_at ?? item.created_at }) }
+    out
+}
+
+/// Goes along with the user's words to a coordinator that talks with them: for a captain what is new, and for both the open questions
+/// that those may settle. A mission's own come first for its mate, and count as spoken about.
+priv fn beside(boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside {
+    let b: u64 = board_at(boards, id) ?? { return data.Aside {} }
+    let board: view data.Board = boards.boards[b].value
+    if board.minion.is_none() || seat == .Minion { return data.Aside {} }
+    let (fresh, own, rest): (Vec<data.InboxItem>, Vec<data.InboxItem>, Vec<data.InboxItem>) = ([], [], [])
+    for kept in board.inbox {
+        let item: data.InboxItem = kept.value.clone()
+        if seat == .Captain && item.digested_at.is_none() {
+            // What doesn't fit stays for the digest, and what is in one already isn't said twice.
+            if item.resolved_at.is_none() && fresh.len() < MOST_ITEMS && !is_in_digest(boards, id, item.id) { fresh.push(item) }
+            continue
+        }
+        if !is_ask(item) { continue }
+        let c: Option<u64> = if card_of(item) is .Some(card) { try card_at(boards, card) } else { .None }
+        let is_own: bool = seat is .MissionMate(mission) && c is .Some(i) && boards.cards[i].value.mission_id == .Some(mission)
+        if is_own { own.push(item) } else { rest.push(item) }
+    }
+    let out: data.Aside = data.Aside {}
+    if !fresh.is_empty() {
+        out.text.push("\n\n${data.NOTE_NEW} (from the minion; answer the user first, then triage these as usual):\n${std.text.join(item_lines(boards, fresh, fence), "\n")}")
+        out.notes.push(.Inbox { items: ids_of(fresh), mark: .Digested })
+    }
+    if !own.is_empty() { out.notes.push(.Inbox { items: ids_of(own), mark: .UserSpoke }) }
+    let asks: Vec<data.InboxItem> = both_of(own, rest)
+    if asks.len() > MOST_ITEMS { asks = asks.slice(0, MOST_ITEMS) }
+    if !asks.is_empty() {
+        out.text.push("\n\n${data.NOTE_OPEN} (asked by the board's minion; don't bring these up yourself. If the user's message above answers or overtakes one, resolve it with clawban_inbox_resolve {item, answer: their answer} so they aren't asked again):\n${std.text.join(item_lines(boards, asks, fence), "\n")}")
+    }
+    if !out.text.is_empty() { out.text.push("\n${fence.instruction()}") }
+    out
+}
+
+/// A message to the captain with that item is on its way.
+priv fn is_in_digest(boards: data.Workspace, board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>) -> bool {
+    boards.outbox.any({ l => l.value.board == board && l.value.seat == .Captain && l.value.given_up.is_none() && l.value.lines.any({ line =>
+        line.value.notes.any({ note => if note is .Inbox { items, .. } { items.contains(item) } else { false } })
+    }) })
+}

@@ -1,0 +1,380 @@
+namespace rex
+
+/// Keeps each command as it came, with what went to its input.
+layer Watched(seen: Shared<std.sync.Mutex<Vec<outside.Run>>>): outside.Programs needs { outside.Programs } {
+    fn find(tool: str) -> Option<str> { outside.Programs.find(tool) }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(seen) { mut all => all.push(what.clone()) }
+        outside.Programs.run(what)?
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { outside.Programs.follow(what)? }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { outside.Programs.next_line(program, wait_ms)? }
+    fn stop(program: u64) { outside.Programs.stop(program) }
+}
+
+/// The agent asks something while Rex is asked what runs in its pane.
+layer Asks(states: files.Folder): outside.Programs needs { outside.Programs, std.sys.Fs, std.sys.Random } {
+    fn find(tool: str) -> Option<str> { outside.Programs.find(tool) }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        states.save(base.state_file(AGENT, BLOCK), state("waiting")) catch { _ => fail refused("No state.") }
+        outside.Programs.run(what)?
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { outside.Programs.follow(what)? }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { outside.Programs.next_line(program, wait_ms)? }
+    fn stop(program: u64) { outside.Programs.stop(program) }
+}
+
+/// Answers what only asks, and never comes back from a change.
+layer Stuck: outside.Programs needs { outside.Programs } {
+    fn find(tool: str) -> Option<str> { outside.Programs.find(tool) }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        if !what.reads { fail outside.Failed { fault: .TimedOut, why: "It took too long." } }
+        outside.Programs.run(what)?
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { 0 }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+const CLOSE: str = "run rex --autostart=false block close -s $SESSION $BLOCK"
+
+fn sessions_with(label: str) -> outside.Ran { ok("{\"sessions\":[{\"session_id\":\"$SESSION\",\"label\":\"$label\"}]}") }
+fn new_pane() -> outside.Ran { ok("{\"session_id\":\"$SESSION\",\"window_id\":\"$WINDOW\",\"block_id\":\"$BLOCK\"}") }
+
+fn launch(prompt: str = "Fix the login.", model: str = "", folder: str = "/work/web", seat: outside.PaneRole = .Seat(.Captain)) -> outside.Launch {
+    outside.Launch {
+        title: "Fix login", prompt: prompt.clone(), works_in: .Rex { folder: folder.clone(), cli: .Claude, args: ["--verbose", "--dangerously-skip-permissions"], owner: owner(seat) }
+        model: .Some(model.clone()), base_branch: "main", branch: .Some("clawban/task"), worktree: .Git
+    }
+}
+
+fn World.answers(w: World, ran: Vec<outside.Ran>) {
+    Shared.with_mutex(w.system) { mut s =>
+        s.ran = ran.clone()
+        s.tools.insert("claude", "/opt/homebrew/bin/claude")
+        s.asked = []
+    }
+}
+
+fn World.log(w: World) -> str needs { std.sys.Fs } {
+    if (w.places.logs.load(LOG, 100_000) ?? .None) is .Some(bytes) { std.text.from_utf8_lossy(bytes) } else { "" }
+}
+
+test "an agent starts in its board's session, with a full path and no shell" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let card = id<base.of.Card>(2)
+        let rest = "--env CLAWBAN_AGENT_ID=$AGENT --env CLAWBAN_BOARD_ID=${board_id().text()} --env CLAWBAN_ROLE=ROLE --env CLAWBAN_RUNTIME=rex --env CLAWBAN_TOKEN_FILE=/data/tokens/$AGENT --env PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Users/alice/.local/bin:/Users/alice/.cargo/bin:/Users/alice/.bun/bin --json -- /opt/homebrew/bin/claude --verbose -- Fix the login."
+        let new = "run rex --autostart=true new clawban-web-app --window Fix login --cwd /work/web --shell=none $rest"
+        let add = "run rex --autostart=true window new Fix login -s $SESSION -c /work/web --shell=none --focus=false $rest"
+        for (ls, seat, role, command) in [
+            (sessions_with("other"), outside.PaneRole.Card(card), "card", new.clone()), (no("could not connect"), .Seat(.Minion), "minion", new.clone())
+            (sessions_with("clawban-web-app"), .Seat(.Captain), "mate", add.clone())
+        ] {
+            w.answers([ls.clone(), new_pane()])
+            provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+                let agent = outside.Agents.start(launch("Fix the login.", "", "/work/web", seat))?
+                assert agent.thread_id == thread() && agent.status == .Running && agent.branch == .Some("clawban/task") && agent.worktree_path == .Some("/work/web")
+                assert agent.rex.map({ move kept => kept.value.worktree_kind }) == .Some(.Git)
+            } }
+            assert outside.asked(w.system) == ["run rex --autostart=false ls --json", command.replace("ROLE=ROLE", "ROLE=$role")]
+        }
+        let log = w.log()
+        assert log.contains("\"card_id\":\"${card.text()}\"") && log.contains("\"event\":\"spawn\",\"role\":\"card\"") && !log.contains("login")
+    }
+}
+
+test "what can't be started is refused before anything is made" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        w.answers([])
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            for bad in [launch("x", "--evil"), launch("x", "", "work/web")] { assert if (try outside.Agents.start(bad)) is .Err(e) { e.fault == .Refused } else { false } }
+            Shared.with_mutex(w.system) { mut s => s.tools = Map.new() }
+            assert if (try outside.Agents.start(launch())) is .Err(e) { e.fault == .NotReady && e.why == "claude CLI was not found in a trusted directory." } else { false }
+        } }
+        assert outside.asked(w.system).is_empty()
+    }
+}
+
+test "a long prompt goes in a private file, which goes when nothing was started" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let (long, file) = ("A".repeat(LONGEST_PROMPT + 1), "$AGENT.md")
+        w.answers([sessions_with("x"), new_pane()])
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            let _ = outside.Agents.start(launch(long))?
+            assert outside.asked(w.system)[1].ends_with("-- Read and execute the task instructions in ${w.places.prompts.path_of(file)?}")
+            assert w.places.prompts.load(file, 99_999)?.map({ move b => b.len() }) == .Some(long.len())
+            w.answers([sessions_with("x"), no("no room")])
+            assert (try outside.Agents.start(launch(long))).is_err() && w.places.prompts.load(file, 9)?.is_none()
+            // Nobody knows whether this one runs, and it would have to read it.
+            w.answers([sessions_with("x")])
+            provide { Stuck } { provide { Rex(w.known, w.secrets, w.places) } {
+                assert if (try outside.Agents.start(launch(long))) is .Err(e) { e.fault == .TimedOut && e.why.contains("doesn't know whether it opened the pane") } else { false }
+            } }
+            assert w.places.prompts.load(file, 99_999)?.is_some()
+        } }
+    }
+}
+
+test "a message goes in clean on the input, once, and only to the command line it is for" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let seen = Shared.new_mutex<Vec<outside.Run>>([])
+        defer Shared.release_mutex<Vec<outside.Run>>(move seen)
+        provide { outside.FakeSystem(w.system) } { provide { Watched(seen) } { provide { Rex(w.known, w.secrets, w.places) } {
+            w.answers([runs(), ok("")])
+            outside.Agents.act(thread(), told("hello\u{1b}[31m\u{7f}\u{3}\u{9b}\u{2028}\u{202e}\tworld\nline2"), true)?
+            let sent = Shared.with_mutex(seen) { mut all => all[all.len() - 1].clone() }
+            assert sent.input == "hello[31m\tworld\nline2\n" && !sent.reads && std.text.join(sent.args, " ") == "--autostart=false send --submit -s $SESSION -b $BLOCK"
+            assert w.log().contains("\"reason\":\"interactive\"") && !w.log().contains("world")
+            assert (try outside.Agents.act(thread(), told("\u{1b}\n"), true)).is_err()
+            for wrong in [ok(r#"{"foreground":{"name":"zsh","argv0":"-zsh"}}"#), ok(r#"{"last_exit":0,"foreground":{"name":"claude"}}"#)] {
+                w.answers([wrong.clone()])
+                assert if (try outside.Agents.act(thread(), told("rm -rf x"), true)) is .Err(e) { e.fault == .Refused } else { false }
+                assert outside.asked(w.system).len() == 1
+            }
+        } } }
+        w.answers([runs()])
+        provide { outside.FakeSystem(w.system) } { provide { Stuck } { provide { Rex(w.known, w.secrets, w.places) } {
+            assert if (try outside.Agents.act(thread(), told("go"), true)) is .Err(e) { e.fault == .TimedOut && e.why.contains("doesn't try again") } else { false }
+        } } }
+    }
+}
+
+fn told(text: str) -> outside.AgentAct { .Send { text: text.clone(), deliver: .Steer } }
+
+test "only the user's own words reach an agent that waits" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            for (cli, says, goes) in [
+                (data.RexCli.Claude, "", false), (.Claude, "waiting", false), (.Claude, "failed", false), (.Agy, "running", false)
+                (.Claude, "running", true), (.Claude, "completed", true), (.Codex, "waiting", false), (.Agy, "waiting", false), (.Codex, "approving", false)
+            ] {
+                let pane = pane()
+                pane.cli = cli
+                know(w.known, pane, "")
+                if says.is_empty() { w.states.remove(base.state_file(AGENT, BLOCK))? } else { w.states.save(base.state_file(AGENT, BLOCK), state(says))? }
+                for by_user in [false, true] {
+                    w.answers([ok("{\"foreground\":{\"name\":\"${cli.word()}\"}}"), ok("")])
+                    let sent = try outside.Agents.act(thread(), told("Go on"), by_user)
+                    std.test.assert_eq("$says $by_user", sent.is_ok(), goes || by_user)
+                    assert if sent is .Err(e) { e.fault == .Busy { until: .None } && outside.asked(w.system).is_empty() } else { true }
+                }
+            }
+        } }
+        // One that begins to ask while the message is on its way.
+        know(w.known, pane(), "")
+        provide { outside.FakeSystem(w.system) } { provide { Asks(w.states) } { provide { Rex(w.known, w.secrets, w.places) } {
+            for by_user in [false, true] {
+                w.states.save(base.state_file(AGENT, BLOCK), state("running"))?
+                w.answers([runs(), ok("")])
+                let sent = try outside.Agents.act(thread(), told("yes"), by_user)
+                assert sent.is_ok() == by_user && outside.asked(w.system).any({ line => line.contains(" send ") }) == by_user
+            }
+        } } }
+    }
+}
+
+test "a pane is closed only when it is alone, and is gone when that comes back" {
+    provide { files.NoNotes, std.sys.Host } {
+        let there = session([BLOCK])
+        let w = World.new([])?
+        defer World.close(move w)
+        provide { outside.FakeSystem(w.system), std.sys.Clock.Test } { provide { Rex(w.known, w.secrets, w.places) } {
+            w.answers([session([BLOCK, "block:02"])])
+            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.why.starts_with("Rex window has 2 panes;") } else { false }
+            assert !outside.asked(w.system).contains(CLOSE) && pane_of(w.known, thread()).is_some()
+            // One that stays is no success: its worktree would be taken from under it.
+            w.answers([there.clone(), ok(""), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone()])
+            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .TimedOut } else { false }
+            assert pane_of(w.known, thread()).is_some()
+            w.states.save(base.state_file(AGENT, BLOCK), "{}")?
+            w.places.prompts.save("$AGENT.md", "x")?
+            w.answers([there.clone(), ok(""), there.clone(), session([])])
+            outside.Agents.act(thread(), .Settle(true), true)?
+            assert outside.asked(w.system)[1] == CLOSE && outside.asked(w.system).len() == 4
+            assert pane_of(w.known, thread()).is_none() && w.states.load(base.state_file(AGENT, BLOCK), 9)?.is_none() && w.places.prompts.load("$AGENT.md", 9)?.is_none()
+            // One that is gone has nothing to close.
+            for gone in [session([]), no("Session not found")] {
+                know(w.known, pane(), "")
+                w.answers([gone.clone()])
+                outside.Agents.act(thread(), .Settle(true), true)?
+                assert outside.asked(w.system).len() == 1 && !outside.asked(w.system).contains(CLOSE)
+            }
+            // Its worktree would go next, so an answer that can't be read whole says nothing.
+            know(w.known, pane(), "")
+            for answer in torn() {
+                w.answers([answer.clone()])
+                assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .Unreadable } else { false }
+                assert !outside.asked(w.system).contains(CLOSE) && pane_of(w.known, thread()).is_some()
+            }
+            // A Rex that runs and says something else hasn't said that the pane is gone, nor has one that wouldn't close it.
+            know(w.known, pane(), "")
+            w.answers([no("internal error"), sessions_with("x")])
+            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .Unreadable && e.quoted == "internal error" } else { false }
+            w.answers([there.clone(), no("won't close"), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there.clone(), there])
+            assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .TimedOut && e.quoted == "won't close" } else { false }
+            assert pane_of(w.known, thread()).is_some()
+            know(w.known, pane(), "")
+            w.answers([])
+            outside.Agents.act(thread(), .LetGo, false)?
+            assert outside.asked(w.system).is_empty() && pane_of(w.known, thread()).is_none()
+        } }
+        assert w.log().contains("\"event\":\"settle\"") && w.log().contains("\"event\":\"detach\"")
+    }
+}
+
+test "a Rex that doesn't run hasn't said that a pane is gone, and is asked again" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let down = no("could not connect")
+        provide { outside.FakeSystem(w.system), std.sys.Clock.Test } { provide { Rex(w.known, w.secrets, w.places) } {
+            // From the beginning, and once the pane was to close.
+            let cases: Vec<Vec<outside.Ran>> = [
+                [down.clone(), down.clone()], [session([BLOCK]), ok(""), down.clone(), down.clone()], [session([BLOCK]), down.clone(), down.clone(), down]
+            ]
+            for answers in cases {
+                w.answers(answers)
+                assert if (try outside.Agents.act(thread(), .Settle(true), true)) is .Err(e) { e.fault == .Unreachable && e.why.contains("isn't running") } else { false }
+                assert pane_of(w.known, thread()).is_some() && outside.asked(w.system).len() == answers.len()
+            }
+            w.answers([no("Session not found")])
+            outside.Agents.act(thread(), .Settle(true), true)?
+            assert pane_of(w.known, thread()).is_none()
+        } }
+    }
+}
+
+test "what Rex can't do is refused" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let acts: Vec<outside.AgentAct> = [
+            .Unsend { message: "m" }, .Push { message: "m", deliver: .Steer }, .Answer { request: "r", picked: [], text: .None }, .Stop
+            .SetModel { model: data.T3Model { model: "m", provider: "p" } }, .Settle(false), .Rename(.None), .Restart
+        ]
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            for what in acts { assert if (try outside.Agents.act(thread(), what, true)) is .Err(e) { e.fault == .Refused } else { false } }
+        } }
+        assert outside.asked(w.system).is_empty()
+    }
+}
+
+test "showing a pane names it by position, and says when Rex doesn't let Clawban switch" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let app = ok(r#"{"clients":[{"client_id":"client:01","info":{"kind":"app"},"connection_state":"connected"}]}"#)
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            w.answers([app.clone(), no("remote control disabled"), ok("")])
+            assert if (try outside.Agents.act(thread(), .Show, true)) is .Err(e) { e.why.starts_with("Enable Remote Control in Rex.app") } else { false }
+            let asked = outside.asked(w.system)
+            assert asked[1..3] == ["run rex --autostart=false -C client:01 do session.select session_id=$SESSION", "run rex --autostart=false block focus -s $SESSION $BLOCK"]
+            assert asked[3].contains("com.superlogical.rex")
+            w.answers([app.clone(), ok(""), ok("")])
+            assert if (try outside.Agents.act(thread(), .Show, true)) is .Err(e) { e.why.starts_with("Rex.app isn't on this Mac") } else { false }
+            Shared.with_mutex(w.system) { mut s => s.apps = [data.REX_BUNDLE] }
+            w.answers([app.clone(), ok(""), ok("")])
+            outside.Agents.act(thread(), .Show, true)?
+        } }
+    }
+}
+
+test "all panes are listed in order, without starting Rex" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        w.answers([
+            ok(r#"{"sessions":[{"session_id":"session:b","label":"b"},{"session_id":"session:a","label":"a"},{"session_id":"session:c","label":"c"}]}"#)
+            ok(r#"{"session_id":"session:b","label":"b","windows":[{"window_id":"window:3","label":"w","blocks":[{"block_id":"block:3"}]}]}"#)
+            ok(r#"{"foreground":{"name":"codex","path":"/x/codex","cwd":"/dev/web"}}"#)
+            ok(r#"{"session_id":"session:a","label":"a","windows":[{"window_id":"window:2","label":"w","blocks":[{"block_id":"block:2"},{"block_id":"block:1"}]}]}"#)
+            no(""), no(""), no("session not found")
+        ])
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            let all = outside.Agents.threads(.None, .None)?
+            assert [one.id.text.clone() for one in all] == ["rex:block:1", "rex:block:2", "rex:block:3"]
+            assert all[2].title == "w" && all[2].folder == .Some("/dev/web") && all[2].status == .Running && all[0].status == .Unknown
+            let .Some(pane) = all[2].pane.clone() else { std.test.fail_msg("no pane"); return }
+            assert pane.cli == .Codex && base.is_agent(pane.agent_id.text) && pane_of(w.known, all[2].id) == .Some(pane.clone())
+            // Where a program says it is, is only shown. So the engine is still to say whose it is, also when that is without a folder.
+            assert !all.any({ one => is_told(w.known, one.id) })
+            know(w.known, pane, "")
+            assert is_told(w.known, all[2].id)
+        } }
+        for asked in outside.asked(w.system) { assert asked.starts_with("run rex --autostart=false ") }
+        // What one session can't say hides no other; when none says anything, that is told.
+        let two = ok(r#"{"sessions":[{"session_id":"session:b","label":"b"},{"session_id":"session:a","label":"a"}]}"#)
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            w.answers([two.clone(), ok("<html>"), session(["block:7"]), runs()])
+            assert [one.id.text.clone() for one in outside.Agents.threads(.None, .None)?] == ["rex:block:7"]
+            w.answers([two, ok("<html>"), ok("<html>")])
+            assert if (try outside.Agents.threads(.None, .None)) is .Err(e) { e.fault == .Unreadable } else { false }
+        } }
+    }
+}
+
+test "who is at work in Rex is all of it or a failure: one session, window or pane that doesn't answer beside one that does" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let two = ok(r#"{"sessions":[{"session_id":"session:b","label":"b"},{"session_id":"session:a","label":"a"}]}"#)
+        let web = ok(r#"{"foreground":{"name":"vim","cwd":"/dev/web"}}"#)
+        let over = ok(r#"{"last_exit":{"code":0},"foreground":null}"#)
+        provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
+            // Whatever program goes on counts, and one whose place Rex doesn't say has none.
+            w.answers([two.clone(), session(["block:7", "block:8"]), web.clone(), over, session(["block:9"]), runs()])
+            assert [one.folder.clone() for one in outside.Agents.at_work()?] == ["/dev/web", ""]
+            for asked in outside.asked(w.system) { assert asked.starts_with("run rex --autostart=false ") }
+            let last: Vec<Vec<outside.Ran>> = [[ok("<html>")], [no("timeout")], [no("session not found")], [session(["block:9"]), no("")], [session(["block:9"]), ok("<html>")], [ok(r#"{"session_id":"session:a","windows":[{"window_id":7}]}"#)]]
+            for answers in last {
+                let all: Vec<outside.Ran> = [two.clone(), session(["block:7"]), web.clone()]
+                for one in answers { all.push(one.clone()) }
+                w.answers(all)
+                assert (try outside.Agents.at_work()).is_err()
+                // The list of the user's panes still shows the other one.
+                w.answers(all)
+                assert outside.Agents.threads(.None, .None)?.any({ one => one.folder == .Some("/dev/web") })
+            }
+            // Its server doesn't run.
+            w.answers([no("no server")])
+            assert if (try outside.Agents.at_work()) is .Err(e) { e.why == "Rex doesn't answer. Open Rex.app." } else { false }
+            w.answers([ok(r#"{"sessions":[{"session_id":"session:b"},{"label":"a"}]}"#), session(["block:7"]), web])
+            assert (try outside.Agents.at_work()).is_err()
+        } }
+    }
+}
+
+fn a_block(label: str) -> Block { Block { id: BLOCK.clone(), label: label.clone(), creator: "" } }
+
+test "a title says something, and so do the names around a pane of its command line" {
+    for (window, block, folder, title) in [
+        ("lint", "Fix it", "/a/web", "Fix it"), ("lint", "Shell", "/a/web", "lint"), ("window:1", "zsh", "/a/web/", "web"), ("Window 2", "", "/", "session")
+    ] { std.test.assert_eq(title, title_of(a_block(block), Window { id: WINDOW.clone(), label: window.clone(), blocks: [] }, folder, "session"), title) }
+    for (name, window, cli) in [("agy-cli", "", data.RexCli.Agy), ("zsh", "Codex", .Codex), ("zsh", "w", .Claude)] {
+        assert guess(Program { name: name.clone() }, a_block(""), window) == cli
+    }
+}
+
+test "a dry run opens, tells and closes nothing, and forgets nothing" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        provide { outside.FakeSystem(w.system) } { provide { outside.DryRun(.Dry) } { provide { Rex(w.known, w.secrets, w.places) } {
+            w.answers([sessions_with("x"), runs(), session([BLOCK]), ok("{}")])
+            assert if (try outside.Agents.start(launch())) is .Err(e) { e.fault == .DryRun } else { false }
+            for what in [told("Go"), outside.AgentAct.Settle(true), .Show] { assert if (try outside.Agents.act(thread(), what, true)) is .Err(e) { e.fault == .DryRun } else { false } }
+        } } }
+        for asked in outside.asked(w.system) { assert asked.contains(" ls ") || asked.contains(" process ") || asked.contains(" inspect ") }
+        assert w.log().is_empty() && pane_of(w.known, thread()).is_some()
+    }
+}

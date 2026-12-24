@@ -1,0 +1,94 @@
+/// From a request's body to a tool, and back to the text the agent reads. As `registry.rs`.
+namespace mcp.server
+
+/// What `POST /call` answered, and the boards when it changed them.
+pub struct Called {
+    pub response: Response
+    pub data: Option<Boards>
+}
+
+priv fn not_a_call() -> Called {
+    Called { response: refused(400, "Body must be JSON {name, arguments, context}."), data: .None }
+}
+
+/// Whether one of these keys is there more than once: then nobody knows which one counts.
+priv fn is_twice(v: std.json.Value, names: Vec<str>) -> bool {
+    let .Object { keys, .. } = v else { return false }
+    for name in names {
+        let n: u64 = 0
+        for i in 0..keys.len() {
+            if keys.get(i) == name { n += 1 }
+        }
+        if n > 1 { return true }
+    }
+    false
+}
+
+/// A text the context may hold. `.None` when it is there and is no text.
+priv fn context_text(from: std.json.Value, key: str) -> Option<str> {
+    let .Some(v) = from.get_view(key) else { return .Some("") }
+    v.as_str()
+}
+
+pub fn call(data: Boards, watch: Watch, body: [u8]) -> Called needs { std.sys.Clock, std.sys.Random } {
+    let .Some(asked) = mcp.parsed(body) else { return not_a_call() }
+    if is_twice(asked, ["name", "arguments", "context"]) { return not_a_call() }
+    let .Some(name) = mcp.str_at(asked, "name") else { return not_a_call() }
+    let from: std.json.Value = if mcp.some_at(asked, "context") is .Some(c) { c.to_owned() } else { mcp.Fields.new().done() }
+    if !from.is_object() || is_twice(from, ["t3ThreadId", "rexBlockId"]) { return not_a_call() }
+    let .Some(thread) = context_text(from, "t3ThreadId") else { return not_a_call() }
+    let .Some(block) = context_text(from, "rexBlockId") else { return not_a_call() }
+    let args: std.json.Value = asked.get("arguments") ?? .Null
+    let fence: Fence = Fence.random() catch { std.os.Errno { .. } => return Called { response: said("the system gave no random bytes", true), data: .None } }
+    let look: Look = Look { data: data.clone(), now: watch.now(), watch: watch.clone(), fence: fence.clone() }
+    let ask: Ask = Ask { look: look, caller: Caller.of(data, Context { thread: thread, block: block }) }
+    try {
+        let done: Updated = ask.run(new_name(name), args)?
+        let is_changed: bool = new_name(name) == "clawban_update_card"
+        Called { response: said(fence.explained(done.text), false), data: if is_changed { .Some(done.data) } else { .None } }
+    } catch {
+        Refusal { why } => Called { response: said(fence.explained(why), true), data: .None },
+    }
+}
+
+/// Captains were called masters once. Threads from then still use the old names, which end here.
+priv fn new_name(name: str) -> str {
+    match name {
+        "clawban_set_master" => "clawban_set_mate",
+        "clawban_tell_master" => "clawban_tell_mate",
+        _ => name.clone(),
+    }
+}
+
+priv fn Ask.run(a: Ask, tool: str, args: std.json.Value) -> Updated needs { std.sys.Clock } fails { Refusal } {
+    a.caller.may_use(tool)?
+    let text: str = match tool {
+        "clawban_list_boards" => a.list_boards(),
+        "clawban_get_board" => a.get_board(args)?,
+        "clawban_update_card" => return a.update_card(args)?,
+        _ => fail Refusal { why: "Unknown tool \"$tool\". Call tools/list to see the clawban_* tools." },
+    }
+    Updated { text: text, data: Boards.none() }
+}
+
+priv fn Ask.list_boards(a: Ask) -> str {
+    let boards: Vec<std.json.Value> = []
+    for i in a.look.data.shown() { boards.push(a.look.board(a.look.data.boards[i]).done()) }
+    let n: u64 = boards.len()
+    let out: mcp.Fields = mcp.Fields.new()
+    out.put("boards", mcp.list(move boards))
+    a.look.answer("$n board(s).", out.done())
+}
+
+priv fn Ask.get_board(a: Ask, args: std.json.Value) -> str needs { std.sys.Clock } fails { Refusal } {
+    let which: Option<str> = text_arg("clawban_get_board", args, "board")?
+    let board: view std.json.Value = a.look.data.boards[a.board_or_own(which)?]
+    let link: str = markdown(board_link(id_at(board, "id")))
+    a.look.answer("Board \"${mcp.str_at(board, "name") ?? ""}\". $link", a.look.whole_board(board))
+}
+
+/// What a tool says, as the bridge passes it on.
+priv fn said(text: str, is_error: bool) -> Response {
+    // `type` comes before `text`, as the Rust server writes it.
+    Response { status: 200, body: "{\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(text)}}],\"isError\":$is_error}" }
+}

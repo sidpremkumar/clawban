@@ -1,0 +1,23 @@
+/// What a "/" and an "@" offer.
+namespace screens.pick
+
+priv fn row(sort: data.NameSort, board: base.Id<base.of.Board>) -> data.NameRow {
+    data.NameRow { sort, id: "00000000-0000-0000-0000-000000000009", title: "Plant [red] roses", board, board_name: "Garden", column: "Doing" }
+}
+
+test "a name goes into the message as a link that Clawban opens" {
+    let here = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 1 } }
+    let there = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 2 } }
+    let rows: Vec<data.NameRow> = [row(.Mission, here), data.NameRow { issue: "ENG-7", ..row(.Card, here) }, row(.Card, there), row(.Board, there), row(.Captain, there), row(.Mate, there), row(.Canvas, there)]
+    let lines = ["${one.kind} ${one.link} ${one.chip}" for one in name_offers(rows, here)]
+    let (id, board) = ("00000000-0000-0000-0000-000000000009", there.text())
+    let want: Vec<str> = [
+        "mission [Mission: Plant (red) roses](clawban://mission/$id) Doing", "ENG-7 [ENG-7 Plant (red) roses](clawban://card/$id) Doing"
+        "card [Plant (red) roses](clawban://card/$id) Garden", "board [Board: Plant (red) roses](clawban://board/$id) ", "captain [Captain: Plant (red) roses](clawban://board/$id/mate) "
+        "mate [Mate: Plant (red) roses](clawban://mission/$id) Garden", "canvas [Canvas: Plant (red) roses](clawban://canvas/$board/$id) Garden"
+    ]
+    std.test.assert_eq("offers", std.text.join(lines, "\n"), std.text.join(want, "\n"))
+    assert name_offers(rows, here).count({ one => one.is_away }) == 5
+    // Each is a link that the app opens.
+    for one in name_offers(rows, here) { assert kit.text.AppLink.parse(one.link[(std.text.find_sub_in(one.link, 0, one.link.len(), "](") ?? 0) + 2..one.link.len() - 1]) is .Some(_) }
+}

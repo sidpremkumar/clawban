@@ -1,0 +1,371 @@
+/// The state of one pull request's page. What the user does with it is in `acts.blood`.
+namespace screens.review
+
+pub enum PageIn {
+    /// The checks, the reviewers and all labels, or none of them.
+    Fold
+    Do(Wish)
+    /// A link in what somebody wrote, by its place in `said`.
+    Link { at: u64, link: u32 }
+    Code { at: u64, pane: u32 }
+    Slide { at: u64, x: f32, y: f32, by: f32 }
+    Scroll { what: kit.ScrollIn }
+    Tab { ix: u64, focus: Option<ui.Id> }
+    /// The tree of files, with its field.
+    Tree { what: screens.pick.FindIn }
+    /// Folds the folder that is picked in the tree, or unfolds it.
+    Shut { on: bool }
+    /// The diffs.
+    Diffs { what: kit.ScrollIn }
+    /// Folds a file's diff, or unfolds it.
+    File { file: u64 }
+    /// Marks a file viewed, or all in a folder, whose path ends in `/`. Once they all are, it takes that back.
+    Viewed { path: str }
+    /// Goes to a file's diff, and the keyboard to its header.
+    GoTo { file: u64 }
+    Talk { talk: u64 }
+    /// What was done in a native box, and that Tab came to it.
+    Typed { field: Field, heard: kit.composer.Heard }
+    Focus { field: Field }
+    Send { field: Field }
+    /// The box for a reply goes under that thread, or away.
+    Reply { thread: str }
+    /// The keyboard on a line of a diff: from its file's header, along the lines with Shift for more of them, and away.
+    Enter { file: u64 }
+    Step { by: Step, more: bool }
+    LetGo
+    /// The box for the lines that are picked, away with it, and what is in it for the review.
+    OnLines
+    OffLines
+    Later
+    Unpend { at: u64 }
+    /// The form of the review.
+    Review { on: bool }
+    Verdict { ix: u64, focus: Option<ui.Id> }
+    /// Merging it: what is to be merged is shown, another way of it, none of it, and it goes.
+    Merge { as_admin: bool }
+    MergeBy { ix: u64, focus: Option<ui.Id> }
+    MergeOff
+    MergeNow { way: Way }
+    /// As the thread was on show: what it was then, it isn't after this.
+    End { thread: str, resolved: bool }
+    /// Who is asked for a review: the search for them, what is done in it, and the one that was picked.
+    Look { on: bool }
+    Seek { what: screens.pick.FindIn }
+    Reviewer { name: str, on: bool }
+    /// One of the user's own buttons, and what it said taken away.
+    Run { id: str }
+    Dismiss { id: str }
+    /// Runs the failed jobs again that this check belongs to.
+    Rerun { check: u64 }
+    /// Reads the pull request on GitHub again.
+    Again
+    /// Copies its link. A moment later the button is as before.
+    CopyLink
+    Copied { turn: u64 }
+    /// Copies the lines that are picked.
+    CopyLines
+}
+
+/// The description, which is always the first, or a comment.
+struct Said {
+    by: str, at: Option<base.Moment> = .None, does: str, icon: str = "bubble.left", tone: kit.Tone = .TextDim, url: str = "", text: str
+    laid: kit.text.Laid = kit.text.Laid {}
+}
+
+/// What `copied` calls a piece of its code. The comments may stand elsewhere a moment later.
+priv fn Said.code_key(one: Said, pane: u32) -> str { "code $pane of ${one.url}\n${one.text}" }
+/// The piece whose button says that it was copied, or 0.
+fn Said.copied(one: Said, last: kit.Copied<str>) -> u32 {
+    if last.now().is_some() { for i in 0..one.laid.panes.len() { if last.is_on(one.code_key(i.to_u32() + 1)) { return i.to_u32() + 1 } } }
+    0
+}
+
+@derive(Eq) enum Row { Reviewers, Check(u64), Said(u64), Write }
+
+priv const GUESS: f32 = 60.0
+/// Lines get no longer than this, to be read well.
+const WIDEST: f32 = 820.0
+/// Beside a comment's card, and in it.
+const AROUND: f32 = 16.0
+const INSIDE: f32 = 12.0
+
+pub struct PullScreen {
+    /// The id of its view, which `draw_pull` gets the last part of as its key.
+    pub at: ui.Id
+    /// The native box of the comment. The three after it are the page's too.
+    pub slot: u32
+    pub url: str
+    pub now: base.Moment = base.Moment { ms: 0 }
+    /// How the user merges, as the settings have it.
+    pub method: data.MergeMethod = .Squash
+    pub outs: Vec<Wish> = []
+    known: Option<data.PullPage> = .None
+    why: str = ""
+    open: bool = false
+    /// By their places in `known.checks`: those that failed first.
+    checks: Vec<u64> = []
+    /// What was said to the whole pull request comes first, and after `talked` of them what was said on lines.
+    said: Vec<Said> = []
+    talked: u64 = 0
+    rows: Vec<Row> = []
+    /// The widths of both kinds of texts and the zoom, as they are laid out.
+    laid_for: Option<(f32, f32, f32)> = .None
+    width: f32 = 0.0
+    tab: Tab = .Talk
+    /// The files that were marked viewed, on a review board.
+    viewed: Option<Vec<str>> = .None
+    files: Files
+    acts: Acts = Acts.new()
+    people: People
+    /// The user's own buttons, and what each printed.
+    buttons: Vec<data.ReviewAction> = []
+    ran: Vec<Ran> = []
+    /// The user wants it read again, and it isn't yet.
+    is_reading: bool = false
+    copied: kit.Copied<str> = kit.Copied.new<str>()
+    sizes: kit.text.Sizes = kit.text.Sizes {}
+    list: kit.Scroll
+}
+
+pub fn PullScreen.new(at: ui.Id, slot: u32, url: str) -> PullScreen { PullScreen { at, slot, url: url.clone(), list: kit.Scroll.new([]), files: Files.new(at.child("body").child("tree")), people: People.new(at.child("body").child("list").child("rows").child("strip").child("reviewers").child("people")) } }
+
+pub fn PullScreen.reads(s: PullScreen) -> Vec<data.Read> { if s.people.is_open { [.Pull(s.url.clone()), s.people_read()] } else { [.Pull(s.url.clone())] } }
+
+/// As far as it was read.
+pub fn PullScreen.read_page(s: PullScreen) -> Option<data.PullPage> { s.known.clone() }
+
+pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
+    let .Pull(all) = page else { return }
+    if data.pull_key(all.pull.url) != data.pull_key(s.url) { return }
+    s.why = ""
+    s.is_reading = false
+    s.acts.sent.news()
+    if s.known == .Some(all.clone()) { return }
+    s.checks_merge(all)
+    let held = s.holds()
+    s.known = .Some(all.clone())
+    s.checks = []
+    for end in [data.CheckEnd.Failed, .Pending, .Passed, .Skipped] {
+        let some: Vec<u64> = [i for i in 0..all.checks.len() if all.checks[i].end == end]
+        some.sort_by { a, b => all.checks[a].name.cmp(all.checks[b].name) }
+        for i in some { s.checks.push(i) }
+    }
+    s.said = [Said { by: all.pull.by.clone() ?? "", does: "opened this pull request", icon: "arrow.triangle.pull", text: clean(all.text) }]
+    for c in all.comments {
+        // Those on a line of a file come with the files.
+        if c.thread is .Some(_) || c.text.trim_view().is_empty() && !(c.verdict is .Some(.Approved | .ChangesRequested | .Dismissed)) { continue }
+        let (does, icon, tone): (str, str, kit.Tone) = match c.verdict {
+            .None => ("commented", "bubble.left", .TextDim), .Some(.Commented) => ("reviewed", "eye", .TextDim), .Some(.Approved) => ("approved", "checkmark", .Green)
+            .Some(.ChangesRequested) => ("requested changes", "arrow.uturn.left", .Amber), .Some(.Dismissed) => ("review dismissed", "xmark", .TextDim)
+        }
+        s.said.push(Said { by: c.by.clone(), at: c.at, does, icon, tone, url: c.url.clone() ?? "", text: clean(c.text) })
+    }
+    s.talked = s.said.len()
+    s.take_files(all)
+    s.goes_back(held)
+    s.sift()
+    s.laid_for = .None
+    s.relist()
+}
+
+/// Why it couldn't be read. What is known stays.
+pub fn PullScreen.refused(mut s: PullScreen, why: str) {
+    s.why = why.clone()
+    s.is_reading = false
+    // Whatever is done already waits for no other page.
+    s.acts.sent.news()
+}
+
+priv fn PullScreen.relist(mut s: PullScreen) {
+    s.rows = []
+    if s.open {
+        s.rows.push(.Reviewers)
+        for i in s.checks { s.rows.push(.Check(i)) }
+    }
+    for i in 0..s.talked { s.rows.push(.Said(i)) }
+    s.rows.push(.Write)
+    let sizes: Vec<f32> = [GUESS for _ in s.rows]
+    s.list.refill(sizes, std.num.min(s.list.first(), s.rows.len()))
+}
+
+/// How many threads there are on lines of files, and how many of them aren't resolved.
+fn PullScreen.threads(s: PullScreen) -> (u64, u64) {
+    let .Some(all) = s.known else { return (0, 0) }
+    let seen: std.Set<str> = std.Set.new()
+    let open: u64 = 0
+    for c in all.comments { if c.thread is .Some(id) && seen.insert(id.clone()) && !c.resolved { open += 1 } }
+    (seen.len(), open)
+}
+
+/// Lays out what people wrote, once for each width. The window calls it before it draws.
+pub fn PullScreen.prepare(mut s: PullScreen, width: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    let zoom = t.zoom.factor()
+    s.width = width
+    let (wide, beside) = (room_in(width, t), room_in(if s.is_stacked() { width } else { width - TREE_WIDE }, t))
+    if s.laid_for == .Some((wide, beside, zoom)) || s.said.is_empty() { return }
+    s.laid_for = .Some((wide, beside, zoom))
+    let index = kit.text.LinkIndex { places: true }
+    for i in 0..s.said.len() {
+        let blocks = kit.text.parse_blocks(s.said[i].text)
+        s.said[i].laid = kit.text.lay_message(blocks, if i < s.talked { wide } else { beside }, zoom, index, { text, font => s.sizes.of(text, font, measure) })
+    }
+}
+
+/// The width of what somebody said, on a page as wide as `all`.
+priv fn room_in(all: f32, t: kit.Theme) -> f32 { std.num.max(std.num.min(all, t.scaled(WIDEST)) - 2.0 * (AROUND + INSIDE), 80.0) }
+
+/// Its page on GitHub, made from its repository and number.
+fn on_github(url: str) -> Option<Wish> { if data.pull_parts(url) is .Some(parts) { .Some(.Web("https://github.com/${parts.0}/pull/${parts.1}")) } else { web(url) } }
+
+pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<PageIn>) {
+    match move input {
+        .Fold => {
+            s.open = !s.open
+            s.relist()
+            s.list.to(0.0)
+        }
+        .Do(wish) => s.outs.push(move wish)
+        .Link { at, link } => if at < s.said.len() && link > 0 && link.to_u64() <= s.said[at].laid.links.len() {
+            let to = s.said[at].laid.links[link.to_u64() - 1].clone()
+            if to.starts_with(kit.text.PLACE) { let _ = s.shows(to.replace(kit.text.PLACE, ""), mut cmds) } else if base.is_web(to) { s.outs.push(.Link(to)) }
+        }
+        .Code { at, pane } => if at < s.said.len() && pane > 0 && pane.to_u64() <= s.said[at].laid.panes.len() {
+            if s.said[at].laid.panes[pane.to_u64() - 1].code is .Some(r) {
+                s.outs.push(.Copy(s.said[at].laid.text[r.from..r.to].clone()))
+                s.copied.shows(s.said[at].code_key(pane), mut cmds, { turn => PageIn.Copied { turn } })
+            }
+        }
+        .Slide { at, x, y, by } => if at < s.said.len() { let _ = s.said[at].laid.slide(x, y, by) }
+        .Scroll { what } => s.list.on(what, mut cmds, { what => PageIn.Scroll { what } })
+        .Tab { ix, focus } => {
+            s.tab = if ix == 0 { .Talk } else { .Files }
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Tree { what } => match s.files.tree.on(what, mut cmds, { move what => PageIn.Tree { what } }) { .Typed => s.releaf(), .Take => s.take_leaf(), _ => {} }
+        .Shut { on } => if s.files.folded.contains(s.files.tree.rows.on) != on && s.files.leaves.any({ one => one.path == s.files.tree.rows.on && one.file.is_none() }) { s.take_leaf() }
+        .Diffs { what: .PressRow { y, more, names } } => if s.files.list.row_at(y) is .Some(row) && s.files.spots[row] is .Line { file, line } {
+            if names { s.outs.push(.Mention(s.lines_named(file, line))) } else { s.picks(file, line, more, mut cmds) }
+        }
+        .Diffs { what } => s.files.list.on(what, mut cmds, { what => PageIn.Diffs { what } })
+        .File { file } => if s.known is .Some(page) && file < page.files.len() {
+            let path = page.files[file].path.clone()
+            flip(mut s.files.shut, path)
+            s.respot()
+        }
+        .Viewed { path } => s.views(path)
+        .GoTo { file } => if s.known is .Some(page) && file < page.files.len() {
+            s.go_to(file)
+            cmds.focus(s.head_id(file))
+        }
+        .Talk { talk } => if talk < s.files.talks.len() {
+            let id = s.files.talks[talk].id.clone()
+            flip(mut s.files.shown, id)
+        }
+        .Typed { field, heard } => s.hears(field, move heard, mut cmds)
+        .Focus { field } => {
+            s.acts.boxes[field.ix()].focus()
+            s.order()
+        }
+        .Send { field } => s.sends(field)
+        .Reply { thread } => {
+            if thread == "" { cmds.focus(s.talk_id(s.acts.to).child("foot").child("reply").child("press")) }
+            s.replies(thread)
+        }
+        .Enter { file } => s.enters(file, mut cmds)
+        .Step { by, more } => s.steps(by, more, mut cmds)
+        .LetGo => s.lets_go(mut cmds)
+        .OnLines => s.writes()
+        .OffLines => s.stops_writing(mut cmds)
+        .Later => s.waits(mut cmds)
+        // What is on its way can't be taken out any more.
+        .Unpend { at } => if at < s.acts.pending.len() && !s.acts.sent.is_busy(REVIEW) {
+            let _ = s.acts.pending.try_remove(at)
+            s.respot()
+        }
+        .Review { on } => {
+            s.acts.is_open = on
+            if on && s.known is .Some(page) { s.acts.seen = page.pull.head.clone() ?? "" }
+            if on { s.acts.boxes[Field.Summary.ix()].focus(); s.write() } else { cmds.focus(s.review_id()) }
+        }
+        .Verdict { ix, focus } => {
+            if ix < s.verdicts().len() { s.acts.verdict = s.verdicts()[ix].0 }
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Merge { as_admin } => s.asks_merge(as_admin, mut cmds)
+        .MergeBy { ix, focus } => {
+            s.merges_by(ix)
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .MergeOff => s.leaves_merge(mut cmds)
+        .MergeNow { way } => s.merges_now(way)
+        .End { thread, resolved } => s.ends(thread, resolved)
+        .Look { on } => s.looks_for(on, mut cmds)
+        .Seek { what } => s.seeks(what, mut cmds)
+        .Reviewer { name, on } => s.asks_people(name, on, mut cmds)
+        .Run { id } => s.runs(id)
+        .Dismiss { id } => s.ran.retain({ one => one.id != id })
+        .Rerun { check } => s.reruns(check)
+        .Again => if !s.is_reading { s.is_reading = true; s.outs.push(.Again(.Pull(s.url.clone()))) }
+        .CopyLink => if s.known is .Some(page) {
+            s.outs.push(.Copy(page.pull.url.clone()))
+            s.copied.shows(page.pull.url.clone(), mut cmds, { turn => PageIn.Copied { turn } })
+        }
+        .Copied { turn } => s.copied.ends(turn)
+        .CopyLines => if s.files.cursor is .Some(c) {
+            let all: Vec<str> = [s.files.lines[c.file][i].text.clone() for i in std.num.min(c.from, c.at)..std.num.max(c.from, c.at) + 1]
+            s.outs.push(.Copy(std.text.join(all, "\n")))
+        }
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn PullScreen.measured<Msg>(mut s: PullScreen, w: ui.Scene<Msg>) -> bool {
+    let is_new = s.finds_keys(w)
+    if s.tab is .Talk { let again = s.list.measured(w, s.at.child("body").child("list")) || is_new; return s.people.is_open && s.people.finder.measured(w) || again }
+    let again = s.files.list.measured(w, s.diffs_id()) || is_new
+    s.files.tree.measured(w) || again
+}
+fn PullScreen.diffs_id(s: PullScreen) -> ui.Id { s.at.child("body").child("diffs").child("list") }
+fn PullScreen.head_id(s: PullScreen, file: u64) -> ui.Id { s.diffs_id().child("rows").child("strip").child("head-$file").child("press") }
+
+// What people write on GitHub, as the Markdown that can be shown. Anybody writes there, and the window waits for this, so it has to take no
+// longer than the length of the text asks for.
+
+/// Where the mark ends that may begin with the `<` at `i`: at its `>`, or where it can't be one any more. Never past the next `<`, so many of
+/// them are looked through once.
+fn mark_end(text: str, i: u64) -> u64 { i + 1 + text[i + 1..].skip_bytes(0, { b => b != '>' && b != '<' && b != '\n' }) }
+
+/// Takes what is there for the page's look out: the marks of its boxes and tables. What only looks like such a mark stays.
+/// `github` has taken the comments of HTML out before.
+fn clean(text: str) -> str {
+    if !text.contains("<") { return text.trim().clone() }
+    let out: str = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let next = i + text[i..].skip_bytes(0, { b => b != '<' && b != '`' })
+        out.push(text[i..next])
+        i = next
+        if i >= text.len() { break }
+        if text.byte(i) == '`' {
+            // Code stays as it is written.
+            let marks = text[i..].skip_bytes(0, { b => b == '`' })
+            let other: Option<u64> = try text[i + marks..].find("`".repeat(marks))
+            let end = if other is .Some(at) { i + marks + at + marks } else { i + marks }
+            out.push(text[i..end])
+            i = end
+            continue
+        }
+        let end = mark_end(text, i)
+        let inside: str = if end < text.len() && text.byte(end) == '>' { std.text.ascii_lower_str(text[i + 1..end].clone()) } else { "" }
+        let closes = inside.starts_with("/")
+        let name: str = inside.replace("/", " ").trim().split(" ")[0].clone()
+        let instead: Option<str> = match name {
+            "br" => .Some("\n"), "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "summary" => .Some(if closes { "**\n" } else { "\n**" })
+            "details" | "p" | "div" | "span" | "picture" | "source" | "center" | "kbd" | "sub" | "sup" | "table" | "thead" | "tbody" | "tr" | "td" | "th" => .Some("")
+            _ => .None
+        }
+        if instead is .Some(words) { out.push(words); i = end + 1 } else { out.push("<"); i += 1 }
+    }
+    out.trim().clone()
+}

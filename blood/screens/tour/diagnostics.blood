@@ -1,0 +1,140 @@
+/// Diagnostics: which build this is, how its updates are doing, and the times its window stopped answering, from `logs/hangs.log`.
+/// Nothing from a board is in that log. The app reads it and hands the text over; what the user asked for waits in `outs`.
+namespace screens.tour
+
+/// The reports that are listed. The file has the rest.
+priv const LISTED: u64 = 50
+priv const ABOUT: str = "Clawban writes down here when its window stops answering for 2 seconds or longer, and where in the code it was stuck. Nothing from your boards is in it. It is logs/hangs.log in Clawban's data folder."
+
+/// One report: a line, and under it where the app was stuck. The places in the code only mean something with the same build's symbols.
+@derive(Eq) pub struct Hang { pub at: base.Moment, pub build: str, pub says: str, pub stack: Vec<str> = [] }
+
+/// As it is in the file: `2026-12-17T10:11:12.345Z [build] words`, and each line of the stack two spaces in.
+pub fn Hang.text(hang: Hang) -> str {
+    let out = "${hang.at.text()} [${hang.build}] ${hang.says}\n"
+    for one in hang.stack { out.push("  $one\n") }
+    out
+}
+
+/// The reports of a log, newest first. A line that starts none belongs to the one above.
+pub fn hangs(text: str) -> Vec<Hang> {
+    let out: Vec<Hang> = []
+    for line in text.lines() {
+        if first_line(line) is .Some(hang) { out.push(hang.clone()) } else if out.len() > 0 && line.trim() != "" { out[out.len() - 1].stack.push(line.trim().clone()) }
+    }
+    out.reverse()
+    out
+}
+
+priv fn first_line(line: str) -> Option<Hang> {
+    let open = line.find(" [") ?? line.len()
+    let shut = line.find("] ") ?? 0
+    if shut < open { return .None }
+    .Some(Hang { at: base.Moment.parse(line[..open])?, build: line[open + 2..shut].clone(), says: line[shut + 2..].clone() })
+}
+
+/// What the page says of this copy of the app, a name and a value each, top to bottom.
+pub fn facts(around: screens.settings.Around, bundle: str, beta: bool, timings: bool) -> Vec<(str, str)> {
+    let (track, says) = if around.updates is .Some(u) { (if beta { "beta" } else { "release" }, if u.waits is .Some(version) { "$version is there" } else { u.says.clone() }) } else { ("none", "This build doesn't update itself.") }
+    [
+        ("Version", if around.version == "" { "Unknown" } else { around.version.clone() }), ("Channel", track.clone()), ("Bundle id", bundle.clone()), ("Updates", says)
+        ("Timings", if timings { "On, in logs/perf.log" } else { "Off" })
+    ]
+}
+
+@derive(Eq) pub enum Asked { Read, Copy { text: str } }
+
+pub enum LookIn { Read, Copy, Fold { ix: u64 }, Scroll { what: kit.ScrollIn } }
+
+pub struct Diagnostics {
+    pub at: ui.Id
+    pub outs: Vec<Asked> = [.Read]
+    pub facts: Vec<(str, str)> = []
+    /// None until the log was read, or why it can't be. No log is an empty one.
+    found: Option<Vec<Hang>> = .None
+    why: str = ""
+    /// The report whose stack is open.
+    open: Option<u64> = .None
+    list: kit.Scroll
+}
+
+pub fn Diagnostics.new(at: ui.Id) -> Diagnostics { Diagnostics { at, list: kit.Scroll.new([240.0]) } }
+
+/// The log, or `why` it can't be read.
+pub fn Diagnostics.show(mut d: Diagnostics, log: str, why: str) {
+    d.why = why.clone()
+    d.found = if why == "" { .Some(hangs(log)) } else { .None }
+    d.open = .None
+    let sizes: Vec<f32> = [240.0]
+    for _ in 1..rows_of(d) { sizes.push(64.0) }
+    d.list = kit.Scroll.new(sizes)
+}
+
+/// The first row is all but the reports.
+fn rows_of(d: Diagnostics) -> u64 { if d.found is .Some(all) { 1 + std.num.min(all.len(), LISTED) } else { 1 } }
+
+pub fn Diagnostics.on(mut d: Diagnostics, move input: LookIn, mut cmds: ui.Cmds<LookIn>) {
+    match move input {
+        .Read => d.outs.push(.Read)
+        .Copy => if d.found is .Some(all) {
+            // In the file the oldest is first.
+            let text = ""
+            for i in 0..all.len() { text.push(all[all.len() - 1 - i].text()) }
+            d.outs.push(.Copy { text })
+        }
+        .Fold { ix } => d.open = if d.open == .Some(ix) { .None } else { .Some(ix) }
+        .Scroll { what } => d.list.on(what, mut cmds, { what => .Scroll { what } })
+    }
+}
+
+pub fn Diagnostics.measured<Msg>(mut d: Diagnostics, w: ui.Scene<Msg>) -> bool { d.list.measured(w, d.at.child("page")) }
+
+pub fn draw_diagnostics(mut v: ui.View<LookIn>, key: str, d: Diagnostics, now: base.Moment, t: kit.Theme) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        kit.scroll(mut v, "page", "Diagnostics", d.list, kit.ScrollLook { takes_keys: true }, t, { what => LookIn.Scroll { what } }) { mut v, i =>
+            v.col_ix(i, ui.Box { w: .Fill, pad: ui.Insets { left: 32.0, right: 32.0, top: if i == 0 { 32.0 } else { 6.0 }, bottom: 6.0 } }) { mut v =>
+                if i == 0 { draw_top_of(mut v, d, t) } else if d.found is .Some(all) { draw_hang(mut v, i - 1, all[i - 1], d.open == .Some(i - 1), now, t) }
+            }
+        }
+    }
+}
+
+priv fn draw_top_of(mut v: ui.View<LookIn>, d: Diagnostics, t: kit.Theme) {
+    let none: Vec<Hang> = []
+    let all = if d.found is .Some(found) { found } else { none }
+    v.col("about", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+        for (name, says) in d.facts {
+            v.row(name, ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+                v.row("name", ui.Box { w: kit.pt(t.scaled(80.0)) }) { mut v => v.text("words", name, t.words(mut v, .Body, .TextDim)) }
+                v.text("says", says, t.words(mut v, .Body, .Text))
+            }
+        }
+        kit.rule(mut v, "line", t)
+        v.row("title", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("words", "Hangs", t.words(mut v, .Title, .Text))
+            v.space()
+            if all.len() > 0 { kit.button(mut v, "copy", "Copy Log", kit.ButtonLook {}, t, .Copy) }
+            kit.button(mut v, "read", "Check Again", kit.ButtonLook {}, t, .Read)
+        }
+        v.text("note", ABOUT, t.words(mut v, .Meta, .TextDim))
+        if d.why != "" { kit.empty_state(mut v, "failed", .Failed, "", "The log of hangs can't be read", d.why, t) { _ => } }
+        else if d.found is .None { kit.empty_state(mut v, "reading", .Loading, "", "Reading the log…", "", t) { _ => } }
+        else if all.is_empty() { kit.empty_state(mut v, "none", .Empty, "checkmark.circle.fill", "No hangs", "When the window stops answering, it is written down here.", t) { _ => } }
+        if all.len() > LISTED { v.text("more", "The last $LISTED are listed. ${all.len() - LISTED} older ones are in the file.", t.words(mut v, .Meta, .TextFaint)) }
+    }
+}
+
+/// One report. Its stack opens under it.
+priv fn draw_hang(mut v: ui.View<LookIn>, ix: u64, hang: Hang, open: bool, now: base.Moment, t: kit.Theme) {
+    let look = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_MD, pad: ui.Insets.all(12.0) }
+    v.col("hang", ui.Box { w: .Fill, gap: 8.0, style: v.style(look) }) { mut v =>
+        v.row("line", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("says", hang.says, t.words(mut v, .Body, .Text))
+                v.text("when", "${now.since(hang.at).ago()} · ${hang.build}", t.words(mut v, .Meta, .TextFaint))
+            }
+            if hang.stack.len() > 0 { kit.button(mut v, "stack", if open { "Hide Stack" } else { "Show Stack" }, kit.ButtonLook {}, t, .Fold { ix }) }
+        }
+        if open { v.text("places", std.text.join(hang.stack, "\n"), t.words(mut v, .Mono, .TextDim)) }
+    }
+}

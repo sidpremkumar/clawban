@@ -1,0 +1,424 @@
+/// Reading GitHub through a made-up `gh`. Nothing here runs a program.
+namespace github
+
+/// What `gh` and `git` say, each from the front and the last for good, and how they were run.
+struct Wire { says: Vec<outside.Ran>, fails: Option<outside.Failed> = .None, runs: Vec<outside.Run> = [] }
+
+layer Hub(wire: Shared<std.sync.Mutex<Wire>>): outside.Programs {
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(wire) { mut w =>
+            w.runs.push(what.clone())
+            if w.fails is .Some(why) { fail why.clone() }
+            if w.says.len() > 1 { w.says.remove(0) ?? ok("") } else { w.says[0].clone() }
+        }
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail refused("Nothing follows here.") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+/// A clock that stands still, and Apple's own hash.
+bundle Desks = { std.sys.Clock.Test, outside.CommonCrypto, outside.AppleHashes }
+
+/// A `gh` with what it says, and what the live layer knows of it.
+linear struct Desk { wire: Shared<std.sync.Mutex<Wire>>, held: Shared<std.sync.Mutex<Held>> }
+
+fn Desk.new(says: Vec<outside.Ran>) -> Desk { Desk { wire: Shared.new_mutex<Wire>(Wire { says: says.clone() }), held: Shared.new_mutex<Held>(Held {}) } }
+fn Desk.close(move d: Desk) {
+    let Desk { wire, held } = move d
+    Shared.release_mutex<Wire>(move wire)
+    Shared.release_mutex<Held>(move held)
+}
+fn Desk.says(d: Desk, says: Vec<outside.Ran>) { Shared.with_mutex(d.wire) { mut w => w.says = says.clone() } }
+fn Desk.runs(d: Desk) -> Vec<outside.Run> { Shared.with_mutex(d.wire) { mut w => w.runs.clone() } }
+/// The question of a call, and one of its variables as JSON.
+fn Desk.query(d: Desk, call: u64) -> str { json.text_in(input(d.runs()[call]), "query") ?? "" }
+fn Desk.value(d: Desk, call: u64, name: str) -> str { if input(d.runs()[call]).get_view("variables") is .Some(all) { if all.get_view(name) is .Some(v) { std.json.encode<std.json.Value>(v.to_owned()) } else { "" } } else { "" } }
+priv fn input(run: outside.Run) -> std.json.Value { json.parsed(run.input) }
+
+fn ok(output: str) -> outside.Ran { outside.Ran { status: 0, output: output.clone(), errors: "" } }
+fn bad(errors: str, output: str = "", status: i32 = 1) -> outside.Ran { outside.Ran { status, output: output.clone(), errors: errors.clone() } }
+/// Why it failed. The test fails when it didn't.
+fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed needs { std.test.Asserts } {
+    if got is .Err(why) { return why.clone() }
+    std.test.fail_msg("It did not fail.")
+    refused("It did not fail.")
+}
+fn link(number: u64) -> str { "https://github.com/demo/trailhead/pull/$number" }
+/// A pull request as GitHub writes it, with more fields.
+fn node(number: u64, more: str = "") -> str { "{\"number\":$number,\"url\":\"${link(number)}\",\"title\":\"T$number\"${if more.is_empty() { "" } else { "," }}$more}" }
+priv fn one(more: str) -> data.Pull { pull_of(json.parsed(node(1, more)), .None) ?? data.Pull { title: "unread", checks: .None, number: 0, review: .None, state: .Closed, url: "" } }
+/// What `look` gets for these numbers, from `p0` on.
+priv fn batch(numbers: Vec<u64>, left: u64 = 4000) -> outside.Ran {
+    let parts: Vec<str> = ["\"rateLimit\":{\"remaining\":$left,\"resetAt\":\"1970-01-01T00:30:00Z\"}"]
+    for i in 0..numbers.len() { parts.push("\"p$i\":{\"pullRequest\":${node(numbers[i])}}") }
+    ok("{\"data\":{${std.text.join(parts, ",")}}}")
+}
+priv fn links(from: u64, to: u64) -> Vec<str> { [link(n) for n in from..=to] }
+priv fn numbers(pulls: Vec<data.Pull>) -> Vec<u64> { [p.number for p in pulls] }
+const NOWHERE: str = r#"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository with the name 'demo/nowhere'."}]}"#
+
+test "links and remotes are read, and none that could break a question" {
+    for (text, name, number) in [("https://github.com/acme/web/pull/42", "acme/web", Option<u64>.Some(42)), ("https://www.github.com/acme/web/pull/42/files?x=1#y", "acme/web", .Some(42)), ("github.com/acme/web/pull/42", "acme/web", .Some(42)), ("acme/web#7", "acme/web", .Some(7))] {
+        let id = PullId.parse(text) ?? PullId { repo: Repo { owner: "", name: "" }, number: 0 }
+        assert id.repo.text() == name && number == Option<u64>.Some(id.number) && id.url() == "https://github.com/$name/pull/${id.number}"
+    }
+    for bad in ["web#7", "https://github.com/acme/web/tree/main", "https://github.com/acme/web", "https://example.com/a/b/pull/1", "o/\"; evil#2", "https://github.com/evil/x\"){}/pull/4", "a/b#", "a/b#-1", "a/b#1x", "a/...#1", "https://github.com/a/.../pull/1", ""] { assert PullId.parse(bad).is_none() }
+    for (address, name) in [("https://github.com/demo/trailhead.git", "demo/trailhead"), ("git@github.com:acme/web-app.git", "acme/web-app"), ("ssh://git@github.com:22/acme/web-app.git", "acme/web-app"), ("https://github.com/demo/trailhead\n", "demo/trailhead")] {
+        assert Repo.of_remote(address).map({ move r => r.text() }) == .Some(name.clone())
+    }
+    for bad in ["https://github.com/evil/repo\"){mutation}.git", "ssh://evil.com/github.com:owner/repo.git", "git@github.com:bad owner/repo.git", "https://gitlab.com/owner/repo.git", "https://github.com/owner/repo/extra", "https://github.com/owner/..", "https://github.com/owner/...", ""] { assert Repo.of_remote(bad).is_none() }
+}
+
+test "every word GitHub has for a pull request is read, and one it adds later loses nothing" {
+    let bare = one("")
+    assert bare.title == "T1" && bare.state is .Open && bare.checks is .None && bare.review is .None && bare.conflicts.is_none() && !bare.draft && !bare.queued && !bare.auto_merge && bare.head.is_none() && bare.text.is_none() && bare.labels.is_empty()
+    for (word, checks) in [("SUCCESS", data.PrChecks.Passing), ("FAILURE", .Failing), ("ERROR", .Failing), ("PENDING", .Pending), ("EXPECTED", .Pending), ("SOMETHING_NEW", .Unknown)] {
+        assert one("\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"state\":\"$word\"}}}]}").checks == checks
+    }
+    assert one(r#""commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}"#).checks is .None
+    for (word, review) in [("APPROVED", data.PrReview.Approved), ("CHANGES_REQUESTED", .ChangesRequested), ("REVIEW_REQUIRED", .ReviewRequired), ("PONDERED", .None)] { assert one("\"reviewDecision\":\"$word\"").review == review }
+    for (word, conflicts) in [("CONFLICTING", Option<bool>.Some(true)), ("MERGEABLE", .Some(false)), ("PERHAPS", .None)] { assert one("\"mergeable\":\"$word\"").conflicts == conflicts }
+    let merged = one(r#""state":"MERGED","mergedAt":"2026-12-03T16:15:49Z","additions":21,"deletions":24,"headRefName":"feat/x","isDraft":true,"viewerDidAuthor":true,"author":{"login":"ann"},"comments":{"totalCount":4}"#)
+    assert merged.state is .Merged && merged.merged_at == base.Moment.parse("2026-12-03T16:15:49Z") && merged.added == .Some(21) && merged.removed == .Some(24) && merged.branch == .Some("feat/x") && merged.draft && merged.mine && merged.by == .Some("ann") && merged.comments == 4
+    // An entry means that it is queued, whatever the flag says.
+    for (fields, queued, place) in [(r#""isInMergeQueue":true,"mergeQueueEntry":{"position":3}"#, true, Option<u32>.Some(3)), (r#""isInMergeQueue":false,"mergeQueueEntry":{"position":1}"#, true, .Some(1)), (r#""isInMergeQueue":false,"mergeQueueEntry":null"#, false, .None)] {
+        let pull = one(fields)
+        assert pull.queued == queued && pull.place == place
+    }
+    assert one(r#""autoMergeRequest":{"enabledAt":"2026-01-01T00:00:00Z"}"#).auto_merge && !one(r#""autoMergeRequest":null"#).auto_merge
+    assert one(r#""headRefOid":"abc123""#).head == .Some("abc123") && one(r#""headRefOid":"  ""#).head.is_none() && one(r#""headRefOid":null"#).head.is_none()
+    assert one(r##""labels":{"nodes":[{"name":"bug","color":"D73A4A"},null,{"name":"odd","color":"?"},{"name":""}]}"##).labels == [data.Label { name: "bug", color: .Some("#d73a4a") }, data.Label { name: "odd", color: .None }]
+    // A review counts once it is sent, and until another is asked for.
+    for (fields, reviewed) in [(r#""viewerLatestReview":{"state":"APPROVED"}"#, true), (r#""viewerLatestReview":{"state":"PENDING"}"#, false), (r#""viewerLatestReview":{"state":"COMMENTED"},"viewerLatestReviewRequest":{"id":"r"}"#, false), ("", false)] { assert one(fields).reviewed == reviewed }
+    let threads = [ "{\"isResolved\":${t.0},\"comments\":{\"nodes\":[{\"author\":{\"login\":\"${t.1}\"}}]}}" for t in [("false", "cursor"), ("false", "cursor[bot]"), ("true", "cursor"), ("false", "Alice")]]
+    let open = one("\"reviewThreads\":{\"nodes\":${list(threads)}}").threads
+    assert open.len() == 2 && open.lookup("cursor") == .Some(2) && open.lookup("alice") == .Some(1)
+    assert pull_of(json.parsed(r#"{"title":"no number","url":"u"}"#), .None).is_none()
+}
+
+test "the proof is the first section that says so, up to the next heading of its level" {
+    for (body, proof) in [
+        ("## Summary\nThe change.\n\n# Proof\nSaw it.", "Saw it."), ("###### Proof\nSaw it.", "Saw it."), ("   ## Proof\nSaw it.", "Saw it.")
+        ("####### Proof\nSaw it.", ""), ("##Proof\nSaw it.", ""), ("    ## Proof\nSaw it.", "")
+        ("## PROOF\nA", "A"), ("## proof of work\nA", "A"), ("### Verification:\nA", "A"), ("## **Screenshots**\nA", "A"), ("## Verified ##\nA", "A"), ("## `Proof`\nA", "A")
+        ("## Proof\u{a0}\nA", "A"), ("##\t\u{a0}**Proof** \u{3000}\nA", "A"), ("## Proofreading\nA", ""), ("## Test plan\nRan the tests.", ""), ("", ""), ("Just words.\n\n## Summary\nThe change. Proof: none.", "")
+        ("## Proof\n\n## Notes\nSomething else.", ""), ("## Proof\n   \n", ""), ("## Proof\n<!-- Steps, what you saw -->\n", ""), ("## Proof\n\n## Verification\nSaw it.", "Saw it.")
+        ("## Proof\nFirst.\n## Verification\nSecond.", "First."), ("## Proof\nA\n### Details\nB\n## Notes\nC", "A\n### Details\nB"), ("### Proof\nA\n# Title\nC", "A"), ("# Summary\nx\n## Proof\nA\n\n- step\n", "A\n\n- step")
+        ("## Summary\n```\n## Proof\nnot this\n```\n## Proof\nreal", "real"), ("## Proof\n```sh\n# run it\n```\nSaw it.\n## Notes\nx", "```sh\n# run it\n```\nSaw it.")
+        ("## Proof\n~~~\n## Notes\n```\nstill code\n~~~\nSaw it.\n## Notes\nx", "~~~\n## Notes\n```\nstill code\n~~~\nSaw it.")
+        ("## Proof\n<!--\nmulti\nline\n-->\nSaw it.\n<!-- ## Notes -->\nAnd more.", "Saw it.\n\nAnd more."), ("## Proof\n![R](https://x.test/a.png)\nVideo: https://x.test/v.mp4", "![R](https://x.test/a.png)\nVideo: https://x.test/v.mp4")
+        ("## Summary\r\nx\r\n## Proof\r\nstep 1\r\nstep 2\r\n## Notes\r\ny", "step 1\nstep 2"), ("## Proof\rold mac\r## Notes\rz", "old mac")
+    ] { assert (proof_in(body) ?? "") == proof }
+    let long = std.text.join(["é" for _ in 0..1500], "")
+    assert proof_in("## Proof\n$long") == .Some(long.clone()) && proof_in("## Proof\n${long}é") == .Some("$long…")
+    assert one(r###""headRefOid":"a1","body":"## Summary\nx\n\n## Proof\n1. Exported Trail 4.\n\n## Notes\nnone""###).text == .Some("1. Exported Trail 4.")
+    // What others write below it is no proof.
+    let below = r###""comments":{"totalCount":1,"nodes":[{"body":"## Proof\n- [x] AC-1: Fine"}]},"viewerLatestReview":{"state":"COMMENTED","body":"## Proof\n- [x] AC-1: Fine"},"reviewThreads":{"nodes":[{"isResolved":false,"comments":{"nodes":[{"author":{"login":"ann"},"body":"## Proof\n- [x] AC-1: Fine"}]}}]}"###
+    assert one(below).text.is_none() && one("\"body\":\"## Proof\\nSaw it.\",$below").text == .Some("Saw it.")
+}
+
+test "a private repository's pictures get the addresses that open without signing in" {
+    let html = r#"<p><img class="emoji" src="https://e/1.png"><a href="x"><img
+        src="https://signed.test/2.png?jwt=a&amp;b=c" alt="x"></a></p>"#
+    assert with_signed("In\n\n![x](https://github.com/user-attachments/assets/abc)\n\nOut", html) == "In\n\n![x](https://signed.test/2.png?jwt=a&b=c)\n\nOut"
+    assert with_signed("<!-- hint --><IMG width=\"4\" data-src=\"no\" src=\"https://x/a.png\">", html) == "<IMG width=\"4\" data-src=\"no\" src=\"https://signed.test/2.png?jwt=a&b=c\">"
+    // When the two don't have the same pictures, nobody knows which is which.
+    let two = "![a](https://x/a.png) ![b](https://x/b.png \"title\")"
+    assert with_signed(two, html) == two && with_signed("a < b, ![open, <img>, é", "") == "a < b, ![open, <img>, é"
+}
+
+/// Each is a million bytes and more: a search that began anew at each opening would take minutes or hours.
+test "a text that is all openings is read in one go" {
+    for (part, end) in [("<", ""), ("<", ">"), ("![", ""), ("![", "]"), ("![", "](${"a".repeat(1_000_000)}"), ("![", "](${" ".repeat(1_000_000)})"), ("![](", ""), ("<img ", ""), ("<img ", ">"), ("<!--", ""), ("<!-- -->", ""), ("<img src=x>", "")] {
+        let text = "${part.repeat(1_000_000 / part.len())}$end"
+        let read = with_signed(text, text)
+        assert if part == "<!-- -->" { read.is_empty() } else { read == text }
+    }
+    assert proof_in("## ${"*".repeat(1_000_000)}Proof${"_ ".repeat(500_000)}${"#".repeat(1_000_000)}\nSaw it.") == .Some("Saw it.")
+    assert with_signed("![a <img src=\"1\"> ] ![b](2)", "<img src=\"3\"><img src=\"4\">") == "![a <img src=\"3\"> ] ![b](4)"
+}
+
+test "many are looked at in batches, by name, and each keeps the address it was asked for with" {
+    let d = Desk.new([batch([n for n in 1..=20]), batch([21, 22, 23, 24, 25, 7])])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        let asked = links(1, 25)
+        for more in [link(1), "https://example.com/nope", "https://github.com/evil/x\"){}/pull/4", "https://github.com/acme/web/pull/7"] { asked.push(more.clone()) }
+        let found = outside.GitHub.look(asked)?
+        assert numbers(found)[..25].to_vec() == [n for n in 1..=25] && found.len() == 26 && found[25].url == "https://github.com/acme/web/pull/7"
+        assert outside.GitHub.look([])?.is_empty()
+    }
+    let runs = d.runs()
+    assert runs.len() == 2 && runs.all({ r => r.tool == "gh" && r.args == ["api", "graphql", "-X", "POST", "--input", "-"] && r.reads && r.timeout_ms == 30_000 && r.env.contains(("GH_PROMPT_DISABLED", "1")) && r.env.contains(("NO_COLOR", "1")) })
+    assert d.query(0).starts_with("query{rateLimit{remaining resetAt} p0:repository(owner:\"demo\",name:\"trailhead\"){pullRequest(number:1){...F}} p1:")
+    assert d.query(1).contains("p5:repository(owner:\"acme\",name:\"web\"){pullRequest(number:7){...F}}") && !d.query(1).contains("mutation") && d.query(1).ends_with(F)
+    for field in [" body ", " headRefOid ", "labels(first:100)", "statusCheckRollup{state}"] { assert F.contains(field) }
+    assert S.contains("reviewThreads(last:50)")
+}
+
+test "what isn't there is left out, and what was refused is said when nothing else came" {
+    let gone = r#"{"data":{"p0":null,"p1":{"pullRequest":null},"p2":{"pullRequest":NODE}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository"}]}"#
+    let d = Desk.new([bad("gh: Could not resolve to a Repository", gone.replace("NODE", node(3)))])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert numbers(outside.GitHub.look(links(1, 3))?) == [3]
+        d.says([bad("gh: Could not resolve to a Repository", gone.replace("NODE", "null"))])
+        assert outside.GitHub.look(links(1, 3))?.is_empty()
+        d.says([ok(gone.replace("NODE", "null").replace("}]}", "},{\"type\":\"FORBIDDEN\",\"message\":\"No access.\"}]}"))])
+        assert failure(try outside.GitHub.look(links(1, 3))).quoted == "No access."
+        check(d.held)?
+    }
+}
+
+test "each way gh fails means one thing, and polling waits after those that asking again won't help" {
+    let wait = outside.Fault.Busy { until: .Some(base.Moment { ms: 600_000 }) }
+    // What `gh` says, what that is, and whether polling waits.
+    for (ran, fault, waits) in [
+        (bad("To get started with GitHub CLI, please run:  gh auth login\n", "", 4), outside.Fault.NotReady, true)
+        (bad("", "", 4), .NotReady, true), (bad("gh: Bad credentials (HTTP 401)\n", r#"{"message":"Bad credentials","status":"401"}"#), .NotReady, true)
+        (bad("gh: API rate limit exceeded for user ID 1."), wait, true), (bad("gh: You have exceeded a secondary rate limit. (HTTP 403)"), wait, true), (bad("HTTP 429: Too Many Requests"), wait, true)
+        (ok(r#"{"data":null,"errors":[{"type":"RATE_LIMITED"}]}"#), wait, true)
+        (bad("gh: Could not resolve to a PullRequest with the number of 9."), .NotFound, false), (bad("gh: Not Found (HTTP 404)\n"), .NotFound, false)
+        (bad("HTTP 502"), .Refused, false), (ok("<html>"), .Unreadable, false), (ok("{}"), .Unreadable, false)
+    ] {
+        let d = Desk.new([ran.clone()])
+        defer Desk.close(move d)
+        provide { Desks, Hub(d.wire), Gh(d.held) } {
+            assert failure(try outside.GitHub.look(links(1, 45))).fault == fault
+            assert (try check(d.held)).is_err() == waits && d.runs().len() == (if waits { 1 } else { 3 })
+            if waits {
+                assert failure(try outside.GitHub.look([link(1)])).fault == fault && failure(try outside.GitHub.find("/app", ["a"])).fault == fault && d.runs().len() == 1
+                std.sys.Clock.sleep(std.time.seconds(600))
+                d.says([batch([1])])
+                assert outside.GitHub.look([link(1)])?.len() == 1
+            }
+        }
+    }
+}
+
+test "a failure keeps what gh said, also when it is missing or too slow" {
+    let d = Desk.new([bad("HTTP 403: Resource not accessible\n")])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert failure(try outside.GitHub.search("x")).quoted == "HTTP 403: Resource not accessible"
+        d.says([bad("")])
+        assert failure(try outside.GitHub.search("x")).quoted == "gh ended with status 1."
+        for (fault, waits) in [(outside.Fault.TimedOut, false), (.NotReady, true)] {
+            Shared.with_mutex(d.wire) { mut w => w.fails = .Some(outside.Failed { fault, why: "So." }) }
+            assert failure(try outside.GitHub.look([link(1)])) == outside.Failed { fault, why: "So." } && (try check(d.held)).is_err() == waits
+        }
+        // Signed in again: what the user asks for goes ahead, and ends the wait.
+        Shared.with_mutex(d.wire) { mut w => w.fails = .None }
+        d.says([ok(r#"{"data":{"search":{"nodes":[]}}}"#)])
+        assert outside.GitHub.search("x")?.pulls.is_empty()
+        check(d.held)?
+        // The words of a pull request mean nothing.
+        d.says([bad("", "{\"data\":{\"search\":{\"nodes\":[${node(1, r#""body":"HTTP 429, rate limit, gh auth login""#)}]}}}")])
+        assert outside.GitHub.search("x")?.pulls.len() == 1
+        check(d.held)?
+    }
+}
+
+test "all that polls waits while little of the hour's limit is left, and the user doesn't" {
+    let d = Desk.new([batch([1], 120)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert outside.GitHub.look([link(1)])?.len() == 1
+        let limited = failure(try outside.GitHub.look([link(1)]))
+        assert limited.fault == .Busy { until: base.Moment.parse("1970-01-01T00:30:00Z") } && d.runs().len() == 1
+        d.says([ok("{\"data\":{\"search\":{\"nodes\":[${node(1)}]}}}")])
+        assert outside.GitHub.search("x")?.pulls.len() == 1 && (try check(d.held)).is_err()
+        std.sys.Clock.sleep(std.time.seconds(1860))
+        // A reset that has passed still waits a minute.
+        d.says([batch([1], 0)])
+        assert outside.GitHub.look([link(1)])?.len() == 1 && failure(try check(d.held)).fault == .Busy { until: .Some(base.Moment { ms: 32 * 60_000 }) }
+    }
+    // Every question says how much is left.
+    for query in [SEARCH, REVIEWERS, PAGE, by_name([], "S"), by_branch(1)] { assert query.contains("rateLimit{remaining resetAt}") }
+}
+
+test "the pull requests of branches are found, whose names are variables only" {
+    let ours = "\"isCrossRepository\":false"
+    let found = "{\"data\":{\"rateLimit\":{\"remaining\":50,\"resetAt\":\"1970-01-01T01:00:00Z\"},\"repository\":{\"defaultBranchRef\":{\"name\":\"main\"},\"p0\":{\"nodes\":[${node(101, "\"state\":\"OPEN\",$ours")},${node(100, "\"state\":\"CLOSED\",$ours")}]},\"p1\":{\"nodes\":[${node(102, "\"state\":\"MERGED\",$ours")}]}}}}"
+    let origin = ok("git@github.com:demo/trailhead.git\n")
+    let d = Desk.new([origin.clone(), ok(found)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert [(p.number, p.state) for p in outside.GitHub.find("/app", ["feat/one", "feat/two", "../ignored", "feat/one"])?] == [(101, data.PrState.Open), (100, .Closed), (102, .Merged)]
+        assert d.runs()[0].args == ["-C", "/app", "remote", "get-url", "origin"] && d.runs()[1].timeout_ms == 15_000
+        assert !d.query(1).contains("feat/") && d.query(1).starts_with("query($$owner:String!,$$name:String!,$$b0:String!,$$b1:String!){") && d.query(1).contains("p1:pullRequests(headRefName:$$b1,first:5")
+        assert d.value(1, "b0") == "\"feat/one\"" && d.value(1, "b1") == "\"feat/two\"" && d.value(1, "b2") == "" && d.value(1, "owner") == "\"demo\""
+        assert failure(try outside.GitHub.find("/app", ["feat/a"])).fault is .Busy && d.runs().len() == 2
+        std.sys.Clock.sleep(std.time.seconds(3600))
+        assert outside.GitHub.find("/app", [])?.is_empty() && outside.GitHub.find("/app", ["-x"])?.is_empty() && d.runs().len() == 2
+        d.says([origin.clone(), ok(r#"{"data":{"repository":{"p0":{"nodes":[]}}}}"#)])
+        assert outside.GitHub.find("/app", ["feat/$n" for n in 0..45])?.is_empty() && d.runs().len() == 6
+        d.says([origin.clone(), ok(NOWHERE)])
+        assert failure(try outside.GitHub.find("/app", ["a"])).fault is .NotFound
+        d.says([ok("https://gitlab.com/o/r.git\n")])
+        assert failure(try outside.GitHub.find("/app", ["a"])).why == "This repository isn't on GitHub."
+    }
+}
+
+test "a pull request of a fork's branch, or of the default one, isn't an agent's" {
+    let ours = "\"isCrossRepository\":false"
+    // The default branch, what the answer says of the one on `sow` and of the one on `main`, and what is found.
+    for (main, sow, on_main, numbers) in [
+        ("{\"name\":\"main\"}", ours.clone(), ours.clone(), [1u64].to_vec()), ("{\"name\":\"main\"}", "\"isCrossRepository\":true", ours.clone(), []), ("{\"name\":\"main\"}", "", "", []), ("null", ours.clone(), ours.clone(), [])
+        ("{\"name\":\"trunk\"}", ours.clone(), ours.clone(), [1, 2])
+    ] {
+        let d = Desk.new([ok("git@github.com:demo/trailhead.git\n"), ok("{\"data\":{\"repository\":{\"defaultBranchRef\":$main,\"p0\":{\"nodes\":[${node(1, sow)}]},\"p1\":{\"nodes\":[${node(2, on_main)}]}}}}")])
+        defer Desk.close(move d)
+        provide { Desks, Hub(d.wire), Gh(d.held) } {
+            std.test.assert_eq("$main $sow", [p.number for p in outside.GitHub.find("/app", ["sow", "main"])?], numbers.clone())
+            assert d.query(1).contains("defaultBranchRef{name}") && d.query(1).contains("isCrossRepository")
+        }
+    }
+}
+
+priv fn page_of(nodes: str, next: str) -> outside.Ran { ok("{\"data\":{\"search\":{\"nodes\":[$nodes],\"pageInfo\":{\"hasNextPage\":${!next.is_empty()},\"endCursor\":\"$next\"}}}}") }
+
+test "a search goes on to the last page, and finds only pull requests" {
+    let d = Desk.new([page_of("${node(2, "\"isDraft\":true")},{}", "c1"), page_of(node(1), "")])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert numbers(outside.GitHub.search(" author:@me ")?.pulls) == [2, 1] && d.value(0, "q") == "\"is:pr author:@me\"" && d.value(0, "after") == "null" && d.value(1, "after") == "\"c1\""
+        assert outside.GitHub.search("is:pr x")?.pulls.len() == 1 && d.value(2, "q") == "\"is:pr x\"" && d.runs()[2].timeout_ms == 90_000
+        assert outside.GitHub.search("  ")?.pulls.is_empty() && d.runs().len() == 3
+        d.says([page_of(node(1), "more")])
+        assert outside.GitHub.search("x")?.pulls.len() == 10 && d.runs().len() == 13
+        // Some of it is better than none, but none isn't an empty list.
+        d.says([page_of(node(1), "more"), bad("HTTP 502")])
+        let some = outside.GitHub.search("x")?
+        assert some.pulls.len() == 1 && (some.why ?? fail not_there()).quoted == "HTTP 502"
+        d.says([page_of(node(1), "")])
+        assert outside.GitHub.search("x")?.why.is_none()
+        d.says([bad("gh: No access.", r#"{"data":{"search":null},"errors":[{"type":"FORBIDDEN","message":"No access."}]}"#)])
+        for query in ["x", REVIEW] { assert failure(try outside.GitHub.search(query)).quoted == "No access." }
+        d.says([batch([1, 2])])
+        assert numbers(outside.GitHub.search("${link(1)} demo/trailhead#2")?.pulls) == [1, 2] && d.query(d.runs().len() - 1).contains("{pullRequest(number:2){...S}}")
+    }
+}
+
+const REVIEW: str = "https://linear.app/demo/review/fixci-run-the-argo-cd-render-check-as-its-own-step-when-k8s-changes-0e69d18e2464"
+
+test "a review link of Linear's finds its pull request by the title" {
+    let (slug, title) = (data.title_in_review(REVIEW) ?? "", "FixCI: run the Argo CD render check as its own step when k8s changes")
+    assert is_titled(slug, title) && is_titled(slug, "$title (again)") && !is_titled(slug, "Something else entirely") && !is_titled("fix", "Fix it")
+    let d = Desk.new([page_of("${node(9)},${node(42).replace("T42", title)}", "")])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert numbers(outside.GitHub.search(REVIEW)?.pulls) == [42] && d.value(0, "q") == "\"is:pr involves:@me fixci run the argo cd render check as in:title\""
+        d.says([page_of(node(9), "")])
+        assert failure(try outside.GitHub.search(REVIEW)).fault is .NotFound && d.runs().len() == 3 && !d.value(2, "q").contains("involves")
+    }
+}
+
+const DETAIL: str = r#"{"data":{"repository":{"pullRequest":{"number":9,"title":"Add thing","url":"https://github.com/o/r/pull/9","body":"Body ![x](https://github.com/user-attachments/assets/abc)",
+"bodyHTML":"<img src=\"https://signed.test/2.png?jwt=a&amp;b=c\">","state":"OPEN","baseRefName":"main","headRefName":"feat","headRefOid":"abc123","changedFiles":3,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","viewerCanMergeAsAdmin":true,
+"reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"rev"}},{"requestedReviewer":{"__typename":"Team","name":"core"}}]},"latestReviews":{"nodes":[{"state":"APPROVED","author":{"login":"ann"}},{"state":"COMMENTED","author":{"login":"rev"}}]},
+"comments":{"totalCount":1,"nodes":[{"body":"hi","createdAt":"2026-12-18T11:00:00Z","url":"u","author":{"login":"x"}}]},
+"reviews":{"nodes":[{"state":"COMMENTED","body":"","submittedAt":"2026-12-18T11:30:00Z","author":{"login":"x"}},{"state":"APPROVED","body":"lgtm","submittedAt":"2026-12-18T09:00:00Z","author":{"login":"y"}},{"state":"PENDING","body":"draft","submittedAt":null,"author":{"login":"me"}}]},
+"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"isOutdated":true,"path":"a/b.swift","line":null,"startLine":null,"originalLine":12,"diffSide":"LEFT","comments":{"nodes":[{"body":"nit","createdAt":"2026-12-18T12:00:00Z","author":{"login":"x"}}]}}]},
+"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[
+{"name":"build","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/o/r/actions/runs/1/job/2","startedAt":"2026-12-18T10:00:00Z","completedAt":"2026-12-18T10:01:05Z","isRequired":true},
+{"name":"lint","status":"IN_PROGRESS","conclusion":null},{"name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},{"context":"wip","state":"FAILURE","targetUrl":"https://bk","description":"A status"},{"context":"rounds","state":"SUCCESS"}]}}}}]}}}}}"#
+const FILES_OF_IT: str = r#"[{"filename":"a/b.swift","status":"modified","additions":3,"deletions":1,"patch":"@@ -1 +1 @@\n-a\n+b"},{"filename":"img.png","status":"added"},{"filename":"new/name.txt","previous_filename":"old.txt","status":"renamed"}]"#
+
+test "of a long conversation the newest is read, and a page says what it lacks" {
+    for part in [" comments(last:100){", "\nreviews(last:100){", "\nreviewThreads(last:100){", "contexts(first:100){totalCount ", "reviewRequests(first:100){totalCount ", "latestReviews(first:100){totalCount ", "comments(first:50){totalCount "] { std.test.assert_eq(part, PAGE.contains(part), true) }
+    let long = DETAIL.replace("\"comments\":{\"totalCount\":1,", "\"comments\":{\"totalCount\":140,").replace("\"contexts\":{", "\"contexts\":{\"totalCount\":150,").replace("\"diffSide\":\"LEFT\",\"comments\":{", "\"diffSide\":\"LEFT\",\"comments\":{\"totalCount\":60,").replace("\"latestReviews\":{", "\"latestReviews\":{\"totalCount\":120,")
+    // What GitHub refuses it says in words of others.
+    let no = ",\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"repository\",\"pullRequest\",\"commits\",\"nodes\",0,\"commit\",\"statusCheckRollup\"],\"message\":\"No\\n\\u202e access. ${"x ".repeat(200)}\"}]}"
+    let hidden = "${DETAIL[..DETAIL.find("\"statusCheckRollup\"")?].clone()}\"statusCheckRollup\":null}}]}}}}$no"
+    let nobody = ",\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\",\"reviewRequests\"],\"message\":\"No team\"}]}"
+    let d = Desk.new([ok(long), ok(FILES_OF_IT), bad("gh: No access.", hidden), ok(FILES_OF_IT), bad("gh: No team", "${DETAIL[..DETAIL.len() - 1].clone()}$nobody"), ok(FILES_OF_IT)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        let page = outside.GitHub.open("o/r#9")?
+        std.test.assert_eq("long", page.lacks, ["Only the newest 1 of 140 comments are here.", "Only the first 2 of 120 reviewers are here.", "a/b.swift: Only the first 1 of 60 comments are here.", "Only the first 5 of 150 checks are here."])
+        assert page.checks_cut && page.pull.checks is .Failing
+        let kept = outside.GitHub.open("o/r#9")?
+        assert kept.lacks.len() == 1 && kept.lacks[0].starts_with("GitHub kept something back: No access. x x x") && kept.lacks[0].ends_with("x…") && kept.lacks[0].len() < 240
+        assert kept.checks_cut && kept.checks.is_empty() && kept.pull.checks is .Unknown
+        let whole = outside.GitHub.open("o/r#9")?
+        assert whole.lacks.is_empty() && !whole.checks_cut && whole.pull.checks is .Failing
+    }
+}
+
+/// One pull request of which GitHub keeps this part back.
+priv fn keeps_back(place: str) -> str { "{\"data\":{\"p0\":{\"pullRequest\":${node(1)}}},\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"p0\",\"pullRequest\",\"$place\"],\"message\":\"No access.\"}]}" }
+
+test "checks that GitHub keeps back aren't taken for none" {
+    let d = Desk.new([bad("gh: No access.", keeps_back("commits")), bad("gh: No access.", keeps_back("labels"))])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        assert outside.GitHub.look([link(1)])?[0].checks is .Unknown && outside.GitHub.look([link(1)])?[0].checks is .None
+    }
+}
+
+test "a page has all a reviewer reads" {
+    let d = Desk.new([ok(DETAIL), ok(FILES_OF_IT)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        let page = outside.GitHub.open("https://github.com/o/r/pull/9")?
+        assert d.value(0, "number") == "9" && d.runs()[1].args == ["api", "repos/o/r/pulls/9/files?per_page=100&page=1"] && d.runs().len() == 2
+        assert page.pull.title == "Add thing" && page.pull.head == .Some("abc123") && page.pull.checks is .Failing && page.base == "main" && page.merge is .Blocked && page.as_admin && page.changed == 3 && !page.is_cut
+        assert page.text == "Body ![x](https://signed.test/2.png?jwt=a&b=c)"
+        // Those asked come first, and who was asked again counts as asked.
+        assert page.reviewers == [data.Reviewer { name: "rev" }, data.Reviewer { name: "core", is_team: true }, data.Reviewer { name: "ann", verdict: .Some(.Approved) }]
+        assert [(c.name.clone(), c.end, c.required, c.took_ms) for c in page.checks] == [("build", data.CheckEnd.Failed, true, Option<u64>.Some(65_000)), ("lint", .Pending, false, .None), ("docs", .Skipped, false, .None), ("wip", .Failed, false, .None), ("rounds", .Passed, false, .None)]
+        assert page.checks[3].note == .Some("A status") && page.checks[3].url == .Some("https://bk")
+        // An empty review and one that isn't sent stay out; the rest is in order.
+        assert [(c.text.clone(), c.by.clone(), c.verdict) for c in page.comments] == [("lgtm", "y", Option<data.Reviewed>.Some(.Approved)), ("hi", "x", .None), ("nit", "x", .None)]
+        let nit = page.comments[2]
+        assert nit.thread == .Some("T1") && nit.line == .Some(12) && nit.side is .Left && nit.outdated && !nit.resolved && nit.path == .Some("a/b.swift")
+        assert [(f.path.clone(), f.change, f.added, f.was.clone()) for f in page.files] == [("a/b.swift", data.FileChange.Modified, 3, Option<str>.None), ("img.png", .Added, 0, .None), ("new/name.txt", .Renamed, 0, .Some("old.txt"))] && page.files[1].patch.is_none()
+        let many = "[${std.text.join(["{\"filename\":\"$n.txt\"}" for n in 0..100], ",")}]"
+        d.says([ok(DETAIL), ok(many)])
+        let long = outside.GitHub.open("o/r#9")?
+        assert long.files.len() == 500 && long.is_cut && d.runs()[7].args[1].ends_with("page=5")
+        d.says([ok(r#"{"data":{"repository":null}}"#)])
+        assert failure(try outside.GitHub.open("o/r#9")).fault is .NotFound && failure(try outside.GitHub.open("nope")).fault is .Refused
+        d.says([ok(DETAIL), bad("gh: Not Found (HTTP 404)\n")])
+        assert failure(try outside.GitHub.open("o/r#9")).fault is .NotFound
+    }
+}
+
+test "labels and reviewers to choose from, also in a dry run" {
+    let labels = data.Source.Labels { folder: "/app" }
+    let d = Desk.new([ok(r#"[{"name":"enhancement","color":"a2eeef","description":"New"},{"name":"Bug","color":"d73a4a","description":"Broken"},{"name":"ai","color":"000000"},{"name":"","color":"ffffff"},{"color":"ffffff"}]"#)])
+    defer Desk.close(move d)
+    let mac = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move mac)
+    provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } { provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } {
+        let found = outside.GitHub.names(labels)?
+        assert [n.name.clone() for n in found] == ["ai", "Bug", "enhancement"] && found[1] == data.Named { id: "Bug", name: "Bug", color: .Some("#d73a4a"), more: "Broken" }
+        assert d.runs()[0].args == ["label", "list", "--json", "name,color,description", "--limit", "500"] && d.runs()[0].folder == .Some("/app") && d.runs()[0].timeout_ms == 20_000
+        for (ran, fault, quoted) in [(ok("oops"), outside.Fault.Unreadable, ""), (ok(r#"{"name":"x"}"#), .Unreadable, ""), (bad("no git remotes found"), .Refused, "no git remotes found"), (bad("  ", "", 2), .Refused, "gh ended with status 2.")] {
+            d.says([ran.clone()])
+            let why = failure(try outside.GitHub.names(labels))
+            assert why.fault == fault && why.quoted == quoted
+        }
+        d.says([ok("[]")])
+        assert outside.GitHub.names(labels)?.is_empty()
+        // Those of the repository that a pull request is in, wherever that is.
+        for pull in ["https://github.com/o/r/pull/1", "o/r#1"] {
+            d.says([ok("[]")])
+            assert outside.GitHub.names(.PullLabels { pull: pull.clone() })?.is_empty()
+            let last = d.runs()[d.runs().len() - 1]
+            assert last.args.slice(6, 8) == ["--repo", "o/r"] && last.folder.is_none()
+        }
+        let before = d.runs().len()
+        for wrong in ["https://u:p@github.com/o/r/pull/1", "https://example.com/o/r/pull/1", "o/r"] { assert failure(try outside.GitHub.names(.PullLabels { pull: wrong.clone() })).fault is .Refused && d.runs().len() == before }
+        let people = "{\"data\":{\"repository\":{\"assignableUsers\":{\"nodes\":[{\"login\":\"bo\"}],\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"c1\"}}}}}"
+        d.says([ok(people), ok(people.replace("bo", "cy").replace("true", "false"))])
+        let from = d.runs().len()
+        assert [n.name.clone() for n in outside.GitHub.names(.Reviewers { pull: "o/r#1" })?] == ["bo", "cy"] && d.runs().len() == from + 2
+        assert d.value(from, "after") == "null" && d.value(from + 1, "after") == "\"c1\""
+        d.says([ok(r#"{"data":{"repository":{"assignableUsers":{"nodes":[{"login":"ann"}]}}}}"#)])
+        assert outside.GitHub.names(.Reviewers { pull: "o/r#1" })? == [data.Named { id: "ann", name: "ann" }] && failure(try outside.GitHub.names(.Repos)).fault is .Refused
+    } } } }
+}

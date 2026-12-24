@@ -1,0 +1,34 @@
+/// How the app and the engine find each other: one engine for a data folder, of the app's own build, and none left behind.
+namespace data
+
+/// How long an engine goes on without an app. After a trap the app is back within a second, or stays away.
+pub const ALONE_MS: i64 = 30_000
+
+/// What the app sees of the engine that has its data folder, whichever copy of the app started it.
+pub shareable service EngineHost {
+    /// The build that answers there, or `.None` when nobody does.
+    fn hello(mine: str) -> Option<str>;
+    /// Starts one of this app's build. It takes the folder's lock before it reads anything, and ends at once when another
+    /// engine has it.
+    fn start() fails { Refused };
+    /// Asks it to finish its save and end, and waits until the lock is free.
+    fn end() fails { Refused };
+}
+
+/// Leaves the app with an engine of its own build. Called at the start, and again whenever `Engine` fails with `Gone`.
+pub fn connect(build: str) needs { EngineHost } fails { Refused } {
+    for _ in 0..3u64 {
+        let there: Option<str> = EngineHost.hello(build)
+        if there is .Some(other) {
+            if other == build { return }
+            EngineHost.end()?
+        }
+        EngineHost.start()?
+    }
+    if EngineHost.hello(build) == .Some(build.clone()) { return }
+    fail Refused { why: "Clawban's engine doesn't start." }
+}
+
+/// Whether an engine ends by itself: the app said that it quits, or its last connection closed too long ago. Both
+/// times are of a clock that stands still while the Mac sleeps.
+pub fn is_left_behind(app_quit: bool, closed_ms: i64, now_ms: i64) -> bool { app_quit || now_ms - closed_ms >= ALONE_MS }

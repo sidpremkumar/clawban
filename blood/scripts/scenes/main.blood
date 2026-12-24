@@ -1,0 +1,417 @@
+/// One scene in a window. `$MEASURE_SCENE` and `$MEASURE_DATA` pick it and its data for scripts/measure; `scenes [SCENE]`
+/// shows it with a few made-up cards; without either, the window lists the scenes. To add one: `SCENES`, `new` and `draw`.
+namespace scenes
+
+pub const WIDTH: f32 = 1400.0
+pub const HEIGHT: f32 = 900.0
+
+@derive(Copy, Eq, Show)
+pub enum Scene { Board, Chat, Spinner, Sidebar, Both, Bridge, Settings, BoardSettings, NewBoard, Worktrees, Missions, Canvases }
+
+/// The word that picks each scene, and what it shows.
+priv const SCENES: [(Scene, str, str); 12] = [
+    (.Board, "board", "Columns of cards, each scrolling by itself"),
+    (.Chat, "chat", "The captain's chat, at its end"),
+    (.Spinner, "spinner", "The same chat with a turn running"),
+    (.Sidebar, "sidebar", "Boards in sections, to drag, rename and right-click"),
+    (.Both, "both", "The sidebar, a board and its captain's chat in one window"),
+    (.Bridge, "bridge", "All that waits on the user, over all boards"),
+    (.Settings, "settings", "The pages of Settings, with rows from the table"),
+    (.BoardSettings, "board-settings", "The sheet with a board's settings"),
+    (.NewBoard, "new-board", "The form for a new board"),
+    (.Worktrees, "worktrees", "The worktrees that agents left, to tick and remove"),
+    (.Missions, "missions", "A plan to approve, a build that waits and a proposal, as they stand over the chat"),
+    (.Canvases, "canvases", "A board's canvases in tabs, with their menus and sheets"),
+]
+
+fn scene_words() -> str { std.text.join([word.clone() for (_, word, _) in SCENES], ", ") }
+
+pub fn scene_named(name: str) -> Option<Scene> {
+    for (scene, word, _) in SCENES { if word == name { return .Some(scene) } }
+    .None
+}
+
+@derive(Copy)
+pub enum Win { Main }
+
+impl std.Eq for Win { fn eq(_a: Self, _b: Self) -> bool { true } }
+
+pub enum Msg {
+    Show { scene: Option<Scene> }
+    Look { is: kit.Look }
+    Zoom { to: kit.Zoom }
+    Board { what: board.In }
+    /// What an agent does to a board.
+    AgentMoves
+    Chat { it: chat.In }
+    /// The next word of the made-up answer.
+    Tell
+    Sidebar { what: sidebar.In }
+    Tools { what: board.ToolIn }
+    Next { what: board.NextIn }
+    List { what: board.ListIn }
+    Panel { what: screens.captain.In }
+    Bridge { what: screens.bridge.In }
+    Nothing
+    Settings { what: screens.settings.In }
+    BoardSettings { what: screens.board_settings.In }
+    Sweep { what: screens.board_settings.SweepIn }
+    Missions { what: screens.missions.In }
+    Canvases { what: screens.canvases.In }
+    Page { slot: u32, it: kit.WebEvent }
+    /// What the Mac is set to.
+    System { bars: kit.Bars, less_motion: bool }
+    Quit
+}
+
+pub struct Scenes {
+    theme: kit.Theme
+    scene: Option<Scene>
+    /// Whether it may show another scene. A measured one only read its own data.
+    picks: bool = true
+    board: board.Board
+    /// The chat while it shows, and what its made-up agent is at.
+    chat: Vec<chat.Screen> = []
+    answer: Option<samples.Answer> = .None
+    turns: u64 = 0
+    /// The pictures it was sent, until it is done with them.
+    sent: Vec<str> = []
+    /// An answer was begun, and its first word needs a timer.
+    starts: bool = false
+    /// How many times older messages were loaded.
+    pages: u64 = 0
+    /// The chat's pictures the shell was asked for, each with its number.
+    pictures: Vec<(u64, str)> = []
+    asked: u64 = 0
+    asks: Vec<shell.Ask<Win, Msg>> = []
+    sidebar: SidebarScene
+    both: Both
+    bridge: BridgeScene
+    /// Settings, while it shows.
+    settings: Vec<screens.settings.Screen> = []
+    /// A board's, while they show.
+    sheet: Vec<screens.board_settings.Screen> = []
+    sweep: Vec<screens.board_settings.Sweep> = []
+    missions: MissionsScene
+    canvases: CanvasesScene
+}
+
+pub fn Scenes.new(scene: Option<Scene>, move cols: Vec<board.Column>, picks: bool) -> Scenes {
+    let s = Scenes { theme: kit.Theme.new(.Dark), scene: .None, board: board_of(move cols), sidebar: SidebarScene.alone(), both: Both.new(), bridge: BridgeScene.new(), missions: MissionsScene.new(), canvases: CanvasesScene.new(), picks }
+    s.show(scene)
+    s
+}
+
+priv fn Scenes.show(mut s: Scenes, scene: Option<Scene>) {
+    if s.scene is .Some(.Both) { s.part() }
+    s.scene = scene
+    s.done_with_pictures()
+    if s.settings.len() > 0 {
+        s.settings[0].close()
+        settings_outs(mut s.settings[0], mut s.asks)
+    }
+    if scene is .Some(.Missions) { s.missions = MissionsScene.new() }
+    s.settings = if scene is .Some(.Settings) { [made_up_settings(s.theme)] } else { [] }
+    if s.sheet.len() > 0 {
+        s.sheet[0].close()
+        sheet_outs(mut s.sheet[0], mut s.asks)
+    }
+    s.sheet = if scene is .Some(.BoardSettings) { [made_up_sheet(s.theme)] } else if scene is .Some(.NewBoard) { [made_up_form(s.theme)] } else { [] }
+    s.sweep = if scene is .Some(.Worktrees) { [made_up_sweep()] } else { [] }
+    if s.chat.len() > 0 { for out in s.chat[0].close() { if move out is .Box { slot, order } { s.asks.push(.Box { win: .Main, slot, order: move order }) } } }
+    for (id, _) in std.mem.replace(mut s.pictures, []) { s.asks.push(.DropPicture { win: .Main, id }) }
+    s.chat = []
+    s.answer = .None
+    s.pages = 0
+    if scene is .Some(.Both) { s.join() }
+    s.put_panel()
+    s.put_bars(mut ui.Cmds.new<board.ListIn>())
+    if s.picks && scene is .Some(.Chat | .Spinner) { s.put_chat(made_up_chat(scene is .Some(.Spinner))) }
+}
+
+priv fn Scenes.dress(mut s: Scenes, look: kit.Look, zoom: kit.Zoom) {
+    let bars = s.theme.bars
+    s.theme = kit.Theme.new(look, .Mac, zoom)
+    s.theme.bars = bars
+    if s.settings.len() > 0 { dress_settings(mut s.settings[0], s.theme) }
+    if s.sheet.len() > 0 { s.sheet[0].dress(s.theme) }
+    s.canvases.s.page.dress(kit.Palette.plain(look), s.theme.scaled(1.0))
+}
+
+priv fn Scenes.board_hears(mut s: Scenes, mut cmds: ui.Cmds<Msg>) {
+    let (asked, lists) = (ui.Cmds.new<board.In>(), ui.Cmds.new<board.ListIn>())
+    s.bar_outs(mut asked, mut lists)
+    s.list_outs(mut asked)
+    lists.drain({ move effect => cmds.push((move effect).map({ move what => Msg.List { what: move what } })) })
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Board { what: move what } })) })
+}
+
+fn Scenes.put_chat(mut s: Scenes, move c: chat.Screen) {
+    s.chat.push(move c)
+}
+
+priv fn draw_list(t: kit.Theme, mut v: ui.View<Msg>) {
+    v.col("list", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets { left: 40.0, right: 40.0, top: 60.0 } }) { mut v =>
+        for (scene, word, says) in SCENES {
+            let look = v.style(ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), radius: kit.RADIUS_LG, pad: ui.Insets.all(kit.SPACE_LG) })
+            v.col(word, ui.Box { w: .Fill, gap: kit.SPACE_XS, style: look }) { mut v =>
+                v.on_click(.Show { scene: .Some(scene) })
+                v.text("name", word, v.style(ui.Style { font: t.font(.Title), color: .Some(t.color(.Text)) }))
+                v.text("says", says, v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextDim)) }))
+            }
+        }
+    }
+}
+
+impl shell.App<Win, Msg> for Scenes {
+    fn theme(s: Self) -> view kit.Theme { s.theme }
+
+    fn windows(s: Self) -> Vec<shell.Spec<Win>> {
+        // In the middle of the bar over the sidebar, as the Rust app's `TRAFFIC_LIGHTS`.
+        let lights: Option<(f32, f32)> = if s.scene is .Some(.Sidebar | .Both) { .Some((14.0, 15.0)) } else { .None }
+        [shell.Spec { win: Win.Main, title: "Clawban scenes", w: WIDTH, h: HEIGHT, lights }]
+    }
+
+    fn menus(s: Self) -> shell.Menu<Msg> {
+        let (m, zoom) = (shell.Menu.new<Msg>(), s.theme.zoom)
+        // Nothing of its own for the app's menu, which the first one goes into.
+        m.begin("Scenes")
+        m.end()
+        m.begin("Scene")
+        m.item_if(s.picks, "All Scenes", .Show { scene: .None }, "⌘0")
+        m.line()
+        for (scene, word, _) in SCENES { m.item_if(s.picks, word, .Show { scene: .Some(scene) }) }
+        m.end()
+        m.begin("View")
+        m.choice("Dark", .Look { is: .Dark }, s.theme.look is .Dark)
+        m.choice("Light", .Look { is: .Light }, s.theme.look is .Light)
+        m.line()
+        if s.scene is .Some(.Board | .Both) { m.item("Let an Agent Move a Card", .AgentMoves) }
+        m.item("Make Text Bigger", .Zoom { to: zoom.larger() }, "⌘+")
+        m.item("Make Text Smaller", .Zoom { to: zoom.smaller() }, "⌘-")
+        m.item_if(s.scene is .Some(.Sidebar | .Both), "Toggle Sidebar", .Sidebar { what: .Toggle }, "⌘B")
+        m.end()
+        m
+    }
+
+    fn draw(s: Self, _win: Win, mut v: ui.View<Msg>) {
+        let back = v.style(ui.Style { bg: .Some(s.theme.color(.Canvas)) })
+        v.col("window", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+            match s.scene {
+                .None => draw_list(s.theme, mut v)
+                .Some(.Board) => draw_board(s.theme, s.board, mut v)
+                .Some(.Sidebar) => draw_sidebar(s.theme, s.sidebar, mut v)
+                .Some(.Both) => draw_both(s, mut v)
+                .Some(.Bridge) => v.scope("scene", { move what => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "bridge", s.bridge.s, s.theme) }
+                .Some(.Settings) => draw_settings(s.theme, s.settings[0], mut v)
+                .Some(.BoardSettings | .NewBoard) => draw_sheet(s.theme, s.sheet[0], mut v)
+                .Some(.Worktrees) => draw_sweep(s.theme, s.sweep[0], mut v)
+                .Some(.Missions) => s.missions.draw(s.theme, mut v)
+                .Some(.Canvases) => draw_canvases(s.theme, s.canvases, mut v)
+                .Some(_) => v.scope("talk", { move it => .Chat { it } }, { mut v => s.chat[0].draw(s.theme, mut v, { mut _v, _item => }) })
+            }
+        }
+    }
+
+    fn update(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Show { scene } => s.show(scene)
+            .Look { is } => {
+                let zoom = s.theme.zoom
+                s.dress(is, zoom)
+            }
+            .Zoom { to } => {
+                let look = s.theme.look
+                s.dress(look, to)
+            }
+            .Board { what } => {
+                let asked = ui.Cmds.new<board.In>()
+                s.board.on(what.clone(), mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Board { what: move what } })) })
+                board_outs(mut s.board)
+            }
+            .Tools { what } => {
+                s.both.bar.on(what.clone())
+                s.board_hears(mut cmds)
+            }
+            .Next { what } => {
+                let asked = ui.Cmds.new<board.NextIn>()
+                s.both.next.on(what.clone(), mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Next { what: move what } })) })
+                s.board_hears(mut cmds)
+            }
+            .List { what } => {
+                let asked = ui.Cmds.new<board.ListIn>()
+                s.both.list.on(what.clone(), mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.List { what: move what } })) })
+                s.board_hears(mut cmds)
+            }
+            .Panel { what } => {
+                let asked = ui.Cmds.new<screens.captain.In>()
+                s.both.panel.on(what, mut asked)
+                asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Panel { what } })) })
+            }
+            .Bridge { what } => s.bridge.on(what, mut cmds)
+            .Nothing => {}
+            .AgentMoves => agent_moves(mut s.board)
+            // The scene may have been left since.
+            .Chat { it } => if s.chat.len() > 0 {
+                let mine = ui.Cmds.new<chat.In>()
+                s.chat[0].update(it.clone(), mut mine)
+                mine.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
+            }
+            .Tell => if std.mem.replace(mut s.answer, .None) is .Some(a) {
+                if a.next(mut s.chat[0]) {
+                    s.answer = .Some(move a)
+                    cmds.after(std.time.millis(40), .Tell)
+                } else { s.done_with_pictures() }
+            }
+            .System { bars, less_motion } => {
+                s.board.less_motion = less_motion
+                s.theme.bars = bars
+            }
+            .Sidebar { what } => {
+                s.sidebar.on(what.clone(), mut cmds)
+                s.follow()
+            }
+            .Settings { what } => if s.settings.len() > 0 {
+                let mine = ui.Cmds.new<screens.settings.In>()
+                s.settings[0].on(what.clone(), mut mine)
+                mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Settings { what: move what } })) })
+            }
+            .BoardSettings { what } => if s.sheet.len() > 0 {
+                let mine = ui.Cmds.new<screens.board_settings.In>()
+                s.sheet[0].on(what.clone(), s.theme, mut mine)
+                mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.BoardSettings { what: move what } })) })
+            }
+            .Sweep { what } => if s.sweep.len() > 0 {
+                let mine = ui.Cmds.new<screens.board_settings.SweepIn>()
+                s.sweep[0].on(what.clone(), mut mine)
+                mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Sweep { what: move what } })) })
+            }
+            .Missions { what } => s.missions.on(what.clone(), mut cmds)
+            .Canvases { what } => {
+                let mine = ui.Cmds.new<screens.canvases.In>()
+                s.canvases.s.on(what.clone(), mut mine)
+                s.canvases.read()
+                mine.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Canvases { what: move what } })) })
+            }
+            .Page { slot, it } => { let _ = s.canvases.s.page.heard(slot, it.clone()) || s.bridge.s.pages.heard(slot, it.clone()) }
+            .Quit => cmds.quit()
+        }
+        s.put_panel()
+        // Counting 2,000 cards after each message is nothing to measure.
+        if s.picks {
+            let lists = ui.Cmds.new<board.ListIn>()
+            s.put_bars(mut lists)
+            lists.drain({ move effect => cmds.push((move effect).map({ move what => Msg.List { what: move what } })) })
+        }
+        let _ = s.heed()
+        if std.mem.replace(mut s.starts, false) { cmds.after(std.time.millis(700), .Tell) }
+    }
+
+    fn hear(s: Self, event: shell.Event<Win>) -> Option<Msg> {
+        match event {
+            .QuitAsked | .CloseAsked { .. } => .Some(.Quit)
+            .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
+            .System { is } => .Some(.System { bars: is.bars, less_motion: is.less_motion })
+            .Picture { id, image, w, h, ms, .. } => s.pictured(id, .Some(image), w.to_f32(), h.to_f32(), ms)
+            .NoPicture { id, .. } => s.pictured(id, .None, 0.0, 0.0, 0)
+            .Files { .. } | .Pasted { .. } | .Folder { .. } | .PictureFile { .. } | .Front { .. } | .Key { .. } | .Reopened | .Stepped { .. } | .PageApart { .. } | .Shot { .. } => .None
+            .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
+        }
+    }
+
+    fn asks(mut s: Self) -> Vec<shell.Ask<Win, Msg>> {
+        let _ = s.heed()
+        if s.settings.len() > 0 { settings_outs(mut s.settings[0], mut s.asks) }
+        if s.sheet.len() > 0 && sheet_outs(mut s.sheet[0], mut s.asks) {
+            let again = s.scene
+            s.show(again)
+        }
+        if s.sweep.len() > 0 && sweep_outs(mut s.sweep[0]) { s.show(.Some(.Worktrees)) }
+        let asks = std.mem.replace(mut s.asks, [])
+        asks.append_move(board_asks(mut s.board))
+        asks.append_move(s.sidebar.asks())
+        asks.append_move(s.canvases.asks())
+        asks
+    }
+
+    fn laid_out(mut s: Self, _win: Win, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
+        let again = s.scene is .Some(.Board | .Both) && s.board.measured(scene, now_ns)
+        if s.scene is .Some(.Sidebar | .Both) && s.sidebar.s.measured(scene) { again = true }
+        if s.scene is .Some(.Both) {
+            s.both.bar.measured(scene)
+            if s.both.next.measured(scene) { again = true }
+            if s.both.list.measured(scene) { again = true }
+            if s.both.panel.measured(scene) { again = true }
+        }
+        if s.scene is .Some(.Bridge) && s.bridge.s.measured(scene) { again = true }
+        if s.chat.len() > 0 && s.chat[0].laid_out(scene) { again = true }
+        if s.settings.len() > 0 && s.settings[0].measured(scene, now_ns) { again = true }
+        if s.sheet.len() > 0 && s.sheet[0].measured(scene, now_ns) { again = true }
+        if s.sweep.len() > 0 && s.sweep[0].measured(scene) { again = true }
+        if s.scene is .Some(.Missions) && s.missions.s.measured(scene, now_ns) { again = true }
+        if s.scene is .Some(.Canvases) && s.canvases.s.measured(scene, now_ns) { again = true }
+        s.heed() || again
+    }
+
+    fn due(s: Self) -> Option<u64> {
+        if s.scene is .Some(.Canvases) { return s.canvases.s.next_due() }
+        if s.settings.len() > 0 { s.settings[0].next_due() } else if s.sheet.len() > 0 { s.sheet[0].next_due() } else if s.scene is .Some(.Missions) { s.missions.s.next_due() } else { s.board.next_due() }
+    }
+
+    fn prepare(mut s: Self, _win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+        s.both.panel.room = size.w - s.sidebar.s.wide()
+        s.bridge.s.width = size.w
+        s.bridge.s.pages.dress(kit.Palette.plain(s.theme.look), s.theme.scaled(1.0))
+        if s.chat.len() > 0 { s.chat[0].prepare(s.chat_room(size.w), s.theme, measure, stops) }
+    }
+    fn pages(s: Self, _win: Win) -> Vec<kit.WebPage> { if s.scene is .Some(.Canvases) { s.canvases.s.page.web() } else if s.scene is .Some(.Bridge) { s.bridge.s.pages.web() } else { [] } }
+
+    fn page_html(s: Self, _win: Win, slot: u32) -> str { if slot >= BRIDGE_SLOT { s.bridge.s.pages.web_html(slot) } else { s.canvases.s.page.web_html(slot) } }
+
+    fn typed(s: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> {
+        if slot == SETTINGS_SLOT && s.scene is .Some(.BoardSettings | .NewBoard) { return .Some(.BoardSettings { what: .Typed { heard: move heard } }) }
+        if slot >= SETTINGS_SLOT { return .Some(.Settings { what: .Typed { at: (slot - SETTINGS_SLOT).to_u64(), heard: move heard } }) }
+        .Some(.Chat { it: .Typed { slot, heard: move heard } })
+    }
+}
+
+/// Only what a measured scene shows is read, as that screen would be on its own.
+pub fn open(measured: Option<str>, folder: Option<str>, picked: Option<str>) -> Scenes needs { std.sys.Fs } fails { NoData } {
+    let name = measured ?? picked ?? ""
+    let scene = scene_named(name)
+    if scene is .None && (name != "" || measured is .Some(_)) { fail NoData { why: "no scene $name; there are ${scene_words()}" } }
+    if measured is .None { return Scenes.new(scene, few_columns(), true) }
+    let .Some(from) = folder else { fail NoData { why: "MEASURE_DATA isn't set" } }
+    if scene is .Some(.Board) { return Scenes.new(scene, read_board(from)?, false) }
+    if scene is .Some(.Both) { return measured_both(read_board(from)?, read_chat(from)?) }
+    let s = Scenes.new(scene, [], false)
+    s.put_chat(measured_chat(read_chat(from)?, scene is .Some(.Spinner)))
+    s
+}
+
+extern service Live {
+    @c_symbol("scenes_live_frame")
+    fn frame() -> std.ffi.CFn<ui.LiveEventCAbi>
+}
+
+@c_fn("scenes_live_frame")
+fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.WindowHost, shell.Native } {
+    shell.live_frame<Scenes, Win, Msg>(host, ev, place)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Composers, Live } {
+        let s = try { open(std.sys.Env.var("MEASURE_SCENE"), std.sys.Env.var("MEASURE_DATA"), std.sys.Env.arg(0))? } catch {
+            NoData { why } => {
+                std.sys.Stdio.eprintln("scenes: $why")
+                return 1
+            }
+        }
+        let l = shell.Loop.open<Scenes, Win, Msg>(move s, Live.frame())
+        while l.turn() {}
+        0
+    }
+}

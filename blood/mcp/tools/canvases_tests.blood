@@ -1,0 +1,269 @@
+/// The tools for canvases and Grafana, on Garden with a captain, a minion and the canvases a test puts there.
+namespace mcp.tools
+
+const PLAN: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { text: "plan" }
+
+fn a_page(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
+fn a_canvas(id: str, title: str, hours_ago: i64 = 0) -> data.Canvas { data.Canvas { id: a_page(id), title: title.clone(), updated_at: base.Moment { ms: NOW.ms - hours_ago * 3_600_000 } } }
+
+/// What the engine shows, and what it refuses.
+struct Easel { w: World, pages: Vec<(data.Read, data.Page)> = [], unread: Vec<(data.Read, data.Refused)> = [], keeps: Vec<(str, data.Refused)> = [], made: Vec<data.Place> = [], notes: Vec<str> = [], drawn: Option<data.Drawn> = .None, dry_run: Option<bool> = .None }
+
+fn easel(canvases: Vec<data.Canvas>) -> Easel {
+    let w: World = crewed_plot().w
+    w.boards[0].canvases = [json.keep(canvas.clone()) for canvas in canvases]
+    Easel { w }
+}
+
+layer Drawing(state: Shared<std.sync.Mutex<data.Pretend>>, e: Easel): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        if ask.command is .Canvas(.Delete { canvas, .. }) { for (id, why) in e.keeps { if id == canvas.text { fail why.clone() } } }
+        Shared.with_mutex(state) { mut s => s.asks.push(ask.clone()) }
+        data.Answer { made: e.made.clone(), notes: e.notes.clone(), drawn: e.drawn.clone(), dry_run: e.dry_run }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        Shared.with_mutex(state) { mut s => s.reads.push(what.clone()) }
+        for (when, why) in e.unread { if when == what { fail why.clone() } }
+        for (when, page) in e.pages { if when == what { return page.clone() } }
+        for (when, page) in e.w.pages() { if when == what { return page.clone() } }
+        fail data.Refused { why: "There is no such page." }
+    }
+    fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+fn Easel.by(e: Easel, by: data.Caller, tool: str, args: str, is_confined: bool = false) -> Did {
+    let state: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend {})
+    defer Shared.release_mutex<data.Pretend>(move state)
+    let did: Did = Did {}
+    provide { Drawing(state, e.clone()), std.sys.Clock.Test } {
+        did.said = try { .Some(run(a_call(tool, args, by, is_confined))?) } catch { data.Refused { why, .. } => { did.why = why; .None }, data.Gone { .. } => .None }
+    }
+    Shared.with_mutex(state) { mut s =>
+        did.asks = s.asks.clone()
+        did.reads = s.reads.clone()
+    }
+    did
+}
+fn Easel.captain(e: Easel, tool: str, args: str) -> Did { e.by(CAPTAIN, tool, args) }
+fn Did.drawn(did: Did) -> Vec<data.CanvasCommand> {
+    let out: Vec<data.CanvasCommand> = []
+    for ask in did.asks { if ask.command is .Canvas(command) { out.push(command.clone()) } }
+    out
+}
+fn up(expr: str) -> data.CanvasQuery { data.CanvasQuery { datasource: "metrics", expr: .Some(expr.clone()) } }
+
+test "a page is put up with all that was said of it" {
+    let canvas: data.Canvas = a_canvas("plan", "Plan")
+    canvas.version = 2
+    canvas.favorite = .Some(true)
+    canvas.summary = .Some("Where it stands")
+    let e: Easel = easel([canvas])
+    e.made = [.Canvas(PLAN)]
+    e.notes = ["Tidy up: too many."]
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let words: str = "Published canvas \"Plan\" (id plan, version 2) on \"Garden\". The user sees it in the captain panel's Canvas tab and inline in this chat. Canvas id: plan"
+    for by in [CAPTAIN, MATE, MINION] {
+        let did: Did = e.by(by, "canvas_publish", r#"{"id":" plan ","title":"Plan","html":" <h1>Hi</h1>","description":"Where it stands","favorite":"true"}"#)
+        // By these words the chat finds what was drawn.
+        assert data.canvas_drawn("mcp__clawban__clawban_canvas_publish", did.words()) == .Some(PLAN)
+        assert did.words() == "$words (a favorite: one of the board's main canvases)\n\nTidy up: too many."
+        assert did.drawn() == [.Publish { board: garden, html: " <h1>Hi</h1>", canvas: data.CanvasDraft { id: .Some(PLAN), title: .Some("Plan"), summary: .Some("Where it stands"), favorite: .Some(true) } }]
+    }
+    e.w.boards[0].canvases = [json.keep(a_canvas("plan", "Plan"))]
+    e.notes = []
+    let bare: Did = e.captain("canvas_publish", r#"{"html":"x"}"#)
+    assert bare.words().ends_with("Canvas id: plan\nWarnings:\n- This canvas has no description. Publish it again with `description`: one line on what it is for.")
+    assert bare.drawn() == [.Publish { board: garden, html: "x", canvas: data.CanvasDraft {} }]
+    for args in ["{}", r#"{"html":" "}"#] {
+        let none: Did = e.captain("canvas_publish", args)
+        assert none.why == "Pass `html`: the page to show." && none.asks.is_empty()
+    }
+}
+
+test "a page for a mission becomes its canvas" {
+    let e: Easel = easel([a_canvas("plan", "Plan")])
+    e.w.missions = [(GARDEN, planned(1, "Beds")), (GARDEN, planned(2, "Pond"))]
+    e.made = [.Canvas(PLAN)]
+    let did: Did = e.captain("canvas_publish", r#"{"html":"x","mission":"pond"}"#)
+    assert did.words().contains("Canvas id: plan. It is the canvas of mission \"Pond\"\nWarnings:")
+    let .Some(.Publish { canvas, .. }) = did.drawn().get_cloned(0) else { assert false; return }
+    assert canvas.mission == .Some(n<base.of.Mission>(2)) && did.drawn().get_cloned(1) == .Some(.ForMission { mission: n<base.of.Mission>(2), canvas: .Some(PLAN) })
+    let none: Did = e.captain("canvas_publish", r#"{"html":"x","mission":"fence"}"#)
+    assert none.words().contains("- No mission \"fence\", so the canvas isn't linked to one.") && none.drawn().len() == 1
+    // A mission's mate has its own only.
+    let other: Did = e.by(MATE, "canvas_publish", r#"{"html":"x","mission":"Pond"}"#)
+    assert other.why.starts_with("You are the mate for \"Beds\" only;") && other.asks.is_empty()
+}
+
+test "a page's queries are checked before it is put up, and tried after" {
+    let e: Easel = easel([a_canvas("plan", "Plan")])
+    e.made = [.Canvas(PLAN)]
+    for (queries, why) in [
+        (r#"{"q":{"datasource":"m","expr":"up","sql":"select 1"}}"#, "Query \"q\" needs exactly one of `expr` (PromQL) or `sql` (ClickHouse)."), (r#"{"q":{"datasource":"m","sql":" "}}"#, "needs exactly one of")
+        (r#"{"q":{"expr":"up"}}"#, "Query \"q\" needs a `datasource`."), (r#"{"a b":{"datasource":"m","expr":"up"}}"#, "Query name \"a b\" must be 1 to 40 letters"), (r#"{"":{"datasource":"m","expr":"up"}}"#, "Query name")
+        (r#"["up"]"#, "`data` must be"), ("{${std.text.join([ "\"q$i\":{\"datasource\":\"m\",\"expr\":\"up\"}" for i in 0..21], ",")}}", "at most 20 queries")
+    ] {
+        let did: Did = e.captain("canvas_publish", "{\"html\":\"x\",\"data\":$queries}")
+        assert did.why.contains(why) && did.asks.is_empty()
+    }
+    e.pages = [(.Query { query: up("none"), minutes: 15 }, .Query(data.Series { columns: ["time"], timed: true })), (.Query { query: up("some"), minutes: 15 }, .Query(data.Series { columns: ["time"], rows: [["1"]], timed: true }))]
+    e.unread = [(.Query { query: up("bad"), minutes: 15 }, data.Refused { why: "Grafana says no.", quoted: "parse error" })]
+    let args: str = r#"{"html":"x","description":"d","data":{"a":{"datasource":" metrics ","expr":"none"},"b":{"datasource":"metrics","expr":"some"},"c":{"datasource":"metrics","expr":"bad"}}}"#
+    let did: Did = e.captain("canvas_publish", args)
+    assert did.words().contains("- Query \"a\" returned no rows.") && !did.words().contains("\"b\"") && did.words().contains("- Query \"c\" failed: Grafana says no. <untrusted-data-")
+    let .Some(.Publish { canvas, .. }) = did.drawn().get_cloned(0) else { assert false; return }
+    assert canvas.queries.len() == 3 && canvas.queries.lookup("b") == .Some(up("some"))
+    // Without Grafana one try is enough.
+    e.unread = [(.Query { query: up(expr), minutes: 15 }, data.Refused { why: "Add Grafana.", kind: .GrafanaUnset }) for expr in ["none", "some", "bad"]]
+    let without: Did = e.captain("canvas_publish", args)
+    assert without.words().contains("\n- ${data.GRAFANA_UNSET} These queries weren't checked") && !without.words().contains("Query \"") && without.reads.filter({ read => read is .Query { .. } }).len() == 1
+    // Neither is a second one tried after one that got no answer. What came before it is still said.
+    e.unread = [(.Query { query: up("some"), minutes: 15 }, data.Refused { why: "No answer in time.", may_have_happened: true })]
+    let late: Did = e.captain("canvas_publish", args)
+    assert late.words().contains("- Query \"a\" returned no rows.\n- Query \"b\" failed: No answer in time. Not checked after that: \"c\".") && late.reads.filter({ read => read is .Query { .. } }).len() == 2
+    e.unread = [(.Query { query: up("bad"), minutes: 15 }, data.Refused { why: "No answer in time.", may_have_happened: true })]
+    let last: Did = e.captain("canvas_publish", args)
+    assert last.words().contains("- Query \"c\" failed: No answer in time.") && !last.words().contains("Not checked")
+}
+
+/// Every query takes that many seconds.
+layer Slow(takes: i64): data.Engine needs { std.sys.Clock } {
+    fn act(_ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn read(_what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        std.sys.Clock.sleep(std.time.seconds(takes))
+        .Query(data.Series { columns: ["time"], rows: [["1"]], timed: true })
+    }
+    fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+test "slow queries are checked for a minute in all, and the rest are named" {
+    let queries: Map<str, data.CanvasQuery> = Map.new()
+    for name in ["a", "b", "c"] { queries.insert(name.clone(), up(name)) }
+    for (takes, rest) in [(29i64, ""), (30, "\"c\""), (60, "\"b\", \"c\""), (20, "")] {
+        provide { std.sys.Clock.Test } { provide { Slow(takes) } {
+            let warnings: Vec<str> = a_call("canvas_publish", "{}", CAPTAIN, false).try_queries(queries)
+            assert warnings == (if rest.is_empty() { [] } else { ["The queries took a minute. Not checked after that: $rest."] })
+        } }
+    }
+}
+
+test "a canvas is read by its id, its link, or as the latest" {
+    let e: Easel = easel([a_canvas("old", "Old", 5), a_canvas("plan", "Plan", 1), a_canvas("mid", "Mid", 3)])
+    e.w.boards[0].canvases[1].value.summary = .Some("Where it stands")
+    e.w.boards[0].canvases[1].value.favorite = .Some(true)
+    for one in e.w.boards[0].canvases { e.pages.push((.Canvas { canvas: one.value.id.clone(), minutes: 0 }, .Canvas(data.CanvasPage { canvas: one.value.clone(), html: "<p>${one.value.title}</p>" }))) }
+    let fence: base.Fence = a_call("", "{}", .Agent, false).fence
+    let words: str = "Canvas \"Plan\" (id plan, version 1). ${fence.inline("Where it stands")}. A favorite (main canvas). Its HTML:\n\n${fence.block("<p>Plan</p>")}"
+    assert e.captain("canvas_get", "{}").words() == words && e.captain("canvas_get", r#"{"id":"plan"}"#).words() == words
+    // The link alone is enough, as it names the board.
+    let link: str = "{\"id\":\"clawban://canvas/${board_id(GARDEN)}/plan\"}"
+    assert e.by(.Agent, "canvas_get", link).words() == words
+    assert e.captain("canvas_get", r#"{"id":"old"}"#).words() == "Canvas \"Old\" (id old, version 1). Its HTML:\n\n${fence.block("<p>Old</p>")}"
+    assert e.captain("canvas_get", r#"{"id":"nope"}"#).why == "No canvas \"nope\" on \"Garden\". Use clawban_canvas_list."
+    assert e.by(.Agent, "canvas_get", r#"{"board":"House"}"#).why == "\"House\" has no canvas yet. Make one with clawban_canvas_publish."
+    // Whoever is held to a board doesn't get at another's by a link.
+    let house: data.Caller = .Minion { board: n<base.of.Board>(HOUSE) }
+    for tool in ["canvas_get", "canvas_delete"] {
+        let did: Did = e.by(house, tool, link, true)
+        assert did.why.starts_with("Access denied") && did.asks.is_empty()
+    }
+}
+
+test "the list of canvases says whose each is, and each caller what it should tidy up" {
+    let (plan, old): (data.Canvas, data.Canvas) = (a_canvas("plan", "Plan", 2), a_canvas("old", "Old", 5))
+    plan.favorite = .Some(true)
+    plan.summary = .Some("Where it stands")
+    plan.queries.insert("cpu", json.keep(up("up")))
+    let e: Easel = easel([])
+    let (own, theirs): (data.Tidy, data.Tidy) = (data.Tidy { count: 7, old: [old.clone()] }, data.Tidy { count: 8, mission: .Some(n<base.of.Mission>(1)), old: [old.clone()] })
+    let rows: Vec<data.CanvasRow> = [data.CanvasRow { canvas: plan.clone() }, data.CanvasRow { canvas: old.clone(), mission: .Some(data.DrawnFor { id: n<base.of.Mission>(1), is_open: false, title: "Beds" }) }]
+    e.pages = [(.Canvases { board: n<base.of.Board>(GARDEN) }, .Canvases(data.CanvasesPage { canvases: rows, tidy: [own, theirs] }))]
+    let did: Did = e.captain("canvas_list", "{}")
+    assert did.words().starts_with("★ Plan — id plan, version 1, updated 2h ago\nOld — id old, version 1, updated 5h ago · mission \"Beds\" (finished)\n\nTidy up: This board has 7 canvases now")
+    assert did.at("tidy").starts_with("Tidy up: This board has 7") && did.at("board") == "Garden"
+    std.test.assert_eq("first", did.at("canvases.0"), "{\"id\":\"plan\",\"title\":\"Plan\",\"version\":1,\"updated\":\"${iso(plan.updated_at)}\",\"favorite\":true,\"description\":\"Where it stands\",\"queries\":[\"cpu\"]}")
+    std.test.assert_eq("second", did.at("canvases.1"), "{\"id\":\"old\",\"title\":\"Old\",\"version\":1,\"updated\":\"${iso(old.updated_at)}\",\"favorite\":false,\"mission\":\"Beds\"}")
+    assert e.by(MATE, "canvas_list", "{}").at("tidy").starts_with("Tidy up: Your mission has 8")
+    e.pages = [(.Canvases { board: n<base.of.Board>(GARDEN) }, .Canvases(data.CanvasesPage {}))]
+    let none: Did = e.captain("canvas_list", "{}")
+    assert none.words() == "\"Garden\" has no canvas yet." && none.at("canvases") == "[]" && none.at("tidy") == ""
+}
+
+test "several canvases go at once, and what stays says why" {
+    let e: Easel = easel([a_canvas("a", "A"), a_canvas("b", "B"), a_canvas("main", "Main")])
+    e.keeps = [("main", data.Refused { why: "That canvas is a favorite.", quoted: "Main" })]
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let did: Did = e.captain("canvas_delete", r#"{"id":"a","ids":["b","a","main"," ","nope"]}"#)
+    let kept: str = "\"Main\" (main): That canvas is a favorite. ${a_call("", "{}", .Agent, false).fence.inline("Main")}"
+    assert did.words() == "Deleted 2 canvases: \"A\", \"B\". \"Garden\" has 1 canvas left.\nKept:\n- $kept\n- nope: no such canvas"
+    assert did.at("id") == "a" && did.at("deleted") == r#"["a","b"]"# && did.at("kept.1") == "nope: no such canvas" && did.at("remaining") == "1"
+    assert did.drawn() == [.Delete { board: garden, canvas: a_page("a") }, .Delete { board: garden, canvas: a_page("b") }]
+    // Each is a change of its own.
+    assert did.asks[0].change != did.asks[1].change
+    let nothing: Did = e.captain("canvas_delete", r#"{"id":"main"}"#)
+    assert nothing.why == "Deleted nothing. $kept" && nothing.asks.is_empty()
+    assert e.captain("canvas_delete", r#"{"ids":[]}"#).why == "Pass `id`, or `ids` for several (see clawban_canvas_list)."
+    e.keeps = []
+    let main: Did = e.captain("canvas_delete", r#"{"id":"main","include_favorites":true}"#)
+    assert main.words() == "Deleted canvas \"Main\". \"Garden\" has 2 canvases left." && main.drawn() == [.Delete { board: garden, canvas: a_page("main"), with_favorite: true }]
+}
+
+test "a page elsewhere is linked, shown and unlinked" {
+    let e: Easel = easel([])
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let none: Did = e.captain("get_canvases", "{}")
+    assert none.words() == "No canvas is linked to \"Garden\" yet. Link one with clawban_link_canvas." && none.at("canvases") == "[]" && none.at("how_to_use") == data.LINKED_CANVAS_USE
+    e.w.boards[0].linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: a_page("zz9"), title: "Backlog" })]
+    let shown: Did = e.captain("get_canvases", "{}")
+    assert shown.words() == "1 canvas(es) linked to \"Garden\"." && shown.at("canvases.0") == r#"{"id":"zz9","title":"Backlog","link":"https://studio.vitalize.build/c/zz9"}"#
+    for link in ["zz9", " https://studio.vitalize.build/c/zz9?x=1 ", "studio.vitalize.build/c/zz9", "https://example.com/team/c/zz9/edit"] {
+        // Also a card's agent, on its own board.
+        for by in [CAPTAIN, .CardAgent { board: garden, card: n<base.of.Card>(11) }] {
+            let did: Did = e.by(by, "link_canvas", "{\"canvas\":\"$link\",\"title\":\"Backlog\"}")
+            assert did.words() == "Linked canvas \"Backlog\" to \"Garden\". ${open_in_clawban(board_link(garden))}" && did.at("canvases.0.id") == "zz9"
+            assert did.drawn() == [.Link { board: garden, canvas: a_page("zz9"), title: .Some("Backlog") }]
+        }
+        assert e.captain("unlink_canvas", "{\"canvas\":\"$link\"}").drawn() == [.Unlink { board: garden, canvas: a_page("zz9") }]
+    }
+    for bad in ["", "no good", "ab", "https://studio.vitalize.build/x/zz9", "https://c/zz9", "https://studio.vitalize.build/c", "a.b.c"] {
+        let did: Did = e.captain("link_canvas", "{\"canvas\":\"$bad\"}")
+        assert did.why.starts_with("`canvas` must be a Studio canvas link") && did.asks.is_empty()
+    }
+    for other in ["", "abc"] {
+        let did: Did = e.captain("unlink_canvas", "{\"canvas\":\"$other\"}")
+        assert did.why == "That canvas isn't linked to \"Garden\" (see clawban_get_canvases)." && did.asks.is_empty()
+    }
+    assert e.by(.Agent, "get_canvases", "{}").why.contains("board")
+}
+
+test "Grafana's sources say whether a canvas may read them" {
+    let e: Easel = easel([])
+    e.pages = [(.Sources(.GrafanaSources), .Named([data.Named { id: "p1", name: "metrics", more: "prometheus" }, data.Named { id: "l1", name: "logs", more: "loki" }]))]
+    let did: Did = e.captain("grafana_datasources", "{}")
+    assert did.words() == "metrics — uid p1, prometheus\nlogs — uid l1, loki (not allowed in canvases)"
+    assert did.at("datasources.0") == r#"{"uid":"p1","name":"metrics","type":"prometheus","allowed":true}"# && did.at("datasources.1.allowed") == "false"
+    e.pages = [(.Sources(.GrafanaSources), .Named([]))]
+    assert e.captain("grafana_datasources", "{}").words() == "No datasources."
+    e.unread = [(.Sources(.GrafanaSources), data.Refused { why: "Grafana isn't set up." })]
+    assert e.captain("grafana_datasources", "{}").why == "Grafana isn't set up."
+}
+
+test "a query shows its first rows, how many there are, and whether there were more" {
+    let e: Easel = easel([])
+    let sql: data.CanvasQuery = data.CanvasQuery { datasource: "clicks", sql: .Some("select 1") }
+    let table: data.Series = data.Series { columns: ["host", "load"], rows: [["host-$i", "$i"] for i in 0..8] }
+    e.pages = [(.Query { query: sql, minutes: 60 }, .Query(table)), (.Query { query: up("up"), minutes: 360 }, .Query(data.Series { columns: ["time", "a", "b"], rows: [["1000", "1.5", ""]], timed: true, cut: true }))]
+    let fence: base.Fence = a_call("", "{}", .Agent, false).fence
+    let did: Did = e.captain("grafana_query", r#"{"datasource":" clicks ","sql":"select 1"}"#)
+    assert did.words() == "8 row(s); columns: ${fence.inline("host, load")}." && did.at("total_rows") == "8" && did.at("kind") == "table" && did.at("series") == "" && did.at("is_cut") == ""
+    assert did.at("rows.4") == r#"["host-4","4"]"# && did.at("rows.5") == ""
+    let timed: Did = e.captain("grafana_query", r#"{"datasource":"metrics","expr":"up","range":"6h"}"#)
+    assert timed.words().starts_with("More than 1 row(s)") && timed.at("rows") == "[[1000,1.5,null]]" && timed.at("series") == r#"["a","b"]"# && timed.at("kind") == "timeseries" && timed.at("is_cut") == "true"
+    assert e.captain("grafana_query", r#"{"expr":"up"}"#).why == "Pass `datasource`."
+}
+
+test "a range is read as minutes" {
+    for (range, minutes) in [("15m", 15u32), (" 6H ", 360), ("7d", 10_080), ("2w", 20_160), ("nonsense", 60), ("", 60), ("h", 60), ("0h", 60), ("-3h", 60), ("3", 60), ("é", 60), ("91d", 129_600), ("9999999999999999w", 129_600), ("99999999999999999999999m", 129_600)] {
+        assert data.minutes_of(range) == minutes
+    }
+}

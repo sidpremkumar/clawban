@@ -1,0 +1,749 @@
+/// A sync both ways, against a made-up Linear.
+namespace linear
+
+test "a pull adds, changes and removes cards, and sends nothing back" {
+    let s: Side = a_side(["First", "Second"])
+    s.issues[0].priority = 2
+    s.edit(1, { mut i => i.state = base.TextId<base.of.LinearState> { text: "s-prog" } })
+    assert s.pass() == [] && s.w.cards.len() == 2 && s.writes == []
+    // The first in Linear is the first here: it was added last, on top.
+    let (first, second): (u64, u64) = (1, 0)
+    assert s.card(first).title == "First" && s.card(first).priority == 2 && s.card(first).labels == ["bug"] && s.state_of(first) == "s-todo" && s.state_of(second) == "s-prog"
+    assert s.card(first).due_date == base.Moment.parse("2026-12-25T12:00:00Z") && s.card(first).last_move.is_none() && s.plan() == ""
+
+    s.edit(0, { mut i => { i.title = "First (renamed)"; i.description = "/run it"; i.state = base.TextId<base.of.LinearState> { text: "s-done" } } })
+    s.w.cards[first].value.allow_slash_passthrough = .Some(true)
+    let _ = s.issues.try_remove(1)
+    assert s.pass() == [] && s.w.cards.len() == 1 && s.writes == []
+    assert s.card(0).title == "First (renamed)" && s.state_of(0) == "s-done" && !s.card(0).dirty && s.card(0).allow_slash_passthrough.is_none()
+    assert s.card(0).last_move is .Some(moved) && moved.value.from == "Todo" && moved.value.to == "Done" && moved.value.by == MOVED
+}
+
+test "Linear's own order places a new card, and an archived issue makes none" {
+    let s: Side = a_side(["A", "B", "Gone"])
+    s.issues[0].sort_order = .Some(json.Order { value: 9.5 })
+    s.issues[2].archived = true
+    let _ = s.pass()
+    assert s.w.cards.len() == 2
+    for card in s.w.cards { assert card.value.sort_order.value == (if card.value.title == "A" { 9.5 } else { 0.0 }) }
+    // One that moves in Linear comes first in its new column, wherever Linear has it there, and goes on moving with its agent.
+    for i in [1u64, 0] {
+        s.edit(i, { mut issue => issue.state = base.TextId<base.of.LinearState> { text: "s-prog" } })
+        let _ = s.pass()
+    }
+    let (a, b): (u64, u64) = if s.card(0).title == "A" { (0, 1) } else { (1, 0) }
+    assert s.state_of(a) == "s-prog" && s.state_of(b) == "s-prog" && s.card(a).sort_order.value < s.card(b).sort_order.value && s.card(a).auto_move.is_none()
+}
+
+test "what the user edited wins, what only Linear changed comes in, and both agree after one sync" {
+    // What the user edits, what Linear changes, what is sent, and the title and priority both have then.
+    let cases: Vec<(str, str, str, str, u8)> = [
+        ("title", "title", "title", "Mine", 0), ("title", "priority", "title", "Mine", 4), ("title", "", "title", "Mine", 0), ("", "title", "", "Theirs", 0), ("text", "title", "text", "Theirs", 0)
+    ]
+    for (ours, theirs, sent, title, priority) in cases {
+        let s: Side = synced(["A"])
+        if ours == "title" { s.user(0, { mut c => c.title = "Mine" }) }
+        if ours == "text" { s.user(0, { mut c => c.notes = "Mine" }) }
+        if theirs == "title" { s.edit(0, { mut i => i.title = "Theirs" }) }
+        if theirs == "priority" { s.edit(0, { mut i => i.priority = 4 }) }
+        assert s.plan() == sent && s.pass() == []
+        assert "$ours $theirs ${s.card(0).title} ${s.issues[0].title} ${s.card(0).priority} ${s.issues[0].priority}" == "$ours $theirs $title $title $priority $priority"
+        assert !s.card(0).dirty && s.plan() == ""
+    }
+}
+
+test "without an earlier agreement the card wins, and a title that was kept apart stays" {
+    let s: Side = synced(["A"])
+    s.w.linear_sync.clear()
+    s.w.cards[0].value.title = "My session"
+    for _ in 0..2 { assert s.plan() == "" && s.pass() == [] }
+    assert s.card(0).title == "My session" && s.issues[0].title == "A"
+    s.w.linear_sync.clear()
+    s.user(0, { mut c => c.title = "B" })
+    assert s.plan() == "title"
+    s.edit(0, { mut i => i.priority = 4 })
+    assert s.plan() == "title priority"
+}
+
+test "a day is the one on this Mac, and taking it away is sent too" {
+    let s: Side = synced(["A"])
+    let board: data.Board = s.w.boards[0].value.clone()
+    let card: data.Card = s.card(0).to_owned()
+    let days: Vec<(i64, str, str)> = [(-300, "2026-03-15T03:00:00Z", "2026-03-14"), (0, "2026-03-15T03:00:00Z", "2026-03-15"), (780, "2026-03-14T12:00:00Z", "2026-03-15")]
+    for (zone, at, day) in days {
+        let seen: data.Seen = data.Seen { at: START, zone_minutes: zone }
+        card.due_date = base.Moment.parse(at)
+        assert card_fields(card, board, seen).due == .Some(day.clone())
+        card.due_date = noon(day, seen)
+        assert card_fields(card, board, seen).due == .Some(day.clone())
+    }
+    s.user(0, { mut c => c.due_date = .None })
+    assert s.pass() == [] && s.issues[0].due.is_none() && s.writes[0].due == .Some("")
+}
+
+test "a due day stays that day when the clocks change before it" {
+    let s: Side = synced(["A"])
+    let board: data.Board = s.w.boards[0].value.clone()
+    let card: data.Card = s.card(0).to_owned()
+    // Forward and back, west and east, and where it is half an hour.
+    for (before, after) in [(-480i64, -420i64), (-420, -480), (0, 60), (120, 60), (630, 660), (780, 720)] {
+        for day in ["2026-03-07", "2026-03-08", "2026-03-09", "2026-11-01"] {
+            card.due_date = noon(day, data.Seen { at: START, zone_minutes: before })
+            assert card_fields(card, board, data.Seen { at: START, zone_minutes: after }).due == .Some(day.clone())
+        }
+    }
+}
+
+test "a moved and a deleted card are sent, and a closed one is gone on both sides" {
+    let s: Side = synced(["A"])
+    let to: base.Id<base.of.Column> = s.column("s-prog")
+    s.user(0, { mut c => c.column_id = to })
+    assert s.plan() == "state" && s.pass() == [] && s.issues[0].state.text == "s-prog"
+    s.user(0, { mut c => c.pending_archive = true })
+    assert s.plan() == "archive" && s.pass() == [] && s.w.cards.is_empty() && s.issues.is_empty()
+    assert (s.w.linear_sync.get_cloned_str(uid<base.of.Board>(1).text()) ?? Map.new()).is_empty()
+}
+
+test "labels, parent, assignee and address follow Linear, also for a card with edits" {
+    let s: Side = synced(["A"])
+    s.user(0, { mut c => { c.title = "B"; c.parent_card_id = .Some(uid<base.of.Card>(9)) } })
+    let who: data.Assignee = data.Assignee { is_you: false, name: "Bo" }
+    s.edit(0, { mut i => { i.assignee = .Some(who.clone()); i.labels = ["later"]; i.parent = .Some("ENG-9"); i.link.identifier = "OPS-1" } })
+    assert s.pass() == [] && s.issues[0].title == "B"
+    assert s.card(0).labels == ["later"] && s.card(0).parent_identifier == .Some("ENG-9") && s.card(0).parent_card_id.is_none()
+    assert s.card(0).linear is .Some(link) && link.value.assignee == .Some(json.keep(who.clone())) && link.value.identifier == "OPS-1"
+    // A new card asks the issue too, whatever its link still says.
+    for now in [Option<data.Assignee>.None, .Some(data.Assignee { is_you: false, name: "Bo" })] {
+        let issue: data.Issue = an_issue(9, "New", "s-todo", START)
+        issue.link.assignee = .Some(json.keep(who.clone()))
+        issue.assignee = now.clone()
+        assert issue.to_link().value.assignee == (if now is .Some(bo) { .Some(json.keep(bo.clone())) } else { .None })
+    }
+    s.edit(0, { mut i => i.assignee = .None })
+    let _ = s.pass()
+    assert s.card(0).linear is .Some(link) && link.value.assignee.is_none()
+}
+
+priv fn pin(s: Side) -> str { if s.card(0).linear is .Some(link) { if link.value.pinned_state_id is .Some(id) { id.text.clone() } else { "" } } else { "?" } }
+priv fn pinned() -> Side {
+    let s: Side = synced(["A"])
+    s.w.cards[0].value.auto_move = .Some(false)
+    s.edit(0, { mut i => i.state = base.TextId<base.of.LinearState> { text: "s-done" } })
+    let _ = s.pass()
+    s
+}
+
+test "a pinned card stays, notes where Linear has it, and only the user's own move is sent" {
+    let s: Side = pinned()
+    assert s.state_of(0) == "s-todo" && pin(s) == "s-done" && !s.card(0).dirty && s.plan() == ""
+    s.user(0, { mut c => c.title = "B" })
+    assert s.plan() == "title" && s.pass() == [] && pin(s) == "s-done"
+    s.edit(0, { mut i => i.state = base.TextId<base.of.LinearState> { text: "s-todo" } })
+    assert s.pass() == [] && pin(s) == ""
+
+    let on: Side = pinned()
+    on.w.cards[0].value.auto_move = .None
+    assert on.pass() == [] && on.state_of(0) == "s-done" && pin(on) == ""
+
+    let own: Side = pinned()
+    let to: base.Id<base.of.Column> = own.column("s-rev")
+    own.user(0, { mut c => c.column_id = to })
+    unpin(mut own)
+    assert own.pass() == [] && own.issues[0].state.text == "s-rev" && pin(own) == ""
+}
+
+/// As the rules do when the user moves a card.
+priv fn unpin(mut s: Side) {
+    let .Some(link) = s.card(0).linear.clone() else { return }
+    link.value.pinned_state_id = .None
+    s.w.cards[0].value.linear = .Some(link)
+}
+
+test "a local card is left alone until it isn't local, and then becomes one issue" {
+    let s: Side = synced([])
+    let i: u64 = s.adds("Mine")
+    s.user(i, { mut c => c.local_only = .Some(true) })
+    assert s.plan() == "" && s.pass() == [] && s.issues.is_empty()
+    s.user(i, { mut c => c.local_only = .None })
+    assert s.plan() == "title text priority due state team" && s.pass() == []
+    assert s.issues.len() == 1 && s.issues[0].title == "Mine" && !s.card(0).dirty && s.card(0).linear.is_some() && s.plan() == ""
+}
+
+// When Linear doesn't take a change
+
+test "what Linear refuses is undone, and the user is told" {
+    let s: Side = synced(["A"])
+    let to: base.Id<base.of.Column> = s.column("s-cxl")
+    s.user(0, { mut c => c.column_id = to })
+    s.mood = .No("needs a duplicate")
+    assert s.pass() == ["ENG-1: Linear refused the change (needs a duplicate), so it was undone."]
+    assert s.state_of(0) == "s-todo" && !s.card(0).dirty && s.plan() == ""
+    s.user(0, { mut c => c.pending_archive = true })
+    assert s.pass() == ["ENG-1: Linear wouldn't archive it (needs a duplicate), so the card is back."] && !s.card(0).pending_archive
+
+    let new: Side = synced([])
+    let _ = new.adds("N")
+    new.mood = .No("no")
+    assert new.pass() == ["“N”: Linear wouldn't make a ticket for it (no). Edit the card to try again."] && new.w.cards.len() == 1 && new.plan() == ""
+}
+
+test "archiving an issue that is gone already just takes the card away" {
+    let s: Side = synced(["A"])
+    s.user(0, { mut c => c.pending_archive = true })
+    let _ = s.issues.try_remove(0)
+    assert s.pass() == [] && s.w.cards.is_empty()
+}
+
+test "a change that didn't get there, or nobody knows, is kept for the next sync" {
+    for mood in [Mood.Away, .Cut] {
+        let s: Side = synced(["A", "B"])
+        s.user(0, { mut c => c.title = "${c.title}2" })
+        s.user(1, { mut c => c.title = "${c.title}2" })
+        s.edit(0, { mut i => i.priority = 4 })
+        s.mood = mood.clone()
+        assert s.pass() == [] && s.card(0).dirty && s.card(1).dirty && s.card(0).priority + s.card(1).priority == 4
+        s.mood = .Fine
+        assert s.plan() == "title, title" && s.pass() == [] && s.issues[0].title == "A2" && s.issues[1].title == "B2" && s.plan() == ""
+    }
+    // It got there and only the answer was lost: nothing is sent twice.
+    let s: Side = synced(["A"])
+    s.user(0, { mut c => c.title = "A2" })
+    s.mood = .Lost
+    let _ = s.pass()
+    s.mood = .Fine
+    assert s.issues[0].title == "A2" && s.card(0).dirty && s.plan() == "" && s.pass() == [] && !s.card(0).dirty && s.writes.len() == 1
+}
+
+test "an edit made while a sync is under way is kept, and goes with the next one" {
+    let s: Side = synced(["A", "B", "C"])
+    s.user(0, { mut c => c.title = "Sent" })
+    let told: Vec<str> = []
+    let todo: Vec<data.IssuePush> = s.reads(mut told)
+    assert todo.len() == 1
+    s.user(0, { mut c => c.notes = "typed meanwhile" })
+    s.user(1, { mut c => c.notes = "typed meanwhile" })
+    s.sends(todo[0], mut told)
+    assert s.card(0).dirty && s.card(1).dirty && s.card(0).notes == "typed meanwhile"
+    assert s.plan() == "text, text" && s.pass() == [] && s.issues.len() == 3 && s.plan() == ""
+    // The same when Linear refuses the first: the newer edit isn't undone.
+    s.user(0, { mut c => c.title = "Again" })
+    todo = s.reads(mut told)
+    s.user(0, { mut c => c.notes = "newer" })
+    s.mood = .No("no")
+    s.sends(todo[0], mut told)
+    assert told.is_empty() && s.card(0).title == "Again" && s.card(0).notes == "newer" && s.card(0).dirty
+}
+
+test "a list from before the last save takes nothing back" {
+    let s: Side = synced(["A"])
+    let old: Vec<data.Issue> = s.issues.clone()
+    s.user(0, { mut c => c.title = "New" })
+    let made: u64 = s.adds("Made")
+    let _ = s.pass()
+    // Linear still lists the old title, and not the new issue.
+    let lagging: Side = s.clone()
+    lagging.issues = old
+    lagging.at = s.at.minus(base.Span.minutes(9))
+    assert lagging.pass() == [] && lagging.w.cards.len() == 2 && lagging.card(0).title == "New" && lagging.card(made).linear.is_some()
+    // After a while it is believed.
+    lagging.at = s.at
+    let _ = lagging.pass()
+    assert lagging.w.cards.len() == 1 && lagging.card(0).title == "A"
+}
+
+test "a card linked, imported or made while Linear was read stays, though the list lacks its issue" {
+    let s: Side = synced(["Old", "Linked"])
+    let asked: base.Moment = s.at.plus(base.Span.minutes(10))
+    // The issue itself is old, and only the card says that it came just now.
+    let list: Vec<data.Issue> = [s.issues[0].clone()]
+    s.w.cards[0].value.updated_at = asked.plus(base.Span.seconds(2))
+    assert s.card(0).title == "Linked"
+    let read: data.Command = a_list(s, 0, list, asked)
+    s.at = asked.plus(base.Span.seconds(5))
+    assert s.does(read)?.next.is_empty() && s.w.cards.len() == 2 && !s.card(0).dirty
+    assert s.pass() == [] && s.w.cards.len() == 2
+    // The next list lacks it too: then it has left the board.
+    let _ = s.issues.try_remove(1)
+    assert s.pass() == [] && s.w.cards.len() == 1 && s.card(0).title == "Old"
+}
+
+/// The link of a synced board as it was, and what else it may be by now: none, one to another team, and one to another project.
+priv fn links() -> Vec<Option<data.LinearLink>> {
+    let .Some(json.Kept { value: link, .. }) = synced([]).w.boards[0].value.linear.clone() else { return [] }
+    let (team, project): (data.LinearLink, data.LinearLink) = (link.clone(), link.clone())
+    team.team_id = base.TextId<base.of.LinearTeam> { text: "u" }
+    project.project_id = .Some(base.TextId<base.of.LinearProject> { text: "p-2" })
+    [.Some(link), .None, .Some(team), .Some(project)]
+}
+fn Side.links_to(mut s: Side, now: Option<data.LinearLink>) { s.w.boards[0].value.linear = if now is .Some(l) { .Some(json.keep(l.clone())) } else { .None } }
+
+test "a list is dropped when the board has another link by now, or none" {
+    let all: Vec<Option<data.LinearLink>> = links()
+    for i in 0..4 {
+        let s: Side = synced(["A", "B"])
+        s.at = s.at.plus(base.Span.minutes(10))
+        // It has lost one card's issue and has a new state.
+        s.states.push(data.Named { id: "s-new", more: "started", name: "Brewing" })
+        let read: data.Command = a_list(s, 0, [s.issues[0].clone()], s.at)
+        s.links_to(all[i])
+        let before: data.Workspace = s.w.clone()
+        let came: data.Outcome = s.does(read)?
+        assert came.next.is_empty() && came.answer.notes.is_empty() && (s.w == before) == (i > 0) && s.w.cards.len() == (if i > 0 { 2 } else { 1 })
+    }
+}
+
+test "an answer changes nothing on a board that has another link by now, but ends the wait for a new issue" {
+    let all: Vec<Option<data.LinearLink>> = links()
+    for i in 0..4 {
+        for what in ["title", "archive", "new"] {
+            for mood in [Mood.Fine, .No("no"), .Cut] {
+                let s: Side = synced(["A"])
+                match what { "title" => s.user(0, { mut c => c.title = "Mine" }), "archive" => s.user(0, { mut c => c.pending_archive = true }), _ => { let _ = s.adds("Mine") } }
+                let told: Vec<str> = []
+                let todo: Vec<data.IssuePush> = s.reads(mut told)
+                s.links_to(all[i])
+                s.mood = mood.clone()
+                let before: data.Workspace = s.w.clone()
+                s.sends(todo[0], mut told)
+                let is_open: bool = mood is .Cut
+                assert (s.w.cards == before.cards) == (i > 0 || is_open) && (i == 0 || told.is_empty())
+                assert std.json.encode<data.Workspace>(s.w).contains("\"new:") == (what == "new" && is_open)
+                if i > 0 { assert (s.w.linear_sync == before.linear_sync) == (what != "new" || is_open) }
+            }
+        }
+    }
+}
+
+// Never two issues
+
+test "a new issue whose answer was lost is found again and not made twice" {
+    for takes_ids in [true, false] {
+        for deletes in [false, true] {
+            let s: Side = synced([])
+            s.takes_ids = takes_ids
+            let _ = s.adds("Mine")
+            s.mood = .Lost
+            let _ = s.pass()
+            assert s.issues.len() == 1 && s.w.cards.len() == 1 && s.card(0).linear.is_none()
+            // As after a crash: only the file is left, with an edit or a deletion made since.
+            s.w = std.json.decode<data.Workspace>(std.json.encode<data.Workspace>(s.w))?
+            s.mood = .Fine
+            if deletes { s.user(0, { mut c => c.pending_archive = true }) } else { s.user(0, { mut c => c.title = "Mine, edited" }) }
+            assert s.pass() == [] && s.made == 1
+            if deletes { assert s.w.cards.is_empty() && s.issues.is_empty() } else {
+                assert s.w.cards.len() == 1 && s.issues[0].title == "Mine, edited" && s.plan() == ""
+            }
+        }
+    }
+}
+
+test "an issue that never was made is asked for again with the same id, but not at once" {
+    let s: Side = synced([])
+    let _ = s.adds("Mine")
+    s.mood = .Cut
+    let told: Vec<str> = []
+    let first: Vec<data.IssuePush> = s.reads(mut told)
+    s.sends(first[0], mut told)
+    // It may still turn up.
+    let soon: Side = s.clone()
+    soon.at = s.at.minus(base.Span.minutes(9))
+    assert soon.plan() == ""
+    let again: Vec<data.IssuePush> = s.reads(mut told)
+    assert again.len() == 1 && first[0].change.id.is_some() && again[0].change.id == first[0].change.id
+    // What surely never got there goes again at once.
+    s.mood = .Away
+    s.sends(again[0], mut told)
+    soon = s.clone()
+    soon.at = s.at.minus(base.Span.minutes(9))
+    assert soon.plan() != "" && told.is_empty()
+}
+
+test "a second try whose answer is lost too is looked for and waited for as the first was" {
+    for takes_ids in [true, false] {
+        for arrives in [true, false] {
+            let s: Side = synced([])
+            s.takes_ids = takes_ids
+            let _ = s.adds("Mine")
+            s.mood = .Cut
+            let _ = s.pass()
+            s.mood = if arrives { .Lost } else { .Cut }
+            let _ = s.pass()
+            let made: u64 = if arrives { 1 } else { 0 }
+            // As after a restart: only the file is left.
+            s.w = std.json.decode<data.Workspace>(std.json.encode<data.Workspace>(s.w))?
+            assert s.made == made && s.card(0).linear.is_none()
+            s.mood = .Fine
+            // A minute after the second try, and eleven after the first, Linear's list doesn't have it yet.
+            let soon: Side = s.clone()
+            soon.at = s.at.minus(base.Span.minutes(9))
+            soon.issues = []
+            assert soon.plan() == ""
+            assert s.pass() == [] && s.made == 1 && s.issues.len() == 1 && s.w.cards.len() == 1
+            assert s.card(0).linear.is_some() && s.plan() == ""
+        }
+    }
+}
+
+test "an issue that only might be the card's isn't taken over, and the user is told" {
+    // What differs from what was sent.
+    for what in ["text", "due", "priority", "time", "early"] {
+        let s: Side = synced([])
+        s.takes_ids = false
+        let _ = s.adds("Mine")
+        s.mood = .Lost
+        let _ = s.pass()
+        s.mood = .Fine
+        let other: base.Moment = s.at.minus(base.Span.hours(2))
+        s.edit(0, { mut i => match what {
+            "text" => { i.description = "Another's" }, "due" => { i.due = .Some("2026-01-01") }, "priority" => { i.priority = 1 }, "time" => { i.created_at = .None }
+            _ => { i.created_at = .Some(other) }
+        } })
+        let told: Vec<str> = s.pass()
+        if what == "early" {
+            // It was there before, so it can't be: the card gets its own.
+            assert told.is_empty() && s.made == 2
+        } else {
+            assert told == ["“Mine”: ENG-100 may be the ticket Clawban asked for, and it isn't sure. Delete this card, or edit it to make a ticket of its own."]
+            assert s.made == 1 && s.w.cards.len() == 2 && s.card(0).linear.is_none() && !s.card(0).dirty && s.plan() == ""
+        }
+    }
+}
+
+test "an issue that arrives for a card that moved on goes after it" {
+    let s: Side = synced([])
+    let _ = s.adds("Mine")
+    let told: Vec<str> = []
+    let todo: Vec<data.IssuePush> = s.reads(mut told)
+    let other: data.Board = s.w.boards[0].value.clone()
+    other.id = uid<base.of.Board>(2)
+    for is_linear in [true, false] {
+        let c: Side = s.clone()
+        if !is_linear { other.linear = .None }
+        c.w.boards.push(json.keep(other.clone()))
+        c.w.cards[0].value.board_id = other.id
+        c.sends(todo[0], mut told)
+        assert c.card(0).linear.is_some() == is_linear && c.card(0).rehome.is_some() == is_linear && c.card(0).imported_from.is_some() != is_linear
+    }
+}
+
+/// A second board, of the user's own or on another team.
+priv fn with_board(mut s: Side, is_linear: bool) -> base.Id<base.of.Board> {
+    let other: data.Board = s.w.boards[0].value.clone()
+    other.id = uid<base.of.Board>(2)
+    other.name = "Ops"
+    for i in 0..other.columns.len() { other.columns[i].value.id = uid<base.of.Column>(900 + i) }
+    if is_linear { other.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "u" }, team_key: "OPS", team_name: "Ops" })) } else { other.linear = .None }
+    s.w.boards.push(json.keep(other))
+    uid<base.of.Board>(2)
+}
+
+/// What a sync of the second board, whose team has no issues, would send.
+priv fn plan_there(s: Side) -> Vec<data.IssuePush> {
+    let c: Side = s.clone()
+    c.at = c.at.plus(base.Span.minutes(10))
+    let came: data.Outcome = c.does(a_list(c, 1, [], c.at)) catch { data.Refused { .. } => return [] }
+    [push.clone() for next in came.next if next is .Card(.PushIssue(push))]
+}
+
+test "a card deleted while its issue is being made takes the issue along" {
+    for takes_ids in [true, false] {
+        for mood in [Mood.Fine, .Lost, .Cut, .Away] {
+            // Deleted before the request went out, and after it.
+            for early in [true, false] {
+                let s: Side = synced([])
+                s.takes_ids = takes_ids
+                let _ = s.adds("Mine")
+                let told: Vec<str> = []
+                let todo: Vec<data.IssuePush> = s.reads(mut told)
+                s.mood = mood.clone()
+                if early { assert s.asks(.Delete { card: s.card(0).id }) == "" && s.card(0).pending_archive }
+                s.sends(todo[0], mut told)
+                if !early { assert s.asks(.Delete { card: s.card(0).id }) == "" }
+                s.mood = .Fine
+                let _ = s.pass()
+                assert told.is_empty() && s.w.cards.is_empty() && s.issues.is_empty() && s.made <= 1
+            }
+        }
+    }
+    // Before any sync there is no issue to wait for.
+    let new: Side = synced([])
+    let _ = new.adds("Mine")
+    assert new.asks(.Delete { card: new.card(0).id }) == "" && new.w.cards.is_empty()
+}
+
+test "a card that moves on while its issue is being made gets no second one" {
+    for is_linear in [true, false] {
+        for deletes in [false, true] {
+            let s: Side = synced([])
+            let there: base.Id<base.of.Board> = with_board(mut s, is_linear)
+            let _ = s.adds("Mine")
+            s.mood = .Lost
+            let _ = s.pass()
+            s.mood = .Fine
+            assert s.issues.len() == 1 && s.asks(.MoveToBoard { card: s.card(0).id, board: there }) == ""
+            // Its new board waits until the old one knows.
+            assert plan_there(s).is_empty()
+            if deletes {
+                assert s.asks(.Delete { card: s.card(0).id }) == ""
+                // On a board of the user's own it had let go of the issue, which stays in Linear and gets a card there again.
+                if !is_linear { assert s.w.cards.is_empty(); continue }
+            }
+            // Linked to another issue there, as an older build let the user: it keeps that, and nothing is being made for it any more.
+            if !is_linear {
+                let linked: Side = s.clone()
+                let other: data.IssueLink = data.IssueLink { identifier: "OPS-7", issue_id: issue_id("other"), url: "https://example.com/OPS-7" }
+                linked.w.cards[0].value.imported_from = .Some(json.keep(other.clone()))
+                assert linked.pass() == [] && linked.made == 1 && linked.w.cards.len() == 2
+                assert linked.w.cards[0].value.imported_from == .Some(json.keep(other)) && linked.w.makes_issue(linked.card(0).id).is_none()
+            }
+            assert s.pass() == [] && s.made == 1 && s.w.cards.len() == 1 && s.card(0).board_id == there
+            if !is_linear { assert s.card(0).linear.is_none() && s.card(0).imported_from.is_some(); continue }
+            let next: Vec<data.IssuePush> = plan_there(s)
+            assert next.len() == 1 && next[0].issue == .Some(s.issues[0].link.issue_id.clone()) && next[0].archive == deletes
+            assert deletes || next[0].change.team == .Some(base.TextId<base.of.LinearTeam> { text: "u" })
+        }
+    }
+    // It never got there: then the new board has it made.
+    let s: Side = synced([])
+    let there: base.Id<base.of.Board> = with_board(mut s, true)
+    let _ = s.adds("Mine")
+    s.mood = .Cut
+    let _ = s.pass()
+    assert s.asks(.MoveToBoard { card: s.card(0).id, board: there }) == "" && plan_there(s).is_empty() && s.pass() == []
+    let next: Vec<data.IssuePush> = plan_there(s)
+    assert next.len() == 1 && next[0].issue.is_none() && next[0].change.id.is_some()
+}
+
+test "a card that keeps an old link on a synced board gets one issue, also when the answer is lost" {
+    let s: Side = synced([])
+    s.takes_ids = false
+    let _ = s.adds("Mine")
+    // As from an older build, or a board of the user's own that was linked to Linear later.
+    s.w.cards[0].value.imported_from = .Some(json.keep(data.IssueLink { identifier: "OPS-7", issue_id: issue_id("other"), url: "https://example.com/OPS-7" }))
+    s.mood = .Lost
+    let _ = s.pass()
+    s.mood = .Fine
+    for _ in 0..3 { let _ = s.pass() }
+    assert s.made == 1 && s.issues.len() == 1 && s.w.cards.len() == 1 && s.card(0).linear.is_some()
+}
+
+// Issues that leave, and cards that move
+
+test "an edit to an issue that left the board isn't lost, and a card at work stays" {
+    let left: Vec<data.Issue> = []
+    let s: Side = synced(["A"])
+    s.user(0, { mut c => c.title = "A2" })
+    let there: Vec<data.Issue> = s.issues.clone()
+    s.issues = left.clone()
+    let told: Vec<str> = []
+    let todo: Vec<data.IssuePush> = s.reads(mut told)
+    assert todo.len() == 1 && sent_in(todo[0].change) == "title"
+    let gone: Side = s.clone()
+    s.issues = there
+    s.sends(todo[0], mut told)
+    assert s.w.cards.is_empty() && s.issues[0].title == "A2" && told.is_empty()
+    // Linear doesn't take it: the card is all there is.
+    gone.sends(todo[0], mut told)
+    assert told == ["ENG-1: Linear refused the change (no such issue), so the card stays here without a ticket."]
+    assert gone.card(0).local_only == .Some(true) && gone.card(0).linear.is_none() && gone.card(0).title == "A2"
+
+    let busy: Side = synced(["A"])
+    busy.issues = left
+    busy.w.cards[0].value.agent = .Some(json.keep(data.Agent { started_at: START, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "x" } }))
+    assert busy.pass() == [] && busy.w.cards.len() == 1
+    busy.w.cards[0].value.agent = .None
+    assert busy.pass() == [] && busy.w.cards.is_empty()
+}
+
+priv fn moved_here(from: u64) -> Side {
+    let s: Side = synced(["A"])
+    s.w.linear_sync.clear()
+    s.user(0, { mut c => c.rehome = .Some(json.keep(data.Rehome { clear_project: true, from_board_id: uid<base.of.Board>(from), from_column_id: uid<base.of.Column>(9) })) })
+    s
+}
+
+test "a card moved here brings its issue along with all it says, or goes back" {
+    let s: Side = moved_here(9)
+    assert s.plan() == "title text priority due state team project" && s.pass() == []
+    assert s.writes[0].team == .Some(base.TextId<base.of.LinearTeam> { text: "t" }) && s.writes[0].project == .Some(base.TextId<base.of.LinearProject> { text: "" })
+    assert s.card(0).rehome.is_none() && !s.card(0).dirty && s.plan() == ""
+
+    // Its old board is still there, or was deleted since.
+    for (from, end) in [(1u64, "so the card went back to its board"), (9, "so the card stays here without a ticket")] {
+        let back: Side = moved_here(from)
+        back.issues = []
+        back.mood = .No("no")
+        assert back.pass() == ["ENG-1: Linear refused the change (no), $end."] && back.card(0).rehome.is_none() && !back.card(0).dirty
+        assert (back.card(0).column_id == uid<base.of.Column>(9)) == (from == 1) && (back.card(0).local_only == .Some(true)) == (from == 9)
+    }
+}
+
+// Missions
+
+priv fn milestone_text(s: Side, at: u64) -> str { if s.issues[at].link.milestone_id is .Some(m) { m.text.clone() } else { "" } }
+priv fn mission_side() -> Side {
+    let s: Side = a_side(["A"])
+    let project: base.TextId<base.of.LinearProject> = base.TextId<base.of.LinearProject> { text: "p" }
+    s.w.boards[0].value.linear = .Some(json.keep(data.LinearLink { project_id: .Some(project.clone()), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "ENG", team_name: "Eng" }))
+    s.milestones = .Some([data.Named { id: "ms-1", name: "Offline" }])
+    s.w.missions.insert(uid<base.of.Board>(1).text(), [json.keep(data.Mission {
+        goal: "", id: uid<base.of.Mission>(5), phase: .Build, sync_to_linear: true, title: "Offline"
+        linear: .Some(json.keep(data.MissionLinear { milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms-1" }, project_id: project, pushed_goal: "", pushed_name: "Offline" }))
+    })])
+    let _ = s.pass()
+    s
+}
+
+fn Side.missions(mut s: Side, change: |mut data.Mission|) {
+    let all: Vec<json.Kept<data.Mission>> = s.w.missions.get_cloned_str(uid<base.of.Board>(1).text()) ?? []
+    change(mut all[0].value); s.w.missions.insert(uid<base.of.Board>(1).text(), all)
+}
+
+test "a card and its issue go into a mission's milestone together, from either side" {
+    let mission: Option<base.Id<base.of.Mission>> = .Some(uid<base.of.Mission>(5))
+    let s: Side = mission_side()
+    s.w.cards[0].value.mission_id = mission
+    // Only into a milestone that Linear has just shown.
+    let unseen: Side = s.clone()
+    unseen.milestones = .None
+    assert unseen.plan() == ""
+    assert s.plan() == "milestone" && s.pass() == [] && milestone_text(s, 0) == "ms-1" && s.plan() == ""
+    // Left out of an answer, it says nothing.
+    s.edit(0, { mut i => { i.milestone_known = false; i.title = "B"; i.link.milestone_id = .None } })
+    assert s.pass() == [] && s.card(0).mission_id == mission && s.card(0).title == "B"
+    // Out of it in Linear, and in again.
+    s.edit(0, { mut i => i.milestone_known = true })
+    assert s.pass() == [] && s.card(0).mission_id.is_none() && s.writes.len() == 1
+    s.edit(0, { mut i => i.link.milestone_id = milestone_id("ms-1") })
+    assert s.pass() == [] && s.card(0).mission_id == mission
+    // Into one that no mission has, which counts also when it is the first that is known of the issue.
+    for is_known in [true, false] {
+        let away: Side = s.clone()
+        if !is_known && away.w.cards[0].value.linear.clone() is .Some(link) { link.value.milestone_id = .None; away.w.cards[0].value.linear = .Some(link) }
+        away.edit(0, { mut i => i.link.milestone_id = milestone_id("ms-9") })
+        assert away.pass() == [] && away.card(0).mission_id.is_none()
+    }
+    // Of a mission that doesn't sync its cards know nothing of milestones.
+    let own: Side = s.clone()
+    own.missions({ mut m => m.sync_to_linear = false })
+    own.edit(0, { mut i => i.link.milestone_id = .None })
+    assert own.pass() == [] && own.card(0).mission_id == mission
+    // Out of it here, in one request with an edit.
+    s.user(0, { mut c => { c.mission_id = .None; c.title = "C" } })
+    assert s.plan() == "title milestone" && s.pass() == [] && milestone_text(s, 0) == ""
+    let new: data.Issue = an_issue(2, "New", "s-todo", s.at)
+    new.link.milestone_id = milestone_id("ms-1")
+    s.issues.push(new)
+    assert s.pass() == [] && s.card(1).mission_id == mission
+}
+
+test "a milestone that a card's issue lacked before the first start waits, and goes at the user's word" {
+    let s: Side = mission_side()
+    s.w.cards[0].value.mission_id = .Some(uid<base.of.Mission>(5))
+    assert !s.w.cards[0].value.is_unsent() && s.w.is_owed_to_linear(s.w.cards[0].value)
+    s.w.before = .Some(json.keep(data.Before { since: s.at, unsent: [s.w.cards[0].value.id] }))
+    assert s.plan() == "" && s.pass() == [] && s.plan() == "" && milestone_text(s, 0) == ""
+    // What Linear says still comes in.
+    s.edit(0, { mut i => i.title = "B" })
+    assert s.pass() == [] && s.card(0).title == "B" && s.plan() == ""
+    // The user takes it out of the mission: nothing is owed any more. Or they send all of it.
+    let out: Side = s.clone()
+    let was: Vec<json.Kept<data.Card>> = out.w.cards.clone()
+    out.w.cards[0].value.mission_id = .None
+    out.w.let_go(was)
+    assert !out.w.keeps_unsent(out.w.cards[0].value.id) && !out.w.is_owed_to_linear(out.w.cards[0].value) && out.plan() == ""
+    s.w.before = .Some(json.keep(data.Before { since: s.at, is_sent_to_linear: true }))
+    assert s.plan() == "milestone" && s.pass() == [] && milestone_text(s, 0) == "ms-1"
+}
+
+test "a refused milestone is told without undoing the card, and a cancelled mission takes no card back" {
+    let s: Side = mission_side()
+    s.w.cards[0].value.mission_id = .Some(uid<base.of.Mission>(5))
+    let refused: Side = s.clone()
+    refused.mood = .No("no")
+    assert refused.pass() == ["ENG-1: couldn't move it to its mission's Linear milestone (no)."] && refused.card(0).mission_id.is_some()
+    let _ = s.pass()
+    s.missions({ mut m => m.phase = .Cancelled })
+    s.w.cards[0].value.mission_id = .None
+    let new: data.Issue = an_issue(2, "New", "s-todo", s.at)
+    new.link.milestone_id = milestone_id("ms-1")
+    s.issues.push(new)
+    let _ = s.pass()
+    assert s.w.cards.len() == 2 && s.card(0).mission_id.is_none() && s.card(1).mission_id.is_none() && milestone_text(s, 0) == "ms-1"
+}
+
+test "only Clawban itself runs a sync, and only what is a sync's" {
+    let s: Side = synced(["A"])
+    let push: data.IssuePush = data.IssuePush { board: uid<base.of.Board>(1), card: uid<base.of.Card>(1), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "A" } }
+    let before: data.Workspace = s.w.clone()
+    let now: data.Now = s.now()
+    provide { Sync } {
+        for by in [data.Caller.User, .Agent] {
+            for command in [data.Command.Card(.PushIssue(push.clone())), .Noticed(.IssuePushed { push: push.clone(), went: .Archived })] {
+                assert (try data.SyncRules.apply(mut s.w, data.Settings {}, command, by, now)).is_err()
+            }
+        }
+        // The engine sends a `PushIssue` itself; it is nothing to ask the rules.
+        for command in [data.Command.Card(.Delete { card: push.card }), .Card(.PushIssue(push.clone()))] {
+            assert (try data.SyncRules.apply(mut s.w, data.Settings {}, command, .Clawban, now)).is_err()
+        }
+    }
+    assert s.w == before
+}
+
+test "Create Linear Ticket pressed twice makes one issue, whether the second press comes before the sync or after it" {
+    for early in [true, false] {
+        let s: Side = synced([])
+        let _ = s.adds("Mine")
+        s.user(0, { mut c => c.local_only = .Some(true) })
+        let _ = s.pass()
+        assert s.made == 0 && s.asks(.CreateTicket { card: s.card(0).id }) == ""
+        if early { assert s.asks(.CreateTicket { card: s.card(0).id }) != "" }
+        let _ = s.pass()
+        if !early { assert s.asks(.CreateTicket { card: s.card(0).id }) != "" }
+        let _ = s.pass()
+        assert s.made == 1 && s.issues.len() == 1 && s.w.cards.len() == 1 && s.card(0).linear.is_some()
+    }
+}
+
+test "a card that only moves takes over what somebody wrote in Linear, also where Linear tidied the card's own text" {
+    let s: Side = synced(["A"])
+    // Linear keeps it without the line's end.
+    s.user(0, { mut c => c.notes = "- Rope\n" })
+    assert s.pass() == [] && s.issues[0].description == "- Rope"
+    s.edit(0, { mut i => i.description = "- Rope\n- Hooks, from Bo" })
+    let to: base.Id<base.of.Column> = s.column("s-prog")
+    s.user(0, { mut c => c.column_id = to })
+    assert s.plan() == "state" && s.pass() == []
+    assert s.issues[0].description == "- Rope\n- Hooks, from Bo" && s.card(0).notes == s.issues[0].description && s.issues[0].state.text == "s-prog"
+    // Where nobody wrote anything there, the user's own marks still go.
+    s.user(0, { mut c => c.notes = "* Rope\n* Hooks, from Bo" })
+    assert s.plan() == "text" && s.pass() == [] && s.issues[0].description == "* Rope\n* Hooks, from Bo"
+}
+
+test "words that Linear refuses stay on the card" {
+    let s: Side = synced(["A"])
+    let to: base.Id<base.of.Column> = s.column("s-prog")
+    s.user(0, { mut c => { c.title = "Mend the pier"; c.notes = "An hour's work"; c.column_id = to } })
+    s.mood = .No("the title is taken")
+    let told: Vec<str> = s.pass()
+    assert s.card(0).title == "Mend the pier" && s.card(0).notes == "An hour's work" && s.state_of(0) == "s-todo" && !s.card(0).dirty
+    assert told == ["ENG-1: Linear refused the change (the title is taken). The card keeps your words, and anything else was undone. Change the words to try again."]
+    // It isn't asked again by itself, and the next edit sends them.
+    s.mood = .Fine
+    assert s.plan() == "" && s.pass() == [] && s.card(0).notes == "An hour's work"
+    s.user(0, { mut c => c.title = "Mend the old pier" })
+    assert s.plan() == "title text" && s.pass() == [] && s.issues[0].title == "Mend the old pier" && s.issues[0].description == "An hour's work"
+}
+
+test "a move after words that Linear refused is refused with them, and the words are still there" {
+    let s: Side = synced(["A"])
+    let to: base.Id<base.of.Column> = s.column("s-prog")
+    let says: Vec<str> = ["ENG-1: Linear refused the change (the title is taken). The card keeps your words, and anything else was undone. Change the words to try again."]
+    s.mood = .No("the title is taken")
+    s.user(0, { mut c => c.title = "Mend the pier" })
+    assert s.pass() == says
+    s.user(0, { mut c => c.column_id = to })
+    assert s.plan() == "title state" && s.pass() == says
+    assert s.card(0).title == "Mend the pier" && s.state_of(0) == "s-todo" && s.issues[0].title == "A"
+}

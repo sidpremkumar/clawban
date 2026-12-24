@@ -1,0 +1,70 @@
+namespace mac
+
+priv const RUST: str = r##"{"boards":{"captainPanels":{"00000000-0000-4000-8000-000000000001":{"agentCard":null,"canvas":"a1","crewOpen":true,"open":true,"tab":"inbox","width":512.0}},"scrollX":{"00000000-0000-4000-8000-000000000001":120.5}},"collapsed":{"completedBoards":false},"dismissed":{"rexBanner":true,"suggestedCaptains":["ferry"]},"minor":3,"panels":{"card":440.0,"sidebar":300.0},"schema":1,"tideTable":[1,2],"zoom":1.3}"##
+
+/// As if this Clawban had written every file.
+layer OursAll: files.Notes {
+    fn hash(bytes: [u8]) -> Vec<u8> { [1] }
+    fn put(fd: std.os.Fd, hash: [u8]) -> bool { true }
+    fn read(fd: std.os.Fd) -> Vec<u8> { [1] }
+    fn is_here(_path: str) -> bool { true }
+}
+
+/// Opens the window on a file, does what `use` does, quits and gives the file then.
+priv fn after(text: Option<str>, do_it: |mut Mac|) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } fails { std.sys.IoError, store.BadPlace, store.NotHeld, store.NoPrefs, std.Malformed } {
+    let held = store.Held.take(store.Place.new("/home/data")?, .App)?
+    defer held.release()
+    if text is .Some(old) { std.sys.write_text("/home/data/ui-state.json", old)? }
+    let prefs = held.prefs<Left>("ui-state", base.Moment { ms: 0 })?
+    let a = Mac { theme: kit.Theme.new(.Dark) }
+    a.restore_left(prefs.file)
+    do_it(mut a)
+    let cmds = ui.Cmds.new<Msg>()
+    shell.App.update(mut a, Msg.Quit, mut cmds)
+    let _ = a.window.save(held, prefs)
+    if std.sys.Fs.exists("/home/data/ui-state.json")? { std.sys.Fs.read_text("/home/data/ui-state.json")? } else { "" }
+}
+
+test "the window comes back as the other app left it, and what this one doesn't know stays in the file" {
+    provide { std.sys.MemFs, std.sys.Random.Live, OursAll } {
+        assert after(.Some(RUST), { mut a =>
+            let side = a.window.side
+            assert side.width == 300.0 && !side.folded.completed && !side.folded.suggested && a.menu.zoom.factor() == 1.3
+        })? == RUST
+        let changed = after(.Some(RUST)) { mut a =>
+            let cmds = ui.Cmds.new<Msg>()
+            for page in [boards(1), .Board(board_page(1, true))] { shell.App.update(mut a, Msg.Came { it: .Page { it: data.Held { read: .Boards, revision: 1, page: page.clone() } } }, mut cmds) }
+            shell.App.update(mut a, Msg.Captain, mut cmds)
+            shell.App.update(mut a, Msg.Side { what: .Fold { part: .Completed } }, mut cmds)
+            shell.App.update(mut a, Msg.Do { it: .TextBigger }, mut cmds)
+            shell.App.update(mut a, Msg.Side { what: .Unsuggest { project: "nets" } }, mut cmds)
+        }?
+        for part in ["\"open\": false", "\"zoom\": 1.4", "\"completedBoards\": true", "\"nets\"", "\"ferry\"", "\"width\": 512", "\"crewOpen\": true", "\"tideTable\"", "\"minor\": 3", "120.5", "\"card\": 440"] { assert changed.contains(part) }
+    }
+}
+
+test "what couldn't be saved is saved at the quit, and nothing tries before" {
+    provide { std.sys.MemFs, std.sys.Random.Live, OursAll } {
+        let held = store.Held.take(store.Place.new("/home/data")?, .App)?
+        defer held.release()
+        let prefs = held.prefs<Left>("ui-state", base.Moment { ms: 0 })?
+        let (a, cmds) = (Mac { theme: kit.Theme.new(.Dark) }, ui.Cmds.new<Msg>())
+        std.sys.Fs.make_dir_all("/home/data/ui-state.json")?
+        for msg in [Msg.Do { it: .TextBigger }, .Rested { n: 1 }] { shell.App.update(mut a, msg, mut cmds) }
+        assert a.window.save(held, prefs) != "" && a.window.save(held, prefs) == ""
+        std.sys.Fs.remove_tree("/home/data/ui-state.json")?
+        shell.App.update(mut a, Msg.Quit, mut cmds)
+        assert a.window.save(held, prefs) == "" && std.sys.Fs.read_text("/home/data/ui-state.json")?.contains("\"zoom\": 1.1")
+    }
+}
+
+test "a drag is saved once, a moment after its last change" {
+    let a = Mac { theme: kit.Theme.new(.Dark) }
+    assert a.window.side.folded.completed
+    let cmds = ui.Cmds.new<Msg>()
+    for _ in 0..3 { shell.App.update(mut a, Msg.Do { it: .TextBigger }, mut cmds) }
+    shell.App.update(mut a, Msg.Rested { n: 2 }, mut cmds)
+    assert a.window.to_save() is .None
+    shell.App.update(mut a, Msg.Rested { n: 3 }, mut cmds)
+    assert a.window.to_save() is .Some(left) && left.value.zoom == 1.3 && a.window.to_save() is .None
+}

@@ -1,0 +1,266 @@
+/// The boards and cards as `workspace.json` has them. They stay JSON: only the three tools' fields are looked at, and
+/// what this program doesn't know is saved as it was read.
+namespace mcp.server
+
+pub struct Boards {
+    pub boards: Vec<std.json.Value>
+    pub cards: Vec<std.json.Value>
+    /// Everything else in the file.
+    priv rest: std.json.Value
+}
+
+priv fn items(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for i in 0..length(v, key) {
+        if item(v, key, i) is .Some(x) { out.push(x.to_owned()) }
+    }
+    out
+}
+
+/// How many there are in the list under `key`.
+pub fn length(v: std.json.Value, key: str) -> u64 {
+    let .Some(found) = v.get_view(key) else { return 0 }
+    if found.is_array() { found.len() } else { 0 }
+}
+
+pub fn item(v: std.json.Value, key: str, i: u64) -> Option<view std.json.Value> { v.get_view(key)?.at_view(i) }
+
+pub fn Boards.parse(bytes: [u8]) -> Option<Boards> {
+    let root: std.json.Value = mcp.parsed(bytes)?
+    if !root.is_object() || length(root, "boards") == 0 && root.get_view("boards").is_none() { return .None }
+    .Some(Boards { boards: items(root, "boards"), cards: items(root, "cards"), rest: root })
+}
+
+/// The file's new text, laid out as the Rust app lays it out.
+pub fn Boards.text(b: Boards) -> str {
+    let cards: std.json.Value = with(b.rest, "cards", .Some(mcp.list(b.cards.clone())))
+    mcp.pretty(with(cards, "boards", .Some(mcp.list(b.boards.clone()))))
+}
+
+/// `v` with `key` changed, added, or with `.None` taken away.
+pub fn with(v: std.json.Value, key: str, move value: Option<std.json.Value>) -> std.json.Value {
+    let out: mcp.Fields = mcp.Fields.new()
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != key { out.put(keys.get(i), values.get(i).clone()) }
+        }
+    }
+    out.put_some(key, move value)
+    out.done()
+}
+
+/// An id, in capitals however it was saved.
+pub fn id_at(v: std.json.Value, key: str) -> str { std.text.upper(mcp.str_at(v, key) ?? "") }
+
+/// The id `text` spells, if it is a hyphenated UUID.
+pub fn id_of(text: str) -> Option<str> {
+    if text.len() != 36 { return .None }
+    for i in 0..36 {
+        let c: u8 = text.byte(i)
+        let is_hex: bool = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        let wants_dash: bool = i == 8 || i == 13 || i == 18 || i == 23
+        if wants_dash != (c == '-') || (!wants_dash && !is_hex) { return .None }
+    }
+    .Some(std.text.upper(text))
+}
+
+pub fn order_of(v: std.json.Value) -> f64 {
+    let .Some(found) = v.get_view("sortOrder") else { return 0.0 }
+    found.as_f64() ?? 0.0
+}
+
+/// The places `at` in the order `order_of` gives their items; those with the same one stay as they are.
+priv fn in_order(all: Vec<std.json.Value>, at: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = at.clone()
+    out.sort_by { a, b =>
+        let (x, y): (f64, f64) = (order_of(all[a]), order_of(all[b]))
+        if x < y { Ordering.Less } else if x > y { Ordering.Greater } else { a.cmp(b) }
+    }
+    out
+}
+
+/// Every board's place, as the sidebar has them.
+pub fn Boards.shown(b: Boards) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for i in 0..b.boards.len() { all.push(i) }
+    in_order(b.boards, all)
+}
+
+pub fn Boards.board(b: Boards, id: str) -> Option<u64> {
+    for i in 0..b.boards.len() {
+        if id_at(b.boards[i], "id") == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Boards.card(b: Boards, id: str) -> Option<u64> {
+    for i in 0..b.cards.len() {
+        if id_at(b.cards[i], "id") == id { return .Some(i) }
+    }
+    .None
+}
+
+/// The cards on a board that aren't being deleted.
+pub fn Boards.cards_on(b: Boards, board: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..b.cards.len() {
+        if id_at(b.cards[i], "boardID") == board && !is(b.cards[i], "pendingArchive") { out.push(i) }
+    }
+    out
+}
+
+/// A column's cards from top to bottom.
+pub fn Boards.cards_in(b: Boards, column: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for i in 0..b.cards.len() {
+        if id_at(b.cards[i], "columnID") == column && !is(b.cards[i], "pendingArchive") { found.push(i) }
+    }
+    in_order(b.cards, found)
+}
+
+/// Whether `key` is there and true.
+pub fn is(v: std.json.Value, key: str) -> bool { mcp.bool_at(v, key) ?? false }
+
+pub fn has(v: std.json.Value, key: str) -> bool { mcp.some_at(v, key).is_some() }
+
+/// A card on a board that Linear has too.
+pub fn syncs_on(card: std.json.Value, board: std.json.Value) -> bool { has(board, "linear") && !is(card, "localOnly") }
+
+/// The Linear issue a card is about: the synced one, else the one it was copied from.
+pub fn identifier(card: std.json.Value) -> Option<str> {
+    if mcp.some_at(card, "linear") is .Some(issue) { return mcp.str_at(issue, "identifier") }
+    mcp.str_at(mcp.some_at(card, "importedFrom")?, "identifier")
+}
+
+pub fn is_closed(role: str) -> bool { role == "done" || role == "canceled" }
+
+/// The place among its board's columns of the one with this id.
+pub fn column_at(board: std.json.Value, id: str) -> Option<u64> {
+    for i in 0..length(board, "columns") {
+        if item(board, "columns", i) is .Some(c) && id_at(c, "id") == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn column_text(board: std.json.Value, at: Option<u64>, key: str) -> Option<str> {
+    mcp.str_at(item(board, "columns", at?)?, key)
+}
+
+pub fn column_name(board: std.json.Value, id: str) -> str { column_text(board, column_at(board, id), "name") ?? "?" }
+
+/// The column for a role: one that isn't hidden if there is one.
+pub fn column_for(board: std.json.Value, role: str) -> Option<u64> {
+    let hidden: Option<u64> = .None
+    for i in 0..length(board, "columns") {
+        let .Some(c) = item(board, "columns", i) else { continue }
+        if (mcp.str_at(c, "role") ?? "") != role { continue }
+        if !is(c, "hidden") { return .Some(i) }
+        if hidden.is_none() { hidden = .Some(i) }
+    }
+    hidden
+}
+
+/// Which cards of a board are parts of which.
+pub struct Family {
+    on_board: Vec<u64>
+    /// Each one's parent, in the same order.
+    parents: Vec<Option<u64>>
+}
+
+/// Where a card stands among its board's parents and subtasks.
+pub struct Relations {
+    /// The parent's card.
+    pub parent: Option<u64>
+    /// Or the issue that no card on the board has.
+    pub off_board: Option<str>
+    /// The subtasks, in column order then card order.
+    pub children: Vec<u64>
+}
+
+/// A card's parent is the one its `parentCardID` names, else the one whose issue it names, and never itself.
+priv fn Boards.parent_of(b: Boards, card: u64, on_board: Vec<u64>) -> Option<u64> {
+    let wanted: str = id_at(b.cards[card], "parentCardID")
+    let named: str = std.text.upper(mcp.str_at(b.cards[card], "parentIdentifier") ?? "")
+    if wanted.is_empty() && named.is_empty() { return .None }
+    let by_name: Option<u64> = .None
+    for i in on_board {
+        if !wanted.is_empty() && id_at(b.cards[i], "id") == wanted { return if i == card { .None } else { .Some(i) } }
+        // The last card with the issue counts.
+        if !named.is_empty() && std.text.upper(identifier(b.cards[i]) ?? "") == named { by_name = .Some(i) }
+    }
+    if by_name is .Some(i) && i != card { .Some(i) } else { .None }
+}
+
+pub fn Boards.family(b: Boards, board: str) -> Family {
+    let on_board: Vec<u64> = b.cards_on(board)
+    let parents: Vec<Option<u64>> = []
+    for i in on_board { parents.push(b.parent_of(i, on_board)) }
+    Family { on_board: on_board, parents: parents }
+}
+
+priv fn Family.parent(f: Family, card: u64) -> Option<u64> {
+    for i in 0..f.on_board.len() {
+        if f.on_board[i] == card { return f.parents[i] }
+    }
+    .None
+}
+
+pub fn Boards.relations(b: Boards, card: u64, family: Family) -> Relations {
+    let parent: Option<u64> = family.parent(card)
+    let off_board: Option<str> = .None
+    if parent.is_none() && mcp.str_at(b.cards[card], "parentIdentifier") is .Some(name) {
+        let is_own: bool = std.text.upper(identifier(b.cards[card]) ?? "") == std.text.upper(name)
+        if !is_own { off_board = .Some(name) }
+    }
+    let children: Vec<u64> = []
+    for i in 0..family.on_board.len() {
+        if family.parents[i] is .Some(p) && p == card { children.push(family.on_board[i]) }
+    }
+    if b.board(id_at(b.cards[card], "boardID")) is .Some(home) {
+        children.sort_by { x, y =>
+            let (cx, cy): (u64, u64) = (place(b.boards[home], b.cards[x]), place(b.boards[home], b.cards[y]))
+            if cx != cy { cx.cmp(cy) } else { b.by_order(x, y) }
+        }
+    }
+    Relations { parent: parent, off_board: off_board, children: children }
+}
+
+priv fn Boards.by_order(b: Boards, x: u64, y: u64) -> Ordering {
+    let (a, c): (f64, f64) = (order_of(b.cards[x]), order_of(b.cards[y]))
+    if a < c { Ordering.Less } else if a > c { Ordering.Greater } else { x.cmp(y) }
+}
+
+priv fn place(board: std.json.Value, card: std.json.Value) -> u64 { column_at(board, id_at(card, "columnID")) ?? 0 }
+
+/// Whether making `parent` the parent of `child` would put a card under itself.
+pub fn Family.would_loop(f: Family, child: u64, parent: u64) -> bool {
+    let at: u64 = parent
+    // No chain is longer than there are cards.
+    for _ in 0..=f.on_board.len() {
+        if at == child { return true }
+        let .Some(next) = f.parent(at) else { return false }
+        at = next
+    }
+    false
+}
+
+/// The board a mission is on.
+pub fn Boards.mission_board(b: Boards, mission: str) -> Option<u64> {
+    let all: view std.json.Value = b.rest.get_view("missions")?
+    let .Object { keys, .. } = all else { return .None }
+    for k in 0..keys.len() {
+        for i in 0..length(all, keys.get(k)) {
+            if item(all, keys.get(k), i) is .Some(m) && id_at(m, "id") == mission { return b.board(std.text.upper(keys.get(k))) }
+        }
+    }
+    .None
+}
+
+/// A copy with one card changed.
+pub fn Boards.with_card(b: Boards, at: u64, card: std.json.Value) -> Boards {
+    let cards: Vec<std.json.Value> = b.cards.clone()
+    let _ = try cards.set(at, card.clone())
+    Boards { boards: b.boards.clone(), cards: cards, rest: b.rest.clone() }
+}
+
+pub fn Boards.none() -> Boards { Boards { boards: [], cards: [], rest: .Null } }

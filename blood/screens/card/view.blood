@@ -1,0 +1,191 @@
+/// Draws the card's page: where the card is and how its agent does, its title, its facts and its notes.
+namespace screens.card
+
+/// The most of folded notes, of a pane's id and of a parent's title that is shown, in letters.
+priv const FOLDED: u64 = 200
+priv const PANE: u64 = 12
+priv const PARENT: u64 = 22
+/// The most lines of a title.
+priv const LINES: f32 = 3.0
+priv const NAMES: f32 = 64.0
+/// How wide a column's name gets before it is cut off.
+priv const SIDE: f32 = 12.0
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    let .Some(k) = s.known else { return }
+    v.col(key, ui.Box { style: v.style(ui.Style { bg: .Some(t.color(.Column)) }), ..ui.Box.fill() }) { mut v =>
+        v.describe(0, "Card: ${s.shown_title(k)}")
+        if s.layers.open.len() == 0 { v.key(.Escape, ui.Mods {}, .Close) }
+        if k.card.agent is .Some(agent) && agent.value.stuck() is .Some(_) { v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Act { act: k.resets() }) }
+        kit.scroll(mut v, "page", "Card", s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, i =>
+            let gap: f32 = if i == 3 && s.pulls.all.is_empty() { 0.0 } else { 5.0 }
+            let pad = ui.Insets { left: SIDE, right: SIDE, top: if i == 0 { SIDE } else { gap }, bottom: if i + 1 == PARTS.len() { SIDE } else { gap } }
+            kit.held(mut v, PARTS[i], s.list, i, pad) { mut v => draw_part(mut v, s, k, i, t) }
+        }
+    }
+}
+
+priv fn draw_part(mut v: ui.View<In>, s: Screen, k: Known, i: u64, t: kit.Theme) {
+    v.col("all", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        match i { 0 => draw_head(mut v, s, k, t), 1 => draw_agent(mut v, s, k, t), 2 => draw_facts(mut v, s, k, t), 3 => draw_pulls(mut v, s.pulls, s.now, t), _ => draw_notes(mut v, s, k, t) }
+    }
+}
+
+/// Where its ticket is on the web. A ticket without such an address has no button.
+fn Known.ticket_url(k: Known) -> Option<str> { k.row.issue_url.clone().filter({ url => base.is_web(url) }) }
+
+priv fn draw_head(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    draw_crumbs(mut v, s, k, t)
+    if s.title is .Some(typing) {
+        v.row("title", ui.Box {}) { mut v => kit.field(mut v, "field", "Card title", typing.field, kit.FieldLook { hint: "Title", role: .Title, all_keys: true }, t, { move what => In.Title { what: move what } }) }
+    } else {
+        let title = s.shown_title(k)
+        v.stack("title", ui.Box {}) { mut v =>
+            kit.pressable(mut v, "Card title, $title", kit.RowLook { help: "Edit the title" }, t, .EditTitle)
+            let most = t.scaled(kit.TextRole.Title.points(t.device)) * 1.35 * LINES
+            v.col("face", ui.Box { max_h: most + 4.0, pad: ui.Insets.xy(4.0, 2.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.decorative()
+                v.text_box("words", title, .Fill, .Hug, t.strong(mut v, .Title, .Text))
+            }
+        }
+    }
+    draw_family(mut v, k, t)
+    if s.trouble is .Some(why) && why.about != .Answers { draw_trouble(mut v, s, k, why, t) }
+}
+
+/// Its issue, its column and its priority, and at the right what its agent does.
+priv fn draw_crumbs(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    v.row("crumbs", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        if data.issue_of(k.card) is .Some(link) {
+            let name = link.value.identifier.clone()
+            if k.ticket_url().is_some() { kit.button(mut v, "issue", name, kit.ButtonLook { kind: .Bare, tip: if k.card.linear.is_some() { "Open $name" } else { "Open the ticket. Not synced: edits here stay on this board." } }, t, .OpenIssue) }
+            else { v.text("issue", name, t.words(mut v, .Mono, .TextDim)) }
+        }
+        if s.column(k) is .Some(column) {
+            kit.dot(mut v, "dot", 6.0, s.color_of(column.id, t))
+            kit.one_line(mut v, "column", column.name, t.words(mut v, .Mono, .TextDim))
+        } else { v.space() }
+        if k.card.priority != 0 { v.text("priority", priority_word(k.card.priority), t.words(mut v, .Mono, match k.card.priority { 1 => .RedText, 2 => .AmberText, _ => .TextFaint })) }
+        if k.card.agent is .Some(agent) { draw_state(mut v, s, k, agent.value, t) }
+        kit.icon_button(mut v, "more", "Card actions", "ellipsis", kit.ButtonLook { tip: "More: hands-off, settle, detach, PR labels, delete…" }, t, .Under { which: .More, what: .Open { from: s.button(.More) } })
+    }
+}
+
+fn Screen.column(s: Screen, k: Known) -> Option<data.Column> { k.columns.find({ one => one.id == k.card.column_id }) }
+priv fn Screen.color_of(s: Screen, column: base.Id<base.of.Column>, t: kit.Theme) -> ui.Color {
+    for (id, color) in s.colors { if id == column { return color.color() } }
+    t.color(.TextFaint)
+}
+
+/// What the agent does, in a word or two: how it is said, its colour and its icon. One that works has a spinner in place of an icon, but
+/// not while it waits for an answer.
+fn state_of(agent: data.Agent, needs: Option<data.Needs>) -> (str, kit.Tone, str) {
+    if agent.needs_input() { return ("Needs input", .AmberText, "questionmark.bubble.fill") }
+    let says = agent.state()
+    if needs is .Some(.Review | .Look) { return ("Your turn", .AmberText, "arrowshape.turn.up.left.fill") }
+    if agent.status.is_active() { return (says, .Blue, "") }
+    if agent.status.ended_badly() { return (says, .RedText, "xmark.octagon.fill") }
+    if agent.is_working() { return (says, .Blue, "hourglass") }
+    if agent.is_all_merged() { return (says, .Purple, "arrow.triangle.merge") }
+    if agent.has_open_pull() { return (says, .Green, "arrow.triangle.pull") }
+    (says, .TextDim, "checkmark.circle.fill")
+}
+
+priv fn draw_state(mut v: ui.View<In>, s: Screen, k: Known, agent: data.Agent, t: kit.Theme) {
+    let (says, tone, icon) = state_of(agent, k.row.asks(s.now))
+    let tip = if says == "Your turn" { "The agent finished. The next step is yours." } else { "" }
+    kit.badge(mut v, "state", says, kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(tone)), icon: icon.clone(), busy: if icon == "" { .Some(tone) } else { .None }, tip }, t)
+}
+
+/// How its own subtasks do, over what the badge says of them.
+fn Known.subtasks(k: Known) -> (str, str) {
+    let (done, all): (u64, u64) = if k.row.subtasks.len() == 2 { (k.row.subtasks[0].to_u64(), k.row.subtasks[1].to_u64()) } else { (0, 0) }
+    if all == 0 { return ("${k.children.len()} canceled", "Its subtasks on this board were given up") }
+    let started = k.children.count({ row => k.columns.any({ one => one.id == row.column && one.role is .InProgress | .Review }) })
+    let noun = kit.counted(all, "subtask")
+    (if done == all { "$noun · all done" } else { "$noun · $done done" }, "$noun on this board: $done done, $started in progress")
+}
+
+/// The card it is part of, which a press shows, and how its own subtasks do.
+priv fn draw_family(mut v: ui.View<In>, k: Known, t: kit.Theme) {
+    if k.parent is .None && k.card.parent_identifier is .None && k.children.is_empty() { return }
+    v.row("family", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        if k.parent is .Some(row) {
+            kit.button(mut v, "parent", "↳ ${row.issue.clone() ?? base.first_chars(row.title, PARENT)}", kit.ButtonLook { tip: "Subtask of ${row.title}. Click to select it." }, t, .ShowParent)
+        } else if k.card.parent_identifier is .Some(name) { kit.badge(mut v, "parent", "↳ $name", kit.BadgeLook { as_: .Mono, tip: "Subtask of $name, which isn't on this board" }, t) }
+        if !k.children.is_empty() {
+            let (says, tip) = k.subtasks()
+            kit.badge(mut v, "subtasks", says, kit.BadgeLook { as_: .Mono, icon: "checklist", tip }, t)
+        }
+    }
+}
+
+@inline
+priv fn fact(mut v: ui.View<In>, key: str, name: str, t: kit.Theme, value: |mut ui.View<In>| -> ()) {
+    v.row(key, ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
+        v.row("name", ui.Box { w: kit.pt(t.scaled(NAMES)) }) { mut v => v.text("words", name, t.words(mut v, .Meta, .TextFaint)) }
+        value(mut v)
+    }
+}
+
+priv fn draw_facts(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    let issue = data.issue_of(k.card)
+    let well = ui.Style { bg: .Some(t.wash(0.03)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG }
+    v.col("well", ui.Box { style: v.style(well) }) { mut v =>
+        fact(mut v, "status", "Status", t) { mut v =>
+            kit.dot(mut v, "dot", 7.0, s.color_of(k.card.column_id, t))
+            let name = if s.column(k) is .Some(column) { column.name.clone() } else { "None" }
+            kit.menu_button(mut v, "column", "Card column", name, .Fill, s.layers, t, { what => In.Under { which: .Column, what } })
+            kit.menu_button(mut v, "priority", "Card priority", if k.card.priority == 0 { "Priority" } else { priority_word(k.card.priority) }, .Fill, s.layers, t, { what => In.Under { which: .Priority, what } })
+        }
+        kit.rule(mut v, "after-status", t)
+        fact(mut v, "due", if issue.is_some() { "Due / Who" } else { "Due" }, t) { mut v =>
+            let open = In.Under { which: .Due, what: .Open { from: s.button(.Due) } }
+            if k.card.due_date is .Some(due) {
+                let late = due.is_late(s.now, s.zone)
+                kit.button(mut v, "date", due.due_words(s.now, s.zone), kit.ButtonLook { icon: "calendar", tint: if late { .Some(t.shade(.RedText)) } else { .None }, tip: "Due date" }, t, open)
+                kit.icon_button(mut v, "clear", "Remove due date", "xmark.circle.fill", kit.ButtonLook {}, t, .ClearDue)
+            } else { kit.button(mut v, "date", "Set due", kit.ButtonLook { icon: "calendar" }, t, open) }
+            v.space()
+            if issue is .Some(link) { draw_who(mut v, link.value, t) }
+        }
+        if k.card.agent is .Some(agent) {
+            kit.rule(mut v, "after-due", t)
+            fact(mut v, "runtime", "Runtime", t) { mut v => draw_runtime(mut v, s, agent.value, t) }
+        }
+    }
+}
+
+priv fn draw_who(mut v: ui.View<In>, link: data.IssueLink, t: kit.Theme) {
+    let (icon, name, tip): (str, str, str) = if link.assignee is .Some(who) {
+        ("person", if who.value.is_you { "${who.value.name} (you)" } else { who.value.name.clone() }, "Assigned to ${who.value.name} in Linear")
+    } else { ("person.crop.circle.dashed", "Unassigned", "No one is assigned in Linear") }
+    kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(.TextDim))
+    v.text("who", name, t.words(mut v, .Meta, .TextDim))
+    v.describe(0, tip)
+}
+
+/// Where its agent runs: the pane and since when nothing is new of it, or the branch and for how long it works.
+priv fn draw_runtime(mut v: ui.View<In>, s: Screen, agent: data.Agent, t: kit.Theme) {
+    let since: Option<str> = if agent.updated_at is .Some(at) { .Some(s.now.since(at).ago()) } else { .None }
+    if agent.rex is .Some(kept) {
+        let pane: data.RexPane = kept.value.clone()
+        kit.badge(mut v, "cli", pane.cli.word(), kit.BadgeLook { as_: .Mono }, t)
+        kit.one_line(mut v, "pane", base.first_chars(pane.block_id.text, PANE), t.words(mut v, .Mono, .TextDim))
+        if pane.pane_count is .Some(count) && count > 1 { kit.badge(mut v, "panes", "$count panes", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.AmberText)) }, t) }
+        // Nobody looks at one that is gone.
+        if agent.status is .Missing || (agent.settled ?? false) { return }
+    } else {
+        v.text("app", if agent.runs_in() is .Rex { "Rex" } else { "T3" }, t.strong(mut v, .Mono, .TextDim))
+        kit.one_line(mut v, "branch", agent.branch.clone() ?? "", t.words(mut v, .Mono, .TextFaint))
+        if agent.status.is_active() { return v.text("when", s.now.since(agent.started_at).compact(), t.words(mut v, .Mono, .TextFaint)) }
+    }
+    if since is .Some(says) { v.text("when", says, t.words(mut v, .Mono, .TextFaint)) }
+}
+
+priv fn draw_notes(mut v: ui.View<In>, s: Screen, k: Known, t: kit.Theme) {
+    let folded = if s.notes.text == "" { "none" } else { base.first_chars(s.notes.text, FOLDED).replace("\n", " ") }
+    kit.fold(mut v, "fold", "Notes", s.notes_open, t, .Fold) { mut v => if !s.notes_open { kit.one_line(mut v, "says", folded, t.words(mut v, .Meta, .TextFaint)) } }
+    if s.notes_open { s.notes.draw_plain("box", s.slot, 4, t, mut v, .Focus { at: 0 }) }
+}

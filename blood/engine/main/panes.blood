@@ -1,0 +1,45 @@
+/// Rex's panes that this engine hasn't heard of: those from before it started, and one that came with a card.
+namespace engine.main
+
+/// When nobody told `rex` of one of `threads`, or without `threads`, tells it of all that the boards have and it doesn't know. A thread that no
+/// board has stays unknown, and so do all of them while the boards can't be read: then a look says so, and the next one tries again.
+fn recognize(state: Shared<std.sync.Mutex<rex.Known>>, threads: Option<Vec<base.TextId<base.of.Thread>>>) needs { data.Boards } {
+    if threads is .Some(some) { if !some.any({ one => is_pane(one) && !rex.is_told(state, one) }) { return } }
+    let there: Option<Option<Vec<(data.RexPane, str)>>> = try data.of_boards({ boards => panes_on(boards) })
+    if there is .Some(.Some(panes)) {
+        for (pane, folder) in panes { if !rex.is_told(state, rex.thread_of(pane.block_id)) { rex.know(state, pane, folder) } }
+    }
+}
+
+/// The panes of cards and of coordinators, each with the folder it works in: the card's worktree, or else the repository that the card names,
+/// or its board. The mate of a mission that is over has its pane until it is settled.
+fn panes_on(boards: data.Workspace) -> Vec<(data.RexPane, str)> {
+    let out: Vec<(data.RexPane, str)> = []
+    for board in boards.boards {
+        let folder: str = repository(board.value.rex, board.value.t3)
+        for card in boards.cards {
+            if card.value.board_id != board.value.id { continue }
+            if card.value.agent is .Some(agent) && agent.value.rex is .Some(pane) {
+                out.push((pane.value.clone(), agent.value.worktree_path.clone() ?? repository(crew.rex_of(card.value, board.value), crew.t3_of(card.value, board.value))))
+            }
+        }
+        for seat in [board.value.captain.clone(), board.value.minion.clone()] {
+            if seat is .Some(who) && who.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) }
+        }
+        for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
+            if mission.value.mate is .Some(mate) && !(mate.value.settled ?? false) && mate.value.rex is .Some(pane) { out.push((pane.value.clone(), folder.clone())) }
+        }
+    }
+    out
+}
+
+/// Whether anybody the boards know is or was in that app. Somebody whose app isn't known counts, and so do boards that can't be read.
+fn is_used(app: data.Runtime) -> bool needs { data.Boards } {
+    let is_there: Option<Option<bool>> = try data.of_boards({ boards => has_somebody_in(boards, app) })
+    if is_there is .Some(.Some(yes)) { yes } else { true }
+}
+priv fn has_somebody_in(boards: data.Workspace, app: data.Runtime) -> bool { boards.everybody().any({ one => (one.1 ?? app) == app }) }
+
+priv fn repository(rex: Option<json.Kept<data.RexWorkspace>>, t3: Option<json.Kept<data.T3Workspace>>) -> str {
+    if rex is .Some(place) { place.value.repo_path.clone() } else if t3 is .Some(place) { place.value.workspace_root.clone() } else { "" }
+}

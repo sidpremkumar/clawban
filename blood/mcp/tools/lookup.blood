@@ -1,0 +1,261 @@
+/// Finds the board, card or mission an agent means, and refuses one the caller may not touch.
+///
+/// A caller that is held to its board never hears what another one is called: it is refused before anything is looked up there.
+namespace mcp.tools
+
+const OTHER_CARD: str = "Access denied: a card agent can only access its own card."
+const AUTO_MOVE: str = "Card agents cannot change `auto_move`."
+const IMAGE_PATH: str = "`image_path` is restricted to interactive callers."
+priv fn off_board(role: str) -> str { "Access denied: this $role caller is scoped to its own board." }
+
+/// The word for the log when a tool refused somebody what isn't theirs, "" for any other refusal. Each of these has one sentence and no
+/// other text in it, so nothing that an agent wrote can pass for one.
+pub fn reason_of(no: data.Refused) -> str {
+    for (why, reason) in [(OTHER_CARD, "cross_card"), (AUTO_MOVE, "card_cannot_toggle_auto_move"), (IMAGE_PATH, "image_path_interactive_only"), (MINION_DECIDES, "minion_cannot_approve_or_hold")] {
+        if no.why == why { return reason.clone() }
+    }
+    if ["mate", "minion", "card"].any({ role => no.why == off_board(role) }) { "cross_board" } else { "" }
+}
+
+priv fn refused(why: str) -> data.Refused { data.Refused { why: why.clone() } }
+
+/// Without regard to case.
+priv fn is_same(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+priv fn listed(all: Vec<str>) -> str { std.text.join(all, ", ") }
+priv fn quoted(names: Vec<str>) -> str { listed([ "\"$name\"" for name in names]) }
+
+/// The word for the caller in a refusal, as agents know it.
+priv fn role(by: data.Caller) -> str {
+    match by { .Captain { .. } | .MissionMate { .. } => "mate", .Minion { .. } => "minion", .CardAgent { .. } => "card", _ => "interactive" }
+}
+
+/// The board the caller works on.
+pub fn Call.own_board(call: Call) -> Option<base.Id<base.of.Board>> {
+    match call.by { .Captain { board } | .MissionMate { board, .. } | .Minion { board } | .CardAgent { board, .. } => .Some(board), _ => .None }
+}
+
+/// The one board it may touch, when it is held to that.
+fn Call.only_board(call: Call) -> Option<base.Id<base.of.Board>> { if call.is_confined { call.own_board() } else { .None } }
+
+/// Every board, as the sidebar has them.
+priv fn boards() -> Vec<data.BoardRow> needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Boards)? is .Boards(page) { page.boards } else { fail unexpected() }
+}
+
+/// An answer of another kind than the question. It takes a mistake in Clawban.
+priv fn unexpected() -> data.Refused { refused("Clawban's engine answered something else than it was asked.") }
+
+pub fn board_page(id: base.Id<base.of.Board>) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Board(id))? is .Board(page) { page } else { fail unexpected() }
+}
+
+/// Its whole cards, column by column. One the user handles comes without its agent.
+pub fn cards_on(board: base.Id<base.of.Board>) -> Vec<data.Card> needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Cards { board })? is .Cards(cards) { cards } else { fail unexpected() }
+}
+
+priv fn missions_on(board: base.Id<base.of.Board>) -> Vec<data.Mission> needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Missions(board))? is .Missions(page) { [row.mission.clone() for row in page.missions] } else { fail unexpected() }
+}
+
+/// There is no secret in them.
+pub fn settings() -> data.Settings needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Settings)? is .Settings(page) { page.settings } else { fail unexpected() }
+}
+
+/// What there is to choose from, outside or in the settings.
+pub fn choices(what: data.Source) -> Vec<data.Named> needs { data.Engine } fails { data.Refused, data.Gone } {
+    if data.Engine.read(.Sources(what.clone()))? is .Named(found) { found } else { fail unexpected() }
+}
+
+/// The model in T3 Code that somebody names, by its id, its name or another one.
+fn t3_model(name: str, provider: Option<str>) -> data.T3Model needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Some(found) = choices(.Model { name: name.clone(), provider: provider.clone() })?.get_cloned(0) else { fail unexpected() }
+    // A model may have a slash in its id, a provider can't.
+    let .Ok(both) = try found.id.split_once("/") else { fail unexpected() }
+    data.T3Model { provider: both.before, model: both.after }
+}
+
+/// The card with that id, wherever it is; `.None` when there is none.
+priv fn card_by_id(id: base.Id<base.of.Card>) -> Option<data.Card> needs { data.Engine } fails { data.Gone } {
+    let page = data.Engine.read(.Card(id)) catch { data.Refused { .. } => return .None, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    let .Card(found) = page else { return .None }
+    if found.card.hands_off ?? false { found.card.agent = .None }
+    if found.card.pending_archive { .None } else { .Some(found.card) }
+}
+
+/// The board `text` means, when the caller may touch it: by its id, a link to it or to something on it, its name or a part of that.
+pub fn Call.board(call: Call, text: str) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    let wanted: str = text.trim()
+    if wanted.is_empty() { fail refused("Missing `board`. Pass a board id or name (see clawban_list_boards).") }
+    let id: Option<base.Id<base.of.Board>> = base.Id.parse<base.of.Board>(wanted)
+    if id.is_none() && linked(wanted) is .Some(place) { id = call.board_of(place)? }
+    if call.only_board() is .Some(own) {
+        if id is .Some(other) && other != own { fail call.off_board() }
+        let page: data.BoardPage = call.own_page(own)?
+        if id.is_some() || std.text.lower(page.board.name).contains(std.text.lower(wanted)) || base.bare(page.board.name) == base.bare(wanted) { return page }
+        fail refused("Access denied or board \"$wanted\" not found in caller's scope.")
+    }
+    let all: Vec<data.BoardRow> = boards()?
+    if id is .Some(known) && all.any({ row => row.id == known }) { return board_page(known)? }
+    let named: Vec<data.BoardRow> = all.filter({ row => is_same(row.name, wanted) || base.bare(row.name) == base.bare(wanted) })
+    if named.len() > 1 { fail refused("Several boards are named \"$wanted\". Use the board id: ${listed([row.id.text() for row in named])}") }
+    if named.is_empty() { named = all.filter({ row => std.text.lower(row.name).contains(std.text.lower(wanted)) }) }
+    if named.is_empty() { fail refused("No board \"$wanted\". Boards: ${if all.is_empty() { "none" } else { quoted([row.name.clone() for row in all]) }}.") }
+    if named.len() > 1 { fail refused("\"$wanted\" matches several boards: ${quoted([row.name.clone() for row in named])}. Be more specific.") }
+    board_page(named[0].id)?
+}
+
+priv fn Call.off_board(call: Call) -> data.Refused { refused(off_board(role(call.by))) }
+
+/// Which board something is on. Of a caller held to one, only its own board is looked through, and nothing is asked about a card that
+/// isn't there.
+priv fn Call.board_of(call: Call, place: data.Place) -> Option<base.Id<base.of.Board>> needs { data.Engine } fails { data.Refused, data.Gone } {
+    match place {
+        .Board(id) => .Some(id)
+        .Card(id) => if call.only_board() is .Some(own) {
+            if call.own_page(own)?.cards.any({ row => row.id == id }) { .Some(own) } else { fail call.off_board() }
+        } else if card_by_id(id)? is .Some(card) { .Some(card.board_id) } else { .None }
+        .Mission(id) => {
+            let among: Vec<base.Id<base.of.Board>> = if call.only_board() is .Some(own) { [own] } else { [row.id for row in boards()?] }
+            for board in among { if missions_on(board)?.any({ mission => mission.id == id }) { return .Some(board) } }
+            .None
+        }
+        _ => .None
+    }
+}
+
+priv fn Call.own_page(_call: Call, own: base.Id<base.of.Board>) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    board_page(own) catch { data.Refused { .. } => fail refused("Caller's board no longer exists."), data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+}
+
+/// The board in the argument `board`. Without one it is the caller's own, and a caller without a board has to say.
+pub fn Call.board_or_own(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    let wanted: Option<str> = call.words("board")?
+    if wanted.is_none() && call.own_board() is .Some(own) { return call.own_page(own)? }
+    call.board(wanted ?? "")?
+}
+
+/// The card in the argument `card`, on the board in `board` when there is one, when the caller may touch it: by its id, its link, its
+/// issue, its agent's pull request or branch, or its title. A caller that is held to its board finds only cards there, and a card's
+/// agent only its own.
+pub fn Call.card(call: Call) -> data.Card needs { data.Engine } fails { data.Refused, data.Gone } {
+    let wanted: str = call.words("card")? ?? { fail refused("Missing `card`. Pass a card id, Linear identifier (ENG-12), exact title, or a GitHub PR/branch URL.") }
+    let on: Option<data.BoardPage> = if call.words("board")? is .Some(named) { .Some(call.board(named)?) } else if call.only_board() is .Some(own) { .Some(call.own_page(own)?) } else { .None }
+    let card: data.Card = find_card(wanted, on)?
+    if call.is_confined && call.by is .CardAgent { card: own, .. } && own != card.id { fail refused(OTHER_CARD) }
+    card
+}
+
+/// Without a check of what the caller may touch. With a board, nothing is asked about a card that isn't on it.
+priv fn find_card(wanted: str, on: Option<data.BoardPage>) -> data.Card needs { data.Engine } fails { data.Refused, data.Gone } {
+    let id: Option<base.Id<base.of.Card>> = if linked(wanted) is .Some(.Card(known)) { .Some(known) } else { base.Id.parse<base.of.Card>(wanted) }
+    if id is .Some(known) && (if on is .Some(page) { page.cards.any({ row => row.id == known }) } else { true }) && card_by_id(known)? is .Some(card) { return card }
+    let cards: Vec<data.Card> = []
+    let live: std.Set<base.Id<base.of.Board>> = std.Set.new()
+    if on is .Some(page) { cards = cards_on(page.board.id)? } else {
+        for row in boards()? {
+            if !row.completed { live.insert(row.id) }
+            for card in cards_on(row.id)? { cards.push(card.clone()) }
+        }
+    }
+    // The same issue can be on several boards, as one for what is due is made each day. The newest on a live board counts.
+    let best: Option<data.Card> = .None
+    for card in cards {
+        if !(data.issue_of(card) is .Some(link) && is_same(link.value.identifier, wanted)) { continue }
+        let is_better: bool = if best is .Some(old) {
+            let (was_live, is_live): (bool, bool) = (live.contains(old.board_id), live.contains(card.board_id))
+            (is_live && !was_live) || (is_live == was_live && card.created_at.ms > old.created_at.ms)
+        } else { true }
+        if is_better { best = .Some(card.clone()) }
+    }
+    if best is .Some(card) { return card }
+    let github: Option<OnGitHub> = on_github(wanted)
+    if github is .Some(it) {
+        let having: Vec<data.Card> = cards.filter({ card => if card.agent is .Some(agent) { it.is_of(agent.value) } else { false } })
+        if having.len() > 1 { fail refused("Several cards have an agent on ${it.text()}: ${listed([ "\"${card.title}\" (${card.id.text()})" for card in having])}. Use the card id.") }
+        if having.get_cloned(0) is .Some(card) { return card }
+    }
+    let titled: Vec<data.Card> = cards.filter({ card => is_same(card.title, wanted) })
+    if titled.len() > 1 { fail refused("Several cards are titled \"$wanted\". Use the card id: ${listed([card.id.text() for card in titled])}") }
+    if titled.get_cloned(0) is .Some(card) { return card }
+    let place: str = if on is .Some(page) { " on board \"${page.board.name}\"" } else { "" }
+    let hint: str = if github.is_some() { " No card's agent has opened that PR or branch (only PRs Clawban has seen on an agent are searched)." } else { "" }
+    fail refused("No card \"$wanted\"$place. Use clawban_get_board to see card ids.$hint")
+}
+
+/// The column `text` means: by its id, its name or its role. Without one, where new cards go.
+pub fn column(board: data.Board, text: Option<str>) -> data.Column fails { data.Refused } {
+    let shown: Vec<data.Column> = [column.value.clone() for column in board.columns if !column.value.hidden]
+    let wanted: str = (text ?? "").trim()
+    if wanted.is_empty() {
+        for role in [data.ColumnRole.Todo, .Backlog] { if with_role(board, role) is .Some(usual) { return usual } }
+        if shown.get_cloned(0) is .Some(first) { return first }
+        let why: str = if board.linear.is_some() { " (Linear sync hasn't run; check the Linear connection in Settings)" } else { "" }
+        fail refused("Board \"${board.name}\" has no columns yet$why.")
+    }
+    let id: Option<base.Id<base.of.Column>> = base.Id.parse<base.of.Column>(wanted)
+    for column in board.columns { if id == .Some(column.value.id) { return column.value.clone() } }
+    let name: str = letters_of(wanted)
+    for column in board.columns { if letters_of(column.value.name) == name { return column.value.clone() } }
+    if role_named(name) is .Some(role) && with_role(board, role) is .Some(found) { return found }
+    fail refused("No column \"$wanted\" on \"${board.name}\". Columns: ${listed([column.name.clone() for column in shown])}.")
+}
+
+/// The first column of that role that is shown, else the first.
+priv fn with_role(board: data.Board, role: data.ColumnRole) -> Option<data.Column> {
+    let all: Vec<data.Column> = [column.value.clone() for column in board.columns if column.value.role == role]
+    for column in all { if !column.hidden { return .Some(column.clone()) } }
+    all.get_cloned(0)
+}
+
+/// Letters and digits only, without regard to case.
+priv fn letters_of(text: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(text).chars() { if std.text.is_alphanumeric(c) { out.push_char(c) } }
+    out
+}
+
+priv fn role_named(name: str) -> Option<data.ColumnRole> {
+    match name {
+        "triage" => .Some(.Triage)
+        "backlog" => .Some(.Backlog)
+        "todo" | "unstarted" => .Some(.Todo)
+        "inprogress" | "doing" | "wip" | "started" => .Some(.InProgress)
+        "review" | "inreview" => .Some(.Review)
+        "done" | "completed" => .Some(.Done)
+        "canceled" | "cancelled" => .Some(.Canceled)
+        _ => .None
+    }
+}
+
+/// The mission `text` means on a board that `board` or `board_or_own` gave: by its id, its link, its title or a part of that or of
+/// its goal. Without a text it is the live one, else the only one that is open. A mission's mate has its own and no other.
+pub fn Call.mission(call: Call, text: Option<str>, board: data.Board) -> data.Mission needs { data.Engine } fails { data.Refused, data.Gone } {
+    let all: Vec<data.Mission> = missions_on(board.id)?
+    let wanted: str = (text ?? "").trim()
+    let id: Option<base.Id<base.of.Mission>> = if linked(wanted) is .Some(.Mission(known)) { .Some(known) } else { base.Id.parse<base.of.Mission>(wanted) }
+    let open: Vec<data.Mission> = all.filter({ m => m.phase.is_open() })
+    let key: str = letters_of(wanted)
+    let named: Option<data.Mission> = all.find({ m => is_id(m, id) })
+    if named.is_none() && !key.is_empty() { named = only(all.filter({ m => letters_of(m.title) == key })) }
+    if named.is_none() && !key.is_empty() { named = only(all.filter({ m => letters_of(m.title).contains(key) || letters_of(m.goal).contains(key) })) }
+    if call.by is .MissionMate { mission, .. } {
+        let own: data.Mission = all.find({ m => m.id == mission }) ?? { fail refused("Your mission no longer exists on \"${board.name}\".") }
+        if named is .Some(other) && other.id != own.id {
+            fail refused("You are the mate for \"${own.title}\" only; \"${other.title}\" has its own mate or the board's captain. Post to the board with clawban_post_to_board if it concerns that one.")
+        }
+        return own
+    }
+    if named is .Some(found) { return found }
+    if wanted.is_empty() {
+        if open.find({ m => is_id(m, board.live_mission_id) }) is .Some(live) { return live }
+        if only(open) is .Some(one) { return one }
+    }
+    if open.is_empty() { fail refused("\"${board.name}\" has no mission yet. Propose one with clawban_start_mission.") }
+    fail refused("Which mission? Pass `mission` (id or name). Open: ${quoted([m.title.clone() for m in open])}.")
+}
+
+priv fn only(all: Vec<data.Mission>) -> Option<data.Mission> { if all.len() == 1 { all.get_cloned(0) } else { .None } }
+priv fn is_id(m: data.Mission, id: Option<base.Id<base.of.Mission>>) -> bool { if id is .Some(known) { m.id == known } else { false } }

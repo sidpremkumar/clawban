@@ -1,0 +1,265 @@
+/// Draws Settings: the rail with its search, and the page's sections. A row is drawn by its setting's kind.
+namespace screens.settings
+
+priv const RAIL: f32 = 200.0
+priv const MENU: f32 = 210.0
+priv const SIDE: f32 = 16.0
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    v.row(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
+        v.describe(0, "Settings")
+        if s.layers.open.len() == 0 { v.key(.Escape, ui.Mods {}, .Close) }
+        draw_rail(mut v, s, t)
+        v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.SidebarBorder)) }) })
+        v.col("pane", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_page(mut v, s, t) }
+    }
+}
+
+/// What lies over the window: the menu that is open, and the tooltip. The window draws it last, in a stack that fills it.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if s.layers.open.len() > 0 { draw_menu(mut v, key, s, t) }
+    kit.tooltip(mut v, s.layers, t)
+}
+
+priv fn draw_menu(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if kind_of(s.menu) is .Some(i) {
+        draw_colour(mut v, key, s, i, t)
+        return
+    }
+    let open = s.menu_of()
+    let icons = s.menu.starts_with(ICON_OF)
+    let items: Vec<kit.MenuItem> = [kit.MenuItem { label: words.clone(), icon: if icons { value.clone() } else { "" }, on: if icons { .None } else { .Some(value == open.now) } } for (value, words) in open.choices]
+    kit.menu(mut v, key, open.title, s.layers.open[0], items, t.scaled(MENU), t, { what => In.Pick { what } })
+}
+
+/// A row that is pressed and says so: one page, or one thing that was found.
+priv fn press_row(mut v: ui.View<In>, key: str, label: str, icon: str, chosen: bool, lit: bool, help: str, t: kit.Theme, move msg: In) {
+    v.stack(key, ui.Box { h: kit.pt(std.num.max(t.scaled(28.0), t.touch())) }) { mut v =>
+        kit.pressable(mut v, label, kit.RowLook { chosen, lit, help: help.clone() }, t, move msg)
+        kit.row_face(mut v, 8.0, 8.0) { mut v =>
+            let tone: kit.Tone = if chosen { .SidebarText } else { .SidebarMuted }
+            kit.symbol(mut v, "icon", icon, t.icon(.Body), t.color(tone))
+            kit.row_name(mut v, label, 1.0, if chosen { t.strong(mut v, .Body, tone) } else { t.words(mut v, .Body, tone) })
+        }
+    }
+}
+
+priv fn draw_rail(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let found = found(s.sections(), s.query.value)
+    v.col("rail", ui.Box { w: kit.pt(t.scaled(RAIL)), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Sidebar)) }) }) { mut v =>
+        v.col("find", ui.Box { gap: 8.0, pad: ui.Insets { left: 10.0, right: 10.0, top: 12.0, bottom: 10.0 } }) { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: 2.0 }) { mut v =>
+                kit.field(mut v, "search", "Search the settings", s.query, kit.FieldLook { hint: "Search settings" }, t, { move what => In.Search { what: move what } })
+                if s.query.value != "" { kit.icon_button(mut v, "clear", "Clear", "xmark", kit.ButtonLook {}, t, .ClearSearch) }
+            }
+            if found.len() > 0 {
+                v.col("found", ui.Box { gap: 2.0 }) { mut v =>
+                    v.describe(0, "Found")
+                    for one in found { press_row(mut v, one.id, one.title, one.icon, false, false, one.blurb, t, .Jump { section: one.id.clone() }) }
+                }
+            } else if s.query.value.trim() != "" { v.text("none", "Nothing found.", t.words(mut v, .Meta, .SidebarMuted)) }
+            draw_asked(mut v, s, t)
+        }
+        kit.rule(mut v, "under", t, .SidebarBorder)
+        v.col("pages", ui.Box { gap: 2.0, pad: ui.Insets { left: 8.0, right: 8.0, top: 8.0, bottom: 12.0 } }) { mut v =>
+            v.row("heading", ui.Box { pad: ui.Insets { left: 8.0, bottom: 4.0 } }) { mut v => v.text("words", "SETTINGS", t.strong(mut v, .Micro, .SidebarMuted)) }
+            for one in pages() {
+                let lit = if s.lit is .Some(section) { one.id == s.page && s.sections_of(one.id).any({ x => x.id == section }) } else { false }
+                press_row(mut v, one.id, one.title, one.icon, one.id == s.page, lit, "", t, .Page { id: one.id.clone() })
+            }
+        }
+    }
+}
+
+priv fn draw_page(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    for one in pages() {
+        if one.id != s.page { continue }
+        v.row("bar", ui.Box { h: kit.pt(t.scaled(38.0)), align: .Center, gap: 8.0, pad: ui.Insets { left: SIDE - 4.0, right: 10.0 } }) { mut v =>
+            kit.symbol(mut v, "icon", one.icon, t.icon(.Body), t.color(.TextDim))
+            v.text("title", one.title, t.words(mut v, .Title, .Text))
+            v.row("says", ui.Box { w: .Fill, justify: .End, pad: ui.Insets { left: 8.0 } }) { mut v => kit.short_line(mut v, "line", one.says, t.words(mut v, .Meta, .TextFaint), t.font(.Meta)) }
+            kit.icon_button(mut v, "close", "Close Settings", "xmark", kit.ButtonLook {}, t, .Close)
+        }
+    }
+    kit.rule(mut v, "under", t)
+    let sections = s.sections_of(s.page)
+    kit.scroll(mut v, "page", "Page", s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.Scroll { what } }) { mut v, i =>
+        let one = sections[i]
+        let pad = ui.Insets { left: SIDE, right: SIDE, top: if i == 0 { 14.0 } else { 8.0 }, bottom: 8.0 }
+        let at = s.list.shown()
+        if i >= at.first && i < at.end { v.col(one.id, ui.Box { pad }) { mut v => draw_section(mut v, s, one, t) } }
+        else { kit.held(mut v, one.id, s.list, i, pad) { mut v => draw_away(mut v, s, one.id, t) } }
+    }
+}
+
+/// A section out of sight, with its key's field under the id it has in `draw_section`, so that the keyboard stays there.
+priv fn draw_away(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
+    v.col("section", ui.Box {}) { mut v => v.col("well", ui.Box {}) { mut v => if s.shows_key(section) { draw_key(mut v, s, section, t) } } }
+}
+
+priv fn draw_section(mut v: ui.View<In>, s: Screen, one: tables.Section, t: kit.Theme) {
+    let title = if one.id == "captainInstructions" { "Captain instructions (all boards)" } else { one.title.clone() }
+    kit.group(mut v, "section", kit.GroupLook { title, icon: one.icon.clone(), note: s.note(one.id), lit: s.lit == .Some(one.id.clone()) }, t) { mut v =>
+        draw_before(mut v, s, one.id, t)
+        for place in 0..PLACED { for row in tables.settings() { if row.section == one.id && place_of(row.key) == place && s.has_row(row) { draw_row(mut v, s, row, t) } } }
+        draw_after(mut v, s, one.id, t)
+    }
+}
+
+/// Where a row stands in its section: the most of them in the middle, in the order of the table. One that needs another stands
+/// under it.
+priv const PLACED: u64 = 5
+priv fn place_of(key: str) -> u64 {
+    match key {
+        "appearance.theme" | "rex.enabled" => 0, "appearance.mode" | "review.mergeMethod" => 1, "appearance.roleColors" | "links.pullRequestTemplate" | "reminders.afterHours" | "review.actions" => 3
+        "appearance.loudWorkingCards" => 4, _ => 2
+    }
+}
+
+/// Whether a setting's row is there now: not while another setting makes it mean nothing.
+fn Screen.has_row(s: Screen, row: tables.Setting) -> bool {
+    match row.key {
+        "links.pullRequestTemplate" => s.value("links.pullRequests") == "\"custom\""
+        "reminders.afterHours" => s.is_on("reminders.waitingThreads")
+        "rex.defaultCli.captain" | "rex.defaultCli.card" | "rex.defaultCli.minion" => s.is_on("rex.enabled")
+        "appearance.mode" => screens.theme.has_looks(s.text(THEME), s.known)
+        "grafana.url" => !s.is_unreadable(.Grafana)
+        "app.betaUpdates" => s.around.updates is .Some(_)
+        _ => is_drawn(row)
+    }
+}
+
+/// The settings with a row of their own; those of the pages T3 Code and Rex get theirs with them.
+priv const OWN: [str; 7] = [TEMPLATE, "missions.maxParallelStages", THEME, COLOURS, "grafana.url", ACTIONS, "review.bots"]
+
+/// Whether its kind alone says how it is drawn, or it has a row of its own.
+fn is_drawn(row: tables.Setting) -> bool { row.kind == "bool" || row.choices.len() > 0 || OWN[..].any({ key => key == row.key }) || long_at(row.key) is .Some(_) }
+
+priv fn draw_row(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Theme) {
+    v.col(row.key, ui.Box { gap: 4.0 }) { mut v =>
+        if row.key == THEME { draw_theme(mut v, s, row.title, t) } else if row.key == MODE { draw_mode(mut v, s, row, t) } else if row.key == COLOURS { draw_colours(mut v, s, t) }
+        else if row.key == "grafana.url" { draw_address(mut v, s, row.title, t) } else if row.key == ACTIONS { draw_actions(mut v, s, t) } else if row.key == "review.bots" { draw_bots(mut v, s, row.title, t) }
+        else if row.kind == "bool" {
+            let on = s.is_on(row.key)
+            kit.toggle(mut v, "control", row.title, kit.ToggleLook { on }, t, .Set { key: row.key.clone(), value: if on { "false" } else { "true" } })
+        } else if row.choices.len() > 0 {
+            kit.labelled(mut v, "line", row.title, t) { mut v =>
+                kit.menu_button(mut v, "control", row.title, s.shown(row), kit.pt(t.scaled(MENU)), s.layers, t, { what => In.Menu { key: row.key.clone(), what } })
+            }
+        } else if row.key == "missions.maxParallelStages" { draw_stages(mut v, s, row, t) } else if row.key == TEMPLATE {
+            v.text("name", row.title, t.words(mut v, .Body, .TextDim))
+            kit.field(mut v, "control", row.title, s.template, kit.FieldLook { hint: "myapp://pr/{owner}/{repo}/{number}", role: .Mono, all_keys: true }, t, { move what => In.Template { what: move what } })
+        } else if long_at(row.key) is .Some(at) {
+            s.texts[at].draft.draw_plain("control", s.slot + at.to_u32(), if at == 0 { 5 } else { 4 }, t, mut v, .Focus { at })
+        }
+        if s.refused.get_cloned_str(row.key) is .Some(why) { draw_said(mut v, "refused", why, true, t) }
+    }
+}
+
+/// The words of a menu's value. One that no choice has, such as from a newer version, shows as it is.
+fn Screen.shown(s: Screen, row: tables.Setting) -> str {
+    let now = s.value(row.key)
+    for (value, words) in s.choices(row) { if value == now { return words.clone() } }
+    now
+}
+
+priv fn draw_stages(mut v: ui.View<In>, s: Screen, row: tables.Setting, t: kit.Theme) {
+    let n = s.stages()
+    kit.labelled(mut v, "line", row.title, t) { mut v =>
+        v.row("control", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+            kit.icon_button(mut v, "fewer", "Fewer stages at once", "minus", kit.ButtonLook { disabled: n <= 1 }, t, .Set { key: row.key.clone(), value: "${std.num.max(n, 2) - 1}" })
+            v.row("count", ui.Box { w: kit.pt(t.scaled(22.0)), justify: .Center }) { mut v => v.text("words", "$n", t.strong(mut v, .Body, .Text)) }
+            kit.icon_button(mut v, "more", "More stages at once", "plus", kit.ButtonLook { disabled: n >= data.MOST_STAGES }, t, .Set { key: row.key.clone(), value: "${n + 1}" })
+        }
+    }
+}
+
+const LOCAL: str = "This is a local build, so it doesn't update itself. Releases published from GitHub do."
+
+/// How something went.
+fn draw_said(mut v: ui.View<In>, key: str, words: str, bad: bool, t: kit.Theme) { draw_mark(mut v, key, if bad { "xmark.octagon.fill" } else { "" }, words, if bad { .RedText } else { .TextDim }, t) }
+fn draw_warning(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) { draw_mark(mut v, key, "exclamationmark.triangle", words, .AmberText, t) }
+
+/// A small icon, or none, and words in its colour.
+fn draw_mark(mut v: ui.View<In>, key: str, icon: str, words: str, tone: kit.Tone, t: kit.Theme) {
+    v.row(key, ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        if icon != "" { kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone)) }
+        v.text("words", words, t.words(mut v, .Meta, tone))
+    }
+}
+
+/// What a section has above its settings.
+priv fn draw_before(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
+    if section == "updates" {
+        kit.labelled(mut v, "version", "Version", t) { mut v => kit.badge(mut v, "is", if s.around.version == "" { "Unknown" } else { s.around.version }, kit.BadgeLook { as_: .Mono }, t) }
+        let .Some(u) = s.around.updates else {
+            v.text("local", LOCAL, t.words(mut v, .Meta, .TextDim))
+            return
+        }
+        kit.rule(mut v, "line", t)
+        kit.toggle(mut v, "look", "Check for updates automatically", kit.ToggleLook { on: u.by_itself }, t, .Wish(.LookByItself(!u.by_itself)))
+    }
+    if section == "notifications" {
+        let (words, icon, tone): (str, str, kit.Tone) = match s.around.alerts {
+            .Unknown => ("Checking…", "questionmark.circle", .TextDim), .NotAsked => ("Not asked yet", "questionmark.circle", .TextDim)
+            .Allowed => ("Allowed", "checkmark.circle.fill", .Green), .Quiet => ("Allowed quietly (provisional)", "checkmark.circle.fill", .Green)
+            .Off => ("Off", "xmark.octagon.fill", .RedText)
+        }
+        kit.labelled(mut v, "permission", "Permission", t) { mut v =>
+            v.row("is", ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+                kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
+                v.text("words", words, t.strong(mut v, .Meta, tone))
+            }
+        }
+        v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if s.around.alerts is .NotAsked { kit.button(mut v, "ask", "Request Permission", kit.ButtonLook { kind: .Primary }, t, .Wish(.AskAlerts)) }
+            if s.around.alerts is .Off { kit.button(mut v, "open", "Open Notification Settings", kit.ButtonLook {}, t, .Wish(.OpenAlerts)) }
+            kit.button(mut v, "test", "Send Test Notification", kit.ButtonLook { disabled: s.around.alerts is .Off }, t, .Wish(.TestAlert))
+            v.space()
+            if s.around.sent { v.text("sent", "Sent", t.words(mut v, .Meta, .TextDim)) }
+        }
+        kit.rule(mut v, "line", t)
+    }
+}
+
+/// And below them.
+priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
+    match section {
+        "older" => draw_older(mut v, s, t)
+        "linear" => draw_linear(mut v, s, t)
+        "grafana" => draw_grafana(mut v, s, t)
+        "hex" => draw_hex(mut v, s, t)
+        "t3" => draw_t3(mut v, s, t)
+        "rex" => draw_rex(mut v, s, t)
+        "mcp" => draw_mcp(mut v, s, t)
+        "models" => draw_models(mut v, s, t.scaled(MENU), t)
+        "dueToday" => {
+            v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                kit.button(mut v, "build", if s.around.building { "Building…" } else { "Build Today's Board Now" }, kit.ButtonLook { busy: s.around.building }, t, .Build)
+            }
+            if s.around.built != "" { draw_said(mut v, "built", s.around.built, false, t) }
+        }
+        "updates" => if s.around.updates is .Some(u) {
+            let beta = if s.is_on("app.betaUpdates") { "You get every build as soon as it's merged. Turning this off keeps this build until a release passes it." }
+                else { "You get releases. Turn on to get every build as soon as it's merged, before it's released." }
+            v.text("beta", beta, t.words(mut v, .Meta, .TextFaint))
+            v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                kit.button(mut v, "check", "Check for Updates…", kit.ButtonLook {}, t, .Wish(.CheckUpdates))
+                v.space()
+                if u.waits is .Some(version) {
+                    v.text("waits", "Clawban $version is there", t.words(mut v, .Meta, .Green))
+                    kit.button(mut v, "restart", "Restart to Update", kit.ButtonLook { kind: .Primary }, t, .Wish(.Restart))
+                }
+            }
+            draw_said(mut v, "says", if u.waits is .None { u.says } else { "It waits until you restart." }, false, t)
+        }
+        "gettingStarted" => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "tour", "Show Getting Started…", kit.ButtonLook {}, t, .Wish(.Tour)) }
+        "diagnostics" => if s.around.troubles.len() > 0 {
+            kit.rule(mut v, "line", t)
+            for i in 0..s.around.troubles.len() { draw_said(mut v, "trouble-$i", s.around.troubles[i].text, true, t) }
+            if s.around.troubles.any({ one => one.in_files }) { v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "again", "Check Again", kit.ButtonLook {}, t, .Wish(.CheckFiles)) } }
+        }
+        _ => ()
+    }
+}

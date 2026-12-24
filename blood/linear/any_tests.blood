@@ -1,0 +1,149 @@
+/// Any mix of edits on both sides, with answers that get lost: it settles, nothing is made twice, and no edit of the user's goes
+/// without a word.
+namespace linear
+
+@derive(Copy) struct Dice { x: u64 }
+fn Dice.to(mut d: Dice, below: u64) -> u64 {
+    d.x = std.u64.wrapping_add(std.u64.wrapping_mul(d.x, 6_364_136_223_846_793_005), 1_442_695_040_888_963_407)
+    (d.x >> 33) % below
+}
+
+/// A field, and one of few values for it, so that both sides often pick the same one.
+@derive(Copy) struct Pick { field: u64, value: u64 }
+const STATES: [str; 5] = ["s-todo", "s-prog", "s-rev", "s-done", "s-cxl"]
+priv fn a_pick(mut d: Dice) -> Pick { Pick { field: d.to(5), value: d.to(4) } }
+priv fn value_of(p: Pick) -> str {
+    match p.field { 0 => "Title ${p.value}", 1 => "Text ${p.value}", 2 => "${p.value}", 3 => if p.value == 0 { "" } else { "2026-12-1${p.value}" }, _ => STATES[p.value].clone() }
+}
+priv fn field_of(fields: data.AgreedIssue, field: u64) -> str {
+    match field {
+        0 => fields.title.clone(), 1 => fields.description.clone(), 2 => "${fields.priority}", 3 => fields.due.clone() ?? ""
+        _ => if fields.state is .Some(s) { s.text.clone() } else { "" }
+    }
+}
+priv fn there(i: data.Issue) -> data.AgreedIssue {
+    data.AgreedIssue { description: i.description.clone(), due: i.due.clone(), priority: i.priority, state: .Some(i.state.clone()), title: i.title.clone() }
+}
+
+/// What the user did last to each field of each card.
+struct Edited { card: base.Id<base.of.Card>, field: u64, value: str }
+
+fn Side.steps(mut s: Side, mut d: Dice, mut edited: Vec<Edited>, mut new: u64) {
+    for _ in 0..d.to(16) {
+        let (cards, issues): (u64, u64) = (s.w.cards.len(), s.issues.len())
+        let (p, what): (Pick, u64) = (a_pick(mut d), d.to(23))
+        let value: str = value_of(p)
+        if what < 8 && cards > 0 {
+            let at: u64 = d.to(cards)
+            if s.card(at).pending_archive { continue }
+            let column: base.Id<base.of.Column> = s.column(value)
+            s.user(at, { mut c => match p.field {
+                0 => { c.title = value.clone() }, 1 => { c.notes = value.clone() }, 2 => { c.priority = p.value.to_u8() }
+                3 => { c.due_date = noon(value, data.Seen { at: START, zone_minutes: 0 }) }, _ => { c.column_id = column }
+            } })
+            if p.field == 4 {
+                if s.card(at).linear.clone() is .Some(link) {
+                    link.value.pinned_state_id = .None
+                    s.w.cards[at].value.linear = .Some(link)
+                }
+            }
+            let card: base.Id<base.of.Card> = s.card(at).id
+            edited.retain({ e => e.card != card || e.field != p.field })
+            edited.push(Edited { card, field: p.field, value })
+        } else if what < 16 && issues > 0 {
+            s.edit(d.to(issues), { mut i => match p.field {
+                0 => { i.title = value.clone() }, 1 => { i.description = value.clone() }, 2 => { i.priority = p.value.to_u8() }
+                3 => { i.due = if value.is_empty() { .None } else { .Some(value.clone()) } }, _ => { i.state = base.TextId<base.of.LinearState> { text: value.clone() } }
+            } })
+        } else if what == 16 {
+            new += 1
+            let _ = s.adds("New $new")
+            s.w.cards[cards].value.id = uid<base.of.Card>(1000 + new)
+        } else if what == 17 { s.issues.push(an_issue(200 + d.to(1_000_000), "From Linear", "s-prog", s.at.plus(base.Span.seconds(1)))) }
+        else if what == 18 && cards > 0 {
+            let at: u64 = d.to(cards)
+            s.user(at, { mut c => c.pending_archive = true })
+            let card: base.Id<base.of.Card> = s.card(at).id
+            edited.retain({ e => e.card != card })
+        } else if what == 19 && issues > 0 && s.mood is .Fine { let _ = s.issues.try_remove(d.to(issues)) }
+        else if what == 20 && cards > 0 { s.w.cards[d.to(cards)].value.auto_move = if d.to(2) == 0 { .Some(false) } else { .None } }
+        else if what == 21 && s.mood is .Fine { s.w.linear_sync.clear() }
+    }
+}
+
+test "any mix of edits on both sides settles in one sync, and none of the user's is lost without a word" {
+    for run in 0..300u64 {
+        let (d, s): (Dice, Side) = (Dice { x: run }, synced(["One", "Two", "Three"]))
+        let (edited, new): (Vec<Edited>, u64) = ([], 0)
+        for _ in 0..1 + d.to(3) {
+            edited.clear()
+            s.steps(mut d, mut edited, mut new)
+            // Setting a field back to what it was is no edit.
+            let look: Look = a_look(s.w, (s.w.boards[0].value.linear.clone() ?? { assert false; return }).value, Remote { board: uid<base.of.Board>(1), issues: [], states: [], read_at: s.at }, s.now().seen)
+            let dirty: Vec<base.Id<base.of.Card>> = []
+            for c in s.w.cards {
+                if !c.value.dirty || c.value.pending_archive { continue }
+                let last: Option<data.AgreedIssue> = if c.value.linear is .Some(link) { agreed_on(look, link.value.issue_id.text) } else { .None }
+                if last is .Some(l) {
+                    let card: base.Id<base.of.Card> = c.value.id
+                    edited.retain({ e => e.card != card || field_of(l, e.field) != e.value })
+                }
+                if !is_empty(differing(card_fields(c.value, s.w.boards[0].value, look.seen), last)) { dirty.push(c.value.id) }
+            }
+            for line in s.pass() { assert "$run $line".ends_with("so the card stays here without a ticket.") }
+            assert "$run ${s.plan()}" == "$run "
+            for c in s.w.cards { assert "$run ${c.value.title} ${c.value.dirty}" == "$run ${c.value.title} false" }
+            assert s.made <= new
+            for id in dirty { assert card_at(s.w, id).is_some() }
+            for e in edited {
+                let .Some(at) = card_at(s.w, e.card) else { continue }
+                assert "$run ${field_of(card_fields(s.card(at), s.w.boards[0].value, s.now().seen), e.field)}" == "$run ${e.value}"
+                if s.card(at).linear is .Some(link) {
+                    let .Some(i) = issue_at(s.issues, link.value.issue_id.text) else { assert false; return }
+                    assert "$run ${field_of(there(s.issues[i]), e.field)}" == "$run ${e.value}"
+                }
+            }
+        }
+    }
+}
+
+test "whatever Linear refuses is told by the card's name" {
+    for run in 0..200u64 {
+        let (d, s): (Dice, Side) = (Dice { x: run }, synced(["One", "Two", "Three"]))
+        let (edited, new, told): (Vec<Edited>, u64, Vec<str>) = ([], 0, [])
+        s.steps(mut d, mut edited, mut new)
+        s.mood = .No("no")
+        let todo: Vec<data.IssuePush> = s.reads(mut told)
+        for push in todo {
+            let before: u64 = told.len()
+            s.sends(push, mut told)
+            // Archiving what is gone already is no news.
+            assert told.len() == before + (if push.archive && push.theirs.is_none() { 0 } else { 1 })
+        }
+        // A card that comes back from the archive still has its edits, and they go next.
+        let _ = s.pass()
+        assert "$run ${s.plan()}" == "$run "
+    }
+}
+
+test "when answers get lost, a card still never gets two issues, and all settles in the end" {
+    for run in 0..300u64 {
+        let (d, s): (Dice, Side) = (Dice { x: run + 7000 }, synced(["One", "Two"]))
+        let (edited, new): (Vec<Edited>, u64) = ([], 0)
+        // Here nothing agreed on is lost, as the notes of new issues are among it, and nobody deletes an issue in Linear: then the
+        // card would rightly get another.
+        s.mood = .Lost
+        for _ in 0..4 {
+            s.steps(mut d, mut edited, mut new)
+            s.mood = match d.to(4) { 0 => .Lost, 1 => .Cut, 2 => .Away, _ => .Fine }
+            let _ = s.pass()
+            s.mood = .Lost
+        }
+        s.mood = .Fine
+        let _ = s.pass()
+        let _ = s.pass()
+        assert "$run ${s.plan()}" == "$run " && s.made <= new
+        let seen: std.Set<str> = std.Set.new()
+        for card in s.w.cards { if card.value.linear is .Some(link) { assert seen.insert(link.value.issue_id.text.clone()) } }
+    }
+}

@@ -1,0 +1,148 @@
+/// Finding where a mark in a line of Markdown ends. Places are bytes, and every mark is ASCII.
+namespace kit.text
+
+/// `[label](dest)`: what is in its brackets, what is in its parentheses, and where it ends.
+@derive(Copy, Eq, Show)
+pub struct LinkAt { pub label: Reach, pub dest: Reach, pub end: u64 }
+
+/// Finds the ends of links in one text. Looking ahead for each of very many marks that nothing closes would take the
+/// square of the text's length, so all looks together have a limit far above what a real message needs. Past it, marks
+/// are plain text.
+struct Scan {
+    /// What closes each `[`, on the same line.
+    closing: Map<u64, u64>
+    left: u64
+}
+
+fn Scan.of(text: str) -> Scan {
+    let closing: Map<u64, u64> = Map.new()
+    let open: Vec<u64> = []
+    let i: u64 = 0
+    // Without a `](` nothing here is a link.
+    while text.contains("](") && i < text.len() {
+        match text.byte(i) {
+            10 | 13 => open.clear()
+            '\\' => { i += 1 }
+            '[' => open.push(i)
+            ']' => {
+                if open.len() > 0 {
+                    let _ = closing.insert(open[open.len() - 1], i)
+                    open.truncate(open.len() - 1)
+                }
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    Scan { closing, left: 1_000_000 + text.len() * 16 }
+}
+
+/// The first byte from `from` on that `ends` it, if there is one.
+fn Scan.until(mut s: Scan, text: str, from: u64, ends: |u8| -> bool) -> Option<u64> {
+    let i = from
+    while i < text.len() && s.left > 0 {
+        if ends(text.byte(i)) { return .Some(i) }
+        i += 1
+        s.left -= 1
+    }
+    .None
+}
+
+fn Scan.link(mut s: Scan, text: str, from: u64) -> Option<LinkAt> {
+    let .Some(close) = s.closing.lookup(from) else { return .None }
+    let .Some(end) = s.paren(text, close + 1) else { return .None }
+    .Some(LinkAt { label: Reach { from: from + 1, to: close }, dest: Reach { from: close + 2, to: end }, end: end + 1 })
+}
+
+/// What closes the `(` at `open`, on the same line: past `<…>`, a quoted title and brackets in pairs.
+fn Scan.paren(mut s: Scan, text: str, open: u64) -> Option<u64> {
+    if open >= text.len() || text.byte(open) != '(' { return .None }
+    let depth: u64 = 1
+    let started = false
+    let after_space = false
+    // The sign that ends what the reader is in: `>` or a quote. 0 is nothing.
+    let inside: u8 = 0
+    let i = open + 1
+    while i < text.len() && s.left > 0 {
+        s.left -= 1
+        let b = text.byte(i)
+        if b == 10 || b == 13 { return .None }
+        if b == '\\' { i += 1 } else if inside != 0 { if b == inside { inside = 0 } } else {
+            if b == '<' && !started { inside = '>' }
+            if (b == '"' || b == '\'') && after_space { inside = b }
+            if b == '(' { depth += 1 }
+            if b == ')' {
+                depth -= 1
+                if depth == 0 { return .Some(i) }
+            }
+        }
+        after_space = b == ' ' || b == '\t'
+        started = started || !after_space
+        i += 1
+    }
+    .None
+}
+
+/// Where the run of the byte at `at` ends.
+fn after_run(text: view str, at: u64) -> u64 {
+    let b = text.byte(at)
+    text.skip_bytes(at, { each => each == b })
+}
+
+/// The code between the backticks at `at` and the run as long that closes them, and where that ends.
+fn code_span(text: str, at: u64) -> Option<(Reach, u64)> {
+    let start = after_run(text, at)
+    let i = start
+    while i < text.len() {
+        i = std.text.find_byte_in(text, i, text.len(), '`')
+        if i >= text.len() { return .None }
+        let end = after_run(text, i)
+        if end - i == start - at { return .Some((Reach { from: start, to: i }, end)) }
+        i = end
+    }
+    .None
+}
+
+/// Where the code span at `at` ends. A run of backticks that nothing closes is only itself.
+fn after_code(text: str, at: u64) -> u64 {
+    if code_span(text, at) is .Some(c) { c.1 } else { after_run(text, at) }
+}
+
+priv fn is_quoted(text: str) -> bool {
+    text.len() >= 2 && (text.byte(0) == '"' || text.byte(0) == '\'') && text.byte(text.len() - 1) == text.byte(0)
+}
+
+/// The destination of a link: without `<…>` around it or a title after it.
+fn destination(raw: str) -> Option<str> {
+    let text: view str = raw.trim_view()
+    if text.starts_with("<") {
+        let end = std.text.find_byte_in(text, 1, text.len(), '>')
+        if end >= text.len() { return .None }
+        let tail: view str = text[end + 1..].trim_view()
+        let dest = text[1..end].trim()
+        return if dest.is_empty() || (!tail.is_empty() && !is_quoted(tail)) { .None } else { .Some(dest) }
+    }
+    if text.is_empty() { return .None }
+    let last = text.byte(text.len() - 1)
+    if last == '"' || last == '\'' {
+        // Back to the quote that opens the title, which has a space before it.
+        let i = text.len() - 1
+        while i > 0 {
+            i -= 1
+            if text.byte(i) == last && (i == 0 || text.byte(i - 1) != '\\') {
+                if i > 0 && (text.byte(i - 1) == ' ' || text.byte(i - 1) == '\t') { return .Some(text[..i].trim()) }
+                break
+            }
+        }
+    }
+    .Some(text.to_owned())
+}
+
+priv const ENTITIES: [(str, str); 5] = [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'")]
+
+/// The five characters HTML must escape.
+fn decode_entities(text: str) -> str {
+    let out = text.clone()
+    if text.contains("&") { for e in ENTITIES { out = out.replace(e.0, e.1) } }
+    out
+}

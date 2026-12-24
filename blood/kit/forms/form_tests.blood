@@ -1,0 +1,85 @@
+/// The form worked with a pointer and a keyboard, without a window.
+namespace kit
+
+priv struct Asked { words: ui.TextField = ui.TextField {}, look: FormLook, sent: Vec<str> = [] }
+
+priv fn draw_asked(a: Asked, mut v: ui.View<FormIn>) { form(mut v, "form", "Your answer", a.words, a.look, Theme.new(.Dark), { move what => move what }) }
+
+test "an option goes out as it was written and own words trimmed, each once, and nothing while it can't" {
+    let form = ui.key("form")
+    // What has the focus, what is typed in the field, and what Return sends from there. A fifth option has no key, and is pressed all the same.
+    for (at, words, want) in [(form.child("option-0").child("press"), "", "Hemp (Recommended)"), (form.child("option-4").child("press"), "", "Wool"), (form_field(form), "  Wire rope ", "Wire rope"), (form_field(form), "  ", ""), (form.child("own").child("send").child("press"), "Wire", "Wire")] {
+        for (disabled, busy, click) in [(false, false, false), (false, false, true), (true, false, true), (false, true, false), (false, true, true)] {
+            if click && at == form_field(form) { continue }
+            let a = Asked { words: ui.TextField { value: words.clone() }, look: FormLook { choices: [choice_of(raw) for raw in ["Hemp (Recommended)", "Steel", "Silk", "Wire", "Wool"]], disabled, busy, trouble: "Not now." } }
+            let (w, shell) = (ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
+            for i in 0..4u64 {
+                w.invalidate(); let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)
+                let q = w.rect_of(at) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+                let ev: ui.Input = if click { match i { 1 => .Down { x: q.x + 9.0, y: q.y + 9.0 }, 2 => .Up { x: q.x + 9.0, y: q.y + 9.0 }, _ => .Move { x: q.x + 9.0, y: q.y + 9.0 } } } else if i == 1 { .Key { key: .Enter } } else { .Focus { id: at } }
+                w.input_with(mut a, ev, draw_asked, { a, move m, move cmds => { if a.look.answer(m, a.words.value) is .Some(text) { a.sent.push(text) }; cmds } })
+            }
+            assert std.text.join(a.sent, "|") == (if disabled || busy { "" } else { want }) && w.a11y.curr.nodes.any({ n => w.a11y.speak(n.id).contains("Hemp, recommended") })
+        }
+    }
+}
+
+test "several options are marked and then sent, and an approval has only its options" {
+    let (form, option, send, none, one): (ui.Id, ui.Id, ui.Id, Vec<u64>, Vec<u64>) = (ui.key("form"), ui.key("form").child("option-1").child("press"), ui.key("form").child("own").child("send").child("press"), [], [1])
+    for (own, many, picked, words, at, want) in [(true, true, one.clone(), "", send, "send"), (true, true, none.clone(), "", send, ""), (true, true, none.clone(), "Wire", form_field(form), "send"), (true, true, one.clone(), "", option, "pick 1"), (false, false, none.clone(), "Wire", form_field(form), ""), (false, false, none.clone(), "", option, "pick 1")] {
+        let look = FormLook { choices: [choice_of("Hemp"), choice_of("Steel")], own, many, picked: picked.clone(), secret: true }
+        let (a, w, shell) = (Asked { words: ui.TextField { value: words.clone() }, look }, ui.Scene.open<FormIn>(1024, 400.0, 500.0), ui.FakeShell {})
+        for ev in [ui.Input.Focus { id: at }, .Focus { id: at }, .Key { key: .Enter }] { w.invalidate(); let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)
+            w.input_with(mut a, ev, draw_asked, { a, move m, move cmds => { if m is .Send { a.sent.push("send") }; if m is .Pick { ix } { a.sent.push("pick $ix") }; cmds } }) }
+        assert std.text.join(a.sent, "|") == want && w.a11y.speak(option).contains("selected") == (picked.len() > 0) && w.a11y.speak(form_field(form)).contains("text field") == own && !w.a11y.speak(form_field(form)).contains("Wire") && a.look.answer(.Send, "Wire").is_none() && a.look.answer(.Pick { ix: 0 }, "").is_none() == many
+    }
+}
+
+test "an option is taken apart, and only a bare number is for one" {
+    for (raw, title, detail, recommended) in [
+        ("Ask on conflict (Recommended)", "Ask on conflict", "", true), (" Last wins — short ", "Last wins — short", "", false)
+        ("Ask on conflict: save both copies and prompt the user on next open [recommended].", "Ask on conflict", "save both copies and prompt the user on next open", true)
+    ] { assert choice_of(raw) == Choice { text: raw.clone(), title: title.clone(), detail: detail.clone(), recommended } }
+    let keys: Vec<(u32, ui.Mods, Option<u64>)> = [('1', ui.Mods {}, .Some(0)), ('4', ui.Mods {}, .Some(3)), ('0', ui.Mods {}, .None), ('5', ui.Mods {}, .None), ('1', ui.Mods { cmd: true }, .None), ('1', ui.Mods { shift: true }, .None)]
+    for (ch, mods, want) in keys { assert digit(.Char { ch }, mods) == want && FormLook { secret: true }.answer(.Send, " a b ") == .Some(" a b ") }
+}
+
+test "an approval goes out by the user's own press or number, and by nothing else that happens over it" {
+    let (at, shell) = (ui.key("form").child("option-0").child("press"), ui.FakeShell {})
+    let (a, w) = (Asked { look: FormLook { choices: [choice_of("Allow once"), choice_of("Deny")], own: false, lit: true } }, ui.Scene.open<FormIn>(1024, 400.0, 500.0))
+    // It arrives under the pointer; keys without a focus, words, and a press that began or ended elsewhere follow. Last a real press.
+    let (x, y, away): (f32, f32, f32) = (30.0, 12.0, 400.0)
+    let events: [ui.Input] = [.Move { x, y }, .Key { key: .Enter }, .Key { key: .Char { ch: ' ' } }, .Key { key: .Escape }, .Commit { text: "1" }, .Down { x, y: away }, .Up { x, y }, .Down { x, y }, .Up { x, y: away }, .Down { x, y }, .Cancel, .Up { x, y }, .Down { x, y }, .Up { x, y }]
+    for i in 0..events.len() {
+        w.invalidate(); let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_asked)
+        assert w.rect_of(at) is .Some(q) && y > q.y && y < q.y + q.h && a.sent.len() == 0
+        w.input_with(mut a, events[i].clone(), draw_asked, { a, move m, move cmds => { if a.look.answer(m, "") is .Some(text) { a.sent.push(text) }; cmds } })
+    }
+    assert a.sent == ["Allow once"] && a.look.answer(.Pick { ix: digit(.Char { ch: '2' }, ui.Mods {}) ?? 9 }, "") == .Some("Deny") && a.look.answer(.Send, "Allow once").is_none()
+}
+
+test "a recommended option and Send have their place beside the words, and in a narrow form under them" {
+    for (room, under) in [(0.0f32, false), (390.0, false), (200.0, true)] {
+        let a = Asked { look: FormLook { choices: [choice_of("Hemp (Recommended)")], room } }
+        let w = ui.Scene.open<FormIn>(1024, if room > 0.0 { room } else { 400.0 }, 500.0)
+        w.invalidate()
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, draw_asked)
+        let (form, face) = (ui.key("form"), ui.key("form").child("option-0").child("face"))
+        let (beside, below) = (w.rect_of(face.child("recommended")), w.rect_of(face.child("words").child("recommended")))
+        let (words, send) = (w.rect_of(form_field(form)) ?? ui.Rect.zero(), w.rect_of(form.child("own").child("send")) ?? ui.Rect.zero())
+        assert beside.is_some() != under && below.is_some() == under && words.w > 0.0
+        assert if under { send.y >= words.y + words.h } else { send.x >= words.x + words.w }
+    }
+}
+
+test "an option of one line stands in the middle of its row, also where a finger needs it higher" {
+    for device in [Device.Mac, .IPhone] {
+        let a = Asked { look: FormLook { choices: [choice_of("Hemp")] } }
+        let w = ui.Scene.open<FormIn>(1024, 390.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, { a, mut v => form(mut v, "form", "Your answer", a.words, a.look, Theme.new(.Dark, device), { move what => what }) })
+        let row = ui.key("form").child("option-0")
+        let (all, title) = (w.rect_of(row) ?? ui.Rect.zero(), w.rect_of(row.child("face").child("words").child("title")) ?? ui.Rect.zero())
+        assert title.h > 0.0 && all.h >= Theme.new(.Dark, device).touch() && ((title.y + title.h / 2.0) - (all.y + all.h / 2.0)).abs() <= 1.5
+    }
+}

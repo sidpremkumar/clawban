@@ -1,0 +1,41 @@
+/// Draws what the mates ask the user: on a mission's own tab all of its questions, on the board's the first of each mission.
+namespace screens.missions
+
+fn draw_asks(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
+    let own = s.on == .Some(m.id)
+    v.col("all", ui.Box { gap: 8.0 }) { mut v =>
+        if !s.is_at_bench { for i in 0..(if own { m.questions.len() } else { 1 }) { draw_question(mut v, s, m, m.questions[i].value, own, t) }; return }
+        // One at a time.
+        draw_queue(mut v, s, m, t)
+        let q: view data.Question = m.questions[s.first_of(m)].value
+        draw_question(mut v, s, m, q, own, t)
+        let n = std.num.min(q.options.len(), 9)
+        if n > 0 { small(mut v, "keys", "Press ${if n == 1 { "1" } else { "1–$n" }} to lock an option, or show the chat below to ask the mate first.", .TextFaint, t) }
+    }
+}
+
+priv fn draw_question(mut v: ui.View<In>, s: Screen, m: data.Mission, q: data.Question, own: bool, t: kit.Theme) {
+    let id = m.id
+    let .Some(o) = s.own_at(id) else { return }
+    let .Some(a) = s.asked_at(o, q.id) else { return }
+    let of = m.questions.len()
+    boxed(mut v, q.id.text(), "${m.title} asks: ${q.question}", .Some(.Amber), t) { mut v =>
+        if !own {
+            let who = "${m.title} asks"
+            let widths = [std.num.min(v.measure_text(who, t.font_in(.Meta, ui.FACE_SEMIBOLD)), t.scaled(150.0)) + t.icon(.Micro) * 1.2 + 6.0, kit.button_width(mut v, "Open mission", t)]
+            kit.flow(mut v, "mission", s.inside(), 6.0, widths) { mut v, i =>
+                if i == 1 { kit.button(mut v, "open", "Open mission", kit.ButtonLook { kind: .Bare, tip: "Its own tab, to talk it through with its mate" }, t, .Tab { mission: .Some(id) }); return }
+                v.row("who", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    kit.symbol(mut v, "icon", "flag.fill", t.icon(.Micro), t.color(.AmberText))
+                    if s.is_tight(t) { v.text_box("name", who, .Fill, .Hug, t.strong(mut v, .Meta, .Text)) } else { kit.row_name(mut v, who, 1.0, t.strong(mut v, .Meta, .Text)) }
+                }
+            }
+        }
+        sum(mut v, "tag", s.inside(), decision_tag(m, q), if own || of == 1 { "" } else { "1 of $of" }, .TextFaint, t)
+        v.text_box("question", q.question, .Fill, .Hug, t.words(mut v, .Title, .Text))
+        let background = q.context ?? ""
+        if background.trim() != "" { kit.long_text(mut v, "background", background, kit.LongLook { open: s.own[o].asked[a].open, role: .Meta }, t, .Background { mission: id, question: q.id }) }
+        let question = q.id
+        kit.form(mut v, "form", "Your answer", s.own[o].asked[a].words, s.form(m, q), t, { move what => In.Answer { mission: id, question, what: move what } })
+    }
+}

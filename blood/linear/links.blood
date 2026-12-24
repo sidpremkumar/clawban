@@ -1,0 +1,41 @@
+/// Where a link opens: a page of Linear in its app, or in Donzo when that tracks the ticket; a pull request in the app the user picked.
+namespace linear
+
+/// The addresses in apps that a web address opens at, the best one first. `task` gives Donzo's task for a ticket. Whether an app takes
+/// one of them only the Mac knows, so an app that isn't there gives way to the next one, and all of them to the browser. A setting that
+/// this version doesn't know is unset by then.
+fn opens_at(url: str, links: data.SettingsLinks, task: |str| -> Option<str>) -> data.Opening {
+    let out: data.Opening = data.Opening {}
+    if !base.is_web(url) { return out }
+    if data.linear_app(url) is .Some(app) {
+        if links.linear == .Some(.Browser) { return out }
+        if links.linear != .Some(.LinearApp) && data.issue_named(url) is .Some(ticket) && task(ticket) is .Some(id) { out.apps.push(data.donzo_task(id)) }
+        out.apps.push(app)
+        return out
+    }
+    let .Some((repo, number)) = data.pull_parts(url) else { return out }
+    out.by = links.pull_requests
+    match links.pull_requests {
+        .Some(.Browser) => {}
+        .Some(.DonzoCode) => { out.apps.push(data.donzo_code(repo, number)) }
+        .Some(.Custom) => { out.own = data.own_address(links.pull_request_template, url) }
+        .Some(.LinearApp) | .None => { if data.linear_app(data.in_linear(repo, number)) is .Some(app) { out.apps.push(app) } }
+    }
+    out
+}
+
+/// Donzo's task for a ticket, from its own database, which is only read. `.None` too when Donzo isn't here or is writing: the link opens
+/// in Linear then. Someone is waiting for that, so it has half a second.
+fn donzo_task(home: str, ticket: str) -> Option<str> needs { outside.Programs } {
+    // Nothing else may get into the question.
+    if !data.is_issue_name(ticket) { return .None }
+    let ran: outside.Ran = outside.Programs.run(outside.Run {
+        // With no settings of the user's own.
+        tool: "sqlite3", reads: true, timeout_ms: 2_000, args: [
+            "-init", "/dev/null", "-batch", "-readonly", "-list", "-noheader", "-cmd", ".timeout 500", "$home/Library/Application Support/app.donzo.sidpremkumar/donzo.db"
+            "SELECT task_id FROM linear_issue_links WHERE identifier = '$ticket' COLLATE NOCASE AND deleted_at IS NULL LIMIT 1"
+        ]
+    }) ?? return .None
+    let task: str = ran.output.trim()
+    if ran.status != 0 || task.is_empty() || task.contains("\n") { .None } else { .Some(task) }
+}

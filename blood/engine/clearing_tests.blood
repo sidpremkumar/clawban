@@ -1,0 +1,299 @@
+/// What the engine clears of the pictures pasted into messages, in folders that the test makes.
+namespace engine
+
+/// Copies as the app makes them, of which `old` were made eight days ago and the others six.
+priv fn copies(home: str, names: Vec<str>, old: bool = true) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    for name in names {
+        paste(home, name, PNG[..].to_vec())?
+        for file in ["unsent", "image.png"] { aged("$home/attachments/$name/$file", if old { 8 } else { 6 })? }
+    }
+}
+priv fn aged(path: str, days: i64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let when: std.sys.FileTime = .At { value: std.time.Timestamp { ns: std.sys.Clock.wall().ns - days * 86_400_000_000_000 } }
+    std.sys.Fs.set_times(path, when, when)?
+}
+priv fn left(home: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<str> = [entry.name.clone() for entry in std.sys.Fs.list("$home/attachments")?]
+    all.sort()
+    all
+}
+priv fn clears(home: str, is_dry_run: bool = false) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    provide { Plain, files.NoNotes } { clear_unsent(home, base.Moment.at(std.sys.Clock.wall()), is_dry_run) }
+}
+
+test "only a copy of ours that no message took for a week goes, and nothing beside it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, away): (str, str) = (dir.join("home")?, dir.path().clone())
+        // Three that go: whole, cut short while it was made, and half cleared by an engine that ended.
+        copies(home, [named("0"), named("1"), named("2")])?
+        std.sys.Fs.rename("$home/attachments/${named("1")}/image.png", "$home/attachments/${named("1")}/.image.png.1.clawban-tmp")?
+        std.sys.Fs.remove("$home/attachments/${named("2")}/image.png")?
+        // Those that stay: too young, sent, younger in one part, with something else in it, and with a folder for a picture.
+        copies(home, [named("3")], false)?
+        copies(home, [named("4"), named("5"), named("6"), named("7")])?
+        std.sys.Fs.remove("$home/attachments/${named("4")}/unsent")?
+        aged("$home/attachments/${named("5")}/image.png", 6)?
+        std.sys.write_text("$home/attachments/${named("6")}/notes.txt", "x")?
+        aged("$home/attachments/${named("6")}/notes.txt", 8)?
+        std.sys.Fs.remove("$home/attachments/${named("7")}/image.png")?
+        std.sys.Fs.make_dir_all("$home/attachments/${named("7")}/image.png")?
+        aged("$home/attachments/${named("7")}/image.png", 8)?
+        // Names that aren't ours: today's Clawban's, capitals, one letter less and one more.
+        copies(home, ["aB3xY9", named("A"), PASTED[1..].clone(), "${PASTED}0"])?
+        // A link to a copy, a file with such a name, and a copy in another folder.
+        copies(away, [named("8")])?
+        std.sys.Fs.symlink("$away/attachments/${named("8")}", "$home/attachments/${named("8")}")?
+        std.sys.write_text("$home/attachments/${named("9")}", "x")?
+        aged("$home/attachments/${named("9")}", 8)?
+        std.sys.write_text("$home/workspace.json", START)?
+        let stay: Vec<str> = left(home)?.filter({ name => ![named("0"), named("1"), named("2")].any({ gone => gone == name }) })
+        clears(home)
+        std.test.assert_eq("what stays", left(home)?, stay)
+        for path in ["$home/attachments/${named("3")}", "$home/attachments/${named("4")}", "$home/attachments/${named("5")}", "$home/attachments/${named("6")}", "$home/attachments/aB3xY9", "$away/attachments/${named("8")}"] { assert std.sys.Fs.read("$path/image.png")?.len() == PNG.len() }
+        assert std.sys.Fs.read_text("$home/attachments/${named("6")}/notes.txt")? == "x" && std.sys.Fs.read_text("$home/workspace.json")? == START
+        // The whole folder is a link to somebody's own.
+        let linked: str = dir.join("linked")?
+        std.sys.Fs.make_dir_all(linked)?
+        std.sys.write_text("$linked/workspace.json", START)?
+        std.sys.Fs.symlink("$away/attachments", "$linked/attachments")?
+        clears(linked)
+        assert left(away)? == [named("8")]
+    }
+}
+
+test "nothing goes that a message names, nor while the boards or the unsent text can't be read whole, nor in a dry run" {
+    provide { std.sys.Host } {
+        let work = "{\"screen\":\"\",\"draft\":\"\",\"chats\":\"[]\"}"
+        let cases: Vec<(str, Vec<(str, str)>, bool, u64)> = [
+            ("nothing names it", [("workspace.json", START), ("recovery/work.json", work.clone())], false, 0)
+            ("the app was never open", [("workspace.json", START)], false, 0)
+            ("a dry run", [("workspace.json", START)], true, 1)
+            ("a message on a board", [("workspace.json", START.replace("Garden", "/a/$PASTED/image.png"))], false, 1)
+            ("a draft", [("workspace.json", START), ("recovery/work.json", work.replace("[]", "[{\\\"pictures\\\":[\\\"/a/$PASTED/image.png\\\"]}]"))], false, 1)
+            ("no boards", [("recovery/work.json", work.clone())], false, 1)
+            ("half the boards", [("workspace.json", START[..START.len() / 2].clone())], false, 1)
+            ("half the text", [("workspace.json", START), ("recovery/work.json", work[..20].clone())], false, 1)
+            ("text that was put aside", [("workspace.json", START), ("recovery/work.json", work.clone()), ("recovery/work-broken.json", work[..20].clone())], false, 1)
+            ("text that was put aside later", [("workspace.json", START), ("recovery/work.json", "{}"), ("recovery/work-broken-1800000000000.json", work[..20].clone())], false, 1)
+            ("a folder for the text", [("workspace.json", START), ("recovery/work.json/x", "x")], false, 1)
+        ]
+        for (what, texts, is_dry_run, stays) in cases {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            copies(home, [PASTED])?
+            for (name, text) in texts {
+                std.sys.Fs.make_dir_all(std.path.parent("$home/$name") ?? home)?
+                std.sys.write_text("$home/$name", text)?
+            }
+            clears(home, is_dry_run)
+            std.test.assert_eq(what, left(home)?.len(), stays)
+        }
+    }
+}
+
+test "nothing goes while a byte is damaged in a file that names pictures, for it could be in that very name" {
+    provide { std.sys.Host } {
+        let (start, rest) = (PASTED[..5].clone(), PASTED[6..].clone())
+        let boards: str = START.replace("Garden", "/a/$start#$rest/image.png")
+        for (name, text) in [("workspace.json", boards), ("recovery/work.json", "{\"draft\":\"/a/$start#$rest/image.png\"}")] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            copies(home, [PASTED])?
+            std.sys.Fs.make_dir_all("$home/recovery")?
+            std.sys.write_text("$home/workspace.json", START)?
+            let bytes: Vec<u8> = [if b == '#' { 255u8 } else { b } for b in std.bytes.of_str(text)]
+            let at: str = "$home/$name"
+            files.Folder.open(std.path.parent(at) ?? home)?.save(std.path.file_name(at) ?? name, bytes)?
+            clears(home)
+            std.test.assert_eq(name, left(home)?, [PASTED])
+        }
+    }
+}
+
+test "nothing goes while a file that could name it is only in iCloud, whether its name is there or one for it" {
+    provide { std.sys.Host } {
+        for (name, by_name) in [("workspace.json", true), ("workspace.json", false), ("recovery/work.json", true), ("recovery/work.json", false), ("recovery/work-broken.json", false)] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            copies(home, [PASTED])?
+            std.sys.Fs.make_dir_all("$home/recovery")?
+            for (file, text) in [("workspace.json", START), ("recovery/work.json", "{}")] { std.sys.write_text("$home/$file", text)? }
+            let away: str = "${std.path.parent("$home/$name") ?? ""}/.${std.path.file_name(name) ?? ""}.icloud"
+            if !by_name {
+                if std.sys.Fs.exists("$home/$name")? { std.sys.Fs.remove("$home/$name")? }
+                std.sys.write_text(away, "x")?
+            }
+            let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(by_name)
+            defer Shared.release_mutex<bool>(move is_away)
+            let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+            provide { Plain, files.InCloud("/$name", is_away) } {
+                clear_unsent(home, now, false)
+                std.test.assert_eq("$name, there by its name: $by_name", left(home)?, [PASTED])
+                // Once it is here it names nothing.
+                if by_name { Shared.with_mutex(is_away) { mut a => a = false } } else {
+                    std.sys.Fs.remove(away)?
+                    if name != "recovery/work-broken.json" { std.sys.write_text("$home/$name", if name == "workspace.json" { START } else { "{}" })? }
+                }
+                clear_unsent(home, now, false)
+                std.test.assert_eq("$name is here", left(home)?.len(), 0)
+            }
+        }
+    }
+}
+
+test "nothing goes while the folder of the copies, a copy's own or the one with the drafts is only in iCloud" {
+    provide { std.sys.Host } {
+        for name in ["attachments", "attachments/$PASTED", "recovery", ".recovery.icloud"] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            copies(home, [PASTED])?
+            std.sys.write_text("$home/workspace.json", START)?
+            if name == ".recovery.icloud" { std.sys.write_text("$home/$name", "x")? }
+            let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(true)
+            defer Shared.release_mutex<bool>(move is_away)
+            let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+            provide { Plain, files.InCloud("/$name", is_away) } {
+                clear_unsent(home, now, false)
+                std.test.assert_eq("$name is away", (left(home)?, std.sys.Fs.list("$home/attachments/$PASTED")?.len()), ([PASTED], 2))
+                if name.starts_with(".") { std.sys.Fs.remove("$home/$name")? }
+                Shared.with_mutex(is_away) { mut a => a = false }
+                clear_unsent(home, now, false)
+                std.test.assert_eq("$name is here", left(home)?.len(), 0)
+            }
+        }
+    }
+}
+
+test "a copy that can't be removed stays, and the others go" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        copies(home, [named("0"), named("1"), named("2")])?
+        std.sys.write_text("$home/workspace.json", START)?
+        let held = std.sys.Fs.open("$home/attachments/${named("1")}", .Read)?
+        defer std.sys.Fs.close_quiet(move held)
+        std.os.fchmod(held.borrow().raw_fd(), 0o500)?
+        clears(home)
+        let stays: Vec<str> = left(home)?
+        std.os.fchmod(held.borrow().raw_fd(), 0o700)?
+        assert stays == [named("1")] && std.sys.Fs.read("$home/attachments/${named("1")}/image.png")?.len() == PNG.len()
+        // The next start can.
+        clears(home)
+        assert left(home)?.is_empty()
+    }
+}
+
+/// Something else gets at the mark at `mark` right before clearing has it: the app makes it young again, or the engine takes the copy.
+priv layer JustThen(mark: str, is_taken: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        if from == mark { if is_taken { std.sys.Fs.remove(mark)? } else { std.sys.Fs.set_times(mark, .Now, .Now)? } }
+        std.sys.Fs.rename(from, to)?
+    }
+    ..
+}
+
+test "a copy whose message goes out while it is being cleared stays" {
+    provide { std.sys.Host } {
+        for is_taken in [false, true] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            let own = "$home/attachments/$PASTED"
+            attach(home, PASTED, "plan.pdf")?
+            for file in ["plan.pdf", "unsent"] { aged("$own/$file", 8)? }
+            std.sys.write_text("$home/workspace.json", START)?
+            provide { JustThen("$own/unsent", is_taken) } { clears(home) }
+            assert std.sys.Fs.read_text("$own/plan.pdf")? == "x" && std.sys.Fs.exists("$own/unsent")? == !is_taken && !std.sys.Fs.exists("$own/$CLEARING")?
+        }
+    }
+}
+
+test "an engine that ended while it cleared a file loses none that a draft names, and keeps none for ever" {
+    provide { std.sys.Host, Titles } {
+        // It ended before the file went, before the mark came back because it was young, and after the file went.
+        for (what, days, is_there, is_named, sends, stays) in [
+            ("old", 8i64, true, false, false, false), ("old, in a draft", 8, true, true, false, true), ("young", 0, true, false, true, true)
+            ("young, in a draft", 0, true, true, true, true), ("without its file", 8, false, false, false, false)
+        ] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            let own = "$home/attachments/$PASTED"
+            attach(home, PASTED, "plan.pdf")?
+            for file in ["plan.pdf", "unsent"] { aged("$own/$file", days)? }
+            if !is_there { std.sys.Fs.remove("$own/plan.pdf")? }
+            std.sys.Fs.rename("$own/unsent", "$own/$CLEARING")?
+            std.sys.write_text("$home/workspace.json", START)?
+            if is_named {
+                std.sys.Fs.make_dir_all("$home/recovery")?
+                std.sys.write_text("$home/recovery/work.json", "{\"chats\":\"$PASTED/plan.pdf\"}")?
+            }
+            let now = base.Moment.at(std.sys.Clock.wall())
+            let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: now, zone_minutes: 0 })?
+            // Until the mark has its name again, a message is refused whole.
+            let ask = pasting("a", .User, ["$PASTED/plan.pdf"])
+            if is_there { assert why(try o.act(ask, now)) == "An attached file can't be read. Nothing was sent." && o.boards.value.changes.is_empty() }
+            clears(home)
+            std.test.assert_eq(what, (std.sys.Fs.exists("$own/plan.pdf")?, std.sys.Fs.exists("$own/unsent")?, std.sys.Fs.exists("$own/$CLEARING")?), (stays, stays, false))
+            // The app makes the mark young before it sends.
+            if stays { if !sends { aged("$own/unsent", 0)? }; assert o.act_all([ask], now).after.len() == 1 && !std.sys.Fs.exists("$own/unsent")? }
+        }
+    }
+}
+
+test "an attached file that no message took for a week goes with its folder, and not one that a draft still names" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        // Goes; is named in a draft; was sent; is too young; has a second file; and a name that no copy has.
+        for (digit, file, days) in [("0", "The plan.pdf", 8i64), ("1", "plan.pdf", 8), ("2", "plan.pdf", 8), ("3", "plan.pdf", 6), ("4", "plan.pdf", 8), ("5", ".plan.pdf", 8)] {
+            attach(home, named(digit), file)?
+            aged("$home/attachments/${named(digit)}/$file", days)?
+            aged("$home/attachments/${named(digit)}/unsent", days)?
+        }
+        std.sys.Fs.remove("$home/attachments/${named("2")}/unsent")?
+        std.sys.write_text("$home/attachments/${named("4")}/more.txt", "x")?
+        aged("$home/attachments/${named("4")}/more.txt", 8)?
+        std.sys.write_text("$home/workspace.json", START)?
+        std.sys.Fs.make_dir_all("$home/recovery")?
+        std.sys.write_text("$home/recovery/work.json", "{\"chats\":\"${named("1")}/plan.pdf\"}")?
+        clears(home, true)
+        assert left(home)?.len() == 6
+        clears(home)
+        std.test.assert_eq("what stays", left(home)?, [named("1"), named("2"), named("3"), named("4"), named("5")])
+    }
+}
+
+test "a copy from before this Clawban had the folder stays, a pasted picture and an attached file, and one from since goes" {
+    provide { std.sys.Host, Plain, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        // Nine days ago this Clawban first had the folder. The last one has its file from before that, and its mark from since.
+        for (digit, file, days, marked) in [("0", "plan.pdf", 10i64, 10i64), ("1", "image.png", 10, 10), ("2", "plan.pdf", 8, 8), ("3", "image.png", 8, 8), ("4", "plan.pdf", 10, 8)] {
+            attach(home, named(digit), file)?
+            aged("$home/attachments/${named(digit)}/$file", days)?
+            aged("$home/attachments/${named(digit)}/unsent", marked)?
+        }
+        std.sys.write_text("$home/workspace.json", START)?
+        let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+        clear_unsent(home, now, false, .Some(now.minus(base.Span.days(9))))
+        std.test.assert_eq("what stays", left(home)?, [named("0"), named("1"), named("4")])
+        for (digit, file) in [("0", "plan.pdf"), ("1", "image.png"), ("4", "plan.pdf")] { assert std.sys.Fs.exists("$home/attachments/${named(digit)}/$file")? && std.sys.Fs.exists("$home/attachments/${named(digit)}/unsent")? }
+        // One of which only the name is here, as iCloud leaves it, stays whatever its age.
+        attach(home, named("5"), "image.png")?
+        let there: str = "$home/attachments/${named("5")}"
+        std.sys.Fs.rename("$there/image.png", "$there/.image.png.icloud")?
+        for file in [".image.png.icloud", "unsent"] { aged("$there/$file", 40)? }
+        clear_unsent(home, now, false)
+        assert left(home)? == [named("5")] && std.sys.Fs.exists("$there/.image.png.icloud")?
+    }
+}

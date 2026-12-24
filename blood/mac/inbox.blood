@@ -1,0 +1,104 @@
+/// A board's inbox in the window: a tab of the captain's panel, and the tray between the captain's chat and its box. Both are one
+/// `screens.inbox.Inbox`, and what the user does there goes to the engine once.
+namespace mac
+
+/// That of the box on the message board. The chats count theirs from 1.
+priv const SLOT: u32 = 900_000
+/// The first of those of the pages that were drawn for items, after the Bridge's.
+const INBOX_PAGES: u32 = 1_050_000
+/// What the panel has beside the chat's question and the tray.
+priv const CHROME: f32 = 130.0
+
+pub struct InboxHere {
+    screen: screens.inbox.Inbox
+    /// By the number of a command, the inbox's own number for it.
+    asked: Vec<(u64, u64)> = []
+}
+
+/// `room` is what the panel has its tab and its chat in.
+fn InboxHere.new(room: ui.Id) -> InboxHere { InboxHere { screen: screens.inbox.Inbox.new(room.child("inbox").child("all"), room.child("tray").child("all"), SLOT, INBOX_PAGES) } }
+
+/// Whose chat the tray stands in: the captain's, and nobody else's.
+fn Window.is_with_captain(w: Window) -> bool {
+    let .Some((page, _)) = w.page else { return false }
+    w.panel.tab() is .Chat && page.board.captain is .Some(it) && w.panel.talk() == .Some(it.value.thread_id.clone())
+}
+
+/// The message board alone, as the yard has it, counts too.
+fn Window.has_inbox_tab(w: Window) -> bool { w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Inbox | .Crew }
+
+/// After each message. Once neither is on show, what was typed for a secret is gone.
+fn Window.show_inbox(mut w: Window) { if !w.has_inbox_tab() && !w.is_with_captain() { w.inbox.screen.show(.None) } else { w.inbox.screen.show(w.on) } }
+
+/// The pages it needs beside those of the board.
+fn Window.inbox_reads(w: Window) -> Vec<data.Read> { if w.has_inbox_tab() || w.is_with_captain() { w.inbox.screen.reads() } else { [] } }
+
+/// Takes what the engine read, also while it is hidden: then it is there at once when it shows.
+fn Window.inbox_takes(mut w: Window, it: data.Held) {
+    if it.page is .Missions(page) && it.read is .Missions(board) { w.inbox.screen.take_missions(board, page) } else { w.inbox.screen.take(it.page) }
+}
+
+/// Before the window is drawn: whichever is on show gets the width that it has.
+fn Window.lay_inbox(mut w: Window, t: kit.Theme, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+    let wide = w.panel.room_width()
+    w.inbox.screen.prepare(if w.has_inbox_tab() { wide } else { 0.0 }, if w.is_with_captain() { wide } else { 0.0 }, t, measure, stops)
+}
+
+/// Lets the inbox do something, and passes on what it wants of the keyboard and the clock.
+fn Mac.on_inbox(mut a: Mac, move what: screens.inbox.In, mut cmds: ui.Cmds<Msg>) {
+    kit.give(move what, mut cmds, { move what => Msg.Inbox { what: move what } }) { move what, mut asked => a.window.inbox.screen.on(move what, mut asked) }
+}
+
+/// How a command ended. True when it was the inbox's and the inbox says why.
+fn Window.inbox_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(own) = take_own(mut w.inbox.asked, n) else { return false }
+    w.inbox.screen.went(own, how.plain())
+}
+
+/// Does what the inbox gave out. Whatever the app can't do yet is named.
+fn Window.heed_inbox(mut w: Window) {
+    for out in std.mem.replace(mut w.inbox.screen.outs, []) {
+        match out {
+            .Do { n, command, secret } => {
+                w.act(command.clone(), secret)
+                w.inbox.asked.push((w.count, n))
+            }
+            .Show(.Card(id)) => w.heads(.Some(.Card(id)))
+            .Show(.Chat(id)) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
+            .Show(.App { card, .. }) => w.show_app(card)
+            // An agent named the page, so nothing but a web address counts, not even a place in Clawban.
+            .Show(.Page { url }) => w.open_web(url)
+            .Show(.Link { url }) => { let _ = w.follow(url) }
+            .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
+            .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+            .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
+        }
+    }
+    // Only a press of the user's in a page gives one out, and it is read like every other link.
+    for out in std.mem.replace(mut w.inbox.screen.pages.outs, []) { if out is .Follow { url } { w.press_link(url) } }
+}
+
+/// The web pages beside a board: its canvases, and those that were drawn for the items on show.
+fn Window.pages(w: Window) -> Vec<kit.WebPage> {
+    let out = w.canvases.web()
+    if w.has_inbox_tab() || w.is_with_captain() { out.append_move(w.inbox.screen.pages.web()) }
+    out
+}
+
+fn draw_inbox_tab(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    v.scope("inbox", { move what: screens.inbox.In => Msg.Inbox { what: move what } }) { mut v => screens.inbox.draw(mut v, "all", w.inbox.screen, t) }
+}
+
+/// It takes no more of the window than leaves room for the chat, and for a question in it.
+fn draw_inbox_tray(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if !w.is_with_captain() || !w.inbox.screen.has_tray() { return }
+    let tall = w.missions.screen.room
+    let most = if w.chats.screen.has_box() { tall * 0.45 } else { (tall - CHROME) * 0.3 }
+    v.scope("tray", { move what: screens.inbox.In => Msg.Inbox { what: move what } }) { mut v => screens.inbox.draw_tray(mut v, "all", w.inbox.screen, most, t) }
+}
+
+/// What lies over the window for the tab.
+fn draw_inbox_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if !w.has_inbox_tab() { return }
+    v.scope("inbox-over", { move what: screens.inbox.In => Msg.Inbox { what: move what } }) { mut v => screens.inbox.draw_over(mut v, "over", w.inbox.screen, t) }
+}

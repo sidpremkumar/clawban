@@ -1,0 +1,63 @@
+/// A T3 database of made-up threads in a folder of its own. `fixtures/t3/build-sample-db.sql` makes it, as for the Rust tests; no test opens T3 Code's own.
+namespace t3
+
+/// SQLite as T3 Code has it, which may write. Only tests can.
+shareable extern service Writer {
+    fn open(path: std.ffi.CStr, mut db: u64) -> i32 = "sqlite3_open";
+    fn exec(db: u64, sql: std.ffi.CStr, callback: u64, with: u64, error: u64) -> i32 = "sqlite3_exec";
+    fn close(db: u64) -> i32 = "sqlite3_close";
+}
+
+fn writer(path: str) -> u64 needs { Writer, std.test.Asserts } fails { std.Malformed } {
+    provide { std.mem.Arena } {
+        let db: u64 = 0
+        std.test.assert_eq("opens", Writer.open(std.ffi.CStr.from_str(path)?, mut db), 0)
+        db
+    }
+}
+
+fn write(db: u64, sql: str) needs { Writer, std.test.Asserts } fails { std.Malformed } {
+    provide { std.mem.Arena } { std.test.assert_eq(sql[..std.num.min(sql.len(), 60)], Writer.exec(db, std.ffi.CStr.from_str(sql)?, 0, 0, 0), 0) }
+}
+
+fn write_once(path: str, sql: str) needs { Writer, std.test.Asserts } fails { std.Malformed } {
+    let db = writer(path)?
+    write(db, sql)?
+    let _ = Writer.close(db)
+}
+
+/// The same for a new database in `folder`. Where it is.
+fn made(folder: str, sql: str) -> str needs { Writer, std.test.Asserts } fails { std.Malformed } {
+    write_once("$folder/s.db", sql)?
+    "$folder/s.db"
+}
+
+/// The sample's tables, without its rows unless `full`.
+fn sample(full: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let sql = std.sys.Fs.read_text("../fixtures/t3/build-sample-db.sql")?
+    if full { sql } else { sql.split("-- Rows")[0].clone() }
+}
+
+fn thread(id: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: id.clone() } }
+
+/// When the sample was made up.
+fn now() -> base.Moment { base.Moment.parse("2026-12-07T17:05:00Z") ?? base.Moment { ms: 0 } }
+
+fn look(mut db: Db, ids: Vec<str>) -> Vec<outside.Sight> needs { Sqlite } fails { outside.Failed } {
+    db.look([thread(id) for id in ids], now()) { text => text.replace("hunter2hunter2", "[REDACTED]") }?
+}
+
+/// The one thread, which has to be there.
+fn agent(mut db: Db, id: str) -> data.Agent needs { Sqlite } fails { outside.Failed } {
+    let .Seen(found) = look(mut db, [id.clone()])?[0].clone() else { fail outside.Failed { fault: .NotFound, why: id.clone() } }
+    found
+}
+
+fn title(mut db: Db, id: str) -> Option<str> needs { Sqlite } fails { outside.Failed } { agent(mut db, id)?.thread_title }
+
+/// How it fails when T3's database lacks `what`.
+fn missing(what: str) -> outside.Failed { outside.Failed { fault: .Unreadable, why: "T3's database has changed and is missing $what" } }
+
+fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed {
+    if got is .Err(failed) { failed.clone() } else { outside.Failed { fault: .Refused, why: "It didn't fail." } }
+}

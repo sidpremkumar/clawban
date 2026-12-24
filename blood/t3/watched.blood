@@ -1,0 +1,178 @@
+/// What the engine asks about threads by themselves: what the user typed last, how the latest run stands, and how full a chat is.
+/// A thread that can't be read is `.None` and hides no other.
+namespace t3
+
+/// Each thread with the message the user typed last, if there is one. SQLite takes the other columns from the row with the highest
+/// ordinal. One without words, such as only a picture, counts too. The last column: there is one that doesn't say who wrote it.
+const TYPED: str = "SELECT t.thread_id, i.turn_item_id, json_extract(i.payload_json, '$.text'), MAX(i.ordinal),
+       EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items u WHERE u.thread_id = t.thread_id AND u.type = 'user_message' AND json_extract(u.payload_json, '$.createdBy') IS NULL)
+FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_turn_items i
+  ON i.thread_id = t.thread_id AND i.type = 'user_message' AND json_extract(i.payload_json, '$.createdBy') = 'user'
+WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL GROUP BY t.thread_id"
+
+/// Each thread with its latest run, if it has one, and whether any of its runs goes on.
+const LATEST_RUN: str = "SELECT t.thread_id, r.status, coalesce(r.completed_at, (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)),
+       EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
+FROM orchestration_v2_projection_threads t LEFT JOIN orchestration_v2_projection_runs r
+  ON r.thread_id = t.thread_id AND r.ordinal = (SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id = t.thread_id)
+WHERE t.thread_id IN (SELECT value FROM json_each(?1)) AND t.deleted_at IS NULL"
+
+/// A page of a thread's items, newest first, below the ordinal `?2`.
+const SIZED: str = "SELECT turn_item_id, ordinal, lower(type), lower(trim(status)), updated_at, payload_json FROM orchestration_v2_projection_turn_items
+WHERE thread_id = ?1 AND (?2 = '' OR ordinal < CAST(?2 AS INTEGER)) ORDER BY ordinal DESC LIMIT 200"
+
+/// What has changed since. An item may grow without a new time, so those of that very time come again.
+const RESIZED: str = "SELECT turn_item_id, ordinal, lower(type), lower(trim(status)), updated_at, payload_json FROM orchestration_v2_projection_turn_items
+WHERE thread_id = ?1 AND updated_at >= ?2"
+
+/// How the id of a message begins that answers a question or an approval. T3 writes the colon after the word as `%3A`.
+const ANSWER: str = "turn-item:message:async-answer%3A"
+const FEEDBACK: str = "turn-item:message:approval-feedback%3A"
+
+/// Where an item's text can be.
+const TEXT_KEYS: [str; 8] = ["text", "input", "output", "diffStr", "prompt", "result", "summary", "message"]
+/// Text is about this many bytes per token.
+const BYTES_PER_TOKEN: u64 = 4
+
+/// The bytes of a thread's items since the context last started over, kept so that only what changes is read again.
+struct Measured {
+    /// Where it started over.
+    from: i64 = -1
+    /// The newest time so far. T3's times sort as text.
+    until: str = ""
+    /// The ordinal and the bytes of each item.
+    items: Map<str, (i64, u64)> = Map.new()
+}
+
+/// What the user typed last in each thread, not what Clawban, a coordinator or another thread sent. `.None` for a thread T3 hasn't got
+/// any more, and where nobody can tell who wrote. The text is empty when the message has no words; `Nothing` is only without any message.
+pub fn Db.said(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>, mask: |str| -> str) -> Vec<Option<data.Typed>> needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    let found: Map<str, data.Typed> = Map.new()
+    for row in db.rows(TYPED, [ids_of(threads)]) catch { why => return none_of(threads, why)? } {
+        let text: str = row.text(2) ?? ""
+        if row.text(1) is .Some(id) {
+            let is_answer = id.starts_with(ANSWER) || id.starts_with(FEEDBACK)
+            found.insert(row.text(0) ?? "", data.Typed.Last { said: data.Said { id, text: if text.trim() == "" { "" } else { mask(text) }, is_answer } })
+        }
+            else if !row.flag(4) { found.insert(row.text(0) ?? "", data.Typed.Nothing) }
+    }
+    [found.lookup(t.text) for t in threads]
+}
+
+/// How each thread's latest run stands. `.None` for a thread T3 hasn't got any more, and for a status this version doesn't know.
+pub fn Db.ran(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    let found: Map<str, data.Run> = Map.new()
+    for row in db.rows(LATEST_RUN, [ids_of(threads)]) catch { why => return none_of(threads, why)? } {
+        let word = row.text(1)
+        let status = status_of(word ?? "")
+        if !row.flag(3) && word.is_some() && status == .Unknown { continue }
+        found.insert(row.text(0) ?? "", if row.flag(3) { data.Run.Active } else { data.Run.Over { at: row.time(2), cleanly: status == .Completed } })
+    }
+    [found.lookup(t.text) for t in threads]
+}
+
+/// How full each thread's chat is, guessed from its text. `.None` for one in which nothing happened yet. Only what was measured for
+/// these threads is kept for the next time, so ask for all at once: in parts it is as right, but each chat is read whole again.
+pub fn Db.filled(mut db: Db, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    let out: Vec<Option<data.Filled>> = []
+    for t in threads {
+        out.push(db.measure(t.text) catch { why => if why.fault == .NotReady { fail why } else { .None } })
+    }
+    let asked: std.Set<str> = std.Set.new()
+    for t in threads { let _ = asked.insert(t.text.clone()) }
+    let others = [id.clone() for id in db.measured.keys_view() if !asked.contains(id)]
+    for id in others { let _ = db.measured.remove(id) }
+    out
+}
+
+priv fn ids_of(threads: Vec<base.TextId<base.of.Thread>>) -> str { std.json.encode<Vec<str>>([t.text.clone() for t in threads]) }
+
+/// Only when T3 isn't there does the whole call fail.
+priv fn none_of<T>(threads: Vec<base.TextId<base.of.Thread>>, why: outside.Failed) -> Vec<Option<T>> fails { outside.Failed } {
+    if why.fault == .NotReady { fail why.clone() }
+    [Option<T>.None for t in threads]
+}
+
+priv fn Db.measure(mut db: Db, thread: str) -> Option<data.Filled> needs { Sqlite } fails { outside.Failed } {
+    let ones = db.rows(ONE, [thread.clone()])?
+    if ones.is_empty() { return .None }
+    // Taken out, not copied. When a question fails on the way, the next look reads the chat whole.
+    let known = db.measured.remove(thread) ?? Measured {}
+    if known.until != "" { for row in db.rows(RESIZED, [thread.clone(), known.until.clone()])? { let _ = known.add(row) } } else {
+        // From the newest back to where it started over: what lies before that can be any length.
+        let below = ""
+        loop {
+            let rows = db.rows(SIZED, [thread.clone(), below.clone()])?
+            if rows.is_empty() { break }
+            for row in rows { if known.add(row) { break } } else {
+                below = rows[rows.len() - 1].text(1) ?? ""
+                continue
+            }
+            break
+        }
+    }
+    if known.items.is_empty() { return .None }
+    // What lies before the new start never counts again, so it isn't kept.
+    let from = known.from
+    known.items.retain { _, one => one.0 >= from }
+    let bytes: u64 = 0
+    for id in known.items.keys_view() { bytes += (known.items.lookup(id) ?? (0, 0)).1 }
+    db.measured.insert(thread.clone(), known)
+    let has = model_in(ones[0])
+    .Some(data.Filled { tokens: bytes / BYTES_PER_TOKEN, limit: if has is .Some(set) { limit_of(set.model, set.provider) } else { limit_of("", "") }, exact: false })
+}
+
+/// Counts an item, or counts it anew. True when the context started over there.
+priv fn Measured.add(mut m: Measured, row: Row) -> bool {
+    let at = row.number(1) ?? 0
+    let kind = row.text(2) ?? ""
+    let raw = row.text(5) ?? ""
+    let payload = json.parsed(raw)
+    let compacts = kind is "compaction" | "context_reset" | "session_reset"
+    let starts_over = compacts && went_well(row.text(3) ?? "", payload)
+    let bytes: u64 = 0
+    if !(kind is "checkpoint" | "run_interrupt_request") && compacts == starts_over {
+        for key in TEXT_KEYS { if payload.get_view(key) is .Some(value) { bytes += text_size(value) } }
+        // A shape this version doesn't know counts whole.
+        if bytes == 0 { bytes = raw.len() }
+    }
+    if starts_over { m.from = std.num.max(m.from, at) }
+    if (row.text(4) ?? "") > m.until { m.until = row.text(4) ?? "" }
+    m.items.insert(row.text(0) ?? "", (at, bytes))
+    starts_over
+}
+
+/// A compaction can say that it completed and still carry an error.
+priv fn went_well(status: str, payload: std.json.Value) -> bool {
+    if !(status is "completed" | "succeeded" | "done") { return false }
+    let outcome = std.text.ascii_lower_str(json.text_in(payload, "outcome") ?? "")
+    !(reads_as(payload, "failed", true) || reads_as(payload, "ok", false) || reads_as(payload, "succeeded", false) || payload.get_view("failure").is_some() || payload.get_view("error").is_some()
+        || outcome is "failed" | "error" | "cancelled")
+}
+
+priv fn reads_as(payload: std.json.Value, key: str, wanted: bool) -> bool { if payload.get_view(key) is .Some(said) { said.as_bool() == .Some(wanted) } else { false } }
+
+priv fn text_size(value: std.json.Value) -> u64 {
+    if value.as_str() is .Some(text) { return text.len() }
+    if value.is_array() {
+        let sum: u64 = 0
+        for i in 0..value.len() { if value.at_view(i) is .Some(item) { sum += text_size(item) } }
+        return sum
+    }
+    if !value.is_object() { return 0 }
+    if json.text_in(value, "text") is .Some(text) { return text.len() }
+    if value.get_view("content") is .Some(content) { text_size(content) } else { value.encode().len() }
+}
+
+/// How many tokens a model can hold, by its name and that of who runs it.
+fn limit_of(model: str, provider: str) -> u64 {
+    let name = std.text.ascii_lower_str(model.trim())
+    let who = std.text.ascii_lower_str(provider)
+    if name.contains("[1m]") || name.ends_with("1m") || name.contains("-1m") || name.contains("gemini") { return 1_000_000 }
+    if name.contains("gpt-4o") || name.contains("gpt-4-turbo") { return 128_000 }
+    let is_google = who.contains("gemini") || who.contains("antigravity")
+    if is_google && !name.contains("claude") && (name.contains("neon") || name.contains("pro")) { 1_000_000 } else { 200_000 }
+}

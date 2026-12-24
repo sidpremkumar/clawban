@@ -1,0 +1,127 @@
+/// The watcher and the boards' real rules together: what it says goes onto the card, and its next look is compared with that card.
+namespace monitor
+
+struct Ruled { boards: data.Workspace, told: Vec<str> = [], owed: Vec<(data.MissionNote, str)> = [] }
+
+/// An engine that puts what was noticed through the rules, and keeps what somebody is told of it.
+priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine, data.Boards needs { data.BoardRules, data.MissionRules, std.sys.Clock } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let boards: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
+        let now: data.Now = data.Now { seen: data.Seen { at: moment(), zone_minutes: 0 }, ids: [std.Uuid { hi: 1, lo: i } for i in 0..64] }
+        let is_mission: bool = ask.command is .Noticed(.LookAtMissions { .. } | .NoteTold { .. })
+        let came: data.Outcome = if is_mission { data.MissionRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? } else { data.BoardRules.apply(mut boards, data.Settings {}, ask.command, ask.by, now)? }
+        Shared.with_mutex(there) { mut r =>
+            r.boards = boards.clone()
+            for next in came.next { if next is .Crew(.Tell { text, notes, .. }) { if notes.get_view(0) is .Some(.Mission { note, .. }) { r.owed.push((note, text.clone())) } else { r.told.push(text.clone()) } } }
+        }
+        came.answer
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Refused { why: "It has no such page." } }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
+        .Some(Shared.new(all))
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+test "an agent that failed and failed again between two looks is told of once more, through the watcher and the rules" {
+    let runs: data.Agent = an_agent("t-1", .Running)
+    let seated: data.Workspace = boards([runs.clone()])
+    seated.boards[0].value.captain = a_seat("t-cap")
+    let there: Shared<std.sync.Mutex<Ruled>> = Shared.new_mutex<Ruled>(Ruled { boards: seated })
+    defer Shared.release_mutex<Ruled>(move there)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move known)
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([]), ends_s: 0 })
+    defer Shared.release_mutex<Night>(move night)
+    provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } { provide { Rules(there), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        let w: Watcher = Watcher.new(true, [.T3])
+        let second: i64 = 0
+        for (seen, failures) in [(runs, 0u64), (fails_at(1), 1), (fails_at(1), 1), (fails_at(2), 2), (fails_at(2), 2)] {
+            second += 1000
+            Shared.with_mutex(known) { mut k => k.agents = [seen.clone()] }
+            let before: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
+            let _ = w.round(before, at(second))?
+            let (told, on_card): (u64, Option<json.Kept<data.Agent>>) = Shared.with_mutex(there) { mut r => (r.told.len(), r.boards.cards[0].value.agent.clone()) }
+            std.test.assert_eq("told by $second", told, failures)
+            assert on_card is .Some(agent) && agent.value.status == seen.status && agent.value.failed_at == seen.failed_at
+        }
+    } } }
+}
+
+test "a pull request from before the first start that is found late gets no label, is told to nobody and moves no card, and one from since does" {
+    // Whether the agent is in Rex, when its pull request was opened and merged, and whether anything is said or done about it. In Rex the first
+    // question to GitHub fails, so the pull request is found at a later look. T3 names it after five minutes.
+    for (in_a_pane, opened, merged, is_news) in [(false, 50i64, 0i64, false), (false, 0, 0, false), (true, 0, 0, false), (false, 50, 60, false), (false, 50, 150, true), (true, 50, 0, false), (false, 150, 0, true), (true, 150, 0, true), (true, 50, 60, false), (true, 50, 150, true)] {
+        let who: data.Agent = if in_a_pane { data.Agent { branch: .Some("sow"), ..in_rex(an_agent("r-1", .Running)) } } else { an_agent("t-1", .Completed) }
+        let older: data.Workspace = boards([who.clone()])
+        older.boards[0].value.captain = a_seat("t-cap")
+        older.boards[0].value.pr_labels = ["seeds"]
+        older.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/repo", repo_title: "repo" }))
+        let roles: Vec<data.ColumnRole> = [.InProgress, .Review, .Done]
+        older.boards[0].value.columns = [json.keep(data.Column { id: n<base.of.Column>(i + 1), name: "C$i", role: roles[i] }) for i in 0..3u64]
+        older.before = .Some(json.keep(data.Before { since: at(100), cards: [n<base.of.Card>(1)] }))
+        let there: Shared<std.sync.Mutex<Ruled>> = Shared.new_mutex<Ruled>(Ruled { boards: older.clone() })
+        defer Shared.release_mutex<Ruled>(move there)
+        let page: data.PullPage = a_pull(7, if merged > 0 { .Merged } else { .Open }, .Passing)
+        page.pull.branch = .Some("sow")
+        // Nobody says how old that one is.
+        page.pull.created_at = if opened > 0 { .Some(at(opened)) } else { .None }
+        if merged > 0 { page.pull.merged_at = .Some(at(merged)) }
+        let seen: data.Agent = if in_a_pane { who.clone() } else { with_pull(who, 7, .Open) }
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [who.clone()], pulls: [page], fails: [("github.find", outside.Failed { fault: .Unreachable, why: "No network." })] })
+        defer Shared.release_mutex<outside.Known>(move known)
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([]), ends_s: 0 })
+        defer Shared.release_mutex<Night>(move night)
+        provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } { provide { Rules(there), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+            let (agents, github): (Watcher, Watcher) = (Watcher.new(true, [if in_a_pane { .Rex } else { .T3 }]), Watcher.new(true, [.GitHub]))
+            github.start_from(older)
+            for minute in 0..30i64 {
+                let .Some(now) = data.of_boards({ all => all.clone() })? else { break }
+                let _ = agents.round(now, at(200 + minute * 60))?
+                let .Some(next) = data.of_boards({ all => all.clone() })? else { break }
+                let _ = github.round(next, at(201 + minute * 60))?
+                Shared.with_mutex(known) { mut k =>
+                    k.fails = []
+                    if minute == 5 { k.agents = [seen.clone()] }
+                }
+            }
+            let after: Ruled = Shared.with_mutex(there) { mut r => r.clone() }
+            let labels: u64 = Shared.with_mutex(night) { mut n => n.carried.len() }
+            let card: data.Card = after.boards.cards[0].value.clone()
+            assert card.agent is .Some(agent) && agent.value.pull_requests.len() == 1
+            let is_quiet: bool = after.told.is_empty() && labels == 0 && card.column_id == n<base.of.Column>(1)
+            std.test.assert_eq("pane $in_a_pane opened $opened merged $merged: ${std.text.join(after.told, " | ")}, $labels labels", !is_quiet, is_news)
+        } } }
+    }
+}
+
+layer NoHashes: outside.Hashes { fn sha256(bytes: [u8]) -> Vec<u8> { [] } }
+
+/// A mission on the board, whose second stage builds on the first. That one has pull request #7 up.
+fn building(phase: data.Phase) -> data.Workspace {
+    let w: data.Workspace = boards([with_pull(an_agent("t-1", .Completed), 7, .Open), an_agent("t-2", .Completed)])
+    w.boards[0].value.captain = a_seat("t-cap")
+    w.cards[1].value.agent = .None
+    let stages: Vec<json.Kept<data.Stage>> = [json.keep(data.Stage { brief: "Dig.", card_id: .Some(n<base.of.Card>(i)), deps: .Some(if i == 2 { [n<base.of.Stage>(1)] } else { [] }), id: n<base.of.Stage>(i), title: "S$i" }) for i in [1u64, 2]]
+    w.missions.insert(n<base.of.Board>(1).text(), [json.keep(data.Mission { autonomy: .RunToEnd, goal: "Grow", id: n<base.of.Mission>(1), phase, stages, title: "Grow" })])
+    w
+}
+
+test "a merged pull request of a wave leads to the next step, also when Clawban ends before it was told, and once" {
+    let there: Shared<std.sync.Mutex<Ruled>> = Shared.new_mutex<Ruled>(Ruled { boards: building(.Build) })
+    defer Shared.release_mutex<Ruled>(move there)
+    provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } { provide { Rules(there) } {
+        let (owed, second, first): (Owed, i64, base.Id<base.of.Stage>) = (Owed {}, 0, n<base.of.Stage>(1))
+        // What the watcher sees, whether Clawban began anew, whether what is owed gets through, and what is.
+        for (state, is_new, arrives, wanted) in [(data.PrState.Open, false, true, Option<data.MissionNote>.Some(.Checkpoint(first))), (.Merged, false, false, .Some(.Merged(first))), (.Merged, true, true, .Some(.Merged(first))), (.Merged, false, true, .None), (.Merged, true, true, .None)] {
+            second += 1000
+            if is_new { owed = Owed {} }
+            let _ = tell_engine("", .Agent { card: n<base.of.Card>(1), agent: .Some(with_pull(an_agent("t-1", .Completed), 7, state)), happened: [] })?
+            let _ = owed.round(data.of_boards({ all => all.clone() })? ?? data.Workspace {}, at(second))?
+            let came: Vec<(data.MissionNote, str)> = Shared.with_mutex(there) { mut r => std.mem.take(mut r.owed) }
+            assert came.len() == (if wanted.is_some() { 1 } else { 0 }) && came.all({ one => wanted == Option<data.MissionNote>.Some(one.0) && one.1.contains("S2") })
+            if arrives { for (note, _) in came { let _ = tell_engine("", .NoteTold { mission: n<base.of.Mission>(1), note })? } }
+        }
+    } } }
+}

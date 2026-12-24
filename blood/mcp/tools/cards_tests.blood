@@ -1,0 +1,115 @@
+namespace mcp.tools
+
+fn made(cards: Vec<u64>) -> data.Pretend { data.Pretend { answers: [data.Answer { made: [.Card(n<base.of.Card>(number)) for number in cards], notes: [] }] } }
+fn Did.commands(did: Did) -> Vec<data.Command> { [ask.command.clone() for ask in did.asks] }
+fn in_garden(column: u64) -> base.Id<base.of.Column> { n<base.of.Column>(GARDEN * 100 + column) }
+
+test "cards are added all or none, in one change" {
+    let w: World = world()
+    w.cards[1].notes = "Deep."
+    let args: str = r#"{"board":"garden","cards":[{"title":" Mend the fence ","notes":"Posts and wire","priority":"high"},{"title":"Plant beans","column":"doing","labels":["blocked"],"due_date":"2020-01-02","priority":4}]}"#
+    let did: Did = with_engine(w, a_call("add_cards", args, .Agent, false), made([11, 12]))
+    // Noon where the user is, an hour ahead.
+    let .Some(day) = base.Moment.parse("2020-01-02T11:00:00Z") else { assert false; return }
+    assert did.commands() == [.Card(.Add { board: n<base.of.Board>(GARDEN), cards: [
+        data.CardDraft { title: "Mend the fence", column: .Some(in_garden(0)), local_only: false, edits: [.Notes("Posts and wire"), .Priority(2)] }
+        data.CardDraft { title: "Plant beans", column: .Some(in_garden(1)), local_only: false, edits: [.Priority(4), .Due(.Some(day)), .Labels(["blocked"])] }
+    ] })]
+    assert did.words().starts_with("Added 2 card(s) to \"Garden\". [Open in Clawban](clawban://board/${board_id(GARDEN)})")
+    assert did.words().contains("too thin to hand to an agent: \"Mend the fence\", \"Plant beans\".") && !did.words().contains("Linear as issues")
+    assert did.at("board") == "Garden" && did.at("cards.1.title") == "Plant beans" && did.at("cards.1.notes") == "" && did.at("cards.2") == ""
+    w.boards[0] = linear_board(w)
+    assert with_engine(w, a_call("add_cards", args, .Agent, false), made([11, 12])).words().contains("They will appear in Linear as issues")
+
+    let many: str = std.text.join([r#"{"title":"x"}"# for _ in 0..51], ",")
+    for (cards, why) in [
+        (r#"{"title":"ok"},{"title":"x","priority":"huge"}"#, "Card 2 (\"x\"): Unknown priority \"huge\".")
+        (r#"{"title":"x","priority":5}"#, "Card 1 (\"x\"): Unknown priority \"5\"."), (r#"{"title":"x","priority":true}"#, "Card 1 (\"x\"): clawban_add_cards: `priority` must be")
+        (r#"{"title":"ok"},{"title":" "}"#, "Card 2 has no title."), (r#"{"title":"x","column":"nowhere"}"#, "Card 1 (\"x\"): No column")
+        (r#"{"title":"x","due_date":"2020-02-30"}"#, "Card 1 (\"x\"): due_date \"2020-02-30\" isn't"), ("", "`cards` must be a non-empty array"), (many, "At most 50 cards per call (got 51).")
+    ] { assert does(w, "add_cards", "{\"board\":\"Garden\",\"cards\":[$cards]}").is_no(why) }
+}
+
+test "a whole brief isn't called thin" {
+    let notes: str = "Goal: ${std.text.repeat("all of it ", 30)} Done when: it works"
+    assert !with_engine(world(), a_call("add_cards", "{\"board\":\"Garden\",\"cards\":[{\"title\":\"Whole\",\"notes\":\"$notes\"}]}", .Agent, false), made([11])).words().contains("too thin")
+    assert is_thin("Done when: it works") && is_thin(std.text.repeat("all of it ", 30)) && !is_thin(notes)
+}
+
+test "a card is changed in one step, and only what is new" {
+    let w: World = world()
+    w.cards[0].linear = .Some(json.keep(an_issue("GAR-7")))
+    let card: base.Id<base.of.Card> = n<base.of.Card>(11)
+    let did: Did = does(w, "update_card", r#"{"card":"gar-7","column":"review","priority":1,"title":"Mend the fence","auto_move":false,"labels":[],"due_date":""}"#)
+    assert did.commands() == [.Card(.Together([.Edit { card, edits: [.Priority(1)] }, .SetAutoMove { card, on: false }, .Move { card, column: in_garden(2), before: .None }]))]
+    assert did.words() == "Updated \"Mend the fence\": priority, auto-move off, column → In Review. [Open in Clawban](clawban://card/${card_id(11)})" && did.at("id") == card_id(11)
+    let same: Did = does(w, "update_card", r#"{"card":"gar-7","title":"Mend the fence","column":"to do","auto_move":true}"#)
+    assert same.asks.is_empty() && same.words().starts_with("Nothing changed on \"Mend the fence\".")
+    // The same notes are from now on a tool's words.
+    w.cards[0].notes = "/plan it"
+    let notes: Did = does(w, "update_card", r#"{"card":"gar-7","notes":"/plan it"}"#)
+    assert notes.commands() == [.Card(.Edit { card, edits: [.Notes("/plan it")] })] && notes.words().starts_with("Nothing changed")
+    for wrong in ["true", "5", "\"huge\"", "-1", "1.5"] { assert does(w, "update_card", "{\"card\":\"gar-7\",\"priority\":$wrong}").asks.is_empty() }
+    w.boards[0] = linear_board(w)
+    assert does(w, "update_card", r#"{"card":"gar-7","title":"Paint it"}"#).words().contains("title. Syncing to Linear.")
+}
+
+test "a parent is set by title or kept by name, and cleared" {
+    let w: World = world()
+    let set: fn(World, str) -> Did = { w, to => does(w, "update_card", "{\"card\":\"Plant beans\",\"parent\":\"$to\"}") }
+    let child: base.Id<base.of.Card> = n<base.of.Card>(12)
+    for (to, parent) in [
+        ("mend the fence", Option<str>.Some(card_id(11))), ("abc-9", .Some("ABC-9")), ("https://linear.app/example/issue/abc_d-10/a-title", .Some("ABC_D-10")), ("", .None)
+    ] { assert set(w, to).commands() == [.Card(.SetParent { card: child, parent: parent.clone() })] }
+    // Not one that is on another board.
+    for no in ["Paint the door", card_id(21), "https://example.com/issue/ABC-9", "9-ABC", "ABC-"] { assert set(w, no).why.starts_with("No card") && set(w, no).asks.is_empty() }
+    w.cards[1].parent_card_id = .Some(n<base.of.Card>(11))
+    assert set(w, "mend the fence").words().starts_with("Nothing changed") && set(w, "").words().contains(": parent.")
+}
+
+test "a card the user handles is left alone by everybody, and what the rules refuse is passed on" {
+    let w: World = world()
+    w.cards[0].hands_off = .Some(true)
+    let change: fn(World, data.Caller) -> Did = { w, by => held(w, "update_card", "{\"card\":\"${card_id(11)}\",\"title\":\"Changed\"}", by) }
+    for by in roles(GARDEN) { assert change(w, by).is_no() && change(w, by).why.contains("hands-off: The user handles this card themselves") && change(w, by).why.contains("clawban_update_card is not allowed") }
+    let no: data.Pretend = data.Pretend { refuses: .Some(data.Refused { why: "Not that." }) }
+    assert with_engine(w, a_call("update_card", r#"{"card":"Plant beans","title":"New"}"#, .Agent, false), no).why == "Not that."
+}
+
+test "nobody who is held to a board adds to, changes, labels or deletes another one" {
+    let w: World = world()
+    for by in roles(GARDEN) {
+        for (tool, args) in [
+            ("add_cards", "{\"board\":\"House\",\"cards\":[{\"title\":\"x\"}]}"), ("update_card", "{\"card\":\"${card_id(21)}\",\"title\":\"x\"}"), ("update_card", r#"{"card":"Paint the door","board":"House","title":"x"}"#)
+            ("set_pr_labels", "{\"board\":\"${board_id(HOUSE)}\",\"labels\":[]}"), ("delete_board", r#"{"board":"House","confirm_name":"House"}"#)
+        ] { assert held(w, tool, args, by).is_no() && !held(w, tool, args, by).why.contains("Garden, House") }
+        // Its own it may, and it is asked for in its own name.
+        let own: Did = held(w, "update_card", "{\"card\":\"${card_id(11)}\",\"title\":\"x\"}", by)
+        assert own.asks.len() == 1 && own.asks[0].by == by
+    }
+    // A card's agent changes no other card on its board.
+    assert held(w, "update_card", "{\"card\":\"${card_id(12)}\",\"title\":\"x\"}", roles(GARDEN)[3]).is_no("Access denied: a card agent can only access its own card.")
+}
+
+test "labels for pull requests are set and turned off" {
+    let w: World = world()
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let on: Did = does(w, "set_pr_labels", r#"{"board":"Garden","labels":["agent"," Agent ","maps"]}"#)
+    assert on.words().contains("will be labelled agent, maps.") && on.commands() == [.Board(.Edit { board, edits: [.PrLabels(["agent", "maps"])] })] && on.at("name") == "Garden"
+    let off: Did = does(w, "set_pr_labels", r#"{"board":"Garden","labels":[]}"#)
+    assert off.words().contains("won't be labelled any more") && off.commands() == [.Board(.Edit { board, edits: [.PrLabels([])] })]
+    assert does(w, "set_pr_labels", r#"{"board":"Garden"}"#).why.starts_with("Missing `labels`.")
+}
+
+test "a board is deleted only by its exact name, and the rules' refusal is passed on" {
+    let w: World = world()
+    let delete: fn(World, str) -> Did = { w, name => does(w, "delete_board", "{\"board\":\"Garden\",\"confirm_name\":\"$name\"}") }
+    assert delete(w, "garden").why.contains("must be exactly \"Garden\"")
+    let done: Did = delete(w, " Garden ")
+    assert done.words() == "Deleted board \"Garden\" and its 2 card(s)." && done.commands() == [.Board(.Delete { board: n<base.of.Board>(GARDEN) })]
+    // Whether an agent is still at work there, and whose board it is, the rules say.
+    let why: str = "An agent is still at work on a card of that board. Stop it before you delete the board."
+    let call: Call = a_call("delete_board", r#"{"board":"Garden","confirm_name":"Garden"}"#, .Agent, false)
+    let kept: Did = with_engine(w, call, data.Pretend { refuses: .Some(data.Refused { why: why.clone(), quoted: "Mend the fence" }) })
+    assert kept.said.is_none() && kept.why == why
+}

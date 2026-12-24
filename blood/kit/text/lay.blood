@@ -1,0 +1,313 @@
+/// Words broken into lines, for text that can be selected. A whole message is one piece of text here: `Laid.text` holds
+/// what copying gives, and every line and piece on screen says which bytes of it are drawn there and where.
+///
+/// Measuring needs the window's fonts, which this package can't reach, so the caller hands in `measure`.
+namespace kit.text
+
+/// The slanted faces, which Blood doesn't have. A window gives them their fonts when it opens, see `slanted`.
+pub const FACE_ITALIC: u8 = ui.FACE_USER
+pub const FACE_ITALIC_BOLD: u8 = ui.FACE_USER + 1
+
+/// What to call `ui.Window.font` with: face and font. The system's own slanted font would fit better, but Blood takes the
+/// first weight in a font's file, which is its thinnest, and macOS doesn't give that font out by name.
+pub fn slanted() -> [(u8, str); 2] { [(FACE_ITALIC, "HelveticaNeue-Italic"), (FACE_ITALIC_BOLD, "HelveticaNeue-MediumItalic")] }
+
+/// What the text of a block is for. Its size and weight are in `ROWS`.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Rank { Body, H1, H2, H3, H4, Code, Head, Cell }
+
+@derive(Copy)
+priv struct Row { points: f32, strong: bool, leading: f32 }
+
+/// One row for each rank, in order: points on a Mac, whether all of it is semibold, and room between lines on top of the font's.
+priv const ROWS: [Row; 8] = [
+    Row { points: 13.5, strong: false, leading: 3.0 },
+    Row { points: 17.0, strong: true, leading: 2.0 },
+    Row { points: 15.5, strong: true, leading: 2.0 },
+    Row { points: 14.5, strong: true, leading: 2.0 },
+    Row { points: 13.5, strong: true, leading: 2.0 },
+    Row { points: 12.0, strong: false, leading: 2.0 },
+    Row { points: 12.5, strong: true, leading: 1.0 },
+    Row { points: 12.5, strong: false, leading: 1.0 },
+]
+
+/// How a stretch of words differs from the rest of its block.
+@derive(Copy, Eq, Show)
+pub struct Marks {
+    pub bold: bool = false
+    pub italic: bool = false
+    pub code: bool = false
+    pub strike: bool = false
+    pub emoji: bool = false
+    /// Which link it belongs to, counted from 1.
+    pub link: u32 = 0
+}
+
+@derive(Eq, Show)
+pub struct Span { pub text: str, pub marks: Marks = Marks {} }
+
+/// The table of styles: the font of some words.
+pub fn font(rank: Rank, marks: Marks, zoom: f32) -> ui.Font {
+    let row: Row = ROWS[std.arena.Ordinal.index(rank)]
+    let strong = row.strong || marks.bold
+    if marks.code || rank is .Code {
+        return ui.Font.sized(row.points * zoom * (if marks.code { 0.9 } else { 1.0 }), ui.FACE_MONO)
+    }
+    let face = if marks.italic { if strong { FACE_ITALIC_BOLD } else { FACE_ITALIC } } else {
+        if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    }
+    ui.Font.sized(row.points * zoom, face)
+}
+
+pub fn line_height(rank: Rank, zoom: f32) -> f32 {
+    let row: Row = ROWS[std.arena.Ordinal.index(rank)]
+    (row.points * zoom * 1.19).ceil() + row.leading
+}
+
+/// Bytes of `Laid.text` drawn in one look, and where, counted from the line's left end.
+@derive(Copy, Eq, Show)
+pub struct Piece { pub from: u32, pub to: u32, pub x: f32, pub w: f32, pub marks: Marks }
+
+/// A line on screen. Its pieces are `Laid.pieces[first..last]`, from left to right.
+@derive(Copy, Eq, Show)
+pub struct Line {
+    pub from: u32
+    pub to: u32
+    pub x: f32
+    pub y: f32
+    pub h: f32
+    pub first: u32
+    pub last: u32
+    pub rank: Rank
+    pub tone: kit.Tone
+    /// Which of `Laid.panes` it is in, counted from 1.
+    pub pane: u32
+}
+
+/// A plain box behind the text: a card, a quote's bar, a line of a table.
+@derive(Copy, Eq)
+pub struct Shape { pub at: ui.Rect, pub fill: Option<kit.Tone> = .None, pub border: Option<kit.Tone> = .None, pub radius: f32 = 0.0, pub pane: u32 = 0 }
+
+/// A part that scrolls sideways when what is in it is wider: a code block or a table.
+@derive(Eq)
+pub struct Pane {
+    pub at: ui.Rect
+    /// How wide what is in it is, and how far it is scrolled.
+    pub wide: f32
+    pub shift: f32 = 0.0
+    /// The code a button copies, as bytes of `Laid.text`, and its language.
+    pub code: Option<Reach> = .None
+    pub language: str = ""
+}
+
+pub struct Laid {
+    pub text: str = ""
+    pub lines: Vec<Line> = []
+    pub pieces: Vec<Piece> = []
+    pub shapes: Vec<Shape> = []
+    pub panes: Vec<Pane> = []
+    /// The address of each link; `Marks.link` counts from 1.
+    pub links: Vec<str> = []
+    pub h: f32 = 0.0
+}
+
+/// How far what is in `pane` is scrolled to the left.
+pub fn Laid.shift(l: Laid, pane: u32) -> f32 { if pane == 0 { 0.0 } else { l.panes[pane.to_u64() - 1].shift } }
+
+/// Where a block of text goes, and how it looks.
+@derive(Copy)
+pub struct Spot {
+    pub rank: Rank = .Body
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub width: f32
+    pub tone: kit.Tone = .Text
+    pub align: Align = .Leading
+    pub pane: u32 = 0
+}
+
+pub fn is_emoji(c: u32) -> bool {
+    (c >= 0x1f000 && c <= 0x1faff) || (c >= 0x2600 && c <= 0x27bf) || c == 0xfe0f || c == 0x200d
+}
+
+/// Puts each emoji in a span of its own, because Blood 0.0.19 draws them in colour only as an icon. One made of several,
+/// such as a family, stays whole.
+pub fn part_emoji(spans: [Span]) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for span in spans {
+        if span.marks.code { out.push(span.clone()); continue }
+        let from: u64 = 0
+        let at: u64 = 0
+        while at < span.text.len() {
+            let next = std.text.next_grapheme(span.text, at)
+            let first = std.text.decode_char(span.text, at).c
+            let last = span.text[at..next].ends_with("\u{fe0f}")
+            if is_emoji(first) || last {
+                if at > from { out.push(Span { text: span.text[from..at].clone(), marks: span.marks }) }
+                out.push(Span { text: span.text[at..next].clone(), marks: Marks { emoji: true, ..span.marks } })
+                from = next
+            }
+            at = next
+        }
+        if from < at { out.push(Span { text: span.text[from..at].clone(), marks: span.marks }) }
+    }
+    out
+}
+
+/// Widths measured beforehand, by span and word: Blood's layout_rich may only ask something that touches nothing outside.
+priv struct Widths { words: Vec<Map<str, i64>> }
+
+/// Calls `each` with every word and every stretch of space in `text`, the pieces layout_rich puts lines together from.
+priv fn each_word(text: view str, each: |view str|) {
+    let from: u64 = 0
+    let at: u64 = 0
+    let was = false
+    while at < text.len() {
+        let c = std.text.decode_char(text, at)
+        let space = std.text.is_whitespace(std.text.Char(c.c))
+        if at > from && space != was {
+            each(text[from..at])
+            from = at
+        }
+        was = space
+        at += c.len
+    }
+    if at > from { each(text[from..at]) }
+}
+
+/// Hebrew, Arabic and the other scripts that run from right to left.
+priv fn is_rtl(c: u32) -> bool { (c >= 0x590 && c < 0x900) || (c >= 0xfb1d && c < 0xfe00) || (c >= 0xfe70 && c < 0xff00) || (c >= 0x10800 && c < 0x11000) || (c >= 0x1e800 && c < 0x1f000) }
+
+/// Whether something in it runs from right to left.
+pub fn runs_backwards(word: view str) -> bool {
+    let at = word.skip_bytes(0, { b => b < 0x80 })
+    while at < word.len() {
+        let c = std.text.decode_char(word, at)
+        if is_rtl(c.c) { return true }
+        at += c.len
+    }
+    false
+}
+
+/// Calls `each` with the stretches a word that runs backwards is taken apart into: letters, digits, and every other sign alone.
+priv fn each_part(word: view str, each: |view str|) {
+    let from: u64 = 0
+    let at: u64 = 0
+    let was: u8 = 0
+    while at < word.len() {
+        let c = std.text.decode_char(word, at)
+        let kind: u8 = if c.c >= 0x80 { 1 } else { if std.text.is_ascii_digit(c.c.to_u8()) { 2 } else { if std.text.is_ascii_alnum(c.c.to_u8()) { 3 } else { 4 } } }
+        if at > from && (kind != was || kind == 4) {
+            each(word[from..at])
+            from = at
+        }
+        was = kind
+        at += c.len
+    }
+    if at > from { each(word[from..at]) }
+}
+
+impl ui.tokens.RichMeasurer for Widths {
+    fn measure_text(m: Widths, text: view str, style: ui.tokens.TextStyle) -> i64 {
+        let sum: i64 = 0
+        let known = m.words[style.weight.to_u64()]
+        each_word(text, { word =>
+            if known.get_cloned(word) is .Some(w) { sum += w } else {
+                // Part of a word too wide for a line: letter by letter.
+                for c in word.chars() { sum += known.get_cloned(std.text.from_scalar(c)) ?? 0 }
+            }
+        })
+        sum
+    }
+    // A block has one line height, so only the widths matter.
+    fn metrics(_m: Widths, _style: ui.tokens.TextStyle) -> ui.tokens.RichFontMetrics { ui.tokens.RichFontMetrics { ascent: 64 } }
+}
+
+/// Sixty-fourths of a point, rounded up, so that nothing is drawn in less room than it needs.
+priv fn units(w: f32) -> i64 { (w * 64.0).ceil().to_i64() }
+
+priv fn points(n: i64) -> f32 { n.to_f32() / 64.0 }
+
+/// Adds a block of text at `spot`. Between two blocks the text gets `gap`, which is what copying puts there.
+pub fn Laid.add(mut l: Laid, spans: [Span], spot: Spot, zoom: f32, gap: str, measure: |str, ui.Font| -> f32) {
+    let (rank, width) = (spot.rank, spot.width)
+    if l.text.len() > 0 { l.text.push(gap) }
+    let doc = ui.tokens.RichDoc.new()
+    let widths = Widths { words: [] }
+    let starts: Vec<u64> = []
+    let start = l.text.len()
+    let backwards = spans.any({ s => runs_backwards(s.text) })
+    for i in 0..spans.len() {
+        let span = spans[i]
+        let f = font(rank, span.marks, zoom)
+        starts.push(l.text.len())
+        l.text.push(span.text)
+        // The weight says which span's widths to look in; nothing else reads it.
+        let _ = doc.push_style(ui.tokens.TextStyle {
+            weight: i.to_u16(), direction: .Auto, wrap: if rank is .Code { .NoWrap } else { .Words }
+        })
+        let words: Map<str, i64> = Map.new()
+        if span.marks.emoji {
+            let _ = doc.push_atom(ui.tokens.InlineAtom { width: units(measure(span.text, f)), style_ix: i.to_u16() })
+        } else {
+            each_word(span.text, { word =>
+                if !words.contains(word) {
+                    let w = units(measure(word.to_owned(), f))
+                    let _ = words.insert(word.to_owned(), w)
+                    // layout_rich takes these apart: a word too wide for a line, and at commas and digits all words of a block that runs backwards.
+                    if backwards || w > units(width) && !(rank is .Code) {
+                        for c in word.chars() {
+                            let one = std.text.from_scalar(c)
+                            if !words.contains(one) {
+                                let part = units(measure(one, f))
+                                let _ = words.insert(move one, part)
+                            }
+                        }
+                    }
+                    if backwards {
+                        each_part(word, { part =>
+                            if !words.contains(part) {
+                                let part_w = units(measure(part.to_owned(), f))
+                                let _ = words.insert(part.to_owned(), part_w)
+                            }
+                        })
+                    }
+                }
+            })
+            let _ = doc.push_text(span.text, i.to_u16())
+        }
+        widths.words.push(move words)
+    }
+    let h = line_height(rank, zoom)
+    let out = ui.tokens.RichLayout.new()
+    let top = spot.y
+    let from = start
+    if ui.tokens.layout_rich(doc, units(width), widths, mut out) is .Err(_) { return }
+    // Where each item's text begins in the document, which leaves the emoji out.
+    let shift: Vec<i64> = []
+    let left_out: i64 = 0
+    for i in 0..spans.len() {
+        shift.push(start.to_i64() + left_out)
+        if spans[i].marks.emoji { left_out += spans[i].text.len().to_i64() }
+    }
+    for i in 0..out.lines.len() {
+        let row = out.lines[i]
+        let first = l.pieces.len()
+        let to = from
+        for r in out.runs[row.run_start.to_u64()..(row.run_start + row.run_len).to_u64()] {
+            let n = r.item_ix.to_u64()
+            let a = if r.is_atom { starts[n] } else { (r.byte_start.to_i64() + shift[n]).to_u64() }
+            let b = if r.is_atom { a + spans[n].text.len() } else { a + r.byte_len.to_u64() }
+            l.pieces.push(Piece { from: a.to_u32(), to: b.to_u32(), x: points(r.x), w: points(r.width), marks: spans[n].marks })
+            to = std.num.max(to, b)
+        }
+        // The space a line was broken at is drawn nowhere, but it belongs to that line, so copying keeps it.
+        while to < l.text.len() && (l.text.byte(to) == 32 || l.text.byte(to) == 9) { to += 1 }
+        let used: f32 = if l.pieces.len() > first { l.pieces[l.pieces.len() - 1].x + l.pieces[l.pieces.len() - 1].w } else { 0.0 }
+        let x = spot.x + (match spot.align { .Leading => 0.0, .Center => (width - used) / 2.0, .Trailing => width - used })
+        l.lines.push(Line { from: from.to_u32(), to: to.to_u32(), x, y: top, h, first: first.to_u32(), last: l.pieces.len().to_u32(), rank, tone: spot.tone, pane: spot.pane })
+        from = if to < l.text.len() && l.text.byte(to) == 10 { to + 1 } else { to }
+        top += h
+    }
+    l.h = std.num.max(l.h, top)
+}

@@ -1,0 +1,167 @@
+/// Draws laid out text.
+namespace kit.text
+
+/// What someone did to a message other than selecting in it.
+@derive(Copy, Eq, Show)
+pub enum Act {
+    CopyCode { pane: u32 }
+    /// A link was opened with the keyboard or a screen reader; `Laid.links` has its address at `link - 1`. For the pointer
+    /// there is `Laid.link_under`, because a drag may start on a link.
+    Open { link: u32 }
+}
+
+/// How a message looks besides what it says.
+@derive(Copy)
+pub struct Paint {
+    pub bands: [Band]
+    /// What is in view, from the message's top.
+    pub top: f32
+    pub bottom: f32
+    /// The pane whose code was just copied, so its button says so; 0 is none.
+    pub copied: u32 = 0
+    /// Whether the keyboard is on the text, from the `Focus` and `Blur` that `hear` gets. Only then does this one stop hold all of the
+    /// words: a screen reader that goes there by Tab hears them, and one that reads on its own doesn't hear each message twice.
+    pub focused: bool = false
+}
+
+priv fn Paint.hides(p: Paint, y: f32, h: f32) -> bool { y > p.bottom || y + h < p.top }
+
+priv fn pt(n: f32) -> ui.Sizing { .Fixed { pt: n } }
+
+priv fn at(x: f32, y: f32) -> ui.Insets { ui.Insets { left: x, top: y } }
+
+/// The part of `l` that is in view. Its box is as high as all of the text. `hear` gets what the pointer and the keyboard do on
+/// the text, for `Selection`; places count from the text's top left.
+pub fn Laid.draw<Msg>(l: Laid, paint: Paint, t: kit.Theme, width: f32, mut v: ui.View<Msg>, act: |Act| -> Msg, hear: |move ui.InputEvent| -> ui.Reply<Msg>) {
+    v.stack("text", ui.Box { w: pt(width), h: pt(l.h) }) { mut v =>
+        l.draw_voice(paint, mut v, act)
+        v.stack("ink", ui.Box { w: pt(width), h: pt(l.h) }) { mut v =>
+            v.decorative()
+            l.draw_in(0, 0.0, 0.0, paint, t, mut v)
+            for i in 0..l.panes.len() {
+                let p = l.panes[i].at
+                if paint.hides(p.y, p.h) { continue }
+                let clip = v.style(ui.Style { clip_children: true, radius: kit.RADIUS_MD })
+                v.col_at("pane", i, ui.Box { pad: at(p.x, p.y) }) { mut v =>
+                    v.stack("inside", ui.Box { w: pt(p.w), h: pt(p.h), style: clip }) { mut v => l.draw_in(i.to_u32() + 1, p.x + l.panes[i].shift, p.y, paint, t, mut v) }
+                }
+            }
+        }
+        // Over the links, which are there for the keyboard, and under the buttons.
+        v.text_box("paper", "", pt(width), pt(l.h), v.style(ui.Style { skip_text_measure: true }))
+        v.on_input(hear)
+        if paint.focused { v.describe(ui.READ_ONLY, l.text) } else { v.decorative() }
+        for i in 0..l.panes.len() {
+            let p = l.panes[i].at
+            if l.panes[i].code is .None || paint.hides(p.y, p.h) { continue }
+            v.col_at("head", i, ui.Box { w: pt(p.x + p.w), pad: at(p.x, p.y) }) { mut v => draw_code_head(l.panes[i], i.to_u32() + 1, paint.copied == i.to_u32() + 1, t, mut v, act) }
+        }
+    }
+}
+
+/// What a screen reader reads: a node for each paragraph rather than for each piece of a line, and one for each link, which
+/// Tab reaches too. Nothing of it is drawn.
+priv fn Laid.draw_voice<Msg>(l: Laid, paint: Paint, mut v: ui.View<Msg>, act: |Act| -> Msg) {
+    let i: u64 = 0
+    while i < l.lines.len() {
+        let first = l.lines[i]
+        let box = ui.Rect.new(first.x, first.y, 0.0, first.h)
+        let end = i
+        while end < l.lines.len() && (end == i || l.text.byte(l.lines[end].from.to_u64() - 1) != 10) {
+            let n = l.lines[end]
+            if n.last > n.first {
+                let p = l.pieces[n.last.to_u64() - 1]
+                let left = std.num.min(box.x, n.x)
+                box = ui.Rect.new(left, box.y, std.num.max(box.x + box.w, n.x + p.x + p.w) - left, n.y + n.h - box.y)
+            }
+            end += 1
+        }
+        if !paint.hides(box.y, box.h) && box.w > 0.0 {
+            v.col_at("paragraph", i, ui.Box { pad: at(box.x - l.shift(first.pane), box.y) }) { mut v =>
+                v.text_box("words", "", pt(box.w), pt(box.h), v.style(ui.Style { skip_text_measure: true }))
+                v.describe(ui.READ_ONLY, l.text[first.from.to_u64()..l.lines[end - 1].to.to_u64()].trim())
+            }
+            for n in l.lines[i..end] { l.draw_link_voices(n, mut v, act) }
+        }
+        i = end
+    }
+}
+
+priv fn Laid.draw_link_voices<Msg>(l: Laid, line: Line, mut v: ui.View<Msg>, act: |Act| -> Msg) {
+    for j in line.first.to_u64()..line.last.to_u64() {
+        let p = l.pieces[j]
+        // One for each link, however many pieces and lines it takes.
+        if p.marks.link == 0 || (j > 0 && l.pieces[j - 1].marks.link == p.marks.link) { continue }
+        v.col_at("link", j, ui.Box { pad: at(line.x + p.x - l.shift(line.pane), line.y) }) { mut v =>
+            v.rect("open", ui.Box { w: pt(p.w), h: pt(line.h) })
+            v.on_click(act(.Open { link: p.marks.link }))
+            v.describe(0, l.link_words(p.marks.link))
+        }
+    }
+}
+
+/// The language and the Copy button of a code block.
+priv fn draw_code_head<Msg>(p: Pane, pane: u32, copied: bool, t: kit.Theme, mut v: ui.View<Msg>, act: |Act| -> Msg) {
+    v.stack("bar", ui.Box { w: pt(p.at.w) }) { mut v =>
+        if !p.language.is_empty() {
+            let faint = v.style(ui.Style { font: t.font(.Mono), color: .Some(t.color(.TextFaint)) })
+            v.col("language", ui.Box { pad: at(CODE_LEFT, 6.0) }) { mut v => v.text("name", p.language, faint) }
+        }
+        let button = v.style(ui.Style {
+            font: t.font(.Meta), color: .Some(t.color(if copied { .Green } else { .Text })), bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover))
+            border: .Some(t.color(.CardBorder)), border_w: 1.0, radius: kit.RADIUS_SM, pad: ui.Insets.xy(8.0, 3.0)
+        })
+        v.row("head", ui.Box { justify: .End, pad: ui.Insets { top: 5.0, right: 5.0 } }) { mut v =>
+            v.button_styled("copy", if copied { "Copied" } else { "Copy" }, button, act(.CopyCode { pane }))
+        }
+    }
+}
+
+priv const CODE_LEFT: f32 = 10.0
+
+/// The shapes, bands and lines of one pane (0 is what is in none), counted from `left` and `up`.
+priv fn Laid.draw_in<Msg>(l: Laid, pane: u32, left: f32, up: f32, paint: Paint, t: kit.Theme, mut v: ui.View<Msg>) {
+    for i in 0..l.shapes.len() {
+        let s = l.shapes[i]
+        if s.pane != pane || paint.hides(s.at.y, s.at.h) { continue }
+        let style = v.style(ui.Style {
+            bg: if s.fill is .Some(tone) { .Some(t.color(tone)) } else { .None }, border: if s.border is .Some(tone) { .Some(t.color(tone)) } else { .None }
+            border_w: if s.border is .Some(_) { 1.0 } else { 0.0 }, radius: s.radius
+        })
+        box_at(mut v, "shape", i, ui.Rect.new(s.at.x - left, s.at.y - up, s.at.w, s.at.h), style)
+    }
+    if paint.bands.len() > 0 {
+        let fill = v.style(ui.Style { bg: .Some(t.color(.SelectionFill)) })
+        for i in 0..paint.bands.len() {
+            let b = paint.bands[i]
+            if b.pane == pane && !paint.hides(b.at.y, b.at.h) { box_at(mut v, "band", i, ui.Rect.new(b.at.x - left, b.at.y - up, b.at.w, b.at.h), fill) }
+        }
+    }
+    for line in l.lines {
+        if line.pane == pane && !paint.hides(line.y, line.h) { l.draw_line(line, line.x - left, line.y - up, t, mut v) }
+    }
+}
+
+priv fn box_at<Msg>(mut v: ui.View<Msg>, key: str, i: u64, r: ui.Rect, style: ui.StyleId) {
+    v.col_at(key, i, ui.Box { pad: at(r.x, r.y) }) { mut v => v.rect("fill", ui.Box { w: pt(r.w), h: pt(r.h), style }) }
+}
+
+priv fn Laid.draw_line<Msg>(l: Laid, line: Line, x: f32, y: f32, t: kit.Theme, mut v: ui.View<Msg>) {
+    for j in line.first.to_u64()..line.last.to_u64() {
+        let p = l.pieces[j]
+        let text: view str = l.text[p.from.to_u64()..p.to.to_u64()]
+        let f = font(line.rank, p.marks, t.zoom.factor())
+        if p.marks.code { box_at(mut v, "code", j, ui.Rect.new(x + p.x - 1.0, y + 1.0, p.w + 2.0, line.h - 3.0), v.style(ui.Style { bg: .Some(t.color(.Hairline)), radius: 2.0 })) }
+        v.col_at("piece", j, ui.Box { h: pt(y + line.h), pad: at(x + p.x, y) }) { mut v =>
+            if p.marks.emoji {
+                v.icon("emoji", text, ui.Size { w: p.w, h: line.h }, ui.IconSpec { kind: ui.IconKind.Emoji, pt_size: f.effective_pt() })
+            } else {
+                let tone: kit.Tone = if p.marks.link > 0 { .Accent } else { if p.marks.code { .CodeForeground } else { line.tone } }
+                // Half a point more than was measured, so that rounding never breaks the line again. It was measured already.
+                let style = v.style(ui.Style { font: f, color: .Some(t.color(tone)), skip_text_measure: true })
+                v.text_box("text", text, pt(p.w + 0.5), pt(line.h), style)
+            }
+        }
+        if p.marks.strike { box_at(mut v, "strike", j, ui.Rect.new(x + p.x, y + line.h * 0.52, p.w, 1.0), v.style(ui.Style { bg: .Some(t.color(line.tone)) })) }
+    }
+}

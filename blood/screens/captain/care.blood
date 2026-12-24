@@ -1,0 +1,173 @@
+/// Draws what is said of the seats: the slim line under the bar with its two warnings, the panels under those, and the strip that
+/// says that a thread is gone or that something didn't work.
+namespace screens.captain
+
+/// The most lines the list of what got stuck has.
+priv const LINES: u64 = 6
+
+/// The line and what is under it are there for more than a captain who is alone and well.
+fn Panel.has_line(s: Panel, k: Known) -> bool { k.agent.is_none() && k.captain.is_some() && (k.minion.is_some() || s.stuck_lines().len() > 0 || s.warned().is_some()) }
+
+fn Panel.line_id(s: Panel) -> ui.Id { s.own_id().child("crew") }
+/// In the yard the two warnings are in the bar itself.
+fn Panel.under_id(s: Panel, what: Under) -> ui.Id { (if s.in_yard() { s.own_id().child("bar") } else { s.line_id() }).child(match what { .Stuck => "stuck", .Full => "full" }) }
+fn Panel.options_id(s: Panel) -> ui.Id { s.own_id().child("bar").child("options") }
+fn Panel.switch_id(s: Panel) -> ui.Id { if s.known is .Some(k) && k.agent.is_some() { s.own_id().child("bar").child("switch") } else { s.line_id().child("switch") } }
+
+fn Panel.pulls_id(s: Panel) -> ui.Id { s.own_id().child("bar").child("pulls") }
+
+fn draw_line(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
+    let .Some(captain) = k.captain else { return }
+    let (stuck, full, chats) = (s.stuck_lines(), s.warned(), s.chats().len() > 0)
+    let warns = stuck.len() > 0 || full.is_some()
+    let count = "${stuck.len()}"
+    // The names go where there is no room for them: the dots say them too.
+    let font = t.font(.Meta)
+    let need = 2.0 * kit.SPACE_LG + v.measure_text("CaptainMinion", font) + t.scaled(28.0) + (if chats { t.icon_button() } else { 0.0 }) + 4.0 * kit.SPACE_MD
+    if stuck.len() > 0 { need += v.measure_text(count, font) + t.scaled(42.0) }
+    if full is .Some(f) { need += v.measure_text(percent(f), font) + t.scaled(42.0) }
+    let named = need <= s.room_width()
+    let look = v.style(ui.Style { bg: .Some(t.color(.Toolbar)) })
+    v.row("crew", ui.Box { w: .Fill, h: kit.pt(t.scaled(if warns || chats { 30.0 } else { LINE })), gap: kit.SPACE_MD, align: .Center, pad: ui.Insets.xy(kit.SPACE_LG, 0.0), style: look }) { mut v =>
+        draw_state(mut v, "captain", "Captain", captain.is, named, t)
+        if chats { kit.icon_button(mut v, "switch", "Switch to the captain or an agent's chat", "chevron.down", kit.ButtonLook {}, t, .Menu { which: .Chats }) }
+        if k.minion is .Some(minion) { draw_state(mut v, "minion", "Minion", minion.is, named, t) }
+        v.space()
+        draw_stuck_button(mut v, stuck, t)
+        draw_full_button(mut v, s, t)
+    }
+    kit.rule(mut v, "below", t)
+}
+
+/// How much got stuck, which opens the list of it.
+fn draw_stuck_button(mut v: ui.View<In>, stuck: [StuckLine], t: kit.Theme) {
+    if stuck.len() == 0 { return }
+    let letters = stuck.any({ one => one.is_letter })
+    let tip = "What this board's captain, minion and mates still have to get"
+    kit.button(mut v, "stuck", "${stuck.len()}", kit.ButtonLook { icon: "exclamationmark.triangle.fill", tint: .Some(t.shade(if letters { .Red } else { .Amber })), tip }, t, .Open { what: .Stuck })
+}
+
+/// How full the chat on show is, once that is worth a warning.
+fn draw_full_button(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
+    let .Some(f) = s.warned() else { return }
+    let who = if s.on_seat() is .Some((seat, _)) { seat.name() } else { "" }
+    kit.button(mut v, "full", percent(f), kit.ButtonLook { icon: "gauge.with.dots.needle.67percent", tint: .Some(t.shade(if is_nearly_full(f) { .Red } else { .Amber })), tip: "How full the $who's chat is" }, t, .Open { what: .Full })
+}
+
+/// Under the bar: nobody answers in this chat any more, and what didn't work.
+fn draw_strips(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
+    if s.row_on_show(k) is .Some(row) && k.agent is .Some((_, who)) { draw_agent_strips(mut v, s, k, row, who, t) }
+    if s.on_seat() is .Some((seat, who)) && s.cant_go_on(who) {
+        let (name, busy) = (seat.name(), s.is_changing(k, seat))
+        v.col("gone", strip()) { mut v =>
+            words(mut v, "why", "${who.lost_words("The $name")} A new $name starts without its notes, and what you wrote here goes along to it.", t, .RedText)
+            kit.button(mut v, "new", if busy { "Starting…" } else { "Start a new $name" }, kit.ButtonLook { kind: .Primary, busy }, t, .Run { wish: .ReplaceLost, seat, turn: s.turn })
+        }
+        kit.rule(mut v, "after-gone", t)
+    }
+    if s.on_seat() is .Some((seat, who)) { draw_elsewhere(mut v, s, who, .OpenChat { seat }, t) }
+    if s.trouble is .Some(why) && why.board == k.id {
+        v.col("wrong", strip()) { mut v =>
+            draw_trouble(mut v, why, t)
+            kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { kind: .Bare }, t, .Dismiss)
+        }
+        kit.rule(mut v, "after-wrong", t)
+    }
+}
+
+priv fn Panel.cant_go_on(s: Panel, who: Sitter) -> bool { who.is is .Gone || s.lost.contains(who.thread) }
+priv fn Sitter.lost_words(who: Sitter, name: str) -> str { if who.is is .Gone { "$name's thread is gone." } else { "$name can't go on, as its worktree is gone." } }
+
+/// The same for a card's agent, and why Clawban has stopped sending it on.
+priv fn draw_agent_strips(mut v: ui.View<In>, s: Panel, k: Known, row: data.CardRow, who: Sitter, t: kit.Theme) {
+    let busy = s.is_busy_with(k, row.id)
+    if s.cant_go_on(who) {
+        v.col("gone", strip()) { mut v =>
+            words(mut v, "why", "${who.lost_words("This agent")} A new one starts from the card, and hears what you wrote here. To pick another thread, open the card.", t, .RedText)
+            kit.button(mut v, "new", if busy { "Starting…" } else { "Start a new agent" }, kit.ButtonLook { kind: .Primary, busy }, t, .Agent { what: .New })
+        }
+        return kit.rule(mut v, "after-gone", t)
+    }
+    if row.stuck is .Some(guard) {
+        v.col("stuck", strip()) { mut v =>
+            let paused = guard.paused_at.is_some()
+            kit.badge(mut v, "badge", guard.badge(), kit.BadgeLook { tint: .Some(t.shade(if paused { .Red } else { .Amber })) }, t)
+            if guard.summary is .Some(why) && why != "" { words(mut v, "why", why, t, .TextDim) }
+            kit.button(mut v, "reset", "Reset Loop & Resume", kit.ButtonLook { kind: .Primary, icon: "arrow.counterclockwise", busy }, t, .Agent { what: .ResetLoop })
+        }
+        kit.rule(mut v, "after-stuck", t)
+    }
+    draw_elsewhere(mut v, s, who, .ShowAgent, t)
+}
+
+/// Whoever is on show waits for an answer that this chat can't take.
+priv fn draw_elsewhere(mut v: ui.View<In>, s: Panel, who: Sitter, open: In, t: kit.Theme) {
+    if !(who.is is .NeedsUser) || s.is_answered_here || !(s.inside() is .Talk(_)) { return }
+    v.col("elsewhere", strip()) { mut v =>
+        words(mut v, "why", "It waits for your answer, which only ${app_name(who.app)} can take.", t, .AmberText)
+        kit.button(mut v, "open", "Answer in ${app_name(who.app)}", kit.ButtonLook { kind: .Primary }, t, open.clone())
+    }
+    kit.rule(mut v, "after-elsewhere", t)
+}
+
+priv fn strip() -> ui.Box { ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_LG) } }
+
+/// Words that go on in the next line where the room ends.
+priv fn words(mut v: ui.View<In>, key: str, text: str, t: kit.Theme, tone: kit.Tone) { v.text_box(key, text, .Fill, .Hug, t.words(mut v, .Meta, tone)) }
+
+/// What the panel has open over the window: the last thing drawn in it, in a view with the id `s.over`.
+pub fn draw_over(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
+    if s.covered { return }
+    if s.picker is .Some(p) { return draw_picker(mut v, p, s.now, t) }
+    let .Some((what, layer)) = s.under else { return }
+    match what { .Stuck => draw_stuck(mut v, s, layer, t), .Full => draw_full(mut v, s, layer, t) }
+}
+
+/// The button that has the keyboard first in what is open.
+fn Panel.first_id(s: Panel, what: Under) -> ui.Id {
+    let key = match what { .Full => "replace", .Stuck => if s.stuck_lines().view_of().any({ one => one.is_letter }) { "again" } else { "inbox" } }
+    kit.panel_id(s.over.child("under")).child("in").child("buttons").child(key).child("press")
+}
+
+priv fn draw_stuck(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) {
+    let lines = s.stuck_lines()
+    let letters = lines.view_of().any({ one => one.is_letter })
+    let items = lines.view_of().any({ one => !one.is_letter })
+    kit.popover(mut v, "under", "Still on the way", layer, t.scaled(360.0), t, In.Shut) { mut v =>
+        v.col("in", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            v.text("title", "Still on the way", t.words(mut v, .Title, .Text))
+            for i in 0..std.num.min(lines.len(), LINES) {
+                v.row_at("line", i, ui.Box { w: .Fill, gap: kit.SPACE_MD }) { mut v =>
+                    kit.symbol(mut v, "icon", if lines[i].is_letter { "paperplane" } else { "tray" }, t.icon(.Meta), t.color(if lines[i].is_letter { .RedText } else { .AmberText }))
+                    v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text_box("title", lines[i].title, .Fill, .Hug, t.words(mut v, .Body, .Text))
+                        words(mut v, "detail", lines[i].detail, t, .TextDim)
+                    }
+                }
+            }
+            if lines.len() > LINES { words(mut v, "more", "And ${lines.len() - LINES} more.", t, .TextDim) }
+            v.row("buttons", ui.Box { w: .Hug, gap: kit.SPACE_MD }) { mut v =>
+                let turn = s.turn
+                let (again, inbox) = (s.is_sending(.SendAgain), s.is_sending(.SendInbox))
+                if letters { kit.button(mut v, "again", if again { "Sending…" } else { "Send messages again" }, kit.ButtonLook { kind: .Primary, busy: again }, t, .Run { wish: .SendAgain, seat: .Captain, turn }) }
+                if items { kit.button(mut v, "inbox", if inbox { "Sending…" } else { "Send inbox to the captain" }, kit.ButtonLook { kind: if letters { .Plain } else { .Primary }, busy: inbox }, t, .Run { wish: .SendInbox, seat: .Captain, turn }) }
+            }
+        }
+    }
+}
+
+priv fn draw_full(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) {
+    let .Some(f) = s.warned() else { return }
+    let .Some((seat, who)) = s.on_seat() else { return }
+    let .Some(k) = s.known else { return }
+    let (name, busy) = (seat.name(), s.is_changing(k, seat))
+    kit.popover(mut v, "under", "How full the chat is", layer, t.scaled(340.0), t, In.Shut) { mut v =>
+        v.col("in", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            v.text("title", "The $name's chat is ${percent(f)} full", t.words(mut v, .Title, .Text))
+            words(mut v, "ratio", ratio(f), t, if is_nearly_full(f) { .RedText } else { .AmberText })
+            words(mut v, "what", "A new $name can go on from the notes this one leaves. If it has left none lately, it is asked to write them first, and you replace it once they are there.", t, .TextDim)
+            words(mut v, "notes", s.notes_words(k, seat, who), t, .TextDim)
+            v.row("buttons", ui.Box { w: .Hug }) { mut v => kit.button(mut v, "replace", if busy { "Replacing…" } else { "Replace the $name" }, kit.ButtonLook { kind: .Primary, busy }, t, .Run { wish: .Replace, seat, turn: s.turn }) }
+        }
+    }
+}

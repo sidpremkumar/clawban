@@ -1,0 +1,86 @@
+/// Starts as the app does and writes down what becomes of it, in `$HOME/log`. `$HOME/does` and the last number of its build has what it does then, a word each:
+/// `engine` has its engine started, `dies`, `hangs`, `quits` and `up` say how the start ends, `late` that its word for being up doesn't come, `traps` that a bug ends it with
+/// `recover`'s guard beside it, as beside the real app, with `stands` that it waits to be ended, with `forced` after a bug of its engine's, and `well` that ten minutes went by.
+namespace takeover.trial
+
+priv fn noted(line: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("${std.sys.Env.var("HOME") ?? ""}/log", .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str("$line\n"))?
+}
+/// One that can't write it down is no good for the lab.
+fn note(build: str, what: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } { if (try noted("$build $what")).is_err() { std.sys.Process.exit(9) } }
+
+/// As an engine does it: the older app's messages are taken once it can't come back by itself. `$HOME/took` says which build did.
+priv fn taken(own: str, build: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if takeover.may_go_back(own) || !std.sys.Fs.exists("$home/outbox.json")? { return }
+    std.sys.write_text("$home/took", "$build ${std.sys.Fs.read_text("$home/outbox.json")?}")?
+    std.sys.Fs.remove("$home/outbox.json")?
+}
+fn takes(own: str, build: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let is_done: Option<()> = try taken(own, build)
+    if is_done.is_none() { std.sys.Process.exit(9) }
+}
+
+fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, files.Notes } {
+    let own = std.sys.Process.self_path() ?? ""
+    let build = if (store.bundle_of(own) ?? .None) is .Some((_, info)) { store.value_in(info, "CFBundleVersion") ?? "" } else { "" }
+    let is_on_trial = (args.get(0) ?? "") == takeover.ON_TRIAL
+    if (args.get(0) ?? "") == "guard" {
+        recover.guard(args.get(1) ?? "", args.get(2) ?? "")
+        return 0
+    }
+    let limits = takeover.Limits { quit_ms: 1_500, up_ms: 4_000, alone_ms: 2_000 }
+    let answer: Option<takeover.Answer> = takeover.asked(args, limits)
+    if answer.is_none() { answer = takeover.began(is_on_trial, limits) }
+    match answer {
+        .Some(.Ends(code)) => return code
+        .Some(.Says(why)) => { note(build, "says: $why"); return 1 }
+        .None => ()
+    }
+    note(build, "opens")
+    takes(own, build)
+    let does = (std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/does${build[std.num.max(build.len(), 1) - 1..]}") ?? "").trim().split(" ")
+    if does.contains("engine") {
+        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+        if move (try std.sys.spawn_io(std.sys.command("${std.path.parent(own) ?? ""}/clawban-engine"), options)) is .Ok(child) {
+            std.sys.Clock.sleep(std.time.millis(150))
+            // Nobody ends the engine with it, as after a fault.
+            if does.contains("dies") { std.sys.Process.exit(3) }
+            std.sys.Clock.sleep(std.time.millis(60_000))
+            std.sys.IoChild.abort(move child)
+        }
+    }
+    if does.contains("traps") {
+        let kept = recover.watched((try files.Folder.open("${std.sys.Env.var("CLAWBAN_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Clawban-BloodDev"}/recovery")).ok(), is_on_trial)
+        let _ = kept.begin(base.Moment.at(std.sys.Clock.wall()), false)
+        // Its engine had a bug, which prints to the same place, and is long over when somebody ends the app by force.
+        if does.contains("forced") { let _ = (try std.sys.Stdio.write_err_bytes(std.bytes.of_str("blood trap: bounds_check at engine/hub.blood:12:3 in engine.Hub.next\n"))).is_ok() }
+        if does.contains("stands") {
+            note(build, "stands")
+            std.sys.Clock.sleep(std.time.millis(60_000))
+        }
+        let nothing: Vec<u8> = []
+        return nothing[0]
+    }
+    // It notes that it is up, and the word for whoever waits comes too late or never.
+    if does.contains("late") { takeover.came_up(false) }
+    if does.contains("dies") { return 3 }
+    if does.contains("hangs") { std.sys.Clock.sleep(std.time.millis(60_000)) }
+    if does.contains("quits") { takeover.quit_early(); return 0 }
+    takeover.came_up(is_on_trial)
+    note(build, "is up")
+    takes(own, build)
+    if does.contains("well") { takeover.is_well(); takes(own, build) }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, takeover.Native, recover.Native, files.NoNotes } {
+        let args: Vec<str> = []
+        let i: u64 = 0
+        while std.sys.Env.arg(i) is .Some(arg) { args.push(arg); i += 1 }
+        run(args)
+    }
+}

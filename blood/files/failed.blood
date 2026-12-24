@@ -1,0 +1,73 @@
+/// Why something with a file didn't work, for the code and for a person.
+namespace files
+
+@derive(Copy, Eq, Show)
+pub enum Doing { Open, Save, Load, Remove, Clear }
+
+pub const AWAY: str = "iCloud hasn't brought it to this Mac yet"
+
+@derive(Copy, Eq, Show)
+pub enum Why {
+    /// The folder isn't there any more.
+    Gone
+    NotAllowed
+    DiskFull
+    /// A link, a folder or something else stands there.
+    NotAFile
+    TooBig
+    /// iCloud has the content and this Mac only the name.
+    Away
+    /// Our own mistake: a name with a slash in it, or a folder that isn't a full path.
+    BadName
+    /// Anything else, by macOS's number, or 0.
+    Other { code: i32 }
+}
+
+/// It has the file's name and never the folder's path or anything of the content, so it may be shown and logged.
+@derive(Eq, Show)
+pub struct Failed {
+    pub doing: Doing
+    /// Empty when it is about the folder.
+    pub name: str
+    pub why: Why
+}
+
+fn failed(doing: Doing, name: str, kind: std.sys.IoKind) -> Failed {
+    let why: Why = match kind {
+        .NotFound => .Gone
+        .Denied => .NotAllowed
+        .Exists | .NotDir | .IsDir | .NotEmpty => .NotAFile
+        .Other { code } if code == std.os.ELOOP => .NotAFile
+        .Other { code } if code == std.os.ENOSPC => .DiskFull
+        .Other { code } => .Other { code }
+        _ => .Other { code: 0 }
+    }
+    Failed { doing, name: name.clone(), why }
+}
+
+/// One sentence, such as "work.json can't be saved: the disk is full."
+pub fn Failed.text(e: Failed) -> str {
+    let what = if e.name.is_empty() { "The folder" } else { e.name.clone() }
+    let done = match e.doing {
+        .Open => "opened"
+        .Save => "saved"
+        .Load => "read"
+        .Remove => "removed"
+        .Clear => "cleaned up"
+    }
+    let why = match e.why {
+        .Gone => "its folder is gone"
+        .NotAllowed => "macOS doesn't allow it"
+        .DiskFull => "the disk is full"
+        .NotAFile => "something else has its name"
+        .TooBig => "it is too big"
+        .Away => AWAY
+        .BadName => "that is no name for it"
+        .Other { code } => "macOS error $code"
+    }
+    "$what can't be $done: $why."
+}
+
+/// For the tests of whoever uses this: a disk in memory, empty each time it is provided. A folder that was removed with
+/// `std.sys.Fs.remove_tree` makes every save fail.
+pub bundle Fake = { std.sys.MemFs, std.sys.Random.Fixed }

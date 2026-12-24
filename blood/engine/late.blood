@@ -1,0 +1,94 @@
+/// Answers that come only when something outside is done, such as a sign-in. The engine goes on meanwhile, and whoever asks the
+/// same once more waits for the same answer. None of it is saved: after an engine that ended nobody knows what came of it.
+namespace engine
+
+/// So many answers are kept for whoever asks again.
+const MOST_LATE: u64 = 64
+
+/// `saved` is what the change itself was answered. What came of it outside is added to that.
+/// `ask` is there while something is read outside for it, and nothing is saved yet.
+struct Late { change: str, hash: u64, saved: data.Answer, guests: Vec<u64> = [], reply: Option<data.Reply> = .None, ask: Option<data.Ask> = .None }
+
+/// Lets the connection `id` wait for what comes of `ask`. True when it is to be begun now, and only then: later
+/// `Lates.over` has to say what came of it, also after a time limit. A trap ends the engine, and nobody waits any more.
+///
+/// Nobody is judged here: whoever begins a command that the rules don't see has to look at who asks before this.
+fn Server.waits(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, saved: data.Answer = data.Answer { made: [], notes: [] }) -> bool needs { Serves } {
+    let guest: Guest = s.guests.lookup(id) ?? return false
+    let hash: u64 = ask.hash()
+    let i: Option<u64> = s.late.find_index({ l => l.change == ask.change })
+    if ask.change.is_empty() || (i is .Some(n) && s.late[n].hash != hash) {
+        refuse(mut hub, id, "Another command came under that name.")
+        return false
+    }
+    let came: Option<data.Reply> = if i is .Some(n) { s.late[n].reply.clone() } else { .None }
+    if came is .Some(reply) {
+        say(mut hub, id, reply.clone(), false)
+        return false
+    }
+    s.waits_for(mut hub, id, guest)
+    if i is .Some(n) { s.late[n].guests.push(id) } else { s.late.push(Late { change: ask.change.clone(), hash, saved: saved.clone(), guests: [id] }) }
+    i.is_none()
+}
+
+fn Server.waits_for(mut s: Server, mut hub: Hub, id: u64, move guest: Guest) {
+    guest.waits_late = true
+    s.guests.insert(id, guest)
+    hub.keep(id, FOREVER)
+}
+
+/// Those of them who still wait.
+fn Server.answer(mut s: Server, mut hub: Hub, guests: Vec<u64>, reply: data.Reply) needs { Serves } {
+    for id in guests {
+        let guest: Guest = s.guests.lookup(id) ?? continue
+        if !guest.waits_late { continue }
+        guest.waits_late = false
+        s.guests.insert(id, guest)
+        say(mut hub, id, reply.clone(), false)
+    }
+}
+
+/// Tells everybody who still waits for it.
+fn Server.over(mut s: Server, mut hub: Hub, change: str, came: data.Reply) needs { Serves } {
+    let .Some(i) = s.late.find_index({ l => l.change == change && l.reply.is_none() }) else { return }
+    let reply: data.Reply = if came is .Did(more) { .Did(added(s.late[i].saved, more)) } else { came.clone() }
+    s.late[i].reply = .Some(reply.clone())
+    s.answer(mut hub, s.late[i].guests.clone(), reply)
+    // The oldest go, and never one that somebody waits for.
+    let extra: u64 = s.late.filter({ l => l.reply.is_some() }).len().saturating_sub(MOST_LATE)
+    s.late.retain { l =>
+        let goes: bool = extra > 0 && l.reply.is_some()
+        if goes { extra -= 1 }
+        !goes
+    }
+}
+
+priv fn added(saved: data.Answer, more: data.Answer) -> data.Answer {
+    let all: data.Answer = data.Answer { drawn: more.drawn.clone(), swept: more.swept.clone(), ..saved.clone() }
+    for place in more.made { all.made.push(place.clone()) }
+    for note in more.notes { all.notes.push(note.clone()) }
+    all
+}
+
+/// Whether that change is answered here: it is under way, or it is over and its answer still known.
+fn Server.is_late(s: Server, change: str) -> bool { !change.is_empty() && s.late.any({ l => l.change == change }) }
+
+/// For a change whose end nobody saw.
+pub fn not_known(command: data.Command) -> data.Reply {
+    let why: str = match command {
+        .Canvas(.Draw { .. }) => NOT_KNOWN
+        .Pull(_) => "Clawban doesn't know whether that was done. Look on GitHub before you ask for it again."
+        _ => "Clawban doesn't know whether that was done. Look before you ask for it again."
+    }
+    .Refused(data.Refused { why, may_have_happened: true })
+}
+
+/// For the thread that did it: says what came of the command that `change` names, or what was read for it, or for a page.
+pub shareable service Lates { fn over(change: str, reply: data.Reply); fn found(change: str, seen: data.Seen); fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>); }
+
+/// An engine that is gone needs no word of it.
+pub layer InLates(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Lates {
+    fn over(change: str, reply: data.Reply) { let _ = (try asked_of(desk, bell, .Late { change: change.clone(), reply: reply.clone() })).is_ok() }
+    fn found(change: str, seen: data.Seen) { let _ = (try asked_of(desk, bell, .Found { change: change.clone(), seen: seen.clone() })).is_ok() }
+    fn read(what: data.Read, wants: Needed, came: Result<data.Page, data.Refused>) { let _ = (try asked_of(desk, bell, .Read { what: what.clone(), wants: wants.clone(), came: came.clone() })).is_ok() }
+}

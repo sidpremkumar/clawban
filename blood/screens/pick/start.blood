@@ -1,0 +1,66 @@
+/// What someone can say before an agent starts: in which app, with which model, and whether it gets a worktree. Until something is
+/// picked nothing is said, and then the card, its board and the settings decide.
+namespace screens.pick
+
+/// What there is to pick from. `set` is the model that the board or the settings have for such an agent, and `own` what T3 gives one in
+/// that project when nobody chose: the answer to `Source.StartsWith`.
+pub struct Offer { pub models: Vec<data.Named> = [], pub set: Option<data.T3Model> = .None, pub own: Option<data.Named> = .None }
+
+@derive(Eq) pub struct Choices {
+    pub runtime: Option<data.Runtime> = .None, pub model: Option<data.T3Model> = .None, pub options: Vec<data.ModelOption> = []
+    pub worktree: Option<bool> = .None, pub skips_ticket: bool = false
+    /// Which command line runs in Rex, and its model.
+    pub rex: Option<data.RexChoice> = .None
+}
+
+/// The model it would start with now, and what is set on that. `.None` when only T3 knows.
+pub fn Choices.uses(c: Choices, o: Offer) -> (Option<data.T3Model>, Vec<data.ModelOption>) {
+    if c.model.is_some() { return (c.model.clone(), c.options.clone()) }
+    if o.set.is_some() { return (o.set.clone(), []) }
+    if o.own is .Some(one) { (model_of(one.id), [it.sets.clone() for it in one.choices]) } else { (.None, []) }
+}
+
+/// The first row takes a pick back, and names the model that comes then.
+pub fn Choices.models(c: Choices, o: Offer) -> Vec<Row> {
+    let usual = Choices {}.uses(o).0
+    let name: str = if usual is .Some(m) { if known(o.models, m) is .Some(one) { one.name.clone() } else { m.model.clone() } } else { "" }
+    screens.pick.models(o.models, c.model, if name == "" { "Default" } else { "Default ($name)" })
+}
+
+pub fn Choices.pick_model(mut c: Choices, o: Offer, id: str) {
+    let (from, set) = c.uses(o)
+    let to = model_of(id)
+    c.options = if to.is_none() { [] } else { kept(o.models, from, to, set) }
+    c.model = to
+}
+
+pub fn Choices.thinking(c: Choices, o: Offer) -> Vec<Row> {
+    let (model, set) = c.uses(o)
+    screens.pick.thinking(o.models, model, set)
+}
+
+/// Picks the model too that it was said of: the default could be another by the time it starts.
+pub fn Choices.think(mut c: Choices, o: Offer, id: str) {
+    let (model, set) = c.uses(o)
+    c.options = screens.pick.think(o.models, model, set, id)
+    c.model = model
+}
+
+/// `extra` are the user's own words for the agent. What was picked for the other app stays out of it.
+pub fn Choices.start(c: Choices, runtime: data.Runtime, has_ticket: bool, extra: str) -> data.Start {
+    let in_t3 = runtime == .T3
+    data.Start {
+        prompt: if extra.trim() == "" { .None } else { .Some(extra.trim().clone()) }, runtime: c.runtime, worktree: c.worktree, from_ticket: has_ticket && !c.skips_ticket
+        model: if in_t3 { c.model.clone() } else { .None }, options: if in_t3 { c.options.clone() } else { [] }, rex: if in_t3 { .None } else { c.rex.clone() }
+    }
+}
+
+/// A project of T3's as the place where agents work, the rest as it is when nobody said anything. `.None` for a repository.
+pub fn Place.in_t3(p: Place, base_branch: str) -> Option<data.T3Workspace> {
+    if p is .Project { id, title, folder } { .Some(data.T3Workspace { project_id: id.clone(), project_title: title.clone(), workspace_root: folder.clone(), base_branch: base_branch.clone() }) } else { .None }
+}
+
+/// The same for a repository in Rex. `uses_clove` has to be said, as in `data.LocalRepo`: Clove makes the worktrees then, and git otherwise.
+pub fn Place.in_rex(p: Place, base_branch: str, uses_clove: bool) -> Option<data.RexWorkspace> {
+    if p is .Repo { path } { .Some(data.RexWorkspace { repo_path: path.clone(), repo_title: p.name(), base_branch: base_branch.clone(), use_clove: uses_clove }) } else { .None }
+}

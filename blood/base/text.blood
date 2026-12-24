@@ -1,0 +1,77 @@
+/// Cutting text, and comparing names.
+namespace base
+
+/// The first `most` characters, none of them cut in half.
+pub fn first_chars(text: str, most: u64) -> str {
+    let at: u64 = 0
+    for _ in 0..most { if at < text.len() { at += std.text.decode_char(text, at).len } else { break } }
+    text[..at].clone()
+}
+
+/// Without the white space around it, Unicode's too, as in the Rust app. `std.text.trim` only knows ASCII's.
+pub fn trimmed(text: str) -> str {
+    let from: Option<u64> = .None
+    let to: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next: std.text.Decoded = std.text.decode_char(text, at)
+        if !std.text.is_whitespace(next.c) {
+            if from.is_none() { from = .Some(at) }
+            to = at + next.len
+        }
+        at += next.len
+    }
+    if from is .Some(start) { text[start..to].clone() } else { "" }
+}
+
+/// At most that many characters, the "…" in the place of the rest among them. `trims`: no blank stands before it.
+pub fn cut(text: str, most: u64, trims: bool = false) -> str {
+    if first_chars(text, most) == text { return text.clone() }
+    let start: str = first_chars(text, most - 1)
+    "${if trims { start.trim() } else { start }}…"
+}
+
+/// The first `most` characters, and a "…" after them when there are more.
+pub fn cut_after(text: str, most: u64) -> str {
+    let start: str = first_chars(text, most)
+    if start == text { start } else { "$start…" }
+}
+
+/// What others wrote, such as a title from Linear or GitHub, a name or an agent's summary, for what Clawban itself writes to a coordinator:
+/// on one line, without hidden characters, and in at most `most` characters. So it can't pass for a line of Clawban's own, nor end the
+/// quotes that Clawban puts around it. All such text goes through here or [[in_a_line]], and only what the user typed stays as it is.
+pub fn noted(text: str, most: u64 = 120) -> str { cut(in_a_line(text).replace("\"", "'"), most, true) }
+
+/// The same for what must arrive whole, such as a mission's goal: neither cut nor with other quotes. It never stands between quotes.
+pub fn in_a_line(text: str) -> str { one_line(printable(one_line(without_codes(text)))) }
+
+/// On one line, each run of white space as one space.
+pub fn one_line(text: str) -> str { std.text.join([word.clone() for word in text.split_whitespace()], " ") }
+
+priv const ACCENTED: str = "àáâãäåāăąçćĉċčďèéêëēĕėęěĝğġģĥìíîïĩīĭįĵķĺļľñńņňòóôõöōŏőŕŗřśŝşšșţťțùúûüũūŭůűųŵýÿŷźżž"
+priv const LETTERS: str = "aaaaaaaaacccccdeeeeeeeeegggghiiiiiiiijklllnnnnoooooooorrrssssstttuuuuuuuuuuwyyyzzz"
+
+/// None of `ACCENTED` is this far on, so other scripts and emoji needn't be looked up.
+priv const PAST_ACCENTED: u32 = 0x220
+
+/// Trimmed, lowercase, and without the accents of Latin letters.
+pub fn bare(text: str) -> str {
+    let out: str = ""
+    for c in std.text.lower(text.trim()).chars() {
+        // Accents that stand by themselves.
+        if c >= 0x300 && c <= 0x36F { continue }
+        let i: Option<u64> = if c >= 128 && c < PAST_ACCENTED { place_in(ACCENTED, c) } else { .None }
+        if i is .Some(at) { out.push(LETTERS[at..at + 1]) } else { out.push_char(c) }
+    }
+    out
+}
+
+/// The how manieth character of `text` it is.
+priv fn place_in(text: str, wanted: u32) -> Option<u64> {
+    let i: u64 = 0
+    for c in text.chars() {
+        if c == wanted { return .Some(i) }
+        i += 1
+    }
+    .None
+}

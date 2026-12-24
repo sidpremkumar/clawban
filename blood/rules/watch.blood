@@ -1,0 +1,62 @@
+/// Which pull requests a board's coordinators hear about. What becomes of one is seen outside.
+namespace rules
+
+/// How many a board may watch.
+const WATCHES: u64 = 30
+const WHY_LIMIT: u64 = 200
+
+/// Watching again keeps since when, and what isn't given.
+priv fn watch_pull(
+    mut boards: data.Workspace, id: base.Id<base.of.Board>, pull: str, named: Option<base.TextId<base.of.Thread>>, why: Option<str>, by: data.Caller, now: data.Now
+) fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    let thread: base.TextId<base.of.Thread> = watcher(boards, id, named, by)?
+    let key: str = data.pull_key(pull)
+    let (repo, number) = data.pull_parts(pull) ?? { fail no_for("That is no pull request's address. Write it like https://github.com/owner/repo/pull/123.", pull) }
+    let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
+    let new: json.Kept<data.PrWatch> = json.keep(data.PrWatch { number, since: now.seen.at, thread_id: thread.clone(), url: "https://github.com/$repo/pull/$number" })
+    if watched.find_index({ old => is_watch(old.value, key, thread) }) is .Some(i) { new = watched.try_remove(i) ?? new } else if watched.len() >= WATCHES {
+        fail no_for("That board watches $WATCHES pull requests already. Stop watching some first.", boards.boards[b].value.name)
+    }
+    new.value.thread_id = thread
+    // Only when one card alone has it. With several none is named, so that any of them can be the user's own.
+    let having: Vec<json.Kept<data.Card>> = boards.cards.filter({ card => !card.value.pending_archive && has_pull(card.value, pull) })
+    if having.len() == 1 && having[0].value.board_id == id { new.value.card_id = .Some(having[0].value.id) } else if having.len() > 1 { new.value.card_id = .None }
+    let reason: str = first_chars(one_line(why ?? ""), WHY_LIMIT)
+    if !reason.is_empty() { new.value.why = .Some(reason) }
+    watched.push(new)
+    boards.boards[b].value.watched_prs = watched
+}
+
+priv fn unwatch_pull(mut boards: data.Workspace, id: base.Id<base.of.Board>, pull: str, named: Option<base.TextId<base.of.Thread>>, by: data.Caller) fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    let thread: base.TextId<base.of.Thread> = watcher(boards, id, named, by)?
+    let watched: Vec<json.Kept<data.PrWatch>> = boards.boards[b].value.watched_prs.clone()
+    watched.retain({ old => !is_watch(old.value, data.pull_key(pull), thread) })
+    boards.boards[b].value.watched_prs = watched
+}
+
+priv fn is_watch(watch: data.PrWatch, pull: str, thread: base.TextId<base.of.Thread>) -> bool { data.same_thread(watch.thread_id, thread) && data.pull_key(watch.url) == pull }
+
+/// Whose watch it is. A coordinator has only its own, whatever thread it names, so that it can't end another's. For the user it
+/// is the captain's, unless they name another coordinator of that board.
+priv fn watcher(boards: data.Workspace, id: base.Id<base.of.Board>, named: Option<base.TextId<base.of.Thread>>, by: data.Caller) -> base.TextId<base.of.Thread> fails { data.Refused } {
+    let name: str = boards.boards[board_at(boards, id)?].value.name.clone()
+    let seats: Vec<data.Seat> = [.Captain, .Minion]
+    let of_board: base.Id<base.of.Board> = id
+    match by {
+        .CardAgent { .. } => fail no("Only a board's coordinators watch pull requests. A card's agent sees its own.")
+        .Captain { board } => { of_board = board; seats = [.Captain] }
+        .Minion { board } => { of_board = board; seats = [.Minion] }
+        .MissionMate { board, mission } => { of_board = board; seats = [.MissionMate(mission)] }
+        .User | .Agent | .Clawban => { for mission in boards.missions.lookup(id.text()) ?? [] { seats.push(.MissionMate(mission.value.id)) } }
+    }
+    if of_board != id { fail no_for("Only that board's own coordinators watch pull requests there.", name) }
+    let is_seated: bool = !(by is .User | .Agent | .Clawban)
+    for seat in seats {
+        let .Some(one) = sits(boards, id, seat) else { continue }
+        if is_seated || (if named is .Some(thread) { data.same_thread(thread, one.thread_id) } else { seat == .Captain }) { return one.thread_id.clone() }
+    }
+    if named.is_some() || is_seated { fail no_for("That thread coordinates nothing on this board.", name) }
+    fail no_for("That board has no captain to tell about the pull request.", name)
+}

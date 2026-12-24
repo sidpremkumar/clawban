@@ -1,0 +1,101 @@
+/// What a watcher says happened is news only where the card wasn't so before, whoever says it and however often.
+namespace rules
+
+test "what a look at an agent says happened is news once, and only when the card is so after it" {
+    let (runs, done): (data.Agent, data.Agent) = (in_t3(.Running, [.Open]), in_t3(.Completed, [.Merged]))
+    let asks: data.Agent = data.Agent { pending_request_count: 1, ..in_t3(.Waiting, [.Open]) }
+    let (failed, gone): (data.Agent, data.Agent) = (in_t3(.Failed, []), in_t3(.Interrupted, []))
+    let merged: data.Happening = .PullMerged { pull: "$URL/7" }
+    let (first, untimed): (data.Agent, data.Agent) = (data.Agent { failed_at: .Some(at_minute(1)), failure: .Some("Out of seeds."), ..failed.clone() }, data.Agent { failure: .Some("No."), ..failed.clone() })
+    let again: data.Agent = data.Agent { failed_at: .Some(at_minute(2)), ..first.clone() }
+    let (missing, still_asks): (data.Agent, data.Agent) = (in_t3(.Missing, []), data.Agent { status: .Completed, ..asks.clone() })
+    for (old, new, what) in [
+        (runs.clone(), asks.clone(), data.Happening.Asks), (asks.clone(), runs.clone(), .Answered { text: .None }), (runs.clone(), done.clone(), .Finished)
+        (runs.clone(), done, merged), (runs.clone(), failed.clone(), .Failed), (runs.clone(), gone, .Stopped)
+        (runs.clone(), untimed, .Failed), (runs.clone(), first.clone(), .Failed), (first.clone(), again.clone(), .Failed)
+    ] {
+        let said: Vec<data.Happening> = [what.clone()]
+        assert still_new(old, new, said) == said
+        // The same look again, and one that the card didn't believe.
+        assert still_new(new, new, said).is_empty() && still_new(old, old, said).is_empty()
+    }
+    // An old record has no reason. Nobody answers one that ended, a bad end is no finish, and one that still asks isn't finished.
+    for (old, new, what) in [(failed, again, data.Happening.Failed), (asks.clone(), missing.clone(), .Answered { text: .None }), (asks.clone(), first.clone(), .Answered { text: .None }), (runs.clone(), first, .Finished), (runs.clone(), missing, .Finished), (runs, still_asks.clone(), .Finished), (asks, still_asks, .Finished)] {
+        assert still_new(old, new, [what.clone()]).is_empty()
+    }
+}
+
+test "a merge that T3 and GitHub both report is told once, and a card that lost its pull request holds up no other" {
+    let merged: data.Happening = .PullMerged { pull: "$URL/7" }
+    let ready: data.Happening = .PullReady { pull: "$URL/7", title: "Sow" }
+    let pane: data.Agent = pane_agent(.Completed)
+    pane.pull_requests = [a_pull(7, .Some(.Open))]
+    for (agent, by_github) in [(in_t3(.Completed, [.Open]), 0u64), (pane, 1)] {
+        let w: data.Workspace = followed(agent, 1)
+        let read: data.Pull = data.Pull { state: .Merged, ..checked(.Passing, "aaa1111") }
+        let said: Vec<data.Happened> = [data.Happened { card: c(1), what: merged.clone() }]
+        assert new_of_pulls(w, said).len() == by_github
+        let _ = says_at(mut w, 1, .Pulls { pulls: [read], happened: said.clone() })?
+        assert new_of_pulls(w, said).is_empty()
+        // T3 says so with its next look.
+        let before: data.Agent = agent_in(w)
+        let _ = sees(mut w, in_t3(.Completed, [.Merged]))?
+        assert still_new(before, agent_in(w), [merged.clone()]).len() == 1 - by_github
+        assert new_of_pulls(w, said).is_empty()
+    }
+    let w: data.Workspace = followed(in_t3(.Completed, [.Open]), 1)
+    let other: data.Card = data.Card { agent: .Some(json.keep(an_agent("t-2", .Completed))), id: c(77), ..w.cards[0].value.clone() }
+    w.cards.push(json.keep(other))
+    let heard: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(w, [data.Happened { card: c(77), what: ready.clone() }, data.Happened { card: c(78), what: ready.clone() }, data.Happened { card: c(1), what: ready.clone() }])
+    assert heard.len() == 1 && heard[0].0 == 0 && heard[0].1 == [ready]
+}
+
+test "what a look, a read of a pull request or the user's own words say reaches the crew once" {
+    let (runs, pane): (data.Agent, data.Agent) = (in_t3(.Running, []), pane_agent(.Running))
+    pane.pull_requests = [a_pull(7, .Some(.Open))]
+    let done: data.Agent = data.Agent { last_message: .Some("Watered."), ..in_t3(.Completed, []) }
+    let asks: data.Agent = data.Agent { pending_request_count: 1, ..in_t3(.Waiting, []) }
+    let read: data.Pull = data.Pull { state: .Merged, ..checked(.Passing, "aaa1111") }
+    // The agent, what is noticed, and how each message begins.
+    let cases: Vec<(data.Agent, data.Noticed, Vec<str>)> = [
+        // With the words that came with the same look.
+        (runs.clone(), .Agent { card: c(1), agent: .Some(done), happened: [.Finished] }, ["minion: [Clawban] \"Water\": agent finished — "])
+        (runs.clone(), .Agent { card: c(1), agent: .Some(asks), happened: [.Asks] }, ["user: Agent needs your input", "captain: [Clawban] \"Water\": agent needs your input"])
+        (runs.clone(), .Agent { card: c(1), agent: .Some(runs), happened: [.Finished] }, [])
+        (pane, .Pulls { pulls: [read], happened: [data.Happened { card: c(1), what: .PullMerged { pull: "$URL/7" } }] }, ["minion: [Clawban] \"Water\": PR #7 was merged"])
+    ]
+    for (agent, what, want) in cases {
+        let w: data.Workspace = with_work(agent)
+        let lines: Vec<str> = lines_of(says_at(mut w, 1, what)?)
+        assert lines.len() == want.len()
+        for i in 0..want.len() { assert lines[i].starts_with(want[i]) && lines[i].contains("Watered.") == want[i].ends_with("— ") }
+        assert lines_of(says_at(mut w, 2, what)?).is_empty()
+    }
+    // What their words settle isn't asked any more when the crew hears of them. A picture alone tells nobody anything.
+    for (text, count) in [("Use the old key.", 1u64), (" ", 0)] {
+        let w: data.Workspace = with_work(in_t3(.Failed, [.Open]))
+        fails_with(mut w, ["111aaaa", "222bbbb", "333cccc"])?
+        assert asks_open(w) == 1
+        let lines: Vec<str> = lines_of(says_at(mut w, 5, .UserWrote { card: c(1), text: text.clone(), via: .T3 })?)
+        assert lines.len() == count && asks_open(w) == 0
+        if count == 1 { assert lines[0].starts_with("minion: ") && lines[0].contains("\"Use the old key.\"") && !lines[0].contains("Inbox still") && !lines[0].contains("about this card") }
+    }
+}
+
+test "when time goes by, reminders and the Inbox are looked at together, and a round without news leaves the boards as they were" {
+    let w: data.Workspace = with_work(data.Agent { last_finished_at: .Some(NOW), ..an_agent("t-1", .Completed) })
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision))]
+    let looks: data.Noticed = .Clock { looks: [data.InboxLook { board: n<base.of.Board>(99) }, quiet()] }
+    // By the minute, who gets a message. That the captain has the item is told by `Heard`, so it is offered until then.
+    let rounds: Vec<(i64, Vec<str>)> = [(5, ["captain"]), (10, ["minion", "captain"]), (11, ["captain"])]
+    for (minute, who) in rounds {
+        let before: data.Workspace = w.clone()
+        let lines: Vec<str> = lines_of(says_at(mut w, minute, looks)?)
+        assert lines.len() == who.len()
+        for i in 0..who.len() { assert lines[i].starts_with("${who[i]}: ") }
+        assert (w == before) == (who.len() == 1)
+    }
+    w.boards[0].value.inbox = []
+    let before: data.Workspace = w.clone()
+    assert says_at(mut w, 12, looks)?.next.is_empty() && w == before
+}

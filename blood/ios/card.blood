@@ -1,0 +1,120 @@
+/// One card: where it is, its pull request, whether it is to be reviewed, and under that the chat with its agent.
+namespace ios
+
+priv const AROUND: f32 = 18.0
+/// The most of the screen that what is over the chat takes. The finger scrolls the rest of it.
+priv const ABOUT_MOST: f32 = 0.4
+
+fn body_id(at: ui.Id) -> ui.Id { captain_id(at).child("over").child("body") }
+
+/// The rows over the chat: what the card is, what it wants if anything, and the chat's title.
+@derive(Copy) priv enum Part { About, Review, Title }
+
+priv fn Phone.parts(p: Phone) -> Vec<Part> {
+    let .Some(page) = p.open else { return [] }
+    if page.requests.is_empty() && page.row.asks(p.now) == .Some(.Review) { [.About, .Review, .Title] } else { [.About, .Title] }
+}
+
+/// Gives the list as many rows as there are parts now.
+fn Phone.fit_body(mut p: Phone) {
+    let n = p.parts().len()
+    if p.body.len() == n { return }
+    let sizes: Vec<f32> = [if i < p.body.len() { p.body.size(i) } else { 60.0 } for i in 0..n]
+    let row = p.body.first()
+    p.body.refill(sizes, row)
+}
+
+/// After a layout: how much of the card there is room for over the chat and what its agent asks. For true it is laid out again.
+fn Phone.measured_card(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
+    let at = captain_id(p.at)
+    let taken = p.room.top + high(w, at.child("bar")) + high(w, at.child("trouble")) + high(w, at.child("foot"))
+    let most = std.num.max(std.num.min(main.h - taken - CHAT_LEAST, main.h * ABOUT_MOST), MISSIONS_LEAST).round()
+    let again = most != p.over || p.high != main.h
+    p.over = most
+    p.high = main.h
+    p.asks.measured(w, asks_id(p.at)) || again
+}
+
+/// `cramped`: the keyboard leaves room for nothing but the chat.
+fn draw_card(mut v: ui.View<In>, p: Phone, page: data.CardPage, cramped: bool) {
+    let t = p.t
+    let parts = p.parts()
+    // The chat stands where Captain's does, so it is the same one to the finger and to VoiceOver.
+    v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v => v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if p.room.right < RAIL && !cramped {
+            v.row("bar", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(12.0, 4.0) }) }) { mut v =>
+                kit.button(mut v, "back", "Back", kit.ButtonLook { icon: "chevron.left" }, p.low, .Back)
+                v.space()
+                if page.row.asks(p.now) == .Some(.Review) { kit.button(mut v, "approve", "Approve", kit.ButtonLook { icon: "checkmark.circle", tint: .Some(t.shade(.Green)) }, p.low, .Approve) }
+            }
+            kit.rule(mut v, "rule", t)
+        }
+        if !cramped {
+            v.col("over", ui.Box { w: .Fill, h: kit.pt(std.num.min(p.body.total(), p.over)) }) { mut v =>
+                kit.scroll(mut v, "body", "Card ${page.row.issue ?? page.row.title}", p.body, kit.ScrollLook {}, t, { what => In.Body { what } }) { mut v, i =>
+                    v.col("part-$i", ui.Box { w: .Fill, pad: ui.Insets { left: AROUND, right: AROUND, top: if i == 0 { 12.0 } else { 0.0 }, bottom: 12.0 } }) { mut v =>
+                        if i >= parts.len() { return }
+                        match parts[i] {
+                            .About => about(mut v, p, page)
+                            .Review => panel(mut v, "Ready for review", soft(.Accent).color(), .Accent, t) { mut v =>
+                                sentence(mut v, "words", page.row.says ?? "", .Text, t)
+                                kit.button(mut v, "merge", "Approve & merge", kit.ButtonLook { icon: "checkmark", kind: .Primary, tint: .Some(t.shade(.Green)) }, t, .Approve)
+                                v.text_box("hint", "Want changes? Tell the agent below.", .Fill, .Hug, t.words(mut v, .Meta, .TextFaint))
+                            }
+                            .Title => label(mut v, "title", "Chat with the agent on ${page.row.issue ?? page.row.title}", t.color(.TextFaint), t)
+                        }
+                    }
+                }
+            }
+            kit.rule(mut v, "under", t)
+        }
+        draw_chat(mut v, p, "No agent works on this card yet.")
+        trouble(mut v, p, 4.0)
+        draw_foot(mut v, p)
+    } }
+}
+
+/// A part of the screen that wants something from the user.
+@inline
+priv fn panel(mut v: ui.View<In>, title: str, ink: ui.Color, tint: kit.Tone, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    let c = t.shade(tint)
+    let look = ui.Style { bg: .Some(t.laid(c, 0.07)), border_w: 1.0, border: .Some(t.laid(c, 0.35)), radius: kit.RADIUS_LG, pad: ui.Insets.all(14.0) }
+    v.col("panel", ui.Box { w: .Fill, gap: 10.0, style: v.style(look) }) { mut v =>
+        label(mut v, "title", title, ink, t)
+        body(mut v)
+    }
+}
+
+priv fn about(mut v: ui.View<In>, p: Phone, page: data.CardPage) {
+    let t = p.t
+    let row = page.row
+    v.col("about", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+        for m in p.missions {
+            if row.mission != .Some(m.mission.id) { continue }
+            let stage = ""
+            for i in 0..m.stages.len() { if m.stages[i].stage.card_id == .Some(row.id) { stage = " · stage ${i + 1} of ${m.stages.len()}" } }
+            let ink = soft(.Purple).color()
+            tap(mut v, "mission", "Mission ${m.mission.title}$stage", .Fill, ui.Box { min_h: t.touch(), gap: 5.0, align: .Center }, t, .OpenMission { mission: m.mission.id }) { mut v =>
+                kit.symbol(mut v, "icon", "scope", t.icon(.Micro), ink)
+                v.text_box("title", "${m.mission.title}$stage", .Fill, .Hug, v.style(ui.Style { font: t.font_in(.Meta, ui.FACE_SEMIBOLD), color: .Some(ink) }))
+            }
+        }
+        let board = if p.board is .Some(b) { b.board.name.clone() } else { "" }
+        small(mut v, "place", "${row.issue ?? "Card"} · $board", t.color(.TextDim), ui.FACE_SEMIBOLD, t)
+        headline(mut v, "title", row.title, .Fill, t)
+        chips(mut v, p, row)
+        if row.pulls.len() > 0 { pull_line(mut v, row.pulls[0], t) }
+    }
+}
+
+/// Its column, priority and what runs it.
+priv fn chips(mut v: ui.View<In>, p: Phone, row: data.CardRow) {
+    let t = p.t
+    let words: [str; 4] = ["Urgent", "High", "Medium", "Low"]
+    let all: Vec<(str, str, kit.Srgb)> = []
+    if p.column_of(row) is .Some(c) { all.push((c.name.clone(), "", if c.role is .InProgress { soft(.Purple) } else { color_of(c, t) })) }
+    if row.priority > 0 { all.push((words[std.num.min(row.priority.to_u64(), 4) - 1].clone(), "flag.fill", t.shade(.RedText))) }
+    all.push((runs_in(row), "terminal", soft(.Accent)))
+    let widths: Vec<f32> = [kit.badge_width(mut v, one.0, t, .Pill, one.1 != "") for one in all]
+    kit.flow(mut v, "chips", p.wide - 2.0 * AROUND, 8.0, widths) { mut v, i => kit.badge(mut v, "chip-$i", all[i].0, kit.BadgeLook { icon: all[i].1.clone(), tint: .Some(all[i].2) }, t) }
+}

@@ -1,0 +1,149 @@
+/// The workbench of a mission: what it is at the left, and at the right the one thing it asks, over the chat of its mate. Here is what the
+/// user did there, and what of it shows.
+namespace screens.missions
+
+/// What the mission's coordinator is at, as its chat in the window has it.
+@derive(Eq) pub struct Mate {
+    /// The user's last message isn't there yet.
+    pub sends: bool = false
+    pub works: bool = false
+    /// It asks something in the chat itself.
+    pub waits: bool = false
+    /// The user has begun a message to it.
+    pub is_written: bool = false
+    /// The start of the newest message, in one line.
+    pub latest: str = ""
+    /// What just goes to it, or arrived there.
+    pub gets: str = ""
+}
+
+struct Bench {
+    /// The id of the view of `draw_blueprint`, and how wide that was at its last layout.
+    at: ui.Id = ui.Id.none()
+    wide: f32 = 0.0
+    mate: Mate = Mate {}
+    /// The question the user took before the first.
+    picked: Option<base.Id<base.of.Question>> = .None
+    /// Whether they showed or folded the chat. By itself it is folded while there is something to decide.
+    talks: Option<bool> = .None
+    strip: kit.Scroll
+    page: kit.Scroll
+}
+
+/// The one card at the right.
+@derive(Copy, Eq, Show) enum Rail { Question, Approve, Build, Checks, CaughtUp }
+
+fn rail_of(m: data.Mission) -> Rail {
+    if m.questions.len() > 0 { return .Question }
+    match m.phase { .Approve => .Approve, .Build => .Build, .Checks => .Checks, _ => .CaughtUp }
+}
+
+fn has_focus(m: data.Mission) -> bool {
+    match rail_of(m) { .Question | .Approve => true, .Build => m.acceptance.len() > 0 || m.amendments.len() > 0, .Checks | .CaughtUp => pending(m) > 0 }
+}
+
+/// How much of `whole` the chat gets while it is open.
+fn chat_height(whole: f32, focus: bool) -> f32 { if focus { std.num.max(whole * 0.44, 210.0) } else { std.num.max(whole * 0.68, 260.0) } }
+
+/// "Mate · D5": what it does goes before what it waits for.
+fn mate_words(m: data.Mission, mate: Mate) -> (str, kit.Tone) {
+    if mate.gets != "" { return (mate.gets.clone(), .Green) }
+    if mate.sends { return ("Mate · sending", .Accent) }
+    if mate.works { return ("Mate · updating", .Accent) }
+    if m.questions.len() > 0 { return ("Mate · D${m.next_decision_number()}", .Amber) }
+    if m.phase == .Approve { return ("Mate · approve", .Amber) }
+    ("Mate · ready", if mate.waits { .Amber } else { .TextFaint })
+}
+
+/// Whether the mission on show can have a workbench.
+pub fn Screen.has_bench(s: Screen) -> bool { s.on is .Some(id) && s.has_tab(id) }
+
+/// The window says after each message whether the workbench is on show, what the mate is at, and where the blueprint is drawn.
+pub fn Screen.stands_at_bench(mut s: Screen, is: bool, at: ui.Id, move mate: Mate) {
+    s.bench.at = at
+    s.bench.mate = move mate
+    if s.is_at_bench == is { return }
+    s.is_at_bench = is
+    s.arrange()
+}
+
+fn Screen.is_folded(s: Screen) -> bool { s.folded && !s.is_at_bench }
+
+/// Whether the workbench shows no chat now. Something in its box shows it, wherever that came from.
+pub fn Screen.hides_chat(s: Screen) -> bool {
+    if !s.is_at_bench { return false }
+    let .Some(id) = s.on else { return false }
+    let .Some(r) = s.row(id) else { return false }
+    !(s.bench.talks ?? (!has_focus(s.rows[r].mission) || s.bench.mate.is_written || s.bench.mate.waits))
+}
+pub fn Screen.shows_chat(mut s: Screen) { if s.is_at_bench { s.bench.talks = .Some(true) } }
+
+/// Where in the window the user answers or approves, and where the mate stands, which gets it. `.None` for what isn't on show.
+pub fn Screen.ends<Msg>(s: Screen, w: ui.Scene<Msg>) -> (Option<ui.Rect>, Option<ui.Rect>) {
+    let (.Some(id), .Some(view)) = (s.on, w.rect_of(s.list_id())) else { return (.None, .None) }
+    if !s.is_at_bench { return (.None, .None) }
+    let rows = s.list_id().child("rows").child("strip")
+    let card = w.rect_of(rows.child("asks-${id.text()}")) ?? w.rect_of(s.plan_id()) ?? return (.None, .None)
+    // As much of it as the list shows.
+    let (top, end) = (std.num.max(card.y, view.y), std.num.min(card.y + card.h, view.y + view.h))
+    let header = s.at.child("header")
+    let mate: Option<ui.Rect> = if w.rect_of(header.child("parts").child("mate")) is .Some(badge) { .Some(badge) } else { w.rect_of(header) }
+    (if end > top { .Some(ui.Rect { x: card.x, y: top, w: card.w, h: end - top }) } else { .None }, mate)
+}
+
+/// Which of its questions goes first: the one the user took, while it is asked.
+fn Screen.first_of(s: Screen, m: data.Mission) -> u64 {
+    if !s.is_at_bench { return 0 }
+    m.questions.view_of().find_index({ q => s.bench.picked == .Some(q.value.id) }) ?? 0
+}
+
+/// The question on show with the others that wait, or that there is none.
+fn draw_queue(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
+    let (n, first, on) = (m.questions.len(), m.next_decision_number(), s.first_of(m))
+    if n < 2 { return }
+    let widths: Vec<f32> = [v.measure_text("QUEUED DECISIONS", t.font(.Micro)) + 2.0]
+    for i in 0..n { widths.push(v.measure_text("D${first + i.to_u32()}", t.font_in(.Mono, ui.FACE_SEMIBOLD)) + 14.0) }
+    kit.flow(mut v, "queue", s.inside(), 5.0, widths) { mut v, i =>
+        if i == 0 { label(mut v, "label", "QUEUED DECISIONS", t); return }
+        let (q, is_on): (view data.Question, bool) = (m.questions[i - 1].value, on == i - 1)
+        let name = "D${first + (i - 1).to_u32()}"
+        let look = ui.Style { border_w: 1.0, border: .Some(t.color(if is_on { .SelectionBorder } else { .Hairline })), bg: .Some(t.color(if is_on { .SelectionFill } else { .Card })) }
+        pressed(mut v, q.id.text(), "$name: ${q.question}", q.question, ui.SELECTABLE | (if is_on { ui.SELECTED } else { 0u8 }), .Hug, look, t, .Take { question: q.id }) { mut v =>
+            v.text("name", name, t.strong(mut v, .Mono, if is_on { .Text } else { .TextDim }))
+        }
+    }
+}
+
+fn draw_caught_up(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
+    let busy = s.bench.mate.sends || s.bench.mate.works
+    let title = if busy { "Mate is updating the plan…" } else { "All caught up on decisions" }
+    boxed(mut v, "caught-up", title, .None, t) { mut v =>
+        v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if busy { kit.spinner(mut v, "busy", .Accent, t.icon(.Body)) } else { kit.symbol(mut v, "done", "checkmark.circle.fill", t.icon(.Body), t.color(.Green)) }
+            v.text_box("words", title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+        }
+        small(mut v, "about", if busy { "The mission mate is incorporating your locked decisions and preparing the next question or blueprint update." }
+            else { "No open decisions right now. Use the chat below to steer the mate or add constraints." }, .TextDim, t)
+        if s.canvas_of(m).is_none() { v.row("acts", ui.Box {}) { mut v => draw_canvas_button(mut v, s, m, "Draw blueprint canvas", t) } }
+    }
+}
+
+/// It asks the mission's coordinator, in the user's name.
+fn draw_canvas_button(mut v: ui.View<In>, s: Screen, m: data.Mission, words: str, t: kit.Theme) {
+    act_button(mut v, "draw", words, kit.ButtonLook { icon: "arrow.clockwise", tip: if s.runs(m) is .None { "This board has no captain yet." } else { "Ask the mate to draw this mission's plan on a canvas" } }, s, m.id, .Canvas, t)
+}
+
+/// Shows and folds the chat.
+fn draw_chat_bar(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
+    let (name, open) = (if m.has_mate() { "Mission mate chat" } else { "Board captain chat" }, !s.hides_chat())
+    kit.rule(mut v, "over-chat", t)
+    v.col("chat", ui.Box { pad: ui.Insets.xy(SIDE - 6.0, 4.0) }) { mut v =>
+        pressed(mut v, "bar", if s.bench.mate.latest == "" { name.clone() } else { "$name: ${s.bench.mate.latest}" }, if open { "Hide the chat" } else { "Show the chat" }, if open { ui.EXPANDED } else { 0u8 }, .Fill, ui.Style {}, t, .Chat { open: !open }) { mut v =>
+            kit.symbol(mut v, "icon", "text.bubble", t.icon(.Meta), t.color(.TextDim))
+            v.text("name", name, t.strong(mut v, .Meta, .Text))
+            v.row("latest", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => if s.bench.mate.latest != "" { kit.one_line(mut v, "words", "· ${s.bench.mate.latest}", t.words(mut v, .Meta, .TextFaint)) } }
+            v.text("does", if open { "Hide" } else { "Expand" }, t.words(mut v, .Meta, .TextDim))
+            kit.symbol(mut v, "arrow", if open { "chevron.down" } else { "chevron.up" }, t.icon(.Micro), t.color(.TextDim))
+        }
+    }
+}

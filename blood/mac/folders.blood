@@ -1,0 +1,39 @@
+/// macOS's dialog for a folder or a picture, which more than one part of the window asks for.
+namespace mac
+
+/// Who asked for it last. Of a user who picks none the shell says nothing, so this stays until the next one asks: whoever asks takes the
+/// place of the one before, and what is picked goes to that one alone, once. A sheet that closes takes its own along.
+@derive(Copy) enum FolderFor { Card(base.Id<base.of.Card>), Session, NewBoard, Board, Settings, NewIcon, BoardIcon }
+
+fn Window.ask_folder(mut w: Window, whom: FolderFor) {
+    w.folder_for = .Some(whom)
+    w.chats.asks.push(if whom is .NewIcon | .BoardIcon { .PickPicture { win: .Main } } else { .PickFolder { win: .Main } })
+}
+
+/// The user picked it.
+fn Window.took_folder(mut w: Window, path: str) {
+    let whom = std.mem.replace(mut w.folder_for, .None)
+    match whom {
+        .Some(.Card(card)) => w.card.screen.picked(card, path)
+        .Some(.Session) => for s in mut w.making.session { s.picked(path) }
+        .Some(.NewBoard) => for f in mut w.making.form { f.chose_folder(path) }
+        .Some(.Board) => for s in mut w.board_prefs.open { s.chose_folder(path) }
+        .Some(.Settings) => for s in mut w.prefs.open { s.picked(path) }
+        .Some(.NewIcon | .BoardIcon) => w.folder_for = whom
+        .None => {}
+    }
+}
+fn Window.took_picture(mut w: Window, path: str) {
+    let whom = std.mem.replace(mut w.folder_for, .None)
+    // The file may be another one now than when it was picked before.
+    if whom is .Some(.NewIcon | .BoardIcon) { w.icons.forget(.Chosen { path: path.clone() }, mut w.chats.asks) }
+    match whom {
+        .Some(.NewIcon) => for f in mut w.making.form { f.chose(path) }
+        .Some(.BoardIcon) => for s in mut w.board_prefs.open { s.chose(path) }
+        _ => w.folder_for = whom
+    }
+}
+/// The sheet with the board's settings, or the form for a new one, is gone.
+fn Window.left_dialog(mut w: Window, on_form: bool) {
+    if w.folder_for is .Some(whom) { if (if on_form { whom is .NewBoard | .NewIcon } else { whom is .Board | .BoardIcon }) { w.folder_for = .None } }
+}

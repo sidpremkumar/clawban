@@ -1,0 +1,48 @@
+/// The Mac app's entry. Only an entry gets the system's services, so it hands them to the other packages.
+Package {
+    name: "mac"
+    entry: "mac.main"
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "chat", source: .Path { path: "../chat" }, allow_ffi: true }
+        Dep { name: "engine", source: .Path { path: "../engine" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+        Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
+        Dep { name: "json", source: .Path { path: "../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../data" }, caps: [] }
+        Dep { name: "keys", source: .Path { path: "../keys" }, caps: [.Fs, .Random] }
+        Dep { name: "kit", source: .Path { path: "../kit" }, allow_ffi: true }
+        Dep { name: "board", source: .Path { path: "../board" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.board", source: .Path { path: "../screens/board" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.board_settings", source: .Path { path: "../screens/board_settings" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.bridge", source: .Path { path: "../screens/bridge" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.canvases", source: .Path { path: "../screens/canvases" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.captain", source: .Path { path: "../screens/captain" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.card", source: .Path { path: "../screens/card" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.imports", source: .Path { path: "../screens/imports" }, caps: [], allow_ffi: true }
+        Dep { name: "screens.inbox", source: .Path { path: "../screens/inbox" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.missions", source: .Path { path: "../screens/missions" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.page", source: .Path { path: "../screens/page" }, allow_ffi: true }
+        Dep { name: "screens.pick", source: .Path { path: "../screens/pick" }, allow_ffi: true }
+        Dep { name: "screens.review", source: .Path { path: "../screens/review" }, allow_ffi: true }
+        Dep { name: "screens.search", source: .Path { path: "../screens/search" }, caps: [], allow_ffi: true }
+        Dep { name: "screens.session", source: .Path { path: "../screens/session" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.talk", source: .Path { path: "../screens/talk" }, allow_ffi: true }
+        Dep { name: "screens.theme", source: .Path { path: "../screens/theme" }, caps: [] }
+        Dep { name: "screens.tour", source: .Path { path: "../screens/tour" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "screens.yard", source: .Path { path: "../screens/yard" }, caps: [] }
+        Dep { name: "sidebar", source: .Path { path: "../sidebar" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "store", source: .Path { path: "../store" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "outside", source: .Path { path: "../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "shell", source: .Path { path: "../shell" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "takeover", source: .Path { path: "../takeover" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "update", source: .Path { path: "../update" }, allow_ffi: true }
+        Dep { name: "recover", source: .Path { path: "../recover" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Process, .Random] }
+    ]
+    test_deps: [
+        Dep { name: "hands", source: .Path { path: "../scripts/hands" }, caps: [] }
+        Dep { name: "samples", source: .Path { path: "../scripts/samples" }, allow_ffi: true }
+    ]
+    // What AppKit calls back, through Blood: one function an app, because it has to name the app's own types.
+    ffi: Ffi { symbols: ["clawban_live_frame"] }
+}

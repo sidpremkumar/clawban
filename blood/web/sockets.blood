@@ -1,0 +1,49 @@
+/// `outside.Sockets` over URLSession: T3 Code's connection, `ws://127.0.0.1` and nothing else.
+namespace web
+
+/// For the opening. How long to wait for an answer, when to ask whether T3 is still there and when to connect again is the
+/// caller's.
+priv const OPEN_MS: u64 = 5_000
+/// For one message: a thread with all it said comes as one.
+priv const MOST_BYTES: u64 = 67_108_864
+
+/// The number of a socket is the native side's own, so there is nothing to keep here. One task at a time may wait for a socket's
+/// messages; any may send or close, and whoever waits then fails. What was sent just before a close may not arrive.
+pub layer AppleSockets: outside.Sockets needs { Native, std.sys.Poll, std.sys.Clock } {
+    fn open(url: str, headers: Vec<outside.Header>) -> u64 fails { outside.Failed } {
+        let id = Native.connect(std.bytes.of_str(url), packed(headers)?, OPEN_MS, MOST_BYTES)
+        let opened = try heard(id, .None)
+        match opened {
+            .Ok(_) => id,
+            .Err(trouble) => {
+                Native.close(id)
+                fail trouble.failed()
+            }
+        }
+    }
+    /// The gate for dry runs reads `reads`. Here it changes nothing.
+    fn send(socket: u64, text: str, reads: bool) fails { outside.Failed } {
+        if Native.say(socket, std.bytes.of_str(text)) == 0 { fail Trouble { code: E_STOPPED }.failed() }
+    }
+    /// What the server said before it closed is all heard, and only then the end. After a hard reset the last messages may be
+    /// missing, and Apple may not notice the end until the next `send`: a caller that hears nothing for long has to ask.
+    fn next(socket: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } {
+        let got = try heard(socket, .Some(wait_ms))
+        match got {
+            .Ok(.Some(taken)) => .Some(std.text.from_utf8_lossy(taken.bytes)),
+            .Ok(.None) => .None,
+            .Err(trouble) => fail trouble.failed(),
+        }
+    }
+    fn close(socket: u64) { Native.close(socket) }
+}
+
+priv fn heard(id: u64, wait_ms: Option<u64>) -> Option<Taken> needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let watch = Watch.open(id)?
+    let got = try watch.next(wait_ms)
+    Watch.close(move watch)
+    match got {
+        .Ok(taken) => taken,
+        .Err(trouble) => fail trouble,
+    }
+}

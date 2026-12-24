@@ -1,0 +1,343 @@
+/// A board and what hangs on it, as `workspace.json` has it. In every record the fields stand in the order of their names
+/// in the file, which is the order the Rust app writes. An `Option<bool>` says in its comment what `.None` stands for.
+namespace data
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ColumnRole { Triage, Backlog, Todo, InProgress, Review, Done, Canceled }
+
+/// The columns of a board that has none of its own to start with.
+pub const FIRST_COLUMNS: [(str, ColumnRole); 3] = [("To Do", .Todo), ("Doing", .InProgress), ("Done", .Done)]
+
+/// The board that a first launch makes.
+pub const FIRST_BOARD: str = "Chores"
+
+/// What a day's board is called and shows, until the user says otherwise.
+pub fn day_name(day: base.Moment) -> str { "Due ${day.short_day()}" }
+pub const DAY_SYMBOL: str = "calendar.badge.clock"
+pub const DAY_ICON: str = "📅"
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Column {
+    /// `.None` is false.
+    @std.Json(omit_empty: true) pub collapsed: Option<bool> = .None
+    /// `.None` is false: the column's colour is the user's, not Linear's.
+    @std.Json(omit_empty: true) pub color_from_linear: Option<bool> = .None
+    /// As `#rrggbb`. Text that is no colour shows as none and stays in the file.
+    @std.Json(omit_empty: true) pub color_hex: Option<str> = .None
+    @std.Json(omit_empty: true) pub custom_color_hex: Option<str> = .None
+    pub hidden: bool = false
+    pub id: base.Id<base.of.Column>
+    @std.Json(omit_empty: true, rename: "linearStateID") pub linear_state_id: Option<base.TextId<base.of.LinearState>> = .None
+    pub name: str
+    pub role: ColumnRole
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct Section { pub id: base.Id<base.of.Section>, pub name: str, pub sort_order: json.Order }
+
+/// One of the two is there.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct BoardIcon { @std.Json(omit_empty: true) pub emoji: Option<str> = .None, @std.Json(omit_empty: true) pub image: Option<json.Kept<IconImage>> = .None }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct IconImage { pub file_name: str }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct LinearLink {
+    @std.Json(omit_empty: true) pub last_sync_error: Option<str> = .None
+    @std.Json(omit_empty: true) pub last_synced_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true, rename: "projectID") pub project_id: Option<base.TextId<base.of.LinearProject>> = .None
+    @std.Json(omit_empty: true) pub project_name: Option<str> = .None
+    @std.Json(rename: "teamID") pub team_id: base.TextId<base.of.LinearTeam>
+    pub team_key: str
+    pub team_name: str
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct DueToday {
+    /// `2026-03-14`, in the zone of the Mac.
+    pub day: str
+    @std.Json(omit_empty: true, rename: "dismissedIssueIDs") pub dismissed_issues: Vec<base.TextId<base.of.LinearIssue>> = []
+    pub include_overdue: bool = false
+}
+
+/// Where a board's or a card's agents work in T3 Code.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct T3Workspace {
+    pub auto_move_cards: bool = true
+    pub base_branch: str = "main"
+    /// `.None` is false.
+    @std.Json(omit_empty: true) pub move_to_review_on_finish: Option<bool> = .None
+    /// `.None` is false: agents get a worktree of their own.
+    @std.Json(omit_empty: true) pub project_folder: Option<bool> = .None
+    @std.Json(rename: "projectID") pub project_id: base.TextId<base.of.Project>
+    pub project_title: str
+    pub workspace_root: str
+}
+
+/// The same in Rex.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct RexWorkspace {
+    /// `.None` is false, as for every `Option<bool>` here.
+    @std.Json(omit_empty: true) pub approve_clove_steps: Option<bool> = .None
+    pub auto_move_cards: bool = true
+    @std.Json(omit_empty: true) pub auto_remove_clean_worktree: Option<bool> = .None
+    pub base_branch: str = "main"
+    @std.Json(omit_empty: true) pub models: Option<json.Kept<ByRole<RexChoice>>> = .None
+    @std.Json(omit_empty: true) pub move_to_review_on_finish: Option<bool> = .None
+    @std.Json(omit_empty: true) pub project_folder: Option<bool> = .None
+    pub repo_path: str
+    pub repo_title: str
+    @std.Json(omit_empty: true) pub session_name: Option<str> = .None
+    pub use_clove: bool = true
+}
+
+/// The repository whose own commands the user allows here, if they do.
+pub fn RexWorkspace.allowed(at: RexWorkspace) -> Option<str> { if at.approve_clove_steps == .Some(true) { .Some(at.repo_path.clone()) } else { .None } }
+
+/// The same place for another board. The user allows a repository's commands on each board.
+pub fn RexWorkspace.for_another_board(at: RexWorkspace) -> RexWorkspace { RexWorkspace { approve_clove_steps: .None, ..at.clone() } }
+
+/// One for each role, where `.None` takes the setting.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct ByRole<T> {
+    @std.Json(omit_empty: true) pub agent: Option<json.Kept<T>> = .None
+    @std.Json(omit_empty: true) pub captain: Option<json.Kept<T>> = .None
+    @std.Json(omit_empty: true) pub minion: Option<json.Kept<T>> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct RexChoice { pub cli: RexCli, @std.Json(omit_empty: true) pub model: Option<str> = .None }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct T3Model { pub model: str, pub provider: str }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum InboxKind { Decision, Action, Fyi }
+pub fn InboxKind.name(kind: InboxKind) -> str { match kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" } }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum InboxVoice { User, Captain }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct InboxOption { @std.Json(omit_empty: true) pub detail: Option<str> = .None, pub label: str }
+
+/// Something a captain asks of the user or tells them.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct InboxItem {
+    @std.Json(omit_empty: true) pub auto_resent_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true, rename: "cardID") pub card_id: Option<base.Id<base.of.Card>> = .None
+    pub created_at: base.Moment
+    pub detail: str
+    @std.Json(omit_empty: true) pub digested_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub discussed_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub html: Option<str> = .None
+    pub id: base.TextId<base.of.InboxItem>
+    pub kind: InboxKind
+    @std.Json(omit_empty: true) pub notified_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub options: Vec<json.Kept<InboxOption>> = []
+    /// The option the captain would take.
+    @std.Json(omit_empty: true) pub pick: Option<u32> = .None
+    @std.Json(omit_empty: true) pub presented_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub resolution: Option<str> = .None
+    @std.Json(omit_empty: true) pub resolved_at: Option<base.Moment> = .None
+    /// Who sent the answer or the dismissal, from `Ask.by`. The Rust app has this only in the words of `resolution`, and drops
+    /// both keys when it saves; then, and for a withdrawal, it is `.None`.
+    @std.Json(omit_empty: true) pub resolved_by: Option<InboxVoice> = .None
+    /// What the agent that sent it says: true, it decided this itself; false, it passed on the user's word. `.None` is not known,
+    /// or the user's own answer. Only `resolved_by` says that the user gave it.
+    @std.Json(omit_empty: true) pub resolved_on_own: Option<bool> = .None
+    @std.Json(omit_empty: true) pub reviewed_at: Option<base.Moment> = .None
+    pub summary: str
+    @std.Json(omit_empty: true) pub user_spoke_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub withdrawn_unheard_at: Option<base.Moment> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct CanvasQuery {
+    pub datasource: str
+    @std.Json(omit_empty: true) pub expr: Option<str> = .None
+    @std.Json(omit_empty: true) pub legend: Option<str> = .None
+    @std.Json(omit_empty: true) pub sql: Option<str> = .None
+}
+
+/// A canvas a coordinator drew. Its page is a file of its own.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Canvas {
+    /// What it is for.
+    @std.Json(omit_empty: true, rename: "description") pub summary: Option<str> = .None
+    /// `.None` is false.
+    @std.Json(omit_empty: true) pub favorite: Option<bool> = .None
+    pub id: base.TextId<base.of.Canvas>
+    @std.Json(omit_empty: true, rename: "mission") pub mission_id: Option<base.Id<base.of.Mission>> = .None
+    @std.Json(omit_empty: true) pub queries: Map<str, json.Kept<CanvasQuery>> = Map.new()
+    pub title: str
+    pub updated_at: base.Moment
+    pub version: u32 = 1
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct LinkedCanvas { pub added_at: base.Moment, pub id: base.TextId<base.of.Canvas>, pub title: str }
+
+pub fn LinkedCanvas.address(canvas: LinkedCanvas) -> str { "https://studio.vitalize.build/c/${canvas.id.text}" }
+
+/// What agents are told about the pages a board is linked to.
+pub const LINKED_CANVAS_USE: str = "A linked canvas is the board's living tracking page on Vitalize Studio. Read it with the Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id keeps the link and bumps the version; only the canvas's owner can change it); add PRs or issues to it with canvas__link {id, refs}."
+
+/// A pull request a coordinator promised to report on.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct PrWatch {
+    @std.Json(omit_empty: true, rename: "cardID") pub card_id: Option<base.Id<base.of.Card>> = .None
+    @std.Json(omit_empty: true) pub last_reported: Option<json.Kept<PrSeen>> = .None
+    pub number: u64
+    pub since: base.Moment
+    @std.Json(rename: "threadID") pub thread_id: base.TextId<base.of.Thread>
+    pub url: str
+    @std.Json(omit_empty: true) pub why: Option<str> = .None
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub struct PrSeen {
+    pub checks: PrChecks
+    pub conflicting: bool
+    pub in_merge_queue: bool
+    pub is_draft: bool
+    pub review: PrReview
+    pub state: PrState
+}
+
+/// A line on the board where captain, mission mates and user write to each other.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct CrewMessage {
+    pub created_at: base.Moment
+    /// `board captain`, `user`, `mission mate: ` with its title, or a name; so is `to`.
+    pub from: str
+    pub id: base.Id<base.of.Message>
+    @std.Json(omit_empty: true, rename: "missionID") pub mission_id: Option<base.Id<base.of.Mission>> = .None
+    pub text: str
+    @std.Json(omit_empty: true) pub to: Option<str> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct ReviewPr { pub number: u64, pub repo: str }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct ReviewAction { pub command: str, pub id: str, @std.Json(omit_empty: true) pub symbol: Option<str> = .None, pub title: str }
+/// The setting that has the logins of the review bots whose open threads count.
+pub const BOTS_ON: str = "review.bots"
+/// The bots there is a button for, by login.
+pub const REVIEW_BOTS: [(str, str); 9] = [
+    ("cursor", "Bugbot"), ("coderabbitai", "CodeRabbit"), ("copilot-pull-request-reviewer", "Copilot"), ("chatgpt-codex-connector", "Codex"), ("claude", "Claude")
+    ("greptile-apps", "Greptile"), ("gemini-code-assist", "Gemini"), ("sourcery-ai", "Sourcery"), ("graphite-app", "Graphite")
+]
+
+/// Those and the others that are on: one that was written into the file by hand can be taken out, too.
+pub fn bots_and(on: [str]) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [(login.clone(), name.clone()) for (login, name) in REVIEW_BOTS]
+    for login in on { if !REVIEW_BOTS[..].any({ b => b.0 == login }) { all.push((login.clone(), login.clone())) } }
+    all
+}
+
+pub fn flip_bot(on: [str], login: str) -> Vec<str> {
+    let all = [one.clone() for one in on if one != login]
+    if all.len() == on.len() {
+        all.push(login.clone())
+        all.sort()
+    }
+    all
+}
+
+/// What its command can mention of the pull request: `{url}`, or `$PR_URL`, and so on.
+pub const COMMAND_PLACES: [(str, str); 8] = [("url", "PR_URL"), ("number", "PR_NUMBER"), ("repo", "REPO"), ("owner", "OWNER"), ("name", "REPO_NAME"), ("head", "HEAD_BRANCH"), ("base", "BASE_BRANCH"), ("title", "PR_TITLE")]
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct ReviewBuddy {
+    pub created_at: base.Moment
+    pub emoji: str
+    pub id: base.Id<base.of.Buddy>
+    pub name: str
+    /// As `owner/repo#12`, which also names a pull request in the maps of `ReviewConfig`.
+    pub prs: Vec<str> = []
+    @std.Json(omit_empty: true) pub retired_at: Option<base.Moment> = .None
+    pub thread: json.Kept<Coordinator>
+}
+
+/// What a review board shows.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct ReviewConfig {
+    /// `.None` for the user's own list in the settings.
+    @std.Json(omit_empty: true) pub actions: Vec<json.Kept<ReviewAction>> = []
+    @std.Json(omit_empty: true) pub active_buddy: Option<base.Id<base.of.Buddy>> = .None
+    @std.Json(omit_empty: true) pub buddies: Vec<json.Kept<ReviewBuddy>> = []
+    /// `.None` is false, also for the other two that say what is shown.
+    @std.Json(omit_empty: true) pub chat_hidden: Option<bool> = .None
+    @std.Json(omit_empty: true) pub collapsed_repos: Vec<str> = []
+    @std.Json(omit_empty: true) pub hidden: Vec<json.Kept<ReviewPr>> = []
+    @std.Json(omit_empty: true) pub hidden_repos: Vec<str> = []
+    pub pinned: Vec<json.Kept<ReviewPr>> = []
+    @std.Json(omit_empty: true) pub preset: Option<ReviewPreset> = .None
+    pub queries: Vec<str> = []
+    @std.Json(omit_empty: true) pub repo_order: Vec<str> = []
+    @std.Json(omit_empty: true) pub seen: Map<str, base.Moment> = Map.new()
+    @std.Json(omit_empty: true) pub selected: Option<json.Kept<ReviewPr>> = .None
+    @std.Json(omit_empty: true) pub shows_kanban: Option<bool> = .None
+    @std.Json(omit_empty: true) pub shows_own: Option<bool> = .None
+    @std.Json(omit_empty: true) pub threads: Map<str, json.Kept<Coordinator>> = Map.new()
+    @std.Json(omit_empty: true) pub viewed: Map<str, Vec<str>> = Map.new()
+}
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ReviewPreset { NeedsReview, Mine }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Board {
+    /// `.None` is true.
+    @std.Json(omit_empty: true) pub auto_settle_on_done: Option<bool> = .None
+    @std.Json(omit_empty: true, rename: "canvases") pub linked_canvases: Vec<json.Kept<LinkedCanvas>> = []
+    @std.Json(omit_empty: true) pub captain: Option<json.Kept<Coordinator>> = .None
+    @std.Json(omit_empty: true) pub captain_instructions: Option<str> = .None
+    pub columns: Vec<json.Kept<Column>> = []
+    @std.Json(omit_empty: true) pub completed_at: Option<base.Moment> = .None
+    /// `.None` is true.
+    @std.Json(omit_empty: true) pub create_ticket_for_sessions: Option<bool> = .None
+    pub created_at: base.Moment
+    @std.Json(omit_empty: true) pub crew_messages: Vec<json.Kept<CrewMessage>> = []
+    @std.Json(omit_empty: true) pub due_today: Option<json.Kept<DueToday>> = .None
+    @std.Json(omit_empty: true) pub handoff_digest: Option<json.Kept<HandoffDigest>> = .None
+    @std.Json(omit_empty: true) pub icon: Option<json.Kept<BoardIcon>> = .None
+    pub id: base.Id<base.of.Board>
+    @std.Json(omit_empty: true) pub inbox: Vec<json.Kept<InboxItem>> = []
+    @std.Json(omit_empty: true, rename: "lastTaskProjectID") pub last_task_project_id: Option<base.TextId<base.of.Project>> = .None
+    @std.Json(omit_empty: true) pub linear: Option<json.Kept<LinearLink>> = .None
+    @std.Json(omit_empty: true, rename: "liveMissionID") pub live_mission_id: Option<base.Id<base.of.Mission>> = .None
+    @std.Json(omit_empty: true, rename: "localCanvases") pub canvases: Vec<json.Kept<Canvas>> = []
+    @std.Json(omit_empty: true) pub minion: Option<json.Kept<Coordinator>> = .None
+    @std.Json(omit_empty: true) pub minion_handoff_digest: Option<json.Kept<HandoffDigest>> = .None
+    @std.Json(omit_empty: true) pub models: Option<json.Kept<ByRole<T3Model>>> = .None
+    pub name: str
+    /// `.None` is true.
+    @std.Json(omit_empty: true) pub notify_captain: Option<bool> = .None
+    @std.Json(omit_empty: true) pub pr_label_error: Option<str> = .None
+    @std.Json(omit_empty: true) pub pr_labels: Vec<str> = []
+    @std.Json(omit_empty: true) pub review: Option<json.Kept<ReviewConfig>> = .None
+    @std.Json(omit_empty: true) pub rex: Option<json.Kept<RexWorkspace>> = .None
+    @std.Json(omit_empty: true, rename: "sectionID") pub section_id: Option<base.Id<base.of.Section>> = .None
+    pub sort_order: json.Order
+    pub symbol: str = "square.grid.3x1.below.line.grid.1x2"
+    @std.Json(omit_empty: true) pub t3: Option<json.Kept<T3Workspace>> = .None
+    @std.Json(omit_empty: true, rename: "watchedPRs") pub watched_prs: Vec<json.Kept<PrWatch>> = []
+}
+
+/// Whether it is linked to that very team and project. What was read or sent for another link says nothing about this one.
+pub fn Board.syncs_with(on: Board, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>) -> bool {
+    if on.linear is .Some(link) { link.value.team_id == team && link.value.project_id == project } else { false }
+}
+
+/// Whether an issue may be on it. The next sync would drop one of another team or project from a Linear board; any other board takes all.
+pub fn Board.takes(on: Board, issue: Issue) -> bool {
+    let .Some(link) = on.linear else { return true }
+    link.value.team_id == issue.team && (link.value.project_id.is_none() || link.value.project_id == issue.project)
+}
+
+/// What `old` watched is watched by the one that takes over from it, each pull request once, also when that one watches it already.
+pub fn Board.hand_watches(mut board: Board, old: base.TextId<base.of.Thread>, new: base.TextId<base.of.Thread>) {
+    let kept: Vec<json.Kept<PrWatch>> = []
+    let has: std.Set<str> = std.Set.new()
+    for watch in board.watched_prs { if same_thread(watch.value.thread_id, new) { let _ = has.insert(pull_key(watch.value.url)) } }
+    for watch in board.watched_prs {
+        let own: json.Kept<PrWatch> = watch.clone()
+        if same_thread(own.value.thread_id, old) {
+            if !has.insert(pull_key(own.value.url)) { continue }
+            own.value.thread_id = new.clone()
+        }
+        kept.push(own)
+    }
+    board.watched_prs = kept
+}
+
+/// Without a leading "[decision]", "[action]" or "[fyi]", which agents write although the item has a kind.
+pub fn without_tag(text: str) -> str {
+    let start: str = text.trim_start()
+    for tag in ["[decision]", "[action]", "[fyi]"] {
+        if !std.text.ascii_lower_str(start).starts_with(tag) { continue }
+        let rest: str = start[tag.len()..]
+        return (if rest.starts_with(":") { rest[1..] } else { rest }).trim_start()
+    }
+    text.clone()
+}

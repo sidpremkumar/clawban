@@ -1,0 +1,90 @@
+namespace board
+
+priv const HOME: Slot = Slot { col: 0, ix: 2 }
+priv const HELD: Held = Held { card: 7, from: HOME }
+
+priv fn at(col: u64, ix: u64) -> Slot { Slot { col, ix } }
+
+priv fn run(events: [DragEvent]) -> (Drag, Effects) {
+    let state = Drag.Idle
+    let effects = Effects {}
+    for e in events { effects = drag_step(mut state, e) }
+    (state, effects)
+}
+
+test "a press lifts the card only once it travels" {
+    let (state, effects) = run([.Press { held: HELD }])
+    assert state == Drag.Pressed { held: HELD }
+    assert effects == Effects {}
+    let (state, effects) = run([.Press { held: HELD }, .Start])
+    assert state == Drag.Dragging { held: HELD, target: .Some(HOME) }
+    assert effects == Effects { picked_up: true }
+}
+
+test "a press and a release without travel is a click and moves nothing" {
+    let (state, effects) = run([.Press { held: HELD }, .Drop { attempt: 1 }])
+    assert state == Drag.Idle
+    assert effects == Effects {}
+}
+
+test "a drop commits once, then lands: the middle, the end, an empty column, the same column" {
+    for to in [at(3, 1), at(3, 9), at(2, 0), at(0, 0)] {
+        let (state, effects) = run([.Press { held: HELD }, .Start, .Aim { target: .Some(to) }, .Drop { attempt: 1 }])
+        assert state == Drag.Settling { card: 7, to, attempt: 1 }
+        assert effects == Effects { commit: .Some((HOME, to)), settle: .Some(1), say: .Some(.Dropped { at: to }) }
+    }
+}
+
+test "Escape, a drop over nothing and a drop at home all return the card" {
+    let back = Effects { settle: .Some(1), say: .Some(.Returned { at: HOME }) }
+    let away: Option<Slot> = .Some(at(3, 1))
+    assert run([.Press { held: HELD }, .Start, .Aim { target: away }, .Cancel { attempt: 1 }]).1 == back
+    assert run([.Press { held: HELD }, .Start, .Aim { target: .None }, .Drop { attempt: 1 }]).1 == back
+    assert run([.Press { held: HELD }, .Start, .Aim { target: .Some(HOME) }, .Drop { attempt: 1 }]).1 == back
+    assert run([.Lift { held: HELD }, .Step { target: at(1, 0) }, .Cancel { attempt: 1 }]).1 == back
+}
+
+test "a landing ends with its own attempt or a new press" {
+    let landing: Vec<DragEvent> = [.Press { held: HELD }, .Start, .Aim { target: .Some(at(1, 0)) }, .Drop { attempt: 2 }]
+    let state = run(landing).0
+    let still = state
+    let _ = drag_step(mut state, .Settled { attempt: 1 })
+    assert state == still
+    let _ = drag_step(mut state, .Drop { attempt: 3 })
+    assert state == still
+    let pressed = state
+    let _ = drag_step(mut state, .Settled { attempt: 2 })
+    assert state == Drag.Idle
+    let _ = drag_step(mut pressed, .Press { held: HELD })
+    assert pressed == Drag.Pressed { held: HELD }
+}
+
+test "the keyboard says each step once and drops where it stands" {
+    let (_, effects) = run([.Lift { held: HELD }])
+    assert effects == Effects { picked_up: true, say: .Some(.Lifted { at: HOME }) }
+    let (_, effects) = run([.Lift { held: HELD }, .Step { target: at(1, 2) }])
+    assert effects.say == Option<Say>.Some(.Over { at: at(1, 2) })
+    let (_, effects) = run([.Lift { held: HELD }, .Step { target: at(1, 2) }, .Step { target: at(1, 2) }])
+    assert effects.say == Option<Say>.None
+    let (_, effects) = run([.Lift { held: HELD }, .Step { target: at(1, 2) }, .Drop { attempt: 1 }])
+    assert effects.commit == Option<(Slot, Slot)>.Some((HOME, at(1, 2)))
+}
+
+test "a second press or lift cannot steal a card in hand" {
+    let other = Held { card: 9, from: at(1, 0) }
+    let (state, _) = run([.Press { held: HELD }, .Start, .Press { held: other }, .Lift { held: other }])
+    assert state == Drag.Dragging { held: HELD, target: .Some(HOME) }
+}
+
+test "arrows stop at the edges and clamp to a shorter column" {
+    let counts: Vec<u64> = [3, 0, 5]
+    assert step_slot(at(0, 0), .Up, counts, 1) == at(0, 0)
+    assert step_slot(at(0, 3), .Down, counts, 1) == at(0, 3)
+    assert step_slot(at(0, 2), .Down, counts, 0) == at(0, 2)
+    assert step_slot(at(2, 5), .Left, counts, 1) == at(1, 0)
+    assert step_slot(at(1, 0), .Right, counts, 1) == at(2, 0)
+    assert step_slot(at(0, 0), .Left, counts, 1) == at(0, 0)
+    assert step_slot(at(2, 1), .Right, counts, 1) == at(2, 1)
+    assert step_slot(at(2, 1), .Last, counts, 1) == at(2, 5)
+    assert step_slot(at(2, 1), .First, counts, 1) == at(2, 0)
+}

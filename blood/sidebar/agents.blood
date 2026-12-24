@@ -1,0 +1,226 @@
+/// The agents at work or waiting on the user, over all boards: a row for each, under what they are up to.
+namespace sidebar
+
+/// What the row of an agent asks for.
+@derive(Eq) pub enum AgentDo {
+    Chat
+    /// In the app it runs in.
+    OpenApp
+    /// Its card, on its board.
+    Card
+    /// One of its pull requests, where the user reads them, or on GitHub.
+    Review { url: str, on_github: bool }
+}
+
+/// The groups that have agents, each with the places of its cards in `page.agents`.
+fn agent_rows(page: data.BoardsPage, folded: bool, now: base.Moment, mut out: Vec<Row>) {
+    let start = out.len()
+    let count: u64 = 0
+    for group in data.AGENT_GROUPS {
+        let title = out.len()
+        let n: u64 = 0
+        for at in 0..page.agents.len() {
+            if page.agents[at].group(now) != .Some(group) { continue }
+            if n == 0 && !folded { out.push(.Group { group, count: 0 }) }
+            n += 1
+            if !folded { out.push(.Agent { at, group }) }
+        }
+        if n > 0 && !folded { out[title] = .Group { group, count: n } }
+        count += n
+    }
+    if count > 0 { put_first(mut out, start, .Fold { part: .Agents, count }) }
+}
+
+priv fn put_first(mut rows: Vec<Row>, at: u64, row: Row) {
+    rows.push(row)
+    let i = rows.len() - 1
+    while i > at { rows.swap(i, i - 1); i -= 1 }
+}
+
+/// The open pull requests of an agent that has handed its work over.
+fn reviews(c: data.CardRow) -> Vec<data.Pull> { if c.to_review { [p.clone() for p in c.pulls if p.state is .Open] } else { [] } }
+
+priv fn sooner(a: Option<i64>, ms: i64, now: base.Moment) -> Option<i64> { if ms <= now.ms { a } else { .Some(std.num.min(a ?? ms, ms)) } }
+
+/// When the card goes to another group by the time alone, if it does.
+priv fn regroups(c: data.CardRow, now: base.Moment, next: Option<i64>) -> Option<i64> {
+    // It is held up to and with that moment.
+    let held = if c.held_until is .Some(until) { sooner(next, until.ms + 1, now) } else { next }
+    if c.finished_at is .Some(at) { sooner(held, at.ms + data.UNREAD_FINISH_MS, now) } else { held }
+}
+
+/// "web-app #42", from the address of a pull request.
+fn pull_name(p: data.Pull) -> str {
+    let .Some((repo, number)) = data.pull_parts(p.url) else { return "#${p.number}" }
+    "${repo.split("/")[1]} #$number"
+}
+
+/// Whole minutes: "<1m", "12m", "2h 5m".
+fn ran(ms: i64) -> str {
+    let minutes = std.num.max(ms, 0) / 60_000
+    if minutes < 1 { "<1m" } else if minutes < 60 { "${minutes}m" } else { "${minutes / 60}h ${minutes % 60}m" }
+}
+
+priv fn agent_symbol(group: data.AgentGroup, c: data.CardRow) -> str {
+    match group {
+        .Failed => "xmark.octagon.fill", .NeedsInput => "questionmark.bubble.fill", .YourTurn => "arrowshape.turn.up.left.fill", .ToReview => "arrow.triangle.pull"
+        .Background => "hourglass"
+        _ => if c.is_merged() { "arrow.triangle.merge" } else { "checkmark.circle.fill" }
+    }
+}
+
+priv fn app_words(c: data.CardRow) -> str { if c.runtime is .Some(.Rex) { "Open in Rex" } else { "Open in T3" } }
+
+/// What a press on the row does: the pull request that waits for a review, the chat, or else the card. Of several the user picks one.
+fn press_of(c: data.CardRow) -> Option<AgentDo> {
+    let open = reviews(c)
+    if open.len() > 1 { .None } else if open.len() == 1 { .Some(.Review { url: open[0].url.clone(), on_github: false }) } else if c.can_chat { .Some(.Chat) } else { .Some(.Card) }
+}
+
+fn agent_menu<Msg>(c: data.CardRow, now: base.Moment, mut m: shell.Menu<Msg>, send: |In| -> Msg) {
+    let open = reviews(c)
+    if open.len() == 1 {
+        m.item("Open PR in Linear", send(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: false } }))
+        m.item("Open PR on GitHub", send(.Agent { card: c.id, what: .Review { url: open[0].url.clone(), on_github: true } }))
+    }
+    if c.can_chat { m.item("Open Chat", send(.Agent { card: c.id, what: .Chat })) }
+    if c.has_app() { m.item(app_words(c), send(.Agent { card: c.id, what: .OpenApp })) }
+    m.item("Show on Board in Clawban", send(.Agent { card: c.id, what: .Card }))
+    if c.has_news(now) {
+        m.line()
+        m.item("Mark as Read", send(.Read { card: .Some(c.id) }))
+    }
+}
+
+priv fn draw_group(mut v: ui.View<In>, group: data.AgentGroup, count: u64, t: kit.Theme) {
+    v.row("row", ui.Box { h: kit.pt(t.scaled(22.0)), align: .End, gap: 4.0, pad: ui.Insets { left: SIDE, right: SIDE, bottom: 2.0 } }) { mut v =>
+        v.text("words", group.label(), t.words(mut v, .Micro, .SidebarMuted))
+        v.text("count", "$count", t.words(mut v, .Mono, .SidebarMuted))
+        v.space()
+        if group is .RecentlyFinished {
+            v.stack("clear", ui.Box { w: .Hug }) { mut v =>
+                let clear = ui.Color.clear()
+                let style = ui.Style { font: t.font(.Micro), color: .Some(t.color(.SidebarMuted)), hover_color: .Some(t.color(.SidebarText)), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), pad: ui.Insets.zero(), text_trim: .Cap, focus_for: v.scope_id().child("press") }
+                v.button_box("press", "Clear All", .Hug, kit.pt(std.num.max(t.scaled(16.0), t.touch())), v.style(style), .Read { card: .None })
+                v.describe(0, "Mark every finished run as seen")
+                kit.tip(mut v, "Mark every finished run as seen")
+            }
+        }
+    }
+}
+
+/// A press opens what the agent waits with; its card is a right click away.
+priv fn draw_agent(mut v: ui.View<In>, s: Sidebar, c: data.CardRow, group: data.AgentGroup, t: kit.Theme) {
+    let open = reviews(c)
+    let of: Of = .Agent(c.id)
+    let act = match press_of(c) {
+        .Some(.Chat) => "Open the agent's chat (right-click for more)"
+        .Some(.Review { .. }) => "Open the PR in Linear"
+        .Some(_) => "Show on the board"
+        .None => "Choose which of ${open.len()} open PRs to open in Linear"
+    }
+    let help = if group is .Failed | .Background && c.says is .Some(why) { "$why\n$act" } else { act }
+    let tone: kit.Tone = match group { .Failed => .RedText, .NeedsInput | .YourTurn => .AmberText, _ => .SidebarMuted }
+    let time = if group is .Running && c.agent_since is .Some(since) { ran(s.now.since(since).ms) } else { "" }
+    let end = v.scope_id().child("row").child("tools").child("open").child("press")
+    v.stack("row", ui.Box { h: high(t) }) { mut v =>
+        kit.pressable(mut v, "${c.title}, ${group.label()}", kit.RowLook { help }, t, if press_of(c) is .Some(what) { .Agent { card: c.id, what: move what } } else { .Menu { of: .Reviews(c.id), at: .None } })
+        v.on_input { move e => row_heard(of, e) }
+        kit.row_face(mut v, SIDE, 7.0) { mut v =>
+            v.row("mark", ui.Box { w: kit.pt(t.scaled(15.0)), align: .Center, justify: .Center }) { mut v =>
+                if group is .Running { kit.spinner(mut v, "works", .SidebarMuted, t.scaled(10.0)) } else { kit.symbol(mut v, "icon", agent_symbol(group, c), t.icon(.Meta), t.color(tone)) }
+            }
+            kit.row_name(mut v, c.title, 1.0, t.words(mut v, .Body, .SidebarText))
+            if time != "" {
+                v.row("time", ui.Box { w: .Hug, style: v.style(ui.Style { opacity: if s.focus == end { 0.0 } else { 1.0 }, hover_opacity: .Some(if c.has_app() { 0.0 } else { 1.0 }), inherit_hover: true }) }) { mut v => v.text("words", time, t.words(mut v, .Mono, .SidebarMuted)) }
+            }
+        }
+        // The chat where a press opens a pull request, else the app the agent runs in.
+        let chat = open.len() > 0 && c.can_chat
+        if chat || c.has_app() {
+            v.row("tools", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 5.0 }, style: v.style(ui.Style { opacity: if s.focus == end { 1.0 } else { UNSEEN }, hover_opacity: .Some(1.0), inherit_hover: true }) }) { mut v =>
+                kit.icon_button(mut v, "open", if chat { "Open Chat" } else { app_words(c) }, if chat { "bubble.left" } else { "arrow.up.right.square" }, kit.ButtonLook {}, t, .Agent { card: c.id, what: if chat { .Chat } else { .OpenApp } })
+            }
+        }
+    }
+}
+
+// The foot: how the services stand that Clawban works with.
+
+priv fn service_name(s: data.Service) -> str { match s { .T3 => "T3 Code", .Rex => "Rex", .Linear => "Linear", .Grafana => "Grafana", .Hex => "Hex" } }
+
+priv fn service_tone(s: data.ServiceState) -> kit.Tone {
+    match s { .Off | .Unchecked => .SidebarMuted, .Works => .Green, .NeedsSetup => .Amber, .Refused | .Unreadable => .Red }
+}
+
+/// One line for all: what is wrong, or else how many work. One that nobody asked yet doesn't count as connected.
+fn services_words(rows: [data.ServiceRow]) -> str {
+    let (bad, on) = (0u64, 0u64)
+    let worst = ""
+    for r in rows {
+        if r.state is .Works { on += 1 }
+        if !r.is_failing() { continue }
+        bad += 1
+        worst = "${service_name(r.service)} ${if r.state is .NeedsSetup { "needs setup" } else { "has a problem" }}"
+    }
+    if bad > 1 { "$bad integrations need attention" } else if bad == 1 { worst } else if on == 0 { if rows.any({ r => r.state is .Unchecked }) { "Integrations not checked yet" } else { "Set up integrations" } } else { "${kit.counted(on, "integration")} connected" }
+}
+
+fn synced(now: base.Moment, at: base.Moment) -> str {
+    let since = now.since(at)
+    if since.ms < 60_000 { "Synced just now" } else { "Synced ${since.ago()}" }
+}
+
+priv fn draw_foot(mut v: ui.View<In>, s: Sidebar, t: kit.Theme) {
+    kit.rule(mut v, "foot-line", t, .SidebarBorder)
+    if s.offers_rex {
+        v.stack("rex", ui.Box { h: high(t), pad: ui.Insets { left: 6.0, right: 6.0, top: 3.0 } }) { mut v =>
+            kit.pressable(mut v, "Rex detected. Enable Rex Runtime.", kit.RowLook { help: "Rex is installed on this Mac. Click to enable Rex Runtime and import active sessions." }, t, .OfferRex)
+            kit.row_face(mut v, SIDE, 6.0) { mut v =>
+                kit.dot(mut v, "dot", 6.0, t.color(.Accent))
+                kit.row_name(mut v, "Rex detected · Enable…", 1.0, t.words(mut v, .Meta, .SidebarText))
+                kit.symbol(mut v, "arrow", "chevron.right", t.icon(.Micro), t.color(.SidebarMuted))
+            }
+        }
+    }
+    v.row("foot", ui.Box { h: kit.pt(std.num.max(t.bar(.Footer), t.touch())), gap: 4.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        let says = services_words(s.services)
+        v.stack("services", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 3.0) }) { mut v =>
+            kit.pressable(mut v, "Integrations: $says", kit.RowLook { help: "Integrations · $says" }, t, .Services { open: true })
+            kit.row_face(mut v, 6.0, 5.0) { mut v =>
+                let first = true
+                for r in s.services {
+                    if r.service is .Grafana && r.state is .Off { continue }
+                    let short = if r.service is .T3 { "T3" } else { service_name(r.service) }
+                    if !first { v.text("before-$short", "·", t.words(mut v, .Micro, .SidebarMuted)) }
+                    first = false
+                    v.text(short, short, t.words(mut v, .Micro, if r.is_failing() { .SidebarText } else { .SidebarMuted }))
+                    kit.dot(mut v, "dot-$short", 6.0, t.color(service_tone(r.state)))
+                }
+            }
+        }
+        kit.icon_button(mut v, "settings", "Open Settings", "gearshape", kit.ButtonLook { tip: "Settings (⌘,)" }, t, .AppSettings)
+    }
+}
+
+/// Each service with its state and the way to its settings.
+priv fn draw_services(mut v: ui.View<In>, s: Sidebar, layer: kit.Layer, t: kit.Theme) {
+    kit.popover(mut v, "services", "Integrations", layer, t.scaled(320.0), t, In.Services { open: false }) { mut v =>
+        v.row("title", ui.Box { pad: ui.Insets.xy(12.0, 9.0) }) { mut v => v.text("words", "Integrations", t.strong(mut v, .Body, .Text)) }
+        for r in s.services {
+            let name = service_name(r.service)
+            kit.rule(mut v, "line-$name", t)
+            v.row(name, ui.Box { gap: 9.0, align: .Center, pad: ui.Insets.xy(12.0, 9.0) }) { mut v =>
+                kit.dot(mut v, "dot", 7.0, t.color(service_tone(r.state)))
+                v.col("says", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.text("name", name, t.strong(mut v, .Body, .Text))
+                    let says = if r.synced_at is .Some(at) { synced(s.now, at) } else if r.says != "" { r.says.clone() } else if r.state is .Off { "Not set up" } else if r.state is .Unchecked { "Not checked yet" } else { "" }
+                    if says != "" { v.text("words", says, t.words(mut v, .Meta, .TextDim)) }
+                }
+                if r.state is .Off | .NeedsSetup {
+                    kit.button(mut v, "fix", "Set Up…", kit.ButtonLook { kind: if r.state is .Off { .Plain } else { .Primary }, tip: "Set up $name" }, t, .Fix(r.service))
+                } else { kit.icon_button(mut v, "fix", "$name settings", "gearshape", kit.ButtonLook {}, t, .Fix(r.service)) }
+            }
+        }
+    }
+}

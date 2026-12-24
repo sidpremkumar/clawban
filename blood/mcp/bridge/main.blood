@@ -1,0 +1,53 @@
+/// The program itself. Only messages of the protocol go to its output.
+namespace mcp.bridge
+
+/// More than a call may have.
+const MOST_LINE: u64 = 16_777_216
+
+layer Opened: Opens needs { std.sys.Process } {
+    fn open(args: [str]) -> bool {
+        try { std.sys.Process.run_status(open_with(args))?.status == .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+    }
+}
+
+/// `open` hands its environment on to the app, and an agent's has nothing to do there: `CLAWBAN_HOME` would lead the app elsewhere.
+fn open_with(args: [str]) -> std.sys.Command {
+    let command: std.sys.Command = std.sys.command("/usr/bin/open")
+    for arg in args { std.sys.arg(mut command, arg) }
+    command.env = .Some([])
+    command
+}
+
+pub fn main() -> u8 { provide { std.sys.Host, Opened, outside.CommonCrypto, store.Attributes } { provide { outside.AppleHashes } { provide { store.FileNotes } { run() } } } }
+
+priv fn run() -> u8 needs { World, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    std.sys.Process.ignore_sigpipe()
+    if std.os.args().contains("--version") { return if is_written("clawban-mcp ${data.BUILD}\n") { 0 } else { 1 } }
+    let env: Env = Env {
+        home: told("HOME"), root: told("CLAWBAN_HOME"), config: told("CLAWBAN_MCP_CONFIG"), token_file: std.sys.Env.var("CLAWBAN_TOKEN_FILE")
+        thread: told("T3CODE_THREAD_ID"), agent: told("CLAWBAN_AGENT_ID"), block: told("REX_BLOCK")
+    }
+    let finder: Finder = Finder.new(env, std.sys.Process.self_path() ?? "") catch { Trouble { why, .. } => { std.sys.Stdio.eprintln("clawban-mcp: $why"); return 1 } }
+    let bridge: Bridge = Bridge { app: App { finder, patience: Patience {} }, context: context(env) }
+    bridge.serve()
+    0
+}
+priv fn told(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+priv fn is_written(text: str) -> bool needs { std.sys.Stdio } { (try std.sys.Stdio.write_out(std.bytes.of_str(text))).is_ok() }
+
+/// Until the client is gone.
+fn Bridge.serve(mut b: Bridge) needs { World, std.sys.Stdio } {
+    let (input, searched): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
+    loop {
+        let end: u64 = std.bytes.find_byte(input.view_of(), searched, input.len(), '\n')
+        if end < input.len() {
+            let line: str = std.text.from_utf8_lossy(input.view_of()[..end])
+            input.consume(end + 1)
+            searched = 0
+            for answer in b.answers(line) { if !is_written("$answer\n") { return } }
+            continue
+        }
+        searched = input.len()
+        if input.len() > MOST_LINE || (std.sys.Stdio.read_in_max(mut input, 65_536) ?? 0) == 0 { return }
+    }
+}

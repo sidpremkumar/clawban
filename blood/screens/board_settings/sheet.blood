@@ -1,0 +1,605 @@
+/// The state of the sheet, and the one place that changes it. It never draws or calls the system: what the user did waits in `outs`.
+/// Nothing changes before Save, which is one command; `answered` says how the engine took it.
+namespace screens.board_settings
+
+const SYMBOLS: [str; 22] = [
+    "house", "cart", "checklist", "hammer", "wrench.and.screwdriver", "briefcase", "book", "dumbbell", "leaf", "car", "gift"
+    "airplane", "dollarsign.circle", "heart", "sparkles", "shippingbox", "chevron.left.forwardslash.chevron.right", "terminal", "server.rack", "flag", "lightbulb", "star"
+]
+
+@derive(Eq) pub enum Out {
+    /// For the engine. Its answer goes to `answered`, or to the user when the sheet is gone by then.
+    Do(data.Command)
+    /// Also for the engine. Its answer goes to `heard`.
+    Ask(data.Source)
+    /// Also for the engine. Its answer goes to `labelling`, and later `Event.PullsLabelled` of the board to `labelled`.
+    Label(data.Command)
+    /// One folder on this Mac, for `chose_folder`.
+    ChooseFolder
+    /// `AppCommand.AddRepo`, for the engine. Its answer goes to `added`, and the repository comes with the settings.
+    AddRepo { folder: str }
+    /// One picture on this Mac, for `chose`.
+    ChooseImage
+    /// `AppCommand.FetchIcon`, for the engine. Its answer goes to `fetched`.
+    FetchImage { url: str }
+    /// The app asks the user first, as for a board in the sidebar. The sheet is closed.
+    Delete { board: base.Id<base.of.Board> }
+    Settings
+    /// A page for the browser, and a text for the clipboard.
+    Web { url: str }, Copy { text: str }
+    /// The app shows a `Sweep` of that board over this sheet.
+    /// `from` is the button, which has the keyboard again once they are closed.
+    Worktrees { board: base.Id<base.of.Board>, from: ui.Id }
+    Box { slot: u32, order: kit.composer.Order }
+    Close
+}
+
+/// The menu that is open. Of a column it is by the column's key.
+@derive(Copy, Eq) pub enum Menu { Role { column: u64 }, Colour { column: u64 }, Team, Project, Place, Branch, Model { role: Role }, Cli { role: Role }, Labels }
+
+/// What only a new board has. `Again` asks Linear once more.
+pub enum FreshIn { Kind { pick: kit.Pick }, Day { what: kit.FieldIn }, Overdue, Choose { ix: u64 }, Again }
+
+/// `Switch` is the answer to whether the board really goes over to the other runtime. `Again` asks for the lists that failed.
+pub enum AgentsIn {
+    On, Runtime { pick: kit.Pick }, Switch { yes: bool }, Again, Worktrees, Base { what: kit.FieldIn }, Moves, ToReview, Settles, Clove, InT3, Steps, Cleans
+    Model { role: Role, what: kit.FieldIn }, Starts
+}
+
+pub enum In {
+    Agents { what: AgentsIn }
+    Labels { what: LabelsIn }
+    Fresh { what: FreshIn }
+    Choose { what: kit.MenuIn }
+    Name { what: kit.FieldIn }
+    Icon { pick: kit.Pick }
+    Symbol { ix: u64 }
+    Emoji { what: kit.FieldIn }
+    Address { what: kit.FieldIn }
+    ChooseImage, FetchImage
+    Review
+    TellsCaptain
+    /// What was done in the native box of the captain's instructions, and that Tab came to it.
+    Typed { heard: kit.composer.Heard }
+    Focus
+    Web { url: str }
+    Copy { text: str }
+    AddColumn
+    ColumnName { column: u64, what: kit.FieldIn }
+    MoveColumn { column: u64, left: bool }
+    RemoveColumn { column: u64 }
+    HideColumn { column: u64 }
+    Menu { menu: Menu, what: kit.LayerIn }
+    Role { what: kit.MenuIn }
+    Colour { what: kit.ColourIn }
+    Shut
+    Scroll { what: kit.ScrollIn }
+    Settings
+    Worktrees { from: ui.Id }
+    Delete
+    Save
+    Close
+}
+
+/// The groups of the page, from the top.
+@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Columns, Shared, Worktrees, Delete }
+
+pub struct Screen {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    /// Of the native box with the captain's instructions.
+    pub slot: u32
+    /// What `picture` names, once the app has loaded it.
+    pub face: Option<kit.BoardIcon> = .None
+    /// The path of a chosen one that can't be shown.
+    pub unshown: str = ""
+    /// The address whose picture is being fetched, and why the last one didn't come.
+    fetching: str = ""
+    no_image: str = ""
+    pub outs: Vec<Out> = []
+    settings: data.Settings
+    revision: u64
+    draft: Draft
+    /// Beside the draft, when the board isn't there yet.
+    fresh: Option<Fresh> = .None
+    text: kit.composer.Draft
+    saving: bool = false
+    /// How many answers to it are still to come.
+    waits: u32 = 0
+    /// Somebody works on the board, and its cards have threads.
+    is_busy: bool = false
+    has_threads: bool = false
+    /// The repositories that its cards use.
+    repos: Vec<data.Named> = []
+    tags: Tags = Tags {}
+    /// Why the chosen folder can't be a board's repository.
+    no_repo: str = ""
+    /// Why it wasn't saved.
+    refused: str = ""
+    list: kit.Scroll
+    layers: kit.Layers = kit.Layers.new()
+    menu: Option<Menu> = .None
+    picker: kit.ColourPicker = kit.ColourPicker.new(kit.white(1.0))
+}
+
+/// Of the board as it is on the page now.
+pub fn Screen.new(at: ui.Id, slot: u32, page: data.BoardPage, revision: u64, settings: data.Settings, t: kit.Theme) -> Screen {
+    let board = page.board.clone()
+    let words = board.captain_instructions.clone() ?? ""
+    let s = Screen { at, slot, revision, settings: settings.clone(), draft: Draft.of(board), text: kit.composer.Draft.plain("Instructions for this board's captain", words), list: kit.Scroll.new([]) }
+    s.lay()
+    if !s.draft.agents.on && settings.rex.value.enabled { s.draft.agents.runtime = .Rex }
+    s.look_at(page)
+    s.dress(t)
+    s
+}
+
+/// For a board that isn't there yet. `at` is the id of the form's own view, and `today` is written as `2026-12-31`.
+pub fn Screen.new_board(at: ui.Id, slot: u32, settings: data.Settings, today: str, t: kit.Theme) -> Screen {
+    let d = Draft.fresh()
+    let s = Screen.new(at, slot, data.BoardPage { board: d.was.clone() }, 0, settings, t)
+    d.agents.runtime = s.draft.agents.runtime
+    s.draft = move d
+    let f = Fresh { day: field_of(today), overdue: settings.due_today.value.include_overdue }
+    f.first = .Some(f.typed(s.draft, s.text.text))
+    s.fresh = .Some(f)
+    s.lay()
+    s
+}
+
+/// Fills in a new board's form for a project that the sidebar suggests, by its id: a Linear board with its name, its team and project once Linear
+/// has said them, where its agents work, and a captain that starts once it is made. A project that isn't suggested any more changes nothing.
+pub fn Screen.fill(mut s: Screen, project: str, page: data.BoardsPage) {
+    let (.Some(f), .Some(own), .Some(start)) = (s.fresh.clone(), page.suggested.find({ one => one.id == project }), page.starts.find({ one => one.project == project })) else { return }
+    f.kind = .Linear
+    f.wanted = .Some(own.clone())
+    f.wanted_team = start.team.clone()
+    s.draft.name.set(own.name)
+    if start.rex.is_some() || start.t3.is_some() {
+        let was = s.draft.was.clone()
+        was.rex = if start.rex is .Some(rex) { .Some(json.keep(rex.clone())) } else { .None }
+        was.t3 = if start.t3 is .Some(t3) { .Some(json.keep(t3.clone())) } else { .None }
+        s.draft.agents = Agents.of(was)
+        // That yes was for one board, whoever fills the page.
+        s.draft.agents.steps = false
+    }
+    s.draft.agents.starts = true
+    let _ = f.pick_wanted(mut s.draft)
+    s.fresh = .Some(f)
+    s.lay()
+    s.ask()
+}
+
+/// The page has other groups now.
+fn Screen.lay(mut s: Screen) {
+    let sizes: Vec<f32> = [120.0 for _ in s.parts()]
+    s.list = kit.Scroll.new(sizes)
+    s.list.peek = 0.45
+}
+
+/// Whether Linear is connected, as often as the app hears of it.
+pub fn Screen.linear(mut s: Screen, is_connected: bool) {
+    let .Some(f) = s.fresh.clone() else { return }
+    f.is_connected = is_connected
+    s.fresh = .Some(f)
+    s.ask()
+}
+
+/// What came of an `Out.Ask`, or why nothing did, in words for the user and of what kind.
+pub fn Screen.heard(mut s: Screen, what: data.Source, came: Result<Vec<data.Named>, str>, kind: data.RefusedKind = .Other) {
+    if what is .Labels { folder } { return s.labels_came(folder, came, kind) }
+    if what is .Projects | .Branches { .. } | .Models(_) | .Repo { .. } { return s.draft.agents.hear(what, came) }
+    let .Some(f) = s.fresh.clone() else { return }
+    f.hear(what, came)
+    let is_picked: bool = f.pick_wanted(mut s.draft)
+    s.fresh = .Some(f)
+    if is_picked { s.ask() }
+}
+
+/// What the engine found in a project's folder.
+pub fn Screen.looked(mut s: Screen, folder: str, page: data.RepoPage) { s.draft.agents.looked(folder, page) }
+
+/// Asks for what is missing.
+fn Screen.ask(mut s: Screen) {
+    for what in s.draft.agents.wants(s.has_threads) {
+        s.outs.push(.Ask(what.clone()))
+        s.draft.agents.asked.push(what.clone())
+    }
+    s.follow_repo()
+    let .Some(f) = s.fresh.clone() else { return }
+    for what in f.wants() {
+        s.outs.push(.Ask(what.clone()))
+        f.asked.push(what.clone())
+    }
+    s.fresh = .Some(f)
+}
+
+/// Why it can't be saved as it is, or nothing.
+pub fn Screen.wrong(s: Screen) -> str { if s.fresh is .Some(f) { f.wrong(s.draft) } else { s.draft.wrong(s.draft.is_linear()) } }
+
+pub fn Screen.is_new(s: Screen) -> bool { s.fresh is .Some(_) }
+
+/// Who works on the board.
+priv fn Screen.look_at(mut s: Screen, page: data.BoardPage) {
+    s.is_busy = is_busy(page)
+    s.has_threads = page.cards.any({ card => card.thread is .Some(_) })
+    s.repos = page.repos.clone()
+    s.ask()
+}
+
+/// The settings, as often as they change.
+pub fn Screen.know(mut s: Screen, settings: data.Settings) {
+    s.settings = settings.clone()
+    s.draft.agents.look_for_added(settings)
+    s.ask()
+}
+
+/// The folder the user chose, by its whole path.
+pub fn Screen.chose_folder(mut s: Screen, path: str) {
+    s.no_repo = ""
+    s.draft.agents.added = path.clone()
+    s.draft.agents.had = [repo.value.path.clone() for repo in s.settings.rex.value.local_repos]
+    s.draft.agents.is_taken = false
+    s.outs.push(.AddRepo { folder: path.clone() })
+}
+
+/// How the engine took the folder: `why` is empty when its repository is one that boards can use.
+pub fn Screen.added(mut s: Screen, why: str) {
+    s.no_repo = why.clone()
+    if why != "" { s.draft.agents.added = "" }
+    s.draft.agents.is_taken = why == ""
+    s.draft.agents.look_for_added(s.settings.clone())
+    s.ask()
+}
+
+/// What the app sends once the new board is there. A captain starts only when the user said so here; the one of a day's board is up to
+/// the settings.
+pub fn Screen.crew(s: Screen, board: base.Id<base.of.Board>) -> Vec<data.Command> {
+    let is_day = if s.fresh is .Some(f) { f.kind is .Day } else { true }
+    // The engine may do these side by side. The captain and the minion work in the folder itself, so neither start waits for that file.
+    let out: Vec<data.Command> = if s.draft.agents.clove_command() is .Some(clove) { [clove] } else { [] }
+    if is_day || !s.draft.agents.on || !s.draft.agents.starts { return out }
+    out.append_move([.Crew(.Start { board, seat: .Captain, how: data.Start {} }), .Crew(.Start { board, seat: .Minion, how: data.Start {} })])
+    out
+}
+
+/// Whether a menu is open, which Escape closes before anything else: `In.Shut`.
+pub fn Screen.has_menu(s: Screen) -> bool { s.menu is .Some(_) || s.tags.from is .Some(_) }
+
+/// The box again in the theme's colours and size.
+pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
+    s.text.dress("", t)
+    s.order()
+}
+
+fn Screen.parts(s: Screen) -> Vec<Part> {
+    if s.fresh is .Some(f) { return match f.kind { .Chores => [.Kind, .General, .Columns, .Agents, .Captain, .Review], .Linear => [.Kind, .Linear, .General, .Agents, .Captain, .Review], .Day => [.Kind, .Day, .General, .Agents, .Captain, .Review] } }
+    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] }
+}
+
+/// Takes the page. What the user typed stays, and what they didn't touch isn't sent. While it is saved nothing is taken, as the board
+/// may have it already.
+pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64) {
+    if s.saving || s.revision == revision { return }
+    s.revision = revision
+    s.draft.follow(page.board)
+    s.draft.follow_agents(page.board, s.settings)
+    s.follow_labels(page.board)
+    s.look_at(page)
+    s.draft.was.captain = page.board.captain.clone()
+    if s.draft.is_linear() && page.board.linear is .Some(_) { s.draft.was.linear = page.board.linear.clone() }
+    if s.open_column() is .None { s.shut(mut ui.Cmds.new<In>()) }
+}
+
+/// How the engine took it, for each command that `save` gave out: `why` is empty when it is saved.
+pub fn Screen.answered(mut s: Screen, why: str) {
+    if s.waits > 0 { s.waits -= 1 }
+    if why != "" { s.refused = if s.refused == "" { why.clone() } else { "${s.refused} $why" } }
+    if s.waits > 0 { return }
+    s.saving = false
+    if s.refused == "" { return s.close() }
+    // The project's file may be another one by now, or have been changed after all. What the user wants there is only sent again when they save again.
+    s.draft.agents.look = .None
+    s.ask()
+}
+
+/// The picture the user chose, by its whole path.
+pub fn Screen.chose(mut s: Screen, path: str) {
+    s.draft.icon = .Image
+    s.drops_image()
+    s.draft.file = path.clone()
+    s.unshown = ""
+    s.face = .None
+    s.draft.address = ui.TextField {}
+}
+
+/// The picture at `url` as a copy on this Mac, or why there is none. One for an address that isn't there any more is left alone.
+pub fn Screen.fetched(mut s: Screen, url: str, came: Result<str, str>) {
+    if s.fetching != url { return }
+    s.fetching = ""
+    match came {
+        .Ok(path) => {
+            s.draft.file = path.clone()
+            s.unshown = ""
+            s.face = .None
+        }
+        .Err(why) => s.no_image = why.clone()
+    }
+}
+fn Screen.drops_image(mut s: Screen) {
+    s.draft.file = ""
+    s.fetching = ""
+    s.no_image = ""
+}
+/// Its picture can be fetched now.
+fn Screen.can_fetch(s: Screen) -> bool { s.fetching == "" && s.draft.file == "" && data.is_web(s.draft.address.value.trim()) }
+
+/// Its window closes and the sheet stays: `dress` brings the box back with what was written in it.
+pub fn Screen.leave(mut s: Screen) {
+    s.text.leave()
+    s.order()
+}
+
+/// The user changed something that isn't saved.
+pub fn Screen.is_changed(s: Screen) -> bool { s.saving || s.draft.changes(s.text.text, s.settings).len() > 0 || (s.fresh is .None && s.draft.agents.clove_command() is .Some(_)) }
+
+/// Ends it: the box goes, and what wasn't saved with it.
+pub fn Screen.close(mut s: Screen) {
+    s.text.close()
+    s.order()
+    s.outs.push(.Close)
+}
+
+fn Screen.order(mut s: Screen) {
+    for order in s.text.take_orders() { s.outs.push(.Box { slot: s.slot, order: order.clone() }) }
+}
+
+/// Sends what makes the board so, unless that is on its way or something is missing.
+pub fn Screen.save(mut s: Screen) {
+    if s.saving || s.wrong() != "" { return }
+    if s.fresh is .Some(f) {
+        s.saving = true
+        s.refused = ""
+        return s.outs.push(.Do(f.command(s.draft, s.text.text, s.settings)))
+    }
+    let parts = s.draft.changes(s.text.text, s.settings)
+    let all: Vec<data.Command> = if parts.len() > 0 { [.Board(.Together(parts))] } else { [] }
+    if s.draft.agents.clove_command() is .Some(clove) { all.push(clove) }
+    if all.is_empty() { return s.close() }
+    s.saving = true
+    s.refused = ""
+    s.waits = all.len().to_u32()
+    for command in all { s.outs.push(.Do(command.clone())) }
+}
+
+/// The column whose menu is open.
+fn Screen.open_column(s: Screen) -> Option<u64> {
+    match s.menu { .Some(.Role { column } | .Colour { column }) => s.draft.at(column), _ => .None }
+}
+
+fn Screen.choice(s: Screen, at: u64, t: kit.Theme) -> kit.ColourChoice {
+    let c = s.draft.columns[at]
+    screens.theme.colour_choice(s.draft.called(at), c.role, c.colour, c.was, s.settings.appearance.value, t)
+}
+
+/// What a column is called while its name is empty.
+fn Draft.called(d: Draft, at: u64) -> str {
+    let name = d.columns[at].name.value.trim().clone()
+    if name == "" { screens.theme.role_name(d.columns[at].role) } else { name }
+}
+
+priv fn Screen.shut(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    s.menu = .None
+    s.layers.on(.Close, mut cmds)
+}
+
+/// Takes from a layout what it goes by. The main loop calls it after each, and for true lays out again.
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = s.list.measured(w, s.body_id().child("page"))
+    let picks = s.tags.from is .Some(_) && s.tags.rows.measured(w)
+    s.layers.measured(w, now_ns) || again || picks
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
+
+fn Screen.body_id(s: Screen) -> ui.Id { if s.fresh is .Some(_) { s.at } else { s.sheet_id() } }
+priv fn Screen.sheet_id(s: Screen) -> ui.Id { in_sheet(s.at) }
+/// Where a `kit.sheet` with that id draws what is in it.
+fn in_sheet(at: ui.Id) -> ui.Id { kit.panel_id(at).child("body") }
+
+/// `t` is what it is drawn in, for the colours a column has by itself.
+pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<In>) {
+    match move input {
+        .Fresh { what } => s.on_fresh(move what, mut cmds)
+        .Agents { what } => s.on_agents(move what, mut cmds)
+        .Labels { what } => s.on_labels(move what, mut cmds)
+        .Choose { what: .Pick { ix } } => if s.menu is .Some(.Team | .Project) { s.on_fresh(.Choose { ix }, mut cmds) } else { s.pick(ix, mut cmds) }
+        .Choose { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
+        .Name { what: .Change { change } } => { let _ = s.draft.name.apply_change(change) }
+        .Emoji { what: .Change { change } } => { let _ = s.draft.emoji.apply_change(change) }
+        .Address { what: .Change { change } } => {
+            let _ = s.draft.address.apply_change(change)
+            s.drops_image()
+        }
+        .ColumnName { column, what: .Change { change } } => if s.draft.at(column) is .Some(at) { let _ = s.draft.columns[at].name.apply_change(change) }
+        .Name { what: .Submit } | .Emoji { what: .Submit } | .Address { what: .Submit } | .Save => s.save()
+        .Name { .. } | .Emoji { .. } | .Address { .. } | .ColumnName { .. } => ()
+        .Icon { pick } => {
+            s.draft.icon = [IconKind.Symbol, .Emoji, .Image][pick.ix]
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Symbol { ix } => s.draft.symbol = SYMBOLS[ix].clone()
+        .ChooseImage => s.outs.push(.ChooseImage)
+        .FetchImage => if s.can_fetch() {
+            s.no_image = ""
+            s.fetching = s.draft.address.value.trim().clone()
+            s.outs.push(.FetchImage { url: s.fetching.clone() })
+        }
+        .Review => s.draft.is_review = !s.draft.is_review
+        .TellsCaptain => s.draft.tells_captain = !s.draft.tells_captain
+        .Typed { heard } => { let _ = s.text.hear(move heard, false) }
+        .Focus => s.text.focus()
+        .AddColumn => s.draft.add(.None)
+        .MoveColumn { column, left } => s.draft.move_column(column, left)
+        .RemoveColumn { column } => s.draft.remove(column)
+        .HideColumn { column } => if s.draft.at(column) is .Some(at) { s.draft.columns[at].hidden = !s.draft.columns[at].hidden }
+        .Menu { menu, what } => {
+            s.menu = .Some(menu)
+            if menu is .Colour { .. } && s.open_column() is .Some(at) {
+                let choice = s.choice(at, t)
+                s.picker = kit.ColourPicker.new(choice.custom ?? choice.own)
+            }
+            s.layers.on(what, mut cmds)
+        }
+        .Role { what: .Layer { what } } => if what is .Close { s.shut(mut cmds) } else { s.layers.on(what, mut cmds) }
+        .Role { what: .Pick { ix } } => {
+            if s.open_column() is .Some(at) { s.draft.columns[at].role = screens.theme.ROLES[ix] }
+            s.shut(mut cmds)
+        }
+        .Colour { what } => if s.open_column() is .Some(at) {
+            match s.picker.on(move what, s.choice(at, t)) {
+                .Some(.Pick { colour }) => s.draft.columns[at].colour = .Some(colour.hex())
+                .Some(.Reset) => s.draft.columns[at].colour = .None
+                .None => ()
+            }
+        }
+        .Shut => if s.menu is .Some(_) { s.shut(mut cmds) } else { s.leave_labels(mut cmds) }
+        .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
+        .Settings => s.outs.push(.Settings)
+        .Web { url } => s.outs.push(.Web { url })
+        .Copy { text } => s.outs.push(.Copy { text })
+        .Worktrees { from } => s.outs.push(.Worktrees { board: s.draft.was.id, from })
+        .Delete => {
+            s.close()
+            s.outs.push(.Delete { board: s.draft.was.id })
+        }
+        .Close => s.close()
+    }
+    s.order()
+}
+
+/// Where its agents work, and their models.
+priv fn Screen.on_agents(mut s: Screen, move what: AgentsIn, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .On => s.draft.agents.on = !s.draft.agents.on
+        .Runtime { pick } => {
+            let to: data.Runtime = if pick.ix == 1 { .Rex } else { .T3 }
+            // Whoever works now stays where they are, so that is asked first.
+            if s.is_busy && s.draft.agents.on && to != s.draft.agents.runtime { s.draft.agents.asks = .Some(to) } else { s.draft.agents.go_over(to) }
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Switch { yes } => if s.draft.agents.asks is .Some(to) { s.draft.agents.go_over(if yes { to } else { s.draft.agents.runtime }) }
+        .Again => s.draft.agents.failed = []
+        .Worktrees => s.draft.agents.worktrees = !s.draft.agents.worktrees
+        .Base { what: .Change { change } } => {
+            let _ = s.draft.agents.base.apply_change(change)
+            s.draft.agents.is_own_base = true
+        }
+        .Moves => s.draft.agents.moves = !s.draft.agents.moves
+        .ToReview => s.draft.agents.to_review = !s.draft.agents.to_review
+        .Settles => s.draft.agents.settles = !s.draft.agents.settles
+        .Clove => s.draft.agents.clove = !s.draft.agents.clove
+        .InT3 => s.draft.agents.turn_clove()
+        .Steps => s.draft.agents.steps = !s.draft.agents.steps
+        .Cleans => s.draft.agents.cleans = !s.draft.agents.cleans
+        .Model { role, what: .Change { change } } => {
+            let one = s.draft.agents.in_rex(role)
+            let _ = one.model.apply_change(change)
+            s.draft.agents.set_rex(role, one)
+        }
+        .Base { what: .Submit } | .Model { what: .Submit, .. } => return s.save()
+        .Base { .. } | .Model { .. } => ()
+        .Starts => s.draft.agents.starts = !s.draft.agents.starts
+    }
+    s.ask()
+}
+
+/// The rows of a menu of agents.
+fn Screen.rows(s: Screen, menu: Menu) -> Vec<screens.pick.Row> {
+    let a = s.draft.agents
+    match menu {
+        .Place => screens.pick.places(a.places(s.settings), a.place(), "Choose…", a.runtime is .Rex)
+        .Branch => {
+            let now = a.base.value.trim()
+            let all = a.branches ?? []
+            let out: Vec<screens.pick.Row> = if all.any({ b => b.id == now }) { [] } else { [screens.pick.Row { id: now.clone(), words: now.clone(), chosen: true }] }
+            for b in all { out.push(screens.pick.Row { id: b.id.clone(), words: b.id.clone(), chosen: b.id == now }) }
+            out
+        }
+        .Model { role } => screens.pick.models(a.all_models ?? [], a.model(role), "Use Settings")
+        .Cli { role } => {
+            let kept = s.settings.rex.value.default_cli.value
+            let usual = match role { .Captain => kept.captain, .Minion => kept.minion, .Card => kept.card }
+            let now = a.in_rex(role).cli
+            let out: Vec<screens.pick.Row> = [screens.pick.Row { id: "", words: "Use Settings (${usual.title()})", chosen: now is .None }]
+            for cli in data.CLIS { out.push(screens.pick.Row { id: cli.title(), words: cli.title(), chosen: now == .Some(cli) }) }
+            out
+        }
+        .Labels => [screens.pick.Row { id: one.id.clone(), words: one.name.clone(), chosen: one.id == s.label_repo().id } for one in s.repos]
+        _ => []
+    }
+}
+
+/// Takes the row of the menu that is open.
+priv fn Screen.pick(mut s: Screen, ix: u64, mut cmds: ui.Cmds<In>) {
+    let menu = s.menu ?? .Place
+    let id = if s.rows(menu).get_cloned(ix) is .Some(row) { row.id.clone() } else { return s.shut(mut cmds) }
+    let settings = s.settings.clone()
+    match menu {
+        .Place => match screens.pick.spot_of(s.draft.agents.places(settings), s.draft.agents.place(), id) {
+            .Some(.Unset) => s.draft.agents.work_in(.None)
+            .Some(.At(place)) => {
+                let mine: Vec<data.LocalRepo> = [repo.value.clone() for repo in settings.rex.value.local_repos if place is .Repo { path } && repo.value.path == path]
+                if mine.is_empty() { s.draft.agents.work_in(.Some(place)) } else { s.draft.agents.work_in_repo(mine[0]) }
+            }
+            .Some(.ChooseFolder) => s.outs.push(.ChooseFolder)
+            .None => ()
+        }
+        .Branch => {
+            s.draft.agents.base.set(id)
+            s.draft.agents.is_own_base = true
+        }
+        .Model { role } => s.draft.agents.set_model(role, screens.pick.model_of(id))
+        .Cli { role } => {
+            let one = s.draft.agents.in_rex(role)
+            one.cli = .None
+            for cli in data.CLIS { if cli.title() == id { one.cli = .Some(cli) } }
+            s.draft.agents.set_rex(role, one)
+        }
+        .Labels => s.tags.chosen = id
+        _ => ()
+    }
+    s.shut(mut cmds)
+    s.ask()
+}
+
+/// What only a new board has.
+priv fn Screen.on_fresh(mut s: Screen, move what: FreshIn, mut cmds: ui.Cmds<In>) {
+    let .Some(f) = s.fresh.clone() else { return }
+    let parts = s.parts()
+    match move what {
+        .Kind { pick } => {
+            f.kind = [Kind.Chores, .Linear, .Day][pick.ix]
+            f.suggest(mut s.draft)
+            if pick.focus is .Some(id) { cmds.focus(id) }
+        }
+        .Day { what: .Change { change } } => {
+            let _ = f.day.apply_change(change)
+            f.suggest(mut s.draft)
+        }
+        .Day { what: .Submit } => return s.save()
+        .Overdue => f.overdue = !f.overdue
+        .Choose { ix } => {
+            if s.menu is .Some(.Team) { if (f.teams ?? []).get_cloned(ix) is .Some(team) { f.pick_team(mut s.draft, team) } }
+            // The first row is for all of them.
+            if s.menu is .Some(.Project) { f.project = if ix == 0 { .None } else { (f.projects ?? []).get_cloned(ix - 1) } }
+            s.shut(mut cmds)
+        }
+        .Again => f.failed = []
+        .Day { .. } => ()
+    }
+    s.fresh = .Some(f)
+    if s.parts() != parts { s.lay() }
+    s.ask()
+}

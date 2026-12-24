@@ -1,0 +1,64 @@
+/// A canvas, or one part of it, as a picture in a file and perhaps on a pull request.
+namespace mcp.tools
+
+const WHAT_NEXT: str = "To add it to a PR as a file, write it with `path` inside your worktree, commit it, and link it with a relative path. To show it inline in the PR page, call this tool again with `pr` (the same picture is stored once). To see it yourself, open the path."
+
+@derive(std.Json) struct PictureInfo {
+    path: str, canvas: str, width: u32, height: u32, pixel_width: u32, pixel_height: u32, bytes: u64, truncated: bool
+    @std.Json(omit_empty: true) posted: Option<OnPull> = .None
+    @std.Json(omit_empty: true) post_error: Option<str> = .None
+}
+@derive(std.Json) struct OnPull { pr: str, placement: str, markdown: str }
+
+fn canvas_png(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let board: data.Board = call.canvas_board()?.board
+    let canvas: data.Canvas = canvas_on(board, call.words("id")?)?
+    let (width, scale): (i64, i64) = (call.number("width")? ?? 1100, call.number("scale")? ?? 2)
+    if width < 320 || width > 2400 { fail refused("`width` must be between 320 and 2400.") }
+    if scale < 1 || scale > 3 { fail refused("`scale` must be 1, 2 or 3.") }
+    let theme: data.DrawTheme = call.choice("theme", [data.DrawTheme.App, .Light, .Dark])? ?? .App
+    let place: str = std.text.lower(call.words("placement")? ?? "comment")
+    if !(place is "comment" | "description") { fail refused("`placement` is \"comment\" or \"description\".") }
+    let pull: Option<(str, str)> = if call.words("pr")? is .Some(text) { .Some(pull_named(text)?) } else { .None }
+    let url: Option<str> = if pull is .Some(there) { .Some(there.1.clone()) } else { .None }
+    let part: Option<str> = call.words("selector")?
+    let answer: data.Answer = call.act("draw", .Canvas(.Draw {
+        board: board.id, canvas: canvas.id.clone(), path: call.png_path()?, width: width.to_u32(), scale: scale.to_u32(), pull: url
+        part: part.clone(), theme, caption: call.words("caption")?, alt: call.words("alt")?, in_text: place == "description"
+    }))?
+    let .Some(made) = answer.drawn else {
+        if answer.dry_run == .Some(true) { return Said { words: "This is a dry run, so canvas \"${canvas.title}\" wasn't drawn." } }
+        fail unexpected()
+    }
+    let what: str = if part is .Some(selector) { "\"$selector\" of " } else { "" }
+    let words: str = "Drew ${what}canvas \"${canvas.title}\" (version ${canvas.version}) as a ${made.width}×${made.height} picture (${made.across}×${made.down} pixels, ${made.bytes / 1000} KB): ${made.path}"
+    if made.is_cut { words.push("\nThe page is taller than ${made.height} pixels, so the bottom is cut off. Use `selector` to draw the part you need.") }
+    let info: PictureInfo = PictureInfo { path: made.path, canvas: canvas.id.text.clone(), width: made.width, height: made.height, pixel_width: made.across, pixel_height: made.down, bytes: made.bytes, truncated: made.is_cut }
+    let .Some((name, _)) = pull else { return said("$words\n$WHAT_NEXT", info)? }
+    // The picture is there whatever came of this, so what went wrong here is said and not refused.
+    if answer.dry_run == .Some(true) { words.push("\nThis is a dry run, so the picture is saved but wasn't put on $name.") }
+    else if made.posted is .Some(markdown) {
+        words.push("\nPut it on $name as ${if place == "comment" { "a new comment" } else { "part of the description" }}. Markdown for it, to reuse anywhere on this PR: $markdown")
+        info.posted = .Some(OnPull { pr: name, placement: place, markdown })
+    } else {
+        let why: str = if made.not_posted is .Some(no) { call.in_words(no) } else { "GitHub didn't say why." }
+        words.push("\nThe picture is saved, but it was NOT put on $name: $why")
+        info.post_error = .Some(why)
+    }
+    said(words, info)?
+}
+
+/// A whole path, also from `~`. Whether a file may be written there the engine says.
+priv fn Call.png_path(call: Call) -> Option<str> fails { data.Refused } {
+    let path: str = call.words("path")? ?? { return .None }
+    if path.starts_with("~/") { path = "${call.home}/${path[2..]}" }
+    if !path.starts_with("/") { fail refused("`path` must be absolute (e.g. inside your worktree).") }
+    if !std.text.lower(path).ends_with(".png") { fail refused("`path` must end in .png.") }
+    .Some(path)
+}
+
+/// What a pull request is called, and its address.
+priv fn pull_named(text: str) -> (str, str) fails { data.Refused } {
+    if on_github(text) is .Some(.Pull { repo, number }) && repo.contains("/") { return ("$repo#$number", "https://github.com/$repo/pull/$number") }
+    fail refused("`pr` must be a pull request URL (https://github.com/owner/repo/pull/12) or owner/repo#12.")
+}

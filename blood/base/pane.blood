@@ -1,0 +1,25 @@
+/// The panes of Rex, as far as both `rex` and the program its agents call, `rex.hook`, have to say the same: the form of the ids, and
+/// the name and the states of the file in which one tells the other how an agent is doing.
+namespace base
+
+/// The ids Rex and Clawban give panes become file names and arguments, so each has one strict form. This is an agent's:
+/// `cb_` and 32 hex digits in small letters.
+pub fn is_agent(id: str) -> bool { id.len() == 35 && id.starts_with("cb_") && id.skip_bytes(3) { c => is_hex(c) } == 35 }
+pub fn is_block(id: str) -> bool { has_form(id, "block:") }
+
+/// The prefix, then up to 64 hex digits and dashes.
+pub fn has_form(id: str, prefix: str) -> bool {
+    let rest = id.len().saturating_sub(prefix.len())
+    id.starts_with(prefix) && rest >= 1 && rest <= 64 && id.skip_bytes(prefix.len()) { c => is_hex(c) || c == '-' } == id.len()
+}
+
+priv fn is_hex(c: u8) -> bool { c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum HookState { Running, Waiting, Completed, Failed }
+
+/// A pane split off an agent's has a file of its own, so it never writes over that one's.
+pub fn state_file(agent: str, block: str) -> str {
+    let out = "$agent."
+    for c in block.chars() { if c == '-' || c < 128 && std.text.is_alphanumeric(c) { std.text.push_char(mut out, c) } else { out.push("_") } }
+    "$out.json"
+}

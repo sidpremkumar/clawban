@@ -1,0 +1,220 @@
+/// Napkin sketches. An agent says what to draw, as a few blocks, and never writes markup: a flow is a diagram that can be clicked
+/// through, and there are options side by side, checklists and sticky notes.
+///
+/// What an agent wrote gets into the page escaped, or as data that the page's own script reads. A block that can't be drawn says why; a
+/// part of one that makes no sense, such as an arrow to nowhere, is left out.
+namespace mcp.tools
+
+const MOST_BLOCKS: u64 = 8
+const MOST_NODES: u64 = 40
+const MOST_HOPS: u64 = 20
+const MOST_COLUMNS: u64 = 4
+const MOST_POINTS: u64 = 6
+const MOST_ITEMS: u64 = 14
+/// Most characters of a label, a title or a note; of what a step of a walkthrough says or carries; of what a click on a node shows.
+const WORDS: u64 = 240
+const SAID: u64 = 400
+const DETAIL: u64 = 700
+const LEGEND: u64 = 40
+
+/// Said to the agent right before it writes its reply.
+const AFTER_DRAWING: str = "The sketch is shown in the chat, right above your reply. Now reply in one or two plain sentences: what it shows and what you need from the user. Don't repeat what the sketch says, and no lists, headings or bold. Anything that doesn't fit belongs in the sketch: update it (same id) instead of writing it."
+
+/// The shapes look drawn by hand; the text is the system's font, so it reads easily.
+const SKETCH_STYLE: str = r#".nk{--sk:var(--font,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif);font:14.5px/1.5 var(--sk);color:var(--text,#e8e4d6);max-width:900px;margin:0 auto}
+.nk .nk-title{font:600 22px/1.25 var(--sk);margin:0 0 2px}
+.nk .nk-sub{font:14.5px/1.4 var(--sk);color:var(--dim,rgba(232,228,214,.62));margin:0 0 14px}
+.nk-fig{margin:10px 0 18px}.nk-fig figcaption{font:13px/1.4 var(--sk);color:var(--dim,rgba(232,228,214,.62));margin-top:6px}
+.nk-flow-fallback{margin:0;padding-left:18px;font-size:13px;color:var(--dim,rgba(232,228,214,.62))}
+.nk-cols{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin:10px 0 18px}
+.nk-card{border:2px solid var(--text,#e8e4d6);border-radius:255px 18px 225px 18px/18px 225px 18px 255px;padding:12px 16px 14px;background:var(--subtle,rgba(255,255,255,.035))}
+.nk-card h2{font:600 16px/1.3 var(--sk);margin:0 0 6px}.nk-card ul{margin:0;padding-left:18px;font-size:14px;line-height:1.5}
+.nk-card .nk-verdict{margin:10px 0 0;font:600 14px/1.4 var(--sk);color:var(--amber,#e6c46a)}
+.nk-steps{list-style:none;margin:10px 0 18px;padding:0;font-size:14.5px}.nk-steps li{display:flex;gap:10px;align-items:flex-start;padding:3px 0}
+.nk-steps small{display:block;font-size:12.5px;color:var(--dim,rgba(232,228,214,.55))}
+.nk-box{flex:none;width:18px;height:18px;margin-top:1px;border:2px solid var(--text,#e8e4d6);border-radius:5px 3px 6px 3px;text-align:center;font-size:12px;line-height:18px;font-weight:700}
+.st-done .nk-box{border-color:#4DCC85;color:#4DCC85}.st-done>span:last-child{text-decoration:line-through;opacity:.6}
+.st-doing .nk-box{border-color:#FAB838;color:#FAB838}.st-blocked .nk-box{border-color:#F56161;color:#F56161}
+.nk-sticky{display:inline-block;max-width:520px;margin:6px 0 16px;padding:10px 14px;font:13px/1.45 var(--sk);color:#2a2415;background:#f3e29b;
+  border-radius:3px 6px 4px 8px;box-shadow:2px 3px 0 rgba(0,0,0,.22)}
+.nk-sticky.t-good{background:#aee8c4}.nk-sticky.t-bad{background:#f5b3b3}.nk-sticky.t-ask{background:#d9c2fa}
+.nk-card.t-good{border-color:#4DCC85}.nk-card.t-warn{border-color:#FAB838}.nk-card.t-bad{border-color:#F56161}.nk-card.t-ask{border-color:#B37AFA}"#
+
+fn sketch(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    let title: Option<str> = call.text("title")?
+    // `drawn` passes over what is no text.
+    let _ = call.text("subtitle")?
+    let said: Said = call.publish(drawn(call.args)?, title)?
+    Said { words: "${said.words}\n\n$AFTER_DRAWING" }
+}
+
+/// The page, without the theme round it.
+fn drawn(spec: std.json.Value) -> str fails { data.Refused } {
+    let blocks: Vec<std.json.Value> = json.objects_in(spec, "blocks") ?? []
+    if blocks.is_empty() { fail refused("The sketch needs `blocks`: a list of {type: flow|compare|steps|note, …}.") }
+    let page: str = "<style>$SKETCH_STYLE</style><div class=\"nk\">${tagged("h1 class=\"nk-title\"", "h1", spec, "title")}${tagged("p class=\"nk-sub\"", "p", spec, "subtitle")}"
+    for i in 0..std.num.min(blocks.len(), MOST_BLOCKS) {
+        let kind: str = json.text_in(blocks[i], "type") ?? ""
+        page.push(match std.text.lower(kind) {
+            "flow" => flow(blocks[i], i)?
+            "compare" => compare(blocks[i])?
+            "steps" => checklist(blocks[i])?
+            "note" => tagged("p class=\"nk-sticky${tone(blocks[i])}\"", "p", blocks[i], "text")
+            _ => fail refused("Unknown block type \"$kind\". Use flow, compare, steps or note.")
+        })
+    }
+    "$page</div>"
+}
+
+/// Without the space round it and cut; `.None` when nothing is left, or when it is no text.
+priv fn cut(from: std.json.Value, key: str, most: u64 = WORDS) -> Option<str> {
+    let text: str = json.text_in(from, key)?.trim()
+    if text.is_empty() { .None } else { .Some(base.first_chars(text, most)) }
+}
+
+/// What stands under `key`, fit for the page and between its tags; "" when there is nothing.
+priv fn tagged(open: str, close: str, from: std.json.Value, key: str) -> str { if cut(from, key) is .Some(text) { "<$open>${escaped(text)}</$close>" } else { "" } }
+
+priv fn word(from: std.json.Value, key: str) -> str { std.text.lower((json.text_in(from, key) ?? "").trim()) }
+
+/// The colour of a node: one of the page's names, or a tone.
+priv fn status_named(name: str) -> Option<str> {
+    match std.text.lower(name.trim()) {
+        "done" | "good" => .Some("done")
+        "running" => .Some("running")
+        "review" | "ask" => .Some("review")
+        "todo" => .Some("todo")
+        "blocked" | "bad" => .Some("blocked")
+        "warn" => .Some("warn")
+        _ => .None
+    }
+}
+
+priv fn tone(from: std.json.Value) -> str { match word(from, "tone") { "good" => " t-good", "warn" => " t-warn", "bad" => " t-bad", "ask" => " t-ask", _ => "" } }
+
+/// A flow as the page's `clawban.diagram` takes it.
+@derive(std.Json) struct Diagram {
+    @std.Json(omit_empty: true) direction: Option<str> = .None
+    edges: Vec<Arrow> = []
+    @std.Json(omit_empty: true) height: Option<f64> = .None
+    @std.Json(omit_empty: true) legend: Map<str, str> = Map.new()
+    nodes: Vec<Shape> = []
+    @std.Json(omit_empty: true) steps: Vec<Stop> = []
+}
+@derive(std.Json) struct Shape {
+    @std.Json(omit_empty: true) detail: Option<str>
+    @std.Json(omit_empty: true) group: Option<str>
+    id: str, label: str
+    @std.Json(omit_empty: true) status: Option<str>
+    @std.Json(omit_empty: true) sub: Option<str>
+}
+@derive(std.Json) struct Arrow {
+    @std.Json(omit_empty: true) dashed: Option<bool> = .None
+    from: str
+    @std.Json(omit_empty: true) label: Option<str> = .None
+    @std.Json(omit_empty: true) live: Option<bool> = .None
+    to: str
+}
+/// One step of a walkthrough: along an arrow, or to a node.
+@derive(std.Json) struct Stop {
+    @std.Json(omit_empty: true) from: Option<str> = .None
+    @std.Json(omit_empty: true) node: Option<str> = .None
+    @std.Json(omit_empty: true) payload: Option<str>
+    say: str
+    @std.Json(omit_empty: true) to: Option<str> = .None
+}
+
+/// The page draws it. A plain list of the arrows is under it for whoever can't run the script.
+priv fn flow(block: std.json.Value, at: u64) -> str fails { data.Refused } {
+    let diagram: Diagram = diagram_of(block)?
+    let list: str = ""
+    for arrow in diagram.edges {
+        let says: str = if arrow.label is .Some(label) { " (${escaped(label)})" } else { "" }
+        list.push("<li>${escaped(diagram.label(arrow.from))} → ${escaped(diagram.label(arrow.to))}$says</li>")
+    }
+    // Without a "<" nothing in it can end the script, and the other two end a line in older scripts.
+    let written: str = std.json.encode<Diagram>(diagram).replace("<", "\\u003c").replace("\u{2028}", "\\u2028").replace("\u{2029}", "\\u2029")
+    let script: str = "(function(){var s=$written;if(window.clawban&&clawban.diagram)clawban.diagram('#nkf$at',s)})()"
+    "<figure class=\"nk-fig\"><div id=\"nkf$at\"><ul class=\"nk-flow-fallback\">$list</ul></div><script>$script</script>${tagged("figcaption", "figcaption", block, "caption")}</figure>"
+}
+
+priv fn Diagram.label(diagram: Diagram, id: str) -> str { if diagram.nodes.find({ node => node.id == id }) is .Some(node) { node.label.clone() } else { id.clone() } }
+
+/// The node that stands under `key`, when it is there.
+priv fn Diagram.node(diagram: Diagram, from: std.json.Value, key: str) -> Option<str> {
+    let id: str = cut(from, key)?
+    if diagram.nodes.any({ node => node.id == id }) { .Some(id) } else { .None }
+}
+priv fn Diagram.arrow(diagram: Diagram, from: std.json.Value) -> Option<(str, str)> {
+    let (start, end): (str, str) = (diagram.node(from, "from")?, diagram.node(from, "to")?)
+    if start == end { .None } else { .Some((start, end)) }
+}
+
+priv fn diagram_of(block: std.json.Value) -> Diagram fails { data.Refused } {
+    let nodes: Vec<std.json.Value> = json.objects_in(block, "nodes") ?? []
+    if nodes.is_empty() { fail refused("A flow needs `nodes`: [{id, label}].") }
+    let out: Diagram = Diagram {}
+    for i in 0..std.num.min(nodes.len(), MOST_NODES) {
+        let node: view std.json.Value = nodes[i]
+        let label: Option<str> = cut(node, "label")
+        let id: str = cut(node, "id") ?? label.clone() ?? { continue }
+        if out.nodes.any({ there => there.id == id }) { continue }
+        let status: Option<str> = status_named(word(node, "status"))
+        if status.is_none() { status = status_named(word(node, "tone")) }
+        let sub: Option<str> = cut(node, "note")
+        if sub.is_none() { sub = cut(node, "sub") }
+        out.nodes.push(Shape { detail: cut(node, "detail", DETAIL), group: cut(node, "group"), label: label ?? id.clone(), id, status, sub })
+    }
+    for edge in json.objects_in(block, "edges") ?? [] {
+        let .Some((from, to)) = out.arrow(edge) else { continue }
+        out.edges.push(Arrow { dashed: is_on(edge, "dashed"), from, label: cut(edge, "label"), live: is_on(edge, "live"), to })
+    }
+    let hops: Vec<std.json.Value> = json.objects_in(block, "steps") ?? []
+    for i in 0..std.num.min(hops.len(), MOST_HOPS) {
+        let .Some(say) = cut(hops[i], "say", SAID) else { continue }
+        let payload: Option<str> = cut(hops[i], "payload", SAID)
+        if out.arrow(hops[i]) is .Some((from, to)) { out.steps.push(Stop { from: .Some(from), payload, say, to: .Some(to) }) }
+        else if out.node(hops[i], "node") is .Some(node) { out.steps.push(Stop { node: .Some(node), payload, say }) }
+    }
+    if json.object_in(block, "legend") is .Some(legend) && legend is .Object { keys, .. } {
+        for i in 0..keys.len() { if status_named(keys[i]).is_some() && cut(legend, keys[i], LEGEND) is .Some(means) { out.legend.insert(keys[i].clone(), means) } }
+    }
+    if word(block, "direction") == "tb" { out.direction = .Some("TB") }
+    // In points.
+    if block.get_view("height") is .Some(given) && given.as_f64() is .Some(height) && height >= 240.0 && height <= 900.0 { out.height = .Some(height) }
+    out
+}
+
+priv fn is_on(from: std.json.Value, key: str) -> Option<bool> { if from.get_view(key)?.as_bool() == .Some(true) { .Some(true) } else { .None } }
+
+priv fn compare(block: std.json.Value) -> str fails { data.Refused } {
+    let columns: Vec<std.json.Value> = json.objects_in(block, "columns") ?? []
+    if columns.is_empty() { fail refused("A compare needs `columns`: [{title, points}].") }
+    let out: str = ""
+    for i in 0..std.num.min(columns.len(), MOST_COLUMNS) {
+        let (points, count): (str, u64) = ("", 0)
+        if columns[i].get_view("points") is .Some(all) && all.is_array() {
+            for at in 0..all.len() {
+                let point: str = (if all.at_view(at) is .Some(one) { one.as_str() ?? "" } else { "" }).trim()
+                if point.is_empty() || count == MOST_POINTS { continue }
+                points.push("<li>${escaped(base.first_chars(point, WORDS))}</li>")
+                count += 1
+            }
+        }
+        let list: str = if count == 0 { "" } else { "<ul>$points</ul>" }
+        out.push("<div class=\"nk-card${tone(columns[i])}\">${tagged("h2", "h2", columns[i], "title")}$list${tagged("p class=\"nk-verdict\"", "p", columns[i], "verdict")}</div>")
+    }
+    "<div class=\"nk-cols\">$out</div>"
+}
+
+priv fn checklist(block: std.json.Value) -> str fails { data.Refused } {
+    let items: Vec<std.json.Value> = json.objects_in(block, "items") ?? []
+    if items.is_empty() { fail refused("Steps needs `items`: [{label, status?}].") }
+    let out: str = ""
+    for i in 0..std.num.min(items.len(), MOST_ITEMS) {
+        let .Some(label) = cut(items[i], "label") else { continue }
+        let (status, mark): (str, str) = match word(items[i], "status") { "done" => ("done", "✓"), "doing" => ("doing", "…"), "blocked" => ("blocked", "✗"), _ => ("todo", " ") }
+        out.push("<li class=\"st-$status\"><span class=\"nk-box\">$mark</span><span>${escaped(label)}${tagged("small", "small", items[i], "note")}</span></li>")
+    }
+    "<ol class=\"nk-steps\">$out</ol>"
+}

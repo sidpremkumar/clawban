@@ -1,0 +1,30 @@
+/// What counts as told, once the message that carried it got through.
+namespace rules
+
+priv fn heard(
+    mut boards: data.Workspace, b: u64, seat: data.Seat, thread: base.TextId<base.of.Thread>, notes: Vec<data.Owed>, at: base.Moment
+) fails { data.Refused } {
+    for note in notes {
+        match note {
+            .Inbox { items, mark } => heard_items(mut boards.boards[b].value, items, mark, at)
+            .Pull { url, seen } => heard_pull(mut boards.boards[b].value, thread, url, seen)
+            .Mission { .. } => fail no("What a mission is owed is its own rules' to note.")
+        }
+    }
+}
+
+/// That watcher knows how it stands. One that is over isn't watched any more.
+priv fn heard_pull(mut board: data.Board, thread: base.TextId<base.of.Thread>, url: str, seen: data.PrSeen) {
+    let key: str = data.pull_key(url)
+    let left: Vec<json.Kept<data.PrWatch>> = []
+    for kept in board.watched_prs {
+        let watch: json.Kept<data.PrWatch> = kept.clone()
+        if data.pull_key(watch.value.url) == key && data.same_thread(watch.value.thread_id, thread) {
+            if seen.state != .Open { continue }
+            let last: Option<data.PrSeen> = if watch.value.last_reported is .Some(told) { .Some(told.value) } else { .None }
+            put(mut watch.value.last_reported, .Some(seen.noted(last)))
+        }
+        left.push(watch)
+    }
+    board.watched_prs = left
+}

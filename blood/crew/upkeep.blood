@@ -1,0 +1,359 @@
+/// Looks after the coordinators that are at work: the title of a captain's thread, what they know of their instructions, their
+/// sessions, which have to be started anew for new tools or to get back lost ones, and how full they are. Lets the mates of
+/// finished missions go. Those in Rex are only looked at, measured and let go.
+///
+/// One loop with one wait. While T3 has no news of a thread, nobody asks about it, but for whether those of the board that the user
+/// sees are still there. Nobody is started or replaced here.
+namespace crew
+
+const EVERY: base.Span = base.Span { ms: 60_000 }
+/// How often the sessions of the board that the user sees are measured, when there is news of them.
+const MEASURED: base.Span = base.Span { ms: 15_000 }
+const RETRY: base.Span = base.Span { ms: 300_000 }
+/// T3 or the user may have undone a title, which isn't fought over.
+const TITLE_RETRY: base.Span = base.Span { ms: 600_000 }
+/// The user may still have something to say to the mate of a mission that just ended.
+const MATE_STAYS: base.Span = base.Span { ms: 600_000 }
+const NEVER: base.Moment = base.Moment { ms: 9_000_000_000_000_000 }
+/// How many entries of a chat are read for lost tools.
+const LATEST: u32 = 30
+const FOR_EVER_MS: u64 = 9_000_000_000_000
+
+/// What was tried with a thread.
+@derive(Copy, Eq) enum Try { Title, Restart, Tell, Go }
+@derive(Copy, Eq) enum Went { Done, Later, Never, NotNow }
+
+/// What is known of a coordinator's thread. The first three: T3 has news of it that wasn't looked at for that yet.
+struct Desk {
+    new_title: bool = true, new_words: bool = true, new_size: bool = true
+    filled: Option<data.Filled> = .None
+    /// How many looks in a row said that it is gone.
+    missed: u32 = 0
+    /// Whether it was at work at the last look. `.None` when that didn't see it.
+    at_work: Option<bool> = .None
+    /// How it was when it was last seen, whenever that was.
+    status: Option<data.AgentStatus> = .None, needs_user: bool = false
+    /// Until when something isn't tried again.
+    held: Vec<(Try, base.Moment)> = []
+}
+
+fn Desk.is_held(d: Desk, what: Try, now: base.Moment) -> bool {
+    // A clock that was set back must not hold it for long.
+    d.held.any { one => one.0 == what && (one.1 == NEVER || (one.1.ms > now.ms && one.1.since(now).ms <= TITLE_RETRY.ms)) }
+}
+
+/// Somebody at work in a seat.
+struct Worker { board: base.Id<base.of.Board>, name: str, seat: data.Seat, who: data.Coordinator }
+
+fn Worker.key(w: Worker) -> str { data.thread_key(w.who.thread_id) }
+fn Worker.sitter(w: Worker) -> Sitter { Sitter { board: w.board, seat: w.seat, thread: w.who.thread_id.clone() } }
+fn Worker.in_t3(w: Worker) -> bool { w.who.runs_in() == .T3 }
+
+/// None of it is saved.
+pub struct Upkeep {
+    /// The build of the app. Another one has other tools.
+    priv build: str
+    priv desks: Map<str, Desk> = Map.new()
+    priv stamp: str = ""
+    priv doubt: outside.Doubt = outside.Doubt.new(1)
+    /// The board that the user saw last. Its coordinators hear of new instructions, also once the user looks elsewhere.
+    priv shown: Option<base.Id<base.of.Board>> = .None
+    priv looked_at: Option<base.Moment> = .None
+    /// When T3 was last asked for news. The engine has many events, and most of them are none of T3's.
+    priv heard_at: Option<base.Moment> = .None
+    priv found: Vec<Found> = []
+    priv said: u64 = 0
+}
+
+pub fn Upkeep.new(build: str) -> Upkeep { Upkeep { build: build.clone() } }
+
+pub bundle Tends = { data.Engine, data.Boards, outside.Agents, outside.Restarts, Keeps }
+
+/// Those of the boards that aren't completed, with the mates of their open missions.
+priv fn workers(boards: data.Workspace) -> Vec<Worker> {
+    let out: Vec<Worker> = []
+    for kept in boards.boards {
+        let board: view data.Board = kept.value
+        if board.completed_at.is_some() { continue }
+        for (seat, who) in boards.seats_on(board.id) { out.push(Worker { board: board.id, name: board.name.clone(), seat, who: who.clone() }) }
+    }
+    out
+}
+
+/// The mates of missions that are over, on finished boards too. One whose thread has other work stays.
+priv fn leaving(boards: data.Workspace, at_work: Vec<Worker>) -> Vec<(base.Id<base.of.Board>, data.Mission, data.Coordinator)> {
+    let busy: Vec<str> = [one.key() for one in at_work]
+    for card in boards.cards { if card.value.agent is .Some(agent) { busy.push(data.thread_key(agent.value.thread_id)) } }
+    let out: Vec<(base.Id<base.of.Board>, data.Mission, data.Coordinator)> = []
+    for board in boards.boards {
+        for mission in boards.missions.lookup(board.value.id.text()) ?? [] {
+            let .Some(mate) = mission.value.mate else { continue }
+            if mission.value.phase.is_open() || (mate.value.settled ?? false) || busy.contains(data.thread_key(mate.value.thread_id)) { continue }
+            out.push((board.value.id, mission.value.clone(), mate.value.clone()))
+        }
+    }
+    out
+}
+
+/// The title of a captain's thread with its mark, or `.None` when it has that. It keeps its name, without any other mark.
+fn captains_title(title: str, board: str) -> Option<str> {
+    let rest: str = title.trim()
+    if rest.starts_with(CAPTAIN_MARK) { return .None }
+    rest = data.without_mark(rest)
+    if rest.starts_with(MATE_MARK) { rest = rest[MATE_MARK.len()..].trim() }
+    if rest.starts_with(":") { rest = rest[1..].clone() }
+    while rest.trim().starts_with("👑") { rest = rest.trim()["👑".len()..].clone() }
+    .Some("$CAPTAIN_MARK: ${if rest.trim().is_empty() { board } else { rest.trim() }}")
+}
+
+priv fn went(fault: outside.Fault) -> Went {
+    match fault { .TimedOut => .Done, .DryRun => .Never, .NotReady | .Busy { .. } => .NotNow, _ => .Later }
+}
+
+/// One round: does what is due, and says when the next is. `.None` when nobody is there to look after.
+pub fn Upkeep.round(mut u: Upkeep, boards: data.Workspace, now: base.Moment) -> Option<base.Moment> needs { Tends } fails { data.Gone } {
+    let all: Vec<Worker> = workers(boards)
+    let mates: Vec<(base.Id<base.of.Board>, data.Mission, data.Coordinator)> = leaving(boards, all)
+    let keys: Vec<str> = [one.key() for one in all]
+    for (_, _, mate) in mates { keys.push(data.thread_key(mate.thread_id)) }
+    u.desks.retain { key, _ => keys.contains(key) }
+    for key in keys { let _ = u.desks.ensure(key.clone(), Desk {}) }
+
+    let shown: Option<base.Id<base.of.Board>> = Keeps.shown()
+    if shown.is_some() && shown != u.shown {
+        u.shown = shown
+        u.looked_at = .None
+    }
+    let is_time: bool = is_due(u.looked_at, EVERY, now)
+    let seen: Vec<Worker> = [one.clone() for one in all if shown == .Some(one.board)]
+    let asks: bool = is_time || (!seen.is_empty() && is_due(u.heard_at, MEASURED, now))
+    if asks { u.hear_news(all, now) }
+    if is_time {
+        u.looked_at = .Some(now)
+        u.look(all, shown, now)
+        u.instruct([one.clone() for one in all if u.shown == .Some(one.board)], now)?
+        u.recover(all, now)
+        for (board, mission, mate) in mates { u.let_go(board, mission, mate, now)? }
+    }
+    if asks { u.measure(seen, is_time) }
+    u.report(all)
+    if keys.is_empty() { return .None }
+    let next: base.Moment = (u.looked_at ?? now).plus(EVERY)
+    let soon: base.Moment = (u.heard_at ?? now).plus(MEASURED)
+    .Some(if seen.is_empty() || next.ms < soon.ms { next } else { soon })
+}
+
+/// A clock that was set back must not hold it.
+priv fn is_due(last: Option<base.Moment>, every: base.Span, now: base.Moment) -> bool {
+    if last is .Some(at) { now.since(at).ms >= every.ms || at.ms > now.ms } else { true }
+}
+
+fn Upkeep.desk(u: Upkeep, key: str) -> Desk { u.desks.lookup(key) ?? Desk {} }
+
+/// Whether it was done. If not, it is held for `wait`, for good, or not at all.
+fn Upkeep.ended(mut u: Upkeep, key: str, what: Try, how: Went, now: base.Moment, wait: base.Span) -> bool {
+    if how is .Later | .Never {
+        let held: Vec<(Try, base.Moment)> = [one for one in u.desk(key).held if one.0 != what]
+        held.push((what, if how == .Never { NEVER } else { now.plus(wait) }))
+        let _ = u.desks.modify(key, { mut desk => desk.held = held.clone() })
+    }
+    how == .Done
+}
+
+/// Marks the threads that T3 wrote something of. When it doesn't answer nothing is new.
+fn Upkeep.hear_news(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { outside.Agents } {
+    u.heard_at = .Some(now)
+    if !(all.any { one => one.in_t3() }) { return }
+    let news: outside.AgentNews = try { outside.Agents.news(u.stamp)? } catch { outside.Failed { .. } => { return } }
+    u.stamp = news.stamp.clone()
+    for one in all {
+        if news.threads is .Some(threads) { if !(threads.any { id => data.same_thread(id, one.who.thread_id) }) { continue } }
+        let _ = u.desks.modify(one.key(), { mut desk => desk.new_title = true; desk.new_words = true; desk.new_size = true })
+    }
+}
+
+/// Looks at the threads of the board that is shown, those that still have to hear something, and captains whose title may be new.
+fn Upkeep.look(mut u: Upkeep, all: Vec<Worker>, shown: Option<base.Id<base.of.Board>>, now: base.Moment) needs { outside.Agents, Keeps } {
+    u.desks.for_each_mut { _, mut desk => desk.at_work = .None }
+    // Rex is asked by itself, so that neither app hides how those in the other one are.
+    let in_rex: Vec<Worker> = [one.clone() for one in all if !one.in_t3() && shown == .Some(one.board)]
+    if !in_rex.is_empty() { u.take_in(in_rex, outside.Agents.look([one.who.thread_id.clone() for one in in_rex]) ?? []) }
+    let there: Vec<Worker> = [one.clone() for one in all if one.in_t3()]
+    let asked: Vec<Worker> = []
+    for one in there {
+        let desk: Desk = u.desk(one.key())
+        let is_behind: bool = u.shown == .Some(one.board) && (one.who.instructions_version ?? 0) < data.INSTRUCTIONS
+        if shown == .Some(one.board) || is_behind || (one.seat == .Captain && desk.new_title && !desk.is_held(.Title, now)) { asked.push(one.clone()) }
+    }
+    if asked.is_empty() { return }
+    let sights: Vec<outside.Sight> = u.judged(there, asked, now) ?? {
+        asked = there.clone()
+        u.judged(there, there, now) ?? []
+    }
+    u.take_in(asked, sights)
+    for i in 0..std.num.min<u64>(asked.len(), sights.len()) {
+        if asked[i].seat == .Captain && sights[i] is .Seen(agent) && agent.thread_title is .Some(title) { u.mark(asked[i], title, now) }
+    }
+}
+
+/// Only one in T3 counts as at work or not: nobody in Rex is told anything here.
+fn Upkeep.take_in(mut u: Upkeep, asked: Vec<Worker>, sights: Vec<outside.Sight>) {
+    for i in 0..std.num.min<u64>(asked.len(), sights.len()) {
+        let in_t3: bool = asked[i].in_t3()
+        let _ = u.desks.modify(asked[i].key(), { mut desk =>
+            match sights[i] {
+                .Seen(agent) => {
+                    desk.missed = 0
+                    if in_t3 { desk.at_work = .Some(agent.status.is_active()) }
+                    desk.status = .Some(agent.status)
+                    desk.needs_user = agent.needs_input()
+                }
+                .Gone => {
+                    desk.missed += 1
+                    if desk.missed > 1 { desk.status = .Some(.Missing); desk.needs_user = false }
+                }
+                .Unread(_) => {}
+            }
+        })
+    }
+}
+
+/// `.None` when all have to be asked for.
+fn Upkeep.judged(mut u: Upkeep, all: Vec<Worker>, asked: Vec<Worker>, now: base.Moment) -> Option<Vec<outside.Sight>> needs { outside.Agents } {
+    let threads: Vec<base.TextId<base.of.Thread>> = [one.who.thread_id.clone() for one in asked]
+    let seen: Vec<outside.Sight> = try { outside.Agents.look(threads)? } catch { outside.Failed { .. } => { return .Some([]) } }
+    u.doubt.judge([one.who.thread_id.clone() for one in all], threads, seen, now)
+}
+
+fn Upkeep.mark(mut u: Upkeep, one: Worker, title: str, now: base.Moment) needs { Keeps } {
+    let key: str = one.key()
+    if !u.desk(key).new_title || u.desk(key).is_held(.Title, now) { return }
+    if captains_title(title, one.name) is .Some(marked) {
+        let how: Went = try { Keeps.rename(one.sitter(), marked)?; .Done } catch { outside.Failed { fault, .. } => went(fault) }
+        if how == .NotNow { return }
+        let _ = u.ended(key, .Title, if how == .Never { how } else { .Later }, now, TITLE_RETRY)
+        if how != .Done { return }
+    }
+    let _ = u.desks.modify(key, { mut desk => desk.new_title = false })
+}
+
+/// Sends the coordinators of a board their instructions when they know older ones, those that were seen just now and are done.
+fn Upkeep.instruct(mut u: Upkeep, of_board: Vec<Worker>, now: base.Moment) needs { Tends } fails { data.Gone } {
+    for one in of_board {
+        let key: str = one.key()
+        if u.desk(key).at_work != .Some(false) { continue }
+        if one.seat is .Captain | .Minion { u.renew(one, now) }
+        if (one.who.instructions_version ?? 0) >= data.INSTRUCTIONS || u.desk(key).is_held(.Tell, now) { continue }
+        let prompt: str = Keeps.prompt(one.sitter())
+        if prompt.trim().is_empty() { continue }
+        let how: Went = try { Keeps.tell(one.sitter(), all_anew(one.seat, prompt))?; .Done } catch { outside.Failed { fault, .. } => went(fault) }
+        if !u.ended(key, .Tell, how, now, RETRY) { continue }
+        // Whatever becomes of the note, it isn't told twice.
+        let _ = u.ended(key, .Tell, .Never, now, RETRY)
+        let _ = u.say(.Instructed { board: one.board, seat: one.seat, thread: one.who.thread_id.clone(), version: data.INSTRUCTIONS })?
+    }
+}
+
+/// They replace what the thread began with, so that nobody goes by a sentence that a newer one took back.
+priv fn all_anew(seat: data.Seat, prompt: str) -> str {
+    let whose: str = match seat { .Captain => "board's captain", .Minion => "board's minion", .MissionMate(_) => "mission's mate" }
+    "[Clawban] Your instructions as this $whose have changed. These are all of them, and they replace what you were told when you started. Your work goes on from where it is: don't start anything over.\n\n${prompt.trim()}\n\nReply in one line to confirm."
+}
+
+/// Starts a session anew that knows the tools of another build, once. That goes before the message, which then starts the new one.
+fn Upkeep.renew(mut u: Upkeep, one: Worker, now: base.Moment) needs { outside.Restarts, Keeps } {
+    let known: data.Restarted = try { outside.Restarts.of(one.who.thread_id)? } catch { outside.Failed { .. } => { return } }
+    if known.build != .Some(u.build.clone()) && !u.desk(one.key()).is_held(.Restart, now) { let _ = u.restart(one, renewed(known, u.build, now), now) }
+}
+
+/// `then` is what is known of the thread's restarts once this one went well, made from what `Restarts.of` just gave.
+fn Upkeep.restart(mut u: Upkeep, one: Worker, then: data.Restarted, now: base.Moment) -> bool needs { outside.Restarts, Keeps } {
+    let how: Went = try { Keeps.restart(one.sitter())?; .Done } catch { outside.Failed { fault, .. } => went(fault) }
+    if !u.ended(one.key(), .Restart, how, now, RETRY) { return false }
+    // Unsaved it still holds until Clawban quits.
+    let _ = (try outside.Restarts.note(one.who.thread_id, then)).is_err()
+    true
+}
+
+/// Restarts sessions that lost Clawban's tools, and gets them going again.
+fn Upkeep.recover(mut u: Upkeep, all: Vec<Worker>, now: base.Moment) needs { outside.Agents, outside.Restarts, Keeps } {
+    for one in all {
+        let key: str = one.key()
+        if !one.in_t3() || !u.desk(key).new_words || u.desk(key).is_held(.Restart, now) { continue }
+        let known: data.Restarted = try { outside.Restarts.of(one.who.thread_id)? } catch { outside.Failed { .. } => { continue } }
+        if !may_recover(known, now) { continue }
+        let chat: data.ChatPage = try { outside.Agents.chat(one.who.thread_id, LATEST, .None)? } catch { outside.Failed { .. } => { continue } }
+        if chat.thread.status.is_active() { continue }
+        let is_lost: bool = lost_tools(chat.items, known.last)
+        if is_lost && !u.restart(one, recovered(known, now), now) { continue }
+        let _ = u.desks.modify(key, { mut desk => desk.new_words = false })
+        // Without it, the thread's next message still starts a session that has them.
+        if is_lost { let _ = (try Keeps.tell(one.sitter(), RESTARTED)).is_err() }
+    }
+}
+
+/// Lets a mate go once its mission has been over for a while. The captain hears of the mission from then on.
+fn Upkeep.let_go(mut u: Upkeep, board: base.Id<base.of.Board>, mission: data.Mission, mate: data.Coordinator, now: base.Moment) needs { data.Engine, Keeps } fails { data.Gone } {
+    let key: str = data.thread_key(mate.thread_id)
+    if now.since(mission.updated_at).ms < MATE_STAYS.ms || u.desk(key).is_held(.Go, now) { return }
+    // After a time-out it may still be there, and doing it twice does no harm.
+    let how: Went = try { Keeps.let_go(Sitter { board, seat: .MissionMate(mission.id), thread: mate.thread_id.clone() })?; .Done } catch { outside.Failed { fault, .. } => if fault == .TimedOut { .Later } else { went(fault) } }
+    if !u.ended(key, .Go, how, now, RETRY) { return }
+    let _ = u.ended(key, .Go, .Never, now, RETRY)
+    // It stays the mission's, so that nobody takes its thread for one that has no place.
+    let _ = u.say(.Crew { board, seat: .MissionMate(mission.id), was: .None, now: data.Coordinator { settled: .Some(true), ..mate.clone() }, handoff: .None })?
+}
+
+/// Rex has no news to go by, so its sessions are measured less often.
+fn Upkeep.measure(mut u: Upkeep, seen: Vec<Worker>, is_time: bool) needs { outside.Agents } {
+    let due: Vec<Worker> = [one.clone() for one in seen if if one.in_t3() { u.desk(one.key()).new_size } else { is_time }]
+    if due.is_empty() { return }
+    let sizes: Vec<Option<data.Filled>> = try { outside.Agents.filled([one.who.thread_id.clone() for one in due])? } catch { outside.Failed { .. } => { return } }
+    for i in 0..std.num.min<u64>(due.len(), sizes.len()) {
+        let _ = u.desks.modify(due[i].key(), { mut desk =>
+            desk.new_size = false
+            // One that can't be measured now keeps its last count.
+            if sizes[i].is_some() { desk.filled = sizes[i] }
+        })
+    }
+}
+
+fn Upkeep.report(mut u: Upkeep, all: Vec<Worker>) needs { Keeps } {
+    let found: Vec<Found> = []
+    for one in all {
+        let desk: Desk = u.desk(one.key())
+        if desk.filled.is_none() && desk.status.is_none() { continue }
+        found.push(Found { thread: one.who.thread_id.clone(), filled: desk.filled, status: desk.status, needs_user: desk.needs_user })
+    }
+    if found == u.found { return }
+    Keeps.saw(found)
+    u.found = found
+}
+
+/// Whether the engine took it. What it refuses it would refuse again.
+fn Upkeep.say(mut u: Upkeep, move what: data.Noticed) -> bool needs { data.Engine } fails { data.Gone } {
+    u.said += 1
+    try { let _ = data.Engine.act(data.Ask { change: "crew-${u.said}", by: .Clawban, command: .Noticed(move what) })?; true } catch { data.Refused { .. } => false, _ => ? }
+}
+
+/// Goes on until the engine is gone. The boards are read again only when something about them changed.
+pub fn Upkeep.run(mut u: Upkeep) needs { Tends, std.sys.Clock } fails { data.Gone } {
+    let start: data.News = data.Engine.news("", 0, 0)?
+    while true {
+        let .Some(all) = move data.Boards.now()? else {
+            let _ = are_changed(mut start, .Some(moment().plus(EVERY)))?
+            continue
+        }
+        defer Shared.release(move all)
+        Shared.with(all) { boards => try { while !are_changed(mut start, u.round(boards, moment())?)? {} } }?
+    }
+}
+
+/// Sleeps until `next`, or until there are news after `last`, and says whether the boards are others since.
+priv fn are_changed(mut last: data.News, next: Option<base.Moment>) -> bool needs { data.Engine, std.sys.Clock } fails { data.Gone } {
+    let wait: u64 = if next is .Some(at) { std.num.max<i64>(at.since(moment()).ms, 0).to_u64() } else { FOR_EVER_MS }
+    last = data.Engine.news(last.engine, last.last, wait)?
+    last.missed || last.events.any({ e => e is .Changed(.Boards | .Board(_) | .Missions(_)) })
+}
+
+priv fn moment() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }

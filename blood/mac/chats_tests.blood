@@ -1,0 +1,508 @@
+/// The captain's chat in the app's window, on pages and answers that the test brings.
+namespace mac
+
+fn chat_of(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: name.clone() } }
+fn Rig.board(mut r: Rig, n: u64) {
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(n), name: "Board $n", sort_order: json.Order {}, captain: .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("captain-$n") })) }
+    r.came(.Page { it: data.Held { read: .Board(number(n)), revision: 1, page: .Board(data.BoardPage { board }) } })
+    if !r.a.window.panel.left.open { r.hear(.Captain) }
+}
+fn Rig.chat(mut r: Rig, n: u64, items: [data.ChatItem], requests: Vec<data.Request> = [], before: Option<str> = .None, waiting: Vec<data.ChatItem> = []) {
+    let thread = data.Thread { id: chat_of("captain-$n"), runtime: .T3, status: .Running, title: "Captain" }
+    let page = data.ChatPage { items: [i.clone() for i in items], more: true, requests: [q.clone() for q in requests], waiting: waiting.clone(), thread }
+    r.came(.Page { it: data.Held { read: .Chat { thread: chat_of("captain-$n"), most: 100, before: before.clone() }, revision: 1, page: .Chat(page) } })
+}
+fn entry(id: str, by: data.Speaker, text: str) -> data.ChatItem { data.ChatItem { id: id.clone(), by, text: text.clone() } }
+/// The user types it into the open chat and presses Return. Gives the commands that came of it.
+priv fn Rig.types(mut r: Rig, text: str) -> Vec<(u64, data.Command)> {
+    r.writes(text)
+    r.sends()
+}
+/// Something from the open chat's box.
+fn Rig.box(mut r: Rig, move heard: kit.composer.Heard) { r.hear(.Chat { it: .Typed { slot: r.a.window.chats.screen.now.to_u32() + 1, heard: move heard } }) }
+fn Rig.writes(mut r: Rig, text: str) { r.box(.Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) }
+fn Rig.sends(mut r: Rig) -> Vec<(u64, data.Command)> {
+    r.box(.Return)
+    r.commands()
+}
+fn Rig.draft(r: Rig) -> str { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].draft.markdown() }
+/// How many entries the open chat has.
+priv fn Rig.shown(r: Rig) -> u64 { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].len() }
+
+test "what is typed goes to the captain of the board on show, and stays with its chat until then" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let sent = r.types("Light the lamp")
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Send { thread: chat_of("captain-1"), text: "Light the lamp", deliver: .AfterTurn })
+    // The next board's captain isn't known yet, so there is no box to write in.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert r.a.window.chats.thread is .None && !r.says("Light the lamp")
+    r.board(1)
+    assert r.a.window.chats.thread is .None
+    r.board(2)
+    assert r.types("And you?")[0].1 == .Agent(.Send { thread: chat_of("captain-2"), text: "And you?", deliver: .AfterTurn })
+    // The first message is refused while another chat shows, and waits there.
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "T3 Code isn't running." }) })
+    assert r.draft() == "" && r.says("T3 Code isn't running.")
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.board(1)
+    assert r.draft() == "Light the lamp" && r.commands().is_empty()
+}
+
+test "a chat says that it opens until its first page came, and shows no other chats to switch to" {
+    let r = rig()
+    // One was left with a draft the last time, the other is new.
+    let left: Vec<chat.Unsent> = [chat.Unsent { key: "captain-1", draft: "Light the lamp" }]
+    r.a.restore(recover.Start { work: recover.Work { chats: std.json.encode(left) } })
+    r.page(boards(2))
+    for n in 1u64..3 {
+        r.hear(.Side { what: .Go(.Board(number(n))) })
+        r.board(n)
+        assert r.says("Opening the chat") && !r.says("No messages yet") && !r.says("Conversation")
+        r.chat(n, [])
+        assert r.says("No messages yet") && !r.says("Opening the chat")
+    }
+}
+
+test "the window asks the engine for the chat on show, and has what the agent wrote" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    assert r.a.window.reads.contains(.Chat { thread: chat_of("captain-1"), most: 100, before: .None }) && !r.says("The beds are dug.")
+    r.chat(1, [data.ChatItem { body: .Words, by: .Agent, id: "m1", text: "The beds are dug." }])
+    assert r.says("The beds are dug.")
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    assert r.a.window.reads.contains(.Chat { thread: chat_of("captain-2"), most: 100, before: .None }) && !r.says("The beds are dug.")
+}
+
+test "a message whose answer was lost is sent by nobody again, and one that surely wasn't sent is in the box" {
+    // The engine is gone, or it waited too long for the agent's app.
+    for (may_have_acted, gone) in [(true, true), (false, true), (true, false), (false, false)] {
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+        let sent = r.types("Light the lamp")
+        r.came(.Ended { n: sent[0].0, how: if gone { .Gone(data.Gone { may_have_acted }) } else { .Refused(data.Refused { why: "T3 Code didn't answer.", may_have_happened: may_have_acted }) } })
+        r.came(.Joined)
+        assert r.commands().is_empty() && r.draft() == if may_have_acted { "" } else { "Light the lamp" }
+        assert r.says("may not have arrived") == may_have_acted
+    }
+}
+
+test "a message with a picture comes back whole when it can't go, and an answer to a secret is sent hidden" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Typed { slot, heard: .PictureComing } })
+    r.hear(.Chat { it: .Typed { slot, heard: .PastePicture { path: "/tmp/plan.png" } } })
+    let sent = r.types("Like this")
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { text: "Like this", pictures, .. }) && pictures == ["/tmp/plan.png"] && r.draft() == ""
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "A picture is over 5 MB. Nothing was sent." }) })
+    assert r.draft() == "Like this" && r.a.window.chats.screen.unsent()[0].pictures == ["/tmp/plan.png"] && r.says("A picture is over 5 MB.")
+    r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
+    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+    assert r.a.work().chats.contains("Like this") && !r.a.work().chats.contains("made-up-key")
+    r.a.window.orders.clear()
+    r.hear(.Chat { it: .Reply })
+    assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, hides: true, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") }) }]
+    r.came(.Ended { n: r.a.window.count, how: .Refused(data.Refused { why: "It wasn't taken." }) })
+    assert r.says("The key?") && !r.says("made-up-key") && !r.a.work().chats.contains("made-up-key")
+    r.chat(1, [data.ChatItem { body: .Question { kind: .Secret, choices: [], answer: "made-up-key" }, ..entry("k", .Agent, "The key?") }])
+    assert r.says("Not shown") && !r.says("made-up-key")
+    // Several may be picked, and they go in the order in which they stand.
+    let choices = [data.InboxOption { label: l.clone() } for l in ["Red", "Green", "Blue"]]
+    r.chat(1, [entry("q", .Agent, "Which?")], [data.Request { id: "q", kind: .Question, text: "Which?", many: true, choices, url: .Some("https://example.com/colours") }])
+    for ix in [2u64, 1, 0, 1] { r.hear(.Chat { it: .Pick { ix } }) }
+    assert r.says("Open the page")
+    r.a.window.orders.clear()
+    r.hear(.Chat { it: .Reply })
+    assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, command: .Agent(.Answer { thread: chat_of("captain-1"), request: "q", picked: ["Red", "Blue"], text: .None }) }]
+}
+
+test "a secret typed in a chat is gone with another board, the Bridge, another tab, the box in its place, a closed panel, a closed window and no engine" {
+    for way in 0..7u64 {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
+        r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+        assert !r.leaks("made-up-key")
+        match way {
+            0 => { r.hear(.Side { what: .Go(.Board(number(2))) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.board(1) }
+            1 => { r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } }); r.hear(.Panel { what: .Tab { tab: .Chat, focus: .None } }) }
+            2 => { r.hear(.Captain); assert !r.says("Captain panel"); r.hear(.Captain) }
+            3 => { r.hear(.Side { what: .Go(.Bridge) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.board(1) }
+            4 => { r.hear(.Chat { it: .Aside { on: true } }); r.hear(.Chat { it: .Aside { on: false } }) }
+            5 => r.loses(.Closed)
+            _ => r.loses(.NoEngine)
+        }
+        assert r.says("The key?") && !r.leaks("made-up-key")
+        let _ = r.commands()
+        r.hear(.Chat { it: .Reply })
+        assert r.commands().is_empty()
+    }
+}
+
+test "the keyboard is in a field for a secret only until its form goes away: with another board, the Bridge, another tab, an answer or a closed panel" {
+    for way in 0..6u64 {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        let asks: Vec<data.Request> = [data.Request { id: "k", kind: .Secret, text: "The key?" }]
+        r.chat(1, [], asks)
+        assert !kit.types_secret(r.w)
+        r.press("Your own answer")
+        assert kit.types_secret(r.w)
+        match way {
+            0 => r.hear(.Side { what: .Go(.Board(number(2))) })
+            1 => r.hear(.Side { what: .Go(.Bridge) })
+            2 => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            3 => r.chat(1, [], [])
+            4 => r.hear(.Captain)
+            // The field stays, without what was typed there.
+            _ => r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+        }
+        std.test.assert_eq("way $way", kit.types_secret(r.w), way == 5)
+    }
+}
+
+test "a secret stays in a chat's field while the chat goes on, and goes to the agent whole and once" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    let asks: Vec<data.Request> = [data.Request { id: "k", kind: .Secret, text: "The key?" }]
+    r.chat(1, [], asks)
+    r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+    for is in [true, false, true] { r.hear(.Front { is }) }
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")], asks)
+    assert r.says("The pier is ready.") && !r.leaks("made-up-key")
+    let _ = r.commands()
+    for _ in 0..2 { r.hear(.Chat { it: .Reply }) }
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Agent(.Answer { thread: chat_of("captain-1"), request: "k", picked: [], text: .Some("made-up-key") })
+    assert !r.leaks("made-up-key")
+}
+
+test "a message that waits for the end of the turn shows once and says so, and the same again is another one" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let first = [entry("a", .User, "Go on"), entry("b", .Agent, "The pier is ready.")]
+    r.chat(1, first)
+    let sent = r.types("Go on")
+    r.chat(1, first, [], .None, [entry("q1", .User, "Go on")])
+    assert r.shown() == 3
+    assert r.says("waits for the end of the turn")
+    sent.append_move(r.types("Go on"))
+    r.chat(1, first, [], .None, [entry("q1", .User, "Go on")])
+    assert r.shown() == 4
+    r.chat(1, first, [], .None, [entry("q1", .User, "Go on"), entry("q2", .User, "Go on")])
+    // Until the engine answers they may be somebody else's, so a fault loses neither.
+    assert r.shown() == 4 && r.a.window.chats.screen.unsent()[0].sent.len() == 2
+    for one in sent { r.came(.Ended { n: one.0, how: .Did(data.Answer { made: [], notes: [] }) }) }
+    assert r.shown() == 4 && r.a.window.chats.unsent() == ""
+}
+
+test "older entries are asked for once, above the first there is, and only they are added" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [entry("m5", .Agent, "Five")])
+    let older: data.Read = .Chat { thread: chat_of("captain-1"), most: 100, before: .Some("m5") }
+    assert r.a.window.reads.contains(older)
+    // The loop takes each moment only once.
+    let first = shell.App.due(r.a)
+    r.a.window.orders.clear()
+    assert first is .Some(_) && shell.App.due(r.a) is .None
+    r.chat(1, [entry("m4", .Minion, "Four")], [], .Some("m5"))
+    r.chat(1, [entry("m4", .Minion, "Four")], [], .Some("m5"))
+    assert shell.App.due(r.a) is .Some(_) && shell.App.due(r.a) != first
+    assert !r.a.window.reads.contains(older) && r.a.window.chats.screen.talks[r.a.window.chats.screen.now].len() == 2 && r.says("Minion")
+}
+
+/// What the window asked of the thread that copies files.
+fn Rig.files(mut r: Rig) -> Vec<FileNeed> {
+    let out: Vec<FileNeed> = []
+    for one in r.a.window.orders { if one is .File(need) { out.push(need.clone()) } }
+    r.a.window.orders.retain { one => !(one is .File(_)) }
+    out
+}
+fn lies(n: u64, name: str) -> str { "/lab/attachments/${"0123456789abcdef".repeat(2)[1..]}$n/$name" }
+
+test "files that were picked, dropped or pasted are copied for the chat that asked, and come back with a message that was refused" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Attach })
+    assert r.a.window.chats.picks_for == "captain-1"
+    r.hear(.Files { paths: ["/home/plan.pdf"] })
+    r.hear(.Chat { it: .Typed { slot, heard: .Files { paths: ["/home/tide.csv", "/home/big.mov"] } } })
+    assert r.files() == [.Copy { id: 1, path: "/home/plan.pdf" }, .Copy { id: 2, path: "/home/tide.csv" }, .Copy { id: 3, path: "/home/big.mov" }]
+    // Return waits for all of them, and the one that is too large with the others goes at once.
+    assert r.types("Read these").is_empty() && r.says("plan.pdf") && r.says("Sends once the files are ready")
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: engine.MOST_FILES - 5 }) })
+    r.came(.Copied { id: 3, how: .Ok(Copied { path: lies(3, "big.mov"), size: 6 }) })
+    assert r.files() == [.Drop { path: lies(3, "big.mov") }] && r.says("big.mov isn't attached. The files are over 1 GB together.")
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    assert r.commands().is_empty()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(1, "plan.pdf"), lies(2, "tide.csv")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { text: "Read these", pictures, .. }) && pictures == both
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "No. Nothing was sent." }) })
+    // The boards' copies are still named in what `recover` keeps, so the engine clears none of them.
+    assert r.draft() == "Read these" && r.a.work().chats.contains(lies(1, "plan.pdf")) && r.files().is_empty()
+    r.hear(.Chat { it: .Detach { ix: 1 } })
+    assert r.files() == [.Drop { path: lies(2, "tide.csv") }]
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let again = r.commands()
+    assert again.len() == 1 && again[0].1 is .Agent(.Send { pictures: one, .. }) && one == [lies(1, "plan.pdf")]
+    // One that comes after it was taken out, or for a chat that is gone, goes too.
+    r.hear(.Files { paths: ["/home/late.pdf"] })
+    r.hear(.Chat { it: .Uncopy { id: 4 } })
+    r.came(.Copied { id: 4, how: .Ok(Copied { path: lies(4, "late.pdf"), size: 1 }) })
+    assert r.files() == [.Copy { id: 4, path: "/home/late.pdf" }, .Stop { id: 4 }, .Drop { path: lies(4, "late.pdf") }] && !r.says("late.pdf")
+}
+
+test "after a crash the draft is there with its picture, a message on its way asks, and a picture that is gone is said" {
+    provide { std.sys.MemFs } {
+        let (kept, gone) = ("/tmp/kept.png", "/tmp/gone.png")
+        std.sys.Fs.make_dir_all("/tmp")?
+        std.sys.write_text(kept, "png")?
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+        let _ = r.types("Light the lamp")
+        for path in [kept.clone(), gone] {
+            r.hear(.Chat { it: .Typed { slot: 2, heard: .PictureComing } })
+            r.hear(.Chat { it: .Typed { slot: 2, heard: .PastePicture { path: path.clone() } } })
+        }
+        r.hear(.Chat { it: .Typed { slot: 2, heard: .Text { edit: 100_000, text: "Like this", links: [], from: 9, to: 9, height: 20.0 } } })
+        // The app is gone here, and what `recover` has is all there is.
+        let back = without_gone(recover.Start { work: r.a.work() })
+        assert back.notice == "1 attachment of a message that wasn't sent can't be found any more."
+        let again = rig()
+        again.a.restore(move back)
+        again.page(boards(1))
+        again.board(1)
+        again.chat(1, [entry("a", .Agent, "The pier is ready."), entry("b", .User, "Another one")])
+        assert again.draft() == "Like this" && again.a.window.chats.screen.unsent()[0].pictures == [kept]
+        assert again.says("may not have arrived") && again.commands().is_empty()
+        again.hear(.Chat { it: .TakeBack })
+        assert again.draft() == "Light the lamp\n\nLike this" && !again.says("may not have arrived") && again.commands().is_empty()
+    }
+}
+
+test "a window that closes and opens again has the draft in its box, and a message's picture is read anew" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [data.ChatItem { pictures: [data.ChatPicture { name: "Pier", path: "/tmp/pier.png" }], ..entry("a", .User, "The pier is ready.") }])
+    r.hear(.Chat { it: .Typed { slot: 2, heard: .Text { edit: 100_000, text: "Light the lamp", links: [], from: 0, to: 0, height: 20.0 } } })
+    let seen = shell.App.asks(mut r.a)
+    assert seen.any({ ask => ask is .Picture { id: 1, path: "/tmp/pier.png", .. } }) && shell.App.hear(r.a, .NoPicture { win: Win.Main, id: 1 }) is .Some(_)
+    // Also from the menu bar's item.
+    for id in [2u64, 3] {
+        r.hear(.Closed)
+        assert shell.App.hear(r.a, .NoPicture { win: Win.Main, id: id - 1 }) is .None
+        r.hear(if id == 2 { .Reopened } else { .Tray { what: .Open } })
+        let again = shell.App.asks(mut r.a)
+        assert r.draft() == "Light the lamp" && again.any({ ask => ask is .Box { order: .Edit { fresh: true, .. }, .. } }) && again.any({ ask => ask is .Picture { id: found, path: "/tmp/pier.png", .. } && found == id })
+    }
+}
+
+test "a page that an agent names has a button in the chat only at a web address" {
+    for url in ["https://example.com/in", "file:///etc/hosts", "javascript:alert(1)", "clawban://card/1", "x-apple.systempreferences:", "https:///in", "https://example.com/a b", "/Applications", ""] {
+        let r = rig()
+        r.page(boards(1))
+        r.board(1)
+        r.chat(1, [entry("q", .Agent, "Sign in?")], [data.Request { id: "q", kind: .Approval, text: "Sign in?", choices: [data.InboxOption { label: "Allow" }], url: .Some(url.clone()) }])
+        assert r.says("Sign in?") && r.says("Open the page") == (url == "https://example.com/in")
+    }
+}
+
+test "a window that closes and opens again has the attached files, also those that were still being copied, and says which aren't there" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv", "/home/big.mov"] })
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
+    let _ = r.files()
+    r.hear(.Closed)
+    // Nobody stops the copying, and one comes while no window is there.
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    r.hear(.Reopened)
+    assert r.files().is_empty() && r.says("plan.pdf") && r.says("tide.csv") && r.says("Adding the file")
+    r.hear(.Closed)
+    r.came(.Copied { id: 3, how: .Err("The file can't be read.") })
+    r.hear(.Reopened)
+    assert r.says("big.mov isn't attached. The file can't be read.") && r.files().is_empty()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(1, "plan.pdf"), lies(2, "tide.csv")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { pictures, .. }) && pictures == both
+}
+
+test "files attached in a chat that a card's page covers stay with its words, and are there when the page closes" {
+    let r = on_board()
+    if !r.a.window.panel.left.open { r.hear(.Captain) }
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Typed { slot, heard: .Text { edit: 100_000, text: "Read these", links: [], from: 10, to: 10, height: 20.0 } } })
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv"] })
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
+    let _ = r.files()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    assert r.says("Card panel") && !r.says("plan.pdf")
+    // One is copied under the page. What the app keeps for a crash has both.
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    assert r.files().is_empty() && r.a.work().chats.contains(lies(1, "plan.pdf")) && r.a.work().chats.contains(lies(2, "tide.csv"))
+    r.press("Close panel")
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    assert r.draft() == "Read these" && r.says("plan.pdf") && r.says("tide.csv") && r.files().is_empty()
+    let _ = r.commands()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(1, "plan.pdf"), lies(2, "tide.csv")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { text: "Read these", pictures, .. }) && pictures == both
+}
+
+test "an app that starts again has the attached files that were copied, and says that the others are gone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let plan = "${dir.path()}/${"0123456789abcdef".repeat(2)}/plan.pdf"
+        std.sys.Fs.make_dir_all(std.path.parent(plan) ?? "")?
+        std.sys.write_text(plan, "plan")?
+        for has_one in [true, false] {
+            let r = rig()
+            r.page(boards(1))
+            r.board(1)
+            r.hear(.Chat { it: .Attach })
+            r.hear(.Files { paths: ["/home/plan.pdf", "/home/tide.csv"] })
+            r.came(.Copied { id: 1, how: if has_one { .Ok(Copied { path: plan.clone(), size: 4 }) } else { .Err("The file can't be read.") } })
+            let back = without_gone(recover.Start { work: r.a.work() })
+            assert back.notice == "1 attachment of a message that wasn't sent can't be found any more."
+            let again = rig()
+            again.a.restore(move back)
+            again.page(boards(1))
+            again.board(1)
+            again.chat(1, [entry("a", .Agent, "The pier is ready.")])
+            assert again.says("plan.pdf") == has_one && !again.says("tide.csv") && !again.says("Adding the")
+            assert again.a.window.chats.screen.unsent().len() == (if has_one { 1 } else { 0 })
+        }
+    }
+}
+
+priv fn Rig.is_stopping(r: Rig) -> bool { r.a.window.chats.screen.talks[r.a.window.chats.screen.now].is_stopping() }
+
+test "an agent is stopped once, the button says that it is under way, and it may be pressed again when that failed" {
+    let r = rig()
+    r.page(boards(1))
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let ends: Vec<Ended> = [
+        .Refused(data.Refused { why: "T3 Code isn't running." }), .Refused(data.Refused { why: "T3 Code didn't answer.", may_have_happened: true }), .Gone(data.Gone { may_have_acted: true }), .Did(data.Answer { made: [], notes: [] })
+    ]
+    let says: [str; 4] = ["T3 Code isn't running.", "T3 Code didn't answer. It may have happened all the same.", "Look before you do it again.", ""]
+    for i in 0..ends.len() {
+        r.press("Stop")
+        let asked = r.commands()
+        assert asked.len() == 1 && asked[0].1 == .Agent(.Stop { thread: chat_of("captain-1") }) && r.is_stopping()
+        // A key or a press that comes before the answer.
+        r.hear(.Chat { it: .Press { on: .Stop } })
+        assert r.commands().is_empty()
+        r.came(.Ended { n: asked[0].0, how: ends[i].clone() })
+        assert !r.is_stopping() && r.says(says[i])
+    }
+}
+
+test "a drop goes only into a box that is in sight, and picked files into the chat they were picked for" {
+    for way in ["", "Bridge", "Diagnostics", "search", "New Session", "another board", "another tab"] {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+        let slot = r.a.window.chats.screen.now.to_u32() + 1
+        r.hear(.Chat { it: .Attach })
+        match way {
+            "Bridge" => r.hear(.Side { what: .Go(.Bridge) })
+            "Diagnostics" => r.hear(.Do { it: .Diagnostics })
+            "search" => r.hear(.Do { it: .FindAgent })
+            "New Session" => {
+                r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+                r.a.window.making.card = .Some(number(77))
+                r.hear(.Do { it: .NewTask })
+                assert r.a.window.making.is_open()
+            }
+            "another board" => {
+                r.hear(.Side { what: .Go(.Board(number(2))) })
+                r.board(2)
+            }
+            "another tab" => r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+            _ => ()
+        }
+        r.hear(.Files { paths: ["/home/plan.pdf"] })
+        r.hear(.Chat { it: .Typed { slot, heard: .Files { paths: ["/home/tide.csv"] } } })
+        // What the user picked doesn't vanish, whatever is on show by then, and is in no other chat.
+        std.test.assert_eq("copied with $way", r.files().len(), if way == "" { 2u64 } else { 1 })
+        let its = r.a.window.chats.screen.talk_of("captain-1") ?? 99
+        assert r.a.window.chats.screen.waits_for(1) == .Some(its)
+        // New Session's own box takes them while it is in sight, and not under the search.
+        if way == "New Session" {
+            for is_seen in [true, false] {
+                if !is_seen { r.a.window.finds.search.push(screens.search.Search.new(ui.key("made-up"), "", r.a.window.side.now)) }
+                r.hear(.Making { what: .Session { what: .Typed { heard: .Files { paths: ["/home/map.pdf"] } } } })
+                assert r.files().len() == (if is_seen { 1u64 } else { 0 })
+            }
+        }
+    }
+}
+
+test "older entries that were asked for when the user went to another chat are asked for again when they are back" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    r.chat(1, [entry("m5", .Agent, "Five")])
+    r.chat(1, [entry("m4", .Agent, "Four")], [], .Some("m5"))
+    let older: data.Read = .Chat { thread: chat_of("captain-1"), most: 100, before: .Some("m4") }
+    assert r.says("Four") && r.a.window.reads.contains(older)
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    assert !r.a.window.reads.contains(older)
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.board(1)
+    r.chat(1, [entry("m5", .Agent, "Five")])
+    assert r.says("Four") && r.a.window.reads.contains(older)
+}
+
+test "two agents that start at the same time each take their own words out of the box they were written in" {
+    for first in [1u64, 2] {
+        let c = Chats.new(ui.key("lab"))
+        for (n, words) in [(1u64, "Paint the pier"), (2, "Dig the beds")] {
+            let card: base.Id<base.of.Card> = number(n)
+            c.go(.Some(chat_of("old-$n")), "", "The agent", "card ${card.text()}")
+            c.screen.talks[c.screen.now].draft.set(words)
+            assert c.gives(n, card, data.Start {}).prompt == .Some(words.clone())
+        }
+        c.gave(first, true)
+        c.gave(3 - first, true)
+        for n in [1u64, 2] {
+            let card: base.Id<base.of.Card> = number(n)
+            c.go(.Some(chat_of("new-$n")), "", "The agent", "card ${card.text()}")
+            std.test.assert_eq("card $n, with $first first", c.words(), "")
+        }
+    }
+}

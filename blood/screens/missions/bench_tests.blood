@@ -1,0 +1,215 @@
+/// The workbench of a mission, worked with a pointer and a keyboard, without a window and without an engine.
+namespace screens.missions
+
+/// The plan's mission on its workbench. The build's is the second one.
+priv fn at_bench(second: bool, asks: bool) -> Rig { at_bench_with(second, asks) { mut _row => } }
+priv fn at_bench_with(second: bool, asks: bool, set: |mut data.MissionRow| -> ()) -> Rig {
+    let page = samples.missions()
+    let i: u64 = if second { 1 } else { 0 }
+    if asks { for (n, question, a, b) in [(71u64, "What are the ropes made of?", "Hemp", "Steel"), (72, "Which lamps?", "Gas", "Oil"), (73, "Who pays?", "The town", "The guild")] {
+        page.missions[i].mission.questions.push(json.keep(data.Question { id: samples.id(n), question: question.clone(), options: [a.clone(), b.clone()] }))
+    } }
+    set(mut page.missions[i])
+    let window = ui.key("window")
+    let a = Shown { s: Screen.new(window.child("bench").child("right").child("missions"), window.child("over")), t: kit.Theme.new(.Dark) }
+    let r = Rig { a, w: ui.Scene.open<In>(8192, 1700.0, 2400.0), board: samples.board(), page }
+    r.w.prefer(.Instant)
+    r.a.s.show(r.board, r.page, 1)
+    r.revision = 1
+    r.a.s.open(.Some(r.page.missions[i].mission.id))
+    r.mate(Mate {})
+    r.a.s.outs = []
+    r
+}
+priv fn Rig.mate(mut r: Rig, move mate: Mate) {
+    r.a.s.stands_at_bench(true, ui.key("window").child("bench").child("left").child("all"), move mate)
+    r.settle()
+}
+priv fn Rig.strip(r: Rig, i: u64 = 0) -> str { std.text.join([one.words.clone() for one in r.a.s.pills(r.page.missions[i])], "|") }
+
+test "the workbench has the plan at the left and the one thing it asks at the right" {
+    for (second, asks, wanted) in [
+        (false, false, "Approve the plan?|No visual blueprint canvas yet|LOCKED DECISIONS|The north pier|STAGES|Mission mate chat"), (false, true, "What are the ropes made of?|QUEUED DECISIONS|Press 1|Sound plan|ACCEPTANCE CHAIN")
+        (true, false, "Continue to Wave 2|Every rope hangs where its boat lies"), (true, true, "What are the ropes made of?")
+    ] {
+        let r = at_bench_with(second, asks) { mut row => row.mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "mate" } })); if !second { row.mission.review = .Some(json.keep(samples.review(2))); row.verdict = .Some(.NeedsWork) } }
+        for one in wanted.split("|") { if !r.shows(one) { std.test.assert_eq("$second $asks", "nothing", one.clone()) } }
+        assert r.shows("Workbench: ") == false && !r.shows("Which lamps?, text")
+        // What the card says isn't said beside it again.
+        assert r.shows("Approve the plan?") == (!second && !asks)
+    }
+}
+
+test "what is decided and what waits is a strip, and each leads to more of it" {
+    let r = at_bench_with(false, true) { mut row => samples.change(mut row) }
+    assert r.strip() == "D1 ✓|D2|D3|D4|amended 77d0e4b2|Awaiting 5-lens review|AC 0/1|1 amendment|3 waves · parallel|1 assumed"
+    for (name, says) in [("D1 decided", "LOCKED DECISION"), ("The plan as it was approved", "FROZEN PLAN DIGESTS"), ("Assumed by the mate", "Lamps are white"), ("Mission details", "Draw blueprint canvas")] {
+        let was = r.find(name)
+        r.press(name)
+        assert r.a.s.over.is_some() && r.shows(says)
+        r.key(.Escape)
+        assert r.a.s.over.is_none() && r.find(name) == was
+    }
+    // One that waits goes first.
+    r.press("D3 waits on you")
+    assert r.shows("Which lamps?") && r.play("+2; -2") == "answer 1 second Oil"
+    // A stage whose pull request went on after its proof.
+    let built = at_bench(true, false)
+    assert built.strip(1) == "No decisions locked yet|S1 · abc1234 → def5678|2 waves · parallel" && progress(built.page.missions[1]) == "2/5 cards"
+    built.press("S1: proof stale")
+    assert built.shows("41 ropes")
+}
+
+test "how far a mission is and what its mate does are in a few words" {
+    let row = samples.plan()
+    assert progress(row) == "1/1 decided" && steps_of(row.mission) == "✓ Plan › ● Approve › Build › Checks"
+    row.mission.decisions = []
+    assert progress(row) == "Approve"
+    // What it does goes before what it waits for.
+    row.mission.phase = .Planning
+    let idle = Mate {}
+    assert mate_words(row.mission, idle).0 == "Mate · ready"
+    row.mission.phase = .Approve
+    assert mate_words(row.mission, idle).0 == "Mate · approve"
+    row.mission.questions = [json.keep(data.Question { id: samples.id(71), question: "Which lamps?" })]
+    assert mate_words(row.mission, idle).0 == "Mate · D1" && mate_words(row.mission, Mate { works: true }).0 == "Mate · updating" && mate_words(row.mission, Mate { works: true, sends: true }).0 == "Mate · sending"
+    // Criteria that were met on an older commit are counted apart.
+    let one = row.mission.acceptance[0].value.clone()
+    row.mission.acceptance = [json.keep(data.Acceptance { id: "AC-$n", status: if n == 4 { .Superseded } else if n == 3 { .Failing } else { .Passing }, ..one.clone() }) for n in 1..5u64]
+    let _ = row.stale.insert("AC-2", "abc → def")
+    assert criteria(row) == .Some((1, 1, 3)) && chain_sum(row) == "1/3 passing · 1 stale · 1 superseded"
+}
+
+test "a number answers the question that goes first, once, and the next one is asked" {
+    let r = at_bench(false, true)
+    assert r.play("+2") == "answer 1 Steel"
+    // Neither the key that is held nor another one, until the engine has said how it went.
+    assert r.play("+2; -2; +1; -1; Hemp") == ""
+    r.a.s.answered(samples.id(1), "")
+    r.page.missions[0].mission.questions.remove(0)?
+    r.news()
+    assert r.shows("Which lamps?") && r.play("+1; -1") == "answer 1 second Gas"
+    r.a.s.answered(samples.id(1), "Too late.")
+    r.settle()
+    assert r.shows("Too late.")
+    // One further back goes first, and another mission starts afresh.
+    r.press("D3: Who pays?")
+    assert r.shows("Who pays?") && !r.shows("Too late.") && r.play("+1; -1") == "answer 1 The town"
+    r.a.s.open(.Some(r.page.missions[1].mission.id))
+    assert r.a.s.bench.picked.is_none()
+}
+
+test "no number answers while the user types, holds a key, is asked over it or looks at another window" {
+    let r = at_bench(false, true)
+    assert r.play("Your answer; >Tar; +1; -1") == "" && r.a.s.own[0].asked[0].words.value == "Tar"
+    r.input(.Focus { id: ui.Id.none() })
+    r.press("Mission details")
+    assert r.play("+1; -1") == ""
+    r.key(.Escape)
+    r.input(.Focus { id: ui.Id.none() })
+    assert r.play("+1 cmd; -1") == ""
+    assert r.play("+1; -1") == "answer 1 Hemp"
+}
+
+test "the mate is asked for a canvas only by a press, once, and to draw it again" {
+    let r = at_bench(false, false)
+    assert r.play("+1; -1; +2; -2") == ""
+    r.mate(Mate { works: true, latest: "Drawing" })
+    assert r.play("Draw blueprint canvas; Draw blueprint canvas") == "tell made-up true"
+    r.a.s.answered(samples.id(1), "")
+    r.page.missions[0].mission.canvas_id = .Some(base.TextId { text: "plan" })
+    r.board.board.canvases = [json.keep(data.Canvas { id: base.TextId { text: "plan" }, title: "The pier", updated_at: base.Moment { ms: 1 } })]
+    r.news()
+    r.press("Mission details")
+    assert r.play("Refresh blueprint") == "tell made-up true"
+}
+
+test "the chat is folded while there is something to decide, until the user shows it or writes in it" {
+    let r = at_bench(false, true)
+    assert r.a.s.hides_chat()
+    r.mate(Mate { latest: "Which rope is it?" })
+    assert r.shows("Which rope is it?")
+    r.mate(Mate { is_written: true })
+    assert !r.a.s.hides_chat()
+    r.mate(Mate { waits: true })
+    assert !r.a.s.hides_chat()
+    r.press("Board captain chat")
+    assert r.a.s.hides_chat()
+    r.press("Board captain chat")
+    assert !r.a.s.hides_chat()
+    // With nothing to decide the chat has most of the room.
+    let quiet = at_bench_with(false, false) { mut row => row.mission.phase = .Planning; row.next = [] }
+    assert !quiet.a.s.hides_chat() && quiet.shows("All caught up on decisions")
+    quiet.mate(Mate { works: true })
+    assert quiet.shows("Mate is updating the plan…")
+    for (whole, focus, high) in [(700.0f32, true, 308.0f32), (700.0, false, 476.0), (100.0, true, 210.0), (100.0, false, 260.0)] { assert (chat_height(whole, focus) - high).abs() < 0.5 }
+}
+
+test "Tab reaches all of the workbench" {
+    for (second, asks, wanted) in [
+        (false, true, "D1 decided|D2 waits on you|Mission details|Draw blueprint canvas|Show on board|Mission actions|D2: What|Hemp|Your answer|Board captain chat")
+        (false, false, "Mission details|Mission actions|Keep planning|Approve anyway|Board captain chat"), (true, false, "S1: proof stale|Continue to Wave 2|Mission actions")
+    ] {
+        let r = at_bench(second, asks)
+        std.test.assert_eq("$second $asks", r.misses(wanted), "")
+    }
+}
+
+test "half an answer and half a note are there after a fault and after another board, and only for what is still asked" {
+    let r = at_bench(false, true)
+    let _ = r.play("Your answer; >Tar")
+    r.page.missions[0].mission.questions = []
+    let (asked, written) = (r.page.clone(), r.a.s.unsent())
+    assert written.contains("Tar")
+    let next = at_bench(false, true)
+    next.a.s = Screen.new(next.a.s.at, next.a.s.above)
+    next.a.s.bring_back(written)
+    // Before the page is there they are kept, too.
+    assert next.a.s.unsent() == written
+    next.revision = 0
+    next.news()
+    assert next.a.s.own[0].asked[0].words.value == "Tar" && next.a.s.unsent() == written
+    // Another board has none of it, and back on the first one it is there.
+    let (home, other) = (next.board.clone(), next.board.clone())
+    other.board.id = samples.id(99)
+    next.board = other
+    next.page = data.MissionsPage {}
+    next.news()
+    assert next.a.s.own.is_empty() && next.a.s.unsent() == written
+    next.board = home
+    next.page = at_bench(false, true).page
+    next.news()
+    assert next.a.s.own[0].asked[0].words.value == "Tar"
+    // The question is gone, and its words with it. A note is for the plan.
+    next.page = asked
+    next.news()
+    assert next.a.s.unsent() == ""
+    next.a.s.own[0].note.set("More lamps")
+    let note = next.a.s.unsent()
+    next.a.s = Screen.new(next.a.s.at, next.a.s.above)
+    next.a.s.bring_back(note)
+    next.revision = 0
+    next.news()
+    assert next.a.s.own[0].note.value == "More lamps"
+    next.a.s.bring_back("no list")
+    assert next.a.s.typed().len() == 1
+}
+
+test "neither side of the workbench sticks out, in a narrow window and in large text" {
+    for (wide, zoom) in [(900.0f32, 1.0f32), (900.0, 2.0), (1700.0, 1.0)] {
+        for (second, asks) in [(false, true), (false, false), (true, false), (true, true)] {
+            let r = at_bench_with(second, asks) { mut row => samples.change(mut row); row.mission.title = "Sort the ropes of the north pier before the first storm of the winter" }
+            r.w = ui.Scene.open<In>(16384, wide, 6000.0)
+            r.w.prefer(.Instant)
+            r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom.to_f64()))
+            r.settle()
+            let (middle, out) = (wide - 400.0, "")
+            // The strip scrolls sideways.
+            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && at.w > 0.0 && at.y > r.a.t.scaled(36.0) {
+                let end = if at.x >= middle { wide } else { middle }
+                if at.x + at.w > end + 0.5 && at.w < wide - 1.0 { out.push(r.w.a11y.speak(node.id)) }
+            } }
+            std.test.assert_eq("$wide $zoom $second $asks", out, "")
+        }
+    }
+}

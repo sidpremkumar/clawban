@@ -1,0 +1,140 @@
+/// The tools for missions: proposing one, asking the user, keeping its record and handing in its plan. What a step means the
+/// rules decide. Here an agent's words become commands, and what came of them words again.
+namespace mcp.tools
+
+/// The board whose missions the caller runs: its captain, the mate of one of them, or a chat that no board knows.
+fn Call.runs_missions_on(call: Call) -> data.BoardPage needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    let board: base.Id<base.of.Board> = page.board.id
+    if call.by is .MissionMate { board: own, .. } && own == board { return page }
+    if page.board.captain.is_none() { fail refused("\"${page.board.name}\" has no captain; missions run through it.") }
+    // A thread in T3 that isn't the captain's doesn't speak for the user here.
+    let may: bool = call.by == (.Captain { board }) || (call.by == .Agent && call.thread.is_none())
+    if !may { fail refused("clawban_${call.tool} is for \"${page.board.name}\"'s captain: the thread the user talks to.") }
+    page
+}
+
+/// A mission with where its stages stand, as it is now.
+priv fn mission_row(board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> data.MissionRow needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Missions(page) = data.Engine.read(.Missions(board))? else { fail unexpected() }
+    page.missions.find({ row => row.mission.id == id }) ?? { fail refused("That mission no longer exists.") }
+}
+
+fn Call.picked(call: Call, board: data.Board) -> data.MissionRow needs { data.Engine } fails { data.Refused, data.Gone } {
+    mission_row(board.id, call.mission(call.words("mission")?, board)?.id)?
+}
+
+/// Words, with the mission below them.
+priv fn with_mission(words: str, board: base.Id<base.of.Board>, row: data.MissionRow) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    said(words, mission_info(row, cards_on(board)?))?
+}
+
+/// `""` for one that isn't there, so that the rules say what is wrong with it.
+fn Call.or_blank(call: Call, name: str) -> str fails { data.Refused } { call.text(name)? ?? "" }
+
+/// One of a few words, whatever its case.
+fn Call.choice<T: std.Json + std.Clone>(call: Call, name: str, among: [T]) -> Option<T> fails { data.Refused } {
+    let .Some(word) = call.words(name)? else { return .None }
+    let names: Vec<str> = []
+    for one in among {
+        let own: str = std.json.encode<T>(one).replace("\"", "")
+        if is_same(own, word) { return .Some(one.clone()) }
+        names.push(own)
+    }
+    fail call.wrong(name, "one of ${listed(names)}")
+}
+
+/// The same for one that has to be there.
+fn Call.chosen<T: std.Json + std.Clone>(call: Call, name: str, among: [T]) -> T fails { data.Refused } {
+    call.choice(name, among)? ?? { fail data.Refused { why: "Missing `$name`." } }
+}
+
+fn start_mission(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    if call.by is .MissionMate { .. } {
+        fail refused("clawban_start_mission is for the board's captain. You own one mission; ask the board's captain with clawban_post_to_board if the job needs another.")
+    }
+    let board: base.Id<base.of.Board> = call.runs_missions_on()?.board.id
+    let autonomy: Option<data.Autonomy> = call.choice("autonomy", [data.Autonomy.PauseEachStage, .RunToEnd])?
+    let answer: data.Answer = call.act("propose", .Mission(.Propose { board, goal: call.or_blank("goal")?, title: call.words("title")?, autonomy, milestone: call.words("milestone")? }))?
+    let .Some(.Mission(id)) = answer.made.get_cloned(0) else { fail unexpected() }
+    let row: data.MissionRow = mission_row(board, id)?
+    // The rules say so when it was there before.
+    let words: str = if answer.notes.is_empty() {
+        "Proposed mission \"${row.mission.title}\". The user sees a card in the chat with Start planning and Not now; you'll get a [Clawban] message with their choice. Until then, don't plan it, create cards or start agents for it."
+    } else { "That mission already exists (${row.mission.phase.label()}); the user answers it in the chat." }
+    with_mission(words, board, row)?
+}
+
+@derive(std.Json) struct QuestionCard { mission: str, question: str }
+
+fn mission_ask(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.runs_missions_on()?
+    let row: data.MissionRow = call.picked(page.board)?
+    let question: str = call.or_blank("question")?.trim()
+    let draft: data.QuestionDraft = data.QuestionDraft { question: question.clone(), context: call.words("context")?, blocks: call.words("blocks")?, options: call.texts("options")? ?? [] }
+    let answer: data.Answer = call.act("ask", .Mission(.Ask { mission: row.mission.id, question: draft }))?
+    if !answer.notes.is_empty() { return with_mission("The user already has that question to answer.", page.board.id, row)? }
+    said("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D${row.mission.next_decision_number()}\" message. Don't continue past it on a guess.", QuestionCard { mission: row.mission.title.clone(), question })?
+}
+
+/// What the planning looked at, as an agent sends it.
+fn Call.scoping(call: Call) -> Option<data.MissionEdit> fails { data.Refused } {
+    let .Some(all) = call.records("scoping")? else { return .None }
+    let out: Vec<data.Scoping> = []
+    for one in all {
+        out.push(data.Scoping {
+            lens: one.chosen("lens", [data.ScopeLens.Code, .ProductSurfaces, .RelatedFeatures, .History])?
+            status: one.chosen("status", [data.ScopeStatus.Covered, .NothingFound, .NotSearched])?
+            citations: one.texts("citations")? ?? [], limit_reason: one.words("limit_reason")?
+        })
+    }
+    .Some(.Scoping(out))
+}
+
+/// The criteria. One can't begin as met: only a proof shows that.
+fn Call.acceptance(call: Call) -> Option<data.MissionEdit> fails { data.Refused } {
+    let .Some(all) = call.records("acceptance")? else { return .None }
+    let out: Vec<data.AcceptanceDraft> = []
+    for one in all {
+        let id: str = one.or_blank("id")?
+        if one.words("status")? is .Some(status) && !is_same(status, "failing") { fail refused("Acceptance item $id must start with status `failing` (got \"$status\").") }
+        out.push(data.AcceptanceDraft { id, text: one.or_blank("text")?, stage_tag: one.or_blank("stage")?, proof_signal: one.or_blank("proof_signal")? })
+    }
+    .Some(.Acceptance(out))
+}
+
+fn submit_plan(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.runs_missions_on()?
+    let row: data.MissionRow = call.picked(page.board)?
+    let given: Vec<Call> = call.records("stages")? ?? []
+    let ids: Vec<base.Id<base.of.Stage>> = [base.Id<base.of.Stage> { uuid: call.made_id("stage-$i") } for i in 0..given.len()]
+    let names: Vec<str> = [stage_tag(i) for i in 0..given.len()]
+    let stages: Vec<data.StageDraft> = []
+    for i in 0..given.len() {
+        let one: view Call = given[i]
+        let deps: Option<Vec<base.Id<base.of.Stage>>> = .None
+        if one.texts("deps")? is .Some(tags) {
+            let before: Vec<base.Id<base.of.Stage>> = []
+            for tag in tags {
+                let at: u64 = names.find_index({ name => is_same(name, tag.trim()) }) ?? {
+                    fail refused("PKT-GRAPH-001: Stage ${stage_tag(i)} depends on unknown stage \"$tag\" (valid stages: S1..S${ids.len()}).")
+                }
+                before.push(ids[at])
+            }
+            deps = .Some(before)
+        }
+        stages.push(data.StageDraft {
+            id: ids[i], title: one.or_blank("title")?, brief: one.or_blank("brief")?, deps, write_scopes: one.texts("write_scopes")?
+            size: one.choice("size", [data.StageSize.Xs, .S, .M, .L, .Xl])?
+        })
+    }
+    let edits: Vec<data.MissionEdit> = []
+    if call.texts("agent_defaults")? is .Some(all) { edits.push(.AgentDefaults(all)) }
+    if call.scoping()? is .Some(edit) { edits.push(edit) }
+    if call.acceptance()? is .Some(edit) { edits.push(edit) }
+    let answer: data.Answer = call.act("submit", .Mission(.Submit { mission: row.mission.id, plan: call.or_blank("summary")?, stages, edits }))?
+    let words: str = if answer.dry_run == .Some(true) && page.board.minion.is_some() {
+        "Submitted the plan for \"${row.mission.title}\". This is a dry run, and nothing is sent, so the minion doesn't vet it: reread it cold and call clawban_review_plan yourself."
+    } else { std.text.join(answer.notes, " ") }
+    with_mission(words, page.board.id, mission_row(page.board.id, row.mission.id)?)?
+}

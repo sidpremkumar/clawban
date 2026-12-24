@@ -1,0 +1,191 @@
+/// The files of a pull request, worked with a pointer and the keyboard, without a window.
+namespace screens.review
+
+priv const PATCH: str = "@@ -1,3 +1,4 @@ fn water\n let a = 1\n-let b = 2\n+let b = 3\n+let c = 4\n let d = 5\n\\ No newline at end of file"
+
+fn a_file(path: str, patch: Option<str> = .None) -> data.PullFile { data.PullFile { path: path.clone(), added: 2, removed: 1, patch: patch.clone() } }
+priv fn on_line(id: str, path: str, line: Option<u32>, text: str, resolved: bool = false) -> data.PullComment {
+    data.PullComment { path: .Some(path.clone()), line, outdated: line.is_none(), ..comment("linus", text, .None, id, resolved) }
+}
+/// The head of the made-up pull request.
+const HEAD: str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+/// Four files, with a thread on a line, one on a line that is gone, and a resolved one.
+fn with_files() -> data.PullPage {
+    data.PullPage {
+        files: [
+            a_file("src/ui/water.rs", .Some(PATCH)), a_file("README.md", .Some("@@ -1 +1,2 @@\n one\n+two")), data.PullFile { change: .Added, ..a_file("src/ui/tap.png") }
+            data.PullFile { change: .Renamed, was: .Some("old.rs"), added: 0, removed: 0, ..a_file("src/new.rs") }
+        ]
+        comments: [
+            on_line("t1", "src/ui/water.rs", .Some(3), "Why four?"), on_line("t1", "src/ui/water.rs", .Some(3), "Because."), on_line("t2", "src/ui/water.rs", .None, "Lost words")
+            on_line("t3", "README.md", .Some(2), "Settled words", true), on_line("t4", "gone.rs", .Some(1), "On no file")
+        ]
+        ..a_page()
+    }
+}
+fn on_files(page: data.PullPage) -> Desk needs { std.test.Asserts } {
+    let d = desk()
+    d.a.s.take(.Pull(page.clone()))
+    d.settle()
+    d.press("Files ${page.files.len()}")
+    d
+}
+/// The tree's rows, as deep as they are.
+priv fn tree(d: Desk) -> str { std.text.join(["${">".repeat(one.depth)}${one.name}" for one in d.a.s.files.leaves], " ") }
+/// The rows of the diffs, a letter for each.
+fn spots(d: Desk) -> str { std.text.join([match one { .Head { file } => "H$file", .Nothing { .. } => "-", .Line { line, .. } => "$line", .Talk { talk } => "t$talk", .Pending { at } => "p$at", .Write => "W" } for one in d.a.s.files.spots], " ") }
+
+test "each line of a diff has its numbers before and after, and says where a word about it goes" {
+    let all = lines_of(PATCH)
+    assert [line.kind for line in all] == [LineKind.Part, .Same { old: 1, new: 1 }, .Removed { old: 2 }, .Added { new: 2 }, .Added { new: 3 }, .Same { old: 3, new: 4 }, .Note]
+    assert [line.place() for line in all] == [Option<(data.DiffSide, u32)>.None, .Some((.Right, 1)), .Some((.Left, 2)), .Some((.Right, 2)), .Some((.Right, 3)), .Some((.Right, 4)), .None]
+    assert all[2].text == "let b = 2" && spoken_line(all[3]) == "added line 2: let b = 3" && spoken_line(all[2]) == "removed line 2: let b = 2" && spoken_line(all[1]) == "line 1: let a = 1"
+    // A second part counts on from its own head. A `\r` stays, and so does an empty line that lost its space.
+    let more = lines_of("@@ -1 +1 @@\n a\r\n\n@@ -12,4 +14,6 @@\n+b\n")
+    assert more.len() == 5 && more[1].text == "a\r" && more[2].kind == .Same { old: 2, new: 2 } && more[4].kind == .Added { new: 14 }
+    assert lines_of("").is_empty() && lines_of("@@ odd @@\n+a")[1].kind == .Added { new: 0 }
+}
+
+test "files stand in their folders, folders first, and a folder with nothing but one folder shares its row" {
+    let d = on_files(with_files())
+    std.test.assert_eq("tree", tree(d), "src >ui >>tap.png >>water.rs >new.rs README.md")
+    for words in ["4 files +6 −3", "src/ui/water.rs, changed, 2 review threads", "src/ui/tap.png, added", "src/new.rs, renamed"] { std.test.assert_eq(words, d.says(words), true) }
+    d.press("src/ui/, folder")
+    std.test.assert_eq("folded", tree(d), "src >ui >new.rs README.md")
+    // What is typed looks into a folded folder too, in any case.
+    d.a.s.files.tree.field.set("WATER")
+    d.a.s.releaf()
+    std.test.assert_eq("found", tree(d), "src/ui >water.rs")
+    d.a.s.files.tree.field.set("nowhere")
+    d.a.s.releaf()
+    d.settle()
+    assert d.says("No matching files")
+    d.press("Clear")
+    std.test.assert_eq("all again", tree(d), "src >ui >new.rs README.md")
+    let deep: Vec<data.PullFile> = [a_file("a/b/c/x"), a_file("a/b/c/d/y"), a_file("B/z"), a_file("a.txt")]
+    std.test.assert_eq("names", std.text.join([one.name.clone() for one in leaves(deep, "", [])], " "), "a/b/c d y x B z a.txt")
+    std.test.assert_eq("paths", std.text.join([one.path.clone() for one in leaves(deep, "", ["a/b/c/"])], " "), "a/b/c/ B/ B/z a.txt")
+    // A file that became a folder: both are there, and each has its own row.
+    std.test.assert_eq("both", std.text.join([one.path.clone() for one in leaves([a_file("notes"), a_file("notes/today.md")], "", [])], " "), "notes/ notes/today.md notes")
+}
+
+test "a diff has its threads under their lines, those whose line is gone first, and a resolved one folded" {
+    let d = on_files(with_files())
+    std.test.assert_eq("rows", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 0 1 2 t2 H2 - H3 -")
+    for words in ["added line 3: let c = 4", "Why four?", "Because.", "Lost words", "Outdated", "Review thread on src/ui/water.rs:3", "Resolved thread · linus · 1 comment", "GitHub shows no lines for this file", "Renamed. GitHub shows no changed lines.", "Diff of src/new.rs, renamed, before old.rs"] {
+        std.test.assert_eq(words, d.says(words), true)
+    }
+    // The number of an outdated one is that of an older commit, so it isn't under what has that number now.
+    let page = with_files()
+    page.comments[0].outdated = true
+    page.comments[1].outdated = true
+    let old = on_files(page)
+    std.test.assert_eq("outdated", spots(old), "H0 t0 t1 0 1 2 3 4 5 6 H1 0 1 2 t2 H2 - H3 -")
+    assert old.says("Outdated, on line 3")
+    // For a picture GitHub counts no lines, whether it was added or changed.
+    for change in [data.FileChange.Added, .Modified] {
+        let one = on_files(data.PullPage { files: [data.PullFile { change, added: 0, removed: 0, ..a_file("src/ui/tap.png") }], ..a_page() })
+        assert one.says("GitHub shows no lines for this file") && !one.says("without changes")
+    }
+    // A thread on a file that the page doesn't have can't stand anywhere, but it counts.
+    assert !d.says("On no file") && !d.says("Settled words") && d.a.s.threads() == (4, 3)
+    d.press("Resolved thread")
+    assert d.says("Settled words")
+    d.press("Resolved thread")
+    assert !d.says("Settled words")
+    d.press("Open its files on GitHub")
+    std.test.assert_eq("wish", wished(mut d.a.s.outs), "web https://github.com/acme/garden/pull/37/files")
+    // The conversation has none of them.
+    d.press("Conversation")
+    assert d.says("Trips can come back.") && !d.says("Why four?")
+}
+
+test "a file folds, and the tree and the arrows of its header go to another one" {
+    let d = on_files(with_files())
+    d.press("Diff of src/ui/water.rs")
+    std.test.assert_eq("folded", spots(d), "H0 H1 0 1 2 t2 H2 - H3 -")
+    d.press("Next file, after src/ui/water.rs")
+    d.press("Previous file, before README.md")
+    std.test.assert_eq("open again", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 0 1 2 t2 H2 - H3 -")
+    // The keyboard stays in the filter: the arrows pick, Return shows the file or folds the folder.
+    for name in ["Filter files"] { let at = hands.find(d.w, name); for ev in hands.click(d.w, at) { d.input(ev) } }
+    d.input(.Key { key: .Down, mods: ui.Mods {} })
+    d.input(.Key { key: .Down, mods: ui.Mods {} })
+    assert d.a.s.files.tree.rows.on == "src/ui/"
+    d.input(.Key { key: .Enter, mods: ui.Mods {} })
+    std.test.assert_eq("a folder", tree(d), "src >ui >new.rs README.md")
+    // Left folds it and Right unfolds it, each only once, as long as nothing is typed.
+    for (key, says) in [(ui.KeyIn.Left, "src >ui >new.rs README.md"), (.Right, "src >ui >>tap.png >>water.rs >new.rs README.md"), (.Right, "src >ui >>tap.png >>water.rs >new.rs README.md"), (.Left, "src >ui >new.rs README.md")] {
+        d.input(.Key { key, mods: ui.Mods {} })
+        std.test.assert_eq("with an arrow", tree(d), says)
+    }
+    d.a.s.files.tree.field.set("new")
+    d.a.s.releaf()
+    d.settle()
+    let found = tree(d)
+    d.input(.Key { key: .Left, mods: ui.Mods {} })
+    std.test.assert_eq("typed", tree(d), found)
+}
+
+test "a file's header names it in the chat beside the page" {
+    let d = on_files(with_files())
+    let _ = wished(mut d.a.s.outs)
+    d.press("Mention README.md in the chat")
+    std.test.assert_eq("wish", wished(mut d.a.s.outs), "mention `README.md`")
+}
+
+test "of a very long diff only what is near the view is drawn, and what is read again keeps the place" {
+    let long = with_files()
+    long.files[0].patch = .Some("@@ -0,0 +1,30000 @@\n${"+one more line\n".repeat(30_000)}")
+    let d = on_files(long)
+    assert d.a.s.files.spots.len() > 30_000 && d.w.a11y.curr.nodes.len() < 400
+    d.a.s.files.list.to(200_000.0)
+    d.settle()
+    let top = d.a.s.files.list.first()
+    let was = d.a.s.files.spots[top]
+    assert was is .Line { file: 0, .. } && d.w.a11y.curr.nodes.len() < 400
+    long.comments.push(on_line("t9", "src/ui/water.rs", .Some(1), "Late"))
+    d.a.s.take(.Pull(long))
+    d.settle()
+    assert d.a.s.files.spots[d.a.s.files.list.first()] == was
+    // Folded, its header is what is left of it.
+    d.a.s.files.shut = ["src/ui/water.rs"]
+    d.a.s.respot()
+    assert d.a.s.files.spots[d.a.s.files.list.first()] == .Head { file: 0 }
+}
+
+test "without room beside it the tree goes above the diffs, and a page without files says so" {
+    let d = on_files(with_files())
+    let body = d.a.s.at.child("body")
+    let (tree, diffs) = (hands.rect(d.w, body.child("tree")), hands.rect(d.w, body.child("diffs")))
+    assert diffs.x >= tree.x + tree.w && diffs.y == tree.y
+    d.a.s.width = 500.0
+    d.w.invalidate()
+    let _ = d.w.step_with(d.a, mut ui.FakeShell {}, ui.OutlineText {}, draw_paper)
+    let (above, under) = (hands.rect(d.w, body.child("tree")), hands.rect(d.w, body.child("diffs")))
+    assert under.y >= above.y + above.h && under.x == above.x
+    let none = on_files(a_page())
+    assert none.says("No changed files")
+    let cut = on_files(data.PullPage { is_cut: true, ..with_files() })
+    assert cut.says("Showing the first 4 files only.")
+}
+
+test "on a review board a file is marked viewed, which folds it, and a folder counts and marks all in it" {
+    let d = on_files(with_files())
+    assert !hands.says(d.w).contains("viewed")
+    d.a.s.on_board(.Some(["README.md"]))
+    d.settle()
+    std.test.assert_eq("viewed before", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 H2 - H3 -")
+    assert d.says("4 files") && d.says("1 viewed") && d.says("README.md, changed, viewed") && d.says("src/, folder, 0 of 3 viewed")
+    for (press, files) in [("Mark src/ui/water.rs viewed", "README.md src/ui/water.rs"), ("Mark every file in src/ui/ viewed", "README.md src/ui/tap.png src/ui/water.rs"), ("Mark every file in src/ui/ viewed", "README.md"), ("Mark README.md viewed", "")] {
+        d.press(press)
+        let outs = std.mem.replace(mut d.a.s.outs, [])
+        assert outs.len() == 1 && outs[0] is .Viewed { url, files: now } && url == address(37)
+        for one in outs { if one is .Viewed { files: now, .. } {
+            std.test.assert_eq(press, std.text.join(now, " "), files)
+            d.a.s.on_board(.Some(now.clone()))
+        } }
+        d.settle()
+    }
+    std.test.assert_eq("all open again", spots(d), "H0 t1 0 1 2 3 4 t0 5 6 H1 0 1 2 t2 H2 - H3 -")
+}

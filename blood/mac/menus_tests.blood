@@ -1,0 +1,126 @@
+namespace mac
+
+/// Depth, flags (e: on, c: checked), keys and title, as `shell.Menu` writes them but with bars for tabs.
+priv const MENUS: str = "0|e||Clawban
+1|||Check for Updates…
+1|||Restart to Update
+1|||Switch Between Beta and Stable
+1|||-
+1|e|⌘,|Settings…
+0|e||File
+1|e|⇧⌘N|New Board…
+1|e|⌘N|New T3 Session or Board…
+1|e|⇧⌘T|Import T3 Session…
+1|e|⌥⌘N|New Card
+1|e|⇧⌘I|Import Linear Issue…
+0|e||View
+1|e|⌘+|Make Text Bigger
+1|e|⌘-|Make Text Smaller
+1||⌘0|Actual Size
+1|||-
+1|e||Theme
+2|e||Sync with T3 Code
+2|||-
+2|ec||Clawban Classic
+2|||-
+2|ec||System
+2|e||Dark
+2|e||Light
+1|||-
+1|e|⌘B|Toggle Sidebar
+0|e||Board
+1|e|⌘[|Back
+1|e|⌘]|Forward
+1|||-
+1|e|⇧⌘B|The Bridge
+1|e||Pull Requests
+1||⌥⌘Y|Shipping Yard
+1|e|⌘K|Find Agent…
+1|||-
+1||⌘R|Sync with Linear
+1|e|⇧⌘,|Board Settings…
+0|e||Help
+1|e||Getting Started
+1|e||Diagnostics
+"
+
+test "the menus have every command with its shortcut, and no shortcut twice" {
+    let bar = menu_bar(MenuState {})
+    assert bar.lines().replace("\t", "|") == MENUS
+    let seen: Vec<str> = []
+    for row in MENUS.split("\n") {
+        let parts: Vec<str> = row.split("|")
+        if parts.len() != 4 || parts[2] == "" { continue }
+        assert !seen.contains(parts[2])
+        seen.push(parts[2].clone())
+    }
+    assert seen.len() == 17
+}
+
+/// The flags of the item with this title, `.None` when there is none.
+fn flags(bar: shell.Menu<Msg>, title: str) -> Option<str> {
+    for row in bar.lines().split("\n") {
+        let parts: Vec<str> = row.split("\t")
+        if parts.len() == 4 && parts[3] == title { return .Some(parts[1].clone()) }
+    }
+    .None
+}
+
+test "items are off when they can't do anything, and some come and go" {
+    let small = kit.Zoom.actual()
+    let big = kit.Zoom.actual()
+    for _ in 0..20 {
+        small = small.smaller()
+        big = big.larger()
+    }
+    let cases: Vec<(MenuState, str, Option<str>)> = [
+        (MenuState { can_update: true }, "Restart to Update", .Some("e")),
+        (MenuState { zoom: big }, "Make Text Bigger", .Some("")),
+        (MenuState { zoom: big }, "Actual Size", .Some("e")),
+        (MenuState { zoom: small }, "Make Text Smaller", .Some("")),
+        (MenuState { zoom: small }, "Make Text Bigger", .Some("e")),
+        (MenuState { has_yard: true }, "Shipping Yard", .Some("e")),
+        (MenuState { can_sync_linear: true }, "Sync with Linear", .Some("e")),
+        (MenuState { has_rex: true }, "New Agent Session or Board…", .Some("e")),
+        (MenuState { has_rex: true }, "New T3 Session or Board…", .None),
+        // The theme menu checks what is chosen, and hides the side while T3 Code picks it.
+        (MenuState { mode: .Light }, "Light", .Some("ec")),
+        (MenuState { mode: .Light }, "System", .Some("e")),
+        (MenuState { theme: .None }, "Sync with T3 Code", .Some("ec")),
+        (MenuState { theme: .None }, "Clawban Classic", .Some("e")),
+        (MenuState { theme: .None }, "Light", .None),
+        (MenuState { has_both_looks: false }, "Light", .None),
+    ]
+    for (state, title, want) in cases { assert flags(menu_bar(state), title) == want }
+}
+
+test "every command of the menu bar brings the window when it is closed or can't be seen, and leaves it alone otherwise" {
+    let all: Vec<Command> = [
+        .CheckForUpdates, .InstallUpdate, .SwitchUpdateTrack, .Settings, .NewBoard, .NewTask, .ImportSession, .NewCard, .ImportLinearIssue,
+        .TextBigger, .TextSmaller, .TextActual, .Theme { at: .None }, .Theme { at: .Some(0) }, .Look { mode: .System }, .Look { mode: .Dark }, .Look { mode: .Light },
+        .ToggleSidebar, .Back, .Forward, .ToggleBridge, .PullRequests, .ToggleShippingYard, .FindAgent, .SyncLinear, .BoardSettings, .GettingStarted, .Diagnostics,
+    ]
+    // One that is new in the menus has to be here too.
+    let rows: Vec<Vec<str>> = [row.split("\t") for row in menu_bar(MenuState {}).lines().split("\n")]
+    let items: u64 = 0
+    for i in 0..rows.len() {
+        if rows[i].len() != 4 || rows[i][3] == "-" { continue }
+        let is_menu: bool = i + 1 < rows.len() && rows[i + 1].len() == 4 && rows[i + 1][0] > rows[i][0]
+        if !is_menu { items += 1 }
+    }
+    std.test.assert_eq("items", items, all.len())
+    for it in all {
+        for how in ["closed", "hidden", "seen"] {
+            let r = on_board()
+            match how {
+                "closed" => r.hear(.Closed)
+                "hidden" => r.hear(.Chat { it: .Seen { seen: false } })
+                _ => {}
+            }
+            let _ = shell.App.asks(mut r.a)
+            r.hear(.Do { it })
+            assert r.a.open
+            std.test.assert_eq("$how, $it", shell.App.asks(mut r.a).any({ ask => ask is .ToFront }), how != "seen")
+        }
+    }
+}

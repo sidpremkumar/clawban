@@ -1,0 +1,160 @@
+/// A drawing from the ask to its answer, over the real socket. The app and GitHub are fakes.
+namespace engine
+
+const PICTURE: str = "/w/plan.png"
+priv const PLAN: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { text: "plan" }
+
+layer Collects(state: Shared<std.sync.Mutex<Vec<Errand>>>): Outside {
+    fn after(errands: Vec<Errand>) { Shared.with_mutex(state) { mut all => for e in errands { all.push(e.clone()) } } }
+    fn send(messages: Vec<Message>) {}
+    fn show(wish: data.Wish) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {}
+    fn read(what: data.Read, wants: Needed) {}
+}
+priv fn collected(state: Shared<std.sync.Mutex<Vec<Errand>>>) -> Vec<Errand> { Shared.with_mutex(state) { mut all => all.clone() } }
+
+priv fn drawing_of(change: str) -> data.Call {
+    .Act(data.Ask { change: change.clone(), by: .User, command: .Canvas(.Draw { board: HOME, canvas: PLAN, path: .Some(PICTURE), width: 800, scale: 2, pull: .None }) })
+}
+fn a_picture() -> data.Drawn { data.Drawn { across: 1600, bytes: 26, down: 900, height: 450, path: PICTURE, width: 800 } }
+priv fn has_plan(mut o: Owner) { o.boards.value.boards[0].value.canvases = [json.keep(data.Canvas { id: PLAN, title: "Plan", updated_at: AT })] }
+
+/// Sends a call, and what came back at once, if anything.
+fn Bench.at_once(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, call: data.Call) -> str needs { Serves } fails { std.sys.IoError } {
+    send(fd, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+    b.server.turn(mut b.hub, listener)?
+    heard_now(fd)
+}
+fn Bench.has_chat(mut b: Bench, what: data.Read, page: data.ChatPage) needs { Serves } { b.server.has_read(mut b.hub, what, Needed {}, .Ok(.Chat(page.clone()))) }
+fn heard_now(fd: std.os.Fd) -> str needs { std.sys.Net } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    let _ = (try std.sys.Net.recv_upto(fd, mut input, 65_536)).is_ok()
+    std.text.from_utf8_lossy(input)
+}
+priv fn reply_in(line: str) -> Option<data.Reply> {
+    let said: Option<Says> = try std.json.decode<Says>(line)
+    if said is .Some(all) { .Some(all.reply.clone()) } else { .None }
+}
+
+test "whoever asks for a picture is answered once it is there, and nobody else waits for it" {
+    let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
+    defer Shared.release_mutex<Vec<Errand>>(move state)
+    provide { std.sys.Host, Titles, Stranger, Collects(state), NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        has_plan(mut b.server.owner)
+        let one: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move one)
+        let two: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move two)
+        let _ = b.ask(at.listener, one, .Hello { build: "7" })?
+        let _ = b.ask(at.listener, two, .Hello { build: "7" })?
+        assert b.at_once(at.listener, one, drawing_of("a"))? == ""
+        assert collected(state).map({ e => e.change.clone() }) == ["a"] && collected(state)[0].by_user
+        // Others go on meanwhile, and the same ask from another connection waits along without a second drawing.
+        assert b.ask(at.listener, two, .Read(.Boards))? is .Page(_)
+        assert b.at_once(at.listener, two, drawing_of("a"))? == "" && collected(state).len() == 1
+        b.server.over(mut b.hub, "a", .Did(data.Answer { made: [], notes: [], drawn: .Some(a_picture()) }))
+        for line in [heard_now(one), heard_now(two)] { assert reply_in(line) is .Some(.Did(answer)) && answer.drawn == .Some(a_picture()) }
+        // Whoever asks again hears where it is. An engine that never knew, or forgot, says so. Nothing is drawn again.
+        assert b.ask(at.listener, one, drawing_of("a"))? is .Did(answer) && answer.drawn == .Some(a_picture())
+        b.server.late = []
+        for _ in 0..2u64 { assert b.ask(at.listener, one, drawing_of("a"))? is .Refused(why) && why.why == NOT_KNOWN && why.may_have_happened }
+        assert collected(state).len() == 1
+    }
+}
+
+/// Whether the app that asked for a picture reads `says`. It is drawn on this thread as `carry_out` would. Then the app quits.
+priv fn asks_for_one(path: str, says: str, state: Shared<std.sync.Mutex<Vec<Errand>>>) -> bool needs { Drawer, Lates, Passes, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let came: Option<str> = try {
+        let app: std.os.Fd = std.sys.Unix.connect(path)?
+        defer std.sys.Net.close_quiet(move app)
+        for call in [data.Call.Hello { build: "7" }, drawing_of("a")] {
+            let input: std.bytes.Bytes = std.bytes.Bytes.new()
+            let _ = std.sys.Net.recv_upto(app, mut input, 65_536)?
+            send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+        }
+        for _ in 0..500 {
+            if !collected(state).is_empty() { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+        }
+        for errand in collected(state) {
+            let reply: data.Reply = match (try Drawer.draw(errand)) { .Ok(drawn) => .Did(data.Answer { made: [], notes: [], drawn: .Some(drawn.clone()) }), .Err(why) => .Refused(refusal(why)) }
+            Lates.over(errand.change, reply)
+        }
+        let input: std.bytes.Bytes = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(app, mut input, 65_536)?
+        std.text.from_utf8_lossy(input)
+    }
+    let _ = (try quit(path)).is_ok()
+    came is .Some(line) && line.contains(says)
+}
+
+test "the canvas is looked up when it is its turn, and what is gone by then is said" {
+    // Whether the canvas and its page are there, and how the answer reads.
+    for (has_canvas, has_page, says) in [(true, true, "\"across\":1600"), (true, false, "The canvas's page isn't there any more."), (false, true, "That canvas isn't there any more.")] {
+        let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
+        defer Shared.release_mutex<Vec<Errand>>(move state)
+        let wishes: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
+        defer Shared.release_mutex<Vec<data.Wish>>(move wishes)
+        let folders: Map<str, Vec<outside.Found>> = Map.new()
+        folders.insert("/w", [])
+        let system = Shared.new_mutex<outside.System>(outside.System { folders })
+        defer Shared.release_mutex<outside.System>(move system)
+        let known = Shared.new_mutex<outside.Known>(outside.Known {})
+        defer Shared.release_mutex<outside.Known>(move known)
+        provide { std.sys.Host, Titles, From(.Some(.App)), Collects(state), NoBearers, std.tasks.PoolTasks, outside.FakeSystem(system), outside.FakeGitHub(known), Passed(known) } {
+            let at: Place = place()?
+            defer Place.close(move at)
+            let b: Bench = bench(at.dir.path(), at.listener)?
+            if has_canvas { has_plan(mut b.server.owner) }
+            if has_page { files.Folder.open(at.dir.join("canvases")?)?.save("plan.html", std.bytes.of_str("<p>Plan</p>"))? }
+            let path: str = b.path.clone()
+            let desk: Desk = Desk.open(mut b.hub)?
+            defer desk.release()
+            provide { DrawsIt(DRAWN[..].to_vec(), false, wishes, system, "") } { provide { InLates(desk.door, desk.bell) } { provide { InDrawer(desk.door, desk.bell, "/Users/tester") } {
+                scope {
+                    let app = fork { asks_for_one(path, says, state) }
+                    let is_good: bool = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
+                    desk.close()
+                    assert std.tasks.Task.join_ok(move app) && is_good
+                }
+            } } }
+            let drew: Vec<data.Wish> = Shared.with_mutex(wishes) { mut all => all.clone() }
+            assert drew.len() == (if has_canvas && has_page { 1 } else { 0 }) && drew.all({ wish => wish is .Draw { board, canvas, .. } && board == HOME && canvas == PLAN })
+        }
+    }
+}
+
+test "whoever asked for a picture hears what came of the errand" {
+    let what: data.Command = .Canvas(.Draw { board: HOME, canvas: PLAN, path: .None, width: 800, scale: 2, pull: .None })
+    let cases: Vec<(outside.Known, data.Reply)> = [
+        (outside.Known {}, .Did(data.Answer { made: [], notes: [], drawn: .Some(a_picture()) }))
+        (failing("drawer.draw a", .TimedOut), .Refused(data.Refused { why: "It didn't work.", quoted: "no", may_have_happened: true }))
+        (failing("drawer.draw a", .DryRun), .Did(data.Answer { made: [], notes: [] }))
+    ]
+    for (known, reply) in move cases {
+        let came: Seen = does([Errand { command: what.clone(), by_user: false, change: "a" }], false, known)?
+        assert came.asked == ["drawer.draw a", "lates.over a ${std.json.encode<data.Reply>(reply)}"] && came.told.is_empty()
+    }
+}
+
+test "a canvas is read with its page, or it says why there is none" {
+    let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
+    defer Shared.release_mutex<Vec<Errand>>(move state)
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, From(.Some(.App)), Collects(state), NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        has_plan(mut b.server.owner)
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        let what: data.Call = .Read(.Canvas { canvas: PLAN, minutes: 0 })
+        assert is_refused(b.ask(at.listener, app, what.clone())?, "The canvas's page isn't there any more.")
+        files.Folder.open(at.dir.join("canvases")?)?.save("plan.html", std.bytes.of_str("<p>Plan</p>"))?
+        assert b.ask(at.listener, app, what.clone())? is .Page(.Canvas(page)) && page.html == "<p>Plan</p>" && page.canvas.title == "Plan"
+        provide { InCloud("plan.html") } { assert is_refused(b.ask(at.listener, app, what.clone())?, "The canvas's page is only in iCloud. Download it in Finder, and try again.") }
+    }
+}

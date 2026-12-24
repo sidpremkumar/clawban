@@ -1,0 +1,100 @@
+/// The order of a plan's stages: what each builds on, and the waves that can run side by side.
+namespace missions
+
+/// `S1` for the first stage.
+fn tag(at: u64) -> str { "S${at + 1}" }
+
+/// `S2, S3`.
+fn tags(stages: Vec<u64>) -> str { std.text.join(stages.map { i => tag(i) }, ", ") }
+
+/// The stages that a stage names as those it builds on, in order. `.None` in a plan that says nothing about order.
+priv fn named(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Option<Vec<u64>> {
+    let .Some(deps) = stages[at].value.deps else { return .None }
+    let out: Vec<u64> = []
+    for i in 0..stages.len() { if i != at && deps.contains(stages[i].value.id) { out.push(i) } }
+    .Some(out)
+}
+
+/// Every stage that has to be merged before this one may start: without an order, all before it.
+fn prerequisites(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<u64> {
+    if named(stages, at) is .Some(all) { all } else { Vec.from_fn(at, { i => i }) }
+}
+
+/// The stages it builds on directly: without an order, the one before it.
+fn direct(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<u64> {
+    if named(stages, at) is .Some(all) { all } else if at == 0 { [] } else { [at - 1] }
+}
+
+/// The tags of the stages a stage names, none when the plan has no order.
+fn named_tags(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<str> {
+    (named(stages, at) ?? []).map { i => tag(i) }
+}
+
+/// The wave of each stage, from 1: what a stage builds on is in earlier ones. A cycle in a damaged file gets numbers too.
+fn wave_numbers(stages: Vec<json.Kept<data.Stage>>) -> Vec<u64> {
+    let waves: Vec<u64> = Vec.filled(stages.len(), 1u64)
+    for _ in 0..stages.len() {
+        for i in 0..stages.len() {
+            for before in direct(stages, i) { waves[i] = std.num.max(waves[i], std.num.min(waves[before] + 1, stages.len())) }
+        }
+    }
+    waves
+}
+
+/// The stages of each wave, the first wave first.
+fn waves(stages: Vec<json.Kept<data.Stage>>) -> Vec<Vec<u64>> {
+    let numbers: Vec<u64> = wave_numbers(stages)
+    let out: Vec<Vec<u64>> = []
+    for number in 1..=stages.len() {
+        let wave: Vec<u64> = []
+        for i in 0..numbers.len() { if numbers[i] == number { wave.push(i) } }
+        if !wave.is_empty() { out.push(wave) }
+    }
+    out
+}
+
+fn runs_side_by_side(stages: Vec<json.Kept<data.Stage>>) -> bool { waves(stages).any { w => w.len() > 1 } }
+
+/// The plan says something about order, files or sizes.
+fn says_more(stages: Vec<json.Kept<data.Stage>>) -> bool {
+    stages.any { s => s.value.deps.is_some() || !(s.value.write_scopes ?? []).is_empty() || s.value.size.is_some() }
+}
+
+/// The ways around in a plan, each from a stage back to itself. `before` has what each stage builds on.
+priv struct Search { path: Vec<u64> = [], finished: Vec<u64> = [], found: Vec<Vec<u64>> = [] }
+
+priv fn Search.visit(mut s: Search, before: Vec<Vec<u64>>, at: u64) {
+    if s.finished.contains(at) { return }
+    for i in 0..s.path.len() {
+        if s.path[i] != at { continue }
+        let around: Vec<u64> = s.path.slice(i, s.path.len())
+        around.push(at)
+        s.found.push(around)
+        return
+    }
+    s.path.push(at)
+    for next in before[at] { s.visit(before, next) }
+    s.path.truncate(s.path.len() - 1)
+    s.finished.push(at)
+}
+
+fn cycles(before: Vec<Vec<u64>>) -> Vec<Vec<u64>> {
+    let s: Search = Search {}
+    for i in 0..before.len() { s.visit(before, i) }
+    s.found
+}
+
+/// Whether `later` builds on `earlier`, directly or not.
+fn builds_on(before: Vec<Vec<u64>>, later: u64, earlier: u64) -> bool {
+    let seen: Vec<u64> = [later]
+    let at: u64 = 0
+    while at < seen.len() {
+        let next: u64 = seen[at]
+        at += 1
+        for i in before[next] {
+            if i == earlier { return true }
+            if !seen.contains(i) { seen.push(i) }
+        }
+    }
+    false
+}

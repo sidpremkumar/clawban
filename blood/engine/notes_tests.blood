@@ -1,0 +1,214 @@
+namespace engine
+
+fn a_pull(url: str, checks: data.PrChecks = .Passing) -> data.Owed { .Pull { url: url.clone(), seen: data.PrSeen { checks, conflicting: false, in_merge_queue: false, is_draft: false, review: .None, state: .Open } } }
+fn items(ids: Vec<str>, mark: data.InboxMark = .Digested) -> data.Owed { .Inbox { items: ids.map({ id => base.TextId<base.of.InboxItem> { text: id.clone() } }), mark } }
+fn of_mission(note: data.MissionNote) -> data.Owed { .Mission { mission: MISSION, note } }
+fn who(thread: str) -> json.Kept<data.Coordinator> { json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }) }
+
+/// Puts a message down as the engine does it.
+fn owe(mut o: Owner, id: str, text: str, notes: Vec<data.Owed>, seat: data.Seat = .Captain, at: base.Moment = AT) { let _ = put_down(mut o.boards.value.outbox, id.clone(), HOME, seat, .None, text, notes, at) }
+fn name(o: Owner) -> str { o.boards.value.boards[0].value.name.clone() }
+
+/// Tries a message until it is given up or somebody else's, and says when that was.
+fn fail_all(mut o: Owner, id: str) -> base.Moment needs { Rules, Saves } {
+    let at: base.Moment = AT
+    for _ in 0..MOST_TRIES {
+        at = at.plus(base.Span.minutes(5))
+        for m in o.due(at) { if m.id == id { let _ = o.sent(id, .Failed { why: "It is down." }, at) } }
+    }
+    at
+}
+
+test "all that a message had to say counts as told once it arrived, in the save it is gone with, and what is refused takes nothing from the rest" {
+    for (url, heard) in [("u/1", "told, captain heard 2"), ("untold", "told")] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            owe(mut o, "m", "News.", [of_mission(.AllMerged), a_pull(url), of_mission(.ChecksAsked(.Minion)), items(["a"])])
+            for how in [Sent.NotNow, .Failed { why: "" }] {
+                assert o.due(o.next_due() ?? AT).len() == 1 && o.sent("m", how, AT).is_empty() && name(o) == "Garden"
+            }
+            assert o.due(later(60)).len() == 1
+            // Whoever sits there by now didn't hear it.
+            o.boards.value.boards[0].value.captain = .Some(who("next"))
+            assert o.sent("m", .Arrived, later(60)).len() == 1
+            let disk: Owner = opened("two")?
+            assert name(disk) == heard && letters(disk).is_empty() && titles(disk) == ["Water", "Weed"]
+            assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "${later(60).text()} Garden: told\n"
+        }
+    }
+}
+
+test "what is in a letter already isn't put down again, and one that was given up says an hour later what is new" {
+    // What the second one says, for whom, and whether it is another letter.
+    let cases: Vec<(data.Owed, data.Owed, data.Seat, bool)> = [
+        (items(["a", "b"]), items(["b", "c"]), .Captain, false), (items(["a"]), items(["b"]), .Captain, true)
+        (items(["a"]), items(["a"], .SentAgain), .Captain, true), (items(["a"]), items(["a"]), .Minion, true)
+        (a_pull("u"), a_pull("u"), .Captain, false), (a_pull("https://github.com/acme/garden/pull/7"), a_pull("github.com/Acme/Garden/pull/7/files"), .Captain, false), (a_pull("u"), a_pull("u", .Failing), .Captain, true), (a_pull("u"), a_pull("v"), .Captain, true)
+        (a_pull("u"), a_pull("u"), .Minion, true), (of_mission(.AllMerged), of_mission(.AllMerged), .Minion, false)
+    ]
+    for (first, second, seat, is_new) in cases {
+        provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            owe(mut o, "m", "old", [first.clone()])
+            owe(mut o, "n", "new", [second.clone(), a_pull("other")], seat)
+            assert texts(o) == (if is_new { ["old", "new"] } else { ["old"] })
+            if is_new { continue }
+            let at: base.Moment = fail_all(mut o, "m")
+            assert letters(o)[0].given_up.is_some()
+            for (wait, text) in [(3_599i64, "old"), (3_600, "new")] {
+                owe(mut o, "n", "new", [second.clone(), a_pull("other")], seat, at.plus(base.Span.seconds(wait)))
+                assert texts(o) == [text.clone()]
+            }
+            let out: Vec<Message> = o.due(at.plus(base.Span.hours(1)))
+            assert out.len() == 1 && out[0].id == "m" && out[0].text == "new" && out[0].may_be_there && letters(o)[0].lines[0].value.notes.len() == 2
+        }
+    }
+}
+
+test "in a dry run what is owed is held back once, until there is something new in it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        for round in 0..3u64 {
+            let _ = o.act(look(), AT)?
+            assert o.due(AT).len() == (if round == 0 { 1 } else { 0 })
+            if round == 0 { let _ = o.sent(letters(o)[0].id, .DryRun, AT) }
+            assert letters(o).is_empty() && name(o) == "Garden"
+        }
+        for (ids, count) in [("a", 1u64), ("a", 0), ("a b", 1), ("b a", 0)] {
+            owe(mut o, "m", "Inbox.", [items(ids.split(" "))])
+            o.leave_out(mut o.boards.value)
+            assert letters(o).len() == count
+            for m in o.due(AT) { let _ = o.sent(m.id, .DryRun, AT) }
+        }
+        // Only what somebody has to hear is asked for again.
+        for change in ["a", "b"] {
+            let _ = o.act(asking(change, "tell one"), AT)?
+            assert o.due(AT).len() == 1 && o.sent(letters(o)[0].id, .DryRun, AT).is_empty()
+        }
+        // The next engine may not be a dry one.
+        let next: Owner = opened("two")?
+        let _ = next.act(look(), AT)?
+        assert next.due(AT).len() == 1
+    }
+}
+
+fn noticed(text: str) -> data.Ask { data.Ask { change: "", by: .Clawban, command: titled(FIRST, text) } }
+
+test "what Clawban noticed waits a moment for more, and what somebody said goes at once and takes it along" {
+    for is_said in [false, true] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            let _ = o.act(noticed("tell one"), AT)?
+            assert o.due(later(4)).is_empty() && o.next_due() == .Some(later(5))
+            let _ = o.act(if is_said { asking("a", "tell two") } else { noticed("tell two") }, later(4))?
+            assert o.next_due() == .Some(later(if is_said { 4 } else { 5 }))
+            assert o.due(later(if is_said { 4 } else { 5 })).map({ m => m.text.clone() }) == ["tell one\n\ntell two"]
+        }
+    }
+}
+
+test "completing a board forgets its messages, and neither a send that ends later nor opening it again brings one back" {
+    for how in [Sent.Failed { why: "" }, .NotNow, .Arrived] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            owe(mut o, "given up", "x", [])
+            let at: base.Moment = fail_all(mut o, "given up")
+            owe(mut o, "out", "y", [of_mission(.AllMerged)], .Captain, at)
+            assert o.due(at).len() == 1
+            owe(mut o, "waits", "z", [], .Captain, at)
+            let _ = put_down(mut o.boards.value.outbox, "other", base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }, .Captain, .None, "elsewhere", [], at)
+            let _ = o.act(asking("a", "complete"), at)?
+            assert texts(opened("two")?) == ["elsewhere"]
+            assert o.sent("out", how, at).is_empty() && name(o) == "Garden"
+            o.boards.value.boards[0].value.completed_at = .None
+            assert texts(o) == ["elsewhere"]
+        }
+    }
+}
+
+/// The board has a mission, with a mate in its seat or none.
+fn with_mission(mut o: Owner, mate: Option<str>) {
+    let m: data.Mission = data.Mission { goal: "Grow", id: MISSION, phase: .Approve, plan_revision: .Some(1), title: "Grow" }
+    if mate is .Some(thread) { m.mate = .Some(who(thread)) }
+    o.boards.value.missions.insert(HOME.text(), [json.keep(m)])
+}
+
+test "a message for a mission's mate who can't be told goes to the captain, and what the mission is owed doesn't" {
+    // Who the mission's mate is, whether the board has a captain, and whether it is a note. One that is settled has left the seat.
+    for (mate, has_captain, is_note) in [("mate", true, false), ("", true, false), ("settled", true, false), ("mate", false, false), ("", false, false), ("mate", true, true), ("", true, true), ("settled", true, true)] {
+        let has_mate: bool = mate == "mate"
+        provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+            let o: Owner = opened("one")?
+            if has_captain { seat_somebody(mut o) }
+            with_mission(mut o, if mate.is_empty() { .None } else { .Some(mate.clone()) })
+            if mate == "settled" {
+                let _ = o.boards.value.missions.modify(HOME.text(), { mut all => all[0].value.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), ..who(mate).value })) })
+            }
+            owe(mut o, "m", "Yes, fish.", if is_note { [of_mission(.AllMerged)] } else { [] }, .MissionMate(MISSION))
+            let at: base.Moment = if has_mate { fail_all(mut o, "m") } else { AT }
+            let out: Vec<Message> = o.due(at)
+            if has_captain && !is_note {
+                // Its app has never seen it, so it gets another id.
+                assert out.len() == 1 && out[0].to.thread_id.text == "captain" && out[0].text == "Yes, fish." && out[0].id != "m" && !out[0].may_be_there
+                assert troubles(o)?.is_empty()
+            } else {
+                assert out.is_empty() && troubles(o)?.len() == (if is_note && !has_mate { 0 } else { 1 })
+            }
+        }
+    }
+}
+
+test "a review is asked for only while the plan waits for that one" {
+    for what in ["same", "newer", "reviewed", "approved", "gone"] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            with_mission(mut o, .None)
+            owe(mut o, "m", "Review it.", [of_mission(.ReviewAsked(1))])
+            let m: data.Mission = data.Mission { goal: "Grow", id: MISSION, phase: if what == "approved" { .Build } else { .Approve }, plan_revision: .Some(if what == "newer" { 2 } else { 1 }), title: "Grow" }
+            if what == "reviewed" { m.review = .Some(json.keep(data.Review { at: AT, by: .Minion, summary: "Good.", verdict: .Pass })) }
+            o.boards.value.missions.insert(HOME.text(), if what == "gone" { [] } else { [json.keep(m)] })
+            assert o.due(AT).len() == (if what == "same" { 1 } else { 0 }) && letters(o).len() == o.due(AT).len() + (if what == "same" { 1 } else { 0 }) && troubles(o)?.is_empty()
+        }
+    }
+}
+
+test "no line is lost or there twice, and a seat never gets two messages at once, whatever happens in between" (seed: u64) {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        o.boards.value.boards[0].value.minion = .Some(who("minion"))
+        let (at, state, queued): (base.Moment, u64, u64) = (AT, seed, 0)
+        let (sending, arrived): (Vec<Message>, Vec<str>) = ([], [])
+        for _ in 0..60u64 {
+            state = std.u64.wrapping_add(std.u64.wrapping_mul(state, 6_364_136_223_846_793_005), 1_442_695_040_888_963_407)
+            let (what, pick): (u64, u64) = ((state >> 33) % 8, state >> 40)
+            match what {
+                0 | 1 => {
+                    owe(mut o, "$queued", "${1_000 + queued}", [], if pick % 2 == 0 { .Captain } else { .Minion }, at)
+                    queued += 1
+                }
+                2 | 3 => { for m in o.due(at) { sending.push(m.clone()) } }
+                4 => { at = at.plus(base.Span.seconds((pick % 400).to_i64())) }
+                5 => { let _ = (try o.act(data.Ask { change: "$state", by: .User, command: .Crew(.SendAgain { board: HOME }) }, at)).is_ok() }
+                _ => if !sending.is_empty() {
+                    let m: Message = sending.remove(pick % sending.len())?
+                    let how: Sent = match pick % 5 { 0 | 1 => .Failed { why: "" }, 2 => .NotNow, _ => .Arrived }
+                    let lines: Vec<str> = m.text.split("\n\n")
+                    for i in 1..lines.len() { assert lines[i - 1] < lines[i] }
+                    if how is .Arrived { for line in lines { arrived.push(line.clone()) } }
+                    let _ = o.sent(m.id, how, at)
+                }
+            }
+            for i in 0..sending.len() { for k in 0..i { assert sending[i].to != sending[k].to } }
+        }
+        for line in texts(o) { arrived.push(line.clone()) }
+        arrived.sort()
+        assert arrived == [ "${1_000 + i}" for i in 0..queued ]
+    }
+}

@@ -1,0 +1,127 @@
+/// What every part of the kit is drawn with: colours ready for drawing, and sizes at the user's zoom. Make one when either
+/// changes and hand it down; reading from it costs nothing.
+namespace kit
+
+@derive(Copy, Eq, Show)
+pub enum Look { Dark, Light }
+
+/// What to draw in, from what someone picked in Settings.
+pub fn Look.of(mode: base.LookMode, system_dark: bool) -> Look {
+    match mode {
+        .Dark => .Dark
+        .Light => .Light
+        .System => if system_dark { .Dark } else { .Light }
+    }
+}
+
+/// What each tone gives way to when the user asks macOS for more contrast. The tones that aren't here have enough.
+priv const STRONGER: [(Tone, Tone); 11] = [
+    (.TextFaint, .TextDim), (.TextDim, .Text), (.SidebarMuted, .SidebarText)
+    (.Hairline, .TextFaint), (.HairlineStrong, .TextDim), (.CardBorder, .TextDim), (.ToolbarBorder, .TextDim), (.SidebarBorder, .TextDim)
+    (.SelectionFill, .HairlineStrong), (.SelectionBorder, .Text), (.FocusRing, .Text)
+]
+
+pub struct Theme {
+    pub look: Look
+    pub device: Device
+    pub zoom: Zoom
+    /// Follows macOS's Increase Contrast.
+    pub contrast: bool
+    /// Another number for other colours or sizes: what was made from a theme keeps it, to know when to be made again.
+    pub mark: u64
+    /// The system's setting for scroll bars. Every list follows it.
+    pub bars: Bars = .WhenScrolling
+    priv shades: [Srgb; 35]
+    priv colors: [ui.Color; 35]
+    priv over: Over
+}
+
+/// The grounds over which see-through colours are exact. Over the others they are close.
+struct Over {
+    /// For edges and fills: between the darkest and the lightest, so that they are about as far off over either.
+    middle: Srgb
+    /// For text, which so keeps the contrast the theme's own colour has over the darker ones too, to about a hundredth.
+    lightest: Srgb
+    /// How colours change from the one above to this is matched too.
+    darkest: Srgb
+}
+
+/// In the app's own colours.
+pub fn Theme.new(look: Look, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme { Theme.of(Palette.plain(look), device, zoom, contrast) }
+
+pub fn Theme.of(p: Palette, device: Device = .Mac, zoom: Zoom = Zoom.actual(), contrast: bool = false) -> Theme {
+    let shades = p.shades
+    if contrast { for (faint, stronger) in STRONGER { shades[std.arena.Ordinal.index(faint)] = p.shade(stronger) } }
+    let over = Over.of([shades[std.arena.Ordinal.index(g)] for g in GROUNDS])
+    let sidebar = shades[std.arena.Ordinal.index(Tone.Sidebar)]
+    let row = shades[std.arena.Ordinal.index(Tone.SidebarRowSelected)].seen_over(sidebar)
+    let colors: [ui.Color; 35] = [ui.Color.clear(); 35]
+    let mark = mixed(14_695_981_039_346_656_037, zoom.factor())
+    for tone in std.Variants.values<Tone>() {
+        let (ground, other) = match tone { .Text | .TextDim | .TextFaint => (over.lightest, over.darkest), .SidebarText | .SidebarMuted => (row, sidebar), _ => (over.middle, over.darkest) }
+        let c = shades[std.arena.Ordinal.index(tone)].over(ground, other)
+        colors[std.arena.Ordinal.index(tone)] = c
+        for part in [c.r, c.g, c.b, c.a] { mark = mixed(mark, part) }
+    }
+    Theme { look: p.look, device, zoom, contrast, mark, shades, colors, over }
+}
+
+/// FNV-1a, a number at a time.
+priv fn mixed(mark: u64, part: f32) -> u64 { std.u64.wrapping_mul(mark ^ part.to_bits().to_u64(), 1_099_511_628_211) }
+
+/// What lines, washes and text lie on.
+const GROUNDS: [Tone; 5] = [.Canvas, .Sidebar, .Column, .Card, .CardHover]
+
+fn Over.of(grounds: Vec<Srgb>) -> Over {
+    let (low, high) = (grounds[0], grounds[0])
+    for g in grounds {
+        if g.luminance() < low.luminance() { low = g }
+        if g.luminance() > high.luminance() { high = g }
+    }
+    Over { middle: low.blended(high, 0.45), lightest: high, darkest: low }
+}
+
+/// For drawing an edge or a fill that is see-through, or is to be: its opacity times `by`.
+pub fn Theme.laid(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.middle, t.over.darkest) }
+
+/// The same for text and symbols.
+pub fn Theme.written(t: Theme, c: Srgb, by: f64 = 1.0) -> ui.Color { c.faded(by).over(t.over.lightest, t.over.darkest) }
+
+/// White on dark, black on light.
+pub fn Theme.ink(t: Theme) -> Srgb { if t.look is .Dark { white(1.0) } else { black(1.0) } }
+
+pub fn Theme.color(t: Theme, tone: Tone) -> ui.Color { t.colors[std.arena.Ordinal.index(tone)] }
+
+/// The font of a text role, at the zoom.
+pub fn Theme.font(t: Theme, role: TextRole) -> ui.Font {
+    ui.Font.sized(t.scaled(role.points(t.device)), role.face())
+}
+
+/// A height or width that has to grow with the text in it. Gaps and padding stay as they are.
+pub fn Theme.scaled(t: Theme, points: f32) -> f32 { points * t.zoom.factor() }
+
+/// A colour as it is written, for mixing and measuring. Drawing takes `color`.
+pub fn Theme.shade(t: Theme, tone: Tone) -> Srgb { t.shades[std.arena.Ordinal.index(tone)] }
+
+/// Neutral ink for see-through washes: white on dark, black on light.
+pub fn Theme.wash(t: Theme, opacity: f64) -> ui.Color { t.laid(t.ink(), opacity) }
+
+/// How strong a shadow is: lighter in the light look, where shadows would look muddy.
+pub fn Theme.shadow_alpha(t: Theme, on_dark: f64) -> f64 { if t.look is .Dark { on_dark } else { on_dark * 0.32 } }
+
+/// The same as a colour, for what Blood mixes itself. `draw_shadow` is for what floats.
+pub fn Theme.shadow(t: Theme, on_dark: f64) -> ui.Color { t.laid(black(t.shadow_alpha(on_dark))) }
+
+/// Text of a role at another weight, such as `ui.FACE_SEMIBOLD`.
+pub fn Theme.font_in(t: Theme, role: TextRole, face: u8) -> ui.Font { ui.Font.sized(t.scaled(role.points(t.device)), face) }
+
+/// An icon beside text of this role: a little larger than the letters, as symbols are.
+pub fn Theme.icon(t: Theme, role: TextRole) -> f32 { t.scaled(role.points(t.device) * 1.15) }
+
+/// The least side of anything that is tapped: what a finger needs on an iPhone, and 0 for a pointer.
+pub fn Theme.touch(t: Theme) -> f32 { if t.device is .IPhone { 44.0 } else { 0.0 } }
+
+/// The side of an icon button.
+pub fn Theme.icon_button(t: Theme) -> f32 { std.num.max(t.scaled(24.0), t.touch()) }
+
+pub fn Theme.bar(t: Theme, bar: Bar) -> f32 { t.scaled(bar.points()) }

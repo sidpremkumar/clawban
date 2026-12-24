@@ -1,0 +1,12 @@
+/// `clawban-mcp`, which an agent's command line starts: it speaks MCP over its input and output, and asks the server beside the engine.
+Package {
+    name: "mcp.bridge", entry: "mcp.bridge.main", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], test_caps: [.Scheduler]
+    deps: [
+        Dep { name: "json", source: .Path { path: "../../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
+        Dep { name: "files", source: .Path { path: "../../files" }, caps: [.Fs, .Random] }
+        Dep { name: "outside", source: .Path { path: "../../outside" }, caps: [], allow_ffi: true }
+        Dep { name: "store", source: .Path { path: "../../store" }, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["CC_SHA256"] }
+}

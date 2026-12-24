@@ -1,0 +1,180 @@
+/// A made-up engine that sleeps on a made-up clock, and made-up cards. Nothing here waits for real.
+namespace monitor
+
+pub struct Night {
+    pub boards: data.Workspace
+    /// What happens, by the second, in order: the boards from then on, and what the engine says changed.
+    pub later: Vec<(i64, data.Workspace, data.Event)> = []
+    pub ends_s: i64
+    pub events: Vec<data.Event> = []
+    pub wakes: u64 = 0
+    pub reads: u64 = 0
+    pub asks: Vec<data.Ask> = []
+    pub refuses: bool = false
+    pub settings: data.SettingsPage = data.SettingsPage { settings: data.Settings {} }
+    /// Whether Rex is turned on, from which second on, in order.
+    pub rex: Vec<(i64, bool)> = []
+    /// What is on its way to Linear, from which second on, in order.
+    pub pushes: Vec<(i64, Vec<base.Id<base.of.Card>>)> = []
+    pub refused: Vec<str> = []
+    pub unsure: bool = false
+    /// What the user looks at, the same way.
+    pub shown: Vec<(i64, data.Page)> = []
+    /// What was carried out, by the second, and how it ends, from the front; with none left it goes well.
+    pub carried: Vec<(i64, data.Command)> = []
+    pub ends: Vec<Option<outside.Failed>> = []
+    /// Which threads are to be looked at now, by the second.
+    pub looked: Vec<str> = []
+}
+
+pub layer FakeCarries(night: Shared<std.sync.Mutex<Night>>): Carries needs { std.sys.Clock } {
+    fn carry(command: data.Command) fails { data.Refused, outside.Failed } {
+        let now: i64 = moment().ms / 1000
+        Shared.with_mutex(night) { mut n =>
+            n.carried.push((now, command.clone()))
+            if n.refuses { fail data.Refused { why: "No." } }
+            if n.ends.try_remove(0) is .Some(.Some(why)) { fail why }
+        }
+    }
+    fn look_at(thread: base.TextId<base.of.Thread>) { let now: i64 = moment().ms / 1000; Shared.with_mutex(night) { mut n => n.looked.push("$now ${thread.text}") } }
+}
+
+/// The boards change only by `later`: a rule that answers what was noticed isn't here.
+pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine, data.Boards needs { std.sys.Clock } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        Shared.with_mutex(night) { mut n =>
+            n.asks.push(ask.clone())
+            if n.refuses { fail data.Refused { why: "No." } }
+        }
+        data.Answer { made: [], notes: [] }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        let now: i64 = moment().ms / 1000
+        Shared.with_mutex(night) { mut n =>
+            n.reads += 1
+            match what {
+                .Settings => {
+                    let page: data.SettingsPage = n.settings.clone()
+                    for (from, on) in n.rex { if from <= now { page.settings.rex.value.enabled = on } }
+                    data.Page.Settings(page)
+                }
+                .Pushes { .. } => {
+                    let there: Vec<base.Id<base.of.Card>> = []
+                    for (from, cards) in n.pushes { if from <= now { there = cards.clone() } }
+                    data.Page.Pushes(data.Pushing { cards: there, refused: n.refused.clone(), unsure: n.unsure })
+                }
+                .Looking => {
+                    let there: data.Page = data.Page.Looking { at: .None, board: .None, chat: .None, since: .None }
+                    for (from, page) in n.shown { if from <= now { there = page.clone() } }
+                    there
+                }
+                _ => fail data.Refused { why: "It has no such page." }
+            }
+        }
+    }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(night) { mut n => n.reads += 1; n.boards.clone() }
+        .Some(Shared.new(all))
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        let now: i64 = moment().ms
+        let sleeps: i64 = Shared.with_mutex(night) { mut n =>
+            if n.events.len() > after || wait_ms == 0 { 0 } else {
+                let end: i64 = n.ends_s * 1000
+                if n.later.get_view(0) is .Some(next) { end = std.num.min<i64>(end, next.0 * 1000) }
+                std.num.min<i64>(end - now, wait_ms.to_i64())
+            }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: sleeps * 1_000_000 })
+        let then: i64 = moment().ms
+        Shared.with_mutex(night) { mut n =>
+            // A watcher that comes late still has its first round.
+            if then >= n.ends_s * 1000 && !engine.is_empty() { fail data.Gone { may_have_acted: false } }
+            if !engine.is_empty() { n.wakes += 1 }
+            let is_time: bool = if n.later.get_view(0) is .Some(next) { next.0 * 1000 <= then } else { false }
+            if is_time && n.later.try_remove(0) is .Some((_, boards, event)) {
+                n.boards = boards.clone()
+                n.events.push(event.clone())
+            }
+            data.News { engine: "e", last: n.events.len(), events: n.events.slice(std.num.min<u64>(after, n.events.len()), n.events.len()) }
+        }
+    }
+}
+
+pub fn n<K>(number: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0, lo: number } } }
+pub fn at(seconds: i64) -> base.Moment { base.Moment { ms: seconds * 1000 } }
+
+pub fn an_agent(thread: str, status: data.AgentStatus) -> data.Agent {
+    data.Agent { started_at: at(0), status, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }
+}
+
+pub fn in_rex(agent: data.Agent) -> data.Agent { data.Agent { runtime: .Some(.Rex), ..agent.clone() } }
+
+pub fn with_pull(agent: data.Agent, number: u64, state: data.PrState) -> data.Agent {
+    let out: data.Agent = agent.clone()
+    out.pull_requests.push(json.keep(data.PullRequest { number, state: .Some(state), url: "u/$number" }))
+    out
+}
+
+/// One board, with a card for each agent; the first is card 1.
+pub fn boards(agents: Vec<data.Agent>) -> data.Workspace {
+    let cards: Vec<json.Kept<data.Card>> = []
+    for agent in agents {
+        let number: u64 = cards.len() + 1
+        cards.push(json.keep(data.Card {
+            agent: .Some(json.keep(agent.clone())), board_id: n<base.of.Board>(1), column_id: n<base.of.Column>(1), created_at: at(0)
+            id: n<base.of.Card>(number), sort_order: json.Order { value: number.to_f64() }, title: "Card $number", updated_at: at(0)
+        }))
+    }
+    let board: data.Board = data.Board { created_at: at(0), id: n<base.of.Board>(1), name: "Garden", sort_order: json.Order { value: 1.0 } }
+    data.Workspace { boards: [json.keep(board)], cards }
+}
+
+pub fn a_pull(number: u64, state: data.PrState, checks: data.PrChecks) -> data.PullPage {
+    data.PullPage { pull: data.Pull { checks, number, review: .None, state, title: "Sow", url: "u/$number" } }
+}
+
+/// What came of a night.
+pub struct Morning { pub wakes: u64, pub reads: u64, pub asks: Vec<data.Ask>, pub asked: Vec<str>, pub carried: Vec<(i64, data.Command)> }
+
+/// How often something was asked, by how its line begins.
+pub fn Morning.count(m: Morning, start: str) -> u64 { m.asked.count { line => line.starts_with(start) } }
+
+/// A night whose rounds the test makes itself.
+struct ByHand { w: Watcher, night: Night, known: outside.Known }
+
+fn by_hand(w: Watcher, there: data.Workspace, known: outside.Known) -> ByHand { ByHand { w: w.clone(), night: Night { boards: there.clone(), ends_s: 60 }, known: known.clone() } }
+
+/// A round with these boards, at a second. Or only the look after what Clawban did.
+fn ByHand.round(mut h: ByHand, on: data.Workspace, second: i64, only_acts: bool = false) -> Option<base.Moment> needs { std.sys.Clock } fails { data.Gone } {
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(h.night.clone())
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(h.known.clone())
+    defer Shared.release_mutex<outside.Known>(move known)
+    let next: Option<base.Moment> = .None
+    provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+        if only_acts { h.w.look_after_acts(on, at(second))? } else { next = h.w.round(on, at(second))? }
+    }
+    h.night = Shared.with_mutex(night) { mut n => n.clone() }
+    h.known = Shared.with_mutex(known) { mut k => k.clone() }
+    next
+}
+
+/// Without a place the app isn't in front.
+fn looking_at(at: Option<data.Place>) -> data.Page { .Looking { at: at.clone(), board: .None, chat: .None, since: .None } }
+
+/// Runs the watcher through the night on a clock that jumps.
+pub fn sleep_through(move night: Night, move known: outside.Known, in_front: bool) -> Morning needs { std.sys.Clock } {
+    if in_front { night.shown.push((0, looking_at(.Some(.Board(n<base.of.Board>(1)))))) }
+    let there: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(move night)
+    defer Shared.release_mutex<Night>(move there)
+    let outer: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move outer)
+    provide { Sleeps(there), FakeCarries(there), outside.FakeAgents(outer), outside.FakeGitHub(outer) } {
+        let w: Watcher = Watcher {}
+        // It ends with the night, when the engine is gone.
+        let _ = (try w.run()).is_err()
+    }
+    let asked: Vec<str> = Shared.with_mutex(outer) { mut k => k.asked.clone() }
+    Shared.with_mutex(there) { mut n => Morning { wakes: n.wakes, reads: n.reads, asks: n.asks.clone(), asked, carried: n.carried.clone() } }
+}

@@ -1,0 +1,72 @@
+/// The buttons that the user made themselves for a pull request, and running failed checks again. The engine looks a button's command up by its
+/// id and fills in the pull request's values. Neither runs by itself, or a second time after a lost answer.
+namespace screens.review
+
+/// What a button's command printed last, once it is over.
+@derive(Eq) struct Ran { id: str, title: str, output: str, is_trouble: bool }
+
+fn own_key(id: str) -> str { "own $id" }
+fn rerun_key(run: str) -> str { "rerun $run" }
+
+/// The buttons as the settings have them: the user's list for all, or else that of the first board with its own.
+pub fn PullScreen.settle(mut s: PullScreen, page: data.SettingsPage) {
+    s.method = page.settings.review.value.merge_method
+    s.buttons = [one.value.clone() for one in page.settings.review.value.actions ?? page.board_actions]
+}
+
+/// Only the id goes along. A button that was changed in the settings since does what it says there now.
+fn PullScreen.runs(mut s: PullScreen, id: str) {
+    let .Some(one) = s.buttons.find({ one => one.id == id }) else { return }
+    if s.acts.sent.is_busy(own_key(id)) { return }
+    s.ran.retain({ was => was.id != id })
+    s.asks(own_key(id), .Run { action: id.clone() }, "")
+}
+
+/// A command of the user's ended. What it printed stays until the user has read it.
+fn PullScreen.has_run(mut s: PullScreen, key: str, notes: Vec<str>) {
+    let .Some(one) = s.buttons.find({ one => own_key(one.id) == key }).clone() else { return }
+    let ran = if s.acts.sent.trouble_of(key) is .Some(it) { Ran { id: one.id.clone(), title: "${one.title}: ${it.why}", output: it.quoted.clone(), is_trouble: true } } else { Ran { id: one.id.clone(), title: "${one.title}: done", output: std.text.join(notes, "\n"), is_trouble: false } }
+    s.ran.push(ran)
+}
+
+/// The run of GitHub Actions that a failed check belongs to, by its address.
+fn run_of(check: data.PullCheck) -> Option<str> {
+    if !(check.end is .Failed) { return .None }
+    let (_, run) = data.actions_run(check.url.clone()?)?
+    .Some("$run")
+}
+
+fn PullScreen.reruns(mut s: PullScreen, check: u64) {
+    let .Some(page) = s.known.clone() else { return }
+    if check >= page.checks.len() { return }
+    if run_of(page.checks[check]) is .Some(run) { s.asks(rerun_key(run), .RerunFailed { check: page.checks[check].url.clone() ?? "" }, "The failed jobs run again.") }
+}
+
+fn draw_rerun(mut v: ui.View<PageIn>, s: PullScreen, at: u64, c: data.PullCheck, t: kit.Theme) {
+    let .Some(run) = run_of(c) else { return }
+    let (words, is_trouble) = s.acts.note(rerun_key(run))
+    if words != "" { v.text("came", words, t.words(mut v, .Meta, if is_trouble { .RedText } else { .Green })) }
+    kit.button(mut v, "rerun", "Rerun Failed", kit.ButtonLook { busy: s.acts.sent.is_busy(rerun_key(run)), tip: "Runs the failed jobs of ${c.name} again" }, t, .Rerun { check: at })
+}
+
+/// As many beside each other as fit, and under them what each printed.
+fn draw_own(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
+    if !s.buttons.is_empty() {
+        let wide: Vec<f32> = [kit.button_width(mut v, one.title, t, true) for one in s.buttons]
+        kit.flow(mut v, "own", std.num.max(s.width - 2.0 * AROUND, 80.0), 6.0, wide) { mut v, i =>
+            let one: view data.ReviewAction = s.buttons[i]
+            kit.button(mut v, one.id, one.title, kit.ButtonLook { icon: symbol_of(one.symbol), busy: s.acts.sent.is_busy(own_key(one.id)), tip: one.command.clone() }, t, .Run { id: one.id.clone() })
+        }
+    }
+    for one in s.ran {
+        v.row("ran-${one.id}", ui.Box { gap: 6.0 }) { mut v =>
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                v.text_box("title", one.title, .Fill, .Hug, t.strong(mut v, .Meta, if one.is_trouble { .RedText } else { .Green }))
+                if one.output != "" { v.text_box("output", one.output, .Fill, .Hug, t.words(mut v, .Mono, .TextDim)) }
+            }
+            kit.icon_button(mut v, "close", "Dismiss: ${one.title}", "xmark", kit.ButtonLook {}, t, .Dismiss { id: one.id.clone() })
+        }
+    }
+}
+
+fn symbol_of(name: Option<str>) -> str { let own: str = (name ?? "").trim().clone(); if own == "" { "terminal" } else { own } }

@@ -1,0 +1,155 @@
+/// A whole palette from the colours a theme of T3 Code names, however few they are.
+namespace kit
+
+/// A theme before its palette is worked out: one of T3 Code's own, or one someone made there.
+pub struct ThemeSource {
+    pub id: str
+    pub name: str
+    /// T3's roles (`canvas`, `accent`, …) and their colours as CSS. Empty when the theme has none for that look.
+    pub light: Map<str, str> = Map.new()
+    pub dark: Map<str, str> = Map.new()
+    /// The look it is drawn in when the wanted one has no colours.
+    pub default_look: Look = .Dark
+}
+
+pub fn ThemeSource.supports(s: ThemeSource, look: Look) -> bool { !(if look is .Dark { s.dark.is_empty() } else { s.light.is_empty() }) }
+
+pub fn ThemeSource.palette(s: ThemeSource, wanted: Look) -> Palette {
+    let look = if s.supports(wanted) { wanted } else { s.default_look }
+    derive(s.id, s.name, look, if look is .Dark { s.dark } else { s.light })
+}
+
+/// Today's id for one that T3 Code used before, and for the names it gives its own theme.
+pub fn theme_id(id: str) -> str {
+    match id.trim() {
+        "" | "system" | "light" | "dark" | "t3-code" => "t3-default"
+        "t3-chat-dark" => "t3-chat"
+        "t3-grove" => "grove"
+        "t3-ocean" => "ocean"
+        "t3-ember" => "ember"
+        "t3-iris" => "iris"
+        other => other.clone()
+    }
+}
+
+/// The colours a theme names. A value that isn't a colour counts as missing, and costs no other.
+@derive(Copy)
+priv struct Named { css: view Map<str, str> }
+
+/// The first of these roles that has a colour.
+priv fn Named.any(n: Named, roles: Vec<str>) -> Option<Srgb> {
+    for role in roles { if n.css.lookup(role) is .Some(css) { if parse_css(css) is .Some(c) { return .Some(c) } } }
+    .None
+}
+
+priv fn Look.pick<T: Copy>(look: Look, on_dark: T, on_light: T) -> T { if look is .Dark { on_dark } else { on_light } }
+
+/// The surfaces and lines everything else is checked against.
+priv struct Surfaces { column: Srgb, card: Srgb, card_hover: Srgb, card_border: Srgb, hairline: Srgb, hairline_strong: Srgb }
+
+/// Text is moved until it reads, and surfaces until they differ.
+priv fn derive(id: str, name: str, look: Look, css: Map<str, str>) -> Palette {
+    let n = Named { css }
+    let dark = look is .Dark
+    // The end of the scale that text moves towards to stand out.
+    let ink = look.pick(white(1.0), black(1.0))
+    let p = Palette.plain(look)
+    p.id = id.clone()
+    p.name = name.clone()
+
+    let canvas = n.any(["canvas", "surface"]) ?? look.pick(rgb(0.04, 0.04, 0.05), rgb(0.98, 0.98, 0.99))
+    let sidebar = n.any(["sidebar"]) ?? canvas.blended(ink, 0.04)
+    let s = if dark { dark_surfaces(canvas, n) } else { light_surfaces(canvas, n) }
+    p.set(.Canvas, canvas)
+    p.set(.Toolbar, n.any(["toolbar", "chrome"]) ?? canvas)
+    p.set(.Sidebar, sidebar)
+    p.set(.Column, s.column)
+    p.set(.Card, s.card)
+    p.set(.CardHover, s.card_hover)
+    p.set(.CardBorder, s.card_border)
+    p.set(.Hairline, s.hairline)
+    p.set(.HairlineStrong, s.hairline_strong)
+    for (tone, role, by) in [(Tone.ToolbarBorder, "toolbarBorder", look.pick(0.38f64, 0.75)), (.SidebarBorder, "sidebarBorder", look.pick(0.35f64, 0.70))] {
+        // The white that stands in for a border is as faint as a line should be.
+        p.set(tone, if n.any([role.clone(), "border"]) is .Some(c) { c.faded(by) } else if dark { s.hairline } else { s.card_border.faded(by) })
+    }
+
+    let text = (n.any(["text"]) ?? look.pick(rgb(0.96, 0.96, 0.98), rgb(0.15, 0.15, 0.17))).ensuring_contrast(s.card, 7.0, ink)
+    let dim = (n.any(["textMuted"]) ?? text.blended(s.card, 0.38)).ensuring_contrast(s.card, 4.5, text)
+    p.set(.Text, text)
+    p.set(.TextDim, dim)
+    p.set(.TextFaint, dim.blended(s.card, look.pick(0.34, 0.30)))
+
+    let accent = n.any(["accent", "focus"]) ?? look.pick(rgb(0.20, 0.42, 0.95), rgb(0.11, 0.31, 0.85))
+    let on_accent = n.any(["accentForeground"]) ?? accent.foreground()
+    p.set(.Accent, accent)
+    p.set(.AccentForeground, if on_accent.contrast(accent) >= 3.5 { on_accent } else { accent.foreground() })
+
+    let row = n.any(["sidebarRowSelected", "accentSurface"]) ?? sidebar.blended(accent, look.pick(0.22, 0.16))
+    if row.distance(sidebar) < 0.04 { row = sidebar.blended(accent, look.pick(0.24, 0.18)) }
+    let hover = n.any(["sidebarRowHover"]) ?? sidebar.blended(row, 0.55)
+    if hover.distance(sidebar) < 0.025 { hover = sidebar.blended(ink, 0.055) }
+    let side_text = (n.any(["sidebarForeground"]) ?? text).ensuring_contrast(row, 5.5, ink)
+    p.set(.SidebarRowSelected, row)
+    p.set(.SidebarRowHover, hover)
+    p.set(.SidebarText, side_text)
+    p.set(.SidebarMuted, (n.any(["sidebarMutedForeground"]) ?? dim).ensuring_contrast(sidebar, 4.0, side_text))
+
+    let code = n.any(["codeBackground"]) ?? look.pick(canvas.blended(black(1.0), 0.20), s.column)
+    if code.distance(s.card) < 0.025 { code = look.pick(canvas.blended(black(1.0), 0.22), s.column.blended(black(1.0), 0.03)) }
+    p.set(.CodeBackground, code)
+    p.set(.CodeForeground, n.any(["codeForeground"]) ?? accent.ensuring_contrast(code, 5.5, text))
+
+    // Red and amber are also small text, so both must be readable on every surface they can sit on.
+    for (tone, small, role, plain, target) in [
+        (Tone.Red, Tone.RedText, "error", look.pick(rgb(0.96, 0.38, 0.38), rgb(0.82, 0.16, 0.20)), look.pick(white(1.0), rgb(0.45, 0.04, 0.06)))
+        (.Amber, .AmberText, "warning", look.pick(rgb(0.98, 0.72, 0.22), rgb(0.76, 0.45, 0.02)), look.pick(white(1.0), rgb(0.35, 0.18, 0.0)))
+    ] {
+        let c = (n.any([role.clone()]) ?? plain).ensuring_contrast(s.card, 4.5, target)
+        p.set(tone, c)
+        p.set(small, c.ensuring_contrast(canvas, 4.5, target).ensuring_contrast(s.column, 4.5, target))
+    }
+    p.set(.Blue, look.pick(rgb(0.36, 0.56, 1.0), rgb(0.14, 0.38, 0.86)))
+    p.set(.Indigo, look.pick(rgb(0.48, 0.50, 0.98), rgb(0.32, 0.34, 0.82)))
+    // Text too, on cards an agent works on, which have a wash of it: hence more contrast.
+    p.set(.Purple, look.pick(rgb(0.70, 0.48, 0.98), rgb(0.48, 0.27, 0.82)).ensuring_contrast(s.card, 5.5, ink))
+    // Green, cyan, the spark, selection and focus stay as `Palette.plain` has them.
+    p
+}
+
+/// Columns stay deep and calm, only just lifted from the canvas, so cards stand out on them.
+priv fn dark_surfaces(canvas: Srgb, n: Named) -> Surfaces {
+    let light = white(1.0)
+    let column = canvas.blended(n.any(["muted", "surface"]) ?? canvas.blended(light, 0.05), 0.32)
+    if column.distance(canvas) < 0.022 { column = canvas.blended(light, 0.032) }
+    let card = n.any(["secondary", "surfaceRaised"]) ?? column.blended(light, 0.08)
+    if card.distance(column) < 0.06 { card = column.blended(light, 0.075) }
+    let card_hover = n.any(["accentSurface", "surfaceOverlay"]) ?? card.blended(light, 0.06)
+    if card_hover.distance(card) < 0.035 { card_hover = card.blended(light, 0.055) }
+    let .Some(border) = n.any(["border"]) else {
+        return Surfaces { column, card, card_hover, hairline: white(0.07), card_border: white(0.12), hairline_strong: white(0.18) }
+    }
+    Surfaces {
+        column, card, card_hover
+        hairline: line(border, column, 0.06, 0.08, 0.38)
+        card_border: line(border, card, 0.06, 0.13, 0.62)
+        hairline_strong: line(n.any(["input"]) ?? border, card, 0.09, 0.20, 0.88)
+    }
+}
+
+/// A border too close to what it lies on would vanish: a white line stands in for it.
+priv fn line(c: Srgb, on: Srgb, near: f64, stand_in: f64, by: f64) -> Srgb { if c.distance(on) < near { white(stand_in) } else { c.faded(by) } }
+
+priv fn light_surfaces(canvas: Srgb, n: Named) -> Surfaces {
+    let column = n.any(["muted", "secondary"]) ?? canvas.blended(black(1.0), 0.04)
+    if column.luminance() > 0.94 { column = column.blended(n.any(["border"]) ?? black(1.0), 0.25) }
+    let card = white(1.0).blended(canvas, 0.10)
+    let border = n.any(["border"]) ?? black(0.10)
+    Surfaces {
+        column, card
+        card_hover: card.blended(n.any(["accentSurface"]) ?? column, 0.42)
+        card_border: border
+        hairline: border.faded(0.75)
+        hairline_strong: n.any(["input"]) ?? border.blended(black(1.0), 0.14)
+    }
+}

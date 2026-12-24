@@ -1,0 +1,206 @@
+/// A made-up board with a mission for the tests of this package.
+namespace missions
+
+const BOARD: str = "00000000-0000-4000-8000-0000000000B1"
+const MISSION: str = "00000000-0000-4000-8000-0000000000D1"
+/// A brief an agent could work from.
+const GOOD_BRIEF: str = "**Goal** Store saved trails on the device so they open offline.\n**Context** Mission Offline mode, D1.\n**Steps** 1. Add TrailCache in Sources/Trails/TrailCache.swift. 2. Write each saved trail to it on save. 3. Read from it when the network is down.\n**Done when**\n- [ ] A saved trail opens in airplane mode\n**Verify** Run the app, save a trail, turn on airplane mode, open it.\n**Out of scope** Sync.\n**Proof** Run the app, save a trail, go offline, open it; save a screenshot of the trail open to /tmp/offline.png."
+
+const FILE: str = r#"{"boards":[{"captain":{"startedAt":"2026-03-01T09:00:00Z","threadID":"t-cap"},"columns":[{"id":"00000000-0000-4000-8000-0000000000C1","name":"Todo","role":"todo"},{"id":"00000000-0000-4000-8000-0000000000C2","name":"Done","role":"done"}],"createdAt":"2026-03-01T09:00:00Z","id":"00000000-0000-4000-8000-0000000000B1","name":"Trailhead","sortOrder":1.0}],"cards":[],"missions":{"00000000-0000-4000-8000-0000000000B1":[{"decisions":[{"answer":"When back online","number":1,"question":"When do edits sync?"}],"fromTheFuture":{"kept":true},"goal":"Saved trails work offline","id":"00000000-0000-4000-8000-0000000000D1","phase":"planning","title":"Offline mode"}]},"schema":3}"#
+
+/// The boards, and what the last command gave back.
+struct World { boards: data.Workspace, last: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }, seed: u64 = 1
+    pulls: Vec<data.Pull> = [], starting: Vec<base.Id<base.of.Card>> = [], settings: data.Settings = data.Settings {}, files: Option<Vec<str>> = .Some([])
+}
+
+fn World.seen(w: World) -> data.Seen {
+    data.Seen { at: LATER, zone_minutes: 0, issues: [], threads: [], pulls: w.pulls.clone(), starting: w.starting.clone(), files: w.files.clone() }
+}
+
+fn World.new() -> World fails { std.json.Bad } { World { boards: std.json.decode<data.Workspace>(FILE)? } }
+
+fn nil<K>() -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0, lo: 0 } } }
+fn board_id() -> base.Id<base.of.Board> { base.Id.parse<base.of.Board>(BOARD) ?? nil<base.of.Board>() }
+fn mission_id() -> base.Id<base.of.Mission> { base.Id.parse<base.of.Mission>(MISSION) ?? nil<base.of.Mission>() }
+fn stage_id(at: u64) -> base.Id<base.of.Stage> { base.Id<base.of.Stage> { uuid: std.Uuid { hi: 7, lo: at + 1 } } }
+fn mate() -> data.Caller { .MissionMate { board: board_id(), mission: mission_id() } }
+
+/// The board's first mission.
+fn World.m(w: World) -> data.Mission { w.boards.missions.values_view()[0][0].value.clone() }
+fn World.set(mut w: World, m: data.Mission) { w.boards.missions.with_value_mut(0) { mut all => all[0].value = m.clone() } }
+fn World.phase(mut w: World, phase: data.Phase) { let m: data.Mission = w.m(); m.phase = phase; w.set(m) }
+
+/// The board has a minion.
+fn World.gets_minion(mut w: World) { w.boards.boards[0].value.minion = .Some(json.keep(data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-min" } })) }
+
+/// Does it, or says why not. A refusal that changed something says so instead.
+fn World.does(mut w: World, by: data.Caller, what: data.MissionCommand) -> str { w.runs(by, .Mission(what.clone())) }
+fn World.notices(mut w: World, what: data.Noticed) -> str { w.runs(.Clawban, .Noticed(what.clone())) }
+
+fn World.runs(mut w: World, by: data.Caller, what: data.Command) -> str {
+    let before: data.Workspace = w.boards.clone()
+    let ids: Vec<std.Uuid> = Vec.from_fn(20, { i => std.Uuid { hi: w.seed, lo: i } })
+    w.seed += 1
+    let now: data.Now = data.Now { seen: w.seen(), ids }
+    provide { Folded, Rules } {
+        let got: Result<data.Outcome, data.Refused> = try data.MissionRules.apply(mut w.boards, w.settings, what, by, now)
+        match move got {
+            .Ok(out) => { w.last = out; "" }
+            .Err(refused) => if w.boards == before { "${refused.why} [${refused.quoted}]" } else { "A refusal changed the boards." }
+        }
+    }
+}
+
+/// A stage without order, files or size.
+fn plain(at: u64) -> data.StageDraft { data.StageDraft { brief: GOOD_BRIEF, id: stage_id(at), title: "Stage ${at + 1}" } }
+fn numbered(count: u64) -> Vec<data.StageDraft> { Vec.from_fn(count, { i => plain(i) }) }
+
+/// What a mission keeps of it.
+fn stage_of(d: data.StageDraft) -> data.Stage {
+    data.Stage { brief: d.brief.clone(), deps: d.deps.clone(), id: d.id, size: d.size, title: d.title.clone(), write_scopes: d.write_scopes.clone() }
+}
+
+/// A stage on those of these places, that writes these files.
+fn staged(at: u64, deps: Vec<u64>, scopes: Vec<str>) -> data.StageDraft {
+    data.StageDraft { deps: .Some(deps.map { d => stage_id(d) }), write_scopes: if scopes.is_empty() { .None } else { .Some(scopes.clone()) }, ..plain(at) }
+}
+
+fn submitting(stages: Vec<data.StageDraft>, edits: Vec<data.MissionEdit>) -> data.MissionCommand {
+    .Submit { mission: mission_id(), plan: "Cache first (D1), then the offline banner.", stages: stages.clone(), edits: edits.clone() }
+}
+fn criterion(id: str, stage: str) -> data.AcceptanceDraft { data.AcceptanceDraft { id: id.clone(), proof_signal: "Check it", stage_tag: stage.clone(), text: "Criterion $id" } }
+
+/// The text of every message that goes out, one a line, with who gets it.
+fn World.told(w: World) -> str {
+    let out: str = ""
+    for next in w.last.next {
+        if next is .Crew(.Tell { seat, text, .. }) {
+            let who: str = if seat == .Captain { "captain" } else if seat == .Minion { "minion" } else { "mate" }
+            out.push("$who: $text\n")
+        }
+        if next is .Crew(.NotifyUser { title, text, .. }) { out.push("user: $title: $text\n") }
+        if next is .Crew(.Start { .. }) { out.push("starts a mate\n") }
+        if next is .Crew(.Post { to, text, .. }) { out.push("to ${to ?? "all"}: $text\n") }
+        if next is .Inbox(.Add { item, .. }) { out.push("inbox: ${item.summary}: ${item.detail}\n") }
+    }
+    out
+}
+
+/// The parts that are missing from a text.
+fn missing(text: str, parts: Vec<str>) -> Vec<str> { parts.filter { p => !text.contains(p) } }
+
+/// A mission in Build with a card for each stage, as after the user's approval.
+fn World.building(stages: Vec<data.StageDraft>, autonomy: data.Autonomy, criteria: Vec<data.AcceptanceDraft>) -> World fails { std.json.Bad } {
+    let w: World = World.new()?
+    let m: data.Mission = w.m()
+    m.autonomy = autonomy
+    w.set(m)
+    assert w.does(mate(), submitting(stages, [.Acceptance(criteria.clone())])) == ""
+    assert w.does(.User, .Approve { mission: mission_id(), plan_revision: .Some(1), skip_review: false }) == ""
+    w.add_cards()
+    w
+}
+
+/// What 6a's rules do with the cards of an approval.
+fn World.add_cards(mut w: World) {
+    for next in w.last.next.clone() {
+        let .Card(.Add { board, cards }) = next else { continue }
+        for draft in cards {
+            let card: data.Card = data.Card {
+                board_id: board, column_id: draft.column ?? nil<base.of.Column>(), created_at: LATER, id: draft.id ?? nil<base.of.Card>()
+                sort_order: w.boards.boards[0].value.sort_order, title: draft.title.clone(), updated_at: LATER
+            }
+            for edit in draft.edits {
+                if edit is .Notes(text) { card.notes = text.clone() }
+                if edit is .Mission(id) { card.mission_id = id }
+            }
+            w.boards.cards.push(json.keep(card))
+        }
+    }
+}
+
+const LATER: base.Moment = base.Moment { ms: 1_772_400_000_000 }
+
+/// Foundation, then three that can run side by side, then one on all three.
+fn diamond() -> Vec<data.StageDraft> {
+    [
+        staged(0, [], ["Sources/Store/*.swift"]), staged(1, [0], ["Sources/Export/Writer.swift"]), staged(2, [0], ["Sources/UI/ShareSheet.swift"])
+        staged(3, [0], ["Sources/CLI/ExportCmd.swift"]), staged(4, [1, 2, 3], ["Sources/App/Wiring.swift"])
+    ]
+}
+
+fn url(at: u64) -> str { "https://github.com/demo/trailhead/pull/${40 + at}" }
+fn World.card_id(w: World, at: u64) -> base.Id<base.of.Card> { w.boards.cards[at].value.id }
+
+/// The stage's agent, in this state, with no pull request yet.
+fn World.agent(mut w: World, at: u64, status: data.AgentStatus) {
+    w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { started_at: LATER, status, thread_id: base.TextId<base.of.Thread> { text: "t-$at" } }))
+}
+
+/// The stage's agent has stopped with a pull request, `#40` for the first stage, and watches it. So it takes no place.
+fn World.pr(mut w: World, at: u64, state: data.PrState) {
+    w.agent(at, .Idle)
+    if w.boards.cards[at].value.agent.clone() is .Some(agent) {
+        let pull: data.PullRequest = data.PullRequest { number: 40 + at, state: .Some(state), url: url(at) }
+        w.boards.cards[at].value.agent = .Some(json.keep(data.Agent { background_work: .Some("Watching checks"), pull_requests: [json.keep(pull)], ..agent.value }))
+    }
+    for pull in mut w.pulls { if pull.url == url(at) { pull.state = state } }
+}
+
+/// What GitHub says about it. `body` is the whole description, of which only what GitHub's own reader takes out gets here.
+fn World.read_pr(mut w: World, at: u64, body: str, head: Option<str>) {
+    w.pulls = w.pulls.filter { p => p.url != url(at) }
+    w.pulls.push(data.Pull { checks: .None, head: head.clone(), number: 40 + at, review: .None, state: .Open, text: github.proof_in(body), title: "Stage ${at + 1}", url: url(at) })
+}
+
+/// The same, but its agent and GitHub each write its address another way. The agent has a newer one, `#99`, which GitHub says is closed.
+fn World.respelt(w: World, state: data.PrState) -> World {
+    let out: World = w.clone()
+    if out.boards.cards[0].value.agent.clone() is .Some(kept) { out.boards.cards[0].value.agent = .Some(json.keep(data.Agent { pull_requests: [json.keep(data.PullRequest { number: 40, state: .Some(.Open), url: "${url(0)}/files" }), json.keep(data.PullRequest { number: 99, state: .Some(.Open), url: url(59) })], ..kept.value })) }
+    out.pulls = [data.Pull { state, url: "https://GitHub.com/Demo/Trailhead/pull/40", ..w.pulls[0].clone() }, data.Pull { number: 99, state: .Closed, url: url(59), ..w.pulls[0].clone() }]
+    out
+}
+
+fn World.finish(mut w: World, at: u64) {
+    if w.boards.boards[0].value.columns.find_index({ c => c.value.role == .Done }) is .Some(i) { w.boards.cards[at].value.column_id = w.boards.boards[0].value.columns[i].value.id }
+}
+
+/// The engine lets the missions look, sends what they owe and says that it got through. Returns what was sent.
+fn World.looks(mut w: World) -> str {
+    if w.notices(.LookAtMissions { board: board_id() }) != "" { return "refused" }
+    let out: str = w.told()
+    for next in w.last.next.clone() {
+        if next is .Crew(.Tell { notes, .. }) && !notes.is_empty() && notes[0] is .Mission { mission, note } {
+            if w.notices(.NoteTold { mission, note }) != "" { return "refused" }
+            out.push(w.told())
+        }
+    }
+    out
+}
+
+/// Why a command that isn't about a mission may not happen, or nothing.
+fn World.leaves(w: World, by: data.Caller, command: data.Command) -> str {
+    provide { Folded, Rules } {
+        if (try data.MissionRules.allows(w.boards, w.settings, w.seen(), command, by)) is .Err(refused) { refused.why.clone() } else { "" }
+    }
+}
+
+/// Why no agent may start on a stage's card, or nothing.
+fn World.start(w: World, at: u64, worktree: Option<bool>) -> str {
+    let how: data.Start = data.Start { worktree }
+    provide { Folded, Rules } {
+        let asked: data.Command = .Agent(.Start { card: w.card_id(at), how })
+        if (try data.MissionRules.allows(w.boards, w.settings, w.seen(), asked, .Captain { board: board_id() })) is .Err(refused) { "${refused.why} [${refused.quoted}]" } else { "" }
+    }
+}
+
+/// Stands in for Apple's SHA-256 where a test only asks whether two plans differ: only a test itself may call Apple's, no helper.
+layer Folded: outside.Hashes {
+    fn sha256(bytes: [u8]) -> Vec<u8> {
+        let sum: u64 = 7
+        for b in bytes { sum = (sum * 257 + b.to_u64() + 1) % 1_000_000_007 }
+        Vec.from_fn(32, { i => ((sum >> (8 * (i % 4))) % 256).to_u8() })
+    }
+}
+/// A plan's digest by that stand-in.
+fn folded(m: data.Mission, amended: bool) -> str { provide { Folded } { digest(m, amended) } }

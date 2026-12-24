@@ -1,0 +1,62 @@
+/// What is said of a pull request, wherever one is shown: its title, its state, its checks and its review, and how its labels look.
+namespace screens.pulls
+
+/// A draft or not, it can still change.
+pub fn is_live(p: data.Pull) -> bool { p.state is .Open }
+
+/// The repository, or the address of one that names none.
+pub fn repo_of(p: data.Pull) -> str { if data.pull_parts(p.url) is .Some(parts) { parts.0.clone() } else { p.url.clone() } }
+
+/// One that GitHub wasn't asked about yet has no title.
+pub fn title_of(p: data.Pull) -> str { if p.title == "" { "Pull request #${p.number}" } else { p.title.clone() } }
+
+/// Its icon, its colour and the word for it.
+pub fn state_of(p: data.Pull) -> (str, kit.Tone, str) {
+    match p.state {
+        .Merged => ("arrow.triangle.merge", .Purple, "Merged"), .Closed => ("xmark.circle", .Red, "Closed")
+        .Open => if p.draft { ("circle.dashed", .TextDim, "Draft") } else { ("arrow.triangle.pull", .Green, "Open") }
+    }
+}
+
+pub fn checks_of(p: data.Pull) -> (kit.Tone, str) { match p.checks { .Passing => (.Green, "Checks passing"), .Failing => (.Red, "Checks failing"), .Pending => (.Amber, "Checks pending"), .Unknown => (.TextFaint, "Checks not known"), .None => (.TextFaint, "No checks") } }
+
+/// Of an open one that somebody has to look at, or has.
+pub fn review_of(p: data.Pull) -> Option<(str, str, kit.Tone)> {
+    if !is_live(p) || p.draft { return .None }
+    match p.review { .Approved => .Some(("Approved", "checkmark", .Green)), .ChangesRequested => .Some(("Changes", "arrow.uturn.left", .Amber)), .ReviewRequired => .Some(("Review", "eye", .Amber)), .None => .None }
+}
+
+/// How it will merge.
+pub fn queue_of(p: data.Pull) -> str {
+    if !is_live(p) { "" } else if p.queued { if p.place is .Some(place) { "In merge queue #$place" } else { "In merge queue" } } else if p.auto_merge { "Auto-merge" } else { "" }
+}
+
+pub fn size_of(p: data.Pull) -> str { if p.added is .Some(added) && p.removed is .Some(removed) { "+$added −$removed" } else { "" } }
+
+/// All of it, for whoever rests the pointer on one.
+pub fn about(p: data.Pull, now: base.Moment) -> str {
+    let facts: Vec<str> = [state_of(p).2.clone()]
+    if is_live(p) {
+        if !(p.checks is .None) { facts.push(checks_of(p).1.clone()) }
+        match p.review { .Approved => facts.push("Approved"), .ChangesRequested => facts.push("Changes requested"), .ReviewRequired => facts.push("Review required"), .None => {} }
+        if p.conflicts == .Some(true) { facts.push("Conflicts") }
+        if queue_of(p) != "" { facts.push(queue_of(p)) }
+    }
+    let end: Vec<str> = []
+    if size_of(p) != "" { end.push(size_of(p)) }
+    if p.state is .Merged && p.merged_at is .Some(at) { end.push("merged ${now.since(at).compact()} ago") }
+    let lines: Vec<str> = ["${repo_of(p)} #${p.number}", title_of(p).clone(), std.text.join(facts, " · "), p.branch.clone() ?? "", if p.labels.is_empty() { "" } else { "Labels: ${std.text.join([one.name.clone() for one in p.labels], ", ")}" }, std.text.join(end, " · ")]
+    std.text.join([line.clone() for line in lines if !line.is_empty()], "\n")
+}
+
+/// A label's own colour, light or dark enough to be read.
+pub fn label_ink(color: Option<str>, t: kit.Theme) -> kit.Srgb {
+    let own = if color is .Some(hex) { kit.parse_hex(hex) } else { Option<kit.Srgb>.None }
+    (own ?? kit.rgb(0.53, 0.53, 0.53)).ensuring_contrast(t.shade(.Canvas), 4.5, if t.look is .Dark { kit.white(1.0) } else { kit.black(1.0) })
+}
+
+/// The first labels, and how many more there are.
+pub fn draw_labels<Msg>(mut v: ui.View<Msg>, labels: Vec<data.Label>, most: u64, t: kit.Theme) {
+    for i in 0..std.num.min(labels.len(), most) { kit.badge(mut v, "label-$i", labels[i].name, kit.BadgeLook { tint: .Some(label_ink(labels[i].color, t)) }, t) }
+    if labels.len() > most { v.text("more", "+${labels.len() - most}", t.words(mut v, .Micro, .TextFaint)) }
+}

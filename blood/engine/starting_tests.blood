@@ -1,0 +1,146 @@
+namespace engine
+
+const MADE: str = "/work/garden-pond"
+
+fn launch(kind: data.WorktreeKind) -> outside.Launch {
+    let owner = outside.PaneOwner { agent: base.TextId<base.of.Agent> { text: "" }, token_file: "", board: HOME, board_name: "Garden", seat: .Card(FIRST) }
+    outside.Launch {
+        title: "Pond", prompt: "Dig.", works_in: .Rex { folder: "/work/garden", cli: .Claude, args: [], owner }, model: .None, base_branch: "main", branch: .Some("pond"), worktree: kind
+    }
+}
+
+/// What was asked outside, and what came of the start. The pane it gives says nothing of a worktree.
+fn starts(what: outside.Launch, steps: bool, fails: Vec<(str, outside.Fault)>, project: str = "/work/garden") -> (Vec<str>, Result<data.Agent, outside.Failed>) fails { std.json.Bad } {
+    let known: outside.Known = outside.Known { made: [outside.Made { path: MADE, branch: "pond-2", kind: .Git }], links: [(MADE.clone(), MADE.clone(), project.clone())] }
+    if with_agent(true, .None)?.cards[0].value.agent is .Some(agent) {
+        let bare: data.Agent = agent.value.clone()
+        bare.worktree_path = .None
+        bare.branch = .None
+        known.started = [bare]
+    }
+    for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    provide { outside.FakeAgents(state), outside.FakeRepos(state), Passed(state) } {
+        let came: Result<data.Agent, outside.Failed> = try start(what, if steps { .Some("/work/garden") } else { .None })
+        (Shared.with_mutex(state) { mut k => k.asked.clone() }, came)
+    }
+}
+
+const TOKEN: str = "cb_new /boards/tokens/cb_new.token"
+
+test "an agent in Rex gets its worktree, then its token, then its pane, and only then the token works" {
+    let (asked, came) = starts(launch(.Clove), true, [])?
+    assert asked == ["repos.make /work/garden pond main with steps", "passes.issue", "agents.start $MADE pond-2 $TOKEN", "passes.activate cb_new b"]
+    // The branch had a suffix, and Clove isn't installed.
+    assert came is .Ok(agent) && agent.branch == .Some("pond-2") && agent.worktree_path == .Some(MADE)
+    assert came is .Ok(agent) && agent.rex is .Some(pane) && pane.value.worktree_kind == .Git
+    let (in_folder, _) = starts(launch(.None), false, [])?
+    assert in_folder == ["passes.issue", "agents.start /work/garden - $TOKEN", "passes.activate cb_new b"]
+    let in_t3: outside.Launch = launch(.Git)
+    in_t3.works_in = .T3 { project: base.TextId<base.of.Project> { text: "p" }, provider: .None }
+    assert starts(in_t3, false, [])?.0 == ["agents.start in T3"]
+}
+
+test "the worktree of an agent that surely didn't start goes, and stays when it may be running in there" {
+    let made: str = "repos.make /work/garden pond main"
+    let away: str = "repos.remove $MADE given up"
+    let begun: str = "agents.start $MADE pond-2 $TOKEN"
+    // Without a worktree there is nothing to take back, also when nobody knows whether one was made.
+    for fault in [outside.Fault.Refused, .TimedOut] { assert starts(launch(.Git), false, [("repos.make", fault)])?.0 == ["$made"] }
+    assert starts(launch(.Git), false, [("passes.issue", .Refused)])?.0 == ["$made", "passes.issue", "$away"]
+    for fault in [outside.Fault.Refused, .NotReady, .NotFound, .Unreachable, .DryRun, .Busy { until: .None }] {
+        let (asked, came) = starts(launch(.Git), false, [("agents.start", fault)])?
+        assert asked == ["$made", "passes.issue", "$begun", "passes.revoke cb_new", "$away"] && came is .Err(why) && why.fault == fault
+    }
+    for fault in [outside.Fault.TimedOut, .Unreadable] {
+        let (asked, came) = starts(launch(.Git), false, [("agents.start", fault)])?
+        assert asked == ["$made", "passes.issue", "$begun", "passes.revoke cb_new"] && came is .Err(why) && why.fault == fault
+    }
+    // One that can't go safely stays, and why the start failed is still what is told.
+    let (_, came) = starts(launch(.Git), false, [("agents.start", .NotReady), ("repos.remove", .Refused)])?
+    assert came is .Err(why) && why.fault == .NotReady
+}
+
+test "a pane whose token can't be made to work is closed before its worktree goes" {
+    let close: str = "agents.act t {\"Settle\":{\"0\":true}}"
+    let (asked, _) = starts(launch(.Git), true, [("passes.activate", .Refused)])?
+    assert asked.slice(3, asked.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new", "repos.remove $MADE given up with steps"]
+    // It isn't a worktree of the repository whose commands the user allows, or git doesn't say.
+    for project in ["/work/patch", ""] {
+        let (elsewhere, _) = starts(launch(.Git), true, [("passes.activate", .Refused)], project)?
+        assert elsewhere[elsewhere.len() - 1] == "repos.remove $MADE given up"
+    }
+    for fault in [outside.Fault.TimedOut, .Unreachable] {
+        let (open, came) = starts(launch(.Git), true, [("passes.activate", .Refused), ("agents.act", fault)])?
+        assert open.slice(3, open.len()) == ["passes.activate cb_new b", "$close", "passes.revoke cb_new"] && came is .Err(why) && why.why.contains("couldn't be closed")
+    }
+}
+
+/// What was asked outside when somebody sits down, and what came of it.
+fn sits_down(seat: data.Seat, in_rex: bool, refused: str, fails: Vec<(str, outside.Fault)>) -> (Vec<str>, Result<(), outside.Failed>) fails { data.Gone, std.json.Bad } {
+    let who: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "new" } }
+    if with_agent(in_rex)?.cards[0].value.agent is .Some(agent) { who.rex = agent.value.rex.clone() }
+    if who.rex is .Some(pane) {
+        let own: json.Kept<data.RexPane> = pane.clone()
+        own.value.agent_id = base.TextId<base.of.Agent> { text: "cb_new" }
+        who.rex = .Some(own)
+    }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { fails: [(line.clone(), outside.Failed { fault, why: "It didn't work." }) for (line, fault) in fails] })
+    defer Shared.release_mutex<outside.Known>(move state)
+    let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { refuses: if refused.is_empty() { .None } else { .Some(data.Refused { why: refused.clone() }) } })
+    defer Shared.release_mutex<data.Pretend>(move engine)
+    provide { data.FakeEngine(engine), outside.FakeAgents(state), Passed(state) } {
+        let came: Result<(), outside.Failed> = sit_down(HOME, seat, .Some(base.TextId<base.of.Thread> { text: "old" }), who, .None)?
+        let asks: Vec<data.Ask> = Shared.with_mutex(engine) { mut e => e.asks.clone() }
+        let is_told: bool = asks.len() == 1 && asks[0].by == .Clawban && asks[0].command is .Noticed(.Crew { seat: told, was: .Some(old), now, .. }) && told == seat && old.text == "old" && now == who
+        let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+        if !is_told { asked.push("the engine was told something else") }
+        (asked, came)
+    }
+}
+
+const STOPPED: str = "agents.act new {\"Settle\":{\"0\":true}}"
+
+test "a board's coordinator that isn't seated is stopped and loses its token, whatever the reason" {
+    for (seat, why) in [(data.Seat.Captain, "Somebody else is that board's captain by now."), (.Captain, "Nobody has that seat any more."), (.Minion, "That board is gone."), (.Minion, "Nothing was changed. The disk is full.")] {
+        let (asked, came) = sits_down(seat, true, why, [])?
+        assert asked == ["$STOPPED", "passes.revoke cb_new"] && came is .Err(told) && told.why == why
+        assert sits_down(seat, false, why, [])?.0 == ["$STOPPED"]
+    }
+    let (asked, came) = sits_down(.Captain, true, "", [])?
+    assert asked.is_empty() && came.is_ok()
+    // One that goes on all the same can do nothing in Clawban, and the user hears of it.
+    let (open, left) = sits_down(.Captain, true, "Taken.", [("agents.act", .TimedOut)])?
+    assert open.len() == 2 && left is .Err(told) && told.why.starts_with("Taken. ") && told.why.contains("couldn't be stopped")
+}
+
+test "a mission's mate that isn't seated is stopped and loses its token, also when the mission is over by then" {
+    for why in ["That mission has another mate by now.", "That mission is over.", "That mission is gone."] {
+        let (asked, came) = sits_down(.MissionMate(MISSION), true, why, [])?
+        assert asked == ["$STOPPED", "passes.revoke cb_new"] && came is .Err(told) && told.why == why
+    }
+    assert sits_down(.MissionMate(MISSION), true, "", [])?.0.is_empty()
+}
+
+fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } fails { std.json.Bad } { Shared.with_mutex(state) { mut t => t.whose(hash_of(token), seated_all(t)?) } }
+
+test "the real tokens begin with the pane and end with it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
+        let redactor: keys.Redactor = keys.Redactor.new()
+        let tokens: Tokens = Tokens.open(files.Folder.open("/boards/tokens")?, mut redactor)
+        let words: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(move redactor)
+        defer Shared.release_mutex<keys.Redactor>(move words)
+        let state: Shared<std.sync.Mutex<Tokens>> = Shared.new_mutex<Tokens>(move tokens)
+        defer Shared.release_mutex<Tokens>(move state)
+        provide { InTokens(state, words) } {
+            let (agent, path) = Passes.issue(HOME, .Card(FIRST))?
+            let token: str = std.sys.Fs.read_text(path)?
+            assert whose_now(state, token)? == .NotYet && !Shared.with_mutex(words) { mut r => r.clean("a $token b") }.contains(token)
+            Passes.activate(agent, block("b"))?
+            assert whose_now(state, token)? is .Pane { seat: .Card(card), .. } && card == FIRST
+            Passes.revoke(agent)
+            assert whose_now(state, token)? == .Nobody
+        }
+    }
+}

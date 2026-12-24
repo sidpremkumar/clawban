@@ -1,0 +1,64 @@
+namespace t3
+
+priv fn line(kind: data.RequestKind, request: str) -> str { request_title(kind, json.parsed(request)) { text => text.replace("hunter2hunter2", "[REDACTED]") } }
+
+test "a card says in one line what a request asks" {
+    for (kind, request, says) in [
+        (data.RequestKind.Approval, "{\"prompt\":\"rm -rf build\\nxcodebuild test\"}", "Approve: rm -rf build…"),
+        (.Approval, "{\"prompt\":\" \"}", "Approval needed"), (.Approval, "{\"title\":\"Delete it\",\"prompt\":\"rm\"}", "Delete it"),
+        (.Question, "{\"questions\":[{\"id\":\"q\",\"header\":\"Which env?\",\"question\":\"Deploy to which env?\"}]}", "Which env?"),
+        (.Question, "{\"title\":null,\"questions\":[{\"question\":\"Which env?\"}]}", "Which env?"), (.Question, "{}", "Question for you"),
+        (.Secret, "{\"title\":\"Sample login: open, approve, then type \\\"done\\\"\"}", "Sample login: open, approve, then type \"done\""),
+        (.Secret, "{\"label\":\"Weather API key\"}", "Weather API key"), (.Secret, "{}", "Secret"),
+        (.Link, "{\"url\":\"https://vps.example\",\"reason\":\"\"}", "Link: https://vps.example"),
+        (.Link, "{\"reason\":\"Open the staging link\"}", "Open the staging link"), (.Link, "{\"reason\":\"\"}", "Link needed"),
+        // Masked before it is cut, or half a secret would stay.
+        (.Approval, "{\"prompt\":\"${"x".repeat(115)} hunter2hunter2\"}", "Approve: ${"x".repeat(115)} [RED…"),
+    ] { std.test.assert_eq(says, line(kind, request), says) }
+    assert line(.Question, "{\"title\":\"${"é".repeat(300)}\"}") == "é".repeat(200)
+}
+
+test "a request that was answered no longer waits" {
+    for open in ["{}", "{\"secretStatus\":\"pending\"}", "{\"linkStatus\":\"pending\"}"] { assert still_waits(json.parsed(open)) }
+    for over in ["{\"secretStatus\":\"saved\"}", "{\"linkStatus\":\"done\"}", "not json", "[]"] { assert !still_waits(json.parsed(over)) }
+    assert request_kind("assistant_message").is_none() && request_kind("link_request") == .Some(.Link)
+}
+
+priv fn work(pulls: str, subagents: Vec<str>, tasks: str) -> str {
+    background_work(json.parsed("{\"pullRequests\":[$pulls]}"), subagents, (json.objects_in(json.parsed("{\"tasks\":[$tasks]}"), "tasks") ?? [])) ?? ""
+}
+
+priv fn pull(number: u64, more: str) -> str { "{\"number\":$number,$more}" }
+
+test "a watched pull request holds a thread until it is over" {
+    let watched = "\"watch\":{\"state\":\"active\"},\"snapshot\":{\"state\":\"open\"}"
+    let unwatched = "\"snapshot\":{\"state\":\"open\"}"
+    assert work(pull(25292, watched), [], "") == "Watching PR #25292"
+    assert work("${pull(1, watched)},${pull(2, unwatched)},${pull(3, watched)},${pull(1, watched)}", [], "") == "Watching PRs #1, #3"
+    for over in ["\"watch\":{},\"snapshot\":{\"state\":\"merged\"}", "$watched,\"source\":\"stack-dismissed\"", unwatched, "$unwatched,\"watch\":null"] {
+        std.test.assert_eq(over, work(pull(1, over), [], ""), "")
+    }
+}
+
+test "subagents and awaited tasks hold a thread, plain commands and monitors don't" {
+    let command = "{\"taskId\":\"a\",\"kind\":\"command\",\"description\":\"npm run dev\"}"
+    let other = "{\"taskId\":\"x\",\"kind\":\"background_task\",\"description\":\"Other\"}"
+    for (subagents, tasks, says) in [
+        (Vec.new<str>(), "$command,{\"taskId\":\"b\",\"kind\":\"monitor\",\"description\":\"tail logs\"}", ""),
+        ([], "$command,{\"taskId\":\"b\",\"kind\":\"command\",\"description\":\"  Waiting for CI  \",\"awaited\":true}", "Waiting for CI"),
+        ([], "{\"taskId\":\"c\",\"kind\":\"monitor\",\"awaited\":true}", "Background task running"), ([], "{\"kind\":\"background_task\"}", ""),
+        ([], "{\"taskId\":\"s\",\"kind\":\"subagent\",\"description\":\"Review the diff\"}", "Review the diff"),
+        ([], "{\"taskId\":\"s\",\"kind\":\"subagent\"}", "Subagent running"), ([], "{\"taskId\":\"x\",\"kind\":\"new\"}", "Background task running"),
+        (["Findings 1-9", "Findings 10-19"], "", "2 subagents: Findings 1-9, Findings 10-19"), (["", " "], "", "2 subagents running"),
+        (["Review"], other.clone(), "Subagent: Review"), ([""], "", "Subagent running"),
+    ] { std.test.assert_eq(tasks, work("", subagents, tasks), says) }
+    assert work(pull(9, "\"watch\":{}"), ["Review"], other) == "Watching PR #9"
+    assert background_work(json.parsed("not json"), [], []).is_none()
+}
+
+test "a failure has T3's heading and message, each once" {
+    for (title, message, says) in [
+        ("Preparation failed", "no space", "Preparation failed: no space"), ("No space", "No space left", "No space left"),
+        ("", "no space", "no space"), ("Preparation failed", "", "Preparation failed"), ("", "", data.NO_DETAILS),
+    ] { std.test.assert_eq(says, failure_words(title, message), says) }
+}

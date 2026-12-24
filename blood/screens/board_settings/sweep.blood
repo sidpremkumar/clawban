@@ -1,0 +1,188 @@
+/// The sheet with the worktrees of a board's repository: which can go, why the others stay, and removing those the user ticked.
+///
+/// Nothing here decides that a worktree may go. The engine looks again right before, and takes one only with exactly the ignored files
+/// that stood here when the user said yes to them.
+namespace screens.board_settings
+
+@derive(Eq) pub enum SweepOut {
+    /// `Source.Worktrees` of the board, for the engine. Its answer goes to `heard`.
+    Look
+    /// Also for the engine. Its answer goes to `answered`.
+    Do(data.Command)
+    Close
+}
+
+pub enum SweepIn {
+    Find { what: screens.pick.FindIn }
+    /// Ticks every worktree that may go. It removes nothing, and says yes to no file: those that hold some still wait for that.
+    TickAll
+    Look
+    Sweep
+    Close
+}
+
+pub struct Sweep {
+    /// The id of its view, which `draw_sweep` gets the last part of as its key.
+    pub at: ui.Id
+    pub board: base.Id<base.of.Board>
+    pub outs: Vec<SweepOut> = [.Look]
+    /// `.None` until the engine looked.
+    rows: Option<Vec<data.WorktreeRow>> = .None
+    /// Ticked in it are the paths of worktrees, and `files_key` of those whose ignored files may go, too.
+    finder: screens.pick.Finder
+    is_looking: bool = true
+    is_sweeping: bool = false
+    /// Why it couldn't be looked, or swept.
+    failed: str = ""
+    /// What the last sweep came to.
+    went: str = ""
+    kept: Vec<str> = []
+    /// Which ticks the last look took away, and why.
+    dropped: Vec<str> = []
+}
+
+pub fn Sweep.new(at: ui.Id, board: base.Id<base.of.Board>) -> Sweep { Sweep { at, board, finder: screens.pick.Finder.new(in_sheet(at)) } }
+
+fn files_key(path: str) -> str { "files $path" }
+fn may_go(row: data.WorktreeRow) -> bool { row.why_not.is_empty() }
+/// What a worktree is called: its branch, else its folder.
+fn name_of(row: data.WorktreeRow) -> str { row.branch.clone() ?? folder_name(row.path) }
+priv fn folder_name(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+
+/// What the engine found. Only the user ticks: nothing is ticked at first, and a later look only takes ticks away, from every worktree that
+/// isn't as it was when the user said yes to it. `dropped` says why.
+pub fn Sweep.heard(mut s: Sweep, came: Result<Vec<data.WorktreeRow>, str>) {
+    s.is_looking = false
+    let .Ok(rows) = came else {
+        if came is .Err(why) { s.failed = why.clone() }
+        return
+    }
+    let was = std.mem.replace(mut s.finder.ticked, Set.new())
+    for old in s.rows ?? [] {
+        if !was.contains(old.path) && !was.contains(files_key(old.path)) { continue }
+        let why = if rows.find({ row => row.path == old.path }) is .Some(now) { changed(old, now) } else { "it isn't there any more" }
+        if why != "" { s.dropped.push("${name_of(old)} isn't ticked any more: $why.") } else {
+            for key in [old.path.clone(), files_key(old.path)] { if was.contains(key) { let _ = s.finder.ticked.insert(key.clone()) } }
+        }
+    }
+    s.rows = .Some(rows.clone())
+    s.finder.rows.lay([.None for _ in rows], 58.0)
+}
+
+/// What is different from what the user saw, or nothing.
+priv fn changed(old: data.WorktreeRow, now: data.WorktreeRow) -> str {
+    if !may_go(now) { "it has to stay now (${std.text.join(now.why_not, "; ")})" }
+    else if old.pull != now.pull || old.branch != now.branch || old.head != now.head { "its branch, commit or pull request is another one" }
+    else if old.ignored != now.ignored { "the files in it that git ignores are others" }
+    else if old.made_again != now.made_again { "its build folders are others, or have another size" }
+    else if old.card != now.card { "it belongs to another card" }
+    else { "" }
+}
+
+/// Those that go with Sweep as it is on screen now.
+fn Sweep.picks(s: Sweep) -> Vec<data.SweepPick> {
+    [data.SweepPick { path: row.path.clone(), ignored: row.ignored.clone(), made_again: [one.path.clone() for one in row.made_again] } for row in s.rows ?? [] if s.goes(row)]
+}
+
+fn Sweep.goes(s: Sweep, row: data.WorktreeRow) -> bool {
+    may_go(row) && s.finder.ticked.contains(row.path) && (row.ignored.is_empty() || s.finder.ticked.contains(files_key(row.path)))
+}
+
+/// Whether one that may go isn't ticked. While it sweeps nobody says yes to something else.
+fn Sweep.can_tick(s: Sweep) -> bool { !s.is_sweeping && (s.rows ?? []).any({ row => may_go(row) && !s.finder.ticked.contains(row.path) }) }
+
+/// Who made a worktree, and the pull request that lets it go: one that may go is at the commit that was merged with it.
+fn came_from(row: data.WorktreeRow) -> str {
+    let made = match row.kind { .Clove => "Made by Clove", .Git => "Made by git", .None => "" }
+    let merged = if may_go(row) && row.pull is .Some(url) { if data.pull_parts(url) is .Some((repo, number)) { "$repo#$number was merged with it" } else { "its pull request was merged with it" } } else { "" }
+    std.text.join([one.clone() for one in [made, merged] if one != ""], " · ")
+}
+
+/// How the engine took it. Whatever went or stayed, it looks again.
+pub fn Sweep.answered(mut s: Sweep, came: Result<data.Answer, data.Refused>) {
+    s.is_sweeping = false
+    s.went = ""
+    s.kept = []
+    match came {
+        .Err(why) => s.failed = if why.may_have_happened { "${why.why} Some may be gone all the same: look again." } else { why.why.clone() }
+        .Ok(answer) => {
+            s.failed = ""
+            let swept = answer.swept.clone() ?? data.Swept {}
+            let bytes: u64 = 0
+            for row in s.rows ?? [] {
+                if !swept.gone.contains(row.path) { continue }
+                bytes += row.bytes ?? 0
+                for key in [row.path.clone(), files_key(row.path)] { let _ = s.finder.ticked.remove(key) }
+            }
+            if !swept.gone.is_empty() { s.went = "Removed ${kit.counted(swept.gone.len(), "worktree")}${if bytes > 0 { ", ${size(bytes)}" } else { "" }}. Their branches are still there." }
+            if swept.unsure is .Some(path) { s.kept.push("${s.called(path)}: no answer came in time, so nobody knows whether it was removed. The sweep stopped there.") }
+            for one in swept.stayed { s.kept.push("${s.called(one.path)}: ${one.why}") }
+        }
+    }
+    s.look()
+}
+
+/// What the last sweep came to, for a window without its sheet.
+pub fn Sweep.said(s: Sweep) -> str { std.text.join([line.clone() for line in [s.failed.clone(), s.went.clone(), std.text.join(s.kept, " ")] if line != ""], " ") }
+/// Nothing failed, and all that was ticked went.
+pub fn Sweep.is_clean(s: Sweep) -> bool { s.failed == "" && s.kept.is_empty() }
+
+priv fn Sweep.called(s: Sweep, path: str) -> str {
+    for row in s.rows ?? [] { if row.path == path { return name_of(row) } }
+    folder_name(path)
+}
+
+priv fn Sweep.look(mut s: Sweep) {
+    if s.is_looking || s.is_sweeping { return }
+    s.is_looking = true
+    s.dropped = []
+    s.outs.push(.Look)
+}
+
+pub fn Sweep.on(mut s: Sweep, move input: SweepIn, mut cmds: ui.Cmds<SweepIn>) {
+    match move input {
+        .Find { what } => {
+            // While it sweeps nobody says yes to something else.
+            if s.is_sweeping && what is .Tick { .. } { return }
+            if s.finder.on(what, mut cmds, { move what => .Find { what: move what } }) is .Again {
+                s.failed = ""
+                s.look()
+            }
+        }
+        .TickAll => if s.can_tick() { for row in s.rows ?? [] { if may_go(row) { let _ = s.finder.ticked.insert(row.path.clone()) } } }
+        .Look => {
+            s.failed = ""
+            s.look()
+        }
+        .Sweep => {
+            let picks = s.picks()
+            if s.is_sweeping || s.is_looking || picks.is_empty() { return }
+            s.is_sweeping = true
+            s.failed = ""
+            s.went = ""
+            s.kept = []
+            s.outs.push(.Do(.Board(.Sweep { board: s.board, picks })))
+        }
+        .Close => s.outs.push(.Close)
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn Sweep.measured<Msg>(mut s: Sweep, w: ui.Scene<Msg>) -> bool { s.finder.measured(w) }
+
+/// So many tenths or hundredths, without zeros at the end.
+priv fn parts_of(count: u64, whole: u64, unit: str) -> str {
+    let (rest, digits) = (count % whole, if whole == 10 { 1u64 } else { 2 })
+    if rest == 0 { return "${count / whole} $unit" }
+    let after = if digits == 2 && rest < 10 { "0$rest" } else if digits == 2 && rest % 10 == 0 { "${rest / 10}" } else { "$rest" }
+    "${count / whole}.$after $unit"
+}
+
+/// As the Finder says it.
+fn size(bytes: u64) -> str {
+    if bytes < 1_000 { return "$bytes bytes" }
+    if bytes < 999_500 { return "${(bytes + 500) / 1_000} KB" }
+    if bytes < 999_950_000 { return parts_of((bytes + 50_000) / 100_000, 10, "MB") }
+    parts_of((bytes + 5_000_000) / 10_000_000, 100, "GB")
+}

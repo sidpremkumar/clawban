@@ -1,0 +1,210 @@
+/// Canvases: versions, ids, a mission's plan, and linked pages.
+namespace rules
+
+priv fn canvas_id(text: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: text.clone() } }
+priv fn a_canvas(id: str, title: str) -> data.CanvasDraft { data.CanvasDraft { id: .Some(canvas_id(id)), title: .Some(title.clone()) } }
+priv fn drawing(width: u32, scale: u32) -> data.CanvasCommand { .Draw { board: n<base.of.Board>(GARDEN), canvas: canvas_id("plan"), path: .None, width, scale, pull: .None } }
+priv fn canvas_does(mut w: data.Workspace, command: data.CanvasCommand) -> str { run(mut w, .Canvas(command.clone()), .User) }
+priv fn put_up(mut w: data.Workspace, board: u64, canvas: data.CanvasDraft) -> str {
+    canvas_does(mut w, .Publish { board: n<base.of.Board>(board), canvas: canvas.clone(), html: "<p>" })
+}
+
+test "the next version of a canvas keeps what isn't given" {
+    let w: data.Workspace = world()
+    let first: data.CanvasDraft = a_canvas("plan", " ")
+    first.summary = .Some("  Plan\nand status  ")
+    first.favorite = .Some(true)
+    first.mission = .Some(n<base.of.Mission>(1))
+    first.queries.insert("up", data.CanvasQuery { datasource: "prom", expr: .Some("up") })
+    assert put_up(mut w, GARDEN, first) == ""
+    w.boards[0].value.canvases[0].extras.push(json.Extra { key: "later", raw: "1" })
+    assert w.boards[0].value.canvases[0].value.title == "Canvas" && w.boards[0].value.canvases[0].value.queries.contains("up")
+    let cleared: data.CanvasDraft = a_canvas("plan", "")
+    cleared.summary = .Some("")
+    cleared.favorite = .Some(false)
+    cleared.mission = .Some(n<base.of.Mission>(2))
+    let steps: Vec<(data.CanvasDraft, str, Option<str>, Option<bool>)> = [
+        (a_canvas("plan", "Status"), "Status", .Some("Plan and status"), .Some(true)), (cleared, "Status", .None, .None)
+    ]
+    let version: u32 = 1
+    for (canvas, title, summary, favorite) in steps {
+        assert put_up(mut w, GARDEN, canvas) == ""
+        version += 1
+        let got: view data.Canvas = w.boards[0].value.canvases[0].value
+        assert got.title == title && got.summary == summary && got.favorite == favorite && got.version == version
+        assert got.mission_id == .Some(n<base.of.Mission>(1)) && got.queries.is_empty() && got.updated_at == now().seen.at
+    }
+    assert canvas_does(mut w, .Favorite { board: n<base.of.Board>(GARDEN), canvas: canvas_id("plan"), on: true }) == ""
+    let kept: view json.Kept<data.Canvas> = w.boards[0].value.canvases[0]
+    assert kept.value.favorite == .Some(true) && kept.value.version == version && kept.extras.len() == 1
+}
+
+test "a new canvas gets an id of its own, and a mission mate's is its mission's" {
+    let w: data.Workspace = world()
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let by: data.Caller = .MissionMate { board, mission: n<base.of.Mission>(4) }
+    provide { Rules } {
+        let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Canvas(.Publish { board, canvas: data.CanvasDraft { title: .Some("Plan") }, html: "" }), by, now())?
+        assert came.answer.made == [.Canvas(canvas_id("0000000000"))]
+    }
+    assert w.boards[0].value.canvases[0].value.id == canvas_id("0000000000") && w.boards[0].value.canvases[0].value.mission_id == .Some(n<base.of.Mission>(4))
+}
+
+test "a refused canvas command says why and changes nothing" {
+    let w: data.Workspace = world()
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    assert put_up(mut w, GARDEN, a_canvas("plan", "Plan")) == ""
+    let taken: str = "Another canvas already has that id. Leave the id out to make a new one."
+    let cases: Vec<(data.CanvasCommand, str)> = [
+        (.Publish { board, canvas: a_canvas("../../settings", "x"), html: "" }, "A new canvas's id is letters from a to z, digits and dashes only.")
+        (.Publish { board, canvas: a_canvas("PLANÉ", "x"), html: "" }, "A new canvas's id is letters from a to z, digits and dashes only.")
+        (.Publish { board, canvas: a_canvas("x", "x"), html: "x".repeat(PAGE_LIMIT + 1) }, "The canvas HTML is over 2 MB. Make it smaller (no embedded images or fonts).")
+        (.Publish { board: n<base.of.Board>(HOUSE), canvas: a_canvas("plan", "x"), html: "" }, "$taken [plan]")
+        (.Publish { board: n<base.of.Board>(HOUSE), canvas: a_canvas("PLAN", "x"), html: "" }, "$taken [PLAN]")
+        (.Publish { board, canvas: a_canvas("Plan", "x"), html: "" }, "$taken [Plan]")
+        (.Delete { board: n<base.of.Board>(HOUSE), canvas: canvas_id("plan") }, "That canvas no longer exists.")
+        (.Favorite { board, canvas: canvas_id("other"), on: true }, "That canvas no longer exists.")
+        (.Draw { board, canvas: canvas_id("other"), path: .None, width: 800, scale: 2, pull: .None }, "That canvas no longer exists.")
+        (drawing(319, 2), "A picture is 320 to 2400 wide."), (drawing(2401, 2), "A picture is 320 to 2400 wide.")
+        (drawing(800, 0), "A picture's scale is 1, 2 or 3."), (drawing(800, 4), "A picture's scale is 1, 2 or 3.")
+        (drawing(2400, 3), "")
+        (.ForMission { mission: n<base.of.Mission>(1), canvas: .None }, "That mission no longer exists.")
+    ]
+    for (command, why) in cases { assert canvas_does(mut w, command) == why }
+}
+
+test "an id with other letters that is in the file already gets its next version" {
+    let w: data.Workspace = world()
+    w.boards[0].value.canvases = [json.keep(data.Canvas { id: canvas_id("plané"), title: "Plan", updated_at: NOW })]
+    assert put_up(mut w, GARDEN, a_canvas("plané", "Status")) == "" && w.boards[0].value.canvases.len() == 1
+    let kept: view data.Canvas = w.boards[0].value.canvases[0].value
+    assert kept.id == canvas_id("plané") && kept.version == 2 && kept.title == "Status"
+}
+
+test "a mission shows a canvas of its board until that is deleted" {
+    let w: data.Workspace = world()
+    let key: str = n<base.of.Board>(GARDEN).text()
+    let mission: base.Id<base.of.Mission> = n<base.of.Mission>(1)
+    w.missions.insert(key.clone(), [json.keep(data.Mission { goal: "Offline", id: mission, title: "Offline" })])
+    let _ = put_up(mut w, GARDEN, a_canvas("plan", "Plan"))
+    let _ = put_up(mut w, HOUSE, a_canvas("other", "Other"))
+    assert canvas_does(mut w, .ForMission { mission, canvas: .Some(canvas_id("other")) }) == "That canvas no longer exists."
+    assert canvas_does(mut w, .ForMission { mission, canvas: .Some(canvas_id("plan")) }) == ""
+    let list: Vec<json.Kept<data.Mission>> = w.missions.lookup(key) ?? []
+    assert list[0].value.canvas_id == .Some(canvas_id("plan")) && list[0].value.updated_at == now().seen.at
+    assert canvas_does(mut w, .Delete { board: n<base.of.Board>(GARDEN), canvas: canvas_id("plan") }) == ""
+    list = w.missions.lookup(key) ?? []
+    assert list[0].value.canvas_id.is_none() && w.boards[0].value.canvases.is_empty()
+}
+
+test "a page elsewhere is linked once, and takes a new title" {
+    let w: data.Workspace = world()
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let steps: Vec<(str, Option<str>, str)> = [
+        ("c1", .None, "c1 Canvas"), ("c1", .Some(" Tracker "), "c1 Tracker"), ("c1", .None, "c1 Tracker"), ("c2", .Some("Other"), "c1 Tracker,c2 Other")
+    ]
+    for (id, title, wanted) in steps {
+        assert canvas_does(mut w, .Link { board, canvas: canvas_id(id), title: title.clone() }) == ""
+        assert std.text.join(["${page.value.id.text} ${page.value.title}" for page in w.boards[0].value.linked_canvases], ",") == wanted
+    }
+    assert canvas_does(mut w, .Unlink { board, canvas: canvas_id("c1") }) == "" && w.boards[0].value.linked_canvases.len() == 1
+}
+
+test "a canvas's page has its record, whichever board it is on" {
+    let w: data.Workspace = world()
+    let id: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { text: "cv-1" }
+    w.boards[1].value.canvases = [json.keep(data.Canvas { id: id.clone(), title: "Plan", updated_at: NOW })]
+    let .Some(.Canvas(page)) = page_for(w, .Canvas { canvas: id.clone(), minutes: 60 }, now().seen) else { assert false; return }
+    assert page.canvas.title == "Plan" && page.html.is_empty()
+    w.boards[1].value.canvases = []
+    assert page_for(w, .Canvas { canvas: id, minutes: 60 }, now().seen).is_none()
+}
+
+/// The handoffs that are noted: the captain's, the minion's and the mission mate's.
+priv fn handoffs(w: data.Workspace) -> [Option<data.HandoffDigest>; 3] {
+    let board: data.Board = w.boards[0].value.clone()
+    let out: [Option<data.HandoffDigest>; 3] = [.None, .None, .None]
+    if board.handoff_digest is .Some(one) { out[0] = .Some(one.value.clone()) }
+    if board.minion_handoff_digest is .Some(one) { out[1] = .Some(one.value.clone()) }
+    if mission_of(w, board.id, n<base.of.Mission>(1)) is .Some(mission) { if mission.handoff_digest is .Some(one) { out[2] = .Some(one.value.clone()) } }
+    out
+}
+
+test "a page by a board's own coordinator is noted as its handoff, in the name of who sits there" {
+    let (board, other, mission): (base.Id<base.of.Board>, base.Id<base.of.Board>, base.Id<base.of.Mission>) = (n<base.of.Board>(GARDEN), n<base.of.Board>(HOUSE), n<base.of.Mission>(1))
+    let page: data.CanvasCommand = .Publish { board, canvas: a_canvas("plan", "Plan"), html: "<p>Session: somebody-else</p>" }
+    // Who publishes, and whose handoff it is.
+    let cases: Vec<(data.Caller, Option<u64>, str)> = [
+        (.Captain { board }, .Some(0), "captain"), (.Minion { board }, .Some(1), "minion"), (.MissionMate { board, mission }, .Some(2), "mate"), (.User, .None, "")
+        (.Agent, .None, ""), (.Captain { board: other }, .None, ""), (.MissionMate { board, mission: n<base.of.Mission>(9) }, .None, "")
+    ]
+    for (by, whose, writer) in cases {
+        let w: data.Workspace = staffed(true, true)
+        let _ = run(mut w, .Canvas(page.clone()), by)
+        let got: [Option<data.HandoffDigest>; 3] = handoffs(w)
+        for i in 0..3u64 {
+            assert got[i] == (if whose == .Some(i) { .Some(data.HandoffDigest { path_or_canvas: "canvas:plan", session_id: text_of(writer), written_at: now().seen.at }) } else { .None })
+        }
+    }
+    // Nobody sits there, or the mate has left.
+    let w: data.Workspace = staffed(false, false)
+    assert run(mut w, .Canvas(page.clone()), .Captain { board }) == "" && handoffs(w)[0].is_none()
+    let list: Vec<json.Kept<data.Mission>> = w.missions.lookup(board.text()) ?? []
+    list[0].value.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: text_of("mate") }))
+    w.missions.insert(board.text(), list)
+    let _ = run(mut w, .Canvas(page), .MissionMate { board, mission })
+    assert handoffs(w)[2].is_none()
+}
+
+test "a sketch doesn't take the place of a handoff the same session left a moment ago, but a whole one does" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let whole: str = "<h3>Goal</h3><p>Ship</p><h3>Current state</h3><p>Stage 2</p><h3>Open items</h3><p>PR</p><h3>Next action</h3><p>Merge</p><h3>Blockers</h3><p>None</p>"
+    // Whose the last one is, how many milliseconds ago it was left, what is published, and whether that is noted.
+    let cases: Vec<(str, i64, str, bool)> = [
+        ("SEAT", 7_200_000, "<p>Sketch</p>", false), ("SEAT", 7_200_001, "<p>Sketch</p>", true), ("SEAT", 0, whole, true), ("older", 0, "<p>Sketch</p>", true)
+    ]
+    let seats: Vec<(data.Caller, str)> = [(.Captain { board }, "captain"), (.Minion { board }, "minion"), (.MissionMate { board, mission: n<base.of.Mission>(1) }, "mate")]
+    for i in 0..seats.len() {
+        for (writer, ago, html, is_noted) in cases {
+            let w: data.Workspace = staffed(true, true)
+            let last: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "/f.md", session_id: text_of(if writer == "SEAT" { seats[i].1 } else { writer }), written_at: base.Moment { ms: now().seen.at.ms - ago } }
+            let kept: json.Kept<data.HandoffDigest> = json.keep(last)
+            kept.extras.push(json.Extra { key: "later", raw: "1" })
+            w.boards[0].value.handoff_digest = .Some(kept.clone())
+            w.boards[0].value.minion_handoff_digest = .Some(kept.clone())
+            let list: Vec<json.Kept<data.Mission>> = w.missions.lookup(board.text()) ?? []
+            list[0].value.handoff_digest = .Some(kept)
+            w.missions.insert(board.text(), list)
+            assert run(mut w, .Canvas(.Publish { board, canvas: a_canvas("plan", "Plan"), html: html.clone() }), seats[i].0) == ""
+            let got: [Option<data.HandoffDigest>; 3] = handoffs(w)
+            for k in 0..3u64 { if got[k] is .Some(one) { assert (one.path_or_canvas == "canvas:plan") == (is_noted && k == i) } else { assert false } }
+        }
+    }
+}
+
+test "a picture goes where its caller works" {
+    let w: data.Workspace = world()
+    w.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-1" }, project_title: "Garden", workspace_root: "/work/garden" }))
+    assert put_up(mut w, GARDEN, a_canvas("plan", "Plan")) == ""
+    let (garden, agent): (base.Id<base.of.Board>, data.Agent) = (n<base.of.Board>(GARDEN), an_agent("t", .Running))
+    let mine: data.Caller = .CardAgent { board: garden, card: n<base.of.Card>(1) }
+    let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+    let cases: [(data.Caller, str, Option<data.WorktreeKind>, str); 11] = [
+        // The repo itself, or what it is in, is no worktree.
+        (mine, "/trees/7", .None, "/work/garden /trees/7 /tmp"), (mine, "/work/garden", .None, "/work/garden /tmp"), (mine, "/work", .None, "/work/garden /tmp"), (.Captain { board: garden }, "/trees/7", .None, "/work/garden /tmp")
+        (.Minion { board: n<base.of.Board>(HOUSE) }, "/trees/7", .None, "/tmp"), (.MissionMate { board: garden, mission: n<base.of.Mission>(1) }, "/trees/7", .None, "/work/garden /tmp"), (.Agent, "/trees/7", .None, ""), (.Clawban, "/trees/7", .None, ""), (.User, "/trees/7", .None, "")
+        // What Rex says is no worktree is none.
+        (mine, "/trees/7", .Some(.Git), "/work/garden /trees/7 /tmp"), (mine, "/trees/7", .Some(.None), "/work/garden /tmp")
+    ]
+    for (by, tree, kind, places) in cases {
+        let who: data.Agent = data.Agent { worktree_path: .Some(tree.clone()), ..agent.clone() }
+        if kind is .Some(worktree_kind) {
+            who.rex = .Some(json.keep(data.RexPane { agent_id: base.TextId<base.of.Agent> { text: "a" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude, session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind }))
+        }
+        w.cards[i].value.agent = .Some(json.keep(who))
+        // Whatever it asks for, the rules fill the places in.
+        let ask: data.Command = .Canvas(.Draw { board: garden, canvas: canvas_id("plan"), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None, into: ["/"] })
+        let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, ask, by, now())? }
+        assert came.next.len() == 1 && came.next[0] is .Canvas(.Draw { into, .. }) && std.text.join(into, " ") == places
+    }
+}

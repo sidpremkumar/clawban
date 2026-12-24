@@ -1,0 +1,213 @@
+/// A form that answers one question: options to pick from, and a field for other words. The screen holds what is typed, and says when
+/// the number keys are for this form.
+namespace kit
+
+/// An option. `text` goes out as it is; the rest is what is shown of it.
+@derive(Eq) pub struct Choice { pub text: str, pub title: str, pub detail: str = "", pub recommended: bool = false
+    /// Which of several questions it is for, from 0.
+    pub of: u64 = 0
+}
+
+/// One of several questions that are answered together.
+@derive(Eq) pub struct Part { pub text: str, pub many: bool = false }
+
+/// A choice of one of several questions, whose number stands before it: "2. Yes".
+pub fn choice_in(label: str, detail: str) -> Choice {
+    let out = Choice { text: label.clone(), title: label.clone(), detail: detail.clone() }
+    let .Ok(cut) = (try label.split_once(". ")) else { return out }
+    let number: Option<u64> = try std.text.parse_u64(cut.before)
+    if number is .Some(n) && n > 0 { out.of = n - 1; out.title = cut.after.clone() }
+    out
+}
+
+/// A longer option is split into what it says first and the rest.
+priv const WHOLE: u64 = 56
+
+/// Takes "(Recommended)" off the end, and splits a long option after its first words.
+pub fn choice_of(raw: str) -> Choice {
+    let out = Choice { text: raw.clone(), title: raw.trim().clone() }
+    let bare = out.title[..out.title.len() - (if out.title.ends_with(".") { 1u64 } else { 0 })].clone()
+    for mark in ["(recommended)", "[recommended]"] {
+        if out.recommended || !std.text.ascii_lower_str(bare).ends_with(mark) { continue }
+        out.recommended = true
+        out.title = bare[0..bare.len() - mark.len()].trim().clone()
+    }
+    if std.text.char_count(out.title) <= WHOLE { return out }
+    for between in [" — ", " – ", ": "] {
+        let at: u64 = out.title.find(between) ?? { continue }
+        let (head, rest) = (out.title[..at].trim().clone(), out.title[at + between.len()..].trim().clone())
+        if rest != "" && std.text.char_count(head) >= 6 && std.text.char_count(head) <= 68 { return Choice { title: head, detail: rest, ..out } }
+    }
+    out
+}
+
+pub struct FormLook {
+    pub choices: Vec<Choice> = [], pub hint: str = "Or reply in your own words…", pub disabled: bool = false
+    /// The number keys are for this form now, which its numbers show.
+    pub lit: bool = false
+    /// An answer is on its way, and why the last one wasn't taken.
+    pub busy: bool = false, pub trouble: str = ""
+    /// Without it there are only the options, as for an approval: no field, and no Send.
+    pub own: bool = true
+    /// Several options may be `picked`, and only Send sends. The screen marks one at each `Pick`, and puts them and the words together.
+    pub many: bool = false, pub picked: Vec<u64> = []
+    /// Several questions, each with its choices and a field, and `rest` is what is typed for those after the first. Only Send sends, once each has
+    /// an answer.
+    pub parts: Vec<Part> = [], pub rest: Vec<ui.TextField> = []
+    /// What is typed shows as stars, and goes out with its spaces.
+    pub secret: bool = false
+    /// The room there is. Where it is little, "Recommended" goes under the option's words and Send under the field.
+    pub room: f32 = 0.0
+}
+
+/// The least room for the words of an option, and for what is typed.
+priv const WORDS: f32 = 150.0
+/// How high a line of text is, for each point of its size.
+priv const LINE: f32 = 1.19
+
+/// Return in the field comes as `Send`, so `Words` never has a `Submit`. Escape and leaving the field come as `Words`.
+/// `of` is the question whose field it is.
+pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn, of: u64 = 0 }, Send }
+
+/// The field of the form with that id, to give it the focus, and with several questions the one for question `of`.
+pub fn form_field(form: ui.Id, of: u64 = 0) -> ui.Id { form.child(if of == 0 { "own" } else { "own-$of" }).child("words").child("field").child("text") }
+
+/// Whether that view is in the window as it was laid out last. One that is scrolled away and still has the keyboard is.
+pub fn is_there<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> bool { w.slab.v.decl.find(at).is_some() }
+
+/// Which option a key is for, from 0. One with a modifier is for none, and those after the fourth have no key. It can't see that a key
+/// is held: the screen has to take it once, or it would answer the next question as well.
+pub fn digit(key: ui.KeyIn, mods: ui.Mods) -> Option<u64> {
+    let n: u32 = if key is .Char { ch } { ch } else { 0 }
+    if !(mods.cmd || mods.ctrl || mods.opt || mods.shift) && n > 48 && n <= 52 { .Some((n - 49).to_u64()) } else { .None }
+}
+
+/// The one answer that goes out: an option as it was written, or the user's own words. None while nothing can be sent, and with `many`.
+pub fn FormLook.answer(f: FormLook, what: FormIn, words: str) -> Option<str> {
+    if f.disabled || f.busy || f.many { return .None }
+    match what {
+        .Pick { ix } => if ix < f.choices.len() { .Some(f.choices[ix].text.clone()) } else { .None }
+        .Send => if !f.own || words.trim() == "" { .None } else { .Some(if f.secret { words.clone() } else { words.trim().clone() }) }
+        .Words { .. } => .None
+    }
+}
+
+/// What the user has put into a form and not sent: words, and the options marked where there may be several.
+pub struct FormDraft { pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [], pub rest: Vec<ui.TextField> = [] }
+
+/// Something was typed for question `of`. Where one answer is asked for, it takes the place of what was picked.
+pub fn FormDraft.types(mut d: FormDraft, f: FormLook, of: u64, change: ui.FieldChange) {
+    if of == 0 { let _ = d.words.apply_change(change) } else if of < f.parts.len() {
+        for _ in d.rest.len()..of { d.rest.push(ui.TextField {}) }
+        let _ = d.rest[of - 1].apply_change(change)
+    }
+    if of < f.parts.len() && !f.parts[of].many && typed_for(d.words, d.rest, of) != "" { d.marks = f.others(d.marks, of) }
+}
+
+/// The user's own words for each question, "" where there are none.
+pub fn FormDraft.each(d: FormDraft, f: FormLook) -> Vec<str> { [typed_for(d.words, d.rest, i) for i in 0..f.parts.len()] }
+
+/// What is typed in each field, as it is, and in those after the first alone, for whoever keeps it. `takes` has it again.
+pub fn FormDraft.further(d: FormDraft) -> Vec<str> { [one.value.clone() for one in d.rest] }
+pub fn FormDraft.fields(d: FormDraft) -> Vec<str> {
+    let all = [d.words.value.clone()]
+    all.append_move(d.further())
+    all
+}
+pub fn FormDraft.takes(mut d: FormDraft, words: str, rest: Vec<str>) {
+    d.words.set(words)
+    d.rest = [ui.TextField {} for _ in rest]
+    for i in 0..rest.len() { d.rest[i].set(rest[i]) }
+}
+pub fn FormDraft.is_blank(d: FormDraft) -> bool { d.words.value.trim() == "" && !d.rest.any({ one => one.value.trim() != "" }) }
+
+priv fn typed_for(words: ui.TextField, rest: Vec<ui.TextField>, of: u64) -> str {
+    if of == 0 { words.value.trim().clone() } else if of <= rest.len() { rest[of - 1].value.trim().clone() } else { "" }
+}
+
+/// Those of `marks` that are for another question.
+priv fn FormLook.others(f: FormLook, marks: Vec<u64>, of: u64) -> Vec<u64> { [m for m in marks if m < f.choices.len() && f.choices[m].of != of] }
+
+/// Whether each question has an answer.
+priv fn FormLook.is_full(f: FormLook, marks: Vec<u64>, words: ui.TextField, rest: Vec<ui.TextField>) -> bool {
+    for of in 0..f.parts.len() { if typed_for(words, rest, of) == "" && !marks.any({ m => m < f.choices.len() && f.choices[m].of == of }) { return false } }
+    true
+}
+
+/// A press on a choice of one of several questions: where one answer is asked for, it takes the place of the others and of what was typed.
+priv fn FormDraft.picks(mut d: FormDraft, f: FormLook, ix: u64) {
+    let of = f.choices[ix].of
+    if of < f.parts.len() && !f.parts[of].many {
+        d.marks = f.others(d.marks, of)
+        if of == 0 { d.words = ui.TextField {} } else if of <= d.rest.len() { d.rest[of - 1] = ui.TextField {} }
+    }
+    if d.marks.contains(ix) { d.marks.retain({ m => m != ix }) } else { d.marks.push(ix) }
+}
+
+/// A press on an option, or Send: the options that go out as they were written, and own words, which are in `each` where there are several
+/// questions. None when it only marked one, or nothing can be sent.
+pub fn FormDraft.sends(mut d: FormDraft, f: FormLook, what: FormIn) -> Option<(Vec<str>, Option<str>)> {
+    if !f.many && f.parts.is_empty() {
+        let said: str = f.answer(what, d.words.value) ?? { return .None }
+        return .Some(if what is .Pick { .. } { ([said], .None) } else { ([], .Some(said)) })
+    }
+    if f.disabled || f.busy || what is .Words { .. } { return .None }
+    if what is .Pick { ix } {
+        if ix < f.choices.len() { d.picks(f, ix) }
+        return .None
+    }
+    let picked: Vec<str> = [f.choices[ix].text.clone() for ix in 0..f.choices.len() if d.marks.contains(ix)]
+    if !f.parts.is_empty() { return if f.is_full(d.marks, d.words, d.rest) { .Some((picked, .None)) } else { .None } }
+    let words: str = d.words.value.trim().clone()
+    if picked.is_empty() && words == "" { .None } else { .Some((picked, if words == "" { .None } else { .Some(words) })) }
+}
+
+priv fn own_words<Msg: std.Clone>(mut v: ui.View<Msg>, label: str, words: ui.TextField, look: FieldLook, of: u64, t: Theme, send: |move FormIn| -> Msg from {}) {
+    v.col("words", ui.Box {}) { mut v => field(mut v, "field", label, words, look, t, { move what => send(if what is .Submit { .Send } else { .Words { what: move what, of } }) }) }
+}
+/// `label` names the field for a screen reader.
+pub fn form<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, label: str, words: ui.TextField, f: FormLook, t: Theme, send: |move FormIn| -> Msg from {}) {
+    let off = f.disabled || f.busy
+    v.col(key, ui.Box { gap: 6.0 }) { mut v =>
+        for of in 0..std.num.max(f.parts.len(), 1) {
+            if of < f.parts.len() { v.text_box("part-$of", "${of + 1}. ${f.parts[of].text}${if f.parts[of].many { " Pick one or more." } else { "" }}", .Fill, .Hug, t.strong(mut v, .Body, .Text)) }
+            for i in 0..f.choices.len() { if f.parts.is_empty() || f.choices[i].of == of { option(mut v, i, f.choices[i], f.lit && !off && i < 4, off, if f.many || !f.parts.is_empty() { .Some(f.picked.contains(i)) } else { .None }, f.room, t, send(.Pick { ix: i })) } }
+            if of < f.parts.len() {
+                let own = if of == 0 { words.clone() } else if of <= f.rest.len() { f.rest[of - 1].clone() } else { ui.TextField {} }
+                let hint = if f.choices.any({ c => c.of == of }) { f.hint.clone() } else { "Your answer…" }
+                v.col(if of == 0 { "own" } else { "own-$of" }, ui.Box {}) { mut v => own_words(mut v, "$label to question ${of + 1}", own, FieldLook { hint, disabled: f.disabled, all_keys: true }, of, t, send) }
+            }
+        }
+        if !f.parts.is_empty() { button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || !f.is_full(f.picked, words, f.rest), tip: "Answer every question first" }, t, send(.Send)) } else if f.own {
+            let under = f.room > 0.0 && f.room - button_width(mut v, "Send", t) - 6.0 < t.scaled(WORDS)
+            let own = if under { v.open_col("own", ui.Box { gap: 6.0 }) } else { v.open_row("own", ui.Box { align: .Center, gap: 6.0 }) }
+            own_words(mut v, label, words, FieldLook { hint: f.hint.clone(), disabled: f.disabled, secret: f.secret, all_keys: true }, 0, t, send)
+            button(mut v, "send", "Send", ButtonLook { kind: .Primary, busy: f.busy, disabled: f.disabled || (words.value.trim() == "" && f.picked.len() == 0) }, t, send(.Send))
+            v.end(move own)
+        }
+        if f.trouble != "" { v.text_box("trouble", f.trouble, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) }
+    }
+}
+
+priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, c: Choice, lit: bool, off: bool, on: Option<bool>, room: f32, t: Theme, move msg: Msg) {
+    v.stack("option-$at", ui.Box { min_h: t.touch(), style: v.style(ui.Style { opacity: if off { 0.45 } else { 1.0 } }) }) { mut v =>
+        let label = "${c.title}${if c.detail == "" { "" } else { ", ${c.detail}" }}${if c.recommended { ", recommended" } else { "" }}"
+        let over = t.color(.SelectionFill)
+        let look = ui.Style { bg: .Some(if on == .Some(true) { over } else { t.color(.Card) }), hover_bg: .Some(over), pressed_bg: .Some(over), border_w: 1.0, border: .Some(t.color(if on == .Some(true) { .SelectionBorder } else { .HairlineStrong })), hover_border: .Some(t.color(.SelectionBorder)), radius: RADIUS_LG, focus_for: v.scope_id().child("press"), ..unseen() }
+        v.button_box("press", label, .Fill, .Fill, v.style(look), move msg)
+        v.describe((if off { ui.DISABLED } else { 0u8 }) | (if on is .Some(_) { ui.SELECTABLE } else { 0u8 }) | (if on == .Some(true) { ui.SELECTED } else { 0u8 }), "")
+        // One line stands in the middle of a row that is as high as a finger needs.
+        let above = std.num.max(8.0, (t.touch() - t.font(.Body).effective_pt() * LINE) / 2.0)
+        v.row("face", ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, above) }) { mut v =>
+            v.decorative()
+            let beside = room <= 0.0 || room - badge_width(mut v, "Recommended", t, .Chip) - badge_width(mut v, "1", t, .Mono) - 36.0 >= t.scaled(WORDS)
+            badge(mut v, "number", "${at + 1}", BadgeLook { as_: .Mono, tint: if lit { .Some(t.shade(.Accent)) } else { .None } }, t)
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                v.text_box("title", c.title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+                if c.detail != "" { v.text_box("detail", c.detail, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+                if c.recommended && !beside { badge(mut v, "recommended", "Recommended", BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
+            }
+            if c.recommended && beside { badge(mut v, "recommended", "Recommended", BadgeLook { tint: .Some(t.shade(.Green)) }, t) }
+        }
+    }
+}

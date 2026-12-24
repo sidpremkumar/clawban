@@ -1,0 +1,100 @@
+/// The chat of `blood/chat` in the viewer: what it asks for, and a made-up agent that answers what is sent.
+namespace scenes
+
+/// Where the layout has the chat.
+pub fn chat_id() -> ui.Id { ui.key("window").child("talk") }
+
+/// The 2,000 messages, as scripts/measure/rust-two-screens draws them: as wide as the window, with the same line over the box.
+fn measured_chat(move lines: Lines, works: bool) -> chat.Screen {
+    let c = chat.Talk.new("captain", "Captain", "The captain", lines.items())
+    c.note = kit.counted(c.len(), "message")
+    c.running = works
+    let s = chat.Screen.new([move c], chat_id())
+    s.readable = 0.0
+    s
+}
+
+fn made_up_chat(works: bool) -> chat.Screen {
+    let talks: Vec<chat.Talk> = [samples.harbour(), samples.asking(), samples.store()]
+    talks[0].note = kit.counted(talks[0].len(), "message")
+    talks[0].running = works
+    let s = chat.Screen.new(move talks, chat_id())
+    s.take_names(samples.harbour_names(), 0)
+    s.set_index(samples.store_links())
+    s
+}
+
+/// What the chat hears of picture `id`. Without an image it stays a frame with its name.
+fn Scenes.pictured(s: Scenes, id: u64, image: Option<ui.ImageId>, w: f32, h: f32, ms: u64) -> Option<Msg> {
+    let at = s.pictures.view_of().find_index({ p => p.0 == id })?
+    .Some(.Chat { it: .Picture { path: s.pictures[at].1.clone(), image, w, h, ms } })
+}
+
+/// The agent has read what it was sent, or won't any more.
+fn Scenes.done_with_pictures(mut s: Scenes) {
+    let sent = std.mem.replace(mut s.sent, [])
+    if s.chat.len() > 0 { s.chat[0].received(sent) }
+}
+
+priv fn Scenes.begin_answer(mut s: Scenes, key: str) {
+    let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { return }
+    if s.answer is .Some(_) { return }
+    s.turns += 1
+    s.answer = .Some(samples.answered(mut s.chat[0], at, s.turns))
+    s.starts = true
+}
+
+/// Does what the chat asks for. True when it is drawn differently for it.
+fn Scenes.heed(mut s: Scenes) -> bool {
+    if s.chat.len() == 0 { return false }
+    let again = false
+    for out in move s.chat[0].take() {
+        match move out {
+            // Nothing is copied here.
+            .CopyFile { id, path } => { let _ = s.chat[0].copied(id, .Ok("/attachments/0123456789abcdef0123456789abcdef/${kit.text.file_name(path)}")) }
+            .LeaveFile { .. } | .PickFiles { .. } | .Voice { .. } => ()
+            .Queue { chat: key, item, .. } => s.chat[0].queue_went(key, item, .Did)
+            .Send { chat: key, pictures, .. } => {
+                s.sent.append_move(move pictures)
+                s.begin_answer(key)
+            }
+            .Answer { chat: key, .. } => s.begin_answer(key)
+            // No scene has a setting.
+            .Set { .. } => ()
+            .Stop { .. } => if std.mem.replace(mut s.answer, .None) is .Some(a) {
+                a.stop(mut s.chat[0])
+                s.done_with_pictures()
+            }
+            // No made-up message drew anything.
+            .Drew { .. } | .Pressed { .. } => ()
+            // Every made-up chat is there.
+            .Again { .. } => ()
+            .Older { chat: key } => {
+                let .Some(at) = s.chat[0].talks.view_of().find_index({ c => c.key == key }) else { continue }
+                s.pages += 1
+                s.chat[0].talks[at].older(samples.earlier(s.pages), s.pages < 3)
+                again = true
+            }
+            .Open { url } => s.chat[0].talks[0].note = "Opened $url"
+            // Until the shell can look at the file itself (card 2c), none is opened.
+            .File { path } => s.chat[0].talks[0].note = "Not opened: $path"
+            .Copy { text } => s.asks.push(.Copy { text: move text })
+            .Say { text, urgent } => s.asks.push(.Say { text: move text, urgent })
+            .Box { slot, order } => s.asks.push(.Box { win: .Main, slot, order: move order })
+            .Menu { x, y, selected, link, seq } => {
+                let open: Option<Msg> = if link is .Some(url) { .Some(.Chat { it: .Open { url: url.clone() } }) } else { .None }
+                let copy: Option<Msg> = if link is .Some(url) { .Some(.Chat { it: .CopyLink { url: url.clone() } }) } else { .None }
+                s.asks.push(.Menu { win: .Main, x, y, menu: shell.text_menu<Msg>(selected, .Chat { it: .CopySelected }, .Chat { it: .CopyMessage { seq } }, move open, move copy) })
+            }
+            .Picture { path } => {
+                s.asked += 1
+                s.pictures.push((s.asked, path.clone()))
+                s.asks.push(.Picture { win: .Main, id: s.asked, path: move path, most_w: chat.MOST_W, most_h: chat.MOST_H })
+            }
+            .DropPicture { path } => if s.pictures.view_of().find_index({ p => p.1 == path }) is .Some(at) {
+                if s.pictures.try_remove(at) is .Some((id, _)) { s.asks.push(.DropPicture { win: .Main, id }) }
+            }
+        }
+    }
+    again
+}

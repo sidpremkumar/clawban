@@ -1,0 +1,43 @@
+/// The note on a saved file, with a disk that says what is done to it.
+namespace files
+
+/// What was done, in its order, and the note there is. It takes none when `takes` is false.
+priv layer Tells(did: Shared<std.sync.Mutex<Vec<str>>>, note: Shared<std.sync.Mutex<Vec<u8>>>, takes: bool): Notes {
+    fn hash(bytes: [u8]) -> Vec<u8> { [bytes.len().to_u8()] }
+    fn put(_fd: std.os.Fd, hash: [u8]) -> bool {
+        Shared.with_mutex(did) { mut d => d.push("note") }
+        if takes { Shared.with_mutex(note) { mut n => n = hash.to_vec() } }
+        takes
+    }
+    fn read(_fd: std.os.Fd) -> Vec<u8> { Shared.with_mutex(note) { mut n => n.clone() } }
+    fn is_here(_path: str) -> bool { true }
+}
+priv layer Watched(did: Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { Shared.with_mutex(did) { mut d => d.push("write") }; std.sys.Fs.write_all(fd, bytes)? }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } { Shared.with_mutex(did) { mut d => d.push(if how is .Stable { "sync" } else { "ordered" }) }; std.sys.Fs.sync(fd, how)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { Shared.with_mutex(did) { mut d => d.push("rename") }; std.sys.Fs.rename(from, to)? }
+    ..
+}
+
+test "a note is on the new file before the drive has it and before it takes its place, and a save without one is as it was" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("noted")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = Folder.open(dir.path())?
+        for takes in [true, false] {
+            let did: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+            defer Shared.release_mutex<Vec<str>>(move did)
+            let note: Shared<std.sync.Mutex<Vec<u8>>> = Shared.new_mutex<Vec<u8>>([])
+            defer Shared.release_mutex<Vec<u8>>(move note)
+            provide { Watched(did), Tells(did, note, takes) } {
+                folder.save_noted("a.json", "four")?
+                assert Shared.with_mutex(did) { mut d => std.mem.replace(mut d, []) } == ["write", "note", "sync", "rename"]
+                // A disk that takes no note keeps the content all the same.
+                assert folder.load("a.json", 100)? == .Some(std.bytes.of_str("four"))
+                assert folder.has_note("a.json", [4]) == takes && !folder.has_note("a.json", [5]) && !folder.has_note("b.json", [4])
+                folder.save("a.json", "three")?
+                assert Shared.with_mutex(did) { mut d => d.clone() } == ["write", "sync", "rename"]
+            }
+        }
+    }
+}

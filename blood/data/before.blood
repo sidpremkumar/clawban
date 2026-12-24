@@ -1,0 +1,110 @@
+/// What was there when this Clawban first had a data folder that an older one wrote. None of it goes out by itself, neither at that start
+/// nor at a later one: it waits until the user acts on it. The older Clawban keeps the record without knowing it.
+namespace data
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Before {
+    /// What happened up to then is old, for good.
+    pub since: base.Moment
+    /// Cards whose agent nobody looked at since, and by [[pull_key]] the pull requests nobody read. The first time is taken in without a
+    /// word, as nobody can tell when what it shows happened.
+    @std.Json(omit_empty: true) pub cards: Vec<base.Id<base.of.Card>> = []
+    @std.Json(omit_empty: true) pub pulls: Vec<str> = []
+    /// Missions under way that wait for the user to go on with them.
+    @std.Json(omit_empty: true) pub missions: Vec<base.Id<base.of.Mission>> = []
+    /// Threads of captains, minions and mission mates that the user hasn't written to since. Clawban neither names nor restarts nor settles one.
+    @std.Json(omit_empty: true) pub seats: Vec<base.TextId<base.of.Thread>> = []
+    /// Cards that had changes which Linear hasn't. They wait for the user to send them, or to change the card.
+    @std.Json(omit_empty: true) pub unsent: Vec<base.Id<base.of.Card>> = []
+    /// The same for missions, whose milestones Linear hasn't.
+    pub is_sent_to_linear: bool = false
+    /// The user doesn't want to read of it any more. That starts nothing.
+    pub is_closed: bool = false
+}
+
+/// What of it still waits, and where the copy of the files is as the older Clawban left them.
+@derive(std.Json, Eq) pub struct BeforePage { pub copy: Option<OlderCopy> = .None, pub rows: Vec<BeforeRow> = [], pub is_closed: bool = false }
+/// Keys and sign-ins aren't in it. Only the user deletes it.
+@derive(std.Json, Eq) pub struct OlderCopy { pub path: str, pub bytes: u64, pub at: base.Moment }
+@derive(std.Json, Eq) pub enum BeforeRow {
+    /// A message that was never sent. `to` says to whom.
+    Letter { id: str, to: str, text: str, since: base.Moment }
+    Mission { mission: base.Id<base.of.Mission>, title: str, board: str }
+    /// So many cards and missions have changes that Linear hasn't.
+    Linear { cards: u32, missions: u32 }
+}
+
+@derive(std.Json, Eq) pub enum BeforeAct { Go(base.Id<base.of.Mission>), Send(str), Drop(str), ToLinear, Close }
+
+/// Whether that was before this Clawban had the folder.
+pub fn Workspace.is_old(w: Workspace, at: base.Moment) -> bool { if w.before is .Some(b) { at.ms <= b.value.since.ms } else { false } }
+
+/// Whether what the card has stays here, for the user had it in the older Clawban and Linear never got it.
+pub fn Workspace.keeps_unsent(w: Workspace, card: base.Id<base.of.Card>) -> bool { if w.before is .Some(b) { b.value.unsent.contains(card) } else { false } }
+/// The same of a mission that changed last at that time.
+pub fn Workspace.keeps_milestone(w: Workspace, changed: base.Moment) -> bool { w.is_old(changed) && w.before is .Some(b) && !b.value.is_sent_to_linear }
+
+/// When that card changed last, and its mission, which changes without that.
+priv fn changed_at(cards: [json.Kept<Card>], id: base.Id<base.of.Card>) -> Option<(base.Moment, Option<base.Id<base.of.Mission>>)> {
+    let at: u64 = cards.find_index({ card => card.value.id == id }) ?? { return .None }
+    .Some((cards[at].value.updated_at, cards[at].value.mission_id))
+}
+
+/// The user changed cards since they were as in `was`, so theirs goes to Linear.
+pub fn Workspace.let_go(mut w: Workspace, was: [json.Kept<Card>]) {
+    if w.before.clone() is .Some(b) {
+        for id in b.value.unsent.clone() {
+            if changed_at(was, id) != changed_at(w.cards, id) { b.value.unsent.retain({ one => one != id }) }
+        }
+        w.before = .Some(b)
+    }
+}
+
+pub fn Workspace.holds_card(w: Workspace, card: base.Id<base.of.Card>) -> bool { if w.before is .Some(b) { b.value.cards.contains(card) } else { false } }
+pub fn Workspace.holds_mission(w: Workspace, mission: base.Id<base.of.Mission>) -> bool { if w.before is .Some(b) { b.value.missions.contains(mission) } else { false } }
+pub fn Workspace.holds_seat(w: Workspace, thread: base.TextId<base.of.Thread>) -> bool { if w.before is .Some(b) { b.value.seats.any({ one => same_thread(one, thread) }) } else { false } }
+
+/// The first look at a card's agent, or the first read of a pull request: whether it was one of those.
+pub fn Workspace.first_look(mut w: Workspace, card: base.Id<base.of.Card>) -> bool {
+    if !w.holds_card(card) { return false }
+    if w.before.clone() is .Some(b) { b.value.cards.retain({ one => one != card }); w.before = .Some(b) }
+    true
+}
+/// A pull request that a look found late: its first read is taken in without a word.
+pub fn Workspace.hold_pull(mut w: Workspace, url: str) {
+    if w.before.clone() is .Some(b) && !b.value.pulls.contains(pull_key(url)) { b.value.pulls.push(pull_key(url)); w.before = .Some(b) }
+}
+pub fn Workspace.first_read(mut w: Workspace, url: str) -> bool {
+    let key: str = pull_key(url)
+    if !(w.before is .Some(b) && b.value.pulls.contains(key)) { return false }
+    if w.before.clone() is .Some(b) { b.value.pulls.retain({ one => one != key }); w.before = .Some(b) }
+    true
+}
+
+/// The user did something about the mission, so it goes on, with its mate.
+pub fn Workspace.go_on(mut w: Workspace, mission: base.Id<base.of.Mission>) {
+    for all in w.missions.values() {
+        for m in all { if m.value.id == mission && m.value.mate is .Some(mate) { w.wrote_to(mate.value.thread_id) } }
+    }
+    if w.before.clone() is .Some(b) { b.value.missions.retain({ one => one != mission }); w.before = .Some(b) }
+}
+pub fn Workspace.wrote_to(mut w: Workspace, thread: base.TextId<base.of.Thread>) {
+    if w.before.clone() is .Some(b) { b.value.seats.retain({ one => !same_thread(one, thread) }); w.before = .Some(b) }
+}
+
+/// Whether Linear lacks something of the card, or of where its mission puts it.
+pub fn Workspace.is_owed_to_linear(w: Workspace, card: Card) -> bool { card.is_unsent() || w.has_other_milestone(card) }
+
+/// Whether its issue isn't in the milestone of its mission, or still in that of one it left.
+pub fn Workspace.has_other_milestone(w: Workspace, card: Card) -> bool {
+    let .Some(link) = card.linear else { return false }
+    for m in w.missions.lookup(card.board_id.text()) ?? [] {
+        let .Some(to) = m.value.linear else { continue }
+        let is_in: bool = card.mission_id == .Some(m.value.id)
+        let is_there: bool = if link.value.milestone_id is .Some(milestone) { milestone.text == to.value.milestone_id.text } else { false }
+        if m.value.is_synced() && is_in != is_there { return true }
+    }
+    false
+}
+
+/// Whether it has something that Linear hasn't.
+pub fn Card.is_unsent(card: Card) -> bool { card.dirty || card.pending_archive || card.rehome.is_some() }

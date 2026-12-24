@@ -1,0 +1,296 @@
+/// Draws the plan the user is asked to approve: what its reviewer made of it, its stages in waves, how far the planner looked, and the
+/// criteria it is held to. Approving makes one card for each stage.
+namespace screens.missions
+
+fn draw_plan(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) {
+    let m: view data.Mission = row.mission
+    let id = m.id
+    let waits = offers(row, .ApproveAnyway)
+    let revision = m.plan_revision ?? 1
+    boxed(mut v, "approve", "Approve the plan of ${m.title}", .None, t) { mut v =>
+        let (rev, asks) = (if m.plan_revision is .Some(n) { "rev $n" } else { "" }, "Approve the plan?")
+        let (is, tone): (str, kit.Tone) = if row.verdict is .Some(verdict) { (verdict.label(), verdict_tone(verdict)) } else if m.review_requested_at is .Some(_) { ("Review running…", .Amber) }
+            else if waits { ("Awaiting review", .Amber) } else { ("Not reviewed", .TextFaint) }
+        let widths = [v.measure_text(asks, t.font(.Title)) + v.measure_text(rev, t.font(.Mono)) + 6.0, kit.badge_width(mut v, is, t)]
+        kit.flow(mut v, "heading", s.inside(), 6.0, widths) { mut v, i => match i {
+            0 => v.row("asks", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.text("words", asks, t.words(mut v, .Title, .Text))
+                if rev != "" { v.text("rev", rev, t.words(mut v, .Mono, .TextFaint)) }
+            }
+            _ => if tone is .TextFaint { label(mut v, "is", is, t) } else { tag(mut v, "is", is, tone, t) }
+        } }
+        if m.plan is .Some(plan) && plan != "" {
+            let whole = s.own_at(id) is .Some(i) && s.own[i].whole
+            lines(mut v, "plan", plan, if whole { 0 } else { 3 }, .Body, t)
+            let (bench, more) = (if s.is_at_bench { Option<str>.None } else { s.canvas_of(m) }, if whole { "Less" } else { "Show all" })
+            let widths: Vec<f32> = if bench is .Some(_) { [kit.button_width(mut v, "Open Workbench", t)] } else { [] }
+            widths.push(kit.button_width(mut v, more, t))
+            kit.flow(mut v, "more", s.inside(), 10.0, widths, { mut v, i =>
+                if i == 0 && bench is .Some(title) { kit.button(mut v, "canvas", "Open Workbench", kit.ButtonLook { kind: .Bare, tip: "Open \"$title\" in Mission Workbench" }, t, .Wish(.Workbench(id))) }
+                else { kit.button(mut v, "whole", more, kit.ButtonLook { kind: .Bare }, t, .Whole { mission: id }) }
+            }, .Whole)
+        }
+        if current(row) is .Some(review) { draw_review(mut v, s, row, review, s.inside(), t) } else if waits { boxed(mut v, "pending", "Review", .Some(.Amber), t) { mut v =>
+            v.row("heading", ui.Box { gap: 6.0 }) { mut v =>
+                let runs = m.review_requested_at is .Some(_)
+                kit.symbol(mut v, "icon", if runs { "hourglass" } else { "clock" }, t.icon(.Meta), t.color(.AmberText))
+                v.text_box("words", if runs { "Waiting for the minion's 5-lens review (rev $revision)…" } else { "Minion review pending for rev $revision" }, .Fill, .Hug, t.strong(mut v, .Meta, .AmberText))
+            }
+            small(mut v, "about", "Primary Approve unlocks automatically once Product, Arch, Design, DevEx, and Security report. Use Approve anyway below if you want to skip waiting.", .TextDim, t)
+        } }
+        draw_stages(mut v, s, row, s.inside(), t)
+        draw_scoping(mut v, m, s.inside(), t)
+        draw_chain(mut v, row, s.inside(), t)
+        v.col("closing", ui.Box { gap: 4.0 }) { mut v =>
+            label(mut v, "label", "THEN CLOSING CHECKS", t)
+            small(mut v, "words", "Performance sweep · Bug sweep", .TextDim, t)
+        }
+        let assumed = m.agent_defaults.len()
+        if assumed > 0 { small(mut v, "assumed", "$assumed ${if assumed == 1 { "thing is" } else { "things are" }} still assumed, not decided. Approving accepts them.", .AmberText, t) }
+        draw_acts(mut v, s, row, waits, t)
+    }
+}
+
+/// The note and the buttons. While a newer plan than the one that stood here has come in, they wait until the user has it.
+priv fn draw_acts(mut v: ui.View<In>, s: Screen, row: data.MissionRow, waits: bool, t: kit.Theme) {
+    let m: view data.Mission = row.mission
+    let id = m.id
+    let revision = m.plan_revision ?? 1
+    let blocked = row.verdict == .Some(.Blocked)
+    if s.reading is .Some(_) && !s.has_read(m) { boxed(mut v, "newer", "A newer plan", .Some(.Amber), t) { mut v =>
+        small(mut v, "words", "The plan changed while you were reading. This is rev $revision now.", .AmberText, t)
+        v.row("line", ui.Box {}) { mut v => kit.button(mut v, "read", "Read rev $revision", kit.ButtonLook { kind: .Primary }, t, .Newest) }
+    } }
+    if s.own_at(id) is .Some(i) { kit.field(mut v, "note", "What's missing", s.own[i].note, kit.FieldLook { hint: "What's missing? (for Keep planning)" }, t, { move what => In.Note { mission: id, what: move what } }) }
+    let title = "Approve and make ${kit.counted(row.stages.len(), "card")}"
+    draw_pair(mut v, "acts", s.inside(), (title.clone(), "Keep planning"), t) { mut v, i =>
+        let tip = if blocked { "Blocked by plan review. Keep planning to resolve." } else if waits { "Waiting for the minion's 5-lens review on rev $revision." } else { "" }
+        if i == 0 { act_button(mut v, "approve", title, kit.ButtonLook { kind: .Primary, tip }, s, id, .Approve, t) }
+        else { act_button(mut v, "keep", "Keep planning", kit.ButtonLook {}, s, id, .SendBack, t) }
+    }
+    if waits { kit.flow(mut v, "skip", s.inside(), 8.0, [kit.button_width(mut v, "Approve anyway", t), t.scaled(120.0)]) { mut v, i =>
+        if i == 1 { small(mut v, "words", "Skip waiting for rev $revision review", .TextFaint, t); return }
+        let from = v.scope_id().child("anyway").child("press")
+        let busy = s.own_at(id) is .Some(i) && s.own[i].waits == .Some(.ApproveAnyway)
+        kit.button(mut v, "anyway", "Approve anyway", kit.ButtonLook { busy, disabled: !busy && !s.may(id, .ApproveAnyway) }, t, .Ask { mission: id, act: .ApproveAnyway, from })
+    } }
+    let linear = s.board is .Some(page) && page.board.linear is .Some(_)
+    small(mut v, "foot", if blocked { "The review blocked this plan. Keep planning to fix it." }
+        else if waits { "Waiting for the minion's 5-lens review to unlock Approve, or use Approve anyway to proceed now." }
+        else if linear { "The cards sync to Linear as issues. Merging stays your call." } else { "Merging stays your call." }, .TextDim, t)
+}
+
+fn draw_review(mut v: ui.View<In>, s: Screen, row: data.MissionRow, review: data.Review, room: f32, t: kit.Theme) {
+    let id = row.mission.id
+    let verdict = row.verdict ?? review.verdict
+    v.col("review", ui.Box { gap: 7.0 }) { mut v =>
+        v.describe(0, "Plan review: ${verdict.label()}")
+        let by = if review.by == .Minion { "MINION" } else { "MATE" }
+        let named = if review.plan_revision is .Some(n) { "REVIEW BY THE $by · REV $n" } else { "REVIEW BY THE $by" }
+        sum(mut v, "title", room, named, if verdict != review.verdict { "rolled up from ${review.verdict.label()}" } else { "" }, verdict_tone(verdict), t)
+        v.text_box("summary", review.summary, .Fill, .Hug, t.strong(mut v, .Meta, .Text))
+        let lenses = lenses_of(review)
+        if lenses.len() > 0 {
+            let on = s.lens(id, review)
+            let widest = 0.0f32
+            for one in lenses { widest = std.num.max(widest, v.measure_text(one.lens.label(), t.font_in(.Micro, ui.FACE_SEMIBOLD)) + t.icon(.Micro) * 1.2 + 20.0) }
+            let widths: Vec<f32> = [widest for _ in lenses]
+            kit.flow(mut v, "lenses", room, 4.0, widths) { mut v, i =>
+                let one = lenses[i]
+                let ((name, _), short, tone) = (lens_words(one.lens), one.lens.label(), verdict_tone(one.verdict))
+                let is_on = on == .Some(one.lens)
+                let fill = t.laid(t.shade(tone), if is_on { 0.20 } else { 0.10 })
+                let look = ui.Style { bg: .Some(fill), hover_bg: .Some(t.laid(t.shade(tone), 0.24)), border_w: 1.0, border: .Some(if is_on { t.color(.SelectionBorder) } else { t.laid(t.shade(tone), 0.32) }) }
+                pressed(mut v, short, "$name: ${one.verdict.label()}", one.summary, if is_on { ui.EXPANDED } else { 0u8 }, .Fill, look, t, .Lens { mission: id, lens: one.lens }) { mut v =>
+                    let icon = match one.verdict { .Pass => "checkmark.circle.fill", .NeedsWork => "exclamationmark.triangle.fill", .Blocked => "xmark.octagon.fill" }
+                    kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.written(t.shade(tone)))
+                    v.text("words", short, if is_on { t.strong(mut v, .Micro, .Text) } else { t.words(mut v, .Micro, .TextDim) })
+                }
+            }
+            if on is .None { label(mut v, "none", "Click any lens chip to inspect its summary and findings.", t) }
+            for one in lenses { if on == .Some(one.lens) {
+                let ((name, icon), tone) = (lens_words(one.lens), verdict_tone(one.verdict))
+                boxed(mut v, "lens", name, .Some(tone), t) { mut v =>
+                    let widths = [v.measure_text(name, t.font_in(.Meta, ui.FACE_SEMIBOLD)) + t.icon(.Meta) * 1.2 + 7.0, kit.badge_width(mut v, one.verdict.label(), t), t.icon_button()]
+                    kit.flow(mut v, "heading", room - 18.0, 6.0, widths, { mut v, i => match i {
+                        0 => v.row("lens", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                            kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.written(t.shade(tone)))
+                            v.text("name", name, t.strong(mut v, .Meta, .Text))
+                        }
+                        1 => tag(mut v, "is", one.verdict.label(), tone, t)
+                        _ => kit.icon_button(mut v, "close", "Collapse lens findings", "xmark", kit.ButtonLook {}, t, .Lens { mission: id, lens: one.lens })
+                    } }, .Apart)
+                    small(mut v, "summary", one.summary, .Text, t)
+                    if one.findings.len() == 0 { small(mut v, "none", "No issues raised for this lens.", .TextFaint, t) }
+                    bullets(mut v, "finding", one.findings, .TextDim, t)
+                }
+            } }
+        }
+        if review.disagreements.len() > 0 { boxed(mut v, "disagree", "Lens disagreements", .Some(.Amber), t) { mut v =>
+            v.text("title", "LENS DISAGREEMENTS · ${review.disagreements.len()}", t.strong(mut v, .Micro, .AmberText))
+            bullets(mut v, "each", review.disagreements, .Text, t)
+        } }
+        if review.findings.len() > 0 {
+            if lenses.len() > 0 { label(mut v, "general", "GENERAL FINDINGS", t) }
+            bullets(mut v, "finding", review.findings, .TextDim, t)
+        }
+    }
+}
+
+fn draw_stages(mut v: ui.View<In>, s: Screen, row: data.MissionRow, room: f32, t: kit.Theme) {
+    let (waves, ordered) = (waves(row), is_ordered(row))
+    let beside = waves.any({ w => w.len() > 1 })
+    v.col("stages", ui.Box { gap: 5.0 }) { mut v =>
+        label(mut v, "label", stages_title(waves, s.most()), t)
+        for w in 0..waves.len() {
+            if beside { v.row("wave-${w + 1}", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.text("name", "Wave ${w + 1}", t.strong(mut v, .Micro, .TextDim))
+                if waves[w].len() > 1 { tag(mut v, "several", "${waves[w].len()} parallel", .Green, t) }
+                kit.rule(mut v, "line", t)
+            } }
+            for i in waves[w] { draw_stage(mut v, row, row.stages[i], if ordered { w + 1 } else { 0 }, room, t) }
+        }
+    }
+}
+
+/// `wave` is 0 when the plan doesn't say what builds on what.
+priv fn draw_stage(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, wave: u64, room: f32, t: kit.Theme) {
+    v.col(one.tag, ui.Box { gap: 3.0 }) { mut v =>
+        v.describe(0, "${one.tag}: ${one.stage.title}")
+        v.row("line", ui.Box { gap: 6.0 }) { mut v =>
+            if wave > 0 { code(mut v, "wave", "W$wave", "", t) }
+            v.text("tag", one.tag, t.strong(mut v, .Mono, .TextDim))
+            if is_tight_in(room, t) { v.space() } else { draw_stage_words(mut v, row, one, room - t.scaled(78.0), t) }
+            draw_size(mut v, one, t)
+        }
+        if is_tight_in(room, t) { draw_stage_words(mut v, row, one, room, t) }
+    }
+}
+
+priv fn draw_stage_words(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, room: f32, t: kit.Theme) {
+    v.col("words", ui.Box { gap: 1.0 }) { mut v =>
+        v.text_box("title", one.stage.title, .Fill, .Hug, t.words(mut v, .Body, .Text))
+        if one.stage.brief != "" { lines(mut v, "brief", one.stage.brief, 2, .Meta, t) }
+        draw_needs(mut v, row, one, room, t)
+    }
+}
+
+fn draw_size(mut v: ui.View<In>, one: data.StageRow, t: kit.Theme) {
+    if one.stage.size is .Some(size) { code(mut v, "size", match size { .Xs => "XS", .S => "S", .M => "M", .L => "L", .Xl => "XL" }, "", t) }
+}
+
+/// What the stage builds on, and the files it may write.
+fn draw_needs(mut v: ui.View<In>, row: data.MissionRow, one: data.StageRow, room: f32, t: kit.Theme) {
+    let (on, scopes) = (named_by(one, row), one.stage.write_scopes.clone() ?? [])
+    if on == "" && scopes.len() == 0 { return }
+    // What each badge says, and what its tip does.
+    let all: Vec<(str, str)> = if on == "" { [] } else { [(on.clone(), "Depends on: $on")] }
+    for i in 0..std.num.min(scopes.len(), 2) { all.push((short_scope(scopes[i]), "Write scope: ${scopes[i]}")) }
+    if scopes.len() > 2 { all.push(("+${scopes.len() - 2}", "All write scopes: ${std.text.join(scopes, ", ")}")) }
+    let widths: Vec<f32> = [kit.badge_width(mut v, all[i].0, t, .Mono, i == 0 && on != "") for i in 0..all.len()]
+    v.col("needs", ui.Box { pad: ui.Insets { top: 2.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.describe(0, "${if on == "" { "" } else { "Depends on $on. " }}${if scopes.len() == 0 { "" } else { "Writes ${std.text.join(scopes, ", ")}." }}")
+        kit.flow(mut v, "line", room, 4.0, widths, { mut v, i =>
+            if i == 0 && on != "" { kit.badge(mut v, "after", all[i].0, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Amber)), icon: "arrow.turn.down.right", tip: all[i].1.clone() }, t) } else { code(mut v, "scope-$i", all[i].0, all[i].1, t) }
+        }, .Top)
+    }
+}
+
+priv fn scope_tone(status: data.ScopeStatus) -> kit.Tone { match status { .Covered => .Green, .NothingFound => .TextDim, .NotSearched => .Amber } }
+
+/// Where the planner looked, a button for each place it said something about. Nothing when it said nothing of any.
+fn draw_scoping(mut v: ui.View<In>, m: data.Mission, room: f32, t: kit.Theme) {
+    if scoping_sum(m) == "" { return }
+    v.col("scoping", ui.Box { gap: 5.0 }) { mut v =>
+        sum(mut v, "title", room, "SCOPING · 4 LENSES", scoping_sum(m), .TextDim, t)
+        // Two beside each other, or one where its words need the room.
+        let each = std.num.max(t.scaled(110.0), (room - 5.0) / 2.0)
+        let widths: Vec<f32> = [each, each, each, each]
+        kit.flow(mut v, "places", room, 5.0, widths) { mut v, i =>
+            let (name, short, _) = scope_words(SCOPES[i])
+            let found = scoped(m, SCOPES[i])
+            let tone: kit.Tone = if found is .Some(one) { scope_tone(one.status) } else { .TextFaint }
+            let end = match found { .Some(one) => match one.status { .Covered => "${one.citations.len()}", .NothingFound => "none", .NotSearched => "gap" }, .None => "—" }
+            let says = match found { .Some(one) => if one.status == .Covered { "Covered, ${kit.counted(one.citations.len(), "citation")}" } else { scope_status(one.status).clone() }, .None => "nothing said" }
+            let from = v.scope_id().child(short).child("press")
+            let look = ui.Style { bg: .Some(t.laid(t.shade(tone), 0.10)), border_w: 1.0, border: .Some(t.laid(t.shade(tone), 0.30)) }
+            pressed(mut v, short, "$name: $says", "", if found is .None { ui.DISABLED } else { 0u8 }, .Fill, look, t, .Peek { what: .Scope(SCOPES[i]), from }) { mut v =>
+                v.text("words", short, t.words(mut v, .Meta, if found is .None { .TextFaint } else { .Text }))
+                v.space()
+                v.text("end", end, v.style(ui.Style { font: t.font(.Mono), color: .Some(t.written(t.shade(tone))) }))
+            }
+        }
+    }
+}
+
+/// What a control showed more of. A long text scrolls.
+fn draw_peek(mut v: ui.View<In>, key: str, s: Screen, row: data.MissionRow, what: Peek, t: kit.Theme) {
+    let m: view data.Mission = row.mission
+    let (name, wide): (str, f32) = match what { .Scope(lens) => (scope_words(lens).0.clone(), 340.0), .Proof(_) => ("Proof", 360.0), .Digest => ("Frozen plan digests", 380.0), .Decision(_) => ("Locked decision", 340.0), .Assumed => ("Assumed by the mate", 320.0), .Details => ("Mission details", 360.0) }
+    kit.popover(mut v, key, name.clone(), s.layers.open[0], t.scaled(wide), t, .Layer { what: .Close }) { mut v =>
+        v.col("found", ui.Box { h: kit.pt(std.num.min(s.found.total(), t.scaled(300.0))) }) { mut v =>
+            kit.scroll(mut v, "text", name, s.found, kit.ScrollLook {}, t, { what => In.Found { what } }) { mut v, _i =>
+                v.col("all", ui.Box { gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                    match what {
+                        .Scope(lens) => if scoped(m, lens) is .Some(found) { draw_scope(mut v, found, std.num.min(t.scaled(wide), v.vp().w - 16.0) - 24.0, t) }
+                        .Proof(stage) => for one in row.stages { if one.stage.id == stage { draw_proof(mut v, one, t) } }
+                        .Digest => draw_digests(mut v, m, s.zone_minutes, t)
+                        .Decision(number) => draw_decision(mut v, m, number, t)
+                        .Assumed => draw_assumed(mut v, m, t)
+                        .Details => draw_details(mut v, s, m, std.num.min(t.scaled(wide), v.vp().w - 16.0) - 24.0, t)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_scope(mut v: ui.View<In>, found: data.Scoping, room: f32, t: kit.Theme) {
+    let ((name, _, icon), is) = (scope_words(found.lens), scope_status(found.status))
+    let widths = [v.measure_text(name, t.font_in(.Body, ui.FACE_SEMIBOLD)) + t.icon(.Meta) * 1.2 + 7.0, kit.badge_width(mut v, is, t)]
+    kit.flow(mut v, "heading", room, 6.0, widths, { mut v, i =>
+        if i == 1 { tag(mut v, "is", is, scope_tone(found.status), t); return }
+        v.row("lens", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+            kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(.TextDim))
+            v.text("name", name, t.strong(mut v, .Body, .Text))
+        }
+    }, .Apart)
+    if found.limit_reason is .Some(why) && why != "" { small(mut v, "why", why, .AmberText, t) }
+    if found.citations.len() > 0 { label(mut v, "label", "CITATIONS", t) } else if found.status == .NothingFound { small(mut v, "none", "Searched with no affected items found.", .TextDim, t) }
+    for i in 0..found.citations.len() { v.text_box("cite-$i", "•  ${found.citations[i]}", .Fill, .Hug, t.words(mut v, .Mono, .Text)) }
+}
+
+/// The criteria the mission is held to, each met, met on an older commit, open or replaced.
+fn draw_chain(mut v: ui.View<In>, row: data.MissionRow, room: f32, t: kit.Theme) {
+    if row.mission.acceptance.len() == 0 { return }
+    v.col("chain", ui.Box { gap: 5.0 }) { mut v =>
+        v.describe(0, "Acceptance chain")
+        sum(mut v, "title", room, "ACCEPTANCE CHAIN", chain_sum(row), if row.stale.len() > 0 { .AmberText } else { .TextDim }, t)
+        for kept in row.mission.acceptance {
+            let one: view data.Acceptance = kept.value
+            let old: Option<str> = if one.status == .Passing { row.stale.get_cloned_str(one.id) } else { .None }
+            let (icon, tone, is): (str, kit.Tone, str) = match one.status {
+                .Passing => if old is .Some(_) { ("exclamationmark.triangle.fill", .Amber, "Stale") } else { ("checkmark.circle.fill", .Green, "Passing") }
+                .Failing => ("circle", .Amber, "Failing"), .Superseded => ("arrow.turn.down.right", .TextFaint, "Superseded")
+            }
+            let said: kit.Tone = if one.status == .Superseded { .TextFaint } else { .Text }
+            let look = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(if one.status == .Failing { t.color(.Hairline) } else { t.laid(t.shade(tone), 0.30) }), radius: kit.RADIUS_MD }
+            v.col(one.id, ui.Box { gap: 3.0, pad: ui.Insets.xy(7.0, 5.0), style: v.style(look) }) { mut v =>
+                v.describe(0, "${one.id}, $is: ${one.text}")
+                v.row("line", ui.Box { gap: 5.0 }) { mut v =>
+                    kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.written(t.shade(tone)))
+                    v.text("id", one.id, t.strong(mut v, .Mono, .TextDim))
+                    code(mut v, "stage", one.stage_tag, "", t)
+                    if !is_tight_in(room, t) { small(mut v, "words", one.text, said, t) }
+                }
+                if is_tight_in(room, t) { small(mut v, "words", one.text, said, t) }
+                if old is .Some(diff) { small(mut v, "old", "Stale · $diff. The PR moved on since, so ${one.id} has to be shown again.", .AmberText, t) }
+                match one.status {
+                    .Failing => small(mut v, "proof", "Proof: ${one.proof_signal}", .TextFaint, t)
+                    .Superseded => if one.superseded_by is .Some(by) { small(mut v, "by", "Replaced by $by", .TextFaint, t) }
+                    .Passing => if one.evidence is .Some(evidence) && evidence != "" { small(mut v, "proof", evidence, .TextDim, t) }
+                }
+            }
+        }
+    }
+}

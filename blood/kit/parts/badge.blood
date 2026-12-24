@@ -1,0 +1,114 @@
+/// Things that say something and do nothing: badges, dots, a board's icon, and what a screen shows when it has nothing.
+namespace kit
+
+/// How much a badge stands out.
+@derive(Copy, Eq, Show)
+pub enum Badge {
+    /// An id, a count, a commit or a duration.
+    Mono
+    /// A label or a small fact.
+    Chip
+    /// What something is doing now.
+    Pill
+}
+
+pub struct BadgeLook {
+    pub as_: Badge = .Chip
+    pub tint: Option<Srgb> = .None
+    pub icon: str = ""
+    /// A spinner of this colour in place of the icon.
+    pub busy: Option<Tone> = .None
+    pub tip: str = ""
+}
+
+fn badge_role(as_: Badge) -> TextRole { match as_ { .Mono => .Mono, .Chip => .Meta, .Pill => .Micro } }
+
+pub fn badge<Msg>(mut v: ui.View<Msg>, key: str, text: str, b: BadgeLook, t: Theme) {
+    let dark = t.look is .Dark
+    let (base, ink) = match b.tint { .Some(c) => (c, t.written(c)), .None => (t.ink(), t.color(.TextDim)) }
+    // How strong the fill and the edge are.
+    let (fill, edge): (f64, f64) = match b.tint {
+        .Some(_) => if b.as_ is .Pill { (0.12, 0.28) } else if dark { (0.13, 0.30) } else { (0.12, 0.30) }
+        .None => ((if b.as_ is .Mono { 0.05 } else { 0.04 }) + (if dark { 0.0 } else { 0.01 }), if dark { 0.10 } else { 0.14 })
+    }
+    let style = ui.Style { bg: .Some(t.laid(base, fill)), border_w: 0.5, border: .Some(t.laid(base, edge)), radius: RADIUS_SM, pad: ui.Insets.xy(6.0, 2.0) }
+    v.stack(key, ui.Box.hug()) { mut v =>
+        v.row("badge", ui.Box { w: .Hug, align: .Center, gap: 3.0, style: v.style(style) }) { mut v =>
+            if b.busy is .Some(tone) { spinner(mut v, "busy", tone, t.icon(.Micro)) } else if b.icon != "" { symbol(mut v, "icon", b.icon, t.icon(.Micro), ink) }
+            v.text("text", text, v.style(ui.Style { font: t.font(badge_role(b.as_)), color: .Some(ink) }))
+        }
+        tip(mut v, b.tip)
+    }
+}
+
+/// A flat dot in a status's colour. A screen reader hears the words beside it.
+pub fn dot<Msg>(mut v: ui.View<Msg>, key: str, size: f32, color: ui.Color) {
+    v.rect(key, ui.Box { w: pt(size), h: pt(size), style: v.style(ui.Style { corners: .Circle, bg: .Some(color) }) })
+    v.decorative()
+}
+
+/// A board's icon: its emoji, its picture, or else an SF Symbol by the name boards save.
+pub enum BoardIcon { Emoji { text: str }, Picture { image: ui.ImageId, w: f32, h: f32 }, Symbol { name: str } }
+
+pub fn board_icon<Msg>(mut v: ui.View<Msg>, key: str, what: BoardIcon, size: f32, color: ui.Color) {
+    v.row(key, ui.Box { w: pt(size), h: pt(size), align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        match what {
+            .Emoji { text } => v.icon("emoji", text, ui.Size { w: size, h: size }, ui.IconSpec { kind: .Emoji, pt_size: size * 0.8 })
+            // All of it, as wide and as high as it is.
+            .Picture { image, w, h } => {
+                let by = size / std.f32.max(1.0, std.f32.max(w, h))
+                v.image("picture", ui.Size { w: w * by, h: h * by }, image)
+            }
+            .Symbol { name } => v.system_symbol("symbol", name, size, size, 1, .Color { color })
+        }
+    }
+}
+
+/// Why a screen has nothing to show.
+@derive(Copy, Eq, Show)
+pub enum Why {
+    Empty
+    /// It couldn't be loaded or done.
+    Failed
+    Loading
+}
+
+/// A message in the middle of a screen: what it would show, why it doesn't, and a button or two that help.
+@inline
+pub fn empty_state<Msg>(mut v: ui.View<Msg>, key: str, why: Why, icon: str, title: str, reason: str, t: Theme, actions: |mut ui.View<Msg>| -> ()) {
+    let size = t.scaled(28.0)
+    let wide = t.scaled(360.0)
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: SPACE_LG, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.describe(0, if why is .Loading { "busy" } else { "" })
+        match why {
+            .Empty => symbol(mut v, "icon", icon, size, t.color(.TextFaint))
+            .Failed => symbol(mut v, "icon", "exclamationmark.triangle", size, t.color(.AmberText))
+            .Loading => spinner(mut v, "busy", .TextDim, t.scaled(14.0))
+        }
+        v.col("words", ui.Box { w: .Hug, max_w: wide, align: .Center, gap: 5.0 }) { mut v =>
+            let centred = ui.Style { text_align: .Some(.Center), font: t.font(if why is .Loading { .Body } else { .Title }), color: .Some(t.color(if why is .Loading { .TextDim } else { .Text })) }
+            v.text("title", title, v.style(centred))
+            if reason != "" { v.text("reason", reason, v.style(ui.Style { font: t.font(.Body), color: .Some(t.color(.TextDim)), ..centred })) }
+        }
+        v.row("actions", ui.Box { w: .Hug, gap: SPACE_MD }) { mut v => actions(mut v) }
+    }
+}
+
+/// The outline of `rows` rows to come, for a list whose shape is known.
+pub fn skeleton<Msg>(mut v: ui.View<Msg>, key: str, label: str, rows: u64, tall: f32, wide: f32, t: Theme) {
+    let row = v.style(ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.CardBorder)), radius: RADIUS_LG, pad: ui.Insets.xy(SPACE_LG, 0.0) })
+    let line = v.style(ui.Style { bg: .Some(t.wash(0.08)), radius: RADIUS_SM })
+    v.col(key, ui.Box { gap: SPACE_MD }) { mut v =>
+        v.describe(0, label)
+        for i in 0..rows {
+            v.stack_ix(i, ui.Box { max_w: wide, h: pt(tall) }) { mut v =>
+                v.col("lines", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: SPACE_MD, style: row }) { mut v =>
+                    v.rect("long", ui.Box { w: .Fill, h: pt(8.0), style: line })
+                    v.rect("short", ui.Box { w: .Fill, max_w: wide * 0.45, h: pt(8.0), style: line })
+                }
+                moving(mut v, "light", .Shimmer, .Text, .Fill, .Fill, RADIUS_LG)
+            }
+        }
+    }
+}

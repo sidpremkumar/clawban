@@ -1,0 +1,143 @@
+namespace engine
+
+priv fn a_request(id: str, kind: data.RequestKind) -> data.Request { data.Request { choices: [data.InboxOption { label: "Yes" }], id: id.clone(), kind, text: "Dig $id?" } }
+priv fn asked_with(thread: str, ids: Vec<str>) -> data.Ask { noticing(.Fleeting(.Asks { thread: text_id(thread), requests: [a_request(id, .Approval) for id in ids] })) }
+/// The ids of what the card's page and the Bridge's row of it say. They never differ.
+priv fn shown(o: Owner, card: base.Id<base.of.Card>) -> str needs { Rules } fails { data.Refused } {
+    let .Card(page) = o.with_requests(o.read(.Card(card))?) else { return "no page" }
+    let on_page: str = std.text.join([r.id.clone() for r in page.requests], " ")
+    if o.with_requests(o.read(.Bridge)?) is .Bridge(rows) {
+        for one in rows { if one.what is .Card { row, requests } && row.id == card { assert requests == page.requests } }
+    }
+    on_page
+}
+/// The first card's agent, as the watcher saw it.
+priv fn pausing(thread: str, waiting: u32) -> json.Kept<data.Agent> {
+    json.keep(data.Agent { pending_request_count: waiting, started_at: AT, status: if waiting > 0 { .Waiting } else { .Running }, thread_id: text_id(thread) })
+}
+
+/// Puts the first card into a column, for the Bridge shows no other, with that agent.
+priv fn Owner.in_column(mut o: Owner, thread: str) {
+    o.boards.value.boards[0].value.columns = [json.keep(data.Column { id: o.boards.value.cards[0].value.column_id, name: "Doing", role: .InProgress })]
+    o.boards.value.cards[0].value.agent = .Some(pausing(thread, 1))
+}
+
+test "what an agent asks is on the Bridge and its card for as long as it waits, and in no file" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        o.in_column("t")
+        // The sidebar's news about that agent comes with the first batch.
+        let _ = o.act_all([], AT)
+        // What the watcher says, what is shown then, and whether that is news.
+        let steps: Vec<(data.Ask, str, bool)> = [
+            (asked_with("t", ["a-1", "a-2"]), "a-1 a-2", true), (asked_with("t", ["a-1", "a-2"]), "a-1 a-2", false), (asked_with("t", ["a-2"]), "a-2", true), (asked_with("other", ["b-1"]), "a-2", false)
+            (data.Ask { change: "x", by: .Agent, command: asked_with("t", ["c-1"]).command }, "a-2", false), (asked_with("t", []), "", true)
+        ]
+        for (ask, ids, is_news) in steps {
+            let before: u64 = o.last()
+            assert o.act_all([ask.clone()], AT).after.is_empty()
+            std.test.assert_eq("shown", shown(o, FIRST)?, ids)
+            assert o.news("one", before).events == (if is_news { [data.Event.Changed(.Card(FIRST))] } else { [] })
+        }
+        let _ = o.act_all([asked_with("t", ["a-1"])], AT)
+        // The row is there, or nothing of it was looked at.
+        assert o.with_requests(o.read(.Bridge)?) is .Bridge(rows) && rows.len() == 1 && rows[0].what is .Card { requests, .. } && requests == [a_request("a-1", .Approval)]
+        // The page as every tool gets it has none.
+        assert o.read(.Card(FIRST))? is .Card(page) && page.requests.is_empty()
+        let _ = o.act(data.Ask { change: "save", by: .User, command: titled(FIRST, "Mow") }, AT)?
+        let saved: str = std.text.from_utf8_lossy(std.sys.Fs.read("$FOLDER/$FILE")?)
+        assert saved.contains("Mow") && !saved.contains("Dig a-1")
+    }
+}
+
+test "after a start every page says at once which agent waits for an answer, before anybody has looked at it or knows what it asks" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let before: Owner = opened("one")?
+        before.in_column("t")
+        let _ = before.act_all([asked_with("t", ["a-1"])], AT)
+        let _ = before.act(data.Ask { change: "save", by: .User, command: titled(FIRST, "Mow") }, AT)?
+        // From the file, and nobody has said anything yet.
+        let o: Owner = opened("two")?
+        assert o.with_requests(o.read(.Card(FIRST))?) is .Card(page) && page.requests.is_empty() && page.row.needs == .Some(.Answer) && page.card.agent is .Some(agent) && agent.value.needs_input()
+        assert o.with_requests(o.read(.Bridge)?) is .Bridge(rows) && rows.len() == 1 && rows[0].what is .Card { row, requests } && requests.is_empty() && row.needs == .Some(.Answer) && row.thread == .Some(text_id("t"))
+        let of: base.Id<base.of.Board> = o.boards.value.boards[0].value.id
+        assert o.read(.Board(of))? is .Board(page) && page.cards.any({ row => row.id == FIRST && row.needs == .Some(.Answer) && row.thread == .Some(text_id("t")) })
+    }
+}
+
+test "what an agent asked is let go of once it goes on, has another thread, or its card is gone" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac } {
+        for how in ["goes on", "another thread", "no agent", "no card", "answered"] {
+            let o: Owner = opened("one")?
+            o.boards.value.cards[0].value.agent = .Some(pausing("t", 1))
+            let _ = o.act_all([asked_with("t", ["a-1"])], AT)
+            assert o.requests.len() == 1
+            match how {
+                "goes on" => o.boards.value.cards[0].value.agent = .Some(pausing("t", 0))
+                "another thread" => o.boards.value.cards[0].value.agent = .Some(pausing("t-2", 1))
+                "answered" => {
+                    let before: u64 = o.last()
+                    assert o.grant(.Acted(.LookAtThread(text_id("t"))), AT) is .Done && o.news("one", before).events == [data.Event.Changed(.Card(FIRST))]
+                }
+                "no agent" => o.boards.value.cards[0].value.agent = .None
+                _ => { let _ = o.boards.value.cards.try_remove(0) }
+            }
+            // Whatever the engine does next.
+            let _ = o.act_all([data.Ask { change: "next", by: .User, command: titled(SECOND, "Mow") }], AT)
+            assert o.requests.is_empty()
+            // Nor is it back when the agent waits again and nobody said with what.
+            if how == "goes on" {
+                o.boards.value.cards[0].value.agent = .Some(pausing("t", 1))
+                assert shown(o, FIRST)? == ""
+            }
+        }
+    }
+}
+
+test "an answer goes out for the request it names, whatever is shown, and only Clawban's own loops say what is asked" {
+    let asks: data.Command = asked_with("t", ["a-1"]).command
+    let callers: Vec<data.Caller> = [.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }]
+    for by in callers {
+        for program in [data.Program.App, .Server] { assert !data.Call.Act(data.Ask { change: "a", by, command: asks.clone() }).may_come_from(.Some(program)) }
+    }
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        o.boards.value.cards[0].value.agent = .Some(pausing("t", 1))
+        for by in callers { assert o.act_all([data.Ask { change: "a", by, command: asks.clone() }], AT).answers[0].is_err() }
+        let _ = o.act_all([asked_with("t", ["a-1"])], AT)
+        // T3 is asked about this one when it gets there, and says whether it still waits.
+        let answer: data.Command = .Agent(.Answer { thread: text_id("t"), request: "a-9", picked: ["Yes"], text: .None })
+        let done: Done = o.act_all([data.Ask { change: "answer", by: .User, command: answer.clone() }], AT)
+        assert done.answers[0].is_ok() && done.after.len() == 1 && done.after[0].command == answer && done.after[0].by_user
+    }
+}
+
+test "an agent that begins to wait and what it asks may come together" {
+    provide { files.Fake, rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        o.boards.value.cards[0].value.agent = .Some(pausing("t", 0))
+        let _ = o.act_all([asked_with("t", ["a-1"])], AT)
+        assert o.requests.is_empty()
+        let _ = o.act_all([noticing(.Agent { card: FIRST, agent: .Some(pausing("t", 1).value.clone()), happened: [] }), asked_with("t", ["a-1"])], AT)
+        assert shown(o, FIRST)? == "a-1"
+    }
+}
+
+test "over the socket only the app gets what agents ask, and the MCP server doesn't" {
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, Stranger, Quiet, NoBearers } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        b.server.owner.in_column("t")
+        let _ = b.server.owner.act_all([asked_with("t", ["a-1"])], AT)
+        for (program, count) in [(data.Program.App, 1u64), (.Server, 0)] {
+            let fd: std.os.Fd = b.joined(listener, .Some(program))?
+            defer std.sys.Net.close_quiet(move fd)
+            let _ = b.ask(listener, fd, .Hello { build: "7" })?
+            assert b.ask(listener, fd, .Read(.Card(FIRST)))? is .Page(.Card(page)) && page.requests.len() == count
+            assert b.ask(listener, fd, .Read(.Bridge))? is .Page(.Bridge(rows)) && rows[0].what is .Card { requests, .. } && requests.len() == count
+        }
+    }
+}

@@ -1,0 +1,178 @@
+/// What the sheet has filled in, and the commands that make the board so. Nothing here draws or asks anything.
+namespace screens.board_settings
+
+@derive(std.Json, Copy, Eq) pub enum IconKind { Symbol, Emoji, Image }
+
+/// A column as the sheet has it. `key` tells it from the others while they move, and `was` is none for a new one.
+struct ColumnEdit { key: u64, was: Option<data.Column>, name: ui.TextField, role: data.ColumnRole, colour: Option<str> = .None, hidden: bool = false }
+
+/// `was` is the board that the changes are counted from: what the user didn't touch is never sent, as it may have changed meanwhile.
+struct Draft {
+    was: data.Board
+    name: ui.TextField
+    icon: IconKind
+    symbol: str
+    emoji: ui.TextField
+    /// A picture that was just chosen on this Mac, or its address in the web. With both, the file is what was fetched from there.
+    file: str = ""
+    address: ui.TextField = ui.TextField {}
+    is_review: bool
+    tells_captain: bool
+    /// What agents' pull requests get.
+    labels: Vec<str>
+    columns: Vec<ColumnEdit> = []
+    next_key: u64 = 0
+    agents: Agents
+}
+
+priv fn field_of(text: str) -> ui.TextField {
+    let field = ui.TextField {}
+    field.set(text)
+    field
+}
+
+fn Draft.of(board: data.Board) -> Draft {
+    let (icon, emoji): (IconKind, str) = if board.icon is .Some(has) {
+        if has.value.emoji is .Some(sign) { (.Emoji, sign.clone()) } else if has.value.image is .Some(_) { (.Image, "") } else { (.Symbol, "") }
+    } else { (.Symbol, "") }
+    let d = Draft {
+        was: board.clone(), name: field_of(board.name), icon, symbol: board.symbol.clone(), emoji: field_of(emoji)
+        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board), labels: board.pr_labels.clone()
+    }
+    for column in board.columns { d.add(.Some(column.value.clone())) }
+    d
+}
+
+/// A column at the end, or without one a new one.
+fn Draft.add(mut d: Draft, move was: Option<data.Column>) {
+    let key = d.next_key
+    d.next_key += 1
+    d.columns.push(if was is .Some(column) {
+        ColumnEdit { key, was: .Some(column.clone()), name: field_of(column.name), role: column.role, colour: column.custom_color_hex.clone(), hidden: column.hidden }
+    } else { ColumnEdit { key, was: .None, name: field_of("New column"), role: .Todo } })
+}
+
+fn Draft.at(d: Draft, key: u64) -> Option<u64> { d.columns.view_of().find_index({ c => c.key == key }) }
+
+priv fn Draft.of_column(d: Draft, id: base.Id<base.of.Column>) -> Option<u64> { d.columns.view_of().find_index({ c => if c.was is .Some(was) { was.id == id } else { false } }) }
+
+/// One place to the left or right, if there is one.
+fn Draft.move_column(mut d: Draft, key: u64, left: bool) {
+    let .Some(at) = d.at(key) else { return }
+    if left && at == 0 || !left && at + 1 == d.columns.len() { return }
+    d.columns.swap(at, if left { at - 1 } else { at + 1 })
+}
+
+/// A board keeps one column.
+fn Draft.remove(mut d: Draft, key: u64) {
+    if d.columns.len() > 1 { d.columns.retain({ c => c.key != key }) }
+}
+
+fn Draft.is_linear(d: Draft) -> bool { d.was.linear is .Some(_) }
+
+priv fn ids_of(board: data.Board) -> Vec<base.Id<base.of.Column>> { [column.value.id for column in board.columns] }
+/// Those the board has already, in the sheet's order.
+priv fn Draft.ids(d: Draft) -> Vec<base.Id<base.of.Column>> {
+    let out: Vec<base.Id<base.of.Column>> = []
+    for c in d.columns { if c.was is .Some(was) { out.push(was.id) } }
+    out
+}
+
+/// The column is like that now. Only what the user changed of it stays, each part by itself.
+priv fn ColumnEdit.hear(mut c: ColumnEdit, now: data.Column) {
+    let .Some(was) = c.was.clone() else { return }
+    if c.name.value == was.name { c.name.set(now.name) }
+    if c.role == was.role { c.role = now.role }
+    if c.colour == was.custom_color_hex { c.colour = now.custom_color_hex.clone() }
+    if c.hidden == was.hidden { c.hidden = now.hidden }
+    c.was = .Some(now.clone())
+}
+
+/// The board's columns changed while the sheet is open, by an agent or by Linear. New ones come in and those that are gone go. What the
+/// user changed stays, a column they removed included, and so does the order if they moved any.
+fn Draft.follow(mut d: Draft, board: data.Board) {
+    if board.columns == d.was.columns { return }
+    let (had, now) = (ids_of(d.was), ids_of(board))
+    let moved = d.ids() != had
+    d.columns.retain({ c => if c.was is .Some(was) { now.contains(was.id) } else { true } })
+    for column in board.columns {
+        if d.of_column(column.value.id) is .Some(at) { d.columns[at].hear(column.value) } else if !had.contains(column.value.id) { d.add(.Some(column.value.clone())) }
+    }
+    d.was.columns = board.columns.clone()
+    if moved { return }
+    let sorted: Vec<ColumnEdit> = []
+    for id in now {
+        if d.of_column(id) is .Some(at) && d.columns.try_remove(at) is .Some(column) { sorted.push(move column) }
+    }
+    sorted.append_move(std.mem.replace(mut d.columns, []))
+    d.columns = move sorted
+}
+
+/// The emoji typed last, whole, so that another one replaces the one there. None when that isn't one.
+fn last_emoji(text: str) -> Option<str> {
+    let words = text.trim()
+    let (from, to): (u64, u64) = (0, 0)
+    while to < words.len() { from = to; to = words.next_grapheme(to) }
+    let last = words[from..to].clone()
+    for c in last.chars() {
+        let n: u32 = c
+        if n == 0xA9 || n == 0xAE || n == 0x20E3 || (n >= 0x203C && n <= 0x3299) || (n >= 0x1F000 && n <= 0x1FAFF) { return .Some(last) }
+    }
+    .None
+}
+
+/// Why it can't be saved as it is, or nothing. `given`: its columns come from Linear.
+fn Draft.wrong(d: Draft, given: bool) -> str {
+    let address = d.address.value.trim()
+    if d.name.value.trim() == "" { return "The board needs a name." }
+    if d.icon is .Emoji && d.emoji.value.trim() != "" && last_emoji(d.emoji.value) is .None { return "The icon isn't an emoji." }
+    if d.icon is .Image && address != "" && !data.is_web(address) { return "The image's address has to start with https://." }
+    if !given && d.columns.view_of().any({ c => c.name.value.trim() == "" }) { return "Each column needs a name." }
+    d.agents.wrong()
+}
+
+fn Draft.icon_edit(d: Draft) -> Option<data.BoardEdit> {
+    if d.icon is .Image {
+        let from = if d.file != "" { d.file.clone() } else { d.address.value.trim().clone() }
+        return if from == "" { .None } else { .Some(.IconFrom { path: from }) }
+    }
+    let now: Option<str> = if d.icon is .Emoji { last_emoji(d.emoji.value) } else { .None }
+    let had: Option<str> = if d.was.icon is .Some(icon) { icon.value.emoji.clone() } else { .None }
+    if now is .Some(_) { return if now == had { .None } else { .Some(.Icon(.Some(data.BoardIcon { emoji: now }))) } }
+    if d.was.icon is .None { .None } else { .Some(.Icon(.None)) }
+}
+
+/// What makes the board as the sheet says, for one `Together`. Empty when nothing changed.
+fn Draft.changes(d: Draft, instructions: str, settings: data.Settings) -> Vec<data.BoardCommand> {
+    let board = d.was.id
+    let (was, edits): (data.Board, Vec<data.BoardEdit>) = (d.was.clone(), [])
+    let name = d.name.value.trim().clone()
+    if name != was.name { edits.push(.Name(name)) }
+    if d.symbol != was.symbol { edits.push(.Symbol(d.symbol.clone())) }
+    if d.icon_edit() is .Some(edit) { edits.push(edit) }
+    if d.tells_captain != (was.notify_captain ?? true) { edits.push(.NotifyCaptain(d.tells_captain)) }
+    if instructions.trim() != (was.captain_instructions.clone() ?? "").trim() { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
+    for edit in d.agents.edits(was, settings) { edits.push(edit.clone()) }
+    if !screens.pick.same_labels(d.labels, was.pr_labels) { edits.push(.PrLabels(d.labels.clone())) }
+    if d.is_review != (was.review is .Some(_)) { edits.push(.Review(d.is_review)) }
+    let out: Vec<data.BoardCommand> = []
+    if edits.len() > 0 { out.push(.Edit { board, edits }) }
+    let order = d.ids()
+    if d.is_linear() {
+        // Each goes right before the one after it, from the last to the first.
+        if order != ids_of(was) { for i in 1..order.len() { out.push(.MoveColumn { board, column: order[order.len() - 1 - i], before: .Some(order[order.len() - i]) }) } }
+    } else if order != ids_of(was) || d.columns.view_of().any({ c => if c.was is .Some(old) { c.name.value.trim() != old.name || c.role != old.role } else { true } }) {
+        let list: Vec<data.ColumnDraft> = []
+        for c in d.columns {
+            let id: Option<base.Id<base.of.Column>> = if c.was is .Some(old) { .Some(old.id) } else { .None }
+            list.push(data.ColumnDraft { id, name: c.name.value.trim().clone(), role: c.role, color: if id is .None { c.colour.clone() } else { .None } })
+        }
+        out.push(.SetColumns { board, columns: list })
+    }
+    for c in d.columns {
+        let .Some(old) = c.was else { continue }
+        if c.colour != old.custom_color_hex { out.push(.EditColumn { board, column: old.id, edit: .Color(c.colour.clone()) }) }
+        if c.hidden != old.hidden { out.push(.EditColumn { board, column: old.id, edit: .Hidden(c.hidden) }) }
+    }
+    out
+}

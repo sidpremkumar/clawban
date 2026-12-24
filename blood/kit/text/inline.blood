@@ -1,0 +1,355 @@
+/// Markdown inside a line: bold, italics, code, struck text and links, as the spans that `Laid.add` takes. The text keeps
+/// its own line breaks.
+///
+/// Mentions of issues and pull requests become links here as well, and their bare addresses become short, because this is
+/// where it is known what is code, a link or plain text.
+namespace kit.text
+
+pub struct Inline {
+    pub spans: Vec<Span> = []
+    /// The address of each link; `Marks.link` counts from 1.
+    pub links: Vec<str> = []
+}
+
+/// Text without its marks.
+pub fn Inline.text(x: Inline) -> str {
+    let out = ""
+    for s in x.spans { out.push(s.text) }
+    out
+}
+
+/// Puts other words in place of those of some links, by `Marks.link`.
+pub fn Inline.relabel(mut x: Inline, words: Map<u32, str>) {
+    let out: Vec<Span> = []
+    let said: u32 = 0
+    for s in move std.mem.replace(mut x.spans, []) {
+        let link = s.marks.link
+        if words.get_cloned(link) is .Some(text) {
+            if link != said { out.push(Span { text, marks: s.marks }) }
+            said = link
+        } else { out.push(move s) }
+    }
+    x.spans = out
+}
+
+/// How many of each style begin or end at a run.
+@derive(Copy)
+priv struct Turns { bold: u32 = 0, italic: u32 = 0, strike: u32 = 0 }
+
+/// A run of `*`, `_` or `~` that may open or close a style. What nothing pairs with stays text.
+@derive(Copy)
+priv struct Run {
+    mark: u8
+    size: u64
+    left: u64
+    opens: bool
+    closes: bool
+    ends: Turns = Turns {}
+    starts: Turns = Turns {}
+}
+
+/// Text in one look, or with `run` (counted from 1) a run whose pairs aren't known yet.
+priv struct Token { text: str, marks: Marks, run: u64 = 0 }
+
+priv struct Reader {
+    tokens: Vec<Token> = []
+    runs: Vec<Run> = []
+    links: Vec<str> = []
+    /// Where the last number ended that the text calls a pull request's.
+    pull_end: u64 = 0
+}
+
+pub fn Inline.parse(markdown: str, index: LinkIndex = LinkIndex {}) -> Inline {
+    let r = Reader {}
+    r.read(markdown, 0, index)
+    let out: Vec<Span> = []
+    let now = Turns {}
+    for t in r.tokens {
+        let text = t.text.clone()
+        let after = now
+        if t.run > 0 {
+            let run = r.runs[t.run - 1]
+            now = Turns { bold: now.bold - run.ends.bold, italic: now.italic - run.ends.italic, strike: now.strike - run.ends.strike }
+            after = Turns { bold: now.bold + run.starts.bold, italic: now.italic + run.starts.italic, strike: now.strike + run.starts.strike }
+            text = std.text.from_scalar(run.mark.to_u32()).repeat(run.left)
+        }
+        let marks = Marks { bold: now.bold > 0, italic: now.italic > 0, strike: now.strike > 0, ..t.marks }
+        now = after
+        if text.is_empty() { continue }
+        if out.len() > 0 && out[out.len() - 1].marks == marks { out[out.len() - 1].text.push(text) } else { out.push(Span { text, marks }) }
+    }
+    Inline { spans: out, links: r.links.clone() }
+}
+
+/// Markdown without its marks, for a label of one line.
+pub fn plain(markdown: str) -> str { Inline.parse(markdown).text() }
+
+priv fn Reader.put(mut r: Reader, text: view str, link: u32, code: bool = false) {
+    if text.is_empty() { return }
+    let last = r.tokens.len()
+    let marks = Marks { code, link }
+    if last > 0 && r.tokens[last - 1].run == 0 && r.tokens[last - 1].marks == marks { r.tokens[last - 1].text.push(text) } else {
+        r.tokens.push(Token { text: text.to_owned(), marks })
+    }
+}
+
+priv fn Reader.link(mut r: Reader, words: view str, url: view str) {
+    r.links.push(decode_entities(url.to_owned()))
+    r.put(words, r.links.len().to_u32())
+}
+
+/// Reads `text`, which with `link` is that link's label: no links are read in it.
+priv fn Reader.read(mut r: Reader, text: view str, link: u32, index: LinkIndex) {
+    let first = r.runs.len()
+    let scan = Scan.of(text)
+    r.pull_end = 0
+    let i: u64 = 0
+    let before: u32 = 32
+    while i < text.len() {
+        let next = r.special(mut scan, text, i, before, link, index) ?? i
+        if next == i {
+            next = i + std.text.decode_char(text, i).len
+            r.put(text[i..next], link)
+        }
+        before = char_at(text, std.text.char_start_before(text, next))
+        i = next
+    }
+    pair(mut r.runs, first)
+}
+
+priv fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
+
+priv fn is_word(c: u32) -> bool { c == '_' || std.text.is_alphanumeric(std.text.Char(c)) }
+
+/// The character at `at`, or a space past the end.
+priv fn char_at(text: str, at: u64) -> u32 { if at < text.len() { std.text.decode_char(text, at).c } else { 32 } }
+
+priv fn is_punctuation(b: u8) -> bool { b > 32 && b < 127 && !std.text.is_ascii_alnum(b) }
+
+/// Reads a mark at `i`, if there is one, and says where it ends.
+priv fn Reader.special(mut r: Reader, mut scan: Scan, text: view str, i: u64, before: u32, link: u32, index: LinkIndex) -> Option<u64> {
+    let b = text.byte(i)
+    if b == '\\' {
+        if i + 1 >= text.len() || !is_punctuation(text.byte(i + 1)) { return .None }
+        r.put(text[i + 1..i + 2], link)
+        return .Some(i + 2)
+    }
+    if b == '`' {
+        let .Some(found) = code_span(text, i) else {
+            r.put(text[i..after_run(text, i)], link)
+            return .Some(after_run(text, i))
+        }
+        let code: view str = text[found.0.from..found.0.to]
+        // One space each side is for code that itself starts or ends with a backtick.
+        if code.starts_with(" ") && code.ends_with(" ") && !code.trim_view().is_empty() { code = code[1..code.len() - 1] }
+        let to = link
+        if link == 0 && index.places && place_in(code.to_owned()).is_some() {
+            r.links.push("$PLACE$code")
+            to = r.links.len().to_u32()
+        }
+        r.put(code, to, true)
+        return .Some(found.1)
+    }
+    if b == '*' || b == '_' || b == '~' {
+        let end = after_run(text, i)
+        r.runs.push(Run.new(b, end - i, before, char_at(text, end)))
+        r.tokens.push(Token { text: "", marks: Marks { link }, run: r.runs.len() })
+        return .Some(end)
+    }
+    if b == '&' {
+        let end = std.text.find_byte_in(text, i, std.num.min(i + 7, text.len()), ';') + 1
+        if end > std.num.min(i + 7, text.len()) { return .None }
+        let decoded = decode_entities("${text[i..end]}")
+        if decoded.len() >= end - i { return .None }
+        r.put(decoded, link)
+        return .Some(end)
+    }
+    if b == '!' {
+        // A picture that couldn't be shown is its words.
+        let .Some(found) = scan.link(text, i + 1) else { return .None }
+        if destination(text[found.dest.from..found.dest.to]) is .None { return .None }
+        r.put(text[found.label.from..found.label.to], link)
+        return .Some(found.end)
+    }
+    if link > 0 { return .None }
+    if b == '[' {
+        let .Some(found) = scan.link(text, i) else { return .None }
+        let .Some(url) = destination(text[found.dest.from..found.dest.to]) else { return .None }
+        r.links.push(decode_entities(url))
+        let pull_end = r.pull_end
+        r.read(text[found.label.from..found.label.to], r.links.len().to_u32(), index)
+        r.pull_end = pull_end
+        return .Some(found.end)
+    }
+    if b == '<' {
+        if tag_end(mut scan, text, i, "img") is .Some(end) {
+            r.put(text[i..end], 0)
+            return .Some(end)
+        }
+        if (scheme(text[i + 1..]) ?? 0) < 2 { return .None }
+        let .Some(end) = scan.until(text, i + 1, { each => each == '>' || std.text.is_ascii_space(each) }) else { return .None }
+        if text.byte(end) != '>' { return .None }
+        r.link(text[i + 1..end], text[i + 1..end])
+        return .Some(end + 1)
+    }
+    if is_word(before) || b >= 128 { return .None }
+    if bare_url(text, i) is .Some(end) {
+        let url: view str = text[i..end]
+        if AppLink.parse(url) is .Some(place) { r.link(place.place.label(), place.url()) } else {
+            r.link(short_label(url) ?? url.clone(), url)
+        }
+        return .Some(end)
+    }
+    r.mention(text, i, before, index)
+}
+
+/// Where the bare address at `at` ends, without the punctuation after it.
+priv fn bare_url(text: str, at: u64) -> Option<u64> {
+    let first = std.text.ascii_lower(text.byte(at))
+    if first != 'h' && first != 'f' && first != 'c' { return .None }
+    let start: u64 = 0
+    for scheme in ["https://", "http://", "ftp://", "clawban://"] {
+        let to = at + scheme.len()
+        if to < text.len() && text.is_char_boundary(to) && std.text.eq_ignore_ascii_case(text[at..to], scheme) { start = to }
+    }
+    if start == 0 { return .None }
+    // A bracket the address opens belongs to it; one that closes the text around it doesn't.
+    let open: u64 = 0
+    let end = start
+    while end < text.len() {
+        let c = std.text.decode_char(text, end)
+        if is_space(c.c) || c.c == '<' || c.c == '>' || c.c == ']' || (c.c == ')' && open == 0) { break }
+        if c.c == '(' { open += 1 }
+        if c.c == ')' { open -= 1 }
+        end += c.len
+    }
+    if end == start { return .None }
+    let ends: view str = text[start..end]
+    .Some(start + ends.rskip_bytes(ends.len(), { b => ".,;:!?*_~'\"`".contains(std.text.from_scalar(b.to_u32())) && b < 128 }))
+}
+
+priv fn is_name(b: u8) -> bool { b == '_' || b == '.' || b == '-' || b >= 128 || std.text.is_ascii_alnum(b) }
+
+/// `PLA-123`, `#123`, `repo#123` or `owner/repo#123` at `i`. One that means nothing here is text, up to its end.
+priv fn Reader.mention(mut r: Reader, text: view str, i: u64, before: u32, index: LinkIndex) -> Option<u64> {
+    if before == '/' || before == '.' || before == '&' || before == '-' || before == '#' { return .None }
+    let name = text.skip_bytes(i, is_name)
+    if name > i && text.matches_at(name, "/") {
+        let repo = text.skip_bytes(name + 1, is_name)
+        name = if repo > name + 1 { repo } else { i }
+    }
+    if text.matches_at(name, "#") {
+        let end = text.skip_bytes(name + 1, std.text.is_ascii_digit)
+        if end > name + 1 && !is_word(char_at(text, end)) {
+            let number: view str = text[name + 1..end]
+            // "#1" and "#12" are as often items of a list, so those need the text to say PR.
+            let is_pull = name > i || r.says_pull(text, i, end) || number.len() >= 3
+            let url: Option<str> = if !is_pull { .None } else if name > i { index.pull_in(text[i..name], number) } else { index.pull(number) }
+            if url is .Some(to) { r.link(text[i..end], to) } else { r.put(text[i..end], 0) }
+            return .Some(end)
+        }
+    }
+    let team = text.skip_bytes(i, std.text.is_ascii_alnum)
+    if team < i + 2 || team > i + 10 || !std.text.is_ascii_alpha(text.byte(i)) || !text.matches_at(team, "-") { return .None }
+    let end = text.skip_bytes(team + 1, std.text.is_ascii_digit)
+    if end == team + 1 { return .None }
+    let id: view str = text[i..end]
+    // Followed by its own address in brackets, as briefs for agents have it, it is one link and not two.
+    if text.matches_at(end, " (https://linear.app/") {
+        if bare_url(text, end + 2) is .Some(to) {
+            if linear_issue(text[end + 2..to]) is .Some(issue) && std.text.eq_ignore_ascii_case(issue.id, id) && text.matches_at(to, ")") {
+                r.link(id, text[end + 2..to])
+                return .Some(to + 1)
+            }
+        }
+    }
+    if is_word(char_at(text, if text.matches_at(end, "-") { end + 1 } else { end })) { return .None }
+    if index.issue(id) is .Some(url) { r.link(id, url) } else { r.put(id, 0) }
+    .Some(end)
+}
+
+/// Whether the text before the `#` at `at` ends with "PR ", or with a list that starts so: "PRs #36, #35 and ".
+priv fn Reader.says_pull(mut r: Reader, text: str, at: u64, end: u64) -> bool {
+    let says = false
+    for lead in ["pr ", "prs ", "pull request ", "pull requests "] {
+        if at < lead.len() { continue }
+        let start = at - lead.len()
+        if text.is_char_boundary(start) && std.text.eq_ignore_ascii_case(text[start..at], lead) && (start == 0 || !std.text.is_ascii_alnum(text.byte(start - 1))) { says = true }
+    }
+    if !says && r.pull_end > 0 {
+        let between: view str = text[r.pull_end..at]
+        for each in [", and ", ",and ", ", ", ",", " and ", " & ", " / ", " /", "/ ", "/"] { says = says || std.text.eq_ignore_ascii_case(between, each) }
+    }
+    if says { r.pull_end = end }
+    says
+}
+
+priv fn punctuation(c: u32) -> bool { !is_space(c) && !std.text.is_alphanumeric(std.text.Char(c)) }
+
+/// CommonMark's rules for which side of a word a run is on.
+priv fn Run.new(mark: u8, size: u64, before: u32, after: u32) -> Run {
+    let left = !is_space(after) && (!punctuation(after) || is_space(before) || punctuation(before))
+    let right = !is_space(before) && (!punctuation(before) || is_space(after) || punctuation(after))
+    let opens = left
+    let closes = right
+    if mark == '_' {
+        opens = left && (!right || punctuation(before))
+        closes = right && (!left || punctuation(after))
+    }
+    if mark == '~' && size > 2 {
+        opens = false
+        closes = false
+    }
+    Run { mark, size, left: size, opens, closes }
+}
+
+priv fn Run.pairs_with(open: Run, close: Run) -> bool {
+    if open.mark != close.mark || !open.opens || open.left == 0 { return false }
+    if open.mark == '~' { return open.size == close.size }
+    // A run that can do both only pairs when the lengths don't add up to a multiple of three.
+    !(open.closes || close.opens) || (open.size + close.size) % 3 != 0 || (open.size % 3 == 0 && close.size % 3 == 0)
+}
+
+/// All that `pairs_with` asks of a closing run, as a number below 18: where one finds nothing, neither does another like it.
+priv fn Run.like(r: Run) -> u64 {
+    let mark: u64 = if r.mark == '*' { 0 } else { if r.mark == '_' { 1 } else { 2 } }
+    mark * 6 + (if r.opens { 3 } else { 0 }) + r.size % 3
+}
+
+/// Pairs each closing run from `first` on with the nearest one that opens it, inside out.
+priv fn pair(mut runs: Vec<Run>, first: u64) {
+    // The runs so far that can still open something.
+    let open: Vec<u64> = []
+    // How many of those, from the first, nothing like a closing run pairs with.
+    let searched: [u64; 18] = [0; 18]
+    for c in first..runs.len() {
+        while runs[c].closes && runs[c].left > 0 {
+            let like = runs[c].like()
+            let place = open.len()
+            while place > searched[like] && !runs[open[place - 1]].pairs_with(runs[c]) { place -= 1 }
+            if place <= searched[like] {
+                searched[like] = open.len()
+                break
+            }
+            let o = open[place - 1]
+            let count: u64 = if runs[c].mark == '~' { runs[c].size } else { if runs[o].left >= 2 && runs[c].left >= 2 { 2 } else { 1 } }
+            if runs[c].mark == '~' {
+                runs[o].starts.strike += 1
+                runs[c].ends.strike += 1
+            } else if count == 2 {
+                runs[o].starts.bold += 1
+                runs[c].ends.bold += 1
+            } else {
+                runs[o].starts.italic += 1
+                runs[c].ends.italic += 1
+            }
+            runs[o].left -= count
+            runs[c].left -= count
+            // What is between them can't open anything outside any more.
+            for between in open[place..] { runs[between].opens = false }
+            open.truncate(if runs[o].left == 0 { place - 1 } else { place })
+            for i in 0..18 { searched[i] = std.num.min(searched[i], open.len()) }
+        }
+        if runs[c].opens && runs[c].left > 0 { open.push(c) }
+    }
+}

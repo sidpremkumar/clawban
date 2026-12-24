@@ -1,0 +1,309 @@
+/// The board's canvases in the app's window, on pages and answers that the test brings.
+namespace mac
+
+fn cv(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
+priv fn tide() -> data.CanvasQuery { data.CanvasQuery { datasource: "tides", expr: .Some("tide_height") } }
+priv fn asks_tide() -> data.Read { .Query { query: tide(), minutes: 60 } }
+fn canvas(id: str, title: str) -> data.Canvas {
+    let queries: Map<str, json.Kept<data.CanvasQuery>> = Map.new()
+    let _ = queries.insert("tide", json.keep(tide()))
+    data.Canvas { id: cv(id), title: title.clone(), updated_at: base.Moment { ms: 0 }, queries }
+}
+fn canvas_read(id: str) -> data.Read { .Canvas { canvas: cv(id), minutes: 0 } }
+
+priv fn Rig.gets_page(mut r: Rig, move read: data.Read, move page: data.Page) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: move read, revision: r.revision, page: move page } })
+}
+fn Rig.lists(mut r: Rig, n: u64, ids: [str]) { r.gets_page(.Canvases { board: number(n) }, .Canvases(data.CanvasesPage { canvases: [data.CanvasRow { canvas: canvas(id, "Map $id") } for id in ids] })) }
+fn Rig.has_page(mut r: Rig, id: str) { r.gets_page(canvas_read(id), .Canvas(data.CanvasPage { canvas: canvas(id, "Map $id"), html: "<p>page $id</p>" })) }
+/// Board 1 with two canvases, and the page of the first in the panel, loaded.
+priv fn at_canvas() -> Rig {
+    let r = crewed()
+    r.presses(.Tab { tab: .Canvas, focus: .None })
+    r.lists(1, ["reef", "quay"])
+    r.has_page("reef")
+    r.hear(.Page { slot: CANVAS_SLOT, it: .Loaded { height: 900.0 } })
+    let _ = r.commands()
+    r
+}
+priv fn Rig.does_there(mut r: Rig, move what: screens.canvases.In) { r.hear(.Canvases { at: IN_PANEL, what: move what }) }
+priv fn Rig.asks_grafana(mut r: Rig, id: u64) { r.hear(.Page { slot: CANVAS_SLOT, it: .Said { text: "{\"type\":\"query\",\"id\":$id,\"name\":\"tide\",\"range\":\"1h\"}" } }) }
+/// The pages in the window, by what they say.
+fn Rig.web(r: Rig) -> str { std.text.join([if shell.App.page_html(r.a, Win.Main, p.slot).contains("page quay") { "quay ${p.slot}" } else { "reef ${p.slot}" } for p in shell.App.pages(r.a, Win.Main)], ", ") }
+/// The questions that wait for the engine, which gets them now.
+fn Rig.questions(mut r: Rig) -> Vec<(u64, data.Read)> {
+    let out: Vec<(u64, data.Read)> = []
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Fresh { n, read } && !(read is .Theme { .. }) { out.push((n, read.clone())) } }
+    out
+}
+/// What the page is told.
+priv fn Rig.told(mut r: Rig) -> str {
+    let out = ""
+    for one in shell.App.asks(mut r.a) { if one is .Tell { name, json: said, .. } { out.push("$name $said ") } }
+    out
+}
+
+test "the panel's tab shows the canvas that was picked for the board, and only then its page is read" {
+    let r = crewed()
+    assert !r.a.window.reads.contains(.Canvases { board: number(1) })
+    r.presses(.Tab { tab: .Canvas, focus: .None })
+    assert r.a.window.reads.contains(.Canvases { board: number(1) }) && r.says("Loading the canvases")
+    r.lists(1, ["reef", "quay"])
+    assert r.says("Map quay") && r.a.window.reads.contains(canvas_read("reef")) && r.questions().any({ q => q.1 == canvas_read("reef") }) && r.web() == ""
+    r.has_page("reef")
+    assert r.web() == "reef $CANVAS_SLOT"
+    r.press("Map quay")
+    assert !r.a.window.reads.contains(canvas_read("reef")) && r.a.window.reads.contains(canvas_read("quay")) && r.web() == ""
+    // The page of the one before comes late.
+    r.has_page("reef")
+    assert r.web() == ""
+    r.has_page("quay")
+    assert r.web() == "quay $CANVAS_SLOT" && left_of(r, 1).canvas == .Some(cv("quay")) && r.commands().is_empty()
+    let next = rig()
+    next.a.restore_left(r.a.window.left)
+    next.page(boards(2))
+    next.shows(board_page(1, true))
+    next.lists(1, ["reef", "quay"])
+    assert next.a.window.reads.contains(canvas_read("quay"))
+}
+
+test "a page that goes out of sight is gone from the window, says nothing more, and is read again when it comes back" {
+    let away: Vec<(Msg, Msg)> = [
+        (.Panel { what: .Tab { tab: .Chat, focus: .None } }, .Panel { what: .Tab { tab: .Canvas, focus: .None } }), (.Captain, .Captain)
+        (.Side { what: .Go(.Bridge) }, .Side { what: .Go(.Board(number(1))) }), (.Side { what: .Go(.Board(number(2))) }, .Side { what: .Go(.Board(number(1))) })
+        (.Closed, .Reopened)
+    ]
+    for (goes, comes) in away {
+        let r = at_canvas()
+        assert r.web() == "reef $CANVAS_SLOT"
+        r.hear(goes.clone())
+        let _ = r.questions()
+        assert r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
+        // Neither its question nor its link goes anywhere.
+        r.asks_grafana(1)
+        r.hear(.Page { slot: CANVAS_SLOT, it: .Link { url: "https://example.com/late" } })
+        assert r.questions().is_empty() && !r.a.window.reads.contains(asks_tide()) && r.opened().is_empty()
+        r.hear(comes.clone())
+        if r.a.window.page.is_none() { r.shows(board_page(1, true)) }
+        assert r.questions().any({ q => q.1 == canvas_read("reef") }) && r.web() == ""
+        r.has_page("reef")
+        assert r.web() == "reef $CANVAS_SLOT"
+    }
+}
+
+test "a window that is only covered keeps its page, which sends no query and takes no click until somebody sees it" {
+    let r = at_canvas()
+    r.asks_grafana(1)
+    let first = r.questions()
+    r.came(.Fresh { n: first[first.len() - 1].0, it: .Err(data.Refused { why: "Nobody answered." }) })
+    // The button beside a chart that Grafana isn't set up for.
+    r.a.window.canvases.spots[IN_PANEL].screen.page.outs.push(.Settings)
+    r.a.window.heed_canvases()
+    assert std.mem.replace(mut r.a.window.prefs.to, .None) == .Some("grafana")
+    assert !r.a.window.reads.contains(asks_tide())
+    let version = shell.App.pages(r.a, Win.Main)[0].version
+    r.hear(.Chat { it: .Seen { seen: false } })
+    for id in 2..5 { r.asks_grafana(id) }
+    r.hear(.Page { slot: CANVAS_SLOT, it: .Link { url: "https://example.com/covered" } })
+    r.hear(.Page { slot: CANVAS_SLOT, it: .Picked(kit.WebPart { at: "p", tag: "p", words: "High water" }) })
+    assert r.questions().is_empty() && !r.a.window.reads.contains(asks_tide()) && r.opened().is_empty() && r.a.window.panel.tab() is .Canvas
+    assert r.web() == "reef $CANVAS_SLOT" && r.a.window.reads.contains(canvas_read("reef"))
+    r.hear(.Chat { it: .Seen { seen: true } })
+    let asked = r.questions()
+    assert asked.len() == 1 && asked[0].1 == asks_tide() && shell.App.pages(r.a, Win.Main)[0].version == version
+    let _ = r.told()
+    r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: asks_tide(), revision: 50, page: .Query(data.Series { columns: ["height"] }) }) })
+    let said = r.told()
+    for id in 2..5 { assert said.contains("\"id\":$id") }
+    r.hear(.Front { is: true })
+    assert r.questions().is_empty()
+}
+
+test "a page asks Grafana through the engine, and hears what came of it, also when it asks the same again" {
+    let r = at_canvas()
+    let _ = (r.questions(), r.told())
+    r.asks_grafana(7)
+    let asked = r.questions()
+    assert asked.len() == 1 && asked[0].1 == asks_tide() && r.a.window.reads.contains(asks_tide())
+    let found = data.Series { columns: ["time", "height"], rows: [], timed: true }
+    r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: asks_tide(), revision: 50, page: .Query(found) }) })
+    let said = r.told()
+    assert said.contains("__clawbanReply") && said.contains("\"id\":7") && said.contains("height") && !said.contains("error")
+    r.does_there(.Page(.Refresh))
+    r.asks_grafana(8)
+    let again = r.questions()
+    assert again.len() == 1 && again[0].0 != asked[0].0
+    // It says why in the page alone, also when the engine only says that it couldn't.
+    r.came(.Unread { it: data.Unread { read: asks_tide(), why: data.Refused { why: "Grafana said no.", quoted: "bad tide" } } })
+    let no = r.told()
+    assert no.contains("\"id\":8") && no.contains("Grafana said no. bad tide") && r.a.toasts.is_empty()
+    r.asks_grafana(9)
+    r.came(.Fresh { n: r.questions()[0].0, it: .Err(data.Refused { why: "Nobody answered." }) })
+    assert r.told().contains("Nobody answered.")
+}
+
+test "a canvas that was left before Grafana answered asks again when it comes back" {
+    let r = at_canvas()
+    r.asks_grafana(7)
+    let first = r.questions()
+    assert first.any({ q => q.1 == asks_tide() })
+    for id in ["quay", "reef"] {
+        r.does_there(.Go(cv(id)))
+        r.has_page(id)
+        r.hear(.Page { slot: CANVAS_SLOT, it: .Loaded { height: 900.0 } })
+    }
+    let _ = (r.questions(), r.told())
+    r.asks_grafana(8)
+    let again = r.questions().filter({ q => q.1 == asks_tide() })
+    std.test.assert_eq("asked once more", again.len(), 1)
+    r.came(.Fresh { n: again[0].0, it: .Ok(data.Held { read: asks_tide(), revision: 60, page: .Query(data.Series { columns: ["time", "height"], rows: [], timed: true }) }) })
+    let said = r.told()
+    assert said.contains("\"id\":8") && !said.contains("\"id\":7")
+}
+
+test "a canvas that can't be read says why in its place, and Try Again has it read again" {
+    let r = at_canvas()
+    r.press("Map quay")
+    let _ = r.questions()
+    r.came(.Unread { it: data.Unread { read: canvas_read("quay"), why: data.Refused { why: "That canvas can't be read." } } })
+    assert r.says("That canvas can't be read.") && r.a.toasts.is_empty() && r.web() == ""
+    r.press("Try Again")
+    let asked = r.questions()
+    assert asked.len() == 1 && asked[0].1 == canvas_read("quay")
+    r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: canvas_read("quay"), revision: 51, page: .Canvas(data.CanvasPage { canvas: canvas("quay", "Map quay"), html: "<p>page quay</p>" }) }) })
+    assert r.web() == "quay $CANVAS_SLOT"
+}
+
+test "a query says why it wasn't read this time, and nothing of an earlier time" {
+    let r = at_canvas()
+    for (id, why) in [(1u64, "Grafana said no."), (2, "Clawban's engine didn't answer."), (3, "Slow.")] {
+        r.asks_grafana(id)
+        r.came(.Fresh { n: r.questions()[0].0, it: .Err(data.Refused { why: why.clone() }) })
+        let said = r.told()
+        assert said.contains("\"id\":$id") && said.contains(why) && (id == 1 || !said.contains("Grafana said no."))
+    }
+}
+
+test "a canvas or a query that no page here asked for is left to whoever did, and is no message over the window" {
+    let r = at_canvas()
+    for (read, is_ours) in [(canvas_read("quay"), false), (asks_tide(), false), (asks_tide(), true), (canvas_read("reef"), true)] {
+        if is_ours { r.asks_grafana(7) }
+        let it = data.Unread { read: read.clone(), why: data.Refused { why: "No." } }
+        assert r.a.window.canvases_take(.Unread { it: it.clone() }) == is_ours
+        r.came(.Unread { it })
+        assert r.a.toasts.is_empty()
+    }
+}
+
+test "a canvas is deleted once, and stands there until the engine has a list without it" {
+    let r = at_canvas()
+    r.does_there(.Delete(cv("reef")))
+    r.press("Delete Canvas")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Canvas(.Delete { board: number(1), canvas: cv("reef"), with_favorite: true })
+    assert r.says("Map reef") && r.web() == "reef $CANVAS_SLOT"
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That canvas is in use." }) })
+    assert r.says("Map reef") && r.says("That canvas is in use.") && r.commands().is_empty()
+    r.lists(1, ["quay"])
+    assert !r.says("Map reef") && r.a.window.reads.contains(canvas_read("quay")) && r.web() == ""
+}
+
+test "a quote goes into the captain's box and sends nothing, and a page's link opens as every other" {
+    let r = at_canvas()
+    r.does_there(.Mention(cv("quay")))
+    let now = r.a.window.chats.screen.now
+    assert r.a.window.panel.tab() is .Chat && r.a.window.chats.thread == .Some(chat_of("captain-1")) && r.commands().is_empty()
+    assert r.a.window.chats.screen.talks[now].draft.markdown() == "> About the canvas \"Map quay\" (v1, id `quay`)\n\n"
+    r.presses(.Tab { tab: .Canvas, focus: .None })
+    r.has_page("reef")
+    r.hear(.Page { slot: CANVAS_SLOT, it: .Picked(kit.WebPart { at: "p", tag: "p", words: "High water" }) })
+    let chat_now = r.a.window.chats.screen.now
+    assert r.a.window.chats.screen.talks[chat_now].draft.markdown() == "> About the canvas \"Map quay\" (v1, id `quay`)\n\n> On the canvas \"Map reef\" (v1): \"High water\" (`p`)\n\n"
+    assert r.commands().is_empty()
+    let _ = r.opened()
+    r.presses(.Tab { tab: .Canvas, focus: .None })
+    r.has_page("reef")
+    for (url, opens) in [("https://example.com/map", true), ("javascript:alert(1)", false), ("file:///etc/hosts", false)] {
+        r.hear(.Page { slot: CANVAS_SLOT, it: .Link { url: url.clone() } })
+        assert r.opened() == (if opens { [url.clone()] } else { [] })
+    }
+    r.hear(.Page { slot: CANVAS_SLOT, it: .Link { url: "clawban://board/${number<base.of.Board>(2).text()}" } })
+    assert r.a.window.side.on == .Board(number(2)) && r.web() == ""
+}
+
+test "the toolbar shows the captain's canvas in the panel, whichever was picked there before" {
+    // What the panel had of this board: nothing, a list from before the captain drew it, or all.
+    let had: Vec<Vec<str>> = [[], ["reef"], ["reef", "quay"]]
+    for ids in had {
+        let r = crewed()
+        if !ids.is_empty() {
+            r.presses(.Tab { tab: .Canvas, focus: .None })
+            r.lists(1, ids)
+            r.has_page("reef")
+            r.does_there(.Go(cv("reef")))
+            assert r.web() == "reef $CANVAS_SLOT" && left_of(r, 1).canvas == .Some(cv("reef"))
+            r.presses(.Tab { tab: .Chat, focus: .None })
+        }
+        let page = board_page(1, true)
+        page.main_canvas = .Some(cv("quay"))
+        r.shows(page)
+        assert r.web() == ""
+        r.hear(.Cards { what: .Option(.CaptainsCanvas) })
+        r.lists(1, ["reef", "quay"])
+        r.has_page("quay")
+        assert r.web() == "quay $CANVAS_SLOT" && left_of(r, 1).canvas == .Some(cv("quay")) && r.commands().is_empty() && r.a.toasts.is_empty()
+    }
+}
+
+test "the toolbar's sheet links a page to the board, also without a captain, and is gone with the board" {
+    let r = rig()
+    r.page(boards(2))
+    r.shows(board_page(1, false))
+    r.hear(.Cards { what: .Option(.LinkCanvas) })
+    assert r.says("Canvas link") && r.web() == "" && !r.a.window.panel.left.open && r.a.toasts.is_empty()
+    r.hear(.Canvases { at: SHEET, what: .Address { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "roadmap-1" } } } })
+    // The board's next page leaves what is typed.
+    r.shows(board_page(1, false))
+    r.press("Link")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Canvas(.Link { board, canvas, title: .None }) && board == number(1) && canvas == cv("roadmap-1")
+    assert !r.says("Canvas link")
+    r.hear(.Cards { what: .Option(.LinkCanvas) })
+    r.press("Close")
+    assert !r.says("Canvas link") && r.commands().is_empty()
+    r.hear(.Cards { what: .Option(.LinkCanvas) })
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, false))
+    assert !r.says("Canvas link")
+}
+
+test "a card's page takes the place of the canvas in the panel, which comes back as it was" {
+    let r = at_canvas()
+    r.a.window.panel.outs.push(.ShowCard(number(9)))
+    r.hear(.Minute)
+    assert r.web() == "" && r.says("Card panel") && !r.says("Map quay")
+    assert !r.a.window.reads.contains(canvas_read("reef")) && !r.a.window.reads.contains(.Canvases { board: number(1) })
+    r.press("Close panel")
+    r.has_page("reef")
+    assert r.web() == "reef $CANVAS_SLOT" && !r.says("Card panel")
+    // The toolbar is there beside a card's page. Its sheet lies over the page, and the captain's canvas takes the place.
+    r.a.window.panel.outs.push(.ShowCard(number(9)))
+    r.hear(.Minute)
+    r.hear(.Cards { what: .Option(.LinkCanvas) })
+    assert r.says("Canvas link") && r.a.window.card.on == .Some(number(9))
+    r.press("Close")
+    assert !r.says("Canvas link") && r.says("Card panel") && r.web() == ""
+    r.hear(.Cards { what: .Option(.CaptainsCanvas) })
+    r.has_page("reef")
+    assert r.web() == "reef $CANVAS_SLOT" && r.a.window.card.on.is_none() && !r.says("Card panel")
+}
+
+test "a canvas has the colours of T3 Code's theme, as the window around it" {
+    let r = at_canvas()
+    set_to(mut r, "clawban-classic", .Dark)
+    let plain = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT)
+    set_to(mut r, "iris", .Dark)
+    let iris = shell.App.page_html(r.a, Win.Main, CANVAS_SLOT)
+    assert iris != plain && iris.ends_with("<p>page reef</p>") && plain.ends_with("<p>page reef</p>")
+}

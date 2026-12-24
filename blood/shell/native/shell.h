@@ -1,0 +1,89 @@
+// What native code in this package can build on. Everything here is for the main thread, except shell_wake and most of watch.m.
+#pragma once
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <WebKit/WebKit.h>
+#include <stdint.h>
+
+// Exported by Blood 0.0.20 (pkg/ui/mac/ui_abi.h).
+void *blood_mac_nswindow(uint64_t host);
+uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
+// 0 once the GPU is done with a window's last frame (token 0).
+uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token);
+
+// The window behind Blood's handle, and the handle behind a window; nil and 0 for none (app.m).
+NSWindow *shell_window(uint64_t host);
+uint64_t shell_host(NSWindow *window);
+
+// Whether someone can see one of the windows (app.m).
+bool shell_any_seen(void);
+
+// Ends the loop's wait, so that it looks around again. Works from any thread (app.m).
+void shell_wake(void);
+// Brings the app before all others (tray.m).
+void shell_to_front(void);
+
+// The paths of files, with a NUL behind each.
+static inline NSData *shell_paths(NSArray<NSURL *> *files) {
+    NSMutableData *all = [NSMutableData new];
+    for (NSURL *file in files) {
+        // One from the Finder may name the file by its number.
+        const char *path = file.fileURL ? file.filePathURL.fileSystemRepresentation : NULL;
+        if (path) [all appendBytes:path length:strlen(path) + 1];
+    }
+    return all;
+}
+
+// Leaves the events that come next in the queue until the loop has answered what it was told so far (app.m).
+void shell_hold(void);
+
+// The host of pages that are in no window (shot.m), and the page in a slot, nil for none (page.m).
+enum { SHELL_APART = 0 };
+NSView *shell_page_view(uint64_t host, uint32_t slot);
+
+// Puts `view` in the slot that the app draws with `v.surface(key, slot, w, h)`. From then on the loop moves and clips it in
+// the same frame as everything around it, and hides it while no frame has the slot. nil empties the slot (slots.m).
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view);
+// Whether a dialog or the like lies over what fills a slot.
+bool shell_slot_covered(NSView *view);
+
+// Where a slot is in the frame about to be shown, as `SlotAt` in shell/native.blood says it. An empty clip is no clip.
+typedef struct { uint32_t slot, shown : 1, over : 1, under : 1; float x, y, w, h, clip_x, clip_y, clip_w, clip_h, radius, cut_x, cut_y, cut_w, cut_h, light; } SlotAt;
+void shell_slots_place(uint64_t host, const SlotAt *at, size_t count);
+
+// Has every page outline and take what the user points at with ⌘ held: a script for our own world (pick.m).
+extern NSString *const SHELL_PICK;
+
+// Calls a JavaScript function in the page with `values`, which JSON must have a way to write, and gives `then` what it returns. Never as
+// the user's press: a page may copy only after a real one (page.m).
+void shell_page_run(WKWebView *page, WKContentWorld *world, NSString *function, NSArray *values, void (^then)(id found));
+
+// Keeps the folder that the user picked over that window until the loop takes it (opening.m).
+void shell_folder_keep(uint64_t host, const uint8_t *path, size_t n);
+
+// Keeps which lines of a menu were picked. With `bar` it also ends the loop's wait (menu.m).
+@interface ShellMenus : NSObject
+@property NSMutableArray<NSNumber *> *picks;
+@property bool bar;
+- (void)pick:(NSMenuItem *)item;
+@end
+NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target);
+
+// Has the slots in dialogs asked first for the clicks (slots.m).
+void shell_slots_raise(NSWindow *window);
+
+// Whether a view in one of the window's slots has its keyboard (slots.m).
+bool shell_slot_typed(NSWindow *window);
+
+// Gives the keyboard to Blood's own view (composer.m).
+bool shell_keys_to_blood(NSWindow *window);
+
+// Slots from here on are for what moves (kit/moving.blood), which slots.m fills by itself with one of these (moving.m).
+enum : uint32_t { MOVING_SLOTS = 0x80000000 };
+@interface ShellMoving : NSView
+- (instancetype)initWithSlot:(uint32_t)slot;
+// How far it draws past its slot's edge.
+@property (readonly) CGFloat reach;
+- (void)drawWithRadius:(CGFloat)radius;
+- (void)run:(bool)run;
+@end

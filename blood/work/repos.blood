@@ -1,0 +1,34 @@
+/// `outside.Repos` for real: git and Clove on this Mac, over `outside.Programs` and `outside.Others`.
+namespace work
+
+/// `home` is what `~` stands for: T3 Code may write a path that way. Every program that would change something, and the change of
+/// `t3.json`, go through the services below, so `outside.DryRun` between them and this holds all of it back.
+pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
+        match what {
+            .Repos => clove_repos(home)?
+            .Branches { folder } => branches(at_home(folder, home))?
+            .Files { folder } => files(at_home(folder, home))?
+            _ => fail refused("Git has no list of those.")
+        }
+    }
+    fn repo(folder: str) -> outside.Repo fails { outside.Failed } { repo_at(at_home(folder, home), home)? }
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> outside.Made fails { outside.Failed } {
+        make_worktree(at_home(folder, home), home, kind, branch, base_branch, allowed_at(allowed, home))?
+    }
+    fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> fails { outside.Failed } { worktrees_of(at_home(folder, home), home, merged)? }
+    fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { let _ = may_go(at_home(worktree, home), why, false)? }
+    fn remove(worktree: str, why: outside.Going, allowed: Option<str>) fails { outside.Failed } { remove_worktree(at_home(worktree, home), why, allowed_at(allowed, home))? }
+    fn set_clove(folder: str, on: bool) fails { outside.Failed } {
+        let file = "${at_home(folder, home)}/t3.json"
+        let was = outside.Others.load(file) catch { why => fail about_layout(why) }
+        let now: Option<Vec<u8>> = if on { .Some(with_clove(was)?) } else if was is .Some(bytes) { without_clove(bytes) } else { .None }
+        if now != was { outside.Others.save(file, was, now) catch { why => fail about_layout(why) } }
+    }
+}
+
+/// A sheet that saves more than this says which part didn't work.
+priv fn about_layout(why: outside.Failed) -> outside.Failed { outside.Failed { why: "Clawban couldn't change this repository's t3.json. ${why.why}", ..why.clone() } }
+
+fn at_home(path: str, home: str) -> str { if path == "~" || path.starts_with("~/") { "$home${path[1..]}" } else { path.clone() } }
+priv fn allowed_at(folder: Option<str>, home: str) -> Option<str> { if folder is .Some(one) { .Some(at_home(one, home)) } else { .None } }

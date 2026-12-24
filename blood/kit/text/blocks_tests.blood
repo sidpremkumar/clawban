@@ -1,0 +1,174 @@
+namespace kit.text
+
+/// The blocks of `text`, one to a line: what it is, `|`, its text. Line breaks in it are `/`.
+priv fn dump(markdown: str) -> str {
+    let out: Vec<str> = []
+    for b in parse_blocks(markdown) {
+        out.push(match b {
+            .Heading { level, text } => "h${level}|${text}"
+            .Paragraph { text } => "p|${text}"
+            .Picture { media: m } => shown(m)
+            .List { items } => std.text.join([ "${"  ".repeat(i.level)}${if i.number is .Some(n) { "${n}." } else { "-" }} ${i.text}" for i in items], " ; ")
+            .Code { language, code } => "code ${language}|${code}"
+            .Quote { text } => ">|${text}"
+            .Rows { table: t } => "table|${std.text.join(t.header, ",")}|${std.text.join([show(a) for a in t.aligns], ",")}|${std.text.join([std.text.join(r, ",") for r in t.rows], ";")}"
+            .Rule => "rule"
+        }.replace("\n", "/"))
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn show(a: Align) -> str { match a { .Leading => "l", .Center => "c", .Trailing => "t" } }
+
+priv fn shown(m: Media) -> str { "${if m.kind is .Image { "image" } else { "video" }}|${m.alt}|${if m.remote { "web " } else { "" }}${m.at}" }
+
+priv fn check(cases: [(str, str)]) needs { std.test.Asserts } {
+    for c in cases { std.test.assert_eq(c.0, dump(c.0), c.1) }
+}
+
+test "blocks" {
+    check([
+        ("", ""),
+        ("Hello there, **all** good.", "p|Hello there, **all** good."),
+        ("line one\nline two", "p|line one/line two"),
+        ("a\n\n\nb", "p|a\np|b"),
+        ("a\r\n\r\nb", "p|a\np|b"),
+        ("# One\n## Two ##\n### Three\n#### Four\nbody\n#hashtag", "h1|One\nh2|Two\nh3|Three\nh4|Four\np|body/#hashtag"),
+        ("- top\n  - child\n    - grandchild\n  * child two\n+ back to top", "- top ;   - child ;     - grandchild ;   - child two ; - back to top"),
+        ("- a\n\t- b", "- a ;   - b"),
+        ("1. one\n2) two\n10. ten", "1. one ; 2. two ; 10. ten"),
+        ("- a\n\n- b", "- a ; - b"),
+        ("- first item\nwraps here\n- second\n  indented more\n\n  after a blank, indented\n\nnot indented ends the list",
+            "- first item/wraps here ; - second/indented more//after a blank, indented\np|not indented ends the list"),
+        ("Here:\n```\nmake test\n| a | b |", "p|Here:\ncode |make test/| a | b |"),
+        ("```", "code |"),
+        ("> quoted **text**\n>second line\nafter", ">|quoted **text**/second line\np|after"),
+        ("above\n\n---\nbelow\n***\n* * *", "p|above\nrule\np|below\nrule\nrule"),
+        ("**Bold:**\n*it*", "p|**Bold:**/*it*"),
+    ])
+    let body = "let x = 1\n  if x > 0 { print(\"- not a list\") }\n\n# not a heading"
+    assert dump("Run this:\n```swift\n${body}\n```\ndone") == "p|Run this:\ncode swift|${body.replace("\n", "/")}\np|done"
+}
+
+test "a realistic message" {
+    let text = "The proposal is in the agent's thread.\n\n**Two things need attention now:**\n- The lab is up and idle. Do you want it torn down?\n- The findings expire on 2026-12-21.\n\nThe proposed cycle\n1. Read a findings register.\n2. Run on the VM, one area at a time:\n   - re-check every open finding;\n   - review code changed since the last run;\n3. Results: one file."
+    assert dump(text) == "p|The proposal is in the agent's thread.\np|**Two things need attention now:**\n- The lab is up and idle. Do you want it torn down? ; - The findings expire on 2026-12-21.\np|The proposed cycle\n1. Read a findings register. ; 2. Run on the VM, one area at a time: ;   - re-check every open finding; ;   - review code changed since the last run; ; 3. Results: one file."
+}
+
+test "tables" {
+    check([
+        ("| Host | What it does | Ticket |\n|---|---|---|\n| skippy | Skippy's **webhooks** | PLA-1039 |\n| api | `serve` traffic | [PLA-1](https://linear.app/x) |",
+            "table|Host,What it does,Ticket|l,l,l|skippy,Skippy's **webhooks**,PLA-1039;api,`serve` traffic,[PLA-1](https://linear.app/x)"),
+        ("a | b | c | d\n:--- | :-: | --: | ---\n1 | 2 | 3 | 4", "table|a,b,c,d|l,c,t,l|1,2,3,4"),
+        ("| cmd | note |\n|---|---|\n| `a \\| b` | x\\|y |", "table|cmd,note|l,l|`a | b`,x|y"),
+        ("| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 | 5 |", "table|a,b,c|l,l,l|1,,;1,2,3"),
+        ("Pipe it: `ls | grep x` then | sort.\nNext line here.", "p|Pipe it: `ls | grep x` then | sort./Next line here."),
+        ("a | b\nc", "p|a | b/c"),
+        ("| a | b |\n|---|---|---|", "p|| a | b |/|---|---|---|"),
+        ("```\n| a | b |\n|---|---|\n```", "code || a | b |/|---|---|"),
+        ("Hosts:\n\n| Host | Ticket |", "p|Hosts:\np|| Host | Ticket |"),
+        ("Hosts:\n\n| Host | Ticket |\n|---|---|", "p|Hosts:\ntable|Host,Ticket|l,l|"),
+        ("Here they are:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThat's **all**.\nBye", "p|Here they are:\ntable|a,b|l,l|1,2\np|That's **all**./Bye"),
+        ("| a |\n|---|\n| 1 |\nAfter", "table|a|l|1\np|After"),
+    ])
+}
+
+test "widths of columns" {
+    // They fit: their own widths. Narrow ones keep theirs, and the wide ones share the rest. Never below the floor.
+    assert column_widths([50.0, 100.0], 300.0, 64.0) == [50.0, 100.0]
+    assert column_widths([60.0, 400.0, 500.0], 300.0, 64.0) == [60.0, 120.0, 120.0]
+    assert column_widths([200.0, 200.0, 200.0], 90.0, 64.0) == [64.0, 64.0, 64.0]
+}
+
+test "pictures and videos" {
+    let web = "https://github.com/user-attachments/assets/abc-123"
+    let raw = "https://github.com/org/repo/blob/clawban-assets/pr-1/shot.png?raw=true"
+    check([
+        ("**1. Yard**:\n\n![Yard](/tmp/shots/yard.png)\n\nCaption line\n![Bar](/tmp/shots/bar.png)\nAfter line",
+            "p|**1. Yard**:\nimage|Yard|/tmp/shots/yard.png\np|Caption line\nimage|Bar|/tmp/shots/bar.png\np|After line"),
+        ("![Shot](file:///tmp/my%20shot.png)", "image|Shot|/tmp/my shot.png"),
+        // The app knows where home is.
+        ("![Home](~/Desktop/shot.webp)", "image|Home|~/Desktop/shot.webp"),
+        ("![Angle](</tmp/with spaces/shot.png> \"Caption\")", "image|Angle|/tmp/with spaces/shot.png"),
+        ("![Parens](/tmp/Ann's Shots/Screenshot (1).png)", "image|Parens|/tmp/Ann's Shots/Screenshot (1).png"),
+        ("![Encoded](/tmp/my%20folder/pic.jpeg)", "image|Encoded|/tmp/my folder/pic.jpeg"),
+        ("![Titled](/tmp/a.png 'My title')", "image|Titled|/tmp/a.png"),
+        ("![SVG](/tmp/diagram.svg)", "image|SVG|/tmp/diagram.svg"),
+        ("[![Badge](${web})](https://github.com/org/repo)\n\n<img width=\"400\" alt=\"Before &amp; After\" src=\"${raw}\">\n\n<img src=\"/tmp/local.png\" alt=\"Local\">",
+            "image|Badge|web ${web}\nimage|Before & After|web ${raw}\nimage|Local|/tmp/local.png"),
+        // A tag may go over more than one line, and an address may not.
+        ("<img\n  alt=\"Lines\"\n  src=\"\n    https://[::1]:4000/a.png\n  \">", "image|Lines|web https://[::1]:4000/a.png"),
+        ("<video\n  src=\"https://example.com/v.mp4\"></video>", "video||web https://example.com/v.mp4"),
+        ("Cut <img src=\"https://example.com/a\nb.png\"> off", "p|Cut <img src=\"https://example.com/a/b.png\"> off"),
+        ("Before ![a](/tmp/a.png) middle ![b](/tmp/b.png) after", "p|Before\nimage|a|/tmp/a.png\np|middle\nimage|b|/tmp/b.png\np|after"),
+        ("![Clip](/tmp/video.mp4)", "video|Clip|/tmp/video.mp4"),
+        ("![Clip](file:///tmp/demo.MOV)", "video|Clip|/tmp/demo.MOV"),
+        ("![Remote](https://example.com/demo.mp4)", "video|Remote|web https://example.com/demo.mp4"),
+        ("Before ![a](/tmp/a.png) and ![b](/tmp/b.m4v) after", "p|Before\nimage|a|/tmp/a.png\np|and\nvideo|b|/tmp/b.m4v\np|after"),
+        // A link to a video keeps its text and adds a player; the same video twice is one, a link to a page only a link.
+        ("▶ Watch: [patch.mp4](/tmp/clips/patch.mp4), 69 MB.", "p|▶ Watch: [patch.mp4](/tmp/clips/patch.mp4), 69 MB.\nvideo|patch.mp4|/tmp/clips/patch.mp4"),
+        ("[one](/tmp/a.mp4) then [two](/tmp/a.mp4) and [docs](https://example.com/docs)",
+            "p|[one](/tmp/a.mp4) then [two](/tmp/a.mp4) and [docs](https://example.com/docs)\nvideo|one|/tmp/a.mp4"),
+        ("[demo](https://example.com/media/demo.webm?x=1)", "p|[demo](https://example.com/media/demo.webm?x=1)\nvideo|demo|web https://example.com/media/demo.webm?x=1"),
+        ("see [it](~/Movies/it.mp4)", "p|see [it](~/Movies/it.mp4)\nvideo|it|~/Movies/it.mp4"),
+        ("<video src=\"/tmp/v.mp4\" controls></video>", "video||/tmp/v.mp4"),
+        ("Cut: <video src=\"https://example.com/v.mov\" title=\"Cut\"/> done", "p|Cut:\nvideo|Cut|web https://example.com/v.mov\np|done"),
+        ("```md\n![Shot](/tmp/a.png)\n```", "code md|![Shot](/tmp/a.png)"),
+    ])
+    // In both tags, the address decides whether there is something to show.
+    for (address, count) in [("http://[::1]:4000/a", 1u64), ("https://x.example/\ra", 0), ("https://x.example/\na", 0), ("https://x.example/\u{7f}a", 0), ("https://x.example/ a", 0)] {
+        for tag in ["<img\n src=\"${address}.png\">", "<video\n src=\"${address}.mp4\">"] { std.test.assert_eq(tag, [m.at.clone() for part in split_media(tag) if part is .Shown(m)].len(), count) }
+    }
+}
+
+test "other files, code and escaped marks stay text" {
+    for text in [
+        "![Audio](/tmp/voice.mp3)", "![Doc](/tmp/spec.pdf)", "![NoExt](/tmp/somefile)",
+        "[Audio](/tmp/voice.mp3) and [Page](https://example.com/watch)",
+        "Inline code `![Clip](/tmp/demo.mp4)` and `[Clip](/tmp/demo.mp4)` stay literal.",
+        "Inline `<video src=\"/tmp/demo.mp4\">` stays literal.",
+        "![Relative clip](./demo.mp4)", "![Relative](./shot.png)", "![Placeholder](...)", "![Context](t3-context://v1/image/abc)",
+        "Inline code `![Shot](/tmp/a.png)` and ``![Shot](/tmp/b.png)`` stays literal.",
+        "Escaped \\![Shot](/tmp/a.png) stays literal.",
+        "Inline `<img src=\"/tmp/a.png\">` stays literal.",
+    ] { std.test.assert_eq(text, dump(text), "p|${text}") }
+}
+
+test "which files are pictures and videos" {
+    let cases: [(str, str); 23] = [
+        ("/tmp/a.mp4", "video"), ("/tmp/a.mpg", "video"), ("</tmp/My Clip.mov> \"title\"", "video"), ("/tmp/a.png", "image"),
+        ("/tmp/a.mp3", ""), ("relative/a.mp4", ""),
+        // From the web, only the common videos; anything that isn't known to be something else may be a picture.
+        ("https://example.com/a.mpg", "image"), ("https://example.com/a.mp4", "video"), ("https://example.com/a.pdf", ""),
+        ("https://example.com/a\nb.png", ""), ("https://\\x/a.png", ""), ("http://[::1]:4000/a.mp4", "video"), ("https://a@example.com/a.mp4?b#c", "video"),
+        // A file on this Mac only, and nothing that ends before its extension.
+        ("file:///tmp/a.png", "image"), ("FILE://LocalHost/tmp/a.png", "image"), ("file://harbour/tmp/a.png", ""), ("file://harbour/tmp/a.mp4", ""),
+        ("file://localhost.harbour/tmp/a.png", ""), ("file://~/a.png", ""), ("/tmp/a%2Epng", "image"), ("/tmp/a.png%2Fnotes", ""),
+        ("/etc/passwd%00.png", ""), ("file:///etc/passwd%00.png", ""),
+    ]
+    for c in cases {
+        let kind = if media_at(c.0, "") is .Some(m) { if m.kind is .Image { "image" } else { "video" } } else { "" }
+        std.test.assert_eq(c.0, kind, c.1)
+    }
+    assert media_at("/${"a".repeat(8187)}.png", "") is .Some(_)
+    assert media_at("/${"a".repeat(8188)}.png", "") is .None
+    assert Media { kind: .Image, alt: "", at: "https://example.com/a/b.png?x=/1", remote: true }.title() == "b.png"
+    assert Media { kind: .Video, alt: "Clip", at: "/tmp/a.mp4" }.title() == "Clip"
+    assert Media { kind: .Video, alt: "", at: "/tmp/" }.title() == "Video"
+}
+
+test "no part of a message breaks it" {
+    let text = "# T\n- a\n  1) b\n```py\nx = 1\n```\n> q\n---\n**x**\n![Shot](/tmp/a.png)\n<img src=\"/tmp/b.png\" alt=\"B\">\n| é | b |\n|--|:-|\n| 1 | 2\n<video src='/tmp/é.mp4'></video> [é](/tmp/c.mov \"t\") \\"
+    for at in 0..=text.len() {
+        if !text.is_char_boundary(at) { continue }
+        assert parse_blocks(text[..at]).len() <= 12 && parse_blocks(text[at..]).len() <= 12
+    }
+}
+
+test "very many marks that show nothing stay text, soon" {
+    for m in [("![", ""), ("<img ", ""), ("<video ", ">"), ("<img src=\"", ""), ("[a](", "\n) ![b"), ("![a](/", "")] {
+        let text = "${m.0.repeat(200_000 / m.0.len())}${m.1}"
+        let parts = split_media(text)
+        assert parts.len() == 1 && parts[0] == Part.Words(text)
+    }
+}

@@ -1,0 +1,23 @@
+/// Sessions and their restarts in memory, for the tests of `crew`.
+namespace crew
+
+struct Sessions {
+    restarts: Map<str, data.Restarted> = Map.new()
+    /// The file can't be read.
+    unread: bool = false
+}
+
+layer FakeRestarts(state: Shared<std.sync.Mutex<Sessions>>): outside.Restarts {
+    fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { outside.Failed } {
+        let known: Sessions = Shared.with_mutex(state) { mut s => s.clone() }
+        if known.unread && !known.restarts.contains(thread.text) { fail outside.Failed { fault: .Unreadable, why: "The fake's file can't be read." } }
+        known.restarts.lookup(thread.text) ?? data.Restarted {}
+    }
+    fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { outside.Failed } {
+        let kept: bool = Shared.with_mutex(state) { mut s =>
+            s.restarts.insert(thread.text.clone(), now.clone())
+            !s.unread
+        }
+        if !kept { fail outside.Failed { fault: .Unreadable, why: "The fake's file can't be written." } }
+    }
+}

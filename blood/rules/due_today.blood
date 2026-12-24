@@ -1,0 +1,181 @@
+/// The board of the user's Linear issues that are due today: making it, and filling it up during the day.
+namespace rules
+
+
+/// `asked` is another day than today. `chosen` are the issues the user picked, also those deleted from the board before; with
+/// none it is all that is due. `edits` are for a new board only.
+priv fn due_today(
+    mut boards: data.Workspace, settings: data.Settings, asked: Option<str>, overdue: Option<bool>, chosen: Vec<str>, start_captain: bool
+    edits: Vec<data.BoardEdit>, by: data.Caller, now: data.Now
+) -> data.Outcome fails { data.Refused } {
+    let day: str = asked.clone() ?? today(now.seen)
+    let .Some(noon_there) = base.Moment.of_day(day) else { fail no_for("That is no day. Write it like 2026-03-14.", day) }
+    let there: Option<u64> = boards.boards.find_index({ board => if board.value.due_today is .Some(link) { link.value.day == day } else { false } })
+    let include_overdue: bool = settings.due_today.value.include_overdue
+    if there is .Some(b) { if boards.boards[b].value.due_today is .Some(link) { include_overdue = link.value.include_overdue } }
+    if overdue is .Some(wanted) { include_overdue = wanted }
+
+    let picture: Option<str> = if there.is_none() { picture_in(edits, by)? } else { .None }
+    // It would come only after the board is saved, or not at all.
+    if picture.clone() is .Some(path) && data.is_web(path) { fail no("Give today's board an icon from the web once it is there.") }
+    let board: json.Kept<data.Board> = if there is .Some(b) { boards.boards[b].clone() } else {
+        json.keep(day_board(boards, settings, day, data.day_name(noon_there), include_overdue, edits, now)?)
+    }
+
+    // From here on it takes what Linear says.
+    let due: Vec<data.Issue> = now.seen.all_due()?.filter({ issue => is_due(issue, day, include_overdue) })
+    for name in chosen { if !due.any({ issue => issue.link.identifier == name }) { fail no_for("That issue isn't due that day.", name) } }
+    if !chosen.is_empty() { due.retain({ issue => chosen.contains(issue.link.identifier) }) }
+    if there.is_none() && due.is_empty() { fail no("No open tickets assigned to you are due today.") }
+    let link: json.Kept<data.DueToday> = board.value.due_today.clone() ?? json.keep(data.DueToday { day: day.clone() })
+    let new: Vec<data.Issue> = [one.0.clone() for one in missing_from(boards, board.value, due) if !chosen.is_empty() || !one.1]
+
+    let order: f64 = 0.0
+    for card in boards.cards { if card.value.board_id == board.value.id { order = std.num.max(order, card.value.sort_order.value + 1.0) } }
+    let made: Vec<data.Place> = [.Board(board.value.id)]
+    let cards: Vec<data.Card> = []
+    let first_id: u64 = if there.is_some() { 0 } else { board.value.columns.len() + 1 }
+    for n in 0..new.len() {
+        let at: json.Order = json.Order { value: order + n.to_f64() }
+        let card: data.Card = card_of_issue(new[n], board.value, fresh<base.of.Card>(now, first_id + n)?, named_column(new[n], board.value, now.seen.states), at, now.seen)?
+        made.push(.Card(card.id))
+        cards.push(card)
+        link.value.dismissed_issues.retain({ id => id != new[n].link.issue_id })
+    }
+    board.value.due_today = .Some(link)
+
+    let next: Vec<data.Command> = []
+    if picture.clone() is .Some(path) { next.push(read_picture(board.value.id, path)) }
+    let has_place: bool = board.value.t3.is_some() || board.value.rex.is_some()
+    if there.is_none() && start_captain && settings.due_today.value.start_captain && has_place && board.value.captain_instructions.is_some() {
+        next.push(.Crew(.Start { board: board.value.id, seat: .Captain, how: data.Start {} }))
+    }
+    let note: str = if there.is_none() { "Built ${board.value.name} with ${cards.len()} tickets." } else if cards.is_empty() { "Up to date." } else { "Added ${cards.len()} new tickets." }
+    if there is .Some(b) { boards.boards[b] = board } else { boards.boards.push(board) }
+    for card in move cards { boards.cards.push(json.keep(card)) }
+    data.Outcome { answer: data.Answer { made, notes: [note] }, next }
+}
+
+priv fn rank(issue: data.Issue) -> u8 { if issue.priority == 0 { 5 } else { issue.priority } }
+
+priv fn is_due(issue: data.Issue, day: str, include_overdue: bool) -> bool {
+    let .Some(due) = issue.due.clone() else { return false }
+    due == day || (include_overdue && due.cmp(day) == .Less)
+}
+
+/// A new day's board. Its place to work and its models are those of the latest day board, else of one named "Misc", but for
+/// what the edits say.
+priv fn day_board(
+    boards: data.Workspace, settings: data.Settings, day: str, name: str, include_overdue: bool, edits: Vec<data.BoardEdit>, now: data.Now
+) -> data.Board fails { data.Refused } {
+    let columns: Vec<data.ColumnDraft> = state_columns(now.seen.states)
+    let board: data.Board = plain_board(boards, name, if columns.is_empty() { personal_columns() } else { columns }, now)?
+    for column in mut board.columns {
+        column.value.hidden = column.value.role == .Canceled
+        column.value.color_hex = state_color(now.seen.states, column.value.name)
+        column.value.color_from_linear = flag(column.value.color_hex.is_some())
+    }
+    board.symbol = data.DAY_SYMBOL
+    board.icon = .Some(json.keep(data.BoardIcon { emoji: .Some(data.DAY_ICON) }))
+    board.due_today = .Some(json.keep(data.DueToday { day: day.clone(), include_overdue }))
+    edit_board(mut board, .CaptainInstructions(.Some(settings.due_today.value.instructions.clone())))?
+
+    let from: Option<u64> = .None
+    let latest: str = ""
+    for b in 0..boards.boards.len() {
+        let old: view data.Board = boards.boards[b].value
+        if old.t3.is_none() && old.rex.is_none() { continue }
+        if old.due_today is .Some(link) {
+            if link.value.day != day && link.value.day.cmp(latest) == .Greater { from = .Some(b); latest = link.value.day.clone() }
+        }
+    }
+    if from.is_none() { from = boards.boards.find_index({ old => (old.value.t3.is_some() || old.value.rex.is_some()) && std.text.lower(old.value.name) == "misc" }) }
+    if from is .Some(b) {
+        board.t3 = boards.boards[b].value.t3.clone()
+        if boards.boards[b].value.rex.clone() is .Some(rex) {
+            rex.value = rex.value.for_another_board()
+            board.rex = .Some(rex)
+        }
+        board.models = boards.boards[b].value.models.clone()
+    }
+
+    let old_rex: Option<json.Kept<data.ByRole<data.RexChoice>>> = if board.rex is .Some(rex) { rex.value.models.clone() } else { .None }
+    // Where to work comes first: a model may be named before it.
+    for edit in edits {
+        match edit {
+            .T3(.Some(place)) => { board.t3 = .Some(json.keep(place.clone())); board.rex = .None }
+            .Rex(.Some(place)) => {
+                let rex: data.RexWorkspace = place.clone()
+                rex.models = merged(if rex.models is .Some(own) { .Some(own.value.clone()) } else { .None }, old_rex)
+                board.rex = .Some(json.keep(rex))
+                // The other board's T3 models mean nothing there.
+                board.t3 = .None
+                board.models = .None
+            }
+            _ => {}
+        }
+    }
+    for edit in edits {
+        match edit {
+            .T3(_) | .Rex(_) => {}
+            .Linear(_) => fail no("A board of the day has the issues of all teams, so it can't follow one.")
+            .Name(text) => { if typed(text) is .Some(own) { board.name = own } }
+            .CaptainInstructions(text) => { if !(text ?? "").trim().is_empty() { edit_board(mut board, edit)? } }
+            .Models(models) => { board.models = merged(models, board.models) }
+            .RexModels(models) => {
+                if board.rex.clone() is .Some(rex) {
+                    rex.value.models = merged(models, rex.value.models)
+                    board.rex = .Some(rex)
+                }
+            }
+            _ => edit_board(mut board, edit)?
+        }
+    }
+    board
+}
+
+/// For each role the model asked for, else the one there was.
+priv fn merged<T: std.Clone>(over: Option<data.ByRole<T>>, under: Option<json.Kept<data.ByRole<T>>>) -> Option<json.Kept<data.ByRole<T>>> {
+    let .Some(asked) = over else { return under.clone() }
+    let .Some(all) = under.clone() else { return .Some(json.keep(asked.clone())) }
+    if asked.agent.is_some() { all.value.agent = asked.agent.clone() }
+    if asked.captain.is_some() { all.value.captain = asked.captain.clone() }
+    if asked.minion.is_some() { all.value.minion = asked.minion.clone() }
+    .Some(all)
+}
+
+/// Linear's colour for the states with this name: the first team's that has one.
+priv fn state_color(states: Vec<data.Named>, name: str) -> Option<str> {
+    for state in states {
+        if std.text.lower(state.name) != std.text.lower(name) { continue }
+        if state.color is .Some(color) { if base.hex_color(color) is .Some(good) { return .Some(good) } }
+    }
+    .None
+}
+
+/// The teams' states as columns: each name once, in the order of a workflow.
+priv fn state_columns(states: Vec<data.Named>) -> Vec<data.ColumnDraft> {
+    let kinds: Vec<str> = ["triage", "backlog", "unstarted", "started", "completed", "canceled"]
+    let out: Vec<data.ColumnDraft> = []
+    let names: Vec<str> = []
+    for rank in 0..kinds.len() + 1 {
+        for state in states {
+            if (kinds.find_index({ kind => kind == state.more }) ?? kinds.len()) != rank { continue }
+            let name: str = std.text.lower(state.name)
+            if names.contains(name) { continue }
+            names.push(name)
+            out.push(new_column(state.name, state.column_role()))
+        }
+    }
+    out
+}
+
+/// The column named like the issue's state, else the first on show with its role.
+priv fn named_column(issue: data.Issue, board: data.Board, states: Vec<data.Named>) -> Option<base.Id<base.of.Column>> {
+    let i: u64 = states.find_index({ state => state.id == issue.state.text }) ?? { return .None }
+    let name: str = std.text.lower(states[i].name)
+    let role: data.ColumnRole = states[i].column_role()
+    for column in board.columns { if std.text.lower(column.value.name) == name { return .Some(column.value.id) } }
+    for column in board.columns { if column.value.role == role && !column.value.hidden { return .Some(column.value.id) } }
+    .None
+}

@@ -1,0 +1,128 @@
+/// The boards' rules behind `data.BoardRules`, and what all areas share: finding things, refusing, and flags as the file has them.
+///
+/// A refusal changes nothing, so each command looks at everything first and only then writes.
+namespace rules
+
+pub layer Rules: data.BoardRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        check_agent(boards, command, by, now.seen)?
+        if by == .Clawban { check_itself(boards, command)? } else if !settings.rex.value.enabled { check_rex(boards, command)? }
+        let out: data.Outcome = match command {
+            .Card(what) => card_command(mut boards, what, by, now)?
+            .Agent(what) => agent_command(mut boards, what, by, now)?
+            .Board(what) => board_command(mut boards, settings, what, by, now)?
+            .Inbox(what) => inbox_command(mut boards, what, by, now)?
+            .Canvas(what) => canvas_command(mut boards, what, by, now)?
+            .Crew(what) => crew_command(mut boards, what, by, now)?
+            .Pull(.Act { .. }) => outside(command)
+            .Noticed(what) => {
+                if by != .Clawban { fail no("Only Clawban itself says what it saw.") }
+                noticed(mut boards, settings, what, now)?
+            }
+            .Pull(.Watch { board, pull, thread, why }) => {
+                watch_pull(mut boards, board, pull, thread, why, by, now)?
+                data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+            }
+            .Pull(.Unwatch { board, pull, thread }) => {
+                unwatch_pull(mut boards, board, pull, thread, by)?
+                data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+            }
+            // Missions and settings are not for these rules.
+            .Mission(_) | .App(_) => fail no("The boards don't know that command.")
+        }
+        tidy_asked(mut boards, now.seen.at)
+        out
+    }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { crew_prompt(boards, settings, board, seat) }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { page_of(boards, what, seen) }
+    fn reminders(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, fence: base.Fence) -> data.Aside { beside(boards, board, seat, fence) }
+}
+
+/// What happens outside the boards is the engine's to do, once it was allowed here. By name, so that a new command is refused
+/// until somebody thinks of it.
+priv fn outside(command: data.Command) -> data.Outcome { data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [command.clone()] } }
+
+priv fn no(why: str) -> data.Refused { data.Refused { why: why.clone() } }
+priv fn gone(what: str) -> data.Refused { no("That $what no longer exists.") }
+/// `quoted` is for names of boards, cards and issues, which may be anybody's words.
+priv fn no_for(why: str, quoted: str) -> data.Refused { data.Refused { why: why.clone(), quoted: quoted.clone() } }
+
+/// The `n`th new id. The engine hands in more than a screen or a tool asks for at once.
+priv fn fresh<K>(now: data.Now, n: u64) -> base.Id<K> fails { data.Refused } {
+    if n >= now.ids.len() { fail no("That is too much at once. Do it in parts.") }
+    base.Id<K> { uuid: now.ids[n] }
+}
+
+/// A flag of which `.None` in the file is false.
+priv fn flag(on: bool) -> Option<bool> { if on { .Some(true) } else { .None } }
+/// One of which `.None` is true.
+priv fn unless_off(on: bool) -> Option<bool> { if on { .None } else { .Some(false) } }
+
+priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fails { data.Refused } {
+    for i in 0..boards.boards.len() { if boards.boards[i].value.id == id { return i } }
+    fail gone("board")
+}
+
+/// A mission of that board, whatever its phase.
+priv fn mission_of(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>) -> Option<data.Mission> {
+    let .Some(there) = boards.missions.get_view(board.text()) else { return .None }
+    for mission in there.view_of() { if mission.value.id == id { return .Some(mission.value.clone()) } }
+    .None
+}
+
+priv fn card_at(boards: data.Workspace, id: base.Id<base.of.Card>) -> u64 fails { data.Refused } {
+    for i in 0..boards.cards.len() { if boards.cards[i].value.id == id { return i } }
+    fail data.card_gone()
+}
+
+priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<u64> {
+    for i in 0..board.columns.len() { if board.columns[i].value.id == id { return .Some(i) } }
+    .None
+}
+
+/// The column with this role, a hidden one only when there is no other.
+priv fn column_for(board: data.Board, role: data.ColumnRole) -> Option<u64> {
+    let hidden: Option<u64> = .None
+    for i in 0..board.columns.len() {
+        if board.columns[i].value.role != role { continue }
+        if !board.columns[i].value.hidden { return .Some(i) }
+        if hidden.is_none() { hidden = .Some(i) }
+    }
+    hidden
+}
+
+priv fn first_shown(board: data.Board) -> Option<u64> {
+    for i in 0..board.columns.len() { if !board.columns[i].value.hidden { return .Some(i) } }
+    .None
+}
+
+/// Work in it is over. A column that isn't there is open.
+priv fn is_closed(board: data.Board, column: base.Id<base.of.Column>) -> bool {
+    let .Some(i) = column_at(board, column) else { return false }
+    board.columns[i].value.role is .Done | .Canceled
+}
+
+/// What somebody typed as a name: pasted line breaks become spaces. `.None` when nothing is left.
+priv fn typed(name: str) -> Option<str> {
+    let lines: Vec<str> = [line.clone() for line in name.lines() if !line.is_empty()]
+    let one: str = std.text.join(lines, " ").trim()
+    if one.is_empty() { .None } else { .Some(one) }
+}
+
+/// Sets a record in a record, and keeps the keys of the old one that this build doesn't know.
+priv fn put<T: std.Clone>(mut place: Option<json.Kept<T>>, value: Option<T>) {
+    let .Some(new) = value else { place = .None; return }
+    let extras: Vec<json.Extra> = if place is .Some(old) { old.extras.clone() } else { [] }
+    place = .Some(json.Kept<T> { value: new.clone(), extras })
+}
+
+/// The list with `new` before the one at `at`, or last.
+priv fn with_at<T: std.Clone>(list: Vec<T>, at: u64, new: T) -> Vec<T> {
+    let out: Vec<T> = []
+    for i in 0..list.len() {
+        if i == at { out.push(new.clone()) }
+        out.push(list[i].clone())
+    }
+    if at >= list.len() { out.push(new.clone()) }
+    out
+}

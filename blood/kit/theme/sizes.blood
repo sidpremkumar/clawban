@@ -1,0 +1,90 @@
+/// Sizes: gaps, corners, the type scale on a Mac and on an iPhone, and the zoom. The values are the Rust kit's `tokens.rs`.
+///
+/// Zoom changes the size text and icons are laid out at, never a drawing scale, so they stay sharp and clicks land where
+/// things are drawn.
+namespace kit
+
+/// Corners. Badges, pills and icon buttons; then buttons, fields and tabs; then cards, panels, sheets and toasts.
+pub const RADIUS_SM: f32 = 4.0
+pub const RADIUS_MD: f32 = 6.0
+pub const RADIUS_LG: f32 = 8.0
+
+/// Gaps and padding.
+pub const SPACE_XS: f32 = 4.0
+pub const SPACE_SM: f32 = 6.0
+pub const SPACE_MD: f32 = 8.0
+pub const SPACE_LG: f32 = 12.0
+pub const SPACE_XL: f32 = 16.0
+
+/// The bar at the top of a window, and the room in it for the window's own three buttons. No zoom changes them.
+pub const TOP_BAR: f32 = 44.0
+pub const LIGHTS_ROOM: f32 = 84.0
+
+@derive(Copy, Eq, Show)
+pub enum Device { Mac, IPhone }
+
+/// What a piece of text is for. Five roles, no other sizes.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum TextRole {
+    /// Section and window titles.
+    Title
+    /// Reading text and controls.
+    Body
+    /// Secondary labels, tabs and button text.
+    Meta
+    /// Ids, times, counts and other figures: monospaced, so they don't jump as they change.
+    Mono
+    /// Compact badges and dense chips.
+    Micro
+}
+
+/// Points on a Mac and on an iPhone, at actual size, and the face, in the roles' order.
+priv const ROLES: [(f32, f32, u8); 5] = [
+    (14.0, 17.0, ui.FACE_SEMIBOLD),
+    (12.5, 15.0, ui.FACE_REGULAR),
+    (11.0, 12.0, ui.FACE_MEDIUM),
+    (11.0, 12.0, ui.FACE_MONO),
+    (10.0, 11.0, ui.FACE_SEMIBOLD),
+]
+
+pub fn TextRole.points(role: TextRole, device: Device) -> f32 {
+    let row: (f32, f32, u8) = ROLES[std.arena.Ordinal.index(role)]
+    if device is .Mac { row.0 } else { row.1 }
+}
+
+pub fn TextRole.face(role: TextRole) -> u8 { ROLES[std.arena.Ordinal.index(role)].2 }
+
+/// The bars across a window, whose heights follow the zoom.
+@derive(Copy, Eq, Show)
+pub enum Bar {
+    Telemetry
+    Header
+    Sheet
+    /// The integrations at the foot of the sidebar.
+    Footer
+}
+
+pub fn Bar.points(bar: Bar) -> f32 {
+    match bar { .Telemetry => 32.0, .Header => 36.0, .Sheet => 44.0, .Footer => 28.0 }
+}
+
+/// The text size someone set with ⌘+ and ⌘−, in tenths: 7 to 18. Whole numbers, so steps don't drift.
+@derive(Copy, Eq, Show)
+pub struct Zoom { priv tenths: u8 }
+
+pub fn Zoom.actual() -> Zoom { Zoom { tenths: 10 } }
+
+pub fn Zoom.larger(z: Zoom) -> Zoom { Zoom { tenths: std.num.min(z.tenths + 1, 18) } }
+
+pub fn Zoom.smaller(z: Zoom) -> Zoom { Zoom { tenths: std.num.max(z.tenths - 1, 7) } }
+
+pub fn Zoom.factor(z: Zoom) -> f32 { z.tenths.to_f32() / 10.0 }
+
+/// The text size set in an iPhone's Settings, which goes far beyond the Mac's: to 3.1.
+pub fn Zoom.of_phone(size: f32) -> Zoom { Zoom { tenths: std.num.clamp(size * 10.0 + 0.5, 7.0, 31.0).to_u8() } }
+
+/// The nearest step to a saved size. One that isn't a number is actual size.
+pub fn Zoom.nearest(size: f64) -> Zoom {
+    if !std.f64.is_finite(size) { return Zoom.actual() }
+    Zoom { tenths: std.f64.clamp(std.f64.round(size * 10.0), 7.0, 18.0).to_u8() }
+}

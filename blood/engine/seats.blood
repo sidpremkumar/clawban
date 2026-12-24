@@ -1,0 +1,262 @@
+/// Starting captains, minions and missions' mates: one start at a time for a seat, and after a failure a while without.
+///
+/// The rules can't see either. They ask for a mission's mate whenever it has none, so planning and the tab opened right after it
+/// would start two. A failure is only in memory. A start that is under way is in the boards' file too, and the next engine finds it there:
+/// `engine/left.blood`.
+namespace engine
+
+/// How long after a failure a rule's next wish for the same seat is dropped. Whoever asks for the start itself, such as with the
+/// button, gets it at once.
+const RETRY_AFTER: base.Span = base.Span { ms: 300_000 }
+/// How long the user is told why a start failed.
+const TOLD_FOR: base.Span = base.Span.hours(24)
+const MOST_HANDOFF: u64 = 262_144
+
+/// A seat somebody is being started for. With `ended` nobody is any more, and that is why.
+struct Begun {
+    board: base.Id<base.of.Board>, seat: data.Seat
+    /// Somebody asked for it: it is no rule's own start.
+    is_asked: bool
+    ended: Option<data.Trouble> = .None
+}
+
+fn seat_for(command: data.Command) -> Option<(base.Id<base.of.Board>, data.Seat)> {
+    match command {
+        .Crew(.Start { board, seat, .. } | .Replace { board, seat, .. }) => .Some((board, seat))
+        _ => .None
+    }
+}
+
+fn Owner.is_starting(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> bool { o.starts.any({ s => s.board == board && s.seat == seat && s.ended.is_none() }) }
+
+/// A rule's wish waits a while after a failure. Beside somebody who may be running since an engine ended, every start waits until the user
+/// asks for one, if only by opening the mission's tab.
+fn Owner.holds_off(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, asks: Vec<data.Ask>, at: base.Moment) -> bool {
+    let is_asked: bool = asks.any({ a => seat_for(a.command) == .Some((board, seat)) })
+    if is_left(o.boards, board, seat) {
+        if asks.any({ a => a.by == .User && seat_for(a.command) == .Some((board, seat)) }) { return false }
+        if !(seat is .MissionMate(id) && asks.any({ a => a.by == .User && a.command is .Mission(.ShowLive { mission, .. }) && mission == .Some(id) })) { return true }
+    }
+    !is_asked && o.starts.any({ s => s.board == board && s.seat == seat && s.ended is .Some(why) && at.since(why.since).ms < RETRY_AFTER.ms })
+}
+
+/// `errands` without the starts that aren't to be made now. Those that stay are under way from here on. Who asked for one that is
+/// under way already reads so in the answer.
+fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut answers: Vec<Result<data.Answer, data.Refused>>, at: base.Moment) -> Vec<Errand> {
+    let (minions, out, asked): (Vec<Errand>, Vec<Errand>, Vec<(base.Id<base.of.Board>, data.Seat)>) = ([], [], [])
+    let (cards, chats): (Vec<base.Id<base.of.Card>>, Vec<(base.Id<base.of.Board>, str)>) = ([], [])
+    for i in 0..asks.len() {
+        let .Ok(answer) = answers[i].clone() else { continue }
+        let late: Option<str> = .None
+        if asks[i].command is .Agent(.Start { card, .. }) {
+            if o.seen.starting.contains(card) || cards.contains(card) { late = .Some("That card's agent") } else { cards.push(card) }
+        }
+        if seat_for(asks[i].command) is .Some(one) {
+            if o.is_starting(one.0, one.1) || asked.contains(one) { late = .Some("The ${seat_in_words(o.boards.value, one.0, one.1)}") } else { asked.push(one) }
+        }
+        if chat_for(asks[i].command) is .Some(one) {
+            if o.chats.contains(one) || chats.contains(one) { late = .Some("That chat") } else { chats.push(one) }
+        }
+        let .Some(who) = late else { continue }
+        answer.notes.push("$who is being started already.")
+        answers[i] = .Ok(answer)
+    }
+    for errand in errands {
+        // The loop that syncs or labels does it, and says itself how it went.
+        if errand.command is .Board(.LabelPulls { board }) {
+            o.say(.LabelNow { board })
+            continue
+        }
+        if errand.command is .Noticed(.PullsLabelled { board, went }) {
+            o.say(.PullsLabelled { board, went: went.clone() })
+            continue
+        }
+        if errand.command is .Board(.Sync { board }) {
+            o.say(.SyncNow { board })
+            continue
+        }
+        if seat_for(errand.command) is .Some((board, seat)) {
+            if o.is_starting(board, seat) { continue }
+            let is_asked: bool = asked.contains((board, seat))
+            if o.holds_off(board, seat, asks, at) { continue }
+            o.starts.retain({ s => s.board != board || s.seat != seat })
+            o.starts.push(Begun { board, seat, is_asked })
+            o.tell([.Board(board), .Health])
+        }
+        if chat_for(errand.command) is .Some(one) {
+            if o.chats.contains(one) { continue }
+            o.chats.push(one)
+        }
+        if errand.command is .Agent(.Start { card, .. }) && !o.begin_card(card) { continue }
+        // The minion first, so that a captain who starts along with it hears of it.
+        if errand.command is .Crew(.Start { seat: .Minion, .. }) { minions.push(errand.clone()) } else if o.may_send(errand, at) is .Some(own) { out.push(own) }
+    }
+    for i in 0..asks.len() {
+        if asks[i].command is .Noticed(.Crew { now, .. }) && (now.settled ?? false) { o.let_loose(now.thread_id) }
+        // Whoever sits down by hand ends the trouble with the start. Nobody does when it was refused.
+        if answers[i].is_ok() && asks[i].command is .Crew(.Seat { board, seat, .. }) && !is_left(o.boards, board, seat) { o.starts.retain({ s => s.board != board || s.seat != seat || s.ended.is_none() }) }
+    }
+    o.follow_pushes(asks, answers, out)
+    for one in out { minions.push(one.clone()) }
+    minions
+}
+
+/// Whoever carries out a `Crew.Start` or a `Crew.Replace` calls this once it is over, also after a time limit: until then
+/// nobody else is started for that seat. First the engine has to hear of it as `Noticed.Crew` or `Noticed.MateFailed`, or a
+/// rule would see the seat empty and ask again. `trouble` is why nobody new sits there.
+pub fn Owner.start_ended(mut o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>, at: base.Moment) needs { Rules, Saves } {
+    o.start_over(.Seat { board, seat }, at)
+    o.starts.retain({ s => s.board != board || s.seat != seat })
+    if trouble is .Some(text) && seated(o.boards.value, board, seat).1 { o.starts.push(Begun { board, seat, is_asked: false, ended: .Some(data.Trouble { since: at, text: text.clone() }) }) }
+    o.tell([.Board(board), .Health])
+}
+
+/// After a save: how a start went, and what a dry run held back, goes with its board or mission. One under way still ends by itself.
+/// True when a trouble went.
+fn Owner.forget_gone(mut o: Owner) -> bool {
+    let had: u64 = o.starts.len()
+    o.starts = o.starts.filter({ s => s.ended.is_none() || seated(o.boards.value, s.board, s.seat).1 })
+    o.held = o.held.filter({ l => seated(o.boards.value, l.board, l.seat).1 })
+    o.starts.len() < had
+}
+
+/// Why captains and minions couldn't start. That of a mission's mate is in the inbox.
+fn Owner.unseated(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
+    let out: Vec<data.Trouble> = []
+    for s in o.starts {
+        let .Some(why) = s.ended else { continue }
+        if s.seat is .MissionMate(_) || of.is_some() && of != .Some(s.board) || o.seen.at.since(why.since).ms > TOLD_FOR.ms { continue }
+        out.push(data.Trouble { since: why.since, text: "No new ${seat_in_words(o.boards.value, s.board, s.seat)}: ${why.text}" })
+    }
+    out
+}
+
+/// The seats of a board that somebody has or is being started for.
+fn Owner.seats(o: Owner, board: base.Id<base.of.Board>) -> Vec<data.SeatRow> {
+    let (all, out): (Vec<data.Seat>, Vec<data.SeatRow>) = ([.Captain, .Minion], [])
+    for m in o.boards.value.missions.lookup(board.text()) ?? [] { all.push(.MissionMate(m.value.id)) }
+    for seat in all {
+        let row: data.SeatRow = data.SeatRow { seat, starting: o.is_starting(board, seat) }
+        let there: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
+        if there is .Some(who) {
+            let last: crew.Found = found_of(o.found, who.thread_id)
+            row.status = last.status
+            row.needs_user = last.needs_user
+        }
+        if there.is_some() || row.starting { out.push(row) }
+    }
+    out
+}
+
+/// What a start takes, as the boards are when it is its turn.
+pub enum Chair {
+    /// Somebody sits there by now, or the mission is over. A rule wanted the start, and nobody waits for it.
+    NotNeeded
+    /// Not now: somebody came first, or the one that sits there was asked for a handoff. That is why, for the user.
+    Asked(str)
+    Free { launch: outside.Launch, was: Option<data.Coordinator>, handoff: Option<data.HandoffDigest>, has_minion: bool }
+}
+
+pub shareable service Chairs {
+    /// For a `Crew.Start` or a `Crew.Replace` that is under way.
+    fn chair(command: data.Command) -> Chair fails { outside.Failed };
+    /// It is over: `Owner.start_ended`.
+    fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>);
+    /// For an `Agent.Start` that is under way.
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed };
+    /// It is over, also after a time limit: until then no other agent starts on the card.
+    fn card_ended(card: base.Id<base.of.Card>);
+    /// For a `Crew.Review` that is under way: it is over, also after a time limit.
+    fn chat_ended(board: base.Id<base.of.Board>, chat: str);
+    /// Clawban did something there, so whoever watches it looks now: `Topic.LookAtPull` or `.LookAtThread`.
+    fn acted(on: data.Topic);
+    /// The `Agent.Send` with that `Errand.turn` is over, however it went, so the next message can go to its thread.
+    fn sent(turn: u64);
+    /// What the user has to know of a start and neither the seat, the mission nor the card says. It goes to Health.
+    fn left(why: str);
+    /// A line for the log.
+    fn noted(line: str);
+}
+
+pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
+    fn chair(command: data.Command) -> Chair fails { outside.Failed } {
+        match wished(desk, bell, .Chair(command.clone()))? { .Chair(it) => it, .Not(why) => fail why, _ => fail gone_now() }
+    }
+    fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) { let _ = (try wished(desk, bell, .Seated { board, seat, trouble: trouble.clone() })).is_ok() }
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } {
+        match wished(desk, bell, .Card { card, how: how.clone(), by_user, ticket: ticket.clone() })? { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
+    }
+    fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
+    fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = (try wished(desk, bell, .ChatEnded { board, chat: chat.clone() })).is_ok() }
+    fn acted(on: data.Topic) { let _ = (try wished(desk, bell, .Acted(on.clone()))).is_ok() }
+    fn sent(turn: u64) { let _ = (try wished(desk, bell, .SendEnded(turn))).is_ok() }
+    fn left(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
+    fn noted(line: str) { let _ = (try wished(desk, bell, .Noted(line.clone()))).is_ok() }
+}
+
+fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {
+    o.seen.at = at
+    if command is .Crew(.Review { board, with, text }) { return o.chat_chair(board, with, text)? }
+    let .Some((board, seat)) = seat_for(command) else { fail data.Refused { why: "That starts nobody." } }
+    let was: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
+    let has_minion: bool = seated(o.boards.value, board, .Minion).0.is_some()
+    let prompt: str = if seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, board, seat).clone() }
+    let how: data.Start = data.Start {}
+    let handoff: Option<data.HandoffDigest> = .None
+    if command is .Crew(.Start { how: wanted, .. }) {
+        // Somebody may have come since the rules looked.
+        let is_asked: bool = o.starts.any({ s => s.board == board && s.seat == seat && s.is_asked })
+        if was.is_some() && !wanted.replace { return if is_asked { .Asked("Somebody has that seat by now. Nothing was started.") } else { .NotNeeded } }
+        if !is_asked {
+            if seat is .MissionMate(id) && !(the_mission(o.boards.value, id) is .Some(m) && m.phase.is_open()) { return .NotNeeded }
+        }
+        how = wanted.clone()
+        // What a mission's first mate is told the rules say with the start.
+        if seat is .MissionMate(_) && wanted.prompt is .Some(told) { prompt = told.clone() }
+    }
+    // Before the one who sits there is asked for a handoff.
+    if o.boards.value.boards.any({ b => b.value.id == board && b.value.rex.is_some() }) { o.needs_rex()? }
+    if command is .Crew(.Replace { without_handoff: false, .. }) {
+        match crew.handover(o.boards.value, board, seat, o.left_file(board)?, o.left_page(board, seat)?, at)? {
+            .Ask { text, why } => {
+                // It has it already when the user presses again.
+                if !o.boards.value.outbox.any({ l => l.value.board == board && l.value.seat == seat && l.value.given_up.is_none() && l.value.lines.any({ line => line.value.text == text }) }) {
+                    let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Crew(.Tell { board, seat, card: .None, text, notes: [] }) }, at)?
+                }
+                return .Asked("$why It was asked for one. Try again once it has written it.")
+            }
+            .Ready { digest, words } => {
+                prompt = "$prompt\n\n$words"
+                handoff = .Some(digest)
+            }
+        }
+    } else if command is .Crew(.Replace { .. }) && was.is_none() { fail data.Refused { why: "Nobody sits there any more whose work a new one could take over." } }
+    .Free { launch: crew.seat_launch(o.boards.value, o.settings.value, board, seat, how, prompt)?, was, handoff, has_minion }
+}
+
+/// Asked before every start in Rex: on a card in `ready`, for a seat in `chair`. Whoever runs there already stays.
+fn Owner.needs_rex(o: Owner) fails { data.Refused } { if !o.settings.value.rex.value.enabled { fail data.Refused { why: "Rex is turned off in Settings, so nobody can be started there. Nothing was started." } } }
+
+/// The handoff in `digests/`, whoever wrote it there. While only iCloud has it, nobody is asked for one that would take its place.
+priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFile needs { std.sys.Fs, Keeper } fails { data.Refused } {
+    let name: str = "${board.text()}.md"
+    let folder: files.Folder = Keeper.folder(o.home, .Digests)?
+    try {
+        let path: str = folder.path_of(name)?
+        let .Some(bytes) = Keeper.read(folder, name, MOST_HANDOFF)? else { return crew.LeftFile { path, text: .None, at: o.seen.at } }
+        let at: base.Moment = if (try std.sys.Fs.lstat(path)) is .Ok(stat) { base.Moment.at(stat.modified) } else { o.seen.at }
+        crew.LeftFile { path, text: .Some(std.text.from_utf8_lossy(bytes)), at }
+    } catch {
+        files.Failed { why, .. } => fail data.Refused { why: "The handoff in digests/$name ${if why is .Away { "is only in iCloud. Download it in Finder" } else { "can't be read. Move it away" }}, and try again." }
+    }
+}
+
+priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { Keeper } fails { data.Refused } {
+    let .Some(canvas) = crew.noted_canvas(o.boards.value, board, seat) else { return .None }
+    let (folder, name): (files.Folder, str) = (Keeper.folder(o.home, .Canvases)?, "${canvas.text}.html")
+    // Without it the file counts, or the one there is asked for a handoff.
+    let page: Option<Vec<u8>> = Keeper.read(folder, name, MOST_BYTES) catch {
+        files.Failed { why, .. } => if why is .Away { fail data.Refused { why: "The handoff in canvases/$name is only in iCloud. Download it in Finder, and try again." } } else { .None }
+    }
+    page.map({ move html => std.text.from_utf8_lossy(html) })
+}

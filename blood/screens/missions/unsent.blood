@@ -1,0 +1,37 @@
+/// What the user typed on missions and the engine doesn't have: it is there again when the app opens after a fault, and when they come back
+/// from another board. Nothing a mission asks is a secret.
+namespace screens.missions
+
+/// An answer to `question`, or without one the note to go with "Keep planning".
+@derive(std.Json, Eq) priv struct Kept { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission>, question: Option<base.Id<base.of.Question>> = .None, words: str }
+
+priv fn has_words(words: str) -> bool { words.trim() != "" }
+
+/// All of it, that of other boards too.
+fn Screen.typed(s: Screen) -> Vec<Kept> {
+    let out = s.kept.clone()
+    let .Some(page) = s.board else { return out }
+    let board = page.board.id
+    for o in s.own {
+        if has_words(o.note.value) { out.push(Kept { board, mission: o.id, words: o.note.value.clone() }) }
+        for a in o.asked { if has_words(a.words.value) { out.push(Kept { board, mission: o.id, question: .Some(a.id), words: a.words.value.clone() }) } }
+    }
+    out
+}
+
+/// For `recover.Work`, and empty when there is nothing. `bring_back` takes it when the app opens, before anything is typed.
+pub fn Screen.unsent(s: Screen) -> str {
+    let all = s.typed()
+    if all.is_empty() { "" } else { std.json.encode(all) }
+}
+pub fn Screen.bring_back(mut s: Screen, unsent: str) { s.kept = std.json.decode<Vec<Kept>>(unsent) ?? [] }
+
+/// Once the missions of a board are there, each gets its own words back. Those for a question that isn't asked any more go.
+fn Screen.fill_in(mut s: Screen, board: base.Id<base.of.Board>) {
+    for one in std.mem.replace(mut s.kept, []) {
+        if one.board != board { s.kept.push(one.clone()); continue }
+        let .Some(o) = s.own_at(one.mission) else { continue }
+        let .Some(question) = one.question else { s.own[o].note.set(one.words); continue }
+        if s.asked_at(o, question) is .Some(a) { s.own[o].asked[a].words.set(one.words) }
+    }
+}

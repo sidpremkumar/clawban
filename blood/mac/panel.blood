@@ -1,0 +1,190 @@
+/// The captain's panel in the window: it gets the pages of the board on show, comes back as that board was left, and has the chat of whoever
+/// it shows in it. What the user does there goes to the engine once.
+namespace mac
+
+fn Window.panel_left(w: Window, id: base.Id<base.of.Board>) -> json.Kept<screens.captain.Left> { w.left.value.boards.value.captain_panels.get(id.text()) ?? json.keep(screens.captain.Left {}) }
+
+/// With another board on show, the panel is as the user left it there, once the board's page came. Nobody writes to the last board's captain
+/// under the name of the next.
+fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
+    if on == w.on { return }
+    let yard = w.yard_moves(on)
+    w.on = on
+    if w.card.on.is_some() { w.close_card() }
+    w.page = .None
+    w.missions.page = .None
+    w.picking = .None
+    w.panel.left = if on is .Some(id) { w.panel_left(id).value } else { screens.captain.Left {} }
+    w.panel.width = (w.panel.left.width ?? w.left.value.panels.value.captain ?? screens.captain.WIDTH.to_f64()).to_f32()
+    if yard { w.panel.left.shipping_yard = true }
+    w.panel.inbox = 0
+    w.canvas_beside(.None)
+    // From its first page on: the inbox can be on show before its next one comes.
+    if on.is_some() { w.inbox.screen.show(on) }
+}
+
+/// After each message: the board's page in the panel, and the chat of whoever it shows then.
+fn Window.show_panel(mut w: Window) {
+    let who: (Option<base.TextId<base.of.Thread>>, str, str) = (.None, "", "")
+    let (at, place): (Option<(Option<str>, data.Runtime)>, str) = (.None, "")
+    w.panel.lost = w.chats.lost.clone()
+    if w.page is .Some((page, revision)) {
+        w.panel.show(page, revision)
+        if w.panel.talk() is .Some(thread) {
+            who = (.Some(thread.clone()), "Captain", "The captain")
+            let (runs_in, is_card) = (runtime_of(page.board.captain), false)
+            place = "captain ${page.board.id.text()}"
+            if w.panel.tab() is .Minion {
+                who = (.Some(thread.clone()), "Minion", "The minion")
+                place = "minion ${page.board.id.text()}"
+                runs_in = runtime_of(page.board.minion)
+            }
+            for (mission, mate) in w.panel.mates {
+                if mate != thread || w.panel.left.mission != .Some(mission) { continue }
+                let title = if w.missions.page is .Some(them) && them.missions.find({ row => row.mission.id == mission }) is .Some(row) {
+                    runs_in = runtime_of(row.mission.mate)
+                    row.mission.title.clone()
+                } else { "" }
+                who = (.Some(thread.clone()), title, "The mission's mate")
+                place = "mission ${mission.text()}"
+            }
+            for c in page.cards { if w.panel.left.agent_card == .Some(c.id) && c.thread == .Some(thread.clone()) {
+                who = (.Some(thread.clone()), c.title.clone(), "The agent")
+                place = "card ${c.id.text()}"
+                runs_in = c.runtime ?? .T3
+                is_card = true
+            } }
+            at = .Some((folder_of(page.board, runs_in, is_card), runs_in))
+        }
+    }
+    let room = w.chat_room()
+    w.chats.screen.move_to(room.child("talk"), room.child("foot"))
+    if w.pull_talk() is .Some(them) {
+        who = (.Some(them.0.clone()), them.1.clone(), them.2.clone())
+        at = .Some((w.pulls.beside.folder(), .T3))
+        place = ""
+    }
+    w.chats.link_places(w.pull_talk().is_some())
+    w.chats.go(who.0, who.1, who.2, place)
+    w.panel.is_answered_here = w.chats.screen.talks[w.chats.screen.now].is_answered_here()
+    w.chats.works(at)
+    w.chats.slash_on()
+    w.chats.names_on(if w.pull_talk().is_some() { w.pulls.beside.board_id() } else { w.on })
+}
+
+/// Before words go into a message: the panel shows a chat.
+fn Window.needs_chat(mut w: Window) {
+    if w.panel.talk().is_none() { w.panel.open(.Chat) }
+    w.show_panel()
+}
+
+/// What the chat is drawn in: the captain's panel, or beside a pull request.
+fn Window.chat_room(w: Window) -> ui.Id { if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
+fn Window.chat_width(w: Window) -> f32 { if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
+
+/// What the user is told once command `n` did what it was for: somebody new is there. Empty for any other.
+fn Window.started(w: Window, n: u64) -> str {
+    let .Some(one) = w.panel_asked.find({ one => one.0 == n }) else { return "" }
+    let who = w.panel.brings(one.1)
+    if who == "" { return "" }
+    "Started a new $who${if w.chats.given.any({ one => one.0 == n }) { " with your message" } else { "" }}"
+}
+
+/// How a command ended. True when it was the panel's and the panel says why.
+fn Window.panel_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(own) = take_own(mut w.panel_asked, n) else { return false }
+    w.chats.gave(n, how is .Did(_))
+    w.panel.went(own, how.plain())
+}
+
+/// What waited for the end of command `n`: a screen's own number for it, or what was read.
+fn take_own<T>(mut asked: Vec<(u64, T)>, n: u64) -> Option<T> {
+    let at = asked.view_of().find_index({ one => one.0 == n })?
+    .Some(asked.try_remove(at)?.1)
+}
+
+fn Ended.plain(how: Ended) -> data.How { match how { .Did(_) => .Done, .Refused(why) => .Refused(why.clone()), .Gone(gone) => .Gone(gone) } }
+
+/// The threads to pick a captain from, or why there are none.
+fn Window.found(mut w: Window, read: data.Read, came: Result<Vec<data.Thread>, str>) {
+    if w.on is .Some(board) && w.picking == .Some(read.clone()) {
+        w.picking = .None
+        w.panel.found(board, came)
+    }
+}
+
+/// Does what the panel gave out. Whatever the app can't do yet is named.
+fn Window.heed_panel(mut w: Window) -> str {
+    let later = ""
+    for out in std.mem.replace(mut w.panel.outs, []) {
+        match out {
+            .Do { n, command } => {
+                // Whoever comes in the place of a lost agent hears what was written to that one.
+                w.act(if command is .Agent(.Start { card, how }) { .Agent(.Start { card, how: w.chats.gives(w.count + 1, card, how) }) } else { command.clone() })
+                w.panel_asked.push((w.count, n))
+            }
+            .Keep => w.keep_panel()
+            .Threads { project, .. } => w.picking = .Some(.Sources(.Threads { project: .Some(project.clone()) }))
+            .Menu { which, x, y } => w.chats.asks.push(.Menu { win: .Main, x, y, menu: w.panel.menu(which, { move what => Msg.Panel { what: move what } }) })
+            .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
+            .CopyLink(board) => w.chats.asks.push(.Copy { text: "clawban://board/${board.text()}" })
+            .Pull { url } => w.press_link(url)
+            .Settings(board) => w.board_prefs.to = .Some(board)
+            .CopyDebug(board) => w.debug = .Some(board)
+            // The user sees now what it finished with.
+            .Opened(card) => if w.rows_of(card).any({ one => one.finished_at.is_some() }) { w.sees(card) }
+            .ShowCard(card) => {
+                w.open_card(card)
+                w.cards.find = .Some(card)
+            }
+            .OpenChat(thread) => w.show_thread(thread)
+            .OpenApp(runtime) => if runtime is .Rex { w.brings_rex() } else { w.brings_t3() }
+        }
+    }
+    later
+}
+
+/// Brings Rex's app to the front, or says that it isn't there. Only for a press of the user's.
+fn Window.brings_rex(mut w: Window) { w.chats.asks.push(.OpenIn { app: .Rex, page: "", opened: .RexCame { is: true }, missing: .RexCame { is: false } }) }
+
+/// What the file has of the board besides, stays there.
+fn Window.keep_panel(mut w: Window) {
+    let .Some(id) = w.on else { return }
+    let kept = w.panel_left(id)
+    kept.value = w.panel.left.clone()
+    w.keep_left(id.text(), move kept)
+}
+
+/// Of a panel that is as on a new board nothing is kept.
+fn Window.keep_left(mut w: Window, board: str, move kept: json.Kept<screens.captain.Left>) {
+    if kept == json.keep(screens.captain.Left {}) { let _ = w.left.value.boards.value.captain_panels.remove(board) } else { let _ = w.left.value.boards.value.captain_panels.insert(board.clone(), move kept) }
+    w.rests += 1
+}
+
+/// Nor of boards that are gone since the page before. A page without any forgets none: their folder may only be another one, or away.
+fn Window.forget_boards(mut w: Window, now: [data.BoardRow]) {
+    if now.is_empty() { return }
+    for was in w.boards.boards {
+        if now.any({ b => b.id == was.id }) { continue }
+        let key = was.id.text()
+        let had = w.left.value.boards.value.captain_panels.remove(key).is_some()
+        if w.left.value.boards.value.scroll_x.remove(key).is_some() || had { w.rests += 1 }
+    }
+}
+
+/// What is under the panel's bar.
+fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    match w.panel.inside() {
+        .Talk(_) => {
+            draw_missions(w, t, mut v, false)
+            // The workbench folds the chat away while there is something to decide.
+            if w.missions.screen.hides_chat() { return draw_inbox_tray(w, t, mut v) }
+            v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_talk(t, mut v, { mut v, item => draw_drawn(w, item, t, mut v) }) }
+            draw_inbox_tray(w, t, mut v)
+            v.scope("foot", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_foot(t, mut v) }
+        }
+        .Inbox | .Crew => draw_inbox_tab(w, t, mut v)
+        .Canvas(_) => draw_canvases(w, IN_PANEL, t, mut v)
+        .Nobody => ()
+    }
+}

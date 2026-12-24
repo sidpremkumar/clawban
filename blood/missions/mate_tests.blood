@@ -1,0 +1,68 @@
+/// What a mission's own mate is told when it starts.
+namespace missions
+
+/// The prompt of the mate that the last command started, or nothing.
+priv fn World.prompt(w: World) -> str {
+    for next in w.last.next { if next is .Crew(.Start { how, .. }) { return how.prompt.clone() ?? "" } }
+    ""
+}
+
+fn World.takes_over(w: World, mission: base.Id<base.of.Mission>) -> str {
+    provide { Folded, Rules } { data.MissionRules.prompt(w.boards, w.settings, w.seen(), mission) }
+}
+
+test "a mission mate is told of its own mission and no other" {
+    for is_rex in [false, true] {
+        let w: World = World.new()?
+        if is_rex { w.boards.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/demo/trailhead", repo_title: "trailhead" })) }
+        w.boards.boards[0].value.captain_instructions = .Some("Label PRs.")
+        w.settings.captain.value.instructions = "Be brief."
+        w.settings.missions.value.max_parallel_stages = 7
+        w.phase(.Proposed)
+        assert w.does(.User, .Propose { board: board_id(), goal: "Search trails faster", title: .Some("Faster trail search"), autonomy: .None, milestone: .None }) == ""
+        assert w.does(.User, .Plan { mission: mission_id(), autonomy: .RunToEnd }) == ""
+        let told: str = w.prompt()
+        let parts: Vec<str> = [
+            "Offline mode", "(clawban://mission/${mission_id().text()})", "clawban://board/${board_id().text()}", "`clawban_post_to_board` {text}"
+            "`clawban_mission_ask` {question, context, options}", "never message", "## Proof", "can run up to 7 in parallel"
+            "Phase: Plan. Autonomy: Run to the end.", "- D1 When do edits sync? -> When back online", "No canvas yet"
+        ]
+        assert missing(told, parts) == []
+        assert told.ends_with("For every board:\nBe brief.\n\nFor this board:\nLabel PRs.")
+        // Nothing of another mission, of taking over, or left unfilled.
+        for other in ["Faster trail search", "taking this mission over", "{{", "Stages:"] { assert !told.contains(other) }
+        assert told.contains("Rex terminal panes") == is_rex
+        // Every tool it names is on the list.
+        let known: Vec<str> = prompts.tools()
+        let named: Vec<str> = prompts.tools_in(told)
+        assert named.len() > 20 && [name.clone() for name in named if !known.contains(name)] == []
+    }
+}
+
+test "a mate that takes over is told where the mission stands" {
+    let w: World = World.building([staged(0, [], ["a/*"]), staged(1, [0], ["b/*"])], .PauseEachStage, [])?
+    let m: data.Mission = w.m()
+    m.canvas_id = .Some(base.TextId<base.of.Canvas> { text: "canvas-9" })
+    m.agent_defaults = ["Files go to the app's folder"]
+    m.stages[0].value.size = .Some(.S)
+    m.checks = [json.keep(data.Check { kind: .Bugs, state: .Running, summary: "Reading the diff" })]
+    m.review = .Some(json.keep(data.Review { at: LATER, by: .Minion, plan_revision: .Some(1), summary: "Clear", verdict: .Pass }))
+    w.set(m)
+    w.pr(0, .Open)
+    w.boards.boards[0].value.live_mission_id = .None
+    assert w.does(.User, .ShowLive { board: board_id(), mission: .Some(mission_id()) }) == ""
+    let told: str = w.prompt()
+    let parts: Vec<str> = [
+        "taking this mission over", "Phase: Build. Autonomy: Pause after each stage.", "Plan: Cache first (D1), then the offline banner."
+        "- [W1] S1 Stage 1: PR open, size: S, scopes: a/*, card \"Stage 1\" (${w.card_id(0).text()}), PR #40 open"
+        "- [W2] S2 Stage 2: Not started, deps: S1, scopes: b/*, card \"Stage 2\"", "Read the canvas `canvas-9` with", "Canvas id: `canvas-9`"
+        "- Files go to the app's folder", "Plan review (rev 1): PASS by the minion: Clear", ": running (Reading the diff)"
+    ]
+    assert missing(told, parts) == []
+    // A mate whose chat was full hears the same. Nobody takes over a mission that is over, or gone.
+    assert w.takes_over(mission_id()) == told && w.takes_over(nil<base.of.Mission>()) == ""
+    for over in [data.Phase.Proposed, .Done, .Cancelled] {
+        w.phase(over)
+        assert w.takes_over(mission_id()) == ""
+    }
+}

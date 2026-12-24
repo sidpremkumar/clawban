@@ -1,0 +1,198 @@
+/// Pages that stand in something longer, such as an item that waits: each in a frame of its own, cut to a height until the user wants all of
+/// it. Only those on show are in the window; how high the others were and which were shown whole is kept for when they come back.
+namespace screens.page
+
+/// No page gets higher, whatever it says it is.
+priv const TALLEST: f32 = 6000.0
+
+/// So many are in the window at most: each is a process of its own with tens of megabytes.
+priv const MOST: u64 = 6
+
+/// The least a page has, and the most until it is shown whole. A canvas has one of these, and scrolls inside.
+fn Kind.room(k: Kind) -> (f32, f32) { match k { .Canvas => (340.0, 640.0), .Drawn => (120.0, 420.0), .Item => (60.0, 340.0) } }
+
+/// How high a page is that says it is `natural` high, and whether there is more of it than shows at first.
+fn cut(natural: f32, room: (f32, f32), is_tall: bool) -> (f32, bool) {
+    let all = std.num.clamp(natural, room.0, TALLEST)
+    (if is_tall { all } else { std.num.min(all, room.1) }, all > room.1)
+}
+
+/// A page to show. `key` tells it from the others.
+@derive(Eq) pub struct Wanted { pub key: str, pub kind: Kind, pub title: str }
+
+pub struct CardIn { pub key: str, pub what: kit.WebPress }
+
+/// The line over a page, and what holds "Show all" under one.
+priv const HEAD: f32 = 32.0
+priv const FOOT: f32 = 28.0
+
+struct Card { is: Wanted, natural: f32 = 0.0, is_tall: bool = false, on_show: bool = false, page: Holder }
+
+pub struct Cards {
+    pub outs: Vec<Out> = []
+    all: Vec<Card> = []
+    /// Each page that comes on show gets the next one, and none is used twice.
+    next: u32
+    look: kit.Palette = kit.Palette.plain(.Dark)
+    zoom: f32 = 1.0
+    /// What a canvas is told, and nothing else: its board, the time, and how far the user's clock is ahead of UTC.
+    board: Option<data.BoardPage> = .None
+    now: base.Moment = base.Moment { ms: 0 }
+    zone: base.Span = base.Span { ms: 0 }
+}
+
+/// Its slots begin with `slot` and go up, so the window needs all that room for it alone.
+pub fn Cards.new(slot: u32) -> Cards { Cards { next: slot } }
+
+/// Which pages are on show now, of which the first `MOST` get their place. The others leave the window.
+pub fn Cards.shows(mut c: Cards, all: [Wanted]) {
+    let wanted = all[..std.num.min(all.len(), MOST)]
+    for one in mut c.all {
+        if !one.on_show || wanted.any({ w => w.key == one.is.key }) { continue }
+        one.on_show = false
+        one.page = Holder.new(0)
+    }
+    for w in wanted {
+        let i: u64 = c.all.view_of().find_index({ one => one.is.key == w.key }) ?? c.all.len()
+        if i == c.all.len() { c.all.push(Card { is: w.clone(), page: Holder.new(0) }) }
+        c.all[i].is = w.clone()
+        if c.all[i].on_show { continue }
+        c.all[i].on_show = true
+        c.all[i].page = Holder.new(c.next)
+        c.all[i].page.dress(c.look, c.zoom)
+        c.all[i].page.wants(w.key)
+        c.all[i].tell(c.board, c.now, c.zone)
+        c.next += 1
+    }
+}
+
+priv fn Card.tell(mut one: Card, board: Option<data.BoardPage>, now: base.Moment, zone: base.Span) {
+    if one.is.kind != .Canvas { return }
+    one.page.now = now
+    one.page.zone = zone
+    one.page.on_board(board)
+}
+
+/// The board of the canvases, and the time.
+pub fn Cards.on_board(mut c: Cards, board: Option<data.BoardPage>, now: base.Moment, zone: base.Span) {
+    c.board = board.clone()
+    c.now = now
+    c.zone = zone
+    for one in mut c.all { if one.on_show { one.tell(board, now, zone); one.tells(mut c.outs) } }
+}
+
+/// What came of an `Out.Ask`, for every page that waits for it. Each has to have an answer, also when it is a refusal.
+pub fn Cards.answered(mut c: Cards, query: data.CanvasQuery, minutes: u32, what: Result<data.Series, data.Refused>) {
+    for one in mut c.all { if one.on_show { one.page.answered(query, minutes, what); one.tells(mut c.outs) } }
+}
+
+/// Lets go of all that is known of a page, unless `is_here` knows its key.
+pub fn Cards.keep(mut c: Cards, is_here: |str| -> bool) { c.all.retain { one => is_here(one.is.key) } }
+
+/// Those on show that have no page yet. The owner gives it with `came`, also once more when the user tries one again that couldn't be read.
+pub fn Cards.missing(c: Cards) -> Vec<str> { [one.is.key.clone() for one in c.all if one.on_show && one.page.got is .None] }
+
+pub fn Cards.came(mut c: Cards, key: str, what: Got) { for one in mut c.all { if one.on_show && one.is.key == key { one.page.came(what.clone()) } } }
+
+pub fn Cards.dress(mut c: Cards, look: kit.Palette, zoom: f32) {
+    c.look = look.clone()
+    c.zoom = zoom
+    for one in mut c.all { if one.on_show { one.page.dress(look, zoom) } }
+}
+
+pub fn Cards.web(c: Cards) -> Vec<kit.WebPage> {
+    let out: Vec<kit.WebPage> = []
+    for one in c.all { if one.on_show { out.append_move(one.page.web()) } }
+    out
+}
+
+pub fn Cards.web_html(c: Cards, slot: u32) -> str {
+    for one in c.all { if one.on_show && one.page.slot == slot { return one.page.web_html(slot) } }
+    ""
+}
+
+/// Something a page did. True when it was one of these.
+pub fn Cards.heard(mut c: Cards, slot: u32, it: kit.WebEvent) -> bool {
+    for one in mut c.all {
+        if !one.on_show || !one.page.heard(slot, it) { continue }
+        if it is .Loaded { height } { one.natural = height }
+        one.tells(mut c.outs)
+        return true
+    }
+    false
+}
+
+/// `Open` is for whoever shows the page: it alone knows where the page lives.
+pub fn Cards.on(mut c: Cards, what: CardIn) {
+    for one in mut c.all {
+        if one.is.key != what.key { continue }
+        match what.what {
+            .Flip => one.is_tall = !one.is_tall
+            .Again => one.page.on(.Retry)
+            .Refresh => one.page.on(.Refresh)
+            .Settings => one.page.on(.Settings)
+            .Open => ()
+        }
+        one.tells(mut c.outs)
+    }
+}
+
+/// `missing` says what is to be read again.
+priv fn Card.tells(mut one: Card, mut outs: Vec<Out>) { for out in std.mem.replace(mut one.page.outs, []) { if out != .Again { outs.push(out.clone()) } } }
+
+/// How high the page is in its frame, whether there is more of it, and whether it has a line over it.
+priv fn Card.sizes(one: Card, zoom: f32) -> (f32, bool, bool) {
+    let room = one.is.kind.room()
+    if one.is.kind is .Canvas { return (if one.is_tall { room.1 } else { room.0 }, true, true) }
+    let (high, more) = if one.page.trouble() is .Some(_) { (room.0, false) } else { cut(one.natural * zoom, room, one.is_tall) }
+    (high, more, one.is.kind is .Drawn && (more || one.is.title != ""))
+}
+
+/// How high the frame of page `key` is with all that is in it, for who has to make room before it is drawn. 0 for one that isn't on show.
+pub fn Cards.height(c: Cards, key: str, t: kit.Theme) -> f32 {
+    for one in c.all {
+        if !one.on_show || one.is.key != key { continue }
+        let (high, more, has_head) = one.sizes(c.zoom)
+        return high + (if has_head { t.scaled(HEAD) + 1.0 } else if more { t.scaled(FOOT) + 1.0 } else { 0.0 })
+    }
+    0.0
+}
+
+/// The page `which` in its frame, or nothing when it isn't on show.
+pub fn draw_card(mut v: ui.View<CardIn>, key: str, c: Cards, which: str, t: kit.Theme) {
+    let i = c.all.view_of().find_index({ one => one.is.key == which }) ?? return
+    let one = c.all[i]
+    if !one.on_show { return }
+    let (high, more, has_head) = one.sizes(c.zoom)
+    let what = if one.is.kind is .Canvas { "Canvas" } else { "Page" }
+    let look = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG, clip_children: true }
+    v.col(key, ui.Box { style: v.style(look) }) { mut v =>
+        if has_head {
+            v.row("head", ui.Box { h: kit.pt(t.scaled(HEAD)), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                kit.symbol(mut v, "icon", if one.is.kind is .Canvas { "square.stack" } else { "doc.text" }, t.icon(.Micro), t.color(.Indigo))
+                kit.one_line(mut v, "title", one.is.title, t.strong(mut v, .Meta, .Text))
+                if more { kit.icon_button(mut v, "flip", if one.is_tall { "Shrink" } else if one.is.kind is .Canvas { "Taller" } else { "Show all" }, if one.is_tall { "chevron.up" } else { "chevron.down" }, kit.ButtonLook {}, t, CardIn { key: which.clone(), what: .Flip }) }
+                if one.is.kind is .Canvas { kit.button(mut v, "open", "Open", kit.ButtonLook { tip: "Open in the Canvas tab" }, t, CardIn { key: which.clone(), what: .Open }) }
+            }
+            kit.rule(mut v, "over", t)
+        }
+        if one.page.trouble() is .Some(why) {
+            v.row("failed", ui.Box { h: kit.pt(high), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.col("why", ui.Box {}) { mut v => v.text("words", why, t.words(mut v, .Meta, .TextDim)) }
+                kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, CardIn { key: which.clone(), what: .Again })
+            }
+        } else if one.page.page is .None && one.is.kind is .Drawn {
+            v.col("page", ui.Box { h: kit.pt(high) }) { mut v => kit.empty_state(mut v, "loading", .Loading, "", "Loading page…", "", t, { mut _v => }) }
+        } else {
+            v.col("page", ui.Box { h: kit.pt(high) }) { mut v =>
+                v.scope("in", { move does: In => CardIn { key: which.clone(), what: match does { .Retry => .Again, .Refresh => .Refresh, .Settings => .Settings } } }) { mut v => draw(mut v, "all", one.page, if one.is.title == "" { what } else { "$what: ${one.is.title}" }, t) }
+            }
+        }
+        if more && !has_head {
+            kit.rule(mut v, "under", t)
+            v.row("more", ui.Box { h: kit.pt(t.scaled(FOOT)), align: .Center, justify: .Center }) { mut v =>
+                kit.button(mut v, "flip", if one.is_tall { "Show less" } else { "Show all" }, kit.ButtonLook { kind: .Bare }, t, CardIn { key: which.clone(), what: .Flip })
+            }
+        }
+    }
+}

@@ -1,0 +1,59 @@
+/// `rex-audit.log`: which agents Clawban started, messaged and stopped in Rex, and which tools it refused one. Never what
+/// was said.
+namespace rex
+
+const LOG: str = "rex-audit.log"
+/// The log moves to `rex-audit.log.1` before it would grow over this.
+const MOST_LOG: u64 = 5_242_880
+/// As much of somebody else's words as goes into the log.
+const MOST_SAID: u64 = 200
+
+/// One line of the log, as in the Rust app: its keys in the order of the alphabet.
+@derive(std.Json) struct Entry {
+    @std.Json(omit_empty: true) agent_id: Option<str> = .None, @std.Json(omit_empty: true) block_id: Option<str> = .None
+    @std.Json(omit_empty: true) board_id: Option<str> = .None, @std.Json(omit_empty: true) card_id: Option<str> = .None
+    @std.Json(omit_empty: true) cli: Option<str> = .None, event: str
+    @std.Json(omit_empty: true) reason: Option<str> = .None, @std.Json(omit_empty: true) role: Option<str> = .None
+    @std.Json(omit_empty: true) session_id: Option<str> = .None, @std.Json(omit_empty: true) tool: Option<str> = .None, ts: str = ""
+}
+
+fn Entry.of(event: str, pane: data.RexPane) -> Entry {
+    Entry {
+        agent_id: .Some(pane.agent_id.text.clone()), block_id: .Some(pane.block_id.text.clone()), cli: .Some(pane.cli.word()), event: event.clone()
+        session_id: .Some(pane.session_id.text.clone())
+    }
+}
+
+/// Adds a line. The lock keeps two from writing at once. A log that can't be written never stops the work it is about.
+fn Entry.note(move entry: Entry, state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder)
+    needs { std.sys.Fs, std.sys.Clock, files.Notes } {
+    entry.ts = base.Moment.at(std.sys.Clock.wall()).text()
+    entry.agent_id = short(entry.agent_id, secrets)
+    entry.block_id = short(entry.block_id, secrets)
+    entry.reason = short(entry.reason, secrets)
+    entry.session_id = short(entry.session_id, secrets)
+    entry.tool = short(entry.tool, secrets)
+    let line = cleaned(secrets, .Some(std.json.encode<Entry>(entry))) ?? ""
+    Shared.with_mutex(state) { mut _known => let _ = try { logs.unlinked()?.append(LOG, line, MOST_LOG)?; true } catch { files.Failed { .. } => false } }
+}
+
+/// Writes down that somebody was refused a tool.
+pub fn note_denied(what: data.Denial, state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder)
+    needs { std.sys.Fs, std.sys.Clock, files.Notes } {
+    let (role, board, card): (str, Option<base.Id<base.of.Board>>, Option<base.Id<base.of.Card>>) = match what.by {
+        .User | .Agent | .Clawban => ("interactive", .None, .None)
+        .Captain { board } | .MissionMate { board, .. } => ("mate", .Some(board), .None)
+        .Minion { board } => ("minion", .Some(board), .None)
+        .CardAgent { board, card } => ("card", .Some(board), .Some(card))
+    }
+    Entry {
+        agent_id: if what.agent is .Some(id) { .Some(id.text.clone()) } else { .None }, block_id: if what.block is .Some(id) { .Some(id.text.clone()) } else { .None }
+        board_id: board.map({ move id => id.text() }), card_id: card.map({ move id => id.text() }), event: "auth_deny", reason: .Some(what.reason.clone()), role: .Some(role), tool: .Some(what.tool.clone())
+    }.note(state, secrets, logs)
+}
+
+/// What somebody else wrote, on one line without secrets, and cut after that.
+priv fn short(text: Option<str>, secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Option<str> {
+    let words = text.clone()?
+    .Some(base.first_chars(Shared.with_mutex(secrets) { mut redactor => redactor.line(words) }, MOST_SAID))
+}

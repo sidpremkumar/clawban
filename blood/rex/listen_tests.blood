@@ -1,0 +1,70 @@
+namespace rex
+
+/// What is of no use here, as a working agent sends it often.
+const TITLE: str = "{\"type\":\"session_event\",\"payload\":{\"session_id\":\"session:01\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b\",\"name\":\"title_changed\",\"payload\":{}}}}}"
+
+/// Programs whose lines come from a list, where `end` ends the stream and `none` is a wait in which nothing came. A title comes after a second.
+layer Streams(left: Shared<std.sync.Mutex<Vec<str>>>, asked: Shared<std.sync.Mutex<Vec<str>>>): outside.Programs needs { std.sys.Clock } {
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } { fail outside.Failed { fault: .NotReady, why: "" } }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } {
+        Shared.with_mutex(asked) { mut all => all.push(std.text.join(what.args, " ")); all.len() }
+    }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } {
+        let line = Shared.with_mutex(left) { mut l => if wait_ms < 1_000 && l.len() > 0 && l[0] == TITLE { "none" } else { l.remove(0) ?? "end" } }
+        std.sys.Clock.sleep(std.time.Duration { ns: ((if line == "none" { wait_ms } else if line == TITLE { 1_000u64 } else { 0 }) * MS).to_i64() })
+        if line == "end" { fail outside.Failed { fault: .Unreachable, why: "It ended." } }
+        if line == "none" { .None } else { .Some(line) }
+    }
+    fn stop(program: u64) { Shared.with_mutex(asked) { mut all => all.push("stop $program") } }
+}
+
+const LISTENS: str = "--autostart=false events --all --json"
+
+test "listening goes on after the stream ends, and an end is known at once" {
+    let ended = "{\"type\":\"session_event\",\"payload\":{\"session_id\":\"session:01\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"$BLOCK\",\"name\":\"child_exited\",\"payload\":{\"exit_code\":7}}}}}"
+    let closed = "{\"type\":\"block_closed\",\"block_id\":\"$BLOCK\"}"
+    let left = Shared.new_mutex<Vec<str>>(["not json", "none", ended.clone(), "end", closed.clone(), "end", "end", "end"])
+    defer Shared.release_mutex<Vec<str>>(move left)
+    let asked = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    let known = Shared.new_mutex<Known>(Known {})
+    defer Shared.release_mutex<Known>(move known)
+    provide { std.sys.Clock.Test } { provide { Streams(left, asked) } {
+        let ear = Ear.new()
+        let ended_it: Heard = Heard { trouble: .Some(outside.Failed { fault: .Unreachable, why: "It ended." }) }
+        assert ear.hear(known, 0) == Heard { missed: true } && ear.hear(known, 0) == Heard {} && ear.hear(known, 0) == Heard {}
+        assert ear.hear(known, 0) == Heard { events: [.Ended { block: BLOCK.clone(), code: 7 }] } && end_of(known, BLOCK) == .Some(End { code: 7, at: base.Moment { ms: 0 } })
+        assert ear.hear(known, 0) == ended_it
+        // A second later it listens again, and says that something may have been missed.
+        assert ear.hear(known, 60_000) == Heard {} && std.sys.Clock.now() == 1_000 * MS
+        assert ear.hear(known, 0) == Heard { missed: true } && ear.hear(known, 0) == Heard { events: [.Closed { block: BLOCK.clone() }] }
+        // Streams without a word make it wait longer each time, up to half a minute.
+        let waits: Vec<u64> = []
+        for _ in 0..7 {
+            for _ in 0..2 { let _ = ear.hear(known, 0) }
+            let start = std.sys.Clock.now()
+            let _ = ear.hear(known, 60_000)
+            waits.push((std.sys.Clock.now() - start) / (1_000 * MS))
+        }
+        assert waits == [1, 2, 4, 8, 16, 30, 30]
+        // The service says the same of a stream, fails once, and ends its program when it rests.
+        Shared.with_mutex(left) { mut l => for line in [ended.clone(), closed, "end"] { l.push(line.clone()) } }
+        let own = Shared.new_mutex<Ear>(Ear.new())
+        defer Shared.release_mutex<Ear>(move own)
+        provide { Stirring(known, own) } {
+            let stir: fn(bool) -> outside.Stirs = { closed => outside.Stirs { all: [outside.Stir { block: BLOCK.clone(), closed }] } }
+            assert outside.RexStirs.next(0)? == outside.Stirs { missed: true } && outside.RexStirs.next(0)? == stir(false) && outside.RexStirs.next(0)? == stir(true)
+            assert (try outside.RexStirs.next(0)).is_err() && outside.RexStirs.next(60_000)? == outside.Stirs {} && outside.RexStirs.next(60_000)?.missed
+            // However many titles come, only what counts ends the wait, or its time.
+            Shared.with_mutex(left) { mut l => for i in 0..300 { l.push(if i == 200 { ended.clone() } else { TITLE.clone() }) } }
+            for (wait_ms, stirs, took_ms) in [(3_600_000u64, stir(false), 200_000u64), (10_000, outside.Stirs {}, 10_000), (0, outside.Stirs {}, 0)] {
+                let start = std.sys.Clock.now()
+                assert outside.RexStirs.next(wait_ms)? == stirs && std.sys.Clock.now() - start == took_ms * MS
+            }
+            outside.RexStirs.rest()
+        }
+        assert Shared.with_mutex(asked) { mut all => all[all.len() - 2..] == [LISTENS, "stop ${all.len() - 1}"] }
+    } }
+    assert Shared.with_mutex(asked) { mut all => all[..3] == [LISTENS, "stop 1", LISTENS] }
+}

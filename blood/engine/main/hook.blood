@@ -1,0 +1,14 @@
+/// Where the hook of Rex's agents lies and writes, and where the bridge lies that agents' command lines start.
+namespace engine.main
+
+/// In the folder of the engine's own program.
+const HOOK: str = "clawban-rex-hook"
+const BRIDGE: str = "clawban-mcp"
+
+/// `beside` is that folder. The hook writes by its path what the engine reads as `store.Inner.States`.
+fn hook_of(beside: str, place: store.Place, home: str) -> rex.Setup {
+    rex.Setup { program: std.path.join(beside, HOOK), states: std.path.join(place.path(), rex.STATES), home: home.clone() }
+}
+
+/// Only the installed app's, so that no other build is ever written into the settings of an agent's command line.
+fn bridge_of(beside: str, is_real: bool) -> Option<str> { if is_real { .Some(std.path.join(beside, BRIDGE)) } else { .None } }

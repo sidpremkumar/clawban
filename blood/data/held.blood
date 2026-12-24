@@ -1,0 +1,141 @@
+/// What the app keeps of the engine's pages, so that a keystroke or a redraw asks for nothing and goes through no boards.
+namespace data
+
+/// A page as the engine gave it, never changed in place. When it reads differently, it has another `revision`.
+@derive(Eq) pub struct Held { pub read: Read, pub revision: u64, pub page: Page }
+
+/// A page that the engine refused, such as that of a board that is gone.
+@derive(Eq) pub struct Unread { pub read: Read, pub why: Refused }
+
+/// The pages on screen. A screen draws from `held[i]`, with `i` from `find`. Only `refresh` asks the engine.
+pub struct Pages {
+    pub held: Vec<Held> = []
+    /// One that was held before stays in `held` too, as it last was.
+    pub unread: Vec<Unread> = []
+    priv stale: Vec<Read> = []
+    /// When those that rest were read last.
+    priv rested: Vec<(Read, u64)> = []
+    priv revision: u64 = 0
+}
+
+/// How long a page that goes through all cards stays as it is before news has it read again, in nanoseconds. Agents at work change
+/// something all the time.
+pub const REST: u64 = 1_000_000_000
+
+priv fn Read.rests(what: Read) -> bool { what is .Search(_) | .SearchThreads(_) | .Sessions(_) }
+
+/// None yet. A struct with private fields can't be written out elsewhere.
+pub fn Pages.new() -> Pages { Pages {} }
+
+/// What a screen made of a page, such as a sorted list. It is good until the page's revision changes, and the minute where
+/// the clock matters; else `minute` is always 0.
+@derive(Copy) pub struct Made<T> { pub revision: u64, pub minute: i64, pub value: T }
+
+pub fn Made.is_current<T>(made: Made<T>, revision: u64, minute: i64) -> bool { made.revision == revision && made.minute == minute }
+
+pub fn Pages.find(pages: Pages, what: Read) -> Option<u64> {
+    for i in 0..pages.held.len() { if pages.held[i].read == what { return .Some(i) } }
+    .None
+}
+
+/// Notes which pages are old. It asks for nothing yet.
+pub fn Pages.heard(mut pages: Pages, news: News) {
+    let asked: Vec<Read> = [h.read.clone() for h in pages.held]
+    for u in pages.unread { asked.push(u.read.clone()) }
+    for what in asked {
+        let is_old: bool = news.missed
+        for event in news.events {
+            if event is .Changed(topic) { is_old = is_old || what.shows(topic) }
+        }
+        if is_old && !pages.stale.contains(what) { pages.stale.push(what.clone()) }
+    }
+}
+
+/// How long until an old page has rested, so that `refresh` reads it then.
+pub fn Pages.due(pages: Pages, now: u64) -> Option<u64> {
+    let next: Option<u64> = .None
+    for what in pages.stale { if pages.rest_of(what, now) is .Some(left) { next = .Some(std.num.min(next ?? left, left)) } }
+    next
+}
+
+priv fn Pages.rest_of(pages: Pages, what: Read, now: u64) -> Option<u64> {
+    for one in pages.rested { if one.0 == what && now < one.1 + REST { return .Some(one.1 + REST - now) } }
+    .None
+}
+
+/// Has a page read again though nothing was heard of it, also one that rests.
+pub fn Pages.again(mut pages: Pages, what: Read) {
+    pages.rested.retain { r => r.0 != what }
+    if !pages.stale.contains(what) { pages.stale.push(what.clone()) }
+}
+
+/// Lets go of every page but those that are `shown`. One that comes back later is read anew.
+pub fn Pages.keep(mut pages: Pages, shown: Vec<Read>) {
+    pages.held.retain { h => shown.contains(h.read) }
+    pages.unread.retain { u => shown.contains(u.read) }
+    pages.stale.retain { r => shown.contains(r) }
+    pages.rested.retain { r => shown.contains(r.0) }
+}
+
+/// Before a frame: reads what is `shown` and new or old, and lets go of the rest. With no news it asks for nothing. A page that is
+/// refused goes to `unread` and holds up no other; it is asked for again at news of it, or once it was off screen.
+/// With the time in `now`, on the clock of `std.sys.Clock.now`, a search is read again only every `REST`, and `due` says when.
+pub fn Pages.refresh(mut pages: Pages, shown: Vec<Read>, now: Option<u64> = .None) needs { Engine } fails { Gone } {
+    pages.keep(shown)
+    for what in shown {
+        let at: Option<u64> = pages.find(what)
+        let is_known: bool = at.is_some() || pages.unread.any({ u => u.read == what })
+        if is_known && (!pages.stale.contains(what) || now is .Some(time) && pages.rest_of(what, time).is_some()) { continue }
+        let came: Result<Page, Refused> = try { .Ok(Engine.read(what)?) } catch {
+            Refused { why, quoted, kind } => .Err(Refused { why, quoted, kind })
+            Gone { may_have_acted } => fail Gone { may_have_acted }
+        }
+        pages.stale.retain { r => r != what }
+        if now is .Some(time) && what.rests() {
+            pages.rested.retain { r => r.0 != what }
+            pages.rested.push((what.clone(), time))
+        }
+        pages.unread.retain { u => u.read != what }
+        let page: Page = match came {
+            .Ok(page) => page
+            .Err(why) => {
+                pages.unread.push(Unread { read: what.clone(), why })
+                continue
+            }
+        }
+        if at is .Some(i) {
+            if pages.held[i].page == page { continue }
+            pages.revision += 1
+            pages.held[i] = Held { read: what.clone(), revision: pages.revision, page }
+        } else {
+            pages.revision += 1
+            pages.held.push(Held { read: what.clone(), revision: pages.revision, page })
+        }
+    }
+}
+
+/// Whether a page has to be read again when `topic` changed. Lists to choose from, and what is looked for outside, are read when they open.
+pub fn Read.shows(what: Read, topic: Topic) -> bool {
+    match what {
+        .Boards => topic == .Boards
+        .Board(board) => topic == .Board(board)
+        .Card(card) => topic == .Card(card)
+        .Inbox(.Some(board)) => topic == .Inbox(board)
+        .Inbox(.None) => topic is .Inbox(_)
+        .Missions(board) => topic == .Missions(board)
+        .Bridge => (topic is .Boards || topic is .Card(_) || topic is .Inbox(_) || topic is .Missions(_))
+        .Search(_) | .Sessions(_) => topic is .Boards || topic is .Board(_) || topic is .Card(_)
+        .Pulls(board) => topic == .Pulls(board)
+        .Pull(url) => topic == .Pull(url.clone())
+        // Another card has one now, too.
+        .AllPulls => topic is .AllPulls || topic is .Pulls(_)
+        .Canvas { canvas, .. } => topic == .Canvas(canvas.clone())
+        .Canvases { board } => topic == .Board(board) || topic == .Missions(board)
+        .Chat { thread, .. } => topic == .Chat(thread.clone())
+        .Settings => topic is .Settings
+        .Health | .Before => topic is .Health
+        .Connections => topic is .Settings || topic is .Health
+        .Pushes { board } => topic == .Pushes(board)
+        _ => false
+    }
+}

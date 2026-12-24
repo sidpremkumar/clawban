@@ -1,0 +1,370 @@
+/// The sign-in, against a made-up server and a browser that is a connection to 127.0.0.1.
+namespace linear
+
+/// Opens the redirect as a browser would, and says how the page answered by itself later on.
+struct Browser { fds: Vec<i32> = [], shown: Vec<str> = [], extra: str = "", opens: bool = true, late: Option<u64> = .None, waits: u64 = 0, rest: str = "" }
+
+priv fn dial(port: u16, text: str) -> i32 needs { std.sys.Net } {
+    let .Ok(fd) = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None) else { return -1 }
+    let raw: i32 = std.os.into_raw(move fd)
+    if !text.is_empty() { tell(raw, text) }
+    raw
+}
+priv fn tell(raw: i32, text: str) needs { std.sys.Net } {
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    let _ = try std.sys.Net.send(fd, std.bytes.of_str(text))
+    let _ = std.os.into_raw(move fd)
+}
+/// All that comes until the other end closes.
+priv fn page(raw: i32) -> str needs { std.sys.Net } {
+    let (fd, got): (std.os.Fd, std.bytes.Bytes) = (std.os.from_raw(raw), std.bytes.Bytes.new())
+    loop {
+        let count: u64 = std.sys.Net.recv(fd, mut got) catch { e => { got.push_str("[broke off: ${e.kind}]"); 0 } }
+        if count == 0 { break }
+    }
+    std.sys.Net.close_quiet(move fd)
+    std.text.from_utf8_lossy(got)
+}
+priv fn get(target: str) -> str { "GET $target HTTP/1.1\r\nHost: x\r\n\r\n" }
+/// The value of a field in an address or a form.
+priv fn field(text: str, name: str) -> str {
+    let query: str = text[if text.contains("?") { (text.find("?") ?? 0) + 1 } else { 0 }..].clone()
+    for pair in query.split("&") {
+        if pair.starts_with("$name=") {
+            let out: str = ""
+            std.enc.push_percent_decode_form_lossy(mut out, pair[name.len() + 1..])
+            return out
+        }
+    }
+    ""
+}
+
+layer Opens(state: Shared<std.sync.Mutex<Browser>>): outside.Desktop needs { std.sys.Net } {
+    fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
+        let data.Wish.Show { what, .. } = wish else { return false }
+        Shared.with_mutex(state) { mut b =>
+            b.shown.push(what.clone())
+            let back: str = field(what, "redirect_uri")
+            let port: u16 = (std.num.parse_i64(back[17..back.len() - 9]) ?? 0).to_u16()
+            let request: str = get("/callback?${b.extra}&state=${field(what, "state")}")
+            b.fds.push(dial(port, if b.late.is_some() { "" } else { request }))
+            b.rest = request
+            b.opens
+        }
+    }
+}
+
+/// The bytes of a real browser come when they come, so the waits for them don't count here. A `late` one speaks only in that wait.
+layer Still(state: Shared<std.sync.Mutex<Browser>>): std.sys.Clock needs { std.sys.Net } {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {
+        let says: Option<(i32, str)> = Shared.with_mutex(state) { mut b =>
+            b.waits += 1
+            if b.late == .Some(b.waits) { .Some((b.fds[b.fds.len() - 1], b.rest.clone())) } else { .None }
+        }
+        if says is .Some((fd, text)) { tell(fd, text) }
+    }
+}
+
+/// A server that knows the tools, and a sign-in whose token lasts until `until`.
+priv fn signed_in(access: str, until: str) -> Server {
+    let s: Server = Server { answers: [(404, "")], tools: Map.new() }
+    s.tools.insert("whoami", r#"{"user":{"id":"u1","name":"Ada"}}"#)
+    s.secrets.insert("linear-oauth", "{\"accessToken\":\"$access\",\"refreshToken\":\"refresh-1\",\"expiresAt\":\"$until\",\"clientID\":\"client-1\"}")
+    s
+}
+const HOUR: str = "1970-01-01T01:00:00Z"
+priv fn told_who() -> str needs { outside.Linear } { match (try outside.Linear.who()) { .Ok(name) => name, .Err(why) => told_failure(why) } }
+priv fn paths(state: Shared<std.sync.Mutex<Server>>) -> str { Shared.with_mutex(state) { mut s => std.text.join([u["POST https://mcp.linear.app".len()..].clone() for u in s.urls], " ") } }
+
+test "signing in trades the browser's code for tokens, and only the one who opened the page can bring it" {
+    for late in [Option<u64>.None, .Some(60)] {
+        let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(signed_in("old", HOUR)), Shared.new_mutex<Browser>(Browser { extra: "code=abc%2B1", late }))
+        defer Shared.release_mutex<Server>(move state)
+        defer Shared.release_mutex<Browser>(move browser)
+        provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, Still(browser), Made(state) } { provide { Opens(browser) } {
+            let (tokens, name): (outside.Secret, str) = sign_in({ => true })?
+            assert name == "Ada" && tokens.expose() == r#"{"accessToken":"fresh","expiresAt":"1970-01-01T01:00:00Z","clientID":"client-9"}"#
+            // It isn't kept yet: the user may have called it off.
+            let (kept, bodies): (str, Vec<str>) = Shared.with_mutex(state) { mut s => (s.secrets.lookup("linear-oauth") ?? "", s.bodies.clone()) }
+            assert kept.contains("refresh-1") && paths(state) == "/register /token /mcp"
+            let (shown, fd): (str, i32) = Shared.with_mutex(browser) { mut b => (b.shown[0].clone(), b.fds[0]) }
+            assert Shared.with_mutex(browser) { mut b => b.waits } >= (late ?? 0)
+            let answer: str = page(fd)
+            assert answer.starts_with("HTTP/1.1 200 OK\r\n") && answer.contains("Signed in to Linear") && !answer.contains("abc")
+            assert shown.starts_with("https://mcp.linear.app/authorize?") && field(shown, "client_id") == "client-9" && field(shown, "code_challenge_method") == "S256"
+            assert field(shown, "resource") == "https://mcp.linear.app/mcp" && field(shown, "scope") == "read write" && field(shown, "response_type") == "code"
+            let (redirect, verifier): (str, str) = (field(shown, "redirect_uri"), field(bodies[1], "code_verifier"))
+            assert redirect.starts_with("http://127.0.0.1:") && redirect.ends_with("/callback") && bodies[0].contains("\"redirect_uris\":[\"$redirect\"]") && bodies[0].contains("\"token_endpoint_auth_method\":\"none\"")
+            assert field(bodies[1], "grant_type") == "authorization_code" && field(bodies[1], "code") == "abc+1" && field(bodies[1], "redirect_uri") == redirect
+            // 48 and 16 random bytes, and the page has only the hash of the first.
+            assert verifier.len() == 64 && field(shown, "state").len() == 22 && !shown.contains(verifier)
+            assert field(shown, "code_challenge") == std.enc.base64_str(outside.Hashes.sha256(std.bytes.of_str(verifier)), .UrlNoPad)
+            // A browser that can't be opened ends it at once.
+            Shared.with_mutex(browser) { mut b => b.opens = false }
+            assert told_failure((try sign_in({ => true })).error()?) == "NotReady: Clawban couldn't open your browser for the Linear sign-in."
+            std.sys.Net.close_quiet(std.os.from_raw(Shared.with_mutex(browser) { mut b => b.fds[1] }))
+        } }
+    }
+}
+
+test "every sign-in has a check value and a verifier of its own, and nothing listens any more however it ends" {
+    let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(signed_in("old", HOUR)), Shared.new_mutex<Browser>(Browser {}))
+    let clock: Shared<std.sync.Mutex<Wait>> = Shared.new_mutex<Wait>(Wait {})
+    defer Shared.release_mutex<Server>(move state)
+    defer Shared.release_mutex<Browser>(move browser)
+    defer Shared.release_mutex<Wait>(move clock)
+    // The last browser asks without the check value, so the wait goes on until its end.
+    for (goes_on, extra, takes, wanted) in [(true, "code=abc", TICK, "Ada"), (false, "code=abc", TICK, "NotReady: The Linear sign-in was called off."), (true, "code=abc HTTP/1.1\r\nX: ", PATIENCE_NS, LATE_NOW)] {
+        provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, Waits(clock), Made(state) } { provide { Opens(browser) } {
+            Shared.with_mutex(clock) { mut w => w = Wait { takes } }
+            Shared.with_mutex(browser) { mut b => b.extra = extra.clone() }
+            let got: str = match (try sign_in({ => goes_on })) { .Ok(end) => end.1, .Err(why) => told_failure(why) }
+            let (shown, fd): (str, i32) = Shared.with_mutex(browser) { mut b => (b.shown[b.shown.len() - 1].clone(), b.fds.pop() ?? -1) }
+            std.sys.Net.close_quiet(std.os.from_raw(fd))
+            let redirect: str = field(shown, "redirect_uri")
+            assert got == wanted && dial((std.num.parse_i64(redirect[17..redirect.len() - 9]) ?? 0).to_u16(), "") == -1
+        } }
+    }
+    let pages: Vec<str> = Shared.with_mutex(browser) { mut b => b.shown.clone() }
+    for name in ["state", "code_challenge"] {
+        let (a, b, c): (str, str, str) = (field(pages[0], name), field(pages[1], name), field(pages[2], name))
+        assert a.len() >= 22 && a != b && b != c && a != c
+    }
+}
+
+test "a server that won't register Clawban or trade the code says why, and nothing secret with it" {
+    let (state, browser): (Shared<std.sync.Mutex<Server>>, Shared<std.sync.Mutex<Browser>>) = (Shared.new_mutex<Server>(a_server()), Shared.new_mutex<Browser>(Browser { extra: "code=tops%2B3cret" }))
+    defer Shared.release_mutex<Server>(move state)
+    defer Shared.release_mutex<Browser>(move browser)
+    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Test, Made(state) } { provide { Opens(browser) } {
+        for (status, body, wanted) in [
+            (400u32, r#"{"error":"invalid","error_description":"Not today."}"#, "Refused: Linear sign-in failed. | Not today."), (404, "<html>", "Refused: Linear sign-in failed. | HTTP 404")
+            (502, "", "Unreachable: Linear's sign-in server returned HTTP 502."), (200, "{}", "Refused: Linear sign-in failed. | HTTP 200")
+        ] {
+            set(state, status, body)
+            assert told_failure((try sign_in({ => true })).error()?) == wanted
+        }
+        assert Shared.with_mutex(browser) { mut b => b.shown.len() } == 0
+        // The code and the verifier come back in both ways of writing them.
+        Shared.with_mutex(state) { mut s =>
+            s.tools.insert("whoami", "{}")
+            s.token = .Some((400, ""))
+            s.echo = .Some(3)
+        }
+        let why: str = told_failure((try sign_in({ => true })).error()?)
+        let verifier: str = field(Shared.with_mutex(state) { mut s => s.bodies.pop() ?? "" }, "code_verifier")
+        assert why.contains("[redacted]") && !why.contains("3cret") && verifier.len() == 64 && !why.contains(verifier)
+        std.sys.Net.close_quiet(std.os.from_raw(Shared.with_mutex(browser) { mut b => b.fds[0] }))
+    } }
+}
+
+test "a sign-in goes before a key, as bearer; one that can't be read isn't one" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(signed_in("fresh", HOUR))
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        Shared.with_mutex(state) { mut s => s.secrets.insert("linear-api-key", "lin_api_ok") }
+        assert told_who() == "Ada" && paths(state) == "/mcp" && Shared.with_mutex(state) { mut s => s.keys.clone() } == ["Bearer fresh"]
+        // Without an end it lasts until Linear turns it down.
+        Shared.with_mutex(state) { mut s => s.secrets.insert("linear-oauth", r#"{"accessToken":"fresh","clientID":"c"}"#) }
+        assert told_who() == "Ada" && paths(state) == "/mcp /mcp"
+        Shared.with_mutex(state) { mut s => s.secrets.insert("linear-oauth", "oops") }
+        assert told_who().starts_with("NotReady: Linear isn't connected.") && paths(state) == "/mcp /mcp"
+    } }
+}
+
+test "an old token is refreshed first and saved, and one that is turned down once" {
+    let kept: str = r#"{"accessToken":"fresh","refreshToken":"refresh-1","expiresAt":"1970-01-01T01:00:00Z","clientID":"client-1"}"#
+    // The second has less than a minute left; the third is turned down though it has an hour.
+    for (access, until, asked) in [("old", "1969-12-31T23:59:50Z", "/token /mcp /mcp"), ("old", "1970-01-01T00:00:50Z", "/token /mcp /mcp"), ("revoked", HOUR, "/mcp /token /mcp /mcp")] {
+        let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(signed_in(access, until))
+        defer Shared.release_mutex<Server>(move state)
+        provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+            assert told_who() == "Ada" && told_who() == "Ada" && paths(state) == asked
+            let (saved, sent): (str, str) = Shared.with_mutex(state) { mut s => (s.secrets.lookup("linear-oauth") ?? "", s.bodies.find({ b => b.starts_with("grant_type") }) ?? "") }
+            // The answer had no refresh token, so the old one is kept.
+            assert saved == kept && field(sent, "grant_type") == "refresh_token" && field(sent, "refresh_token") == "refresh-1" && field(sent, "client_id") == "client-1"
+        } }
+    }
+}
+
+test "many who ask at once share one refresh" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(signed_in("revoked", HOUR))
+    let session: Shared<std.sync.Mutex<SignedIn>> = Shared.new_mutex<SignedIn>(SignedIn {})
+    provide { Made(state), std.sys.Clock.Test, std.tasks.PoolTasks } {
+        let got: Vec<str> = std.tasks.par_map<u64, str>([1, 2, 3, 4, 5, 6, 7, 8], { _ => access(session, "revoked") ?? "none" })
+        assert got.all({ token => token == "fresh" }) && paths(state) == "/token"
+    }
+    Shared.release_mutex<SignedIn>(move session)
+    Shared.release_mutex<Server>(move state)
+}
+
+test "a look at the services and a sync at once renew the sign-in once, whether it ended or was turned down" {
+    for (access, until) in [("old", "1969-12-31T23:59:50Z"), ("revoked", HOUR)] {
+        let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(signed_in(access, until))
+        defer Shared.release_mutex<Server>(move state)
+        provide { Made(state), std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Live } {
+            let _ = std.tasks.par_map<u64, bool>([1, 2, 3, 4, 5, 6, 7, 8], { n => if n % 2 == 0 { (try outside.Linear.who()).is_ok() } else { (try outside.Linear.names(.LinearTeams)).is_ok() } })
+            assert paths(state).split(" ").filter({ path => path == "/token" }).len() == 1
+        } }
+    }
+}
+
+test "a refused refresh asks to sign in again, and a broken server doesn't" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(signed_in("old", "1969-12-31T23:59:50Z"))
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        for (status, body, wanted) in [
+            (400u32, r#"{"error":"invalid_grant"}"#, "NotReady: Your Linear sign-in expired. Sign in again in Settings."), (503, "", "Unreachable: Linear's sign-in server returned HTTP 503.")
+        ] {
+            Shared.with_mutex(state) { mut s => s.token = .Some((status, body.clone())) }
+            assert told_who() == wanted
+        }
+        // The change itself was never sent, so this must not sound as if nobody knew about it.
+        Shared.with_mutex(state) { mut s => s.fault = .Some(failed(.TimedOut, "")) }
+        assert told_failure((try outside.Linear.save(.None, data.IssueChange {})).error()?) == "Unreachable: Linear's sign-in server took too long to answer."
+        Shared.with_mutex(state) { mut s =>
+            s.fault = .None
+            s.token = .Some((200, r#"{"access_token":"still wrong"}"#))
+            s.urls = []
+        }
+        // Turned down again with the new one: that is the end of it.
+        assert told_who() == "NotReady: Linear rejected the sign-in. Sign in again in Settings." && paths(state) == "/token /mcp /token /mcp"
+    } }
+}
+
+test "a refresh doesn't bring back a sign-in that was taken away, and goes on when it can't be saved" {
+    for (goes, keeps, after) in [(true, true, ""), (false, false, "refresh-1")] {
+        let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(signed_in("old", "1969-12-31T23:59:50Z"))
+        defer Shared.release_mutex<Server>(move state)
+        provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+            Shared.with_mutex(state) { mut s =>
+                s.signs_out = goes
+                s.keeps = keeps
+            }
+            assert told_who() == "Ada"
+            let left: str = Shared.with_mutex(state) { mut s => s.secrets.lookup("linear-oauth") ?? "" }
+            assert left.is_empty() == goes && left.contains(after) && !left.contains("fresh\"")
+            // Its refresh token is used up, so the new token has to be remembered.
+            if !keeps {
+                assert told_who() == "Ada" && paths(state) == "/token /mcp /mcp"
+                // There is room again: the next use keeps it, without asking for another.
+                Shared.with_mutex(state) { mut s => s.keeps = true }
+                assert told_who() == "Ada" && paths(state) == "/token /mcp /mcp /mcp"
+                assert Shared.with_mutex(state) { mut s => (s.secrets.lookup("linear-oauth") ?? "").contains("fresh\"") }
+            }
+        } }
+    }
+}
+
+test "a dry run asks with a sign-in that still holds, renews none and changes nothing" {
+    let state: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move state)
+    let saved: str = signed_in("fresh", HOUR).secrets.lookup("linear-oauth") ?? ""
+    let old: str = signed_in("old", "1969-12-31T23:59:50Z").secrets.lookup("linear-oauth") ?? ""
+    provide { outside.CommonCrypto, outside.AppleHashes, std.sys.Net.Live, std.sys.Random.Live, outside.FakeSystem(state), std.sys.Clock.Test } { provide { outside.DryRun(.Dry) } { provide { Live } {
+        for (sign_in, asks) in [(saved, 1u64), (old, 0)] {
+            Shared.with_mutex(state) { mut s => { s.secrets.insert("linear-oauth", sign_in.clone()); s.asked = [] } }
+            let read: str = told_who()
+            assert read.starts_with("DryRun: The Linear sign-in has run out and isn't renewed now. This is a dry run") == (asks == 0)
+            let whys: Vec<outside.Failed> = [
+                (try outside.Linear.save(.None, data.IssueChange { title: .Some("x") })).error()?, (try outside.Linear.save(an_id("i"), data.IssueChange {})).error()?
+                (try outside.Linear.save_milestone("p", .None, "n", "")).error()?, (try outside.Linear.new_project("n", .None, ["t"])).error()?
+            ]
+            assert whys.all({ why => why.fault == .DryRun })
+            assert Shared.with_mutex(state) { mut s => s.asked.len() } == asks && Shared.with_mutex(state) { mut s => s.secrets.lookup("linear-oauth") } == .Some(sign_in.clone())
+        }
+        assert (try sign_in({ => true })).error()?.fault == .DryRun
+    } } }
+}
+
+// The listener
+
+/// A clock on which each look at it after a wait is `takes` later, and in the first wait `half` says the rest of its request.
+@derive(Copy) struct Wait { looks: u64 = 0, takes: u64 = TICK, half: Option<i32> = .None }
+layer Waits(state: Shared<std.sync.Mutex<Wait>>): std.sys.Clock needs { std.sys.Net } {
+    fn now() -> u64 { Shared.with_mutex(state) { mut w => w.looks * w.takes } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {
+        let half: Option<i32> = Shared.with_mutex(state) { mut w =>
+            w.looks += 1
+            w.half.take()
+        }
+        if half is .Some(fd) { tell(fd, "&state=xyz HTTP/1.1\r\n\r\n") }
+    }
+}
+
+/// Has the listener take what `callers` say, which is there before it looks: what each was shown, and how it ended.
+priv fn catches(state: Shared<std.sync.Mutex<Wait>>, callers: Vec<str>, takes: u64, goes_on: bool) -> (Vec<str>, str) needs { std.sys.Net, std.sys.Clock } {
+    let .Ok(listener) = try listen() else { return ([], "no listener") }
+    let port: u16 = std.sys.Net.local_port(listener) ?? 0
+    let fds: Vec<i32> = [dial(port, text) for text in callers]
+    let half: Option<i32> = if callers.len() > 0 && callers[0].ends_with("=half") { .Some(fds[0]) } else { .None }
+    Shared.with_mutex(state) { mut w => w = Wait { takes, half } }
+    let got: Result<outside.Secret, outside.Failed> = try caught(listener, "xyz", { => goes_on })
+    std.sys.Net.close_quiet(move listener)
+    ([page(fd) for fd in fds], match got { .Ok(code) => code.expose(), .Err(why) => told_failure(why) })
+}
+
+const LATE_NOW: str = "TimedOut: Linear sign-in timed out. Try again."
+const TICK: u64 = 20_000_000
+
+test "only a request with the right check value ends the wait, and the page repeats nothing of it" {
+    let clock: Shared<std.sync.Mutex<Wait>> = Shared.new_mutex<Wait>(Wait {})
+    defer Shared.release_mutex<Wait>(move clock)
+    provide { std.sys.Net.Live } { provide { Waits(clock) } {
+        let one: std.os.Fd = listen()?
+        defer std.sys.Net.close_quiet(move one)
+        let two: std.os.Fd = listen()?
+        defer std.sys.Net.close_quiet(move two)
+        assert redirect_to(one)?.starts_with("http://127.0.0.1:") && redirect_to(one)? != redirect_to(two)?
+        // From this Mac's other addresses, as from another computer, nobody gets in.
+        let port: u16 = std.sys.Net.local_port(one)?
+        let others: Vec<std.sys.SocketAddr> = [std.sys.SocketAddr.v4(ip, port) for ip in std.sys.Net.local_addrs()? if std.sys.SocketAddr.v4(ip, port) != std.sys.SocketAddr.localhost(port)]
+        others.push(std.sys.SocketAddr.localhost_v6(port))
+        for other in others {
+            let .Ok(fd) = try std.sys.Net.connect(other, .None) else { continue }
+            std.sys.Net.close_quiet(move fd)
+            assert false
+        }
+        for (target, wanted, shows) in [
+            ("/callback?code=abc&state=xyz", "abc", "Signed in to Linear"), ("/callback?state=xyz", "Refused: Linear sign-in failed: the reply didn't match the request.", "didn't finish")
+            ("/callback?error=access_denied&error_description=You+said+%3Cno%3E+xyz.&state=xyz", "Refused: Linear sign-in failed. | You said <no> [redacted].", "didn't finish")
+        ] {
+            let (pages, got): (Vec<str>, str) = catches(clock, [get(target)], TICK, true)
+            assert got == wanted && pages[0].contains(shows) && !pages[0].contains("no>") && !pages[0].contains("abc") && !pages[0].contains("xyz")
+        }
+        // Each gets a short no, and the right one after it still counts.
+        let good: str = get("/callback?code=abc&state=xyz")
+        for forged in [
+            get("/callback?code=bad&state=other"), get("/callback?code=bad"), get("/callback?code=bad&state=other&state=xyz"), get("/callback?code=bad&state="), get("/callback?code=bad&state=xy"), get("/callback?code=bad&state=xyzz"), get("/callback?code=bad&state=XYZ"), get("/callback?error=no&state=other")
+            get("/elsewhere?code=bad&state=xyz"), get(""), "POST /callback?code=bad&state=xyz HTTP/1.1\r\n\r\n"
+        ] {
+            let (pages, got): (Vec<str>, str) = catches(clock, [forged.clone(), good.clone()], TICK, true)
+            assert got == "abc" && pages[0].starts_with("HTTP/1.1 404 Not Found\r\n") && pages[1].contains("Signed in to Linear") && !pages[0].contains("bad")
+        }
+        // After the answer nobody gets a word, though the request is as good.
+        let (pages, got): (Vec<str>, str) = catches(clock, [good.clone(), get("/callback?code=second&state=xyz")], TICK, true)
+        assert got == "abc" && pages[0].contains("HTTP/1.1") && !pages[1].contains("HTTP/1.1")
+    } }
+}
+
+test "a slow, silent or endless request holds up nobody, and the wait has an end" {
+    let clock: Shared<std.sync.Mutex<Wait>> = Shared.new_mutex<Wait>(Wait {})
+    defer Shared.release_mutex<Wait>(move clock)
+    provide { std.sys.Net.Live } { provide { Waits(clock) } {
+        let good: str = get("/callback?code=abc&state=xyz")
+        assert catches(clock, ["GET /callback?code=half"], TICK, true).1 == "half" && catches(clock, ["", "x".repeat(20_000), good.clone()], TICK, true).1 == "abc"
+        // All places are taken by silent ones until their time is up.
+        let crowd: Vec<str> = ["" for _ in 0..MOST_CALLERS]
+        crowd.push(good.clone())
+        assert catches(clock, crowd, HEARS_NS / 2, true).1 == "abc"
+        // The rest came in time to be read, and still too late.
+        assert catches(clock, ["GET /callback?code=half"], PATIENCE_NS, true).1 == LATE_NOW && catches(clock, [], PATIENCE_NS / 3, true).1 == LATE_NOW
+        let (pages, got): (Vec<str>, str) = catches(clock, [good], TICK, false)
+        assert got == "NotReady: The Linear sign-in was called off." && !pages[0].contains("HTTP/1.1")
+    } }
+}

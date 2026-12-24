@@ -1,0 +1,69 @@
+/// What only shows once words have places: blocks that run from right to left, and what a screen reader finds.
+namespace kit.text
+
+test "every part of a line that runs from right to left has room" {
+    for source in ["שלום לכולם, הנמל 42 מוכן.", "(שלום) 3,5 abc-שלום", "مرحبا، العالم: 12/5"] {
+        let l = lay_message(parse_blocks(source), 760.0, 1.0, LinkIndex {}, { t, _ => t.char_count().to_f32() * 7.0 })
+        let seen: u64 = 0
+        for p in l.pieces {
+            let part = l.text[p.from.to_u64()..p.to.to_u64()].clone()
+            std.test.assert_eq("[$part] of $source has ${p.w}", p.w, part.char_count().to_f32() * 7.0)
+            seen += part.len()
+        }
+        std.test.assert_eq(source, seen, l.text.len())
+    }
+}
+
+@derive(Copy)
+priv enum Said { Act { it: Act }, Input }
+
+priv fn page(l: Laid, w: f32, mut v: ui.View<Said>) {
+    let none: Vec<Band> = []
+    l.draw(Paint { bands: none, top: 0.0, bottom: 900.0 }, kit.Theme.new(.Dark), w, mut v, { it => .Act { it } }, { move _ => .Pass })
+}
+
+test "a screen reader finds whole paragraphs, links and buttons, not the pieces they are drawn in" {
+    let l = lay_message(parse_blocks("Two **bold** words\nand [the notes](https://example.com/a) here.\n\n- one\n\n```\nlet a = 1\n```"), 400.0, 1.0, LinkIndex {}, { t, _ => t.char_count().to_f32() * 7.0 })
+    let w = ui.Scene.open<Said>(512, 600.0, 900.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(l, mut shell, ui.OutlineText {}, { l, mut v => page(l, 400.0, mut v) })
+    let found = ""
+    for n in w.a11y.curr.nodes {
+        if n.role is .Label | .Button {
+            let (at, len) = if n.value_len > 0 { (n.value_at, n.value_len) } else { (n.label_at, n.label_len) }
+            found.push("${n.role}: ${std.text.from_utf8_lossy(w.a11y.curr.bytes[at.to_u64()..(at + len).to_u64()])}|")
+        }
+    }
+    std.test.assert_eq(found, found, "Role.Label: Two bold words|Role.Label: and the notes here.|Role.Button: the notes|Role.Label: • one|Role.Label: let a = 1|Role.Button: Copy|")
+}
+
+/// A message on its own, as a screen has it.
+priv struct Alone { laid: Laid, focused: bool = false }
+
+@derive(Copy)
+priv enum Hears { Focus { on: bool }, Act }
+
+priv fn Alone.draw(p: Alone, mut v: ui.View<Hears>) {
+    let none: Vec<Band> = []
+    p.laid.draw(Paint { bands: none, top: 0.0, bottom: 900.0, focused: p.focused }, kit.Theme.new(.Dark), 400.0, mut v, { _ => .Act }, { move e =>
+        match e.kind { .Focus => .Send(.Focus { on: true }), .Blur => .Send(.Focus { on: false }), _ => .Pass }
+    })
+}
+
+test "Tab goes to a link and then to the text, and a screen reader hears each there" {
+    let l = lay_message(parse_blocks("See [the notes](https://example.com/a) first.\n\nThen **go**."), 400.0, 1.0, LinkIndex {}, { t, _ => t.char_count().to_f32() * 7.0 })
+    let p = Alone { laid: move l }
+    let w = ui.Scene.open<Hears>(512, 600.0, 900.0)
+    let shell = ui.FakeShell {}
+    let said = ""
+    let _ = w.step_with(p, mut shell, ui.OutlineText {}, { p, mut v => p.draw(mut v) })
+    for _ in 0..3 {
+        w.input_with(mut p, ui.Input.Key { key: .Tab }, { p, mut v => p.draw(mut v) }, { mut p, move m, move cmds =>
+            if m is .Focus { on } { p.focused = on }
+            cmds
+        })
+        let _ = w.step_with(p, mut shell, ui.OutlineText {}, { p, mut v => p.draw(mut v) })
+        said.push("${w.a11y.speak(w.focused())}|")
+    }
+    std.test.assert_eq(said, said, "button, the notes|text, See the notes first.\nThen go., read-only|button, the notes|")
+}

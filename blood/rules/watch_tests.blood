@@ -1,0 +1,77 @@
+/// Who watches a pull request, and what is kept of a watch.
+namespace rules
+
+const PULL: str = "https://github.com/acme/garden/pull/"
+
+test "a watch is of the coordinator that asks, whatever thread it names" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let house: base.Id<base.of.Board> = n<base.of.Board>(HOUSE)
+    let grow: base.Id<base.of.Mission> = n<base.of.Mission>(1)
+    let nobody: str = "That thread coordinates nothing on this board. [Garden]"
+    let away: str = "Only that board's own coordinators watch pull requests there. [Garden]"
+    let card: str = "Only a board's coordinators watch pull requests. A card's agent sees its own."
+    // Who asks, the thread they name, whose watch it is, or why not.
+    let cases: Vec<(data.Caller, str, str, str)> = [
+        (.Captain { board }, "minion", "captain", ""), (.Minion { board }, "captain", "minion", ""), (.MissionMate { board, mission: grow }, "captain", "mate", "")
+        (.User, "", "captain", ""), (.Agent, "", "captain", ""), (.User, "mcp:MINION", "minion", ""), (.Agent, "mate", "mate", ""), (.User, "other", "", nobody.clone()), (.Agent, "other", "", nobody.clone())
+        (.Captain { board: house }, "", "", away.clone()), (.Minion { board: house }, "", "", away.clone()), (.MissionMate { board: house, mission: grow }, "", "", away)
+        (.MissionMate { board, mission: n<base.of.Mission>(2) }, "", "", nobody), (.CardAgent { board, card: c(1) }, "captain", "", card)
+    ]
+    for (by, named, whose, why) in cases {
+        let w: data.Workspace = staffed(true, true)
+        let thread: Option<base.TextId<base.of.Thread>> = if named.is_empty() { .None } else { .Some(text_of(named)) }
+        assert run(mut w, .Pull(.Watch { board, pull: "${PULL}7", thread: thread.clone(), why: .None }), by) == why
+        assert [watch.value.thread_id.text.clone() for watch in w.boards[0].value.watched_prs] == (if why.is_empty() { [whose.clone()] } else { [] })
+        // All watch it, and only that one's ends.
+        for one in ["captain", "minion", "mate"] {
+            let _ = run(mut w, .Pull(.Watch { board, pull: "${PULL}7", thread: .Some(text_of(one)), why: .None }), .User)
+        }
+        assert run(mut w, .Pull(.Unwatch { board, pull: "github.com/Acme/garden/pull/7/files", thread }), by) == why
+        assert w.boards[0].value.watched_prs.len() == (if why.is_empty() { 2 } else { 3 }) && !w.boards[0].value.watched_prs.any({ watch => watch.value.thread_id.text == whose })
+    }
+    let empty: data.Workspace = staffed(false, true)
+    assert run(mut empty, .Pull(.Watch { board, pull: "${PULL}7", thread: .None, why: .None }), .User) == "That board has no captain to tell about the pull request. [Garden]"
+}
+
+test "watching again keeps since when, and a board watches only so many" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let w: data.Workspace = shared_garden()
+    w.boards[0].value.captain = a_seat("captain")
+    let seen: data.PrSeen = data.PrSeen { checks: .Passing, conflicting: false, in_merge_queue: false, is_draft: false, review: .None, state: .Open }
+    let old: json.Kept<data.PrWatch> = json.keep(data.PrWatch { last_reported: .Some(json.keep(seen)), number: 2, since: NOW, thread_id: text_of("captain"), url: "${PULL}2", why: .Some("CI") })
+    old.extras.push(json.Extra { key: "later", raw: "1" })
+    w.boards[0].value.watched_prs = [old.clone()]
+    // Watched under the thread's other name.
+    w.boards[0].value.watched_prs[0].value.thread_id = text_of("mcp:CAPTAIN")
+    for (why, kept) in [(" ", "CI"), ("a\n b", "a b"), ("é".repeat(201), "é".repeat(200))] {
+        assert run(mut w, .Pull(.Watch { board, pull: "github.com/ACME/garden/pull/2#top", thread: .None, why: .Some(why.clone()) }), .Captain { board }) == ""
+        old.value.why = .Some(kept.clone())
+        old.value.card_id = .Some(c(2))
+        assert w.boards[0].value.watched_prs == [old.clone()]
+    }
+    // Two cards have it, so the watch names neither.
+    let two: data.Workspace = w.clone()
+    two.cards[0].value.agent = two.cards[1].value.agent.clone()
+    two.boards[0].value.watched_prs = []
+    assert run(mut two, .Pull(.Watch { board, pull: "${PULL}2", thread: .None, why: .None }), .User) == "" && two.boards[0].value.watched_prs[0].value.card_id.is_none()
+    // A card on its way out isn't the pull request's any more.
+    let last_days: data.Workspace = w.clone()
+    for i in 0..last_days.cards.len() { last_days.cards[i].value.pending_archive = true }
+    last_days.boards[0].value.watched_prs = []
+    assert run(mut last_days, .Pull(.Watch { board, pull: "${PULL}2", thread: .None, why: .None }), .User) == "" && last_days.boards[0].value.watched_prs[0].value.card_id.is_none()
+    for number in 10..39 { assert run(mut w, .Pull(.Watch { board, pull: "HTTPS://www.GitHub.com/acme/garden/pull/$number/files", thread: .None, why: .None }), .User) == "" }
+    let last: view data.PrWatch = w.boards[0].value.watched_prs[29].value
+    assert last.url == "${PULL}38" && last.number == 38 && last.since == now().seen.at && last.last_reported.is_none() && last.card_id.is_none()
+    assert run(mut w, .Pull(.Watch { board, pull: "${PULL}99", thread: .None, why: .None }), .User) == "That board watches 30 pull requests already. Stop watching some first. [Garden]"
+    assert run(mut w, .Pull(.Watch { board, pull: "${PULL}38", thread: .None, why: .None }), .User) == ""
+    let bad_ones: Vec<str> = [
+        "https://example.com/pull/7", "7", "", "https://notgithub.com/a/b/pull/7", "https://github.com.example.com/a/b/pull/7", "https://me@github.com/a/b/pull/7"
+        "https://github.com/a b/c/pull/7", "https://github.com/a/b%2F/pull/7", "https://github.com/a/é/pull/7", "https://github.com/../b/pull/7", "https://github.com/a/./pull/7"
+        "${PULL}x", "${PULL}7x", "${PULL}+7", "${PULL}?7", "${PULL}99999999999999999999", "https://github.com/a/b/issues/7"
+    ]
+    for bad in bad_ones {
+        w.boards[0].value.watched_prs = []
+        assert run(mut w, .Pull(.Watch { board, pull: bad.clone(), thread: .None, why: .None }), .User).starts_with("That is no pull request's address.")
+        assert w.boards[0].value.watched_prs.is_empty()
+    }
+}

@@ -1,0 +1,283 @@
+/// `web.Apple` against our own server. Nothing here leaves this Mac.
+namespace webtest
+
+/// A made-up token. It must turn up at the server and nowhere else.
+const TOKEN: str = "made-up-token-5f1c"
+const CANT_ASK: str = "The address can't be requested."
+
+struct Case { name: str, request: outside.Request, expected: str }
+
+priv fn get(url: str) -> outside.Request { outside.Request { url: url.clone() } }
+priv fn post(url: str, body: str) -> outside.Request {
+    outside.Request { method: "POST", url: url.clone(), body: std.bytes.of_str(body) }
+}
+priv fn with_token(move request: outside.Request) -> outside.Request {
+    request.headers.push(outside.Header { name: "Authorization", value: outside.Secret.new("Bearer $TOKEN") })
+    request.headers.push(outside.Header { name: "X-Other", value: outside.Secret.new(TOKEN) })
+    request
+}
+
+/// What came of a request: its status and body, or the body's size when it is long; or why there is no answer.
+priv fn outcome(request: outside.Request) -> str needs { outside.Web } {
+    let answer = outside.Web.ask(request) catch { outside.Failed { why, .. } => return why }
+    let body = std.text.from_utf8_lossy(answer.body)
+    "${answer.status} ${if body.len() > 100 { "${body.len()} bytes" } else { body }}"
+}
+
+@derive(std.Json) struct Note { path: str = "", method: str = "", authorization: Option<str> = .None, other: Option<str> = .None }
+
+/// What the server got under `key`, a word for each: the path, and `+token` when one came along.
+priv fn arrived(ports: Ports, key: str) -> str needs { outside.Web } {
+    let answer = outside.Web.ask(get("http://127.0.0.1:${ports.plain}/log?about=$key")) catch { outside.Failed { why, .. } => return why }
+    let notes = std.json.decode<Vec<Note>>(std.text.from_utf8_lossy(answer.body)) ?? []
+    let told: Vec<str> = []
+    for note in notes {
+        let token = "${note.authorization ?? ""}${note.other ?? ""}".contains(TOKEN)
+        told.push("${note.method}${note.path}${if token { "+token" } else { "" }}")
+    }
+    std.text.join(told, " ")
+}
+
+priv fn check_all(cases: Vec<Case>) needs { std.test.Asserts, outside.Web } {
+    for case in cases { assert "${case.name}: ${outcome(case.request)}" == "${case.name}: ${case.expected}" }
+}
+
+priv fn cases(ports: Ports) -> Vec<Case> {
+    let good = "https://localhost:${ports.good}"
+    let plain = "http://127.0.0.1:${ports.plain}"
+    let small = get("$good/big?bytes=5000000&length=1")
+    small.max_bytes = 100_000
+    let unannounced = get("$good/big?bytes=5000000&length=0")
+    unannounced.max_bytes = 100_000
+    let fits = get("$good/big?bytes=100000&length=0")
+    fits.max_bytes = 100_000
+    let typed = with_token(get("http://localhost:${ports.plain}/json"))
+    typed.user_typed = true
+    let typed_password = get("http://user:$TOKEN@localhost:${ports.plain}/json")
+    typed_password.user_typed = true
+    let put = get("$good/json")
+    put.method = "PUT"
+    let get_with_body = get("$good/json")
+    get_with_body.body = [1]
+    let split = get("$good/json")
+    split.headers.push(outside.Header { name: "X-Other", value: outside.Secret.new("a\r\nX-Smuggled: b") })
+    let nul = get("$good/json")
+    nul.headers.push(outside.Header { name: "X-Other\0a\0X-Smuggled", value: outside.Secret.new("b") })
+    let card = "200 {\"title\": \"A made-up card\", \"count\": 3}"
+    let looks = post("$good/cut", "a query")
+    looks.reads = true
+    let long = post("$good/big?bytes=100001&length=1", "a change")
+    long.max_bytes = 100_000
+    let methods = "Only GET and POST can be sent, and a GET has no body."
+    [
+        Case { name: "GET over https", request: get("$good/json"), expected: card.clone() },
+        Case { name: "GET over http to this Mac", request: get("$plain/json"), expected: card.clone() },
+        Case { name: "http to an address the user typed", request: typed, expected: card.clone() },
+        Case { name: "the same with a password in it", request: typed_password, expected: CANT_ASK },
+        Case { name: "a 404 is an answer", request: get("$good/nothing"), expected: "404 {\"error\": \"no such page\"}" },
+        Case { name: "so is a 500", request: get("$good/error?status=500"), expected: "500 {\"error\": \"made-up failure\"}" },
+        Case { name: "a stream is read whole", request: get("$good/stream?n=3&ms=5"), expected: "200 piece 0\npiece 1\npiece 2\n" },
+        Case { name: "too large, and says so", request: small, expected: "The answer is over the limit." },
+        Case { name: "too large, and doesn't say so", request: unannounced, expected: "The answer is over the limit." },
+        Case { name: "exactly the limit", request: fits, expected: "200 100000 bytes" },
+        Case { name: "cut short", request: get("$good/cut"), expected: "The connection was lost." },
+        Case { name: "hangs up", request: get("$good/hangup"), expected: "The connection was lost." },
+        // What was sent may be done. A query does nothing, and what never got there isn't.
+        Case { name: "a change, cut short", request: post("$good/cut", "a change"), expected: "The connection was lost. Nobody knows whether it was done." },
+        Case { name: "a change, hangs up", request: post("$good/hangup", "a change"), expected: "The connection was lost. Nobody knows whether it was done." },
+        Case { name: "a change, too large an answer", request: long, expected: "The answer is over the limit. Nobody knows whether it was done." },
+        Case { name: "a query, cut short", request: looks, expected: "The connection was lost." },
+        Case { name: "a change nobody listens to", request: post("https://localhost:${ports.closed}/", "a change"), expected: "The server couldn't be reached." },
+        Case { name: "no such name", request: get("https://nobody.invalid/"), expected: "The server couldn't be found." },
+        Case { name: "nobody listens", request: get("https://localhost:${ports.closed}/"), expected: "The server couldn't be reached." },
+        Case { name: "expired", request: get("https://localhost:${ports.expired}/json"), expected: "The server's certificate has expired." },
+        Case { name: "wrong name", request: get("https://localhost:${ports.wrong_name}/json"), expected: "The server's certificate is for another name." },
+        Case { name: "untrusted", request: get("https://localhost:${ports.stranger}/json"), expected: "The server's certificate isn't trusted, or is for another name." },
+        Case { name: "a line break in a header", request: split, expected: CANT_ASK },
+        Case { name: "a NUL in a header", request: nul, expected: "A header can't be sent." },
+        Case { name: "another method", request: put, expected: methods.clone() },
+        Case { name: "a GET with a body", request: get_with_body, expected: methods },
+        Case { name: "no address", request: get(""), expected: CANT_ASK },
+        Case { name: "a file", request: get("file:///etc/hosts"), expected: CANT_ASK },
+    ]
+}
+
+test "requests, their limits and what goes wrong" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
+        with_server<std.tasks.NoError> { ports => check_all(cases(ports)) }?
+    }
+}
+
+test "in a dry run only what reads reaches the server" {
+    let fake: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move fake)
+    // The fake stands for programs and the Mac, which the gate wants too.
+    provide { std.sys.Host, Sys, Trusting, outside.FakeSystem(fake) } { provide { web.Names.Live, web.Apple } { provide { outside.DryRun(.Dry) } {
+        with_server<std.tasks.NoError> { ports =>
+            let url = "https://localhost:${ports.good}/echo?key=dry"
+            assert outcome(post(url, "a change")) == "This is a dry run, so Clawban didn't send a request."
+            let query = post(url, "a query")
+            query.reads = true
+            assert outcome(query).starts_with("200 ") && outcome(get(url)).starts_with("200 ")
+            assert arrived(ports, "dry") == "POST/echo GET/echo"
+        }?
+    } } }
+}
+
+// URLSession missed this on a connection it used again, about every other time.
+test "an answer cut short after a whole one doesn't wait for the time limit" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
+        with_server<std.tasks.NoError> { ports =>
+            let good = "https://localhost:${ports.good}"
+            for _ in 0..10 {
+                assert outcome(get("$good/big?bytes=100000&length=0")) == "200 100000 bytes"
+                let cut = get("$good/cut")
+                cut.timeout_ms = 2000
+                assert outcome(cut) == "The connection was lost."
+            }
+        }?
+    }
+}
+
+test "a post carries its headers and its body, and nothing about the user" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
+        with_server<std.tasks.NoError> { ports =>
+            let request = with_token(post("https://localhost:${ports.good}/echo?key=post", "{\"é\":1}"))
+            request.headers.push(outside.Header { name: "Content-Type", value: outside.Secret.new("application/json") })
+            let echo = outcome(request)
+            assert echo.ends_with(" bytes")
+            assert arrived(ports, "post") == "POST/echo+token"
+            let whole = outside.Web.ask(request) catch { outside.Failed { .. } => { assert false; return } }
+            let said = std.text.ascii_lower_str(std.text.from_utf8_lossy(whole.body)).clone()
+            for part in [
+                "\"method\": \"post\"", "\"authorization\": \"bearer $TOKEN\"", "\"content-type\": \"application/json\"", "\"content-length\": \"8\"",
+                "\"user-agent\": \"clawban\"", "\"accept-language\": \"en\"", "\"accept-encoding\": \"identity\"", "\"body\": \"{\\\"\\u00e9\\\":1}\"",
+            ] {
+                assert "$part ${said.contains(part)}" == "$part true"
+            }
+            assert !said.contains("cookie")
+            assert whole.headers.lookup("content-type") == .Some("application/json")
+            // A POST the server hangs up on isn't sent again.
+            assert outcome(post("https://localhost:${ports.good}/hangup?key=once", "{}")) == "The connection was lost. Nobody knows whether it was done."
+            assert arrived(ports, "once") == "POST/hangup"
+        }?
+    }
+}
+
+/// The server behind the port would answer, so only the refusal can stop these.
+test "plain http goes to 127.0.0.1 and nowhere that only looks like it" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
+        with_server<std.tasks.NoError> { ports =>
+            for host in [
+                "localhost", "cards.example", "127.0.0.1.example", "127.0.0.1.", "127.0.0.1%2Eexample", "127.0.0.1%00.example",
+                "127.0.0.1@cards.example", "user@127.0.0.1", "user:word@127.0.0.1", "@127.0.0.1", "127.0.0.10", "127.1", "2130706433",
+                "0x7f.0.0.1", "0.0.0.0", "[::1]", "[::ffff:127.0.0.1]",
+            ] {
+                let said = outcome(with_token(get("http://$host:${ports.plain}/json?key=lookalike")))
+                assert "$host $said" == "$host $CANT_ASK"
+            }
+            assert arrived(ports, "lookalike") == ""
+        }?
+    }
+}
+
+priv fn redirected(from: str, code: u64, key: str, to: str, most: u32) -> str needs { outside.Web } {
+    let request = with_token(get("$from/redirect?code=$code&key=$key&to=${to.replace(":", "%3A").replace("/", "%2F").replace("?", "%3F")}"))
+    request.redirects = most
+    outcome(request)
+}
+
+test "redirects are answers, or are followed over https without anything the caller sent" {
+    provide { std.sys.Host, Sys, Trusting, web.Names.Live, web.Apple } {
+        with_server<std.tasks.NoError> { ports =>
+            let good = "https://localhost:${ports.good}"
+            let plain = "http://127.0.0.1:${ports.plain}"
+            let card = "200 {\"title\": \"A made-up card\", \"count\": 3}"
+            assert redirected(good, 302, "back", "/json?key=back", 0) == "302 {\"moved\": true}"
+            assert arrived(ports, "back") == "GET/redirect+token"
+            assert redirected(good, 302, "same", "/json?key=same", 3) == card
+            assert arrived(ports, "same") == "GET/redirect+token GET/json"
+            assert redirected(good, 307, "other", "https://127.0.0.1:${ports.good}/json?key=other", 3) == card
+            assert arrived(ports, "other") == "GET/redirect+token GET/json"
+            for from in [good.clone(), plain.clone()] {
+                for to in ["$plain/json?key=bad", "http://localhost:${ports.plain}/json?key=bad", "https://user:word@localhost:${ports.good}/json?key=bad"] {
+                    let said = redirected(from, 302, "from", to, 3)
+                    assert "$to $said" == "$to The server redirects to somewhere that isn't allowed."
+                }
+            }
+            assert redirected(plain, 302, "from", "$good/json?key=bad", 3) == "The server redirects to somewhere that isn't allowed."
+            assert arrived(ports, "bad") == ""
+            let loop_of_them = get("$good/loop?key=loop")
+            loop_of_them.redirects = 2
+            assert outcome(loop_of_them) == "The server redirects too often."
+            assert arrived(ports, "loop") == "GET/loop GET/loop GET/loop"
+            let moved_post = post("$good/redirect?to=/json&key=post", "{}")
+            moved_post.redirects = 1
+            assert outcome(moved_post) == "A POST doesn't follow redirects."
+            assert arrived(ports, "post") == ""
+        }?
+    }
+}
+
+priv fn ms_since(start: u64) -> u64 { (std.perf.now_ns() - start) / 1_000_000 }
+
+/// Whether the server sees a client go. It answers when that happens, or after five seconds.
+priv fn gone(ports: Ports, key: str) -> bool needs { outside.Web } { arrived(ports, "$key:gone&wait=5") != "" }
+
+test "the time limit is for all of it, and a cancelled task ends its request (timed)" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Names.Live, web.Apple } {
+        with_server<std.tasks.NoError> { ports =>
+            let good = "https://localhost:${ports.good}"
+            for path in ["/silent", "/stream?n=0&ms=20"] {
+                let request = get("$good$path")
+                request.timeout_ms = 400
+                let start = std.perf.now_ns()
+                assert outcome(request) == "The server took too long to answer."
+                let ms = ms_since(start)
+                assert ms >= 390 && ms < 1_500
+            }
+            // Long enough for the request to reach the server on a busy Mac.
+            let start = std.perf.now_ns()
+            let told = try {
+                with_timeout(std.time.millis(1_000)) { outcome(get("$good/silent?key=cancelled")) }
+            } catch { std.tasks.Timeout {} => "stopped" }
+            assert told == "stopped" && ms_since(start) < 1_800
+            assert arrived(ports, "cancelled") == "GET/silent" && gone(ports, "cancelled")
+        }?
+    }
+}
+
+/// One of many: a third is answered, a third is cancelled while the server is silent and a third while it sends.
+priv fn one_of_many(ports: Ports, i: u64) -> bool needs { outside.Web, std.tasks.Tasks } {
+    let path: str = ["/json", "/silent", "/stream?n=0&ms=1"][i % 3]
+    let request = get("https://localhost:${ports.good}$path")
+    if i % 3 == 0 { return outcome(request).starts_with("200 ") }
+    let told = try {
+        with_timeout(std.time.millis(1 + (i % 7).to_i64())) { outcome(request) }
+    } catch { std.tasks.Timeout {} => "stopped" }
+    told == "stopped"
+}
+
+test "hundreds of requests, most of them cancelled, leave nothing behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Sys, Trusting, web.Names.Live, web.Apple } {
+        with_server<std.tasks.NoError> { ports =>
+            let went_well = std.tasks.for_n_bounded(300, 8) { i => one_of_many(ports, i) }
+            assert went_well.filter({ well => well }).len() == 300
+            // Apple lets go of a cancelled request a little later.
+            assert Sys.all_freed(5_000) == 1
+        }?
+    }
+}
+
+/// The build every program gets. It has never heard of the test's authority, so each of these is untrusted besides.
+test "the normal build refuses every bad certificate, and one only the tests trust" {
+    provide { std.sys.Host, Sys, web.Sys, web.Native.Live, web.Names.Live, web.Apple } {
+        with_server<std.tasks.NoError> { ports =>
+            assert outcome(get("http://127.0.0.1:${ports.plain}/json")).starts_with("200 ")
+            for port in [ports.good, ports.expired, ports.wrong_name, ports.stranger] {
+                assert outcome(with_token(get("https://localhost:$port/json?key=refused"))).starts_with("The server's certificate ")
+            }
+            assert arrived(ports, "refused") == ""
+        }?
+    }
+}

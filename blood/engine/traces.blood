@@ -1,0 +1,151 @@
+/// What a saved change leaves behind in the data folder: a line for each card that moved or that the user took
+/// from its coordinators, and no files of what is gone.
+namespace engine
+
+/// Files whose canvas or icon is gone, as `canvases/<id>.html` and `icons/<name>`. They stand in `workspace.json` beside what
+/// `data.Workspace` has, saved with the change, so the next engine takes away what this one didn't come to.
+const REMOVALS: str = "removals"
+/// The log moves to `moves.log.1` when it would grow over this.
+const MOST_LOG: u64 = 4_194_304
+/// The longest line, in characters: a goal that gave way stands in one.
+const MOST_LINE: u64 = 5_000
+
+/// What a batch leaves in the log. It looks after every command, for a card may move twice before a save.
+struct Moves {
+    seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>>
+    /// Whether a card is hands-off, for all there are.
+    held: Map<base.Id<base.of.Card>, bool>
+    /// How many pull requests a board watches.
+    watched: Map<base.Id<base.of.Board>, u64>
+    /// Messages that are just being sent.
+    on_way: Map<str, OnWay>
+    lines: Vec<str>
+    /// Files for `icons`, by their names.
+    pictures: Vec<(str, Vec<u8>)>
+    /// What was drawn on canvases, by their ids, the newest last.
+    pages: Vec<(str, str)>
+    redactor: keys.Redactor
+    told: Vec<ToldOfPull> = []
+}
+
+fn Moves.new(boards: data.Workspace, on_way: Map<str, OnWay>, redactor: keys.Redactor) -> Moves {
+    let seen: Map<base.Id<base.of.Card>, json.Kept<data.CardMove>> = Map.new()
+    for c in boards.cards { if c.value.last_move is .Some(last) { seen.insert(c.value.id, last.clone()) } }
+    let m: Moves = Moves { seen, held: Map.new(), watched: Map.new(), on_way: on_way.clone(), lines: [], pictures: [], pages: [], redactor: redactor.clone() }
+    m.note(boards)
+    m
+}
+
+priv fn Moves.note(mut m: Moves, boards: data.Workspace) {
+    for c in boards.cards { m.held.insert(c.value.id, c.value.hands_off == .Some(true)) }
+    for b in boards.boards { m.watched.insert(b.value.id, b.value.watched_prs.len()) }
+}
+
+/// The user took a card from its coordinators, or gave it back. What still waits to tell them of it goes. A new card that is hands-off from the start isn't told.
+priv fn Moves.look_at_hands(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
+    for c in boards.cards {
+        let is_held: bool = c.value.hands_off == .Some(true)
+        if (m.held.lookup(c.value.id) ?? is_held) == is_held { continue }
+        let (board, ended): (str, u64) = ("?", 0)
+        for b in boards.boards {
+            if b.value.id != c.value.board_id { continue }
+            board = b.value.name.clone()
+            ended = (m.watched.lookup(b.value.id) ?? 0).saturating_sub(b.value.watched_prs.len())
+        }
+        let queued: u64 = if is_held { take_back(mut boards.outbox, c.value.id, m.on_way) } else { 0 }
+        let more: Vec<str> = []
+        if is_held && ended > 0 { more.push("cleared $ended PR watch(es)") }
+        if queued > 0 { more.push("suppressed $queued queued message(s)") }
+        m.log(at, "$board: ${m.label(c.value)} hands-off ${if is_held { "ON" } else { "OFF" }}${if more.is_empty() { "" } else { " (${std.text.join(more, ", ")})" }}")
+    }
+    m.note(boards)
+}
+
+fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
+    for c in boards.cards {
+        let .Some(last) = c.value.last_move else { continue }
+        if m.seen.lookup(c.value.id) == .Some(last.clone()) { continue }
+        m.seen.insert(c.value.id, last.clone())
+        let board: str = "?"
+        for b in boards.boards { if b.value.id == c.value.board_id { board = b.value.name.clone() } }
+        m.log(last.value.at, "$board: ${m.label(c.value)} ${last.value.from} → ${last.value.to} by ${last.value.by}")
+    }
+    m.look_at_hands(mut boards, at)
+}
+
+priv fn Moves.label(m: Moves, card: data.Card) -> str {
+    // Cut after the helper.
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.redactor.line(card.title), 60)}”" }
+}
+
+/// A line of the log; also what a rule left out, in its own words, as it wrote them.
+fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${base.cut(m.redactor.line(line), MOST_LINE)}\n") }
+
+/// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
+/// a time for a file: this one's is the engine's own thread, which has the `Owner`.
+fn Moves.write(m: Moves, home: str) -> bool needs { Keeper } {
+    if m.lines.is_empty() { return true }
+    try {
+        Keeper.append(Keeper.folder(home, .Logs)?, "moves.log", std.text.join(m.lines, ""), MOST_LOG)?
+        true
+    } catch { files.Failed { .. } => false, data.Refused { .. } => false }
+}
+
+/// One plain name, not a hidden one: it comes from a file, and must not lead out of its folder.
+priv fn is_plain(name: str) -> bool {
+    !name.is_empty() && !name.starts_with(".") && std.bytes.of_str(name).all({ b => std.text.is_ascii_lower(std.text.ascii_lower(b)) || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' })
+}
+
+/// The files the boards need. In small letters, for the disk takes `A.png` and `a.png` for one.
+fn needed(boards: data.Workspace) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for b in boards.boards {
+        for c in b.value.canvases { if is_plain(c.value.id.text) { note(mut out, "canvases/${c.value.id.text}.html") } }
+        if b.value.icon is .Some(icon) && icon.value.image is .Some(image) && is_plain(image.value.file_name) { note(mut out, "icons/${image.value.file_name}") }
+    }
+    out
+}
+priv fn note(mut files: Map<str, str>, name: str) { files.insert(name.lower(), name.clone()) }
+
+/// `None` for a list that can't be read. Then it stays as it is and no file goes, which is no reason to refuse a change.
+fn noted(boards: json.Kept<data.Workspace>, key: str = REMOVALS) -> Option<Vec<str>> {
+    for extra in boards.extras { if extra.key == key { return .Some(std.json.decode<Vec<str>>(extra.raw) catch { std.json.Bad { .. } => return .None }) } }
+    .Some([])
+}
+
+fn set_noted(mut boards: json.Kept<data.Workspace>, list: Vec<str>, key: str = REMOVALS) {
+    boards.extras = boards.extras.filter({ e => e.key != key })
+    if !list.is_empty() { boards.extras.push(json.Extra { key: key.clone(), raw: std.json.encode<Vec<str>>(list) }) }
+}
+
+/// Notes in `new` which files nobody needs any more, before it is saved.
+fn note_removals(old: data.Workspace, mut new: json.Kept<data.Workspace>) {
+    let (before, now): (Map<str, str>, Map<str, str>) = (needed(old), needed(new.value))
+    let .Some(was) = noted(new) else { return }
+    let list: Vec<str> = was.filter({ f => !now.contains_str(f.lower()) })
+    for name in before.values_view() { if !now.contains_str(name.lower()) && !list.contains(name) { list.push(name.clone()) } }
+    if list != was { set_noted(mut new, list) }
+}
+
+/// Takes away what is noted. What went leaves the list, which the next save writes; the rest is tried again then.
+fn remove_noted(mut boards: json.Kept<data.Workspace>, home: str) needs { std.sys.Fs, Keeper } {
+    let .Some(list) = noted(boards) else { return }
+    if list.is_empty() { return }
+    let now: Map<str, str> = needed(boards.value)
+    set_noted(mut boards, list.filter({ f => !now.contains_str(f.lower()) && !is_removed(home, f) }))
+}
+
+priv fn is_removed(home: str, file: str) -> bool needs { std.sys.Fs, Keeper } {
+    let parts: Vec<str> = file.split("/")
+    // Whatever else stands in the list is no file of ours.
+    if parts.len() != 2 || (parts[0] != "canvases" && parts[0] != "icons") || !is_plain(parts[1]) { return true }
+    try {
+        // Not for a data folder that is gone: there it stays noted, for an engine that has it.
+        if !Keeper.folder(home, .Data)?.is_same() { return false }
+        // A link in its place would lead out of the data folder.
+        let path: str = std.path.join(home, parts[0])
+        if !std.sys.Fs.exists(path)? || !(std.sys.Fs.lstat(path)?.kind is .Dir) { return true }
+        Keeper.folder(home, if parts[0] == "icons" { Which.Icons } else { Which.Canvases })?.remove(parts[1])?
+        true
+    } catch { files.Failed { .. } | std.sys.IoError { .. } | data.Refused { .. } => false }
+}

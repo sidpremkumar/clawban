@@ -1,0 +1,136 @@
+/// What a change means for the pages, found by comparing the boards before and after it. No command lists its topics by hand.
+namespace engine
+
+/// Each topic whose page may read differently now, once. `Boards` isn't among them: only the sidebar's page itself tells.
+pub fn changed(old: data.Workspace, new: data.Workspace) -> Vec<data.Topic> {
+    let topics: Topics = Topics { found: [], seen: Set.new() }
+    topics.cards(old, new)
+    topics.boards(old, new)
+    topics.missions(old, new)
+    topics.missions(new, old)
+    topics.letters(old.outbox, new.outbox)
+    topics.letters(new.outbox, old.outbox)
+    if folders(old) != folders(new) { topics.add(.AllPulls) }
+    topics.found
+}
+
+priv struct Topics { found: Vec<data.Topic>, seen: Set<data.Topic> }
+
+priv fn Topics.add(mut t: Topics, topic: data.Topic) { if t.seen.insert(topic.clone()) { t.found.push(topic.clone()) } }
+
+/// The pages that show one of the pull requests `news`, and the keys of all that a card or a board has.
+fn shown_with(boards: data.Workspace, news: Set<str>) -> (Vec<data.Topic>, Set<str>) {
+    let (topics, keys): (Topics, Set<str>) = (Topics { found: [], seen: Set.new() }, Set.new())
+    let trees: data.Trees = data.Trees.new()
+    for c in boards.cards {
+        for pull in pulls(c.value) {
+            let key: str = data.pull_key(pull.value.url)
+            // The page of the card above it shows it, too.
+            if news.contains_str(key) && trees.parent_of(boards, c.value) is .Some(at) { topics.add(.Card(boards.cards[at].value.id)) }
+            if news.contains_str(key) { for topic in [data.Topic.Card(c.value.id), .Board(c.value.board_id), .Missions(c.value.board_id), .Pulls(c.value.board_id), .Pull(pull.value.url.clone())] { topics.add(topic) } }
+            let _ = keys.insert(key)
+        }
+    }
+    for b in boards.boards {
+        for watch in b.value.watched_prs {
+            let key: str = data.pull_key(watch.value.url)
+            if news.contains_str(key) { for topic in [data.Topic.Pulls(b.value.id), .Pull(watch.value.url.clone())] { topics.add(topic) } }
+            let _ = keys.insert(key)
+        }
+    }
+    (topics.found, keys)
+}
+
+/// A board shows the messages that were given up.
+priv fn Topics.letters(mut t: Topics, a: Vec<json.Kept<data.Letter>>, b: Vec<json.Kept<data.Letter>>) {
+    for l in a { if l.value.given_up.is_some() && !b.contains(l) { t.add(.Board(l.value.board)) } }
+}
+
+/// The boards of `a` whose missions `b` has otherwise, or not at all. A board's own page shows who has its missions' seats, too.
+priv fn Topics.missions(mut t: Topics, a: data.Workspace, b: data.Workspace) {
+    for board in a.missions.keys_view() {
+        if a.missions.get_view(board) == b.missions.get_view(board) { continue }
+        if base.Id.parse<base.of.Board>(board) is .Some(id) { t.add(.Board(id)); t.add(.Missions(id)) }
+    }
+}
+
+priv fn Topics.cards(mut t: Topics, old: data.Workspace, new: data.Workspace) {
+    // Nearly always all cards are where they were, and then nothing has to be looked up.
+    let places: Map<base.Id<base.of.Card>, u64> = Map.new()
+    let is_moved: bool = old.cards.len() != new.cards.len()
+    for i in 0..std.num.min<u64>(old.cards.len(), new.cards.len()) { is_moved = is_moved || old.cards[i].value.id != new.cards[i].value.id }
+    if is_moved { for i in 0..old.cards.len() { places.insert(old.cards[i].value.id, i) } }
+    let (before, after): (data.Trees, data.Trees) = (data.Trees.new(), data.Trees.new())
+    for i in 0..new.cards.len() {
+        let at: Option<u64> = if is_moved { places.remove(new.cards[i].value.id) } else { .Some(i) }
+        if at is .Some(was) {
+            if old.cards[was].value == new.cards[i].value { continue }
+            t.card(mut before, old, old.cards[was].value)
+            t.pulls(old.cards[was].value.board_id, pulls(old.cards[was].value), new.cards[i].value.board_id, pulls(new.cards[i].value))
+            // One that is put away isn't in the list of all pull requests.
+            if old.cards[was].value.pending_archive != new.cards[i].value.pending_archive && !pulls(new.cards[i].value).is_empty() { t.add(.AllPulls) }
+        } else { t.pulls(new.cards[i].value.board_id, pulls(new.cards[i].value), new.cards[i].value.board_id, []) }
+        t.card(mut after, new, new.cards[i].value)
+    }
+    for i in places.values_view() {
+        t.card(mut before, old, old.cards[i].value)
+        t.pulls(old.cards[i].value.board_id, pulls(old.cards[i].value), old.cards[i].value.board_id, [])
+    }
+}
+
+/// Everybody who shows this card.
+priv fn Topics.card(mut t: Topics, mut trees: data.Trees, boards: data.Workspace, card: data.Card) {
+    t.add(.Card(card.id))
+    t.add(.Board(card.board_id))
+    if trees.parent_of(boards, card) is .Some(at) { t.add(.Card(boards.cards[at].value.id)) }
+    if card.mission_id.is_some() { t.add(.Missions(card.board_id)) }
+    if card.agent is .Some(agent) { t.add(.Chat(agent.value.thread_id.clone())) }
+}
+
+priv fn pulls(card: data.Card) -> Vec<json.Kept<data.PullRequest>> { if card.agent is .Some(agent) { agent.value.pull_requests.clone() } else { [] } }
+
+/// The pull requests one of the two has and the other hasn't, or has otherwise. A card that is only renamed or moved within
+/// its board says nothing here, for whoever reads a request's page asks GitHub.
+priv fn Topics.pulls(mut t: Topics, from: base.Id<base.of.Board>, one: Vec<json.Kept<data.PullRequest>>, to: base.Id<base.of.Board>, two: Vec<json.Kept<data.PullRequest>>) {
+    if one == two && (one.is_empty() || from == to) { return }
+    t.add(.Pulls(from))
+    t.add(.Pulls(to))
+    for pull in one { if !two.contains(pull) { t.add(.Pull(pull.value.url.clone())) } }
+    for pull in two { if !one.contains(pull) { t.add(.Pull(pull.value.url.clone())) } }
+}
+
+priv fn Topics.boards(mut t: Topics, old: data.Workspace, new: data.Workspace) {
+    let before: Map<base.Id<base.of.Board>, u64> = Map.new()
+    for i in 0..old.boards.len() { before.insert(old.boards[i].value.id, i) }
+    for board in new.boards {
+        let id: base.Id<base.of.Board> = board.value.id
+        let .Some(i) = before.remove(id) else {
+            t.whole(board.value)
+            continue
+        }
+        if old.boards[i].value == board.value { continue }
+        t.add(.Board(id))
+        t.canvases(old.boards[i].value.canvases, board.value.canvases)
+        if old.boards[i].value.inbox != board.value.inbox { t.add(.Inbox(id)) }
+        if old.boards[i].value.crew_messages != board.value.crew_messages { t.add(.Missions(id)) }
+        if old.boards[i].value.review != board.value.review || old.boards[i].value.watched_prs != board.value.watched_prs { t.add(.Pulls(id)) }
+    }
+    for i in before.values_view() {
+        t.whole(old.boards[i].value)
+    }
+}
+
+/// A board that came or went, with whatever is on it: lists of all boards show that, too.
+priv fn Topics.whole(mut t: Topics, board: data.Board) {
+    t.add(.Board(board.id))
+    t.canvases(board.canvases, [])
+    if !board.inbox.is_empty() { t.add(.Inbox(board.id)) }
+    if !board.crew_messages.is_empty() { t.add(.Missions(board.id)) }
+    if board.review.is_some() || !board.watched_prs.is_empty() { t.add(.Pulls(board.id)) }
+}
+
+priv fn Topics.canvases(mut t: Topics, one: Vec<json.Kept<data.Canvas>>, two: Vec<json.Kept<data.Canvas>>) {
+    if one == two { return }
+    for canvas in one { if !two.contains(canvas) { t.add(.Canvas(canvas.value.id.clone())) } }
+    for canvas in two { if !one.contains(canvas) { t.add(.Canvas(canvas.value.id.clone())) } }
+}

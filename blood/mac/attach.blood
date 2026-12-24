@@ -1,0 +1,150 @@
+/// Files that the user attaches to a message. Each is copied when it is attached, so the agent gets it as it was then, into a folder of its
+/// own in `attachments`, with the mark `engine.UNSENT` beside it. What is in one is never looked at, and none is opened or run.
+namespace mac
+
+/// What the disk keeps free, whatever is attached.
+priv const LEAST_FREE: u64 = 2_000_000_000
+priv const PART: u64 = 1_048_576
+priv const ONLY_USER: u32 = 384 // 0600
+
+/// A copy, and how large it is.
+@derive(Eq, Show) pub struct Copied { pub path: str, pub size: u64 }
+
+/// For the threads that copy them.
+@derive(Eq) enum FileNeed {
+    Copy { id: u64, path: str }
+    /// The user took it out of the box, wherever it is on its way.
+    Stop { id: u64 }
+    /// The same for one that was copied already. It goes only while no message has it.
+    Drop { path: str }
+}
+
+/// What the threads that copy know of each other. `stopped`: the files that were taken out of the box before their copy was there; whichever
+/// thread has one looks here, between its parts too. `coming`: how large the files are together that are being copied now.
+/// `orders`: what the engine was given and has no answer to yet. Once the app quits, also what it didn't do.
+struct UnderWay { stopped: Vec<u64> = [], coming: u64 = 0, orders: Vec<OnItsWay> = [], quits: bool = false }
+
+/// Copies the file at `path`, which the user picked, dropped or pasted. A link is followed here, once, and the copy has the name of the file
+/// that was read. It may take long, for a file that iCloud has to bring first, so no window waits for it. When `going` says that the user
+/// took file `id` out, the app quits or anything goes wrong, nothing stays. No refusal says the path. `room` is how much the disk with a
+/// folder has left.
+fn copy_file(all: Option<files.Folder>, id: u64, path: str, room: |str| -> u64, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let .Some(folder) = all else { fail data.Refused { why: "Clawban can't use its folder for files." } }
+    let unread = data.Refused { why: "The file can't be read." }
+    if !path.starts_with("/") || path.contains("\0") { fail unread }
+    let real: str = std.sys.Fs.resolve(path) catch { _ => fail unread }
+    // A pipe would keep it waiting. What was opened is asked what it is, not what stands at the path by now.
+    let from: std.os.Fd = std.sys.Fs.open(real, .ReadNonBlockNoFollow) catch { e => fail data.Refused { why: if e.kind is .NotFound { "The file isn't there any more." } else { unread.why.clone() } } }
+    defer std.sys.Fs.close_quiet(move from)
+    let was: std.sys.Stat = std.sys.Fs.stat_fd(from) catch { _ => fail unread }
+    if was.kind is .Dir { fail data.Refused { why: "Folders can't be attached, only the files in them." } }
+    if !(was.kind is .File) { fail data.Refused { why: "Only plain files can be attached." } }
+    if was.len > engine.MOST_FILE { fail data.Refused { why: "The file is over 200 MB." } }
+    let own: str = try { std.Uuid.v4()?.text().replace("-", "") } catch { std.os.Errno { .. } => fail data.Refused { why: "macOS gave no random number." } }
+    let file: str = engine.file_name(std.path.file_name(real) ?? "")
+    try {
+        let place: str = folder.path_of(own) catch { files.Failed { .. } => fail data.Refused { why: "Clawban can't use its folder for files." } }
+        // First it is counted, then the disk is asked. So of two that are copied at once, the later one sees the other, whole.
+        let coming: u64 = Shared.with_mutex(going) { mut g => g.coming += was.len; g.coming }
+        defer Shared.with_mutex(going) { mut g => g.coming -= was.len }
+        if room(std.path.parent(place) ?? "") < LEAST_FREE + coming { fail data.Refused { why: "The disk has less than 2 GB left with this file." } }
+        fill(id, place, file, from, was, asks, going)?
+        Copied { path: std.path.join(place, file), size: was.len }
+    } catch { data.Refused { why, .. } => {
+        drop_file(folder, own, file)
+        fail data.Refused { why }
+    } }
+}
+
+priv fn fill(id: u64, place: str, file: str, from: std.os.Fd, was: std.sys.Stat, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let changed = data.Refused { why: "The file changed while it was copied." }
+    try {
+        // The mark comes first, so that whatever a crash leaves is cleared a week later.
+        files.Folder.open(place)?.unlinked()?.save(engine.UNSENT, [])?
+        let to: std.os.Fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(std.path.join(place, file)), .ReadWriteCreateNew, ONLY_USER)?
+        defer std.sys.Fs.close_quiet(move to)
+        let at: u64 = 0
+        loop {
+            if !goes_on(id, asks, going) { fail data.Refused { why: "It was taken out." } }
+            let part = std.bytes.Bytes.new()
+            let n: u64 = std.sys.Fs.read_at(from, at, PART, mut part)?
+            if n == 0 { break }
+            at += n
+            // One that grows would go on for ever.
+            if at > was.len { fail changed }
+            std.sys.Fs.write_all(to, part)?
+        }
+        let now: std.sys.Stat = std.sys.Fs.stat_fd(from)?
+        if at != was.len || now.len != was.len || now.modified.ns != was.modified.ns { fail changed }
+        std.sys.Fs.sync(to, .Ordered)?
+    } catch {
+        data.Refused { why, .. } => fail data.Refused { why }
+        files.Failed { why, .. } => fail data.Refused { why: if why is .DiskFull { "The disk is full." } else { "The file can't be copied." } }
+        std.sys.IoError { kind, .. } => fail data.Refused { why: if kind is .Other { code } && code == std.os.ENOSPC { "The disk is full." } else { "The file can't be copied." } }
+    }
+}
+
+/// Whether file `id` is still wanted.
+priv fn goes_on(id: u64, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> bool { !asks.is_closed() && !(Shared.with_mutex(going) { mut g => g.stopped.contains(id) }) }
+
+/// Two at once, so one file that stands, because iCloud doesn't bring it, holds up no other. Until `Link.close`.
+fn copy_two(asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) needs { Copies, shell.Waker, std.tasks.Tasks } {
+    scope {
+        let beside = fork { copy_files(asks, going, came) }
+        copy_files(asks, going, came)
+        std.tasks.Task.join_ok(move beside)
+    }
+}
+
+/// One thread's part of [[copy_two]].
+fn copy_files(asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) needs { Copies, shell.Waker } {
+    loop {
+        let need: FileNeed = asks.recv() catch { std.sync.ChannelClosed { .. } => return }
+        match need {
+            .Copy { id, path } => {
+                if goes_on(id, asks, going) {
+                    let how: Result<Copied, str> = try { .Ok(Copies.take(id, path, asks, going)?) } catch { data.Refused { why, .. } => .Err(why) }
+                    tell(came, .Copied { id, how })
+                }
+                Copies.done(path)
+                Shared.with_mutex(going) { mut g => g.stopped.retain { one => one != id } }
+            }
+            .Drop { path } => Copies.let_go(path)
+            .Stop { .. } => {}
+        }
+    }
+}
+
+/// How the engine calls the copy of an attached file, "folder/name", if `path` is one. A pasted picture's copy is none: it is copied anew.
+fn name_of_copy(all: files.Folder, path: str) -> Option<str> needs { std.sys.Fs } {
+    let parts: Vec<str> = path.split("/")
+    if parts.len() < 3 { return .None }
+    let (own, file) = (parts[parts.len() - 2].clone(), parts[parts.len() - 1].clone())
+    if !engine.is_copy(own) || engine.file_name(file) != file { return .None }
+    let place: str = all.path_of(own) catch { files.Failed { .. } => return .None }
+    if std.path.join(place, file) == path { .Some("$own/$file") } else { .None }
+}
+
+/// Takes a copy away that no message has: one that was cut short, or that the user took out of the box. Nothing else goes, and without the
+/// mark, so once the engine has taken it, nothing does.
+fn drop_copy(all: Option<files.Folder>, path: str) needs { std.sys.Fs } {
+    let .Some(folder) = all else { return }
+    let .Some(name) = name_of_copy(folder, path) else { return }
+    let parts: Vec<str> = name.split("/")
+    drop_file(folder, parts[0], parts[1])
+}
+
+fn drop_file(folder: files.Folder, own: str, file: str) needs { std.sys.Fs } {
+    if !engine.is_copy(own) { return }
+    let _ = (try {
+        let place: str = folder.path_of(own)?
+        let is_marked: bool = try { std.sys.Fs.lstat(std.path.join(place, engine.UNSENT))?.kind is .File } catch { std.sys.IoError { .. } => false }
+        if is_marked {
+            let inside: files.Folder = files.Folder.open(place)?.unlinked()?
+            inside.remove(file)?
+            inside.remove(engine.UNSENT)?
+        }
+        // It goes only when nothing is left in it.
+        folder.remove(own)?
+    }).is_ok()
+}

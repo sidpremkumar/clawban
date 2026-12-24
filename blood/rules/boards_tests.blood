@@ -1,0 +1,455 @@
+/// Boards, columns and the sidebar: what each command does, and that a refusal changes nothing.
+namespace rules
+
+priv fn b(number: u64) -> base.Id<base.of.Board> { n<base.of.Board>(number) }
+priv fn s(number: u64) -> base.Id<base.of.Section> { n<base.of.Section>(number) }
+priv fn board_does(mut w: data.Workspace, command: data.BoardCommand) -> str { run(mut w, .Board(command.clone()), .User) }
+
+priv fn column_names(board: data.Board) -> str { std.text.join([column.value.name.clone() for column in board.columns], ",") }
+
+/// The boards of a section, or those in none, in the sidebar's order.
+priv fn listed(w: data.Workspace, section: Option<base.Id<base.of.Section>>, linear: bool) -> str {
+    let there: Vec<json.Kept<data.Board>> = w.boards.filter({ board => group_of(w, board.value) == (section, linear) })
+    there.sort_by { x, y => x.value.sort_order.value.cmp(y.value.sort_order.value) }
+    std.text.join([board.value.name.clone() for board in there], ",")
+}
+
+priv fn section_names(w: data.Workspace) -> str {
+    let there: Vec<json.Kept<data.Section>> = w.sections.clone()
+    there.sort_by { x, y => x.value.sort_order.value.cmp(y.value.sort_order.value) }
+    std.text.join([section.value.name.clone() for section in there], ",")
+}
+
+test "a refused board command says why and changes nothing" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, GARDEN, 0, "Water")
+    w.sections.push(json.keep(data.Section { id: s(1), name: "Daily", sort_order: json.Order {} }))
+    let linear: str = "A Linear board's columns follow the team's workflow, so they can't be renamed here."
+    let cases: Vec<(data.BoardCommand, str)> = [
+        (.Create { name: " \n", columns: [], edits: [] }, "Give it a name.")
+        (.Create { name: "A", columns: [new_column(" ", .Todo)], edits: [] }, "Give it a name.")
+        (.Edit { board: b(99), edits: [] }, "That board no longer exists.")
+        (.Edit { board: b(GARDEN), edits: [.Symbol("bolt"), .Name(" ")] }, "Give it a name.")
+        (.Delete { board: b(99) }, "That board no longer exists."), (.LabelPulls { board: b(99) }, "That board no longer exists."), (.Sweep { board: b(99), picks: [] }, "That board no longer exists."), (.Sweep { board: b(GARDEN), picks: [] }, "No worktree was chosen."), (.Sync { board: b(GARDEN) }, "That board isn't linked to Linear.")
+        (.EditColumn { board: b(GARDEN), column: col(HOUSE, 0), edit: .Hidden(true) }, "That column no longer exists.")
+        (.EditColumn { board: b(GARDEN), column: col(GARDEN, 0), edit: .Name(" ") }, "Give it a name.")
+        (.EditColumn { board: b(ENG), column: col(ENG, 0), edit: .Name("Mine") }, linear.clone())
+        (.MoveColumn { board: b(GARDEN), column: col(GARDEN, 0), before: .Some(col(HOUSE, 0)) }, "That column no longer exists.")
+        (.SetColumns { board: b(ENG), columns: [new_column("Mine", .Todo)] }, linear.clone())
+        (.SetColumns { board: b(GARDEN), columns: [] }, "A board needs a column.")
+        (.SetColumns { board: b(GARDEN), columns: [new_column("New", .Todo), new_column(" ", .Done)] }, "Give it a name.")
+        (.Review { board: b(GARDEN), edit: .ShowsOwn(true) }, "This board isn't a review board.")
+        (.AddSection { name: " " }, "Give it a name.")
+        (.RenameSection { section: s(9), name: "x" }, "That section no longer exists.")
+        (.RenameSection { section: s(1), name: " " }, "Give it a name.")
+        (.DeleteSection { section: s(9) }, "That section no longer exists.")
+        (.MoveSection { section: s(9), before: .None }, "That section no longer exists.")
+        (.Place { board: b(GARDEN), before: .None, section: .Some(s(9)) }, "That section no longer exists.")
+    ]
+    for (command, why) in cases { assert board_does(mut w, command) == why }
+}
+
+test "a new board comes last, with the columns asked for, the usual ones, or its team's to come" {
+    let link: data.LinearLink = data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t-1" }, team_key: "ENG", team_name: "Eng" }
+    let cases: Vec<(Vec<data.ColumnDraft>, Vec<data.BoardEdit>, str)> = [
+        ([], [], "To Do,Doing,Done"), ([new_column("Ideas", .Backlog), new_column("Shipped", .Done)], [.Symbol("bolt")], "Ideas,Shipped")
+        ([], [.Linear(.Some(link))], "")
+    ]
+    for (columns, edits, wanted) in cases {
+        let w: data.Workspace = world()
+        assert board_does(mut w, .Create { name: " Own\nboard ", columns: columns.clone(), edits: edits.clone() }) == ""
+        let new: view data.Board = w.boards[5].value
+        assert new.name == "Own board" && column_names(new) == wanted && new.sort_order.value == 6.0 && new.created_at == now().seen.at
+    }
+}
+
+test "only the user, or an agent on no board, can have a file read as an icon, and the engine is the one to read it" {
+    let refusal: str = "Only the user can have a file on this Mac read as an icon."
+    let board: base.Id<base.of.Board> = b(GARDEN)
+    let edits: Vec<data.BoardEdit> = [.Symbol("bolt"), .IconFrom { path: "/pictures/a.png" }]
+    let cases: Vec<(data.Caller, str)> = [
+        (.User, ""), (.Agent, ""), (.Captain { board }, refusal.clone()), (.MissionMate { board, mission: n<base.of.Mission>(1) }, refusal.clone())
+        (.Minion { board }, refusal.clone()), (.CardAgent { board, card: n<base.of.Card>(1) }, refusal), (.Clawban, "")
+    ]
+    for (by, why) in cases {
+        let w: data.Workspace = world()
+        assert run(mut w, .Board(.Edit { board, edits: edits.clone() }), by) == why
+        assert run(mut w, .Board(.Create { name: "New", columns: [], edits: edits.clone() }), by) == why
+    }
+    let w: data.Workspace = world()
+    provide { Rules } {
+        let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Board(.Edit { board, edits }), .User, now())?
+        assert came.next == [.Board(.Edit { board, edits: [.IconFrom { path: "/pictures/a.png" }] })]
+    }
+}
+
+test "a board that needs something from outside is looked at first, and changes only once it is there" {
+    let board: base.Id<base.of.Board> = b(GARDEN)
+    let web: data.BoardEdit = .IconFrom { path: "https://example.com/a.png" }
+    let team: data.BoardEdit = .Linear(.Some(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+    let named: data.BoardEdit = .Linear(.Some(data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "p" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+    let beds: data.NewProject = data.NewProject { name: "Beds" }
+    let project: data.BoardCommand = .CreateForProject { project: beds.clone(), name: "New", columns: [], edits: [team.clone()] }
+    let good: Vec<data.BoardCommand> = [project.clone(), .Edit { board, edits: [.Name("Meadow"), web.clone()] }, .Create { name: "New", columns: [], edits: [web.clone()] }]
+    // Any agent of a board may name an address.
+    for by in [data.Caller.User, .Agent, .Captain { board }, .Minion { board }] {
+        for what in good {
+            let w: data.Workspace = world()
+            provide { Rules } {
+                let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Board(what.clone()), by, now())?
+                assert came.next == [.Board(what.clone())] && came.answer.made.is_empty() && w == world()
+            }
+        }
+    }
+    let needs_team: str = "A new project needs its team in Linear."
+    let cases: Vec<(data.BoardCommand, data.Caller, str)> = [
+        (.CreateForProject { project: data.NewProject { name: " " }, name: "New", columns: [], edits: [team.clone()] }, .User, "Give it a name.")
+        (.CreateForProject { project: beds.clone(), name: " ", columns: [], edits: [team.clone()] }, .User, "Give it a name.")
+        (.CreateForProject { project: beds.clone(), name: "New", columns: [], edits: [] }, .User, needs_team.clone()), (.CreateForProject { project: beds.clone(), name: "New", columns: [], edits: [named] }, .User, needs_team)
+        (.CreateForProject { project: beds, name: "New", columns: [], edits: [team, .IconFrom { path: "/a.png" }] }, .Captain { board }, "Only the user can have a file on this Mac read as an icon.")
+        (.Edit { board, edits: [web.clone(), .Name(" ")] }, .User, "Give it a name."), (.Edit { board: b(99), edits: [web.clone()] }, .User, "That board no longer exists.")
+        // The last one counts, and no other kind of address is one.
+        (.Edit { board, edits: [web.clone(), .IconFrom { path: "/a.png" }] }, .Captain { board }, "Only the user can have a file on this Mac read as an icon.")
+        (.Edit { board, edits: [.IconFrom { path: "http://example.com/a.png" }] }, .Captain { board }, "Only the user can have a file on this Mac read as an icon.")
+        (project, .Clawban, "Clawban asks for that only with what it has from outside.")
+    ]
+    for (what, by, why) in cases {
+        let w: data.Workspace = world()
+        assert run(mut w, .Board(what.clone()), by) == why && w == world()
+    }
+}
+
+test "every setting of a board can be edited" {
+    let w: data.Workspace = world()
+    let model: data.T3Model = data.T3Model { model: "opus", provider: "claude" }
+    let models: data.ByRole<data.T3Model> = data.ByRole<data.T3Model> { captain: .Some(json.keep(model)) }
+    let rex: data.ByRole<data.RexChoice> = data.ByRole<data.RexChoice> {}
+    let edits: Vec<data.BoardEdit> = [
+        .Name(" New name "), .Symbol("bolt"), .Icon(.Some(data.BoardIcon { emoji: .Some("🦞") })), .Models(.Some(models.clone()))
+        .Rex(.Some(data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden" })), .RexModels(.Some(rex)), .NotifyCaptain(false)
+        .CaptainInstructions(.Some(" Check CI. ")), .AutoSettleOnDone(false), .CreateTicketForSessions(false), .PrLabels(["bug", "Bug "])
+    ]
+    for number in [GARDEN, ENG] {
+        w.boards[number - 1].value.pr_label_error = .Some("no such label")
+        assert board_does(mut w, .Edit { board: b(number), edits: edits.clone() }) == ""
+        let board: view data.Board = w.boards[number - 1].value
+        assert board.name == "New name" && board.symbol == "bolt" && board.icon.is_some() && board.captain_instructions == .Some("Check CI.")
+        assert board.notify_captain == .Some(false) && board.auto_settle_on_done == .Some(false) && board.pr_labels == ["bug"]
+        assert board.models == .Some(json.keep(models.clone())) && board.pr_label_error.is_none()
+        let .Some(place) = board.rex.clone() else { assert false; return }
+        assert place.value.models.is_some()
+        // Only a Linear board remembers whether sessions get tickets.
+        assert board.create_ticket_for_sessions == (if number == ENG { .Some(false) } else { .None })
+    }
+    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.CaptainInstructions(.Some(" \n")), .NotifyCaptain(true), .Icon(.None)] }) == ""
+    assert w.boards[0].value.captain_instructions.is_none() && w.boards[0].value.notify_captain.is_none() && w.boards[0].value.icon.is_none()
+}
+
+test "the yes to a repository's own commands doesn't go along to another repository" {
+    let w: data.Workspace = world()
+    let garden: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", approve_clove_steps: .Some(true) }
+    for (place, wanted) in [(garden, Option<bool>.Some(true)), (data.RexWorkspace { repo_path: "/work/pond", repo_title: "Pond" }, .None)] {
+        assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.Rex(.Some(place.clone()))] }) == ""
+        let .Some(now) = w.boards[0].value.rex.clone() else { assert false; return }
+        assert now.value.repo_path == place.repo_path && now.value.approve_clove_steps == wanted
+    }
+}
+
+test "completing counts the first time, and reopening forgets it" {
+    let w: data.Workspace = world()
+    assert board_does(mut w, .Complete { board: b(GARDEN), done: true }) == "" && w.boards[0].value.completed_at == .Some(now().seen.at)
+    w.boards[0].value.completed_at = .Some(NOW)
+    assert board_does(mut w, .Complete { board: b(GARDEN), done: true }) == "" && w.boards[0].value.completed_at == .Some(NOW)
+    assert board_does(mut w, .Complete { board: b(GARDEN), done: false }) == "" && w.boards[0].value.completed_at.is_none()
+}
+
+priv fn closing_on(w: data.Workspace, board: u64) -> Option<data.Closing> {
+    let .Some(.Boards(page)) = page_for(w, .Boards, now().seen) else { return .None }
+    for row in page.boards { if row.id == b(board) { return .Some(row.closing) } }
+    .None
+}
+
+test "completing a board settles the agents that are done, and leaves the others alone" {
+    let w: data.Workspace = world()
+    w.boards[0].value.captain = a_seat("captain")
+    let read: Vec<Vec<Option<data.PrState>>> = [[], [.Some(.Merged), .Some(.Closed)], [.Some(.Merged), .Some(.Open)], [.None]]
+    // The agent, its state, its pull requests, what it does in the background, and whether it is settled.
+    let cases: Vec<(str, data.AgentStatus, u64, str, bool)> = [
+        ("done", .Completed, 0, "", true), ("idle", .Idle, 1, "", true), ("open", .Completed, 2, "", false), ("unread", .Completed, 3, "", false), ("runs", .Running, 0, "", false)
+        ("waits", .Waiting, 0, "", false), ("failed", .Failed, 0, "", false), ("missing", .Missing, 0, "", false), ("watches", .Completed, 0, "Checks", false)
+        ("settled", .Completed, 0, "", false), ("mcp:CAPTAIN", .Completed, 0, "", false), ("leaving", .Completed, 0, "", false), ("asks", .Idle, 0, "", false)
+    ]
+    let wanted: Vec<data.Command> = []
+    for i in 0..cases.len() {
+        let (thread, status, pulls, work, settles) = cases[i]
+        let at: u64 = with_card(mut w, i + 1, GARDEN, 0, thread)
+        let agent: data.Agent = an_agent(thread, status)
+        agent.pull_requests = [a_pull(n, read[pulls][n]) for n in 0..read[pulls].len()]
+        if !work.is_empty() { agent.background_work = .Some(work.clone()) }
+        agent.settled = flag(thread == "settled")
+        agent.pending_request_count = if thread == "asks" { 1 } else { 0 }
+        w.cards[at].value.agent = .Some(json.keep(agent))
+        w.cards[at].value.pending_archive = thread == "leaving"
+        if settles { wanted.push(.Agent(.Settle { card: c(i + 1), settled: true, remove_worktree: false })) }
+    }
+    // The minion runs in Rex, and two of the four missions have no mate to settle: it left, or the mission is over.
+    w.boards[0].value.minion = seat_in("block:7")
+    if w.boards[0].value.minion.clone() is .Some(minion) { minion.value.runtime = .Some(.Rex); w.boards[0].value.minion = .Some(minion) }
+    let over: json.Kept<data.Mission> = with_mate(3, a_seat("m-3"), false)
+    over.value.phase = .Done
+    w.missions.insert(b(GARDEN).text(), [with_mate(1, a_seat("m-1"), false), with_mate(2, a_seat("m-2"), true), over])
+    let seats: Vec<data.Seat> = [.Captain, .MissionMate(n<base.of.Mission>(1))]
+    let both: Vec<data.Command> = [.Crew(.Settle { board: b(GARDEN), seat, settled: true }) for seat in seats]
+    for command in wanted { both.push(command.clone()) }
+    let _ = with_card(mut w, 90, GARDEN, 0, "No agent")
+    let away: u64 = with_card(mut w, 91, HOUSE, 0, "Another board's")
+    w.cards[away].value.agent = .Some(json.keep(an_agent("away", .Completed)))
+    // The question before it says the same. The settled, the gone, the captain's own card and the one on its way out aren't skipped: there is nothing to do.
+    let told: data.Closing = data.Closing { agents: 2, captain: true, mates: 1, skipped: 7 }
+    provide { Rules } { assert closing_on(w, GARDEN) == .Some(told) && closing_on(w, HOUSE) == .Some(data.Closing { agents: 1 }) }
+    let idle: data.Agent = an_agent("idle", .Idle)
+    idle.runtime = .Some(.Rex)
+    let in_rex: data.Workspace = w.clone()
+    for card in 0..in_rex.cards.len() { if in_rex.cards[card].value.id == c(2) { in_rex.cards[card].value.agent = .Some(json.keep(idle.clone())) } }
+    provide { Rules } { assert closing_on(in_rex, GARDEN) == .Some(data.Closing { panes: 1, ..told }) }
+    provide { Rules } {
+        assert data.BoardRules.apply(mut w, data.Settings {}, .Board(.Complete { board: b(GARDEN), done: true }), .User, now())?.next == both
+        // A completed board has nothing to say.
+        assert closing_on(w, GARDEN) == .Some(data.Closing {})
+        for back in [true, false] {
+            let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, .Board(.Complete { board: b(GARDEN), done: false }), .User, now())?
+            assert came.next == (if back { [data.Command.Crew(.Settle { board: b(GARDEN), seat, settled: false }) for seat in seats] } else { [] })
+        }
+    }
+    // Nobody may ask for that alone.
+    for by in [data.Caller.User, .Agent, .Clawban, .Captain { board: b(GARDEN) }] {
+        assert run(mut w, .Crew(.Settle { board: b(GARDEN), seat: .Captain, settled: true }), by) == "Only Clawban itself settles a board's coordinators, when the user completes the board."
+        for from in [data.Program.App, .Server] { assert !data.Call.Act(data.Ask { change: "c", by, command: .Crew(.Settle { board: b(GARDEN), seat: .Captain, settled: true }) }).may_come_from(.Some(from)) }
+    }
+}
+
+test "a deleted board takes everything of it along" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, GARDEN, 0, "Stays")
+    let _ = with_synced(mut w, 2, ENG, 0, "Goes")
+    for number in [GARDEN, ENG] {
+        w.missions.insert(b(number).text(), [])
+        w.linear_sync.insert(b(number).text(), Map.new())
+    }
+    assert board_does(mut w, .Delete { board: b(ENG) }) == ""
+    assert w.boards.len() == 4 && w.cards.len() == 1 && w.cards[0].value.title == "Stays"
+    assert !w.missions.contains(b(ENG).text()) && !w.linear_sync.contains(b(ENG).text())
+    assert w.missions.contains(b(GARDEN).text()) && w.linear_sync.contains(b(GARDEN).text())
+}
+
+test "a column is named, coloured, hidden and collapsed" {
+    let w: data.Workspace = world()
+    let colours: Vec<(str, Option<str>)> = [
+        (" #ff8800 ", .Some("#FF8800")), ("abc", .Some("#AABBCC")), ("#FFF", .Some("#FFFFFF")), ("no colour", .None), ("#12345", .None), ("", .None), ("#ä", .None)
+    ]
+    for (text, wanted) in colours {
+        assert board_does(mut w, .EditColumn { board: b(ENG), column: col(ENG, 0), edit: .Color(.Some(text.clone())) }) == ""
+        assert w.boards[2].value.columns[0].value.custom_color_hex == wanted
+    }
+    for edit in [data.ColumnEdit.Name(" Some\nday "), .Hidden(true), .Collapsed(true)] {
+        assert board_does(mut w, .EditColumn { board: b(GARDEN), column: col(GARDEN, 0), edit: edit.clone() }) == ""
+    }
+    let column: view data.Column = w.boards[0].value.columns[0].value
+    assert column.name == "Some day" && column.hidden && column.collapsed == .Some(true) && column.role == .Todo && column.id == col(GARDEN, 0)
+}
+
+test "a moved column goes before another one, or behind the last on show" {
+    // Which column, before which, and the order after it. Done is hidden and stays last.
+    let cases: Vec<(u64, Option<u64>, str)> = [
+        (0, .None, "Doing,In Review,To Do,Done"), (2, .Some(0), "In Review,To Do,Doing,Done"), (0, .Some(2), "Doing,To Do,In Review,Done"), (1, .Some(1), "To Do,Doing,In Review,Done")
+    ]
+    for (at, other, wanted) in cases {
+        let w: data.Workspace = world()
+        let i: u64 = with_synced(mut w, 1, ENG, at, "Login")
+        w.boards[2].value.columns[3].value.hidden = true
+        let before: Option<base.Id<base.of.Column>> = if other is .Some(place) { .Some(col(ENG, place)) } else { .None }
+        assert board_does(mut w, .MoveColumn { board: b(ENG), column: col(ENG, at), before }) == ""
+        assert column_names(w.boards[2].value) == wanted && !w.cards[i].value.dirty
+    }
+}
+
+test "cards of a removed column go to the first with their issues, and a kept column keeps what it had" {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, 1, "Half way")
+    w.cards[i].value.imported_from = .Some(a_link(5))
+    w.boards[0].value.columns[0].extras.push(json.Extra { key: "new", raw: "1" })
+    w.boards[0].value.columns[0].value.custom_color_hex = .Some("#AABBCC")
+    let columns: Vec<data.ColumnDraft> = [
+        data.ColumnDraft { id: .Some(col(GARDEN, 0)), name: "Next", role: .Todo }, new_column("Blocked", .Backlog), data.ColumnDraft { id: .Some(col(GARDEN, 3)), name: "Done", role: .Done }
+    ]
+    let came: data.Outcome = with_issues(mut w, .Board(.SetColumns { board: b(GARDEN), columns }), read([]), data.Settings {})?
+    assert came.next == [.Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i-5" }, role: .Todo, column: "Next" })]
+    assert column_names(w.boards[0].value) == "Next,Blocked,Done" && titles(w, GARDEN, 0) == "Half way"
+    assert w.boards[0].value.columns[0].extras.len() == 1 && w.boards[0].value.columns[0].value.custom_color_hex == .Some("#AABBCC")
+    let .Some(last) = w.cards[i].value.last_move.clone() else { assert false; return }
+    assert last.value.from == "Doing" && last.value.to == "Next" && last.value.by == REMOVED_COLUMN
+}
+
+test "there is one review board of each kind, and its settings can be edited" {
+    let w: data.Workspace = world()
+    for preset in [data.ReviewPreset.Mine, .NeedsReview, .Mine, .NeedsReview] { assert board_does(mut w, .CreateReview(preset)) == "" }
+    assert w.boards.len() == 7 && w.boards[5].value.name == "My PRs" && w.boards[6].value.name == "Needs My Review"
+    let searches: Vec<str> = [if w.boards[i].value.review is .Some(review) { std.text.join(review.value.queries, "|") } else { "none" } for i in 5..7u64]
+    assert searches == ["is:pr is:open author:@me", "is:pr is:open review-requested:@me"]
+    let pull: data.ReviewPr = data.ReviewPr { number: 7, repo: "acme/garden" }
+    let name: str = "acme/garden#7"
+    w.boards[5].value.id = b(9)
+    let edits: Vec<data.ReviewEdit> = [
+        .Queries(["is:pr"]), .Pinned([pull.clone()]), .Hidden([pull.clone()]), .HiddenRepos(["a"]), .CollapsedRepos(["b"]), .RepoOrder(["c"])
+        // Whoever picks a buddy wants to see the chat.
+        .Selected(.Some(pull.clone())), .ShowsOwn(false), .ShowsKanban(true), .ChatHidden(true), .ActiveBuddy(.Some(n<base.of.Buddy>(1))), .ChatHidden(true), .Actions(.Some([data.ReviewAction { command: "make", id: "1", title: "Make" }]))
+        .Viewed { pull: name.clone(), files: ["README.md"] }, .Seen { pulls: [name.clone()] }
+    ]
+    for edit in edits { assert board_does(mut w, .Review { board: b(9), edit: edit.clone() }) == "" }
+    let .Some(review) = w.boards[5].value.review.clone() else { assert false; return }
+    assert review.value == data.ReviewConfig {
+        actions: [json.keep(data.ReviewAction { command: "make", id: "1", title: "Make" })], active_buddy: .Some(n<base.of.Buddy>(1)), chat_hidden: .Some(true)
+        collapsed_repos: ["b"], hidden: [json.keep(pull.clone())], hidden_repos: ["a"], pinned: [json.keep(pull.clone())], preset: .Some(.Mine)
+        queries: ["is:pr"], repo_order: ["c"], seen: review.value.seen.clone(), selected: .Some(json.keep(pull)), shows_kanban: .Some(true), viewed: review.value.viewed.clone()
+    }
+    assert review.value.seen.lookup(name) == .Some(now().seen.at) && review.value.viewed.lookup(name) == .Some(["README.md"])
+    assert board_does(mut w, .Review { board: b(9), edit: .Viewed { pull: name, files: [] } }) == ""
+    let .Some(after) = w.boards[5].value.review.clone() else { assert false; return }
+    assert after.value.viewed.len() == 0
+}
+
+test "a new user gets a board to try, and nobody else does" {
+    let w: data.Workspace = data.Workspace {}
+    first_board(mut w, now())?
+    assert w.boards[0].value.name == "Chores" && w.boards[0].value.symbol == "house" && column_names(w.boards[0].value) == "To Do,Doing,Done"
+    assert [card.value.title.clone() for card in w.cards] == ["Drag me to Doing", "Make a Linear board from the + button"]
+    let before: data.Workspace = w.clone()
+    first_board(mut w, now())?
+    assert w == before
+}
+
+test "sections group boards, move, and give their boards back" {
+    let w: data.Workspace = world()
+    for (number, name) in [(1u64, " Daily "), (2, "Later")] {
+        assert board_does(mut w, .AddSection { name: name.clone() }) == ""
+        w.sections[w.sections.len() - 1].value.id = s(number)
+    }
+    assert section_names(w) == "Daily,Later"
+    // Which board, where to, before which, then the order in Daily and among the user's own.
+    let steps: Vec<(u64, Option<base.Id<base.of.Section>>, Option<base.Id<base.of.Board>>, str, str)> = [
+        (GARDEN, .Some(s(1)), .None, "Garden", "House"), (HOUSE, .Some(s(1)), .Some(b(GARDEN)), "House,Garden", "")
+        (HOUSE, .Some(s(1)), .Some(b(HOUSE)), "House,Garden", ""), (ENG, .Some(s(1)), .None, "House,Garden,Eng", "")
+        (GARDEN, .None, .None, "House,Eng", "Garden"), (HOUSE, .None, .Some(b(GARDEN)), "Eng", "House,Garden")
+    ]
+    for (number, section, before, daily, own) in steps {
+        assert board_does(mut w, .Place { board: b(number), before, section }) == ""
+        assert listed(w, .Some(s(1)), false) == daily && listed(w, .None, false) == own
+    }
+    assert listed(w, .None, true) == "Ops,Away"
+    for (before, wanted) in [(Option<base.Id<base.of.Section>>.Some(s(1)), "Later,Daily"), (.Some(s(2)), "Later,Daily"), (.None, "Daily,Later")] {
+        assert board_does(mut w, .MoveSection { section: s(2), before }) == "" && section_names(w) == wanted
+    }
+    assert board_does(mut w, .RenameSection { section: s(1), name: " Today " }) == "" && section_names(w) == "Today,Later"
+    assert board_does(mut w, .DeleteSection { section: s(1) }) == "" && section_names(w) == "Later"
+    assert w.boards[2].value.section_id.is_none() && listed(w, .None, true).contains("Eng")
+}
+
+test "a Linear board is read when the user asks, which happens outside" {
+    let w: data.Workspace = world()
+    let ask: data.Command = .Board(.Sync { board: b(ENG) })
+    let came: data.Outcome = with_issues(mut w, ask, read([]), data.Settings {})?
+    assert came.next == [ask] && w == world()
+}
+
+/// What Save sends when all of a board's settings changed.
+priv fn all_of(id: u64, last: data.BoardCommand) -> data.BoardCommand {
+    let columns: Vec<data.ColumnDraft> = [
+        data.ColumnDraft { id: .Some(col(id, 0)), name: "Next", role: .Todo, color: .Some("#aabbcc") }, data.ColumnDraft { id: .None, name: "Blocked", role: .Backlog, color: .Some("#112233"), hidden: .Some(true) }
+        data.ColumnDraft { id: .Some(col(id, 1)), name: "Doing", role: .InProgress }
+    ]
+    .Together([.Edit { board: b(id), edits: [.Name("Meadow"), .NotifyCaptain(false)] }, .SetColumns { board: b(id), columns }, .EditColumn { board: b(id), column: col(id, 1), edit: .Color(.None) }, last.clone()])
+}
+
+test "a board's settings are saved in one step, with the colours of new columns too" {
+    let w: data.Workspace = world()
+    for i in 0..2 { w.boards[0].value.columns[i].value.custom_color_hex = .Some("#000000"); w.boards[0].value.columns[i].value.hidden = true }
+    let _ = with_card(mut w, 1, GARDEN, 3, "Watered")
+    assert board_does(mut w, all_of(GARDEN, .MoveColumn { board: b(GARDEN), column: col(GARDEN, 1), before: .Some(col(GARDEN, 0)) })) == ""
+    let board: data.Board = w.boards[0].value.clone()
+    assert board.name == "Meadow" && board.notify_captain == .Some(false) && column_names(board) == "Doing,Next,Blocked"
+    // What a draft doesn't say stays as it was.
+    assert [(column.value.custom_color_hex.clone() ?? "-", column.value.hidden) for column in board.columns] == [("-", true), ("#AABBCC", true), ("#112233", true)]
+    // The card of a removed column went to what was the first then.
+    assert titles(w, GARDEN, 0) == "Watered"
+}
+
+test "of a board's settings that can't all be saved none is, and nothing else goes with them" {
+    let (once, no): (str, str) = ("Only one board's settings are saved at a time, each of them once.", "That can't be saved together with a board's settings.")
+    let cases: Vec<(data.BoardCommand, str)> = [
+        (all_of(GARDEN, .EditColumn { board: b(GARDEN), column: col(HOUSE, 0), edit: .Hidden(true) }), "That column no longer exists."), (.Together([]), "That changes nothing.")
+        (all_of(GARDEN, .EditColumn { board: b(HOUSE), column: col(HOUSE, 0), edit: .Hidden(true) }), once.clone()), (all_of(GARDEN, .Edit { board: b(GARDEN), edits: [] }), once.clone())
+        (all_of(GARDEN, .SetColumns { board: b(GARDEN), columns: [new_column("New", .Todo)] }), once.clone()), (all_of(GARDEN, .Together([])), no.clone())
+        (all_of(GARDEN, .Delete { board: b(GARDEN) }), no.clone()), (all_of(GARDEN, .Create { name: "New", columns: [], edits: [] }), no.clone())
+        (all_of(ENG, .EditColumn { board: b(ENG), column: col(ENG, 0), edit: .Hidden(true) }), "A Linear board's columns follow the team's workflow, so they can't be renamed here.")
+    ]
+    for (command, why) in cases {
+        let w: data.Workspace = world()
+        std.test.assert_eq(why, board_does(mut w, command), why)
+    }
+}
+
+priv fn with_icon(path: str) -> data.Command {
+    .Board(.Together([.Edit { board: b(GARDEN), edits: [.Name("Meadow"), .IconFrom { path: path.clone() }] }, .EditColumn { board: b(GARDEN), column: col(GARDEN, 0), edit: .Hidden(true) }]))
+}
+
+test "settings an agent read before the user changed them don't go over the user's" {
+    let w: data.Workspace = world()
+    let old: data.T3Workspace = a_place("p-1")
+    let own: data.T3Workspace = data.T3Workspace { auto_move_cards: false, ..old.clone() }
+    let edit: fn(data.T3Workspace) -> data.Command = { old => .Board(.Edit { board: b(GARDEN), edits: [.Still { t3: .Some(old.clone()), models: .None }, .Name("New"), .T3(.Some(data.T3Workspace { base_branch: "trunk", ..old.clone() }))] }) }
+    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.T3(.Some(own.clone()))] }) == ""
+    let was: data.Workspace = w.clone()
+    assert run(mut w, edit(old), .Agent).contains("changed just now") && w == was
+    assert run(mut w, edit(own.clone()), .Agent) == "" && w.boards[0].value.t3 == .Some(json.keep(data.T3Workspace { base_branch: "trunk", ..own.clone() }))
+    // The models count, too.
+    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.Models(.Some(data.ByRole<data.T3Model> { agent: .Some(json.keep(data.T3Model { model: "m", provider: "p" })) }))] }) == ""
+    assert run(mut w, edit(data.T3Workspace { base_branch: "trunk", ..own }), .Agent).contains("changed just now")
+}
+
+test "an icon goes with the rest of a board's settings, and one from the web comes first" {
+    provide { Rules } {
+        let (w, file): (data.Workspace, str) = (world(), "/pictures/a.png")
+        // The engine reads the file before it saves anything.
+        assert data.BoardRules.apply(mut w, data.Settings {}, with_icon(file), .User, now())?.next == [data.Command.Board(.Edit { board: b(GARDEN), edits: [.IconFrom { path: file }] })]
+        assert w.boards[0].value.name == "Meadow" && w.boards[0].value.columns[0].value.hidden
+        let (before, web): (data.Workspace, data.Command) = (world(), with_icon("https://example.com/a.png"))
+        w = world()
+        assert data.BoardRules.apply(mut w, data.Settings {}, web, .User, now())?.next == [web.clone()] && w == before
+        assert run(mut w, web, .Clawban) == "Clawban asks for that only with what it has from outside."
+        // Once it is there Clawban asks.
+        assert run(mut w, with_icon("download 1"), .Clawban) == "" && w.boards[0].value.name == "Meadow"
+    }
+}
+
+test "a board becomes a review board and back, and one that is stays as it is" {
+    let w: data.Workspace = world()
+    for i in 0..2 { let _ = i; assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.Review(true)] }) == "" }
+    assert w.boards[0].value.review == .Some(json.keep(data.ReviewConfig {}))
+    assert board_does(mut w, .Review { board: b(GARDEN), edit: .Queries(["is:pr"]) }) == "" && board_does(mut w, .Edit { board: b(GARDEN), edits: [.Review(true)] }) == ""
+    assert w.boards[0].value.review == .Some(json.keep(data.ReviewConfig { queries: ["is:pr"] }))
+    assert board_does(mut w, .Edit { board: b(GARDEN), edits: [.Review(false)] }) == "" && w.boards[0].value.review.is_none()
+}
+
+test "only the user saves a board's settings at once, or makes a review board of it" {
+    let board: base.Id<base.of.Board> = b(GARDEN)
+    for command in [data.BoardCommand.Together([.Edit { board, edits: [.Name("Meadow")] }]), .Edit { board, edits: [.Review(true)] }, .Edit { board, edits: [.Name("Meadow"), .Review(false)] }, .Create { name: "New", columns: [], edits: [.Review(true)] }] {
+        for by in agents() {
+            let w: data.Workspace = world()
+            assert run(mut w, .Board(command.clone()), by) == ONLY_THE_USER
+        }
+        for by in [data.Caller.User, .Clawban] {
+            let w: data.Workspace = world()
+            assert run(mut w, .Board(command.clone()), by) == ""
+        }
+    }
+}

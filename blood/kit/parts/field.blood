@@ -1,0 +1,189 @@
+/// Things to type into and to switch: a field, a name edited where it stands, and a toggle.
+namespace kit
+
+pub struct FieldLook {
+    /// Shown while it is empty. The field's own name is for a screen reader.
+    pub hint: str = ""
+    pub role: TextRole = .Body
+    pub invalid: bool = false
+    pub disabled: bool = false
+    /// Shows a star for each letter, and gives nothing else to copy.
+    pub secret: bool = false
+    /// Asks for `Escape` and `Leave` too. Without it, Escape goes to the sheet or popover the field is in.
+    pub all_keys: bool = false
+}
+
+pub enum FieldIn {
+    /// For the `ui.TextField`: `f.apply_change(change)`.
+    Change { change: ui.FieldChange }
+    /// Return was pressed.
+    Submit
+    Escape
+    /// The focus went elsewhere.
+    Leave
+}
+
+/// Stands beside the text of a field for a secret. No view has it as its key, or what is beside that would pass for a secret too.
+priv const SECRET: str = "is a secret"
+
+/// Whether what is typed now is a secret, so that a phone's own keyboard learns, suggests and keeps nothing of it.
+pub fn types_secret<Msg>(w: ui.Scene<Msg>) -> bool { is_secret(w, w.focused()) }
+
+/// Whether that is a field for a secret, with the focus or without.
+pub fn is_secret<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let .Some(at) = decl.find(id) else { return false }
+    decl.find(decl.id[decl.parent[at.to_u64()].to_u64()].child(SECRET)).is_some()
+}
+
+/// A field of one line. The screen keeps the `ui.TextField`.
+pub fn field<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, look: FieldLook, t: Theme, send: |move FieldIn| -> Msg from {},
+) {
+    let h = t.control()
+    // Blood shows a field's label while it is empty, and in the same ink the words an input method hasn't finished in its
+    // place. So the label is the hint, and the name for a screen reader is given after it. A secret's words stay unseen.
+    let empty = f.value == ""
+    let ink = if !empty { t.color(.Text) } else if look.secret { ui.Color.clear() } else if look.hint == "" { t.color(.Text) } else { t.color(.TextFaint) }
+    let edge = t.color(if look.invalid { .RedText } else { .HairlineStrong })
+    // Blood puts the text at the top of a taller box than about two lines, so the rest of the height is padding.
+    let font = t.font(look.role)
+    let spare = std.num.max((h - font.effective_pt() * 2.0) / 2.0, 0.0)
+    let id = v.scope_id().child(key).child("text")
+    let style = v.style(ui.Style {
+        focus_for: id, font, color: .Some(ink), caret_ink: .Some(t.color(.Accent)), pad: ui.Insets.xy(SPACE_MD, spare)
+        radius: RADIUS_MD, bg: .Some(t.color(.Canvas)), hover_bg: .Some(t.color(.Canvas)), pressed_bg: .Some(t.color(.Canvas))
+        border_w: 1.0, border: .Some(edge), pressed_border: .Some(if look.invalid { edge } else { t.color(.FocusRing) })
+        opacity: if look.disabled { 0.45 } else { 1.0 }
+    })
+    v.stack(key, ui.Box { h: pt(h) }) { mut v =>
+        let spec = ui.FieldSpec { h: pt(h), style }
+        let stars = if look.secret { starred(f) } else { ui.TextField {} }
+        v.text_field("text", look.hint, if look.secret { stars } else { f }, spec, { move change =>
+            let places = if look.secret { unstarred(f.value, change.selection) } else { change.selection }
+            send(.Change { change: ui.FieldChange { selection: places, ..change } })
+        })
+        name_field(mut v, label)
+        v.describe(if look.disabled { ui.DISABLED } else { 0u8 }, "")
+        v.on_key(.Enter, ui.Mods {}, send(.Submit))
+        if look.all_keys {
+            v.on_key(.Escape, ui.Mods {}, send(.Escape))
+            v.on_input { move e => if e.kind is .Blur { .Send(send(.Leave)) } else { .Pass } }
+        }
+        // After the keys, which belong to what stands before them.
+        if look.secret { v.rect(SECRET, ui.Box { w: pt(0.0), h: pt(0.0) }) }
+        if empty && look.secret && look.hint != "" {
+            v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(SPACE_MD, 0.0) }) { mut v =>
+                v.decorative()
+                v.text("hint", look.hint, t.words(mut v, look.role, .TextFaint))
+            }
+        }
+    }
+}
+
+/// Before each frame, by whoever shows one: words an input method hasn't finished in a field for a secret, such as the accent of a dead
+/// key, become a star for each letter too. Blood draws them by itself, and no view knows of them.
+pub fn hide_marked<Msg>(mut w: ui.Scene<Msg>) {
+    let .Some(mark) = w.eph.preedit else { return }
+    if !types_secret(w) { return }
+    let text = std.text.from_utf8_lossy(w.eph.preedit_text())
+    let stars = "*".repeat(star_at(text, text.len()))
+    let (from, to) = (star_at(text, mark.cursor_start.to_u64()).to_u32(), star_at(text, mark.cursor_end.to_u64()).to_u32())
+    if text != stars { let _ = w.eph.set_preedit(mark.field, std.bytes.of_str(stars), from, to) }
+}
+
+/// The name a screen reader says for the field declared last, in place of its label.
+priv fn name_field<Msg>(mut v: ui.View<Msg>, name: str) {
+    let at = v.decl.marks.len()
+    if at == 0 { return }
+    let mark = v.decl.marks[at - 1]
+    if !(mark.field_label is .Some(_)) { return }
+    let from = v.decl.bytes.len().to_u32()
+    std.buf.push_str(mut v.decl.bytes.items, name)
+    v.decl.marks.push(ui.engine.Mark { field_label: .Some((from, name.len().to_u32())), ..mark })
+    v.edit_gen = v.edit_gen.wrapping_add(1)
+}
+
+/// How many letters start before a byte, and so its place among the stars.
+priv fn star_at(text: str, byte: u64) -> u64 {
+    let (at, n) = (0u64, 0u64)
+    while at < byte { at = text.next_grapheme(at); n += 1 }
+    n
+}
+
+priv fn byte_at(text: str, star: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 0..star { if at < text.len() { at = text.next_grapheme(at) } }
+    at
+}
+
+/// A field that shows a star for each letter, however many bytes it has.
+priv fn starred(f: ui.TextField) -> ui.TextField {
+    let selection = ui.FieldSelection { anchor: star_at(f.value, f.selection.anchor), caret: star_at(f.value, f.selection.caret) }
+    ui.TextField { value: "*".repeat(star_at(f.value, f.value.len())), rev: f.rev, selection, read_only: f.read_only }
+}
+
+/// The places in the text itself for places among its stars.
+priv fn unstarred(text: str, s: ui.FieldSelection) -> ui.FieldSelection {
+    ui.FieldSelection { anchor: byte_at(text, s.anchor), caret: byte_at(text, s.caret) }
+}
+
+/// A name edited where it stands. Return, a press elsewhere or losing the focus saves it; Escape doesn't.
+pub struct NameEdit {
+    pub text: ui.TextField = ui.TextField {}
+    priv was: Option<str> = .None
+}
+
+pub fn NameEdit.new() -> NameEdit { NameEdit {} }
+
+/// Opens the field on `name`, all of it selected. The screen then gives the focus to its `text`.
+pub fn NameEdit.begin(mut n: NameEdit, name: str) {
+    n.text = ui.TextField {}
+    n.text.set(name)
+    n.text.select_all()
+    n.was = .Some(name.clone())
+}
+
+pub fn NameEdit.editing(n: NameEdit) -> bool { n.was is .Some(_) }
+
+/// Closes the field. Gives the new name, or nothing when it was cancelled, was closed already or didn't change: so a draft
+/// nobody touched never overwrites a name that changed meanwhile.
+pub fn NameEdit.end(mut n: NameEdit, save: bool) -> Option<str> {
+    let was = std.mem.replace(mut n.was, .None)
+    match move was {
+        .Some(name) => if !save || n.text.value == name { .None } else { .Some(n.text.value.clone()) }
+        .None => .None
+    }
+}
+
+@derive(Copy, Eq)
+pub struct ToggleLook { pub on: bool = false, pub disabled: bool = false }
+
+const TOGGLE_BOX: f32 = 16.0
+
+/// A check box with its name beside it.
+pub fn toggle<Msg>(mut v: ui.View<Msg>, key: str, label: str, look: ToggleLook, t: Theme, move msg: Msg) {
+    let ToggleLook { on, disabled } = look
+    let box_ = t.scaled(TOGGLE_BOX)
+    let h = std.num.max(t.scaled(20.0), t.touch())
+    let dim = if disabled { 0.45 } else { 1.0 }
+    v.stack(key, ui.Box { w: .Hug, h: pt(h) }) { mut v =>
+        let id = v.scope_id().child("press")
+        let clear = ui.Color.clear()
+        let words = ui.Style {
+            font: t.font(.Body), color: .Some(t.color(.Text)), bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear)
+            text_trim: .Cap, pad: ui.Insets { left: box_ + SPACE_MD, right: 2.0 }, opacity: dim
+        }
+        v.button_box("press", label, .Hug, .Fill, v.style(words), move msg)
+        v.describe_switch(on)
+        if disabled { v.describe(ui.DISABLED, "") }
+        v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, style: v.style(ui.Style { opacity: dim }) }) { mut v =>
+            v.decorative()
+            let p = t.paint(if on { .Primary } else { .Plain }, .None, false)
+            let style = ui.Style { bg: .Some(p.fill), border_w: 1.0, border: .Some(if on { p.fill } else { p.edge }), radius: RADIUS_SM, focus_for: id }
+            v.row("box", ui.Box { w: pt(box_), h: pt(box_), align: .Center, justify: .Center, style: v.style(style) }) { mut v =>
+                if on { symbol(mut v, "mark", "checkmark", box_ * 0.6, p.ink) }
+            }
+        }
+    }
+}

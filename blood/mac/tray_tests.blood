@@ -1,0 +1,201 @@
+/// The item in the menu bar as data. No test puts one up.
+namespace mac
+
+priv fn row(n: u64, title: str, status: data.AgentStatus) -> data.CardRow {
+    data.CardRow { id: number(n), title: title.clone(), agent: .Some(status), runtime: .Some(.T3), board: number(1), column: number(50), order: json.Order { value: 1.0 } }
+}
+
+priv fn sample() -> data.BoardsPage {
+    data.BoardsPage {
+        // The captain has one of its cards up to a second.
+        boards: [data.BoardRow { id: number(1), name: "Trailhead", symbol: "map", needs_user: 2, held: [base.Moment { ms: 1_000 }] }, data.BoardRow { id: number(2), name: "Chores", symbol: "tray", needs_user: 1 }]
+        agents: [
+            row(31, "Runs", .Running), data.CardRow { needs: .Some(.Answer), ..row(32, "Asks", .Waiting) }
+            data.CardRow { needs: .Some(.Failed), ..row(33, "Broke", .Missing) }, data.CardRow { needs: .Some(.Answer), held_until: .Some(base.Moment { ms: 1_000 }), ..row(34, "Held", .Waiting) }
+        ]
+    }
+}
+
+const LINES: str = "0|||Failed
+0|e||Broke · Thread missing
+0|||-
+0|||Needs Input
+0|e||Asks · Needs input
+0|||-
+0|||With the Captain
+0|e||Held · Needs input
+0|||-
+0|||Running
+0|e||Runs · Running
+0|||-
+0|e||Quick Add…
+0|e||New Card…
+0|e||Open Clawban
+0|||-
+0|e||Quit Clawban
+"
+
+test "the menu bar's item lists the agents, the most urgent first, and counts the cards that wait" {
+    let at = tray_of(sample(), base.Moment { ms: 1_000 })
+    assert at.menu.lines().replace("\t", "|") == LINES
+    assert at.count == 3 && at.label == "Clawban, 3 cards need you"
+    // A moment later the captain's time is over.
+    let later = tray_of(sample(), base.Moment { ms: 1_001 })
+    assert later.count == 4 && !later.menu.lines().contains("With the Captain")
+    let one = tray_of(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Chores", symbol: "tray", needs_user: 1 }] }, base.Moment { ms: 0 })
+    assert one.label == "Clawban, 1 card needs you"
+    let none = tray_of(data.BoardsPage {}, base.Moment { ms: 0 })
+    assert none.count == 0 && none.label == "Clawban" && none.menu.lines().starts_with("0\te\t\tQuick Add…\n")
+    // As many characters as fit, whatever they are.
+    let long = tray_of(data.BoardsPage { agents: [row(35, "ä".repeat(61), .Running)] }, base.Moment { ms: 0 })
+    assert long.menu.lines().contains("\t${"ä".repeat(60)}… · Running\n")
+    let pull = data.Pull { checks: .None, number: 7, review: .None, state: .Open, title: "Paint", url: "https://github.com/acme/harbor/pull/7" }
+    let news = data.CardRow { finished_at: .Some(base.Moment { ms: 0 }), ..row(36, "Done", .Completed) }
+    for (c, says) in [
+        (data.CardRow { ..news.clone() }, "Finished"), (data.CardRow { agent: .Some(.Interrupted), says: .Some("Stopped"), ..news.clone() }, "Stopped"), (data.CardRow { pulls: [pull.clone()], says: .Some("PR open"), ..news.clone() }, "PR open")
+        (data.CardRow { pulls: [pull.clone(), pull.clone()], says: .Some("2 PRs open"), ..news.clone() }, "2 PRs open"), (data.CardRow { pulls: [data.Pull { state: .Merged, ..pull.clone() }], says: .Some("PR merged"), ..news.clone() }, "PR merged")
+        // It has another one that the row leaves out, as nobody knows yet how it is.
+        (data.CardRow { pulls: [data.Pull { state: .Merged, ..pull.clone() }], says: .Some("Finished"), ..news.clone() }, "Finished")
+        (data.CardRow { background: true, says: .Some("Waiting for CI"), ..news.clone() }, "Waiting for CI")
+    ] { assert tray_of(data.BoardsPage { agents: [c.clone()] }, base.Moment { ms: 1 }).menu.lines().contains("\tDone · $says\n") }
+}
+
+test "a line of it brings the window, closed or not, and there is an item only in the app that the user opens" {
+    let r = rig()
+    assert shell.App.tray(r.a) is .None
+    r.a.has_tray = true
+    assert shell.App.tray(r.a) is .Some(_)
+    for (what, says) in [(TrayIn.Open, ""), (.NewCard, "Open a board first."), (.Agent { card: number(32), what: .OpenApp }, "")] {
+        r.hear(.Closed)
+        assert !r.a.open
+        r.hear(.Tray { what: what.clone() })
+        assert r.a.open && r.says(says)
+        let comes = false
+        for ask in shell.App.asks(mut r.a) { if ask is .ToFront { comes = true } }
+        assert comes
+    }
+}
+
+test "an agent opens in its own app from wherever it is named, without the window, which comes only to say why it didn't" {
+    let there = data.CardRow { thread: .Some(base.TextId { text: "th-31" }), finished_at: .Some(base.Moment { ms: 1 }), ..row(31, "Runs", .Running) }
+    let gone = data.CardRow { thread: .Some(base.TextId { text: "th-33" }), ..row(33, "Broke", .Missing) }
+    let shows = data.Command.Agent(.Show { thread: base.TextId { text: "th-31" } })
+    for from in ["menu bar", "sidebar", "board", "card", "inbox", "Bridge"] {
+        let r = rig()
+        r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Trailhead", symbol: "map" }], agents: [there.clone(), gone.clone()] }))
+        let _ = r.commands()
+        if from == "menu bar" { r.hear(.Closed) }
+        match from {
+            "menu bar" => r.hear(.Tray { what: .Agent { card: number(31), what: .OpenApp } })
+            "sidebar" => r.hear(.Side { what: .Agent { card: number(31), what: .OpenApp } })
+            "board" => r.a.window.show_app(number(31))
+            "card" => { let _ = r.a.window.heed_page(.App { card: number(31), is_rex: false }) }
+            "inbox" => { r.a.window.inbox.screen.outs.push(.Show(.App { card: number(31), is_rex: false })); r.a.window.heed_inbox() }
+            _ => { r.a.window.bridge.outs.push(.Show(.App { card: number(31), is_rex: false })); r.a.window.heed_bridge() }
+        }
+        let sent = r.commands()
+        std.test.assert_eq(from, [one.1.clone() for one in sent] == [data.Command.Card(.MarkRead { card: .Some(number(31)) }), shows.clone()], true)
+        if from != "menu bar" { continue }
+        assert !r.a.open
+        r.came(.Ended { n: sent[1].0, how: .Refused(data.Refused { why: "No app opens that link." }) })
+        assert r.a.open && r.says("No app opens that link.") && shell.App.asks(mut r.a).any({ ask => ask is .ToFront })
+        // One that is gone has only its card.
+        r.hear(.Closed)
+        r.hear(.Tray { what: .Agent { card: number(33), what: .OpenApp } })
+        assert r.a.open && r.a.window.goal == .Some(.Card(number(33))) && r.commands().is_empty()
+        // On that card's page the engine is asked, and says what is wrong.
+        r.a.window.card.on = .Some(number(33))
+        let _ = r.a.window.heed_page(.App { card: number(33), is_rex: false })
+        assert [one.1.clone() for one in r.commands()].any({ one => one == .Agent(.Show { thread: thread("th-33") }) })
+    }
+}
+
+const T3_PAGES: str = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555"
+
+/// What the shell was asked to open, and how the wishes were answered.
+fn Rig.opening(mut r: Rig) -> (Vec<(shell.AgentApp, str)>, Vec<str>, Vec<(u64, bool)>) {
+    let (apps, pages): (Vec<(shell.AgentApp, str)>, Vec<str>) = ([], [])
+    for ask in shell.App.asks(mut r.a) {
+        if ask is .OpenIn { app, page, .. } { apps.push((app, page.clone())) }
+        if ask is .OpenWeb { url } { pages.push(url.clone()) }
+    }
+    let told = [(number, granted) for one in std.mem.replace(mut r.a.window.orders, []) if one is .Answer { number, granted, .. }]
+    (apps, pages, told)
+}
+fn thread(text: str) -> base.TextId<base.of.Thread> { base.TextId { text: text.clone() } }
+
+test "the window opens only what the user pressed, in T3 Code, the browser or Rex, whatever the engine wishes" {
+    let page = "$T3_PAGES/mcp%3At-1"
+    let t3 = data.Wish.Show { what: page.clone(), app: .Some(data.T3_BUNDLE) }
+    let (web, rex) = (data.Wish.Show { what: page.clone(), app: .None }, data.Wish.Show { what: "", app: .Some(data.REX_BUNDLE) })
+    let r = rig()
+    // Nobody pressed, so whoever made the engine wish it gets nothing: a captain, a mate, a card's agent or a program outside.
+    for wish in [t3.clone(), web.clone(), rex.clone()] {
+        r.came(.Wished { number: 1, wish: wish.clone() })
+        let (apps, pages, told) = r.opening()
+        assert apps.is_empty() && pages.is_empty() && told == [(1, false)]
+    }
+    r.a.window.show_thread(thread("mcp:t-1"))
+    // A second press while the first is under way asks for nothing.
+    r.a.window.show_thread(thread("mcp:t-1"))
+    let sent = r.commands()
+    assert sent.len() == 1
+    for wish in [
+        rex.clone(), data.Wish.Show { what: "$T3_PAGES/mcp%3At-2", app: .Some(data.T3_BUNDLE) }, .Show { what: "$T3_PAGES/mcp:t-1", app: .Some(data.T3_BUNDLE) }, .Show { what: page.clone(), app: .Some("com.example.app") }
+        .Show { what: page.clone(), app: .Some(data.REX_BUNDLE) }, .Show { what: "", app: .Some(data.T3_BUNDLE) }, .Show { what: "", app: .None }, .Show { what: "https://example.com/a", app: .None }
+        .Show { what: "file:///usr/bin/true", app: .None }, .Show { what: "/usr/bin/true", app: .Some(data.T3_BUNDLE) }
+    ] {
+        r.came(.Wished { number: 2, wish: wish.clone() })
+        let (apps, pages, told) = r.opening()
+        std.test.assert_eq(std.json.encode(wish), apps.is_empty() && pages.is_empty() && told == [(2, false)], true)
+    }
+    r.came(.Wished { number: 3, wish: t3.clone() })
+    let (apps, _, told) = r.opening()
+    assert apps == [(shell.AgentApp.T3, page.clone())] && told.is_empty()
+    // T3 Code isn't there, so the engine wishes for the browser.
+    r.hear(.Opened { number: 3, is: false })
+    r.came(.Wished { number: 4, wish: web.clone() })
+    let (again, pages, answers) = r.opening()
+    assert again.is_empty() && pages == [page.clone()] && answers == [(3, false), (4, true)]
+    // Once it is over, the same wish is refused again.
+    r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    r.came(.Wished { number: 5, wish: t3.clone() })
+    let (late, _, no) = r.opening()
+    assert late.is_empty() && no == [(5, false)]
+    r.a.window.show_thread(thread("rex:block:1"))
+    r.came(.Wished { number: 6, wish: rex.clone() })
+    let (there, _, _) = r.opening()
+    assert there == [(shell.AgentApp.Rex, "")]
+}
+
+test "the banner's button brings Rex up, and only a press does" {
+    let r = rig()
+    r.page(boards(1))
+    let (before, _, _) = r.opening()
+    assert before.is_empty()
+    r.hear(.Banner { does: .OpenRex })
+    let (apps, pages, _) = r.opening()
+    assert apps == [(shell.AgentApp.Rex, "")] && pages.is_empty() && r.commands().is_empty() && r.a.toasts.is_empty()
+}
+
+test "the panel's button for a runtime brings up that app alone, and says so when it isn't there" {
+    let r = rig()
+    r.page(boards(1))
+    r.a.window.panel.outs.push(.OpenApp(.Rex))
+    assert r.a.window.heed_panel() == ""
+    let (apps, pages, _) = r.opening()
+    assert apps == [(shell.AgentApp.Rex, "")] && pages.is_empty() && r.commands().is_empty()
+    r.hear(.RexCame { is: true })
+    assert !r.says("Rex.app isn't on this Mac.")
+    r.hear(.RexCame { is: false })
+    assert r.says("Rex.app isn't on this Mac.")
+    // T3 Code goes through the engine, as from the screen that asks for it, and only once for two presses.
+    for _ in 0..2 { r.a.window.panel.outs.push(.OpenApp(.T3)) }
+    assert r.a.window.heed_panel() == ""
+    let sent = r.t3_orders()
+    assert sent.len() == 1 && sent[0].1 && r.opening().0.is_empty()
+    r.came(.Wished { number: 1, wish: data.Wish.Show { what: "", app: .Some(data.T3_BUNDLE) } })
+    assert r.opening().0 == [(shell.AgentApp.T3, "")]
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "T3 Code isn't on this Mac." }) })
+    assert r.says("T3 Code isn't on this Mac.")
+}

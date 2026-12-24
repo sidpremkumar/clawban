@@ -1,0 +1,120 @@
+/// What has to be read outside before the rules can judge a command: an issue, a thread, a repository's files. A worker reads it, the
+/// engine goes on meanwhile, and then does the command with what was found. Nothing is changed before that.
+namespace engine
+
+@derive(Eq) pub enum Lookup { Issue(str), Due { day: str }, Thread(base.TextId<base.of.Thread>), Files { folder: str } }
+
+/// What that command needs, each by its name, so that nothing more is read. `today` is the day on this Mac.
+fn lookups(boards: data.Workspace, command: data.Command, today: str) -> Vec<Lookup> {
+    match command {
+        .Board(.DueToday { day, .. }) => if base.Moment.of_day(day ?? today).is_some() { [.Due { day: (day ?? today).clone() }] } else { [] }
+        .Card(.LinkIssue { issue, .. } | .ImportIssue { issue, .. }) => [.Issue(std.text.ascii_upper_str(issue.trim()))]
+        .Card(.Together(all)) => {
+            let out: Vec<Lookup> = []
+            for one in all { for what in lookups(boards, .Card(one.clone()), today) { out.push(what.clone()) } }
+            out
+        }
+        .Agent(.Import { thread, .. }) | .Crew(.Seat { thread: .Some(thread), .. }) => [.Thread(thread.clone())]
+        .Mission(.Submit { mission, .. }) => [.Files { folder: folder_of(boards, mission) }]
+        .Mission(.Together(all)) => {
+            let out: Vec<Lookup> = []
+            for one in all { for what in lookups(boards, .Mission(one.clone()), today) { out.push(what.clone()) } }
+            out
+        }
+        _ => []
+    }
+}
+
+/// The repository of the mission's board. Empty without one.
+priv fn folder_of(boards: data.Workspace, mission: base.Id<base.of.Mission>) -> str {
+    for board in boards.boards {
+        if !(boards.missions.lookup(board.value.id.text()) ?? []).any({ m => m.value.id == mission }) { continue }
+        if board.value.t3 is .Some(place) && !place.value.workspace_root.is_empty() { return place.value.workspace_root.clone() }
+        if board.value.rex is .Some(place) { return place.value.repo_path.clone() }
+    }
+    ""
+}
+
+/// All of it, or why not. Of `Seen` only what was asked for is filled in.
+fn looked_up(what: Vec<Lookup>) -> data.Seen needs { outside.Linear, outside.Agents, outside.Repos } fails { outside.Failed } {
+    let out: data.Seen = data.Seen { at: base.Moment { ms: 0 }, zone_minutes: 0 }
+    for one in what {
+        match one {
+            .Issue(name) => {
+                let found: Vec<data.Issue> = outside.Linear.issues(.One(name.clone()))?
+                if found.is_empty() { fail failed(.NotFound, "There is no such issue in Linear.") }
+                // One that was moved to another team is found by its old name, too.
+                if found[0].link.identifier != name { fail outside.Failed { fault: .NotFound, why: "That issue has another name in Linear now.", quoted: found[0].link.identifier.clone() } }
+                out.issues.push(found[0].clone())
+            }
+            .Due { day } => {
+                // With those that are overdue: the rules leave them out when the board does.
+                let (names, teams): (Vec<str>, Vec<str>) = ([], [])
+                for issue in outside.Linear.issues(.Due { day: day.clone(), overdue: true })? {
+                    names.push(issue.link.identifier.clone())
+                    out.issues.push(issue.clone())
+                    if teams.contains(issue.team.text) { continue }
+                    teams.push(issue.team.text.clone())
+                    for state in outside.Linear.names(.LinearStates { team: issue.team.text.clone() })? { out.states.push(state.clone()) }
+                }
+                out.due = .Some(names)
+            }
+            .Thread(id) => {
+                // Only the app whose id it is: what is wrong with the other one doesn't matter here.
+                let (app, gone): (data.Runtime, str) = if id.text.starts_with("rex:") { (.Rex, "There is no such pane in Rex.") } else { (.T3, "There is no such thread in T3 Code.") }
+                let all: Vec<data.Thread> = outside.Agents.threads(.None, .Some(app))?
+                let i: u64 = all.find_index({ t => data.same_thread(t.id, id) }) ?? { fail failed(.NotFound, gone) }
+                out.threads.push(all[i].clone())
+                if all[i].runtime != .T3 { continue }
+                let .Some(project) = all[i].project.clone() else { continue }
+                for p in outside.Agents.names(.Projects)? {
+                    if p.id == project.text { out.projects.push(data.T3Workspace { project_id: project.clone(), project_title: p.name.clone(), workspace_root: p.more.clone() }) }
+                }
+            }
+            .Files { folder } => { out.files = .Some(tracked(folder)?) }
+        }
+    }
+    out
+}
+
+/// None for a board without a repository. Then nobody can say which files a glob matches, and the rules compare the globs.
+priv fn tracked(folder: str) -> Vec<str> needs { outside.Repos } fails { outside.Failed } {
+    if folder.is_empty() { return [] }
+    let found: Vec<data.Named> = outside.Repos.names(.Files { folder: folder.clone() }) catch { why => if why.fault == .NotFound { [] } else { fail why } }
+    [file.name.clone() for file in found]
+}
+
+/// For whoever waits on it.
+fn unread(why: outside.Failed) -> data.Refused needs { Passes } { data.Refused { why: Passes.clean("${why.why} Nothing was changed."), quoted: Passes.clean(why.quoted), kind: why.kind } }
+
+/// Whether something is read outside for the ask first. Then its answer comes later. One that was made before is only answered
+/// again. The rules judge it before that, as far as they can without what is read, and once more with it.
+fn Server.looks_first(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, at: base.Moment) -> bool needs { Serves } {
+    let what: Vec<Lookup> = lookups(s.owner.boards.value, ask.command, at.plus(base.Span.minutes(s.owner.seen.zone_minutes)).day())
+    if what.is_empty() || ask.change.is_empty() || s.owner.boards.value.changes.any({ c => c.value.id == ask.change }) { return false }
+    if s.owner.refuses(ask, at) is .Some(why) {
+        say(mut hub, id, .Refused(why), false)
+        return true
+    }
+    if s.waits(mut hub, id, ask) {
+        s.late[s.late.len() - 1].ask = .Some(ask.clone())
+        Outside.after([Errand { command: ask.command.clone(), by_user: false, change: ask.change.clone(), looks: what }])
+    }
+    true
+}
+
+/// Does what waited for `seen`. Who asked is as the connection said then.
+fn Server.found(mut s: Server, mut hub: Hub, change: str, seen: data.Seen) needs { Serves } {
+    let i: u64 = s.late.find_index({ l => l.change == change && l.reply.is_none() }) ?? return
+    let ask: data.Ask = s.late[i].ask.take() ?? return
+    let at: base.Moment = s.now()
+    let Done { answers, after } = s.owner.act_with(ask, seen, at)
+    match answers[0] {
+        .Ok(saved) => {
+            s.late[i].saved = saved.clone()
+            if !s.goes_on(after, change) { s.over(mut hub, change, .Did(data.Answer { made: [], notes: [] })) }
+        }
+        .Err(why) => s.over(mut hub, change, .Refused(why.clone()))
+    }
+    if !after.is_empty() { Outside.after(after) }
+}

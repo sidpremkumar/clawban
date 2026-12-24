@@ -1,0 +1,155 @@
+/// Draws New Session: the prompt, what the session will be and what changes that, and the labels of its pull requests.
+namespace screens.session
+
+priv const WIDE: f32 = 580.0
+priv const HIGH: f32 = 640.0
+priv const NAMES: f32 = 52.0
+priv const MENU: f32 = 340.0
+priv const OFFERS: f32 = 200.0
+const BAD_SLUG: str = "Invalid model slug. Allowed: letters, digits, ., _, :, /, - (max 80 chars)."
+priv const NO_T3: str = "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it."
+priv const NO_PROJECTS: str = "No T3 Code projects found. Add the repo in T3 Code first."
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Session, t: kit.Theme) {
+    let rex = s.in_rex()
+    let look = kit.SheetLook {
+        title: if rex { "New Rex Session" } else { "New T3 Session" }, icon: "bolt", w: t.scaled(WIDE), h: t.scaled(HIGH)
+        subtitle: if rex { "Start a coding agent in Rex. Works in its own worktree and gets a card on this board." } else { "Start a coding agent in T3 Code. Works in its own branch and gets a card on this board." }
+    }
+    let wide = look.wide(v.vp())
+    // Wherever the keyboard is in the sheet. The prompt's own box answers it too.
+    v.key(.Enter, ui.Mods { cmd: true }, .Start)
+    kit.sheet(mut v, key, look, t, .Close, { mut v => kit.segmented(mut v, "new", "New", [if rex { "Rex Session" } else { "T3 Session" }, "Board"], 0, t, { pick => if pick.ix == 1 { In.Board } else { In.Focus } }) }, { mut v =>
+        let parts = s.parts()
+        kit.scroll(mut v, "page", "New session", s.list, kit.ScrollLook {}, t, { what => In.Scroll { what } }) { mut v, i =>
+            v.col_ix(i, ui.Box { gap: 6.0, pad: ui.Insets { left: 16.0, right: 16.0, top: if i == 0 { 16.0 } else { 6.0 }, bottom: 6.0 } }) { mut v => draw_part(mut v, s, parts[i], t) }
+        }
+    }, { mut v =>
+        let trouble = s.trouble()
+        let keys: str = if rex { "⏎ start · ⇧⏎ new line · / skills" } else { "⏎ start · ⇧⏎ new line · / skills · card takes thread title" }
+        kit.foot(mut v, kit.Foot { wide, words: if trouble != "" { trouble.clone() } else { keys }, wrong: trouble != "", go: if s.pasted().0.is_some() { "Open Session" } else { "Start Session" }, key: "start", can_go: s.can_start(), busy: s.is_starting() }, t, .Close, .Start)
+    })
+}
+
+/// What lies over the sheet: the menu that is open, and the tooltip. The window draws it last, in a stack that fills it.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Session, t: kit.Theme) {
+    if s.layers.open.len() > 0 && s.menu is .Some(which) {
+        let items: Vec<kit.MenuItem> = [entry.0.clone() for entry in s.entries()]
+        kit.menu(mut v, key, match which { .Place => place_name(s.in_rex()), .Model => "T3 model", .Thinking => "Thinking" }, s.layers.open[0], items, t.scaled(MENU), t, { what => In.Choose { what } })
+    }
+    kit.tooltip(mut v, s.layers, t)
+}
+
+priv fn place_name(in_rex: bool) -> str { if in_rex { "Rex repository" } else { "T3 project" } }
+priv fn say(mut v: ui.View<In>, key: str, words: str, tone: kit.Tone, t: kit.Theme) { v.text_box(key, words, .Fill, .Hug, t.words(mut v, .Meta, tone)) }
+
+priv fn draw_part(mut v: ui.View<In>, s: Session, part: Part, t: kit.Theme) {
+    match part {
+        .Runtime => v.row("runtime", ui.Box {}) { mut v => kit.segmented(mut v, "pick", "Session runtime", ["T3 Code", "Rex"], if s.in_rex() { 1 } else { 0 }, t, { pick => In.Runtime { pick } }) }
+        .Prompt => {
+            s.draft.draw_plain("prompt", s.slot, 4, t, mut v, In.Focus)
+            s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => In.Offer { what: move what } }
+            s.draft.draw_attached("attached", std.num.min(t.scaled(WIDE), v.vp().w) - 32.0, t, mut v, { what => In.TakeOut { what } }, { ix => s.opens(s.draft.pictures[ix]) }, { path => s.thumb(path) })
+            v.row("with", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                kit.icon_button(mut v, "attach", "Attach files", "paperclip", kit.ButtonLook { tip: "Attach files. They can be dropped or pasted here too." }, t, .Attach)
+                kit.composer.draw_voice(mut v, s.voice, t, { what => In.Voice { what } })
+                if !s.draft.is_ready() { v.text("coming", s.draft.coming_line("Starts"), t.words(mut v, .Meta, .TextDim)) }
+            }
+            draw_alike(mut v, s, t)
+        }
+        .Place => draw_place(mut v, s, t)
+        .Labels => draw_labels(mut v, s, t)
+    }
+}
+
+/// What the session will be, and what changes it.
+priv fn draw_place(mut v: ui.View<In>, s: Session, t: kit.Theme) {
+    let (rex, branch) = (s.in_rex(), s.branch())
+    let well = ui.Style { bg: .Some(t.color(.Column)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG }
+    v.col("well", ui.Box { gap: 10.0, pad: ui.Insets.all(12.0), style: v.style(well) }) { mut v =>
+        v.row("is", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            let mono = kit.BadgeLook { as_: .Mono }
+            kit.badge(mut v, "place", if s.place() is .Some(at) { at.name() } else if rex { "no repo" } else { "no project" }, kit.BadgeLook { as_: .Mono, tint: if s.place().is_none() { .Some(t.shade(.Amber)) } else { .None } }, t)
+            kit.badge(mut v, "folder", if s.in_worktree() { "worktree:$branch" } else { "in-place" }, mono, t)
+            kit.badge(mut v, "captain", if s.hands_off { "hands-off" } else { "captain-managed" }, mono, t)
+        }
+        kit.rule(mut v, "first", t)
+        if rex { draw_rex(mut v, s, t) } else { draw_t3(mut v, s, t) }
+        kit.rule(mut v, "second", t)
+        kit.toggle(mut v, "worktree", "Work in a new worktree off $branch", kit.ToggleLook { on: s.in_worktree() }, t, .Worktree)
+        kit.toggle(mut v, "hands-off", "Captain hands-off: the board's captain leaves this card alone", kit.ToggleLook { on: s.hands_off }, t, .HandsOff)
+        if s.issue() is .Some(id) { kit.toggle(mut v, "link", "Link this card to $id", kit.ToggleLook { on: s.links }, t, .Link) }
+        if s.syncs() && s.link().is_none() { kit.toggle(mut v, "ticket", "Create Linear ticket", kit.ToggleLook { on: s.makes_ticket() }, t, .Ticket) }
+    }
+}
+
+/// A name before what changes it.
+@inline
+priv fn draw_named(mut v: ui.View<In>, key: str, name: str, t: kit.Theme, body: |mut ui.View<In>| -> ()) {
+    v.row(key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.row("name", ui.Box { w: kit.pt(t.scaled(NAMES)) }) { mut v => v.text("words", name, t.words(mut v, .Meta, .TextDim)) }
+        body(mut v)
+    }
+}
+
+priv fn draw_picker(mut v: ui.View<In>, s: Session, unset: str, t: kit.Theme) {
+    let rows = screens.pick.places(s.places(), s.place(), "", false)
+    kit.menu_button(mut v, "place", place_name(s.in_rex()), if s.place().is_none() { unset.clone() } else { screens.pick.chosen_of(rows) }, .Fill, s.layers, t, { what => In.Menu { menu: .Place, what } })
+}
+
+priv fn draw_t3(mut v: ui.View<In>, s: Session, t: kit.Theme) {
+    if s.misses_t3() { return say(mut v, "missing", NO_T3, .AmberText, t) }
+    if s.projects.is_none() { return say(mut v, "reading", "Reading T3 Code's projects…", .TextDim, t) }
+    draw_named(mut v, "project", "Project", t) { mut v =>
+        draw_picker(mut v, s, "Choose a project…", t)
+        // T3 shows it before the title of a thread that comes from here.
+        kit.badge(mut v, "board", "[${s.board.board.name}]", kit.BadgeLook { as_: .Mono, tip: "New threads are titled with the board so they stand out in T3 Code" }, t)
+    }
+    match s.projects {
+        .Some(.Err(why)) => say(mut v, "failed", "Couldn't read T3 Code's projects: $why", .AmberText, t)
+        .Some(.Ok(all)) => if all.is_empty() { say(mut v, "none", NO_PROJECTS, .AmberText, t) }
+        .None => ()
+    }
+    let o = s.offer()
+    let (models, thinking) = (s.choices.models(o), s.choices.thinking(o))
+    if !o.models.is_empty() || s.choices.uses(o).0.is_some() {
+        draw_named(mut v, "models", "Model", t) { mut v =>
+            kit.menu_button(mut v, "model", "T3 model", screens.pick.chosen_of(models), .Fill, s.layers, t, { what => In.Menu { menu: .Model, what } })
+            if thinking.len() > 0 { kit.menu_button(mut v, "thinking", thinking[0].under, screens.pick.chosen_of(thinking), .Fill, s.layers, t, { what => In.Menu { menu: .Thinking, what } }) }
+        }
+    }
+}
+
+priv fn draw_rex(mut v: ui.View<In>, s: Session, t: kit.Theme) {
+    draw_named(mut v, "repo", "Repo", t) { mut v =>
+        draw_picker(mut v, s, "Choose a repo…", t)
+        kit.button(mut v, "folder", "Choose folder…", kit.ButtonLook { busy: s.adds_folder() }, t, .Folder)
+    }
+    draw_named(mut v, "cli", "CLI", t) { mut v =>
+        let now = s.which_cli()
+        kit.segmented(mut v, "pick", "Rex CLI provider", ["Claude", "Codex", "Agy"], if now == .Claude { 0 } else if now == .Codex { 1 } else { 2 }, t, { pick => In.Cli { pick } })
+    }
+    let good = s.has_good_slug()
+    draw_named(mut v, "slug", "Model", t) { mut v =>
+        draw_slug(mut v, s, !good, t)
+    }
+    if !good { say(mut v, "bad", BAD_SLUG, .RedText, t) }
+}
+
+priv fn draw_slug(mut v: ui.View<In>, s: Session, invalid: bool, t: kit.Theme) {
+    kit.field(mut v, "field", "Optional Rex model slug", s.slug, kit.FieldLook { hint: "Model slug (optional)", role: .Mono, invalid }, t, { move what => In.Slug { what: move what } })
+}
+
+/// The board's, unless changed here.
+priv fn draw_labels(mut v: ui.View<In>, s: Session, t: kit.Theme) {
+    let (own, now) = (s.labels.is_some(), s.chosen_labels())
+    let short: str = if now.is_empty() { if own { "none" } else { "" } } else { std.text.join(now, ", ") }
+    kit.fold(mut v, "labels", if own { "PR labels · for this session" } else { "PR labels" }, s.shows_labels, t, .Labels) { mut v =>
+        if !s.shows_labels && short != "" { kit.one_line(mut v, "short", short, t.words(mut v, .Meta, .TextFaint)) }
+    }
+    if !s.shows_labels { return }
+    let all = s.all_labels()
+    for i in 0..all.len() { v.col_ix(i, ui.Box {}) { mut v => kit.toggle(mut v, "label", all[i], kit.ToggleLook { on: is_among(now, all[i]) }, t, .Label { ix: i }) } }
+    kit.field(mut v, "add", "Add a PR label", s.label, kit.FieldLook { hint: "Add a label" }, t, { move what => In.NewLabel { what: move what } })
+}

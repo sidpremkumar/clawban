@@ -1,0 +1,117 @@
+namespace board
+
+/// Room below each card, inside its row.
+pub const GAP: f32 = 8.0
+/// How near a column's edge the pointer has to be for the column to scroll.
+pub const EDGE: f32 = 56.0
+/// Points a second at the very edge.
+pub const EDGE_SPEED: f32 = 1080.0
+
+/// The tops of rows with these heights, and after them the total: one longer than `heights`.
+pub fn row_tops(heights: [f32]) -> Vec<f32> {
+    let tops = Vec.with_capacity<f32>(heights.len() + 1)
+    let y: f32 = 0.0
+    tops.push(y)
+    for h in heights {
+        y += h + GAP
+        tops.push(y)
+    }
+    tops
+}
+
+/// A column's rows with the row at `skip` taken out, as if the held card were not there.
+/// It is a view over `tops`, so lifting a card in a long column costs nothing.
+@derive(Copy)
+pub struct Rest { pub skip: Option<u64> = .None }
+
+pub fn Rest.len(r: Rest, tops: [f32]) -> u64 {
+    let n = tops.len() - 1
+    if r.skip is .None { n } else { n - 1 }
+}
+
+/// The data index of the `j`th row left.
+pub fn Rest.index(r: Rest, j: u64) -> u64 {
+    if r.skip is .Some(s) && j >= s { j + 1 } else { j }
+}
+
+/// The top of the `j`th row left; `j == len` gives the total height.
+pub fn Rest.top(r: Rest, tops: [f32], j: u64) -> f32 {
+    if r.skip is .Some(s) && j >= s { tops[j + 1] - (tops[s + 1] - tops[s]) } else { tops[j] }
+}
+
+/// The slot a card has when its top is at `y`: after every row whose middle is above it.
+pub fn slot_at(tops: [f32], rest: Rest, y: f32) -> u64 {
+    let lo: u64 = 0
+    let hi = rest.len(tops)
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if (rest.top(tops, mid) + rest.top(tops, mid + 1)) / 2.0 < y { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The row under `y`, or none in the room between and after the cards.
+pub fn row_at(tops: [f32], y: f32) -> Option<u64> {
+    let n = tops.len() - 1
+    if n == 0 || y < 0.0 || y >= tops[n] { return .None }
+    let lo: u64 = 0
+    let hi = n
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2
+        if tops[mid] <= y { lo = mid } else { hi = mid }
+    }
+    if y < tops[lo + 1] - GAP { .Some(lo) } else { .None }
+}
+
+/// The rows left that show between `from` and `to`: first, and one past the last.
+pub fn rows_between(tops: [f32], rest: Rest, from: f32, to: f32) -> (u64, u64) {
+    let n = rest.len(tops)
+    let first = first_after(tops, rest, from)
+    let end = first
+    while end < n && rest.top(tops, end) < to { end += 1 }
+    (first, end)
+}
+
+/// The first row left whose bottom is below `y`.
+priv fn first_after(tops: [f32], rest: Rest, y: f32) -> u64 {
+    let lo: u64 = 0
+    let hi = rest.len(tops)
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if rest.top(tops, mid + 1) <= y { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// How fast a column scrolls with the pointer at `y` in a view `h` tall: up is negative.
+pub fn edge_speed(y: f32, h: f32) -> f32 {
+    let zone = EDGE.min(h / 2.0)
+    if zone <= 0.0 { return 0.0 }
+    let up = ((zone - y) / zone).clamp(0.0, 1.0)
+    let down = ((y - (h - zone)) / zone).clamp(0.0, 1.0)
+    (down * down - up * up) * EDGE_SPEED
+}
+
+pub fn clamp_scroll(y: f32, total: f32, h: f32) -> f32 {
+    y.clamp(0.0, (total - h).max(0.0))
+}
+
+/// The scroll that shows the row from `top` to `bottom`, moving as little as it can.
+pub fn reveal(scroll: f32, top: f32, bottom: f32, h: f32) -> f32 {
+    if top < scroll { top } else if bottom > scroll + h { bottom - h } else { scroll }
+}
+
+/// How many lines words of these widths take, wrapped greedily into `room`.
+pub fn wrap_lines(widths: [f32], space: f32, room: f32) -> u64 {
+    let lines: u64 = 1
+    let x: f32 = 0.0
+    for w in widths {
+        if x > 0.0 && x + space + w > room {
+            lines += 1
+            x = w
+        } else {
+            x = if x > 0.0 { x + space + w } else { w }
+        }
+    }
+    lines
+}

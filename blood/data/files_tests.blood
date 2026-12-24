@@ -1,0 +1,296 @@
+/// Every object in the files keeps what it doesn't know.
+namespace data
+
+/// A made-up file with an unknown key `new` in objects of every kind and depth.
+const FILE: str = r#"{
+  "boards": [
+    {
+      "captain": {"new": 1, "startedAt": "2026-03-01T09:00:00Z", "threadID": "t-1"},
+      "columns": [
+        {"hidden": false, "id": "00000000-0000-4000-8000-0000000000C1", "name": "Todo", "new": 2, "role": "todo"},
+        {"hidden": false, "id": "00000000-0000-4000-8000-0000000000C2", "name": "Done", "role": "done"}
+      ],
+      "createdAt": "2026-03-01T09:00:00Z",
+      "icon": {"image": {"fileName": "a.png", "new": 3}, "new": 4},
+      "id": "00000000-0000-4000-8000-0000000000B1",
+      "inbox": [{"createdAt": "2026-03-01T09:00:00Z", "detail": "", "id": "ib-000001", "kind": "decision", "options": [{"label": "Yes", "new": 5}], "resolvedBy": "captain", "resolvedOnOwn": true, "summary": "Ship?"}],
+      "name": "Garden",
+      "new": {"deep": [1, {"a": null}]},
+      "review": {"pinned": [{"new": 6, "number": 7, "repo": "acme/garden"}], "queries": [], "threads": {"acme/garden#7": {"new": 7, "startedAt": "2026-03-01T09:00:00Z", "threadID": "t-2"}}},
+      "sortOrder": 1.0,
+      "symbol": "leaf",
+      "t3": {"autoMoveCards": true, "baseBranch": "main", "new": 8, "projectID": "p-1", "projectTitle": "Garden", "workspaceRoot": "/work/garden"}
+    }
+  ],
+  "cards": [
+    {
+      "agent": {"loopState": {"bounceCount": 1, "kind": "ci_loop", "new": 9, "seenAttemptKeys": []}, "pendingRequestCount": 0, "pullRequests": [{"new": 10, "number": 7, "url": "https://example.com/7"}], "startedAt": "2026-03-01T09:00:00Z", "status": "running", "threadID": "t-3"},
+      "boardID": "00000000-0000-4000-8000-0000000000B1",
+      "columnID": "00000000-0000-4000-8000-0000000000C1",
+      "createdAt": "2026-03-01T09:00:00.250Z",
+      "dirty": false,
+      "id": "00000000-0000-4000-8000-0000000000A1",
+      "labels": [],
+      "linear": {"assignee": {"isYou": true, "name": "Ada", "new": 11}, "identifier": "GAR-1", "issueID": "i-1", "url": "https://example.com/GAR-1"},
+      "notes": "Water the \"roses\".",
+      "pendingArchive": false,
+      "prLabelOverride": [],
+      "priority": 2,
+      "sortOrder": 2.5,
+      "title": "Water",
+      "updatedAt": "2026-03-01T09:00:00Z"
+    }
+  ],
+  "linearSync": {"00000000-0000-4000-8000-0000000000B1": {"i-1": {"description": "", "new": 12, "priority": 0, "title": "Water"}}},
+  "minor": 3,
+  "missions": {
+    "00000000-0000-4000-8000-0000000000B1": [
+      {
+        "agentDefaults": [],
+        "amendments": [{"affectedStages": [], "proposedAt": "2026-03-01T09:00:00Z", "reason": "rain", "seq": 1, "status": "pending", "summary": "", "supersedesAC": [{"id": "AC-1", "new": 13, "proofSignal": "", "replacementID": "AC-2", "replacementText": "", "stageTag": "S1"}]}],
+        "autonomy": "pause_each_stage",
+        "checks": [],
+        "createdAt": "2026-03-01T09:00:00Z",
+        "decisions": [],
+        "goal": "Grow",
+        "id": "00000000-0000-4000-8000-0000000000D1",
+        "phase": "build",
+        "questions": [],
+        "review": {"at": "2026-03-01T09:00:00Z", "by": "minion", "findings": [], "lenses": [{"findings": [], "lens": "devex", "new": 14, "summary": "", "verdict": "needs_work"}], "summary": "", "verdict": "pass"},
+        "stages": [{"brief": "", "id": "00000000-0000-4000-8000-0000000000E1", "new": 15, "proof": "it grew", "proofSource": "pr", "size": "XS", "title": "Sow"}],
+        "syncToLinear": false,
+        "title": "Grow",
+        "updatedAt": "2026-03-01T09:00:00Z"
+      }
+    ]
+  },
+  "new": true,
+  "schema": 3,
+  "sections": [{"id": "00000000-0000-4000-8000-0000000000F1", "name": "Home", "new": 16, "sortOrder": 0.0}]
+}"#
+
+test "a file with unknown keys at every level comes back as it was" {
+    let read: json.Kept<Workspace> = std.json.decode<json.Kept<Workspace>>(FILE)?
+    assert read.value.missions.len() == 1
+    assert read.value.boards[0].value.inbox[0].value.resolved_by == .Some(.Captain) && read.value.boards[0].value.inbox[0].value.resolved_on_own == .Some(true)
+    let written: str = std.json.encode<json.Kept<Workspace>>(read)
+    assert std.json.format_pretty(written)? == std.json.format_pretty(FILE)?
+}
+
+test "a change leaves the unknown keys beside it" {
+    let file: json.Kept<Workspace> = std.json.decode<json.Kept<Workspace>>(FILE)?
+    file.value.boards[0].value.columns[0].value.name = "Next"
+    file.value.cards[0].value.agent = .None
+    let written: str = std.json.format_pretty(std.json.encode<json.Kept<Workspace>>(file))?
+    let wanted: str = std.json.format_pretty(FILE.replace("\"name\": \"Todo\", \"new\": 2", "\"name\": \"Next\", \"new\": 2"))?
+    // All is there but the agent, with the two keys within it.
+    assert written.contains("\"Next\",\n          \"new\": 2")
+    assert !written.contains("\"new\": 9") && !written.contains("\"loopState\"")
+    assert wanted.lines().len() > written.lines().len()
+}
+
+test "the settings of an empty file are the first ones, and unknown groups stay" {
+    let file: json.Kept<Settings> = std.json.decode<json.Kept<Settings>>("{\"app\":{\"later\":1},\"zoo\":{}}")?
+    assert file.value.app.value.dock_badge && file.value.reminders.value.after_hours == 4
+    assert file.value.review.value.bots == ["cursor"]
+    let again: str = std.json.encode<json.Kept<Settings>>(file)
+    assert again.contains("\"later\":1") && again.contains("\"zoo\":{}")
+}
+
+test "a command, its answer and an event read back as they were sent" {
+    let card: base.Id<base.of.Card> = base.Id.parse<base.of.Card>("00000000-0000-4000-8000-0000000000A1") ?? { assert false; return }
+    let ask: Ask = Ask { change: "c-1", by: .User, command: .Card(.Edit { card, edits: [.Title("Rain"), .Due(.None), .PrLabels(.Some([]))] }) }
+    let sent: str = std.json.encode<Call>(.Act(ask.clone()))
+    assert std.json.decode<Call>(sent)? == .Act(ask.clone())
+    let other: Ask = ask.clone()
+    other.command = .Card(.Delete { card })
+    assert ask.hash() == ask.hash() && ask.hash() != other.hash()
+    let news: Reply = .News(News { engine: "e", last: 4, events: [.Changed(.Card(card)), .Changed(.Boards), .Wished { number: 5, wish: .ComeForward(.Card(card)) }] })
+    assert std.json.decode<Reply>(std.json.encode<Reply>(news))? == news
+}
+
+test "of what kind a refusal is reads back, and one that nobody said or this build doesn't know is another" {
+    for kind in KINDS {
+        let no: Reply = .Refused(Refused { why: "No.", kind })
+        assert std.json.decode<Reply>(std.json.encode<Reply>(no))? == no
+    }
+    assert std.json.encode<Refused>(card_gone()).contains("\"kind\":\"Gone\"") && std.json.decode<Refused>("{\"why\":\"No.\",\"kind\":\"Held\"}")?.kind == .Held
+    for said in ["", ",\"kind\":\"Later\"", ",\"kind\":\"gone\"", ",\"kind\":null", ",\"kind\":7", ",\"kind\":{\"Gone\":{}}"] {
+        std.test.assert_eq(said, std.json.decode<Refused>("{\"why\":\"${CARD_GONE}\"$said}")?, Refused { why: CARD_GONE })
+    }
+}
+
+test "what a sync sends and what came of it read back, and an old issue says no less than it did" {
+    let link: IssueLink = IssueLink { identifier: "GAR-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i-1" }, url: "https://example.com/GAR-1" }
+    let change: IssueChange = IssueChange { due: .Some(""), id: .Some(link.issue_id.clone()), milestone: .Some(base.TextId<base.of.LinearMilestone> { text: "" }), title: .Some("Rain") }
+    let push: IssuePush = IssuePush { board: board(), card: card(), change, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: AgreedIssue { title: "Rain" }, theirs: .Some(AgreedIssue { title: "Sun" }) }
+    for went in [Went.Saved(SavedIssue { link, title: .Some("Rain") }), .Archived, .Refused("no"), .NotSent, .Unknown] {
+        for command in [Command.Noticed(.IssuePushed { push: push.clone(), went: went.clone() }), .Card(.PushIssue(push.clone()))] {
+            assert std.json.decode<Command>(std.json.encode<Command>(command))? == command
+        }
+    }
+    let old: str = "{\"link\":{\"identifier\":\"GAR-1\",\"issueID\":\"i-1\",\"url\":\"u\"},\"state\":\"s\",\"team\":\"t\",\"title\":\"Rain\"}"
+    let issue: Issue = std.json.decode<Issue>(old)?
+    assert issue.milestone_known && issue.sort_order.is_none() && issue.created_at.is_none()
+}
+
+test "who waits for an answer, and whose words a letter has, are only in a file that has some" {
+    let bare: Workspace = std.json.decode<Workspace>("{\"schema\":3}")?
+    assert bare.asked.is_empty() && !std.json.encode<Workspace>(bare).contains("asked")
+    let line: LetterLine = std.json.decode<LetterLine>("{\"text\":\"t\"}")?
+    assert line.by_user is .None && std.json.encode<LetterLine>(line) == "{\"text\":\"t\"}"
+}
+
+test "everybody the boards know is each agent, seat, buddy, reviewer and past thread there ever was, and one whose app isn't known says so" {
+    let at = base.Moment { ms: 0 }
+    let (home, gone): (str, str) = ("00000000-0000-4000-8000-0000000000B1", "00000000-0000-4000-8000-0000000000B9")
+    let bare: Workspace = std.json.decode<Workspace>(FILE)?
+    bare.boards[0].value.captain = .None
+    bare.boards[0].value.review = .None
+    bare.boards[0].value.watched_prs = []
+    bare.cards.truncate(1)
+    bare.cards[0].value.agent = .None
+    bare.cards[0].value.past_thread_ids = []
+    bare.missions = Map.new()
+    bare.asked = []
+    assert bare.everybody().is_empty()
+    let id: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "t" }
+    // An id has the shape of a T3 thread's, of a Rex pane's, or of neither, and then nobody can tell.
+    let uuid: str = "00000000-0000-4000-8000-0000000000D1"
+    let shapes: Vec<(str, Option<Runtime>)> = [
+        (uuid.clone(), .Some(.T3)), ("mcp:$uuid", .Some(.T3)), (uuid.lower(), .Some(.T3)), (" mcp:$uuid ", .Some(.T3)), ("rex:block:1", .Some(.Rex)), ("rex:$uuid", .Some(.Rex))
+        // Only the whole id counts: not with another prefix, and not a character more or less.
+        ("session:$uuid", .None), ("block:$uuid", .None), ("thread:$uuid", .None), ("mcp:mcp:$uuid", .None), ("cb_0123456789abcdef0123456789abcdef", .None)
+        ("${uuid}0", .None), (uuid[..35].clone(), .None), ("mcp:${uuid}0", .None), (uuid.replace("-", ""), .None), ("the captain", .None), ("mcp:", .None), ("", .None)
+    ]
+    for (text, app) in shapes { std.test.assert_eq(text, app_of(base.TextId<base.of.Thread> { text: text.clone() }) == app, true) }
+    for (text, of_name) in shapes {
+        let app: Runtime = of_name ?? .T3
+        let who: json.Kept<Coordinator> = json.keep(Coordinator { runtime: .Some(app), settled: .Some(true), started_at: at, thread_id: id.clone() })
+        let name: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: text.clone() }
+        let digest: Option<json.Kept<HandoffDigest>> = .Some(json.keep(HandoffDigest { path_or_canvas: "/tmp/h.md", session_id: name.clone(), written_at: at }))
+        for kind in ["agent", "past thread", "captain", "minion", "captain's handoff", "minion's handoff", "watch", "buddy", "review thread", "mate", "mate of a finished mission", "mate of a cancelled one", "mate without a board", "mate's handoff", "asked"] {
+            let w: Workspace = bare.clone()
+            // Who watches or waits has a seat's id, which can be words that somebody gave: only a `rex:` is believed.
+            let is_given: bool = kind == "watch" || kind == "asked"
+            let wants: Option<Runtime> = if is_given { if of_name == .Some(.Rex) { of_name } else { .None } } else if kind.ends_with("handoff") || kind == "past thread" { of_name } else { .Some(app) }
+            let mission: Mission = Mission { goal: "Grow", id: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 1, lo: 4 } }, title: "Grow" }
+            match kind {
+                "agent" => w.cards[0].value.agent = .Some(json.keep(Agent { runtime: .Some(app), started_at: at, status: .Completed, thread_id: id.clone() }))
+                "past thread" => w.cards[0].value.past_thread_ids = [name.clone()]
+                "captain" => w.boards[0].value.captain = .Some(who.clone())
+                "minion" => w.boards[0].value.minion = .Some(who.clone())
+                "captain's handoff" => w.boards[0].value.handoff_digest = digest.clone()
+                "minion's handoff" => w.boards[0].value.minion_handoff_digest = digest.clone()
+                "watch" => w.boards[0].value.watched_prs = [json.keep(PrWatch { number: 7, since: at, thread_id: name.clone(), url: "https://example.com/7" })]
+                "buddy" => w.boards[0].value.review = .Some(json.keep(ReviewConfig { buddies: [json.keep(ReviewBuddy { created_at: at, emoji: "", id: base.Id<base.of.Buddy> { uuid: std.Uuid { hi: 1, lo: 5 } }, name: "Bee", retired_at: .Some(at), thread: who.clone() })] }))
+                "review thread" => {
+                    let review: ReviewConfig = ReviewConfig {}
+                    review.threads.insert("acme/garden#7", who.clone())
+                    w.boards[0].value.review = .Some(json.keep(review))
+                }
+                "asked" => w.asked = [json.keep(Asked { at, board: w.boards[0].value.id, card: w.cards[0].value.id, seat: .Captain, thread: name.clone() })]
+                "mate's handoff" => {
+                    mission.handoff_digest = digest.clone()
+                    w.missions.insert(home.clone(), [json.keep(mission)])
+                }
+                _ => {
+                    mission.mate = .Some(who.clone())
+                    mission.phase = if kind.contains("finished") { .Done } else if kind.contains("cancelled") { .Cancelled } else { .Build }
+                    w.missions.insert(if kind == "mate without a board" { gone.clone() } else { home.clone() }, [json.keep(mission)])
+                }
+            }
+            let found: Vec<Option<Runtime>> = [one.1 for one in w.everybody()]
+            std.test.assert_eq(kind, found == [wants], true)
+        }
+    }
+}
+
+test "whoever has an app written down goes by that, whatever the id looks like, and only without one the id decides" {
+    let at = base.Moment { ms: 0 }
+    let uuid: str = "00000000-0000-4000-8000-0000000000D1"
+    let pane: json.Kept<RexPane> = json.keep(RexPane {
+        agent_id: base.TextId<base.of.Agent> { text: "cb_1" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
+        session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .None
+    })
+    let cases: Vec<(str, Option<Runtime>, bool, Option<Runtime>)> = [
+        (uuid.clone(), .Some(.Rex), false, .Some(.Rex)), ("rex:block:1", .Some(.T3), false, .Some(.T3)), ("block:1", .Some(.T3), false, .Some(.T3)), (uuid.clone(), .None, true, .Some(.Rex))
+        (uuid, .None, false, .Some(.T3)), ("rex:block:1", .None, false, .Some(.Rex)), ("block:1", .None, false, .None)
+    ]
+    for (text, runtime, has_pane, wants) in cases {
+        let w: Workspace = std.json.decode<Workspace>(FILE)?
+        let (id, rex): (base.TextId<base.of.Thread>, Option<json.Kept<RexPane>>) = (base.TextId<base.of.Thread> { text: text.clone() }, if has_pane { .Some(pane.clone()) } else { .None })
+        w.cards[0].value.agent = .Some(json.keep(Agent { rex: rex.clone(), runtime, started_at: at, status: .Completed, thread_id: id.clone() }))
+        w.boards[0].value.captain = .Some(json.keep(Coordinator { rex, runtime, started_at: at, thread_id: id.clone() }))
+        w.cards.truncate(1)
+        w.cards[0].value.past_thread_ids = []
+        let found: Vec<Option<Runtime>> = [one.1 for one in w.everybody().filter({ one => one.0 == id })]
+        std.test.assert_eq(text, found == [wants, wants], true)
+    }
+}
+
+test "who watches a pull request or waits for an answer is in the app of the agent or seat with that id" {
+    let at = base.Moment { ms: 0 }
+    let uuid: str = "00000000-0000-4000-8000-0000000000D1"
+    // The seats and the agent that are there, each with its id and the app that is written down, what else has the id, and the app that comes.
+    let cases: Vec<(str, Vec<(str, Option<Runtime>)>, bool, str, Option<Runtime>)> = [
+        ("by its own seat's app", [("$uuid", .Some(.T3))], false, uuid.clone(), .Some(.T3)), ("a pane's too", [("$uuid", .Some(.Rex))], false, uuid.clone(), .Some(.Rex))
+        ("by the seat's id when no app is written down", [("$uuid", .None)], false, uuid.clone(), .Some(.T3))
+        ("the same thread in other letters", [("mcp:${uuid.lower()}", .None)], false, uuid.clone(), .Some(.T3))
+        ("a past thread and a handoff aren't seats", [], true, uuid.clone(), .None)
+        ("two that agree", [("$uuid", .None), ("mcp:$uuid", .Some(.T3))], false, uuid.clone(), .Some(.T3))
+        ("two that don't", [("$uuid", .Some(.T3)), ("$uuid", .Some(.Rex))], false, uuid.clone(), .None)
+        ("one of them can't be told", [("$uuid", .Some(.T3)), ("block:$uuid", .None)], false, uuid.clone(), .None)
+        ("nobody has it", [("mcp:00000000-0000-4000-8000-0000000000D2", .Some(.T3))], false, uuid.clone(), .None), ("nobody has it, and it is a pane's", [], false, "rex:$uuid", .Some(.Rex))
+    ]
+    for (what, seats, was, who, wants) in cases {
+        for kind in ["watch", "asked"] {
+            let w: Workspace = std.json.decode<Workspace>(FILE)?
+            let name: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: who.clone() }
+            w.boards[0].value.captain = .None
+            w.boards[0].value.minion = .None
+            w.boards[0].value.review = .None
+            w.missions = Map.new()
+            w.cards.truncate(1)
+            w.cards[0].value.agent = .None
+            w.cards[0].value.past_thread_ids = if was { [name.clone()] } else { [] }
+            w.boards[0].value.handoff_digest = if was { .Some(json.keep(HandoffDigest { path_or_canvas: "/tmp/h.md", session_id: name.clone(), written_at: at })) } else { .None }
+            w.boards[0].value.watched_prs = if kind == "watch" { [json.keep(PrWatch { number: 7, since: at, thread_id: name.clone(), url: "https://example.com/7" })] } else { [] }
+            w.asked = if kind == "asked" { [json.keep(Asked { at, board: w.boards[0].value.id, card: w.cards[0].value.id, seat: .Captain, thread: name.clone() })] } else { [] }
+            // The first is a captain, the second a card's agent.
+            for i in 0..seats.len() {
+                let id: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: seats[i].0.clone() }
+                if i == 0 { w.boards[0].value.captain = .Some(json.keep(Coordinator { runtime: seats[i].1, started_at: at, thread_id: id })) }
+                else { w.cards[0].value.agent = .Some(json.keep(Agent { runtime: seats[i].1, started_at: at, status: .Completed, thread_id: id })) }
+            }
+            let all = w.everybody()
+            std.test.assert_eq("$what: $kind", all[all.len() - 1].1 == wants, true)
+        }
+    }
+}
+
+test "rows from before review boards, sync troubles and addresses still read" {
+    let row = std.json.decode<BoardRow>("{\"id\":\"00000000-0000-4000-8000-0000000000B1\",\"name\":\"Garden\",\"symbol\":\"leaf\"}")?
+    assert row.name == "Garden" && row.review is .None && row.trouble is .None
+    assert std.json.decode<Named>("{\"id\":\"p\",\"name\":\"Rain\"}")?.url is .None
+}
+
+test "a boards file from before reviews reads, and what a review board keeps comes back as it was" {
+    let plain = std.json.decode<ReviewConfig>("{\"queries\":[],\"pinned\":[]}")?
+    assert plain == ReviewConfig {} && plain.buddies.is_empty() && plain.active_buddy is .None
+    let at = base.Moment { ms: 1_775_131_200_000 }
+    let bee = base.Id<base.of.Buddy> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0005 } }
+    let talk: Coordinator = Coordinator { started_at: at, thread_id: base.TextId<base.of.Thread> { text: "t1" } }
+    let config = ReviewConfig {
+        active_buddy: .Some(bee), buddies: [json.keep(ReviewBuddy { created_at: at, emoji: "🦉", id: bee, name: "Owl", prs: ["o/r#1", "o/r#2"], thread: json.keep(talk.clone()) })]
+        collapsed_repos: ["o/r"], repo_order: ["z/last", "o/r"], selected: .Some(json.keep(ReviewPr { number: 1, repo: "a/b" }))
+    }
+    let _ = config.viewed.insert("a/b#1", ["README.md"])
+    let _ = config.seen.insert("a/b#1", at)
+    let _ = config.threads.insert("a/b#1", json.keep(talk))
+    assert std.json.decode<ReviewConfig>(std.json.encode(config))? == config
+    let board = Board { created_at: at, id: base.Id<base.of.Board> { uuid: std.Uuid { hi: 0x4000, lo: 1 } }, name: "Reviews", sort_order: json.Order {} }
+    assert !std.json.encode(board).contains("\"review\"") && std.json.decode<Board>(std.json.encode(board))?.review is .None
+    board.review = .Some(json.keep(config.clone()))
+    assert std.json.decode<Board>(std.json.encode(board))?.review == .Some(json.keep(config))
+}

@@ -1,0 +1,29 @@
+/// Web pages in the slots of a window, such as a canvas: HTML an agent wrote, shown by WebKit (native/page.m). A page can't load
+/// anything, leave or open a window, and what it says is only ever text for the app to judge.
+namespace shell
+
+priv struct PageSaid { host: u64, slot: u32, it: kit.WebEvent }
+
+/// `text` has what kind of element it is, where, and its words, on a line each.
+priv fn picked(text: str) -> kit.WebEvent {
+    let parts = text.split("\n")
+    if parts.len() == 3 { .Picked(kit.WebPart { tag: parts[0].clone(), at: parts[1].clone(), words: parts[2].clone() }) } else { .Refused { what: "a part of a page" } }
+}
+
+/// The oldest thing a page did that nobody has heard of yet.
+priv fn next_page_event() -> Option<PageSaid> needs { Native } {
+    let head: [u64; 4] = [0; 4]
+    if Native.page_next(mut head) == 0 { return .None }
+    let bytes: Vec<u8> = std.Vec.filled<u8>(head[3], 0)
+    Native.page_take(mut bytes)
+    let text = std.text.from_utf8(bytes) ?? ""
+    let it: kit.WebEvent = match head[0] {
+        1 => .Loaded { height: (std.num.parse_f64(text) ?? 0.0).to_f32() }
+        2 => .Failed { why: text }
+        3 => .Said { text }
+        4 => .Link { url: text }
+        5 => .Refused { what: text }
+        _ => picked(text)
+    }
+    .Some(PageSaid { host: head[1], slot: head[2].to_u32(), it: move it })
+}

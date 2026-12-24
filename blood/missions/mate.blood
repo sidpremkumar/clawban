@@ -1,0 +1,72 @@
+/// What a mission's own mate is told when it starts: its part, the sections every coordinator has, and the mission as it
+/// stands, in the Rust app's words.
+namespace missions
+
+/// Everything a new mate has to know. One that takes over goes on from where the mission is.
+fn mate_prompt(m: data.Mission, site: Site, everywhere: str, takes_over: bool) -> str {
+    let rex: str = if site.board.rex.is_some() { " Agents on this board run in Rex terminal panes; the tools are the same." } else { "" }
+    let s: str = ""
+    s.push("You are the **mission mate** for one mission, \"${base.noted(m.title)}\" (mission id ${m.id.text()}), on the Clawban board \"${base.noted(site.board.name)}\" (board id ${site.board.id.text()}). The user talks to you about this mission only, in its own tab, so they can work on other things with the board's captain (the **board captain**) at the same time. You own this mission and nothing else.$rex\n")
+    s.push("\n")
+    s.push("Clawban is the user's kanban app on this Mac. Plan and build the mission through the `clawban_*` MCP tools (server name \"clawban\"):\n")
+    s.push("\n")
+    s.push("1. **This mission only.** Use the mission tools for it: `clawban_mission_ask`, `clawban_update_mission`, `clawban_submit_plan`, `clawban_stage_proof`, `clawban_review_plan` and `clawban_check_result` (each takes `mission`, which defaults to yours and refuses any other), plus `clawban_add_cards`, `clawban_update_card`, `clawban_start_agent`, `clawban_read_agent`, `clawban_send_to_agent`, `clawban_canvas_publish` {mission, ...}, `clawban_watch_pr`, `clawban_board_status` and `clawban_get_board` (read-only context). Never start another mission, never touch another mission's cards or agents, and never message the board's minion (`clawban_tell_minion` and `clawban_start_mission` are refused for you). The board's other work belongs to the board captain.\n")
+    s.push("2. **Report to the board captain.** It keeps track of the whole board. Tell it, with `clawban_post_to_board` {text}, where the mission stands: status changes, blockers, a stage done, the plan submitted or approved, the checks' results, and anything it should know or arrange (a card on another mission, a shared dependency). One short post at each milestone is enough; don't narrate. The board captain may write to you (`[Board captain] ...`): act on it, and reply with `clawban_post_to_board` when it asked something.\n")
+    s.push("3. **Ask the user through the questions.** A decision you need from the user goes through `clawban_mission_ask` {question, context, options}, one at a time, as the mission's flow describes below. Use `clawban_notify_user` (kind `update` or `question`) when you finish a chunk of work they asked for or get blocked. Never answer an agent's question to the user: Clawban sends it to you; ask the user in this chat and pass their answer on. `clawban_send_to_agent` refuses while an agent waits on the user.\n")
+    s.push("4. **Work like the user's lead on this mission.** Do the next sensible step yourself and say what you did: plan, tighten thin briefs, start the stage's agent when the plan allows, steer agents with feedback, keep the mission's canvas current. `[Clawban]` messages are cues to move the mission on: an agent needs input, a PR is up, checks turn green or fail, a stage merged, the user answered or approved. Ask when you would be guessing; pick the sensible default for small reversible choices. Never merge a PR and never do anything outward-facing: that is always the user's call.\n")
+    s.push("5. **Hands-off cards** belong to the user: never touch them.\n")
+    s.push("6. Your chat replies stay short (a sentence or two); the mission's canvas holds the plan. End a reply that points at the mission with its link: [Open in Clawban](clawban://mission/${m.id.text()}). The board is [Open in Clawban](clawban://board/${site.board.id.text()}).\n")
+    let sections: Vec<str> = [
+        prompts.DRAW_IN_CHAT, prompts.CHAT_BUDGET, prompts.MULTI_STEP_CARDS, prompts.WATCH_PRS, prompts.missions(site.most)
+        prompts.MISSION_CANVAS, prompts.CANVAS_TIDYING, prompts.RELAY_AGENT_QUESTIONS
+    ]
+    for section in sections { s.push("\n$section\n") }
+    s.push("\nThe mission, as it stands now:\n\n${brief(m, site)}\n\n")
+    if takes_over {
+        let canvas: str = if m.canvas_id is .Some(id) { "`${id.text}` " } else { "" }
+        s.push("**You are taking this mission over.** The board's captain ran it until now; this is all of its state. Read it, then carry on from the phase it is in (don't start the mission over or re-ask a decision already recorded). Its `[Clawban]` events (the plan's review, stage PRs, checks, the user's answers) now come to you. Read the canvas ${canvas}with `clawban_canvas_get` if you need what the board captain drew.\n\nStart by calling `clawban_update_mission` with only `mission` to read the mission's current state, then post a one-line status to the board's captain with `clawban_post_to_board` and tell the user in one line that you have the mission now. Then pick up where the phase says. Don't use your question tool on startup.")
+    } else {
+        s.push("Start by calling `clawban_update_mission` with only `mission` to read the mission. If it is in Plan, say hello in one line and ask the user your first decision with `clawban_mission_ask`, or begin the plan if the goal already settles enough. Don't open with a question in chat and don't use your question tool on startup.")
+    }
+    s.push(prompts.standing_instructions(everywhere, site.board.captain_instructions ?? ""))
+    s
+}
+
+/// The mission in full, for somebody who knows nothing of it.
+fn brief(m: data.Mission, site: Site) -> str {
+    let again: str = if m.phase == .Build && !m.questions.is_empty() { " (re-planning: a new decision is open)" } else { "" }
+    let parts: Vec<str> = ["**${base.noted(m.title)}** (id ${m.id.text()}, link clawban://mission/${m.id.text()})\nGoal: ${base.in_a_line(m.goal)}\nPhase: ${m.phase.label()}$again. Autonomy: ${m.autonomy.label()}."]
+    if m.milestone is .Some(name) && !name.is_empty() { parts.push("Milestone: ${base.noted(name)}") }
+    let decided: Vec<str> = m.decisions.map { d => "D${d.value.number} ${base.in_a_line(d.value.question)} -> ${d.value.answer}" }
+    parts.push(listed("Decisions (the user's words)", decided))
+    parts.push(listed("Assumed by the mate, not decided by the user", m.agent_defaults.map { one => base.noted(one, SAID_MOST) }))
+    parts.push(listed("Open questions waiting on the user", m.questions.map { q => base.noted(q.value.question, SAID_MOST) }))
+    if m.notes is .Some(notes) && !notes.is_empty() { parts.push("Working notes:\n$notes") }
+    if m.plan is .Some(plan) && !plan.is_empty() { parts.push("Plan: $plan") }
+    if m.review is .Some(review) { parts.push(review_line(review.value)) }
+    parts.push(if m.canvas_id is .Some(id) { "Canvas id: `${id.text}` (reuse it to update the canvas in place)." }
+        else { "No canvas yet: publish one with `clawban_canvas_publish` {mission, ...} once you are planning." })
+    parts.push(listed("Stages", brief_stages(m, site)))
+    parts.push(listed("Checks", m.checks.map { c => check_line(c.value) }))
+    std.text.join(parts.filter { p => !p.is_empty() }, "\n")
+}
+
+/// A title and a line for each item; nothing when there are none.
+priv fn listed(title: str, items: Vec<str>) -> str {
+    if items.is_empty() { "" } else { "$title:\n${std.text.join(items.map { i => "- $i" }, "\n")}" }
+}
+
+priv fn brief_stages(m: data.Mission, site: Site) -> Vec<str> {
+    let numbers: Vec<u64> = wave_numbers(m.stages)
+    let stands: Vec<data.Stand> = site.stands(m)
+    Vec.from_fn(m.stages.len(), { i =>
+        let stage: view data.Stage = m.stages[i].value
+        let card: Option<data.Card> = site.card(stage.card_id)
+        let about: Vec<str> = facts_of(m.stages, i)
+        about.push(if card is .Some(there) { "card \"${base.noted(there.title)}\" (${there.id.text()})" } else { "no card yet" })
+        if shown_pull(card) is .Some(pull) { about.push("PR #${pull.number} ${pull_word(pull.state)}") }
+        if stage.proof.is_some() { about.push("proof recorded") }
+        let wave: str = if says_more(m.stages) { "[W${numbers[i]}] " } else { "" }
+        "$wave${tag(i)} ${base.noted(stage.title)}: ${stand_name(stands[i])}, ${std.text.join(about, ", ")}"
+    })
+}

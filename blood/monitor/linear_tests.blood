@@ -1,0 +1,198 @@
+namespace monitor
+
+const ONE: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 1 } }
+const TWO: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 2 } }
+priv fn ms(at: i64) -> base.Moment { base.Moment { ms: at } }
+priv fn card(number: u64) -> base.Id<base.of.Card> { n<base.of.Card>(number) }
+priv fn next_ms(p: Passes) -> i64 { if p.next(ONE) is .Some(at) { at.ms } else { -1 } }
+/// After a pass from 0 to `end` that sent nothing.
+priv fn passed(end: i64) -> Passes {
+    let p: Passes = Passes {}
+    let _ = p.begin(ONE, ms(0))
+    p.sends(ONE, [], ms(end))
+    p
+}
+priv fn link() -> data.LinearLink { data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "p" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" } }
+priv fn busy(until: Option<base.Moment>) -> outside.Failed { outside.Failed { fault: .Busy { until }, why: "Linear is busy." } }
+
+test "a board syncs at once, then a minute after each pass, and soon after an edit" {
+    let p: Passes = Passes {}
+    assert next_ms(p) == 0 && p.begin(ONE, ms(0)) && next_ms(p) == -1
+    p.sends(ONE, [], ms(5))
+    assert next_ms(p) == 60_005 && !p.begin(ONE, ms(60_004)) && p.begin(ONE, ms(60_005))
+    // When edits were made after a pass that ended at 0, and when they go: together, and never later than without them.
+    let cases: Vec<(Vec<i64>, i64)> = [([1_000], 2_500), ([1_000, 2_000, 3_400], 4_900), ([59_800], 60_000)]
+    for (edits, wanted) in cases {
+        let e: Passes = passed(0)
+        for at in edits { e.edited(ONE, ms(at)) }
+        assert next_ms(e) == wanted && !e.begin(ONE, ms(wanted - 1)) && e.begin(ONE, ms(wanted))
+    }
+    // The other board has its own times.
+    p.edited(TWO, ms(60_006))
+    assert p.begin(TWO, ms(60_006)) && next_ms(p) == -1
+}
+
+test "an edit during a pass, or the user's word, means another one after it and never one beside it" {
+    for is_edit in [true, false] {
+        for sends in [true, false] {
+            let p: Passes = Passes {}
+            assert p.begin(ONE, ms(0))
+            if is_edit { p.edited(ONE, ms(100)) } else { p.at_once(ms(100)) }
+            assert !p.begin(ONE, ms(50_000))
+            if sends {
+                p.sends(ONE, [card(1), card(2)], ms(50_000))
+                p.sends(ONE, [card(2)], ms(50_100))
+                assert !p.begin(ONE, ms(50_100))
+            }
+            p.sends(ONE, [], ms(50_200))
+            assert next_ms(p) == 50_200 && p.begin(ONE, ms(50_200))
+            // It took the edit along.
+            p.sends(ONE, [], ms(50_300))
+            assert next_ms(p) == 110_300
+        }
+    }
+    let short: Passes = Passes {}
+    let _ = short.begin(ONE, ms(0)); short.edited(ONE, ms(100))
+    short.sends(ONE, [], ms(200)); assert next_ms(short) == 1_600
+}
+
+test "a pass is over with the last answer, or when none comes for ten minutes" {
+    let p: Passes = Passes {}
+    let _ = p.begin(ONE, ms(0))
+    p.sends(ONE, [card(1), card(2)], ms(10))
+    // The same list again is no answer.
+    for at in [100_000i64, 200_000] { p.sends(ONE, [card(2)], ms(at)) }
+    assert next_ms(p) == 760_000
+    // The user's word doesn't cut it short either.
+    p.at_once(ms(200_001))
+    let answered: Passes = p.clone()
+    answered.sends(ONE, [], ms(300_000))
+    assert next_ms(answered) == 300_000 && !p.begin(ONE, ms(699_999)) && p.begin(ONE, ms(700_000))
+    // A list that comes when no pass is under way starts none and ends none.
+    answered.sends(ONE, [card(3)], ms(300_001))
+    assert next_ms(answered) == 300_000
+}
+
+test "a pass that fails is over, says why, and the next one runs when Linear lets it" {
+    let refused: outside.Failed = outside.Failed { fault: .Refused, why: "Linear said no.", quoted: "Not today." }
+    for (why, told, next, at_once) in [
+        (refused, "Linear said no. Not today.", 60_010i64, 20i64), (busy(.Some(ms(300_000))), "Linear is busy.", 300_000, 20), (busy(.Some(ms(5))), "Linear is busy.", 60_010, 20), (busy(.None), "Linear is busy.", 60_010, 20)
+    ] {
+        let p: Passes = Passes {}
+        let _ = p.begin(ONE, ms(0))
+        assert p.failed(ONE, link(), why, ms(10)) == .Synced { board: ONE, team: link().team_id, project: link().project_id, trouble: .Some(told.clone()) } && next_ms(p) == next
+        // Linear means all boards by it, and edits too; only the user goes before it.
+        if next > 60_010 { p.edited(ONE, ms(15)); assert next_ms(p) == next && p.next(TWO) == .Some(ms(next)) }
+        p.at_once(ms(20))
+        assert next_ms(p) == at_once && p.begin(ONE, ms(at_once))
+    }
+}
+
+test "a board that isn't linked any more is forgotten, but not in the middle of a pass" {
+    let p: Passes = passed(10)
+    for (linked, next) in [(ONE, 60_010i64), (TWO, 0)] { p.keep([linked]); assert next_ms(p) == next }
+    assert p.begin(ONE, ms(20))
+    p.keep([])
+    assert !p.begin(ONE, ms(30))
+}
+
+/// The first two boards, linked, and a third that isn't. The card is on the first, changed at `edited` unless that is 0.
+priv fn two_boards(edited: i64) -> data.Workspace {
+    let w: data.Workspace = linked("p", false)
+    for number in [2u64, 3] {
+        let other: json.Kept<data.Board> = w.boards[0].clone()
+        other.value.id = n<base.of.Board>(number)
+        if number == 3 { other.value.linear = .None }
+        w.boards.push(other)
+    }
+    w.cards = [boards([an_agent("t", .Completed)]).cards[0].clone()]
+    w.cards[0].value.dirty = edited > 0
+    w.cards[0].value.updated_at = ms(edited)
+    w
+}
+/// A whole round in which each board that may is read, and nothing has to be sent.
+priv fn round(mut p: Passes, w: data.Workspace, now: i64) -> (u64, i64) {
+    let read: u64 = 0
+    for board in p.due(w, ms(now)).0 { if p.begin(board, ms(now)) { read += 1; p.sends(board, [], ms(now)) } }
+    (read, if p.due(w, ms(now)).1 is .Some(at) { at.ms } else { -1 })
+}
+
+test "all linked boards are asked for together, and a changed card brings only its own board forward, once" {
+    let p: Passes = Passes {}
+    assert round(mut p, boards([]), 0) == (0, -1) && round(mut p, two_boards(0), 0) == (2, 60_000)
+    // Seen at 10 s, and again a second later with another change.
+    assert round(mut p, two_boards(9_000), 10_000) == (0, 11_500) && round(mut p, two_boards(10_500), 11_000) == (0, 12_500)
+    // Linear didn't take it, so the card stays changed: it waits for the next regular pass.
+    assert round(mut p, two_boards(10_500), 12_500) == (1, 60_000) && round(mut p, two_boards(10_500), 20_000) == (0, 60_000)
+    // Then it is deleted.
+    let gone: data.Workspace = two_boards(10_500)
+    gone.cards[0].value.pending_archive = true
+    assert round(mut p, gone, 20_000) == (0, 21_500)
+}
+
+test "a clock that is set back by a day moves everything back with it" {
+    // What was going on just before, and how long it still lasts after it.
+    for (what, left) in [("a pass that ended", 60_000i64), ("an edit", 1_500), ("a pause", 300_000), ("an open change", 660_000)] {
+        for back in [3_600_000i64, 86_400_000] {
+            let (p, start): (Passes, base.Moment) = (Passes {}, ms(100_000_000))
+            assert p.begin(ONE, start)
+            match what {
+                "a pause" => { let _ = p.failed(ONE, link(), busy(.Some(start.plus(base.Span { ms: 300_000 }))), start) }
+                "an open change" => p.sends(ONE, [card(1)], start)
+                _ => p.sends(ONE, [], start)
+            }
+            if what == "an edit" { p.edited(ONE, start) }
+            let now: base.Moment = start.minus(base.Span { ms: back })
+            let _ = p.due(linked("p", false), now)
+            assert next_ms(p) == now.ms + left
+        }
+    }
+}
+
+test "a pause or a missing sign-in stops the boards that are left, and only the user or the settings end the second" {
+    for (why, then) in [(busy(.Some(ms(300_000))), 300_000i64), (outside.Failed { fault: .NotReady, why: "Linear isn't connected." }, -1)] {
+        let p: Passes = Passes {}
+        let (all, _): (Vec<base.Id<base.of.Board>>, Option<base.Moment>) = p.due(two_boards(0), ms(0))
+        assert all == [ONE, TWO] && p.begin(ONE, ms(0))
+        let _ = p.failed(ONE, link(), why, ms(10))
+        assert !p.begin(TWO, ms(10)) && round(mut p, two_boards(5), 20) == (0, then)
+        if then < 0 { assert round(mut p, two_boards(100_000), 100_000) == (0, -1) }
+        p.at_once(ms(100_000))
+        assert round(mut p, two_boards(100_000), 100_000).0 == 2
+    }
+}
+
+/// The board, linked to the team `t` and to `project`, with a mission in Build that knows the milestone `ms` of `p`.
+priv fn linked(project: str, syncs: bool) -> data.Workspace {
+    let w: data.Workspace = boards([])
+    w.boards[0].value.linear = .Some(json.keep(if project.is_empty() { data.LinearLink { project_id: .None, ..link() } } else { link() }))
+    let to: data.MissionLinear = data.MissionLinear {
+        milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms" }, project_id: base.TextId<base.of.LinearProject> { text: "p" }, pushed_goal: "Old goal", pushed_name: "Rain"
+    }
+    w.missions.insert(ONE.text(), [json.keep(data.Mission { goal: "Old goal", id: n<base.of.Mission>(5), linear: .Some(json.keep(to)), phase: .Build, sync_to_linear: syncs, title: "Rain" })])
+    w
+}
+
+test "a board is read whole or not at all" {
+    let gone: outside.Failed = outside.Failed { fault: .Unreachable, why: "Linear can't be reached." }
+    // The project, what fails, and how often Linear is asked.
+    for (project, fails, asks) in [("p", "", 2u64), ("", "", 2), ("p", "linear.names", 1), ("p", "linear.issues", 2)] {
+        let known: outside.Known = outside.Known { names: [(.LinearStates { team: "t" }, [data.Named { id: "s", name: "Todo" }])] }
+        if !fails.is_empty() { known.fails.push((fails.clone(), gone.clone())) }
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(known)
+        defer Shared.release_mutex<outside.Known>(move state)
+        provide { outside.FakeLinear(state), std.sys.Clock.Test } {
+            let got: Result<Option<data.Noticed>, outside.Failed> = try read_linear(linked(project, true), ONE, .Some([data.Named { id: "ms", name: "Rain" }]))
+            assert Shared.with_mutex(state) { mut k => k.asked.len() } == asks
+            match got {
+                .Ok(.Some(.Issues { board, team: of, project: in_it, states, milestones, read_at, .. })) => {
+                    assert fails.is_empty() && board == ONE && of.text == "t" && (if in_it is .Some(p) { p.text == project } else { project.is_empty() })
+                    assert states.len() == 1 && milestones.is_some() && read_at == base.Moment.at(std.sys.Clock.wall())
+                }
+                .Ok(_) => { assert false }
+                .Err(why) => { assert !fails.is_empty() && why == gone }
+            }
+            assert read_linear(boards([]), ONE, .None)? is .None
+        }
+    }
+}

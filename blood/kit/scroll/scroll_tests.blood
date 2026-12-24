@@ -1,0 +1,444 @@
+namespace kit
+
+@derive(Copy, Eq)
+priv enum M { S { what: ScrollIn }, Pressed { row: u64 }, Aside { what: ScrollIn } }
+
+/// A list of buttons, some taller than guessed, inside one that goes across.
+priv struct Lists { down: Scroll, aside: Scroll, tall: f32, pressed: u64, timers: Vec<M>, look: ScrollLook = ScrollLook {}, clicks: Vec<str> = [], bars: Bars = .WhenScrolling }
+
+priv const HIGH: f32 = 400.0
+
+priv fn lists(rows: u64) -> Lists {
+    Lists { down: Scroll.new(Vec.filled(rows, 40.0f32)), aside: Scroll.new(Vec.filled(5, 300.0f32), .Across), tall: 40.0, pressed: 0, timers: [] }
+}
+
+priv fn view(a: Lists, mut v: ui.View<M>) {
+    let t = Theme.new(.Dark)
+    t.bars = a.bars
+    scroll(mut v, "aside", "Columns", a.aside, a.look, t, { what => .Aside { what } }) { mut v, i =>
+        v.col_ix(i, ui.Box { w: pt(300.0), h: .Fill }) { mut v =>
+            if i == 0 {
+                scroll(mut v, "down", "Rows", a.down, ScrollLook { takes_keys: true, inside: true }, t, { what => .S { what } }) { mut v, row =>
+                    v.col_ix(row, ui.Box { h: pt(if row == 2 { a.tall } else { 40.0 }) }) { mut v => v.button("go", "Row $row", .Pressed { row }) }
+                }
+            }
+        }
+    }
+}
+
+priv fn update(mut a: Lists, move m: M, mut cmds: ui.Cmds<M>) {
+    match m {
+        .S { what } => if what is .Past { .. } { a.aside.on(what, mut cmds, { what => .Aside { what } }) } else { a.down.on(what, mut cmds, { what => .S { what } }) }
+        .Aside { what: .Press { up, .. } } => a.clicks.push(if up { "up" } else { "down" })
+        .Aside { what: .PressRow { .. } } => a.clicks.push("row")
+        .Aside { what } => a.aside.on(what, mut cmds, { what => .Aside { what } })
+        .Pressed { row } => a.pressed = row
+    }
+}
+
+priv fn across_id() -> ui.Id { ui.key("aside") }
+priv fn down_id() -> ui.Id { across_id().child("rows").child("strip").index(0).child("down") }
+
+priv fn settle(mut a: Lists, mut w: ui.Scene<M>) {
+    let shell = ui.FakeShell {}
+    w.invalidate()
+    for _ in 0..8 {
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, view)
+        let one = a.aside.measured(w, across_id())
+        let two = a.down.measured(w, down_id())
+        if !one && !two { return }
+        w.invalidate()
+    }
+    assert false
+}
+
+/// The timers among some effects, taken out.
+priv fn timers(mut cmds: ui.Cmds<M>) -> (Vec<M>, ui.Cmds<M>) {
+    let due: Vec<M> = []
+    let rest = ui.Cmds.new<M>()
+    while cmds.pop() is .Some(effect) {
+        match move effect {
+            .After { msg, .. } => due.push(msg)
+            other => rest.push(move other)
+        }
+    }
+    (move due, move rest)
+}
+
+/// One input, and the timers it set put aside.
+priv fn input(mut a: Lists, mut w: ui.Scene<M>, ev: ui.Input) {
+    w.input_with(mut a, ev, view, { a, move m, move cmds =>
+        update(mut a, m, mut cmds)
+        let (due, rest) = timers(mut cmds)
+        for m in due { a.timers.push(m) }
+        rest
+    })
+    settle(mut a, mut w)
+}
+
+priv fn opened(rows: u64) -> (Lists, ui.Scene<M>) {
+    let a = lists(rows)
+    let w = ui.Scene.open<M>(4096, 600.0, HIGH)
+    w.prefer(.Instant)
+    settle(mut a, mut w)
+    (move a, move w)
+}
+
+priv fn row_y(w: ui.Scene<M>, row: u64) -> f32 { if w.rect_of(down_id().child("rows").child("strip").index(row)) is .Some(r) { r.y } else { -9999.0 } }
+
+priv fn turn(mut s: Scroll, whats: [ScrollIn]) {
+    let cmds = ui.Cmds.new<M>()
+    for what in whats { s.on(what, mut cmds, { what => .S { what } }) }
+}
+
+/// A list the layout has seen: 100 rows of 40 in a view of 400.
+priv fn hundred() -> Scroll {
+    let (a, _) = opened(100)
+    a.down
+}
+
+test "keys go to the ends and by pages, and stop there" {
+    let s = hundred()
+    assert s.view() == HIGH && s.most() == 3600.0
+    let steps: [(ScrollIn, f32); 7] = [(.PageDown, 360.0), (.PageDown, 720.0), (.PageUp, 360.0), (.Home, 0.0), (.PageUp, 0.0), (.End, 3600.0), (.PageDown, 3600.0)]
+    for step in steps {
+        turn(mut s, [step.0])
+        assert s.offset() == step.1
+        assert s.pull() == 0.0
+    }
+}
+
+test "the bar's thumb is dragged, and its track goes by pages" {
+    let s = hundred()
+    let (from, long) = s.thumb(400.0)
+    assert from == 0.0 && long == 40.0
+    turn(mut s, [.Grab { at: 10.0, track: 400.0 }, .Drag { at: 190.0, track: 400.0 }])
+    assert s.offset() == 1800.0
+    turn(mut s, [.Drag { at: 900.0, track: 400.0 }])
+    assert s.at_end() && s.pull() == 0.0
+    turn(mut s, [.Drop, .Drag { at: 0.0, track: 400.0 }])
+    assert s.at_end()
+    turn(mut s, [.Grab { at: 5.0, track: 400.0 }])
+    assert s.offset() == 3240.0
+    let long_list = Scroll.new(Vec.filled(100_000, 40.0f32))
+    assert long_list.thumb(400.0).1 == THUMB_LEAST
+}
+
+test "a pull past an end stretches, eases back with the fingers, and lets go when they stop" {
+    let s = hundred()
+    let t: u64 = 1_000_000_000
+    for i in 0..5 { turn(mut s, [.Wheel { by: -20.0, t_ns: t + i * 8_000_000 }]) }
+    assert s.offset() == 0.0 && s.pull() < -30.0 && s.pull() > -100.0
+    turn(mut s, [.Wheel { by: 60.0, t_ns: t + 48_000_000 }])
+    assert s.offset() == 0.0 && s.pull() < 0.0
+    turn(mut s, [.Wheel { by: 60.0, t_ns: t + 56_000_000 }])
+    assert s.offset() == 20.0 && s.pull() == 0.0
+    turn(mut s, [.Wheel { by: -80.0, t_ns: t + 64_000_000 }])
+    assert s.pull() < 0.0
+    turn(mut s, [.Rest { moves: s.moves - 1 }])
+    assert s.pull() < 0.0
+    turn(mut s, [.Rest { moves: s.moves }])
+    assert s.pull() == 0.0
+}
+
+test "after a hard pull past an end, the way back is short" {
+    let s = hundred()
+    let t: u64 = 1_000_000_000
+    for i in 0..50 { turn(mut s, [.Wheel { by: -200.0, t_ns: t + i * 8_000_000 }]) }
+    assert s.offset() == 0.0 && s.pull() < -70.0
+    for i in 50..53 { turn(mut s, [.Wheel { by: 200.0, t_ns: t + i * 8_000_000 }]) }
+    assert s.offset() == 150.0 && s.pull() == 0.0
+}
+
+test "momentum that runs into an end bounces once" {
+    let s = hundred()
+    s.to(100.0)
+    let t: u64 = 1_000_000_000
+    let by: f32 = -40.0
+    let pulls: u64 = 0
+    let deepest: f32 = 0.0
+    for i in 0..60 {
+        let was = s.pull()
+        turn(mut s, [.Wheel { by, t_ns: t + i * 8_000_000 }])
+        if was == 0.0 && s.pull() < 0.0 { pulls += 1 }
+        deepest = std.num.min(deepest, s.pull())
+        by *= 0.93
+    }
+    assert pulls == 1 && deepest < -20.0 && s.pull() == 0.0 && s.offset() == 0.0
+    // A new gesture pulls again.
+    turn(mut s, [.Wheel { by: -20.0, t_ns: t + 2_000_000_000 }])
+    assert s.pull() < 0.0
+}
+
+test "a bar shows as the Mac's setting says" {
+    let s = hundred()
+    assert !s.bar_shows(.WhenScrolling) && s.bar_shows(.Always)
+    turn(mut s, [.Wheel { by: 10.0, t_ns: 1 }])
+    assert s.bar_shows(.WhenScrolling)
+    turn(mut s, [.Over { on: true }, .Fade { moves: s.moves + 1 }])
+    assert s.bar_shows(.WhenScrolling)
+    turn(mut s, [.Over { on: false }, .Fade { moves: s.moves }])
+    turn(mut s, [.Fade { moves: s.moves }])
+    assert !s.bar_shows(.WhenScrolling)
+    let short = Scroll.new([10.0, 10.0])
+    assert !short.bar_shows(.Always) && !short.can_move()
+}
+
+test "every list follows the theme's bars, down and across, inside another or not" {
+    let (a, w) = opened(100)
+    for (bars, shows) in [(Bars.WhenScrolling, false), (.Always, true), (.WhenScrolling, false)] {
+        a.bars = bars
+        settle(mut a, mut w)
+        for list in [across_id(), down_id()] { assert w.rect_of(list.child("bar").child("track")).is_some() == shows }
+    }
+}
+
+test "one timer of each kind waits, however many events there are" {
+    let (a, w) = opened(100)
+    for _ in 0..50 { input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: -9.0, precise: true }) }
+    assert a.timers.len() == 2
+}
+
+test "what is read stays still when rows above it change" {
+    let (a, w) = opened(200)
+    turn(mut a.down, [.End, .PageUp])
+    settle(mut a, mut w)
+    let row = a.down.shown().anchor + 2
+    let y = row_y(w, row)
+    a.down.prepend(77.0)
+    assert a.down.len() == 201
+    settle(mut a, mut w)
+    assert row_y(w, row + 1) == y
+    // A row that turns out taller than guessed, above the view.
+    a.tall = 300.0
+    a.down.to(130.0)
+    settle(mut a, mut w)
+    assert a.down.total() == 201.0 * 40.0 + 260.0
+    let same = a.down.shown().anchor
+    let at = row_y(w, same)
+    a.tall = 100.0
+    settle(mut a, mut w)
+    assert row_y(w, same) == at || same == 2
+}
+
+test "End shows the last row though the rows are taller than guessed, and stays there until moved" {
+    let (a, w) = opened(200)
+    a.down = Scroll.new(Vec.filled(200, 10.0f32))
+    settle(mut a, mut w)
+    turn(mut a.down, [.End])
+    settle(mut a, mut w)
+    assert row_y(w, 199) == HIGH - 40.0
+    a.down.push(10.0)
+    settle(mut a, mut w)
+    assert row_y(w, 200) == HIGH - 40.0
+    turn(mut a.down, [.LineUp])
+    a.down.push(10.0)
+    settle(mut a, mut w)
+    assert row_y(w, 200) == HIGH
+}
+
+test "a list takes more rows than it had room for, and fewer" {
+    let s = Scroll.new(Vec.filled(3, 40.0f32))
+    for _ in 0..200 { s.push(40.0) }
+    for _ in 0..200 { s.prepend(40.0) }
+    assert s.len() == 403 && s.total() == 403.0 * 40.0
+    s.to(4000.0)
+    s.refill(Vec.filled(402, 40.0f32), s.shown().anchor - 1)
+    assert s.offset() == 3960.0
+    s.refill([], 0)
+    assert s.len() == 0 && s.offset() == 0.0 && !s.can_move()
+}
+
+test "the wheel goes to the list under it that can use it, down or across" {
+    let (a, w) = opened(100)
+    assert a.aside.view() == 600.0 && a.aside.total() == 1500.0
+    input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: 30.0, dx: 4.0 })
+    assert a.down.offset() == 30.0 && a.aside.offset() == 0.0
+    input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: 3.0, dx: 40.0 })
+    assert a.down.offset() == 30.0 && a.aside.offset() == 40.0
+    let .Some(r) = w.rect_of(across_id().child("rows").child("strip").index(1)) else { assert false; return }
+    assert r.x == 260.0
+    let few = opened(3)
+    input(mut few.0, mut few.1, .Wheel { x: 50.0, y: 50.0, dy: 30.0 })
+    assert few.0.down.offset() == 0.0 && few.0.down.pull() == 0.0
+}
+
+@derive(Copy, Eq)
+priv enum Heard { List { what: ScrollIn }, Inner { what: ScrollIn }, Row, Field }
+
+/// Rows that listen for something of their own, one kind after the other, in a list that is longer than its view.
+priv struct Kinds { list: Scroll, long: Scroll, short: Scroll, rows: u64 = 0 }
+
+priv const KINDS: [str; 7] = ["plain", "listens", "takes", "field", "form", "long list", "short list"]
+
+priv fn draw_kinds(a: Kinds, mut v: ui.View<Heard>) {
+    let t = Theme.new(.Dark)
+    scroll(mut v, "list", "Kinds", a.list, ScrollLook {}, t, { what => .List { what } }) { mut v, i =>
+        v.stack_ix(i, ui.Box { h: pt(80.0) }) { mut v =>
+            match if i < KINDS.len() { KINDS[i] } else { "plain" } {
+                "listens" | "takes" => {
+                    v.button_box("press", KINDS[i], .Fill, .Fill, v.style(unseen()), .Row)
+                    let takes = i == 2
+                    v.on_input { move e => if e.kind is .Down { button: .Right, .. } { .Send(.Row) } else if takes && e.kind is .Wheel { .. } { .Take } else { .Pass } }
+                }
+                "field" => field(mut v, "text", "Name", ui.TextField {}, FieldLook { all_keys: true }, t, { move _what => .Field })
+                "form" => form(mut v, "text", "Your answer", ui.TextField {}, FormLook {}, t, { move _what => .Field })
+                "long list" => scroll(mut v, "inner", "Long", a.long, ScrollLook {}, t, { what => .Inner { what } }) { mut v, at => v.stack_ix(at, ui.Box { h: pt(40.0) }) { mut _v => () } }
+                "short list" => scroll(mut v, "inner", "Short", a.short, ScrollLook {}, t, { what => .Inner { what } }) { mut v, at => v.stack_ix(at, ui.Box { h: pt(40.0) }) { mut _v => () } }
+                _ => ()
+            }
+        }
+    }
+}
+
+priv fn Kinds.settle(mut a: Kinds, mut w: ui.Scene<Heard>) {
+    let (shell, list) = (ui.FakeShell {}, ui.key("list"))
+    for _ in 0..8 {
+        w.invalidate()
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_kinds)
+        let row = list.child("rows").child("strip")
+        let moved = a.list.measured(w, list)
+        if a.long.measured(w, row.index(5).child("inner")) { moved = true }
+        if a.short.measured(w, row.index(6).child("inner")) { moved = true }
+        if !moved { return }
+    }
+}
+
+test "the wheel over a row is for the list, unless the row takes it, whatever else the row listens for" {
+    for i in 0..KINDS.len() {
+        let a = Kinds { list: Scroll.new(Vec.filled(20, 80.0f32)), long: Scroll.new(Vec.filled(10, 40.0f32)), short: Scroll.new(Vec.filled(1, 40.0f32)) }
+        let w = ui.Scene.open<Heard>(4096, 400.0, 600.0)
+        w.prefer(.Instant)
+        a.settle(mut w)
+        let q = w.rect_of(ui.key("list").child("rows").child("strip").index(i)) ?? ui.Rect.zero()
+        assert q.h == 80.0
+        // Straight onto the field, where there is one.
+        let y = if KINDS[i] == "form" { q.y + 15.0 } else { q.y + 20.0 }
+        w.input_with(mut a, .Wheel { x: q.x + 40.0, y, dy: 30.0 }, draw_kinds, { mut a, move m, move cmds =>
+            match m {
+                .List { what } => a.list.on(what, mut cmds, { what => .List { what } })
+                .Inner { what } => a.long.on(what, mut cmds, { what => .Inner { what } })
+                .Row | .Field => a.rows += 1
+            }
+            cmds
+        })
+        let want: (f32, f32, u64) = match KINDS[i] { "takes" => (0.0, 0.0, 0), "long list" => (0.0, 30.0, 0), _ => (30.0, 0.0, 0) }
+        std.test.assert_eq("over ${KINDS[i]}", (a.list.offset(), a.long.offset(), a.rows), want)
+    }
+}
+
+test "Tab goes through a long list and brings each row into view" {
+    let (a, w) = opened(2000)
+    // The two lists are stops of their own, and their keys scroll them.
+    input(mut a, mut w, .Key { key: .Tab })
+    input(mut a, mut w, .Key { key: .Right })
+    assert a.aside.offset() == 40.0
+    input(mut a, mut w, .Key { key: .Home })
+    input(mut a, mut w, .Key { key: .Tab })
+    input(mut a, mut w, .Key { key: .Down })
+    input(mut a, mut w, .Key { key: .Up })
+    for i in 0..60 {
+        input(mut a, mut w, .Key { key: .Tab })
+        input(mut a, mut w, .Key { key: .Space })
+        assert a.pressed == i
+    }
+    let .Some(r) = w.rect_of(w.focused()) else { assert false; return }
+    assert r.y >= 0.0 && r.y + r.h <= HIGH
+    for _ in 0..20 { input(mut a, mut w, .Key { key: .Tab, mods: ui.Mods { shift: true } }) }
+    input(mut a, mut w, .Key { key: .Space })
+    assert a.pressed == 39
+}
+
+test "Page Down, End and the bar work from the window" {
+    let (a, w) = opened(100)
+    input(mut a, mut w, .Key { key: .PageDown })
+    assert a.down.offset() == 360.0
+    input(mut a, mut w, .Key { key: .End })
+    assert a.down.at_end()
+    // The bar shows after that; its thumb is at the foot of the track.
+    input(mut a, mut w, .Move { x: 100.0, y: 390.0 })
+    input(mut a, mut w, .Move { x: 295.0, y: 390.0 })
+    input(mut a, mut w, .Down { x: 295.0, y: 390.0 })
+    input(mut a, mut w, .Move { x: 295.0, y: 30.0 })
+    input(mut a, mut w, .Up { x: 295.0, y: 30.0 })
+    assert a.down.offset() == 0.0
+}
+
+test "whoever is at the end follows new rows, until they move away" {
+    let ways: [(Vec<ScrollIn>, bool); 7] = [
+        ([.End], true)
+        ([.End, .Wheel { by: 20.0, t_ns: 1_000_000_000 }], true)
+        ([.End, .PageDown], true)
+        ([.Wheel { by: 9000.0, t_ns: 1_000_000_000, precise: false }], true)
+        ([.Grab { at: 5.0, track: 400.0 }, .Drag { at: 400.0, track: 400.0 }], true)
+        ([.End, .Wheel { by: -20.0, t_ns: 1_000_000_000, precise: false }], false)
+        ([.End, .PageUp], false)
+    ]
+    for (whats, follows) in ways {
+        let (a, w) = opened(100)
+        turn(mut a.down, whats)
+        settle(mut a, mut w)
+        let was = a.down.offset()
+        a.down.push(40.0)
+        settle(mut a, mut w)
+        assert a.down.at_end() == follows && a.down.offset() == (if follows { was + 40.0 } else { was })
+    }
+}
+
+test "a trackpad pulls past an end, and a mouse wheel's notches don't" {
+    for (precise, pulls) in [(true, true), (false, false)] {
+        let (a, w) = opened(100)
+        input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: -40.0, precise })
+        assert (a.down.pull() < 0.0) == pulls
+        input(mut a, mut w, .Wheel { x: 50.0, y: 50.0, dy: 0.0, dx: -40.0, precise })
+        assert (a.aside.pull() < 0.0) == pulls
+    }
+}
+
+test "a kept row far out of sight still has the keyboard, and moves no other row" {
+    let (a, w) = opened(100)
+    let row = down_id().child("rows").child("strip").index(0).child("go")
+    input(mut a, mut w, .Focus { id: row })
+    a.down.kept = .Some(0)
+    turn(mut a.down, [.PageDown, .PageDown])
+    settle(mut a, mut w)
+    a.pressed = 9
+    input(mut a, mut w, .Key { key: .Enter })
+    assert a.down.shown().first > 0 && a.pressed == 0
+    let was = (row_y(w, 20), a.down.total())
+    a.down.kept = .None
+    settle(mut a, mut w)
+    assert w.rect_of(row) is .None && was == (row_y(w, 20), a.down.total()) && w.focused().is_none()
+    // Out to the side the same, for a view that listens.
+    input(mut a, mut w, .Focus { id: down_id().child(LISTENS) })
+    a.aside.kept = .Some(0)
+    turn(mut a.aside, [.End])
+    settle(mut a, mut w)
+    assert a.aside.shown().first > 0 && a.aside.total() == 1500.0 && a.aside.at_end()
+    input(mut a, mut w, .Key { key: .Home })
+    assert a.down.offset() == 0.0
+}
+
+test "what has the focus keeps it when its list begins to scroll and when it no longer does" {
+    let (a, w) = opened(5)
+    a.aside = Scroll.new([300.0f32], .Across)
+    settle(mut a, mut w)
+    let row = down_id().child("rows").child("strip").index(1).child("go")
+    input(mut a, mut w, .Focus { id: row })
+    for (sizes, moves) in [(5u64, true), (1, false)] {
+        a.aside.refill(Vec.filled(sizes, 300.0f32), 0)
+        settle(mut a, mut w)
+        assert "$sizes ${a.aside.can_move()} ${w.focused() == row}" == "$sizes $moves true"
+    }
+}
+
+test "a list that listens for presses on its rows hears nothing of a click beside them, and the other way round" {
+    for (look, want) in [(ScrollLook {}, ""), (ScrollLook { presses_rows: true }, "row"), (ScrollLook { presses: true }, "down up")] {
+        let (a, w) = opened(5)
+        a.look = look
+        settle(mut a, mut w)
+        // The second column has nothing in it that takes a press.
+        for ev in [ui.Input.Move { x: 450.0, y: 50.0 }, .Down { x: 450.0, y: 50.0 }, .Up { x: 450.0, y: 50.0 }] { input(mut a, mut w, ev) }
+        std.test.assert_eq("clicks", std.text.join(a.clicks, " "), want)
+    }
+}

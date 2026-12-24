@@ -1,0 +1,95 @@
+namespace mcp.tools
+
+const PULL_7: str = "https://github.com/acme/trails/pull/7"
+
+fn a_watch(thread: str) -> json.Kept<data.PrWatch> { json.keep(data.PrWatch { number: 7, since: NOW, thread_id: a_thread(thread), url: PULL_7, why: .Some("ship it") }) }
+
+/// Garden with a captain, a minion and a mission's mate.
+fn crewed() -> World {
+    let w: World = world()
+    w.boards[0].captain = a_seat("t-captain")
+    w.boards[0].minion = a_seat("t-minion")
+    w.missions = [(GARDEN, data.Mission { mate: a_seat("t-mate"), ..a_mission(1, "Spring") })]
+    w
+}
+fn watches(w: World, args: str, by: data.Caller, thread: Option<str> = .None) -> Did {
+    let call: Call = a_call("watch_pr", args, by, false)
+    if thread is .Some(id) { call.thread = .Some(a_thread(id)) }
+    with_engine(w, call)
+}
+fn left(number: u64, title: str) -> data.Mission { data.Mission { mate: .Some(json.keep(data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: a_thread("t-mate") })), ..a_mission(number, title) } }
+fn garden() -> base.Id<base.of.Board> { n<base.of.Board>(GARDEN) }
+
+test "a coordinator watches a pull request and stops" {
+    let w: World = crewed()
+    let captain: data.Caller = roles(GARDEN)[0]
+    assert watches(w, "{}", captain).words() == "You aren't watching any PRs on \"Garden\"."
+    let did: Did = watches(w, "{\"pr\":\"$PULL_7/files\",\"why\":\"ship it\"}", captain)
+    assert did.commands() == [.Pull(.Watch { board: garden(), pull: PULL_7, thread: .None, why: .Some("ship it") })]
+    assert did.words().starts_with("Watching PR #7. Clawban hasn't read it from GitHub yet") && did.at("url") == PULL_7 && did.at("watching") == "true"
+    let stop: str = r#"{"pr":"acme/trails#7","stop":true}"#
+    assert watches(w, stop, captain).words() == "You weren't watching PR #7." && watches(w, stop, captain).asks.is_empty()
+
+    w.boards[0].watched_prs = [a_watch("t-captain")]
+    let again: Did = watches(w, r#"{"pr":7,"repo":"acme/trails"}"#, captain)
+    assert again.words().starts_with("Watching PR #7 (already was).") && again.commands() == [.Pull(.Watch { board: garden(), pull: PULL_7, thread: .None, why: .None })]
+    let all: Did = watches(w, "{}", captain)
+    assert all.words() == "You're watching 1 PR(s) on \"Garden\"." && all.at("watching.0.why") == "ship it" && all.at("watching.0.url") == PULL_7 && all.at("watching.0.state") == ""
+    let done: Did = watches(w, stop, captain)
+    assert done.words() == "Stopped watching PR #7." && done.commands() == [.Pull(.Unwatch { board: garden(), pull: PULL_7, thread: .None })]
+    // Another one's watch is none of theirs.
+    assert watches(w, stop, roles(GARDEN)[2]).asks.is_empty() && watches(w, "{}", roles(GARDEN)[1]).words().starts_with("You aren't")
+}
+
+test "a pull request is known by its link, its name, or its number when that is clear" {
+    let w: World = crewed()
+    let pull: data.Pull = data.Pull { checks: .None, number: 7, review: .None, state: .Open, title: "Trails", url: PULL_7 }
+    w.rows = [data.CardRow { pulls: [pull.clone()], ..row_of(w.cards[0]) }]
+    for text in ["7", "\"7\"", "\"#7\"", "\"acme/trails#7\"", "\"github.com/acme/trails/pull/7\"", "\" $PULL_7#x \""] { assert watches(w, "{\"pr\":$text}", roles(GARDEN)[0]).commands() == [.Pull(.Watch { board: garden(), pull: PULL_7, thread: .None, why: .None })] }
+    for text in ["8", "0", "\"nothing\"", "\"trails#7\"", "\"acme/trails#0\"", "\"https://example.com/acme/trails/pull/7\""] { assert watches(w, "{\"pr\":$text}", roles(GARDEN)[0]).is_no("Couldn't tell which PR") }
+    // Two of that number.
+    w.rows[0].pulls.push(data.Pull { url: "https://github.com/acme/shed/pull/7", ..pull })
+    assert watches(w, r#"{"pr":7}"#, roles(GARDEN)[0]).why.starts_with("Couldn't tell which PR")
+}
+
+test "whoever has no seat on the board watches nothing there, unless for its captain" {
+    let w: World = crewed()
+    let args: str = r#"{"board":"garden","pr":"acme/trails#7"}"#
+    let watch: fn(Option<str>) -> Vec<data.Command> = { thread =>
+        [.Pull(.Watch { board: garden(), pull: PULL_7, thread: if thread is .Some(id) { .Some(a_thread(id)) } else { .None }, why: .None })]
+    }
+    assert watches(w, args, .Agent).commands() == watch(.None) && watches(w, args, .Agent, .Some("mcp:t-mate")).commands() == watch(.Some("mcp:t-mate"))
+    let only: str = "Only \"Garden\"'s captain or minion can watch PRs (Clawban messages the thread that asked)."
+    assert watches(w, args, .Agent, .Some("t-other")).is_no(only) && watches(World { missions: [(GARDEN, left(1, "Spring"))], ..w.clone() }, args, .Agent, .Some("t-mate")).is_no(only)
+    // A card's agent, and the coordinators of another board that may look at this one.
+    for by in [roles(GARDEN)[3], roles(HOUSE)[0], roles(HOUSE)[1], roles(HOUSE)[2]] { for args in [args.clone(), r#"{"board":"garden"}"#] { assert watches(w, args, by).is_no(only) } }
+    for by in roles(GARDEN) { assert held(w, "watch_pr", r#"{"board":"House","pr":"acme/trails#7"}"#, by).is_no("Access denied") }
+    for i in 0..3 { assert watches(w, args, roles(GARDEN)[i]).commands() == watch(.None) }
+    // A mission that is over has no seat for its mate, and one that was settled has none either.
+    let open: data.Phase = w.missions[0].1.phase
+    for over in [data.Phase.Done, .Cancelled] {
+        w.missions[0].1.phase = over
+        for did in [watches(w, args, roles(GARDEN)[1]), watches(w, args, .Agent, .Some("mcp:t-mate"))] { assert did.why == only && did.asks.is_empty() }
+    }
+    w.missions[0].1.phase = open
+    if w.missions[0].1.mate.clone() is .Some(mate) { w.missions[0].1.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), ..mate.value })) }
+    for did in [watches(w, args, roles(GARDEN)[1]), watches(w, args, .Agent, .Some("mcp:t-mate"))] { assert did.why == only && did.asks.is_empty() }
+    w.boards[0].captain = .None
+    assert watches(w, args, .Agent).why == "\"Garden\" has no captain to tell about the PR."
+}
+
+test "a watcher hears where the pull request stands" {
+    let w: World = crewed()
+    let open: data.Pull = data.Pull { checks: .None, conflicts: .Some(false), number: 7, review: .None, state: .Open, title: "New trails", url: PULL_7 }
+    let shown: fn(World, data.Pull) -> World = { w, pull => World { more: [(.Pull(PULL_7), .Pull(data.PullPage { pull: pull.clone() }))], ..w.clone() } }
+    let watch: fn(World) -> Did = { w => watches(w, r#"{"pr":"acme/trails#7"}"#, roles(GARDEN)[0]) }
+    let did: Did = watch(shown(w, open.clone()))
+    assert did.words().contains("It's open · no conflicts now: already ready to merge.") && did.at("title") == "New trails" && did.at("state") == "open · no conflicts"
+    assert (if did.said is .Some(said) { said.under } else { "" }) == "pull"
+    let busy: Did = watch(shown(w, data.Pull { checks: .Failing, conflicts: .Some(true), draft: true, queued: true, review: .ReviewRequired, ..open.clone() }))
+    assert busy.words().contains("It's draft · review pending · checks failing · merge conflicts · in merge queue now.")
+    let merged: World = shown(w, data.Pull { state: .Merged, ..open })
+    assert watch(merged).words() == "PR #7 is already merged: nothing to watch." && watch(merged).asks.is_empty() && watch(merged).at("state") == "merged"
+    merged.boards[0].watched_prs = [a_watch("t-captain")]
+    assert watch(merged).commands() == [.Pull(.Unwatch { board: garden(), pull: PULL_7, thread: .None })]
+}

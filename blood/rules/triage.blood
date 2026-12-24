@@ -1,0 +1,162 @@
+/// What a captain hears of its board's Inbox, and when the user is told of what is left for them. It is about boards that have a
+/// captain and a minion; without both the user sees everything at once.
+namespace rules
+
+/// How far apart a captain's digests are, and how long the user must have its chat before them.
+const SPACING: base.Span = base.Span { ms: 60_000 }
+const WATCHED: base.Span = base.Span { ms: 20_000 }
+/// How long an item waits after the user spoke elsewhere, or on a board without a captain, before it notifies.
+const PATIENCE: base.Span = base.Span { ms: 600_000 }
+
+const TRIAGE: str = "Triage them now: the user is notified about an item only once you finish reviewing it and leave it open. Read an item's details with `clawban_inbox` when the summary isn't enough. Settle what you can yourself with `clawban_inbox_resolve` {item, answer, by: \"captain\"} (omit `answer` to dismiss an FYI): FYIs, and decisions the user's standing instructions or what they've already told you cover, or where the minion's pick is a small, reversible choice. Leave for the user: anything about money, merging, production, deleting or other irreversible steps, a real preference you can't know, and every `action` item (only they can do it). Whenever you take an item to the user in chat yourself, or decide it shouldn't be acted on yet (\"parked\": the plan is changing, you're waiting on something), call `clawban_inbox_resolve` {item, hold: true} so it leaves their inbox count and notifications; resolve it once it's decided, or to clear it say so with an `answer`. Never leave an item open and just mention it in chat. When you take a decision item to the user in chat, post the short decision brief first (read the full Inbox item with `clawban_inbox`, the card or its agent if you're missing context) before opening the picker. Then tell the user in one or two sentences what you settled and what's still waiting"
+const DRAW_NOTHING: str = "Don't draw a page for what you settled; for what's left, a dead-simple `html_render` page, one card per item, if there are more than one."
+
+/// One look at a board's Inbox.
+priv fn triage(mut boards: data.Workspace, b: u64, look: data.InboxLook, now: data.Now, mut out: data.Outcome) fails { data.Refused } {
+    if boards.boards[b].value.completed_at.is_some() { return }
+    let both: bool = boards.boards[b].value.captain.is_some() && boards.boards[b].value.minion.is_some()
+    let at: base.Moment = now.seen.at
+    if both { digest(mut boards, b, look, now, mut out)? }
+    for i in 0..boards.boards[b].value.inbox.len() {
+        let item: data.InboxItem = boards.boards[b].value.inbox[i].value.clone()
+        let is_time: bool = if both { item.reviewed_at.is_some() } else { at.ms >= item.created_at.plus(PATIENCE).ms }
+        if !is_time || boards.is_old(item.created_at) || item.notified_at.is_some() || !may_raise(item, at) { continue }
+        boards.boards[b].value.inbox[i].value.notified_at = .Some(at)
+        let text: str = data.without_tag(item.summary)
+        let about: Option<base.Id<base.of.Card>> = card_of(item)
+        if about is .Some(id) && (try card_at(boards, id)) is .Ok(c) { text = "${label(boards.cards[c].value)} — $text" }
+        out.next.push(.Crew(.NotifyUser { board: .Some(boards.boards[b].value.id), card: about, mission: .None, title: if item.kind == .Decision { "Decision needed" } else { "Action needed" }, text, action: .None, item: .Some(item.id.clone()) }))
+    }
+}
+
+/// An open question that isn't talked through, and that the user didn't perhaps answer elsewhere just now.
+priv fn may_raise(item: data.InboxItem, at: base.Moment) -> bool {
+    is_ask(item) && item.discussed_at.is_none() && (if item.user_spoke_at is .Some(spoke) { at.ms >= spoke.plus(PATIENCE).ms } else { true })
+}
+
+/// Whether the captain finished a run after it got the item, and how: cleanly and quiet since, or badly.
+priv fn after_it(item: data.InboxItem, run: Option<data.Run>, at: base.Moment) -> (bool, bool) {
+    if item.digested_at is .Some(sent) && run is .Some(last) && last is .Over { at: .Some(ended), cleanly } && ended.ms >= sent.ms { (cleanly && last.is_quiet(at), !cleanly) } else { (false, false) }
+}
+
+priv fn digest(mut boards: data.Workspace, b: u64, look: data.InboxLook, now: data.Now, mut out: data.Outcome) fails { data.Refused } {
+    let at: base.Moment = now.seen.at
+    let id: base.Id<base.of.Board> = boards.boards[b].value.id
+    let (fresh, taken, again, raise): (Vec<data.InboxItem>, Vec<data.InboxItem>, Vec<data.InboxItem>, Vec<data.InboxItem>) = ([], [], [], [])
+    let last: i64 = 0
+    for i in 0..boards.boards[b].value.inbox.len() {
+        let item: data.InboxItem = boards.boards[b].value.inbox[i].value.clone()
+        // One in the future is from a clock that was set back since.
+        for told in [item.digested_at, item.presented_at] { if told is .Some(when) && when.ms <= at.ms { last = std.num.max<i64>(last, when.ms) } }
+        // The user can still send the captain what lay there before.
+        if boards.is_old(item.created_at) { continue }
+        if item.resolved_at.is_some() {
+            if item.withdrawn_unheard_at.is_some() { taken.push(item) }
+            continue
+        }
+        if item.digested_at.is_none() { fresh.push(item); continue }
+        if item.discussed_at.is_none() && item.reviewed_at.is_none() {
+            let (reviewed, failed): (bool, bool) = after_it(item, look.run, at)
+            if reviewed {
+                item.reviewed_at = .Some(at)
+                boards.boards[b].value.inbox[i].value.reviewed_at = .Some(at)
+            }
+            if failed && item.auto_resent_at.is_none() { again.push(item.clone()) }
+        }
+        let is_watched: bool = if look.in_view is .Some(since) { at.ms >= since.plus(WATCHED).ms } else { false }
+        // Only by the card it names itself: one that is just linked in its text isn't reason enough to speak up in the chat.
+        if is_watched && look.open.is_some() && item.card_id == look.open && item.reviewed_at.is_some() && item.presented_at.is_none() && may_raise(item, at) { raise.push(item) }
+    }
+    let quiet: bool = if look.run is .Some(run) { run.is_quiet(at) } else { false }
+    // The last one is still on its way: what is new since waits for the next.
+    let waits: bool = boards.outbox.any({ l => l.value.board == id && l.value.seat == .Captain && l.value.given_up.is_none() && l.value.lines.any({ line => line.value.notes.any({ note => note is .Inbox { .. } }) }) })
+    if !quiet || waits || at.ms < last + SPACING.ms { return }
+    let fence: base.Fence = a_fence(now)?
+    let (parts, notes): (Vec<str>, Vec<data.Owed>) = ([], [])
+    if !again.is_empty() {
+        parts.push(new_items(boards, id, again, true, fence))
+        notes.push(.Inbox { items: ids_of(again), mark: .SentAgain })
+    }
+    if !fresh.is_empty() { parts.push(new_items(boards, id, fresh, false, fence)) }
+    if !taken.is_empty() { parts.push(taken_back(boards, taken, fence)) }
+    if !fresh.is_empty() || !taken.is_empty() { notes.push(.Inbox { items: ids_of(both_of(fresh, taken)), mark: .Digested }) }
+    if !raise.is_empty() {
+        parts.push(raised(boards, raise, fence))
+        notes.push(.Inbox { items: ids_of(raise), mark: .Presented })
+    }
+    if parts.is_empty() { return }
+    parts.push(fence.instruction())
+    out.next.push(.Crew(.Tell { board: id, seat: .Captain, card: .None, text: std.text.join(parts, "\n\n"), notes }))
+}
+
+priv fn both_of(first: Vec<data.InboxItem>, then: Vec<data.InboxItem>) -> Vec<data.InboxItem> {
+    let out: Vec<data.InboxItem> = first.clone()
+    for item in then { out.push(item.clone()) }
+    out
+}
+priv fn ids_of(items: Vec<data.InboxItem>) -> Vec<base.TextId<base.of.InboxItem>> { [item.id.clone() for item in items] }
+
+/// Whether the captain has still to say what becomes of it.
+priv fn awaits_captain(board: data.Board, item: data.InboxItem) -> bool {
+    board.captain.is_some() && board.minion.is_some() && item.resolved_at.is_none() && item.discussed_at.is_none() && item.reviewed_at.is_none()
+}
+
+/// At the user's word, whatever the captain is doing. Its time to review them starts over.
+priv fn send_inbox(boards: data.Workspace, id: base.Id<base.of.Board>, by: data.Caller, now: data.Now) -> Vec<data.Command> fails { data.Refused } {
+    let board: view data.Board = boards.boards[board_at(boards, id)?].value
+    if by != .User { fail no(ONLY_THE_USER) }
+    if board.captain.is_none() { fail no_for("That board has no captain.", board.name) }
+    let items: Vec<data.InboxItem> = [item.value.clone() for item in board.inbox if awaits_captain(board, item.value)]
+    if items.is_empty() { fail no_for("The captain has looked at everything in that board's Inbox.", board.name) }
+    let fence: base.Fence = a_fence(now)?
+    let text: str = "${new_items(boards, id, items, true, fence)}\n\n${fence.instruction()}"
+    [.Crew(.Tell { board: id, seat: .Captain, card: .None, text, notes: [.Inbox { items: ids_of(items), mark: .SentByUser }] })]
+}
+
+/// The message with these items got through. A mark keeps its first time, but one that was sent again counts from now.
+priv fn heard_items(mut board: data.Board, items: Vec<base.TextId<base.of.InboxItem>>, mark: data.InboxMark, at: base.Moment) {
+    for i in 0..board.inbox.len() {
+        if !items.contains(board.inbox[i].value.id) { continue }
+        match mark {
+            .Digested => {
+                if board.inbox[i].value.resolved_at.is_some() { board.inbox[i].value.withdrawn_unheard_at = .None }
+                else if board.inbox[i].value.digested_at.is_none() { board.inbox[i].value.digested_at = .Some(at) }
+            }
+            .SentAgain | .SentByUser => {
+                board.inbox[i].value.digested_at = .Some(at)
+                // By itself Clawban does it once.
+                if mark == .SentAgain { board.inbox[i].value.auto_resent_at = .Some(at) }
+            }
+            .UserSpoke => { if board.inbox[i].value.resolved_at.is_none() { board.inbox[i].value.user_spoke_at = .Some(at) } }
+            .Presented => { if board.inbox[i].value.presented_at.is_none() { board.inbox[i].value.presented_at = .Some(at) } }
+        }
+    }
+}
+
+/// `- ib-1a2b3c [Decision] summary (PLA-1 Title clawban://card/…)`
+priv fn item_lines(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        let line: str = "- ${item.id.text} [${item.kind.name()}] ${fence.inline(base.noted(data.without_tag(item.summary), SUMMARY_LIMIT))}"
+        if card_of(item) is .Some(id) && (try card_at(boards, id)) is .Ok(c) { line.push(" (${label(boards.cards[c].value)} clawban://card/${id.text()})") }
+        out.push(line)
+    }
+    out
+}
+
+priv fn new_items(boards: data.Workspace, board: base.Id<base.of.Board>, items: Vec<data.InboxItem>, again: bool, fence: base.Fence) -> str {
+    let n: u64 = items.len()
+    let head: str = if again { "${if n == 1 { "1 item still waits" } else { "$n items still wait" }} for your triage (sent again; you may have seen some)." } else { "${if n == 1 { "1 new item" } else { "$n new items" }} from the minion." }
+    "[Clawban] Inbox triage: $head\n${std.text.join(item_lines(boards, items, fence), "\n")}\n\n$TRIAGE (clawban://board/${board.text()}/inbox). $DRAW_NOTHING"
+}
+
+priv fn taken_back(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> str {
+    let lines: Vec<str> = item_lines(boards, items, fence)
+    for i in 0..lines.len() { lines[i] = "${lines[i]} — ${fence.inline(base.noted(items[i].resolution ?? "Withdrawn by the minion", WORDS))}" }
+    "[Clawban] Inbox update: the minion withdrew ${if lines.len() == 1 { "an item" } else { "${lines.len()} items" }} you had heard about; it's resolved, nothing is waiting on the user for it.\n${std.text.join(lines, "\n")}\n\nNo action needed. If you told the user it was still waiting, say it's settled next time you talk; don't message them just for this."
+}
+
+priv fn raised(boards: data.Workspace, items: Vec<data.InboxItem>, fence: base.Fence) -> str {
+    let count: str = if items.len() == 1 { "1 Inbox item is" } else { "${items.len()} Inbox items are" }
+    "[Clawban] The user has your chat open, and $count still waiting on them:\n${std.text.join(item_lines(boards, items, fence), "\n")}\n\nBring them up now, while they're here (if you're in the middle of something with them, finish that first). Call `clawban_inbox_resolve` {item, hold: true} for each, post the short decision brief (read the item with `clawban_inbox` if the summary isn't enough), then ask with your question tool (AskUserQuestion), one question per item, several in one call. For an action only they can do, ask whether they'll do it or want you or the minion to take the step you can. Then `clawban_inbox_resolve` {item, answer} with what they pick. This is the only reminder for these items."
+}

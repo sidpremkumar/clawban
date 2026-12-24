@@ -28,6 +28,13 @@ NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench|xtask)/|/(tests|fixtures|ex
 NOT_APP+='|/(README|AGENTS)\.md$'
 NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|lab-data|render-tour-video|sparkle|build-ios-xcframework)\.sh$'
 NOT_APP+='|^rust/scripts/(ed25519\.(swift|sh)$|signing-identity\.sh$|xtask\.sh$|sparkle-host/)'
+# With the word "on" in blood/pack/switch it is about the app in blood/ instead, and what that one is built from. A change of the
+# switch itself counts, and so does another Blood (blood/pack/toolchain.sh).
+if [ "$(cat blood/pack/switch 2>/dev/null || true)" = on ]; then
+  APP='^blood/'
+  NOT_APP='^blood/(docs|proofs|spikes|scripts|ios)/|/samples/|_tests\.blood$'
+  NOT_APP+='|^blood/(.*/)?(README|AGENTS|PLAN)\.md$|^blood/(.*/)?\.gitignore$|^blood/pack/(check\.(py|sh)|(publish|promote|feed)\.sh)$'
+fi
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 

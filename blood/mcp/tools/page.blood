@@ -1,0 +1,160 @@
+/// `show_board`: a board as a page that the user sees in a chat. It is a still: it runs nothing and loads nothing, and all that
+/// stands on a card is escaped. Its colours are those of T3 Code, which opens only web links from a page.
+namespace mcp.tools
+
+/// Cards a column shows before the rest folds away, how many of those that are over are shown, and how many of a card's pull requests.
+const IN_COLUMN: u64 = 8
+const OVER: u64 = 10
+const PULLS: u64 = 4
+/// The tallest frame T3 Code gives a page. It makes the frame as small as the page.
+const HEIGHT: u32 = 2000
+const READY: str = "The page is ready but the user can't see it yet. Show it now: call T3's `html_render` with the `path`, `title` and `height` below, as they are. Skip `html_preview` and don't rewrite the page. Then reply in one sentence at most, without repeating what the page shows."
+
+@derive(std.Json) struct PageInfo { title: str, height: u32 }
+
+priv fn show_board(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    let .Inbox(rows) = data.Engine.read(.Inbox(.Some(page.board.id)))? else { fail unexpected() }
+    let shown: Shown = Shown { call: call.clone(), page: page.clone(), cards: cards_on(page.board.id)? }
+    let html: str = shown.html([row.item.clone() for row in rows if is_for_user(page.board, row.item)])
+    Said { page: .Some(html), ..said(READY, PageInfo { title: "${base.first_chars(page.board.name, 180)} board", height: HEIGHT })? }
+}
+
+/// Open, not being talked about already, and seen by the captain where a minion wrote it.
+priv fn is_for_user(board: data.Board, item: data.InboxItem) -> bool {
+    if item.resolved_at.is_some() || item.discussed_at.is_some() { return false }
+    board.captain.is_none() || board.minion.is_none() || item.reviewed_at.is_some() || item.notified_at.is_some()
+}
+
+/// Fit for a page, between its tags and in quotes.
+fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;") }
+priv fn pill(text: str, tone: str) -> str { "<span class=\"pill $tone\">${escaped(text)}</span>" }
+priv fn dim(text: str) -> str { "<span class=\"dim\">${escaped(text)}</span>" }
+
+/// Only text, when the address isn't one of the web.
+priv fn web_link(text: str, address: Option<str>, class: str) -> str {
+    let to: str = address ?? ""
+    if !base.is_web(to) { return "<span class=\"$class\">${escaped(text)}</span>" }
+    "<a class=\"$class\" href=\"${escaped(to)}\">${escaped(text)}</a>"
+}
+
+/// "#31 · checks failing · approved". `known` is what GitHub said of it last.
+priv fn pull_link(pull: data.PullRequest, known: Option<data.Pull>) -> str {
+    let (parts, class): (Vec<str>, str) = (["#${pull.number}"], "pr")
+    let state: Option<data.PrState> = if known is .Some(it) { .Some(it.state) } else { pull.state }
+    if state == .Some(.Merged) { parts.push("merged") } else if state == .Some(.Closed) { parts.push("closed") } else if known is .Some(it) {
+        if it.draft { parts.push("draft") }
+        match it.checks { .Passing => parts.push("checks passing"), .Failing => parts.push("checks failing"), .Pending => parts.push("checks running"), .Unknown => parts.push("checks not known"), .None => {} }
+        match it.review { .Approved => parts.push("approved"), .ChangesRequested => parts.push("changes requested"), _ => {} }
+        if it.checks == .Failing || it.review == .ChangesRequested { class = "pr bad" }
+    }
+    web_link(std.text.join(parts, " · "), .Some(pull.url.clone()), class)
+}
+
+struct Shown { call: Call, page: data.BoardPage, cards: Vec<data.Card> }
+
+fn Shown.row(s: Shown, card: data.Card) -> Option<data.CardRow> { s.page.cards.find({ row => row.id == card.id }) }
+fn Shown.asks(s: Shown, card: data.Card) -> Option<data.Needs> { if s.row(card) is .Some(row) && !(card.hands_off ?? false) { row.asks(s.call.now) } else { .None } }
+
+/// How its agent is doing, as the app says it.
+fn Shown.state(s: Shown, card: data.Card) -> str {
+    let Some(kept) = card.agent.clone() else { return "" }
+    let agent: data.Agent = kept.value
+    let asks: Option<data.Needs> = s.asks(card)
+    if agent.needs_input() { return pill("Needs input", "warn") }
+    if asks is .Some(.Look | .Review) { return pill("Your turn", "warn") }
+    pill(agent.state(), if asks == .Some(.Failed) { "bad" } else if agent.is_working() { "info" } else if agent.has_open_pull() || agent.is_all_merged() { "good" } else { "" })
+}
+
+/// It opens the agent's thread when there is one, else the card's issue.
+priv fn title(card: data.Card) -> str {
+    let to: Option<str> = if card.agent is .Some(agent) { agent.value.link.clone() } else { .None }
+    if to.is_none() && data.issue_of(card) is .Some(link) { to = .Some(link.value.url) }
+    web_link(card.title, to, "title")
+}
+
+fn Shown.card(s: Shown, card: data.Card) -> str {
+    let (about, work): (Vec<str>, Vec<str>) = ([], [])
+    if data.issue_of(card) is .Some(link) { about.push(web_link(link.value.identifier, .Some(link.value.url), "id")) }
+    if card.priority == 1 { about.push(pill("Urgent", "bad")) }
+    if card.priority == 2 { about.push(pill("High", "warn")) }
+    if card.due_date is .Some(due) {
+        let day: str = due.plus(base.Span.minutes(s.call.zone_minutes)).short_day().split(", ")[1]
+        about.push(if s.call.day(due) < s.call.day(s.call.now) && !is_over(s.page.board, card) { pill("Overdue $day", "bad") } else { dim("Due $day") })
+    }
+    if card.hands_off ?? false { about.push(dim("Hands-off")) }
+    if card.agent is .Some(kept) {
+        work.push(s.state(card))
+        let known: Vec<data.Pull> = if s.row(card) is .Some(row) { row.pulls } else { [] }
+        let pulls: Vec<data.PullRequest> = [pull.value.clone() for pull in kept.value.pull_requests]
+        for pull in pulls.slice(0, std.num.min(PULLS, pulls.len())) { work.push(pull_link(pull, known.find({ it => data.pull_key(it.url) == data.pull_key(pull.url) }))) }
+        if pulls.len() > PULLS { work.push(dim("+${pulls.len() - PULLS} PRs")) }
+    }
+    "<article>${title(card)}${row_of_parts(about)}${row_of_parts(work)}</article>"
+}
+priv fn row_of_parts(parts: Vec<str>) -> str { if parts.is_empty() { "" } else { "<div class=\"row\">${std.text.join(parts, " ")}</div>" } }
+fn Shown.all(s: Shown, cards: Vec<data.Card>) -> str { std.text.join([s.card(card) for card in cards], "") }
+
+/// The cards whose agent waits for the user, what failed first, then what the inbox asks.
+fn Shown.needs(s: Shown, items: Vec<data.InboxItem>) -> str {
+    let out: Vec<str> = []
+    let turns: Vec<Vec<data.Needs>> = [[.Failed], [.Answer], [.Look, .Review]]
+    for wanted in turns { for card in s.cards {
+        if !(s.asks(card) is .Some(asks) && wanted.contains(asks)) { continue }
+        let why: Option<str> = if card.agent is .Some(agent) { if agent.value.needs_input() { agent.value.waiting_request.clone() } else { agent.value.failure.clone() } } else { .None }
+        out.push("<li><div class=\"row\">${s.state(card)}${title(card)}</div>${if why is .Some(text) { "<p>${escaped(one_line(text, 200))}</p>" } else { "" }}</li>")
+    } }
+    for item in items {
+        let options: Vec<str> = []
+        for i in 0..item.options.len() {
+            let name: str = escaped(item.options[i].value.label)
+            options.push(if item.pick == .Some(i.to_u32()) { "<b>$name (recommended)</b>" } else { name })
+        }
+        let head: str = "${pill(item.kind.name(), if item.kind == .Fyi { "" } else { "warn" })}<strong>${escaped(data.without_tag(item.summary))}</strong> ${dim("${s.call.now.since(item.created_at).compact()} old")}"
+        out.push("<li><div class=\"row\">$head</div>${if options.is_empty() { "" } else { "<p>${std.text.join(options, " · ")}</p>" }}</li>")
+    }
+    if out.is_empty() { return "<p class=\"clear\">Nothing needs you right now.</p>" }
+    "<section class=\"need\"><h2>Needs you <span class=\"n\">${out.len()}</span></h2><ul>${std.text.join(out, "")}</ul></section>"
+}
+
+
+fn Shown.html(s: Shown, items: Vec<data.InboxItem>) -> str {
+    let (filled, empty, over): (str, Vec<str>, str) = ("", [], "")
+    for kept in s.page.board.columns {
+        let column: view data.Column = kept.value
+        if column.hidden { continue }
+        let (name, there): (str, Vec<data.Card>) = (escaped(column.name), s.cards.filter({ card => card.column_id == column.id }))
+        let head: str = "$name <span class=\"n\">${there.len()}</span>"
+        if column.role is .Done | .Canceled {
+            if there.is_empty() { continue }
+            there.sort_by({ a, b => std.Ord.cmp(b.updated_at.ms, a.updated_at.ms) })
+            let note: str = if there.len() > OVER { "<p class=\"dim\">The $OVER most recent of ${there.len()}.</p>" } else { "" }
+            over.push("<details><summary>$head</summary><div class=\"cols\">${s.all(there.slice(0, std.num.min(OVER, there.len())))}</div>$note</details>")
+            continue
+        }
+        if there.is_empty() { empty.push(name); continue }
+        let first: u64 = std.num.min(IN_COLUMN, there.len())
+        let rest: str = if there.len() > first { "<details><summary>Show ${there.len() - first} more</summary>${s.all(there.slice(first, there.len()))}</details>" } else { "" }
+        filled.push("<section><h2>$head</h2>${s.all(there.slice(0, first))}$rest</section>")
+    }
+    let running: u64 = s.cards.count { card => if card.agent is .Some(agent) { agent.value.is_working() && !agent.value.needs_input() } else { false } }
+    let (now, name): (base.Moment, str) = (s.call.now.plus(base.Span.minutes(s.call.zone_minutes)), escaped(s.page.board.name))
+    let page: str = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>$name</title><style>$STYLE</style></head><body><main>"
+    page.push("<header><h1>$name</h1><p class=\"dim\">$running agent${if running == 1 { "" } else { "s" }} running · Snapshot from ${now.short_day()} at ${now.text()[11..16]}</p></header>${s.needs(items)}")
+    if !filled.is_empty() { page.push("<div class=\"cols\">$filled</div>") }
+    if !empty.is_empty() { page.push("<p class=\"dim\">Empty: ${listed(empty)}</p>") }
+    "$page$over</main></body></html>"
+}
+
+const STYLE: str = r#"main{display:grid;gap:18px;overflow-wrap:anywhere}h1,h2,p,ul{margin:0;padding:0}h1{font-size:18px;line-height:1.3}h2,summary{font-size:13px;font-weight:600}
+.n,.dim{color:var(--muted-foreground);font-weight:400}.dim{font-size:12px}.clear{color:var(--success-foreground)}.cols{display:grid;gap:18px 14px;align-items:start}
+@media(min-width:560px){.cols{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}}section{display:grid;gap:8px;min-width:0}section>details{display:grid;gap:8px}
+article{background:var(--card);color:var(--card-foreground);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;display:grid;gap:7px;min-width:0}
+details article{margin-top:8px}details .cols{gap:0 14px}.row{display:flex;flex-wrap:wrap;gap:5px 8px;align-items:center;font-size:12px}
+a{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px}a:hover{text-decoration-color:currentColor}
+.title{font-size:14px;font-weight:500;line-height:1.4}.id,.pr{color:var(--muted-foreground);padding:3px 0}.pr.bad{color:var(--destructive-foreground)}
+.pill{font-size:11px;font-weight:600;line-height:1.5;padding:1px 8px;border-radius:99px;border:1px solid var(--border);max-width:100%;box-sizing:border-box}
+.pill.warn{color:var(--warning-foreground);background:var(--warning-surface);border-color:transparent}
+.pill.bad{color:var(--destructive-foreground);background:var(--destructive-surface);border-color:transparent}.pill.good{color:var(--success-foreground)}
+.pill.info{color:var(--info-foreground)}.need ul{list-style:none;display:grid;gap:10px}.need li{display:grid;gap:3px;border-top:1px solid var(--border);padding-top:10px}
+.need li p{font-size:13px;color:var(--muted-foreground)}.need li b{color:var(--foreground)}.need strong{font-size:14px;font-weight:500}summary{cursor:pointer;padding:6px 0}"#

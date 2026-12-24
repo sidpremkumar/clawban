@@ -1,0 +1,166 @@
+/// A button that opens a menu, the menu, and a choice of a few things side by side.
+namespace kit
+
+priv const ROW: f32 = 24.0
+
+pub struct MenuItem {
+    pub label: str
+    pub icon: str = ""
+    pub shortcut: str = ""
+    pub kind: Kind = .Bare
+    /// For one that is chosen, or could be.
+    pub on: Option<bool> = .None
+    pub disabled: bool = false
+    /// A line above it, to start another group.
+    pub group: bool = false
+}
+
+/// A control that shows what is chosen and opens the menu to change it. `label` is its name, `shown` what it says.
+pub fn menu_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, shown: str, width: ui.Sizing, l: Layers, t: Theme, send: |LayerIn| -> Msg from {}) {
+    let h = t.control()
+    v.stack(key, ui.Box { w: width, h: pt(h) }) { mut v =>
+        let id = v.scope_id().child("press")
+        let open = l.find(id) is .Some(_)
+        let p = t.paint(.Plain, .None, open)
+        v.button_box("press", label, .Fill, .Fill, v.style(ui.Style { focus_for: id, color: .Some(ui.Color.clear()), hover_color: .Some(ui.Color.clear()), ..p.style(t.font(.Micro), ui.Insets.zero()) }), send(.Open { from: id }))
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, shown)
+        v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: SPACE_SM, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+            v.decorative()
+            v.text_box("shown", shown, .Fill, .Hug, t.words(mut v, .Body, .Text))
+            symbol(mut v, "arrows", "chevron.up.chevron.down", t.icon(.Micro), t.color(.TextDim))
+        }
+    }
+}
+
+/// The next item that can be chosen, `by` one down or up, going round.
+priv fn next_item(items: [MenuItem], from: u64, by: u64) -> u64 {
+    let n = items.len()
+    for step in 1..n + 1 {
+        let i = (from + step * by) % n
+        if !items[i].disabled { return i }
+    }
+    from
+}
+
+@derive(Copy, Eq, Show)
+pub enum MenuIn { Layer { what: LayerIn }, Pick { ix: u64 } }
+
+priv fn focus_on(id: ui.Id) -> MenuIn { .Layer { what: .Focus { id } } }
+
+/// The menu a control opened. The arrow keys go through it, Return or Space chooses, Escape leaves.
+pub fn menu<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, layer: Layer, items: [MenuItem], wide: f32, t: Theme, send: |MenuIn| -> Msg from {},
+) {
+    let n = items.len()
+    if n == 0 { return }
+    popover(mut v, key, label, layer, wide, t, send(.Layer { what: .Close })) { mut v =>
+        v.col("items", ui.Box { pad: ui.Insets.all(SPACE_XS) }) { mut v =>
+            let list = v.scope_id()
+            // Before any has the focus, down goes to the first and up to the last.
+            v.key(.Down, ui.Mods {}, send(focus_on(press_of(list, next_item(items, n - 1, 1)))))
+            v.key(.Up, ui.Mods {}, send(focus_on(press_of(list, next_item(items, 0, n - 1)))))
+            for i in 0..n {
+                let it = items[i]
+                if it.group { v.col_at("line", i, ui.Box { pad: ui.Insets.xy(SPACE_MD, SPACE_XS) }) { mut v => rule(mut v, "line", t) } }
+                v.stack_ix(i, ui.Box { h: pt(std.num.max(t.scaled(ROW), t.touch())) }) { mut v =>
+                    let (down, up) = (press_of(list, next_item(items, i, 1)), press_of(list, next_item(items, i, n - 1)))
+                    item(mut v, it, t, send(.Pick { ix: i }), send(focus_on(down)), send(focus_on(up)))
+                }
+            }
+        }
+    }
+}
+
+priv fn press_of(list: ui.Id, i: u64) -> ui.Id { list.index(i).child("press") }
+
+priv fn item<Msg>(mut v: ui.View<Msg>, it: MenuItem, t: Theme, move msg: Msg, move down: Msg, move up: Msg) {
+    let p = t.paint(it.kind, .None, false)
+    let ink = if it.kind is .Danger { p.ink } else { t.color(.Text) }
+    let size = t.icon(.Meta)
+    let side = SPACE_MD + size * 1.2 + SPACE_SM
+    let clear = ui.Color.clear()
+    let dim = if it.disabled { 0.45 } else { 1.0 }
+    let style = ui.Style {
+        font: t.font(.Body), text_trim: .Cap, pad: ui.Insets { left: side, right: SPACE_MD }, radius: RADIUS_SM, opacity: dim, focus_for: v.scope_id().child("press")
+        bg: .Some(clear), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press), color: .Some(ink)
+    }
+    v.button_box("press", it.label, .Fill, .Fill, v.style(style), move msg)
+    let flags = (if it.disabled { ui.DISABLED } else { 0u8 }) | (if it.on is .Some(_) { ui.SELECTABLE } else { 0u8 }) | (if it.on is .Some(true) { ui.SELECTED } else { 0u8 })
+    if flags != 0 || it.shortcut != "" { v.describe(flags, it.shortcut) }
+    v.on_key(.Down, ui.Mods {}, move down)
+    v.on_key(.Up, ui.Mods {}, move up)
+    v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(SPACE_MD, 0.0), style: v.style(ui.Style { opacity: dim }) }) { mut v =>
+        v.decorative()
+        let icon = if it.on is .Some(true) { "checkmark" } else { it.icon }
+        if icon != "" { symbol(mut v, "icon", icon, size, ink) }
+        v.space()
+        if it.shortcut != "" { v.text("keys", it.shortcut, t.words(mut v, .Meta, .TextDim)) }
+    }
+}
+
+/// Where a menu was asked for, in the window: under the pointer, or by a key at the lower left of what has the keyboard.
+@derive(Copy, Eq, Show)
+pub struct MenuPress { pub x: f32, pub y: f32, pub by_key: bool }
+
+/// Whether this asks for a menu: a right click, a click with ⌃, or ⇧F10. For `on_input`.
+pub fn menu_press(e: ui.InputEvent) -> Option<MenuPress> {
+    match e.kind {
+        .Down { button, .. } => if button is .Right || button is .Left && e.mods.ctrl { .Some(MenuPress { x: e.rect.x + e.x, y: e.rect.y + e.y, by_key: false }) } else { .None }
+        .Key { key: .F { n: 10 }, .. } => if e.mods.shift { .Some(MenuPress { x: e.rect.x, y: e.rect.y + e.rect.h, by_key: true }) } else { .None }
+        _ => .None
+    }
+}
+
+/// What a segment's press says: which one, and for an arrow key where the focus goes with it.
+@derive(Copy, Eq, Show)
+pub struct Pick { ix: u64, focus: Option<ui.Id> }
+
+/// How wide `segmented` is with enough room.
+pub fn segmented_width<Msg>(mut v: ui.View<Msg>, choices: [str], t: Theme) -> f32 {
+    let wide: f32 = t.touch()
+    for c in choices { wide = std.num.max(wide, v.measure_text(c, t.font(.Meta)) + 24.0) }
+    wide * choices.len().to_f32() + 6.0
+}
+
+/// One of a few choices. The arrow keys move between them. They are all as wide as the longest, but where that is more than `most`
+/// each has its own width and shares what is left, then the words get a little smaller, and at last each has a line of its own.
+pub fn segmented<Msg>(mut v: ui.View<Msg>, key: str, label: str, choices: [str], chosen: u64, t: Theme, pick: |Pick| -> Msg from {}, most: f32 = 0.0, fill: bool = false) {
+    let n = choices.len()
+    let font = t.font(.Meta)
+    let wide: f32 = t.touch()
+    let own = 0.0f32
+    for c in choices {
+        let words = v.measure_text(c, font)
+        own += words
+        wide = std.num.max(wide, words + 24.0)
+    }
+    let tight = most > 0.0 && (fill || wide * n.to_f32() + 6.0 > most)
+    // What the words can have with two points beside each.
+    let free = most - 6.0 - 4.0 * n.to_f32()
+    let fit = if tight && own > free { free / own } else { 1.0 }
+    let stacked = fit < 0.8
+    let small = if stacked { std.num.min((most - 14.0) / (wide - 24.0), 1.0) } else { fit }
+    if small < 1.0 { font = ui.Font.sized(font.effective_pt() * small, font.face) }
+    let share = (most - 6.0 - own * fit) / n.to_f32()
+    let h = std.num.max(t.scaled(28.0), t.touch() + 4.0)
+    let track = ui.Style { bg: .Some(t.wash(0.05)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: RADIUS_MD, pad: ui.Insets.all(2.0) }
+    let all = if stacked { v.open_col(key, ui.Box { w: .Fill, h: pt(h * n.to_f32()), style: v.style(track) }) } else { v.open_row(key, ui.Box { w: .Hug, h: pt(h), style: v.style(track) }) }
+    v.describe(0, label)
+    let row = v.scope_id()
+    for i in 0..n {
+        let on = i == chosen
+        let clear = ui.Color.clear()
+        let style = ui.Style {
+            font, text_align: .Some(.Center), text_trim: .Cap, pad: ui.Insets.zero(), radius: RADIUS_MD - 2.0, border_w: 1.0, focus_for: row.child(choices[i])
+            bg: .Some(if on { t.color(if t.look is .Dark { .SelectionFill } else { .Card }) } else { clear })
+            hover_bg: if on { .None } else { .Some(t.wash(0.05)) }
+            border: .Some(if on { t.color(.HairlineStrong) } else { clear }), color: .Some(t.color(if on { .Text } else { .TextDim }))
+        }
+        let w: ui.Sizing = if stacked { .Fill } else { pt(if tight { v.measure_text(choices[i], font) + share } else { wide }) }
+        v.button_box(choices[i], choices[i], w, .Fill, v.style(style), pick(Pick { ix: i, focus: .None }))
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0u8 }), "")
+        if i + 1 < n { v.on_key(if stacked { .Down } else { .Right }, ui.Mods {}, pick(Pick { ix: i + 1, focus: .Some(row.child(choices[i + 1])) })) }
+        if i > 0 { v.on_key(if stacked { .Up } else { .Left }, ui.Mods {}, pick(Pick { ix: i - 1, focus: .Some(row.child(choices[i - 1])) })) }
+    }
+    v.end(move all)
+}

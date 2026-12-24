@@ -1,0 +1,75 @@
+namespace monitor
+
+/// T3 that says nothing until the test lets it.
+layer Hangs(gate: Shared<std.sync.Latch>): outside.Agents {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } {
+        gate.with { latch => latch.wait() }
+        fail outside.Failed { fault: .TimedOut, why: "T3 didn't answer." }
+    }
+    fn news(since: str) -> outside.AgentNews fails { outside.Failed } { outside.AgentNews { stamp: "", threads: .None } }
+    fn start(launch: outside.Launch) -> data.Agent fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
+    fn act(thread: base.TextId<base.of.Thread>, what: outside.AgentAct, by_user: bool) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
+    fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
+    fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { outside.Failed } { [] }
+    fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } { [] }
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { [] }
+    fn said(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Typed>> fails { outside.Failed } { [] }
+    fn runs(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Run>> fails { outside.Failed } { [] }
+    fn filled(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<Option<data.Filled>> fails { outside.Failed } { [] }
+}
+
+test "T3 never answers, and GitHub is still read on time" {
+    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Running), 7, .Open)]
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards(agents), ends_s: 600 })
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { pulls: [a_pull(7, .Open, .Passing)] })
+    defer Shared.release_mutex<outside.Known>(move known)
+    let gate: Shared<std.sync.Latch> = Shared.new(std.sync.Latch.new(1))
+    defer Shared.release(move gate)
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), Hangs(gate), outside.FakeGitHub(known) } {
+        scope {
+            let t3 = fork {
+                let w: Watcher = Watcher { asks: [.T3] }
+                (try w.run()).is_err()
+            }
+            let github = fork {
+                let w: Watcher = Watcher { asks: [.GitHub] }
+                (try w.run()).is_err()
+            }
+            assert std.tasks.Task.join_ok(move github)
+            // Ten minutes went by while T3 was asked: once a minute, as for any agent at work.
+            assert Shared.with_mutex(known) { mut k => k.asked.len() } == 10
+            gate.with { latch => latch.count_down() }
+            assert std.tasks.Task.join_ok(move t3)
+        }
+    } }
+}
+
+test "all sources are watched, each on its own, until the engine is gone" {
+    let agents: Vec<data.Agent> = [with_pull(an_agent("t-1", .Running), 7, .Open), in_rex(an_agent("r-1", .Running))]
+    let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards(agents), ends_s: 60 })
+    defer Shared.release_mutex<Night>(move night)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents, pulls: [a_pull(7, .Open, .Passing)] })
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known), outside.FakeRexStirs(known) } {
+        watch()
+        let asked: Vec<str> = Shared.with_mutex(known) { mut k => k.asked.clone() }
+        for line in ["agents.look [\"t-1\"]", "agents.look [\"r-1\"]", "github.look u/7"] { assert asked.contains(line) }
+    } }
+}
+
+test "with nothing to watch every source sleeps until the engine is gone" {
+    let filed: data.Agent = data.Agent { settled: .Some(true), ..in_rex(an_agent("t-2", .Completed)) }
+    let cases: Vec<Vec<data.Agent>> = [[], [an_agent("t-1", .Missing), filed]]
+    for agents in cases {
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards(agents), ends_s: 3600 })
+        defer Shared.release_mutex<Night>(move night)
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { fails: [("linear.", NO_LINEAR)] })
+        defer Shared.release_mutex<outside.Known>(move known)
+        provide { std.sys.Clock.Test, std.tasks.PoolTasks } { provide { Sleeps(night), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known), outside.FakeRexStirs(known) } {
+            watch()
+            // Only whether somebody is signed in to Linear is asked, once.
+            assert Shared.with_mutex(known) { mut k => k.asked.len() } == 1 && Shared.with_mutex(night) { mut n => n.wakes == 0 && n.asks.is_empty() }
+        } }
+    }
+}

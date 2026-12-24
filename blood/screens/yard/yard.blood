@@ -1,0 +1,160 @@
+/// The list's state, and the one place that changes it. It never draws or calls the system: what the user did waits in `outs`.
+namespace screens.yard
+
+/// How wide the list is.
+pub const WIDTH: f32 = 240.0
+priv const GUESS: f32 = 30.0
+
+/// The chat beside the list.
+@derive(Copy, Eq) pub enum Chat { Board, Crew, Mission(base.Id<base.of.Mission>), Agent(base.Id<base.of.Card>) }
+
+pub enum Out {
+    Show(Chat)
+    /// The board's inbox, which stands beside the board.
+    Inbox
+    /// Names it in the chat's box.
+    MentionMission(base.Id<base.of.Mission>)
+    MentionCard(base.Id<base.of.Card>)
+    /// Back to the board.
+    Close
+}
+
+/// What folds: a group of agents, or for `.None` the missions that are done.
+@derive(Copy, Eq) struct Part { group: Option<data.AgentGroup> }
+
+pub enum In {
+    Take { step: Step }
+    Show { chat: Chat, mention: bool }
+    Fold { group: Option<data.AgentGroup> }
+    /// The row of a finished mission, which only says something.
+    Read
+    Close
+    List { what: kit.ScrollIn }
+}
+
+/// A line of the list. `at` is a place in `missions`, or of a card in the board's page.
+@derive(Eq) enum Line {
+    Heading { title: str, count: u64 }
+    Board
+    Crew
+    NoMissions
+    Mission { at: u64 }
+    Fold { part: Part, count: u64, open: bool }
+    Agent { at: u64, group: data.AgentGroup }
+    Done { at: u64 }
+}
+
+pub struct Yard {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    pub outs: Vec<Out> = []
+    chat: Chat = .Board
+    board: Option<data.BoardPage> = .None
+    missions: Vec<data.MissionRow> = []
+    messages: u64 = 0
+    waits: Vec<data.BridgeRow> = []
+    steps: Vec<Step> = []
+    lines: Vec<Line> = []
+    /// Those that the user folded or opened.
+    turned: Vec<Part> = []
+    now: base.Moment = base.Moment { ms: 0 }
+    list: kit.Scroll
+}
+
+pub fn Yard.new(at: ui.Id) -> Yard { Yard { at, list: kit.Scroll.new([]) } }
+
+/// Takes the pages of the board on show, and all that waits on the user on any board.
+pub fn Yard.show(mut s: Yard, board: data.BoardPage, missions: data.MissionsPage, waits: Vec<data.BridgeRow>) {
+    if !(s.board is .Some(was) && was.board.id == board.board.id) { s.turned = [] }
+    s.board = .Some(board.clone())
+    s.missions = missions.missions.clone()
+    s.messages = missions.crew.len()
+    s.waits = waits.clone()
+    s.relist()
+}
+
+/// Which chat stands beside the list.
+pub fn Yard.pick(mut s: Yard, chat: Chat) {
+    if s.chat == chat { return }
+    s.chat = chat
+    s.relist()
+}
+
+/// The time now: a card that a coordinator has had long enough is then the user's, and waits are said in minutes.
+pub fn Yard.look(mut s: Yard, now: base.Moment) {
+    if now == s.now { return }
+    s.now = now
+    s.relist()
+}
+
+/// It holds what is in motion or finished, not what waits on the user.
+fn Part.starts_folded(p: Part) -> bool { match p.group { .Some(.Failed | .NeedsInput | .YourTurn | .ToReview) => false, _ => true } }
+
+/// The chat on show is never hidden.
+fn Yard.is_open(s: Yard, part: Part, has_chat: bool) -> bool { has_chat || part.starts_folded() == s.turned.contains(part) }
+
+priv fn Yard.relist(mut s: Yard) {
+    let .Some(page) = s.board.clone() else { return }
+    let top = s.list.first()
+    s.steps = steps(page.board.id, s.missions, s.waits, s.now)
+    let open = under_way(s.missions, page.cards, s.now)
+    let lines: Vec<Line> = [.Heading { title: "Board", count: 0 }, .Board, .Crew, .Heading { title: "Missions", count: open.len() }]
+    if open.is_empty() { lines.push(.NoMissions) }
+    for at in open { lines.push(.Mission { at }) }
+    for group in data.AGENT_GROUPS {
+        let cards = [i for i in 0..page.cards.len() if page.cards[i].can_chat && page.cards[i].group(s.now) == .Some(group)]
+        if cards.is_empty() { continue }
+        if group is .YourTurn { cards.sort_by { a, b => s.turn_of(page.cards[a]).cmp(s.turn_of(page.cards[b])) } }
+        let part = Part { group: .Some(group) }
+        let is_open = s.is_open(part, cards.any({ i => s.chat == .Agent(page.cards[i].id) }))
+        lines.push(.Fold { part, count: cards.len(), open: is_open })
+        if is_open { for at in cards { lines.push(.Agent { at, group }) } }
+    }
+    let done = finished(s.missions)
+    if !done.is_empty() {
+        let part = Part { group: .None }
+        let is_open = s.is_open(part, false)
+        lines.push(.Fold { part, count: done.len(), open: is_open })
+        if is_open { for at in done { lines.push(.Done { at }) } }
+    }
+    if lines == s.lines { return }
+    s.lines = lines
+    let sizes: Vec<f32> = [GUESS for _ in s.lines]
+    s.list.refill(sizes, top)
+}
+
+/// The cards of missions first, in the order of these, then the longest wait.
+priv fn Yard.turn_of(s: Yard, card: data.CardRow) -> i64 {
+    let place = if card.mission is .Some(id) { s.missions.view_of().find_index({ row => row.mission.id == id }) } else { Option<u64>.None }
+    // Three years in milliseconds, so no wait reaches the next place.
+    (place ?? 1_000).to_i64() * 100_000_000_000 - (if card.waiting_since is .Some(since) { s.now.since(since).ms } else { 0 })
+}
+
+/// The stage of its mission that a card is, such as `S1`.
+fn Yard.stage_of(s: Yard, card: data.CardRow) -> str {
+    for row in s.missions { for stage in row.stages { if stage.stage.card_id == .Some(card.id) { return stage.tag.clone() } } }
+    ""
+}
+
+pub fn Yard.on(mut s: Yard, move what: In, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .Take { step } => s.outs.push(match step {
+            .Answer { mission, .. } | .Approve { mission, .. } | .Continue { mission, .. } => .Show(.Mission(mission))
+            .Card { card, .. } => .Show(.Agent(card)), .Inbox { .. } => .Inbox
+        })
+        .Show { chat, mention } => s.outs.push(if !mention { .Show(chat) } else { match chat { .Mission(id) => .MentionMission(id), .Agent(id) => .MentionCard(id), _ => .Show(chat) } })
+        .Fold { group } => {
+            let part = Part { group }
+            if s.turned.contains(part) { s.turned.retain { one => one != part } } else { s.turned.push(part) }
+            s.relist()
+        }
+        .Read => ()
+        .Close => s.outs.push(.Close)
+        .List { what } => s.list.on(what, mut cmds, { what => In.List { what } })
+    }
+}
+
+fn Yard.list_id(s: Yard) -> ui.Id { s.at.child("list") }
+
+/// After a layout. True when it has to be laid out again.
+pub fn Yard.measured<Msg>(mut s: Yard, w: ui.Scene<Msg>) -> bool { s.list.measured(w, s.list_id()) }

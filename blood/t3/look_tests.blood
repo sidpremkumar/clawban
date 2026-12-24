@@ -1,0 +1,168 @@
+namespace t3
+
+test "a look says what each thread waits for, how it failed and what it said last" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = Db.at(made(home.path(), sample(true)?)?)
+        let maps = agent(mut db, "thread-maps")?
+        assert maps.waiting_kind == .Some(.Question) && maps.waiting_request == .Some("Storage limit") && maps.background_work.is_none()
+        assert maps.last_message == .Some("The cache works for one map. Before I build the download screen I need to know how much it may keep.")
+        assert agent(mut db, "thread-cleanup")?.waiting_request == .Some("Approve: rm -rf build/old-photos")
+        // T3 doesn't count a secret as pending.
+        let weather = agent(mut db, "thread-weather")?
+        assert weather.waiting_kind == .Some(.Secret) && weather.waiting_request == .Some("Weather API key") && weather.pending_request_count == 0
+        let sharing = agent(mut db, "thread-sharing")?
+        assert sharing.background_work == .Some("Watching PR #42") && sharing.waiting_kind.is_none() && sharing.failure.is_none()
+        assert sharing.last_finished_at == base.Moment.parse("2026-12-07T16:40:00Z") && sharing.last_visited_at == base.Moment.parse("2026-12-07T16:00:00Z")
+        let import = agent(mut db, "thread-import")?
+        assert import.failure == .Some("Workspace preparation failed: branch_already_exists: a branch named sample/import already exists")
+        assert import.failed_at == base.Moment.parse("2026-12-07T15:10:00Z")
+        // It runs, so its subagent doesn't count, and what it is just writing isn't said yet.
+        let elevation = agent(mut db, "thread-elevation")?
+        assert elevation.status == .Running && elevation.background_work.is_none() && elevation.last_message.is_none()
+        assert agent(mut db, "thread-captain-garden")?.settled == .Some(false)
+        db.close()
+    }
+}
+
+test "of several requests the newest open one is shown, and secrets are masked" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = Db.at(made(home.path(), "${sample(false)?}INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{}');
+            INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json) VALUES
+            ('a', 't', 1, 'approval_request', 'waiting', '', '{\"prompt\":\"rm a\"}'), ('b', 't', 2, 'approval_request', 'waiting', '', '{\"prompt\":\"curl -u hunter2hunter2\"}'),
+            ('c', 't', 3, 'approval_request', 'completed', '', '{\"prompt\":\"rm c\"}'), ('d', 't', 4, 'secret_request', 'waiting', '', '{\"secretStatus\":\"saved\"}'),
+            ('e', 't', 5, 'user_input_request', 'waiting', '', 'not json'), ('f', 't', 6, 'assistant_message', 'completed', '', '{\"text\":\"The key is hunter2hunter2.\"}')")?)
+        let agent = agent(mut db, "t")?
+        assert agent.waiting_kind == .Some(.Approval) && agent.waiting_request == .Some("Approve: curl -u [REDACTED]")
+        assert agent.last_message == .Some("The key is [REDACTED].")
+        db.close()
+    }
+}
+
+test "only the active provider's tasks count, and a subagent that stopped moving doesn't" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), "${sample(false)?}INSERT INTO orchestration_v2_projection_threads (thread_id, active_provider_thread_id, payload_json) VALUES ('t', 'new', '{}'), ('u', NULL, '{}');
+            INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, payload_json) VALUES
+            ('old', 't', '{\"pendingBackgroundTasks\":[{\"taskId\":\"1\",\"awaited\":true,\"description\":\"old\"}]}'),
+            ('new', 't', '{\"pendingBackgroundTasks\":[{\"taskId\":\"1\",\"awaited\":true,\"description\":\"new\"}]}');
+            INSERT INTO orchestration_v2_projection_subagents VALUES
+            ('1', 'u', 'running', '2026-12-07T04:00:00.000Z', '2026-12-07T04:05:00.000Z', '{\"title\":\"Crashed\"}'),
+            ('2', 'u', 'completed', '2026-12-07T17:00:00.000Z', '2026-12-07T17:00:00.000Z', '{\"title\":\"Done\"}')")?
+        let db = Db.at(path)
+        assert agent(mut db, "t")?.background_work == .Some("new") && agent(mut db, "u")?.background_work.is_none()
+        write_once(path, "INSERT INTO orchestration_v2_projection_subagents VALUES
+            ('3', 'u', 'running', '2026-12-07T17:00:00.000Z', '2026-12-07T17:04:00.000Z', '{\"title\":\"Review\"}')")?
+        assert agent(mut db, "u")?.background_work == .Some("Subagent: Review")
+        db.close()
+    }
+}
+
+/// How many queries a look takes, at so many seconds after the sample's moment.
+priv fn cost(mut db: Db, id: str, seconds: i64) -> u64 needs { Sqlite } fails { outside.Failed } {
+    let before = db.asked
+    let _ = db.look([thread(id)], now().plus(base.Span.seconds(seconds))) { text => text.clone() }?
+    db.asked - before
+}
+
+test "a look costs one query until T3 writes, a minute has passed or the database was opened again" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), sample(true)?)?
+        let t3 = writer(path)?
+        for mode in ["delete", "wal"] {
+            write(t3, "PRAGMA journal_mode = $mode; UPDATE projection_projects SET title = title")?
+            let db = Db.at(path)
+            let all = cost(mut db, "thread-maps", 0)?
+            assert all > 1 && cost(mut db, "thread-maps", 1)? == 1 && cost(mut db, "thread-maps", 59)? == 1
+            assert cost(mut db, "thread-maps", 60)? == all && cost(mut db, "thread-maps", 61)? == 1
+            // The clock was set back, or other threads are asked for.
+            assert cost(mut db, "thread-maps", 0)? == all && cost(mut db, "thread-sharing", 0)? == all
+            write(t3, "BEGIN IMMEDIATE; UPDATE orchestration_v2_projection_runs SET completed_at = '$mode' WHERE thread_id = 'thread-sharing'")?
+            assert cost(mut db, "thread-sharing", 0)? == 1
+            write(t3, "COMMIT")?
+            assert cost(mut db, "thread-sharing", 0)? == all && cost(mut db, "thread-sharing", 0)? == 1
+            db.close()
+            assert cost(mut db, "thread-sharing", 0)? == all
+            db.close()
+        }
+        let _ = Writer.close(t3)
+        let db = Db.at(path)
+        let _ = cost(mut db, "thread-maps", 0)?
+        std.sys.Fs.remove(path)?
+        assert failure(try look(mut db, ["thread-maps"])).fault == .NotReady
+    }
+}
+
+test "threads are listed as T3 lists them" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = Db.at(made(home.path(), sample(true)?)?)
+        let all = db.threads(.None)?
+        let want: Vec<(str, str, data.AgentStatus)> = [
+            ("thread-elevation", "[🦞 Trailhead] Draw the elevation profile", .Running), ("thread-maps", "[🦞 Trailhead] Add offline maps", .Waiting),
+            ("thread-captain", "[⚓ captain]: Trailhead", .Completed), ("thread-sharing", "[🦞 Trailhead] Share a trip by link", .Completed),
+            ("thread-import", "[🦞 Cookbook] Import recipes from a page", .Failed), ("thread-cleanup", "[🦞 Cookbook] Clear out old photos", .Waiting),
+            ("thread-weather", "[🦞 Trailhead] Show the weather on a trip", .Running), ("thread-captain-cookbook", "[⚓ captain]: Cookbook", .Completed),
+            ("thread-captain-garden", "[⚓ captain]: Herb garden", .Interrupted),
+        ]
+        assert [(t.id.text.clone(), t.title.clone(), t.status) for t in all] == want
+        assert all[7].settled && !all[8].settled && all[3].pulls.len() == 1
+        assert db.threads(.Some(base.TextId<base.of.Project> { text: "project-cookbook" }))?.len() == 4
+        db.close()
+    }
+}
+
+/// What `news` answers to `since`, and the mark for the next time.
+priv fn hear(mut db: Db, mut since: str) -> str needs { Sqlite } fails { outside.Failed } {
+    let news = db.news(since)?
+    since = news.stamp.clone()
+    if news.threads is .Some(threads) { if threads.is_empty() { "nothing new" } else { "some" } } else { "who knows" }
+}
+
+test "news is nothing only while nothing was written: with a mark too old or after T3 started again, nobody knows" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), sample(true)?)?
+        let t3 = writer(path)?
+        write(t3, "PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'a'")?
+        let db = Db.at(path)
+        let mark = ""
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new" && hear(mut db, mut mark)? == "nothing new"
+        // Too old: T3 has written twice since, and the second mark is newer.
+        let old = mark.clone()
+        for title in ["b", "c"] {
+            write(t3, "UPDATE projection_projects SET title = '$title'")?
+            assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        }
+        for strange in [old, "", "open", "a mark of nobody's"] { assert db.news(strange)?.threads.is_none() }
+        // T3 starts again: with the same file, after it was closed, and with a new file in its place.
+        let _ = Writer.close(t3)
+        write_once(path, "UPDATE projection_projects SET title = 'd'")?
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        db.close()
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        let again = writer(path)?
+        write(again, "UPDATE projection_projects SET title = 'e'")?
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        write_once(home.join("new")?, sample(true)?)?
+        std.sys.Fs.rename(home.join("new")?, path)?
+        assert hear(mut db, mut mark)? == "who knows" && hear(mut db, mut mark)? == "nothing new"
+        // Clawban starts again.
+        let other = Db.at(path)
+        assert other.news(mark)?.threads.is_none()
+        other.close()
+        db.close()
+        let _ = Writer.close(again)
+        std.sys.Fs.remove(path)?
+        assert failure(try db.news(mark)).fault == .NotReady
+    }
+}

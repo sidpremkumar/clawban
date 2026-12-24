@@ -1,0 +1,309 @@
+/// The board's canvases in the window: in the captain's panel, and beside a screen that asks for one. Each has its pages read only while it
+/// shows, and what the user does there goes to the engine once.
+namespace mac
+
+/// The slot of the page in the panel. The one beside a screen has the next.
+const CANVAS_SLOT: u32 = 1_100_000
+
+/// The places of `Canvases.spots`.
+const IN_PANEL: u64 = 0
+const BESIDE: u64 = 1
+/// Has no canvas and no page, only the sheet that the board's toolbar opens. So it needs no panel, which a board without a captain hasn't.
+const SHEET: u64 = 2
+
+struct CanvasSpot {
+    screen: screens.canvases.Screen
+    /// Which of the board's pages it was given last. `.None` while it is out of sight: then it has no page either.
+    news: Option<u64> = .None
+    /// The canvas on show, then what its page waits for from Grafana.
+    reads: Vec<data.Read> = []
+}
+
+struct Canvases {
+    spots: Vec<CanvasSpot>
+    /// Whether a screen has one beside it.
+    is_beside: bool = false
+    page: Option<(base.Id<base.of.Board>, data.CanvasesPage)> = .None
+    /// The command that asks the captain for one, by its number, until the engine has passed it on.
+    sending: Option<u64> = .None
+    /// Goes up with each page of the canvases or of a board.
+    news: u64 = 0
+    /// To be read now, whatever the window had of it before, and by the number of the question what was asked for.
+    fresh: Vec<data.Read> = []
+    asked: Vec<(u64, data.Read)> = []
+}
+
+/// `room` is what the panel has its tab in.
+fn Canvases.new(room: ui.Id) -> Canvases {
+    let over: fn(str) -> ui.Id = { layer => ui.key("mac").child(layer).child("over") }
+    let panel = screens.canvases.Screen.new(room.child("canvases").child("all"), over("canvas-asks"), CANVAS_SLOT)
+    let beside = screens.canvases.Screen.new(ui.key("mac").child("canvas-beside").child("all"), over("beside-asks"), CANVAS_SLOT + 1)
+    beside.place = .Yard
+    let sheet = screens.canvases.Screen.new(ui.key("mac").child("canvas-sheet").child("all"), over("link-asks"), CANVAS_SLOT + 2)
+    Canvases { spots: [CanvasSpot { screen: move panel }, CanvasSpot { screen: move beside }, CanvasSpot { screen: move sheet }] }
+}
+
+/// For a screen that shows a canvas beside itself: which, and the id of the box that it calls `draw_canvases` in, with `BESIDE`. `.None` once
+/// it shows none any more. With another board there is none until its screen says so.
+fn Window.canvas_beside(mut w: Window, to: Option<(screens.canvases.Place, ui.Id)>) {
+    w.canvases.is_beside = to.is_some()
+    let .Some((is, room)) = to else { return }
+    w.canvases.spots[BESIDE].screen.at = room.child("canvas-beside").child("all")
+    if w.canvases.spots[BESIDE].screen.place == is { return }
+    w.canvases.spots[BESIDE].screen.place = is.clone()
+    w.canvases.spots[BESIDE].news = .None
+}
+
+fn Canvases.look(mut c: Canvases, now: base.Moment, zone: base.Span) {
+    for s in mut c.spots {
+        s.screen.page.now = now
+        s.screen.page.zone = zone
+    }
+}
+fn Canvases.dress(mut c: Canvases, palette: kit.Palette, t: kit.Theme) {
+    for s in mut c.spots {
+        s.screen.page.dress(palette, t.scaled(1.0))
+    }
+}
+
+priv fn Window.shows_canvas(w: Window, at: u64) -> bool {
+    if at == SHEET { return w.is_open && w.page.is_some() && w.canvases.spots[at].news.is_some() && w.canvases.spots[at].screen.asks() }
+    if !w.is_open || !(w.canvases.page is .Some((board, _)) && w.on == .Some(board)) || w.page.is_none() { return false }
+    if at == BESIDE { w.canvases.is_beside } else { w.has_canvas_tab() }
+}
+priv fn Window.has_canvas_tab(w: Window) -> bool { w.page.is_some() && w.panel.is_on() && w.panel.inside() is .Canvas(_) }
+
+/// After each message: whatever is on show has the board's pages, and what isn't any more lets go of its own.
+fn Window.show_canvases(mut w: Window) {
+    for at in 0..w.canvases.spots.len() {
+        if !w.shows_canvas(at) {
+            if w.canvases.spots[at].news.is_some() { w.canvases.spots[at].leave() }
+            continue
+        }
+        let news = w.canvases.news
+        if w.canvases.spots[at].news != .Some(news) && w.page is .Some((board, _)) {
+            w.canvases.spots[at].news = .Some(news)
+            let all = if at != SHEET && w.canvases.page is .Some((_, page)) { page.clone() } else { data.CanvasesPage {} }
+            w.canvases.spots[at].screen.show(board.clone(), all, w.panel.left.canvas)
+        }
+        if w.canvases.spots[at].turn() is .Some(read) { w.canvases.fresh.push(read) }
+    }
+    // What a page is told about the board.
+    w.heed_canvases()
+}
+
+priv fn CanvasSpot.leave(mut s: CanvasSpot) {
+    s.news = .None
+    s.reads.clear()
+    s.screen.page.wants("")
+    s.screen.page.outs.clear()
+}
+
+priv fn CanvasSpot.forget(mut s: CanvasSpot, read: data.Read) { s.reads.retain { r => r != read } }
+
+/// The canvas to read when it is another one.
+priv fn CanvasSpot.turn(mut s: CanvasSpot) -> Option<data.Read> {
+    let .Some(canvas) = s.screen.wants() else { s.reads.clear(); return .None }
+    let read = data.Read.Canvas { canvas, minutes: 0 }
+    if s.reads.len() > 0 && s.reads[0] == read { return .None }
+    s.reads = [read.clone()]
+    .Some(read)
+}
+
+/// The pages they need beside that of the board.
+fn Window.canvas_reads(w: Window) -> Vec<data.Read> {
+    let .Some(board) = w.on else { return [] }
+    if w.page.is_none() || !w.is_open || !(w.canvases.is_beside || w.has_canvas_tab()) { return [] }
+    let out = [data.Read.Canvases { board }]
+    for s in w.canvases.spots { for r in s.reads { out.push(r.clone()) } }
+    out
+}
+
+/// After the engine heard what is on screen. An answer comes in any case, also when it is the one from before.
+fn Window.ask_canvases(mut w: Window) {
+    for read in std.mem.replace(mut w.canvases.fresh, []) { w.canvases.asked.push((w.asks_anew(read), read.clone())) }
+}
+
+/// Takes what the engine read. True for one that it refused and that is said in a page here. Somebody else may have asked for it, too.
+fn Window.canvases_take(mut w: Window, what: Came) -> bool {
+    match what {
+        .Page { it } => {
+            if it.page is .Canvases(page) && it.read is .Canvases { board } { w.canvases.page = .Some((board, page.clone())) }
+            if it.page is .Canvases(_) | .Board(_) { w.canvases.news += 1 }
+            w.canvases.take(it.read, .Ok(it.page.clone()))
+        }
+        .Unread { it } => {
+            if !(it.read is .Canvas { .. } | .Query { .. }) { return false }
+            w.canvases.take(it.read, .Err(it.why.clone()))
+            return w.canvases.spots.view_of().any({ s => s.reads.contains(it.read) })
+        }
+        .Fresh { n, it } => {
+            let .Some(read) = take_own(mut w.canvases.asked, n) else { return false }
+            w.canvases.take(read, match it { .Ok(held) => .Ok(held.page.clone()), .Err(why) => .Err(why.clone()) })
+            // It is read only when a page asks.
+            if read is .Query { .. } { for s in mut w.canvases.spots { s.forget(read) } }
+        }
+        _ => ()
+    }
+    false
+}
+
+priv fn Canvases.take(mut c: Canvases, read: data.Read, came: Result<data.Page, data.Refused>) {
+    for s in mut c.spots {
+        if !s.reads.contains(read) { continue }
+        if read is .Canvas { canvas, .. } {
+            match came {
+                .Ok(.Canvas(page)) => s.screen.came(canvas, .Page(screens.page.Source.of(page)))
+                .Err(why) => s.screen.came(canvas, .Failed { why: "${why.why} ${why.quoted}".trim().clone() })
+                _ => ()
+            }
+        }
+        if read is .Query { query, minutes } {
+            match came {
+                .Ok(.Query(found)) => s.screen.page.answered(query, minutes, .Ok(found.clone()))
+                .Err(why) => s.screen.page.answered(query, minutes, .Err(why.clone()))
+                _ => ()
+            }
+        }
+    }
+}
+
+/// Those in the window now.
+fn Canvases.web(c: Canvases) -> Vec<kit.WebPage> {
+    let out: Vec<kit.WebPage> = []
+    for s in c.spots { if s.news.is_some() { out.append_move(s.screen.page.web()) } }
+    out
+}
+fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.page.web_html(slot) for s in c.spots], "") }
+
+/// What a page in the window does. One that went out of sight has nothing more to say, and in a window that nobody sees nobody clicks.
+fn Window.page_heard(mut w: Window, slot: u32, it: kit.WebEvent) {
+    if w.drawing_heard(slot, it) { return }
+    if !w.is_open || !w.is_seen && it is .Link { .. } | .Picked(_) { return }
+    if slot >= DRAWN_SLOT { let _ = w.chats.pages.cards.heard(slot, it) } else if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
+}
+
+fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) {
+    for s in mut c.spots { if s.news.is_some() { let _ = s.screen.page.heard(slot, it) } }
+}
+
+fn Mac.on_canvases(mut a: Mac, at: u64, move what: screens.canvases.In, mut cmds: ui.Cmds<Msg>) {
+    // A press may come after the board it was meant for.
+    if a.window.canvases.spots[at].news.is_none() { return }
+    let asked = ui.Cmds.new<screens.canvases.In>()
+    a.window.canvases.spots[at].screen.on(move what, mut asked)
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Canvases { at, what: move what } })) })
+}
+
+/// From the board's toolbar. The sheet has the board, so that it can unlink what is linked.
+fn Mac.link_canvas(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let .Some((board, _)) = a.window.page else { return }
+    a.window.canvases.spots[SHEET].news = .Some(a.window.canvases.news)
+    a.window.canvases.spots[SHEET].screen.show(board.clone(), data.CanvasesPage {}, .None)
+    a.on_canvases(SHEET, .Link { address: "", title: "" }, mut cmds)
+}
+
+/// From the board's toolbar: the captain's canvas in the panel, whichever was picked there before.
+fn Window.show_captains_canvas(mut w: Window) {
+    if w.page is .Some((board, _)) && board.main_canvas is .Some(canvas) { w.show_canvas(canvas) } else { w.panel.open(.Canvas) }
+}
+
+/// That canvas in the panel.
+fn Window.show_canvas(mut w: Window, canvas: base.TextId<base.of.Canvas>) {
+    w.led.went = true
+    w.panel.open(.Canvas)
+    // The one for the panel's first look at this board, the other for every later one.
+    w.panel.left.canvas = .Some(canvas.clone())
+    w.canvases.spots[IN_PANEL].screen.pick(canvas)
+    w.keep_panel()
+}
+
+/// Does what they gave out, but for a menu, which waits for its place. A link counts only before `Window.arrive`.
+fn Window.heed_canvases(mut w: Window) {
+    for at in 0..w.canvases.spots.len() {
+        for out in std.mem.replace(mut w.canvases.spots[at].screen.outs, []) {
+            match out {
+                // A canvas stays until the engine's next page is without it. When the engine says no, the window says why.
+                .Do(command) => w.act(.Canvas(command.clone()))
+                .Keep(canvas) => {
+                    w.led.went = true
+                    w.panel.left.canvas = .Some(canvas.clone())
+                    w.keep_panel()
+                }
+                .Quote { text } => w.quote(text)
+                .Browse { url } => w.open_web(url)
+                .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+                .Ask => if w.canvases.sending.is_none() && w.on is .Some(board) {
+                    w.act(.Crew(.AskForCanvas { board }))
+                    w.canvases.sends(.Some(w.count))
+                }
+                .Menu { .. } => w.canvases.spots[at].screen.outs.push(out.clone())
+            }
+        }
+        for out in std.mem.replace(mut w.canvases.spots[at].screen.page.outs, []) {
+            match out {
+                // Only the user's click in a page gives one out, and it is read like every other link.
+                .Follow { url } => w.press_link(url)
+                .Quote { text } => w.quote(text)
+                .Tell { slot, name, json: said } => w.chats.asks.push(.Tell { win: .Main, slot, name: name.clone(), json: said.clone() })
+                // Once somebody sees the window. A page asks for the same only once until it has its answer.
+                .Ask { .. } if !w.is_seen => w.canvases.spots[at].screen.page.outs.push(out.clone())
+                .Ask { query, minutes } => {
+                    let read = data.Read.Query { query: query.clone(), minutes }
+                    if !w.canvases.spots[at].reads.contains(read) { w.canvases.spots[at].reads.push(read.clone()) }
+                    w.canvases.fresh.push(read)
+                }
+                .Again => if w.canvases.spots[at].reads.len() > 0 { w.canvases.fresh.push(w.canvases.spots[at].reads[0].clone()) }
+                .Settings => w.prefs.to = .Some(section_for(.Grafana))
+            }
+        }
+    }
+}
+
+fn Canvases.sends(mut c: Canvases, n: Option<u64>) {
+    c.sending = n
+    c.spots[BESIDE].screen.is_sending = n.is_some()
+}
+
+/// Puts words into the box of the chat that the panel has, which is the captain's when it shows none. Nothing is sent.
+priv fn Window.quote(mut w: Window, text: str) {
+    w.needs_chat()
+    if w.chats.thread.is_none() { return }
+    w.missions.screen.shows_chat()
+    w.chats.quote(text)
+}
+
+fn Window.canvas_menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
+    for at in 0..w.canvases.spots.len() {
+        for one in std.mem.replace(mut w.canvases.spots[at].screen.outs, []) {
+            if one is .Menu { of, x, y } { out.push(.Menu { win: .Main, x, y, menu: w.canvases.spots[at].screen.menu(of, { what => Msg.Canvases { at, what: what.clone() } }) }) } else { w.canvases.spots[at].screen.outs.push(one.clone()) }
+        }
+    }
+}
+
+fn Canvases.measured(mut c: Canvases, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let moved = false
+    for s in mut c.spots { if s.news.is_some() && s.screen.measured(scene, now_ns) { moved = true } }
+    moved
+}
+
+fn Canvases.next_due(c: Canvases) -> Option<u64> {
+    let due: Option<u64> = .None
+    for s in c.spots { if s.news.is_some() { due = sooner(due, s.screen.next_due()) } }
+    due
+}
+
+/// The one in that place. It fills the box that it is drawn in.
+fn draw_canvases(w: Window, at: u64, t: kit.Theme, mut v: ui.View<Msg>) {
+    let key = if at == BESIDE { "canvas-beside" } else { "canvases" }
+    if w.canvases.spots[at].news.is_none() { return kit.empty_state(mut v, key, .Loading, "", "Loading the canvases", "", t) { _ => } }
+    v.scope(key, { move what: screens.canvases.In => Msg.Canvases { at, what: move what } }) { mut v => screens.canvases.draw(mut v, "all", w.canvases.spots[at].screen, t) }
+}
+
+/// The sheets and tooltips, which lie over the window.
+fn draw_canvases_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    for at in 0..w.canvases.spots.len() {
+        if w.canvases.spots[at].news.is_none() { continue }
+        v.scope(if at == BESIDE { "beside-asks" } else if at == SHEET { "link-asks" } else { "canvas-asks" }, { move what: screens.canvases.In => Msg.Canvases { at, what: move what } }) { mut v => screens.canvases.draw_over(mut v, "over", w.canvases.spots[at].screen, t) }
+    }
+}

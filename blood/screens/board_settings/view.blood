@@ -1,0 +1,276 @@
+/// Draws the sheet of a board's settings, a group after the other.
+namespace screens.board_settings
+
+priv const WIDE: f32 = 580.0
+priv const HIGH: f32 = 640.0
+priv const ROLE: f32 = 124.0
+priv const CHOICE: f32 = 260.0
+priv const ALL_ISSUES: str = "All issues in the team"
+priv const REVIEWED: str = "The board opens on a queue of GitHub PRs (the ones you're asked to review and the ones you wrote) with their description, CI, files and comments, and a chat about the open one. Your cards stay under Cards in the toolbar."
+priv const NOT_REVIEWED: str = "Turn this on to use the board as a code review inbox."
+/// The rules take all that with it, and nobody can bring it back.
+priv const NO_MORE_REVIEW: str = "Saving this takes away the board's queues, its pinned and hidden PRs, and which chats belong to them."
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    let look = kit.SheetLook { title: "Board Settings", icon: "slider.horizontal.3", subtitle: "Change how “${s.draft.was.name}” looks and how agents work on its cards.", w: t.scaled(WIDE), h: t.scaled(HIGH) }
+    let wide = look.wide(v.vp())
+    kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v => draw_page(mut v, "Board settings", s, t) }, { mut v =>
+        kit.foot(mut v, s.foot("Save", "save", wide), t, .Close, .Save)
+    })
+}
+
+/// The end of the sheet: why it can't be saved as it is, or why it wasn't. `go` is the button that does it, `key` is its key,
+/// and the sheet is `wide`.
+pub fn Screen.foot(s: Screen, go: str, key: str, wide: f32) -> kit.Foot {
+    let wrong = s.wrong()
+    kit.Foot { wide, words: if wrong != "" { wrong.clone() } else { s.refused.clone() }, wrong: true, go: go.clone(), key: key.clone(), can_go: wrong == "", busy: s.saving }
+}
+
+/// All there is to fill in for a new board, as wide and high as it is let. The title and the buttons are up to the window: `wrong` says
+/// why it can't be made, and `save` makes it. `key` is the last part of `s.at`.
+pub fn draw_form(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) { v.col(key, ui.Box.fill()) { mut v => draw_page(mut v, "New board", s, t) } }
+
+priv fn draw_page(mut v: ui.View<In>, called: str, s: Screen, t: kit.Theme) {
+    if s.tags.from is .Some(_) { return draw_label_page(mut v, s, t) }
+    let parts = s.parts()
+    kit.scroll(mut v, "page", called, s.list, kit.ScrollLook { takes_keys: true }, t, { what => In.Scroll { what } }) { mut v, i =>
+        v.col_ix(i, ui.Box { pad: ui.Insets { left: 16.0, right: 16.0, top: if i == 0 { 14.0 } else { 8.0 }, bottom: 8.0 } }) { mut v => draw_part(mut v, s, parts[i], t) }
+    }
+}
+
+/// What lies over the sheet: the menu that is open, and the tooltip. The window draws it last, in a stack that fills it.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if s.layers.open.len() > 0 && s.open_column() is .Some(at) {
+        let called = s.draft.called(at)
+        if s.menu is .Some(.Role { .. }) {
+            let items: Vec<kit.MenuItem> = [kit.MenuItem { label: screens.theme.role_name(role), on: .Some(role == s.draft.columns[at].role) } for role in screens.theme.ROLES]
+            kit.menu(mut v, key, "Role of $called", s.layers.open[0], items, t.scaled(ROLE + 30.0), t, { what => In.Role { what } })
+        } else {
+            let choice = s.choice(at, t)
+            kit.popover(mut v, key, "Color of $called", s.layers.open[0], kit.colour_wide(t), t, .Shut) { mut v => kit.colour_picker(mut v, s.picker, choice, t, { move what => In.Colour { what: move what } }) }
+        }
+    }
+    if s.layers.open.len() > 0 && s.fresh is .Some(f) && s.menu is .Some(.Team | .Project) {
+        let is_team = s.menu is .Some(.Team)
+        let items: Vec<kit.MenuItem> = if is_team { [] } else { [kit.MenuItem { label: ALL_ISSUES, on: .Some(f.project is .None) }] }
+        let (all, now) = if is_team { ((f.teams ?? []).clone(), f.team.clone()) } else { ((f.projects ?? []).clone(), f.project.clone()) }
+        for one in all { items.push(kit.MenuItem { label: one.name.clone(), on: .Some(if now is .Some(chosen) { chosen.id == one.id } else { false }) }) }
+        kit.menu(mut v, key, if is_team { "Team" } else { "Project" }, s.layers.open[0], items, t.scaled(CHOICE), t, { what => In.Choose { what } })
+    }
+    if s.layers.open.len() > 0 && s.menu is .Some(menu) && menu is .Place | .Branch | .Model { .. } | .Cli { .. } | .Labels { draw_rows(mut v, key, s, menu, t) }
+    kit.tooltip(mut v, s.layers, t)
+}
+
+priv fn draw_note(mut v: ui.View<In>, key: str, words: str, t: kit.Theme, tone: kit.Tone = .TextFaint) { v.text(key, words, t.words(mut v, .Meta, tone)) }
+
+priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
+    match part {
+        .General => kit.group(mut v, "general", kit.GroupLook { title: "General", icon: "slider.horizontal.3" }, t) { mut v => draw_general(mut v, s, t) }
+        .Kind => if s.fresh is .Some(f) {
+            kit.group(mut v, "kind", kit.GroupLook { title: "Kind", icon: "rectangle.stack" }, t) { mut v =>
+                kit.segmented(mut v, "kind", "Kind of board", ["Chores", "Linear", "Due day"], match f.kind { .Chores => 0, .Linear => 1, .Day => 2 }, t, { pick => In.Fresh { what: .Kind { pick } } })
+            }
+        }
+        .Day => if s.fresh is .Some(f) { draw_day(mut v, f, t) }
+        .Linear => if s.fresh is .Some(f) { draw_team(mut v, s, f, t) } else if s.draft.was.linear is .Some(link) {
+            kit.group(mut v, "linear", kit.GroupLook { title: "Linear", icon: "link" }, t) { mut v =>
+                kit.labelled(mut v, "team", "Team", t) { mut v => v.text("is", link.value.team_name, t.strong(mut v, .Body, .Text)) }
+                kit.labelled(mut v, "project", "Project", t) { mut v => v.text("is", link.value.project_name.clone() ?? ALL_ISSUES, t.words(mut v, .Body, .TextDim)) }
+                if link.value.last_sync_error is .Some(why) { draw_note(mut v, "failed", why, t, .RedText) }
+            }
+        }
+        .Agents => draw_agents(mut v, s, t)
+        .Review => kit.group(mut v, "review", kit.GroupLook { title: "Pull request review", icon: "eye" }, t) { mut v =>
+            kit.toggle(mut v, "on", "Review pull requests on this board", kit.ToggleLook { on: s.draft.is_review }, t, .Review)
+            draw_note(mut v, "note", if s.draft.is_review { REVIEWED } else { NOT_REVIEWED }, t)
+            if !s.draft.is_review && s.draft.was.review is .Some(_) { draw_note(mut v, "loses", NO_MORE_REVIEW, t, .RedText) }
+        }
+        .Captain => draw_captain(mut v, s, t)
+        .Columns => draw_columns(mut v, s, t)
+        .Shared => kit.group(mut v, "shared", kit.GroupLook { title: "Missions and review actions", icon: "gearshape", note: "These are the same for every board, so they are in Settings." }, t) { mut v =>
+            let own = s.draft.was.review
+            let actions = if s.settings.review.value.actions is .Some(all) { all.len() } else if own is .Some(review) { review.value.actions.len() } else { 0 }
+            kit.labelled(mut v, "stages", "Mission stages at the same time", t) { mut v => v.text("is", "${data.stages_at_once(s.settings.missions.value.max_parallel_stages)}", t.words(mut v, .Body, .Text)) }
+            kit.labelled(mut v, "actions", "Review actions", t) { mut v => v.text("is", if actions == 0 { "None" } else { kit.counted(actions, "action") }, t.words(mut v, .Body, .Text)) }
+            v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "open", "Open Settings…", kit.ButtonLook {}, t, .Settings) }
+        }
+        .Worktrees => kit.group(mut v, "worktrees", kit.GroupLook { title: "Worktrees", icon: "arrow.triangle.branch", note: "What agents left in this board's repository. Nothing goes that you didn't tick." }, t) { mut v =>
+            v.row("buttons", ui.Box {}) { mut v =>
+                let from = v.scope_id().child("open").child("press")
+                kit.button(mut v, "open", "Clean Up Worktrees…", kit.ButtonLook {}, t, .Worktrees { from })
+            }
+        }
+        .Delete => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "delete", "Delete Board…", kit.ButtonLook { kind: .Danger, icon: "trash" }, t, .Delete) }
+    }
+}
+
+priv fn draw_general(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let d = s.draft
+    v.text("name-is", "Name", t.words(mut v, .Body, .TextDim))
+    kit.field(mut v, "name", "Board name", d.name, kit.FieldLook { invalid: d.name.value.trim() == "" }, t, { move what => In.Name { what: move what } })
+    kit.rule(mut v, "line", t)
+    kit.labelled(mut v, "icon", "Icon", t) { mut v =>
+        let side = t.scaled(36.0)
+        v.row("shown", ui.Box { w: kit.pt(side), h: kit.pt(side), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG }) }) { mut v => kit.board_icon(mut v, "icon", s.icon(), t.scaled(24.0), t.color(.Text)) }
+        kit.segmented(mut v, "kind", "Icon type", ["Symbol", "Emoji", "Image"], match d.icon { .Symbol => 0, .Emoji => 1, .Image => 2 }, t, { pick => In.Icon { pick } })
+    }
+    match d.icon {
+        .Symbol => v.col("symbols", ui.Box { gap: 4.0 }) { mut v =>
+            v.describe(0, "Symbols")
+            for line in 0..2 { v.row_ix(line, ui.Box { gap: 4.0 }) { mut v => for i in line * 11..(line + 1) * 11 { kit.icon_button(mut v, SYMBOLS[i], SYMBOLS[i].replace(".", " "), SYMBOLS[i], kit.ButtonLook { on: .Some(SYMBOLS[i] == d.symbol) }, t, .Symbol { ix: i }) } } }
+        }
+        .Emoji => {
+            let bad = d.emoji.value.trim() != "" && last_emoji(d.emoji.value) is .None
+            v.row("emoji", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.col("wide", ui.Box { w: kit.pt(t.scaled(56.0)) }) { mut v => kit.field(mut v, "field", "Emoji", d.emoji, kit.FieldLook { invalid: bad }, t, { move what => In.Emoji { what: move what } }) }
+                draw_note(mut v, "note", if bad { "Not an emoji" } else { "Press ⌃⌘Space for Emoji & Symbols." }, t, if bad { .RedText } else { .TextFaint })
+            }
+        }
+        .Image => v.col("image", ui.Box { gap: 6.0 }) { mut v =>
+            let address = d.address.value.trim()
+            v.row("choose", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                kit.button(mut v, "file", "Choose Image…", kit.ButtonLook {}, t, .ChooseImage)
+                let parts: Vec<str> = d.file.split("/")
+                if d.file != "" && address == "" { draw_note(mut v, "is", parts[parts.len() - 1], t, .TextDim) }
+            }
+            v.row("web", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.col("wide", ui.Box { w: .Fill }) { mut v => kit.field(mut v, "address", "Image address", d.address, kit.FieldLook { hint: "https://…", role: .Mono, invalid: address != "" && !data.is_web(address) }, t, { move what => In.Address { what: move what } }) }
+                kit.button(mut v, "fetch", if s.fetching != "" { "Fetching…" } else { "Show Picture" }, kit.ButtonLook { disabled: !s.can_fetch() }, t, .FetchImage)
+            }
+            draw_note(mut v, "note", "PNG, JPEG, GIF or WebP up to 5 MB. GIFs animate. An address is fetched when you save, or before that with Show Picture.", t)
+            if s.no_image != "" { draw_note(mut v, "none", s.no_image, t, .RedText) }
+            if d.file != "" && s.unshown == d.file { draw_note(mut v, "wrong", "Clawban can't show this file as a picture.", t, .RedText) }
+        }
+    }
+}
+
+/// A picture for an icon. The two are never mixed up: a saved name comes from a file that others write too, and only what the user picked in
+/// macOS's panel, or had the engine fetch, may be a path.
+@derive(Eq) pub enum Picture { Saved { name: str }, Chosen { path: str } }
+
+/// The picture that is its icon.
+pub fn Screen.picture(s: Screen) -> Option<Picture> {
+    if s.draft.file != "" { return .Some(.Chosen { path: s.draft.file.clone() }) }
+    if s.draft.was.icon is .Some(icon) && icon.value.image is .Some(image) { .Some(.Saved { name: image.value.file_name.clone() }) } else { .None }
+}
+/// The icon as it will be, as far as its picture is there.
+fn Screen.icon(s: Screen) -> kit.BoardIcon {
+    let d = s.draft
+    if d.icon is .Emoji && last_emoji(d.emoji.value) is .Some(text) { return .Emoji { text } }
+    if d.icon is .Image {
+        if s.face is .Some(it) { return it.clone() }
+    }
+    .Symbol { name: d.symbol.clone() }
+}
+
+priv fn draw_captain(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let captain = s.draft.was.captain
+    let has_one = captain is .Some(_)
+    let (id, is_pane): (str, bool) = if captain is .Some(c) { if c.value.rex is .Some(pane) { (pane.value.block_id.text.clone(), true) } else { (c.value.thread_id.text.clone(), false) } } else { ("None", false) }
+    if s.fresh is .Some(f) {
+        kit.group(mut v, "captain", kit.GroupLook { title: "Captain", icon: "sailboat" }, t) { mut v =>
+            v.text("words-are", "Instructions for this board's captain", t.words(mut v, .Body, .TextDim))
+            s.text.draw_plain("words", s.slot, 4, t, mut v, .Focus)
+            draw_note(mut v, "reads", if f.kind is .Day { "Without any, those for a day's board in Settings count." } else { "Added to the global instructions in Settings." }, t)
+            if !(f.kind is .Day) {
+                kit.rule(mut v, "line", t)
+                draw_starts(mut v, s.draft.agents, t)
+            }
+        }
+        return
+    }
+    kit.group(mut v, "captain", kit.GroupLook { title: "Captain", icon: "sailboat" }, t) { mut v =>
+        kit.labelled(mut v, "who", if is_pane { "Pane" } else { "Thread" }, t) { mut v => kit.badge(mut v, "id", id, kit.BadgeLook { as_: .Mono }, t) }
+        kit.toggle(mut v, "tells", "Send agent updates to the captain", kit.ToggleLook { on: s.draft.tells_captain, disabled: !has_one }, t, .TellsCaptain)
+        let shows_rex = s.settings.rex.value.enabled || s.draft.was.rex is .Some(_)
+        draw_note(mut v, "note", if has_one { "Tells the captain when a card's agent needs input, opens or merges a PR, finishes, or fails." }
+            else { "A ${if shows_rex { "Rex pane or T3 thread" } else { "T3 thread" }} becomes the captain when it creates the board or calls clawban_set_mate." }, t)
+        kit.rule(mut v, "line", t)
+        v.text("words-are", "Instructions for this board's captain", t.words(mut v, .Body, .TextDim))
+        s.text.draw_plain("words", s.slot, 4, t, mut v, .Focus)
+        draw_note(mut v, "reads", "Added to the global instructions in Settings. The captain re-reads them with every status check, so edits reach a running captain.", t)
+    }
+}
+
+priv fn draw_columns(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let linear = s.draft.is_linear()
+    let note = if linear { "Reorder with the arrows. Click a column's color dot to customize it locally; order and custom colors are kept on this Mac only." }
+        else { "The role tells agents which column means In Progress, In Review and Done. Click a column's color dot to customize it." }
+    let title = if linear { "Columns (from Linear)" } else { "Columns" }
+    kit.group(mut v, "columns", kit.GroupLook { title, icon: "rectangle.split.3x1", note }, t) { mut v =>
+        for at in 0..s.draft.columns.len() { draw_column(mut v, s, at, linear, t) }
+        if !linear { v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "add", "Add Column", kit.ButtonLook { icon: "plus" }, t, .AddColumn) } }
+    }
+}
+
+priv fn draw_column(mut v: ui.View<In>, s: Screen, at: u64, linear: bool, t: kit.Theme) {
+    let c = s.draft.columns[at]
+    let (column, called, count) = (c.key, s.draft.called(at), s.draft.columns.len())
+    v.row("column-$column", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        let choice = s.choice(at, t)
+        let side = kit.pt(t.icon_button())
+        v.stack("colour", ui.Box { w: side, h: side }) { mut v =>
+            let from = v.scope_id().child("press")
+            kit.pressable(mut v, "Color of $called", kit.RowLook { help: choice.subtitle.clone() }, t, .Menu { menu: .Colour { column }, what: .Open { from } })
+            v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                kit.dot(mut v, "dot", t.scaled(11.0), t.laid(choice.custom ?? choice.own))
+            }
+        }
+        if linear {
+            kit.toggle(mut v, "shows", called, kit.ToggleLook { on: !c.hidden }, t, .HideColumn { column })
+            v.space()
+        } else {
+            v.col("name", ui.Box { w: .Fill }) { mut v => kit.field(mut v, "field", "Name of $called", c.name, kit.FieldLook { hint: "Name", invalid: c.name.value.trim() == "" }, t, { move what => In.ColumnName { column, what: move what } }) }
+            kit.menu_button(mut v, "role", "Role of $called", screens.theme.role_name(c.role), kit.pt(t.scaled(ROLE)), s.layers, t, { what => In.Menu { menu: .Role { column }, what } })
+        }
+        v.row("buttons", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+            kit.icon_button(mut v, "up", "Move $called up", "chevron.up", kit.ButtonLook { disabled: at == 0 }, t, .MoveColumn { column, left: true })
+            kit.icon_button(mut v, "down", "Move $called down", "chevron.down", kit.ButtonLook { disabled: at + 1 == count }, t, .MoveColumn { column, left: false })
+            if !linear { kit.icon_button(mut v, "remove", "Remove $called", "minus", kit.ButtonLook { kind: .Danger, disabled: count <= 1 }, t, .RemoveColumn { column }) }
+        }
+    }
+}
+
+/// True when Linear is connected. If not, it says where that is done.
+priv fn draw_connected(mut v: ui.View<In>, f: Fresh, t: kit.Theme) -> bool {
+    if f.is_connected { return true }
+    v.row("connect", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        draw_note(mut v, "first", NOT_CONNECTED, t, .TextDim)
+        kit.button(mut v, "open", "Open Settings…", kit.ButtonLook {}, t, .Settings)
+    }
+    false
+}
+
+priv fn draw_team(mut v: ui.View<In>, s: Screen, f: Fresh, t: kit.Theme) {
+    kit.group(mut v, "linear", kit.GroupLook { title: "Linear", icon: "link", note: "The board shows this team's issues. Pick a project to only show that project's issues." }, t) { mut v =>
+        if !draw_connected(mut v, f, t) { return }
+        kit.labelled(mut v, "team", "Team", t) { mut v => draw_choice(mut v, s, .Team, f.teams, if f.team is .Some(team) { team.name.clone() } else { "Choose…" }, t) }
+        if f.team is .Some(_) {
+            kit.labelled(mut v, "project", "Project", t) { mut v => draw_choice(mut v, s, .Project, f.projects, if f.project is .Some(project) { project.name.clone() } else { ALL_ISSUES }, t) }
+            if f.states is .Some(states) { draw_note(mut v, "columns", "Columns: ${std.text.join([state.name.clone() for state in states], ", ")}", t) }
+        }
+        if f.trouble() != "" {
+            v.row("trouble", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                draw_note(mut v, "why", f.trouble(), t, .RedText)
+                kit.button(mut v, "again", "Try Again", kit.ButtonLook {}, t, .Fresh { what: .Again })
+            }
+        }
+    }
+}
+
+/// Opens the menu of what Linear said there is, once it did.
+priv fn draw_choice(mut v: ui.View<In>, s: Screen, menu: Menu, all: Option<Vec<data.Named>>, shown: str, t: kit.Theme) {
+    if all is .Some(_) { kit.menu_button(mut v, "choose", if menu is .Team { "Team" } else { "Project" }, shown, kit.pt(t.scaled(CHOICE)), s.layers, t, { what => In.Menu { menu, what } }) } else { draw_note(mut v, "asking", "Asking Linear…", t) }
+}
+
+priv fn draw_day(mut v: ui.View<In>, f: Fresh, t: kit.Theme) {
+    kit.group(mut v, "day", kit.GroupLook { title: "Due day", icon: "calendar", note: "Every ticket of yours that is due that day, from all your boards and from Linear." }, t) { mut v =>
+        let is_day = base.Moment.of_day(f.day.value.trim()) is .Some(_)
+        kit.field(mut v, "day", "Day", f.day, kit.FieldLook { hint: "2026-12-31", role: .Mono, invalid: !is_day }, t, { move what => In.Fresh { what: .Day { what: move what } } })
+        if !is_day { draw_note(mut v, "wrong", NO_DAY, t, .RedText) }
+        kit.toggle(mut v, "overdue", "Include overdue tickets", kit.ToggleLook { on: f.overdue }, t, .Fresh { what: .Overdue })
+        let _ = draw_connected(mut v, f, t)
+    }
+}

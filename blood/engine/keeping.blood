@@ -1,0 +1,239 @@
+/// How the loop over the coordinators in `crew` reaches a thread, and how a thread gets one thing at a time: a message of the
+/// outbox, one that somebody sends, or something of `crew`'s. All of it is in memory only.
+namespace engine
+
+/// Longer than anything may take that is done with a thread. Whoever has it and never says that it is over loses it then.
+const MOST_HELD: base.Span = base.Span.minutes(3)
+/// How long nothing goes to a thread that was let go of, until `crew` has told so.
+const LEAVING: base.Span = base.Span.minutes(1)
+/// How long the user is told what couldn't be done outside, and how much of it.
+const SAID_FOR: base.Span = base.Span.hours(1)
+const MOST_SAID: u64 = 20
+
+/// A thread that somebody does something with. `turn` is 0 for one that is lent to `crew`, and else the message's own number.
+struct Hold { thread: base.TextId<base.of.Thread>, until: base.Moment, turn: u64 }
+
+/// What `Keeps` asks on the engine's own thread.
+pub enum Wish {
+    Prompt(crew.Sitter)
+    /// Nobody else sends anything to that thread until `Free`. With `leaves` nothing may wait for it either.
+    Hold { who: crew.Sitter, leaves: bool }
+    Free { who: crew.Sitter, has_left: bool }
+    Saw(Vec<crew.Found>)
+    /// For `InChairs`.
+    Chair(data.Command)
+    Seated { board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str> }
+    ChatEnded { board: base.Id<base.of.Board>, chat: str }
+    Card { card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue> }
+    CardEnded(base.Id<base.of.Card>)
+    Acted(data.Topic)
+    SendEnded(u64), Noted(str)
+    /// For `InPosts`: something couldn't be done outside.
+    Failed(str), HeldBack
+    /// For `InPosts`: the older app can't come back by itself any more, so its messages are taken now.
+    Settled
+    /// For `InDrawer`.
+    Canvas { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
+}
+
+pub enum Granted { Sits(data.Coordinator), Words(str), Chair(Chair), Ready(Ready), Canvas { home: str, canvas: data.Canvas }, Done, Not(outside.Failed) }
+
+fn failed(fault: outside.Fault, why: str) -> outside.Failed { outside.Failed { fault, why: why.clone() } }
+
+/// Who sits there, if it is still that thread.
+priv fn sitter(boards: data.Workspace, who: crew.Sitter) -> Option<data.Coordinator> {
+    let .Some(there) = seated(boards, who.board, who.seat).0 else { return .None }
+    if data.same_thread(there.thread_id, who.thread) { .Some(there) } else { .None }
+}
+
+/// Whether something is being done with the thread.
+fn Owner.is_busy(o: Owner, thread: base.TextId<base.of.Thread>, at: base.Moment) -> bool {
+    o.free_at(thread, at).is_some() || o.on_way.values_view().any({ way => data.same_thread(way.to, thread) })
+}
+
+/// Until when somebody has the thread at most.
+fn Owner.free_at(o: Owner, thread: base.TextId<base.of.Thread>, at: base.Moment) -> Option<base.Moment> {
+    for h in o.holds { if data.same_thread(h.thread, thread) && h.until.ms > at.ms { return .Some(h.until) } }
+    .None
+}
+
+priv fn Owner.hold(mut o: Owner, thread: base.TextId<base.of.Thread>, until: base.Moment, turn: u64 = 0) {
+    o.holds.retain({ h => !data.same_thread(h.thread, thread) })
+    o.holds.push(Hold { thread: thread.clone(), until, turn })
+}
+
+/// `crew` is done with it. A message that has the thread by now keeps it.
+fn Owner.let_loose(mut o: Owner, thread: base.TextId<base.of.Thread>) {
+    o.holds.retain({ h => h.turn != 0 || !data.same_thread(h.thread, thread) })
+}
+
+/// The errand if it can go now. Else a message waits for its thread behind those that came before it, and `next_sends` gives it.
+fn Owner.may_send(mut o: Owner, errand: Errand, at: base.Moment) -> Option<Errand> {
+    let .Agent(.Send { thread, .. }) = errand.command else { return .Some(errand.clone()) }
+    if o.is_busy(thread, at) || waits(o.waiting, thread) {
+        o.waiting.push(errand.clone())
+        return .None
+    }
+    o.turns += 1
+    o.hold(thread, at.plus(MOST_HELD), o.turns)
+    .Some(Errand { turn: o.turns, ..errand.clone() })
+}
+
+priv fn waits(errands: Vec<Errand>, thread: base.TextId<base.of.Thread>) -> bool {
+    errands.any({ e => e.command is .Agent(.Send { thread: other, .. }) && data.same_thread(other, thread) })
+}
+
+/// The `Agent.Send` with that `Errand.turn` is over, however it went. `carry_out` says so with `Chairs.sent`. One that took longer than
+/// its hold frees nobody else's.
+pub fn Owner.send_ended(mut o: Owner, turn: u64) { o.holds.retain({ h => h.turn != turn }) }
+
+/// The messages that waited for a thread which is free now, one for each.
+pub fn Owner.next_sends(mut o: Owner, at: base.Moment) -> Vec<Errand> {
+    if o.is_quiet { return [] }
+    o.holds.retain({ h => h.until.ms > at.ms })
+    let waiting: Vec<Errand> = []
+    std.mem.swap(mut waiting, mut o.waiting)
+    let out: Vec<Errand> = []
+    for e in waiting { if o.may_send(e, at) is .Some(own) { out.push(own) } }
+    out
+}
+
+/// When the first message that waits can go at the latest.
+fn Owner.next_free(o: Owner, at: base.Moment) -> Option<base.Moment> {
+    let first: Option<base.Moment> = .None
+    for e in o.waiting {
+        let .Agent(.Send { thread, .. }) = e.command else { continue }
+        let when: base.Moment = if o.free_at(thread, at) is .Some(until) { until } else if o.is_busy(thread, at) { continue } else { at }
+        if first is .None || (first is .Some(other) && when.ms < other.ms) { first = .Some(when) }
+    }
+    first
+}
+
+/// `NotFound` when the thread doesn't have the seat any more, and `Busy` while something else is done with it.
+priv fn Owner.lend(mut o: Owner, who: crew.Sitter, leaves: bool, at: base.Moment) -> data.Coordinator fails { outside.Failed } {
+    let .Some(there) = sitter(o.boards.value, who) else { fail failed(.NotFound, "That thread doesn't have the seat any more.") }
+    if o.boards.value.holds_seat(who.thread) { fail failed(.NotReady, "That thread is from before, and the user hasn't written to it yet.") }
+    let has_mail: bool = o.boards.value.outbox.any({ l => l.value.board == who.board && l.value.seat == who.seat && l.value.given_up.is_none() })
+    if o.is_busy(who.thread, at) || waits(o.waiting, who.thread) || (leaves && has_mail) { fail failed(.Busy { until: .None }, "A message to that thread is on its way.") }
+    o.hold(who.thread, at.plus(MOST_HELD))
+    there
+}
+
+/// What Clawban couldn't tell a mate that has left is of no use to anybody, and `crew` says next that it is gone.
+priv fn Owner.take_back(mut o: Owner, who: crew.Sitter, has_left: bool, at: base.Moment) needs { Rules, Saves } {
+    if !has_left { return o.let_loose(who.thread) }
+    o.hold(who.thread, at.plus(LEAVING))
+    let next: json.Kept<data.Workspace> = o.boards.clone()
+    next.value.outbox = next.value.outbox.filter({ l => l.value.board != who.board || l.value.seat != who.seat || l.value.given_up.is_none() })
+    // When it can't be saved they are shown until their day is over.
+    if next != o.boards { let _ = o.commit(next, at) }
+}
+
+/// The whole of what is known, and it says which boards and chats show something else for it.
+priv fn Owner.saw(mut o: Owner, found: Vec<crew.Found>) {
+    let old: Vec<crew.Found> = o.found.clone()
+    o.found = found.clone()
+    let topics: Vec<data.Topic> = []
+    let both: Vec<crew.Found> = old.clone()
+    for one in found { both.push(one.clone()) }
+    for one in both {
+        let (before, now): (crew.Found, crew.Found) = (found_of(old, one.thread), found_of(found, one.thread))
+        if before.filled != now.filled && !topics.contains(.Chat(one.thread.clone())) { topics.push(.Chat(one.thread.clone())) }
+        if (before.status != now.status || before.needs_user != now.needs_user) && seat_of(o.boards.value, one.thread) is .Some((board, _)) && !topics.contains(.Board(board)) { topics.push(.Board(board)) }
+    }
+    o.tell(topics)
+}
+
+fn found_of(all: Vec<crew.Found>, thread: base.TextId<base.of.Thread>) -> crew.Found {
+    for one in all { if one.thread == thread { return one.clone() } }
+    crew.Found { thread: thread.clone() }
+}
+
+fn Owner.grant(mut o: Owner, wish: Wish, at: base.Moment) -> Granted needs { Rules, Saves, files.Notes } {
+    if o.hushed() is .Some(why) { return .Not(failed(.Refused, why.why)) }
+    match wish {
+        .Prompt(who) => {
+            o.seen.at = at
+            if sitter(o.boards.value, who).is_none() { return .Words("") }
+            .Words(if who.seat is .MissionMate(mission) { o.prompt(mission) } else { data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, who.board, who.seat) })
+        }
+        .Hold { who, leaves } => match (try o.lend(who, leaves, at)) { .Ok(there) => .Sits(there.clone()), .Err(why) => .Not(why.clone()) }
+        .Free { who, has_left } => { o.take_back(who, has_left, at); .Done }
+        .Saw(found) => { o.saw(found); .Done }
+        .Chair(command) => match (try o.chair(command, at)) { .Ok(chair) => .Chair(chair.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
+        .Card { card, how, by_user, ticket } => match (try o.ready(card, how, by_user, ticket)) { .Ok(ready) => .Ready(ready.clone()), .Err(data.Refused { why, .. }) => .Not(failed(.NotReady, why)) }
+        .CardEnded(card) => { o.end_card(card); .Done }
+        .Acted(on) => { o.tell(o.answered(on)); o.tell([on.clone()]); .Done }
+        .SendEnded(turn) => { o.send_ended(turn); .Done }
+        .Failed(why) => { o.failed(why, at); .Done }
+        .Noted(line) => {
+            let m: Moves = Moves.new(o.boards.value, o.on_way, o.redactor)
+            m.log(at, line)
+            let _ = m.write(o.home)
+            .Done
+        }
+        .HeldBack => { o.held_back(at); .Done }
+        .Settled => { o.take_rusts(at); .Done }
+        .Canvas { board, canvas } => o.canvas(board, canvas)
+        .ChatEnded { board, chat } => { o.chat_ended(board, chat, at); .Done }
+        .Seated { board, seat, trouble } => { o.start_ended(board, seat, trouble, at); .Done }
+    }
+}
+
+fn Owner.held_back(mut o: Owner, at: base.Moment) {
+    if o.dry_run is .None { o.dry_run = .Some(at) }
+    o.tell([.Health])
+}
+
+/// The same again is said once, as of now.
+fn Owner.failed(mut o: Owner, why: str, at: base.Moment) {
+    o.seen.at = at
+    o.undone.retain({ t => t.text != why && at.since(t.since).ms <= SAID_FOR.ms })
+    o.undone.push(data.Trouble { since: at, text: why.clone() })
+    if o.undone.len() > MOST_SAID { let _ = o.undone.try_remove(0) }
+    o.tell([.Health])
+}
+
+/// `crew.Keeps` for real, on the thread of whoever asks. The engine lends it the thread and waits for nothing outside.
+pub layer InKeeps(desk: std.sync.Sink<Question>, bell: std.sys.Waker): crew.Keeps needs { outside.Agents, Passes } {
+    fn shown() -> Option<base.Id<base.of.Board>> {
+        let page: Option<data.Reply> = try { .Some(asked(desk, bell, .Read(.Looking))?) } catch { data.Gone { .. } => .None }
+        if page is .Some(.Page(.Looking { board, .. })) { board } else { .None }
+    }
+    fn prompt(who: crew.Sitter) -> str { if (try wished(desk, bell, .Prompt(who.clone()))) is .Ok(.Words(text)) { text } else { "" } }
+    fn rename(who: crew.Sitter, title: str) fails { outside.Failed } { with_thread(desk, bell, who, .Rename(.Some(title.clone())))? }
+    fn restart(who: crew.Sitter) fails { outside.Failed } { with_thread(desk, bell, who, .Restart)? }
+    fn tell(who: crew.Sitter, text: str) fails { outside.Failed } { with_thread(desk, bell, who, .Send { text: text.clone(), deliver: .AfterTurn })? }
+    fn let_go(who: crew.Sitter) fails { outside.Failed } { with_thread(desk, bell, who, .Settle(true))? }
+    fn saw(all: Vec<crew.Found>) { let _ = (try wished(desk, bell, .Saw(all.clone()))).is_ok() }
+}
+
+/// One thing with the thread while nobody else does anything with it.
+priv fn with_thread(desk: std.sync.Sink<Question>, bell: std.sys.Waker, who: crew.Sitter, what: outside.AgentAct) needs { outside.Agents, Passes } fails { outside.Failed } {
+    let leaves: bool = what is .Settle(_)
+    let there: data.Coordinator = match wished(desk, bell, .Hold { who: who.clone(), leaves })? { .Sits(there) => there, .Not(why) => fail why, _ => fail gone_now() }
+    let came: Result<(), outside.Failed> = try {
+        if leaves { is_at_rest(who.thread)? }
+        outside.Agents.act(who.thread, what, false)?
+    }
+    if leaves && came.is_ok() && there.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
+    let _ = (try wished(desk, bell, .Free { who: who.clone(), has_left: leaves && came.is_ok() })).is_ok()
+    if came is .Err(why) { fail why }
+}
+
+/// One at work, or that waits for the user, isn't let go of.
+priv fn is_at_rest(thread: base.TextId<base.of.Thread>) needs { outside.Agents } fails { outside.Failed } {
+    for sight in outside.Agents.look([thread.clone()])? {
+        match sight {
+            .Seen(agent) => if agent.is_working() || agent.needs_input() { fail failed(.Busy { until: .None }, "It is still at work.") }
+            .Gone => fail failed(.NotFound, "That thread is gone.")
+            .Unread(why) => fail why.clone()
+        }
+    }
+}
+
+fn gone_now() -> outside.Failed { failed(.NotReady, "Clawban's engine is gone.") }
+
+fn wished(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move wish: Wish) -> Granted fails { outside.Failed } {
+    match (try asked_of(desk, bell, .Wish(wish))) { .Ok(.Granted(it)) => it, _ => fail gone_now() }
+}

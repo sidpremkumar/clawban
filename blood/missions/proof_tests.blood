@@ -1,0 +1,164 @@
+/// Proof: what counts as such in a pull request, and which commit and criteria it stands for.
+namespace missions
+
+const SHA1: str = "abc1234567890abcdef1234567890abcdef12345"
+const SHA2: str = "def5678901234567890abcdef1234567890abcde"
+
+priv fn proving(stage: str, proof: str, head: Option<str>, meets: Vec<data.PassingDraft>) -> data.MissionCommand {
+    .Prove { mission: mission_id(), stage: filled(.Some(stage.clone())), card: .None, proof: proof.clone(), head: head.clone(), meets: meets.clone() }
+}
+priv fn World.proof(w: World, at: u64) -> str { w.m().stages[at].value.proof.clone() ?? "" }
+priv fn World.sha(w: World, at: u64) -> str { w.m().stages[at].value.proof_head_sha.clone() ?? "" }
+priv fn said(id: str, evidence: Option<str>) -> data.PassingDraft { data.PassingDraft { evidence: evidence.clone(), id: id.clone() } }
+priv fn three() -> World fails { std.json.Bad } { World.building(numbered(3), .PauseEachStage, [])? }
+
+priv fn World.stale(w: World) -> Option<str> { let seen: data.Seen = w.seen(); site_of(w.boards, 0, w.settings, seen).stale(w.m(), 0) }
+
+test "the proof section is the one under a heading that names proof" {
+    for (body, want) in [
+        ("## Summary\nThe change.\n\n# Proof\nSaw it work.", "Saw it work."), ("###### Proof\nSaw it.", "Saw it."), ("####### Proof\nSaw it.", "")
+        ("##Proof\nSaw it.", ""), ("    ## Proof\nSaw it.", ""), ("   ## Proof\nSaw it.", "Saw it."), ("## PROOF\nA", "A"), ("## proof of work\nA", "A")
+        ("### Verification:\nA", "A"), ("## **Screenshots**\nA", "A"), ("## Verified ##\nA", "A"), ("## `Proof`\nA", "A"), ("## Proof\u{a0}\nA", "A"), ("##\t\u{a0}**Proof** \u{3000}\nA", "A"), ("## Proofreading\nA", "")
+        ("## Test plan\nRan the tests.", ""), ("", ""), ("Just words.\n\n## Summary\nThe change. Proof: none.", ""), ("## Proof\n\n## Notes\nElse.", "")
+        ("## Proof\n   \n", ""), ("## Proof\n<!-- Steps, what you saw -->\n", ""), ("## Proof\n\n## Verification\nSaw it.", "Saw it.")
+        ("## Proof\nFirst.\n## Verification\nSecond.", "First."), ("## Proof\nA\n### Details\nB\n## Notes\nC", "A\n### Details\nB"), ("### Proof\nA\n# Title\nC", "A")
+        ("## Summary\n```\n## Proof\nnot this\n```\n## Proof\nreal", "real"), ("## Proof\n```sh\n# run it\n```\nSaw it.\n## Notes\nx", "```sh\n# run it\n```\nSaw it.")
+        ("## Proof\n~~~\n## Notes\n```\ncode\n~~~\nSaw it.\n## Notes\nx", "~~~\n## Notes\n```\ncode\n~~~\nSaw it.")
+        ("## Proof\n<!--\nmany\nlines\n-->\nSaw it.\n<!-- ## Notes -->\nAnd more.", "Saw it.\n\nAnd more.")
+        ("## Proof\n![Result](https://github.com/demo/x.png)\nVideo: https://example.com/v.mp4", "![Result](https://github.com/demo/x.png)\nVideo: https://example.com/v.mp4")
+        ("## Summary\r\nx\r\n## Proof\r\nstep 1\r\nstep 2\r\n## Notes\r\ny", "step 1\nstep 2"), ("## Proof\rold mac\r## Notes\rz", "old mac")
+    ] { assert "$body => ${github.proof_in(body) ?? ""}" == "$body => $want" }
+    let long: str = "ä".repeat(1500)
+    assert github.proof_in("## Proof\n$long") == .Some(long.clone()) && github.proof_in("## Proof\n${long}more") == .Some("$long…")
+}
+
+test "a criterion is met only by a line that says so" {
+    for (line, want) in [
+        ("- [x] AC-1: Saw it", "AC-1|Saw it"), ("* [X] AC-1 — Saw it", "AC-1|Saw it"), ("- [x] AC-1-b - Saw it", "AC-1-b|Saw it"), ("- [x] AC-1- Saw it", "AC-1-|Saw it")
+        ("AC-1 (PASS): Saw it", "AC-1|Saw it"), ("- ac-1 [pass] - Saw it", "ac-1|Saw it"), ("AC-1: PASS — Saw it", "AC-1|Saw it")
+        ("- [ ] AC-1: Saw it", ""), ("- [x] AC-1", ""), ("- [x] AC-1:", ""), ("- [x]AC-1: Saw it", ""), ("AC-1 works now", ""), ("AC-1 (FAIL): Broke", ""), ("AC-1: passed? no", "")
+        ("I think AC-1: PASS is near", ""), ("```\n- [x] AC-1: Saw it\n```", ""), ("- [x] AC-1: ä", "AC-1|ä"), ("AC-", ""), ("äC-1: PASS x", "")
+    ] {
+        let got: str = std.text.join(evidence(line).map { s => "${s.id}|${s.words}" }, ";")
+        assert "$line => $got" == "$line => $want"
+    }
+    assert evidence("- [x] AC-1: One\n- [x] ac-1: Two\n- [x] AC-2: Three").map({ s => s.words.clone() }) == ["One", "Three"]
+}
+
+test "a stage's proof is recorded, by tag or card, only in Build" {
+    let w: World = three()?
+    assert w.does(mate(), proving("s2", "  Pressed Export; GPX opened. /tmp/s2.png  ", .None, [])) == ""
+    assert w.proof(1) == "Pressed Export; GPX opened. /tmp/s2.png" && w.m().stages[1].value.proof_source == .Some(.Mate) && w.proof(0) == ""
+    assert w.last.answer.notes == ["Recorded proof for S2 \"Stage 2\". The user sees it on the Build card."]
+    assert w.does(mate(), .Prove { mission: mission_id(), stage: .None, card: .Some(w.card_id(0)), proof: "Saw it", head: .None, meets: [] }) == "" && w.proof(0) == "Saw it"
+    assert w.does(mate(), proving("S9", "x", .None, [])).contains("its stages are S1 to S3. [S9]")
+    assert w.does(mate(), proving("", "x", .None, [])).starts_with("Which stage?")
+    assert w.does(mate(), proving("S1", " ", .None, [])).starts_with("Missing `proof`")
+    w.phase(.Planning)
+    assert w.does(mate(), proving("S2", "x", .None, [])).contains("in the Plan phase")
+}
+
+test "proof is taken from the pull request, follows its words, and stays when they go" {
+    let w: World = three()?
+    w.read_pr(0, "## Proof\nFirst take.", .None)
+    w.pr(0, .Open)
+    assert w.looks().contains("Its proof was taken from the PR description.") && w.proof(0) == "First take." && w.proof(1) == ""
+    w.read_pr(0, "## Proof\nSecond take.", .None)
+    assert w.looks() == "" && w.proof(0) == "Second take."
+    for gone in ["", "No proof here."] {
+        w.read_pr(0, gone, .None)
+        assert w.looks() == "" && w.proof(0) == "Second take."
+    }
+    // What the coordinator records takes its place, and is never replaced.
+    assert w.does(mate(), proving("S1", "My own", .None, [])) == ""
+    w.read_pr(0, "## Proof\nThird take.", .None)
+    assert w.looks() == "" && w.proof(0) == "My own"
+    for phase in [data.Phase.Planning, .Checks, .Done] {
+        let early: World = three()?
+        early.read_pr(0, "## Proof\nSaw it.", .None)
+        early.pr(0, .Open)
+        early.phase(phase)
+        let _ = early.looks()
+        assert early.proof(0) == ""
+    }
+}
+
+test "proof stays with the commit it was seen on, and goes stale when that moves" {
+    let w: World = three()?
+    w.read_pr(0, "## Proof\nSaw it.", .Some(SHA1))
+    w.pr(0, .Open)
+    let _ = w.looks()
+    assert w.sha(0) == SHA1 && w.m().stages[0].value.proof_pr_url == .Some(url(0))
+    w.read_pr(0, "## Proof\nSaw it.", .Some(SHA2))
+    let _ = w.looks()
+    let old: Option<str> = .Some("Proof (abc1234 → def5678)")
+    assert w.sha(0) == SHA1 && w.stale() == old && w.respelt(.Open).stale() == old
+    w.pr(0, .Merged)
+    assert w.stale().is_none()
+    for (a, b, want) in [(SHA1, SHA1, ""), (SHA1, "ABC1234", ""), ("abc123", SHA1, "abc123 → abc1234"), ("", SHA2, ""), (SHA1, " ", ""), (SHA1, SHA2, "abc1234 → def5678")] {
+        assert (moved_on(.Some(a.clone()), .Some(b.clone())) ?? "") == want
+    }
+
+    let late: World = three()?
+    late.read_pr(0, "## Proof\nSaw it.", .Some(SHA1))
+    late.pr(0, .Open)
+    assert late.notices(.LookAtMissions { board: board_id() }) == ""
+    late.read_pr(0, "## Proof\nSaw it.", .Some(SHA2))
+    assert late.looks().contains("Proof stale for S1 (abc1234 → def5678;")
+}
+
+test "criteria turn passing only on evidence of their own, for their stage and a commit" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [criterion("AC-1", "S1"), criterion("AC-2", "S1"), criterion("AC-3", "S2")])?
+    let cases: Vec<(data.PassingDraft, Option<str>, str)> = [
+        (said("AC-9", .Some("x")), .Some(SHA1), "unknown acceptance criterion"), (said("AC-3", .Some("x")), .Some(SHA1), "belongs to another stage than S1"), (said("AC-1", .None), .Some(SHA1), "requires explicit non-empty")
+        (said("AC-1", .Some(" ")), .Some(SHA1), "requires explicit non-empty"), (said("AC-1", .Some("x")), .None, "requires a commit")
+    ]
+    for (one, head, why) in cases { assert w.does(mate(), proving("S1", "Ran it", head, [one.clone()])).contains(why) }
+    assert w.does(mate(), proving("S1", "Ran it\n- [x] AC-1: Opened\n- [ ] AC-2: Not yet\n- [x] AC-3: Other stage", .Some(SHA1), [])) == ""
+    assert w.last.answer.notes[0].contains("Verified AC-1 as passing.")
+    let all: Vec<json.Kept<data.Acceptance>> = w.m().acceptance.clone()
+    assert all.map({ c => c.value.status }) == [.Passing, .Failing, .Failing]
+    assert all[0].value.evidence == .Some("Opened") && all[0].value.proof_head_sha == .Some(SHA1) && all[0].value.verified_at == .Some(LATER)
+
+    let m: data.Mission = w.m()
+    m.acceptance[1].value.status = .Superseded
+    m.acceptance[1].value.superseded_by = .Some("AC-4")
+    w.set(m)
+    assert w.does(mate(), proving("S1", "Ran it", .Some(SHA1), [said("AC-2", .Some("x"))])).contains("was superseded")
+    // The same from a pull request; without its commit nothing passes.
+    w.read_pr(1, "## Proof\n- [x] AC-3: Exported", .None)
+    w.pr(1, .Open)
+    let _ = w.looks()
+    assert w.proof(1) != "" && w.m().acceptance[2].value.status == .Failing
+    w.read_pr(1, "## Proof\nAgain.\n- [x] AC-3: Exported", .Some(SHA2))
+    let _ = w.looks()
+    assert w.m().acceptance[2].value.status == .Passing && w.m().acceptance[2].value.proof_head_sha == .Some(SHA2)
+}
+
+test "a tick outside the Proof section meets nothing" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [criterion("AC-1", "S1"), criterion("AC-2", "S1")])?
+    w.pr(0, .Open)
+    for body in ["- [x] AC-1: Saw it", "## Summary\n- [x] AC-1: Saw it", "## Summary\n- [x] AC-1: Saw it\n\n## Proof\n\n## Notes\n- [x] AC-1: Saw it", "<!-- ## Proof\n- [x] AC-1: Saw it -->"] {
+        w.read_pr(0, body, .Some(SHA1))
+        let _ = w.looks()
+        assert w.proof(0) == "" && w.m().acceptance.all({ c => c.value.status == .Failing && c.value.evidence.is_none() })
+    }
+    w.read_pr(0, "- [x] AC-1: Before\n\n## Proof\n- [x] AC-2: Saw it\n\n## Notes\n- [x] AC-1: After", .Some(SHA1))
+    let _ = w.looks()
+    assert w.proof(0) == "- [x] AC-2: Saw it" && w.m().acceptance.map({ c => c.value.status }) == [.Failing, .Passing]
+}
+
+test "recorded proof is of the commit that is given, or else of the pull request's" {
+    let w: World = World.building(numbered(2), .PauseEachStage, [criterion("AC-1", "S1"), criterion("AC-2", "S1")])?
+    w.read_pr(0, "", .Some(SHA1))
+    w.pr(0, .Open)
+    assert w.does(mate(), proving("S1", "Ran it", .None, [said("AC-1", .Some("Schema passed"))])) == "" && w.sha(0) == SHA1
+    assert w.m().stages[0].value.proof_pr_url == .Some(url(0)) && w.m().acceptance[0].value.proof_head_sha == .Some(SHA1)
+    // A criterion is old as soon as the open pull request moves on.
+    w.read_pr(0, "", .Some(SHA2))
+    assert w.stale() == .Some("Proof (abc1234 → def5678), AC-1 (abc1234 → def5678)")
+    assert w.does(mate(), proving("S1", "Ran it again", .Some(SHA2), [])) == "" && w.sha(0) == SHA2
+    assert w.stale() == .Some("AC-1 (abc1234 → def5678)")
+    w.pr(0, .Merged)
+    assert w.stale().is_none()
+}

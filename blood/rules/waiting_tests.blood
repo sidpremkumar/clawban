@@ -1,0 +1,98 @@
+/// Who waits for an agent's answer, what got stuck, and what goes along with the user's words.
+namespace rules
+
+test "whoever wrote to an agent hears its answer once, while the card has that agent and its board" {
+    // What is different, who wrote, whether they hear, and how many still wait then.
+    let mate: data.Seat = .MissionMate(n<base.of.Mission>(1))
+    let rows: Vec<(str, data.Seat, bool, u64)> = [
+        ("", .Captain, true, 0), ("hears anyway", .Minion, false, 0), ("nobody hears", .Captain, false, 0), ("another agent", .Captain, false, 0), ("another board", .Captain, false, 0)
+        ("too late", .Captain, false, 0), ("ended before", .Captain, false, 1), ("ended after", .Captain, true, 0), ("failed before", .Captain, false, 1), ("no card", .Captain, false, 0)
+        ("mate", mate, true, 0), ("mission is over", mate, false, 0), ("no mission", mate, false, 0)
+    ]
+    for (like, seat, told, left) in rows {
+        let w: data.Workspace = at_work(.Completed)
+        if seat == mate { in_mission(mut w, .Build); w.cards[0].value.mission_id = .None }
+        if like == "nobody hears" { w.cards[0].value.hands_off = .Some(true) }
+        let wrote: data.Command = .Noticed(.Asked { card: c(1), thread: text_of("t-1"), seat })
+        assert run(mut w, wrote, .User) == "Only Clawban itself says what it saw."
+        for _ in 0..2 { assert run(mut w, wrote, .Clawban) == "" && w.asked.len() == if like is "hears anyway" | "nobody hears" { 0 } else { 1 } }
+        if like == "another agent" { w.cards[0].value.agent = .Some(json.keep(an_agent("t-2", .Completed))) }
+        if like == "another board" { w.asked[0].value.board = b(HOUSE) }
+        if like == "too late" { w.asked[0].value.at = NOW.plus(base.Span.minutes(-719)) }
+        if like == "mission is over" { in_mission(mut w, .Done); w.cards[0].value.mission_id = .None }
+        if like == "no mission" { w.missions = Map.new() }
+        if like.starts_with("ended") { w.cards[0].value.agent = .Some(json.keep(data.Agent { last_finished_at: .Some(NOW.plus(base.Span.minutes(if like == "ended after" { 2 } else { 0 }))), ..an_agent("t-1", .Completed) })) }
+        if like == "failed before" { w.cards[0].value.agent = .Some(json.keep(data.Agent { failed_at: .Some(NOW), ..an_agent("t-1", .Failed) })) }
+        if like == "no card" { w.cards = [] }
+        // The next change of anything drops who doesn't wait any more.
+        let later: data.Workspace = w.clone()
+        assert run(mut later, .Noticed(.Clock { looks: [] }), .Clawban) == "" && later.asked.len() == if told { 1 } else { left }
+        if like == "no card" { continue }
+        let heard: Vec<str> = hears(mut w, [if like == "failed before" { .Failed } else { .Finished }], .None)
+        std.test.assert_eq(like, heard.any({ line => line.starts_with("${seat.name()}: ") }) && seat != .Minion, told)
+        std.test.assert_eq(like, w.asked.len(), left)
+    }
+}
+
+test "what got stuck shows on its board, and only the user has the Inbox sent again, which starts the captain's time over" {
+    let w: data.Workspace = crewed([data.InboxItem { digested_at: at(-700), summary: "Which paint?", ..an_item("ib-1", .Decision) }, an_item("ib-2", .Fyi), data.InboxItem { reviewed_at: at(0), ..an_item("ib-3", .Decision) }])
+    let letter: data.Letter = data.Letter { at: NOW, board: b(GARDEN), given_up: .Some("T3 said no"), id: "l-1", lines: [json.keep(data.LetterLine { text: "t" })], seat: .Minion, since: NOW, tries: 5 }
+    w.outbox = [json.keep(letter.clone()), json.keep(data.Letter { given_up: .None, ..letter.clone() }), json.keep(data.Letter { board: b(HOUSE), ..letter })]
+    let .Some(.Board(data.BoardPage { stuck, .. })) = page_of(w, .Board(b(GARDEN)), now().seen) else { assert false; return }
+    let first: data.Stuck = .Item { item: item_id("ib-1"), summary: "Which paint?", was_sent: true, since: NOW.plus(base.Span.seconds(-700)) }
+    assert stuck == [.Letter { id: "l-1", seat: .Minion, parts: 1, tries: 5, why: "T3 said no", since: NOW }, first, .Item { item: item_id("ib-2"), summary: "Pick", was_sent: false, since: NOW }]
+    assert [one.shows(NOW) for one in stuck] == [true, true, false]
+    // Without a captain nobody looks at the Inbox, and a completed board waits for nothing.
+    let (alone, over): (data.Workspace, data.Workspace) = (w.clone(), w.clone())
+    alone.boards[0].value.captain = .None
+    over.boards[0].value.completed_at = .Some(NOW)
+    assert stuck_on(alone, alone.boards[0].value) == stuck[..1] && stuck_on(over, over.boards[0].value).is_empty()
+    let again: data.Command = .Crew(.SendInbox { board: b(GARDEN) })
+    assert run(mut w, again, .Captain { board: b(GARDEN) }) == ONLY_THE_USER
+    let next: Vec<data.Command> = send_inbox(w, b(GARDEN), .User, now())?
+    let .Crew(.Tell { seat: .Captain, text, notes, .. }) = next[0] else { assert false; return }
+    assert text.contains("2 items still wait for your triage") && notes == [.Inbox { items: [item_id("ib-1"), item_id("ib-2")], mark: .SentByUser }]
+    heard(mut w, 0, .Captain, text_of("captain"), notes, NOW)?
+    assert item_in(w, 0).digested_at == at(0) && item_in(w, 0).auto_resent_at.is_none()
+    for i in 0..2 { w.boards[0].value.inbox[i].value.discussed_at = at(0) }
+    assert run(mut w, again, .User).starts_with("The captain has looked at everything")
+    w.boards[0].value.captain = .None
+    assert run(mut w, again, .User).starts_with("That board has no captain")
+}
+
+test "with the user's words go what is new, for a captain, and the open questions they may answer, a mission's own first for its mate" {
+    let w: data.Workspace = at_work(.Running)
+    in_mission(mut w, .Build)
+    let own: data.InboxItem = data.InboxItem { card_id: .Some(c(1)), digested_at: at(0), ..an_item("ib-3", .Action) }
+    let told: data.InboxItem = data.InboxItem { digested_at: at(0), ..an_item("ib-4", .Decision) }
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision)), json.keep(an_item("ib-2", .Fyi)), json.keep(own), json.keep(told), json.keep(data.InboxItem { resolved_at: at(0), ..an_item("ib-5", .Decision) })]
+    let fence: base.Fence = a_fence(now())?
+    let mate: data.Seat = .MissionMate(n<base.of.Mission>(1))
+    let digest: data.LetterLine = data.LetterLine { notes: [.Inbox { items: [item_id("ib-1")], mark: .Digested }], text: "t" }
+    let letter: data.Letter = data.Letter { at: NOW, board: b(GARDEN), id: "l-1", lines: [json.keep(digest)], seat: .Captain, since: NOW }
+    let (on_way, given_up, many, plain): (data.Workspace, data.Workspace, data.Workspace, data.Workspace) = (w.clone(), w.clone(), w.clone(), w.clone())
+    on_way.outbox = [json.keep(letter.clone())]
+    given_up.outbox = [json.keep(data.Letter { given_up: .Some("No"), ..letter })]
+    many.boards[0].value.inbox = [json.keep(an_item("ib-$i", .Fyi)) for i in 1..9]
+    plain.boards[0].value.minion = .None
+    // What is new, what is open, and which count as heard of or as spoken about once it got through.
+    let cases: Vec<(str, data.Workspace, data.Seat, str, str, str)> = [
+        ("a captain", w.clone(), .Captain, "ib-1 ib-2", "ib-3 ib-4", "ib-1 ib-2"), ("a minion", w.clone(), .Minion, "", "", ""), ("a mate", w, mate, "", "ib-3 ib-1 ib-4", "ib-3")
+        ("a digest on its way", on_way, .Captain, "ib-2", "ib-3 ib-4", "ib-2"), ("one given up", given_up, .Captain, "ib-1 ib-2", "ib-3 ib-4", "ib-1 ib-2")
+        ("many", many, .Captain, "ib-1 ib-2 ib-3 ib-4 ib-5 ib-6", "", "ib-1 ib-2 ib-3 ib-4 ib-5 ib-6"), ("no minion", plain, .Captain, "", "", "")
+    ]
+    for (like, there, seat, fresh, open, counts) in cases {
+        let aside: data.Aside = provide { Rules } { data.BoardRules.reminders(there, b(GARDEN), seat, fence) }
+        let parts: Vec<str> = aside.text.split("\n\n${data.NOTE_OPEN} (")
+        let listed: Vec<str> = [std.text.join([line[2..6].clone() for line in part.split("\n") if line.starts_with("- ")], " ") for part in parts]
+        std.test.assert_eq(like, (listed[0].clone(), if listed.len() == 2 { listed[1].clone() } else { "" }), (fresh.clone(), open.clone()))
+        assert parts[0].starts_with("\n\n${data.NOTE_NEW} (") != fresh.is_empty() && aside.text.ends_with("\n${fence.instruction()}") != aside.text.is_empty()
+        let mark: data.InboxMark = if seat == .Captain { .Digested } else { .UserSpoke }
+        assert aside.notes == if counts.is_empty() { [] } else { [data.Owed.Inbox { items: [item_id(one) for one in counts.split(" ")], mark }] }
+        // Once it got through the captain isn't told of them again, and the user isn't reminded right after they spoke.
+        let later: data.Workspace = there.clone()
+        heard(mut later, 0, seat, text_of("t"), aside.notes, NOW)?
+        if seat == .Captain { assert !beside(later, b(GARDEN), seat, fence).text.contains("${data.NOTE_NEW} (") || like == "many" }
+        if like == "a mate" { assert [item.value.user_spoke_at.is_some() for item in later.boards[0].value.inbox] == [false, false, true, false, false] }
+    }
+}

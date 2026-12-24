@@ -1,0 +1,269 @@
+/// `outside.Programs` for real: programs run to their end, and programs that go on and are followed line by line.
+namespace work
+
+/// `native/programs.c`.
+pub shareable extern service Sys {
+    fn start(words: [u8], env: [u8], folder: [u8], typed: [u8], is_followed: u32, mut error: i32) -> u64 = "work_start";
+    fn watch(id: u64, mut error: i32) -> i32 = "work_watch";
+    fn unwatch(fd: i32) = "work_unwatch";
+    fn take(id: u64, mut buffer: [u8], mut length: u64, mut number: i32) -> i32 = "work_take";
+    fn end(id: u64, grace_ms: u64) = "work_end";
+    fn forget(id: u64) = "work_forget";
+    fn user() -> u32 = "work_user";
+    fn trusted(path: [u8], user: u32, mut out: [u8]) -> i64 = "work_trusted";
+    fn part(above: [u8], below: [u8], user: u32, from: u64, mut buffer: [u8], mut facts: [u64]) -> i32 = "work_part";
+    fn list(above: [u8], below: [u8], user: u32, most: u32, links: u32, mut buffer: [u8], mut length: u64) -> i32 = "work_list";
+    fn save(folder: [u8], name: [u8], temp: [u8], user: u32, is_there: u32, was: [u8], now: [u8]) -> i32 = "work_save";
+}
+
+// What `Sys.take` found.
+const NOTHING: i32 = 0
+const OUTPUT: i32 = 1
+const ERRORS: i32 = 2
+const EXITED: i32 = 3
+const CLOSED: i32 = 4
+const GONE: i32 = 5
+
+const MS: u64 = 1_000_000
+/// How long to read on after it exited, when something it started still holds its streams; and after it was ended.
+const DRAIN_MS: u64 = 2_000
+const LAST_WORDS_MS: u64 = 50
+/// Most bytes of the line a failure quotes.
+const LAST_LINE: u64 = 500
+
+/// A program that is followed.
+pub struct Followed {
+    tool: str
+    longest: u64
+    grace_ms: u64
+    /// Lines nobody took yet, and what came after the last newline.
+    lines: Vec<str> = []
+    rest: std.bytes.Bytes = std.bytes.Bytes.new()
+    is_too_long: bool = false
+    /// When it was seen to have exited, or to have closed its stream.
+    over_at: Option<u64> = .None
+    status: Option<i32> = .None
+}
+
+/// Programs of this Mac. `state` is made with `Shared.new_mutex<Map<u64, Followed>>(Map.new())`.
+///
+/// What a program prints isn't cleaned of keys here: whoever logs or shows it does that, with `keys`. No failure names an
+/// argument, a folder or a variable.
+pub layer ThisMac(mac: Mac, state: Shared<std.sync.Mutex<Map<u64, Followed>>>): outside.Programs needs { Sys, std.sys.Poll, std.sys.Clock } {
+    fn find(tool: str) -> Option<str> { if folders(tool) is .Some(among) { mac.find(tool, among) } else { .None } }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        let id = start(mac, what, false)?
+        let ran = try see_to_end(id, what, mac)
+        // One that ended by itself may have left something running on purpose, such as git's watcher of files.
+        Sys.forget(id)
+        ran?
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } {
+        if !what.input.is_empty() { fail refused("Clawban can't type into a program it follows.") }
+        let id = start(mac, what, true)?
+        Shared.with_mutex(state) { mut all => all.insert(id, Followed { tool: what.tool.clone(), longest: mac.longest_line, grace_ms: mac.grace_ms }) }
+        id
+    }
+    /// Its lines in turn, without the empty ones, also what came after the last newline. After them it fails: the program has
+    /// ended, and with it all that it started.
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { next(state, program, wait_ms, mac.grace_ms)? }
+    fn stop(program: u64) {
+        let _ = Shared.with_mutex(state) { mut all => all.remove(program) }
+        Sys.end(program, mac.grace_ms)
+        Sys.forget(program)
+    }
+}
+
+fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
+
+fn missing(tool: str) -> outside.Failed { outside.Failed { fault: .NotReady, why: data.not_installed(tool), kind: if tool == "gh" { .NoGh } else { .Other } } }
+
+/// The number of a new program.
+fn start(mac: Mac, what: outside.Run, is_followed: bool) -> u64 needs { Sys } fails { outside.Failed } {
+    let among = folders(what.tool) ?? fail refused("Clawban doesn't start ${what.tool}.")
+    let path = mac.find(what.tool, among) ?? fail missing(what.tool)
+    let words: Vec<str> = [path]
+    for arg in what.args { words.push(arg.clone()) }
+    let all = mac.env.clone()
+    for (name, value) in what.env { all.insert(name.clone(), value.clone()) }
+    let env: Vec<str> = []
+    all.for_each { name, value => env.push("$name=$value") }
+    let folder: Vec<str> = [what.folder.clone() ?? ""]
+    // C would take what follows a NUL for the next text.
+    if has_nul(words) || has_nul(env) || has_nul(folder) { fail refused("${what.tool} can't be given a text with a NUL in it.") }
+    let error: i32 = 0
+    let id = Sys.start(ended(words), ended(env), ended(folder), std.bytes.of_str(what.input), if is_followed { 1 } else { 0 }, mut error)
+    if id == 0 { fail outside.Failed { fault: .Refused, why: "${what.tool} couldn't be started.", quoted: (std.os.Errno { code: error }).message() } }
+    id
+}
+
+fn has_nul(texts: Vec<str>) -> bool { std.text.join(texts, "").contains("\0") }
+
+/// Waits until there is something to take from the program, or `until` has come. False when the task was cancelled.
+fn wait(id: u64, until: u64) -> bool needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
+    if std.tasks.scope_cancelled() { return false }
+    let now = std.sys.Clock.now()
+    if until <= now { return true }
+    let error: i32 = 0
+    let fd = Sys.watch(id, mut error)
+    // Without this a Mac that is out of descriptors would be asked again and again until the time is up.
+    if error != 0 { fail unwatched(std.sys.io_of(error, "").kind) }
+    // It was stopped: the next look says so.
+    if fd < 0 { return true }
+    defer Sys.unwatch(fd)
+    try {
+        let poller = std.sys.Poll.open()?
+        let events: Vec<std.sys.PollEvent> = []
+        let waited = try {
+            std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+            std.sys.Poll.wait(mut poller, mut events, .Some(until - now))?
+        }
+        std.sys.Poll.close(mut poller)?
+        let _ = waited?
+    } catch { std.sys.IoError { kind, .. } => fail unwatched(kind) }
+    !std.tasks.scope_cancelled()
+}
+
+priv fn unwatched(why: std.sys.IoKind) -> outside.Failed { outside.Failed { fault: .Refused, why: "macOS can't watch the program.", quoted: why.message() } }
+
+/// How the reading of a program came to its end.
+@derive(Copy) enum End { Exited { status: i32 }, TimedOut, TooMuch, Stopped }
+
+/// Reads both streams as they fill, until the program is over, too loud or at its limit. Once it has exited, what it started
+/// may hold its streams for a while more, and only for a moment when it `was_ended`. What it said before that is read even when
+/// the time is up, as a busy Mac may take long between two looks; but a child that goes on talking holds up nobody.
+fn read(id: u64, mut output: std.bytes.Bytes, mut errors: std.bytes.Bytes, limit_ms: u64, most: u64, was_ended: bool) -> End needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
+    let buffer: [u8; 65536] = [0u8; 65536]
+    let until = std.sys.Clock.now() + limit_ms * MS
+    let drain_ms = if was_ended { LAST_WORDS_MS } else { DRAIN_MS }
+    let exited: Option<i32> = .None
+    loop {
+        let length: u64 = 0
+        let number: i32 = 0
+        let kind = Sys.take(id, mut buffer, mut length, mut number)
+        if kind == GONE { return .Stopped }
+        if kind == EXITED {
+            exited = .Some(number)
+            until = std.sys.Clock.now() + drain_ms * MS
+        }
+        if kind == OUTPUT { output.push_bytes(buffer[0..length]) }
+        if kind == ERRORS { errors.push_bytes(buffer[0..length]) }
+        if output.len() > most || errors.len() > most { return .TooMuch }
+        let more_ms = if (was_ended || exited.is_some()) && kind != NOTHING { DRAIN_MS } else { 0 }
+        let is_late = std.sys.Clock.now() >= until + more_ms * MS
+        if exited is .Some(status) { if is_late || kind == CLOSED { return .Exited { status } } } else if is_late { return .TimedOut }
+        if (kind == NOTHING || kind == CLOSED) && !wait(id, until)? { return .Stopped }
+    }
+}
+
+fn see_to_end(id: u64, what: outside.Run, mac: Mac) -> outside.Ran needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
+    let output = std.bytes.Bytes.new()
+    let errors = std.bytes.Bytes.new()
+    let end = try read(id, mut output, mut errors, what.timeout_ms, mac.most_bytes, false)
+    if end is .Ok(.Exited { status }) {
+        return outside.Ran { status, output: std.bytes.Bytes.into_str_lossy(move output), errors: std.bytes.Bytes.into_str_lossy(move errors) }
+    }
+    Sys.end(id, mac.grace_ms)
+    // What it said last tells why better than we can.
+    if !(end is .Ok(.TooMuch)) { let _ = read(id, mut output, mut errors, LAST_WORDS_MS, mac.most_bytes, true)? }
+    // Of a command of the user's own they see as much as when it comes to its end.
+    let last = if what.tool == "zsh" { "${last_lines(output, 12)}\n${last_lines(errors, 12)}" } else { last_lines(errors, 1) }
+    let quoted = if last.trim().is_empty() { last_lines(output, 1) } else { last.trim().clone() }
+    let unsure = if what.reads { "" } else { " Clawban doesn't know whether it did what it was asked to." }
+    match end {
+        .Ok(.TimedOut) => fail outside.Failed { fault: .TimedOut, why: "${what.tool} took too long and was ended.$unsure", quoted },
+        .Ok(.TooMuch) => fail outside.Failed { fault: .Refused, why: "${what.tool} printed too much and was ended.$unsure", quoted },
+        .Err(failed) => fail failed.clone(),
+        .Ok(.Stopped | .Exited { .. }) => fail outside.Failed { fault: .Unreachable, why: "${what.tool} was stopped.$unsure", quoted },
+    }
+}
+
+/// The last lines with something in them, cut to what fits in a message.
+fn last_lines(said: std.bytes.Bytes, most: u64) -> str {
+    let text = base.end_of(std.text.from_utf8_lossy(said.view_of()), LAST_LINE * most)
+    let lines = [line.clone() for line in text.lines() if !line.trim().is_empty()]
+    let last: Vec<str> = lines[lines.len() - std.num.min(lines.len(), most)..].to_vec()
+    std.text.join(last, "\n").trim().clone()
+}
+
+fn next(state: Shared<std.sync.Mutex<Map<u64, Followed>>>, id: u64, wait_ms: u64, grace_ms: u64) -> Option<str> needs { Sys, std.sys.Poll, std.sys.Clock } fails { outside.Failed } {
+    let until = std.sys.Clock.now() + wait_ms * MS
+    let buffer: [u8; 16384] = [0u8; 16384]
+    loop {
+        let look = Shared.with_mutex(state) { mut all =>
+            let .Some(program) = all.remove(id) else { fail outside.Failed { fault: .NotFound, why: "That program was stopped." } }
+            let look = program.look(id, mut buffer)
+            // The last look at one that has ended is also the last thing it is kept for.
+            if !(look is .Ended { .. }) { all.insert(id, move program) }
+            look
+        }
+        match move look {
+            .Line(line) => return .Some(line),
+            .More => {}
+            .Ended { why } => {
+                Sys.end(id, grace_ms)
+                Sys.forget(id)
+                fail outside.Failed { fault: .Unreachable, why }
+            }
+            .Wait { until: look_at } => {
+                if std.sys.Clock.now() >= until { return .None }
+                if !wait(id, std.num.min(until, look_at))? { fail outside.Failed { fault: .Unreachable, why: "Nobody waits for the program any more." } }
+            }
+        }
+    }
+}
+
+/// What a look at a followed program came to. `Wait` says when to look again though nothing was heard.
+enum Look { Line(str), More, Wait { until: u64 }, Ended { why: str } }
+
+fn Followed.look(mut p: Followed, id: u64, mut buffer: [u8]) -> Look needs { Sys, std.sys.Clock } {
+    if !p.lines.is_empty() { return .Line(p.lines.remove(0) ?? "") }
+    let now = std.sys.Clock.now()
+    let length: u64 = 0
+    let number: i32 = 0
+    let kind = Sys.take(id, mut buffer, mut length, mut number)
+    if kind == OUTPUT { p.hear(buffer[0..length]) }
+    if kind == EXITED { p.status = .Some(number) }
+    if (kind == EXITED || kind == CLOSED) && p.over_at.is_none() { p.over_at = .Some(now) }
+    // One that has exited has its last words read, while a child may hold the stream or go on writing to it. One that closed its
+    // stream gets as long to leave as one that was asked to.
+    let is_over = if p.over_at is .Some(at) {
+        let spent = now - at
+        if p.status.is_some() { kind == CLOSED || spent >= (if kind == OUTPUT { DRAIN_MS } else { LAST_WORDS_MS }) * MS } else { spent >= p.grace_ms * MS }
+    } else { kind == GONE }
+    if is_over {
+        // It is looked at once more after the last line.
+        if p.finish() { return .More }
+        let how = if p.status is .Some(status) { "with status $status" } else { "without saying how" }
+        return .Ended { why: "${p.tool} ended $how." }
+    }
+    if kind == OUTPUT || kind == EXITED { return .More }
+    let patience = if p.status.is_some() { LAST_WORDS_MS } else { p.grace_ms }
+    .Wait { until: if p.over_at is .Some(at) { at + patience * MS } else { std.u64.MAX } }
+}
+
+/// Cuts what it printed into lines.
+fn Followed.hear(mut p: Followed, bytes: [u8]) {
+    let from: u64 = 0
+    for i in 0..bytes.len {
+        if bytes[i] != 10 { continue }
+        p.add(bytes[from..i])
+        let _ = p.finish()
+        p.is_too_long = false
+        from = i + 1
+    }
+    p.add(bytes[from..])
+}
+
+priv fn Followed.add(mut p: Followed, bytes: [u8]) {
+    if p.rest.len() + bytes.len > p.longest { p.is_too_long = true }
+    if p.is_too_long { p.rest.clear() } else { p.rest.push_bytes(bytes) }
+}
+
+/// What is there becomes a line, unless it is empty. Whether it did.
+priv fn Followed.finish(mut p: Followed) -> bool {
+    if p.rest.is_empty() { return false }
+    p.lines.push(std.text.from_utf8_lossy(p.rest))
+    p.rest.clear()
+    true
+}

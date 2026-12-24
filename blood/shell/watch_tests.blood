@@ -1,0 +1,45 @@
+/// The watch over the main thread, here on the test's own thread and its run loop. No window is there.
+namespace shell
+
+priv extern service Events {
+    fn next(app: u64, selector: u64, kinds: u64, until: u64, mode: u64, takes: u8) -> u64 = "objc_msgSend";
+}
+
+/// Looks at the thread from beside it, a moment after it began with something.
+priv fn look() -> (u64, Vec<str>) needs { Watch, std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 })
+    (Watch.silent_ms(), main_stack())
+}
+
+test "the watch sees how long the thread is busy and where, and that waiting for something is no silence" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Watch, RunLoop, Objects, Events } {
+        let mode = RunLoop.text(0, c"kCFRunLoopDefaultMode", 0x0800_0100)
+        let app = Objects.ask(Objects.class(c"NSApplication"), Objects.selector(c"sharedApplication"))
+        let next = Objects.selector(c"nextEventMatchingMask:untilDate:inMode:dequeue:")
+        assert Watch.silent_ms() == 0 && main_stack().is_empty()
+        Watch.begin()
+        std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+        // Its loop didn't turn yet.
+        assert Watch.silent_ms() == 0
+        // The loop asks without waiting when something moves. It is a pass all the same.
+        let _ = Events.next(app, next, std.u64.MAX, 0, mode, 1)
+        std.sys.Clock.sleep(std.time.Duration { ns: 60_000_000 })
+        let before = Watch.silent_ms()
+        let _ = Events.next(app, next, std.u64.MAX, 0, mode, 1)
+        assert before >= 60 && Watch.silent_ms() < before
+        let (busy, places) = scope {
+            let beside = fork { look() }
+            std.sys.Clock.sleep(std.time.Duration { ns: 300_000_000 })
+            std.tasks.Task.join_ok(move beside)
+        }
+        assert busy >= 100 && places.len() > 3
+        // A binary without its folder, a number and at most a function's name.
+        for place in places { assert place.contains(" +0x") && !place.contains("/") && place.split(" ").len() <= 3 }
+        let (waits, _) = scope {
+            let beside = fork { look() }
+            let _ = RunLoop.run(mode, 0.3, 0)
+            std.tasks.Task.join_ok(move beside)
+        }
+        assert waits == 0
+    }
+}

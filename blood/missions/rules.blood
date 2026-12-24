@@ -1,0 +1,542 @@
+/// `data.MissionRules`: a command comes in, a mission changes, and what follows from it goes back. A refusal changes nothing.
+namespace missions
+
+pub layer Rules: data.MissionRules needs { outside.Hashes } {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        match command {
+            .Mission(what) => act(mut boards, settings, what, by, now)?
+            .Noticed(what) => if by == .Clawban { notice(mut boards, settings, what, now)? } else { fail no("Only Clawban itself reports that.", "") }
+            _ => fail no("Only a mission's commands belong here.", "")
+        }
+    }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
+        if command is .Agent(.Start { card, how }) { may_start(boards, settings, seen, card, .None, how.worktree)? }
+        if command is .Noticed(.Started { card, agent, worktree, .. }) { may_start(boards, settings, seen, card, .Some(agent.thread_id.clone()), .Some(worktree))? }
+        // What follows from a command comes from Clawban, and the command itself was judged.
+        if by is .User | .Clawban { return }
+        if command is .Card(what) { may_change(boards, what)? }
+    }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> {
+        if what is .Bridge { return .Some(.Bridge(waiting_rows(boards, settings, seen))) }
+        if what is .Mission(id) {
+            let .Ok(found) = try find(boards, id) else { return .None }
+            return .Some(.Own(.MissionOn(boards.boards[found.board].value.id)))
+        }
+        let .Missions(board) = what else { return .None }
+        let .Ok(at) = try board_at(boards, board) else { return .Some(.Missions(data.MissionsPage {})) }
+        .Some(.Missions(page_of(missions_on(boards, board), site_of(boards, at, settings, seen))))
+    }
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str {
+        let .Ok(at) = try board_at(boards, board) else { return "" }
+        reminders_for(missions_on(boards, board), site_of(boards, at, settings, seen), seat)
+    }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str {
+        let .Ok(found) = try find(boards, mission) else { return "" }
+        let m: view data.Mission = boards.missions.values_view()[found.list][found.at].value
+        if !m.phase.is_started() { return "" }
+        mate_prompt(m, site_of(boards, found.board, settings, seen), settings.captain.value.instructions, true)
+    }
+}
+
+/// The same for each part of several.
+priv fn may_change(boards: data.Workspace, what: data.CardCommand) fails { data.Refused } {
+    if what is .Together(all) { for one in all { may_change(boards, one)? } }
+    if what is .MoveToBoard { card, .. } { may_leave(boards, card, .None)? }
+    let gathers: bool = match what {
+        .Edit { edits, .. } => edits.any { edit => edit is .Mission(_) }
+        .Add { cards, .. } => cards.any { card => card.edits.any({ edit => edit is .Mission(_) }) }
+        _ => false
+    }
+    if gathers { fail no("An agent puts cards into a mission, or takes them out, only with clawban_update_mission.", "") }
+}
+
+/// What a step may look at besides its mission, and what follows from it.
+struct Step {
+    board: view data.Board
+    site: Site
+    settings: view data.Settings
+    now: view data.Now
+    by: data.Caller
+    answer: data.Answer = data.Answer { made: [], notes: [] }
+    next: Vec<data.Command> = []
+}
+
+/// What the user may also say in a chat, whose coordinator then records it.
+priv fn speaks_for_user(what: data.MissionCommand) -> bool { what is .Answer { .. } || what is .Continue { .. } }
+
+/// Whose word it is, by who asks.
+priv fn voice(by: data.Caller) -> Option<data.AnswerVoice> {
+    match by { .User => .Some(.User), .Captain { .. } => .Some(.Captain), .MissionMate { .. } => .Some(.Mate), _ => .None }
+}
+
+priv fn may_speak(boards: data.Workspace, found: Found, id: base.Id<base.of.Mission>, by: data.Caller) -> bool {
+    match by {
+        .User => true
+        .MissionMate { mission, .. } => mission == id
+        .Captain { board } => board == boards.boards[found.board].value.id
+        _ => false
+    }
+}
+
+/// Who does a mission's work: the user, an agent of theirs that no board knows, its own mate and its board's captain. The
+/// board's minion only judges it. An agent on a card, and those of other missions and boards, do nothing here.
+priv fn may_do(boards: data.Workspace, found: Found, id: base.Id<base.of.Mission>, what: data.MissionCommand, by: data.Caller) -> bool {
+    if by is .Minion { board } { return board == boards.boards[found.board].value.id && (what is .Review { .. } || what is .Check { .. }) }
+    by == .Agent || may_speak(boards, found, id, by)
+}
+
+/// A mission's board, by its place in `boards.boards`, the board's place in `boards.missions`, and its own place there.
+@derive(Copy) priv struct Found { board: u64, list: u64, at: u64 }
+
+priv fn find(boards: data.Workspace, id: base.Id<base.of.Mission>) -> Found fails { data.Refused } {
+    for b in 0..boards.boards.len() {
+        let .Some(list) = boards.missions.index_of_str_opt(boards.boards[b].value.id.text()) else { continue }
+        let all: view Vec<json.Kept<data.Mission>> = boards.missions.values_view()[list]
+        for at in 0..all.len() { if all[at].value.id == id { return Found { board: b, list, at } } }
+    }
+    fail no("That mission no longer exists.", "")
+}
+
+/// The paused missions, across the open boards. Their questions are in the page of `rules`.
+priv fn waiting_rows(boards: data.Workspace, settings: data.Settings, seen: data.Seen) -> Vec<data.BridgeRow> {
+    let rows: Vec<data.BridgeRow> = []
+    for b in 0..boards.boards.len() {
+        let board: view data.Board = boards.boards[b].value
+        if board.completed_at.is_some() { continue }
+        let site: Site = site_of(boards, b, settings, seen)
+        for kept in missions_on(boards, board.id) {
+            let m: view data.Mission = kept.value
+            let .Some(next) = waiting_wave(m, site.stands(m)) else { continue }
+            let what: data.Waits = .Continue { mission: m.id, title: m.title.clone(), wave: next.number.to_u32(), stages: next.stages.map { i => tag(i) } }
+            rows.push(data.BridgeRow { blocking: true, board: board.id, board_name: board.name.clone(), what })
+        }
+    }
+    rows
+}
+
+priv fn board_at(boards: data.Workspace, id: base.Id<base.of.Board>) -> u64 fails { data.Refused } {
+    for b in 0..boards.boards.len() { if boards.boards[b].value.id == id { return b } }
+    fail no("That board no longer exists.", "")
+}
+
+priv fn missions_on(boards: data.Workspace, board: base.Id<base.of.Board>) -> Vec<json.Kept<data.Mission>> { boards.missions.get_cloned_str(board.text()) ?? [] }
+
+fn site_of(boards: data.Workspace, board: u64, settings: data.Settings, seen: data.Seen) -> Site {
+    Site { board: boards.boards[board].value, cards: boards.cards, pulls: seen.pulls, starting: seen.starting, most: data.stages_at_once(settings.missions.value.max_parallel_stages) }
+}
+
+/// Where a card is, and the mission it is in. A card may outlive its mission; then nothing holds it.
+priv fn in_mission(boards: data.Workspace, card: base.Id<base.of.Card>) -> Option<(u64, base.Id<base.of.Mission>, Found)> {
+    let at: u64 = boards.cards.find_index({ c => c.value.id == card })?
+    let id: base.Id<base.of.Mission> = boards.cards[at].value.mission_id?
+    if (try find(boards, id)) is .Ok(found) { .Some((at, id, found)) } else { .None }
+}
+
+/// Whether an agent may start on a card, for its mission's sake: asked before, and again when it has its thread, `new`, as others may
+/// have started meanwhile. One that is on the card already was let in.
+priv fn may_start(boards: data.Workspace, settings: data.Settings, seen: data.Seen, card: base.Id<base.of.Card>, new: Option<base.TextId<base.of.Thread>>, worktree: Option<bool>) fails { data.Refused } {
+    let .Some((at, _, found)) = in_mission(boards, card) else { return }
+    if new is .Some(thread) && boards.cards[at].value.agent is .Some(on) && data.same_thread(on.value.thread_id, thread) { return }
+    check_start(boards.missions.values_view()[found.list][found.at].value, site_of(boards, found.board, settings, seen), card, worktree)?
+}
+
+/// Whether an agent may take a card out of its mission, or into another one.
+priv fn may_leave(boards: data.Workspace, card: base.Id<base.of.Card>, to: Option<base.Id<base.of.Mission>>) fails { data.Refused } {
+    let .Some((_, id, found)) = in_mission(boards, card) else { return }
+    if to == .Some(id) { return }
+    let m: view data.Mission = boards.missions.values_view()[found.list][found.at].value
+    if to.is_some() && m.phase.is_open() { fail no("That card belongs to another open mission; take it out of that one first.", m.title) }
+    check_leave(m, card)?
+}
+
+/// The mission that something is about.
+priv fn about(what: data.Noticed) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .NoteTold { mission, .. } | .MateFailed { mission, .. } | .MilestoneSaved { mission, .. } | .MilestoneGone { mission, .. } => .Some(mission)
+        .Crew { seat: .MissionMate(mission), .. } => .Some(mission)
+        _ => .None
+    }
+}
+
+/// Something the engine saw or did. A mission that is gone by then is no trouble, but for a new mate.
+priv fn notice(mut boards: data.Workspace, settings: data.Settings, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    let places: Vec<Found> = []
+    if about(what) is .Some(mission) && (try find(boards, mission)) is .Ok(found) { places.push(found) }
+    // That mate would stay behind with nothing to do.
+    if places.is_empty() && what is .Crew { now: mate, .. } && !(mate.settled ?? false) { fail no(DELETED, "") }
+    if what is .LookAtMissions { board } {
+        let b: u64 = board_at(boards, board)?
+        if boards.missions.index_of_str_opt(board.text()) is .Some(list) {
+            for at in 0..boards.missions.values_view()[list].len() { if !boards.holds_mission(boards.missions.values_view()[list][at].value.id) { places.push(Found { board: b, list, at }) } }
+        }
+    }
+    for found in places {
+        let kept: json.Kept<data.Mission> = boards.missions.values_view()[found.list][found.at].clone()
+        let next: Vec<data.Command> = {
+            let step: Step = Step { board: boards.boards[found.board].value, site: site_of(boards, found.board, settings, now.seen), settings, now, by: .Clawban }
+            if what is .NoteTold { note, .. } {
+                if told(mut kept.value, step.site, note, now.seen.at) is .Some(text) { step.notify(kept.value, "Continue \"${one_line(kept.value.title, 60)}\"?", text) }
+                if note == .AllMerged { step.poll(mut kept.value) }
+            } else {
+                match what {
+                    .Crew { now: mate, was, handoff, .. } => {
+                        let before: Option<json.Kept<data.Coordinator>> = kept.value.mate.clone()
+                        step.seat(mut kept.value, mate, was, handoff)?
+                        if was.is_some() && before is .Some(old) && kept.value.mate is .Some(new) && !data.same_thread(old.value.thread_id, new.value.thread_id) {
+                            boards.boards[found.board].value.hand_watches(old.value.thread_id, new.value.thread_id)
+                        }
+                    }
+                    .MateFailed { why, .. } => step.mate_failed(kept.value, why)
+                    .MilestoneSaved { linear, .. } => { for line in milestone_saved(mut kept.value, step.board, linear) { out.log.push(line.clone()) } }
+                    .MilestoneGone { milestone, project, .. } => milestone_gone(mut kept.value, step.board, milestone, project)
+                    _ => step.poll(mut kept.value)
+                }
+            }
+            step.next.clone()
+        }
+        for one in next { out.next.push(one.clone()) }
+        boards.missions.with_value_mut(found.list) { mut all => all[found.at] = kept.clone() }
+    }
+    out
+}
+
+/// Takes the proofs that are due, and sends what the coordinator is owed. It stays owed until `NoteTold` says that it got
+/// through, so a message that failed is sent again.
+priv fn Step.poll(mut step: Step, mut m: data.Mission) {
+    capture(mut m, step.site, step.now.seen.at)
+    for one in due(m, step.site) { step.owe(m, false, one.text, one.note) }
+    if m.phase == .Approve && m.review.is_none() && m.review_requested_at.is_none() { step.ask_review(m) }
+    if m.phase == .Checks && m.check_requested_at.is_none() { step.ask_checks(m) }
+}
+
+/// A message that is owed until it got through.
+priv fn Step.owe(mut step: Step, m: data.Mission, to_minion: bool, text: str, note: data.MissionNote) {
+    let seat: data.Seat = if to_minion { .Minion } else if has_mate(m) { .MissionMate(m.id) } else { .Captain }
+    step.next.push(.Crew(.Tell { board: step.board.id, seat, card: .None, text: text.clone(), notes: [.Mission { mission: m.id, note }] }))
+}
+
+/// Without a minion the coordinator reviews the plan itself, which it hears when it hands it in.
+priv fn Step.ask_review(mut step: Step, m: data.Mission) {
+    if step.board.minion.is_some() { step.owe(m, true, vet_request(m), .ReviewAsked(m.plan_revision ?? 0)) }
+}
+
+priv fn Step.ask_checks(mut step: Step, m: data.Mission) {
+    if step.now.ids.is_empty() { return }
+    // The tags around the proofs have to be unlike anything their writers could guess. No id that is saved is this one.
+    let fence: base.Fence = base.Fence.new(step.now.ids[step.now.ids.len() - 1])
+    let by: data.RunBy = runner(step.board)
+    step.owe(m, by == .Minion, check_request(m, step.site, by, fence), .ChecksAsked(by))
+}
+
+priv fn act(mut boards: data.Workspace, settings: data.Settings, what: data.MissionCommand, by: data.Caller, now: data.Now) -> data.Outcome needs { outside.Hashes } fails { data.Refused } {
+    // What has no tool is the user's alone, so a new command is too until `has_tool` names it. `together` asks for each part.
+    if by != .User && !(what is .Together(_)) && !data.Command.Mission(what.clone()).has_tool() { fail no("Only the user decides that, in Clawban.", "") }
+    if what is .Propose { board, goal, title, autonomy, milestone } {
+        if by != .User && by != .Agent && by != (.Captain { board }) { fail no("Only the user or that board's own captain proposes a mission there.", "") }
+        return propose(mut boards, board, goal, title, autonomy, milestone, now)?
+    }
+    if what is .Together(all) { return together(mut boards, settings, all, by, now)? }
+    if what is .ShowLive { board, mission } { return show_live(mut boards, settings, board, mission, now)? }
+    let .Some(id) = what.mission() else { fail no("That command names no mission.", "") }
+    let found: Found = find(boards, id)?
+    if !may_do(boards, found, id, what, by) { fail no("Only the mission's own coordinator does that, or the board's minion when it reviews or checks.", "") }
+    if by == .User { boards.go_on(id) }
+    if speaks_for_user(what) && !may_speak(boards, found, id, by) { fail no("Only the user, or the coordinator they said it to, can record that.", "") }
+    if what is .Cards { add, remove, .. } {
+        if !may_speak(boards, found, id, by) { fail no("Only the mission's own coordinator puts cards into it or takes them out.", "") }
+        return move_cards(boards, found, id, add, remove, by)?
+    }
+    // The step works on a copy, so that a refusal halfway leaves nothing behind.
+    let kept: json.Kept<data.Mission> = boards.missions.values_view()[found.list][found.at].clone()
+    let out: data.Outcome = {
+        let step: Step = Step { board: boards.boards[found.board].value, site: site_of(boards, found.board, settings, now.seen), settings, now, by }
+        step.take(mut kept.value, what)?
+        data.Outcome { answer: step.answer.clone(), next: step.next.clone() }
+    }
+    if goes_live(what) { boards.boards[found.board].value.live_mission_id = .Some(id) }
+    boards.missions.with_value_mut(found.list) { mut all => all[found.at] = kept.clone() }
+    if what is .Edit { edits, .. } && edits.any({ edit => edit is .Notes(_) }) { note_handoff(mut boards, found, kept, by, now.seen.at) }
+    out
+}
+
+/// What a coordinator writes into the notes counts as its handoff. Something short doesn't take the place of a whole one that it
+/// left a moment ago. A minion never gets here, since it doesn't edit missions.
+priv fn note_handoff(mut boards: data.Workspace, found: Found, mission: json.Kept<data.Mission>, by: data.Caller, at: base.Moment) {
+    let .Some(text) = mission.value.notes else { return }
+    let home: view data.Board = boards.boards[found.board].value
+    let (seat, last): (Option<json.Kept<data.Coordinator>>, Option<json.Kept<data.HandoffDigest>>) = match by {
+        .Captain { .. } => (home.captain.clone(), home.handoff_digest.clone())
+        .MissionMate { board, .. } => if board == home.id { (mission.value.mate.clone(), mission.value.handoff_digest.clone()) } else { return }
+        _ => { return }
+    }
+    let .Some(writer) = seat else { return }
+    if writer.value.settled ?? false { return }
+    let extras: Vec<json.Extra> = []
+    if last is .Some(old) {
+        let is_fresh: bool = old.value.session_id == writer.value.thread_id && at.ms - old.value.written_at.ms <= prompts.HANDOFF_AGE
+        if is_fresh && !prompts.missing_sections(text).is_empty() { return }
+        extras = old.extras.clone()
+    }
+    let new: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "mission-notes:${mission.value.id.text()}", session_id: writer.value.thread_id.clone(), written_at: at }
+    let kept: Option<json.Kept<data.HandoffDigest>> = .Some(json.Kept<data.HandoffDigest> { value: new, extras })
+    if by is .Captain { .. } { boards.boards[found.board].value.handoff_digest = kept }
+    else { boards.missions.with_value_mut(found.list) { mut all => all[found.at].value.handoff_digest = kept.clone() } }
+}
+
+/// Each is checked as if it came by itself, and works on what the ones before it left. The first refusal undoes them all.
+priv fn together(mut boards: data.Workspace, settings: data.Settings, all: Vec<data.MissionCommand>, by: data.Caller, now: data.Now) -> data.Outcome needs { outside.Hashes } fails { data.Refused } {
+    if all.is_empty() { fail no("There is nothing to do in that command.", "") }
+    // None may make the same id as another, so each gets its share.
+    let share: u64 = now.ids.len() / all.len()
+    if share == 0 { fail no("Clawban gave this change too few new ids. Nothing changed.", "") }
+    let draft: data.Workspace = boards.clone()
+    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    for i in 0..all.len() {
+        if all[i] is .Together(_) { fail no("A command that does several things can't hold another one of those.", "") }
+        let ids: Vec<std.Uuid> = Vec.from_fn(share, { k => now.ids[i * share + k] })
+        let one: data.Outcome = act(mut draft, settings, all[i], by, data.Now { seen: now.seen.clone(), ids })?
+        for made in one.answer.made { if !out.answer.made.contains(made) { out.answer.made.push(made.clone()) } }
+        for note in one.answer.notes { out.answer.notes.push(note.clone()) }
+        for next in one.next { out.next.push(next.clone()) }
+    }
+    boards = draft
+    out
+}
+
+/// Cards that join the mission or leave it. All of them are looked at before any goes on to the rules for cards.
+priv fn move_cards(boards: data.Workspace, found: Found, id: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>>, by: data.Caller) -> data.Outcome fails { data.Refused } {
+    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    let moves: Vec<(base.Id<base.of.Card>, Option<base.Id<base.of.Mission>>)> = add.map { card => (card, .Some(id)) }
+    for card in remove { moves.push((card, .None)) }
+    for (card, to) in moves {
+        let .Some(at) = boards.cards.find_index({ c => c.value.id == card && c.value.board_id == boards.boards[found.board].value.id }) else {
+            fail no("That card isn't on the mission's board.", "")
+        }
+        // Taking out a card that isn't in it changes nothing.
+        if to.is_none() && boards.cards[at].value.mission_id != .Some(id) { continue }
+        if by != .User {
+            // The guard in `rules` sees only what follows from this, and that comes from Clawban.
+            if boards.cards[at].value.hands_off ?? false { fail no("The user handles this card themselves, so no agent may touch it. Leave it alone, and tell the user if it needs attention.", boards.cards[at].value.title) }
+            may_leave(boards, card, to)?
+        }
+        out.next.push(.Card(.Edit { card, edits: [.Mission(to)] }))
+    }
+    out
+}
+
+priv fn goes_live(what: data.MissionCommand) -> bool { what is .Plan { .. } || what is .Approve { .. } }
+
+priv fn propose(mut boards: data.Workspace, board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<data.Autonomy>, milestone: Option<str>, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let _ = board_at(boards, board)?
+    let key: str = board.text()
+    let all: Vec<json.Kept<data.Mission>> = boards.missions.get_cloned_str(key) ?? []
+    match move proposed(all, goal, title, autonomy, milestone, now)? {
+        .Ok(m) => {
+            let made: data.Place = .Mission(m.id)
+            all.push(json.keep(m))
+            boards.missions.insert(key, all)
+            data.Outcome { answer: data.Answer { made: [made], notes: [] }, next: [] }
+        }
+        .Err(at) => data.Outcome { answer: data.Answer { made: [.Mission(all[at].value.id)], notes: ["That mission is already proposed or open."] }, next: [] }
+    }
+}
+
+/// The user opened a mission's chat, or the board's own. The one opened is the live one, and stays so for the board's.
+priv fn show_live(mut boards: data.Workspace, settings: data.Settings, board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let b: u64 = board_at(boards, board)?
+    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    let .Some(id) = mission else { return out }
+    let found: Found = find(boards, id)?
+    if found.board != b { fail no("That mission is on another board.", "") }
+    let before: Option<base.Id<base.of.Mission>> = boards.boards[b].value.live_mission_id
+    let all: view Vec<json.Kept<data.Mission>> = boards.missions.values_view()[found.list]
+    let m: view data.Mission = all[found.at].value
+    // Also when it is live already: that is how a start that failed is tried again. The engine lets none begin beside one that
+    // is under way, nor within 5 minutes of one that failed.
+    if m.phase.is_started() && !has_mate(m) {
+        let told: str = mate_prompt(m, site_of(boards, b, settings, now.seen), settings.captain.value.instructions, true)
+        out.next.push(.Crew(.Start { board, seat: .MissionMate(id), how: mate_start(told) }))
+    }
+    if before == mission { return out }
+    if boards.boards[b].value.captain.is_some() && !has_mate(m) {
+        let old: Option<str> = .None
+        for other in all[..] { if before == .Some(other.value.id) { old = .Some(other.value.title.clone()) } }
+        out.next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: focus(m, old), notes: [] }))
+    }
+    boards.boards[b].value.live_mission_id = mission
+    out
+}
+
+/// What it runs on comes from the board and the settings.
+priv fn mate_start(told: str) -> data.Start {
+    data.Start { prompt: .Some(told.clone()) }
+}
+
+/// Its own mate has it. Until then, or once that one is settled, the captain does.
+fn has_mate(m: data.Mission) -> bool { m.has_mate() }
+
+/// Tells a mission's coordinator. When it is the one who asks, it hears so in the answer instead.
+fn Step.tell(mut step: Step, m: data.Mission, text: str) {
+    let is_asking: bool = match step.by {
+        .MissionMate { mission, .. } => mission == m.id && has_mate(m)
+        .Captain { board } => board == step.board.id && !has_mate(m)
+        _ => false
+    }
+    if is_asking { step.answer.notes.push(text.clone()); return }
+    step.next.push(.Crew(.Tell { board: step.board.id, seat: if has_mate(m) { .MissionMate(m.id) } else { .Captain }, card: .None, text: text.clone(), notes: [] }))
+}
+
+/// Shows the user a notification that opens the mission.
+priv fn Step.notify(mut step: Step, m: data.Mission, title: str, text: str) {
+    step.next.push(.Crew(.NotifyUser { board: .Some(step.board.id), card: .None, mission: .Some(m.id), title: title.clone(), text: base.cut(base.in_a_line(text), 201, true), action: .None }))
+}
+
+priv fn need(m: data.Mission, phase: data.Phase) fails { data.Refused } {
+    if m.phase != phase { fail no("This mission is in the ${m.phase.label()} phase; this can't happen there.", m.title) }
+}
+
+/// The user's word is about the plan they had on screen, not about one handed in just before they pressed.
+priv fn same_plan(m: data.Mission, seen: Option<u32>) fails { data.Refused } {
+    if m.phase == .Approve && m.plan_revision != seen { fail no("The plan changed since you opened it. Read it again.", m.title) }
+}
+
+/// While a plan waits, an agent leaves alone what the approval freezes and what the user reads along with it: no new
+/// revision would show it. Only a new plan changes it. Notes are nowhere on that page.
+priv fn check_waiting(m: data.Mission, edits: Vec<data.MissionEdit>) fails { data.Refused } {
+    if m.phase != .Approve { return }
+    for change in edits {
+        // No `_` here: whoever adds an edit has to say which it is.
+        match change {
+            .Notes(_) => {}
+            // `edit` refuses these two itself, for the user as well.
+            .Scoping(_) | .Acceptance(_) => {}
+            .AgentDefaults(_) => fail no("The plan waits for the user's approval. Send a new plan if this has to change.", m.title)
+            // A plan doesn't bring these.
+            .Title(_) | .Goal(_) | .BaseBranch(_) => {
+                fail no("The plan waits for the user's approval. If this has to change, ask them to change it or to press Keep planning.", m.title)
+            }
+        }
+    }
+}
+
+priv fn Step.take(mut step: Step, mut m: data.Mission, what: data.MissionCommand) needs { outside.Hashes } fails { data.Refused } {
+    match what {
+        .Plan { autonomy, .. } => {
+            need(m, .Proposed)?
+            m.phase = .Planning
+            m.autonomy = autonomy
+            m.updated_at = step.now.seen.at
+            let told: str = mate_prompt(m, step.site, step.settings.captain.value.instructions, false)
+            step.next.push(.Crew(.Start { board: step.board.id, seat: .MissionMate(m.id), how: mate_start(told) }))
+        }
+        .SendBack { note, plan_revision, .. } => {
+            need(m, .Approve)?
+            same_plan(m, plan_revision)?
+            send_back(mut m, step.now.seen.at)
+            step.tell(m, kept_planning(m, note))
+        }
+        .Answer { question, answer: words, .. } => {
+            // A decision is part of what the approval freezes. A plan with an open question comes only from an older file.
+            if step.by != .User && m.phase == .Approve { fail no("The plan waits for the user's approval, so only they answer now, on the question's card.", m.title) }
+            let at: u64 = answer(mut m, question, words, voice(step.by), step.now.seen.at)?
+            step.tell(m, answered(m, m.decisions[at].value))
+        }
+        .Edit { edits, .. } => {
+            if step.by != .User { check_waiting(m, edits)? }
+            edit(mut m, edits, step.now.seen.at)?
+        }
+        .Ask { question, .. } => {
+            if ask(mut m, question, step.now)? is .Some(asked) { step.notify(m, "Decision for \"${base.noted(m.title)}\"", asked) }
+            else { step.answer.notes.push("That question already waits on the user.") }
+        }
+        .Submit { plan, stages, edits, .. } => {
+            submit(mut m, plan, stages, edits, step.now.seen)?
+            step.ask_review(m)
+            step.answer.notes.push(submitted(m, step.board.minion.is_some()))
+        }
+        .Approve { skip_review, plan_revision, .. } => {
+            same_plan(m, plan_revision)?
+            let cards: Vec<data.CardDraft> = approve(mut m, step.board, skip_review, step.now, step.now.seen.at)?
+            step.next.push(.Card(.Add { board: step.board.id, cards }))
+            step.tell(m, approved(m, step.site.most))
+        }
+        .Continue { stage, .. } => {
+            let text: str = press_continue(mut m, step.site, stage, voice(step.by), step.now.seen.at)?
+            step.tell(m, text)
+        }
+        .Prove { stage, card, proof, head, meets, .. } => {
+            step.answer.notes.push(prove(mut m, step.site, stage, card, proof, head, meets, step.now.seen.at)?)
+        }
+        .Amend { amendment, .. } => {
+            let made: data.Amendment = amend(mut m, amendment, step.now.seen.at)?
+            step.notify(m, "Amendment #${made.seq} proposed for \"${base.noted(m.title)}\"", made.summary)
+            step.answer.notes.push("Proposed pending Amendment #${made.seq} (awaiting human approval in the Clawban UI).")
+        }
+        .ResolveAmendment { seq, approved, .. } => {
+            let (at, changed) = resolve(mut m, seq, approved, step.now.seen.at)?
+            for i in changed {
+                // The user may have deleted the stage's card.
+                if step.site.card(m.stages[i].value.card_id) is .Some(card) { step.next.push(.Card(.Edit { card: card.id, edits: [.Notes(m.stages[i].value.brief.clone())] })) }
+            }
+            step.tell(m, resolved(m, m.amendments[at].value))
+        }
+        .Escaped { escapes, .. } => {
+            escaped(mut m, escapes, step.now)?
+            step.answer.notes.push("Recorded ${escapes.len()} escape${plural(escapes.len())}.")
+        }
+        .RequestReview { .. } => {
+            need(m, .Approve)?
+            if step.board.minion.is_none() { fail no("This board has no minion, so vet the plan yourself: reread it cold as a reviewer and call clawban_review_plan.", m.title) }
+            step.ask_review(m)
+        }
+        .Review { review: given, .. } => {
+            let by: data.RunBy = if step.by is .Minion { .. } { .Minion } else { .Mate }
+            // Who planned it doesn't talk a blocked plan free.
+            let lifts: bool = match step.by { .User | .Minion { .. } => true, .Captain { .. } => step.board.minion.is_none(), _ => false }
+            if m.phase == .Approve && !lifts && is_reviewed(m) && m.review is .Some(there) && effective(there.value) == .Blocked {
+                fail no("The review blocked this plan, and for this revision that stays. Fix what it found and send a new plan.", m.title)
+            }
+            review(mut m, given, by, step.now.seen.at)?
+            if by == .Minion && m.review is .Some(kept) { step.tell(m, reviewed(m, kept.value)) }
+        }
+        .RequestChecks { .. } => {
+            need(m, .Checks)?
+            if m.check_requested_at.is_some() { fail no("The closing checks run already. The user can press Run checks again.", m.title) }
+            step.ask_checks(m)
+        }
+        .Check { check, .. } => {
+            let by: data.RunBy = if step.by is .Minion { .. } { .Minion } else { .Mate }
+            let result: data.Check = report(mut m, check, by, step.now.seen.at)?
+            // A coordinator that reports knows it already.
+            if by == .Minion { step.tell(m, reported(m, result)) }
+        }
+        .Rerun { .. } => {
+            need(m, .Checks)?
+            // The last request is repeated until it gets through.
+            if m.check_requested_at.is_none() { fail no("The closing checks are being asked for already.", m.title) }
+            restart_checks(mut m, step.now.seen.at)
+            step.tell(m, asked_again(m, runner(step.board)))
+            step.ask_checks(m)
+        }
+        .FinishAnyway { .. } => {
+            if !can_finish(m) { need(m, .Checks)?; fail no("Both checks passed; there is nothing to finish.", m.title) }
+            m.phase = .Done
+            m.updated_at = step.now.seen.at
+            step.tell(m, finished_anyway(m))
+        }
+        .Cancel { delete_unstarted, .. } if m.phase != .Proposed => {
+            if !m.phase.is_open() { need(m, .Build)? }
+            let (cards, text) = cancel(mut m, step.site, delete_unstarted, step.now.seen.at)
+            for one in cards { step.next.push(one.clone()) }
+            step.tell(m, text)
+        }
+        .Cancel { .. } => {
+            m.phase = .Cancelled
+            m.updated_at = step.now.seen.at
+            step.tell(m, declined(m))
+        }
+        .SyncToLinear { on, .. } => { m.sync_to_linear = on; if on { m.linear_note = .None } }
+        .Propose { .. } | .ShowLive { .. } | .Cards { .. } | .Together(_) => {}
+    }
+}

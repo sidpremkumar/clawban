@@ -1,0 +1,111 @@
+/// A made-up board whose missions wait on the user, for the scene and the tests.
+namespace samples
+
+pub fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+
+priv fn stage(n: u64, title: str, brief: str, size: data.StageSize, after: Vec<u64>, wave: u32, scopes: Vec<str>) -> data.StageRow {
+    let deps: Vec<base.Id<base.of.Stage>> = [id(50 + on) for on in after]
+    let tags: Vec<str> = ["S$on" for on in after]
+    data.StageRow {
+        tag: "S$n", after: tags, wave, unblocked: after.len() == 0
+        stage: data.Stage { id: id(50 + n), title: title.clone(), brief: brief.clone(), size: .Some(size), deps: .Some(deps), write_scopes: .Some(scopes.clone()) }
+    }
+}
+
+priv fn lens(lens: data.Lens, verdict: data.Verdict, summary: str, findings: Vec<str>) -> json.Kept<data.LensVerdict> {
+    json.keep(data.LensVerdict { lens, verdict, summary: summary.clone(), findings: findings.clone() })
+}
+
+/// What its minion made of the plan with that revision.
+pub fn review(revision: u32) -> data.Review {
+    data.Review {
+        by: .Minion, plan_revision: .Some(revision), verdict: .Pass, summary: "Sound plan. The lamps need a word on what happens in fog."
+        findings: ["Name the crew that tests the pier at night."], disagreements: ["Design wants dimmer lamps than Security does."]
+        lenses: [
+            lens(.Product, .Pass, "Solves what the boats asked for.", []), lens(.Architecture, .Pass, "Small pieces, each on its own.", [])
+            lens(.Design, .NeedsWork, "The lamps look alike by day.", ["Give the first lamp another colour.", "Show which berth is free."])
+            lens(.Devex, .Pass, "Easy to try on one pier.", []), lens(.Security, .Pass, "No new way in.", [])
+        ]
+    }
+}
+
+/// A plan of four stages that waits for the user, on a board with a minion that hasn't reviewed it.
+pub fn plan() -> data.MissionRow {
+    let criterion = data.Acceptance { id: "AC-1", stage_tag: "S1", text: "Every berth shows a lamp after dark", proof_signal: "a picture of the pier at night" }
+    data.MissionRow {
+        done: 0, next: [.SendBack, .ApproveAnyway, .Cancel(data.CancelPreview {})]
+        stages: [
+            stage(1, "Wire the pier", "Lay the cable along the pier and test each berth.", .M, [], 1, ["pier/cable", "pier/berths"])
+            stage(2, "Hang the lamps", "One lamp for each berth, at the same height.", .S, [1], 2, ["lamps/a", "lamps/b", "lamps/c"])
+            stage(3, "Teach the harbour master's desk", "The desk shows which lamps are lit.", .S, [1], 2, ["desk"])
+            stage(4, "Light them at dusk", "By themselves, and off again at dawn.", .L, [2, 3], 3, [])
+        ]
+        mission: data.Mission {
+            id: id(1), title: "Light the pier", goal: "Boats that come in after dark find their berth without calling the harbour master.", phase: .Approve, milestone: .Some("Harbour 2")
+            plan: .Some("First the cable, as everything else hangs on it. Then the lamps and the desk side by side, since neither needs the other. Last the lamps learn when it is dusk. Each stage can be shown on one pier before it goes to the rest, and nothing changes for the boats until the last one.")
+            plan_revision: .Some(2), review_requested_at: .Some(base.Moment { ms: 1 }), agent_defaults: ["Lamps are white"]
+            decisions: [json.keep(data.Decision { number: 1, question: "Which pier first?", answer: "The north pier" })]
+            scoping: [
+                json.keep(data.Scoping { lens: .Code, status: .Covered, citations: ["pier/cable: the old line", "desk/lamps: one lamp today"] })
+                json.keep(data.Scoping { lens: .ProductSurfaces, status: .NothingFound })
+                json.keep(data.Scoping { lens: .History, status: .NotSearched, limit_reason: .Some("The log before spring is lost.") })
+            ]
+            acceptance: [json.keep(criterion)]
+        }
+    }
+}
+
+pub fn missions() -> data.MissionsPage {
+    let ropes = data.Mission { id: id(2), title: "Sort the ropes", goal: "Every rope hangs where its boat lies.", phase: .Build, sync_to_linear: true }
+    let preview = data.CancelPreview { unstarted: [id(31), id(32)], in_linear: 1, running: ["Splice the long ones"], open_prs: 1 }
+    let asked = data.Mission { id: id(3), title: "Paint the crane", goal: "The crane can be seen from the harbour's mouth." }
+    // The first stage is up for review, and its pull request moved on since its proof.
+    let count = stage(1, "Count the ropes", "", .Xs, [], 1, ["ropes/list"])
+    count.stage.card_id = .Some(id(30))
+    count.stands = .PrOpen
+    count.head = .Some("def5678aa")
+    count.stale_proof = true
+    count.stage.proof = .Some("Walked the pier twice and counted 41 ropes both times. The list is in the harbour master's desk.")
+    count.stage.proof_source = .Some(.Pr)
+    count.stage.proof_head_sha = .Some("abc1234ff")
+    data.MissionsPage { missions: [
+        plan()
+        data.MissionRow { done: 2, cards: 5, next: [.Continue { wave: 2, stages: ["S2", "S3"], shared: true }, .Cancel(preview)], mission: ropes, stages: [
+            count, stage(2, "Splice the long ones", "", .M, [1], 2, []), stage(3, "Label the hooks", "", .S, [1], 2, [])
+        ] }
+        data.MissionRow { done: 0, next: [.Plan, .Decline], mission: asked }
+    ] }
+}
+
+/// A change to its approved plan waits for the user, and something was found beside it.
+pub fn change(mut row: data.MissionRow) {
+    let instead = data.Supersession { id: "AC-2", replacement_id: "AC-2b", stage_tag: "S2", replacement_text: "Every long rope is spliced twice", proof_signal: "a pull test of each" }
+    row.mission.amendments = [
+        json.keep(data.Amendment { seq: 1, status: .Approved, summary: "Count the short ropes, too", reason: "There are more than we thought." })
+        json.keep(data.Amendment {
+            seq: 2, summary: "Splice twice", reason: "One splice slipped in the test.", affected_stages: ["S2"], supersedes: [json.keep(instead)], updated_briefs: [json.keep(data.StageBrief { stage_tag: "S2", brief: "Splice each long rope twice." })]
+        })
+    ]
+    row.mission.escapes = [json.keep(data.Escape { id: id(90), kind: .Scope, stage_tag: "S1", description: "Two ropes belong to the next harbour." })]
+    row.mission.original_plan_digest = .Some("sha256:9f3ab201${"5c".repeat(28)}")
+    row.mission.effective_plan_digest = .Some("sha256:77d0e4b2${"a1".repeat(28)}")
+    row.mission.frozen_at = .Some(base.Moment { ms: 86_400_000 })
+    row.next.push(.ResolveAmendment)
+}
+
+/// All is merged, and one of the two sweeps found something.
+pub fn closing(mut row: data.MissionRow) {
+    row.mission.phase = .Checks
+    row.mission.check_requested_at = .Some(base.Moment { ms: 1 })
+    row.mission.checks = [json.keep(data.Check { kind: .Performance, state: .Failed, by: .Some(.Minion), summary: "Finding a rope takes a minute.", findings: ["The hooks aren't in order."] }), json.keep(data.Check { kind: .Bugs, state: .Running, by: .Some(.Minion) })]
+    row.next = [.Rerun, .FinishAnyway, .Cancel(data.CancelPreview {})]
+}
+
+/// The board they are on, with a captain and linked to Linear.
+pub fn board() -> data.BoardPage {
+    let link = data.LinearLink { project_id: .Some(base.TextId { text: "harbour" }), team_id: base.TextId { text: "team" }, team_key: "HRB", team_name: "Harbour" }
+    let captain = data.Coordinator { started_at: base.Moment { ms: 1 }, thread_id: base.TextId { text: "made-up" } }
+    let pull = data.Pull { checks: .Passing, number: 12, review: .None, state: .Open, title: "Count the ropes", url: "https://example.com/harbour/pull/12" }
+    let card = data.CardRow { board: id(9), column: id(8), id: id(30), order: json.Order { value: 1.0 }, title: "Count the ropes", pulls: [pull] }
+    data.BoardPage { cards: [card], board: data.Board { id: id(9), name: "Harbour", created_at: base.Moment { ms: 1 }, sort_order: json.Order { value: 1.0 }, linear: .Some(json.keep(link)), captain: .Some(json.keep(captain)) } }
+}

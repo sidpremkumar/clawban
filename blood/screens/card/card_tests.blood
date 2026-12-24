@@ -1,0 +1,465 @@
+/// The card's page worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
+namespace screens.card
+
+/// `timers` are what was to come after a pause; a test sends it.
+struct Shown { s: Screen, t: kit.Theme, timers: Vec<In> = [] }
+/// `reads` is what was asked of T3 for a start, which doesn't count among `outs`.
+struct Rig { a: Shown, w: ui.Scene<In>, page: data.CardPage, board: data.BoardPage, revision: u64 = 0, reads: Vec<data.Source> = [] }
+
+/// A Thursday in April 2026, at noon.
+priv const NOON: base.Moment = base.Moment { ms: 1_775_131_200_000 }
+priv const DAY_MS: i64 = 86_400_000
+
+priv fn id<T>(n: u64) -> base.Id<T> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn row(n: u64, title: str, column: u64) -> data.CardRow { data.CardRow { id: id(n), title: title.clone(), board: id(1), column: id(column), order: json.Order { value: 1.0 } } }
+priv fn t3(moves: bool) -> Option<json.Kept<data.T3Workspace>> { .Some(json.keep(data.T3Workspace { auto_move_cards: moves, project_id: base.TextId { text: "p1" }, project_title: "trips", workspace_root: "/made-up/trips" })) }
+
+struct Made { page: data.CardPage, board: data.BoardPage }
+
+/// A board of three columns with one card in each, and the second, which works in T3, on show.
+priv fn made() -> Made {
+    let columns: Vec<json.Kept<data.Column>> = []
+    for (n, name, role) in [(11u64, "Todo", data.ColumnRole.Todo), (12, "In Progress", .InProgress), (13, "Done", .Done)] { columns.push(json.keep(data.Column { id: id(n), name: name.clone(), role })) }
+    let board = data.Board { id: id(1), name: "Trips", created_at: NOON, sort_order: json.Order { value: 1.0 }, columns, t3: t3(true) }
+    let card = data.Card { id: id(2), board_id: id(1), column_id: id(12), created_at: NOON, updated_at: NOON, sort_order: json.Order { value: 1.0 }, title: "Share a trip", notes: "Read-only links." }
+    Made { page: data.CardPage { card, row: row(2, "Share a trip", 12) }, board: data.BoardPage { board, cards: [row(3, "Trail search with filtrs", 11), row(2, "Share a trip", 12), row(4, "Weather", 13)] } }
+}
+
+priv fn agent(status: data.AgentStatus) -> data.Agent { data.Agent { status, started_at: NOON.plus(base.Span.minutes(-65)), updated_at: .Some(NOON.plus(base.Span.minutes(-5))), thread_id: base.TextId { text: "t1" }, branch: .Some("share-a-trip") } }
+priv fn pane(status: data.AgentStatus) -> data.Agent {
+    let rex = data.RexPane { agent_id: base.TextId { text: "a1" }, block_id: base.TextId { text: "block-0123456789" }, cli: .Codex, pane_count: .Some(2), session_id: base.TextId { text: "s1" }, window_id: base.TextId { text: "w1" }, worktree_kind: .Git }
+    data.Agent { rex: .Some(json.keep(rex)), runtime: .Some(.Rex), worktree_path: .Some("/made-up/tree"), ..agent(status) }
+}
+priv fn issue(identifier: str) -> json.Kept<data.IssueLink> {
+    json.keep(data.IssueLink { identifier: identifier.clone(), issue_id: base.TextId { text: "i1" }, url: "https://linear.example/${identifier}", assignee: .Some(json.keep(data.Assignee { is_you: true, name: "Sam Example" })) })
+}
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw(mut v, "card", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, mut cmds)
+    let (due, rest) = hands.timers(mut cmds)
+    for one in due { a.timers.push(one.clone()) }
+    move rest
+}
+
+/// The page of the made-up card, with what `change` makes of it.
+priv fn rig(change: |mut Made| -> ()) -> Rig {
+    let all = made()
+    change(mut all)
+    shown(move all)
+}
+priv fn plain() -> Rig { shown(made()) }
+
+priv fn shown(move all: Made, tall: f32 = 700.0) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    let at = ui.key("window")
+    let r = Rig { a: Shown { s: Screen.new(at.child("card"), at.child("over"), 20), t }, w: ui.Scene.open<In>(8192, 420.0, tall), page: all.page.clone(), board: all.board.clone() }
+    r.a.s.now = NOON
+    r.w.prefer(.Instant)
+    r.news()
+    let _ = r.outs()
+    r
+}
+
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, 0) }) }
+
+fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key }) }
+
+/// The keyboard goes where `cmds` ask.
+fn Rig.follows(mut r: Rig, move cmds: ui.Cmds<In>) {
+    r.settle()
+    for id in hands.focuses(mut cmds) { r.input(.Focus { id }) }
+}
+/// What no pointer or key brings in the test: a timer, or something done in the native box.
+fn Rig.tell(mut r: Rig, move what: In) { r.follows(hear(mut r.a, move what, ui.Cmds.new<In>())) }
+/// The pause after the last key is over; those after the keys before it say nothing.
+fn Rig.waits(mut r: Rig) { for one in std.mem.replace(mut r.a.timers, []) { r.tell(one.clone()) } }
+
+/// The engine has the card and the board like this now.
+fn Rig.news(mut r: Rig) {
+    r.revision += 1
+    let cmds = ui.Cmds.new<In>()
+    r.a.s.show(r.page, r.board, r.revision, r.a.t, mut cmds)
+    r.follows(move cmds)
+}
+
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
+
+/// Presses what a screen reader calls `name`.
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+/// The notes are `text` now.
+fn Rig.writes(mut r: Rig, text: str) { r.tell(.Typed { heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
+
+priv fn said(edit: data.CardEdit) -> str {
+    match edit {
+        .Title(text) => "title=$text"
+        .Notes(text) => "notes=$text"
+        .Priority(n) => "priority=$n"
+        .Due(due) => if due is .Some(at) { "due=${at.day()}" } else { "due=none" }
+        _ => std.json.encode(edit)
+    }
+}
+
+/// What was asked of the engine and of the window. Orders to the box don't count.
+fn Rig.outs(mut r: Rig) -> str {
+    let out: Vec<str> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) {
+        match one {
+            .Do { command: .Card(.Edit { edits, .. }), .. } => out.push(std.text.join([said(edit) for edit in edits], " "))
+            .Do { command: .Card(what), .. } => out.push(std.json.encode(what))
+            .Do { command, .. } => out.push(std.json.encode(command))
+            .Wish { wish, .. } => out.push("$wish")
+            .Reveal { path } => out.push("reveal $path")
+            .OpenIssue { url, .. } => out.push("open $url")
+            .Chat(_) => out.push("chat")
+            .App { is_rex, .. } => out.push(if is_rex { "rex" } else { "t3" })
+            .Page { url } => out.push("page $url")
+            .Pull { url } => out.push("pull $url")
+            .Copy { text } => out.push("copy $text")
+            .Show(card) => out.push(if card == id(3) { "show 3" } else { "show" })
+            .Say { text } => out.push("say $text")
+            .Close => out.push("close")
+            .Box { .. } => ()
+            .Ask(what) => r.reads.push(what.clone())
+        }
+    }
+    std.text.join(out, "; ")
+}
+
+fn Rig.went(mut r: Rig, how: data.How) -> bool {
+    let out = r.a.s.went(r.a.s.count, how)
+    r.settle()
+    out
+}
+
+/// What the menu from the button `name` offers, a line under each group. An entry that can't be pressed is in brackets.
+fn Rig.offers(mut r: Rig, name: str) -> str needs { std.test.Asserts } {
+    r.press(name)
+    let out: Vec<str> = []
+    for (one, _) in r.a.s.menu {
+        if one.group { out.push("-") }
+        out.push(if one.disabled { "(${one.label})" } else { one.label.clone() })
+    }
+    r.key(.Escape)
+    std.text.join(out, ", ")
+}
+
+test "the title and the notes are saved once the typing rests" {
+    let r = plain()
+    r.press("Card title, Share a trip")
+    r.types(" by")
+    r.types(" link")
+    assert r.outs() == "" && r.a.s.has_draft()
+    r.waits()
+    assert r.outs() == "title=Share a trip by link"
+    // An empty field is the start of another title, not a card without one.
+    r.input(.Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } })
+    r.key(.Backspace)
+    r.waits()
+    assert r.outs() == ""
+    r.key(.Enter)
+    assert r.says().contains("Card title, Share a trip by link") && r.w.focused() == r.a.s.part("head").child("title").child("press")
+    assert !r.went(.Done) && r.a.s.has_draft()
+    r.page.card.title = "Share a trip by link"
+    r.news()
+    assert !r.a.s.has_draft()
+    // Ten keys in the notes are one edit, and Escape there only leaves them.
+    r.press("Notes")
+    r.tell(.Typed { heard: .Focus })
+    for n in 1..11u64 { r.writes(base.first_chars("Ten keys!!", n)) }
+    assert r.outs() == ""
+    r.waits()
+    assert r.outs() == "notes=Ten keys!!"
+    r.waits()
+    r.tell(.Typed { heard: .Escape })
+    assert r.outs() == "" && r.w.focused() == r.a.s.part("notes").child("fold").child("press")
+}
+
+test "what was just typed is saved before anything could take it away" {
+    for way in ["left", "closed", "another card", "command", "menu", "folded", "gone"] {
+        let r = plain()
+        r.press("Notes")
+        r.tell(.Typed { heard: .Focus })
+        r.writes("Just typed")
+        assert r.outs() == ""
+        match way {
+            "left" => r.tell(.Typed { heard: .Blur })
+            "closed" => r.tell(.Close)
+            "another card" => {
+                r.page = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..r.page.card.clone() }, row: r.board.cards[2].clone() }
+                r.news()
+                assert r.a.s.notes.text == "" && r.says().contains("Card title, Weather")
+            }
+            "command" => r.a.s.save()
+            "menu" => r.press("Card actions")
+            "folded" => r.press("Notes")
+            _ => r.a.s.close(true)
+        }
+        assert "$way ${r.outs()}" == "$way ${match way { "gone" => "", "closed" => "notes=Just typed; close", _ => "notes=Just typed" }}"
+        // The timer of the last key saves nothing twice.
+        r.waits()
+        assert r.outs() == ""
+        if way == "closed" { assert !r.went(.Done) && !r.a.s.has_draft() }
+    }
+}
+
+test "notes an agent wrote come in, but not over what the user types" {
+    let r = plain()
+    r.press("Notes")
+    r.page.card.notes = "From the agent"
+    r.news()
+    assert r.a.s.notes.text == "From the agent"
+    r.tell(.Typed { heard: .Focus })
+    r.writes("Mine")
+    // There is nobody to send notes to.
+    r.tell(.Typed { heard: .Submit })
+    assert r.outs() == ""
+    r.page.card.notes = "The agent again"
+    r.news()
+    assert r.a.s.notes.text == "Mine"
+    r.tell(.Typed { heard: .Blur })
+    assert r.outs() == "notes=Mine"
+    // The page from before that doesn't bring the old words back.
+    r.news()
+    assert r.a.s.notes.text == "Mine"
+    r.page.card.notes = "Mine"
+    r.news()
+    assert !r.went(.Done) && !r.a.s.has_draft()
+    r.page.card.notes = "The agent once more"
+    r.news()
+    r.tell(.Close)
+    assert r.outs() == "close"
+}
+
+test "words that couldn't be saved stay, and go out again" {
+    let r = plain()
+    r.press("Card title")
+    r.types("!")
+    r.key(.Enter)
+    assert r.outs() == "title=Share a trip!"
+    assert r.went(.Refused(data.Refused { why: "The disk is full." }))
+    assert r.outs() == "say Not saved: The disk is full." && r.says().contains("Share a trip!")
+    r.press("Try Again")
+    assert r.outs() == "title=Share a trip!" && !r.says().contains("The disk is full")
+    // Also those of a card that was left before the answer came.
+    let (page, _) = (r.page.clone(), r.went(.Done))
+    r.press("Notes")
+    r.writes("Bring a map")
+    r.page = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..page.card.clone() }, row: r.board.cards[2].clone() }
+    r.news()
+    assert r.outs() == "notes=Bring a map" && !r.went(.Gone(data.Gone { may_have_acted: false })) && r.a.s.has_draft() && !r.says().contains("answer")
+    r.page = page
+    r.news()
+    assert r.a.s.notes.text == "Bring a map" && r.says().contains("Not saved: Clawban's engine didn't answer.")
+    r.press("Try Again")
+    assert r.outs() == "notes=Bring a map"
+    r.page.card.notes = "Bring a map"
+    r.news()
+    assert !r.went(.Done) && !r.a.s.has_draft()
+    // What isn't words is no such thing: it may have happened, and nothing sends it by itself.
+    r.press("Card actions")
+    r.press("Hands-off")
+    let _ = r.outs()
+    assert r.went(.Gone(data.Gone { may_have_acted: true })) && r.outs().contains("may have happened") && !r.says().contains("Try Again")
+    r.press("Dismiss")
+    assert !r.says().contains("may have happened")
+}
+
+test "a due date is set, picked and removed" {
+    let r = plain()
+    r.press("Set due")
+    // Today, until another is picked.
+    assert r.outs() == "due=2026-04-02" && r.w.focused() == kit.day_button(r.a.s.calendar_id(), 20_545)
+    r.key(.Right)
+    r.key(.Enter)
+    assert r.outs() == "due=2026-04-03" && r.a.s.layers.open.len() == 0 && r.w.focused() == r.a.s.button(.Due)
+    r.page.card.due_date = .Some(NOON.plus(base.Span { ms: -DAY_MS }))
+    r.news()
+    r.press("Yesterday")
+    r.key(.Escape)
+    assert r.outs() == "" && r.a.s.layers.open.len() == 0 && r.a.s.card().is_some()
+    r.press("Remove due date")
+    assert r.outs() == "due=none"
+    r.key(.Escape)
+    assert r.outs() == "close" && r.a.s.card() is .None
+}
+
+test "the column and the priority change from their menus" {
+    let r = plain()
+    assert r.offers("Card column") == "Todo, In Progress, Done" && r.offers("Card priority") == "No Priority, Urgent, High, Medium, Low"
+    r.press("Card column")
+    r.press("In Progress, button")
+    assert r.outs() == ""
+    r.press("Card column")
+    r.press("Done, button")
+    // It comes first there.
+    assert r.outs() == std.json.encode(data.CardCommand.Move { card: id(2), column: id(13), before: .Some(id(4)) })
+    r.press("Card priority")
+    r.press("Urgent")
+    assert r.outs() == "priority=1"
+}
+
+test "Create Linear ticket pressed twice asks once, and again after it was refused" {
+    let r = rig({ mut m =>
+        m.board.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "team" }, team_key: "HRB", team_name: "Harbour" }))
+        m.page.card.local_only = .Some(true)
+    })
+    let once = std.json.encode(data.CardCommand.CreateTicket { card: id(2) })
+    for _ in 0..2 { r.press("Card actions"); r.press("Create Linear ticket") }
+    std.test.assert_eq("two presses", r.outs() == once, true)
+    // Done, but the page doesn't show it yet.
+    let _ = r.went(.Done)
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == ""
+    r.news()
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == once
+    let _ = r.went(.Refused(data.Refused { why: "Linear said no." }))
+    let _ = r.outs()
+    r.press("Card actions")
+    r.press("Create Linear ticket")
+    assert r.outs() == once
+}
+
+test "the menu offers what fits the card" {
+    let last = "Hands-off: the captain leaves this card alone, PR labels…, Link Linear ticket…"
+    let r = plain()
+    assert r.offers("Card actions") == "$last, -, Delete card"
+    r = rig({ mut m => m.page.card.agent = .Some(json.keep(agent(.Completed))) })
+    assert r.offers("Card actions") == "Refresh status, Settle thread, Auto-move with agent, Detach thread, -, $last, -, Delete card"
+    // The card's own project comes before the board's.
+    r.page.card.t3 = t3(false)
+    r.news()
+    assert !r.offers("Card actions").contains("Auto-move")
+    r = rig({ mut m => m.page.card.agent = .Some(json.keep(agent(.Running))) })
+    assert !r.offers("Card actions").contains("Settle")
+    r = rig({ mut m => m.page.card.agent = .Some(json.keep(data.Agent { settled: .Some(true), loop_guard: .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop })), ..agent(.Completed) })) })
+    assert r.offers("Card actions").contains("Unsettle thread, Auto-move with agent, Reset Loop & Resume, Detach thread")
+    r = rig({ mut m =>
+        m.page.card.agent = .Some(json.keep(pane(.Completed)))
+        m.page.card.linear = .Some(issue("HRB-12"))
+        m.board.board.t3 = .None
+    })
+    assert r.offers("Card actions") == "Refresh status, Reveal worktree, Settle pane, Settle pane & remove worktree, Detach pane, -, Hands-off: the captain leaves this card alone, PR labels…, -, Delete card (archives the Linear issue)"
+    for (entry, out) in [("Refresh status", "Wish.Look"), ("Reveal worktree", "reveal /made-up/tree"), ("PR labels…", "Wish.Labels")] {
+        r.press("Card actions")
+        r.press(entry)
+        assert r.outs() == out
+    }
+}
+
+test "an agent is let go of once" {
+    let r = rig({ mut m => m.page.card.agent = .Some(json.keep(pane(.Completed))) })
+    for _ in 0..2 {
+        r.press("Card actions")
+        r.press("Settle pane & remove")
+        assert r.outs() == std.json.encode(data.Command.Agent(.Settle { card: id(2), settled: true, remove_worktree: true }))
+        assert r.offers("Card actions").contains("(Settle pane), (Settle pane & remove worktree), (Detach pane)")
+        r.press("Card actions")
+        r.press("Detach pane")
+        r.key(.Escape)
+        assert r.outs() == "" && r.went(.Refused(data.Refused { why: "The worktree has changes." })) && r.outs() == "say The worktree has changes."
+    }
+    r.press("Card actions")
+    r.press("Detach pane")
+    r.news()
+    assert !r.went(.Done) && r.offers("Card actions").contains(", Detach pane")
+}
+
+test "the page says where the card is, whose it is and how its agent does" {
+    let r = rig({ mut m =>
+        m.page.card.linear = .Some(issue("HRB-12"))
+        m.page.row.issue_url = .Some("https://linear.example/HRB-12")
+        m.page.card.priority = 2
+        m.page.card.due_date = .Some(NOON)
+        m.page.card.agent = .Some(json.keep(agent(.Running)))
+        m.page.row.parent = .Some(id(3))
+        m.page.row.subtasks = [1, 2]
+        m.page.children = [row(5, "One", 12), row(6, "Two", 13)]
+    })
+    let says = r.says()
+    for one in ["HRB-12", "In Progress", "High", "Today", "Sam Example (you)", "share-a-trip", "1h", "Trail search with filt", "2 subtasks", "1 done"] { std.test.assert_eq("$one in $says", says.contains(one), true) }
+    r.press("HRB-12")
+    r.press("??? Trail")
+    assert r.outs() == "open https://linear.example/HRB-12; show 3"
+    r = rig({ mut m =>
+        m.page.card.agent = .Some(json.keep(pane(.Missing)))
+        m.page.card.parent_identifier = .Some("HRB-9")
+    })
+    for one in ["codex", "block-012345", "2 panes", "HRB-9"] { assert r.says().contains(one) }
+    assert !r.says().contains("5m ago")
+}
+
+test "an agent's state is one of a few words and colours" {
+    let tones: Vec<str> = []
+    for status in [data.AgentStatus.Running, .Completed, .Failed, .Missing] { let (_, tone, icon) = state_of(agent(status), .None); tones.push("$tone $icon") }
+    assert std.text.join(tones, ", ") == "Tone.Blue , Tone.TextDim checkmark.circle.fill, Tone.RedText xmark.octagon.fill, Tone.RedText xmark.octagon.fill"
+    assert state_of(agent(.Completed), .Some(.Review)).0 == "Your turn" && state_of(data.Agent { pending_request_count: 1, ..agent(.Waiting) }, .Some(.Answer)).0 == "Needs input"
+}
+
+test "everything on the page is reached with Tab and has a name" {
+    let r = rig({ mut m =>
+        m.page.card.linear = .Some(issue("HRB-12"))
+        m.page.row.issue_url = .Some("https://linear.example/HRB-12")
+        m.page.card.due_date = .Some(NOON)
+        m.page.card.agent = .Some(json.keep(pane(.Failed)))
+        m.page.row.parent = .Some(id(3))
+    })
+    // A card that opens has the keyboard at its main button.
+    assert r.w.focused() == r.a.s.part("agent").child("open").child("chat").child("press")
+    let seen = ""
+    for _ in 0..30 {
+        r.key(.Tab)
+        let says = r.w.a11y.speak(r.w.focused())
+        assert says != ""
+        seen.push("$says\n")
+    }
+    for name in ["HRB-12", "Card actions", "Card title", "Trail search", "Card column", "Card priority", "Today", "Remove due date", "Notes", "Open Worktree", "Detach pane", "Open chat", "Open in Rex"] { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
+}
+
+test "words for a card that is gone hold up nothing" {
+    let r = plain()
+    let page = r.page.clone()
+    let weather = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..page.card.clone() }, row: r.board.cards[2].clone() }
+    for way in ["refused", "refused later", "closed", "off the board"] {
+        r.page = page.clone()
+        r.news()
+        r.press("Notes")
+        r.writes("Words for $way")
+        r.waits()
+        assert r.a.s.has_draft()
+        if way == "closed" { r.a.s.close(true) } else if way != "refused" {
+            r.page = weather.clone()
+            r.news()
+        }
+        if way == "off the board" {
+            assert !r.went(.Refused(data.Refused { why: data.CARD_GONE })) && r.a.s.has_draft()
+            let all = std.mem.replace(mut r.board.cards, [r.board.cards[0].clone(), r.board.cards[2].clone()])
+            r.news()
+            r.board.cards = all
+        } else { assert !r.went(.Refused(data.Refused { why: "Nobody has that one.", kind: .Gone })) }
+        std.test.assert_eq(way, r.a.s.has_draft(), false)
+        r.a.s.close(true)
+        let _ = r.outs()
+    }
+}
+
+test "the wheel over the title's field moves the card's page" {
+    let r = shown(made(), 150.0)
+    r.press("Card title, Share a trip")
+    r.input(hands.wheel(r.w, hands.find(r.w, "Card title"), 5.0))
+    std.test.assert_eq("moved, of ${r.a.s.list.most()}", r.a.s.list.offset(), 5.0)
+}

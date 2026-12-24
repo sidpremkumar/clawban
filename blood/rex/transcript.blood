@@ -1,0 +1,182 @@
+/// The transcripts Claude Code keeps. Its hook says where, and that word could name any file, so only one of the agent's own project
+/// is read. All in it is somebody else's words: shown, never done.
+namespace rex
+
+/// How much is read at a time, and of a long transcript at first.
+const CHUNK: u64 = 1_048_576
+const LONGEST_ENTRY: u64 = 262_144
+const MOST_ITEMS: u64 = 300
+const LONGEST_TEXT: u64 = 6_000
+/// How much of what was read is compared before reading on, to notice a file that was written anew.
+const COMPARED: u64 = 1_024
+
+/// A transcript as far as it was read, which it is always to its end.
+struct Tail {
+    path: str = ""
+    /// The file at the last look, as `outside.Part` tells it.
+    file: str = "", size: u64 = 0, modified_ns: i64 = 0
+    /// Where the first line starts that hadn't ended, and the last bytes before that.
+    at: u64 = 0, before: Vec<u8> = []
+    /// In the middle of a line that is left out.
+    skips: bool = false
+    lines: u64 = 0, items: Vec<data.ChatItem> = []
+    /// Whether only the tokens are of interest, and those of the last answer that says them, with its model.
+    only_counts: bool = false, used: Option<(u64, Option<str>)> = .None
+}
+
+/// The folder below `projects` where Claude Code keeps the transcripts of `folder`, if `path` is in it.
+fn project_of(path: str, folder: str, projects: str) -> Option<str> needs { std.sys.Fs } {
+    if !folder.starts_with("/") { return .None }
+    let name = ""
+    for c in (std.sys.Fs.resolve(folder) ?? folder.clone()).chars() {
+        if c < 128 && std.text.is_alphanumeric(c) { std.text.push_char(mut name, c) } else { name.push("-") }
+    }
+    // The folder above may be reached through a link, such as /var on a Mac.
+    for base in [projects.clone(), std.sys.Fs.resolve(projects) ?? projects.clone()] {
+        if outside.is_below(path, "$base/$name") { return .Some("$base/$name") }
+    }
+    .None
+}
+
+/// Takes in what was added since the last time. A transcript only grows: one that changed in another way was written anew and is
+/// read afresh, and so is one that grew by more than a chunk, of which only the end is of interest.
+fn Tail.read(move old: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>, path: str, under: str) -> Option<Tail> needs { outside.Others } fails { outside.Failed } {
+    let tail = if old.path == path { old } else { Tail { path: path.clone(), only_counts: old.only_counts } }
+    let known = tail.before.len()
+    let got = outside.Others.part(path, under, tail.at - known, CHUNK + COMPARED)? ?? return .None
+    if got.file == tail.file && got.size == tail.size && got.modified_ns == tail.modified_ns { return .Some(tail) }
+    let goes_on = got.file == tail.file && got.size > tail.size && got.size - tail.at <= CHUNK && got.bytes.len() >= known && got.bytes[..known] == tail.before[..]
+    let new: Vec<u8> = if goes_on { got.bytes[known..].to_vec() } else {
+        let start = if got.size > CHUNK { got.size - CHUNK } else { 0 }
+        tail = Tail { path: path.clone(), at: start, skips: start > 0, only_counts: tail.only_counts, used: tail.used.clone() }
+        got = outside.Others.part(path, under, start, CHUNK)? ?? return .None
+        got.bytes.clone()
+    }
+    tail.file = got.file.clone()
+    tail.size = got.size
+    tail.modified_ns = got.modified_ns
+    tail.take(secrets, new)
+    .Some(tail)
+}
+
+priv fn Tail.take(mut tail: Tail, secrets: Shared<std.sync.Mutex<keys.Redactor>>, new: Vec<u8>) {
+    let start: u64 = 0
+    for i in 0..new.len() {
+        if new[i] != '\n' { continue }
+        if !tail.skips && i - start <= LONGEST_ENTRY {
+            tail.lines += 1
+            let line = std.text.from_utf8_lossy(new[start..i])
+            if !tail.only_counts { take_line(secrets, line, tail.lines, mut tail.items) } else if used_in(line) is .Some(used) { tail.used = .Some(used) }
+        }
+        tail.skips = false
+        start = i + 1
+    }
+    // What is left is the start of a line. It is read again once the line has ended, unless it is too long anyway.
+    if tail.skips || new.len() - start > LONGEST_ENTRY {
+        tail.skips = true
+        start = new.len()
+    }
+    if tail.items.len() > MOST_ITEMS { tail.items = tail.items[tail.items.len() - MOST_ITEMS..].to_vec() }
+    tail.at += start
+    tail.before.append_move(new[..start].to_vec())
+    if tail.before.len() > COMPARED { tail.before = tail.before[tail.before.len() - COMPARED..].to_vec() }
+}
+
+/// Adds what one line of a transcript says. The tools' answers come as if the user had said them; each goes to its call.
+fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: u64, mut out: Vec<data.ChatItem>) {
+    let .Some(all) = json.object_of(line) else { return }
+    let .Some(message) = json.object_in(all, "message") else { return }
+    let id = json.text_in(all, "uuid") ?? "line-$number"
+    let at = base.Moment.parse(json.text_in(all, "timestamp") ?? "")
+    let by: data.Speaker = if (json.text_in(message, "role") ?? json.text_in(all, "type") ?? "") == "user" { .User } else { .Agent }
+    if json.text_in(message, "content") is .Some(said) {
+        let (who, text, pictures) = said_by(secrets, by, said)
+        if !text.is_empty() || !pictures.is_empty() { out.push(data.ChatItem { at, by: who, id: "$id-0", pictures, text }) }
+        return
+    }
+    let blocks = json.objects_in(message, "content") ?? []
+    for i in 0..blocks.len() {
+        let block = blocks[i].clone()
+        let item = data.ChatItem { at, by: .Agent, id: "$id-$i", text: "" }
+        match json.text_in(block, "type") ?? "" {
+            "text" => {
+                let (who, text, pictures) = said_by(secrets, by, json.text_in(block, "text") ?? "")
+                item.by = who
+                item.text = text
+                item.pictures = pictures
+            }
+            "thinking" => {
+                item.body = .Thought
+                item.text = shown(secrets, json.text_in(block, "thinking") ?? "")
+            }
+            "tool_use" => {
+                let input = if json.object_in(block, "input") is .Some(given) { given } else { std.json.Value.Null }
+                let (tool, text) = call(secrets, json.text_in(block, "name") ?? "tool", input)
+                // By its own id, which its result names.
+                item.id = json.text_in(block, "id") ?? item.id.clone()
+                item.state = .Running
+                item.text = text
+                item.body = .Call { tool, input: if input.is_null() { "" } else { shown(secrets, std.json.encode<std.json.Value>(input)) }, output: "", drawn: .None }
+            }
+            "tool_result" => {
+                let output = shown(secrets, json.text_in(block, "content") ?? std.text.join([json.text_in(one, "text") ?? "" for one in json.objects_in(block, "content") ?? []], "\n"))
+                let has_failed = if block.get_view("is_error") is .Some(flag) { flag.as_bool() ?? false } else { false }
+                let state: data.ChatState = if has_failed { .Failed } else { .Done }
+                let of = json.text_in(block, "tool_use_id") ?? ""
+                let found = false
+                for other in mut out {
+                    if other.id == of && other.body is .Call { tool, input, .. } {
+                        // `call` put the whole name of such a tool into the line.
+                        let name = if tool == .Mcp { other.text.split("`")[1].clone() } else { "" }
+                        let drawn: Option<data.ChatDrawn> = if !has_failed && data.canvas_drawn(name, output) is .Some(canvas) { .Some(.Canvas { canvas }) } else { .None }
+                        other.body = .Call { tool, input: input.clone(), output: output.clone(), drawn }
+                        other.state = state
+                        found = true
+                    }
+                }
+                if found || output.is_empty() { continue }
+                // Its call was too long ago, or too long.
+                item.text = "Tool result"
+                item.state = state
+                item.body = .Call { tool: .Other, input: "", output, drawn: .None }
+            }
+            _ => { continue }
+        }
+        if !item.text.is_empty() || !item.pictures.is_empty() { out.push(item) }
+    }
+}
+
+/// What a tool of Claude Code's does, and in a line of Markdown what it was called for.
+priv fn call(secrets: Shared<std.sync.Mutex<keys.Redactor>>, name: str, input: std.json.Value) -> (data.ChatTool, str) {
+    let (tool, did, key): (data.ChatTool, str, str) = match name {
+        "Edit" | "MultiEdit" | "Write" => (.Edit, "Edited", "file_path"), "NotebookEdit" => (.Edit, "Edited", "notebook_path")
+        "Bash" => (.Command, "Ran", "command"), "Read" => (.Search, "Read", "file_path"), "Grep" | "Glob" => (.Search, "Searched for", "pattern")
+        "WebFetch" => (.Web, "Opened", "url"), "WebSearch" => (.Web, "Searched the web for", "query")
+        "Task" | "Agent" => (.Subagent, "Asked a subagent:", "description"),
+        _ => (if name.starts_with("mcp__") { .Mcp } else { .Other }, "Used", ""),
+    }
+    // A mark of Markdown in the agent's words would end the quote.
+    let what = one_line(shown(secrets, if key.is_empty() { name.clone() } else { json.filled(input, key) ?? name.clone() }), 200).replace("`", "'")
+    (tool, "$did `$what`")
+}
+
+/// The words, and the pictures that the user sent as paths. They and Clawban's notes come out first, as cleaning and cutting could change a path. An
+/// agent that writes such a line keeps it. In a pane everything is typed, so who sent it is told by how it begins alone.
+priv fn said_by(secrets: Shared<std.sync.Mutex<keys.Redactor>>, by: data.Speaker, text: str) -> (data.Speaker, str, Vec<data.ChatPicture>) {
+    if by != .User { return (by, shown(secrets, text), []) }
+    let (words, pictures) = data.own_words(text)
+    let (who, said) = if words.trim().starts_with(LONG_PROMPT) { (data.Speaker.Instructions, words.clone()) } else { data.spoken(words, true) }
+    (who, shown(secrets, said), [data.ChatPicture { name: shown(secrets, p.name), path: p.path.clone() } for p in pictures])
+}
+
+/// Without secrets, and not longer than a reader wants it.
+priv fn shown(secrets: Shared<std.sync.Mutex<keys.Redactor>>, text: str) -> str {
+    let whole = (cleaned(secrets, .Some(text.clone())) ?? "").trim().clone()
+    let count: u64 = 0
+    let end: u64 = 0
+    for c in whole.chars() {
+        if count < LONGEST_TEXT { end += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+        count += 1
+    }
+    if count <= LONGEST_TEXT { whole } else { "${whole[..end]}\n… (${count - LONGEST_TEXT} more characters)" }
+}

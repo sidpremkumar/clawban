@@ -1,0 +1,444 @@
+/// The C functions the phone's own view calls, all on the main thread. The view looks after each whether it ended in a fault.
+namespace ios.host
+
+pub struct Host { phone: ios.Phone, made: ios.made_up.MadeUp, surface: ui.ios.Surface<ios.In>, last_ns: u64 = 0
+    keep: Keep = Keep {}
+    /// When to look at the clock again though nothing happens.
+    due: Option<base.Moment> = .None
+    /// What had the focus as the finger came down.
+    was_in: Option<ui.Id> = .None
+    /// How far a finger that began on a sheet's title has pulled it down.
+    pull: Option<f32> = .None
+    /// The screen that VoiceOver knows.
+    screen: str = ""
+}
+
+/// What `phone_event`, `phone_hold` and `phone_keyed` answer: the next frame is wanted, a card is in hand, one of Blood's own fields has
+/// the focus, that one is for a secret, a web page is to be opened, the focus went to another field than the last time or to none, one of the
+/// web pages in the app is to be told something, the canvas is to be shared, and there is another screen.
+pub const WANTS_FRAME: u32 = 1
+pub const HOLDS: u32 = 2
+pub const TYPES: u32 = 4
+pub const SECRET: u32 = 8
+pub const LINK: u32 = 16
+pub const OTHER: u32 = 32
+pub const TELLS: u32 = 64
+pub const SHARES: u32 = 128
+pub const SCREEN: u32 = 256
+
+pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made: ios.made_up.MadeUp.new(), surface: ui.ios.Surface.new<ios.In>(4096, .Dark) } }
+
+/// Everything after something happened: the engine's news, the frame, and what the layout says of it.
+fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    let now = base.Moment.at(std.sys.Clock.wall())
+    if h.last_ns == 0 { h.made.begin(now) }
+    h.last_ns = t_ns
+    h.made.pass(now)
+    if h.due is .Some(at) && at.ms <= now.ms { h.surface.window.invalidate() }
+    // A finger may have pressed a link in a text, which only shows once that is laid out.
+    h.lay_text(handle)
+    if h.made.turn(mut h.phone) { h.surface.window.invalidate() }
+    h.lay_text(handle)
+    for text in std.mem.take(mut h.phone.copies) { let _ = ui.engine.host_clipboard_write(handle, text) }
+    kit.hide_marked(mut h.surface.window)
+    h.surface.shell.a11y_nodes.clear()
+    h.surface.frame_with(h.phone, handle, ios.draw)
+    // Blood fills its list again only when it has drawn.
+    if h.surface.shell.a11y_nodes.len() > 0 {
+        let all = spoken(h.surface.window)
+        let _ = ui.WindowHost.a11y_update(handle, all.nodes.view_of(), [], all.text.view_of(), h.surface.window.focused().bits, OURS)
+    }
+    // The next frame has the sizes this one found.
+    if h.phone.measured(h.surface.window) { h.surface.window.invalidate() }
+    for text in std.mem.take(mut h.phone.says) { let _ = ui.WindowHost.a11y_announce(handle, std.bytes.of_str(text), 1) }
+    let types = h.phone.types(h.surface.window)
+    h.due = h.phone.next_look()
+    let shares = std.mem.replace(mut h.phone.shares, false)
+    let screen = h.phone.screen_name()
+    let is_other = screen != h.screen
+    h.screen = screen
+    h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() { HOLDS } else { 0 }) | (if h.phone.links.len() > 0 { LINK } else { 0 })
+        | (if types.on { TYPES } else { 0 }) | (if types.secret { SECRET } else { 0 }) | (if types.other { OTHER } else { 0 })
+        | (if h.phone.tells.len() > 0 { TELLS } else { 0 }) | (if shares { SHARES } else { 0 }) | (if is_other { SCREEN } else { 0 })
+}
+
+/// Says that a list for VoiceOver is the one of `spoken`. `PhoneView` leaves Blood's own aside.
+priv const OURS: u64 = 2
+
+/// The nodes for VoiceOver, and the text they point into.
+struct Spoken { nodes: Vec<ui.engine.A11yNode> = [], text: Vec<u8> = [] }
+
+/// What VoiceOver says for the words in a field for a secret: nothing of them, nor how many.
+priv const FILLED: str = "Filled in"
+
+/// All that VoiceOver can say of what is on the screen. Blood's own list for UIKit has only what has a name, so it is without the text of a
+/// chat and without what is only described. What says nothing is in it too, for what is in a sheet is found by its parents. What only listens
+/// under the rows of a list isn't: it has the list's name, and would lie before all of them.
+fn spoken(w: ui.Scene<ios.In>) -> Spoken {
+    let all = Spoken {}
+    let from: view Vec<u8> = w.a11y.curr.bytes
+    for i in 0..w.slab.v.decl.len() {
+        let id = w.slab.shown.id[i]
+        let .Some(sem) = w.a11y.node(id) else { continue }
+        if w.slab.shown.alpha[i] <= 0.0 || w.slab.v.decl.kind[i] is ui.engine.Kind.Spacer { continue }
+        let r = ui.engine.clip_to(w.slab.shown.clip[i], w.slab.shown.presented[i])
+        if r.w <= 0.0 || r.h <= 0.0 { continue }
+        let at = all.text.len().to_u32()
+        all.text.push_bytes(from[sem.label_at.to_u64()..(sem.label_at + sem.label_len).to_u64()])
+        let value_at = all.text.len().to_u32()
+        if sem.value_len > 0 && sem.role is .TextField && kit.is_secret(w, id) { all.text.push_bytes(std.bytes.of_str(FILLED)) }
+        else { all.text.push_bytes(from[sem.value_at.to_u64()..(sem.value_at + sem.value_len).to_u64()]) }
+        all.nodes.push(ui.engine.A11yNode { x: r.x, y: r.y, w: r.w, h: r.h, value_len: all.text.len().to_u32() - value_at, ..sem.to_abi(at, value_at) })
+    }
+    all
+}
+
+priv fn Host.lay_text(mut h: Host, handle: u64) needs { ui.WindowHost } {
+    let size = h.surface.window.vp()
+    h.phone.prepare(size, { text, f => ui.WindowHost.measure_text(handle, std.bytes.of_str(text), f.effective_pt(), f.face.to_u64(), []) }, { text, f, at =>
+        let out: Vec<f32> = []
+        let _ = ui.host_field_offsets(handle, std.bytes.of_str(text), f.effective_pt(), f.face.to_u64(), at, mut out)
+        out
+    })
+}
+
+/// What the phone's keyboard does to the field that has the focus: 0 `text` isn't finished and stands there marked, 1 it is, 2 it was
+/// marked before, 3 Return, 4 the key that deletes, 5 the keyboard went away.
+pub fn Host.keyed(mut h: Host, handle: u64, step: u32, text: str, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    let end = text.len().to_u32()
+    let what: ui.Input = match step {
+        0 => .Preedit { text: text.clone(), cursor_start: end, cursor_end: end }
+        1 | 2 => .Commit { text: text.clone(), composed: step == 2 }
+        3 => .Key { key: .Enter }
+        4 => .Key { key: .Backspace }
+        _ => .Focus { id: ui.Id.none() }
+    }
+    h.surface.window.input_with(mut h.phone, what, ios.draw, hear)
+    h.turn(handle, t_ns)
+}
+
+/// So far a sheet is pulled down before it goes.
+priv const PULLED: f32 = 80.0
+
+/// One event of UIKit's. A resize to the size it has already is asked for after a frame that Metal dropped: it draws again, and a
+/// finger that is down keeps what it pressed.
+pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bool) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN { h.pull = if ios.is_on_title(h.surface.window, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0) { .Some(0.0) } else { .None } }
+    if ev.kind == ui.engine.EV_SCROLL && h.pull is .Some(was) {
+        let far = std.num.max(was + ev.b.to_f32() / 16.0, 0.0)
+        // Once, and what else that finger does scrolls nothing under the sheet.
+        if was < PULLED && far >= PULLED { h.surface.window.input_with(mut h.phone, .Key { key: .Escape }, ios.draw, hear) }
+        h.pull = .Some(if was >= PULLED { was } else { far })
+        return h.turn(handle, ev.t_ns)
+    }
+    h.surface.window.prefer(if reduced { .Reduced } else { .Full })
+    let size = h.surface.window.vp()
+    if ev.kind == ui.engine.EV_MOVE {
+        // Where a swipe began, for the list under it. No finger hovers, so nothing there lights up.
+        h.surface.window.eph.pointer_x = ev.a.to_f32() / 16.0
+        h.surface.window.eph.pointer_y = ev.b.to_f32() / 16.0
+        return h.turn(handle, ev.t_ns)
+    }
+    if ev.kind == ui.engine.EV_DOWN { h.was_in = .Some(h.surface.window.focused()) }
+    if ev.kind == ui.engine.EV_RESIZE && size.w == ev.a.to_f32() / 16.0 && size.h == ev.b.to_f32() / 16.0 { h.surface.window.invalidate() }
+    else { ui.ios.route_with(mut h.surface.window, mut h.phone, ev, ios.draw, hear) }
+    // A finger that went on to scroll pressed nothing, so the field it came down on hasn't got the focus either.
+    // Only a field gets it back: on a button it would show as a keyboard's.
+    if ev.kind == ui.engine.EV_BLUR && h.was_in is .Some(was) && h.surface.window.focused() != was {
+        let id = if h.surface.window.field_route(was).is_some() { was } else { ui.Id.none() }
+        h.surface.window.input_with(mut h.phone, .Focus { id }, ios.draw, hear)
+    }
+    if ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_UP { h.was_in = .None }
+    h.turn(handle, ev.t_ns)
+}
+
+fn hear(mut p: ios.Phone, move what: ios.In, move cmds: ui.Cmds<ios.In>) -> ui.Cmds<ios.In> {
+    p.on(move what, mut cmds)
+    cmds
+}
+
+/// Whether a finger there is on the list that was scrolled last, or on one in it or around it: then it only stops the list.
+pub fn Host.stops(h: Host, x: f32, y: f32) -> bool {
+    let w: view ui.Scene<ios.In> = h.surface.window
+    let there = listeners(w, x, y)
+    listeners(w, w.eph.pointer_x, w.eph.pointer_y).any({ id => there.contains(id) })
+}
+
+/// All that hear a wheel there, the one in front first.
+priv fn listeners(w: ui.Scene<ios.In>, x: f32, y: f32) -> Vec<u64> {
+    let (out, from): (Vec<u64>, u64) = ([], w.pointer_routes_len())
+    while w.pick_input_below(x, y, from) is .Some((one, _, next)) {
+        out.push(one.target.owner.key)
+        from = next
+    }
+    out
+}
+
+/// A finger that rests: 0 it began to, 1 it is there now, 2 it let go, 3 the phone took it away.
+pub fn Host.hold(mut h: Host, handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    match step {
+        0 => { let _ = h.phone.pick_up(h.surface.window, x, y) }
+        1 => h.phone.carry(h.surface.window, x, y, std.num.min((t_ns - std.num.min(h.last_ns, t_ns)).to_f32() / 1.0e9, 0.1))
+        _ => h.phone.put_down(step == 2)
+    }
+    h.surface.window.invalidate()
+    h.turn(handle, t_ns)
+}
+
+/// How many numbers `phone_field` writes: where UIKit's text view goes, whether it shows, the size of its text and how high the
+/// text may get.
+pub const FIELD_FLOATS: u64 = 7
+
+pub fn Host.field(h: Host, mut out: [f32]) -> u32 {
+    if out.len() < FIELD_FLOATS { return 0 }
+    for i in 0..FIELD_FLOATS { out[i] = 0.0 }
+    if h.surface.window.surface(ios.SLOT_TEXT) is .Some(p) && p.visible && !h.phone.is_covered(h.surface.window) {
+        out[0] = p.rect.x
+        out[1] = p.rect.y
+        out[2] = p.rect.w
+        out[3] = p.rect.h
+        out[4] = 1.0
+    }
+    let t = h.phone.bars(h.surface.window.vp().h)
+    out[5] = t.font(.Body).effective_pt()
+    out[6] = t.scaled(120.0)
+    h.phone.refills
+}
+
+/// How many numbers `phone_pages` writes for each web page: its slot, its version, how many times its own size it is, whether what is
+/// behind it shows, whether it scrolls by itself, whether it can be seen, and where it is and what of that shows.
+pub const PAGE_FLOATS: u64 = 14
+
+/// Those there are now, also one that is out of sight for a while and keeps its page. Answers how many.
+pub fn Host.pages(h: Host, mut out: [f32]) -> u32 {
+    let w: view ui.Scene<ios.In> = h.surface.window
+    let covered = h.phone.is_covered(w)
+    let n: u64 = 0
+    for page in h.phone.web() {
+        if (n + 1) * PAGE_FLOATS > out.len() { break }
+        let at = n * PAGE_FLOATS
+        for i in 0..PAGE_FLOATS { out[at + i] = 0.0 }
+        out[at] = page.slot.to_f32()
+        out[at + 1] = page.version.to_f32()
+        out[at + 2] = page.zoom
+        out[at + 3] = if page.clear { 1.0 } else { 0.0 }
+        out[at + 4] = if page.slot == ios.SLOT_CANVAS { 1.0 } else { 0.0 }
+        if w.surface(page.slot) is .Some(p) {
+            out[at + 5] = if p.visible && !covered { 1.0 } else { 0.0 }
+            let (r, all) = (p.rect, w.vp())
+            // One that nothing cuts off has an empty one.
+            let cut = if ui.engine.is_no_clip(p.clip) { ui.Rect { x: 0.0, y: 0.0, w: all.w, h: all.h } } else { p.clip }
+            let (x, y) = (std.num.max(cut.x, 0.0), std.num.max(cut.y, 0.0))
+            let c = ui.Rect { x, y, w: std.num.min(cut.x + cut.w, all.w) - x, h: std.num.min(cut.y + cut.h, all.h) - y }
+            let numbers: [f32; 8] = [r.x, r.y, r.w, r.h, c.x, c.y, c.w, c.h]
+            for i in 0..8u64 { out[at + 6 + i] = numbers[i] }
+        }
+        n += 1
+    }
+    n.to_u32()
+}
+
+/// iOS lays a page out for a desk unless it says how wide it is. The rest of what goes around a page is the same as on the Mac.
+priv const NARROW: str = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+
+pub fn Host.page_html(h: Host, slot: u32) -> str { kit.web_document("$NARROW${h.phone.web_html(slot)}") }
+
+/// What a page did, as PageView.m numbers it: 1 it is there and `text` is how high, 2 it isn't and `text` is why, 3 it said that, 4 the user
+/// pressed a link to there.
+pub fn Host.page_did(mut h: Host, handle: u64, slot: u32, what: u32, text: str, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    let it: kit.WebEvent = match what {
+        1 => .Loaded { height: std.num.clamp(std.num.parse_f32(text) ?? 0.0, 0.0, 100_000.0) }
+        2 => .Failed { why: text.clone() }
+        3 => .Said { text: text.clone() }
+        _ => .Link { url: text.clone() }
+    }
+    h.phone.page_heard(slot, it)
+    h.surface.window.invalidate()
+    h.turn(handle, t_ns)
+}
+
+/// The words that weren't sent are there again before the first page.
+pub fn Host.open(path: str, faults: u32) -> Host needs { std.sys.Fs, std.sys.Random } {
+    let h = Host.new()
+    h.keep = Keep { path: path.clone(), faults }
+    let _ = h.save()
+    h
+}
+
+priv const UNREADABLE: str = "Some text you hadn't sent is damaged and can't be shown. The file with it stays on this iPhone."
+
+/// What is typed and not sent goes to the file, if it is another than there. First come the words that couldn't be read until now.
+pub fn Host.save(mut h: Host) -> bool needs { std.sys.Fs, std.sys.Random } {
+    for (n, text) in h.keep.look() {
+        if text is .Some(it) && h.phone.bring_back(it) { h.keep.taken.push(n) } else {
+            // The phone can't make sense of it, and says so once.
+            h.phone.trouble = UNREADABLE
+            h.keep.puts_aside(n)
+        }
+        h.surface.window.invalidate()
+    }
+    h.keep.save(h.phone.unsent())
+}
+
+/// Writes `text` where there is room for it, and answers how long it is.
+priv fn hand_out(text: str, mut out: [u8]) -> u64 {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() <= out.len() { for i in 0..bytes.len() { out[i] = bytes[i] } }
+    bytes.len()
+}
+
+/// `path` is a folder of the app's own. `faults` is how often in a row it failed before this.
+@export("phone_open")
+pub fn open(path: [u8], faults: u32) -> u64 { std.hot.box_new<Host>(provide { std.sys.SystemFs, std.sys.Random.Live } { Host.open(std.text.from_utf8_lossy(path), faults) }) }
+
+/// In so many milliseconds the app has to have a turn though nothing happens; -1 is never.
+@export("phone_due")
+pub fn due(handle: u64) -> i64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return -1 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    let .Some(at) = h.due else { return -1 }
+    std.num.max(at.ms - provide { std.sys.Clock.Live } { base.Moment.at(std.sys.Clock.wall()) }.ms, 0)
+}
+
+@export("phone_stops")
+pub fn stops(handle: u64, x: f32, y: f32) -> bool {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return true }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.stops(x, y)
+}
+
+@export("phone_pages")
+pub fn pages(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.pages(mut out)
+}
+
+@export("phone_page_html")
+pub fn page_html(handle: u64, slot: u32, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    hand_out(h.page_html(slot), mut out)
+}
+
+@export("phone_page_did")
+pub fn page_did(handle: u64, slot: u32, what: u32, text: [u8], t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.page_did(handle, slot, what, std.text.from_utf8_lossy(text), t_ns) }
+}
+
+/// The next thing a page is to be told: its slot, a function and its JSON, a line each. With room for it, it is forgotten here.
+@export("phone_tell")
+pub fn tell(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    if h.phone.tells.is_empty() { return 0 }
+    let n = hand_out(h.phone.tells[0], mut out)
+    if n <= out.len() { let _ = h.phone.tells.try_remove(0) }
+    n
+}
+
+priv fn node_id(a: i32, b: i32) -> ui.Id { ui.engine.a11y_event_id(ui.engine.HostEvent { kind: ui.engine.EV_A11Y_ACTION, mods: 0, a, b, t_ns: 0 }) }
+
+/// The columns that the card under this node of VoiceOver's, in two halves, can go to, a line each. Empty when it is no card.
+@export("phone_moves")
+pub fn moves(handle: u64, a: i32, b: i32, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    hand_out(std.text.join([c.name.clone() for c in h.phone.moves(h.surface.window, node_id(a, b))], "\n"), mut out)
+}
+
+/// Moves that card to the column of that name, the one at `at` in that list, as its last.
+@export("phone_move")
+pub fn move_to(handle: u64, a: i32, b: i32, at: u32, name: [u8], t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.phone.move_to(h.surface.window, node_id(a, b), std.text.from_utf8_lossy(name), at.to_u64())
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.turn(handle, t_ns) }
+}
+
+@export("phone_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<Host>(handle) }
+
+/// What the phone says of itself, as `ios.Room` has it. It draws nothing itself.
+@export("phone_room")
+pub fn room(handle: u64, text: f32, left: f32, top: f32, right: f32, bottom: f32, typing: bool, zone_s: i32, clock: f32, foot: f32) {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    if h.phone.set_room(ios.Room { text, left, top, right, bottom, typing, zone_s, clock, foot }) { h.surface.window.invalidate() }
+}
+
+@export("phone_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduced: bool) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    // The app is on screen again, so the phone is unlocked: what couldn't be read or written goes now.
+    if kind == ui.engine.EV_RESIZE { let _ = provide { std.sys.SystemFs, std.sys.Random.Live } { h.save() } }
+    let answer = provide { ui.WindowHost, std.sys.Clock.Live } { h.event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns }, reduced) }
+    // A frame, a finger that goes and a scroll change no words.
+    if kind == ui.engine.EV_UP || kind == ui.engine.EV_A11Y_ACTION { let _ = provide { std.sys.SystemFs, std.sys.Random.Live } { h.save() } }
+    answer
+}
+
+@export("phone_keyed")
+pub fn keyed(handle: u64, step: u32, text: [u8], t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    let answer = provide { ui.WindowHost, std.sys.Clock.Live } { h.keyed(handle, step, std.text.from_utf8_lossy(text), t_ns) }
+    let _ = provide { std.sys.SystemFs, std.sys.Random.Live } { h.save() }
+    answer
+}
+
+/// The next web page to open. Answers how long its address is, and with room for it writes and forgets it.
+@export("phone_link")
+pub fn link(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    if h.phone.links.is_empty() { return 0 }
+    let n = hand_out(h.phone.links[0], mut out)
+    if n <= out.len() { let _ = h.phone.links.try_remove(0) }
+    n
+}
+
+@export("phone_hold")
+pub fn hold(handle: u64, step: u32, x: f32, y: f32, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.hold(handle, step, x, y, t_ns) }
+}
+
+/// Answers another number when the text view has to take over `phone_words`.
+@export("phone_field")
+pub fn field(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.field(mut out)
+}
+
+/// What is in the box, or with `hint` what it is for. Answers how long it is, and writes it if there is room.
+@export("phone_words")
+pub fn words(handle: u64, hint: bool, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    hand_out(if hint { h.phone.hint() } else { h.phone.draft() }, mut out)
+}
+
+@export("phone_typed")
+pub fn typed(handle: u64, text: [u8], high: f32) {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.phone.typed(std.text.from_utf8_lossy(text))
+    h.phone.draft_h = high
+    h.surface.window.invalidate()
+    let _ = provide { std.sys.SystemFs, std.sys.Random.Live } { h.save() }
+}
+
+@export("phone_back")
+pub fn back(handle: u64, t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    h.phone.back(h.surface.window, mut ui.Cmds.new<ios.In>())
+    h.surface.window.invalidate()
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.turn(handle, t_ns) }
+}

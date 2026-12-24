@@ -1,0 +1,41 @@
+namespace engine
+
+/// Claude Code as made up: it notes what it was started with.
+layer Claude(runs: Shared<std.sync.Mutex<Vec<outside.Run>>>, says: outside.Ran): outside.Programs {
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(runs) { mut all => all.push(what.clone()) }
+        says.clone()
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { fail not_that("Not here.") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+test "Claude Code hears the words and what the settings are called, and only sections that are there come back" {
+    let runs: Shared<std.sync.Mutex<Vec<outside.Run>>> = Shared.new_mutex<Vec<outside.Run>>([])
+    defer Shared.release_mutex<Vec<outside.Run>>(move runs)
+    let mac: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move mac)
+    let cases: Vec<(str, i32, str)> = [("rex links\n", 0, "rex links"), ("links, links made-up", 0, "links"), ("-", 0, ""), ("updates", 1, "Claude Code gave no answer. No.")]
+    provide { files.Fake, Titles } {
+        for (output, status, want) in cases {
+            provide { Claude(runs, outside.Ran { status, output: output.clone(), errors: " No.\n" }) } {
+                let said: str = match (try find_setting(FOLDER, " make it dark\n")) { .Ok(answer) => std.text.join(answer.notes, " "), .Err(why) => "${why.why} ${why.quoted}" }
+                std.test.assert_eq(output, said, want)
+            }
+        }
+        provide { Claude(runs, outside.Ran { status: 1, output: "", errors: "${"a ".repeat(72)}AKIA${"IOSFODNN7EXAMPLE"}" }) } {
+            assert if (try find_setting(FOLDER, "make it dark")) is .Err(why) { why.quoted == "${"a ".repeat(72)}[REDACTED]" } else { false }
+        }
+        provide { Claude(runs, outside.Ran { status: 0, output: "", errors: "" }) } {
+            for words in [" ", std.text.join(["x" for _ in 0..LONGEST_WORDS + 1], "")] { assert (try find_setting(FOLDER, words)).is_err() }
+        }
+        provide { outside.FakeSystem(mac) } { provide { outside.DryRun(.Dry) } { assert if (try find_setting(FOLDER, "dark")) is .Err(why) { why.fault == .DryRun } else { false } } }
+    }
+    let all: Vec<outside.Run> = Shared.with_mutex(runs) { mut runs => runs.clone() }
+    assert all.len() == cases.len() + 1 && all[0].input == "make it dark" && all[0].folder == .Some("$FOLDER/asks") && !all[0].reads && all[0].timeout_ms < 330_000
+    assert all[0].args[1] == question() && std.text.join(all[0].args[2..].to_vec(), " ").contains("--tools  --disallowedTools mcp__* --strict-mcp-config")
+    // Names alone: neither a key of a setting nor a value it starts with.
+    for row in tables.settings() { assert row.section.is_empty() || question().contains(row.title) && !question().contains(row.key) }
+}

@@ -1,0 +1,30 @@
+namespace screens.pulls
+
+const NOW: base.Moment = base.Moment { ms: 1_800_000_000_000 }
+
+/// An open one that waits on a review.
+priv fn a_pull(n: u64, title: str) -> data.Pull { data.Pull { checks: .Passing, number: n, review: .ReviewRequired, state: .Open, title: title.clone(), url: "https://github.com/acme/garden/pull/$n", branch: .Some("work/$n") } }
+
+test "all there is to say of one: its state, checks, review, how it merges, its size and when it was merged" {
+    let trip: data.Pull = a_pull(38, "Ask before deleting a trip")
+    for (pull, says) in [
+        (data.Pull { state: .Merged, added: .Some(12), removed: .Some(3), merged_at: .Some(NOW.minus(base.Span.hours(3))), ..a_pull(41, "Write a trail as text") }, "acme/garden #41\nWrite a trail as text\nMerged\nwork/41\n+12 −3 · merged 3h ago")
+        (data.Pull { review: .Approved, ..trip.clone() }, "acme/garden #38\nAsk before deleting a trip\nOpen · Checks passing · Approved\nwork/38")
+        (data.Pull { draft: true, checks: .Pending, ..trip.clone() }, "acme/garden #38\nAsk before deleting a trip\nDraft · Checks pending · Review required\nwork/38")
+        (data.Pull { review: .ChangesRequested, checks: .Failing, queued: true, place: .Some(2), ..trip.clone() }, "acme/garden #38\nAsk before deleting a trip\nOpen · Checks failing · Changes requested · In merge queue #2\nwork/38")
+        (data.Pull { labels: [data.Label { name: "bug" }, data.Label { name: "docs" }], ..trip.clone() }, "acme/garden #38\nAsk before deleting a trip\nOpen · Checks passing · Review required\nwork/38\nLabels: bug, docs")
+        (data.Pull { state: .Closed, title: "", checks: .None, branch: .None, url: "https://example.com/1", ..trip.clone() }, "https://example.com/1 #38\nPull request #38\nClosed")
+        (data.Pull { conflicts: .Some(true), auto_merge: true, review: .None, branch: .None, ..trip.clone() }, "acme/garden #38\nAsk before deleting a trip\nOpen · Checks passing · Conflicts · Auto-merge")
+    ] { std.test.assert_eq("about", about(pull, NOW), says) }
+    // Nobody has to look at a draft, or at one that is over.
+    for (pull, words) in [(trip.clone(), "Review"), (data.Pull { review: .Approved, ..trip.clone() }, "Approved"), (data.Pull { review: .ChangesRequested, ..trip.clone() }, "Changes"), (data.Pull { review: .None, ..trip.clone() }, ""), (data.Pull { draft: true, ..trip.clone() }, ""), (data.Pull { state: .Merged, ..trip.clone() }, "")] {
+        std.test.assert_eq("review", if review_of(pull) is .Some(one) { one.0 } else { "" }, words)
+    }
+}
+
+test "a label's colour can be read on every theme" {
+    let themes: Vec<kit.Theme> = [kit.Theme.new(.Dark), kit.Theme.new(.Light)]
+    for one in kit.built_in_themes() { for look in [kit.Look.Dark, .Light] { if one.supports(look) { themes.push(kit.Theme.of(one.palette(look))) } } }
+    assert themes.len() > 10
+    for t in themes { for color in ["000000", "ffffff", "5319e7", "#fbca04", "d73a4a", "", "no colour"] { std.test.assert_eq(color, label_ink(.Some(color.clone()), t).contrast(t.shade(.Canvas)) >= 4.45, true) } }
+}

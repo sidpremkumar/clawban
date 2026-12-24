@@ -1,0 +1,311 @@
+/// The copy of an older Clawban's files, on a real disk in temporary folders with made-up files.
+namespace store
+
+const LATER: base.Moment = base.Moment { ms: 1_772_500_000_000 }
+
+/// A folder as an older Clawban leaves it, with a file of every kind there is.
+fn older_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (name, text) in [
+        ("workspace.json", FILE), ("workspace.backup.json", "{\"was\":1}"), ("settings.json", "{\"new\":1}"), ("ui-state.json", "{}"), ("session-restarts.json", "{\"version\":1}"), ("outbox.json", "{}")
+        ("canvases/a.html", "<p>a"), ("canvases/B.html", "<p>b"), ("icons/a.png", "png"), ("rex-prompts/cb_1.prompt.txt", "do"), ("rex-state/cb_1.b.json", "{}")
+        ("logs/moves.log", "moved"), ("renders/canvas-a.png", "png"), ("attachments/Ab12Cd/image.png", "png"), ("digests/a.md", "so far"), ("tokens/registry.json", "[]"), ("tokens/cb_1.token", "made-up"), ("secrets.json", "{\"made\":\"up\"}")
+        ("mcp.json", "{}"), ("swift-backup-1/store.json", "{}"), ("something.new", "?"), (".workspace.json.0a.clawban-tmp", "cut o")
+    ] {
+        let file = "$path/$name"
+        std.sys.Fs.make_dir_all(std.path.parent(file) ?? "")?
+        // One is tighter than the others, and one is open to others.
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, if name == "settings.json" { 256 } else if name == "canvases/a.html" { 420 } else { FILE_MODE })?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, text)?
+    }
+}
+const COPIED: [str; 11] = ["canvases/B.html", "canvases/a.html", "icons/a.png", "outbox.json", "rex-prompts/cb_1.prompt.txt", "rex-state/cb_1.b.json", "session-restarts.json", "settings.json", "ui-state.json", "workspace.backup.json", "workspace.json"]
+
+/// As the engine begins: what `keep_older` says, and how many copies there are after it.
+fn begins(place: Place, at: base.Moment, unneeded: str = "") -> (bool, Option<data.OlderCopy>, u64) needs { std.sys.Fs, files.Notes } fails { NotHeld, NoCopy } {
+    let held = Held.take(place, .Engine)?
+    defer held.release()
+    let _ = held.open()
+    let older = held.keep_older(at) { name => name == unneeded }?
+    (older.is_first, older.copy.clone(), copies(place).len())
+}
+fn copies(place: Place) -> Vec<str> needs { std.sys.Fs } { [e.name.clone() for e in std.sys.Fs.list(place.path()) ?? [] if e.name.starts_with(COPIES)] }
+
+/// Everything there but the locks and the copies.
+fn olds(place: Place) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } { all_of(place.path())?.filter({ one => !one.0.starts_with(COPIES) && !one.0.ends_with(".lock") }) }
+
+test "the copy has every file that may be replaced, nothing else, and is open to nobody more than they were" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        older_folder(place.path())?
+        let before = olds(place)?
+        let (is_first, made, count) = begins(place, now())?
+        let copy = made ?? { assert false; return }
+        assert is_first && count == 1 && copy.at == now() && copy.path == "${place.path()}/older-clawban-20260301T212000Z" && olds(place)? == before
+        let there = all_of(copy.path)?.filter({ one => one.1 != "a folder" && one.0 != LIST })
+        let names = [one.0.clone() for one in there]
+        names.sort()
+        assert names == COPIED[..].to_vec()
+        let bytes: u64 = 0
+        for (name, text) in there {
+            bytes += text.len()
+            assert before.contains((name.clone(), text.clone()))
+            assert std.sys.Fs.lstat("${copy.path}/$name")?.mode & 511 == (if name == "settings.json" { 256 } else { 384 })
+        }
+        assert copy.bytes == bytes
+        for folder in [copy.path.clone(), "${copy.path}/canvases"] { assert std.sys.Fs.lstat(folder)?.mode & 511 == 448 }
+        // Not opened by anybody since: a start that was cut off after it makes no second one, and is still a first one.
+        assert begins(place, LATER)? == (true, .Some(copy), 1)
+    } } }
+}
+
+test "a further copy is made when somebody else wrote there since, and only then" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        // What happens to the folder after Clawban saved there, what `is_unneeded` answers for, whether the boards count as somebody else's, and
+        // how many copies there are then.
+        let own: str = "clawban.written"
+        for (what, unneeded, is_first, count) in [
+            ("nothing", "", false, 1u64), ("in place", "", true, 2), ("no note", "", true, 2), ("a wrong note", "", true, 2), ("replaced", "", true, 2), ("settings", "", false, 2)
+            ("gone", "", false, 2), ("gone", "canvases/a.html", false, 1), ("new", "", false, 2), ("new, ours", "", false, 1), ("the hook", "", false, 1), ("nobody knows it", "", false, 1), ("clearly older", "", true, 1)
+        ] {
+            let dir = std.r#test.TempDir.with_prefix("older")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            older_folder(place.path())?
+            let _ = begins(place, now())?
+            let first = copies(place)
+            let kept = all_of("${place.path()}/${first[0]}")?
+            edit(place) { mut w => w.boards[0].value.name = "Ours" }?
+            let boards = "${place.path()}/workspace.json"
+            let text = std.sys.Fs.read_text(boards)?
+            match what {
+                "in place" => {
+                    // The same file, so the note is still there.
+                    let fd = std.sys.Fs.open(boards, .ReadWrite)?
+                    defer std.sys.Fs.close_quiet(move fd)
+                    let _ = std.sys.Fs.write_at(fd, 0, text.replace("Ours", "Hers"))?
+                    assert files.Notes.read(fd).len() == 32
+                }
+                "no note" => { std.sys.Fs.remove(boards)?; std.sys.write_text(boards, text)? }
+                "a wrong note" => {
+                    let fd = std.sys.Fs.open(boards, .ReadWrite)?
+                    defer std.sys.Fs.close_quiet(move fd)
+                    assert files.Notes.put(fd, files.Notes.hash("x"))
+                }
+                "replaced" => { std.sys.write_text("$boards.x", text.replace("Ours", "Hers"))?; std.sys.Fs.rename("$boards.x", boards)? }
+                "clearly older" => { std.sys.Fs.remove(boards)?; std.sys.write_text(boards, FILE)? }
+                "settings" => { std.sys.Fs.remove("${place.path()}/settings.json")?; std.sys.write_text("${place.path()}/settings.json", "{}")? }
+                "gone" => std.sys.Fs.remove("${place.path()}/canvases/a.html")?
+                "new" => std.sys.write_text("${place.path()}/icons/b.png", "png")?
+                "new, ours" => files.Folder.open("${place.path()}/icons")?.save_noted("b.png", "png")?
+                "the hook" => std.sys.write_text("${place.path()}/rex-state/cb_2.b.json", "{}")?
+                "nobody knows it" => std.sys.write_text("${place.path()}/something.else", own)?
+                _ => {}
+            }
+            let (was_first, copy, there) = begins(place, LATER, unneeded)?
+            if (was_first, there) != (is_first, count) { dbg((what.clone(), was_first, there)) }
+            assert (was_first, there) == (is_first, count) && copy.map({ move c => c.at }) == .Some(if count == 2 { LATER } else { now() })
+            // The first one is as it was.
+            assert all_of("${place.path()}/${first[0]}")? == kept
+            assert begins(place, LATER, unneeded)?.2 == count
+        }
+        // A new user has nothing to copy, and what Clawban makes there is its own.
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        for _ in 0..2u64 {
+            assert begins(place, now())? == (false, .None, 0)
+            edit(place) { mut _w => {} }?
+        }
+    } } }
+}
+
+/// Puts the backup in the boards' place as `cp` does, which keeps the note.
+fn put_back(place: Place) -> bool needs { std.sys.Fs, files.Notes } fails { std.sys.IoError, std.Malformed } {
+    let backup = std.sys.Fs.open("${place.path()}/workspace.backup.json", .Read)?
+    defer std.sys.Fs.close_quiet(move backup)
+    let note = files.Notes.read(backup)
+    let boards = "${place.path()}/workspace.json"
+    std.sys.Fs.remove(boards)?
+    std.sys.write_text(boards, std.sys.Fs.read_text("${place.path()}/workspace.backup.json")?)?
+    let fd = std.sys.Fs.open(boards, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    !note.is_empty() && files.Notes.put(fd, note)
+}
+
+test "a start with the backup in the boards' place is a first one again, whether an older Clawban or this one saved those" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        older_folder(place.path())?
+        let backup = "${place.path()}/workspace.backup.json"
+        let long_ago = std.time.Timestamp { ns: 1_000_000_000 }
+        std.sys.Fs.set_times(backup, .Omit, .At(long_ago))?
+        assert begins(place, now())?.0
+        edit(place) { mut w => w.boards[0].value.name = "Ours" }?
+        assert std.sys.Fs.read_text(backup)? == FILE
+        // It has no note, and still there is no further copy for it.
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert !is_first && count == 1 }
+        assert !put_back(place)? && std.sys.Fs.read_text("${place.path()}/workspace.json")? == FILE
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert is_first && count == 1 }
+        // What waited in this Clawban's own has gone out since, so with those put back it is held, too. The backup alone is ours at every start.
+        edit(place) { mut w => w.boards[0].value.name = "Ours" }?
+        std.sys.Fs.set_times(backup, .Omit, .At(long_ago))?
+        edit(place) { mut w => w.boards[0].value.name = "Ours again" }?
+        assert std.sys.Fs.read_text(backup)?.contains("Ours")
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert !is_first && count == 1 }
+        // The note went along and fits a backup only. There is one further copy of the files first, however often it starts.
+        assert put_back(place)?
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert is_first && count == 2 }
+        edit(place) { mut w => w.boards[0].value.name = "Ours once more" }?
+        for _ in 0..2u64 { let (is_first, _, count) = begins(place, LATER)?; assert !is_first && count == 2 }
+    } } }
+}
+
+test "on a disk that takes no notes, what this Clawban saved last is its own all the same" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        older_folder(place.path())?
+        assert begins(place, now())?.0
+        for name in ["Ours", "Ours again"] {
+            edit(place) { mut w => w.boards[0].value.name = name.clone() }?
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            assert held.open() is .Boards(_) && !held.is_without_notes()
+            assert !held.keep_older(LATER) { _ => false }?.is_first && held.is_without_notes() && copies(place).len() == 1
+        }
+        // The older Clawban saved there since.
+        std.sys.write_text("${place.path()}/workspace.json", FILE.replace("Todo", "Later"))?
+        let (is_first, _, count) = begins(place, LATER)?
+        assert is_first && count == 2
+    }
+}
+
+/// A disk that is full after `left` writes, or a process that ends there when it `dies`: then nothing it does later comes to pass either.
+layer Runs(left: Shared<std.sync.Mutex<(u64, Vec<str>)>>, dies: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { may(left, "write", "")?; std.sys.Fs.write_all(fd, bytes)? }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } { may(left, if how is .Stable { "sync" } else { "sync Ordered" }, "")?; std.sys.Fs.sync(fd, how)? }
+    fn rename(from: str, to: str) fails { std.sys.IoError } { may(left, "rename", "")?; std.sys.Fs.rename(from, to)? }
+    fn remove_tree(path: str) fails { std.sys.IoError } {
+        if dies && Shared.with_mutex(left, { mut l => l.0 == 0 }) { fail std.sys.io_of(std.os.EIO, "") }
+        std.sys.Fs.remove_tree(path)?
+    }
+    ..
+}
+priv fn may(left: Shared<std.sync.Mutex<(u64, Vec<str>)>>, what: str, name: str) fails { std.sys.IoError } {
+    let is_over = Shared.with_mutex(left) { mut l => { l.1.push(what.clone()); if l.0 > 0 { l.0 -= 1 }; l.0 == 0 } }
+    if is_over { fail std.sys.io_of(std.os.ENOSPC, name) }
+}
+
+test "wherever a copy is cut off, nothing counts as one, nothing is changed, and the next start makes it" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (after, whole): (u64, bool) = (1, false)
+        while !whole {
+            for dies in [false, true] {
+                let place = Place.new(dir.join("data$after$dies")?)?
+                older_folder(place.path())?
+                let before = olds(place)?
+                let left: Shared<std.sync.Mutex<(u64, Vec<str>)>> = Shared.new_mutex<(u64, Vec<str>)>((after, []))
+                defer Shared.release_mutex<(u64, Vec<str>)>(move left)
+                let said: Option<str> = provide { Runs(left, dies) } { try { let _ = begins(place, now())?; .None } catch { NoCopy { why, bytes } => .Some(NoCopy { why, bytes }.text()), _ => ? } }
+                whole = said.is_none()
+                if whole { continue }
+                // After the rename it is whole, though nobody may rely on it yet.
+                let is_named = copies(place).len() == 1
+                assert olds(place)?.filter({ one => !one.0.starts_with(HALF) }) == before && std.sys.Fs.exists("${place.path()}/$HALF")? == (dies && !is_named)
+                assert said == .Some("Clawban couldn't keep a copy of your files as they were, so it changed nothing. The disk is full: make room for 1 MB, and open Clawban again.")
+                let (is_first, copy, count) = begins(place, LATER)?
+                assert is_first && copy.is_some() && count == 1 && !std.sys.Fs.exists("${place.path()}/$HALF")? && olds(place)? == before
+            }
+            after += 1
+        }
+        // Three for a file and for the list, then the folders, the name and the data folder.
+        assert after > 25
+    } } }
+}
+
+test "the drive has all of a copy before that has its name, and has the name before the engine goes on" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all("${place.path()}/icons")?
+        for name in ["workspace.json", "icons/a.png"] { std.sys.write_text("${place.path()}/$name", FILE)? }
+        let left: Shared<std.sync.Mutex<(u64, Vec<str>)>> = Shared.new_mutex<(u64, Vec<str>)>((1_000, []))
+        defer Shared.release_mutex<(u64, Vec<str>)>(move left)
+        provide { Runs(left, false) } { let _ = begins(place, now())? }
+        let did = Shared.with_mutex(left) { mut l => l.1.clone() }
+        assert did == ["write", "sync Ordered", "write", "sync Ordered", "write", "sync", "sync", "sync", "rename", "sync"]
+    } } }
+}
+
+test "the app saves over an older Clawban's file only once the engine has its copy" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        older_folder(place.path())?
+        let app = Held.take(place, .App)?
+        defer app.release()
+        let state = app.prefs<Windows>("ui-state", now())?
+        assert why(try app.save_prefs<Windows>(state)) == "Nothing is saved until there is a copy of your files as they were." && std.sys.Fs.read_text("${place.path()}/ui-state.json")? == "{}"
+        let _ = begins(place, now())?
+        for _ in 0..2u64 { app.save_prefs<Windows>(state)? }
+        std.sys.write_text("${place.path()}/ui-state.json", "{\"older\":1}")?
+        assert why(try app.save_prefs<Windows>(state)).starts_with("Nothing is saved until")
+        std.sys.Fs.remove("${place.path()}/ui-state.json")?
+        app.save_prefs<Windows>(state)?
+    } } }
+}
+
+test "what the window keeps isn't saved over a file that only iCloud has, and is once it is there" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move is_away)
+    provide { std.sys.Host, files.InCloud("/ui-state.json", is_away) } {
+        // Its name is there and nothing in it, or another name is there in its place.
+        for is_renamed in [false, true] {
+            let dir = std.r#test.TempDir.with_prefix("older")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            older_folder(place.path())?
+            let app = Held.take(place, .App)?
+            defer app.release()
+            let state = app.prefs<Windows>("ui-state", now())?
+            let _ = begins(place, now())?
+            app.save_prefs<Windows>(state)?
+            let (path, placeholder) = ("${place.path()}/ui-state.json", "${place.path()}/.ui-state.json.icloud")
+            std.sys.write_text(path, "{\"older\":1}")?
+            if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(is_away) { mut a => a = true } }
+            assert why(try app.save_prefs<Windows>(state)).starts_with("Nothing is saved until")
+            assert std.sys.Fs.read_text(if is_renamed { placeholder } else { path })? == "{\"older\":1}" && (std.sys.Fs.exists(path) ?? false) != is_renamed
+            if is_renamed { std.sys.Fs.rename(placeholder, path)? } else { Shared.with_mutex(is_away) { mut a => a = false } }
+            // Somebody else wrote it, so it needs a copy first.
+            assert begins(place, LATER)?.1.is_some()
+            app.save_prefs<Windows>(state)?
+        }
+    }
+}
+
+test "the note on a file is the SHA-256 of its bytes, however it is asked for" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("noted")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let line = "{\"boards\":[],\"cards\":[],\"schema\":3}\n"
+        // As `shasum -a 256` has them.
+        for (text, known) in [(line.clone(), "59d5d2e37410a25a97b07cbd0d19a6d2ad2bb4b136ea59b175ac340b4719f0d5"), (line.repeat(20_000), "3d75838b98931309f89d7e7958b014d0af2e00d7d0089966a5520329bc3dec07")] {
+            files.Folder.open(dir.path())?.save_noted("workspace.json", text)?
+            let fd = std.sys.Fs.open(dir.join("workspace.json")?, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            // On the file, of the text itself, of a copy of it, and of a part of something longer.
+            let (copy, longer): (Vec<u8>, Vec<u8>) = (std.bytes.of_str(text), std.bytes.of_str("ab${text}cd"))
+            for hash in [files.Notes.read(fd), files.Notes.hash(text), files.Notes.hash(copy), files.Notes.hash(longer[2..longer.len() - 2])] { assert std.enc.hex_str(hash) == known }
+        }
+    } } }
+}

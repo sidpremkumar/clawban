@@ -1,0 +1,265 @@
+/// What a message can link to: web addresses it names, places in Clawban, and the Linear issues and pull requests of a
+/// board's cards.
+namespace kit.text
+
+/// An `http` or `https` address, taken apart as far as it is needed here.
+struct Web {
+    /// In lower case, without a name before it and a port after it.
+    host: str
+    /// Without the `/` it starts with, a query or a `#`.
+    path: str
+}
+
+fn Web.parse(url: str) -> Option<Web> {
+    if !base.is_web(url) { return .None }
+    let known = (try std.url.parse(url)).ok()?
+    .Some(Web { host: known.host, path: known.path[std.num.min(1u64, known.path.len())..].clone() })
+}
+
+/// The parts of the path of an address at `host` or `www.host`.
+priv fn path_at(url: str, host: str) -> Vec<str> {
+    let .Some(web) = Web.parse(url) else { return [] }
+    if web.host != host && web.host != "www.${host}" { return [] }
+    [p.to_owned() for p in std.text.split_views(web.path, "/") if !p.is_empty()]
+}
+
+/// How long the scheme is that `text` starts with, before its `:`.
+fn scheme(text: str) -> Option<u64> {
+    let end = text.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '+' || b == '.' || b == '-' })
+    if end > 0 && std.text.is_ascii_alpha(text.byte(0)) && text.matches_at(end, ":") { .Some(end) } else { .None }
+}
+
+priv fn is_digits(text: str) -> bool { !text.is_empty() && text.skip_bytes(0, std.text.is_ascii_digit) == text.len() }
+
+/// A Linear issue: its workspace and its `KEY-123`.
+@derive(Eq, Show)
+pub struct Issue { pub workspace: str, pub id: str }
+
+pub fn linear_issue(url: str) -> Option<Issue> {
+    let path = path_at(url, "linear.app")
+    if path.len() < 3 || path[1] != "issue" { return .None }
+    let id: view str = path[2]
+    let team = id.skip_bytes(0, std.text.is_ascii_alnum)
+    if team == 0 || !std.text.is_ascii_alpha(id.byte(0)) || !id.matches_at(team, "-") || !is_digits(id[team + 1..]) { return .None }
+    .Some(Issue { workspace: path[0].clone(), id: id.to_owned() })
+}
+
+/// `https://github.com/<owner>/<repo>/pull/<n>`, whatever comes after it.
+@derive(Eq, Show)
+pub struct PullAt { pub repository: str, pub number: str }
+
+pub fn pull_request(url: str) -> Option<PullAt> {
+    let path = path_at(url, "github.com")
+    if path.len() < 4 || path[2] != "pull" || !is_digits(path[3]) { return .None }
+    .Some(PullAt { repository: "${path[0]}/${path[1]}", number: path[3].clone() })
+}
+
+/// `KEY-123` for a Linear issue's address and `repo#123` for a pull request's.
+pub fn short_label(url: str) -> Option<str> {
+    if linear_issue(url) is .Some(issue) { return .Some(std.text.ascii_upper_str(issue.id)) }
+    if pull_request(url) is .Some(pr) { return .Some("${file_name(pr.repository)}#${pr.number}") }
+    .None
+}
+
+/// `text` with its `%20`s read. Text that would not be readable afterwards is left as it was.
+fn percent_decoded(text: str) -> str {
+    if !text.contains("%") { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '%' && i + 2 < text.len() && std.text.is_ascii_hexdigit(text.byte(i + 1)) && std.text.is_ascii_hexdigit(text.byte(i + 2)) {
+            out.push_byte(hex(text.byte(i + 1)) * 16 + hex(text.byte(i + 2)))
+            i += 3
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => text.clone() }
+}
+
+priv fn hex(b: u8) -> u8 { if b <= '9' { b - '0' } else { std.text.ascii_lower(b) - 'a' + 10 } }
+
+/// Something in Clawban that a link opens. Captain and Inbox are a board's, AgentChat is a card's.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Place { Board, Captain, Inbox, Card, AgentChat, Mission }
+
+/// A `clawban://` link. Whether there is such a thing is for the app to look up.
+@derive(Eq, Show)
+pub struct AppLink {
+    pub place: Place
+    /// In capitals, as Clawban writes them.
+    pub id: str
+}
+
+pub fn AppLink.new(place: Place, id: str) -> AppLink { AppLink { place, id: std.text.ascii_upper_str(id) } }
+
+pub fn AppLink.parse(url: str) -> Option<AppLink> {
+    let start = "clawban://".len()
+    if url.len() < start || !std.text.eq_ignore_ascii_case(url[..url.floor_char_boundary(start)], "clawban://") { return .None }
+    let rest = std.text.ascii_lower_str(without_query(url[start..]).to_owned())
+    let path = [p.clone() for p in rest.split("/") if !p.is_empty()]
+    if path.len() < 2 { return .None }
+    try { let _ = std.Uuid.parse(path[1])? } catch { std.Malformed { .. } => return .None }
+    let view_of_it = path.get_cloned(2) ?? ""
+    let place: Place = match path[0] {
+        // Captains were called masters and mates once.
+        "board" => match view_of_it { "captain" | "mate" | "master" => .Captain, "inbox" => .Inbox, _ => .Board }
+        // A canvas opens the board it is on.
+        "canvas" => .Board
+        "card" => if view_of_it == "chat" { .AgentChat } else { .Card }
+        "mission" => .Mission
+        _ => return .None
+    }
+    .Some(AppLink.new(place, path[1]))
+}
+
+pub fn AppLink.url(l: AppLink) -> str {
+    match l.place {
+        .Board => "clawban://board/${l.id}"
+        .Captain => "clawban://board/${l.id}/mate"
+        .Inbox => "clawban://board/${l.id}/inbox"
+        .Card => "clawban://card/${l.id}"
+        .AgentChat => "clawban://card/${l.id}/chat"
+        .Mission => "clawban://mission/${l.id}"
+    }
+}
+
+/// What a bare link to it reads as in a chat.
+pub fn Place.label(p: Place) -> str {
+    match p {
+        .Board => "Open board"
+        .Captain => "Open captain"
+        .Inbox => "Open inbox"
+        .Card => "Open card"
+        .AgentChat => "Open agent chat"
+        .Mission => "Open mission"
+    }
+}
+
+/// Takes the "Open in Clawban" line off the end of a message. It is written for T3 Code and notifications: in Clawban's own
+/// chat it is dropped when the text links there already or it leads to this very chat (`board`), and otherwise comes back
+/// as a link for a button.
+pub fn split_footer(text: str, board: str) -> (str, Option<AppLink>) {
+    let whole: view str = text.trim_view()
+    let cut = whole.rskip_bytes(whole.len(), { b => b != 10 })
+    let last: view str = whole[cut..].trim_view()
+    let body: view str = whole[..cut].trim_view()
+    let mark = "[Open in Clawban]("
+    if body.is_empty() || !last.starts_with(mark) || !last.ends_with(")") { return (text.clone(), .None) }
+    let .Some(link) = AppLink.parse(last[mark.len()..last.len() - 1]) else { return (text.clone(), .None) }
+    let said = std.text.ascii_lower_str(body.to_owned()).contains(std.text.ascii_lower_str(link.url()))
+    let is_here = (link.place is .Board | .Captain) && std.text.eq_ignore_ascii_case(board, link.id)
+    (body.to_owned(), if said || is_here { .None } else { .Some(move link) })
+}
+
+/// A pull request on a card. `url` is empty when only the repository and the number are known; `repository` is
+/// `owner/repo`, when the card says so itself.
+@derive(Eq, Show)
+pub struct CardPull { pub number: u64, pub url: str = "", pub repository: str = "" }
+
+/// What the index needs of a card. `link` is the card's own, for an issue whose address isn't Linear's.
+@derive(Eq, Show)
+pub struct LinkedCard { pub link: str = "", pub issue: str = "", pub issue_url: str = "", pub pulls: Vec<CardPull> = [] }
+
+/// The issues and pull requests a board's cards have, and the teams and repositories they are of. Names map to "" when they
+/// could mean more than one thing, and then nothing is linked.
+pub struct LinkIndex {
+    /// Identifier, in capitals, to its address.
+    issues: Map<str, str> = Map.new()
+    /// Linear team to its workspace.
+    workspaces: Map<str, str> = Map.new()
+    /// `#n` to the address of the pull request.
+    numbers: Map<str, str> = Map.new()
+    /// `repo` and `owner/repo`, in small letters, to `owner/repo`. Under "" is the board's repository, if it has just one.
+    repositories: Map<str, str> = Map.new()
+    /// Code such as `app/gate.txt:7` links to that place, by an address that begins with `PLACE`. Whoever sets it knows where the files are.
+    pub places: bool = false
+}
+
+/// Only an app's own screen follows it, and never macOS.
+pub const PLACE: str = "place:"
+
+/// The file and the line that "app/gate.txt:7" stands for, or the first of the lines in "app/gate.txt:7-9".
+pub fn place_in(text: str) -> Option<(str, u32)> {
+    let found: Option<u64> = try text.rfind(":")
+    let at = found?
+    let (path, lines): (view str, view str) = (text[..at], text[at + 1..])
+    let end = lines.skip_bytes(0, std.text.is_ascii_digit)
+    let is_range = end < lines.len() && lines.byte(end) == '-' && end + 1 < lines.len() && lines.skip_bytes(end + 1, std.text.is_ascii_digit) == lines.len()
+    if end == 0 || end > 7 || !(end == lines.len() || is_range) || !(path.contains("/") || path.contains(".")) || path.contains(" ") || path.contains(":") { return .None }
+    let line: Option<u64> = try std.text.parse_u64(lines[..end])
+    .Some((path.to_owned(), line?.to_u32()))
+}
+
+priv fn note(mut names: Map<str, str>, name: str, value: str) {
+    let known = names.get_cloned(name) ?? value
+    let _ = names.insert(name.clone(), if known == value { value.clone() } else { "" })
+}
+
+priv fn known(names: Map<str, str>, name: str) -> Option<str> {
+    let .Some(value) = names.get_cloned(name) else { return .None }
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
+priv fn pull_url(repository: str, number: str) -> str { "https://github.com/${repository}/pull/${number}" }
+
+/// `workspaces` are Linear teams known from elsewhere, each with its workspace.
+pub fn LinkIndex.new(cards: [LinkedCard], move workspaces: Map<str, str>) -> LinkIndex {
+    let index = LinkIndex { workspaces }
+    for card in cards {
+        if !card.issue.is_empty() {
+            let id = std.text.ascii_upper_str(card.issue)
+            let url = card.link.clone()
+            if linear_issue(card.issue_url) is .Some(issue) {
+                url = card.issue_url.clone()
+                let _ = index.workspaces.insert(id[..id.skip_bytes(0, std.text.is_ascii_alnum)].clone(), issue.workspace.clone())
+            }
+            let _ = index.issues.insert(move id, move url)
+        }
+        for pr in card.pulls {
+            let repository = if !pr.repository.is_empty() { pr.repository.clone() } else {
+                if pull_request(pr.url) is .Some(p) { p.repository.clone() } else { "" }
+            }
+            let number = "${pr.number}"
+            let url = if pr.url.is_empty() && !repository.is_empty() { pull_url(repository, number) } else { pr.url.clone() }
+            if !url.is_empty() { note(mut index.numbers, number, url) }
+            if repository.is_empty() { continue }
+            let lower = std.text.ascii_lower_str(repository)
+            note(mut index.repositories, file_name(lower).to_owned(), repository)
+            note(mut index.repositories, lower, repository)
+            note(mut index.repositories, "", repository)
+        }
+    }
+    index
+}
+
+pub fn LinkIndex.is_empty(x: LinkIndex) -> bool { x.issues.len() == 0 && x.workspaces.len() == 0 && x.numbers.len() == 0 }
+
+/// An issue's address. An identifier of a team nobody here uses (`UTF-8`, `GPT-5`) has none.
+pub fn LinkIndex.issue(x: LinkIndex, id: str) -> Option<str> {
+    let key = std.text.ascii_upper_str(id)
+    if known(x.issues, key) is .Some(url) { return .Some(url.clone()) }
+    // One no card has only counts as Linear writes it, so "page-2" stays text even with a team called PAGE.
+    if key != id { return .None }
+    let .Some(workspace) = known(x.workspaces, id[..id.skip_bytes(0, std.text.is_ascii_alnum)]) else { return .None }
+    .Some("https://linear.app/${workspace}/issue/${key}")
+}
+
+/// `#n`: the one pull request on a card with that number, else that number in the board's only repository.
+pub fn LinkIndex.pull(x: LinkIndex, number: str) -> Option<str> {
+    if x.numbers.contains(number) { return known(x.numbers, number) }
+    let .Some(repository) = known(x.repositories, "") else { return .None }
+    .Some(pull_url(repository, number))
+}
+
+/// `repo#n` in a repository the board uses. `owner/repo#n` says it all, so it needs no card.
+pub fn LinkIndex.pull_in(x: LinkIndex, repository: str, number: str) -> Option<str> {
+    let lower = std.text.ascii_lower_str(repository)
+    if x.repositories.contains(lower) {
+        let .Some(name) = known(x.repositories, lower) else { return .None }
+        return .Some(pull_url(name, number))
+    }
+    if repository.contains("/") && !x.is_empty() { .Some(pull_url(repository, number)) } else { .None }
+}

@@ -1,0 +1,37 @@
+/// What moves for as long as something lasts: the spinner, the comet round a working card, the pulse, the sweeping bands.
+/// Blood would draw the whole window for every step of these, so it only keeps the place: `shell` puts a Core Animation
+/// layer there, which the window's process does nothing for and which stops while nobody can see the window.
+namespace kit
+
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Motion {
+    /// A small turning arc: work is going on.
+    Spinner
+    /// A dot with a ring that keeps growing out of it, four points past its edge.
+    Pulse
+    /// A light running round on the edge of a card an agent works on.
+    Comet
+    /// A band sweeping along a thin line: something syncs, without saying how far it is.
+    Loading
+    /// Faint light sweeping across a card or a row while it loads or starts.
+    Shimmer
+    /// The claw from the app icon, opening and closing: an agent has hold of this card and works on it.
+    Claw
+}
+
+/// Slots from here on are for what moves. Views of an app's own take lower numbers.
+pub const MOVING_SLOTS: u32 = 0x8000_0000
+
+/// The same number for all alike in a window, on purpose: they move in step, so it doesn't matter which layer is where.
+pub fn moving_slot(motion: Motion, tone: Tone) -> u32 {
+    MOVING_SLOTS + (std.arena.Ordinal.index(motion) * 256 + std.arena.Ordinal.index(tone)).to_u32()
+}
+
+/// The one view for all of them. `radius` rounds the comet and the bands; the others are round.
+pub fn moving<Msg>(mut v: ui.View<Msg>, key: str, motion: Motion, tone: Tone, w: ui.Sizing, h: ui.Sizing, radius: f32 = 0.0) {
+    v.surface_styled(key, moving_slot(motion, tone), w, h, v.style(ui.Style { radius }))
+}
+
+pub fn spinner<Msg>(mut v: ui.View<Msg>, key: str, tone: Tone, side: f32) {
+    moving(mut v, key, .Spinner, tone, .Fixed { pt: side }, .Fixed { pt: side })
+}

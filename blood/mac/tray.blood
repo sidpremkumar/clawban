@@ -1,0 +1,75 @@
+/// The app's item in macOS's menu bar: how many cards wait on the user, and a menu with the agents and the way back to the window.
+namespace mac
+
+@derive(Eq) pub enum TrayIn {
+    Agent { card: base.Id<base.of.Card>, what: sidebar.AgentDo }
+    QuickAdd
+    NewCard
+    Open
+}
+
+/// How many characters of a title the menu shows: it is as wide as its longest line.
+priv const TITLE: u64 = 60
+
+/// What the agent is at, in a word or two.
+priv fn state_of(c: data.CardRow, group: data.AgentGroup) -> str {
+    match group {
+        .NeedsInput => "Needs input", .YourTurn => "Your turn", .Running => "Running"
+        .Failed if c.agent is .Some(.Missing) => if c.runtime is .Some(.Rex) { "Pane missing" } else { "Thread missing" }
+        .Failed => "Failed"
+        .Background => base.cut_after(c.says ?? "Waiting", 30)
+        _ if c.agent is .Some(.Waiting) => "Needs input"
+        // As under the card's title.
+        _ => base.cut_after(c.says ?? "Finished", 30)
+    }
+}
+
+/// The agents stand under what they are up to, the most urgent first, as in the sidebar.
+fn tray_of(page: data.BoardsPage, now: base.Moment) -> shell.Tray<Msg> {
+    let m = shell.Menu.new<Msg>()
+    for group in data.AGENT_GROUPS {
+        let is_first = true
+        for c in page.agents {
+            if c.group(now) != .Some(group) { continue }
+            if is_first { m.item_if(false, group.label(), .Tray { what: .Open }) }
+            is_first = false
+            m.item("${base.cut_after(c.title, TITLE)} · ${state_of(c, group)}", .Tray { what: .Agent { card: c.id, what: if c.has_app() { .OpenApp } else { .Card } } })
+        }
+        if !is_first { m.line() }
+    }
+    m.item("Quick Add…", .Tray { what: .QuickAdd })
+    m.item("New Card…", .Tray { what: .NewCard })
+    m.item("Open Clawban", .Tray { what: .Open })
+    m.line()
+    m.item("Quit Clawban", .Quit)
+    let count: u64 = 0
+    for b in page.boards { count += b.waiting(now).to_u64() }
+    let label = if count == 0 { "Clawban" } else { "Clawban, ${kit.counted(count, "card")} ${if count == 1 { "needs" } else { "need" }} you" }
+    shell.Tray { menu: move m, count, label }
+}
+
+/// The window may be closed, or behind others.
+fn Mac.come(mut a: Mac) {
+    a.reopen()
+    a.asks.push(.ToFront)
+}
+
+fn Mac.on_tray(mut a: Mac, what: TrayIn, mut cmds: ui.Cmds<Msg>) {
+    if what is .QuickAdd {
+        a.window.quick.open()
+        return
+    }
+    // An agent's own app opens without the window, which comes only when that fails.
+    if !(what is .Agent { card, what: .OpenApp } && a.window.app_of(card).is_some()) {
+        a.come()
+        if what is .Agent { .. } {
+            a.leave_prefs(mut cmds)
+            a.window.board_prefs.give_way()
+        }
+    }
+    match what {
+        .Agent { card, what: does } => a.on_side(.Agent { card, what: does.clone() }, mut cmds)
+        .NewCard => a.run(.NewCard, mut cmds)
+        .QuickAdd | .Open => {}
+    }
+}

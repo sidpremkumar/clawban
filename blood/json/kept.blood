@@ -1,0 +1,122 @@
+/// Records that lose nothing: a key this build doesn't know stays with its record and is written back.
+namespace json
+
+/// A key its record doesn't know, with its value as it was spelled.
+@derive(Eq)
+pub struct Extra {
+    pub key: str
+    pub raw: str
+}
+
+/// A record and what a newer build added to it. Every object in our files is one, also inside another.
+@derive(Eq)
+pub struct Kept<T> {
+    pub value: T
+    pub extras: Vec<Extra> = []
+}
+
+pub fn keep<T>(move value: T) -> Kept<T> { Kept<T> { value, extras: [] } }
+
+/// The members of the object `text`. A key that is there twice is refused: keeping either would lose the other.
+pub fn members(text: [u8]) -> Vec<Extra> fails { std.json.Bad } {
+    let walk: std.json.Cursor = std.json.Cursor.new(text)
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<Extra> = []
+    while walk.next_field()? is .Some(field) {
+        let key: str = field.key_str()?
+        if !seen.insert(key.clone()) { fail std.json.Bad { at: walk.offset(), field: .Some(key), expected: "one", found: .Str } }
+        out.push(Extra { key, raw: std.text.from_utf8_lossy(field.value.raw()?) })
+    }
+    out
+}
+
+/// An object of `parts` in the order of their keys, as the Rust app writes its files.
+pub fn object(mut parts: Vec<Extra>) -> str {
+    parts.sort_by { a, b => std.bytes.of_str(a.key).cmp(std.bytes.of_str(b.key)) }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_byte('{')
+    for i in 0..parts.len() {
+        if i > 0 { out.push_byte(',') }
+        std.json.push_str(mut out, parts[i].key)
+        out.push_byte(':')
+        out.push_str(parts[i].raw)
+    }
+    out.push_byte('}')
+    std.text.from_utf8_lossy(out)
+}
+
+/// The first byte of what a record is written into when only its own keys are wanted: the records in it write nothing but `{}` there. No
+/// JSON has this byte, and `std.json.encode` begins with a zero.
+priv const ONLY_KEYS: u8 = 255
+
+/// The keys of `given` that `value` doesn't write itself, so there is no list of known keys that could fall behind the records. A null
+/// stands for a key that isn't there. A key that is there twice is refused, as in `members`.
+priv fn unknown<T: std.Json>(given: [u8], value: T) -> Vec<Extra> fails { std.json.Bad } {
+    let room: u64 = 512
+    loop {
+        let (own, at) = (Vec.zeroed_u8(room), 1u64)
+        own[0] = ONLY_KEYS
+        std.Json.to_json(value, mut own, mut at)
+        if at > room { room = at; continue }
+        if has_all(own[1..at], given)? { return [] }
+        let known: Vec<Extra> = members(own[1..at])?
+        return [one.clone() for one in members(given)? if one.raw != "null" && !known.any({ mine => mine.key == one.key })]
+    }
+}
+
+/// Whether each key of `given` is in `own` and in the same order, as in every file that Clawban wrote. `mine` only goes on, so a key that is
+/// there twice isn't found again. False says nothing: then somebody has to look closer.
+priv fn has_all(own: [u8], given: [u8]) -> bool fails { std.json.Bad } {
+    let (mine, theirs): (std.json.Cursor, std.json.Cursor) = (std.json.Cursor.new(own), std.json.Cursor.new(given))
+    while theirs.next_field()? is .Some(field) {
+        loop {
+            let .Some(known) = mine.next_field()? else { return false }
+            if known.key_raw == field.key_raw { break }
+        }
+    }
+    true
+}
+
+/// `own` with `extras` in it. A key the record writes itself wins.
+priv fn joined(own: str, extras: Vec<Extra>) -> str {
+    let parts: Vec<Extra> = members(own) ?? []
+    let mine: u64 = parts.len()
+    for extra in extras {
+        let is_taken: bool = false
+        for i in 0..mine { is_taken = is_taken || parts[i].key == extra.key }
+        if !is_taken { parts.push(extra.clone()) }
+    }
+    object(mut parts)
+}
+
+impl<T: std.Json> std.Json for Kept<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        if at > 0 && out.len > 0 && out[0] == ONLY_KEYS { return std.json.put(mut out, mut at, "{}") }
+        if x.extras.is_empty() { std.Json.to_json(x.value, mut out, mut at) } else {
+            std.json.put(mut out, mut at, joined(std.json.encode<T>(x.value), x.extras))
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Kept<T> fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Kept<T> fails { std.json.Bad } {
+        let start: u64 = at
+        let value: T = std.Json.from_json_at(bytes, mut at, depth)?
+        let extras: Vec<Extra> = unknown(bytes[start..at], value)?
+        Kept<T> { value, extras }
+    }
+    fn absent() -> Kept<T> fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "an object", found: .Missing } }
+}
+
+/// A place in an order. A whole number is written `3.0`, as the Rust app does.
+@derive(Copy, Eq)
+pub struct Order { pub value: f64 = 0.0 }
+
+impl std.Json for Order {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let text: str = std.json.encode(x.value)
+        if !text.contains(".") && !text.contains("e") { text.push(".0") }
+        std.json.put(mut out, mut at, text)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Order fails { std.json.Bad } { Order { value: std.Json.from_json(bytes, mut at)? } }
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Order fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
+    fn absent() -> Order fails { std.json.Bad } { Order {} }
+}

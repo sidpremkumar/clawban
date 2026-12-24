@@ -1,0 +1,51 @@
+/// The tabs of the list, which of its pull requests they show, and what the window does for it.
+namespace screens.review
+
+/// The tabs in their order.
+const FILTERS: [screens.pick.Filter; 6] = [.Open, .NeedsReview, .Failing, .Merged, .Closed, .All]
+
+fn tab_of(filter: screens.pick.Filter) -> u64 {
+    for i in 0..FILTERS.len() { if FILTERS[i] == filter { return i } }
+    0
+}
+
+/// For the window. Only `Do` changes anything, and it comes from the user's own press alone.
+@derive(Eq) pub enum Wish {
+    /// Shows the page of a pull request.
+    Pull(str)
+    /// Opens an address in the browser. It is always one of the web.
+    Web(str)
+    /// Opens an address that stands in what someone wrote, where the settings say.
+    Link(str)
+    /// Opens a pull request in Linear.
+    Linear(str)
+    Copy(str)
+    /// Shows the card on its board.
+    Card(base.Id<base.of.Card>)
+    /// The keyboard goes from the queue to the page beside it.
+    ToPage
+    /// Opens the page about reviews in Clawban's settings.
+    Reviews
+    /// All files of the page's pull request that are marked viewed now, for the board it is shown on.
+    Viewed { url: str, files: Vec<str> }
+    /// `went` hears how it ended, by its number.
+    Do { n: u64, command: data.Command }
+    /// Has a page read again. It comes back as each does, also when it says the same.
+    Again(data.Read)
+    /// The same for a list, which the engine keeps for a while: it is asked of GitHub.
+    Anew(data.Read)
+    /// Names something in the chat beside the pull request, with these words in its box.
+    Mention(str)
+    /// Something to do to the native box of a slot.
+    Box { slot: u32, order: kit.composer.Order }
+}
+
+/// Whoever writes on GitHub picks the address, so nothing but a page of the web is opened: no file, and no other app.
+fn web(url: str) -> Option<Wish> { if base.is_web(url) { .Some(.Web(url.clone())) } else { .None } }
+
+/// The places of those that the filter and the search keep, the most urgent first.
+fn visible(all: Vec<data.PullRow>, filter: screens.pick.Filter, query: str) -> Vec<u64> {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..all.len() { if places.lookup(all[i].pull.url).is_none() { places.insert(all[i].pull.url.clone(), i) } }
+    [places.lookup(p.url) ?? 0 for p in screens.pick.found(screens.pick.listed([row.pull.clone() for row in all]), filter, query)]
+}

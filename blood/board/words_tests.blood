@@ -1,0 +1,58 @@
+/// The board's words, and its plain values.
+namespace board
+
+priv fn pull(number: u64, state: PullState) -> Pull { Pull { number, state } }
+
+test "one pull request in words" {
+    let table: [(Pull, str); 9] = [
+        (pull(31, .Open), "Review #31"), (pull(31, .Draft), "Draft #31"), (pull(31, .Merged), "Merged · #31"), (pull(42, .Closed), "Closed · #42")
+        (Pull { signal: .Approved, ..pull(31, .Open) }, "Review #31 · approved")
+        (Pull { signal: .Changes, ..pull(31, .Open) }, "Review #31 · changes")
+        (Pull { signal: .Queued { place: 2 }, ..pull(31, .Open) }, "Review #31 · queue #2")
+        (Pull { signal: .AutoMerge, ..pull(31, .Open) }, "Review #31 · auto-merge")
+        (Pull { signal: .Approved, failing: true, ..pull(31, .Open) }, "Review #31 · failing")
+    ]
+    for (p, words) in table { assert pull_words([p.clone()], false) == words }
+    assert pull_words([], false) == "" && pull_words([Pull { signal: .Queued { place: 0 }, ..pull(31, .Open) }], false) == "Review #31 · queued"
+}
+
+test "several pull requests, the short form, and the icon of the most pressing one" {
+    let failing = Pull { failing: true, ..pull(1, .Open) }
+    let mixed = [pull(189, .Open), pull(188, .Merged), pull(187, .Merged)]
+    assert pull_words([failing.clone(), pull(2, .Open)], false) == "Review 2 PRs · 1 failing"
+    assert pull_words([failing.clone(), pull(2, .Open)], true) == "2 PRs" && pull_words([pull(31, .Open)], true) == "#31"
+    assert pull_words(mixed, false) == "Review #189 · 2 merged" && pull_words(mixed[1..], false) == "2 PRs merged"
+    assert pull_words([pull(1, .Closed), pull(2, .Merged)], false) == "Merged · PR #2"
+    assert pull_words([pull(1, .Closed), pull(2, .Closed)], false) == "2 PRs closed"
+    assert pull_icon([pull(1, .Merged)]).0 == "arrow.triangle.merge" && pull_icon(mixed).0 == "arrow.triangle.pull"
+    assert pull_icon([pull(1, .Merged), failing]).0 == "exclamationmark.circle.fill"
+}
+
+test "initials are the first letters of two words" {
+    for (name, says) in [("ada king lovelace", "AK"), ("Bo", "B"), ("", ""), ("élodie  øst", "ÉØ")] { assert Person { name: name.clone() }.initials() == says }
+}
+
+test "subtasks in words" {
+    assert Subtasks { all: 3, done: 1 }.words() == "3 subtasks · 1 done"
+    assert Subtasks { all: 1, done: 1 }.words() == "1 subtask · all done"
+}
+
+priv fn named(id: str, count: u64) -> Column {
+    Column { id: id.clone(), title: id.clone(), color: kit.white(0.5), cards: [Card { id: "$id$i", title: "$id$i" } for i in 0..count] }
+}
+
+priv fn ids(c: Column) -> str {
+    let out = ""
+    for card in c.cards { out.push(card.id); out.push(" ") }
+    out
+}
+
+test "a move within a column and into an empty one, a column's move, and stale ones that change nothing" {
+    let cols: Vec<Column> = [named("a", 3), named("b", 0)]
+    assert move_to(mut cols, false, Slot { col: 0, ix: 0 }, Slot { col: 0, ix: 2 }) && ids(cols[0]) == "a1 a2 a0 "
+    assert move_to(mut cols, false, Slot { col: 0, ix: 1 }, Slot { col: 1, ix: 0 }) && ids(cols[0]) == "a1 a0 " && ids(cols[1]) == "a2 "
+    for (from, to) in [(Slot { col: 0, ix: 2 }, Slot { col: 1, ix: 0 }), (Slot { col: 0, ix: 0 }, Slot { col: 0, ix: 2 }), (Slot { col: 0, ix: 0 }, Slot { col: 2, ix: 0 })] {
+        assert !move_to(mut cols, false, from, to) && ids(cols[0]) == "a1 a0 " && ids(cols[1]) == "a2 "
+    }
+    assert move_to(mut cols, true, Slot { col: 0, ix: 0 }, Slot { col: 1, ix: 0 }) && cols[0].id == "b" && cols[1].id == "a"
+}

@@ -1,0 +1,256 @@
+/// With `store` itself, on a real disk: what it does besides saving also happens when the engine saves.
+namespace engine
+
+fn seen() -> data.Seen { data.Seen { at: AT, zone_minutes: 0 } }
+fn text_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
+
+/// Takes the folder as the engine does.
+fn hold(place: store.Place) -> Shared<std.sync.Mutex<store.Held>> needs { std.sys.Fs, files.Notes } fails { store.NotHeld } { Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?) }
+fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
+
+test "a new user's boards are saved at once, so settings alone never look like lost boards" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, InMind(marks) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        for name in ["one", "two"] {
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start(name, place, held, seen())?
+                assert o.boards == json.keep(data.Workspace {}) && std.sys.Fs.exists(dir.join("data/workspace.json")?)?
+                assert std.sys.Fs.exists(dir.join("data.had-boards")?)?
+                // Only a setting is changed before the next start.
+                std.sys.write_text(dir.join("data/settings.json")?, "{}")?
+            }
+        }
+    }
+}
+
+test "a first board that couldn't be saved, or that a quiet start left out, is made at the next one, and then stays the only one" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let first: fn(u64) -> data.Workspace = { n => data.Workspace { boards: [json.keep(data.Board { created_at: seen().at, id: base.Id { uuid: std.Uuid { hi: 1, lo: n } }, name: "Garden", sort_order: json.Order { value: 1.0 } })] } }
+        for turn in 0..4u64 {
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            if turn == 1 {
+                provide { InStore(place, held) } { assert Owner.start("one", place, held, seen(), first(9), true)?.boards.value == data.Workspace {} }
+                assert !std.sys.Fs.exists(dir.join("data/workspace.json")?)?
+                continue
+            }
+            if turn == 0 {
+                provide { Moved } { assert (try Owner.start("one", place, held, seen(), first(1))).is_err() }
+                assert !std.sys.Fs.exists(dir.join("data/workspace.json")?)?
+                continue
+            }
+            provide { InStore(place, held) } { assert Owner.start("one", place, held, seen(), first(turn))?.boards.value == first(2) }
+        }
+    }
+}
+
+test "a save by the engine keeps yesterday's boards, and stops when the folder isn't ours any more" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text(dir.join("data/workspace.json")?, START)?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen())?
+            for title in ["Prune", "Mow"] {
+                let _ = o.act(asking(title, title), AT)?
+                assert text_of(dir.join("data/workspace.json")?)?.contains("\"$title\"") && text_of(dir.join("data/workspace.backup.json")?)? == START
+            }
+            // Somebody moves the folder away and puts another in its place.
+            let ours: str = text_of(dir.join("data/workspace.json")?)?
+            std.sys.Fs.rename(place.path(), dir.join("away")?)?
+            std.sys.Fs.make_dir_all(place.path())?
+            std.sys.write_text(dir.join("data/workspace.json")?, "theirs")?
+            assert why(try o.act(asking("c", "clear"), AT)) == "Nothing was changed. Nothing is saved, because the data folder was moved."
+            assert titles(o)[0] == "Mow" && o.trouble.is_some()
+            assert text_of(dir.join("data/workspace.json")?)? == "theirs" && text_of(dir.join("away/workspace.json")?)? == ours
+            assert std.sys.Fs.list(place.path())?.len() == 1
+        }
+    }
+}
+
+test "a canvas's page is marked as ours, and one that is put back counts as whose it was" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, OnThisMac, InMind(marks) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let (boards, aside): (str, str) = (dir.join("data/workspace.json")?, dir.join("aside.json")?)
+        std.sys.Fs.make_dir_all(dir.join("data/canvases")?)?
+        std.sys.write_text(boards, START)?
+        std.sys.write_text(dir.join("data/canvases/plan.html")?, "<p>Older</p>")?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen())?
+            let folder: files.Folder = Keeper.folder(place.path(), .Canvases)?
+            // What is published, whether the boards can be saved, what is there afterwards, and whether it counts as ours.
+            for (new, is_saved, page, is_ours) in [("one", false, "<p>Older</p>", false), ("two", true, "<p>two</p>", true), ("three", false, "<p>two</p>", true)] {
+                // A folder has the boards' name, so their save fails.
+                if !is_saved {
+                    std.sys.Fs.rename(boards, aside)?
+                    std.sys.Fs.create_dir_mode(boards, 448)?
+                }
+                assert (try o.act(drawn_on(new, "plan", "<p>$new</p>"), AT)).is_ok() == is_saved
+                if !is_saved {
+                    std.sys.Fs.remove_tree(boards)?
+                    std.sys.Fs.rename(aside, boards)?
+                }
+                assert text_of(folder.path_of("plan.html")?)? == page && folder.has_note("plan.html", files.Notes.hash(std.bytes.of_str(page))) == is_ours
+            }
+            // So the next start sees nobody else's work, and makes no further copy.
+            let _ = Owner.start("two", place, held, seen())?
+            assert std.sys.Fs.list(place.path())?.filter({ entry => entry.name.starts_with("older-clawban-") }).len() == 1
+            // iCloud left other names in the place of the page and of a log.
+            for (at, name) in [(folder.clone(), "plan.html"), (Keeper.folder(place.path(), .Logs)?, "moves.log")] {
+                let path: str = at.path_of(name)?
+                std.sys.write_text(path, "older")?
+                std.sys.Fs.rename(path, path.replace(name, ".$name.icloud"))?
+                assert (try Keeper.read(at, name, 100)) is .Err(e) && e.why is .Away && (try Keeper.append(at, name, "a line", 100)) is .Err(e) && e.why is .Away
+                assert !std.sys.Fs.exists(path)?
+            }
+            // Nor is it replaced by whoever didn't look first, and neither is a page that can't be read.
+            assert (try Keeper.put(place.path(), .Canvases, "plan.html", b"new")) is .Err(e) && e.why == "Nothing was changed. plan.html can't be read: iCloud hasn't brought it to this Mac yet."
+            assert std.sys.Fs.list(folder.path_of("plan.html")?.replace("/plan.html", ""))?.map({ e => e.name.clone() }) == [".plan.html.icloud"]
+            let page: str = folder.path_of("shut.html")?
+            std.sys.write_text(aside, "theirs")?
+            std.sys.Fs.symlink(aside, page)?
+            assert (try Keeper.put(place.path(), .Canvases, "shut.html", b"new")).is_err()
+            assert std.sys.Fs.lstat(page)?.kind is .Symlink && text_of(page)? == "theirs"
+        }
+    }
+}
+
+test "a folder that was moved away, and one put in its place, get no log, lose no file and give no messages" {
+    for is_replaced in [false, true] {
+        provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place: store.Place = store.Place.new(dir.join("data")?)?
+            let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+            defer let_go(move held)
+            provide { InStore(place, held) } {
+                let o: Owner = Owner.start("one", place, held, seen())?
+                std.sys.Fs.rename(place.path(), dir.join("away")?)?
+                let kept: str = dir.join("data/canvases/Beds.html")?
+                let theirs: str = dir.join("data/outbox.json")?
+                if is_replaced {
+                    std.sys.Fs.make_dir_all(dir.join("data/canvases")?)?
+                    for file in [kept.clone(), theirs.clone()] { std.sys.write_text(file, "theirs")? }
+                }
+                let moves: Moves = Moves.new(o.boards.value, o.on_way, o.redactor)
+                moves.log(AT, "a line")
+                assert !moves.write(o.home)
+                set_noted(mut o.boards, ["canvases/Beds.html"])
+                remove_noted(mut o.boards, o.home)
+                // It stays noted, for an engine that has the folder.
+                assert noted(o.boards) == .Some(["canvases/Beds.html"])
+                // Gone, and never "there is nothing".
+                o.take_rusts(AT)
+                assert o.left_behind is .Some(trouble) && trouble.text.contains("folder")
+                assert std.sys.Fs.exists(place.path())? == is_replaced && !std.sys.Fs.exists(dir.join("data/logs")?)? && !std.sys.Fs.exists(dir.join("away/logs")?)?
+                if is_replaced { assert text_of(kept)? == "theirs" && text_of(theirs)? == "theirs" }
+            }
+        }
+    }
+}
+
+test "boards that turn up, can't be read or are missing are never written over" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // There was nothing when the folder was opened, and there is a file by the time of the save.
+        let place: store.Place = store.Place.new(dir.join("new")?)?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        assert Shared.with_mutex(held) { mut h => h.open() } is .New
+        std.sys.write_text(dir.join("new/workspace.json")?, "theirs")?
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.new("one", place.path(), std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, seen())?
+            assert why(try o.act(asking("a", "Mow"), AT)).contains("turned up in the data folder")
+            assert text_of(dir.join("new/workspace.json")?)? == "theirs"
+            // Nor do the boards of one folder go into another.
+            let other: str = dir.join("other")?
+            assert (try Keeper.save(other, o.boards)) is .Err(refused) && refused.why == "Nothing was changed. These boards are from another folder."
+            assert (try Owner.new("two", other, o.boards.clone(), data.Settings {}, seen())).is_err() && !std.sys.Fs.exists(other)?
+        }
+        let bad: store.Place = store.Place.new(dir.join("bad")?)?
+        std.sys.Fs.make_dir_all(bad.path())?
+        std.sys.write_text(dir.join("bad/workspace.json")?, "{ not json")?
+        let broken: Shared<std.sync.Mutex<store.Held>> = hold(bad)?
+        defer let_go(move broken)
+        provide { InStore(bad, broken) } {
+            let came: Result<Owner, data.Refused> = try Owner.start("one", bad, broken, seen())
+            assert came is .Err(refused) && refused.why == "Your boards can't be read, and Clawban wrote nothing."
+            assert text_of(dir.join("bad/workspace.json")?)? == "{ not json"
+        }
+    }
+}
+
+test "the settings are read with the boards, changed on the disk with all a newer build wrote, and left alone when they are newer" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let path: str = dir.join("data/settings.json")?
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text(dir.join("data/workspace.json")?, START)?
+        std.sys.write_text(path, "{\"schema\":1,\"minor\":7,\"captain\":{\"instructions\":\"Be brief.\",\"later\":true},\"zoo\":[1]}")?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen())?
+            assert o.settings.value.captain.value.instructions == "Be brief."
+            let _ = o.act(setting("rex.enabled", "true"), AT)?
+            let file: json.Node = json.located(text_of(path)?)?
+            assert file.get("minor").is_some() && file.get("zoo").is_some()
+            assert file.get("captain") is .Some(captain) && captain.get("later").is_some() && captain.get("instructions") is .Some(text) && text.text() == "Be brief."
+            assert Owner.start("two", place, held, seen())?.settings.value.rex.value.enabled
+            // Another build got at the file in between.
+            std.sys.write_text(path, "{\"schema\":2}")?
+            assert why(try o.act(setting("rex.enabled", "false"), AT)).contains("was saved by a newer Clawban")
+            assert text_of(path)? == "{\"schema\":2}" && o.settings.value.rex.value.enabled
+            assert (try Owner.start("three", place, held, seen())) is .Err(refused) && refused.why.contains("newer Clawban")
+            assert (try Keeper.save_settings(dir.join("other")?, o.settings, AT)).is_err()
+        }
+    }
+}
+
+test "a link in the place of the logs gets no line, nothing is written where it leads, and the work goes on" {
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, OnThisMac, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text(dir.join("data/workspace.json")?, START)?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        let elsewhere: str = dir.join("elsewhere")?
+        std.sys.Fs.make_dir_all(elsewhere)?
+        std.sys.write_text(dir.join("elsewhere/moves.log")?, "theirs\n")?
+        std.sys.Fs.symlink(elsewhere, dir.join("data/logs")?)?
+        provide { InStore(place, held) } {
+            let o: Owner = Owner.start("one", place, held, seen())?
+            let _ = o.act(asking("a", "to Done"), AT)?
+            assert titles(o)[0] == "to Done" && text_of(dir.join("data/workspace.json")?)?.contains("\"to Done\"")
+            assert text_of(dir.join("elsewhere/moves.log")?)? == "theirs\n" && std.sys.Fs.list(elsewhere)?.len() == 1
+            // Without the link there is a log, so it was the link.
+            std.sys.Fs.remove(dir.join("data/logs")?)?
+            let _ = o.act(asking("b", "to Trash"), AT)?
+            assert text_of(dir.join("data/logs/moves.log")?)?.ends_with("→ Trash by you\n") && text_of(dir.join("elsewhere/moves.log")?)? == "theirs\n"
+        }
+    }
+}

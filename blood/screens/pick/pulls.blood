@@ -1,0 +1,54 @@
+/// The order of pull requests in a list, and which of them a filter and a search leave.
+namespace screens.pick
+
+/// `Open` is all that can still merge, a draft too.
+@derive(Copy, Eq, Show) pub enum Filter { All, Open, NeedsReview, Failing, Merged, Closed }
+
+pub fn Filter.title(f: Filter) -> str { match f { .All => "All", .Open => "Open", .NeedsReview => "Needs review", .Failing => "Failing", .Merged => "Merged", .Closed => "Closed" } }
+
+priv fn is_failing(p: data.Pull) -> bool { p.state == .Open && p.checks == .Failing }
+/// Nobody approved it or asked for changes, as far as is known.
+priv fn awaits_review(p: data.Pull) -> bool { p.state == .Open && !p.draft && p.review is .ReviewRequired | .None }
+
+pub fn Filter.keeps(f: Filter, p: data.Pull) -> bool {
+    match f { .All => true, .Open => p.state == .Open, .NeedsReview => awaits_review(p) && !is_failing(p), .Failing => is_failing(p), .Merged => p.state == .Merged, .Closed => p.state == .Closed }
+}
+
+pub fn Filter.count(f: Filter, all: Vec<data.Pull>) -> u64 { all.count({ p => f.keeps(p) }) }
+
+/// Failing, waiting for a review, changes requested, the rest that is open, drafts, merged, closed.
+priv fn rank(p: data.Pull) -> u8 {
+    if is_failing(p) { return 0 }
+    match p.state { .Merged => 5, .Closed => 6, .Open => if p.draft { 4 } else if awaits_review(p) { 1 } else if p.review == .ChangesRequested { 2 } else { 3 } }
+}
+
+/// Each once, the most urgent first, then the highest number.
+pub fn listed(pulls: Vec<data.Pull>) -> Vec<data.Pull> {
+    let seen: std.Set<str> = std.Set.new()
+    let out: Vec<data.Pull> = [p.clone() for p in pulls if seen.insert(data.pull_key(p.url))]
+    out.sort_by { a, b => if rank(a) == rank(b) { b.number.cmp(a.number) } else { rank(a).cmp(rank(b)) } }
+    out
+}
+
+/// The filters that narrow the list, after `All`. Empty when none does.
+pub fn filters(all: Vec<data.Pull>) -> Vec<Filter> {
+    let out: Vec<Filter> = [.All]
+    for f in [Filter.Open, .Failing, .Merged, .Closed] { if f.count(all) > 0 && f.count(all) < all.len() { out.push(f) } }
+    if out.len() == 1 { [] } else { out }
+}
+
+/// "12 open · 2 failing · 186 merged"
+pub fn summary(all: Vec<data.Pull>) -> str {
+    std.text.join(["${f.count(all)} ${std.text.lower(f.title())}" for f in [Filter.Open, .Failing, .Merged, .Closed] if f.count(all) > 0], " · ")
+}
+
+/// Those that the filter and the search leave, in their order. Every word has to be in the number, title, repository, branch or address.
+pub fn found(all: Vec<data.Pull>, filter: Filter, query: str) -> Vec<data.Pull> {
+    let words: Vec<str> = [word.clone() for word in std.text.lower(query).split_whitespace()]
+    let out: Vec<data.Pull> = []
+    for p in all {
+        let text = std.text.lower("#${p.number}\n${p.title}\n${p.branch ?? ""}\n${p.url}")
+        if filter.keeps(p) && words.all({ word => text.contains(word) }) { out.push(p.clone()) }
+    }
+    out
+}

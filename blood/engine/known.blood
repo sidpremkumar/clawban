@@ -1,0 +1,122 @@
+/// Who made a call to the MCP server. A pane's own token says it. Every agent of the user's can have the server's token, so for that one
+/// counts where the call comes from: a pane or a thread that is on a board. A thread's word is no proof.
+namespace engine
+
+/// The panes' tokens, and the log of what was refused, for whoever answers the MCP server.
+pub shareable service Bearers {
+    /// `hash` as in `data.Read.Who`.
+    fn whose(hash: str, boards: data.Workspace) -> Bearer;
+    /// Doesn't hold up the engine: when too many wait already, this one is lost.
+    fn denied(what: data.Denial);
+    /// All secrets there are now, for what the engine writes down.
+    fn secrets() -> keys.Redactor;
+    /// One more of them, which the user just typed.
+    fn hide(secret: str);
+}
+pub layer NoBearers: Bearers {
+    fn whose(hash: str, boards: data.Workspace) -> Bearer { .Nobody }
+    fn denied(what: data.Denial) {}
+    fn secrets() -> keys.Redactor { keys.Redactor.new() }
+    fn hide(secret: str) {}
+}
+/// `log` is where another thread takes them and writes them down.
+pub layer KnownBearers(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>, log: std.sync.Sink<data.Denial>): Bearers needs { std.sys.Fs, files.Notes } {
+    fn whose(hash: str, boards: data.Workspace) -> Bearer { Shared.with_mutex(tokens) { mut t => { Shared.with_mutex(redactor) { mut r => t.look_again(mut r) }; t.whose(hash, boards) } } }
+    fn denied(what: data.Denial) { let _ = log.try_send(what.clone()).is_ok() }
+    fn secrets() -> keys.Redactor { Shared.with_mutex(redactor) { mut r => r.clone() } }
+    fn hide(secret: str) { Shared.with_mutex(redactor) { mut r => r.register(secret) } }
+}
+
+/// Answers `data.Read.Who`.
+fn known(boards: data.Workspace, token: Option<str>, block: Option<base.TextId<base.of.RexBlock>>, thread: Option<base.TextId<base.of.Thread>>) -> data.Known needs { Bearers } {
+    if token is .Some(hash) {
+        return match Bearers.whose(hash, boards) {
+            .Pane { agent, block: its_pane, board, seat } => {
+                // Its token ends only after the save that took the board or the card away.
+                if !boards.boards.any({ b => b.value.id == board }) { return .Nobody }
+                if seat is .Card(card) && !has_card(boards, card) { return .Nobody }
+                let by: data.Caller = match seat { .Card(card) => .CardAgent { board, card }, .Seat(seat) => caller_in(board, seat) }
+                .Is { agent: .Some(agent.clone()), block: .Some(its_pane.clone()), by, is_confined: true }
+            }
+            .NotYet => .NotYet
+            .Nobody => .Nobody
+        }
+    }
+    if block is .Some(pane) && in_pane_of(boards, pane) is .Some((by, agent, is_settled)) {
+        // Not `.Agent` either, which may do more than whoever is on a card.
+        if is_settled { return .Nobody }
+        return .Is { agent: .Some(agent), block: block.clone(), by, is_confined: true }
+    }
+    // A pane no board knows hides nothing of what the thread is.
+    if thread is .Some(id) {
+        if seat_by(boards, { who => data.same_thread(who.thread_id, id) }) is .Some((board, seat, _)) { return .Is { agent: .None, block: .None, by: caller_in(board, seat), is_confined: false } }
+        for card in boards.cards {
+            let .Some(agent) = card.value.agent else { continue }
+            if !data.same_thread(agent.value.thread_id, id) { continue }
+            return .Is { agent: .None, block: .None, by: .CardAgent { board: card.value.board_id, card: card.value.id }, is_confined: agent.value.is_ours_in_t3() }
+        }
+    }
+    .Is { agent: .None, block: block.clone(), by: .Agent, is_confined: false }
+}
+
+const NO_CHAT: str = "Agents read only the chat of a coordinator, or of an agent on a card that the user didn't take from them."
+/// Whether an agent may read the chat, as far as the boards tell. Whose board that is, the tools ask.
+fn is_heard(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> bool {
+    if seat_by(boards, { who => data.same_thread(who.thread_id, thread) }).is_some() { return true }
+    boards.cards.any({ c => c.value.hands_off != .Some(true) && !c.value.pending_archive && c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) })
+}
+
+/// One that is being deleted counts as gone, though it stays until its issue is in Linear's archive.
+fn has_card(boards: data.Workspace, card: base.Id<base.of.Card>) -> bool { boards.cards.any({ c => c.value.id == card && !c.value.pending_archive }) }
+
+priv fn caller_in(board: base.Id<base.of.Board>, seat: data.Seat) -> data.Caller {
+    match seat { .Captain => .Captain { board }, .Minion => .Minion { board }, .MissionMate(mission) => .MissionMate { board, mission } }
+}
+
+/// The seat that `is_it` picks out, and who sits there. A mission's mate comes first: it may do less than a captain.
+fn seat_by(boards: data.Workspace, is_it: |data.Coordinator| -> bool) -> Option<(base.Id<base.of.Board>, data.Seat, data.Coordinator)> {
+    for b in boards.boards {
+        for m in boards.missions.lookup(b.value.id.text()) ?? [] {
+            if m.value.mate is .Some(who) && is_it(who.value) { return .Some((b.value.id, .MissionMate(m.value.id), who.value.clone())) }
+        }
+    }
+    for b in boards.boards {
+        if b.value.minion is .Some(who) && is_it(who.value) { return .Some((b.value.id, .Minion, who.value.clone())) }
+        if b.value.captain is .Some(who) && is_it(who.value) { return .Some((b.value.id, .Captain, who.value.clone())) }
+    }
+    .None
+}
+
+priv fn is_pane(pane: Option<json.Kept<data.RexPane>>, block: base.TextId<base.of.RexBlock>) -> bool { if pane is .Some(rex) { rex.value.block_id == block } else { false } }
+
+/// Who the agent of a token is, by its own id, and whether it is settled. A card's token has its card, which is looked at first.
+fn agent_named(boards: data.Workspace, agent: base.TextId<base.of.Agent>, on: Option<base.Id<base.of.Card>>) -> Option<(data.Caller, bool)> {
+    if on is .Some(id) && boards.cards.find_index({ c => c.value.id == id }) is .Some(i) && on_card(boards.cards[i].value, agent) is .Some(found) { return .Some(found) }
+    if seat_by(boards, { who => is_agent(who.rex, agent) }) is .Some((board, seat, who)) { return .Some((caller_in(board, seat), seat is .MissionMate(_) && (who.settled ?? false))) }
+    for card in boards.cards { if on_card(card.value, agent) is .Some(found) { return .Some(found) } }
+    .None
+}
+priv fn on_card(card: data.Card, id: base.TextId<base.of.Agent>) -> Option<(data.Caller, bool)> {
+    if card.agent is .Some(agent) && is_agent(agent.value.rex, id) { .Some((.CardAgent { board: card.board_id, card: card.id }, agent.value.settled ?? false)) } else { .None }
+}
+priv fn is_agent(pane: Option<json.Kept<data.RexPane>>, id: base.TextId<base.of.Agent>) -> bool { if pane is .Some(rex) { rex.value.agent_id == id } else { false } }
+
+/// Who works in a pane, by what the boards say of it, and whether that one is settled. Somebody at work there goes before a settled one.
+fn in_pane_of(boards: data.Workspace, block: base.TextId<base.of.RexBlock>) -> Option<(data.Caller, base.TextId<base.of.Agent>, bool)> {
+    let settled: Option<(data.Caller, base.TextId<base.of.Agent>, bool)> = .None
+    if seat_by(boards, { who => is_pane(who.rex, block) }) is .Some((board, seat, who)) && who.rex is .Some(pane) {
+        let is_settled: bool = seat is .MissionMate(_) && (who.settled ?? false)
+        let one = (caller_in(board, seat), pane.value.agent_id.clone(), is_settled)
+        if !is_settled { return .Some(one) }
+        settled = .Some(one)
+    }
+    for card in boards.cards {
+        if card.value.agent is .Some(agent) && is_pane(agent.value.rex, block) && agent.value.rex is .Some(pane) {
+            let is_settled: bool = agent.value.settled ?? false
+            let one = (data.Caller.CardAgent { board: card.value.board_id, card: card.value.id }, pane.value.agent_id.clone(), is_settled)
+            if !is_settled { return .Some(one) }
+            if settled.is_none() { settled = .Some(one) }
+        }
+    }
+    settled
+}

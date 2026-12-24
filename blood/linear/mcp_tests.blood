@@ -1,0 +1,243 @@
+/// Linear through the tools of its MCP server, against a made-up one that takes only "Bearer fresh".
+namespace linear
+
+const ENG: str = "d9896c67-9f93-4dd1-aed2-443191a9abc6"
+const MILESTONE_ID: str = "11111111-2222-4333-8444-555555555555"
+
+priv fn a_mcp() -> Server {
+    let s: Server = signed_in("fresh", HOUR)
+    for (tool, says) in [
+        ("list_teams", "{\"teams\":[{\"id\":\"sub-team\",\"key\":\"POD\",\"name\":\"Pod\"},{\"id\":\"$ENG\",\"key\":\"ENG\",\"name\":\"Engineering\"}],\"hasNextPage\":false}")
+        ("list_projects", "{\"projects\":[{\"id\":\"p-1\",\"uuid\":\"uuid-p1\",\"name\":\"Billing\",\"url\":\"https://example.com/p-1\",\"status\":{\"type\":\"started\"},\"teams\":[{\"id\":\"$ENG\",\"name\":\"Engineering\"}]},{\"uuid\":\"uuid-p2\",\"name\":\"Shipped\",\"status\":{\"type\":\"completed\"},\"teams\":[{\"id\":\"$ENG\"}]},{\"uuid\":\"uuid-p3\",\"name\":\"By key\",\"status\":{\"type\":\"planned\"},\"teams\":[\"POD\"]},{\"uuid\":\"uuid-p4\",\"name\":\"Hidden team\",\"status\":{\"type\":\"started\"},\"teams\":[{\"id\":\"other\"}]}],\"hasNextPage\":false}")
+        ("list_issue_statuses", r##"[{"id":"s-odd","type":"odd","name":"Odd"},{"id":"s-done","type":"completed","name":"Done"},{"id":"s-prog","type":"started","name":"In Progress","color":"#f2c94c"},{"id":"s-back","type":"backlog","name":"Backlog"},{"id":"s-cxl","type":"canceled","name":"Canceled"},{"id":"s-triage","type":"triage","name":"Triage"}]"##)
+        ("list_issues", "{\"issues\":[${tool_issue("\"dueDate\":\"2026-12-15\",\"labels\":[\"Bug\",{\"name\":\"UI\"}],\"parentId\":\"ENG-1\",\"assignee\":\"Ada\",\"archivedAt\":null,\"projectId\":null")},{\"id\":\"POD-9\",\"uuid\":\"uuid-9\",\"title\":\"Sub-team issue\",\"teamId\":\"sub-team\"}],\"hasNextPage\":false}")
+    ] { s.tools.insert(tool.clone(), says.clone()) }
+    s
+}
+priv fn tool_issue(more: str) -> str {
+    "{\"id\":\"ENG-2\",\"uuid\":\"uuid-2\",\"title\":\"Child\",\"description\":\"d\",\"priority\":{\"value\":2,\"name\":\"High\"},\"url\":\"https://example.com/ENG-2\",\"createdAt\":\"2026-12-10T10:00:00Z\",\"updatedAt\":\"2026-12-11T17:34:04.989Z\",\"status\":\"in progress\",\"teamId\":\"$ENG\"${if more.is_empty() { "" } else { "," }}$more}"
+}
+priv fn says(state: Shared<std.sync.Mutex<Server>>, tool: str, text: str) {
+    Shared.with_mutex(state) { mut s =>
+        s.tools.insert(tool.clone(), text.clone())
+        s.said = []
+    }
+}
+/// What was asked of a tool last.
+priv fn asked_of(state: Shared<std.sync.Mutex<Server>>, tool: str) -> str {
+    let out: str = ""
+    let lines: Vec<str> = Shared.with_mutex(state) { mut s => s.said.clone() }
+    for line in lines { if line.starts_with("$tool ") { out = line[tool.len() + 1..].clone() } }
+    out
+}
+priv fn board(project: Option<str>) -> outside.IssueQuery { .Of { team: ENG, project: project.clone() } }
+priv fn told_issues(what: outside.IssueQuery) -> str needs { outside.Linear } {
+    match (try outside.Linear.issues(what)) { .Ok(found) => std.text.join([i.link.identifier.clone() for i in found], " "), .Err(why) => told_failure(why) }
+}
+priv fn told_save(got: Result<data.SavedIssue, outside.Failed>) -> str {
+    match got { .Ok(saved) => "${saved.link.identifier}/${saved.link.issue_id.text}/${saved.link.url}/${saved.title ?? "-"}/${saved.text ?? "-"}", .Err(why) => told_failure(why) }
+}
+
+test "by the tools: states go by their type, and projects are the running ones with a team the user sees" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_mcp())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        assert teams() == "Engineering/ENG/- Pod/POD/-"
+        let states: str = told_names(try outside.Linear.names(.LinearStates { team: ENG }))
+        assert states == "Triage/triage/- Backlog/backlog/- In Progress/started/#F2C94C Done/completed/- Canceled/canceled/- Odd/odd/-"
+        assert [(p.name.clone(), p.more.clone(), p.teams.clone()) for p in outside.Linear.names(.LinearProjects { team: .None })?] == [("Billing", "ENG", [ENG.clone()]), ("By key", "POD", ["sub-team"])] && asked_of(state, "list_projects").contains("\"member\":\"me\"")
+        assert [p.more.clone() for p in outside.Linear.names(.LinearProjects { team: .Some(ENG) })?] == ["started", "completed", "planned", "started"] && asked_of(state, "list_projects").starts_with("{\"team\":\"$ENG\"")
+    } }
+}
+
+test "by the tools: a board's issues are the team's own, all of them or a failure" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_mcp())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        let found: Vec<data.Issue> = outside.Linear.issues(board(.Some("proj-1")))?
+        assert found.len() == 1
+        let i: data.Issue = found[0].clone()
+        assert i.link.issue_id.text == "uuid-2" && i.link.identifier == "ENG-2" && i.priority == 2 && i.state.text == "s-prog" && i.labels == ["Bug", "UI"] && i.parent == .Some("ENG-1")
+        assert i.due == .Some("2026-12-15") && i.project.is_none() && i.created_at == base.Moment.parse("2026-12-10T10:00:00Z") && !i.archived && !i.milestone_known
+        // The reply only has a name for who has it: it is the user when the name is theirs.
+        assert if i.assignee is .Some(who) { who.name == "Ada" && who.is_you } else { false }
+        let asked: str = asked_of(state, "list_issues")
+        for part in ["\"team\":\"ENG\"", "\"includeSubTeams\":false", "\"project\":\"proj-1\"", "\"createdAt\""] { assert asked.contains(part) }
+        for odd in ["{}", "[]", "Here are your issues", r#"{"issues":"none"}"#, r#"{"issues":[{"id":"ENG-1"}]}"#, r#"{"issues":[{"id":"ENG-1","uuid":"u","title":"t"}]}"#, r#"{"issues":[7]}"#, r#"{"issues":[],"hasNextPage":true}"#] {
+            says(state, "list_issues", odd)
+            assert told_issues(board(.None)) == "Unreadable: Linear's answer couldn't be read."
+        }
+        says(state, "list_issues", r#"{"issues":[]}"#)
+        assert told_issues(board(.None)) == ""
+        // A team without a key is asked for by its id.
+        for key in ["", ",\"key\":\"\"", ",\"key\":null"] {
+            says(state, "list_teams", "{\"teams\":[{\"id\":\"$ENG\",\"name\":\"Engineering\"$key}]}")
+            assert told_issues(board(.None)) == "" && asked_of(state, "list_issues").contains("\"team\":\"$ENG\"")
+        }
+        // It goes on where the page before ended, and not for ever.
+        says(state, "list_issues", "{\"issues\":[${tool_issue("")}],\"hasNextPage\":true,\"cursor\":\"c-1\"}")
+        assert told_issues(board(.None)).starts_with("Refused: That is more than 6000 issues.") && asked_of(state, "list_issues").ends_with(",\"cursor\":\"c-1\"}")
+    } }
+}
+
+test "by the tools: who has an issue and its milestone are read in every way they come" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_mcp())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        for (more, who, milestone) in [
+            (r#""assignee":"Ada""#, "Ada true", "-"), (r#""assignee":"Bo""#, "Bo false", "-"), (r#""assignee":{"name":"Bo","isMe":true}"#, "Bo true", "-"), (r#""assignee":{"name":"Ada","isMe":false}"#, "Ada false", "-")
+            (r#""assignee":"""#, "-", "-"), (r#""assignee":null,"milestone":null"#, "-", "-"), (r#""milestone":"Alpha""#, "-", "-"), ("\"milestone\":\"$MILESTONE_ID\"", "-", MILESTONE_ID)
+            ("\"projectMilestone\":{\"id\":\"$MILESTONE_ID\",\"name\":\"Alpha\"}", "-", MILESTONE_ID), ("\"milestoneId\":\"$MILESTONE_ID\"", "-", MILESTONE_ID)
+        ] {
+            says(state, "list_issues", "{\"issues\":[${tool_issue(more)}]}")
+            let i: data.Issue = outside.Linear.issues(board(.None))?[0].clone()
+            assert (if i.assignee is .Some(a) { "${a.name} ${a.is_you}" } else { "-" }) == who
+            assert (if i.link.milestone_id is .Some(m) { m.text.clone() } else { "-" }) == milestone && i.milestone_known == (milestone != "-")
+        }
+    } }
+}
+
+test "by the tools: one issue with its comments, a search, and what is due" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_mcp())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        assert told_issues(.One("ENG-404")) == "Refused: Linear said no. | Could not find referenced Issue."
+        says(state, "get_issue", tool_issue(""))
+        says(state, "list_comments", r#"{"comments":[{"body":"Hi","createdAt":"2026-12-10T10:00:00Z","author":{"name":"Bo"}},{"body":"Yo","author":"Ada"},{"body":"LONG"},{"x":1}]}"#.replace("LONG", "é".repeat(20_000)))
+        let one: data.Issue = outside.Linear.issues(.One("ENG-2"))?[0].clone()
+        assert one.state.text == "s-prog" && std.text.join(["${c.by ?? "-"}:${c.text}:${c.at.is_some()}" for c in one.comments[0..2]], " ") == "Bo:Hi:true Ada:Yo:false" && one.comments[2].text.ends_with("é$CUT")
+        // Never more than fifty, and it is said when there are.
+        for (count, rest, more) in [(50u64, "", false), (51, "", true), (50, ",\"hasNextPage\":true", true), (1, ",\"hasNextPage\":false", false)] {
+            says(state, "list_comments", "{\"comments\":[${std.text.join([r#"{"body":"Hi"}"# for _ in 0..count], ",")}]$rest}")
+            let issue: data.Issue = outside.Linear.issues(.One("ENG-2"))?[0].clone()
+            assert issue.more_comments == more && issue.comments.len() == std.num.min(count, 50)
+        }
+        assert told_issues(.Words("a \"b\"")) == "ENG-2 POD-9" && asked_of(state, "list_issues").starts_with(r#"{"query":"a \"b\"","limit":25"#)
+        for (day, overdue, wanted) in [("2026-12-15", false, "ENG-2"), ("2026-12-16", true, "ENG-2"), ("2026-12-16", false, ""), ("2026-12-14", true, "")] {
+            assert told_issues(.Due { day: day.clone(), overdue }) == wanted
+        }
+    } }
+}
+
+test "by the tools: what goes wrong is told apart, and nothing is sent twice" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_mcp())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        for (text, wanted) in [
+            ("!{\"status\":429,\"message\":\"slow down\"}", "Busy: Linear is getting too many requests from you. Try again later."), ("!{\"status\":502}", "Unreachable: Linear returned HTTP 502.")
+            ("!{\"status\":401}", "NotReady: Linear rejected the sign-in. Sign in again in Settings."), ("!", "Refused: Linear said no. | Linear refused whoami."), ("!Not you, fresh", "Refused: Linear said no. | Not you, [redacted]")
+        ] {
+            says(state, "whoami", text)
+            assert told_who() == wanted && Shared.with_mutex(state) { mut s => s.said.len() } == 1
+        }
+        // The same by the reply around it, whatever its form.
+        Shared.with_mutex(state) { mut s => s.tools = Map.new() }
+        let good: str = r#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"user\":{\"name\":"},{"text":"\"Ada\"}}"}]}}"#
+        for (status, body, wanted) in [
+            (200u32, good.clone(), "Ada"), (200, "event: message\ndata: $good\n\n", "Ada"), (200, "event: message\r\ndata:$good\r\n\r\n", "Ada"), (200, "data: {\"method\":\"ping\"}\n\ndata: $good", "Ada")
+            (200, r#"{"error":{"code":-32602,"message":"Bad fresh"}}"#, "Refused: Linear said no. | Bad [redacted]"), (200, r#"{"error":{"code":-32603,"message":"x"}}"#, "Unreadable: Linear's answer couldn't be read.")
+            (200, "oops", "Unreadable: Linear's answer couldn't be read."), (404, "oops", "Unreachable: Linear returned HTTP 404."), (503, good.clone(), "Unreachable: Linear returned HTTP 503."), (403, "", "NotReady: Linear rejected the sign-in. Sign in again in Settings.")
+        ] {
+            set(state, status, body)
+            assert told_who() == wanted && Shared.with_mutex(state) { mut s => s.bodies.len() } == 1
+        }
+        set(state, 502, "")
+        assert told_failure((try outside.Linear.save(.None, data.IssueChange { title: .Some("New") })).error()?) == "TimedOut: Linear returned HTTP 502, so nobody knows whether it was done."
+    } }
+}
+
+test "by the tools: a change says only what changes, and is read back when the answer leaves something out" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_mcp())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        says(state, "save_issue", "{\"issue\":${tool_issue("")}}")
+        let all: data.IssueChange = data.IssueChange {
+            description: .Some(""), due: .Some(""), id: an_id("ours"), milestone: .Some(base.TextId<base.of.LinearMilestone> { text: "" }), priority: .Some(0), project: .Some(base.TextId<base.of.LinearProject> { text: "p" })
+            state: .Some(base.TextId<base.of.LinearState> { text: "s" }), team: .Some(base.TextId<base.of.LinearTeam> { text: "t" }), title: .Some("x")
+        }
+        for (issue, change, sent) in [
+            (an_id("i"), data.IssueChange {}, r#"{"id":"i"}"#), (an_id("i"), data.IssueChange { milestone: .Some(base.TextId<base.of.LinearMilestone> { text: "m" }) }, r#"{"id":"i","milestone":"m"}"#)
+            (an_id("i"), all.clone(), r#"{"id":"i","team":"t","title":"x","description":"","priority":0,"state":"s","dueDate":null,"project":"p","milestone":null}"#)
+            // An `id` here would be an issue to change, so a new one says none.
+            (.None, all, r#"{"team":"t","title":"x","priority":0,"state":"s","project":"p"}"#)
+        ] {
+            assert told_save(try outside.Linear.save(issue, change)) == "ENG-2/uuid-2/https://example.com/ENG-2/Child/d" && asked_of(state, "save_issue") == sent
+        }
+        says(state, "save_issue", r#"{"issue":{"id":"ENG-5"}}"#)
+        let seen: str = r#"{"id":"ENG-5","uuid":"u5","url":"w","updatedAt":"2026-12-05T10:00:00Z"}"#
+        // It is saved by then: whatever comes of asking again, it must not count as not sent.
+        for (again, wanted) in [(seen, "ENG-5/u5/w/-/-"), ("!{\"status\":429}", "Unreadable: "), ("!{\"status\":401}", "Unreadable: "), ("!no", "Unreadable: "), ("{}", "Unreadable: ")] {
+            says(state, "get_issue", again)
+            assert told_save(try outside.Linear.save(.None, data.IssueChange { title: .Some("x") })).starts_with(wanted) && asked_of(state, "get_issue").starts_with(r#"{"id":"ENG-5""#)
+            assert Shared.with_mutex(state) { mut s => s.said.filter({ line => line.starts_with("save_issue") }).len() } <= 1
+        }
+        // A deleted card's issue goes to Canceled, since the tools can't archive.
+        says(state, "get_issue", r#"{"teamId":"t"}"#)
+        outside.Linear.archive(issue_id("i1"))?
+        assert asked_of(state, "save_issue") == r#"{"id":"i1","state":"s-cxl"}"#
+        says(state, "list_issue_statuses", r#"{"statuses":[{"id":"s","type":"started","name":"Doing"}]}"#)
+        assert told_failure((try outside.Linear.archive(issue_id("i1"))).error()?).ends_with("the team has no Canceled state.") && asked_of(state, "save_issue").is_empty()
+    } }
+}
+
+test "by the tools: milestones and new projects, bare or wrapped, and looked up when the answer says too little" {
+    let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(a_mcp())
+    defer Shared.release_mutex<Server>(move state)
+    provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+        let rows: str = r#"[{"id":"m1","name":"A","description":"d"},{"uuid":"m2","name":"B"}]"#
+        says(state, "get_project", r#"{"url":"https://example.com/p"}"#)
+        for list in [rows.clone(), "{\"milestones\":$rows}", "{\"projectMilestones\":$rows}"] {
+            says(state, "list_milestones", list)
+            let found: Vec<data.Named> = outside.Linear.names(.LinearMilestones { project: "p" })?
+            assert std.text.join(["${m.id}/${m.name}/${m.more}/${m.url ?? "-"}" for m in found], " ") == "m1/A/d/https://example.com/p m2/B//https://example.com/p"
+        }
+        // None at all may not have been understood: it never says that they are gone.
+        for (list, wanted) in [(r#"{"milestones":[]}"#, "NotFound: "), ("\"nope\"", "Unreadable: "), (r#"[{"id":"m1"}]"#, "Unreadable: "), ("{\"milestones\":$rows,\"hasNextPage\":true,\"cursor\":\"c\"}", "Refused: The project has more milestones")] {
+            says(state, "list_milestones", list)
+            assert told_names(try outside.Linear.names(.LinearMilestones { project: "p" })).starts_with(wanted)
+        }
+        says(state, "list_milestones", rows)
+        for (answer, id, wanted, sent) in [
+            (r#"{"id":"m1","name":"A"}"#, Option<str>.None, "m1", r#"{"project":"p","name":"A"}"#), (r#"{"milestone":{"id":"m1","name":"A"}}"#, .Some("m1"), "m1", r#"{"id":"m1","name":"A","description":""}"#)
+            (r#"{"foo":1}"#, .None, "m1", r#"{"project":"p","name":"A"}"#), (r#"{"foo":1}"#, .Some("m9"), "m9", r#"{"id":"m9","name":"A","description":""}"#)
+        ] {
+            says(state, "save_milestone", answer)
+            assert outside.Linear.save_milestone("p", id, "A", "")?.id == wanted && asked_of(state, "save_milestone") == sent
+        }
+        says(state, "save_project", r#"{"id":"billing-1","name":"Billing"}"#)
+        assert outside.Linear.new_project("Billing", .Some(""), ["t"])?.id == "uuid-p1" && asked_of(state, "save_project") == r#"{"name":"Billing","setTeams":["t"]}"#
+        says(state, "save_project", r#"{"project":{"uuid":"u7","name":"Billing","url":"w"}}"#)
+        assert outside.Linear.new_project("Billing", .Some("Why"), ["t"])?.id == "u7" && asked_of(state, "save_project").contains(r#""description":"Why""#)
+    } }
+}
+
+/// Everything that changes something in Linear.
+priv fn every_change() -> Vec<outside.Failed> needs { outside.Linear } {
+    let out: Vec<outside.Failed> = []
+    let new: data.IssueChange = data.IssueChange { title: .Some("New") }
+    if (try outside.Linear.save(.None, new)) is .Err(why) { out.push(why) }
+    if (try outside.Linear.save(.Some(issue_id("ENG-1")), new)) is .Err(why) { out.push(why) }
+    if (try outside.Linear.archive(issue_id("ENG-1"))) is .Err(why) { out.push(why) }
+    if (try outside.Linear.save_milestone("p", .None, "M", "")) is .Err(why) { out.push(why) }
+    if (try outside.Linear.save_milestone("p", .Some("m"), "M", "")) is .Err(why) { out.push(why) }
+    if (try outside.Linear.new_project("P", .None, ["t"])) is .Err(why) { out.push(why) }
+    out
+}
+
+test "after any change whose answer was lost nobody knows, and one that never got out wasn't sent" {
+    for by_key in [true, false] {
+        let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(if by_key { a_server() } else { a_mcp() })
+        defer Shared.release_mutex<Server>(move state)
+        provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+            for fault in [outside.Fault.TimedOut, .Unreachable] {
+                Shared.with_mutex(state) { mut s => s.fault = .Some(failed(fault, "The connection was lost.")) }
+                assert [why.fault == fault for why in every_change()] == [true; 6].to_vec()
+            }
+            Shared.with_mutex(state) { mut s => s.fault = .None }
+            set(state, 502, "")
+            Shared.with_mutex(state) { mut s => s.tools = Map.new() }
+            // By a tool, archiving looks for the state first, and that failed here.
+            assert [why.fault == .TimedOut for why in every_change()] == [true, true, by_key, true, true, true].to_vec()
+        } }
+    }
+}

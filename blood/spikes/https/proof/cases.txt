@@ -1,0 +1,207 @@
+ok     GET JSON
+         expected: 200 Yes A made-up card 3
+         actual:   200 Yes A made-up card 3
+ok     POST JSON
+         expected: POST application/json {"query":"cards"}
+         actual:   POST application/json {"query":"cards"}
+ok     headers: ours arrive, and nothing about the user
+         expected: token true, user-agent http-client, accept-language en, accept-encoding identity, cookie -
+         actual:   token true, user-agent http-client, accept-language en, accept-encoding identity, cookie -
+ok     a header with a line break or a NUL
+         expected: failed: the address can't be requested twice
+         actual:   failed: the address can't be requested twice
+ok     plain http to 127.0.0.1
+         expected: POST {}, token true
+         actual:   POST {}, token true
+ok     plain http to a name
+         expected: all 2 refused, 0 arrived
+         actual:   all 2 refused, 0 arrived
+ok     plain http to localhost
+         expected: all 1 refused, 0 arrived
+         actual:   all 1 refused, 0 arrived
+ok     plain http to what only looks like 127.0.0.1
+         expected: all 16 refused, 0 arrived
+         actual:   all 16 refused, 0 arrived
+ok     HTTP 401 with a body
+         expected: 401 with {"error": "made-up failure"}
+         actual:   401 with {"error": "made-up failure"}
+ok     HTTP 500 with a body
+         expected: 500 with {"error": "made-up failure"}
+         actual:   500 with {"error": "made-up failure"}
+ok     20 requests at once
+         expected: 20 answered together
+         actual:   20 answered together
+         measured: in 35 ms
+ok     a request, an answer and a secret, shown
+         expected: no token true
+         actual:   no token true
+         measured: POST localhost/cards Content-Type: [redacted] Authorization: [redacted] | HTTP 200, 18 bytes | [redacted] | [redacted]
+ok     the service replaced by a fake: no network at all
+         expected: A made-up card; no card (HTTP 404); not a card; no card: the server took too long to answer; no card: the server couldn't be found; GET cards.example/card Authorization: [redacted]; 0 left open
+         actual:   A made-up card; no card (HTTP 404); not a card; no card: the server took too long to answer; no card: the server couldn't be found; GET cards.example/card Authorization: [redacted]; 0 left open
+ok     a text/event-stream stream, read piece by piece
+         expected: ended well, 5 pieces, apart true
+         actual:   ended well, 5 pieces, apart true
+         measured: pieces at 0, 125, 246, 372, 492 ms
+ok     a application/json stream, read piece by piece
+         expected: ended well, 5 pieces, apart true
+         actual:   ended well, 5 pieces, apart true
+         measured: pieces at 3, 124, 248, 369, 494 ms
+ok     a short text/plain stream, which Apple holds back
+         expected: ended well, 5 pieces, apart false
+         actual:   ended well, 5 pieces, apart false
+         measured: pieces at 626 ms
+ok     a slow reader holds the server up, then gets everything
+         expected: 100000000 bytes, held up true
+         actual:   100000000 bytes, held up true
+         measured: the server had sent 1 MB after a second without reading; at most 1024 KB waited here
+ok     over the size limit, length announced
+         expected: failed: the answer is over the limit
+         actual:   failed: the answer is over the limit
+ok     over the size limit, length not announced
+         expected: failed: the answer is over the limit
+         actual:   failed: the answer is over the limit
+ok     exactly at the size limit
+         expected: HTTP 200, 100000 bytes
+         actual:   HTTP 200, 100000 bytes
+ok     a timeout, server silent
+         expected: failed: the server took too long to answer, on time true
+         actual:   failed: the server took too long to answer, on time true
+         measured: after 404 ms
+ok     a timeout, server still sending
+         expected: failed: the server took too long to answer, on time true
+         actual:   failed: the server took too long to answer, on time true
+         measured: after 404 ms
+ok     cancelled before the first byte, by its task's scope
+         expected: stopped, at once true, server got it 1 times and saw it go true
+         actual:   stopped, at once true, server got it 1 times and saw it go true
+         measured: after 1000 ms
+ok     cancelled half way through a stream, from outside
+         expected: 4 pieces, then cancelled 20 times and nothing else 0 times, server saw it go true
+         actual:   4 pieces, then cancelled 20 times and nothing else 0 times, server saw it go true
+ok     the server hangs up without an answer
+         expected: failed: the connection was lost
+         actual:   failed: the connection was lost
+         measured: the server got the GET 9 times
+ok     the server hangs up on a POST, which isn't sent twice
+         expected: failed: the connection was lost, sent 1 times
+         actual:   failed: the connection was lost, sent 1 times
+ok     the server hangs up half way through the body
+         expected: failed: the connection was lost
+         actual:   failed: the connection was lost
+ok     no such name
+         expected: failed: the server couldn't be found
+         actual:   failed: the server couldn't be found
+ok     nobody listens on the port
+         expected: failed: the server couldn't be reached
+         actual:   failed: the server couldn't be reached
+ok     a redirect, handed back by default
+         expected: 302 to /json with {"moved": true}
+         actual:   302 to /json with {"moved": true}
+ok     a 302 redirect to the same host, followed without the token
+         expected: HTTP 200, 39 bytes, /redirect with token true, /json with token false
+         actual:   HTTP 200, 39 bytes, /redirect with token true, /json with token false
+ok     a 307 redirect to another host, followed without the token
+         expected: HTTP 200, 39 bytes, /redirect with token true, /json with token false
+         actual:   HTTP 200, 39 bytes, /redirect with token true, /json with token false
+ok     a redirect from https to http, on 127.0.0.1 and localhost, and from http to http
+         expected: failed: the redirect leads somewhere that isn't allowed; failed: the redirect leads somewhere that isn't allowed; failed: the redirect leads somewhere that isn't allowed; 0 arrived
+         actual:   failed: the redirect leads somewhere that isn't allowed; failed: the redirect leads somewhere that isn't allowed; failed: the redirect leads somewhere that isn't allowed; 0 arrived
+ok     more redirects than allowed (4)
+         expected: failed: too many redirects, after 5 requests
+         actual:   failed: too many redirects, after 5 requests
+ok     test client, good certificate
+         expected: HTTP 200, 39 bytes
+         actual:   HTTP 200, 39 bytes
+ok     test client, expired certificate
+         expected: failed: the server's certificate has expired
+         actual:   failed: the server's certificate has expired
+ok     test client, wrong host name certificate
+         expected: failed: the server's certificate is for another name
+         actual:   failed: the server's certificate is for another name
+ok     test client, untrusted issuer certificate
+         expected: failed: the server's certificate isn't trusted
+         actual:   failed: the server's certificate isn't trusted
+ok     test client in a test program, any other host
+         expected: failed: this program may only talk to this machine
+         actual:   failed: this program may only talk to this machine
+ok     WebSocket: connect with a token, two messages, a ping
+         expected: opened, hello, {"é":1}, pong
+         actual:   opened, hello, {"é":1}, pong
+ok     WebSocket over TLS
+         expected: opened, hello
+         actual:   opened, hello
+ok     WebSocket: the server refuses the token
+         expected: failed: the server answered HTTP 401
+         actual:   failed: the server answered HTTP 401
+ok     WebSocket without TLS, not to 127.0.0.1
+         expected: failed: the address can't be requested
+         actual:   failed: the address can't be requested
+ok     WebSocket: a message within the limit and one over it
+         expected: opened, 90000 long, failed: the answer is over the limit
+         actual:   opened, 90000 long, failed: the answer is over the limit
+ok     WebSocket: the server closes, the server vanishes
+         expected: opened, closed 1001; opened, failed: the connection was lost
+         actual:   opened, closed 1001; opened, failed: the connection was lost
+ok     WebSocket: cancelled while waiting, then connected again
+         expected: opened, failed: cancelled; opened, back; server saw it go true
+         actual:   opened, failed: cancelled; opened, back; server saw it go true
+         measured: cancelled after 101 ms
+ok     guarded: a name that changes to 127.0.0.1 after the check
+         expected: 12 bytes, 1 lookups
+         actual:   12 bytes, 1 lookups
+ok     guarded: a name with a private address among its own
+         expected: true true true true true true
+         actual:   true true true true true true
+ok     guarded: the first address doesn't answer, the second does
+         expected: 12 bytes, 1 lookups
+         actual:   12 bytes, 1 lookups
+ok     guarded: wrong name, expired and untrusted certificates
+         expected: The download failed: the server's certificate is for another name., 1 lookups The download failed: the server's certificate has expired., 1 lookups The download failed: the server's certificate isn't trusted., 1 lookups
+         actual:   The download failed: the server's certificate is for another name., 1 lookups The download failed: the server's certificate has expired., 1 lookups The download failed: the server's certificate isn't trusted., 1 lookups
+ok     guarded: redirects refused, followed, to a private address, away from https
+         expected: Redirects are not allowed (HTTP 302)., 1 lookups; 12 bytes, 2 lookups; Refused an address that points to a private or reserved network (127.0.0.1)., 2 lookups; The address must start with https://., 1 lookups
+         actual:   Redirects are not allowed (HTTP 302)., 1 lookups; 12 bytes, 2 lookups; Refused an address that points to a private or reserved network (127.0.0.1)., 2 lookups; The address must start with https://., 1 lookups
+ok     guarded: wrong type, 404, at the limit, over it twice, cut short, silent
+         expected: The server sent application/json instead.; The download failed (HTTP 404).; 100000 bytes; The download failed: the answer is over the limit.; The download failed: the answer is over the limit.; The download failed: the connection was lost.; The download failed: the server took too long to answer.
+         actual:   The server sent application/json instead.; The download failed (HTTP 404).; 100000 bytes; The download failed: the answer is over the limit.; The download failed: the answer is over the limit.; The download failed: the connection was lost.; The download failed: the server took too long to answer.
+ok     guarded: this machine in five spellings, and three bad addresses
+         expected: true true true true true true true true
+         actual:   true true true true true true true true
+ok     guarded: the native side given a name, not a number
+         expected: the address can't be requested
+         actual:   the address can't be requested
+ok     guarded: plain http, to a name, 127.0.0.1 and localhost
+         expected: The address must start with https://., 0 lookups; The address must start with https://., 0 lookups; The address must start with https://., 0 lookups
+         actual:   The address must start with https://., 0 lookups; The address must start with https://., 0 lookups; The address must start with https://., 0 lookups
+ok     guarded: a line break in the address or in a redirect starts no header
+         expected: /aX-Other:%20smuggled/b -; /c%0D%0AX-Other:%20smuggled -; /dX-Other:%20smuggled -
+         actual:   /aX-Other:%20smuggled/b -; /c%0D%0AX-Other:%20smuggled -; /dX-Other:%20smuggled -
+ok     1,000 requests with random cancels
+         expected: 1000 done, 0 wrong, 0 heard after a cancel, 0 left over
+         actual:   1000 done, 0 wrong, 0 heard after a cancel, 0 left over
+         measured: 750 cancelled; memory 29264 KB before, 29392 KB after (+128); Apple called 1099 times after a cancel, all dropped natively
+ok     normal client, expired certificate
+         expected: failed: the server's certificate isn't trusted
+         actual:   failed: the server's certificate isn't trusted
+ok     normal client, wrong host name certificate
+         expected: failed: the server's certificate isn't trusted
+         actual:   failed: the server's certificate isn't trusted
+ok     normal client, untrusted issuer certificate
+         expected: failed: the server's certificate isn't trusted
+         actual:   failed: the server's certificate isn't trusted
+ok     normal client, guarded, untrusted issuer
+         expected: The download failed: the server's certificate isn't trusted., 1 lookups
+         actual:   The download failed: the server's certificate isn't trusted., 1 lookups
+ok     normal client in a test program, any other host
+         expected: failed: this program may only talk to this machine
+         actual:   failed: this program may only talk to this machine
+ok     normal client, GET https://example.com/
+         expected: HTTP 200
+         actual:   HTTP 200
+         measured: HTTP 200, 577 bytes
+ok     guarded: normal client, https://example.com/
+         expected: a page true
+         actual:   a page true
+         measured: 577 bytes
+every case went as expected

@@ -1,0 +1,226 @@
+/// What would be lost with a worktree beside its commits and changes: files that git ignores, which it removes without a word, work
+/// that is half done, and other repositories inside.
+namespace work
+
+/// A tool owns these and fills them again, so only the top is looked at. With a file's name, only when that is right in it.
+priv const OWNED: [(str, str); 5] = [("node_modules", ""), (".venv", ""), ("DerivedData", ""), ("target", "CACHEDIR.TAG"), (".build", "workspace-state.json")]
+/// A build fills these too, but people and agents also put things there by hand. So all of it is searched for what is private.
+priv const MADE_AGAIN: [str; 16] = [
+    "build", "target", ".build", "dist", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".gradle", "Pods", "__pycache__", ".pytest_cache", ".mypy_cache"
+    ".ruff_cache", "coverage"
+]
+/// Settings, keys, certificates and data, which nobody can make again.
+priv const PRECIOUS_STARTS: [str; 8] = [".env", "id_", "credentials", "secret", ".netrc", ".npmrc", ".pypirc", ".pgpass"]
+priv const PRECIOUS_ENDS: [str; 33] = [
+    ".env", ".pem", ".key", ".p8", ".p12", ".pfx", ".jks", ".keystore", ".cer", ".crt", ".der", ".csr", ".mobileprovision", ".provisionprofile", ".kdbx", ".gpg", ".asc", ".age"
+    ".sqlite", ".sqlite3", ".db", ".db3", ".mdb", ".realm", "-wal", "-shm", "-journal", ".sql", ".dump", ".bak", ".rdb", ".tfstate", ".tfvars"
+]
+/// What git keeps while something is half done.
+priv const UNDER_WAY: [(str, str); 7] = [
+    ("rebase-merge", "A rebase"), ("rebase-apply", "A rebase"), ("MERGE_HEAD", "A merge"), ("CHERRY_PICK_HEAD", "A cherry-pick"), ("REVERT_HEAD", "A revert")
+    ("sequencer", "A cherry-pick or a revert"), ("BISECT_LOG", "A bisect")
+]
+/// Larger ones aren't compared, and count as different.
+priv const MOST_COMPARED: u64 = 67_108_864
+/// In all ignored folders of a worktree together.
+priv const MOST_LOOKED_AT: u64 = 20_000
+priv const LOOK_MS: u64 = 10_000
+/// Nobody reads a longer list of names before they say yes to it.
+priv const MOST_NAMED: u64 = 100
+/// More commits of a clone alone aren't asked about.
+priv const MOST_COMMITS: u64 = 1_000
+
+/// macOS has no path with as many folders.
+priv const DEEPEST: u64 = 1_024
+
+/// How many changes `git status -z` has, how many of them are files that are gone, and the ignored paths, a folder with a slash at its end.
+priv fn read_status(text: str) -> (u64, u64, Vec<str>) {
+    let (n, missing, ignored): (u64, u64, Vec<str>) = (0, 0, [])
+    let is_from = false
+    for entry in text.split("\0") {
+        // After a new name comes the old one.
+        if is_from {
+            is_from = false
+            continue
+        }
+        if entry.len() < 4 { continue }
+        if entry.starts_with("!! ") {
+            ignored.push("${entry[3..]}")
+            continue
+        }
+        n += 1
+        if entry.starts_with(" D ") { missing += 1 }
+        is_from = entry[..2].contains("R") || entry[..2].contains("C")
+    }
+    (n, missing, ignored)
+}
+
+priv fn is_precious(name: str) -> bool {
+    let small = std.text.ascii_lower_str(name)
+    PRECIOUS_STARTS.any({ start => small.starts_with(start) }) || PRECIOUS_ENDS.any({ end => small.ends_with(end) })
+}
+
+/// How much may still be looked at, and until when.
+@derive(Copy) struct Left { files: u64, until: u64 }
+
+fn Left.new() -> Left needs { std.sys.Clock } { Left { files: MOST_LOOKED_AT, until: std.sys.Clock.now() + LOOK_MS * MS } }
+
+/// Fills in `ignored`, and says in `why_not` what must stay whatever anybody says about the rest. What the project has too, byte for
+/// byte, doesn't count. Git names a folder only when it ignores all of it and tracks nothing in it, and else each file by itself: so
+/// only a folder it names can be one that is made again.
+priv fn look_at_ignored(mut out: outside.Worktree, repo: str, ignored: Vec<str>, mut left: Left) needs { std.sys.Fs, std.sys.Clock } {
+    for path in ignored {
+        let is_whole = path.ends_with("/")
+        let bare = if is_whole { "${path[..path.len() - 1]}" } else { path.clone() }
+        let name = file_name(bare)
+        let is_owned = is_whole && OWNED.any({ one => one.0 == name && (one.1 == "" || is_file("${out.path}/$bare/${one.1}")) })
+        let is_made_again = is_owned || is_whole && MADE_AGAIN.any({ one => one == name })
+        if is_made_again { out.made_again.push(data.MadeAgain { path: bare.clone() }) }
+        look_into(mut out, repo, bare, if is_owned { 1 } else { DEEPEST }, !is_made_again, mut left)
+        // Python's packages that are worked on lie here, each a repository of its own.
+        if is_owned && is_folder("${out.path}/$bare/src") && name == ".venv" { look_into(mut out, repo, "$bare/src", 2, false, mut left) }
+    }
+    if out.ignored.len() > MOST_NAMED { note(mut out, "It holds more files that git ignores than can be shown") }
+}
+
+/// Looks for precious files and for repositories at `path` and `depth` folders below it. With `names` every other file that the project
+/// doesn't have too goes into `ignored`.
+priv fn look_into(mut out: outside.Worktree, repo: str, path: str, depth: u64, names: bool, mut left: Left) needs { std.sys.Fs, std.sys.Clock } {
+    let (whole, name) = ("${out.path}/$path", file_name(path))
+    if left.files == 0 || std.sys.Clock.now() >= left.until {
+        return note(mut out, "Git ignores more in it than can be looked at")
+    }
+    left.files -= 1
+    if (try std.sys.Fs.lstat(whole)).is_err() { return note(mut out, "What git ignores can't be read: $path") }
+    if !is_folder(whole) {
+        // Nobody misses what the Finder makes for itself.
+        if name == ".DS_Store" || !(names || is_precious(name)) || is_same(whole, "$repo/$path") { return }
+        if is_precious(name) { return note(mut out, "An ignored file is nowhere else: $path") }
+        return out.ignored.push(path.clone())
+    }
+    if depth == 0 { return }
+    let found = try std.sys.Fs.list(whole)
+    let .Ok(inside) = found else { return note(mut out, "What git ignores can't be read: $path") }
+    // A repository without files of its own has these right in it.
+    if inside.any({ one => one.name == ".git" }) || inside.filter({ one => one.name == "HEAD" || one.name == "objects" || one.name == "refs" }).len() == 3 {
+        return note(mut out, "Another repository is inside it: $path")
+    }
+    for one in inside { look_into(mut out, repo, "$path/${one.name}", depth - 1, names, mut left) }
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } { if (try std.sys.Fs.lstat(path)) is .Ok(it) { it.kind is .File } else { false } }
+
+priv fn note(mut out: outside.Worktree, why: str) { if !out.why_not.contains(why) { out.why_not.push(why.clone()) } }
+
+/// Byte for byte, and both are files. A link on the way to `other` could lead back to `one`.
+priv fn is_same(one: str, other: str) -> bool needs { std.sys.Fs } {
+    if real(other) != .Some(other.clone()) { return false }
+    let (a, b) = ((try std.sys.Fs.lstat(one)), (try std.sys.Fs.lstat(other)))
+    if a is .Ok(x) && b is .Ok(y) && x.kind is .File && y.kind is .File && x.len == y.len && x.len <= MOST_COMPARED {
+        let (mine, theirs) = ((try std.sys.Fs.read(one)), (try std.sys.Fs.read(other)))
+        return mine is .Ok(m) && theirs is .Ok(t) && m == t
+    }
+    false
+}
+
+/// Work that is half done, submodules, and other repositories and worktrees inside this one. Each folder of a tracked file is asked for
+/// a repository of its own, for as long as `within_ms`.
+priv fn look_for_others(mut out: outside.Worktree, listed: Result<Vec<Listed>, str>, within_ms: u64) needs { outside.Programs, std.sys.Clock, std.sys.Fs } {
+    let place = try said(git(out.path, ["rev-parse", "--absolute-git-dir"]))
+    match place {
+        .Ok(folder) => for (name, what) in UNDER_WAY {
+            if std.sys.Fs.exists("${without_newline(folder)}/$name") ?? true { note(mut out, "$what is under way") }
+        }
+        .Err(e) => out.why_not.push("Whether something is under way isn't known: ${words(e)}")
+    }
+    let index = git(out.path, ["ls-files", "-v", "--stage", "-z"])
+    index.timeout_ms = FILES_MS
+    let files = try said(index)
+    match files {
+        // `H` is a file like any other. The user can have told git not to look at one, and then no change in it shows.
+        .Ok(text) => {
+            let until = std.sys.Clock.now() + within_ms * MS
+            let asked: Set<str> = Set.new()
+            for line in text.split("\0") {
+                if line.is_empty() { continue }
+                if !line.starts_with("H ") { note(mut out, "Git was told not to look at all its files") }
+                if line.contains(" 160000 ") { note(mut out, "It has a submodule") }
+                // The path comes after a tab, and may have more of them.
+                let folder = std.path.parent(line[(line.find("\t") ?? 0) + 1..]) ?? ""
+                while !folder.is_empty() && !asked.contains(folder) {
+                    if std.sys.Clock.now() >= until { return note(mut out, "It has more folders than can be looked at") }
+                    match (try std.sys.Fs.exists("${out.path}/$folder/.git")) {
+                        .Ok(is_there) => if is_there { note(mut out, "Another repository is inside it: $folder") }
+                        .Err(_) => note(mut out, "Whether another repository is inside it isn't known: $folder")
+                    }
+                    asked.insert(folder.clone())
+                    folder = std.path.parent(folder) ?? ""
+                }
+            }
+        }
+        .Err(e) => out.why_not.push("Its list of files can't be read: ${words(e)}")
+    }
+    // Whether the list can be read is asked with the lock.
+    if listed is .Ok(all) { for one in all { if is_inside(real(one.path) ?? one.path, out.path) { out.why_not.push("Another worktree is inside it: ${file_name(one.path)}") } } }
+}
+
+/// The first three by name.
+priv fn few(names: Vec<str>) -> str {
+    let first = [name.clone() for name in names[..std.num.min<u64>(names.len(), 3)]]
+    if names.len() > 3 { "${std.text.join(first, ", ")} and ${names.len() - 3} more" } else { std.text.join(first, ", ") }
+}
+
+/// Whether a worktree of Clove's has a repository of its own, which goes with it. The branches and stashes of any other are in the
+/// project's, and stay.
+priv fn is_apart(at: Place) -> bool needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    if at.kind is .Git { return false }
+    let common = without_newline(quiet(git(at.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]))?)
+    let own = real(common) ?? common
+    own != at.repo && !is_inside(own, at.repo)
+}
+
+/// What a clone holds beside `head`, the commit it is at, and neither a remote nor the project has.
+priv fn only_in_clone(at: Place, head: Option<str>) -> Vec<str> needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    let out: Vec<str> = []
+    let stashes = quiet(git(at.path, ["stash", "list", "--format=%H"]))?
+    if !stashes.trim().is_empty() {
+        let theirs = if is_project(at.repo) { quiet(git(at.repo, ["stash", "list", "--format=%H"]))? } else { "" }
+        if !stashes.trim().lines().all({ one => theirs.lines().contains(one) }) { out.push("It has a stash that the project doesn't have") }
+    }
+    let rest = git(at.path, ["rev-list", "--max-count=$MOST_COMMITS", "--exclude=refs/stash", "--all", "--not", "--remotes"])
+    if head is .Some(commit) { rest.args.push(commit.clone()) }
+    if !has_all(at.repo, quiet(rest)?)? { out.push("Another of its branches has unpushed commits") }
+    out
+}
+
+/// How many commits up to the one a clone is at would go with it. A branch it follows may be in the clone too, so only remotes count.
+priv fn only_at_head(at: Place) -> u64 needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    let commits = quiet(git(at.path, ["rev-list", "--max-count=$MOST_COMMITS", "HEAD", "--not", "--remotes"]))?
+    if has_all(at.repo, commits)? { 0 } else { commits.lines().len() }
+}
+
+/// Whether a branch or tag of the project leads to each of these commits, one on a line. That git still has a commit isn't enough:
+/// without a name for it, git throws it away some day.
+priv fn has_all(repo: str, commits: str) -> bool needs { outside.Programs, std.sys.Fs } fails { outside.Failed } {
+    let n = commits.lines().len()
+    if n == 0 { return true }
+    if n >= MOST_COMMITS || !is_project(repo) { return false }
+    let run = git(repo, ["rev-list", "--count", "--stdin", "--not", "--branches", "--tags"])
+    run.input = commits.clone()
+    // It fails over a commit it doesn't have.
+    let ran = outside.Programs.run(run)?
+    ran.status == 0 && ran.errors.trim().is_empty() && ran.output.trim() == "0"
+}
+
+/// A repository of its own that no sweep can take, unlike a copy or a worktree that others were made from.
+priv fn is_project(repo: str) -> bool needs { std.sys.Fs } {
+    let is_swept = repo.split("/").any({ part => part.ends_with(".clove") || part.ends_with(".worktrees") }) || repo.contains("/.claude/worktrees/")
+    !is_swept && is_folder("$repo/.git")
+}
+
+/// What git says when it has nothing to complain about.
+priv fn quiet(run: outside.Run) -> str needs { outside.Programs } fails { outside.Failed } {
+    let ran = outside.Programs.run(run)?
+    if ran.status != 0 || !ran.errors.trim().is_empty() { fail unhappy(run.tool, ran) }
+    ran.output
+}

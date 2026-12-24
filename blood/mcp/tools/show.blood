@@ -1,0 +1,365 @@
+/// How boards, cards and inbox items look in an answer. A field with nothing to say is left out. Prose from outside stands under keys
+/// that the server marks; a name, a title and a link go back into other tools, so they stay as they are.
+namespace mcp.tools
+
+/// Most characters of a card's notes. The rest is behind its link.
+const NOTES: u64 = 400
+
+pub const HANDS_OFF: str = "The user handles this card themselves; the captain must not act on it."
+const PARENT: str = "This card is a parent: the work happens on its subtasks and its column follows them. Don't start an agent on it (start them on the subtasks); the captain moves it as they progress."
+
+@derive(std.Json) struct BoardInfo {
+    id: str, name: str, kind: str, link: str, card_counts: Map<str, u64>
+    @std.Json(omit_empty: true) linear: Option<LinearInfo> = .None
+    @std.Json(omit_empty: true) t3_project: Option<ProjectInfo> = .None
+    @std.Json(omit_empty: true) rex_workspace: Option<RepoInfo> = .None
+    @std.Json(omit_empty: true) models: Map<str, str> = Map.new()
+    @std.Json(omit_empty: true) mate_instructions: Option<str> = .None
+    @std.Json(omit_empty: true) mate: Option<ThreadInfo> = .None
+    @std.Json(omit_empty: true) minion: Option<ThreadInfo> = .None
+    @std.Json(omit_empty: true) completed: Option<bool> = .None
+    @std.Json(omit_empty: true) pr_labels: Vec<str> = []
+    @std.Json(omit_empty: true) canvases: Vec<LinkedInfo> = []
+    @std.Json(omit_empty: true) pr_label_error: Option<str> = .None
+    @std.Json(omit_empty: true) icon: Map<str, str> = Map.new()
+    /// Only `list_boards` says it, and only of the one that is open in the app.
+    @std.Json(omit_empty: true) selected_in_app: Option<bool> = .None
+    /// These two only for a board in full.
+    @std.Json(omit_empty: true) columns: Option<Vec<ColumnInfo>> = .None
+    @std.Json(omit_empty: true) inbox: Option<Vec<ItemInfo>> = .None
+}
+
+@derive(std.Json) struct LinearInfo {
+    team: str, team_key: str, team_id: str
+    @std.Json(omit_empty: true) project: Option<str>
+    @std.Json(omit_empty: true) project_id: Option<str>
+    @std.Json(omit_empty: true) sync_error: Option<str>
+}
+
+@derive(std.Json) struct ProjectInfo {
+    id: str, title: str, path: str, base_branch: str, auto_move_cards: bool
+    @std.Json(omit_empty: true) move_to_review_on_finish: Option<bool>
+}
+
+@derive(std.Json) struct RepoInfo {
+    repo_path: str, repo_title: str, base_branch: str, auto_move_cards: bool, use_clove: bool
+    @std.Json(omit_empty: true) session_name: Option<str>
+}
+
+@derive(std.Json) struct ThreadInfo {
+    thread_id: str
+    @std.Json(omit_empty: true) t3_link: Option<str>
+    /// Only said when it hears nothing.
+    @std.Json(omit_empty: true) notifications: Option<bool> = .None
+}
+
+@derive(std.Json) struct LinkedInfo { id: str, title: str, link: str }
+@derive(std.Json) struct ColumnInfo { name: str, role: data.ColumnRole, cards: Vec<CardInfo> }
+
+@derive(std.Json) struct CardInfo {
+    id: str, title: str, column: str, priority: str, link: str
+    /// Its issue, or that it gets one with the next sync.
+    @std.Json(omit_empty: true) linear: Option<std.json.Value> = .None
+    @std.Json(omit_empty: true) local_only: Option<bool> = .None
+    @std.Json(omit_empty: true) imported_from: Option<IssueInfo> = .None
+    @std.Json(omit_empty: true) labels: Vec<str> = []
+    @std.Json(omit_empty: true) pr_labels: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) due_date: Option<str> = .None
+    @std.Json(omit_empty: true) notes: str = ""
+    @std.Json(omit_empty: true) hands_off: Option<bool> = .None
+    @std.Json(omit_empty: true) hands_off_note: Option<str> = .None
+    @std.Json(omit_empty: true) auto_move: Option<bool> = .None
+    @std.Json(omit_empty: true) agent: Option<AgentInfo> = .None
+    @std.Json(omit_empty: true) t3_project: Option<str> = .None
+    @std.Json(omit_empty: true) parent: Option<ParentInfo> = .None
+    @std.Json(omit_empty: true) subtasks: Option<SubtasksInfo> = .None
+}
+
+@derive(std.Json) struct IssueInfo {
+    identifier: str, url: str
+    /// "unassigned", or a name and whether it is the user.
+    assignee: std.json.Value
+    /// Only said when it doesn't.
+    @std.Json(omit_empty: true) syncs: Option<bool> = .None
+}
+
+@derive(std.Json) struct PersonInfo { name: str, is_you: bool }
+
+@derive(std.Json) struct AgentInfo {
+    thread_id: str, status: data.AgentStatus, state: str, needs_input: bool
+    @std.Json(omit_empty: true) idle_reason: Option<str> = .None
+    @std.Json(omit_empty: true) t3_link: Option<str> = .None
+    @std.Json(omit_empty: true) runtime: Option<data.Runtime> = .None
+    @std.Json(omit_empty: true) rex: Option<PaneInfo> = .None
+    @std.Json(omit_empty: true) failure: Option<str> = .None
+    @std.Json(omit_empty: true) suggested_fix: Option<str> = .None
+    @std.Json(omit_empty: true) loop_state: Option<LoopInfo> = .None
+    @std.Json(omit_empty: true) pull_requests: Vec<PullInfo> = []
+}
+
+@derive(std.Json) struct PaneInfo {
+    agent_id: str, session_id: str, window_id: str, block_id: str, cli: data.RexCli, worktree_kind: data.WorktreeKind
+    @std.Json(omit_empty: true) model: Option<str>
+    @std.Json(omit_empty: true) pane_count: Option<u32>
+}
+
+@derive(std.Json) struct LoopInfo {
+    kind: data.LoopKind, bounce_count: u32, is_paused: bool, badge: str
+    @std.Json(omit_empty: true) last_failure_signature: Option<str>
+    @std.Json(omit_empty: true) paused_at: Option<str>
+    @std.Json(omit_empty: true) inbox_item_id: Option<str>
+    @std.Json(omit_empty: true) summary: Option<str>
+}
+
+@derive(std.Json) struct PullInfo { number: u64, url: str, state: str }
+
+@derive(std.Json) struct ParentInfo {
+    on_board: bool
+    @std.Json(omit_empty: true) identifier: Option<str> = .None
+    @std.Json(omit_empty: true) title: Option<str> = .None
+    @std.Json(omit_empty: true) id: Option<str> = .None
+    @std.Json(omit_empty: true) column: Option<str> = .None
+}
+
+@derive(std.Json) struct SubtasksInfo { summary: str, total: u64, done: u64, in_progress: u64, canceled: u64, children: Vec<ChildInfo>, note: str }
+
+@derive(std.Json) struct ChildInfo {
+    id: str, title: str, column: str
+    @std.Json(omit_empty: true) identifier: Option<str>
+    @std.Json(omit_empty: true) hands_off: Option<bool>
+    @std.Json(omit_empty: true) agent_status: Option<data.AgentStatus>
+}
+
+@derive(std.Json) struct ItemInfo {
+    id: str, kind: data.InboxKind, summary: str, age: str, created_at: str
+    @std.Json(omit_empty: true) card: Option<CardLink>
+    detail: str
+    @std.Json(omit_empty: true) options: Vec<json.Kept<data.InboxOption>>
+    @std.Json(omit_empty: true) pick: Option<u32>
+    @std.Json(omit_empty: true) resolved_at: Option<str>
+    @std.Json(omit_empty: true) answer: Option<str>
+}
+
+@derive(std.Json) struct CardLink { id: str, link: str, @std.Json(omit_empty: true) title: Option<str> }
+
+/// Something said only when it is so.
+priv fn yes(is: bool) -> Option<bool> { if is { .Some(true) } else { .None } }
+priv fn text_of<K>(id: Option<base.TextId<K>>) -> Option<str> { if id is .Some(known) { .Some(known.text.clone()) } else { .None } }
+
+/// To the second.
+pub fn iso(at: base.Moment) -> str { at.minus(base.Span { ms: ((at.ms % 1000) + 1000) % 1000 }).text() }
+
+/// The day it is on the user's clock, such as `2026-03-14`.
+pub fn Call.day(call: Call, at: base.Moment) -> str { at.plus(base.Span.minutes(call.zone_minutes)).day() }
+
+/// "ENG-12 Title", or only the title.
+pub fn label(card: data.Card) -> str { if data.issue_of(card) is .Some(link) { "${link.value.identifier} ${card.title}" } else { card.title.clone() } }
+
+pub fn column_name(board: data.Board, id: base.Id<base.of.Column>) -> str { if column_at(board, id) is .Some(column) { column.name } else { "?" } }
+
+priv fn column_at(board: data.Board, id: base.Id<base.of.Column>) -> Option<data.Column> {
+    for column in board.columns { if column.value.id == id { return .Some(column.value.clone()) } }
+    .None
+}
+
+/// Whether its column is one where work ends.
+pub fn is_over(board: data.Board, card: data.Card) -> bool { if column_at(board, card.column_id) is .Some(column) { column.role is .Done | .Canceled } else { false } }
+
+/// A board in short, as `list_boards` has it.
+fn board_info(page: data.BoardPage) -> BoardInfo {
+    let board: view data.Board = page.board
+    let info: BoardInfo = BoardInfo {
+        id: board.id.text(), name: board.name.clone(), kind: if board.linear.is_some() { "linear" } else { "personal" }, link: board_link(board.id)
+        card_counts: Map.new(), mate_instructions: board.captain_instructions.clone(), completed: yes(board.completed_at.is_some())
+        pr_labels: board.pr_labels.clone(), pr_label_error: board.pr_label_error.clone()
+    }
+    for column in board.columns {
+        // Of two columns with one name the first counts.
+        if column.value.hidden || info.card_counts.contains(column.value.name) { continue }
+        info.card_counts.insert(column.value.name.clone(), page.cards.count({ card => card.column == column.value.id }))
+    }
+    if board.linear is .Some(kept) {
+        let link: view data.LinearLink = kept.value
+        info.linear = .Some(LinearInfo {
+            team: link.team_name.clone(), team_key: link.team_key.clone(), team_id: link.team_id.text.clone()
+            project: link.project_name.clone(), project_id: text_of(link.project_id), sync_error: link.last_sync_error.clone()
+        })
+    }
+    if board.t3 is .Some(kept) {
+        let t3: view data.T3Workspace = kept.value
+        info.t3_project = .Some(ProjectInfo {
+            id: t3.project_id.text.clone(), title: t3.project_title.clone(), path: t3.workspace_root.clone(), base_branch: t3.base_branch.clone()
+            auto_move_cards: t3.auto_move_cards, move_to_review_on_finish: yes(t3.move_to_review_on_finish ?? false)
+        })
+    }
+    if board.rex is .Some(kept) {
+        let rex: view data.RexWorkspace = kept.value
+        info.rex_workspace = .Some(RepoInfo {
+            repo_path: rex.repo_path.clone(), repo_title: rex.repo_title.clone(), base_branch: rex.base_branch.clone()
+            auto_move_cards: rex.auto_move_cards, use_clove: rex.use_clove, session_name: rex.session_name.clone()
+        })
+    }
+    if board.models is .Some(own) {
+        for (name, model) in [("mate", own.value.captain.clone()), ("minion", own.value.minion.clone()), ("agent", own.value.agent.clone())] {
+            if model is .Some(kept) { info.models.insert(name.clone(), "${kept.value.provider}/${kept.value.model}") }
+        }
+    }
+    if board.captain is .Some(who) { info.mate = .Some(thread_info(who.value, board.notify_captain ?? true)) }
+    if board.minion is .Some(who) { info.minion = .Some(thread_info(who.value, true)) }
+    info.canvases = linked_info(board)
+    if board.icon is .Some(icon) {
+        if icon.value.emoji is .Some(emoji) { info.icon.insert("emoji", emoji.clone()) }
+        if icon.value.image is .Some(image) { info.icon.insert("image", image.value.file_name.clone()) }
+    }
+    info
+}
+
+priv fn thread_info(who: data.Coordinator, is_told: bool) -> ThreadInfo {
+    ThreadInfo { thread_id: who.thread_id.text.clone(), t3_link: who.link.clone(), notifications: if is_told { .None } else { .Some(false) } }
+}
+
+/// A board with its columns, their cards and what is open in its inbox. Columns the user hid are left out.
+fn Call.whole_board(call: Call, page: data.BoardPage) -> BoardInfo needs { data.Engine } fails { data.Refused, data.Gone } {
+    let cards: Vec<data.Card> = cards_on(page.board.id)?
+    let info: BoardInfo = board_info(page)
+    let columns: Vec<ColumnInfo> = []
+    for column in page.board.columns {
+        if column.value.hidden { continue }
+        columns.push(ColumnInfo { name: column.value.name.clone(), role: column.value.role, cards: [call.card_info(card, page.board, cards) for card in cards if card.column_id == column.value.id] })
+    }
+    info.columns = .Some(columns)
+    let .Inbox(rows) = data.Engine.read(.Inbox(.Some(page.board.id)))? else { fail unexpected() }
+    info.inbox = .Some([call.item_info(row.item, cards) for row in rows if row.item.resolved_at.is_none()])
+    info
+}
+
+/// `among`: all the cards of its board.
+fn Call.card_info(call: Call, card: data.Card, board: data.Board, among: Vec<data.Card>) -> CardInfo {
+    let syncs: bool = board.linear.is_some()
+    let (local, hands_off): (bool, bool) = (card.local_only ?? false, card.hands_off ?? false)
+    let info: CardInfo = CardInfo {
+        id: card.id.text(), title: card.title.clone(), column: column_name(board, card.column_id), priority: data.priority_name(card.priority), link: card_link(card.id)
+        local_only: yes(card.linear.is_none() && syncs && local), labels: card.labels.clone(), hands_off: yes(hands_off)
+        notes: if card.notes.len() > base.first_chars(card.notes, NOTES).len() { "${base.first_chars(card.notes, NOTES)}…" } else { card.notes.clone() }
+    }
+    if card.linear is .Some(link) { info.linear = value_of(issue_info(link.value)) } else {
+        if syncs && !local { info.linear = value_of("pending sync") }
+        if card.imported_from is .Some(link) { info.imported_from = .Some(IssueInfo { syncs: .Some(false), ..issue_info(link.value) }) }
+    }
+    if card.pr_label_override.is_some() || !card.pr_labels.is_empty() { info.pr_labels = .Some(data.labels_for(card, board)) }
+    if card.due_date is .Some(due) { info.due_date = .Some(call.day(due)) }
+    if hands_off { info.hands_off_note = .Some("$HANDS_OFF No agent details are shown.") } else if card.agent is .Some(agent) {
+        info.auto_move = .Some(card.auto_move ?? true)
+        info.agent = .Some(call.agent_info(agent.value))
+    }
+    if card.t3 is .Some(own) { info.t3_project = .Some(own.value.project_title.clone()) }
+    info.parent = parent_info(card, board, among)
+    info.subtasks = subtasks_info(card, board, among)
+    info
+}
+
+/// `.None` can't happen: what was just written down can be read.
+priv fn value_of<T: std.Json>(shown: T) -> Option<std.json.Value> { try std.json.Value.parse(std.json.encode<T>(shown)) }
+
+priv fn issue_info(link: data.IssueLink) -> IssueInfo {
+    let who: Option<std.json.Value> = if link.assignee is .Some(one) { value_of(PersonInfo { name: one.value.name.clone(), is_you: one.value.is_you }) } else { value_of("unassigned") }
+    IssueInfo { identifier: link.identifier.clone(), url: link.url.clone(), assignee: who ?? .Null }
+}
+
+/// What the agent is at. Work it waits for goes by a name that the agent gave it, so that is marked.
+pub fn Call.state_of(call: Call, agent: data.Agent) -> str {
+    if agent.needs_input() { return "Needs input" }
+    let state: str = agent.state()
+    if agent.background_work == .Some(state.clone()) { call.fence.inline(state) } else { state }
+}
+
+/// What an agent in T3 waits for when it isn't the user.
+pub fn idle_reason(agent: data.Agent) -> Option<str> {
+    if agent.runs_in() == .Rex || agent.status != .Waiting || agent.needs_input() { return .None }
+    .Some(if (agent.background_work ?? "").starts_with("Watching PR") { "watching_pr" } else { "background_work" })
+}
+
+fn Call.agent_info(call: Call, agent: data.Agent) -> AgentInfo {
+    let info: AgentInfo = AgentInfo {
+        thread_id: agent.thread_id.text.clone(), status: agent.status, state: call.state_of(agent), needs_input: agent.needs_input()
+        idle_reason: idle_reason(agent), t3_link: agent.link.clone(), failure: agent.failure.clone()
+        pull_requests: [pull_info(pull.value) for pull in agent.pull_requests]
+    }
+    if agent.failure.is_some() { info.suggested_fix = .Some("${agent.suggested_fix()}.") }
+    if agent.runs_in() == .Rex {
+        info.runtime = .Some(.Rex)
+        if agent.rex is .Some(kept) {
+            let pane: view data.RexPane = kept.value
+            info.rex = .Some(PaneInfo {
+                agent_id: pane.agent_id.text.clone(), session_id: pane.session_id.text.clone(), window_id: pane.window_id.text.clone()
+                block_id: pane.block_id.text.clone(), cli: pane.cli, worktree_kind: pane.worktree_kind, model: pane.model.clone(), pane_count: pane.pane_count
+            })
+        }
+    }
+    if agent.loop_guard is .Some(kept) {
+        let guard: view data.LoopGuard = kept.value
+        info.loop_state = .Some(LoopInfo {
+            kind: guard.kind, bounce_count: guard.bounce_count, is_paused: guard.paused_at.is_some(), badge: guard.badge()
+            last_failure_signature: guard.last_failure_signature.clone(), paused_at: if guard.paused_at is .Some(at) { .Some(iso(at)) } else { .None }
+            inbox_item_id: text_of(guard.inbox_item_id), summary: guard.summary.clone()
+        })
+    }
+    info
+}
+
+/// As its runtime told it.
+fn pull_info(pull: data.PullRequest) -> PullInfo {
+    PullInfo { number: pull.number, url: pull.url.clone(), state: match pull.state { .Some(.Open) => "open", .Some(.Merged) => "merged", .Some(.Closed) => "closed", .None => "unknown" } }
+}
+
+/// The card it is a part of: the one it names, else the one with the issue it names. Never itself.
+pub fn parent_of(card: data.Card, among: Vec<data.Card>) -> Option<data.Card> {
+    if card.parent_card_id is .Some(id) && id != card.id { if among.find({ one => one.id == id }) is .Some(found) { return .Some(found) } }
+    let named: str = card.parent_identifier.clone()?
+    among.find({ one => one.id != card.id && (if data.issue_of(one) is .Some(link) { is_same(link.value.identifier, named) } else { false }) })
+}
+
+priv fn parent_info(card: data.Card, board: data.Board, among: Vec<data.Card>) -> Option<ParentInfo> {
+    if parent_of(card, among) is .Some(parent) {
+        let identifier: Option<str> = if data.issue_of(parent) is .Some(link) { .Some(link.value.identifier) } else { .None }
+        return .Some(ParentInfo { on_board: true, identifier, title: .Some(parent.title.clone()), id: .Some(parent.id.text()), column: .Some(column_name(board, parent.column_id)) })
+    }
+    let named: str = card.parent_identifier.clone()?
+    if data.issue_of(card) is .Some(own) && is_same(own.value.identifier, named) { return .None }
+    .Some(ParentInfo { on_board: false, identifier: .Some(named) })
+}
+
+/// How far the parts of a card are. A part that was given up counts only by itself.
+fn subtasks_info(card: data.Card, board: data.Board, among: Vec<data.Card>) -> Option<SubtasksInfo> {
+    let info: SubtasksInfo = SubtasksInfo { summary: "", total: 0, done: 0, in_progress: 0, canceled: 0, children: [], note: PARENT }
+    for one in among {
+        if one.parent_card_id.is_none() && one.parent_identifier.is_none() { continue }
+        if !(parent_of(one, among) is .Some(parent) && parent.id == card.id) { continue }
+        let role: Option<data.ColumnRole> = if column_at(board, one.column_id) is .Some(column) { .Some(column.role) } else { .None }
+        if role == .Some(.Canceled) { info.canceled += 1 } else { info.total += 1 }
+        if role == .Some(.Done) { info.done += 1 }
+        if role is .Some(.InProgress | .Review) { info.in_progress += 1 }
+        info.children.push(ChildInfo {
+            id: one.id.text(), title: one.title.clone(), column: column_name(board, one.column_id), hands_off: yes(one.hands_off ?? false)
+            identifier: if data.issue_of(one) is .Some(link) { .Some(link.value.identifier) } else { .None }
+            agent_status: if one.agent is .Some(agent) && !(one.hands_off ?? false) { .Some(agent.value.status) } else { .None }
+        })
+    }
+    if info.children.is_empty() { return .None }
+    let done: str = if info.done == info.total { "all done" } else { "${info.done} done" }
+    info.summary = if info.total == 0 { "${info.canceled} canceled" } else { "${info.total} subtask${if info.total == 1 { "" } else { "s" }} · $done" }
+    .Some(info)
+}
+
+/// `among`: the cards of its board.
+fn Call.item_info(call: Call, item: data.InboxItem, among: Vec<data.Card>) -> ItemInfo {
+    let card: Option<CardLink> = .None
+    if item.card_id is .Some(id) {
+        card = .Some(CardLink { id: id.text(), link: card_link(id), title: if among.find({ one => one.id == id }) is .Some(known) { .Some(label(known)) } else { .None } })
+    }
+    ItemInfo {
+        id: item.id.text.clone(), kind: item.kind, summary: item.summary.clone(), age: call.now.since(item.created_at).compact(), created_at: iso(item.created_at)
+        card, detail: item.detail.clone(), options: item.options.clone(), pick: item.pick
+        resolved_at: if item.resolved_at is .Some(at) { .Some(iso(at)) } else { .None }, answer: item.resolution.clone()
+    }
+}

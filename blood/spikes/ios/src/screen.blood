@@ -1,0 +1,127 @@
+/// The board, and the card that opens from it.
+namespace iosspike
+
+/// The native views a screen leaves room for (`ui.View.surface`).
+pub const SLOT_FIELD: u32 = 1
+pub const SLOT_CANVAS: u32 = 2
+
+pub fn list_id() -> ui.Id { ui.key("root").child("list") }
+pub fn detail_id() -> ui.Id { ui.key("root").child("detail") }
+pub fn field_id() -> ui.Id { ui.key("root").child("composer").child("title") }
+
+/// The scrolling part of the screen that is showing.
+pub fn State.scroller(s: iosspike.State) -> ui.Id { if s.open == 0 { list_id() } else { detail_id() } }
+
+priv fn palette(look: iosspike.Look) -> ui.Theme { if look.dark { ui.Theme.dark() } else { ui.Theme.light() } }
+
+priv fn font(look: iosspike.Look, pt: f32, face: u8) -> ui.Font { ui.Font.sized(pt * look.text, face) }
+
+priv fn ink(mut v: ui.View<iosspike.Msg>, look: iosspike.Look, pt: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: font(look, pt, face), color: .Some(color) })
+}
+
+/// Room at the sides for the camera and the corners.
+priv fn sides(look: iosspike.Look, top: f32, bottom: f32) -> ui.Insets {
+    ui.Insets { left: look.left + 16.0, top, right: look.right + 16.0, bottom }
+}
+
+/// A button the size of the card, with the words painted on top. A clickable `col` would be simpler, but it has no
+/// label of its own, and on iOS Blood leaves things without a label out of what VoiceOver sees.
+priv fn draw_card(c: iosspike.Card, mut v: ui.View<iosspike.Msg>, box: ui.StyleId, title: ui.StyleId, muted: ui.StyleId) {
+    v.stack_at("card", c.id, ui.Box {}) { mut v =>
+        v.button_box("open", "${c.title}, ${c.note}", .Fill, .Fill, box, .Open(c.id))
+        v.col("words", ui.Box { gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.decorative()
+            v.text("title", c.title, title)
+            v.text("note", c.note, muted)
+        }
+    }
+}
+
+priv fn draw_board(s: iosspike.State, mut v: ui.View<iosspike.Msg>) {
+    let look = s.look
+    let t = palette(look)
+    let heading = ink(mut v, look, 28.0, ui.FACE_BOLD, t.text)
+    let section = ink(mut v, look, 15.0, ui.FACE_SEMIBOLD, t.muted)
+    let title = ink(mut v, look, 17.0, ui.FACE_SEMIBOLD, t.text)
+    let muted = ink(mut v, look, 14.0, ui.FACE_REGULAR, t.muted)
+    let box = v.style(ui.Style {
+        bg: .Some(t.surface), pressed_bg: .Some(t.border), radius: 12.0
+        border_w: 1.0, border: .Some(t.border), color: .Some(ui.Color.clear())
+    })
+    v.col("head", ui.Box { gap: 2.0, pad: sides(look, look.top + 8.0, 8.0) }) { mut v =>
+        v.text("title", "Garden board", heading)
+        v.text("count", "${s.cards.len()} cards", muted)
+    }
+    v.scroll("list", ui.Box { h: .Fill, gap: 8.0, pad: sides(look, 4.0, 12.0) }) { mut v =>
+        for k in 0..COLUMNS.len() {
+            let column = COLUMNS[k]
+            v.text(column.title(), "${column.title()} ${s.count(column)}", section)
+            for c in s.cards {
+                if c.column == column { draw_card(c, mut v, box, title, muted) }
+            }
+        }
+    }
+    let bar = v.style(ui.Style { bg: .Some(t.surface), pad: sides(look, 8.0, look.bottom + 8.0) })
+    let tall = std.num.max<f32>(44.0, 30.0 * look.text)
+    v.row("composer", ui.Box { gap: 8.0, align: .Center, style: bar }) { mut v =>
+        if s.native_field {
+            let well = v.style(ui.Style { bg: .Some(t.bg), radius: 10.0, border_w: 1.0, border: .Some(t.border) })
+            // A slot paints nothing itself.
+            v.col("title", ui.Box { style: well }) { mut v => v.surface("slot", SLOT_FIELD, .Fill, .Fixed(tall)) }
+        } else {
+            let well = v.style(ui.Style {
+                bg: .Some(t.bg), radius: 10.0, border_w: 1.0, border: .Some(t.border), color: .Some(t.text)
+                font: font(look, 17.0, ui.FACE_REGULAR)
+            })
+            v.field("title", "New card title", s.draft, ui.FieldSpec { h: .Fixed(tall), style: well }) { move text => .Draft(move text) }
+        }
+        let on = s.can_add()
+        let add = v.style(ui.Style {
+            bg: .Some(if on { t.accent } else { t.border }), color: .Some(if on { ui.Color.from_rgb(0xffffff, 1.0) } else { t.muted })
+            radius: 10.0, font: ui.Font.aligned(17.0 * look.text, ui.FACE_SEMIBOLD, .Center)
+        })
+        v.button_box("add", "Add", .Fixed(64.0 * std.num.min<f32>(look.text, 1.6)), .Fixed(tall), add, .Add)
+        if !on { v.describe(ui.DISABLED, "") }
+    }
+    if !s.native_field { v.key(.Enter, ui.Mods {}, .Add) }
+}
+
+priv fn draw_open(c: iosspike.Card, look: iosspike.Look, mut v: ui.View<iosspike.Msg>) {
+    let t = palette(look)
+    let heading = ink(mut v, look, 24.0, ui.FACE_BOLD, t.text)
+    let body = ink(mut v, look, 17.0, ui.FACE_REGULAR, t.text)
+    let muted = ink(mut v, look, 14.0, ui.FACE_REGULAR, t.muted)
+    let back = v.style(ui.Style { color: .Some(t.accent), font: font(look, 17.0, ui.FACE_MEDIUM), bg: .Some(t.bg) })
+    v.row("nav", ui.Box { align: .Center, pad: sides(look, look.top, 0.0) }) { mut v =>
+        v.button_box("back", "Back", .Hug, .Fixed(std.num.max<f32>(44.0, 30.0 * look.text)), back, .Back)
+    }
+    v.scroll("detail", ui.Box { h: .Fill, gap: 12.0, pad: sides(look, 4.0, look.bottom + 16.0) }) { mut v =>
+        v.text("title", c.title, heading)
+        v.text("column", "In ${c.column.title()}", muted)
+        v.text("note", c.note, body)
+        if c.canvas {
+            v.surface("canvas", SLOT_CANVAS, .Fill, .Fixed(420.0))
+        }
+        v.text("after", "This line is drawn by Blood, below the canvas.", muted)
+    }
+}
+
+impl ui.App<iosspike.Msg> for iosspike.State {
+    fn draw(s: Self, mut v: ui.View<iosspike.Msg>) {
+        let root = v.style(ui.Style { bg: .Some(palette(s.look).bg) })
+        v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+            if s.find(s.open) is .Some(c) { draw_open(c, s.look, mut v) } else { draw_board(s, mut v) }
+        }
+    }
+
+    fn on(mut s: Self, msg: iosspike.Msg, mut cmds: ui.Cmds<iosspike.Msg>) {
+        match msg {
+            .Open(id) => s.open = id
+            .Back => s.open = 0
+            .Draft(text) => s.draft = text.clone()
+            // Blood's field gives up the keyboard, which is how its UIKit host knows to empty the real one.
+            .Add => if s.add() && !s.native_field { cmds.focus(ui.Id.none()) }
+        }
+    }
+}

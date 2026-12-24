@@ -1,0 +1,198 @@
+/// Starting a thread, the model it gets, and the projects it can be started in.
+namespace t3
+
+const PROJECTS: str = "SELECT project_id, title, workspace_root FROM projection_projects
+WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY updated_at DESC"
+
+const PROJECT_MODEL: str = "SELECT default_model_selection_json FROM projection_projects WHERE project_id = ?1"
+
+/// Of the threads T3's own list shows, the one last active first.
+const LAST_MODELS: str = "SELECT json_extract(payload_json, '$.modelSelection') FROM orchestration_v2_projection_threads
+WHERE project_id = ?1 AND deleted_at IS NULL AND archived_at IS NULL AND json_extract(payload_json, '$.modelSelection') IS NOT NULL
+  AND json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+ORDER BY updated_at DESC LIMIT 20"
+
+/// A model with what is set on it, such as how hard it thinks. A value is as T3's command takes it.
+@derive(Eq) struct Selection { provider: str, model: str, options: Vec<(str, str)> = [] }
+
+/// `.None` without a provider and a model.
+fn selection_in(from: std.json.Value) -> Option<Selection> {
+    let provider = ""
+    // Older versions of T3 gave it other names.
+    for key in ["provider", "providerInstanceId", "instanceId"] { if json.text_in(from, key) is .Some(text) { provider = text } }
+    let model = json.text_in(from, "model") ?? ""
+    if provider == "" || model == "" { return .None }
+    let options: Vec<(str, str)> = []
+    for option in json.objects_in(from, "options") ?? [] {
+        let (.Some(id), .Some(value)) = (json.filled(option, "id"), value_in(option, "value")) else { continue }
+        options.push((id, value))
+    }
+    // They were an object once.
+    if from.get_view("options") is .Some(older) {
+        if older.is_object() { for key in json.keys_in(older) { if value_in(older, key) is .Some(value) { options.push((key.clone(), value)) } } }
+    }
+    .Some(Selection { provider, model, options })
+}
+
+fn value_in(from: std.json.Value, key: str) -> Option<str> {
+    if json.filled(from, key) is .Some(text) { return .Some(text) }
+    match from.get_view(key)?.as_bool() {
+        .Some(true) => .Some("true"),
+        .Some(false) => .Some("false"),
+        .None => .None,
+    }
+}
+
+/// The project's own, else the one last used in it, else a fixed one.
+fn Db.model_for(mut db: Db, project: str) -> Selection needs { Sqlite } fails { outside.Failed } {
+    for sql in [PROJECT_MODEL, LAST_MODELS] {
+        for row in db.rows(sql, [project.clone()])? { if selection_in(json.parsed(row.text(0) ?? "")) is .Some(known) { return known } }
+    }
+    Selection { provider: "claudeAgent", model: "claude-opus-5-5" }
+}
+
+/// [[Db.model_for]] as the screens show it. Without T3's list of models the ids are the names.
+fn Db.starts_with(mut db: Db, folder: str, project: str) -> data.Named needs { Sqlite, outside.Others } fails { outside.Failed } {
+    let set = db.model_for(project)?
+    let known = ((try models(folder)).ok() ?? []).find { m => m.provider == set.provider && m.slug == set.model }
+    let choices: Vec<data.ModelChoice> = []
+    for (id, value) in set.options {
+        let sets = data.ModelOption { id: id.clone(), value: value.clone() }
+        let listed: Option<data.ModelChoice> = if known is .Some(m) { m.choices.find { c => c.sets == sets } } else { .None }
+        choices.push(listed ?? data.ModelChoice { label: value.clone(), of: id.clone(), sets })
+    }
+    let (name, more) = if known is .Some(m) { (m.name.clone(), m.from.clone()) } else { (set.model.clone(), set.provider.clone()) }
+    data.Named { id: "${set.provider}/${set.model}", name, more, choices }
+}
+
+/// Projects as T3 lists them, the one last used first. `more` is the folder.
+pub fn Db.projects(mut db: Db) -> Vec<data.Named> needs { Sqlite } fails { outside.Failed } {
+    db.begin()
+    [data.Named { id: row.text(0) ?? "", name: row.text(1) ?? "", more: row.text(2) ?? "" } for row in db.rows(PROJECTS, [])?]
+}
+
+/// In the words of the board's settings, where the user chooses it.
+const NO_BASE_BRANCH: str = "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started."
+
+/// How many names are tried for a branch.
+const MOST_NAMES: u64 = 20
+
+/// Starts a thread with its first message, within 75 seconds. A branch that is there already, from an earlier agent whose thread
+/// is gone, stays as it is, and the new thread gets the next free name. As with [[act]], **`TimedOut` means that it may be there**, and so
+/// does an answer without a thread in it. T3 makes the worktree once the thread runs, so the branch comes with the next look.
+pub fn start(folder: str, launch: outside.Launch, now: base.Moment) -> data.Agent
+    needs { Sqlite, outside.Programs, outside.Others, std.sys.Clock } fails { outside.Failed } {
+    let .T3 { project, provider } = launch.works_in else { fail failed(.Refused, "T3 Code starts threads only in its own projects.") }
+    // Without a branch to begin from it would run in the project's own folder, which only the user may choose.
+    if launch.worktree != .None && launch.base_branch.trim() == "" { fail failed(.Refused, NO_BASE_BRANCH) }
+    // One that begins with a dash would be an option of the command.
+    if launch.worktree != .None {
+        for name in [launch.base_branch.clone(), (launch.branch ?? launch.base_branch).clone()] {
+            if !base.is_branch_name(name) { fail failed(.Refused, "\"$name\" can't be the name of a branch. Nothing was started.") }
+        }
+    }
+    let due = Due.within(ACT_MS)
+    let model = chosen(folder, project.text, provider, launch)?
+    let args: Vec<str> = ["thread", "start", "--json"]
+    let named: Option<u64> = .None
+    // A dash in front would make the title a switch of the command.
+    let title = launch.title.trim().clone()
+    let marks: u64 = 0
+    for c in title.chars() { if c == '-' || c == ' ' || c == '\t' || c == '\n' || c == '\r' { marks += 1 } else { break } }
+    title = title[marks..].clone()
+    if title != "" { add(mut args, "--title", title) }
+    if launch.worktree != .None {
+        add(mut args, "--worktree", launch.base_branch)
+        if launch.branch is .Some(branch) {
+            add(mut args, "--branch", branch)
+            named = .Some(args.len() - 1)
+        }
+    }
+    add(mut args, "--provider", as_id(model.provider)?)
+    add(mut args, "--model", as_id(model.model)?)
+    for (id, value) in model.options { add(mut args, "--option", as_id("$id=$value")?) }
+    args.push(as_id(project.text)?)
+    args.push("-")
+    // The message goes in by itself: a command line is there for every program to read.
+    let said = on_free_branch(args, named, launch.prompt, due)?
+    let .Some((id, link)) = started_in(said) else {
+        fail outside.Failed { quoted: base.start_of(said, 300), ..unsure("T3 Code's command didn't say which thread it started") }
+    }
+    data.Agent {
+        link, runtime: .Some(.T3), started_at: now, status: .Starting, thread_id: base.TextId<base.of.Thread> { text: id },
+        thread_title: if title == "" { .None } else { .Some(title) },
+    }
+}
+
+/// Runs the command, with the next name for the branch at `named` as long as T3 says that the one it was given is taken: then it
+/// started nothing. After any other failure the thread may be there, so that is the end. A name that is taken only after T3 looked
+/// gives a thread that fails later, and no second try.
+priv fn on_free_branch(args: Vec<str>, named: Option<u64>, prompt: str, due: Due) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let .Some(at) = named else { return t3(args, prompt, due, .Change)? }
+    let stem = args[at].clone()
+    // A title that was cut short can leave a dash at the end.
+    while stem.ends_with("-") { stem = "${stem[..stem.len() - 1]}" }
+    let asks: Vec<str> = args.clone()
+    for next in 2u64..MOST_NAMES + 1 {
+        let went = try t3(asks, prompt, due, .Change)
+        if went is .Err(why) { if !is_taken(why, asks[at]) { fail why.clone() } } else { return went? }
+        asks[at] = "$stem-$next"
+    }
+    t3(asks, prompt, due, .Change)?
+}
+
+/// T3 says it in words only, so this one place compares them.
+priv fn is_taken(why: outside.Failed, branch: str) -> bool {
+    why.fault == .Refused && std.text.ascii_lower_str(why.quoted).contains("branch \"${std.text.ascii_lower_str(branch)}\" already exists")
+}
+
+/// The model asked for with what is to be set on it, else the one [[Db.model_for]] finds.
+priv fn chosen(folder: str, project: str, provider: Option<str>, launch: outside.Launch) -> Selection needs { Sqlite, outside.Others } fails { outside.Failed } {
+    let model = if launch.model is .Some(wanted) {
+        // Without the list T3 decides whether there is such a model.
+        let found = named((try models(folder)).ok() ?? [], wanted, provider)?
+        Selection { provider: found.provider, model: found.model }
+    } else {
+        let db = Db.at("$folder/userdata/statev2.sqlite")
+        db.begin()
+        let found = try db.model_for(project)
+        db.close()
+        found?
+    }
+    if launch.options.is_empty() { return model }
+    let _ = checked(folder, data.T3Model { provider: model.provider.clone(), model: model.model.clone() }, launch.options)?
+    Selection { options: [(o.id.clone(), o.value.clone()) for o in launch.options], ..model }
+}
+
+priv fn add(mut args: Vec<str>, name: str, value: str) {
+    args.push(name.clone())
+    args.push(value.clone())
+}
+
+/// The thread and its address in what the command printed: its JSON, or any text with a thread's id in it.
+fn started_in(output: str) -> Option<(str, Option<str>)> {
+    let said = json.parsed(output)
+    for key in ["threadId", "id"] {
+        if anywhere(said, key) is .Some(id) { return .Some((id, anywhere(said, "link"))) }
+    }
+    for word in output.replace("\"", " ").replace("\n", " ").split(" ") {
+        let id = word.split(":")
+        if (try std.Uuid.parse(id[id.len() - 1])).is_ok() { return .Some((word.clone(), .None)) }
+    }
+    .None
+}
+
+/// The first text called `key`, the outermost first, at most eight levels deep.
+priv fn anywhere(from: std.json.Value, key: str) -> Option<str> {
+    let level: Vec<std.json.Value> = [from.clone()]
+    for depth in 0..8 {
+        for value in level { if json.text_in(value, key) is .Some(text) { return .Some(text) } }
+        let next: Vec<std.json.Value> = []
+        for value in level {
+            if value.is_array() { for i in 0..value.len() { if value.at_view(i) is .Some(item) { next.push(item.to_owned()) } } }
+            if value.is_object() { for name in json.keys_in(value) { if value.get_view(name) is .Some(item) { next.push(item.to_owned()) } } }
+        }
+        level = next
+    }
+    .None
+}

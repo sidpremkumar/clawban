@@ -1,0 +1,338 @@
+namespace engine
+
+fn to_thread(thread: str) -> Errand { Errand { command: .Agent(.Stop { thread: text_id(thread) }), by_user: true } }
+
+test "what belongs together is done in its order, and nothing else waits for it" {
+    let pushes: Vec<Errand> = [Errand { command: .Card(.PushIssue(data.IssuePush { board: HOME, card, team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "Water" } })), by_user: false } for card in [FIRST, SECOND]]
+    let t: Todo = Todo { jobs: lanes([to_thread("a"), pushes[0].clone(), to_thread("b"), to_thread("a"), pushes[1].clone()]) }
+    for job in lanes([to_thread("a"), to_thread("c")]) { t.jobs.push(job.clone()) }
+    let begun: Vec<(str, u64)> = []
+    loop {
+        let .Some(job) = t.begin() else { break }
+        begun.push((job.lanes[0].clone(), if job.work is .Errands(all) { all.len() } else { 0 }))
+    }
+    // The second time something is for `a` it waits, and `c` behind it doesn't.
+    assert begun == [("a", 2), ("linear", 2), ("b", 1), ("c", 1)] && t.jobs.len() == 1
+    t.busy.retain({ lane => lane != "a" })
+    let last: Option<Job> = t.begin()
+    assert last is .Some(job) && job.lanes == ["a"] && t.begin().is_none()
+    // A message to somebody never waits for a start.
+    assert lanes([Errand { command: seating(.Captain), by_user: true }, Errand { command: .Agent(.Start { card: FIRST, how: how() }), by_user: true }, sending("a")]).len() == 3
+    // The names that T3 has for one thread are one lane.
+    assert lanes([to_thread("env:Abc"), to_thread("abc")]).len() == 1
+    // While a canvas is drawn and the user signs in, all else begins. What goes to Linear stays in its order.
+    let draw: data.Command = .Canvas(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "plan" }, path: .None, width: 800, scale: 2, pull: .None })
+    let notify: data.Command = .Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .None, title: "Done", text: "", action: .None })
+    let move_it: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+    let all: Vec<data.Command> = [draw, .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), notify, .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), seating(.Captain), move_it.clone()]
+    let each: Vec<Job> = lanes([Errand { command: command.clone(), by_user: true } for command in all])
+    assert each.len() == all.len() && lanes([pushes[0].clone(), Errand { command: move_it, by_user: false }]).len() == 1
+}
+
+test "a message that surely didn't get there waits, one that may have counts as tried, and a dry run keeps none" {
+    let m: Message = Message { id: "m", to: who("captain").value, text: "News.", may_be_there: false }
+    for (fault, how) in [(outside.Fault.Unreachable, "later"), (.NotReady, "later"), (.Busy { until: .None }, "later"), (.Refused, "failed"), (.NotFound, "failed"), (.TimedOut, "failed"), (.Unreadable, "failed"), (.DryRun, "dry")] {
+        let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(failing("agents.act", fault))
+        defer Shared.release_mutex<outside.Known>(move state)
+        provide { outside.FakeAgents(state), Passed(state) } { assert match sent_to(m) { .Arrived => "there", .NotNow => "later", .Failed { .. } => "failed", .DryRun => "dry" } == how }
+    }
+}
+
+test "a dry run has one line in Health, however much it held back and whoever couldn't start" {
+    provide { Real } {
+        let o: Owner = opened("one")?
+        o.is_dry_run = true
+        o.start_ended(HOME, .Captain, .Some("This is a dry run."), AT)
+        for _ in 0..3 { assert o.grant(.HeldBack, AT) is .Done }
+        assert troubles(o)?.len() == 1 && troubles(o)?[0].contains("this is a dry run")
+    }
+}
+
+layer SetsNothing: SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {} }
+
+/// A watcher has three commands done, and the app quits once it reads what couldn't be done.
+fn uses(path: str) -> Vec<str> needs { Reach, Posts, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let out: Vec<str> = []
+    // The rules here take the first, make something else of the second, and refuse the third.
+    for command in [data.Command.Agent(.Send { thread: text_id("third"), text: "Look.", deliver: .Steer }), .Agent(.Stop { thread: text_id("fourth") }), .Agent(.Detach { card: FIRST })] {
+        let how: str = try { carry(command)?; "done" } catch { data.Refused { .. } => "refused", outside.Failed { why, .. } => why }
+        out.push(how)
+    }
+    for _ in 0..500 {
+        let page: Option<data.Page> = try data.Engine.read(.Health)
+        if page is .Some(.Health(all)) && !all.is_empty() {
+            for t in all { out.push(t.text.clone()) }
+            break
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 })
+    }
+    if (try quit(path)).is_err() { out.push("couldn't quit") }
+    out
+}
+
+test "word for a coordinator who waits for the user stays, and goes once later, behind the turn and never as the user's" {
+    let no: outside.Failed = outside.Failed { fault: .NotReady, why: "It waits for the user." }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move state)
+    provide { files.Fake, Titles, outside.FakeAgents(state), Passed(state) } {
+        for by in [data.Caller.Agent, .Clawban] {
+            Shared.with_mutex(state) { mut k => { k.asked = []; k.fails = [("agents.act", no.clone())] } }
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            // What Clawban reminds of by itself is its own `Tell`.
+            let _ = o.act(data.Ask { change: "a", by, command: .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: "News.", notes: [] }) }, AT)?
+            for m in o.due(later(5)) { o.sent(m.id, sent_to(m), later(5)) }
+            assert letters(o).len() == 1 && letters(o)[0].tries == 0 && o.due(later(64)).is_empty()
+            Shared.with_mutex(state) { mut k => { k.fails = [] } }
+            for m in o.due(later(65)) { o.sent(m.id, sent_to(m), later(65)) }
+            assert letters(o).is_empty() && o.due(later(600)).is_empty()
+            let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+            assert asked.len() == 2 && asked.all({ a => a.starts_with("agents.act captain ") && a.contains("\"AfterTurn\"") && !a.ends_with(" by the user") })
+        }
+    }
+}
+
+test "what the engine gives out is done, a message counts as sent once it is, and what couldn't be done is said" {
+    let known: outside.Known = outside.Known { fails: [("agents.act nobody", outside.Failed { fault: .Refused, why: "It didn't work with xoxb-1." })] }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let works: Works = Works.open()
+    defer works.release()
+    provide { std.sys.Host, Titles, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Shows(state), Offline, NoFiles, NoPocket, SetsNothing, Notes(state) } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        seat_somebody(mut b.server.owner)
+        owe(mut b.server.owner, "m", "News.", [], .Captain, today())
+        b.server.owner.boards.value.outbox[0].value.is_out = true
+        let done: Done = b.server.owner.act_all([wrote("somebody", "one"), wrote("nobody", "two")], today())
+        Outside.after(done.after)
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let said: Vec<str> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell) } {
+            scope {
+                let path: str = b.path.clone()
+                let workers = fork { work_off(Homes { home: "/h" }) }
+                let app = fork { uses(path) }
+                let _ = (try b.server.serve(mut b.hub, at.listener, desk)).is_ok()
+                desk.close()
+                works.close()
+                std.tasks.Task.join_ok(move workers)
+                std.tasks.Task.join_ok(move app)
+            }
+        }
+        assert said == ["done", "The rules made something else of it, so it wasn't done.", "refused", "It didn't work with …."]
+        assert letters(b.server.owner).is_empty()
+        let asked: Vec<str> = Shared.with_mutex(state) { mut k => k.asked.clone() }
+        // The one for nobody surely didn't get into the turn, so it is tried behind it.
+        let counts: Vec<(str, u64)> = [("agents.act somebody ", 1), ("agents.act nobody ", 2), ("agents.act captain ", 1), ("agents.act third ", 1)]
+        for (line, times) in counts { assert asked.filter({ a => a.starts_with(line) }).len() == times }
+        assert asked.any({ a => a.starts_with("agents.act captain ") && a.contains("(retried)") && a.contains("AfterTurn") })
+    }
+}
+
+/// Asks for each on a line of its own, and gives what came of it once that is over.
+fn waits_for(path: str, asks: Vec<data.Ask>) -> Vec<data.Reply> needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError, std.json.Bad } {
+    let out: Vec<data.Reply> = []
+    for ask in asks {
+        let app: std.os.Fd = std.sys.Unix.connect(path)?
+        defer std.sys.Net.close_quiet(move app)
+        for call in [data.Call.Hello { build: "7" }, .Act(ask.clone())] {
+            // Before the first there is the engine's own hello, and before the second its answer to ours.
+            let _ = heard_line(app)?
+            send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+        }
+        let said: Says = std.json.decode<Says>(heard_line(app)?)?
+        out.push(said.reply.clone())
+    }
+    quit(path)?
+    out
+}
+fn heard_line(app: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    while input.is_empty() || input.view_of()[input.len() - 1] != '\n' { if std.sys.Net.recv_upto(app, mut input, 65_536)? == 0 { break } }
+    std.text.from_utf8_lossy(input)
+}
+
+const PULL: str = "https://github.com/acme/garden/pull/7"
+
+/// Asks, and is gone before the answer.
+priv fn asks_and_goes(path: str, ask: data.Ask) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let app: std.os.Fd = std.sys.Unix.connect(path)?
+    defer std.sys.Net.close_quiet(move app)
+    for call in [data.Call.Hello { build: "7" }, .Act(ask.clone())] {
+        let _ = heard_line(app)?
+        send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+    }
+}
+
+/// Asks a whole engine for these, one after the other, after `cut` was asked by a caller whose connection broke. It gives what each heard, what was
+/// asked outside, the boards at its end, and all that it wrote down
+/// or says in Health.
+priv fn goes_through(move known: outside.Known, cut: data.Ask, asks: Vec<data.Ask>, sets: |mut Owner|) -> (Vec<str>, Vec<str>, json.Kept<data.Workspace>, str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.Malformed, std.sys.IoError, std.json.Bad, data.Refused } {
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let works: Works = Works.open()
+    defer works.release()
+    provide { rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Shows(state), Offline, NoFiles, NoPocket } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        sets(mut b.server.owner)
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+            scope {
+                let path: str = b.path.clone()
+                let workers = fork { work_off(Homes { home: "/h" }) }
+                let app = fork {
+                    let _ = try asks_and_goes(path, cut)
+                    (try waits_for(path, asks)).ok() ?? []
+                }
+                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                works.close()
+                std.tasks.Task.join_ok(move workers)
+                std.tasks.Task.join_ok(move app)
+            }
+        }
+        let said: Vec<str> = [match r { .Refused(why) => "${if why.may_have_happened { "may be" } else { "no" }}: ${why.why}${why.quoted}", .Did(_) => "done", _ => "?" } for r in replies]
+        let kept: str = std.sys.Fs.read_text(dir.join(FILE)?)?
+        // Every log there is.
+        if std.sys.Fs.exists(dir.join("logs")?)? { for log in std.sys.Fs.list(dir.join("logs")?)? { kept.push(std.sys.Fs.read_text(dir.join("logs/${log.name}")?)?) } }
+        (said, Shared.with_mutex(state) { mut k => k.asked.clone() }, b.server.owner.boards.clone(), "${std.text.join(b.server.owner.undone.map({ t => t.text.clone() }), "\n")}\n$kept")
+    }
+}
+
+test "what the user does on GitHub is answered only when GitHub has it, and is asked of GitHub once whatever becomes of it" {
+    let known: outside.Known = outside.Known {}
+    let acts: Vec<data.PullAct> = [
+        .Comment { text: "Nice" }, .Review { head: "abc", verdict: .Approve, text: "", comments: [] }, .Reply { thread: "t", text: "Yes" }, .Resolve { thread: "t", resolved: true }, .Reviewers { add: ["ada"], remove: [] }
+        .Labels { add: ["late"], remove: [] }, .RerunFailed { check: "c" }, .Merge { head: "abc", method: .Squash, as_admin: false }, .Run { action: "deploy" }
+    ]
+    for (pull, fault) in [("/no", outside.Fault.Refused), ("/late", .TimedOut), ("/dry", .DryRun)] { known.fails.push(("github.act $PULL$pull ", outside.Failed { fault, why: "It didn't work." })) }
+    // One after the other. The one that is cut was asked before, by a caller whose connection broke.
+    let asks: Vec<data.Ask> = [data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: .Comment { text: "Nice" } }) } for name in ["no", "late", "dry", "yes", "yes", "cut"]]
+    // Whatever it is that the user does there: once with a time limit, and once twice over.
+    for i in 0..acts.len() {
+        for way in ["act", "run"] { known.fails.push(("github.$way $PULL/lost$i ", outside.Failed { fault: .TimedOut, why: "It didn't work." })) }
+        for name in ["lost$i", "did$i", "did$i"] { asks.push(data.Ask { change: name.clone(), by: .User, command: .Pull(.Act { pull: "$PULL/$name", act: acts[i].clone() }) }) }
+    }
+    let (said, asked, _, _) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[5], asks, { mut o => o.settings.value.review.value.actions = .Some([json.keep(data.ReviewAction { command: "ship {number}", id: "deploy", title: "Deploy" })]) })? }
+    let want: Vec<str> = ["no: It didn't work.", "may be: It didn't work.", "no: This is a dry run, so nothing was sent to GitHub.", "done", "done", "done"]
+    for _ in acts { for one in ["may be: It didn't work.", "done", "done"] { want.push(one.clone()) } }
+    assert said == want
+    // The user's own button is run by its command, which the press doesn't say.
+    for ask in asks { assert asked.filter({ a => a.starts_with("github.act $PULL/${ask.change} ") || a == "github.run $PULL/${ask.change} ship {number}" }).len() == 1 }
+}
+
+test "whoever stops, answers or changes an agent hears what its app made of it, and its app is asked once" {
+    let known: outside.Known = outside.Known {}
+    let asks: Vec<data.Ask> = []
+    for i in 0..7u64 {
+        for (name, fault) in [("no", outside.Fault.Refused), ("late", .TimedOut), ("dry", .DryRun)] { known.fails.push(("agents.act $name$i ", outside.Failed { fault, why: "It didn't work." })) }
+        for name in ["no$i", "late$i", "dry$i", "did$i", "did$i"] {
+            let thread: base.TextId<base.of.Thread> = thread_id(name)
+            let what: data.AgentCommand = match i {
+                0 => .Unsend { thread, message: "m" }
+                1 => .Push { thread, message: "m", deliver: .Steer }
+                2 => .Answer { thread, request: "r", picked: ["Yes"], text: .None }
+                3 => .Stop { thread }
+                4 => .Show { thread }
+                5 => .SetModel { thread, model: data.T3Model { model: "m", provider: "p" } }
+                _ => .Rename { thread, title: .Some("Water") }
+            }
+            asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(move what) })
+        }
+    }
+    // The agent of a card: its app doesn't settle it, so the card doesn't say so either. T3 Code has nothing to do with it that it leaves its card.
+    known.fails.push(("agents.act t ", outside.Failed { fault: .Refused, why: "It didn't work." }))
+    for (name, what) in [("settle", data.AgentCommand.Settle { card: FIRST, settled: true, remove_worktree: false }), ("detach", .Detach { card: FIRST })] { asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(what.clone()) }) }
+    let agent: Option<json.Kept<data.Agent>> = with_agent(false)?.cards[0].value.agent.clone()
+    let (said, asked, boards, _) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[3], asks, { mut o => o.boards.value.cards[0].value.agent = agent.clone() })? }
+    let want: Vec<str> = []
+    for _ in 0..7u64 { for one in ["no: It didn't work.", "may be: It didn't work.", "no: This is a dry run, so nothing was sent to the agent.", "done", "done"] { want.push(one.clone()) } }
+    want.push("no: It didn't work.")
+    want.push("done")
+    assert said == want
+    for ask in asks[..35] { assert asked.filter({ a => a.starts_with("agents.act ${ask.change} ") }).len() == 1 }
+    assert asked.filter({ a => a.starts_with("agents.act t ") }).len() == 1 && boards.value.cards[0].value.agent.is_none()
+}
+
+test "a secret answer whose end nobody knows goes out once, and nothing that is kept, logged or said about it holds what was typed" {
+    let secret: str = "made-up-secret"
+    let known: outside.Known = outside.Known {}
+    let asks: Vec<data.Ask> = []
+    // The agent's app quotes what it was given. The one that nobody knows of is asked for once more by the same name.
+    for (name, fault) in [("no", outside.Fault.Refused), ("late", .TimedOut), ("late", .TimedOut), ("cut", .TimedOut)] {
+        let thread: base.TextId<base.of.Thread> = thread_id(name)
+        known.fails.push(("agents.act $name ", outside.Failed { fault, why: "It didn't work.", quoted: "bad answer: $secret" }))
+        asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(.Answer { thread, request: "r", picked: [], text: .Some(secret.clone()) }) })
+    }
+    // Something that the log does tell of, so that there is one.
+    asks.push(data.Ask { change: "held", by: .User, command: .Card(.SetHandsOff { card: FIRST, on: true }) })
+    let (said, asked, boards, kept) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[3], asks, { mut _ => })? }
+    assert said == ["no: It didn't work.", "may be: It didn't work.", "may be: It didn't work.", "may be: It didn't work.", "done"]
+    for name in ["no", "late", "cut"] { assert asked.filter({ a => a.starts_with("agents.act $name ") }).len() == 1 }
+    assert kept.contains("It didn't work.") && kept.contains("\"late\"") && kept.contains("hands-off ON") && !kept.contains(secret) && !std.json.encode(boards).contains(secret)
+}
+
+test "words for one of several questions whose end nobody knows goes out once, and nothing that is kept, logged or said about it holds what was typed" {
+    let secret: str = "made-up-secret"
+    let known: outside.Known = outside.Known {}
+    let asks: Vec<data.Ask> = []
+    // The agent's app quotes what it was given. The one that nobody knows of is asked for once more by the same name.
+    for (name, fault) in [("no", outside.Fault.Refused), ("late", .TimedOut), ("late", .TimedOut), ("cut", .TimedOut)] {
+        let thread: base.TextId<base.of.Thread> = thread_id(name)
+        known.fails.push(("agents.act $name ", outside.Failed { fault, why: "It didn't work.", quoted: "bad answer: $secret" }))
+        asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(.Answer { thread, request: "r", picked: [], text: .None, each: [secret.clone(), "b"] }) })
+    }
+    // Something that the log does tell of, so that there is one.
+    asks.push(data.Ask { change: "held", by: .User, command: .Card(.SetHandsOff { card: FIRST, on: true }) })
+    let (said, asked, boards, kept) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[3], asks, { mut _ => })? }
+    assert said == ["no: It didn't work.", "may be: It didn't work.", "may be: It didn't work.", "may be: It didn't work.", "done"]
+    for name in ["no", "late", "cut"] { assert asked.filter({ a => a.starts_with("agents.act $name ") }).len() == 1 }
+    assert kept.contains("It didn't work.") && kept.contains("\"late\"") && kept.contains("hands-off ON") && !kept.contains(secret) && !std.json.encode(boards).contains(secret)
+}
+
+test "when the time for it runs out, whoever waits hears so, and nothing else is held up by it" {
+    let known: outside.Known = failing("agents.act late", .TimedOut)
+    for line in ["linear.issues", "agents.start"] { known.fails.push((line.clone(), outside.Failed { fault: .TimedOut, why: "It didn't work." })) }
+    let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move state)
+    let works: Works = Works.open()
+    defer works.release()
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, files.NoNotes, OnThisMac, Ahead, From(.Some(.App)), InWorks(works.todo, works.bell), NoBearers, std.tasks.PoolTasks, outside.FakeAgents(state), outside.FakeRexHooks(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state), Shows(state), Offline, NoFiles, NoPocket } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        in_t3(mut b.server.owner)
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let link: data.Command = .Card(.LinkIssue { card: FIRST, issue: "ENG-1", take_title: false, board: .None })
+        let start: data.Command = .Agent(.Start { card: FIRST, how: how() })
+        let asks: Vec<data.Ask> = [wrote("late", "one"), data.Ask { change: "link", by: .User, command: link }, data.Ask { change: "start", by: .User, command: start }, press("seat", .Captain)]
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+            scope {
+                let path: str = b.path.clone()
+                let workers = fork { work_off(Homes { home: "/h" }) }
+                let app = fork { (try waits_for(path, asks)).ok() ?? [] }
+                let _ = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                works.close()
+                std.tasks.Task.join_ok(move workers)
+                std.tasks.Task.join_ok(move app)
+            }
+        }
+        // Reading an issue changes nothing, however it ends. All else may have happened.
+        assert [if r is .Refused(why) { if why.may_have_happened { "may be" } else { "no" } } else { "done" } for r in replies] == ["may be", "no", "may be", "may be"]
+        let o: Owner = b.server.owner
+        assert o.holds.is_empty() && o.seen.starting.is_empty() && !o.is_starting(HOME, .Captain) && b.server.late.all({ l => l.reply.is_some() })
+        // The card has no agent, and says why.
+        assert o.boards.value.cards[0].value.agent.is_none() && o.boards.value.boards[0].value.inbox.any({ i => i.value.card_id == .Some(FIRST) && i.value.summary.starts_with("Couldn't start: ") && i.value.detail.contains("may have happened") && i.value.resolved_at.is_none() })
+    }
+}

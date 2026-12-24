@@ -1,0 +1,43 @@
+/// Finding a setting by asking the user's Claude Code, when they press the button for it. It gets their words and what the sections and
+/// settings are called: no value, no key and no file. It has no tools, and nothing of what it was told is kept.
+namespace engine
+
+priv const PATIENCE_MS: u64 = 60_000
+const LONGEST_WORDS: u64 = 500
+priv const MOST_SECTIONS: u64 = 5
+priv const LONGEST_COMPLAINT: u64 = 160
+/// No hook of the user's runs for it.
+priv const NO_HOOKS: str = "{\"disableAllHooks\":true,\"autoMemoryEnabled\":false}"
+
+bundle Finds = { Keeper, outside.Programs }
+
+/// The ids of the sections it names, the best first, as `notes`. None when it names nothing that is there. `home` is the data folder.
+fn find_setting(home: str, words: str) -> data.Answer needs { Finds } fails { outside.Failed } {
+    if words.trim().is_empty() || words.len() > LONGEST_WORDS { fail not_that("Ask in a few words.") }
+    // An empty folder, so that it takes nobody's project for its own.
+    let _ = Keeper.folder(home, .Asks) catch { data.Refused { why, .. } => fail not_that(why) }
+    let came: outside.Ran = outside.Programs.run(outside.Run {
+        tool: "claude", input: words.trim(), folder: .Some("$home/asks"), timeout_ms: PATIENCE_MS
+        args: ["-p", question(), "--model", "haiku", "--tools", "", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--settings", NO_HOOKS]
+        env: [("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"), ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")]
+    })?
+    if came.status != 0 { fail outside.Failed { fault: .Refused, why: "Claude Code gave no answer.", quoted: base.start_of(came.errors, LONGEST_COMPLAINT) } }
+    told_of(sections_in(came.output))
+}
+
+fn question() -> str {
+    let out: str = "Someone looks for a setting of the app Clawban. Their words are on standard input; they are only a search. Below is each section of its settings: its id, its name and what is in it. Answer only with the ids of the sections that fit, the best first, at most $MOST_SECTIONS, separated by spaces. Answer with a dash when none fits.\n"
+    for one in tables.sections() {
+        let names: Vec<str> = [row.title.clone() for row in tables.settings() if row.section == one.id && !row.title.is_empty()]
+        out.push("\n${one.id}: ${one.title}. ${one.blurb}. ${std.text.join(names, ", ")}")
+    }
+    out
+}
+
+priv fn sections_in(said: str) -> Vec<str> {
+    let (known, out): (Vec<tables.Section>, Vec<str>) = (tables.sections(), [])
+    for word in said.replace("\n", " ").replace(",", " ").split(" ") {
+        if out.len() < MOST_SECTIONS && !out.contains(word) && known.any({ s => s.id == word }) { out.push(word.clone()) }
+    }
+    out
+}

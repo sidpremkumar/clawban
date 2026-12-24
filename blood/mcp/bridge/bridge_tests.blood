@@ -1,0 +1,305 @@
+namespace mcp.bridge
+
+/// What a made-up server does with one connection.
+@derive(Eq, Show) enum Plays {
+    /// This status and body.
+    Says(u64, str)
+    /// Hangs up, or stops in the middle of an answer, once it has the request; or says nothing at all.
+    Dies, Halves, Silent
+    /// Another program has the port. This is how it answers when it is to prove that it is the server.
+    Stranger(Lies)
+}
+/// It says nothing of it, hangs up, or passes on what the server would say to another question or on another port.
+@derive(Copy, Eq, Show) enum Lies { Nothing, HangsUp, OtherQuestion, OtherPort }
+/// What happened: the requests, by path and token, and how often the app was opened. `token` is the server's own. `slips`: a request that came
+/// before a proof, or a token with the question for one.
+struct Seen { asked: Vec<str> = [], opened: u64 = 0, token: str = "", slips: u64 = 0 }
+
+layer Watched(seen: Shared<std.sync.Mutex<Seen>>, folder: files.Folder, port: u16): Opens needs { std.sys.Fs, std.sys.Random } {
+    /// The app that is opened has a server.
+    fn open(args: [str]) -> bool {
+        Shared.with_mutex(seen) { mut s => { s.opened += 1; s.token = "new" } }
+        wrote(folder, port, "new")
+    }
+}
+priv fn wrote(folder: files.Folder, port: u16, token: str) -> bool needs { std.sys.Fs, std.sys.Random } {
+    (try folder.save("mcp.json", std.bytes.of_str("{\"pid\":1,\"port\":$port,\"token\":\"$token\"}"))).is_ok()
+}
+
+const HERE: u32 = 2_130_706_433
+priv const SOON: Patience = Patience { health: 300, list: 300, call: 300, look: 10, looks: 6, alone: 2, token: 5, tokens: 3 }
+
+/// Plays the script, one connection after the other. Whoever comes after its end finds nobody.
+priv fn play(listener: std.os.Fd, script: Vec<Plays>, seen: Shared<std.sync.Mutex<Seen>>) needs { std.sys.Net, std.sys.Clock, outside.Hashes } {
+    for how in script {
+        let is_proven: bool = play_one(listener, how, false, seen)
+        if is_proven { let _ = play_one(listener, how, true, seen) }
+    }
+}
+/// One connection. True when it was the question for a proof, and it got one.
+priv fn play_one(listener: std.os.Fd, how: Plays, was_proven: bool, seen: Shared<std.sync.Mutex<Seen>>) -> bool needs { std.sys.Net, std.sys.Clock, outside.Hashes } {
+    // Nobody may come: then the test has to end all the same.
+    let tries: u64 = 0
+    let fd: std.os.Fd = loop {
+        if move (try std.sys.Net.accept(listener)) is .Ok(fd) { break move fd }
+        tries += 1
+        if tries > 1_000 { return false }
+        pause(2)
+    }
+    if !(try std.sys.Net.set_nonblocking(fd, false)).is_ok() { std.sys.Net.close_quiet(move fd); return false }
+    defer std.sys.Net.close_quiet(move fd)
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    while !is_whole(std.text.from_utf8_lossy(input.view_of())) { if (std.sys.Net.recv_upto(fd, mut input, 65_536) ?? 0) == 0 { return false } }
+    let text: str = std.text.from_utf8_lossy(input.view_of())
+    let own: str = Shared.with_mutex(seen) { mut s => s.token.clone() }
+    if text.starts_with("GET /health?n=") {
+        if was_proven || text.contains("Authorization") { Shared.with_mutex(seen) { mut s => s.slips += 1 } }
+        let (asked, port): (str, u16) = (text[14..46].clone(), std.sys.Net.local_port(listener) ?? 0)
+        let proof: str = match how {
+            .Stranger(.Nothing) => ""
+            .Stranger(.HangsUp) => return false
+            .Stranger(.OtherQuestion) => outside.server_proof(own, "0".repeat(32), port)
+            .Stranger(.OtherPort) => outside.server_proof(own, asked, port + 1)
+            _ => outside.server_proof(own, asked, port)
+        }
+        let body: str = "{\"ok\":true,\"proof\":\"$proof\"}"
+        answer(fd, "HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+        return !(how is .Stranger(_))
+    }
+    if !was_proven { Shared.with_mutex(seen) { mut s => s.slips += 1 } }
+    let token: str = if text.contains("Bearer ") { text.split("Bearer ")[1].split("\r\n")[0].clone() } else { "" }
+    Shared.with_mutex(seen) { mut s => s.asked.push("${text.split(" ")[1]} $token") }
+    match how {
+        .Says(status, body) => answer(fd, "HTTP/1.1 $status X\r\nContent-Length: ${body.len()}\r\n\r\n$body")
+        .Halves => answer(fd, "HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{\"content\"")
+        .Silent => { let _ = std.sys.Net.recv_upto(fd, mut input, 1) ?? 0 }
+        .Dies | .Stranger(_) => {}
+    }
+    false
+}
+priv fn answer(fd: std.os.Fd, text: str) needs { std.sys.Net } { let _ = (try std.sys.Net.send(fd, std.bytes.of_str(text))).is_ok() }
+priv fn is_whole(text: str) -> bool {
+    let parts: Vec<str> = [part.clone() for part in text.split("\r\n\r\n")]
+    if parts.len() < 2 { return false }
+    let length: Vec<str> = [part.clone() for part in parts[0].split("Content-Length: ")]
+    length.len() < 2 || parts[1].len() >= (std.num.parse_u64(length[1].split("\r\n")[0]) ?? 0)
+}
+
+priv fn env_in(folder: str) -> Env { Env { home: "/Users/nobody", root: folder.clone(), block: "b-1" } }
+
+/// Asks for the list, or calls a tool, as often as there are entries in `whats`, and gives what the agent reads each time.
+priv fn asked(whats: Vec<str>, script: Vec<Plays>, first_token: str, token_file: Option<str>, opens: Option<Vec<str>>, seen: Shared<std.sync.Mutex<Seen>>) -> Vec<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks, outside.Hashes, files.Notes } fails { std.sys.IoError, files.Failed, Trouble } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "bridge")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let folder: files.Folder = files.Folder.open(dir.path())?
+    let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(HERE), 0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port: u16 = std.sys.Net.local_port(listener)?
+    std.sys.Net.set_nonblocking(listener, true)?
+    if !first_token.is_empty() { let _ = wrote(folder, port, first_token) }
+    Shared.with_mutex(seen) { mut s => s.token = first_token.clone() }
+    let own: Option<str> = if token_file is .Some(text) {
+        folder.save("pane", std.bytes.of_str(text))?
+        .Some(std.path.join(dir.path(), "pane"))
+    } else { .None }
+    let finder: Finder = Finder { opens: opens.clone(), ..Finder.new(Env { token_file: own, ..env_in(dir.path()) }, "/usr/bin/true")? }
+    provide { Watched(seen, folder, port) } {
+        let bridge: Bridge = Bridge { app: App { finder, patience: SOON }, context: context(env_in("")) }
+        scope {
+            let server = fork { play(listener, script, seen) }
+            let out: Vec<str> = []
+            for what in whats {
+                let line: str = if what == "list" { "{\"id\":1,\"method\":\"tools/list\"}" } else { "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$what\",\"arguments\":{\"a\":1,\"a\":2}}}" }
+                for answer in bridge.answers(line) { out.push(answer.clone()) }
+            }
+            std.tasks.Task.join_ok(move server)
+            out
+        }
+    }
+}
+
+priv const HI: str = "\"text\":\"Hi\"}],\"isError\":false"
+priv const LIST: str = "\"tools\":[{\"name\":\"clawban_x\"}]"
+priv const FINE: str = "{\"ok\":true}"
+priv const SAID: str = "{\"content\":[{\"type\":\"text\",\"text\":\"Hi\"}],\"isError\":false}"
+priv const TOOLS: str = "{\"tools\":[{\"name\":\"clawban_x\"}]}"
+
+test "the agent gets its answer whatever becomes of the server, and nothing is done twice" {
+    // What is asked, what the server does with each connection, the file's token, the pane's own, whether the app is installed.
+    // Then what the agent reads the last time, all that was sent, and how often the app was opened.
+    let cases: Vec<(str, Vec<str>, Vec<Plays>, str, Option<str>, bool, str, str, u64)> = [
+        ("a call", ["t"], [.Says(200, FINE), .Says(200, SAID)], "a", .None, false, HI, "/health a, /call a", 0)
+        ("known already", ["t", "list"], [.Says(200, FINE), .Says(200, SAID), .Says(200, TOOLS)], "a", .None, false, LIST, "/health a, /call a, /tools a", 0)
+        // The engine started anew, and with it a server that has another token.
+        ("another server", ["t", "t"], [.Says(200, FINE), .Says(200, SAID), .Says(401, "{}"), .Dies, .Says(200, FINE), .Says(200, SAID)], "a", .None, false, HI, "/health a, /call a, /call a, /health a, /health a, /call a", 0)
+        ("asks again", ["list", "list"], [.Says(200, FINE), .Says(200, TOOLS), .Halves, .Says(200, FINE), .Says(200, TOOLS)], "a", .None, false, LIST, "/health a, /tools a, /tools a, /health a, /tools a", 0)
+        ("doesn't do it again", ["t"], [.Says(200, FINE), .Dies], "a", .None, false, "may have been done", "/health a, /call a", 0)
+        ("half an answer", ["t"], [.Says(200, FINE), .Halves], "a", .None, false, "may have been done", "/health a, /call a", 0)
+        ("no answer", ["t"], [.Says(200, FINE), .Silent], "a", .None, false, "$TAKES_LONG\"}],\"isError\":false", "/health a, /call a", 0)
+        ("no answer to a question", ["clawban_ask_board_mate"], [.Says(200, FINE), .Silent], "a", .None, false, "$TAKES_LONG_TO_SAY\"}],\"isError\":false", "/health a, /call a", 0)
+        ("a question that broke off", ["clawban_ask_board_mate"], [.Says(200, FINE), .Dies], "a", .None, false, "may have been done", "/health a, /call a", 0)
+        ("refused", ["t"], [.Says(200, FINE), .Says(400, "{\"error\":\"Bad body\"}")], "a", .None, false, "HTTP 400: Bad body", "/health a, /call a", 0)
+        ("nobody", ["t"], [], "", .None, false, "Clawban isn't running", "", 0)
+        ("opens the app", ["t"], [.Says(200, FINE), .Says(200, SAID)], "", .None, true, HI, "/health new, /call new", 1)
+        ("a pane", ["t"], [.Says(200, FINE), .Says(200, SAID)], "a", .Some("p\n"), false, HI, "/health p, /call p", 0)
+        ("a pane that starts", ["t"], [.Says(503, "{}"), .Says(200, FINE), .Says(503, "{}"), .Says(200, SAID)], "a", .Some("p"), false, HI, "/health p, /health p, /call p, /call p", 0)
+        // One that no board names is told so once it has asked often enough.
+        ("a pane that nobody seats", ["t"], [.Says(503, "{}") for _ in 0..=SOON.tokens], "a", .Some("p"), true, PENDING, std.text.join(["/health p" for _ in 0..=SOON.tokens], ", "), 0)
+        ("a pane's token is no good", ["t"], [.Says(401, "{}")], "a", .Some("p"), true, "refusing fallback", "/health p", 0)
+        // Nobody but the server that wrote the file gets a token, neither the user's nor a pane's.
+        ("a stranger", ["t"], [.Stranger(.Nothing)], "a", .None, false, "Clawban isn't running", "", 0), ("a pane and a stranger", ["t"], [.Stranger(.OtherPort)], "a", .Some("p"), false, "Clawban isn't running", "", 0)
+        ("a stranger, then the app", ["t"], [.Stranger(.OtherQuestion), .Says(200, FINE), .Says(200, SAID)], "a", .None, true, HI, "/health new, /call new", 1)
+        ("a stranger in the server's place", ["t", "t"], [.Says(200, FINE), .Says(200, SAID), .Stranger(.OtherQuestion), .Stranger(.OtherPort), .Stranger(.HangsUp), .Says(200, FINE), .Says(200, SAID)], "a", .Some("p"), false, HI, "/health p, /call p, /health p, /call p", 0)
+        ("a stranger between two requests", ["t"], [.Says(200, FINE), .Stranger(.Nothing)], "a", .None, false, "Nothing was done", "/health a", 0)
+        ("a pane without one", ["t"], [], "a", .Some(" "), true, "Scoped token file is empty", "", 0)
+        ("a pane whose token has a line break in it", ["t"], [], "a", .Some("p\r\nX-Other: q"), true, "Scoped token file holds more than a token", "", 0)
+    ]
+    provide { files.NoNotes, std.sys.Host, std.tasks.PoolTasks, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        for (name, whats, script, token, own, is_installed, want, sent, opened) in cases {
+            let seen: Shared<std.sync.Mutex<Seen>> = Shared.new_mutex<Seen>(Seen {})
+            defer Shared.release_mutex<Seen>(move seen)
+            let out: Vec<str> = asked(whats, script, token, own, if is_installed { .Some(["-g", "/Applications/Made up.app"]) } else { .None }, seen)?
+            std.test.assert_eq("$name: $out", out.len() == whats.len() && out[out.len() - 1].contains(want), true)
+            let (all, times, slips): (str, u64, u64) = Shared.with_mutex(seen) { mut s => (std.text.join(s.asked, ", "), s.opened, s.slips) }
+            std.test.assert_eq("$name: $all", all, sent)
+            std.test.assert_eq("$name: opened, slips", (times, slips), (opened, 0))
+        }
+    } }
+}
+
+test "a call is answered before the agent's program gives up, and one that waits hears what came of it" {
+    // Many give up after 60 seconds. The engine is given 330 for the longest there is, and T3 Code 75 for one act.
+    assert Patience {}.call == 50_000 && LONG == 350_000
+    provide { files.NoNotes, std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        for (who, ms) in [("claude-code", 350_000u64), ("codex-mcp-client", 50_000), ("", 50_000)] {
+            let b: Bridge = Bridge { app: App { finder: Finder { folder: "/tmp/clawban-no-such", name: "mcp.json", token_file: .None }, patience: Patience {} }, context: context(env_in("")) }
+            assert b.answers("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"$who\",\"version\":\"1\"}}}").len() == 1 && b.app.patience.call == ms
+        }
+    } }
+}
+
+test "a server that isn't there got nothing" {
+    provide { std.sys.Host } {
+        let listener: std.os.Fd = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(HERE), 0), std.sys.ListenOptions {})?
+        let port: u16 = std.sys.Net.local_port(listener) ?? 0
+        std.sys.Net.close_quiet(move listener)
+        assert send(port, "a", "/call", .Some("{}"), 500) == .Unheard
+    }
+}
+
+layer Closed: Opens { fn open(args: [str]) -> bool { false } }
+
+test "the protocol: what it is, what it doesn't know, and nothing for a notification" {
+    provide { files.NoNotes, std.sys.Host, Closed, outside.CommonCrypto } { provide { outside.AppleHashes } {
+        let b: Bridge = Bridge { app: App { finder: Finder { folder: "/tmp/clawban-no-such", name: "mcp.json", token_file: .None }, patience: SOON }, context: context(Env { thread: "t", block: "" }) }
+        assert b.context.encode() == "{\"t3ThreadId\":\"t\"}"
+        let hello: str = b.answers("{\"jsonrpc\":\"2.0\",\"id\":\"é\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}")[0].clone()
+        assert hello.starts_with("{\"jsonrpc\":\"2.0\",\"id\":\"é\",\"result\":{\"protocolVersion\":\"2024-11-05\",") && json.object_of(hello).is_some()
+        assert b.answers("{\"id\":0,\"method\":\"initialize\"}")[0].contains("\"protocolVersion\":\"2025-06-18\"")
+        for (line, want) in [
+            ("{\"id\":7,\"method\":\"ping\"}", "\"id\":7,\"result\":{}"), ("{", "\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\""), ("[1]", "-32600"), ("\"x\"", "-32600")
+            ("{\"id\":1,\"method\":\"nope\"}", "\"code\":-32601,\"message\":\"Method not found: nope\""), ("{\"id\":1,\"method\":\"tools/call\",\"params\":{}}", "-32602"), ("{\"id\":1,\"method\":\"tools/list\"}", "-32603")
+            ("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"x\"}}", "\"isError\":true")
+        ] {
+            let out: Vec<str> = b.answers(line)
+            std.test.assert_eq("$line: $out", out.len() == 1 && out[0].contains(want), true)
+        }
+        for line in ["", "  ", "{\"method\":\"notifications/initialized\"}", "{\"id\":null,\"method\":\"ping\"}"] { assert b.answers(line).is_empty() }
+        assert b.answers("[{\"id\":1,\"method\":\"ping\"},{\"method\":\"ping\"},{\"id\":2,\"method\":\"ping\"}]").len() == 2
+    } }
+}
+
+priv fn place_of(env: Env) -> str needs { std.sys.Fs } {
+    let f: Finder = Finder.new(env, "/usr/bin/true") catch { Trouble { why, .. } => return why }
+    assert f.opens.is_none()
+    "${f.folder}/${f.name}"
+}
+
+test "any other bridge keeps away from the installed app's folder" {
+    let own: str = "/Users/nobody/Library/Application Support/Clawban"
+    provide { std.sys.Host } {
+        let base: Env = Env { home: "/Users/nobody" }
+        assert place_of(base) == "$own-BloodDev/mcp.json"
+        for env in [Env { root: own.clone(), ..base.clone() }, Env { config: "$own/mcp.json", ..base.clone() }, Env { root: "/Users/nobody/library/application support/CLAWBAN/x", ..base.clone() }] {
+            assert place_of(env).contains("doesn't talk to the installed Clawban")
+        }
+        assert place_of(Env { root: "/tmp/a", config: "/tmp/b/c.json", ..base.clone() }) == "/tmp/b/c.json"
+        assert place_of(Env {}).starts_with("HOME isn't set") && place_of(Env { root: "../x", ..base }).contains("full paths")
+    }
+}
+
+/// As [[store.bundle_of]] gives it.
+priv fn at(real: str, info: str) -> Option<(str, str)> { .Some((real.clone(), info.clone())) }
+/// An `Info.plist` with this id. It is only text: no test makes a bundle with the installed app's.
+priv fn info_of(id: str) -> str { "<dict><key>CFBundleIdentifier</key><string>$id</string></dict>" }
+
+test "only the installed app's own bridge starts an app, and that one by its full path" {
+    let (own, released): (str, str) = ("/Users/nobody/Library/Application Support/Clawban", info_of(store.INSTALLED))
+    let inside: str = "/Applications/Made up.app/Contents/MacOS/clawban-mcp"
+    assert opening(at(inside, released), own, own) == .Some(["-g", "/Applications/Made up.app"])
+    for info in [info_of("com.example.made-up"), info_of("${store.INSTALLED}.dev"), ""] { std.test.assert_eq(info, opening(at(inside, info), own, own).is_none(), true) }
+    // In no bundle, elsewhere in it, and in one within.
+    for real in [
+        "", "/usr/local/bin/clawban-mcp", "/usr/local/Contents/MacOS/clawban-mcp", "/Applications/Made up.app/Contents/Resources/clawban-mcp", "/Applications/Made up.app/Contents/MacOS/in/clawban-mcp"
+        "/Applications/Made up.app/Contents/MacOS/B.app/Contents/MacOS/clawban-mcp"
+    ] { std.test.assert_eq(real, opening(at(real, released), own, own).is_none(), true) }
+    assert opening(.None, own, own).is_none()
+    // It looks in another folder.
+    for folder in ["/tmp/a", "$own/x"] { std.test.assert_eq(folder, opening(at(inside, released), folder, own).is_none(), true) }
+}
+
+test "a link counts for the bridge that it leads to" {
+    provide { std.sys.Host } {
+        let own: str = "/Users/nobody/Library/Application Support/Clawban"
+        let dir = std.r#test.TempDir.new_in("/tmp", "bridge")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let base: str = std.sys.Fs.resolve(dir.path())?
+        for app in ["A.app", "B.app"] {
+            std.sys.Fs.make_dir_all("$base/$app/Contents/MacOS")?
+            std.sys.write_text("$base/$app/Contents/Info.plist", info_of("com.example.${app[..1]}"))?
+        }
+        std.sys.write_text("$base/A.app/Contents/MacOS/clawban-mcp", "")?
+        // One outside, and one right among another app's programs.
+        for link in ["$base/clawban-mcp", "$base/B.app/Contents/MacOS/clawban-mcp"] {
+            std.sys.Fs.symlink("$base/A.app/Contents/MacOS/clawban-mcp", link)?
+            let .Some((real, info)) = store.bundle_of(link)? else { return assert false }
+            assert info == info_of("com.example.A") && opening(at(real, info), own, own).is_none()
+            assert opening(at(real, info_of(store.INSTALLED)), own, own) == .Some(["-g", "$base/A.app"])
+        }
+        // An app that can't say which one it is: no folder, and nothing is opened.
+        std.sys.Fs.remove("$base/A.app/Contents/Info.plist")?
+        assert (try Finder.new(Env { home: base.clone() }, "$base/clawban-mcp")) is .Err(why) && why.why.contains("can't tell which app it is part of") && !std.sys.Fs.exists("$base/Library")?
+    }
+}
+
+test "the app is opened behind the user's window, and with nothing of the agent's environment" {
+    let command: std.sys.Command = open_with(["-g", "/Applications/Made up.app"])
+    assert command.program == "/usr/bin/open" && command.args == ["-g", "/Applications/Made up.app"] && command.env == .Some([])
+}
+
+test "a pane's token file is an ordinary one, and nothing else is read in its place" {
+    provide { files.NoNotes, std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "bridge")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder: files.Folder = files.Folder.open(dir.path())?
+        assert wrote(folder, 5, "main")
+        folder.save("pane", std.bytes.of_str("own\n"))?
+        folder.save("long", std.bytes.of_str("x".repeat(MOST_TOKEN + 1)))?
+        std.sys.Fs.symlink("${dir.path()}/pane", "${dir.path()}/link")?
+        let heard: Vec<str> = []
+        for name in ["pane", "long", "link", "no/such", ""] {
+            let f: Finder = Finder { folder: dir.path().clone(), name: "mcp.json", token_file: .Some(if name.is_empty() { "" } else { "${dir.path()}/$name" }) }
+            heard.push(try { if f.find()? is .Some(address) { address.shown.clone() } else { "none" } } catch { Trouble { why, .. } => why[..std.num.min<u64>(why.len(), 24)].clone() })
+        }
+        std.test.assert_eq("$heard", heard, ["own", "Scoped token file missin", "Scoped token file missin", "Scoped token file missin", "CLAWBAN_TOKEN_FILE is se"])
+        // What would begin another line in a request, or is no text at all, is refused without a word of it.
+        for (text, is_good) in [("s3cret\r\nX: y", false), ("s3cret\ny", false), ("s3cret\ry", false), ("s3cret\ty", false), ("s3cret\0y", false), ("s3cret\u{7f}y", false), ("s3cret\u{85}y", false), (" s3cret\r\n", true)] {
+            folder.save("pane", std.bytes.of_str(text))?
+            let f: Finder = Finder { folder: dir.path().clone(), name: "mcp.json", token_file: .Some("${dir.path()}/pane") }
+            let got: str = try { if f.find()? is .Some(address) { address.shown.clone() } else { "none" } } catch { Trouble { why, .. } => why.clone() }
+            if is_good { assert got == "s3cret" } else { assert got.starts_with("Scoped token file holds more than a token") && !got.contains("s3cret") }
+        }
+        assert !std.sys.Fs.exists("${dir.path()}/no")?
+    }
+}

@@ -1,0 +1,79 @@
+/// What a mission says to its mate, the captain and the minion while it is planned, in the Rust app's words.
+namespace missions
+
+/// `D1 Ask on conflict; D2 50`.
+fn decisions(m: data.Mission) -> str { std.text.join(m.decisions.map { d => "D${d.value.number} ${d.value.answer}" }, "; ") }
+
+fn planning_started(m: data.Mission) -> str {
+    "[Clawban] The user started planning mission \"${base.noted(m.title)}\" (${base.in_a_line(m.goal)}). Autonomy: ${std.text.lower(m.autonomy.label())}. You are in the Plan phase: don't create cards or start agents for it yet. Ask one decision at a time with `clawban_mission_ask`, and keep what you assume in `clawban_update_mission` agent_defaults. When the decisions are in, submit the plan as stages with `clawban_submit_plan`; the cards are made only when the user approves it."
+}
+
+fn declined(m: data.Mission) -> str {
+    "[Clawban] The user said not now to mission \"${base.noted(m.title)}\". Drop it; don't propose it again unless they ask."
+}
+
+fn answered(m: data.Mission, d: data.Decision) -> str {
+    "[Clawban] Decision D${d.number} on mission \"${base.noted(m.title)}\" (the user's words): ${base.in_a_line(d.question)} -> ${d.answer}"
+}
+
+fn kept_planning(m: data.Mission, note: Option<str>) -> str {
+    let more: str = if filled(note) is .Some(said) { " They said: $said" } else { " Ask them what's missing, one decision at a time." }
+    "[Clawban] The user wants to keep planning mission \"${base.noted(m.title)}\" instead of approving it. It's back in Plan; no cards were made.$more Resubmit with `clawban_submit_plan` when it's ready."
+}
+
+/// The user turned to this mission. Its coordinator puts the one before away and reads this one.
+fn focus(m: data.Mission, before: Option<str>) -> str {
+    let s: str = "[Clawban] The user switched to mission \"${base.noted(m.title)}\" (phase: ${m.phase.label()})."
+    if before is .Some(title) { s.push(" First save where \"${base.noted(title)}\" stands in its notes with `clawban_update_mission`.") }
+    s.push(" Goal: ${base.in_a_line(m.goal)}.")
+    if !m.decisions.is_empty() { s.push(" Decisions so far: ${decisions(m)}.") }
+    if !m.questions.is_empty() { s.push(" ${m.questions.len()} question(s) still wait on the user.") }
+    if filled(m.notes) is .Some(notes) { s.push(" Your notes: $notes") }
+    s
+}
+
+/// What a stage builds on, how big it is and what it writes, as far as the plan says.
+fn facts_of(stages: Vec<json.Kept<data.Stage>>, at: u64) -> Vec<str> {
+    let s: view data.Stage = stages[at].value
+    let out: Vec<str> = []
+    let deps: Vec<str> = named_tags(stages, at)
+    if !deps.is_empty() { out.push("deps: ${std.text.join(deps, ", ")}") }
+    if s.size is .Some(size) { out.push("size: ${std.json.encode<data.StageSize>(size).replace("\"", "")}") }
+    if s.write_scopes is .Some(all) && !all.is_empty() { out.push("scopes: ${noted_all(all, ", ")}") }
+    out
+}
+
+/// The stages as a coordinator and a reviewer read them.
+fn stage_list(m: data.Mission) -> str {
+    let numbers: Vec<u64> = wave_numbers(m.stages)
+    let lines: Vec<str> = []
+    for i in 0..m.stages.len() {
+        let s: view data.Stage = m.stages[i].value
+        let about: Vec<str> = facts_of(m.stages, i)
+        let wave: str = if says_more(m.stages) { "[W${numbers[i]}] " } else { "" }
+        lines.push("$wave${tag(i)} ${base.noted(s.title)}${if about.is_empty() { "" } else { " (${std.text.join(about, "; ")})" }}")
+    }
+    std.text.join(lines, "; ")
+}
+
+/// Asks the minion, who didn't write the plan, to read it through all five lenses.
+fn vet_request(m: data.Mission) -> str {
+    let revision: u32 = m.plan_revision ?? 1
+    let s: str = "[Clawban] Vet the plan for mission \"${base.noted(m.title)}\" (plan_revision $revision) before the user approves it. You didn't write it, so read it cold, as a reviewer looking for what would make the build go wrong. Goal: ${base.in_a_line(m.goal)}."
+    if filled(m.plan) is .Some(plan) { s.push(" Plan: $plan") }
+    if !m.decisions.is_empty() { s.push(" The user's decisions (binding): ${decisions(m)}.") }
+    if !m.agent_defaults.is_empty() { s.push(" Assumed, not decided: ${noted_all(m.agent_defaults, "; ")}.") }
+    s.push(" Stages (one card and one PR each): ${stage_list(m)}.")
+    s.push(" Read every stage's brief, deps, write_scopes, scoping, acceptance criteria, and `plan_revision` by calling `clawban_review_plan` with only `mission`. Vet all 5 lenses (you may fan out to parallel read-only subagents, one per lens, then synthesize): `product` (goal fit, scope, acceptance criteria), `architecture` (stage DAG order, dependencies, write_scopes, failure modes), `design` (UX clarity, empty/error/loading states, hierarchy), `devex` (testability, debuggability, verification commands, maintainability), and `security` (auth, trust boundaries, input/prose fencing, secrets, abuse cases).")
+    s.push(" Then call `clawban_review_plan` once with `plan_revision: $revision`, overall `verdict` (`pass`, `needs_work`, or `blocked`), a one-line `summary`, `lenses` (all 5 unique lenses, each `{lens, verdict, summary, findings}`), and `disagreements` (any tradeoffs or conflicts between lenses, e.g. \"Security vs DevEx: ...\"). The effective verdict takes the max severity across overall `verdict` and every lens (`blocked > needs_work > pass`). `blocked` is for a plan that would build the wrong thing or break something; don't edit the plan yourself.")
+    s
+}
+
+/// The answer to handing in a plan.
+fn submitted(m: data.Mission, has_minion: bool) -> str {
+    let count: u64 = m.stages.len()
+    let across: str = if runs_side_by_side(m.stages) { " across ${waves(m.stages).len()} wave${plural(waves(m.stages).len())}" } else { "" }
+    let who: str = if has_minion { "The minion is vetting it; you'll get a [Clawban] message with its verdict." }
+        else { "This board has no minion, so vet it yourself: reread it cold as a reviewer and call clawban_review_plan." }
+    "Submitted the plan for \"${base.noted(m.title)}\" ($count stage${plural(count)}$across). The user sees an approve card; no cards exist until they approve. $who"
+}

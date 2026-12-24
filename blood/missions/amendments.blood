@@ -1,0 +1,162 @@
+/// Changes to an approved plan: a coordinator only proposes one, and the user approves or rejects it. Also escapes: what the
+/// build turned up that planning had missed.
+namespace missions
+
+const AMENDMENTS_MOST: u64 = 30
+/// Criteria that one amendment replaces.
+const SUPERSEDED_MOST: u64 = 20
+const ESCAPES_MOST: u64 = 50
+/// Characters in a brief that an amendment puts in place.
+const BRIEF_MOST: u64 = 16_000
+
+/// Whether a card may leave its mission: a stage's stays once the plan is approved, until the user approves an amendment
+/// to that stage.
+fn check_leave(m: data.Mission, card: base.Id<base.of.Card>) fails { data.Refused } {
+    let .Some(i) = m.stages.find_index({ s => s.value.card_id == .Some(card) }) else { return }
+    let is_amended: bool = m.amendments.any { a => is_approved(a.value) && a.value.affected_stages.any({ t => same(t, tag(i)) }) }
+    if m.original_plan_digest.is_none() || is_amended || !m.phase.is_open() { return }
+    fail no("Cannot detach frozen stage card ${tag(i)} without a human-approved plan amendment. Propose a `pending_amendment` covering ${tag(i)} and wait for the user to approve it in the Clawban UI.", m.title)
+}
+
+/// Adds an amendment for the user to decide on.
+fn amend(mut m: data.Mission, given: data.AmendmentDraft, now: base.Moment) -> data.Amendment fails { data.Refused } {
+    if m.original_plan_digest.is_none() { fail no("This mission is not frozen yet; edit the plan directly during Plan instead of filing an amendment.", m.title) }
+    if m.phase != .Build { fail no("This mission is in ${m.phase.label()}; plan amendments can only be proposed during Build.", m.title) }
+    if m.amendments.len() >= AMENDMENTS_MOST { fail no("This mission already has $AMENDMENTS_MOST amendments (the maximum allowed).", m.title) }
+    let .Some(reason) = filled(.Some(given.reason.clone())) else { fail no("`pending_amendment` requires a non-empty `reason`.", "") }
+    let .Some(summary) = filled(.Some(given.summary.clone())) else { fail no("`pending_amendment` requires a non-empty `summary`.", "") }
+    let count: u64 = given.affected_stages.len()
+    if count == 0 { fail no("`pending_amendment` requires a non-empty `affected_stages` array (e.g. [\"S2\"]).", "") }
+    if count > STAGES_MOST { fail no("At most $STAGES_MOST `affected_stages` entries per amendment (got $count).", "") }
+    let affected_stages: Vec<str> = []
+    for name in given.affected_stages {
+        let at: str = stage_tag(name, .Some(m.stages.len()))?
+        if !affected_stages.contains(at) { affected_stages.push(at) }
+    }
+    let seq: u32 = 1
+    for a in m.amendments { seq = std.num.max(seq, a.value.seq + 1) }
+    let made: data.Amendment = data.Amendment {
+        affected_stages, proposed_at: now, reason: first(reason, 1000), seq, summary: first(summary, 500)
+        supersedes: checked_supersedes(m, given.supersedes)?, updated_briefs: checked_updates(given.updated_briefs, m.stages.len())?
+    }
+    m.amendments.push(json.keep(made.clone()))
+    m.updated_at = now
+    made
+}
+
+/// The waiting amendment that has something to do with a criterion, as the one replaced or as the one put in its place.
+priv fn waits_on(m: data.Mission, id: str, as_new: bool) -> Option<u32> {
+    for a in m.amendments {
+        if a.value.status == .Pending && a.value.supersedes.any({ s => same(if as_new { s.value.replacement_id } else { s.value.id }, id) }) { return .Some(a.value.seq) }
+    }
+    .None
+}
+
+priv fn checked_supersedes(m: data.Mission, given: Vec<data.Supersession>) -> Vec<json.Kept<data.Supersession>> fails { data.Refused } {
+    if given.len() > SUPERSEDED_MOST { fail no("At most $SUPERSEDED_MOST `supersedes_ac` entries per amendment (got ${given.len()}).", "") }
+    let out: Vec<json.Kept<data.Supersession>> = []
+    for one in given {
+        let old: str = trimmed(one.id)
+        let .Some(at) = m.acceptance.find_index({ c => same(c.value.id, old) }) else { fail no("`supersedes_ac` references an unknown AC.", old) }
+        let id: str = m.acceptance[at].value.id.clone()
+        if m.acceptance[at].value.status == .Superseded { fail no("That AC is already superseded.", "$id → ${m.acceptance[at].value.superseded_by ?? "another AC"}") }
+        if waits_on(m, id, false) is .Some(seq) { fail no("That AC is already targeted by pending Amendment #$seq. Resolve it first before proposing another supersession.", id) }
+        if out.any({ o => o.value.id == id }) { fail no("An AC is listed more than once in `supersedes_ac`.", id) }
+        let new: str = trimmed(one.replacement_id)
+        if !is_criterion_id(new) { fail no("Invalid `replacement_id` (expected `AC-*`).", new) }
+        if m.acceptance.any({ c => same(c.value.id, new) }) || out.any({ o => same(o.value.replacement_id, new) }) { fail no("`replacement_id` collides with an existing AC id.", new) }
+        if waits_on(m, new, true) is .Some(seq) { fail no("`replacement_id` collides with pending Amendment #$seq.", new) }
+        let text: str = first(trimmed(one.replacement_text), CRITERION_MOST)
+        if text.is_empty() { fail no("A `supersedes_ac` entry needs non-empty `replacement_text`.", id) }
+        let at_stage: str = stage_tag(one.stage_tag, .Some(m.stages.len()))?
+        let signal: str = first(trimmed(one.proof_signal), CRITERION_MOST)
+        if signal.is_empty() { fail no("A `supersedes_ac` entry needs non-empty `proof_signal`.", id) }
+        out.push(json.keep(data.Supersession { id, proof_signal: signal, replacement_id: new, replacement_text: text, stage_tag: at_stage }))
+    }
+    out
+}
+
+priv fn checked_updates(given: Vec<data.StageBrief>, stages: u64) -> Vec<json.Kept<data.StageBrief>> fails { data.Refused } {
+    if given.len() > STAGES_MOST { fail no("At most $STAGES_MOST `updated_briefs` entries per amendment (got ${given.len()}).", "") }
+    let out: Vec<json.Kept<data.StageBrief>> = []
+    for one in given {
+        let at: str = stage_tag(one.stage_tag, .Some(stages))?
+        if out.any({ o => o.value.stage_tag == at }) { fail no("Duplicate `updated_briefs` entry for stage $at.", "") }
+        let brief: str = trimmed(one.brief)
+        let count: u64 = std.text.char_count(brief)
+        if count == 0 { fail no("`updated_briefs` entry for $at needs non-empty `brief`.", "") }
+        if count > BRIEF_MOST { fail no("`updated_briefs` brief for $at exceeds $BRIEF_MOST characters (got $count).", "") }
+        out.push(json.keep(data.StageBrief { brief, stage_tag: at }))
+    }
+    out
+}
+
+/// The user's answer to a waiting amendment. Returns its place and the stages that get a new brief by it: on the card of any other the user
+/// may have written since. All approved ones apply
+/// again in the order of their numbers, so that approving #1 after #2 ends the same as #1 before #2.
+fn resolve(mut m: data.Mission, seq: u32, approved: bool, now: base.Moment) -> (u64, Vec<u64>) needs { outside.Hashes } fails { data.Refused } {
+    let found: Option<u64> = if m.phase.is_open() { m.amendments.find_index { a => a.value.seq == seq && a.value.status == .Pending } } else { .None }
+    let .Some(at) = found else { fail no("That amendment isn't waiting any more.", m.title) }
+    m.updated_at = now
+    if !approved { m.amendments[at].value.status = .Rejected; return (at, []) }
+    m.amendments[at].value.status = .Approved
+    m.amendments[at].value.approved_at = .Some(now)
+    let applied: Vec<data.Amendment> = approved_ones(m)
+    replace_criteria(mut m, applied)
+    let changed: Vec<u64> = []
+    for i in 0..m.stages.len() {
+        let brief: Option<str> = .None
+        for a in applied { for b in a.updated_briefs { if same(b.value.stage_tag, tag(i)) { brief = .Some(b.value.brief.clone()) } } }
+        let .Some(text) = brief else { continue }
+        if m.stages[i].value.brief != text || m.amendments[at].value.updated_briefs.any({ b => same(b.value.stage_tag, tag(i)) && b.value.brief == text }) { changed.push(i) }
+        m.stages[i].value.brief = text
+    }
+    m.effective_plan_digest = .Some(digest(m, true))
+    (at, changed)
+}
+
+priv fn replace_criteria(mut m: data.Mission, applied: Vec<data.Amendment>) {
+    // Replacements that are there keep their evidence and what else the file says of them, and take their place in order again.
+    let all: Vec<data.Supersession> = []
+    for a in applied { for s in a.supersedes { all.push(s.value.clone()) } }
+    let known: Vec<json.Kept<data.Acceptance>> = m.acceptance.clone()
+    let items: Vec<json.Kept<data.Acceptance>> = known.filter { c => !all.any({ s => same(c.value.id, s.replacement_id) }) }
+    for s in all {
+        if items.find_index({ c => same(c.value.id, s.id) }) is .Some(i) {
+            items[i].value.status = .Superseded
+            items[i].value.superseded_by = .Some(s.replacement_id.clone())
+        }
+        if items.any({ c => same(c.value.id, s.replacement_id) }) { continue }
+        if known.find_index({ c => same(c.value.id, s.replacement_id) }) is .Some(i) { items.push(known[i].clone()); continue }
+        items.push(json.keep(data.Acceptance {
+            id: s.replacement_id.clone(), proof_signal: s.proof_signal.clone(), stage_tag: std.text.upper(s.stage_tag), text: s.replacement_text.clone()
+        }))
+    }
+    m.acceptance = items
+}
+
+/// Adds what the build turned up: all of it, or nothing when one entry doesn't hold up.
+fn escaped(mut m: data.Mission, given: Vec<data.EscapeDraft>, now: data.Now) fails { data.Refused } {
+    let there: u64 = m.escapes.len()
+    if there + given.len() > ESCAPES_MOST { fail no("At most $ESCAPES_MOST escapes per mission (currently $there, attempted to add ${given.len()}).", "") }
+    for i in 0..given.len() {
+        let at: str = stage_tag(given[i].stage_tag, if m.stages.is_empty() { .None } else { .Some(m.stages.len()) })?
+        let description: str = first(trimmed(given[i].description), 800)
+        if description.is_empty() { fail no("Each escape requires a non-empty `description`.", "") }
+        m.escapes.push(json.keep(data.Escape {
+            description, id: base.Id<base.of.Escape> { uuid: new_id(now, i)? }, kind: given[i].kind, recorded_at: now.seen.at, stage_tag: at
+        }))
+    }
+    m.updated_at = now.seen.at
+}
+
+/// The user decided on an amendment.
+fn resolved(m: data.Mission, a: data.Amendment) -> str {
+    let about: str = "Amendment #${a.seq} on mission \"${base.noted(m.title)}\" (stages: ${noted_all(a.affected_stages, ", ")}): ${base.noted(a.summary, SAID_MOST)}."
+    if a.status != .Approved { return "[Clawban] The user rejected $about Keep the frozen plan as-is or propose a revised amendment if needed." }
+    let s: str = "[Clawban] The user approved $about"
+    if m.effective_plan_digest is .Some(now) { s.push(" Effective plan digest is now ${short_digest(now)}.") }
+    if !a.supersedes.is_empty() { s.push(" Superseded ACs: ${std.text.join(a.supersedes.map { r => "${base.noted(r.value.id, 40)} → ${base.noted(r.value.replacement_id, 40)}" }, ", ")}.") }
+    if !a.updated_briefs.is_empty() { s.push(" Updated frozen stage brief(s) and card notes for: ${std.text.join(a.updated_briefs.map { b => b.value.stage_tag.clone() }, ", ")}.") }
+    s
+}

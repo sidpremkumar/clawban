@@ -1,0 +1,26 @@
+# The harness itself: its mouse and key commands reach a window that is behind others and not active. "right" isn't here:
+# Blood shows an app no right clicks until shell has the code for them.
+launch
+win Probe
+expect presses 0, chords 0
+click 50 52
+expect presses 1, chords 0
+press Press me
+expect presses 2, chords 0
+click 200 88
+type héllo 日本
+expect typed héllo 日本
+key 40 cmd
+expect presses 2, chords 1
+click 120 300 2
+move 120 300
+down 120 300
+drag 220 350 300
+up
+expect pointer up at 200.0
+expect after a move: true
+wheel 200 300 -10 5
+expect wheel 50
+# No event comes between these two: a window that keeps an old picture until the next one fails here.
+see wheel 50
+shot probe-after

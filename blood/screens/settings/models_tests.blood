@@ -1,0 +1,96 @@
+/// The models of the page T3 Code & Models, with a made-up list.
+namespace screens.settings
+
+priv fn listed() -> Vec<data.Named> { [data.Named { id: "one/large", name: "Large", more: "One" }, data.Named { id: "two/small", name: "Small", more: "Two" }] }
+
+priv fn shown(settings: data.Settings) -> Rig {
+    let r = rig(1200.0)
+    r.go("t3")
+    r.a.s.show_models(listed())
+    r.news(settings.clone())
+    let _ = r.outs()
+    r
+}
+
+test "a model is picked for all threads and for each kind of them" {
+    let r = rig()
+    assert r.a.s.reads().is_empty()
+    r = shown(data.Settings {})
+    assert r.a.s.reads() == [data.Read.Sources(.Models(.T3))]
+    r.press("Default model")
+    r.press("Large")
+    assert r.outs() == "t3.model=\"large\" " && r.a.s.models_menu("default").now == "one/large"
+    r.a.s.answered(MODEL, "")
+    assert r.outs() == "t3.provider=\"one\" "
+    r.a.s.answered(PROVIDER, "")
+    assert r.outs() == "" && r.a.s.models_menu("default").now == "one/large"
+    // The same again is no change.
+    r.press("Default model")
+    r.press("Large")
+    assert r.outs() == ""
+    r.press("Captain model")
+    r.press("Small")
+    assert r.outs() == "t3.models={\"captain\":{\"model\":\"small\",\"provider\":\"two\"}} "
+    r.press("Default model")
+    r.press("Automatic")
+    assert r.outs() == "t3.provider=null t3.model=null " && r.a.s.model_for("default") is .None && r.a.s.model_for("captain") is .Some(_)
+}
+
+const WAY: str = "t3.provider=null t3.model=\"small\" t3.provider=\"two\" "
+
+/// The default model as the page has it.
+priv fn whole(r: Rig) -> str { if r.a.s.model_for("default") is .Some(m) { "${m.provider}/${m.model}" } else { "" } }
+
+test "a default model that is only half saved is none" {
+    let all = data.Settings {}
+    all.t3.value.provider = .Some("one")
+    all.t3.value.model = .Some("large")
+    // Refused at each step in turn. At any time it is the old one, the new one or none, never one's provider with the other's model.
+    for (step, stays) in [(0u64, "one/large"), (1, ""), (2, "")] {
+        let r = shown(all)
+        r.a.s.pick_model("default", "two/small")
+        let went = ""
+        for at in 0u64..3 {
+            went.push(r.outs())
+            r.a.s.answered(if at == 1 { MODEL } else { PROVIDER }, if at == step { "No." } else { "" })
+            let now = whole(r)
+            assert now == "" || now == "one/large" || now == "two/small"
+            if at == step { break }
+        }
+        assert WAY.starts_with(went) && r.outs() == ""
+        assert whole(r) == stays
+    }
+}
+
+test "without T3 Code's list the page says so and keeps what is chosen" {
+    let all = data.Settings {}
+    all.t3.value.models.value.minion = .Some(json.keep(data.T3Model { model: "gone", provider: "one" }))
+    let r = shown(all)
+    // One that T3 doesn't list any more stays, too.
+    assert r.a.s.models_menu("minion").now == "one/gone" && r.a.s.models_menu("agent").now == ""
+    r.a.s.models = Models {}
+    r.a.s.no_models("Clawban couldn't read T3 Code's models.")
+    r.settle()
+    assert r.says().contains("couldn't read T3 Code's models. What is chosen here stays.") && r.says().contains("gone") && r.outs() == ""
+    r.a.s.show_models(listed())
+    r.settle()
+    assert !r.says().contains("couldn't read")
+}
+
+test "a missing list of models is said, but not to who has Rex alone" {
+    let all = data.Settings {}
+    let r = shown(all)
+    r.a.s.show_models([])
+    r.settle()
+    assert r.says().contains("T3 Code has no models.")
+    all.rex.value.enabled = true
+    // Before the first look nobody knows whether T3 Code is there, and afterwards it "needs setup" on every Mac without a token.
+    for (is_known, has_t3, state) in [(false, false, data.ServiceState.Unchecked), (true, false, .NeedsSetup), (true, true, .NeedsSetup)] {
+        let page = data.SettingsPage { settings: all.clone(), services: [data.ServiceRow { service: .T3, state }] }
+        if is_known { page.ready.insert(data.T3_APP.clone(), has_t3) }
+        r.revision += 1
+        r.a.s.show(page, r.revision)
+        r.settle()
+        assert r.says().contains("T3 Code has no models.") == (!is_known || has_t3)
+    }
+}

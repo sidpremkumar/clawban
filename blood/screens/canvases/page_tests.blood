@@ -1,0 +1,56 @@
+/// The page of the canvas on show, as the app and the window see it. What a page does in WebKit is in shell/page_tests.blood.
+namespace screens.canvases
+
+priv fn a_page(id: str, version: u32) -> screens.page.Got {
+    .Page(screens.page.Source.of(data.CanvasPage { canvas: data.Canvas { id: cv(id), title: "Status", updated_at: NOW, version }, html: "<p>$id $version</p>" }))
+}
+
+test "the canvas on show has its page, which loads again for another version or other colours alone" {
+    let r = rig()
+    assert r.a.s.wants() == .Some(cv("status")) && r.a.s.page.web() == [] && r.reads("Loading canvas…")
+    // Late, and not on show any more.
+    r.a.s.came(cv("plan"), a_page("plan", 1))
+    assert r.a.s.page.web() == []
+    r.a.s.came(cv("status"), a_page("status", 2))
+    r.settle()
+    let first = r.a.s.page.web()
+    assert first.len() == 1 && first[0].slot == 7 && r.reads("group, Canvas: Status\n") && !r.reads("Loading canvas")
+    assert r.a.s.page.web_html(7).contains("<p>status 2</p>") && r.a.s.page.web_html(8) == ""
+    assert r.a.s.page.heard(7, .Loaded { height: 10.0 }) && r.outs() == "tell 7 __clawbanBoard\n"
+    r.a.s.came(cv("status"), a_page("status", 2))
+    r.news()
+    r.a.s.page.dress(kit.Palette.plain(.Dark), 1.5)
+    assert r.a.s.page.web()[0].version == first[0].version && r.a.s.page.web()[0].zoom == 1.5
+    r.a.s.came(cv("status"), a_page("status", 3))
+    let next = r.a.s.page.web()[0].version
+    assert next != first[0].version && r.a.s.page.web_html(7).contains("status 3")
+    r.a.s.page.dress(kit.Palette.plain(.Light), 1.5)
+    assert r.a.s.page.web()[0].version != next && r.a.s.page.web_html(7).contains("color-scheme:light")
+    // Another canvas on show, and none at all.
+    r.press("Trail plan")
+    assert r.a.s.page.web() == [] && r.a.s.wants() == .Some(cv("plan"))
+    r.a.s.came(cv("plan"), a_page("plan", 3))
+    assert r.a.s.page.web_html(7).contains("plan 3")
+    r.page.canvases.clear()
+    r.news()
+    assert r.a.s.page.web() == [] && r.a.s.wants() is .None
+}
+
+test "a page that can't be shown says why, and Tab reaches Try Again" {
+    let r = rig()
+    r.a.s.came(cv("status"), .Failed { why: "The file is gone" })
+    r.settle()
+    assert r.reads("Couldn't load this canvas") && r.reads("The file is gone")
+    for _ in 0..60 { if !r.w.a11y.speak(r.w.focused()).starts_with("Try Again") { r.input(.Key { key: .Tab }) } }
+    assert r.w.a11y.speak(r.w.focused()).starts_with("Try Again")
+    r.input(.Key { key: .Enter })
+    assert r.outs() == "again status\n" && r.reads("Loading canvas…")
+    // The engine has it, but WebKit stopped.
+    r.a.s.came(cv("status"), a_page("status", 2))
+    let first = r.a.s.page.web()[0].version
+    assert r.a.s.page.heard(7, .Failed { why: "It stopped" }) && r.a.s.page.web() == []
+    r.settle()
+    assert r.reads("It stopped")
+    r.press("Try Again")
+    assert r.outs() == "" && r.a.s.page.web()[0].version != first
+}

@@ -1,0 +1,79 @@
+namespace t3
+
+priv fn at(seconds: i64) -> Option<base.Moment> { .Some(base.Moment { ms: seconds * 1000 }) }
+
+test "a thread's status is that of the run that counts" {
+    let cancelled = Run { ordinal: 2, status: .Cancelled, started: false, completed_at: at(100) }
+    let same = Run { ordinal: 2, status: .Completed, completed_at: at(200) }
+    for (why, runs, status) in [
+        ("no run", Vec.new<Run>(), data.AgentStatus.Idle),
+        ("the latest wins", [Run { ordinal: 1, status: .Completed }, Run { ordinal: 2, status: .Interrupted }], .Interrupted),
+        ("also when it went better", [Run { ordinal: 1, status: .Failed }, Run { ordinal: 2, status: .Completed }], .Completed),
+        ("one that goes beats a later queued one", [Run { ordinal: 1, status: .Running }, Run { ordinal: 2, status: .Queued }], .Running),
+        ("so does one that waits", [Run { ordinal: 1, status: .Waiting }, Run { ordinal: 2, status: .Queued }], .Waiting),
+        ("a held one is skipped", [Run { ordinal: 1, status: .Completed }, Run { ordinal: 2, status: .Queued, held: true }], .Completed),
+        ("another queued one isn't", [Run { ordinal: 1, status: .Completed }, Run { ordinal: 2, status: .Queued }], .Queued),
+        ("silent compaction", [Run { ordinal: 1, status: .Completed }, Run { ordinal: 2, status: .Running, silent: true }], .Completed),
+        ("cancelled before it started, outlived", [Run { ordinal: 1, status: .Completed, completed_at: at(200) }, cancelled], .Completed),
+        ("and outlived by one without an end", [Run { ordinal: 1, status: .Failed }, cancelled], .Failed),
+        ("not outlived", [Run { ordinal: 1, status: .Completed, completed_at: at(50) }, cancelled], .Cancelled),
+        ("the same ordinal isn't earlier", [same, cancelled], .Cancelled),
+        ("a status nobody knows", [Run { ordinal: 1, status: status_of("exploded") }], .Unknown),
+    ] { std.test.assert_eq(why, run_status(runs) == status, true) }
+    assert status_of("idle") == .Unknown && status_of("missing") == .Unknown && status_of("rolled_back") == .RolledBack
+}
+
+test "a thread has what the database says of it" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = Db.at(made(home.path(), sample(true)?)?)
+        let maps = agent(mut db, "thread-maps")?
+        assert maps.status == .Waiting && maps.pending_request_count == 1 && maps.settled == .Some(false) && maps.runtime == .Some(.T3)
+        assert maps.thread_id == thread("thread-maps") && maps.thread_title == .Some("[🦞 Trailhead] Add offline maps")
+        assert maps.branch == .Some("sample/offline-maps") && maps.worktree_path == .Some("/Users/sample/code/trailhead-offline-maps")
+        assert maps.updated_at == base.Moment.parse("2026-12-07T17:02:00Z")
+        // In the order asked, `Gone` for one that isn't there or was deleted.
+        let found = look(mut db, ["nope", "thread-sharing", "thread-deleted"])?
+        assert found[0] == .Gone && found[1] is .Seen(_) && found[2] == .Gone
+        // Without the pull request that was dismissed.
+        let url = "https://github.com/example/trailhead/pull/42"
+        let open = data.PullRequest { number: 42, repository: .Some("example/trailhead"), state: .Some(.Open), url }
+        let sharing = agent(mut db, "thread-sharing")?
+        assert sharing.pull_requests == [json.keep(open)] && sharing.pending_request_count == 0
+        assert agent(mut db, "thread-captain-cookbook")?.settled == .Some(true)
+        assert title(mut db, "thread-captain-cookbook")? == .Some("[⚓ captain]: Cookbook")
+        assert look(mut db, [])?.is_empty()
+        db.close()
+    }
+}
+
+test "odd JSON and a status nobody knows cost no more than themselves" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = Db.at(made(home.path(), "${sample(false)?}INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES
+            ('odd', '{\"title\":7,\"branch\":\"b\",\"pullRequests\":[1,{\"number\":\"x\"},{\"number\":3,\"url\":\"u\"}]}'), ('broken', '{');
+            INSERT INTO orchestration_v2_projection_runs VALUES ('r', 'odd', 1, 'exploded', NULL, '{}')")?)
+        let odd = agent(mut db, "odd")?
+        assert odd.status == .Unknown && odd.thread_title.is_none() && odd.branch == .Some("b") && odd.pull_requests.len() == 1
+        assert look(mut db, ["broken", "odd"])? == [.Unread(failed(.Unreadable, "T3's record of this thread can't be read.")), .Seen(odd)]
+        db.close()
+    }
+}
+
+test "compacting an idle thread is silent unless it failed" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = Db.at(made(home.path(), "${sample(false)?}INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{}');
+            INSERT INTO orchestration_v2_projection_runs VALUES ('r1', 't', 1, 'completed', NULL, '{\"startedAt\":\"2026-12-07T10:00:00.000Z\"}'),
+                ('r2', 't', 2, 'running', NULL, '{\"userMessageId\":\"m\"}');
+            INSERT INTO orchestration_v2_projection_messages VALUES ('m', '{\"idleCompaction\":{}}')")?)
+        assert agent(mut db, "t")?.status == .Completed
+        write_once(home.join("s.db")?, "INSERT INTO orchestration_v2_projection_turn_items VALUES
+            ('i', 't', 'r2', 1, 'compaction', 'failed', '2026-12-07T10:00:00.000Z', '{}')")?
+        assert agent(mut db, "t")?.status == .Running
+        db.close()
+    }
+}

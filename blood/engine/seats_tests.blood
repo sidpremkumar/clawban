@@ -1,0 +1,265 @@
+namespace engine
+
+fn titling(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: titled(SECOND, "Weed $change") } }
+fn seating(seat: data.Seat) -> data.Command {
+    .Crew(.Start { board: HOME, seat, how: data.Start {} })
+}
+fn plan(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Mission(.Plan { mission: MISSION, autonomy: .RunToEnd }) } }
+fn open_tab(change: str) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: .Mission(.ShowLive { board: HOME, mission: .Some(MISSION) }) } }
+fn press(change: str, seat: data.Seat) -> data.Ask { data.Ask { change: change.clone(), by: .User, command: seating(seat) } }
+
+test "two starts for one seat close together give one agent, and a failed one is made again after five minutes and not before" {
+    provide { files.Fake, Boards(.PassesOn), Missions(.SeatsAMate), Syncs, Plain, OnThisMac } {
+        let mate: data.Seat = .MissionMate(MISSION)
+        // In one batch, or one after the other.
+        let o: Owner = opened("one")?
+        o.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, title: "Grow" })])
+        assert o.act_all([plan("a"), open_tab("b")], AT).after.len() == 1 && o.act_all([open_tab("c")], later(3_600)).after.is_empty()
+        o.start_ended(HOME, mate, .Some("It is down."), AT)
+        assert o.act_all([open_tab("d")], later(299)).after.is_empty()
+        assert o.act_all([open_tab("e")], later(300)).after.len() == 1 && o.act_all([open_tab("f")], later(301)).after.is_empty()
+        // Once it went well the rules see the mate. When it is gone again, a new one starts at once.
+        o.start_ended(HOME, mate, .None, later(302))
+        assert o.act_all([open_tab("g")], later(303)).after.len() == 1
+    }
+}
+
+test "whoever asks for a start itself gets it at once after a failure, but no second one beside the first" {
+    provide { files.Fake, Boards(.PassesOn), Missions(.SeatsAMate), Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        let both: Vec<Errand> = o.act_all([press("a", .Captain), press("b", .Captain), press("c", .Minion)], AT).after
+        assert both.map({ e => e.command.clone() }) == [seating(.Minion), seating(.Captain)] && o.seats(HOME) == [data.SeatRow { seat: .Captain, starting: true }, data.SeatRow { seat: .Minion, starting: true }]
+        o.start_ended(HOME, .Captain, .Some("It is down."), AT)
+        // The minion's is still under way, and a handoff would start one, too.
+        let replace: data.Ask = data.Ask { change: "d", by: .User, command: .Crew(.Replace { board: HOME, seat: .Minion }) }
+        assert o.seats(HOME).len() == 1 && o.read(.Health)? is .Health(all) && all.len() == 1 && all[0].text == "No new captain of Garden: It is down."
+        let Done { answers, after } = o.act_all([press("e", .Captain), press("f", .Minion), replace], later(1))
+        assert after.len() == 1 && after[0].command == seating(.Captain) && o.read(.Health)? is .Health(none) && none.is_empty()
+        let notes: Vec<Vec<str>> = answers.map({ a => if a is .Ok(said) { said.notes.clone() } else { ["refused"] } })
+        assert notes == [[], ["The minion of Garden is being started already."], ["The minion of Garden is being started already."]]
+    }
+}
+
+test "a start that wasn't saved with its change isn't under way" {
+    provide { files.Fake, Boards(.PassesOn), Missions(.SeatsAMate), Syncs, Plain, OnThisMac } {
+        let o: Owner = opened("one")?
+        std.sys.Fs.remove_tree(FOLDER)?
+        let cancel: data.Ask = data.Ask { change: "a", by: .User, command: .Mission(.Cancel { mission: MISSION, delete_unstarted: false }) }
+        let lost: Done = o.act_all([cancel], AT)
+        assert lost.answers[0].is_err() && lost.after.is_empty()
+        // Nor one that a rule alone wants: that it is under way couldn't be noted, and that is said.
+        o.trouble = .None
+        let unsaid: Done = o.act_all([data.Ask { change: "", by: .Clawban, ..open_tab("") }], AT)
+        assert unsaid.answers[0].is_err() && unsaid.after.is_empty() && o.trouble.is_some()
+        std.sys.Fs.make_dir_all(FOLDER)?
+        assert o.act_all([open_tab("b")], later(1)).after.len() == 1
+    }
+}
+
+const HANDOFF: str = "Session: captain\n## Goal\nGrow.\n## Current state\nDug.\n## Open items\nNone.\n## Next action\nWater.\n## Blockers\nNone."
+
+/// A board of T3 Code with a captain, and what its start is.
+fn chair_of(mut o: Owner, command: data.Command, is_asked: bool) -> Chair needs { Rules, Saves } fails { data.Refused } {
+    let .Some((board, seat)) = seat_for(command) else { return .NotNeeded }
+    o.starts = [Begun { board, seat, is_asked }]
+    o.chair(command, AT)?
+}
+fn in_t3(mut o: Owner) { o.boards.value.boards[0].value.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p" }, project_title: "garden", workspace_root: "/work/garden" })) }
+
+test "a start is dropped when somebody sits there by then, unless it is to replace them, and a rule's own one when the mission is over" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        in_t3(mut o)
+        for seat in [data.Seat.Captain, .MissionMate(MISSION)] { assert chair_of(mut o, seating(seat), false)? is .NotNeeded }
+        // Nor does the user throw anybody out who doesn't say so.
+        assert chair_of(mut o, seating(.Captain), true)? is .Asked(why) && why.contains("by now")
+        let instead: data.Command = .Crew(.Start { board: HOME, seat: .Captain, how: data.Start { replace: true } })
+        assert chair_of(mut o, instead, true)? is .Free { launch, was: .Some(old), handoff: .None, has_minion: false } && old.thread_id.text == "captain"
+            && launch.prompt == data.BoardRules.prompt(o.boards.value, o.settings.value, o.seen, HOME, .Captain) && !launch.prompt.is_empty()
+        assert chair_of(mut o, seating(.Minion), false)? is .Free { was: .None, .. }
+        // Its mate has left: the rule's own words count, and without any those for one that carries on.
+        o.boards.value.missions.with_value_mut(0) { mut all => all[0].value.mate = .None }
+        let told: data.Command = .Crew(.Start { board: HOME, seat: .MissionMate(MISSION), how: data.Start { prompt: .Some("Plan.") } })
+        assert chair_of(mut o, told, false)? is .Free { launch, .. } && launch.prompt == "Plan."
+        assert chair_of(mut o, seating(.MissionMate(MISSION)), false)? is .Free { launch: usual, .. } && usual.prompt == o.prompt(MISSION)
+        o.boards.value.missions.with_value_mut(0) { mut all => all[0].value.phase = .Done }
+        assert chair_of(mut o, told, false)? is .NotNeeded
+    }
+}
+
+test "nobody is replaced before they left a handoff, for which they are asked once, unless the user says it can do without" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        in_t3(mut o)
+        let replace: data.Command = .Crew(.Replace { board: HOME, seat: .Captain })
+        let away: str = "$FOLDER/digests/.${HOME.text()}.md.icloud"
+        std.sys.Fs.make_dir_all("$FOLDER/digests")?
+        std.sys.write_text(away, "x")?
+        assert (try chair_of(mut o, replace, true)) is .Err(no) && no.why.contains("only in iCloud") && letters(o).is_empty()
+        std.sys.Fs.remove(away)?
+        for _ in 0..2u64 {
+            assert chair_of(mut o, replace, true)? is .Asked(why) && why.contains("No handoff") && letters(o).len() == 1 && texts(o)[0].contains("digests/${HOME.text()}.md")
+        }
+        assert chair_of(mut o, .Crew(.Replace { board: HOME, seat: .Captain, without_handoff: true }), true)? is .Free { was: .Some(_), handoff: .None, .. }
+        std.sys.Fs.make_dir_all("$FOLDER/digests")?
+        std.sys.write_text("$FOLDER/digests/${HOME.text()}.md", HANDOFF)?
+        // It is as old as its file, which the disk in memory dates at its beginning.
+        let at: base.Moment = base.Moment.at(std.sys.Fs.lstat("$FOLDER/digests/${HOME.text()}.md")?.modified)
+        o.starts = [Begun { board: HOME, seat: .Captain, is_asked: true }]
+        // Neither the file nor a canvas is passed over while only iCloud has it.
+        let known: json.Kept<data.Workspace> = o.boards.clone()
+        o.boards.value.boards[0].value.canvases = [json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "left" }, title: "Handoff", updated_at: at })]
+        o.boards.value.boards[0].value.handoff_digest = .Some(json.keep(data.HandoffDigest { path_or_canvas: "canvas:left", session_id: text_id("captain"), written_at: at }))
+        for name in ["${HOME.text()}.md", "left.html"] {
+            provide { InCloud(name) } { assert (try o.chair(replace, at)) is .Err(no) && no.why.contains("/$name is only in iCloud") }
+        }
+        o.boards = known
+        assert o.chair(replace, at)? is .Free { launch, handoff: .Some(left), .. } && left.session_id.text == "captain" && launch.prompt.contains("Water.")
+        o.boards.value.boards[0].value.captain = .None
+        assert (try chair_of(mut o, .Crew(.Replace { board: HOME, seat: .Captain, without_handoff: true }), true)).is_err()
+    }
+}
+
+test "while Rex is turned off nobody gets a seat there, however it is asked for, and nobody is asked for a handoff" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        o.boards.value.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/work/garden", repo_title: "garden" }))
+        for seat in [data.Seat.Captain, .Minion, .MissionMate(MISSION)] {
+            let instead: data.Command = .Crew(.Start { board: HOME, seat, how: data.Start { replace: true } })
+            for command in [instead, .Crew(.Replace { board: HOME, seat }), .Crew(.Replace { board: HOME, seat, without_handoff: true })] {
+                assert (try chair_of(mut o, command, true)) is .Err(no) && no.why.contains("Rex is turned off") && letters(o).is_empty()
+            }
+        }
+        o.settings.value.rex.value.enabled = true
+        assert chair_of(mut o, .Crew(.Start { board: HOME, seat: .Captain, how: data.Start { replace: true } }), true)? is .Free { .. }
+    }
+}
+
+/// What came of a start whose place is `offer`, on a board with a minion.
+fn seats_on(offer: Chair, seat: data.Seat, fails: Vec<(str, outside.Fault)>, refused: str = "") -> Seen fails { std.json.Bad, data.Gone } {
+    let boards: data.Workspace = with_agent(true)?
+    let known: outside.Known = outside.Known {}
+    if boards.cards[0].value.agent is .Some(agent) { known.started = [agent.value.clone()] }
+    boards.boards[0].value.minion = .Some(who("minion"))
+    for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
+    does_on(boards, [Errand { command: seating(seat), by_user: true }], known, offer)?
+}
+fn sitting_in(in_rex: bool) -> data.Coordinator fails { std.json.Bad } {
+    let out: data.Coordinator = who("old").value
+    if in_rex && with_agent(true)?.cards[0].value.agent is .Some(agent) { out.rex = agent.value.rex.clone() }
+    out
+}
+
+test "the one before goes only once the new one has the seat, and a thread that left no handoff stays to be read" {
+    let coordinator: outside.Launch = launch(.None)
+    let begun: Vec<str> = ["chairs.chair", "passes.issue", "agents.start /work/garden - $TOKEN", "passes.activate cb_new b", "chairs.ended well"]
+    let (close, go, end): (str, str, str) = ("agents.act old {\"Settle\":{\"0\":true}}", "agents.act old \"LetGo\"", "passes.revoke cb_1")
+    let left: data.HandoffDigest = data.HandoffDigest { path_or_canvas: "a.md", session_id: text_id("old"), written_at: AT }
+    // Whether the one before is in Rex, whether it left a handoff, and what is done to it.
+    let cases: Vec<(bool, bool, Vec<str>)> = [(false, false, []), (false, true, [close.clone()]), (true, false, [go.clone(), end.clone()]), (true, true, [go.clone(), end.clone()])]
+    for (in_rex, has_left, after) in cases {
+        let offer: Chair = .Free { launch: coordinator.clone(), was: .Some(sitting_in(in_rex)?), handoff: if has_left { .Some(left.clone()) } else { .None }, has_minion: true }
+        let came: Seen = seats_on(offer, .Captain, [])?
+        assert came.asked.slice(0, 5) == begun && came.asked.slice(5, came.asked.len()) == after && came.failed.is_empty()
+        assert came.told.len() == 1 && came.told[0] is .Crew { was: .Some(was), now, handoff, .. } && was.text == "old" && now.instructions_version == .Some(data.INSTRUCTIONS) && now.rex is .Some(pane) && pane.value.agent_id.text == "cb_new" && handoff.is_some() == has_left
+        // One that Clawban can't let go of has lost its token all the same, and the new one stays.
+        if in_rex {
+            let open: Seen = seats_on(offer, .Captain, [("agents.act old", .TimedOut)])?
+            assert open.asked.slice(0, came.asked.len()) == came.asked && open.asked.len() == came.asked.len() + 1 && open.asked[came.asked.len()].starts_with("chairs.left The new one is there") && open.failed.len() == 1 && open.failed[0].1.why.contains("couldn't let go")
+            assert seats_on(offer, .Captain, [("agents.act old", .NotFound)])?.failed.is_empty()
+        }
+    }
+    // The board had no minion when the captain's words were made.
+    let alone: Chair = .Free { launch: coordinator, was: .None, handoff: .None, has_minion: false }
+    let told: Vec<data.Noticed> = seats_on(alone, .Captain, [])?.told
+    assert told.len() == 2 && told[1] is .Instructed { version: 0, thread, .. } && thread.text == "t"
+    assert seats_on(alone, .Minion, [])?.told.len() == 1
+}
+
+test "a minion that can't start doesn't keep the captain from it" {
+    let offer: Chair = .Free { launch: launch(.None), was: .None, handoff: .None, has_minion: false }
+    let boards: data.Workspace = with_agent(true)?
+    let known: outside.Known = failing("agents.start /work/minion", .NotReady)
+    if boards.cards[0].value.agent is .Some(agent) { known.started = [agent.value.clone()] }
+    let came: Seen = does_on(boards, [Errand { command: seating(.Minion), by_user: false }, Errand { command: seating(.Captain), by_user: false }], known, offer)?
+    assert came.failed.len() == 1 && came.failed[0].0 == 0 && came.told.len() == 1 && came.told[0] is .Crew { seat: .Captain, .. }
+    assert came.asked.contains("chairs.ended It didn't work.") && came.asked[came.asked.len() - 1] == "chairs.ended well"
+}
+
+test "a start that fails leaves whoever sits there, and the mission hears of it when nobody does" {
+    let offer: Chair = .Free { launch: launch(.None), was: .Some(sitting_in(true)?), handoff: .None, has_minion: true }
+    for fault in [outside.Fault.NotReady, .DryRun] {
+        let came: Seen = seats_on(offer, .Captain, [("agents.start", fault)])?
+        assert came.told.is_empty() && came.failed.len() == 1 && !came.asked.any({ line => line.starts_with("agents.act old") }) && came.asked[came.asked.len() - 1] == "chairs.ended It didn't work."
+    }
+    let mates: Vec<data.Noticed> = seats_on(offer, .MissionMate(MISSION), [("agents.start", .NotReady)])?.told
+    assert mates == [data.Noticed.MateFailed { mission: MISSION, why: "It didn't work." }]
+    // One that still sits there goes on, and only the user hears why there is no new one. A dry run says it in one line of its own.
+    let with_mate: data.Workspace = provide { Real } { with_missions()?.boards.value.clone() }
+    for (fault, told) in [(outside.Fault.NotReady, true), (.DryRun, false)] {
+        let still: Seen = does_on(with_mate, [Errand { command: seating(.MissionMate(MISSION)), by_user: true }], failing("agents.start", fault), offer)?
+        assert still.told.is_empty() && still.failed.len() == 1 && still.asked.contains("chairs.left It didn't work.") == told
+    }
+    assert seats_on(offer, .Captain, [("agents.start", .TimedOut)])?.asked.any({ line => line.contains("may have happened") })
+    assert seats_on(.NotNeeded, .Captain, [])?.asked == ["chairs.chair", "chairs.ended well"]
+    let asked: Seen = seats_on(.Asked("Not yet."), .Captain, [])?
+    assert asked.asked == ["chairs.chair", "chairs.ended Not yet."] && asked.failed.len() == 1
+}
+
+test "a pane whose captain is taken off the board goes on without Clawban, and its token ends" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        for in_rex in [true, false] {
+            let old: data.Coordinator = sitting_in(in_rex)?
+            o.boards.value.boards[0].value.captain = .Some(json.keep(old.clone()))
+            let done: Done = o.act_all([data.Ask { change: "off $in_rex", by: .User, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: .None }) }], AT)
+            assert done.answers[0].is_ok() && o.boards.value.boards[0].value.captain.is_none() && done.after.len() == (if in_rex { 1 } else { 0 })
+            if in_rex { assert does(done.after, true, outside.Known {})?.asked == ["agents.act old \"LetGo\"", "passes.revoke cb_1"] }
+        }
+        // One who was refused the seat doesn't end the trouble with the last start, and one who sits down does.
+        o.start_ended(HOME, .Captain, .Some("It is down."), AT)
+        let sits: Vec<(Option<base.TextId<base.of.Thread>>, u64)> = [(.Some(text_id("nobody's")), 1), (.None, 0)]
+        for (thread, left) in sits {
+            let sat: Done = o.act_all([data.Ask { change: "sit $left", by: .User, command: .Crew(.Seat { board: HOME, seat: .Captain, thread: thread.clone() }) }], AT)
+            assert sat.answers[0].is_ok() == (left == 0) && o.starts.len() == left
+        }
+        // With a board go the tokens of all on it.
+        let done: Done = o.act_all([data.Ask { change: "gone", by: .User, command: .Board(.Delete { board: HOME }) }], AT)
+        assert done.answers[0].is_ok() && does(done.after, true, outside.Known {})?.asked == ["passes.end_on"]
+    }
+}
+
+test "how a start went and what a dry run held back is remembered until the board and its missions go" {
+    provide { Real } {
+        let o: Owner = with_missions()?
+        for seat in [data.Seat.MissionMate(MISSION), .Minion] { o.start_ended(HOME, seat, .Some("It is down."), AT) }
+        o.held = [data.Letter { at: AT, id: "l", board: HOME, lines: [], seat: .MissionMate(MISSION), since: AT }]
+        for (command, left) in [(titled(SECOND, "Weed"), 2u64), (.Board(.Delete { board: HOME }), 0)] {
+            assert o.act_all([data.Ask { change: "a $left", by: .User, command: command.clone() }], AT).answers[0].is_ok()
+            assert o.starts.len() == left && o.held.is_empty() == (left == 0)
+        }
+        // One that was under way then leaves nothing behind either.
+        o.start_ended(HOME, .MissionMate(MISSION), .Some("It came too late."), AT)
+        assert o.starts.is_empty() && o.unseated().is_empty()
+    }
+}
+
+test "an agent in Rex loses its token with its card, however that goes, and nobody else does" {
+    // Whether the card syncs, so that it stays out of sight until its issue is in the archive, and whether one tool call does several things.
+    for (syncs, together) in [(false, false), (false, true), (true, false), (true, true)] {
+        provide { Real } {
+            let o: Owner = with_missions()?
+            let boards: data.Workspace = with_agent(true)?
+            o.boards.value.cards = boards.cards.clone()
+            if syncs { o.boards.value.cards[0].value.linear = .Some(json.keep(link("5"))) }
+            let gone: data.CardCommand = .Delete { card: FIRST }
+            let command: data.Command = if together { .Card(.Together([.Edit { card: FIRST, edits: [.Title("Dig")] }, gone])) } else { .Card(gone) }
+            assert o.act_all([titling("a")], AT).after.is_empty()
+            let done: Done = o.act_all([data.Ask { change: "b", by: .User, command }], AT)
+            assert done.answers[0].is_ok() && has_card(o.boards.value, SECOND) && !has_card(o.boards.value, FIRST) && o.boards.value.cards.len() == (if syncs { 2 } else { 1 })
+            assert does(done.after, true, outside.Known {})?.asked == ["passes.revoke cb_1"]
+            // It ends once.
+            assert o.act_all([titling("c")], AT).after.is_empty()
+        }
+    }
+}

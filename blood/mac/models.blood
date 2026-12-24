@@ -1,0 +1,156 @@
+/// The model of the chat on show, and how hard it thinks: what the buttons under its box say, their menus, and the command for what the
+/// user picks there. An agent in Rex has its model set in its own pane, so there it is only shown.
+namespace mac
+
+const MODELS: data.Read = .Sources(.Models(.T3))
+priv const MODEL: str = "model"
+priv const THINKING: str = "thinking"
+
+/// What a line of a menu picks for the chat `key`: the row with this id of `screens.pick`.
+@derive(Eq) pub struct Choice { key: str, thinks: bool, id: str }
+
+@derive(Eq) priv struct Set { model: Option<data.T3Model>, options: Vec<data.ModelOption> }
+
+/// What the user picked with command `n`. `is_done`: the engine did it, and the chat's page still has what was set before.
+priv struct Picked { n: u64, set: Set, before: Set, is_done: bool = false }
+
+/// One chat. `pane` is what an agent in Rex runs with.
+priv struct ModelOf { key: str, set: Set, pane: Option<str>, picked: Option<Picked> = .None }
+
+pub struct Models {
+    priv all: Vec<data.Named> = []
+    /// It came, though it may have been empty.
+    priv is_read: bool = false
+    /// Why T3 Code's models can't be listed.
+    priv trouble: str = ""
+    priv chats: Vec<ModelOf> = []
+    /// Where the two buttons are.
+    priv model_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    priv thinking_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+fn Models.measured<Msg>(mut m: Models, w: ui.Scene<Msg>, foot: ui.Id) {
+    m.model_at = w.rect_of(chat.setting_id(foot, MODEL)) ?? m.model_at
+    m.thinking_at = w.rect_of(chat.setting_id(foot, THINKING)) ?? m.thinking_at
+}
+
+priv fn Models.at(m: Models, key: str) -> Option<u64> { m.chats.view_of().find_index({ one => one.key == key }) }
+
+/// Whether the chat needs the list of T3 Code's models.
+fn Models.reads(m: Models, thread: base.TextId<base.of.Thread>) -> bool {
+    let .Some(at) = m.at(thread.text) else { return false }
+    m.chats[at].pane.is_none() && m.chats[at].set.model.is_some()
+}
+
+/// Takes what the chat's page says. What the user picked shows until T3 Code says something else than before.
+fn Models.has(mut m: Models, page: data.ChatPage) {
+    let set = Set { model: page.model.clone(), options: page.options.clone() }
+    let pane: Option<str> = if page.thread.pane is .Some(p) { .Some(if p.model is .Some(name) && name.trim() != "" { "${p.cli.title()} · ${name.trim()}" } else { p.cli.title() }) } else { .None }
+    let .Some(at) = m.at(page.thread.id.text) else {
+        m.chats.push(ModelOf { key: page.thread.id.text.clone(), set: move set, pane: move pane })
+        return
+    }
+    m.chats[at].set = move set
+    m.chats[at].pane = move pane
+    m.chats[at].settle()
+}
+
+priv fn ModelOf.settle(mut u: ModelOf) { if u.picked is .Some(p) && p.is_done && p.before != u.set { u.picked = .None } }
+
+priv fn ModelOf.now(u: ModelOf) -> Set { if u.picked is .Some(p) { p.set.clone() } else { u.set.clone() } }
+
+/// What the buttons say.
+priv fn Models.settings(m: Models, key: str) -> Vec<chat.Setting> {
+    let .Some(at) = m.at(key) else { return [] }
+    let u = m.chats[at]
+    if u.pane is .Some(shown) { return [chat.Setting { key: MODEL, shown: shown.clone(), says: "The model is changed in the agent's pane in Rex", opens: false }] }
+    let set = u.now()
+    let .Some(model) = set.model else { return [] }
+    let busy = u.picked is .Some(p) && !p.is_done
+    let rows = m.rows(set, false)
+    // A model that T3 Code doesn't list goes by its own name.
+    let row = rows.find({ r => r.chosen }) ?? screens.pick.Row { id: "", words: model.model.clone(), under: model.provider.clone() }
+    let says = if m.trouble != "" { "${row.words} · ${row.under}. The models can't be listed: ${m.trouble}" } else { "${row.words} · ${row.under}. Press to change the model." }
+    let out: Vec<chat.Setting> = [chat.Setting { key: MODEL, shown: row.words.clone(), says, opens: rows.any({ r => !r.chosen }), busy }]
+    let hard = m.rows(set, true)
+    if hard.is_empty() { return out }
+    let level = if hard.find({ r => r.chosen }) is .Some(r) { r.words.clone() } else { hard[0].under.clone() }
+    out.push(chat.Setting { key: THINKING, shown: level, icon: "brain", says: "${hard[0].under}. Press to change it.", opens: !busy })
+    out
+}
+
+/// The rows of a menu. There is always a model, so the row for none isn't among them.
+priv fn Models.rows(m: Models, set: Set, thinks: bool) -> Vec<screens.pick.Row> {
+    if thinks { return screens.pick.thinking(m.all, set.model, set.options) }
+    let rows = screens.pick.models(m.all, set.model, "")
+    let _ = rows.try_remove(0)
+    rows
+}
+
+/// The menu of that button, and where it opens. Each provider's models stand under its name when there are more.
+fn Models.menu(m: Models, key: str, which: str) -> Option<(f32, f32, shell.Menu<Msg>)> {
+    let u = m.chats[m.at(key)?]
+    let thinks = which == THINKING
+    let rows = m.rows(u.now(), thinks)
+    let menu = shell.Menu.new<Msg>()
+    let under = ""
+    let headed = thinks || rows.any({ r => r.under != rows[0].under })
+    for r in rows {
+        let line = Msg.Model { it: Choice { key: key.clone(), thinks, id: r.id.clone() } }
+        if headed && r.under != under {
+            if under != "" { menu.line() }
+            menu.item_if(false, r.under, line.clone())
+            under = r.under.clone()
+        }
+        menu.choice(r.words, move line, r.chosen)
+    }
+    let at = if thinks { m.thinking_at } else { m.model_at }
+    .Some((at.x, at.y + at.h + 4.0, move menu))
+}
+
+fn Chats.dress(mut c: Chats, at: u64) { c.screen.talks[at].settings = c.models.settings(c.screen.talks[at].key) }
+priv fn Chats.dress_all(mut c: Chats) { for at in 0..c.screen.talks.len() { c.dress(at) } }
+
+/// The list of T3 Code's models, or why there is none. An older one stays.
+fn Chats.lists(mut c: Chats, all: Result<Vec<data.Named>, str>) {
+    match all {
+        .Ok(models) => { c.models.all = models.clone(); c.models.is_read = true; c.models.trouble = "" }
+        .Err(why) => c.models.trouble = why.clone()
+    }
+    c.dress_all()
+}
+
+/// For Settings that open while a chat reads them: the engine tells a page once.
+fn Models.tell(m: Models, mut s: screens.settings.Screen) {
+    if m.is_read { s.show_models(m.all) }
+    if m.trouble != "" { s.no_models(m.trouble) }
+}
+
+/// What the user picked in a menu. It shows at once, and goes back if T3 Code won't have it.
+fn Window.choose(mut w: Window, it: Choice) {
+    let m = w.chats.models
+    let .Some(at) = m.at(it.key) else { return }
+    let now = m.chats[at].now()
+    let busy = m.chats[at].picked is .Some(p) && !p.is_done
+    let set = if it.thinks { Set { model: now.model.clone(), options: screens.pick.think(m.all, now.model, now.options, it.id) } } else {
+        let model = screens.pick.model_of(it.id)
+        Set { options: screens.pick.kept(m.all, now.model, model, now.options), model }
+    }
+    let before = m.chats[at].set.clone()
+    if busy || set == now { return }
+    let .Some(model) = set.model.clone() else { return }
+    w.act(.Agent(.SetModel { thread: base.TextId<base.of.Thread> { text: it.key.clone() }, model, options: set.options.clone() }))
+    w.chats.models.chats[at].picked = .Some(Picked { n: w.count, set: move set, before: move before })
+    w.chats.dress_all()
+}
+
+/// How the command `n` ended. When it wasn't done, or nobody knows, the buttons say again what the chat's page says.
+fn Chats.model_ended(mut c: Chats, n: u64, did: bool) {
+    for u in mut c.models.chats {
+        let .Some(p) = u.picked else { continue }
+        if p.n != n { continue }
+        u.picked = if did { .Some(Picked { n, set: p.set.clone(), before: p.before.clone(), is_done: true }) } else { .None }
+        u.settle()
+    }
+    c.dress_all()
+}

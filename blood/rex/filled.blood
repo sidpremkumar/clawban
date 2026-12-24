@@ -1,0 +1,53 @@
+/// How the runs of the agents in Rex stand, and how full the chats of those in Claude Code are. Nothing here asks Rex.
+namespace rex
+
+/// By the end of its program, or else by what its hook said last. `.None` where neither is known.
+fn run_of(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, thread: base.TextId<base.of.Thread>)
+    -> Option<data.Run> needs { std.sys.Fs, files.Notes } {
+    let pane = pane_of(state, thread)?
+    if end_of(state, pane.block_id.text) is .Some(end) { return .Some(.Over { at: .Some(end.at), cleanly: end.code == 0 }) }
+    let last = said(states, secrets, pane.agent_id.text, pane.block_id.text)?
+    .Some(match last.state {
+        .Running | .Waiting => .Active,
+        .Completed | .Failed => .Over { at: .Some(last.at), cleanly: last.state == .Completed },
+    })
+}
+
+/// Claude Code counts its tokens in its transcript. The other command lines write no counts, so for them it is `.None`.
+fn filled_of(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, thread: base.TextId<base.of.Thread>)
+    -> Option<data.Filled> needs { outside.Others, std.sys.Fs, files.Notes } {
+    let pane = pane_of(state, thread)?
+    let (folder, old) = Shared.with_mutex(state) { mut known => (known.folders.lookup(thread.text) ?? "", known.counts.remove(thread.text) ?? Tail { only_counts: true }) }
+    let (path, under) = transcript_of(places.home, pane, folder, said(places.states, secrets, pane.agent_id.text, pane.block_id.text))?
+    let tail = (old.read(secrets, path, under) catch { outside.Failed { .. } => .None })?
+    let used = tail.used.clone()
+    Shared.with_mutex(state) { mut known => known.counts.insert(thread.text.clone(), tail) }
+    let (tokens, model) = used?
+    .Some(data.Filled { tokens, limit: limit_of([model ?? "", pane.model.clone() ?? ""], tokens), exact: true })
+}
+
+/// The tokens and the model of an answer, if this line of a transcript is one that says them.
+fn used_in(line: str) -> Option<(u64, Option<str>)> {
+    if !line.contains("\"usage\"") { return .None }
+    let all = json.object_of(line)?
+    let message = json.object_in(all, "message")?
+    if json.text_in(all, "type") != .Some("assistant") && json.text_in(message, "role") != .Some("assistant") { return .None }
+    let usage = json.object_in(message, "usage")?
+    let counts = [n for key in ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"] if json.number_in(usage, key) is .Some(n)]
+    if counts.is_empty() { return .None }
+    let sum: u64 = 0
+    for n in counts { sum = sum.saturating_add(n) }
+    .Some((sum, json.text_in(message, "model")))
+}
+
+const USUAL: u64 = 200_000
+
+/// How many tokens a model in Claude Code can hold, by any of its `names`: the transcript can leave out what the pane was started
+/// with. One that holds more than usual already has the larger limit, whatever it is called.
+fn limit_of(names: Vec<str>, used: u64) -> u64 {
+    let is_large = names.any({ model =>
+        let name = std.text.lower(model.trim())
+        name.contains("[1m]") || name.contains("-1m") || name.ends_with("1m") || name.contains("gemini")
+    })
+    if is_large || used > USUAL { 1_000_000 } else { USUAL }
+}

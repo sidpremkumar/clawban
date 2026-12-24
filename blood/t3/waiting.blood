@@ -1,0 +1,86 @@
+/// What a thread waits for: the user, for an answer, or work that goes on after its run ended.
+namespace t3
+
+/// The longest text a card shows of it.
+const LONGEST: u64 = 200
+
+/// The kind of request a turn item of this type holds.
+fn request_kind(item: str) -> Option<data.RequestKind> {
+    match item {
+        "approval_request" => .Some(.Approval),
+        "user_input_request" => .Some(.Question),
+        "secret_request" => .Some(.Secret),
+        "link_request" => .Some(.Link),
+        _ => .None,
+    }
+}
+
+/// Whether the user hasn't answered it yet. T3 leaves the item of an answered secret or link waiting for a while.
+fn still_waits(request: std.json.Value) -> bool {
+    if !request.is_object() { return false }
+    for key in ["secretStatus", "linkStatus"] { if json.text_in(request, key) is .Some(status) { if status != "pending" { return false } } }
+    true
+}
+
+/// One line for the card, such as `Approve: rm -rf build`. `mask` takes secrets out, before anything is cut short.
+fn request_title(kind: data.RequestKind, request: std.json.Value, mask: |str| -> str) -> str {
+    let said: Option<str> = if json.filled(request, "title") is .Some(named) { .Some(mask(named)) } else { .None }
+    let line: str = said ?? match kind {
+        .Approval => if json.filled(request, "prompt") is .Some(what) { "Approve: ${first_line(mask(what), 120)}" } else { "Approval needed" },
+        .Question => if asked(request) is .Some(what) { first_line(mask(what), 160) } else { "Question for you" },
+        .Secret => if json.filled(request, "label") is .Some(what) { first_line(mask(what), 160) } else { "Secret" },
+        .Link => if json.filled(request, "label") is .Some(what) { "Link: ${mask(what)}" }
+            else if json.filled(request, "url") is .Some(what) { "Link: ${mask(what)}" }
+            else if json.filled(request, "reason") is .Some(why) { first_line(mask(why), 160) } else { "Link needed" },
+    }
+    if kind == .Secret { line = first_line(line, 160) }
+    base.first_chars(line, LONGEST)
+}
+
+priv fn asked(request: std.json.Value) -> Option<str> {
+    let questions = json.objects_in(request, "questions") ?? []
+    if questions.is_empty() { return .None }
+    for key in ["header", "question", "id"] { if json.filled(questions[0], key) is .Some(text) { return .Some(text) } }
+    .None
+}
+
+/// The first line that isn't empty, cut after `most` characters. "…" says there is more.
+fn first_line(text: str, most: u64) -> str {
+    let line: str = ""
+    for each in text.lines() { if line == "" { line = each.clone() } }
+    let cut = base.first_chars(line, most)
+    if cut == line && !text.contains("\n") && !text.contains("\r") { line } else { "${cut.trim()}…" }
+}
+
+/// What holds a thread whose latest run has ended, by T3's rules: a watched pull request until it is merged, a subagent
+/// while it runs, and a background task that the agent awaits or that is neither a plain command nor a monitor.
+fn background_work(thread: std.json.Value, subagents: Vec<str>, tasks: Vec<std.json.Value>) -> Option<str> {
+    let watched: Vec<str> = []
+    for pull in json.objects_in(thread, "pullRequests") ?? [] {
+        let state: Option<str> = if pull.get_view("snapshot") is .Some(snapshot) { json.text_in(snapshot, "state") } else { .None }
+        let over = json.text_in(pull, "source") == .Some("stack-dismissed") || state == .Some("merged")
+        let watch: bool = if pull.get_view("watch") is .Some(watch) { !watch.is_null() } else { false }
+        if over || !watch { continue }
+        if json.number_in(pull, "number") is .Some(n) { if !watched.contains("#$n") { watched.push("#$n") } }
+    }
+    if !watched.is_empty() { return .Some("Watching ${if watched.len() == 1 { "PR" } else { "PRs" }} ${std.text.join(watched, ", ")}") }
+    if !subagents.is_empty() {
+        let names = [s.trim().clone() for s in subagents if s.trim() != ""]
+        let many: str = if subagents.len() == 1 { "Subagent" } else { "${subagents.len()} subagents" }
+        return .Some(if names.is_empty() { "$many running" } else { "$many: ${std.text.join(names, ", ")}" })
+    }
+    for task in tasks {
+        if (json.text_in(task, "taskId") ?? "") == "" { continue }
+        let kind = json.text_in(task, "kind") ?? ""
+        let awaited: bool = if task.get_view("awaited") is .Some(said) { said.as_bool() == .Some(true) } else { false }
+        if !awaited && (kind == "command" || kind == "monitor") { continue }
+        return .Some(json.filled(task, "description") ?? if kind == "subagent" { "Subagent running" } else { "Background task running" })
+    }
+    .None
+}
+
+/// Why a run failed, in T3's words: its heading and its message.
+fn failure_words(title: str, message: str) -> str {
+    if message == "" { return if title == "" { data.NO_DETAILS.clone() } else { title.clone() } }
+    if title == "" || message.starts_with(title) { message.clone() } else { "$title: $message" }
+}

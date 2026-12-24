@@ -1,0 +1,186 @@
+/// A board's worktrees, and taking away those the user ticked. What would be lost with one `outside.Repos` finds out, and refuses. Whether an
+/// agent has it is known only here: one that works, or that waits for the user, keeps its worktree, also when it is on no card.
+namespace engine
+
+/// The `cards`' agents with all of T3 Code's and of Rex's, and every link followed. Fails when it can't be told of one of them, and then every
+/// worktree stays.
+priv fn at_work(cards: Vec<outside.AtWork>) -> Vec<outside.AtWork> needs { outside.Agents, outside.Repos } fails { outside.Failed } {
+    let all: Vec<outside.AtWork> = cards.clone()
+    for one in outside.Agents.at_work()? { all.push(one.clone()) }
+    let out: Vec<outside.AtWork> = []
+    for one in all {
+        if one.folder.is_empty() { fail failed(.NotFound, "Where \"${one.title}\" works can't be told.") }
+        if out.any({ other => other.folder == one.folder }) { continue }
+        out.push(one.clone())
+        // The folder may be there by a link. One that is gone, or has no git, is nobody's worktree.
+        match (try outside.Repos.repo(one.folder)) {
+            .Ok(repo) => {
+                if repo.project.is_empty() { fail failed(.NotFound, "Which project \"${one.title}\" works on can't be told.") }
+                // Whoever is in a worktree is at work in the project, too. That keeps no other worktree beside it.
+                for folder in [repo.path, repo.project] { if folder != one.folder { out.push(outside.AtWork { folder: folder.clone(), title: one.title.clone() }) } }
+            }
+            .Err(why) => if why.fault == .TimedOut { fail why.clone() }
+        }
+    }
+    out
+}
+
+/// Where a command line makes worktrees for subagents of its own, in the folder it runs in.
+priv const FOR_SUBAGENTS: str = "/.claude/worktrees/"
+
+/// Why somebody at work keeps that worktree. One for subagents is also kept by anybody in the project or in any worktree of it:
+/// whoever runs them is there, and nothing else tells that they are at work.
+priv fn who_has(all: Vec<outside.AtWork>, path: str) -> Option<str> {
+    for one in all { if is_inside(one, path) { return .Some("An agent works or waits in it: ${one.title}") } }
+    let parts: Vec<str> = path.split(FOR_SUBAGENTS)
+    if parts.len() < 2 { return .None }
+    for one in all { if is_inside(one, parts[0]) { return .Some("An agent works or waits in its project or a worktree of it, and may use this one for a subagent: ${one.title}") } }
+    .None
+}
+
+priv fn is_inside(one: outside.AtWork, folder: str) -> bool { one.folder == folder || one.folder.starts_with("$folder/") }
+
+/// The agents on cards, of any board but for one card, as the engine has them. This also counts one that its app doesn't show yet. One without a worktree is in
+/// the project's folder.
+fn on_cards(boards: data.Workspace, but: Option<base.Id<base.of.Card>> = .None) -> Vec<outside.AtWork> {
+    let out: Vec<outside.AtWork> = []
+    for c in boards.cards {
+        let .Some(agent) = c.value.agent else { continue }
+        if but == .Some(c.value.id) || (!agent.value.is_live() && agent.value.status != .Unknown) { continue }
+        let at: Vec<str> = if agent.value.worktree_path is .Some(path) { [path.clone()] } else { projects(boards, c.value) }
+        for folder in at { out.push(outside.AtWork { folder: folder.clone(), title: c.value.title.clone() }) }
+    }
+    out
+}
+
+/// The folders of the card's own project and of its board's, or one empty one: then nobody knows where it is.
+priv fn projects(boards: data.Workspace, card: data.Card) -> Vec<str> {
+    let out: Vec<str> = []
+    if card.t3 is .Some(t3) { out.push(t3.value.workspace_root.clone()) }
+    if card.rex is .Some(rex) { out.push(rex.value.repo_path.clone()) }
+    for b in boards.boards { if b.value.id == card.board_id { for folder in places(b.value) { out.push(folder.clone()) } } }
+    if out.is_empty() { [""] } else { out }
+}
+
+/// On a worker's thread. `cards` are the agents on cards when it was asked for; whoever came since is added by `with_cards`.
+fn worktrees(folders: Vec<str>, cards: Vec<outside.AtWork>) -> Vec<data.WorktreeRow> needs { outside.Agents, outside.Repos, outside.GitHub, Passes } fails { outside.Failed } {
+    let out: Vec<data.WorktreeRow> = []
+    let there: Result<Vec<outside.AtWork>, outside.Failed> = try at_work(cards)
+    for folder in folders {
+        let (found, known, unknown): (Vec<outside.Worktree>, Vec<data.Pull>, str) = (outside.Repos.worktrees(folder, [])?, [], "")
+        match (try pulls_of(folder, found)) {
+            .Ok(pulls) => {
+                known = pulls.clone()
+                if !pulls.is_empty() { found = outside.Repos.worktrees(folder, pulls)? }
+            }
+            .Err(why) => unknown = "Which pull requests were merged isn't known: ${why.why}"
+        }
+        for one in found {
+            let why_not: Vec<str> = one.why_not.clone()
+            if !unknown.is_empty() { why_not.push(unknown.clone()) }
+            if one.used_by is .Some(who) { why_not.push("$who is using it") }
+            match there {
+                .Ok(all) => if who_has(all, one.path) is .Some(why) { why_not.push(why) }
+                .Err(why) => why_not.push("Whether an agent works in it isn't known: ${why.why}")
+            }
+            out.push(data.WorktreeRow {
+                path: one.path.clone(), branch: one.branch.clone(), head: one.head.clone(), pull: if known.find({ p => p.branch.is_some() && p.branch == one.branch }) is .Some(p) { .Some(p.url.clone()) } else { .None }, kind: one.kind, bytes: one.bytes, why_not: [Passes.clean(why) for why in why_not]
+                ignored: one.ignored.clone(), made_again: one.made_again.clone()
+            })
+        }
+    }
+    out
+}
+
+/// Those of the worktrees' branches.
+priv fn pulls_of(folder: str, all: Vec<outside.Worktree>) -> Vec<data.Pull> needs { outside.GitHub } fails { outside.Failed } {
+    let branches: Vec<str> = []
+    for one in all { if one.branch is .Some(branch) && !branches.contains(branch) { branches.push(branch.clone()) } }
+    if branches.is_empty() { [] } else { outside.GitHub.find(folder, branches)? }
+}
+
+/// Which card of the board each belongs to, and whose agent works in it.
+fn with_cards(boards: data.Workspace, board: base.Id<base.of.Board>, rows: Vec<data.WorktreeRow>) -> Vec<data.WorktreeRow> {
+    let (out, busy): (Vec<data.WorktreeRow>, Vec<outside.AtWork>) = ([], on_cards(boards))
+    for one in rows {
+        let row: data.WorktreeRow = one.clone()
+        for c in boards.cards {
+            if c.value.board_id != board || !(c.value.agent is .Some(agent) && agent.value.worktree_path is .Some(path) && path == one.path) { continue }
+            row.card = .Some(c.value.id)
+            row.title = c.value.title.clone()
+        }
+        if who_has(busy, one.path) is .Some(why) { if !row.why_not.contains(why) { row.why_not.push(why) } }
+        out.push(row)
+    }
+    out
+}
+
+/// One after the other. Everything is asked again right before each goes, and nothing more is done once an answer didn't come in time,
+/// or once the engine is gone.
+fn sweep(board: base.Id<base.of.Board>, picks: Vec<data.SweepPick>, by_user: bool) -> Result<data.Swept, outside.Failed> needs { Reach } fails { data.Gone } {
+    if !by_user { return .Err(failed(.Refused, "Only the user takes worktrees away.")) }
+    let .Some(found) = data.of_boards({ boards => board_now(boards, board) })? else { return .Err(failed(.NotReady, NO_BOARDS)) }
+    let .Some(own) = found else { return .Err(failed(.NotFound, "That board no longer exists.")) }
+    let allowed: Option<str> = if own.rex is .Some(rex) { rex.value.allowed() } else { .None }
+    let known: Map<str, Vec<data.Pull>> = match (try pulls_by_path(places(own))) { .Ok(all) => all.clone(), .Err(why) => return .Err(why.clone()) }
+    let (out, stopped): (data.Swept, bool) = (data.Swept {}, false)
+    for pick in picks {
+        let stays: Option<str> = if stopped { .Some("The sweep stopped before it.") } else if known.lookup(pick.path).is_none() { .Some("It isn't a worktree of this board's repository.") } else {
+            match kept_by_agent(pick.path)? {
+                .Ok(why) => why.clone()
+                .Err(why) => {
+                    stopped = why.fault == .TimedOut
+                    .Some(why.why.clone())
+                }
+            }
+        }
+        if stays is .Some(why) {
+            out.stayed.push(data.Stayed { path: pick.path.clone(), why: Passes.clean(why) })
+            continue
+        }
+        if (try outside.Repos.remove(pick.path, .Swept { merged: known.lookup(pick.path) ?? [], ignored: pick.ignored.clone(), made_again: pick.made_again.clone() }, allowed)) is .Err(why) {
+            if why.fault == .DryRun { return .Err(why.clone()) }
+            if may_have_happened(why) {
+                stopped = true
+                out.unsure = .Some(pick.path.clone())
+            } else { out.stayed.push(data.Stayed { path: pick.path.clone(), why: Passes.clean(if why.quoted.is_empty() { why.why.clone() } else { "${why.why} ${why.quoted}" }) }) }
+        } else { out.gone.push(pick.path.clone()) }
+    }
+    .Ok(out)
+}
+
+priv fn board_now(boards: data.Workspace, board: base.Id<base.of.Board>) -> Option<data.Board> {
+    for b in boards.boards { if b.value.id == board { return .Some(b.value.clone()) } }
+    .None
+}
+
+/// Only what is among a board's own may go, whatever path was sent: each worktree of its repositories, with the known pull requests.
+priv fn pulls_by_path(folders: Vec<str>) -> Map<str, Vec<data.Pull>> needs { outside.Repos, outside.GitHub } fails { outside.Failed } {
+    let known: Map<str, Vec<data.Pull>> = Map.new()
+    for folder in folders {
+        let found: Vec<outside.Worktree> = outside.Repos.worktrees(folder, [])?
+        let pulls: Vec<data.Pull> = pulls_of(folder, found)?
+        for one in found { known.insert(one.path.clone(), pulls.clone()) }
+    }
+    known
+}
+
+/// Why somebody at work keeps that worktree at this moment, or nothing: on any card, on none, or in a seat. `settled` is a card whose own row
+/// doesn't count, as its agent was just let go; if its app still has it at work, it counts all the same. A folder above it may be a link, so it is
+/// looked for by the path given and by the one that leads to. When it can't be told, it fails.
+fn kept_by_agent(path: str, settled: Option<base.Id<base.of.Card>> = .None) -> Result<Option<str>, outside.Failed> needs { Reach } fails { data.Gone } {
+    let .Some(cards) = data.of_boards({ boards => on_cards(boards, settled) })? else { return .Err(failed(.NotReady, NO_BOARDS)) }
+    match (try who_has_now(cards, path)) {
+        .Ok(who) => .Ok(who.clone())
+        .Err(why) => .Err(outside.Failed { fault: why.fault, why: "Whether an agent works in it isn't known: ${why.why}", quoted: why.quoted.clone() })
+    }
+}
+
+priv fn who_has_now(cards: Vec<outside.AtWork>, path: str) -> Option<str> needs { outside.Agents, outside.Repos } fails { outside.Failed } {
+    let all: Vec<outside.AtWork> = at_work(cards)?
+    let real: str = match (try outside.Repos.repo(path)) { .Ok(repo) => repo.path.clone(), .Err(why) => fail outside.Failed { fault: why.fault, why: "Where its folder really is can't be told. ${why.why}", quoted: why.quoted.clone() } }
+    if real.is_empty() { fail failed(.NotFound, "Where its folder really is can't be told.") }
+    if who_has(all, path) is .Some(why) { .Some(why.clone()) } else { who_has(all, real) }
+}
+
+const NO_BOARDS: str = "Clawban's boards can't be read."

@@ -1,0 +1,95 @@
+/// What a command line says at an event. Claude Code, Codex and Antigravity name the same things differently, and versions of them differ,
+/// so each thing has several keys. The first that is filled counts, and a value of another type is as good as none.
+namespace rex.hook
+
+const EVENT: [str; 4] = ["hook_event_name", "hookEventName", "event", "hook_event"]
+const MESSAGE: [str; 5] = ["message", "last_assistant_message", "lastAssistantMessage", "reason", "title"]
+const TOOL: [str; 2] = ["tool_name", "toolName"]
+const FOLDER: [str; 3] = ["cwd", "working_directory", "workingDirectory"]
+const TRANSCRIPT: [str; 2] = ["transcript_path", "transcriptPath"]
+const KIND: [str; 2] = ["notification_type", "notificationType"]
+const INVOCATION: [str; 2] = ["invocationNum", "invocation_num"]
+
+/// The most characters of a message and of a tool's name, as a reader counts them.
+const MOST_OF_MESSAGE: u64 = 400
+const MOST_OF_TOOL: u64 = 120
+
+struct Event { priv from: std.json.Value }
+
+/// `.None` when the input isn't one JSON object.
+fn Event.read(input: [u8]) -> Option<Event> {
+    let text = std.text.from_utf8_slice(input) ?? return .None
+    .Some(Event { from: json.object_of(text.strip_prefix("\u{FEFF}") ?? text)? })
+}
+
+fn Event.text(e: Event, keys: [str]) -> Option<str> {
+    for key in keys {
+        // Of two with the same name the first, too.
+        if e.from.get_first_view(key) is .Some(value) { if value.as_str() is .Some(text) { if !text.is_empty() { return .Some(text) } } }
+    }
+    .None
+}
+
+/// Antigravity tells of each of its calls to a model. Only the first one of a turn starts it.
+priv fn Event.is_later_call(e: Event) -> bool {
+    for key in INVOCATION {
+        if e.from.get_first_view(key) is .Some(value) {
+            if value.as_bool() is .Some(is_one) { return is_one }
+            if value.as_f64() is .Some(number) { return number >= 1.0 || number <= -1.0 }
+        }
+    }
+    false
+}
+
+/// How the agent is doing from now on, or `.None` when the event doesn't change that.
+fn Event.state(e: Event, cli: Cli) -> Option<base.HookState> {
+    let name = e.text(EVENT)?
+    // Claude Code has only one way of writing them.
+    if cli != .Claude {
+        for (other, one) in [("stop", "Stop"), ("pre_invocation", "PreInvocation"), ("user_prompt_submit", "UserPromptSubmit"), ("permission_request", "PermissionRequest")] {
+            if name == other { name = one.clone() }
+        }
+    }
+    if name == "Stop" { return .Some(.Completed) }
+    if cli == .Agy { return if name == "PreInvocation" && !e.is_later_call() { .Some(.Running) } else { .None } }
+    if name == "UserPromptSubmit" { return .Some(.Running) }
+    if name == "PermissionRequest" { return .Some(.Waiting) }
+    if cli != .Claude || name != "Notification" { return .None }
+    // These only tell the user something. Any other kind, also one that nobody here knows, may ask for a yes.
+    match std.text.ascii_lower_str(e.text(KIND) ?? "") {
+        "auth_success" | "auth_storage_failure" | "elicitation_complete" | "elicitation_response" | "agent_completed" | "quota_auto_resume_fired" => .None
+        _ => .Some(.Waiting)
+    }
+}
+
+/// The file's content. Its keys are in the order of the alphabet.
+@derive(std.Json) struct Record {
+    agent_id: str
+    block_id: str
+    @std.Json(omit_empty: true) cwd: Option<str>
+    event: str
+    @std.Json(omit_empty: true) message: Option<str>
+    provider: Cli
+    state: base.HookState
+    @std.Json(omit_empty: true) tool_name: Option<str>
+    @std.Json(omit_empty: true) transcript_path: Option<str>
+    updated_at: base.Moment
+    updated_at_epoch: std.json.Value
+}
+
+fn Event.record(e: Event, agent: str, block: str, cli: Cli, state: base.HookState, now: base.Moment) -> str {
+    std.json.encode(Record {
+        agent_id: agent.clone(), block_id: block.clone(), cwd: e.text(FOLDER), event: e.text(EVENT) ?? "", message: first(e.text(MESSAGE), MOST_OF_MESSAGE)
+        provider: cli, state, tool_name: first(e.text(TOOL), MOST_OF_TOOL), transcript_path: e.text(TRANSCRIPT)
+        updated_at: base.Moment { ms: now.ms - now.ms % 1000 }
+        updated_at_epoch: if now.ms % 1000 == 0 { std.json.Value.from_i64(now.ms / 1000) } else { std.json.Value.from_f64(now.ms.to_f64() / 1000.0) }
+    })
+}
+
+/// The first `most` characters. An emoji of several parts, or a letter with its accents, is one and is never cut in two.
+priv fn first(whole: Option<str>, most: u64) -> Option<str> {
+    let text = whole.clone()?
+    let at: u64 = 0
+    for _ in 0..most { if at < text.len() { at = std.text.next_grapheme(text, at) } }
+    .Some(text[0..at].clone())
+}

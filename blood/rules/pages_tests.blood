@@ -1,0 +1,572 @@
+/// The pages of boards, cards, the inbox and the Bridge.
+namespace rules
+
+priv fn page_for(w: data.Workspace, what: data.Read, seen: data.Seen) -> Option<data.Page> {
+    provide { Rules } { if data.BoardRules.page(w, data.Settings {}, what, seen) is .Some(page) { .Some(page.clone()) } else { .None } }
+}
+priv fn bridge(w: data.Workspace) -> str {
+    let .Some(.Bridge(rows)) = page_for(w, .Bridge, now().seen) else { return "NO PAGE" }
+    let lines: Vec<str> = []
+    for row in rows {
+        let what: str = match row.what { .Card { row: card, .. } => card.title.clone(), .Inbox(item) => item.summary.clone(), .Question { question, .. } => question.question.clone(), .Continue { .. } => "continue" }
+        lines.push(if row.blocking { "$what!" } else { what })
+    }
+    std.text.join(lines, ",")
+}
+/// A card in Doing whose agent finished, failed or asks, this many seconds after `NOW`.
+priv fn waiting_card(mut w: data.Workspace, number: u64, board: u64, title: str, status: data.AgentStatus, seconds: i64) {
+    waits_in(mut w, number, board, 1, title, status, seconds)
+}
+priv fn waits_in(mut w: data.Workspace, number: u64, board: u64, at: u64, title: str, status: data.AgentStatus, seconds: i64) {
+    let i: u64 = with_card(mut w, number, board, at, title)
+    let agent: data.Agent = an_agent("t-$number", status)
+    agent.updated_at = .Some(NOW.plus(base.Span.seconds(seconds)))
+    if status == .Waiting { agent.waiting_request = .Some("Which?") }
+    w.cards[i].value.agent = .Some(json.keep(agent))
+}
+priv fn a_mission(phase: data.Phase, questions: Vec<str>) -> json.Kept<data.Mission> {
+    let list: Vec<json.Kept<data.Question>> = [json.keep(data.Question { asked_at: NOW, id: n<base.of.Question>(1), question: text.clone() }) for text in questions]
+    json.keep(data.Mission { goal: "Grow", id: n<base.of.Mission>(1), phase, questions: list, title: "Grow" })
+}
+
+test "the Bridge has what blocks before what is to be seen, the longest wait first, across boards" {
+    let w: data.Workspace = world()
+    waiting_card(mut w, 1, GARDEN, "Done late", .Completed, 0)
+    waiting_card(mut w, 2, HOUSE, "Done early", .Completed, -900)
+    waiting_card(mut w, 3, GARDEN, "Failed", .Failed, 5)
+    waiting_card(mut w, 4, HOUSE, "Asks", .Waiting, 50)
+    waiting_card(mut w, 5, HOUSE, "Runs", .Running, 0)
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision)), json.keep(an_item("ib-2", .Fyi))]
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [a_mission(.Planning, ["How long?", "Which?"])])
+    assert bridge(w) == "Asks!,How long?!,Pick!,Failed,Done early,Done late"
+    // A mission nobody started asks nothing yet, and a completed board has nothing.
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [a_mission(.Proposed, ["How long?"])])
+    w.boards[1].value.completed_at = .Some(NOW)
+    assert bridge(w) == "Pick!,Failed,Done late"
+}
+
+test "the Bridge has each card that waits, in its column's order, with what it is part of, and no other" {
+    let w: data.Workspace = world()
+    let number: u64 = 0
+    // Every way an agent can stand, in every column of two boards; the later a card is made, the higher it is.
+    for board in [GARDEN, HOUSE] { for at in 0..w.boards[0].value.columns.len() { for status in [data.AgentStatus.Running, .Waiting, .Completed, .Failed, .Cancelled] { for kind in 0..5u64 {
+        number += 1
+        let i: u64 = with_card(mut w, number, board, at, "$number")
+        w.cards[i].value.sort_order = json.Order { value: 1_000.0 - (number / 2).to_f64() }
+        if number > 7 { w.cards[i].value.parent_card_id = .Some(n<base.of.Card>(number - 7)) }
+        w.cards[i].value.pending_archive = kind == 3
+        let agent: data.Agent = an_agent("t-$number", status)
+        agent.updated_at = .Some(NOW)
+        if status == .Waiting { agent.waiting_request = .Some("Which?") }
+        if kind == 1 { agent.settled = .Some(true) }
+        if kind == 2 { agent.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW) })) }
+        if kind != 4 { w.cards[i].value.agent = .Some(json.keep(agent)) }
+    } } } }
+    // As the board's own page has them, row for row.
+    let there: Vec<data.CardRow> = []
+    for b in [0u64, 1] { if page_for(w, .Board(w.boards[b].value.id), now().seen) is .Some(.Board(page)) { for row in page.cards { if row.needs.is_some() { there.push(row.clone()) } } } }
+    let rank: fn(data.CardRow) -> u32 = { row => if row.needs == .Some(.Answer) { 0 } else if row.needs == .Some(.Failed) { 3 } else { 4 } }
+    there.sort_by { a, b => rank(a).cmp(rank(b)) }
+    let shown: Vec<data.CardRow> = []
+    if page_for(w, .Bridge, now().seen) is .Some(.Bridge(rows)) { for row in rows { if row.what is .Card { row: card, .. } { shown.push(card.clone()) } } }
+    assert shown == there && shown.len() > 20 && shown.any({ row => row.parent.is_some() && row.subtasks.len() == 2 })
+}
+
+test "cards that wait for nobody cost the Bridge no memory, however many there are" {
+    let takes: Vec<u64> = []
+    for (running, waiting) in [(2u64, 1u64), (500, 1), (2, 40)] {
+        let w: data.Workspace = world()
+        for i in 0..running { waiting_card(mut w, i + 1, GARDEN, "Runs", .Running, 0) }
+        for i in 0..waiting { waiting_card(mut w, i + 1_001, HOUSE, "Asks", .Waiting, 0) }
+        let start: u64 = std.perf.heap_allocs()
+        let rows: Vec<data.BridgeRow> = bridge_rows(w, now().seen)
+        takes.push(std.perf.heap_allocs() - start)
+        assert rows.len() == waiting
+    }
+    // The count does see a row.
+    assert takes[0] == takes[1] && takes[2] > takes[0] + 39
+}
+
+test "an ask stands in for its card, and reaches the user after the captain" {
+    let w: data.Workspace = world()
+    waiting_card(mut w, 1, GARDEN, "Water", .Completed, 0)
+    let item: data.InboxItem = an_item("ib-1", .Action)
+    item.card_id = .Some(n<base.of.Card>(1))
+    w.boards[0].value.inbox = [json.keep(item)]
+    assert bridge(w) == "Pick!"
+    waiting_card(mut w, 2, GARDEN, "Asks", .Waiting, 0)
+    assert bridge(w) == "Asks!,Pick!"
+    w.boards[0].value.captain = a_seat("captain")
+    w.boards[0].value.minion = a_seat("minion")
+    // The card is there for when the captain's time is over, and says until when that is.
+    assert bridge(w) == "Asks!,Water"
+    w.boards[0].value.inbox[0].value.reviewed_at = .Some(NOW)
+    assert bridge(w) == "Asks!,Pick!"
+    w.boards[0].value.inbox[0].value.discussed_at = .Some(NOW)
+    assert bridge(w) == "Asks!,Water"
+}
+
+test "the sidebar counts what is open, at work and waiting on the user" {
+    let w: data.Workspace = world()
+    waiting_card(mut w, 1, GARDEN, "Water", .Completed, 0)
+    waiting_card(mut w, 2, GARDEN, "Sow", .Running, 0)
+    let _ = with_card(mut w, 3, GARDEN, 3, "Rake")
+    let gone: u64 = with_card(mut w, 4, GARDEN, 0, "Dig")
+    w.cards[gone].value.pending_archive = true
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision))]
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [a_mission(.Build, ["How long?", "Which?"])])
+    w.boards[0].value.sort_order = json.Order { value: 2.5 }
+    let .Some(.Boards(page)) = page_for(w, .Boards, now().seen) else { assert false; return }
+    assert std.text.join([row.name.clone() for row in page.boards], ",") == "House,Garden,Eng,Ops,Away"
+    let row: view data.BoardRow = page.boards[1]
+    assert row.open == 2 && row.at_work == 1 && row.needs_user == 4 && row.held.is_empty()
+    w.boards[0].value.captain = a_seat("captain")
+    let held: data.BoardRow = board_row(w, w.boards[0].value, turns_on(w, w.boards[0].value, [0, 1, 2]))
+    assert held.needs_user == 3 && held.held.len() == 1 && held.waiting(NOW) == 3 && held.waiting(NOW.plus(base.Span.days(4))) == 4
+}
+
+test "a board's page has its cards by column, with their family and pull requests" {
+    let w: data.Workspace = world()
+    waiting_card(mut w, 1, GARDEN, "Whole", .Completed, 0)
+    let cases: Vec<(u64, u64)> = [(2, 3), (3, 0), (4, 1)]
+    for (number, at) in cases {
+        let i: u64 = with_card(mut w, number, GARDEN, at, "Part $number")
+        w.cards[i].value.parent_card_id = .Some(n<base.of.Card>(1))
+    }
+    w.boards[0].value.inbox = [json.keep(an_item("ib-1", .Decision))]
+    let agent: json.Kept<data.Agent> = json.keep(an_agent("t-1", .Completed))
+    agent.value.pull_requests = [a_pull(7, .Some(.Open)), a_pull(8, .Some(.Merged)), a_pull(9, .None)]
+    w.cards[0].value.agent = .Some(agent)
+    w.cards[0].value.hands_off = .Some(true)
+    let seen: data.Seen = now().seen
+    seen.pulls = [data.Pull { checks: .Passing, number: 7, review: .Approved, state: .Open, title: "Water it", url: "https://github.com/acme/garden/pull/7/files" }]
+    seen.starting = [n<base.of.Card>(3), n<base.of.Card>(99)]
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
+    assert std.text.join([row.title.clone() for row in page.cards], ",") == "Part 3,Whole,Part 4,Part 2" && page.board.inbox.is_empty()
+    assert page.starting == [n<base.of.Card>(3)]
+    let row: view data.CardRow = page.cards[1]
+    assert row.subtasks == [1, 3] && page.cards[0].parent == .Some(n<base.of.Card>(1)) && row.says == .Some("PR open")
+    // A hands-off card too leads the user to its agent.
+    assert row.hands_off && row.can_chat && row.agent_since == .Some(NOW) && row.thread == .Some(base.TextId<base.of.Thread> { text: "t-1" })
+    // The one GitHub was asked about, and what the file knows of the other; nothing of one that was never read.
+    assert row.pulls.len() == 2 && row.pulls[0].title == "Water it" && row.pulls[1].state == .Merged && row.pulls[1].title == ""
+    let .Some(.Card(card)) = page_for(w, .Card(n<base.of.Card>(1)), seen) else { assert false; return }
+    assert card.card == w.cards[0].value && card.row == row && std.text.join([part.title.clone() for part in card.children], ",") == "Part 3,Part 4,Part 2"
+    assert page_for(w, .Card(n<base.of.Card>(99)), seen).is_none() && page_for(w, .Board(n<base.of.Board>(99)), seen).is_none() && page_for(w, .Health, seen).is_none()
+}
+
+priv fn in_project(project: str, folder: str) -> Option<json.Kept<data.T3Workspace>> { .Some(json.keep(data.T3Workspace { base_branch: "main", project_id: base.TextId<base.of.Project> { text: project.clone() }, project_title: "Of $project", workspace_root: folder.clone() })) }
+
+test "a board's page has the repositories its cards work in, once each: that of the last thread first, then the latest" {
+    let w: data.Workspace = world()
+    let begun: Vec<i64> = [0, 40, 30, 20, 10, 50]
+    for number in 1u64..6 {
+        let i: u64 = with_card(mut w, number, GARDEN, number % 4, "Card $number")
+        w.cards[i].value.created_at = NOW.plus(base.Span.seconds(begun[number]))
+    }
+    w.cards[0].value.t3 = in_project("p1", "/made-up/pond/")
+    w.cards[1].value.t3 = in_project("p1", "/made-up/pond")
+    w.cards[2].value.t3 = in_project("p2", "/made-up/shed")
+    // In both, and its agent runs in Rex.
+    w.cards[3].value.t3 = in_project("p3", "/made-up/barn")
+    w.cards[3].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "In Rex" }))
+    let agent: data.Agent = an_agent("t-4", .Running)
+    agent.runtime = .Some(.Rex)
+    agent.started_at = NOW.plus(base.Span.seconds(90))
+    w.cards[3].value.agent = .Some(json.keep(agent))
+    w.cards[4].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/mast", repo_title: "In Rex too" }))
+    let cases: Vec<(Option<str>, str)> = [
+        (.None, "/made-up/kettle,/made-up/mast,/made-up/pond,/made-up/shed"), (.Some("p2"), "/made-up/shed,/made-up/kettle,/made-up/mast,/made-up/pond")
+        (.Some("p3"), "/made-up/kettle,/made-up/mast,/made-up/pond,/made-up/shed"), (.Some("/made-up/mast"), "/made-up/mast,/made-up/kettle,/made-up/pond,/made-up/shed")
+    ]
+    for (last, folders) in cases {
+        w.boards[0].value.last_task_project_id = if last is .Some(text) { .Some(base.TextId<base.of.Project> { text: text.clone() }) } else { .None }
+        let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+        assert std.text.join([one.id.clone() for one in page.repos], ",") == folders
+    }
+}
+
+test "a board's whole cards come by column, and nobody hears what the agent of a card does that the user handles" {
+    let w: data.Workspace = world()
+    for (number, at) in [(1u64, 1u64), (2, 0), (3, 0)] {
+        let i: u64 = with_card(mut w, number, GARDEN, at, "Card $number")
+        w.cards[i].value.agent = .Some(json.keep(an_agent("t-$number", .Running)))
+    }
+    let _ = with_card(mut w, 4, HOUSE, 0, "Elsewhere")
+    w.cards[0].value.hands_off = .Some(true)
+    w.cards[2].value.pending_archive = true
+    let .Some(.Cards(cards)) = page_for(w, .Cards { board: n<base.of.Board>(GARDEN) }, now().seen) else { assert false; return }
+    let mine: data.Card = w.cards[0].value.clone()
+    mine.agent = .None
+    assert cards == [w.cards[1].value.clone(), mine] && cards[1].hands_off == .Some(true)
+    assert page_for(w, .Cards { board: n<base.of.Board>(99) }, now().seen).is_none()
+}
+
+test "the sidebar has the cards of all boards whose agent has a group at some moment, by board, column and card" {
+    let w: data.Workspace = world()
+    // The number is the thread's too. House is listed first.
+    let cases: Vec<(u64, u64, u64, str, data.AgentStatus)> = [
+        (1, GARDEN, 2, "Reviewed", .Idle), (2, GARDEN, 1, "Second", .Running), (3, GARDEN, 1, "First", .Failed), (4, GARDEN, 1, "Quiet", .Idle), (5, HOUSE, 1, "Asks", .Waiting)
+        (6, GARDEN, 1, "Finished", .Completed), (7, GARDEN, 1, "In the back", .Idle), (8, GARDEN, 1, "Leaving", .Running), (9, 77, 1, "Nowhere", .Running)
+    ]
+    for (number, board, at, title, status) in cases { waits_in(mut w, number, board, at, title, status, 0) }
+    let _ = with_card(mut w, 10, GARDEN, 1, "Nobody")
+    let agents: Vec<data.Agent> = [if card.value.agent is .Some(agent) { agent.value.clone() } else { an_agent("", .Idle) } for card in w.cards]
+    agents[0].pull_requests = [a_pull(7, .Some(.Open))]
+    for quiet in [3u64, 5] { agents[quiet].settled = .Some(true) }
+    agents[5].last_finished_at = .Some(now().seen.at.plus(base.Span { ms: 1 - data.UNREAD_FINISH_MS }))
+    agents[6].background_work = .Some("Watching checks")
+    for i in 0..9u64 { w.cards[i].value.agent = .Some(json.keep(agents[i].clone())) }
+    w.cards[1].value.sort_order = json.Order { value: 9.0 }
+    w.cards[2].value.sort_order = json.Order { value: 1.0 }
+    w.cards[5].value.sort_order = json.Order { value: 2.0 }
+    w.cards[6].value.sort_order = json.Order { value: 3.0 }
+    w.cards[7].value.pending_archive = true
+    w.cards[1].value.hands_off = .Some(true)
+    w.boards[0].value.sort_order = json.Order { value: 2.5 }
+    let seen: data.Seen = now().seen
+    seen.pulls = [data.Pull { checks: .Passing, number: 7, review: .None, state: .Open, title: "Water it", url: "https://github.com/acme/garden/pull/7" }]
+    let .Some(.Boards(page)) = page_for(w, .Boards, seen) else { assert false; return }
+    assert std.text.join([row.title.clone() for row in page.agents], ",") == "Asks,First,Finished,In the back,Second,Reviewed"
+    // Each is the row of its board's page, but for its family; what is hands-off is there in full, as the window is the user's own.
+    let .Some(.Board(garden)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), seen) else { assert false; return }
+    for row in page.agents { assert row.board != n<base.of.Board>(GARDEN) || garden.cards.contains(row) }
+    assert page.agents[4].hands_off && page.agents[4].thread == .Some(text_of("t-2")) && page.agents[4].agent_since == .Some(NOW) && page.agents[5].pulls[0].title == "Water it"
+    // Its finish is no news any more a moment later, and never will be again.
+    seen.at = now().seen.at.plus(base.Span { ms: 1 })
+    let .Some(.Boards(later)) = page_for(w, .Boards, seen) else { assert false; return }
+    assert std.text.join([row.title.clone() for row in later.agents], ",") == "Asks,First,In the back,Second,Reviewed"
+}
+
+test "a card's row has the loop its agent is stuck in, what kind of answer it waits for, and whether it is filed away" {
+    let w: data.Workspace = world()
+    waits_in(mut w, 1, GARDEN, 1, "Water it", .Waiting, 0)
+    let .Some(kept) = w.cards[0].value.agent else { assert false; return }
+    let agent: data.Agent = kept.value.clone()
+    agent.pending_request_count = 1
+    agent.waiting_kind = .Some(.Secret)
+    agent.settled = .Some(true)
+    // Its kind, whether it is paused, and whether that shows.
+    let loops: Vec<(data.LoopKind, bool, bool)> = [(.CiLoop, true, true), (.CiLoop, false, false), (.SteerLoop, false, false), (.AuthExpired, false, true), (.MissingExe, false, true)]
+    for (kind, paused, shows) in loops {
+        let guard: data.LoopGuard = data.LoopGuard { bounce_count: 3, kind, paused_at: if paused { .Some(NOW) } else { .None }, seen_attempt_keys: ["a"], summary: .Some("The checks fail") }
+        agent.loop_guard = .Some(json.keep(guard.clone()))
+        w.cards[0].value.agent = .Some(json.keep(agent.clone()))
+        let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+        guard.seen_attempt_keys = []
+        assert page.cards[0].stuck == (if shows { .Some(guard) } else { .None }) && page.cards[0].settled && page.cards[0].asks_for == .Some(.Secret)
+    }
+    // A kind that is left from before says nothing once it has its answer.
+    agent.pending_request_count = 0
+    agent.waiting_request = .None
+    w.cards[0].value.agent = .Some(json.keep(agent))
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+    assert page.cards[0].asks_for.is_none()
+}
+
+test "a card's row says whose its issue is and where, and its agent's branch and failure, when there are any" {
+    let w: data.Workspace = world()
+    let who: data.Assignee = data.Assignee { is_you: true, name: "Ada" }
+    for has_one in [true, false] {
+        let i: u64 = with_card(mut w, 1, HOUSE, 0, "Paint")
+        w.cards[i].value.linear = .Some(a_link(1))
+        if has_one && w.cards[i].value.linear.clone() is .Some(link) { link.value.assignee = .Some(json.keep(who.clone())); w.cards[i].value.linear = .Some(link) }
+        waits_in(mut w, 2, HOUSE, 0, "Sand", .Failed, 0)
+        let .Some(kept) = w.cards[1].value.agent else { assert false; return }
+        let why: Option<str> = if has_one { .Some("rate limit: wait") } else { .None }
+        w.cards[1].value.agent = .Some(json.keep(data.Agent { branch: why.clone(), failure: why.clone(), ..kept.value.clone() }))
+        let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(HOUSE)), now().seen) else { assert false; return }
+        for row in page.cards { if row.title == "Sand" { assert row.branch == why && row.failure == why && row.issue_url.is_none() } else { assert row.issue_url == .Some(a_link(1).value.url.clone()) && row.branch.is_none() } }
+        assert page.cards[0].issue == .Some("ENG-1") && page.cards[0].assignee == (if has_one { .Some(who.clone()) } else { .None })
+        w.cards = []
+    }
+}
+
+test "a card is part of the one it names, by id or by its issue, and never of itself or of one elsewhere" {
+    let first: Option<base.Id<base.of.Card>> = .Some(c(1))
+    // The parent's id and its issue, and the card that is it.
+    let cases: Vec<(Option<base.Id<base.of.Card>>, str, Option<base.Id<base.of.Card>>)> = [
+        (first, "", first), (.None, "eng-1", first), (first, "ENG-9", first), (.None, "ENG-3", .None), (.None, "eng-2", .None), (.Some(c(2)), "", .None), (.Some(c(3)), "", .None), (.None, "ENG-9", .None)
+    ]
+    for (id, issue, wanted) in cases {
+        let w: data.Workspace = world()
+        for (number, board) in [(1u64, GARDEN), (2u64, GARDEN), (3u64, HOUSE)] {
+            let i: u64 = with_card(mut w, number, board, 0, "card $number")
+            w.cards[i].value.linear = .Some(a_link(number))
+        }
+        w.cards[1].value.parent_card_id = id
+        if !issue.is_empty() { w.cards[1].value.parent_identifier = .Some(issue.clone()) }
+        let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+        assert page.cards[0].id == c(1) && page.cards[1].parent == wanted && page.cards[0].parent.is_none()
+        assert page.cards[0].subtasks == (if wanted.is_some() { [0, 1] } else { [] }) && page.cards[1].subtasks.is_empty()
+        let trees: data.Trees = data.Trees.new()
+        for card in w.cards { assert trees.parent_of(w, card.value) == data.parent_of(w, card.value) }
+        for card in w.cards { assert data.tree_of(w, data.cards_on(w, card.value.board_id)).parent_of(card.value) == data.parent_of(w, card.value) }
+    }
+}
+
+test "what was given up is still a part, and counts for nothing" {
+    let w: data.Workspace = world()
+    w.boards[0].value.columns.push(json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 7, lo: 7 } }, name: "Canceled", role: .Canceled }))
+    let _ = with_card(mut w, 1, GARDEN, 1, "Whole")
+    for number in 2..7 {
+        let i: u64 = with_card(mut w, number, GARDEN, if number < 6 { number - 2 } else { 0 }, "Part")
+        if number == 6 { w.cards[i].value.column_id = w.boards[0].value.columns[4].value.id }
+        w.cards[i].value.parent_card_id = .Some(c(1))
+    }
+    let .Some(.Card(page)) = page_for(w, .Card(c(1)), now().seen) else { assert false; return }
+    assert page.children.len() == 5 && page.row.subtasks == [1, 4]
+}
+
+test "a board from before inboxes, captains and colours of one's own still reads, and nothing is made up for it" {
+    let old: str = r##"{"boards":[{"columns":[{"colorHex":"#f2c94c","hidden":false,"id":"00000000-0000-4000-8000-0000000000C1","linearStateID":"s1","name":"In Progress","role":"inProgress"}],
+        "createdAt":"2023-03-08T20:26:40Z","id":"00000000-0000-4000-8000-0000000000B1","name":"Old","sortOrder":1.0,"symbol":"leaf"}],
+        "cards":[{"agent":{"pendingRequestCount":0,"pullRequests":[],"startedAt":"2001-01-01T00:00:00Z","status":"completed","threadID":"t-1"},
+        "boardID":"00000000-0000-4000-8000-0000000000B1","columnID":"00000000-0000-4000-8000-0000000000C1","createdAt":"2023-03-08T20:26:40Z","dirty":false,"id":"00000000-0000-4000-8000-0000000000A1",
+        "labels":[],"linear":{"identifier":"ENG-1","issueID":"i","url":"u"},"notes":"","pendingArchive":false,"priority":0,"sortOrder":1.0,"title":"Old","updatedAt":"2023-03-08T20:26:40Z"}],"schema":3}"##
+    let file: json.Kept<data.Workspace> = std.json.decode<json.Kept<data.Workspace>>(old)?
+    let .Some(.Board(page)) = page_for(file.value, .Board(file.value.boards[0].value.id), now().seen) else { assert false; return }
+    let row: view data.CardRow = page.cards[0]
+    assert !row.hands_off && row.parent.is_none() && row.issue == .Some("ENG-1") && row.issue_url == .Some("u") && row.says == .Some("Finished") && row.needs.is_some()
+    let written: str = std.json.encode<json.Kept<data.Workspace>>(file)
+    for made_up in ["inbox", "captain", "customColorHex", "completedAt", "createTicketForSessions", "assignee", "handsOff", "localOnly", "titleBaseline", "loopState", "importedFrom", "parent"] { assert !written.contains("\"$made_up") }
+    assert written.contains("\"colorHex\":\"#f2c94c\"")
+}
+
+test "a card says what its agent does, or what is asked about it" {
+    // Status, failure, question, background work, pull requests, and the words.
+    let cases: Vec<(data.AgentStatus, str, str, str, Vec<data.PrState>, str)> = [
+        (.Running, "", "", "", [], "Running"), (.Completed, "", "", "", [], "Finished"), (.Completed, "", "", "Checks run", [.Open], "Checks run")
+        (.Completed, "", "", "", [.Open, .Open], "2 PRs open"), (.Completed, "", "", "", [.Merged, .Closed], "PR merged"), (.Cancelled, "", "", "", [], "Stopped")
+        (.Missing, "", "", "", [], "Thread missing"), (.Waiting, "", "Which\none?", "", [], "Which one?")
+        (.Failed, "", "", "", [], "Agent failed"), (.Failed, "The agent's run failed in T3 (no error details).", "", "", [], "Agent failed")
+        (.Failed, "Workspace preparation failed: x", "", "", [], "Workspace setup failed"), (.Failed, ": Rate limit: 429", "", "", [], "Rate limit")
+        (.Failed, "git: BRANCH_ALREADY_EXISTS", "", "", [], "Workspace setup failed: branch already exists")
+    ]
+    for (status, failure, asks, work, pulls, words) in cases {
+        let agent: data.Agent = an_agent("t-1", status)
+        if !failure.is_empty() { agent.failure = .Some(failure.clone()) }
+        if !asks.is_empty() { agent.waiting_request = .Some(asks.clone()) }
+        if !work.is_empty() { agent.background_work = .Some(work.clone()) }
+        agent.pull_requests = [a_pull(i, .Some(pulls[i])) for i in 0..pulls.len()]
+        let w: data.Workspace = worked(agent, 1)
+        assert says(w.boards[0].value, w.cards[0].value, agent, turn_in(w)) == words
+    }
+    let asked: data.Workspace = worked(an_agent("t-1", .Completed), 1)
+    let item: data.InboxItem = an_item("ib-1", .Decision)
+    item.card_id = .Some(n<base.of.Card>(1))
+    item.summary = "[decision] Hose or can?"
+    asked.boards[0].value.inbox = [json.keep(item)]
+    assert says(asked.boards[0].value, asked.cards[0].value, an_agent("t-1", .Completed), turn_in(asked)) == "Hose or can?"
+}
+
+test "the inbox has open items by age, then the settled ones, the latest first" {
+    let w: data.Workspace = world()
+    // Id, board, seconds since, and when it was settled.
+    let items: Vec<(str, u64, i64, i64)> = [("ib-1", 0, 5, 0), ("ib-2", 1, 1, 0), ("ib-3", 0, 0, 10), ("ib-4", 1, 0, 20)]
+    for (id, at, made, settled) in items {
+        let item: data.InboxItem = an_item(id, .Decision)
+        item.created_at = NOW.plus(base.Span.seconds(made))
+        if settled > 0 { item.resolved_at = .Some(NOW.plus(base.Span.seconds(settled))) }
+        w.boards[at].value.inbox.push(json.keep(item))
+    }
+    let cases: Vec<(u64, str)> = [(0, "ib-2!,ib-1!,ib-4,ib-3"), (GARDEN, "ib-1!,ib-3"), (99, "")]
+    for (only, wanted) in cases {
+        let what: Option<base.Id<base.of.Board>> = if only == 0 { .None } else { .Some(n<base.of.Board>(only)) }
+        let .Some(.Inbox(rows)) = page_for(w, .Inbox(what), now().seen) else { assert false; return }
+        assert std.text.join([if row.needs_user { "${row.item.id.text}!" } else { "${row.item.id.text}" } for row in rows], ",") == wanted
+    }
+}
+
+test "an inbox row has the item's card, and whether the captain has yet to see it" {
+    let card: base.Id<base.of.Card> = n<base.of.Card>(1)
+    // The kind, whether there is a captain beside the minion, what happened to it, and what the row says.
+    let cases: Vec<(data.InboxKind, bool, str, bool, bool)> = [
+        (.Decision, true, "", true, false), (.Fyi, true, "", true, false), (.Decision, false, "", false, true), (.Fyi, false, "", false, false), (.Action, true, "reviewed", false, true)
+        (.Fyi, true, "reviewed", false, false), (.Decision, true, "notified", false, true), (.Decision, true, "held", false, false), (.Decision, true, "settled", false, false)
+    ]
+    for (kind, has_captain, what, in_review, needs_user) in cases {
+        let w: data.Workspace = staffed(has_captain, true)
+        let item: data.InboxItem = an_item("ib-1", kind)
+        item.detail = "See clawban://card/${card.text()}."
+        match what { "reviewed" => item.reviewed_at = .Some(NOW), "notified" => item.notified_at = .Some(NOW), "held" => item.discussed_at = .Some(NOW), "settled" => item.resolved_at = .Some(NOW), _ => {} }
+        w.boards[0].value.inbox = [json.keep(item.clone())]
+        let row: data.InboxRow = data.InboxRow { board: n<base.of.Board>(GARDEN), card: .Some(card), in_review, item, needs_user }
+        assert page_for(w, .Inbox(.None), now().seen) == .Some(data.Page.Inbox([row]))
+    }
+}
+
+test "a page says the same whatever the time is" {
+    let w: data.Workspace = world()
+    waiting_card(mut w, 1, GARDEN, "Water", .Completed, 0)
+    waiting_card(mut w, 2, HOUSE, "Sow", .Waiting, 0)
+    w.cards[0].value.agent = .Some(json.keep(an_agent("t-1", .Completed)))
+    w.boards[0].value.captain = a_seat("captain")
+    let late: data.Seen = now().seen
+    late.at = NOW.plus(base.Span.days(30))
+    let garden: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let all: Vec<data.Read> = [.Boards, .Board(garden), .Card(n<base.of.Card>(1)), .Inbox(.None), .Bridge]
+    for what in all { assert page_for(w, what, now().seen).is_some() && page_for(w, what, now().seen) == page_for(w, what, late) }
+}
+
+test "Clear All reads what Recently Finished shows, and no other finish" {
+    let hours: base.Span = base.Span.hours(12)
+    let ago: base.Span = base.Span.minutes(5)
+    let filed: data.Agent = an_agent("t", .Completed)
+    filed.settled = .Some(true)
+    // An agent that finished, how long ago, visited and read how long after that, the column, and the group.
+    let cases: Vec<(data.Agent, base.Span, Option<i64>, Option<i64>, u64, Option<data.AgentGroup>)> = [
+        (filed.clone(), ago, .None, .None, 1, .Some(.RecentlyFinished)), (filed.clone(), ago, .Some(5000), .None, 1, .Some(.RecentlyFinished))
+        (an_agent("t", .Failed), ago, .None, .None, 3, .Some(.RecentlyFinished)), (filed.clone(), ago, .Some(5001), .None, 1, .None)
+        (filed.clone(), ago, .None, .Some(0), 1, .None), (filed, hours, .None, .None, 1, .None)
+        // News too, but in a group above.
+        (an_agent("t", .Failed), ago, .None, .None, 1, .Some(.Failed)), (an_agent("t", .Completed), ago, .None, .None, 1, .Some(.YourTurn))
+        (opened(.Completed), ago, .None, .None, 1, .Some(.ToReview)), (opened(.Completed), ago, .None, .None, 3, .Some(.RecentlyFinished))
+        (opened(.Waiting), ago, .None, .None, 1, .Some(.Background)), (an_agent("t", .Running), ago, .None, .None, 1, .Some(.Running))
+    ]
+    let w: data.Workspace = world()
+    let news: Vec<data.Place> = []
+    for n in 0..cases.len() {
+        let (agent, since, visited, acked, at, group): (data.Agent, base.Span, Option<i64>, Option<i64>, u64, Option<data.AgentGroup>) = cases[n].clone()
+        let i: u64 = with_card(mut w, n + 1, GARDEN, at, "Card")
+        let finished: base.Moment = now().seen.at.minus(since)
+        agent.last_finished_at = .Some(finished)
+        if visited is .Some(ms) { agent.last_visited_at = .Some(base.Moment { ms: finished.ms + ms }) }
+        if acked is .Some(ms) { agent.finish_acked_at = .Some(base.Moment { ms: finished.ms + ms }) }
+        w.cards[i].value.agent = .Some(json.keep(agent))
+        assert shown_in(w, i) == group
+        if group == .Some(.RecentlyFinished) { news.push(.Card(w.cards[i].value.id)) }
+    }
+    for wanted in [news, []] {
+        let old: data.Workspace = w.clone()
+        let came: data.Outcome = provide { Rules } { data.BoardRules.apply(mut w, data.Settings {}, .Card(.MarkRead { card: .None }), .User, now())? }
+        assert came.answer.made == wanted
+        // The list is empty then, and the other groups are as they were.
+        for i in 0..w.cards.len() {
+            if wanted.contains(.Card(w.cards[i].value.id)) { assert shown_in(w, i).is_none() } else { assert w.cards[i] == old.cards[i] }
+        }
+    }
+}
+
+/// One with a pull request open.
+priv fn opened(status: data.AgentStatus) -> data.Agent {
+    let agent: data.Agent = an_agent("t", status)
+    agent.pull_requests = [a_pull(7, .Some(.Open))]
+    agent
+}
+/// The group in which the page of its board shows card `i`.
+priv fn shown_in(w: data.Workspace, i: u64) -> Option<data.AgentGroup> {
+    let .Some(.Board(page)) = page_for(w, .Board(w.cards[i].value.board_id), now().seen) else { return .None }
+    for row in page.cards { if row.id == w.cards[i].value.id { return row.group(now().seen.at) } }
+    .None
+}
+
+test "the sidebar has the completed boards last, the latest first" {
+    let w: data.Workspace = world()
+    w.boards[0].value.completed_at = .Some(NOW)
+    w.boards[2].value.completed_at = .Some(LATER)
+    let .Some(.Boards(page)) = page_for(w, .Boards, now().seen) else { assert false; return }
+    assert std.text.join([row.name.clone() for row in page.boards], ",") == "House,Ops,Away,Eng,Garden"
+}
+
+test "a card is in the first group that fits, and in one that asks only while it asks" {
+    let until: i64 = base.Span.days(3).ms
+    // It fits every group; then the first is taken away, and the next one shows.
+    let row: data.CardRow = data.CardRow {
+        agent: .Some(.Running), background: true, board: n<base.of.Board>(GARDEN), column: col(GARDEN, 1), finished_at: .Some(NOW.plus(base.Span { ms: until }))
+        id: c(1), needs: .Some(.Failed), order: json.Order { value: 1.0 }, title: "Water", to_review: true
+    }
+    let at: base.Moment = NOW.plus(base.Span { ms: until })
+    for step in 0..9 {
+        let wanted: Option<data.AgentGroup> = match step {
+            0 => .Some(.Failed), 1 => .Some(.NeedsInput), 2 => .Some(.YourTurn), 3 => .Some(.ToReview), 4 => .Some(.WithCaptain)
+            5 => .Some(.Running), 6 => .Some(.Background), 7 => .Some(.RecentlyFinished), _ => .None
+        }
+        if step == 1 { row.needs = .Some(.Answer) }
+        if step == 2 { row.needs = .Some(.Look) }
+        if step == 3 { row.held_until = .Some(at) }
+        if step == 4 { row.to_review = false }
+        if step == 5 { row.held_until = .None; row.needs = .None }
+        if step == 6 { row.agent = .Some(.Completed) }
+        if step == 7 { row.background = false }
+        if step == 8 { row.finished_at = .None }
+        assert row.group(at) == wanted && row.asks(at).is_some() == (step < 3) && row.has_group(at) == wanted.is_some()
+    }
+    // One that a coordinator has goes to the user when its time is over.
+    row.needs = .Some(.Look)
+    row.held_until = .Some(at)
+    assert row.group(at) == .Some(.WithCaptain) && row.group(NOW.plus(base.Span { ms: until + 1 })) == .Some(.YourTurn)
+    // Held alone is a group too.
+    row.needs = .None
+    assert row.group(at) == .Some(.WithCaptain) && row.has_group(at)
+    row.agent = .None
+    assert row.group(at).is_none() && !row.has_group(at)
+}
+
+test "the sidebar hears which review board it is, and why the last sync failed" {
+    let presets: Vec<Option<data.ReviewPreset>> = [.Some(.NeedsReview), .Some(.Mine), .None]
+    for preset in presets {
+        let w: data.Workspace = world()
+        w.boards[0].value.review = .Some(json.keep(data.ReviewConfig { preset }))
+        if w.boards[2].value.linear.clone() is .Some(link) {
+            link.value.last_sync_error = .Some("no network")
+            w.boards[2].value.linear = .Some(link)
+        }
+        let rows: Vec<data.BoardRow> = [board_row(w, board.value, []) for board in w.boards]
+        assert rows[0].review == preset && rows[0].trouble.is_none() && rows[2].trouble == .Some("no network") && rows[2].review.is_none() && rows[3].trouble.is_none()
+    }
+}
+
+priv fn row_on(w: data.Workspace, board: u64, card: u64) -> data.CardRow fails { data.Refused } {
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(board)), now().seen) else { fail data.Refused { why: "no page" } }
+    page.cards.find({ row => row.id == c(card) }) ?? fail data.Refused { why: "no card" }
+}
+
+test "a card's row says whether it moves with its agent, and why it doesn't" {
+    // The project moves cards, the card's own word, whether a move out of Done said it.
+    let cases: Vec<(bool, Option<bool>, Option<bool>, data.Moves)> = [
+        (true, .None, .None, .Along), (true, .Some(true), .None, .Along), (true, .Some(false), .None, .Stays), (true, .Some(false), .Some(true), .Reopened), (false, .Some(false), .None, .Never), (false, .None, .None, .Never)
+    ]
+    for (project, own, by_move, wanted) in cases {
+        let w: data.Workspace = world()
+        waits_in(mut w, 1, GARDEN, 1, "Water it", .Running, 0)
+        w.cards[0].value.t3 = .Some(json.keep(data.T3Workspace { auto_move_cards: project, project_id: base.TextId { text: "p" }, project_title: "Made up", workspace_root: "/made-up" }))
+        w.cards[0].value.auto_move = own
+        w.cards[0].value.auto_move_off_by_move = by_move
+        assert row_on(w, GARDEN, 1)?.moves == wanted
+        w.cards[0].value.agent = .None
+        assert row_on(w, GARDEN, 1)?.moves == .Never
+    }
+}
+
+test "a card's row says how it stands with Linear, only on a board that syncs" {
+    let w: data.Workspace = world()
+    let _ = with_synced(mut w, 1, ENG, 0, "In step")
+    let waits = with_synced(mut w, 2, ENG, 0, "Waits")
+    w.cards[waits].value.dirty = true
+    let _ = with_card(mut w, 3, ENG, 0, "Only here")
+    let loose = with_card(mut w, 4, GARDEN, 0, "No such board")
+    w.cards[loose].value.dirty = true
+    w.cards[loose].value.local_only = .Some(true)
+    for (board, card, wanted) in [(ENG, 1u64, data.LinearSync.InStep), (ENG, 2, .Waiting), (ENG, 3, .OnlyHere), (GARDEN, 4, .InStep)] { assert row_on(w, board, card)?.linear_sync == wanted }
+}
+
+test "a card's row has the turn that was put aside, the subtasks given up, and an issue it is part of that is on no card" {
+    let w: data.Workspace = world()
+    w.boards[0].value.columns.push(json.keep(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 7, lo: 7 } }, name: "Canceled", role: .Canceled }))
+    waits_in(mut w, 1, GARDEN, 1, "Whole", .Completed, 0)
+    if w.cards[0].value.agent.clone() is .Some(kept) { kept.value.turn_dismissed = .Some(true); w.cards[0].value.agent = .Some(kept) }
+    for number in [2u64, 3] {
+        let i = with_card(mut w, number, GARDEN, 0, "Part")
+        w.cards[i].value.parent_card_id = .Some(c(1))
+        if number == 2 { w.cards[i].value.column_id = base.Id<base.of.Column> { uuid: std.Uuid { hi: 7, lo: 7 } } }
+    }
+    let far = with_card(mut w, 4, GARDEN, 0, "Far")
+    w.cards[far].value.parent_identifier = .Some("ENG-77")
+    let whole = row_on(w, GARDEN, 1)?
+    assert whole.turn_dismissed && whole.canceled == 1 && whole.subtasks == [0, 1] && whole.parent_issue.is_none()
+    assert row_on(w, GARDEN, 4)?.parent_issue == .Some("ENG-77") && row_on(w, GARDEN, 4)?.parent.is_none() && row_on(w, GARDEN, 3)?.parent_issue.is_none()
+    // Its own issue is no part of itself.
+    w.cards[far].value.linear = .Some(a_link(77))
+    assert row_on(w, GARDEN, 4)?.parent_issue.is_none()
+}

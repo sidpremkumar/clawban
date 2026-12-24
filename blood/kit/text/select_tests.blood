@@ -1,0 +1,166 @@
+namespace kit.text
+
+/// Every letter is 10 points wide here, so places are easy to count.
+priv fn wide(text: str) -> f32 { std.text.grapheme_count(text).to_f32() * 10.0 }
+
+priv fn stops_of(text: str, at: [u64]) -> Vec<f32> { [wide(text[..b]) for b in at] }
+
+priv fn laid(markdown: str, width: f32) -> Laid { lay_message(parse_blocks(markdown), width, 1.0, LinkIndex {}, { text, _ => wide(text) }) }
+
+priv fn Selection.settled(mut s: Selection, l: Laid) -> str {
+    let _ = s.settle(l, 1.0, { text, _, at => stops_of(text, at) })
+    s.copied(l)
+}
+
+/// Each line's text, and `text` as copying all of it gives.
+priv fn lines_of(l: Laid) -> Vec<str> { [l.text[n.from.to_u64()..n.to.to_u64()].clone() for n in l.lines] }
+
+test "lines break between words, and copying has no break there" {
+    let l = laid("one two three four", 90.0)
+    assert lines_of(l) == ["one two ", "three ", "four"]
+    assert l.text == "one two three four"
+    // A word too wide for a line is broken inside.
+    assert lines_of(laid("abcdefghijkl", 50.0)) == ["abcde", "fghij", "kl"]
+}
+
+test "what copying a whole message gives" {
+    for c in [
+        ("a **b**\n\nc", "a b\nc"), ("- one\n- two\n  - three", "• one\n• two\n◦ three"), ("9. x\n10. y", "9. x\n10. y"),
+        ("| a | b |\n|---|---|\n| 1 | 2 |", "a\tb\n1\t2"), ("x\n```sh\nmake\n  test\n```\ny", "x\nmake\n  test\ny"), ("> q\n> r\n\n---\n\nz", "q\nr\nz"),
+    ] { std.test.assert_eq(c.0, laid(c.0, 400.0).text, c.1) }
+}
+
+test "a drag from one paragraph into the next" {
+    let l = laid("Hello there\n\nSecond one", 400.0)
+    let s = Selection {}
+    s.press(1, 61.0, 5.0, 1, false)
+    assert s.settled(l) == ""
+    s.drag(200.0, 5.0)
+    s.drag(58.0, l.lines[1].y + 5.0)
+    assert s.settled(l) == "there\nSecond"
+    assert s.bands.len() == 2 && s.bands[0].at.x == 60.0 && s.bands[0].at.w == 50.0 && s.bands[1].at.w == 60.0
+    // Back above where it began, and past both ends.
+    s.drag(-50.0, -100.0)
+    assert s.settled(l) == "Hello "
+    s.drag(-50.0, 900.0)
+    assert s.settled(l) == "there\nSecond one"
+    s.release()
+    s.drag(0.0, 0.0)
+    assert s.settled(l) == "there\nSecond one"
+}
+
+test "clicks, shift-click and select all" {
+    let l = laid("It's a well-kept café.\n\nNext", 400.0)
+    let s = Selection {}
+    let cases: [(f32, u32, str); 6] = [(12.0, 2, "It's"), (75.0, 2, "well"), (115.0, 2, "-"), (185.0, 2, "café"), (215.0, 2, "."), (75.0, 3, "It's a well-kept café.")]
+    for c in cases {
+        s.press(1, c.0, 5.0, c.1, false)
+        std.test.assert_eq("${c.0}", s.settled(l), c.2)
+    }
+    // Dragging after a double click takes whole words.
+    s.press(1, 75.0, 5.0, 2, false)
+    s.drag(12.0, 5.0)
+    assert s.settled(l) == "It's a well"
+    // Shift-click goes on from the last click, also when that is the very start.
+    s.press(1, 0.0, 5.0, 1, false)
+    assert s.settled(l) == ""
+    s.press(1, 40.0, 5.0, 1, true)
+    assert s.settled(l) == "It's"
+    s.press(1, 60.0, 5.0, 1, true)
+    assert s.settled(l) == "It's a"
+    s.all(1, l)
+    s.place(l, 1.0, { text, _, at => stops_of(text, at) })
+    assert s.copied(l) == l.text && s.bands.len() == 2
+    // Another message is another selection, also with shift.
+    s.press(2, 40.0, 5.0, 1, true)
+    assert s.settled(l) == "" && s.of == 2
+}
+
+test "code and tables scroll sideways, and a press finds what is shown" {
+    let l = laid("```\nabcdefghij klmno\n```", 100.0)
+    assert l.panes[0].wide == 180.0
+    assert l.slide(50.0, 10.0, 30.0) && l.panes[0].shift == 30.0
+    assert l.slide(50.0, 10.0, 500.0) && l.panes[0].shift == 80.0
+    assert !l.slide(50.0, 900.0, 5.0)
+    let s = Selection {}
+    s.press(1, 0.0, 12.0, 2, false)
+    assert s.settled(l) == "abcdefghij"
+    // Code that fits lets the chat scroll.
+    let fits = laid("```\na\n```", 100.0)
+    assert !fits.slide(50.0, 10.0, 5.0)
+}
+
+test "links are found under the pointer" {
+    let l = laid("see [here](https://a.example) or [there](https://b.example)\n\n[x](https://c.example)", 400.0)
+    assert l.link_under(5.0, 5.0) == 0 && l.link_under(45.0, 5.0) == 1 && l.link_under(125.0, 5.0) == 2
+    assert l.links[l.link_under(5.0, l.lines[1].y + 2.0).to_u64() - 1] == "https://c.example"
+}
+
+test "an emoji of several parts stays whole" {
+    let l = laid("a 👨‍👩‍👧 b", 400.0)
+    let s = Selection {}
+    s.press(1, 25.0, 5.0, 2, false)
+    assert s.settled(l) == "👨‍👩‍👧"
+}
+
+test "a right click keeps what is selected, and elsewhere takes the word there" {
+    let l = laid("Hello there\n\nSecond one", 400.0)
+    let s = Selection {}
+    s.press(1, 0.0, 5.0, 1, false)
+    s.drag(80.0, 5.0)
+    s.release()
+    assert s.settled(l) == "Hello th"
+    s.menu(1, 25.0, 5.0)
+    assert s.settled(l) == "Hello th" && s.said(l) == "Hello th, selected"
+    s.menu(1, 95.0, 5.0)
+    assert s.settled(l) == "there"
+    // Another message's selection goes.
+    s.menu(2, 5.0, l.lines[1].y + 5.0)
+    assert s.of == 2 && s.settled(l) == "Second"
+}
+
+test "copying and speaking take what was selected at that moment, also before a frame" {
+    let l = laid("Hello there\n\nSecond one", 400.0)
+    let s = Selection {}
+    s.press(1, 0.0, 5.0, 1, false)
+    s.drag(50.0, 5.0)
+    s.release()
+    s.ask_copy()
+    // The next press is already here when the copy is looked up.
+    s.press(1, 0.0, l.lines[1].y + 5.0, 1, false)
+    assert s.settled(l) == ""
+    assert s.take_copied() == .Some("Hello") && s.take_said() == .Some("Hello, selected")
+    assert s.take_copied() is .None && s.take_said() is .None
+    // Nothing selected leaves the clipboard alone.
+    s.ask_copy()
+    s.release()
+    assert s.settled(l) == "" && s.take_copied() is .None && s.take_said() is .None
+}
+
+test "a message that changes under what is selected doesn't trap, and selects nothing else" {
+    let cases: [(str, str, str); 5] = [
+        // Before, after, and what is still selected of the first text's end from its third letter on.
+        ("Hello th", "Hello there", "llo th")
+        ("See [the notes](https://example.com/a", "See [the notes](https://example.com/a)", "")
+        ("**aéééé", "**aéééé**", "")
+        ("some words", "", "")
+        ("Hello th", "Hellé th and more", "")
+    ]
+    for (before, after, want) in cases {
+        let l = laid(before, 900.0)
+        let s = Selection {}
+        s.press(1, 20.0, 5.0, 1, false)
+        s.drag(800.0, 5.0)
+        let _ = s.settled(l)
+        assert !s.is_empty()
+        let m = laid(after, 900.0)
+        // Asked before the new text is placed, it must not trap either.
+        let _ = s.said(m)
+        s.place(m, 1.0, { text, _, at => stops_of(text, at) })
+        std.test.assert_eq(after, s.copied(m), want)
+        assert s.is_empty() == want.is_empty() && (s.bands.len() == 0) == want.is_empty()
+        // The drag goes on.
+        s.drag(800.0, 5.0)
+        assert m.text.ends_with(s.settled(m))
+    }
+}

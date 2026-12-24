@@ -1,0 +1,384 @@
+/// The chat in the window: a thread's pages for `chat.Screen`, and what the user does there for the engine. Nothing is sent a second time by
+/// itself, and what wasn't sent is in the box again.
+namespace mac
+
+/// How many entries a page has.
+priv const MOST: u32 = 100
+/// How many of the last ones a debug text has.
+priv const LAST: u64 = 12
+
+/// What waits for the engine's answer: what was done with `id` of the chat `key`.
+priv struct Asked { n: u64, key: str, id: str, what: Did, pictures: Vec<str> = [] }
+@derive(Copy, Eq) priv enum Did { Sent, Answered, Queued, Stopped }
+
+pub struct Chats {
+    screen: chat.Screen
+    /// Whose chat shows.
+    thread: Option<base.TextId<base.of.Thread>> = .None
+    /// The entry above which older ones are being read.
+    before: Option<str> = .None
+    /// The read of what can follow a "/" where the open chat's agent works, and whether it came.
+    skills: Option<data.Read> = .None
+    has_skills: bool = false
+    /// Whether a "/" was being typed after the last message.
+    has_slash: bool = false
+    /// The read of what an "@" can name, from when one begins until it ends, whether it came, and the board whose names the screen has.
+    names: Option<data.Read> = .None
+    has_names: bool = false
+    names_of: Option<base.Id<base.of.Board>> = .None
+    /// What the names in messages link to: the issues and pull requests of the board's cards.
+    linked: Vec<kit.text.LinkedCard> = []
+    places: bool = false
+    priv asked: Vec<Asked> = []
+    /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
+    priv pictures: Vec<(u64, str)> = []
+    priv last_picture: u64 = 0
+    /// The chat that files are being picked for, and how large those are that were attached since the app opened.
+    picks_for: str = ""
+    priv sizes: Map<str, u64> = Map.new()
+    /// For [[Chats.last_said]].
+    priv last: Vec<str> = []
+    asks: Vec<shell.Ask<Win, Msg>> = []
+    models: Models = Models {}
+    pages: ChatPages = ChatPages {}
+    /// The threads that couldn't take a message as what they work in is gone.
+    lost: Vec<base.TextId<base.of.Thread>> = []
+    /// The commands that start new agents, each with the chat whose words went along with it, and those words.
+    given: Vec<(u64, str, str)> = []
+}
+
+/// `room` is what it is drawn in, as "talk" and "foot". Until a chat is opened the screen has one that nobody sees.
+fn Chats.new(room: ui.Id) -> Chats {
+    let screen = chat.Screen.new([chat.Talk.new("", "", "", [])], room.child("talk"))
+    screen.foot = .Some(room.child("foot"))
+    // The window's own bar has the board's name.
+    screen.has_bar = false
+    Chats { screen }
+}
+
+/// Shows that thread's chat, with what was written in it before. `place` is the seat or the card that it has: what was written there to
+/// whoever had it before goes along.
+fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str, who: str, place: str) {
+    c.turns_to(thread, name, who)
+    let now = c.screen.now
+    c.screen.talks[now].place = if thread.is_some() { place.clone() } else { "" }
+    if thread.is_none() || place == "" { return }
+    for at in 0..c.screen.talks.len() {
+        if at == now || c.screen.talks[at].place != place || c.screen.talks[at].draft.markdown().trim_view().is_empty() && c.screen.talks[at].draft.pictures.is_empty() { continue }
+        let key = c.screen.talks[at].key.clone()
+        let sent: str = if c.given.find({ one => one.1 == key }) is .Some(one) { one.2.clone() } else { "" }
+        c.given.retain { one => one.1 != key }
+        c.carries(at, now, sent)
+    }
+}
+
+/// How command `n` starts somebody for the card, in the place of the one whose chat is on show: they hear what is in its box. What is written
+/// in any other chat stays there, and so does all of it when they already have something to hear.
+fn Chats.gives(mut c: Chats, n: u64, card: base.Id<base.of.Card>, how: data.Start) -> data.Start {
+    let words = c.words().trim().clone()
+    if words == "" || how.prompt.is_some() || c.screen.talks[c.screen.now].place != "card ${card.text()}" { return how.clone() }
+    c.given.push((n, c.screen.talks[c.screen.now].key.clone(), words.clone()))
+    data.Start { prompt: .Some(words), ..how.clone() }
+}
+
+/// Command `n` ended. When it brought the words to somebody, they go from the box they were written in, and what was written since stays.
+/// Else they are still to be said.
+fn Chats.gave(mut c: Chats, n: u64, did: bool) {
+    let .Some(one) = c.given.find({ one => one.0 == n }) else { return }
+    let (key, sent) = (one.1.clone(), one.2.clone())
+    c.given.retain { one => one.0 != n }
+    if !did { return }
+    let .Some(at) = c.screen.talk_of(key) else { return }
+    if sent != "" { c.screen.talks[at].draft.set(unsent_of(c.screen.talks[at].draft.markdown(), sent)) }
+}
+
+/// What `words` has besides `sent`, which it begins with unless the user changed that.
+priv fn unsent_of(words: str, sent: str) -> str {
+    let rest = words.trim_view().strip_prefix(sent.trim_view()) ?? return words.clone()
+    if rest.is_empty() || rest.starts_with(" ") || rest.starts_with("\n") { rest.trim().clone() } else { words.clone() }
+}
+
+priv fn Chats.turns_to(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str, who: str) {
+    if c.thread == thread { return }
+    c.pages.leave()
+    c.thread = thread.clone()
+    c.before = .None
+    c.last = []
+    c.has_skills = false
+    let key = if thread is .Some(id) { id.text } else { "" }
+    let is_new = c.screen.talk_of(key) is .None
+    c.screen.open(key, name, who)
+    if is_new { c.screen.talks[c.screen.now].opening = true }
+}
+
+/// Whether this is Escape in the box, which closes the panel. With a list open, the list closes.
+fn Chats.is_left_by(c: Chats, it: chat.In) -> bool { it is .Typed { heard: .Escape, .. } && !c.screen.talks[c.screen.now].draft.list_open }
+
+/// For `recover`. Empty when there is nothing.
+fn Chats.unsent(c: Chats) -> str {
+    let all = c.screen.unsent()
+    if all.is_empty() { "" } else { std.json.encode(all) }
+}
+
+/// The same, when the app opens.
+fn Chats.bring_back(mut c: Chats, unsent: str) { c.screen.bring_back(read_unsent(unsent)) }
+
+priv fn read_unsent(text: str) -> Vec<chat.Unsent> { std.json.decode<Vec<chat.Unsent>>(text) ?? [] }
+
+/// macOS clears pasted pictures away after some days, and the engine an attached file that nothing names. What is gone is said, and isn't sent.
+fn without_gone(move back: recover.Start) -> recover.Start needs { std.sys.Fs } {
+    let (all, gone) = (read_unsent(back.work.chats), 0u64)
+    back.work.making = without_lost(back.work.making, mut gone)
+    for one in mut all {
+        gone += drop_gone(mut one.pictures) + one.copying.len()
+        one.copying = []
+        for m in mut one.sent { gone += drop_gone(mut m.pictures) }
+    }
+    if gone == 0 { return back }
+    back.work.chats = std.json.encode(all)
+    back.notice = "${back.notice} ${kit.counted(gone, "attachment")} of a message that wasn't sent can't be found any more.".trim()
+    back
+}
+
+fn drop_gone(mut pictures: Vec<str>) -> u64 needs { std.sys.Fs } {
+    let before = pictures.len()
+    pictures = [p.clone() for p in pictures if (try std.sys.Fs.exists(p)) == .Ok(true)]
+    before - pictures.len()
+}
+
+/// What is in the box of the chat on show.
+fn Chats.words(c: Chats) -> str { if c.thread.is_some() { c.screen.talks[c.screen.now].draft.markdown() } else { "" } }
+
+/// The chat `from` goes on in the chat `to`, which may not show: what its box has goes along, but for the words that `to` had as its first message.
+fn Chats.moves(mut c: Chats, from: str, to: str, sent: str) {
+    let .Some(a) = c.screen.talk_of(from) else { return }
+    let b = c.screen.holds(to)
+    c.carries(a, b, sent)
+    if b == c.screen.now { c.screen.talks[b].draft.focus() }
+}
+
+priv fn Chats.carries(mut c: Chats, a: u64, b: u64, sent: str) {
+    let words: str = if sent == "" { c.screen.talks[a].draft.markdown() } else { unsent_of(c.screen.talks[a].draft.markdown(), sent) }
+    let pictures = c.screen.talks[a].draft.pictures.clone()
+    c.screen.talks[a].draft.set("")
+    c.screen.talks[a].draft.pictures = []
+    let _ = c.screen.talks[a].draft.take_orders()
+    if words.trim() != "" { c.screen.adds(b, words) }
+    c.screen.talks[b].draft.pictures.append_move(move pictures)
+}
+
+/// Whether code such as `app/gate.txt:7` is a link in the chat on show: only where its files are beside it.
+fn Chats.link_places(mut c: Chats, on: bool) {
+    if c.places == on { return }
+    c.places = on
+    c.set_links()
+}
+fn Chats.set_links(mut c: Chats) { c.screen.set_index(kit.text.LinkIndex { places: c.places, ..kit.text.LinkIndex.new(c.linked, Map.new()) }) }
+
+/// Puts a line about something into the box, with room for the question under it.
+fn Chats.quote(mut c: Chats, line: str) {
+    let now = c.screen.now
+    let (text, at) = (c.screen.talks[now].draft.markdown(), c.screen.talks[now].draft.caret())
+    c.screen.talks[now].draft.set_caret(at)
+    c.screen.talks[now].draft.insert("${if at == 0 || text[..at].ends_with("\n") { "" } else { "\n" }}$line\n\n")
+    c.screen.talks[now].draft.focus()
+}
+
+priv fn newest(thread: base.TextId<base.of.Thread>) -> data.Read { .Chat { thread: thread.clone(), most: MOST, before: .None } }
+
+/// A chat couldn't be read. True when it says so itself: with nothing else to show, there is a button to try it again.
+fn Chats.misses(mut c: Chats, read: data.Read, why: str) -> bool {
+    let .Chat { thread, before: .None, .. } = read else { return false }
+    let .Some(at) = c.screen.talk_of(thread.text) else { return false }
+    if !c.screen.talks[at].is_empty() { return false }
+    c.screen.talks[at].opening = false
+    c.screen.talks[at].unread = why.clone()
+    true
+}
+
+/// Words of T3's for a thread whose worktree is gone and can't be made again.
+priv fn says_lost(why: data.Refused) -> bool {
+    let said = std.text.lower("${why.why} ${why.quoted}")
+    said.contains("missing workspace") || said.contains("worktree") && ["missing", "does not exist", "no longer exists", "recreate"].any({ word => said.contains(word) })
+}
+
+/// The last entries of the open chat as the engine gave them, so without secrets, each cut short: the end of a debug text.
+fn Chats.last_said(c: Chats) -> str { "\n\nlast of the open chat:\n${if c.last.is_empty() { "- nothing" } else { std.text.join(c.last, "\n") }}" }
+
+priv fn in_short(i: data.ChatItem) -> str {
+    let text = base.first_chars(keys.Redactor.new().line(i.text), 220)
+    match i.body {
+        .Words => "- ${match i.by { .User => "user", .Agent => "agent", .Captain => "captain", .MissionMate => "mission mate", .Minion => "minion", .Clawban => "Clawban", .Inbox => "Inbox", .Instructions => "instructions" }}: $text"
+        .Call { output, .. } => "- tool: $text${if output.is_empty() { "" } else { " → ${base.first_chars(keys.Redactor.new().line(output), 100)}" }}"
+        .Thought => "- (thought)"
+        .Question { .. } => "- question: $text"
+        .Notice { error } => "- ${if error { "error" } else { "notice" }}: $text"
+    }
+}
+
+/// The pages it needs.
+fn Chats.reads(c: Chats) -> Vec<data.Read> {
+    let .Some(thread) = c.thread else { return [] }
+    let out: Vec<data.Read> = [newest(thread)]
+    for read in c.pages.reads() { if !out.contains(read) { out.push(read.clone()) } }
+    if c.models.reads(thread) { out.push(MODELS.clone()) }
+    if !c.has_skills && c.skills is .Some(read) { out.push(read.clone()) }
+    if !c.has_names && c.names is .Some(read) { out.push(read.clone()) }
+    if c.before is .Some(id) { out.push(.Chat { thread: thread.clone(), most: MOST, before: .Some(id.clone()) }) }
+    out
+}
+
+fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
+    let .Chat { thread, before, .. } = read else { return }
+    let .Some(at) = c.screen.talk_of(thread.text) else { return }
+    if before is .Some(_) {
+        if c.thread == .Some(thread.clone()) && c.before == before {
+            c.before = .None
+            c.screen.talks[at].older(screens.talk.items_of(page, true), page.more)
+        }
+        return
+    }
+    if c.thread == .Some(thread.clone()) { c.last = [in_short(i) for i in page.items.slice(page.items.len().saturating_sub(LAST), page.items.len())] }
+    c.models.has(page)
+    c.dress(at)
+    screens.talk.show(mut c.screen.talks[at], page, true)
+    c.screen.talks[at].steers = page.thread.runtime is .T3 && page.thread.status.is_active()
+}
+
+/// What the box of the chat on show has: its words, and how many files.
+fn Chats.in_box(c: Chats) -> (str, u64) {
+    let draft: view kit.composer.Draft = c.screen.talks[c.screen.now].draft
+    (draft.markdown(), draft.pictures.len() + draft.copying.len())
+}
+
+/// Whether command `n` is an answer in the chat on show.
+fn Chats.answers(c: Chats, n: u64) -> bool { c.asked.any({ a => a.n == n && a.what is .Answered && c.thread == .Some(thread_of(a.key)) }) }
+
+/// How a command of the chat's ended. False when it wasn't one.
+fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
+    let .Some(at) = c.asked.view_of().find_index({ a => a.n == n }) else { return false }
+    let .Some(Asked { key, id, what, pictures, .. }) = c.asked.try_remove(at) else { return false }
+    // Nobody but the user does anything a second time that may be done already.
+    let went: chat.Went = match how { .Did(_) => .Did, .Gone(gone) => if gone.may_have_acted { .Unsure } else { .Not }, .Refused(why) => if why.may_have_happened { .Unsure } else { .Not } }
+    match what {
+        .Answered => c.screen.answer_went(key, id, went is .Did)
+        .Queued => c.screen.queue_went(key, id, went)
+        .Stopped => c.screen.stop_went(key)
+        .Sent => {
+            c.lost.retain { one => one.text != key }
+            if how is .Refused(why) && says_lost(why) { c.lost.push(thread_of(key)) }
+            match went { .Did => { c.screen.taken(key, id); c.screen.received(pictures) }, .Unsure => c.screen.unsure(key, id), .Not => c.screen.not_sent(key, id) }
+        }
+    }
+    true
+}
+
+/// What the chat hears of picture `id`. Without an image its name stays there. `.None` for one that it has let go of.
+fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32, ms: u64) -> Option<Msg> {
+    let at = c.pictures.view_of().find_index({ p => p.0 == id })?
+    .Some(.Chat { it: .Picture { path: c.pictures[at].1.clone(), image, w: w.to_f32(), h: h.to_f32(), ms } })
+}
+
+/// File `id` is copied, or why it isn't. What is too large with the others goes again.
+fn Window.copied(mut w: Window, id: u64, how: Result<Copied, str>) {
+    let is: Result<str, str> = match how { .Ok(it) => if w.weight(id) + it.size > engine.MOST_FILES { .Err("The files are over 1 GB together.") } else { .Ok(it.path.clone()) }, .Err(why) => .Err(why.clone()) }
+    let is_kept = is.is_ok()
+    if w.making.session.any({ s => s.waits_for(id) }) { for s in mut w.making.session { s.copied(id, is) } } else { is_kept = w.chats.screen.copied(id, is) && is_kept }
+    if how is .Ok(it) { if is_kept { let _ = w.chats.sizes.insert(it.path.clone(), it.size) } else { w.orders.push(.File(.Drop { path: it.path.clone() })) } }
+    w.heed_chat(w.chats.screen.take())
+}
+
+/// How large the files are together that go with the message that file `id` is for, or with the new session.
+priv fn Window.weight(w: Window, id: u64) -> u64 {
+    let paths: Vec<str> = if w.chats.screen.waits_for(id) is .Some(ix) { w.chats.screen.talks[ix].draft.pictures.clone() } else { [] }
+    for s in w.making.session { if s.waits_for(id) { paths = s.pictures() } }
+    let all: u64 = 0
+    for path in paths { all += w.chats.sizes.get_cloned(path) ?? 0 }
+    all
+}
+
+/// The user picked files for the box that asked last. One that is gone gets none.
+fn Window.took_files(mut w: Window, paths: Vec<str>) {
+    if w.chats.picks_for == NEW_SESSION { for s in mut w.making.session { s.attach(paths) } } else { w.chats.screen.attach(w.chats.picks_for, paths) }
+}
+
+/// The shell removes what was pasted, and this an attached file's copy. One that a message has stays.
+fn Window.orders_box(mut w: Window, slot: u32, order: kit.composer.Order) {
+    if order is .Forget { path } && kit.composer.attached_name(path).is_some() { w.orders.push(.File(.Drop { path: path.clone() })) }
+    w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
+}
+
+/// The window closes, or is there again. Its box and its pictures go with it; what is written stays, and the next window has all of it.
+fn Window.shows_chat(mut w: Window, is_open: bool) {
+    w.is_open = is_open
+    w.is_seen = is_open
+    let outs: Vec<chat.Out> = if is_open { [] } else { w.chats.screen.leave() }
+    w.chats.screen.update(.Seen { seen: is_open }, mut ui.Cmds.new<chat.In>())
+    outs.append_move(w.chats.screen.take())
+    w.heed_chat(move outs)
+}
+
+/// Does what the chat gave out.
+fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
+    for out in move outs {
+        match move out {
+            .Drew { chat: key, all } => if w.chats.thread == .Some(thread_of(key)) { w.chats.pages.shows(all) }
+            .Pressed { item, what, .. } => w.press_drawn(item, what)
+            .Again { chat: key } => w.pulls.fresh.push(newest(thread_of(key)))
+            .Send { chat: key, id, text, pictures, steer } => {
+                // `with_copies` puts names in the place of these paths.
+                w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn }, pictures: pictures.clone() }))
+                w.chats.asked.push(Asked { n: w.count, key, id, what: .Sent, pictures })
+            }
+            .Answer { chat: key, item, text, picked, secret, each } => {
+                let words: Option<str> = if picked.is_empty() && each.is_empty() { .Some(text) } else { .None }
+                w.act(.Agent(.Answer { thread: thread_of(key), request: item.clone(), picked, text: words, each }), secret)
+                w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Answered })
+            }
+            .Queue { chat: key, item, what } => {
+                let (thread, message) = (thread_of(key), item.clone())
+                w.act(.Agent(match what { .TakeBack => .Unsend { thread, message }, .Steer => .Push { thread, message, deliver: .Steer }, .Now => .Push { thread, message, deliver: .Interrupt } }))
+                w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Queued })
+            }
+            .Set { chat: key, key: which } => if w.chats.models.menu(key, which) is .Some((x, y, menu)) { w.chats.asks.push(.Menu { win: .Main, x, y, menu: move menu }) }
+            .Stop { chat: key } => {
+                w.act(.Agent(.Stop { thread: thread_of(key) }))
+                w.chats.asked.push(Asked { n: w.count, key, id: "", what: .Stopped })
+            }
+            .Older { chat: key } => {
+                let .Some(at) = w.chats.screen.talk_of(key) else { continue }
+                if w.chats.thread == .Some(thread_of(key)) { w.chats.before = w.chats.screen.talks[at].oldest() }
+            }
+            .Open { url } => if url.starts_with(kit.text.PLACE) { w.pulls.place = url.replace(kit.text.PLACE, "") } else { w.press_link(url) }
+            .File { path } => w.chats.asks.push(.OpenMedia { path })
+            .Voice { chat: key, what } => w.speaks(.Chat(key), what)
+            .PickFiles { chat: key } => {
+                w.chats.picks_for = key
+                w.chats.asks.push(.PickFiles { win: .Main })
+            }
+            .CopyFile { id, path } => w.orders.push(.File(.Copy { id, path }))
+            .LeaveFile { id } => w.orders.push(.File(.Stop { id }))
+            .Copy { text } => w.chats.asks.push(.Copy { text })
+            .Say { text, urgent } => w.chats.asks.push(.Say { text, urgent })
+            .Box { slot, order } => {
+                w.orders_box(slot, order)
+            }
+            .Menu { x, y, selected, link, seq } => {
+                let (open, copy): (Option<Msg>, Option<Msg>) = if link is .Some(url) { (.Some(.Chat { it: .Open { url: url.clone() } }), .Some(.Chat { it: .CopyLink { url } })) } else { (.None, .None) }
+                w.chats.asks.push(.Menu { win: .Main, x, y, menu: shell.text_menu<Msg>(selected, .Chat { it: .CopySelected }, .Chat { it: .CopyMessage { seq } }, move open, move copy) })
+            }
+            // The shell looks at the file: which kind it is, how large, and that it lies on this Mac.
+            .Picture { path } => {
+                w.chats.last_picture += 1
+                w.chats.pictures.push((w.chats.last_picture, path.clone()))
+                w.chats.asks.push(.Picture { win: .Main, id: w.chats.last_picture, path, most_w: chat.MOST_W, most_h: chat.MOST_H })
+            }
+            .DropPicture { path } => {
+                let .Some(at) = w.chats.pictures.view_of().find_index({ p => p.1 == path }) else { continue }
+                if w.chats.pictures.try_remove(at) is .Some((id, _)) { w.chats.asks.push(.DropPicture { win: .Main, id }) }
+            }
+        }
+    }
+}
+
+fn thread_of(key: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: key.clone() } }

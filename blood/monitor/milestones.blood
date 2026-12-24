@@ -1,0 +1,113 @@
+/// A mission that syncs with Linear has a milestone in the board's project: its title is the milestone's name, and its goal the
+/// description. The user edits both on both sides, so nothing is written over words that nobody here has read.
+namespace monitor
+
+/// What became of a board's missions. `said` is for the engine, in this order and before anything else is read; `trouble` is for `Synced`.
+pub struct Missions {
+    /// What `read_linear` wants. `.None` when no mission needs them or they couldn't be read.
+    pub milestones: Option<Vec<data.Named>> = .None
+    pub said: Vec<data.Noticed> = []
+    pub trouble: Option<str> = .None
+}
+
+/// What a mission and its milestone come to.
+struct Compared {
+    /// What the mission has to know of its milestone now. Only true once `write` is done.
+    now: data.MissionLinear
+    /// The name and the description that Linear should have, if it has others.
+    write: Option<(str, str)> = .None
+    /// The goal was changed on both sides, so neither is written.
+    is_torn: bool = false
+}
+
+/// Its milestone, if that is in this project. A board that moved to another one gets a new milestone there.
+priv fn milestone_of(m: data.Mission, project: base.TextId<base.of.LinearProject>) -> Option<data.MissionLinear> {
+    if m.linear is .Some(to) && to.value.project_id == project { .Some(to.value.clone()) } else { .None }
+}
+
+/// Each of the two against what both had last: `pushed_name` and `pushed_goal`. The side that differs has changed. Of a name changed on
+/// both sides the mission's stays. What isn't written yet stays a difference, so that a later pass sees it.
+fn compare(m: data.Mission, to: data.MissionLinear, there: data.Named) -> Compared {
+    let is_new_name: bool = m.title != there.name && m.title != to.pushed_name
+    let (ours, known, theirs): (str, str, str) = (data.even_words(m.goal), data.even_words(to.pushed_goal), data.even_words(there.more))
+    let is_torn: bool = ours != theirs && ours != known && theirs != known
+    let is_new_goal: bool = ours != known && theirs == known
+    let writes: bool = m.may_write_milestone()
+    let now: data.MissionLinear = to.clone()
+    if there.url.is_some() { now.url = there.url.clone() }
+    if !is_new_name { now.pushed_name = there.name.clone() } else if writes { now.pushed_name = m.title.clone() }
+    if !is_torn && (writes || !is_new_goal) {
+        // The mission takes Linear's words only when its own are `pushed_goal` to the letter, so that comes first.
+        let takes: bool = theirs != known && ours != theirs && m.goal == to.pushed_goal
+        now.pushed_goal = if takes { there.more.clone() } else { m.goal.clone() }
+    }
+    let write: Option<(str, str)> = .None
+    if writes && (is_new_name || is_new_goal) {
+        write = .Some((if is_new_name { m.title.clone() } else { there.name.clone() }, if is_new_goal { m.goal.clone() } else { there.more.clone() }))
+    }
+    Compared { is_torn, now, write }
+}
+
+/// Brings a board's missions and their milestones together. First in a pass, with the boards as they are now, so that a new milestone
+/// is among those `read_linear` hands on. Nothing here ends the pass: what went wrong is in `trouble`, a sentence for each mission.
+pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> Missions needs { outside.Linear } {
+    let done: Missions = Missions {}
+    let .Some(on) = boards.boards.find({ b => b.value.id == board }) else { return done }
+    let .Some(link) = on.value.linear else { return done }
+    let .Some(project) = link.value.project_id else { return done }
+    let all: Vec<json.Kept<data.Mission>> = boards.missions.get_cloned_str(board.text()) ?? []
+    let synced: Vec<data.Mission> = [m.value.clone() for m in all if m.value.is_synced() && (m.value.may_write_milestone() || milestone_of(m.value, project).is_some())]
+    if synced.is_empty() { return done }
+    // Whether one that isn't in the list is gone. Not when Linear named none at all by the tools: that may not have been understood.
+    let is_whole: bool = true
+    let listed: Vec<data.Named> = outside.Linear.names(.LinearMilestones { project: project.text.clone() }) catch { why => {
+        if why.fault != .NotFound {
+            done.trouble = .Some("Missions: couldn't read the project's Linear milestones (${words(why)}).")
+            return done
+        }
+        is_whole = false
+        []
+    } }
+    let taken: Vec<str> = []
+    for m in all { if milestone_of(m.value, project) is .Some(to) { taken.push(to.milestone_id.text.clone()) } }
+    let trouble: Vec<str> = []
+    for m in synced {
+        if milestone_of(m, project) is .Some(to) {
+            let .Some(there) = listed.find({ l => l.id == to.milestone_id.text }) else {
+                if !is_whole || m.is_being_read() { continue }
+                done.said.push(.MilestoneGone { mission: m.id, milestone: to.milestone_id.clone(), project: project.clone() })
+                trouble.push("Mission “${m.title}”: its Linear milestone was deleted, so sync was turned off.")
+                continue
+            }
+            if m.is_being_read() { continue }
+            let c: Compared = compare(m, to, there)
+            if c.is_torn { trouble.push("Mission “${m.title}”: its goal was changed here and in Linear, so neither was changed. Make them the same to sync it again.") }
+            if c.write.is_some() && boards.keeps_milestone(m.updated_at) { continue }
+            if c.write.clone() is .Some((name, goal)) {
+                let _ = outside.Linear.save_milestone(project.text, .Some(there.id.clone()), name, goal) catch { why => { not_saved(m, why, mut trouble); continue } }
+            }
+            if c.now != to { done.said.push(.MilestoneSaved { linear: c.now.clone(), mission: m.id }) }
+            continue
+        }
+        if boards.keeps_milestone(m.updated_at) { continue }
+        // One just like it that no mission has was made by an earlier try whose answer got lost.
+        let made: data.Named = if listed.find({ l => l.name == m.title && data.even_words(l.more) == data.even_words(m.goal) && !taken.contains(l.id) }) is .Some(own) { own } else {
+            outside.Linear.save_milestone(project.text, .None, m.title, m.goal) catch { why => { not_saved(m, why, mut trouble); continue } }
+        }
+        taken.push(made.id.clone())
+        if !listed.any({ l => l.id == made.id }) { listed.push(made.clone()) }
+        // What Linear kept of the goal: what it dropped is sent again, and not taken for a change.
+        done.said.push(.MilestoneSaved { mission: m.id, linear: data.MissionLinear {
+            milestone_id: base.TextId<base.of.LinearMilestone> { text: made.id.clone() }, project_id: project.clone(), pushed_goal: made.more.clone(), pushed_name: made.name.clone(), url: made.url.clone()
+        } })
+    }
+    if !trouble.is_empty() { done.trouble = .Some(std.text.join(trouble, " ")) }
+    done.milestones = .Some(listed)
+    done
+}
+
+/// A dry run holds it back, which is no trouble.
+priv fn not_saved(m: data.Mission, why: outside.Failed, mut trouble: Vec<str>) {
+    if why.fault != .DryRun { trouble.push("Mission “${m.title}”: couldn't sync its Linear milestone (${words(why)}).") }
+}
+priv fn words(why: outside.Failed) -> str { if why.quoted.is_empty() { why.why.clone() } else { "${why.why} ${why.quoted}" } }

@@ -1,0 +1,261 @@
+/// Planning: the proposal, the decisions asked on the way, and the plan as it is handed in.
+namespace missions
+
+const OPEN_MOST: u64 = 8
+const STAGES_MOST: u64 = data.MOST_STAGES
+/// For one stage. Every one is held against every file of the repository.
+const SCOPES_MOST: u64 = 50
+/// Decisions that wait on the user at once in one mission; more would bury the chat.
+const QUESTIONS_MOST: u64 = 3
+
+const SECTIONS: str = "Use these sections: **Goal** (one or two sentences on the outcome). **Context** (why, and the relevant links, Linear issues, PRs and prior decisions). **Steps** (numbered, concrete actions naming exact files, paths, commands, services and accounts). **Done when** (a checklist of verifiable acceptance criteria). **Verify** (the exact commands, tests or checks that prove it). **Out of scope** (what not to touch). Name things exactly; don't write 'fix the config' when you mean a specific file."
+/// Where a stage's agent writes its proof.
+const PROOF_IN_PR: str = "Put the proof in the PR description under a `## Proof` heading (numbered steps, what you saw, screenshot or video links)."
+const PROOF_SECTION: str = "Add a **Proof** section: how to show the change working in the running app (the steps to run in the app, what you should see, and a screenshot saved to a path), not just that tests pass."
+
+/// A short name from a goal: its first words.
+priv fn title_from(goal: str) -> str {
+    let words: Vec<str> = entries(goal.replace("\n", " ").replace("\t", " ").split(" "), 6, goal.len())
+    let title: str = std.text.join(words, " ")
+    if std.text.char_count(title) > 40 { "${first(title, 40)}…" } else { title }
+}
+
+/// The mission to add to those of a board, or the place of the open one that has this goal. Nothing starts until the user
+/// says so.
+fn proposed(all: Vec<json.Kept<data.Mission>>, goal: str, title: Option<str>, autonomy: Option<data.Autonomy>, milestone: Option<str>, now: data.Now) -> Result<data.Mission, u64> fails { data.Refused } {
+    let .Some(aim) = filled(.Some(goal.clone())) else { fail no("Missing `goal`: one sentence on what done looks like.", "") }
+    let open: u64 = 0
+    for i in 0..all.len() {
+        if !all[i].value.phase.is_open() { continue }
+        if search_key(all[i].value.goal) == search_key(aim) { return .Err(i) }
+        open += 1
+    }
+    if open >= OPEN_MOST { fail no("This board already has $OPEN_MOST open missions; finish or cancel one first.", "") }
+    .Ok(data.Mission {
+        autonomy: autonomy ?? .PauseEachStage, created_at: now.seen.at, goal: aim, id: base.Id<base.of.Mission> { uuid: new_id(now, 0)? }
+        milestone: filled(milestone), title: filled(title) ?? title_from(aim), updated_at: now.seen.at
+    })
+}
+
+/// The engine hands in as many as a command can need.
+fn new_id(now: data.Now, at: u64) -> std.Uuid fails { data.Refused } {
+    if at >= now.ids.len() { fail no("Clawban gave this change too few new ids. Nothing changed.", "") }
+    now.ids[at]
+}
+
+/// Changes a mission's own words, and until the plan is with the user also what it looked at and its criteria.
+fn edit(mut m: data.Mission, edits: Vec<data.MissionEdit>, now: base.Moment) fails { data.Refused } {
+    for change in edits {
+        match change {
+            .Title(text) => if filled(.Some(text.clone())) is .Some(title) { m.title = title }
+            .Goal(text) => if filled(.Some(text.clone())) is .Some(goal) { m.goal = goal }
+            .Notes(text) => { m.notes = filled(.Some(first(trimmed(text), 4000))) }
+            .AgentDefaults(all) => { m.agent_defaults = defaults(all) }
+            .BaseBranch(text) => {
+                let name: str = trimmed(text)
+                if !name.is_empty() && !base.is_branch_name(name) { fail no("That isn't a valid branch name for base_branch.", name) }
+                m.base_branch = filled(.Some(name))
+            }
+            .Scoping(all) => {
+                check_editable(m, "scoping", "File an escape (`escapes`) or propose a `pending_amendment` for UI approval.")?
+                m.scoping = checked_scoping(all)?
+            }
+            .Acceptance(all) => {
+                check_editable(m, "acceptance", "Propose a `pending_amendment` with `supersedes_ac` for the user to approve in the Clawban UI.")?
+                m.acceptance = checked_criteria(all, if m.stages.is_empty() { .None } else { .Some(m.stages.len()) })?
+            }
+        }
+    }
+    m.updated_at = now
+}
+
+priv fn defaults(all: Vec<str>) -> Vec<str> { entries(all, 30, std.u64.MAX) }
+
+priv fn check_editable(m: data.Mission, what: str, instead: str) fails { data.Refused } {
+    if m.original_plan_digest.is_some() {
+        fail no("This mission is frozen (`originalPlanDigest` locked); `$what` cannot be edited directly after approval. $instead", m.title)
+    }
+    if m.phase != .Planning {
+        fail no("This mission is in ${m.phase.label()}; `$what` can only be edited via `clawban_update_mission` during Plan (resubmit with `clawban_submit_plan` to revise a plan in Approve).", m.title)
+    }
+}
+
+/// Puts a question to the user. `.None` when it waits already.
+fn ask(mut m: data.Mission, given: data.QuestionDraft, now: data.Now) -> Option<str> fails { data.Refused } {
+    if m.phase == .Proposed { fail no("The user hasn't started planning this mission yet; wait for their [Clawban] message.", m.title) }
+    if m.phase != .Planning && m.phase != .Build {
+        fail no("This mission is in the ${m.phase.label()} phase; decisions are asked while it's in Plan (or in Build, when the build shows the plan is wrong).", m.title)
+    }
+    let .Some(question) = filled(.Some(given.question.clone())) else { fail no("Missing `question`.", "") }
+    let waiting: u64 = m.questions.len()
+    if waiting >= QUESTIONS_MOST { fail no("$waiting decisions already wait on the user. Wait for their answers before asking more.", "") }
+    if m.questions.any({ q => search_key(q.value.question) == search_key(question) }) { return .None }
+    m.questions.push(json.keep(data.Question {
+        asked_at: now.seen.at, blocks: filled(given.blocks), context: filled(given.context), id: base.Id<base.of.Question> { uuid: new_id(now, 0)? }
+        options: entries(given.options, 4, std.u64.MAX), question: question.clone()
+    }))
+    m.updated_at = now.seen.at
+    .Some(question)
+}
+
+/// Records what the user decided, under the next number, and returns its place.
+fn answer(mut m: data.Mission, question: base.Id<base.of.Question>, words: str, by: Option<data.AnswerVoice>, now: base.Moment) -> u64 fails { data.Refused } {
+    let .Some(said) = filled(.Some(words.clone())) else { fail no("A decision needs the user's answer.", "") }
+    let at: Option<u64> = if m.phase.is_open() { m.questions.find_index { q => q.value.id == question } } else { .None }
+    let .Some(i) = at else { fail no("That question isn't waiting any more.", "") }
+    let number: u32 = m.next_decision_number()
+    let asked: json.Kept<data.Question> = m.questions.remove(i) ?? json.keep(data.Question { id: question, question: "" })
+    m.decisions.push(json.keep(data.Decision { answer: said, answered_at: now, answered_by: by, number, question: asked.value.question.clone() }))
+    m.updated_at = now
+    m.decisions.len() - 1
+}
+
+/// Too short to hand to an agent, or without a way to tell that it is done.
+priv fn is_thin(brief: str) -> bool {
+    let words: str = std.text.lower(trimmed(brief))
+    std.text.char_count(words) < 280 || !(words.contains("done when") || words.contains("acceptance") || words.contains("- [ ]"))
+}
+
+/// What follows `name` when it is the first word of a line, whatever Markdown is around it.
+priv fn after(line: str, name: str) -> Option<str> {
+    let from: u64 = std.text.skip_bytes(line, 0, { b => b == ' ' || b == '\t' || b == '>' || b == '#' || b == '*' || b == '_' || b == '-' })
+    let to: u64 = from + name.len()
+    if to > line.len() || !line.is_char_boundary(to) || !std.text.eq_ignore_ascii_case(line[from..to], name) { return .None }
+    if to < line.len() {
+        let next: std.text.Char = std.text.decode_char(line, to).c
+        if next == '_' || std.text.is_alphanumeric(next) { return .None }
+    }
+    .Some(line[to..].clone())
+}
+
+/// The brief has a Proof section, bold, as a heading or as `Proof:`, with something in it before the next section.
+fn has_proof(brief: str) -> bool {
+    let section: Option<str> = .None
+    for line in normalized(brief).split("\n") {
+        if section.is_none() {
+            section = after(line, "proof")
+        } else {
+            if ["goal", "context", "steps", "done when", "verify", "out of scope"].any({ name => after(line, name).is_some() }) { break }
+            section = .Some("${section ?? ""}\n$line")
+        }
+    }
+    let left: str = trimmed(section ?? "")
+    // Marks around the words are no words.
+    let from: u64 = std.text.skip_bytes(left, 0, { b => is_mark(b) })
+    let to: u64 = std.text.rskip_bytes(left, left.len(), { b => is_mark(b) })
+    from < to && std.text.char_count(left[from..to]) >= 20
+}
+
+priv fn is_mark(b: u8) -> bool { b == '*' || b == '_' || b == ':' || b == '#' || b == '-' || std.text.is_ascii_space(b) }
+
+/// The stages to keep, or every problem with them at once: what they build on, their files and sizes, and two that may run
+/// side by side but could write the same file. `files` are those the repository tracks, when they are known.
+fn checked_stages(given: Vec<data.StageDraft>, files: Vec<str>) -> Vec<json.Kept<data.Stage>> fails { data.Refused } {
+    let count: u64 = given.len()
+    let issues: Vec<str> = []
+    let has_order: bool = given.any { s => s.deps.is_some() }
+    let before: Vec<Vec<u64>> = []
+    for i in 0..count {
+        for k in 0..i { if given[k].id == given[i].id { fail no("Stages ${tag(k)} and ${tag(i)} have the same id.", "") } }
+        let mine: Vec<u64> = []
+        for id in given[i].deps ?? [] {
+            if given.find_index({ s => s.id == id }) is .Some(k) {
+                if !mine.contains(k) { mine.push(k) }
+            } else {
+                let valid: str = if count == 1 { "S1" } else { "S1..S$count" }
+                issues.push("PKT-GRAPH-001: Stage ${tag(i)} depends on unknown stage \"${id.text()}\" (valid stages: $valid).")
+            }
+        }
+        before.push(mine)
+    }
+    for around in cycles(before) { issues.push("PKT-GRAPH-002: Dependency cycle detected: ${std.text.join(around.map { i => tag(i) }, " -> ")}.") }
+
+    let split: Vec<Vec<str>> = if has_order { files.map { f => f.split("/") } } else { [] }
+    let scopes: Vec<Vec<Scope>> = []
+    let out: Vec<json.Kept<data.Stage>> = []
+    for i in 0..count {
+        let mine: Vec<Scope> = []
+        for text in given[i].write_scopes ?? [] {
+            match move Scope.parse(text) {
+                .Ok(scope) => { scope.look_up(split); mine.push(scope) }
+                .Err(why) => issues.push("PKT-SCOPE-001: Stage ${tag(i)} $why")
+            }
+        }
+        for a in 0..mine.len() {
+            for b in a + 1..mine.len() {
+                if !mine[a].is_new || !mine[b].is_new || !holds(mine[a].parts, mine[b].parts) { continue }
+                issues.push("PKT-SCOPE-001: Stage ${tag(i)} declares conflicting new: paths \"${mine[a].text()}\" and \"${mine[b].text()}\".")
+            }
+        }
+        out.push(json.keep(data.Stage {
+            brief: trimmed(given[i].brief), deps: if has_order { .Some(before[i].map { k => given[k].id }) } else { .None }, id: given[i].id
+            size: given[i].size, title: trimmed(given[i].title), write_scopes: if mine.is_empty() { .None } else { .Some(mine.map { s => s.text() }) }
+        }))
+        scopes.push(mine)
+    }
+    if has_order {
+        for i in 0..count {
+            for k in i + 1..count {
+                if builds_on(before, i, k) || builds_on(before, k, i) { continue }
+                if overlap(scopes[i], tag(i), scopes[k], tag(k), files) is .Some(why) { issues.push("PKT-SCOPE-002: $why") }
+            }
+        }
+    }
+    if !issues.is_empty() { fail no("Plan validation failed. Each line names a stage and its problem.", std.text.join(issues, "\n")) }
+    out
+}
+
+/// Every stage has a title and a brief that an agent can work from, with a Proof section.
+priv fn check_briefs(stages: Vec<data.StageDraft>) fails { data.Refused } {
+    if stages.is_empty() { fail no("`stages` must be a non-empty array of {title, brief}.", "") }
+    if stages.len() > STAGES_MOST { fail no("At most $STAGES_MOST stages (got ${stages.len()}). A bigger job is two missions.", "") }
+    let thin: Vec<u64> = []
+    let unproven: Vec<u64> = []
+    for i in 0..stages.len() {
+        if trimmed(stages[i].title).is_empty() { fail no("Stage ${tag(i)} has no title.", "") }
+        let scopes: u64 = (stages[i].write_scopes ?? []).len()
+        if scopes > SCOPES_MOST { fail no("Stage ${tag(i)} names $scopes write_scopes, and at most $SCOPES_MOST fit. Name folders, like `Sources/Store/**`.", "") }
+        if is_thin(stages[i].brief) { thin.push(i) } else if !has_proof(stages[i].brief) { unproven.push(i) }
+    }
+    if !thin.is_empty() { fail no("These briefs are too thin to hand to an agent: ${tags(thin)}. $SECTIONS $PROOF_SECTION $PROOF_IN_PR", "") }
+    if !unproven.is_empty() { fail no("These briefs have no **Proof** section: ${tags(unproven)}. $PROOF_SECTION $PROOF_IN_PR", "") }
+}
+
+/// Puts a plan up for the user's approval in place of the one before. The first problem found refuses it, and what needs the
+/// repository's files comes last. Those are empty for a board without a repo: then globs are compared as patterns.
+fn submit(mut m: data.Mission, plan: str, stages: Vec<data.StageDraft>, edits: Vec<data.MissionEdit>, seen: data.Seen) fails { data.Refused } {
+    if m.phase == .Proposed { fail no("The user hasn't started planning this mission yet.", m.title) }
+    if m.phase != .Planning && m.phase != .Approve {
+        fail no("This mission is past approval (${m.phase.label()}); its cards already exist.", m.title)
+    }
+    if m.original_plan_digest.is_some() { fail no("This mission is already frozen; propose a `pending_amendment` instead of resubmitting the plan.", m.title) }
+    if !m.questions.is_empty() { fail no("${m.questions.len()} decision(s) still wait on the user. Submit the plan once they've answered.", "") }
+    let .Some(summary) = filled(.Some(plan.clone())) else { fail no("Missing `summary`.", "") }
+    check_briefs(stages)?
+    let has_criteria: bool = false
+    for change in edits {
+        match change {
+            .AgentDefaults(all) => { m.agent_defaults = defaults(all) }
+            .Scoping(all) => { m.scoping = checked_scoping(all)? }
+            .Acceptance(all) => { m.acceptance = checked_criteria(all, .Some(stages.len()))?; has_criteria = true }
+            _ => fail no("A plan brings agent defaults, scoping and acceptance criteria. Change the rest with `clawban_update_mission`.", "")
+        }
+    }
+    // Those it had have to fit the new stages.
+    if !has_criteria { for kept in m.acceptance { let _ = stage_tag(kept.value.stage_tag, .Some(stages.len()))? } }
+    m.stages = checked_stages(stages, seen.repo_files()?)?
+    m.plan = .Some(first(summary, 2000))
+    m.plan_revision = .Some((m.plan_revision ?? 0) + 1)
+    m.phase = .Approve
+    m.review = .None
+    m.review_requested_at = .None
+    m.updated_at = seen.at
+}
+
+/// Back to planning. The stages stay, to be revised.
+fn send_back(mut m: data.Mission, now: base.Moment) {
+    m.phase = .Planning
+    m.review = .None
+    m.review_requested_at = .None
+    m.updated_at = now
+}

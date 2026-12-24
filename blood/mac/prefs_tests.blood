@@ -1,0 +1,372 @@
+/// Settings in the app's window, on a page and answers that the test brings.
+namespace mac
+
+priv fn settings_page(theme: str) -> data.SettingsPage {
+    let all = data.Settings {}
+    all.appearance.value.theme = theme.clone()
+    data.SettingsPage { settings: all }
+}
+priv fn Rig.gets(mut r: Rig, move page: data.SettingsPage) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Settings, revision: r.revision, page: .Settings(move page) } })
+}
+priv fn at_settings() -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.gets(settings_page("clawban-classic"))
+    r.hear(.Do { it: .Settings })
+    let _ = r.commands()
+    let _ = r.asked_shell()
+    r
+}
+priv fn Rig.sets(mut r: Rig, move what: screens.settings.In) { r.hear(.Prefs { what: move what }) }
+/// What the shell is to do, but for the boxes and VoiceOver.
+priv fn Rig.asked_shell(mut r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for ask in shell.App.asks(mut r.a) {
+        match ask {
+            .Box { .. } | .Say { .. } => ()
+            .PickFolder { win: .Main } => out.push("pick a folder")
+            .Copy { text } => out.push("copy $text")
+            .Lacks { url, .. } => out.push("lacks $url")
+            _ => out.push("something else")
+        }
+    }
+    out
+}
+priv const FOLDER: str = "/src/harbour"
+
+test "Settings open once they are read, from the menu bar, the sidebar, a service that needs something and the line about Rex" {
+    let r = rig()
+    r.page(boards(1))
+    r.hear(.Do { it: .Settings })
+    assert r.says("Your settings aren't read yet.") && !r.says("Close Settings")
+    r.gets(settings_page("clawban-classic"))
+    assert !r.says("Close Settings")
+    for (way, says) in [(Msg.Do { it: .Settings }, "Theme"), (.Side { what: .AppSettings }, "Theme"), (.Side { what: .Fix(.Linear) }, "Sign in"), (.Side { what: .OfferRex }, "Rex Runtime"), (.Banner { does: .EnableRex }, "Rex Runtime")] {
+        r.hear(way.clone())
+        assert r.says("Close Settings") && r.says(says)
+        // The board under it isn't what the user looks at.
+        r.hear(.Front { is: true })
+        assert r.a.window.looked is .None | .Some(.Look { at: .None, .. })
+        r.press("Close Settings")
+        assert !r.says("Close Settings")
+    }
+}
+
+test "Settings hear which apps for links aren't on this Mac each time they open, and nothing is opened for it" {
+    let r = at_settings()
+    let _ = r.asked_shell()
+    for _ in 0..2 {
+        r.sets(.Close)
+        r.hear(.Lacks { app: "Donzo" })
+        r.hear(.Do { it: .Settings })
+        assert r.asked_shell() == ["lacks linear://linear.app", "lacks donzo://task/x", "lacks donzo-code://pr/a/b/1"]
+        for s in r.a.window.prefs.open { assert s.around.lacks == [] }
+        r.hear(.Lacks { app: "Donzo" })
+        for s in r.a.window.prefs.open { assert s.around.lacks == ["Donzo"] }
+    }
+}
+
+test "a folder that is picked for a repository goes to Settings alone" {
+    let r = at_settings()
+    // A card asked before, and the user picked none.
+    r.a.window.ask_folder(.Card(number(21)))
+    r.sets(.Press(.AddRepo))
+    assert r.asked_shell() == ["pick a folder", "pick a folder"] && r.commands().is_empty()
+    let was = (r.a.work().chats, r.a.work().cards)
+    let picked = shell.App.hear(r.a, shell.Event.Folder { win: Win.Main, path: FOLDER.clone() })
+    assert picked is .Some(_)
+    if move picked is .Some(msg) { r.hear(move msg) }
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.AddRepo { folder: FOLDER.clone() })
+    assert (r.a.work().chats, r.a.work().cards) == was && r.asked_shell().is_empty() && r.a.toasts.is_empty()
+    // It says there why the folder is none.
+    r.sets(.Jump { section: "rex" })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That folder isn't in a repository." }) })
+    assert r.a.toasts.is_empty()
+    // It goes there once, and not at all when a card asked last or Settings were closed meanwhile.
+    r.hear(.Folder { path: FOLDER.clone() })
+    r.a.window.ask_folder(.Card(number(21)))
+    r.hear(.Folder { path: FOLDER.clone() })
+    assert r.commands().is_empty()
+    r.sets(.Press(.AddRepo))
+    r.sets(.Close)
+    let _ = r.commands()
+    r.hear(.Folder { path: FOLDER.clone() })
+    assert r.commands().is_empty()
+}
+
+test "a folder that a card's page asks for goes to that card, and one that Settings over it ask for to Settings, whoever asked before" {
+    let r = on_board()
+    let nowhere = harbour()
+    nowhere.board.t3 = .None
+    r.shows(nowhere)
+    r.gets(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } })
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    for name in ["Rex", "Choose Rex repository", "Choose folder"] { r.press(name) }
+    r.hear(.Do { it: .Settings })
+    r.sets(.Press(.AddRepo))
+    let _ = r.commands()
+    for _ in 0..2 { r.hear(.Folder { path: FOLDER.clone() }) }
+    assert r.commands().len() == 1 && r.a.window.prefs.asked.len() == 1 && r.a.window.card.asked.is_empty()
+    r.sets(.Close)
+    for name in ["Rex", "Choose Rex repository", "Choose folder"] { r.press(name) }
+    r.hear(.Do { it: .Settings })
+    for _ in 0..2 { r.hear(.Folder { path: FOLDER.clone() }) }
+    assert [one.1.clone() for one in r.commands()] == [data.Command.App(.AddRepo { folder: FOLDER.clone() })]
+    assert r.a.window.prefs.asked.len() == 1 && r.a.window.card.asked.len() == 1
+}
+
+test "a secret half typed on a card's page stays there untouched under Settings, and is nowhere else" {
+    let r = on_board()
+    r.gets(settings_page("clawban-classic"))
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier", [data.Request { id: "k", kind: .Secret, text: "The key?" }]))
+    r.hear(.Card { what: .Page { what: .Form { ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } } } })
+    let _ = r.commands()
+    r.hear(.Do { it: .Settings })
+    assert !r.says("The key?") && r.a.window.card.screen.has_answer("made-up-key") && !r.leaks("made-up-key")
+    r.sets(.Close)
+    assert r.says("The key?") && r.a.window.card.screen.has_answer("made-up-key") && r.commands().is_empty()
+    // The page's own rule goes on under Settings.
+    r.hear(.Do { it: .Settings })
+    r.loses(.NoEngine)
+    assert !r.a.window.card.screen.has_answer("made-up-key") && !r.leaks("made-up-key")
+}
+
+test "files dropped while Settings are open go nowhere, and those picked for the chat are there afterwards" {
+    let r = at_settings()
+    r.sets(.Close)
+    r.board(1)
+    r.chat(1, [entry("a", .Agent, "The pier is ready.")])
+    let slot = r.a.window.chats.screen.now.to_u32() + 1
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Files { paths: ["/home/plan.pdf"] })
+    assert r.files() == [.Copy { id: 1, path: "/home/plan.pdf" }]
+    // The user picks files, and opens Settings before the panel is answered.
+    r.hear(.Chat { it: .Attach })
+    r.hear(.Do { it: .Settings })
+    assert r.says("Close Settings")
+    r.hear(.Files { paths: ["/home/tide.csv"] })
+    r.hear(.Chat { it: .Typed { slot, heard: .Files { paths: ["/home/big.mov"] } } })
+    // One that another app has yet to write is not waited for either, also once Settings are closed.
+    r.hear(.Chat { it: .Typed { slot, heard: .Promised { drop: 7 } } })
+    assert r.files() == [.Copy { id: 2, path: "/home/tide.csv" }]
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
+    r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
+    assert r.files().is_empty() && !r.says("plan.pdf")
+    r.sets(.Close)
+    assert r.says("plan.pdf") && r.says("tide.csv") && !r.says("big.mov") && !r.says("File from another app")
+    let _ = r.commands()
+    r.hear(.Chat { it: .Typed { slot, heard: .Return } })
+    let sent = r.commands()
+    let both: Vec<str> = [lies(2, "tide.csv"), lies(1, "plan.pdf")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { pictures, .. }) && pictures == both
+}
+
+test "what is copied goes to the clipboard alone" {
+    let r = at_settings()
+    let was = (r.a.work().chats, r.a.work().cards)
+    r.sets(.Copy { text: "made-up-snippet" })
+    assert r.asked_shell() == ["copy made-up-snippet"]
+    assert r.commands().is_empty() && (r.a.work().chats, r.a.work().cards) == was && r.a.toasts.is_empty() && !r.says("made-up-snippet")
+}
+
+test "a setting goes to the engine once, and why it wasn't taken is said there, or over the window once Settings are closed" {
+    let r = at_settings()
+    let no = Ended.Refused(data.Refused { why: "The disk is full." })
+    r.sets(.Set { key: "appearance.loudWorkingCards", value: "true" })
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.Set { key: "appearance.loudWorkingCards", value: "true" })
+    r.came(.Ended { n: sent[0].0, how: no.clone() })
+    assert r.says("The disk is full.") && r.a.toasts.is_empty()
+    r.sets(.Set { key: "appearance.loudWorkingCards", value: "true" })
+    let again = r.commands()
+    r.sets(.Close)
+    r.hear(.Do { it: .Settings })
+    r.came(.Ended { n: again[0].0, how: no })
+    assert again.len() == 1 && !r.a.toasts.is_empty()
+}
+
+test "a default model is saved whole when Settings close right after it is picked, also with Settings open again, and not after a refusal" {
+    let all = data.Settings {}
+    all.t3.value.provider = .Some("one")
+    all.t3.value.model = .Some("large")
+    for (opens, stops) in [(false, 3u64), (true, 3), (false, 1)] {
+        let r = at_settings()
+        r.gets(data.SettingsPage { settings: all.clone() })
+        r.sets(.Page { id: "t3" })
+        for s in mut r.a.window.prefs.open { s.show_models([data.Named { id: "two/small", name: "Small", more: "Two" }]) }
+        r.press("Default model")
+        r.press("Small")
+        r.sets(.Close)
+        if opens { r.hear(.Do { it: .Settings }) }
+        let went: Vec<str> = []
+        for at in 0u64..4 {
+            for (n, command) in r.commands() {
+                if command is .App(.Set { key, value }) { went.push("$key=$value") }
+                r.came(.Ended { n, how: if at == stops { .Refused(data.Refused { why: "The disk is full." }) } else { .Did(data.Answer { made: [], notes: [] }) } })
+            }
+        }
+        let way: Vec<str> = ["t3.provider=null", "t3.model=\"small\"", "t3.provider=\"two\""]
+        if stops == 1 { way.truncate(2) }
+        assert went == way
+        assert r.a.toasts.is_empty() == (stops == 3)
+        assert r.a.window.prefs.leaving.is_empty() && r.a.window.prefs.is_open() == opens
+    }
+}
+
+test "Settings show all that is wrong, and what is with Clawban's files is saved once more at a press" {
+    let r = at_settings()
+    r.sets(.Page { id: "system" })
+    assert r.a.window.reads.contains(.Health) && !r.says("Check Again")
+    let of_files = data.Trouble { since: base.Moment { ms: 1 }, text: "The boards can't be saved. The disk is full.", in_files: true }
+    let other = data.Trouble { since: base.Moment { ms: 1 }, text: "A message didn't reach the captain of Garden." }
+    r.brings(.Health, .Health([other.clone(), of_files]))
+    assert r.says("The boards can't be saved. The disk is full.") && r.says("A message didn't reach the captain of Garden.")
+    r.press("Check Again")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.SaveAgain)
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "Still full." }) })
+    assert r.says("Still full.") && r.says("The boards can't be saved. The disk is full.")
+    // No save mends a message that didn't arrive: it stands there without the button.
+    r.brings(.Health, .Health([other]))
+    assert r.says("A message didn't reach the captain of Garden.") && !r.says("Check Again") && !r.says("The boards can't be saved.")
+}
+
+test "a setting or a key whose saving took too long may have been saved all the same, and Settings say so" {
+    for is_key in [false, true] {
+        let r = if is_key { at_key(.LinearKey) } else { at_settings() }
+        if is_key {
+            r.sets(.Press(.KeepKey))
+        } else {
+            r.sets(.Set { key: "appearance.loudWorkingCards", value: "true" })
+        }
+        let sent = r.commands()
+        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That took too long.", may_have_happened: true }) })
+        assert sent.len() == 1 && r.says("That took too long. It may have happened all the same.") && r.a.toasts.is_empty()
+    }
+}
+
+test "what is typed is saved when Settings close, also by a link or as the app quits, and a key that wasn't kept is forgotten" {
+    for way in [Msg.Prefs { what: .Close }, .Link { url: "clawban://board/${number<base.of.Board>(2).text()}" }, .Quit] {
+        let r = at_settings()
+        let from_box = shell.App.typed(r.a, Win.Main, PREFS_SLOT, .Text { edit: 100_000, text: "Sail at dawn", links: [], from: 0, to: 0, height: 20.0 })
+        assert from_box is .Some(.Prefs { .. })
+        if move from_box is .Some(msg) { r.hear(move msg) }
+        r.sets(.Entry { which: .LinearKey, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+        assert r.commands().is_empty() && !r.a.work().chats.contains("made-up-key")
+        r.hear(way.clone())
+        let sent = [one.1.clone() for one in r.commands()]
+        assert sent == [data.Command.App(.Set { key: "captain.instructions", value: "\"Sail at dawn\"" })] && !r.a.window.prefs.is_open()
+    }
+}
+
+test "one sheet at a time: what the menu bar opens instead of Settings saves what is typed there, and no key stays" {
+    for it in [Command.NewTask, .NewBoard, .NewCard, .BoardSettings, .Back, .ToggleBridge] {
+        let r = at_key(.LinearKey)
+        if shell.App.typed(r.a, Win.Main, PREFS_SLOT, .Text { edit: 100_000, text: "Sail at dawn", links: [], from: 0, to: 0, height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+        // What can be seen beside them leaves them open.
+        for stays in [Command.TextBigger, .TextActual, .ToggleSidebar, .Settings] { r.hear(.Do { it: stays }) }
+        assert r.a.window.prefs.is_open() && r.commands().is_empty()
+        r.hear(.Do { it })
+        assert !r.a.window.prefs.is_open() && !r.says("Close Settings")
+        assert [one.1.clone() for one in r.commands()] == [data.Command.App(.Set { key: "captain.instructions", value: "\"Sail at dawn\"" })] && !r.leaks("made-up-key")
+        r.hear(.Do { it: .Settings })
+        r.sets(.Jump { section: "linear" })
+        r.sets(.Press(.KeepKey))
+        assert r.a.window.prefs.is_open() && r.commands().is_empty()
+    }
+}
+
+test "what is typed in a box of another screen never reaches Settings" {
+    let r = rig()
+    r.page(boards(2))
+    r.gets(settings_page("clawban-classic"))
+    let _ = shell.App.asks(mut r.a)
+    r.hear(.Do { it: .Settings })
+    r.sets(.Jump { section: "captain" })
+    let _ = r.commands()
+    // Their own boxes are all in their range.
+    let own = [slot for ask in shell.App.asks(mut r.a) if ask is .Box { slot, .. }]
+    assert !own.is_empty() && own.view_of().all({ slot => prefs_box(slot) is .Some(_) })
+    // The chats', the first after those of Settings, and those of New Session, a new board, board settings and canvases.
+    for slot in [1u32, PREFS_SLOT - 1, PREFS_SLOT + PREFS_SLOTS, 700_000, 800_000, 900_000, 900_001, 900_002, 1_100_000, 1_200_000, 2_000_000] {
+        let from_box = shell.App.typed(r.a, Win.Main, slot, .Text { edit: 100_000, text: "Sail at dawn", links: [], from: 0, to: 0, height: 20.0 })
+        assert !(from_box is .Some(.Prefs { .. }))
+        if from_box is .Some(msg) { r.hear(msg.clone()) }
+    }
+    r.sets(.Close)
+    assert r.commands().is_empty()
+}
+
+/// The lines of the menu bar that have a tick.
+priv fn Rig.ticks(r: Rig) -> Vec<str> { [row.clone() for row in shell.App.menus(r.a).lines().split("\n") if row.contains("\tec\t")] }
+
+test "the window has the theme that is picked, and the menu bar offers and ticks the same ones" {
+    let r = rig()
+    r.gets(settings_page("clawban-classic"))
+    let classic = r.a.theme.color(.Canvas)
+    assert r.ticks().len() == 1 && r.ticks()[0].contains("Clawban Classic")
+    r.gets(settings_page("sync"))
+    assert r.a.theme.color(.Canvas) != classic && r.ticks().len() == 1 && r.ticks()[0].contains("Sync with T3 Code")
+    let _ = r.commands()
+    r.hear(.Do { it: .Theme { at: .Some(0) } })
+    r.hear(.Do { it: .Look { mode: .Light } })
+    assert [one.1.clone() for one in r.commands()] == [data.Command.App(.Set { key: "appearance.theme", value: "\"clawban-classic\"" }), .App(.Set { key: "appearance.mode", value: "\"light\"" })]
+}
+
+priv fn key_fields() -> Vec<(screens.settings.Entry, screens.settings.Press)> { [(.LinearKey, .KeepKey), (.Token, .KeepGrafana)] }
+/// Settings with a Grafana address, and these words in the field of a key.
+priv fn at_key(which: screens.settings.Entry) -> Rig {
+    let r = at_settings()
+    let page = settings_page("clawban-classic")
+    page.settings.grafana.value.url = "https://grafana.example.com"
+    r.gets(page)
+    r.sets(.Jump { section: if which is .Token { "grafana" } else { "linear" } })
+    r.sets(.Fold { key: "linear-key" })
+    r.fills_key(which)
+    r
+}
+priv fn Rig.fills_key(mut r: Rig, which: screens.settings.Entry) { r.sets(.Entry { which, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } }) }
+
+test "a key half typed in Settings is nowhere else, and is gone with its page, with Settings, with the window and with the engine" {
+    for (which, keep) in key_fields() {
+        for way in 0..4u64 {
+            let r = at_key(which)
+            assert !r.leaks("made-up-key")
+            match way {
+                0 => r.sets(.Page { id: "appearance" })
+                1 => r.sets(.Close)
+                2 => r.loses(.Closed)
+                _ => r.loses(.NoEngine)
+            }
+            assert !r.leaks("made-up-key")
+            let _ = r.commands()
+            if !r.a.window.prefs.is_open() { r.hear(.Do { it: .Settings }) }
+            r.sets(.Jump { section: "linear" })
+            r.sets(.Press(keep))
+            assert r.commands().is_empty()
+        }
+    }
+}
+
+test "a key that is refused goes out once, and neither the refusal nor Settings opened again bring it back" {
+    for (which, keep) in key_fields() {
+        let r = at_key(which)
+        r.sets(.Press(keep))
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 is .App(.SetSecret { value: .Some(key), .. }) && key == "made-up-key"
+        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That key isn't taken." }) })
+        assert r.says("That key isn't taken.") && !r.leaks("made-up-key")
+        let _ = r.commands()
+        r.sets(.Press(keep))
+        r.sets(.Close)
+        r.hear(.Do { it: .Settings })
+        r.sets(.Jump { section: "linear" })
+        r.sets(.Press(keep))
+        assert r.commands().is_empty() && !r.leaks("made-up-key")
+    }
+}

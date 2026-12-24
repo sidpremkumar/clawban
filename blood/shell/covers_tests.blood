@@ -1,0 +1,43 @@
+/// What Blood draws over a native view in a dialog, with the kit's own toasts, menus and dialogs.
+namespace shell
+
+@derive(Copy, Eq, Show)
+priv enum Above { Nothing, Toast, Menu, Dialog }
+
+/// A slot of 400 by 300 in a dialog that fills the window, and something of the kit's over it.
+priv struct Covers { theme: kit.Theme, above: Above, toasts: kit.Toasts = kit.Toasts.new() }
+
+priv fn Covers.draw(p: Covers, mut v: ui.View<kit.ToastIn>) {
+    let t = p.theme
+    let close = kit.ToastIn.Dismiss { id: 0 }
+    v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        ui.kit.dialog(mut v, "dialog", true, "", .Dark, close) { mut v => v.surface("text", 1, .Fill, .Fixed { pt: 300.0 }) }
+        let at = ui.Rect { x: 200.0, y: 150.0, w: 100.0, h: 30.0 }
+        match p.above {
+            .Nothing | .Toast => {}
+            .Menu => kit.menu(mut v, "menu", "Menu", kit.Layer { from: ui.Id.none(), at }, [kit.MenuItem { label: "One" }], 200.0, t, { _ => close })
+            .Dialog => ui.kit.dialog(mut v, "second", true, "Second", .Dark, close) { mut v => v.text("words", "Words", t.words(mut v, .Body, .Text)) }
+        }
+        kit.toasts(mut v, p.toasts, t, { what => what })
+    }
+}
+
+test "what the kit draws over a native view in a dialog is cut out of it, a toast too, whose card doesn't call itself an overlay" {
+    // Where the piece starts and how wide it is, whether the view gets no clicks, and whether it is darkened.
+    let cases: [(Above, f32, f32, bool, bool); 4] = [
+        (.Nothing, 0.0, 0.0, false, false), (.Toast, 108.0, 312.0, false, false), (.Menu, 200.0, 200.0, true, false), (.Dialog, 40.0, 380.0, true, true),
+    ]
+    for (above, x, wide, under, dark) in cases {
+        let p = Covers { theme: kit.Theme.new(.Dark), above }
+        let cmds = ui.Cmds.new<kit.ToastIn>()
+        if above is .Toast { let _ = p.toasts.show(kit.Toast { mood: .Info, title: "Saved" }, mut cmds, { what => what }) }
+        let w = ui.Scene.open<kit.ToastIn>(256, 460.0, 400.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(p, mut sh, ui.OutlineText {}, { p, mut v => p.draw(mut v) })
+        let at = slot_at(w, 0)
+        assert at.is == (if under { 7 } else { 3 })
+        assert at.cut_x == x && at.cut_w == wide && (at.cut_h > 5.0) == (wide > 0.0)
+        assert (at.light < 1.0) == dark
+    }
+}

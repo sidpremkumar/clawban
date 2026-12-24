@@ -1,0 +1,324 @@
+/// A card's page in the window, on pages that the test brings.
+namespace mac
+
+fn page_of(n: u64, title: str, requests: Vec<data.Request> = [], notes: str = "") -> data.CardPage {
+    let zero = base.Moment { ms: 0 }
+    let card = data.Card { board_id: number(1), column_id: number(70), created_at: zero, id: number(n), notes: notes.clone(), sort_order: json.Order {}, title: title.clone(), updated_at: zero }
+    if !requests.is_empty() { card.agent = .Some(json.keep(data.Agent { started_at: zero, status: .Waiting, thread_id: chat_of("agent"), waiting_request: .Some(requests[0].text.clone()) })) }
+    data.CardPage { card, requests: requests.clone(), row: plain_row(n, title) }
+}
+fn Rig.gives(mut r: Rig, move read: data.Read, move page: data.Page) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: move read, revision: r.revision, page: move page } })
+}
+fn Rig.card(mut r: Rig, move page: data.CardPage) { r.gives(.Card(page.card.id), .Card(page)) }
+/// The harbour's board with "Paint the pier" open.
+priv fn with_card(requests: Vec<data.Request> = []) -> Rig {
+    let r = on_board()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier", requests))
+    let _ = r.commands()
+    r
+}
+/// As by a click on it.
+fn Rig.opens_card(mut r: Rig, n: u64) {
+    r.a.window.cards.screen.outs.push(.Go(.Card(number(n))))
+    r.hear(.Minute)
+}
+priv fn Rig.does_page(mut r: Rig, move what: screens.card.In) { r.hear(.Card { what: .Page { what: move what } }) }
+/// Typed into the box in that slot, as the system says it.
+priv fn Rig.boxes(mut r: Rig, slot: u32, text: str) {
+    if shell.App.typed(r.a, Win.Main, slot, .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+}
+priv fn Rig.reads_card(r: Rig) -> Vec<data.Read> { [one.clone() for one in r.a.window.reads if one is .Card(_)] }
+/// What the page draws its columns' dots with, and what the board does.
+priv fn Rig.page_colors(r: Rig) -> Vec<kit.Srgb> { [color for (_, color) in r.a.window.card.screen.colors] }
+priv fn Rig.board_colors(r: Rig) -> Vec<kit.Srgb> { [c.color for c in r.a.window.cards.screen.board.cols] }
+priv fn asked(kind: data.RequestKind) -> Vec<data.Request> { [data.Request { id: "k", kind, text: "The key?" }] }
+priv fn Rig.answers_page(mut r: Rig, text: str) {
+    r.does_page(.Form { ask: "k", what: if text == "" { .Send } else { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } } })
+}
+
+test "a click opens a card in the panel's place, another takes it over, and a click beside the columns brings the panel back" {
+    let r = on_board()
+    r.hear(.Captain)
+    let thread = r.a.window.chats.thread.clone()
+    assert r.says("Captain panel") && thread.is_some()
+    r.press("group, Paint the pier, To Do, 2 of 2")
+    assert r.says("Card panel") && r.says("Opening the card") && !r.says("Captain panel")
+    r.card(page_of(21, "Paint the pier"))
+    // Its chat isn't read or seen under the page, and the board has what the page leaves.
+    assert r.says("Card: Paint the pier") && r.a.window.chats.thread is .None && r.a.window.panel.left.open
+    r.press("group, Rotate the lamps, To Do, 1 of 2, Agent working")
+    r.card(page_of(9, "Rotate the lamps"))
+    assert r.says("Card: Rotate the lamps") && !r.says("Card: Paint the pier") && r.reads_card() == [data.Read.Card(number(9))]
+    let .Some(all) = r.w.rect_of(r.a.window.cards.screen.board.at) else { assert false; return }
+    r.click_at(all.x + 40.0, all.y + all.h - 3.0)
+    assert !r.says("Card panel") && r.says("Captain panel") && r.a.window.chats.thread == thread && r.reads_card().is_empty()
+    // From an agent's chat in the panel, its card opens over that.
+    r.a.window.panel.outs.push(.ShowCard(number(21)))
+    r.hear(.Minute)
+    assert r.says("Card panel") && r.reads_card() == [data.Read.Card(number(21))]
+    r.press("Close panel")
+    // The button for the panel shows it from under the page, and never hides it then.
+    r.press("group, Paint the pier, To Do, 2 of 2")
+    r.hear(.Captain)
+    assert !r.says("Card panel") && r.says("Captain panel")
+    // Its own button closes the page too, also before the card is there.
+    r.press("group, Paint the pier, To Do, 2 of 2")
+    r.press("Close panel")
+    assert !r.says("Card panel") && r.says("Captain panel")
+}
+
+test "a card's page takes the columns' colors of the look that is on, also when it changes under the page" {
+    let r = with_card()
+    r.hear(.System { is: shell.System { dark: true } })
+    let dark = r.page_colors()
+    assert !dark.is_empty() && dark == r.board_colors()
+    r.hear(.System { is: shell.System { dark: false } })
+    assert r.says("Card: Paint the pier")
+    assert r.page_colors() == r.board_colors() && r.page_colors() != dark
+    r.hear(.System { is: shell.System { dark: true } })
+    assert r.page_colors() == dark
+}
+
+test "what is typed for a card is saved when another one opens, before a command from the board, and is there again when the app opens" {
+    let r = with_card()
+    r.boxes(CARD_SLOT, "Two coats")
+    assert r.commands().is_empty() && r.a.work().card.contains("Two coats")
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    r.hear(.Cards { what: .Board(.Picked { id: number<base.of.Card>(21).text(), what: .MoveTo { column: number<base.of.Column>(71).text() } }) })
+    let sent = r.commands()
+    assert sent.len() == 2 && sent[0].1 is .Card(.Edit { edits, .. }) && edits == [data.CardEdit.Notes("Two coats")] && sent[1].1 is .Card(.Move { .. })
+    r.boxes(CARD_SLOT, "Three coats")
+    r.opens_card(9)
+    assert r.commands().any({ one => one.1 is .Card(.Edit { edits, .. }) && edits == [data.CardEdit.Notes("Three coats")] })
+    // In the next window it stands in its box, and the page says that it isn't saved.
+    next.page(boards(2))
+    next.shows(harbour())
+    assert next.commands().is_empty()
+    next.opens_card(21)
+    next.card(page_of(21, "Paint the pier"))
+    assert next.says("Not saved") && next.a.work().card.contains("Two coats")
+    next.does_page(.Again)
+    let again = next.commands()
+    assert again.len() == 1 && again[0].1 is .Card(.Edit { edits, .. }) && edits == [data.CardEdit.Notes("Two coats")]
+    next.came(.Ended { n: again[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    next.card(page_of(21, "Paint the pier", [], "Two coats"))
+    assert next.a.work().card == ""
+}
+
+test "a secret half typed on a card's page is gone with the page, the window and the engine, and is kept nowhere" {
+    let pier = page_of(21, "Paint the pier", asked(.Secret))
+    let folded = pier.clone()
+    if pier.card.agent is .Some(agent) {
+        let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: 0 }) }
+        folded.card.agent = .Some(json.keep(data.Agent { loop_guard: .Some(json.keep(guard)), ..agent.value.clone() }))
+    }
+    for way in ["closed", "another card", "the panel", "its button", "another board", "the Bridge", "a link", "folded", "withdrawn", "another request", "no secret any more", "the window", "no engine"] {
+        let r = with_card(asked(.Secret))
+        r.answers_page("made-up-key")
+        // News of the card leaves it alone.
+        r.card(pier.clone())
+        assert r.says("The key?") && !r.leaks("made-up-key") && r.a.window.card.screen.has_answer("made-up-key")
+        match way {
+            "closed" => r.does_page(.Close)
+            "another card" => { r.opens_card(9); r.card(page_of(9, "Rotate the lamps")) }
+            "the panel" => r.hear(.Captain)
+            "its button" => r.press("Close panel")
+            "another board" => { r.hear(.Side { what: .Go(.Board(number(2))) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.shows(harbour()) }
+            "the Bridge" => { r.hear(.Side { what: .Go(.Bridge) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.shows(harbour()) }
+            "a link" => { r.hear(.Link { url: at("card", 9) }); r.card(page_of(9, "Rotate the lamps")) }
+            "folded" => r.card(folded.clone())
+            "withdrawn" => r.card(page_of(21, "Paint the pier"))
+            "another request" => r.card(page_of(21, "Paint the pier", [data.Request { id: "other", kind: .Secret, text: "The other key?" }]))
+            "no secret any more" => r.card(page_of(21, "Paint the pier", asked(.Question)))
+            "the window" => r.loses(.Closed)
+            _ => r.loses(.NoEngine)
+        }
+        std.test.assert_eq("$way: gone", r.a.window.card.screen.has_answer("made-up-key") || r.leaks("made-up-key"), false)
+        r.opens_card(21)
+        r.card(pier.clone())
+        let _ = r.commands()
+        std.test.assert_eq("$way: asked for again", r.says("The key?") && !r.leaks("made-up-key"), true)
+        r.answers_page("")
+        assert r.commands().is_empty()
+    }
+    // One that is sent goes hidden, once.
+    let r = with_card(asked(.Secret))
+    r.answers_page("made-up-key")
+    r.answers_page("")
+    assert [hides for one in r.a.window.orders if one is .Act { command: .Agent(.Answer { .. }), hides, .. }] == [true]
+    r.a.window.orders.clear()
+    assert !r.leaks("made-up-key")
+}
+
+test "a link opens its card, also one that is open, and a card that is gone or on another board closes" {
+    let r = with_card()
+    r.does_page(.Close)
+    let url = "clawban://card/${number<base.of.Card>(21).text()}"
+    r.hear(.Link { url: url.clone() })
+    r.card(page_of(21, "Paint the pier"))
+    r.shows(harbour())
+    assert r.says("Card: Paint the pier")
+    // The engine doesn't read it again for that.
+    r.hear(.Link { url: url.clone() })
+    assert r.a.window.goal is .None && r.says("Card: Paint the pier")
+    let away = page_of(21, "Paint the pier")
+    away.card.board_id = number(2)
+    r.card(away)
+    assert !r.says("Card panel")
+    r.opens_card(9)
+    r.card(page_of(9, "Rotate the lamps"))
+    r.boxes(CARD_SLOT, "Oil them")
+    r.came(.Unread { it: data.Unread { read: .Card(number(9)), why: data.Refused { why: data.CARD_GONE } } })
+    assert r.says("Card panel")
+    r.came(.Unread { it: data.Unread { read: .Card(number(9)), why: data.Refused { why: "Nobody has that one.", kind: .Gone } } })
+    assert !r.says("Card panel") && r.says("Nobody has that one.") && r.commands().is_empty() && r.a.work().card == ""
+    // With another board the page goes.
+    r.opens_card(21)
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    assert !r.says("Card panel") && r.reads_card().is_empty()
+}
+
+test "a folder goes once, only to the one that asked last, and a page opens only at a web address" {
+    let r = with_card()
+    let nowhere = harbour()
+    nowhere.board.t3 = .None
+    r.shows(nowhere)
+    let _ = shell.App.asks(mut r.a)
+    r.hear(.Folder { path: "/made-up/boats" })
+    assert r.commands().is_empty()
+    r.page(.Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } }))
+    let asks = ["Rex", "Choose Rex repository", "Choose folder"]
+    // The user picks none for the card. The folder that somebody else asks for next isn't for it.
+    for whom in [FolderFor.Session, .NewBoard, .Settings] {
+        for name in asks { r.press(name) }
+        assert shell.App.asks(mut r.a).any({ ask => ask is .PickFolder { .. } })
+        r.a.window.ask_folder(whom)
+        assert shell.App.asks(mut r.a).any({ ask => ask is .PickFolder { .. } })
+        for _ in 0..2 { r.hear(.Folder { path: "/made-up/boats" }) }
+        assert r.commands().is_empty() && r.a.window.folder_for.is_none()
+    }
+    // Nor does one that somebody else asked for before keep it from the card.
+    r.a.window.ask_folder(.Session)
+    for name in asks { r.press(name) }
+    for _ in 0..2 { r.hear(.Folder { path: "/made-up/boats" }) }
+    assert [one.1.clone() for one in r.commands()] == [data.Command.App(.AddRepo { folder: "/made-up/boats" })]
+    for url in ["file:///usr/bin/true", "clawban://board/1", "https://example.com/a"] { r.a.window.card.screen.outs.push(.Page { url: url.clone() }) }
+    r.hear(.Minute)
+    assert r.opened() == ["https://example.com/a"]
+}
+
+test "a sheet opens for the card on show, gets the list it asked for once, and says itself why there is none" {
+    let r = with_card()
+    r.a.window.card.screen.outs.push(.Wish { card: number(21), wish: .LinkIssue })
+    r.hear(.Minute)
+    assert r.says("Link Linear Ticket")
+    // Escape closes one after the other, and the board has the keyboard again.
+    r.presses_key(.Escape)
+    assert !r.says("Link Linear Ticket") && r.says("Card: Paint the pier")
+    r.press("Card actions")
+    r.presses_key(.Escape)
+    assert r.says("Card: Paint the pier")
+    r.presses_key(.Escape)
+    assert !r.says("Card panel")
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    let with_place = page_of(21, "Paint the pier")
+    with_place.card.t3 = .Some(json.keep(data.T3Workspace { project_id: base.TextId { text: "p" }, project_title: "Boats", workspace_root: "/made-up/boats" }))
+    for works in [true, false] {
+        r.card(with_place.clone())
+        r.a.window.card.screen.outs.push(.Wish { card: number(21), wish: .Labels })
+        r.hear(.Minute)
+        let read: data.Read = .Sources(.Labels { folder: "/made-up/boats" })
+        assert r.says("PR Labels") && r.a.window.reads.contains(read)
+        if works { r.gives(read.clone(), .Named([data.Named { id: "tar", name: "tar" }])) } else { r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: "GitHub said no." } } }) }
+        assert r.says(if works { "tar" } else { "GitHub said no." }) && !r.a.window.reads.contains(read) && r.a.toasts.is_empty()
+        r.hear(.Card { what: .Sheet { what: .Close } })
+    }
+}
+
+test "the page is as wide as it was dragged, the next time too, and the panel keeps its own width" {
+    let r = with_card()
+    r.hear(.Card { what: .Edge { what: .Nudge { by: -60.0 } } })
+    assert r.a.window.beside_wide() == screens.captain.WIDTH + 60.0 && r.a.window.panel.width == screens.captain.WIDTH
+    let next = Window.new()
+    next.restore(r.a.window.left)
+    assert next.card.width == screens.captain.WIDTH + 60.0 && next.panel.width == screens.captain.WIDTH
+    // It never takes more than three quarters of the room.
+    r.hear(.Card { what: .Edge { what: .Nudge { by: -5000.0 } } })
+    assert r.a.window.beside_wide() <= r.a.window.panel.room * 0.75
+}
+
+test "a card's menu has its agent looked at now" {
+    let r = with_card(asked(.Question))
+    r.does_page(.Act { act: .Wish(.Look) })
+    assert [command.clone() for (_, command) in r.commands()] == [data.Command.Agent(.LookAgain { thread: chat_of("agent") })]
+}
+
+test "a typed answer is in the file and back in its field after a restart, and nothing typed for a secret, an approval or a link ever is" {
+    for kind in [data.RequestKind.Question, .Secret, .Approval, .Link] {
+        let r = with_card(asked(kind))
+        r.answers_page("made-up words")
+        let is_plain = kind == .Question
+        assert std.json.encode(r.a.work()).contains("made-up words") == is_plain
+        let next = rig()
+        next.a.restore(recover.Start { work: r.a.work() })
+        next.page(boards(2))
+        next.shows(harbour())
+        next.opens_card(21)
+        // At first nobody knows what its agent waits with.
+        let page = page_of(21, "Paint the pier", asked(kind))
+        next.card(data.CardPage { requests: [], ..page.clone() })
+        assert std.json.encode(next.a.work()).contains("made-up words") == is_plain
+        let _ = next.commands()
+        next.card(page)
+        assert next.a.window.card.screen.has_answer("made-up words") == is_plain && next.says("made-up words") == is_plain && next.commands().is_empty()
+    }
+}
+
+/// The pages with one agent on board 1 that waits, or not any more. What it asks may not be known yet.
+priv fn Rig.has_agent(mut r: Rig, waits: bool, asks: Vec<data.Request>) {
+    let p = board_page(1, true)
+    let row = data.CardRow { can_chat: true, needs: if waits { .Some(.Answer) } else { .None }, ..p.cards[0].clone() }
+    p.cards = [row.clone()]
+    r.shows(p)
+    let page = page_of(9, row.title, asked(.Question))
+    if !waits && page.card.agent is .Some(agent) { page.card.agent = .Some(json.keep(data.Agent { status: .Running, waiting_request: .None, ..agent.value.clone() })) }
+    r.card(data.CardPage { requests: asks.clone(), row: row.clone(), ..page })
+    r.page(.Bridge(if waits { [data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Card { row, requests: asks.clone() } }] } else { [] }))
+}
+
+test "from the first page after a start a typed answer is kept on the card, in the inbox and on the Bridge while its agent waits, and goes once it is read that it doesn't" {
+    let of: fn(Rig, str) -> str = { r, place => match place { "card" => r.a.window.card.unsent(), "inbox" => r.a.window.inbox.screen.unsent(), _ => r.a.window.bridge.unsent() } }
+    for place in ["card", "inbox", "bridge"] {
+        let begins: fn(mut Rig, bool) = { mut r, waits =>
+            r.page(boards(2))
+            r.has_agent(waits, [])
+            r.opens_card(9)
+            r.has_agent(waits, [])
+        }
+        let r = rig()
+        begins(mut r, true)
+        r.has_agent(true, asked(.Question))
+        match place {
+            "card" => r.answers_page("made-up words")
+            "inbox" => r.fills(agent_key(), "k", "made-up words")
+            _ => r.hear(.Bridge { what: .Form { key: "${number<base.of.Board>(1).text()}-agent-${number<base.of.Card>(9).text()}", ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up words" } } } } })
+        }
+        std.test.assert_eq("$place: typed", of(r, place).contains("made-up words"), true)
+        for waits in [true, false] {
+            let next = rig()
+            next.a.restore(recover.Start { work: r.a.work() })
+            // The boards as they are in the file. Nobody has read the agent yet, and that can take a while.
+            begins(mut next, true)
+            std.test.assert_eq("$place: first page", of(next, place).contains("made-up words"), true)
+            next.has_agent(waits, if waits { asked(.Question) } else { [] })
+            std.test.assert_eq("$place, $waits: read", of(next, place).contains("made-up words"), waits)
+            assert next.a.window.orders.view_of().all({ one => !(one is .Act { command: .Agent(.Answer { .. }), .. }) })
+        }
+    }
+}

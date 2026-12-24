@@ -1,0 +1,59 @@
+/// The Bridge on made-up rows, with one of each kind, and as much of an engine as its Dismiss needs.
+namespace scenes
+
+const BRIDGE_SLOT: u32 = 1_000_000
+
+pub struct BridgeScene { pub s: screens.bridge.Bridge, rows: Vec<data.BridgeRow> }
+
+priv fn hours(n: i64) -> Option<base.Moment> { .Some(base.Moment { ms: NOW.ms - n * 3_600_000 }) }
+priv fn waits(blocking: bool, since: Option<base.Moment>, what: data.Waits) -> data.BridgeRow { data.BridgeRow { blocking, board: id(1), board_name: "Harbour", since, what: what.clone() } }
+
+/// The sidebar's agents that wait, and what a mission and the captain ask.
+priv fn few_waits() -> Vec<data.BridgeRow> {
+    let agents = few_agents()
+    let paint = data.InboxItem { created_at: NOW, detail: "Red lasts longer, white is there already.", id: base.TextId { text: "ib-paint" }, kind: .Decision, summary: "Pick the paint for the lighthouse"
+        html: .Some("<h2>How far each is seen</h2><div class=\"grid\"><div class=\"card\"><h3>Red</h3><p>4 miles by day</p></div><div class=\"card\"><h3>White</h3><p>6 miles by day</p></div></div>") }
+    let pier = data.Question { id: id(61), options: ["Until dusk", "All night"], question: "How long is the pier open?" }
+    let done = data.CardRow { issue: .Some("HRB-34"), needs: .Some(.Look), pulls: [data.Pull { checks: .Passing, number: 41, review: .None, state: .Open, title: "", url: "https://github.com/acme/harbour/pull/41" }], says: .Some("Try Escape on the chart, then merge it"), ..agents[3].clone() }
+    [
+        waits(true, hours(3), .Card { row: data.CardRow { says: .Some("Which berths may go?"), ..agents[1].clone() }, requests: [] })
+        data.BridgeRow { board: id(5), board_name: "Garden", ..waits(true, hours(2), .Question { mission: id(60), title: "Evening visits", question: pier, waiting: 2 }) }
+        waits(true, .None, .Continue { mission: id(62), title: "Harbour lights", wave: 2, stages: ["S2", "S3"] })
+        waits(true, hours(1), .Inbox(paint))
+        waits(false, hours(26), .Card { row: agents[0].clone(), requests: [] })
+        waits(false, hours(4), .Card { row: done, requests: [] })
+    ]
+}
+
+/// The page of a card that is done or failed.
+priv fn card_page(row: data.CardRow) -> data.CardPage {
+    let agent = data.Agent { started_at: NOW, status: row.agent ?? .Completed, thread_id: row.thread.clone() ?? base.TextId { text: "" }, last_message: .Some("Escape closes the chart now, and the tests pass. Open one and try it.") }
+    if row.needs is .Some(.Failed) { agent.failure = .Some("error: crossings.swift:12: no member 'berth'") }
+    data.CardPage { card: data.Card { agent: .Some(json.keep(agent)), board_id: row.board, column_id: row.column, created_at: NOW, id: row.id, sort_order: row.order, title: row.title.clone(), updated_at: NOW }, row: row.clone() }
+}
+
+pub fn BridgeScene.new() -> BridgeScene {
+    let a = BridgeScene { s: screens.bridge.Bridge.new(ui.key("window").child("scene").child("bridge"), BRIDGE_SLOT), rows: few_waits() }
+    a.s.icons = [(id(1), .Emoji { text: "⚓" }), (id(5), .Symbol { name: "leaf" })]
+    a.s.look(NOW)
+    a.read(mut ui.Cmds.new<screens.bridge.In>())
+    a
+}
+
+priv fn BridgeScene.read(mut a: BridgeScene, mut cmds: ui.Cmds<screens.bridge.In>) {
+    a.s.take(.Bridge(a.rows.clone()), mut cmds)
+    for row in a.rows { if row.what is .Card { row: card, .. } { a.s.take(.Card(card_page(card)), mut cmds) } }
+}
+
+fn BridgeScene.on(mut a: BridgeScene, what: screens.bridge.In, mut cmds: ui.Cmds<Msg>) {
+    let asked = ui.Cmds.new<screens.bridge.In>()
+    a.s.on(what.clone(), mut asked)
+    for out in std.mem.replace(mut a.s.outs, []) {
+        if out is .Do { n, command: .Card(.DismissTurn { card, .. }) } {
+            a.rows.retain({ row => !(row.what is .Card { row: one, .. } && one.id == card) })
+            let _ = a.s.went(n, .Done)
+            a.read(mut asked)
+        }
+    }
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Bridge { what: move what } })) })
+}

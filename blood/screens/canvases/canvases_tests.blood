@@ -1,0 +1,264 @@
+/// The canvases of a board worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
+namespace screens.canvases
+
+struct Shown { s: Screen, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, page: data.CanvasesPage, board: data.BoardPage, kept: Option<base.TextId<base.of.Canvas>> = .None }
+
+const NOW: base.Moment = base.Moment { ms: 1_790_000_000_000 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw(mut v, "canvases", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+fn cv(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
+fn a_canvas(id: str, title: str) -> data.CanvasRow { data.CanvasRow { canvas: data.Canvas { id: cv(id), title: title.clone(), updated_at: NOW, version: 2 } } }
+fn a_board(n: u64) -> data.BoardPage {
+    data.BoardPage { board: data.Board { created_at: NOW, id: base.Id { uuid: std.Uuid { hi: 0x4000, lo: n } }, name: "Garden", sort_order: json.Order { value: 1.0 } }, main_canvas: .Some(cv("status")) }
+}
+
+/// Status, a favorite, then the plan of a mission, then ten more.
+fn rig(place: Place = .Panel) -> Rig {
+    let at = ui.key("window")
+    let page = data.CanvasesPage { canvases: [a_canvas("status", "Status"), a_canvas("plan", "Trail plan")] }
+    page.canvases[0].canvas.favorite = .Some(true)
+    page.canvases[1].canvas.summary = .Some("What is left of the trail")
+    for i in 0..10u64 { page.canvases.push(a_canvas("more-$i", "Another canvas $i")) }
+    let s = Screen.new(at.child("canvases"), at.child("over"), 7)
+    s.place = place.clone()
+    let r = Rig { a: Shown { s: move s, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, 700.0, 600.0), page: move page, board: a_board(1) }
+    r.w.prefer(.Instant)
+    r.news()
+    r
+}
+
+/// The engine has the pages as they are in the rig now.
+fn Rig.news(mut r: Rig) {
+    r.a.s.show(r.board.clone(), r.page.clone(), r.kept)
+    r.settle()
+}
+
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, 0) }) }
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, mut cmds)
+    cmds
+}
+
+fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+
+/// Something from a menu. What it does to the focus comes first.
+fn Rig.tell(mut r: Rig, move what: In) {
+    let cmds = hear(mut r.a, move what, ui.Cmds.new<In>())
+    r.settle()
+    for key in hands.focuses(mut cmds) { r.input(.Focus { id: key }) }
+}
+
+/// Whether a screen reader finds these words.
+fn Rig.reads(r: Rig, words: str) -> bool { "${hands.says(r.w)}\n".contains(hands.spoken(words)) }
+
+/// Whether the tab of a canvas shows and is the chosen one.
+fn Rig.is_on(r: Rig, id: str) -> bool { r.w.a11y.speak(r.a.s.tab_id(cv(id))).ends_with(", selected") }
+
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, "$name, button") { r.input(ev) } }
+
+fn Rig.menu(r: Rig, of: Of) -> str { r.a.s.menu(of, { _what => 0u8 }).lines() }
+
+/// What was asked of the engine and of the app, a line each.
+fn Rig.outs(mut r: Rig) -> str {
+    let out = ""
+    for one in std.mem.replace(mut r.a.s.outs, []) {
+        match one {
+            .Do(command) => out.push(match command {
+                .Favorite { canvas, on, .. } => "favorite ${canvas.text} $on\n", .Delete { canvas, with_favorite, .. } => "delete ${canvas.text} $with_favorite\n"
+                .Link { canvas, title, .. } => "link ${canvas.text} ${title ?? "-"}\n", .Unlink { canvas, .. } => "unlink ${canvas.text}\n", _ => "?\n"
+            })
+            .Keep(id) => out.push("keep ${id.text}\n")
+            .Quote { text } => out.push("quote $text\n")
+            .Browse { url } => out.push("browse $url\n")
+            .Copy { text } => out.push("copy $text\n")
+            .Ask => out.push("ask\n")
+            .Menu { of, x, y } => out.push(match of { .Tab(id) => "menu ${id.text} ${x > 0.0 && y > 0.0}\n", .Options => "options ${x > 0.0 && y > 0.0}\n" })
+        }
+    }
+    for one in std.mem.replace(mut r.a.s.page.outs, []) { out.push(match one { .Again => "again ${if r.a.s.wants() is .Some(id) { id.text.clone() } else { "-" }}\n", .Tell { slot, name, .. } => "tell $slot $name\n", _ => "?\n" }) }
+    out
+}
+
+test "a tab shows its canvas and the app keeps the pick" {
+    let r = rig()
+    assert r.a.s.on_show() == .Some(cv("status")) && r.is_on("status") && r.reads("Status, favorite, button") && !r.reads("\nWhat is left")
+    r.press("Trail plan")
+    assert r.outs() == "keep plan\n" && r.a.s.on_show() == .Some(cv("plan")) && r.reads("\nWhat is left of the trail")
+    // One that is far along is brought into sight, and one that is gone gives way to the first.
+    assert !r.reads("Another canvas 9")
+    r.a.s.picked = .Some(cv("more-9"))
+    r.page.canvases.push(a_canvas("late", "Late"))
+    r.news()
+    assert r.is_on("more-9")
+    r.page.canvases = r.page.canvases.slice(0, 2)
+    r.news()
+    assert r.a.s.on_show() == .Some(cv("status"))
+    // Another board starts with what the app kept for it, and what is picked there stays, whatever the app still says.
+    r.kept = .Some(cv("plan"))
+    r.board = a_board(2)
+    r.news()
+    assert r.is_on("plan")
+    r.press("Status, favorite")
+    r.news()
+    assert r.is_on("status") && r.outs() == "keep status\n"
+    r.kept = .None
+    r.board = a_board(1)
+    r.news()
+    assert r.a.s.picked is .None && r.outs() == ""
+}
+
+test "the yard keeps its pick until another canvas is the main one, and a mission shows its own alone" {
+    let r = rig(.Yard)
+    r.press("Trail plan")
+    assert r.outs() == "" && r.a.s.on_show() == .Some(cv("plan"))
+    r.board.main_canvas = .Some(cv("more-1"))
+    r.news()
+    assert r.a.s.on_show() == .Some(cv("more-1"))
+    r.page.canvases = [a_canvas("status", "Status")]
+    r.news()
+    assert r.a.s.on_show() == .Some(cv("status")) && !r.reads("Canvas options")
+    let own = rig(.Mission(cv("plan")))
+    assert own.a.s.on_show() == .Some(cv("plan")) && !own.reads("Canvas options") && !own.reads("Status")
+    own.page.canvases = [a_canvas("status", "Status"), a_canvas("more-1", "More")]
+    own.news()
+    assert own.a.s.on_show() == .Some(cv("status")) && own.reads("Canvas options")
+}
+
+test "the yard says how old the board's own canvas is, and asks the captain for it once at a time" {
+    let r = rig(.Yard)
+    r.a.s.page.now = NOW.plus(base.Span.hours(3))
+    r.settle()
+    // Also while another one is on show.
+    r.press("Trail plan")
+    assert r.reads("v2 · updated 3h ago")
+    r.press("Ask captain to refresh")
+    r.a.s.is_sending = true
+    r.settle()
+    r.tell(.Ask)
+    assert r.outs() == "ask\n"
+    // Only a mission's is there, then none.
+    r.a.s.is_sending = false
+    r.board.main_canvas = .None
+    for rows in [r.page.canvases.clone(), []] {
+        r.page.canvases = rows.clone()
+        r.news()
+        assert r.reads("No board canvas yet") && !r.reads("Ask captain to refresh")
+        r.press("Make canvas")
+        assert r.outs() == "ask\n"
+    }
+    for place in [Place.Panel, .Mission(cv("plan"))] {
+        let other = rig(place)
+        assert !other.reads("Ask captain to refresh") && !other.reads("updated")
+    }
+}
+
+test "a tab is named in the chat with ⌘ held, and its menu opens by right click and by ⇧F10" {
+    let r = rig()
+    for (button, ctrl, cmd, says) in [
+        (ui.Button.Left, false, true, "quote > About the canvas \"Trail plan\" (v2, id `plan`)\n"), (.Right, false, false, "menu plan true\n"), (.Left, true, false, "menu plan true\n"), (.Left, false, false, "")
+    ] {
+        let e = ui.InputEvent { kind: .Down { button, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods { ctrl, cmd }, time_ns: 0 }
+        if heard(cv("plan"), e) is .Send(what) { r.tell(what.clone()) }
+        assert r.outs() == says
+    }
+    // It lets the wheel by, for the tabs around it.
+    let turn = ui.InputEvent { kind: .Wheel { dx: 30.0, dy: 0.0, precise: true }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods {}, time_ns: 0 }
+    assert heard(cv("plan"), turn) is .Pass
+    r.input(.Focus { id: r.a.s.tab_id(cv("plan")) })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    r.press("Canvas options")
+    assert r.outs() == "menu plan true\noptions true\n"
+    assert r.menu(.Tab(cv("plan"))) == "0\te\t\tFavorite\n0\te\t\tMention in Chat\n0\t\t\t-\n0\ted\t\tDelete Canvas…\n" && r.menu(.Tab(cv("status"))).contains("Unfavorite")
+    assert r.menu(.Tab(cv("gone"))) == "" && r.menu(.Options) == "0\te\t\tLink Canvas…\n"
+    r.tell(.Favorite { canvas: cv("plan"), on: true })
+    r.tell(.Mention(cv("gone")))
+    assert r.outs() == "favorite plan true\n"
+}
+
+test "a canvas goes only after the user said so" {
+    let r = rig()
+    for (press, outs) in [("Keep Canvas", ""), ("Delete Canvas", "delete status true\n")] {
+        r.tell(.Delete(cv("status")))
+        assert r.outs() == ""
+        assert r.reads("Delete “Status”?")
+        assert r.w.a11y.speak(r.w.focused()).starts_with("Keep Canvas")
+        r.press(press)
+        assert r.outs() == outs && !r.reads("Delete “Status”?")
+    }
+    r.tell(.Delete(cv("status")))
+    r.input(.Key { key: .Escape })
+    assert r.outs() == "" && r.a.s.asking is .None
+    // It went another way meanwhile.
+    r.tell(.Delete(cv("status")))
+    r.page.canvases = [a_canvas("plan", "Trail plan")]
+    r.news()
+    assert r.a.s.asking is .None
+    r.tell(.Confirm)
+    assert r.outs() == ""
+}
+
+test "a page elsewhere is linked, renamed and unlinked" {
+    let r = rig()
+    let wrong: str = "That isn't a Studio canvas link or id."
+    r.tell(.Link { address: "", title: "" })
+    assert !r.reads(wrong)
+    r.input(.Commit { text: "https://example.com/board" })
+    r.input(.Key { key: .Enter })
+    assert r.reads(wrong) && r.outs() == ""
+    r.input(.Key { key: .Char { ch: 97 }, mods: ui.Mods { cmd: true } })
+    r.input(.Commit { text: "https://studio.vitalize.build/c/roadmap-1" })
+    assert !r.reads(wrong)
+    r.input(.Key { key: .Enter })
+    assert r.outs() == "link roadmap-1 -\n" && r.a.s.asking is .None
+    r.board.board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: cv("roadmap-1"), title: "Canvas" })]
+    r.news()
+    let line = r.menu(.Options)
+    for item in ["0\te\t\tCanvas\n", "1\te\t\tOpen in the Browser\n", "1\te\t\tCopy Link\n", "1\te\t\tRename…\n", "1\te\t\tUnlink\n"] { assert line.contains(item) }
+    let address: str = "https://studio.vitalize.build/c/roadmap-1"
+    r.tell(.Link { address: address.clone(), title: "Canvas" })
+    r.input(.Key { key: .Char { ch: 97 }, mods: ui.Mods { cmd: true } })
+    r.input(.Commit { text: "Roadmap" })
+    r.press("Unlink Canvas")
+    r.press("Link")
+    r.tell(.Browse { url: address.clone() })
+    r.tell(.Copy { text: address.clone() })
+    assert r.outs() == "unlink roadmap-1\nlink roadmap-1 Roadmap\nbrowse $address\ncopy $address\n"
+}
+
+test "without a canvas it says who draws one, and every control is reached with Tab" {
+    let r = rig()
+    r.board.board.linked_canvases = [json.keep(data.LinkedCanvas { added_at: NOW, id: cv("roadmap-1"), title: "Roadmap" })]
+    r.news()
+    let none = rig()
+    none.page.canvases = []
+    none.board.main_canvas = .None
+    none.news()
+    assert none.reads("No canvas yet") && none.reads("Link Canvas…") && !none.reads("Canvas options")
+    let linking = rig()
+    linking.board = r.board.clone()
+    linking.news()
+    linking.tell(.Link { address: "roadmap-1", title: "" })
+    let deleting = rig()
+    deleting.tell(.Delete(cv("plan")))
+    let rigs: Vec<Rig> = [move r, move none, move linking, move deleting]
+    let wanted: Vec<Vec<str>> = [["Status, favorite", "Trail plan", "Another canvas 9", "Canvas options"], ["Link Canvas"], ["Canvas link", "Title", "Unlink Roadmap", "Close", "Link,"], ["Keep Canvas", "Delete Canvas"]]
+    for i in 0..rigs.len() {
+        let seen = ""
+        for _ in 0..30 {
+            rigs[i].input(.Key { key: .Tab })
+            seen.push("${rigs[i].w.a11y.speak(rigs[i].w.focused())}\n")
+        }
+        for name in wanted[i] { assert seen.contains(name) }
+    }
+}

@@ -1,0 +1,78 @@
+/// A tool's arguments, refused in the words `serde` uses in the Rust server.
+namespace mcp.server
+
+/// What `v` is, as `serde` says it.
+priv fn unexpected(v: std.json.Value) -> str {
+    match v {
+        .Null => "null",
+        .Bool { value } => "boolean `$value`",
+        .Number { value } => if value.text.contains(".") || value.text.contains("e") {
+            "floating point `${value.text}`"
+        } else {
+            "integer `${value.text}`"
+        },
+        .Str { value } => "string ${std.json.encode(value)}",
+        .List { .. } => "sequence",
+        .Object { .. } => "map",
+    }
+}
+
+priv fn wrong(tool: str, v: std.json.Value, wanted: str) -> Refusal {
+    bad_arguments(tool, "invalid type: ${unexpected(v)}, expected $wanted")
+}
+
+priv fn bad_arguments(tool: str, why: str) -> Refusal {
+    Refusal { why: "$tool: $why. See the tool's schema for what it takes." }
+}
+
+pub fn text_arg(tool: str, args: std.json.Value, key: str) -> Option<str> fails { Refusal } {
+    let .Some(v) = mcp.some_at(args, key) else { return .None }
+    if v.as_str() is .Some(text) { return .Some(text) }
+    fail wrong(tool, v, "a string")
+}
+
+pub fn flag_arg(tool: str, args: std.json.Value, key: str) -> Option<bool> fails { Refusal } {
+    let .Some(v) = mcp.some_at(args, key) else { return .None }
+    if v.as_bool() is .Some(is) { return .Some(is) }
+    fail wrong(tool, v, "a boolean")
+}
+
+pub fn texts_arg(tool: str, args: std.json.Value, key: str) -> Option<Vec<str>> fails { Refusal } {
+    let .Some(v) = mcp.some_at(args, key) else { return .None }
+    if !v.is_array() { fail wrong(tool, v, "a sequence") }
+    let out: Vec<str> = []
+    for i in 0..v.len() {
+        let .Some(x) = v.at_view(i) else { continue }
+        let .Some(text) = x.as_str() else { fail wrong(tool, x, "a string") }
+        out.push(text)
+    }
+    .Some(out)
+}
+
+/// A priority by name, or by Linear's number for it. What the name means is looked at later, by `priority_meant`.
+pub fn priority_arg(tool: str, args: std.json.Value) -> Option<str> fails { Refusal } {
+    let .Some(v) = mcp.some_at(args, "priority") else { return .None }
+    if v.as_str() is .Some(name) { return .Some(name) }
+    if v.as_u64() is .Some(n) && n < 256 { return .Some("#$n") }
+    fail bad_arguments(tool, "priority must be urgent, high, medium, low or none.")
+}
+
+pub fn priority_meant(said: str) -> u64 fails { Refusal } {
+    match said {
+        "#0" => return 0,
+        "#1" => return 1,
+        "#2" => return 2,
+        "#3" => return 3,
+        "#4" => return 4,
+        _ => {},
+    }
+    let name: str = if said.starts_with("#") { said[1..said.len()].clone() } else { said.clone() }
+    match plain(name) {
+        "urgent" => 1,
+        "high" => 2,
+        "medium" | "normal" => 3,
+        "low" => 4,
+        "none" | "nopriority" | "" => 0,
+        _ => fail Refusal { why: "Unknown priority \"$name\". Use urgent, high, medium, low or none." },
+    }
+}

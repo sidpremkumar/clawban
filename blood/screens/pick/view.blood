@@ -1,0 +1,79 @@
+/// Draws a `Finder`: its keys, the field, the list or why there is none, and one line of it.
+namespace screens.pick
+
+/// The arrows, wherever the keyboard is in that box. Home and End too with `ends`, where no field needs them.
+pub fn keys<Msg: std.Clone>(mut v: ui.View<Msg>, send: |move FindIn| -> Msg from {}, ends: bool = false) {
+    v.key(.Down, ui.Mods {}, send(.Step { by: .Down }))
+    v.key(.Up, ui.Mods {}, send(.Step { by: .Up }))
+    if !ends { return }
+    v.key(.Home, ui.Mods {}, send(.Step { by: .First }))
+    v.key(.End, ui.Mods {}, send(.Step { by: .Last }))
+}
+
+/// The field. `label` is its name, `hint` what stands in it while it is empty, and `after` draws beside it.
+pub fn ask<Msg: std.Clone>(mut v: ui.View<Msg>, label: str, hint: str, f: Finder, t: kit.Theme, send: |move FindIn| -> Msg from {}, after: |mut ui.View<Msg>| -> ()) {
+    v.row("ask", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        kit.field(mut v, "field", label, f.field, kit.FieldLook { hint: hint.clone(), all_keys: f.escapes }, t, { move what => send(.Field { what: move what }) })
+        if f.clears && f.field.value != "" { kit.icon_button(mut v, "clear", "Clear", "xmark.circle.fill", kit.ButtonLook { kind: .Bare }, t, send(.Clear)) }
+        after(mut v)
+    }
+}
+
+/// The list, or what stands in its place. `row` draws the line at that place, as `line` does.
+pub fn results<Msg: std.Clone>(mut v: ui.View<Msg>, label: str, rows: Rows, what: Found, t: kit.Theme, send: |move FindIn| -> Msg from {}, row: |mut ui.View<Msg>, u64| -> ()) {
+    v.col("found", ui.Box.fill()) { mut v =>
+        match what {
+            .Looking { title } => kit.empty_state(mut v, "looking", .Loading, "", title, "", t) { _ => }
+            .Nothing { icon, title, why } => kit.empty_state(mut v, "none", .Empty, icon, title, why, t) { _ => }
+            .Failed { title, why } => kit.empty_state(mut v, "failed", .Failed, "", title, why, t) { mut v => kit.button(mut v, "retry", "Try Again", kit.ButtonLook {}, t, send(.Again)) }
+            .Here => kit.scroll(mut v, "list", label, rows.list, kit.ScrollLook {}, t, { what => send(.List { what }) }) { mut v, i => row(mut v, i) }
+        }
+    }
+}
+
+pub struct Line {
+    pub key: str
+    pub title: str
+    /// A second, smaller line of words.
+    pub under: str = ""
+    /// For a screen reader. Without it the title, and what is under it.
+    pub spoken: str = ""
+    pub help: str = ""
+    /// One press takes it. Else that picks it, and a double click takes it.
+    pub at_once: bool = false
+}
+
+/// One line of the list, with what comes before its words and after them.
+pub fn line<Msg: std.Clone>(mut v: ui.View<Msg>, l: Line, rows: Rows, t: kit.Theme, send: |move FindIn| -> Msg from {}, before: |mut ui.View<Msg>| -> (), after: |mut ui.View<Msg>| -> ()) {
+    let key = l.key.clone()
+    let chosen = !l.at_once && rows.on == key
+    let high = t.scaled(if l.under == "" { 20.0 } else { 34.0 }) + 12.0
+    let spoken: str = if l.spoken != "" { l.spoken.clone() } else if l.under != "" { "${l.title}, ${l.under}" } else { l.title.clone() }
+    v.stack(key, ui.Box { h: kit.pt(high), pad: ui.Insets { bottom: 2.0 } }) { mut v =>
+        kit.pressable(mut v, spoken, kit.RowLook { chosen, help: l.help.clone() }, t, send(.Line { key: l.key.clone(), takes: l.at_once }))
+        if !l.at_once {
+            let twice = send(.Line { key: l.key.clone(), takes: true })
+            v.on_input { move e => if e.kind is .Down { button: .Left, clicks: 2 } { .Send(twice.clone()) } else { .Pass } }
+        }
+        kit.row_face(mut v, kit.SPACE_MD, kit.SPACE_MD) { mut v =>
+            before(mut v)
+            v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+                kit.row_name(mut v, l.title, 1.0, if chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
+                if l.under != "" { kit.one_line(mut v, "under", l.under, t.words(mut v, .Meta, .TextFaint)) }
+            }
+            after(mut v)
+        }
+    }
+}
+
+/// One line of a list in which several can be ticked.
+pub fn tick<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, words: str, f: Finder, t: kit.Theme, send: |move FindIn| -> Msg from {}, after: |mut ui.View<Msg>| -> ()) {
+    let on = f.ticked.contains(key)
+    v.row(key, ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(kit.SPACE_MD, 5.0) }) { mut v =>
+        kit.toggle(mut v, "tick", words, kit.ToggleLook { on }, t, send(.Tick { key: key.clone() }))
+        after(mut v)
+    }
+}
+
+/// Why it didn't work, over the end of a sheet. Nothing while there is no reason.
+pub fn trouble<Msg>(mut v: ui.View<Msg>, why: str, t: kit.Theme) { if why != "" { v.text_box("trouble", why, .Fill, .Hug, t.words(mut v, .Meta, .RedText)) } }

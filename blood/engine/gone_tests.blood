@@ -1,0 +1,34 @@
+/// A card that is deleted, in each way that there is: everybody who shows it hears that it changed, and whoever then reads it is told that it is gone.
+namespace engine
+
+test "whichever way a card is deleted, who shows it hears of it, and reading it again says by its kind that it is gone" {
+    let link: data.IssueLink = data.IssueLink { identifier: "GAR-1", issue_id: base.TextId<base.of.LinearIssue> { text: "i-1" }, url: "https://example.com/GAR-1" }
+    let team: base.TextId<base.of.LinearTeam> = base.TextId<base.of.LinearTeam> { text: "t" }
+    let ways: Vec<(str, bool, data.Ask)> = [
+        ("in a window", false, data.Ask { change: "a", by: .User, command: .Card(.Delete { card: FIRST }) })
+        ("in a window, with its issue still to be put away", true, data.Ask { change: "a", by: .User, command: .Card(.Delete { card: FIRST }) })
+        ("by an agent over the MCP", false, data.Ask { change: "a", by: .Agent, command: .Card(.Delete { card: FIRST }) })
+        ("in Linear", true, noticing(.Issues { board: HOME, team: team.clone(), project: .None, issues: [], states: [], milestones: .None, read_at: after_ms(3_600_000) }))
+    ]
+    for (way, syncs, ask) in ways {
+        provide { files.Fake, files.NoNotes, rules.Rules, NoMissions, linear.Sync, Plain, OnThisMac, outside.CommonCrypto, outside.AppleHashes } {
+            let o: Owner = opened("one")?
+            if syncs {
+                o.boards.value.boards[0].value.linear = .Some(json.keep(data.LinearLink { team_id: team.clone(), team_key: "GAR", team_name: "Garden" }))
+                o.boards.value.cards[0].value.linear = .Some(json.keep(link.clone()))
+            }
+            // Two windows show it, each with its own place in the news.
+            assert o.read(.Card(FIRST))? is .Card(_)
+            let seen: u64 = o.last()
+            let _ = o.act(ask, after_ms(3_600_000))?
+            std.test.assert_eq("$way: heard", o.news("one", seen).events.contains(.Changed(.Card(FIRST))), true)
+            for _ in 0..2 {
+                let kind: Option<data.RefusedKind> = if (try o.read(.Card(FIRST))) is .Err(no) { .Some(no.kind) } else { .None }
+                std.test.assert_eq("$way: read", kind, .Some(.Gone))
+            }
+            // The other card is there as before, and something else that isn't there is no card that is gone.
+            assert o.read(.Card(SECOND))? is .Card(_)
+            assert (try o.read(.Board(base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 9 } }))) is .Err(no) && no.kind == .Other
+        }
+    }
+}

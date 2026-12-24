@@ -1,0 +1,86 @@
+namespace rex.hook
+
+const ID: str = "cb_0123456789abcdef0123456789abcdef"
+
+priv fn event(text: str) -> Event fails { std.NotFound } { Event.read(text) ?? fail std.NotFound {} }
+priv fn after(cli: Cli, text: str) -> Option<base.HookState> { (Event.read(text) ?? return .None).state(cli) }
+priv fn record(text: str, seconds: f64) -> str fails { std.NotFound } {
+    event(text)?.record(ID, "block:01ab-02", .Claude, .Waiting, base.Moment { ms: (seconds * 1000.0).to_i64() })
+}
+
+test "the first filled key counts, and a value of another type is none" {
+    let e = event(r#"{"message":null,"last_assistant_message":"","reason":5,"title":"t","hook_event_name":"","event":"Stop","toolName":"Bash","working_directory":"/w","transcriptPath":"/t","x":[{"message":"no"}]}"#)?
+    assert e.text(MESSAGE) == .Some("t") && e.text(EVENT) == .Some("Stop") && e.text(TOOL) == .Some("Bash")
+    assert e.text(FOLDER) == .Some("/w") && e.text(TRANSCRIPT) == .Some("/t") && e.text(KIND).is_none()
+    assert event(r#"{"event":"Stop","event":"PermissionRequest"}"#)?.text(EVENT) == .Some("Stop")
+}
+
+test "anything but one JSON object says nothing" {
+    for depth in [1u64, 100] { assert after(.Claude, "{\"event\":\"Stop\",\"d\":${"[".repeat(depth)}${"]".repeat(depth)}}") == .Some(.Completed) }
+    // An emoji that was cut in two.
+    for good in ["\u{FEFF}{\"event\":\"Stop\"}", r#"{"event":"Stop","message":"\ud800"}"#] { std.test.assert_eq(good, after(.Claude, good), .Some(.Completed)) }
+    for bad in [
+        "", "[{\"event\":\"Stop\"}]", "{\"event\":\"Stop\"} x", "{\"event\":\"Stop\"", "{\"event\":\"Stop\",\"message\":\"a\nb\"}", "{\"event\":\"Stop\",\"n\":01}", "7"
+        "{\"event\":\"Stop\",\"d\":${"[".repeat(400)}${"]".repeat(400)}}"
+    ] { assert Event.read(bad).is_none() }
+    assert Event.read(b"{\"event\":\"Stop\",\"message\":\"a\xff\"}").is_none()
+}
+
+test "each event of a command line has its state" {
+    let all: [(Cli, str, Option<base.HookState>); 18] = [
+        (Cli.Claude, "UserPromptSubmit", Option<base.HookState>.Some(.Running)), (.Claude, "PermissionRequest", .Some(.Waiting)), (.Claude, "Notification", .Some(.Waiting))
+        (.Claude, "Stop", .Some(.Completed)), (.Claude, "SubagentStop", .None), (.Claude, "stop", .None), (.Claude, "", .None)
+        (.Codex, "user_prompt_submit", .Some(.Running)), (.Codex, "UserPromptSubmit", .Some(.Running)), (.Codex, "PermissionRequest", .Some(.Waiting))
+        (.Codex, "permission_request", .Some(.Waiting)), (.Codex, "stop", .Some(.Completed)), (.Codex, "Notification", .None)
+        (.Agy, "PreInvocation", .Some(.Running)), (.Agy, "pre_invocation", .Some(.Running)), (.Agy, "stop", .Some(.Completed)), (.Agy, "UserPromptSubmit", .None)
+        (.Agy, "PermissionRequest", .None)
+    ]
+    for (cli, name, state) in all { std.test.assert_eq("${name_of(cli)} $name", after(cli, "{\"hook_event_name\":\"$name\"}"), state) }
+}
+
+test "only notifications that are known to ask nothing don't wait" {
+    for (kind, waits) in [
+        ("permission_prompt", true), ("Idle_Prompt", true), ("elicitation_dialog", true), ("elicitation_url_dialog", true), ("agent_needs_input", true)
+        ("quota_auto_resume_stale", true), ("quota_auto_resume_disabled", true), ("plugin_notification", true), ("agent_completed_soon", true), ("made_up_kind", true), ("", true)
+        ("auth_success", false), ("Elicitation_Complete", false), ("elicitation_response", false), ("auth_storage_failure", false), ("agent_completed", false), ("quota_auto_resume_fired", false)
+    ] {
+        let state: Option<base.HookState> = if waits { .Some(.Waiting) } else { .None }
+        std.test.assert_eq(kind, after(.Claude, "{\"event\":\"Notification\",\"notificationType\":\"$kind\"}"), state)
+    }
+}
+
+test "only the first call of a turn starts it" {
+    for (number, starts) in [
+        ("0", true), ("0.5", true), ("-0", true), ("false", true), ("null", true), ("\"1\"", true)
+        ("1", false), ("true", false), ("1.5", false), ("-1", false), ("99999999999999999999", false), ("1e30", false)
+    ] { std.test.assert_eq(number, after(.Agy, "{\"event\":\"PreInvocation\",\"invocationNum\":$number}").is_some(), starts) }
+    assert after(.Agy, r#"{"event":"PreInvocation","invocationNum":"x","invocation_num":3}"#).is_none()
+}
+
+test "the file is one line of JSON with its keys in order, and nothing for what wasn't said" {
+    let said = r#"{"event":"PermissionRequest","message":"a/b \u0001\u001f\n\"q\" \u2028","toolName":"Bash","cwd":"/w","transcript_path":"/t"}"#
+    let start = "{\"agent_id\":\"$ID\",\"block_id\":\"block:01ab-02\","
+    let end = "\"updated_at\":\"2026-12-15T12:00:00Z\",\"updated_at_epoch\":"
+    std.test.assert_eq("all", record(said, 1_797_336_000.25)?
+        "$start\"cwd\":\"/w\",\"event\":\"PermissionRequest\",\"message\":\"a/b \\u0001\\u001f\\n\\\"q\\\" \u{2028}\",\"provider\":\"claude\",\"state\":\"waiting\",\"tool_name\":\"Bash\",\"transcript_path\":\"/t\",${end}1797336000.25}")
+    std.test.assert_eq("little", record(r#"{"event":"x"}"#, 1_797_336_000.0)?, "$start\"event\":\"x\",\"provider\":\"claude\",\"state\":\"waiting\",${end}1797336000}")
+}
+
+test "times are in UTC, to the second" {
+    for (seconds, text) in [
+        (0.0f64, "1970-01-01T00:00:00Z"), (951_782_399.9, "2000-02-28T23:59:59Z"), (951_782_400.0, "2000-02-29T00:00:00Z")
+        (1_709_251_199.0, "2024-02-29T23:59:59Z"), (1_798_761_599.0, "2026-12-31T23:59:59Z")
+    ] { assert record("{\"event\":\"x\"}", seconds)?.contains("\"updated_at\":\"$text\"") }
+}
+
+test "a long message and a long name are cut, and what a reader sees as one character counts once" {
+    let long = record("{\"event\":\"x\",\"message\":\"${"é".repeat(500)}\",\"tool_name\":\"${"x".repeat(130)}\"}", 0.5)?
+    assert long.contains("\"message\":\"${"é".repeat(400)}\"") && long.contains("\"tool_name\":\"${"x".repeat(120)}\"")
+    for one in [
+        "a", "é", "e\u{301}", "\r\n", "👍🏽", "👨‍👩‍👧", "🇫🇷", "1\u{FE0F}\u{20E3}", "\u{1112}\u{1161}\u{11AB}", "한", "क्षि", "กำ", "❤️‍🔥", "ก็"
+    ] { std.test.assert_eq(one, first(.Some(one.repeat(410)), 400), .Some(one.repeat(400))) }
+    let some: [(str, u64, str); 6] = [
+        ("ab\ncd", 3u64, "ab\n"), ("👍👍👍", 2, "👍👍"), ("한국어", 2, "한국"), ("कख", 1, "क"), ("\n\u{301}x", 1, "\n"), ("short", 400, "short")
+    ]
+    for (text, most, cut) in some { std.test.assert_eq(text, first(.Some(text.clone()), most), .Some(cut.clone())) }
+}

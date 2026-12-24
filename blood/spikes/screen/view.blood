@@ -1,0 +1,200 @@
+namespace screen
+
+/// The native text view's slot in the drawing.
+pub const DRAFT_SLOT: u32 = 1
+/// The native spinner's, when that is the one that shows.
+pub const SPIN_SLOT: u32 = 2
+/// Clawban's spinner: 9 points wide, two thirds of a ring 1.5 points thick, once round in 0.9 seconds.
+pub const SPIN: f32 = 9.0
+priv const SPIN_LINE: f32 = 1.5
+/// Room for the window's own three buttons, which Blood draws under.
+priv const LIGHTS: f32 = 84.0
+
+@derive(Copy)
+priv struct Inks { bg: u32, card: u32, code: u32, line: u32, text: u32, faint: u32, link: u32, on_link: u32 }
+
+priv fn inks(dark: bool, contrast: bool) -> Inks {
+    let k = if dark {
+        Inks { bg: 0x1b1c1f, card: 0x26282c, code: 0x2b2d32, line: 0x3a3d43, text: 0xe8e9eb, faint: 0x9b9fa6, link: 0x6cabff, on_link: 0x10141a }
+    } else {
+        Inks { bg: 0xfbfbfc, card: 0xffffff, code: 0xf0f1f3, line: 0xd9dbdf, text: 0x1d1f23, faint: 0x6a6e76, link: 0x0a63d6, on_link: 0xffffff }
+    }
+    if !contrast { return k }
+    if dark {
+        Inks { bg: 0x000000, card: 0x000000, line: 0xffffff, text: 0xffffff, faint: 0xe0e0e0, link: 0x9cc8ff, ..k }
+    } else {
+        Inks { bg: 0xffffff, line: 0x000000, text: 0x000000, faint: 0x2b2b2b, link: 0x0040a0, ..k }
+    }
+}
+
+priv fn ink(hex: u32) -> Option<ui.Color> { .Some(ui.Color.from_rgb(hex, 1.0)) }
+priv fn pt(n: f32) -> ui.Sizing { .Fixed { pt: n } }
+
+pub fn look_font(look: Look, scale: f32) -> ui.Font {
+    match look {
+        .Mono => ui.Font.sized(CODE_PT * scale, ui.FACE_MONO)
+        .Bold => ui.Font.sized(BODY_PT * scale, ui.FACE_SEMIBOLD)
+        _ => ui.Font.sized(BODY_PT * scale, ui.FACE_REGULAR)
+    }
+}
+
+pub fn list_id() -> ui.Id { ui.key("window").child("talk").child("list") }
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let k = inks(a.dark, a.contrast)
+    v.col("window", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: ink(k.bg) }) }) { mut v =>
+        draw_header(a, k, mut v)
+        v.col("talk", ui.Box { w: .Fill, h: pt(a.view_h()) }) { mut v => draw_talk(a, k, mut v) }
+        v.on_input { move e => match e.kind {
+            .Wheel { dy, .. } => .Send(.Wheel { dy })
+            _ => .Pass
+        } }
+        draw_note(a, k, mut v)
+        draw_composer(a, k, mut v)
+    }
+}
+
+priv fn draw_header(a: App, k: Inks, mut v: ui.View<Msg>) {
+    let quiet = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: ink(k.text), bg: ink(k.card), hover_bg: ink(k.code)
+        border: ink(k.line), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(9.0, 4.0)
+    })
+    let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: ink(k.text) })
+    let pad = ui.Insets { left: LIGHTS, right: 12.0 }
+    v.row("header", ui.Box { h: pt(HEADER), align: .Center, gap: 6.0, pad }) { mut v =>
+        v.text_box("title", "Captain", .Fill, .Hug, title)
+        v.button_styled("smaller", "A−", quiet, .Size { up: false })
+        v.button_styled("larger", "A+", quiet, .Size { up: true })
+        v.button_styled("short", if a.talk.first == 0 { "Last $FEW" } else { "All" }, quiet, .Short)
+        v.button_styled("theme", if a.dark { "Light" } else { "Dark" }, quiet, .Theme)
+    }
+}
+
+priv fn draw_talk(a: App, k: Inks, mut v: ui.View<Msg>) {
+    let t = a.talk
+    let at = t.list.shown()
+    v.list("list", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) }, at) { mut v =>
+        // Nothing gives a list a name for a screen reader, so it gets one as its value.
+        v.describe(0, "Conversation")
+        for i in at.first..at.end {
+            let m = t.msgs[t.first + i]
+            v.col_ix(m.id, ui.Box { w: .Fill, pad: ui.Insets { left: EDGE, top: ROW_GAP } }) { mut v =>
+                draw_message(m, a, k, mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_message(m: Message, a: App, k: Inks, mut v: ui.View<Msg>) {
+    let s = a.scale
+    let small = v.style(ui.Style { font: ui.Font.sized(12.0 * s, ui.FACE_SEMIBOLD), color: ink(if m.who is .You { k.link } else { k.faint }) })
+    if m.who is .Tool {
+        let faint = v.style(ui.Style { font: ui.Font.sized(12.0 * s, ui.FACE_REGULAR), color: ink(k.faint) })
+        if m.blocks[0] is .Words { text } { v.text_box("step", "›  $text", pt(a.talk.width), pt(LINE * s), faint) }
+        return
+    }
+    v.text_box("who", if m.who is .You { "You" } else { "Captain" }, .Hug, pt(NAME * s), small)
+    let body = v.style(ui.Style { font: look_font(.Plain, s), color: ink(k.text) })
+    for i in 0..m.blocks.len() {
+        v.col_at("block", i, ui.Box { w: pt(a.talk.width), pad: ui.Insets { top: if i == 0 { 2.0 } else { BLOCK_GAP } } }) { mut v =>
+            match m.blocks[i] {
+                .Words { text } => v.text_box("text", text, .Fill, .Hug, body)
+                .Rich { lines, .. } => draw_lines(m.id, lines, s, k, mut v)
+                .Code { text, rows } => draw_code(m.id, i, text, rows, s, k, mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_lines(id: u64, lines: [Line], s: f32, k: Inks, mut v: ui.View<Msg>) {
+    for i in 0..lines.len() {
+        v.row_at("line", i, ui.Box { w: .Hug, h: pt(LINE * s), align: .Center }) { mut v =>
+            for j in 0..lines[i].pieces.len() {
+                let p = lines[i].pieces[j]
+                let style = v.style(ui.Style {
+                    font: look_font(p.look, s), color: ink(if p.look is .Link { k.link } else { k.text })
+                    bg: if p.look is .Mono { ink(k.code) } else { .None }, radius: 3.0
+                })
+                v.col_at("piece", j, ui.Box { w: pt(p.w), h: .Hug }) { mut v =>
+                    // Half a point more than was measured, so that rounding never breaks the line again.
+                    if p.look is .Emoji {
+                        // As a text it is drawn grey (Blood issue 681), and an icon says nothing to a screen reader. So an
+                        // icon to look at, and a clear text to read out.
+                        let clear = v.style(ui.Style { font: look_font(.Plain, s), color: .Some(ui.Color.clear()) })
+                        v.stack("emoji", ui.Box { w: pt(p.w + 0.5), h: pt(LINE * s) }) { mut v =>
+                            v.icon("seen", p.text, ui.Size { w: p.w, h: LINE * s }, ui.IconSpec { kind: ui.IconKind.Emoji, pt_size: BODY_PT * s })
+                            v.text_box("read", p.text, pt(p.w + 0.5), .Hug, clear)
+                        }
+                    } else if p.look is .Link {
+                        let link = v.style(ui.Style { font: look_font(.Link, s), color: ink(k.link), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+                        v.button_box("link", p.text, pt(p.w + 0.5), pt(LINE * s), link, .Link { id })
+                    } else {
+                        v.text_box("text", p.text, pt(p.w + 0.5), .Hug, style)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_code(id: u64, block: u64, text: str, rows: u64, s: f32, k: Inks, mut v: ui.View<Msg>) {
+    let mono = v.style(ui.Style { font: look_font(.Mono, s), color: ink(k.text) })
+    let card = v.style(ui.Style { bg: ink(k.code), radius: 6.0, border: ink(k.line), border_w: 1.0, clip_children: true })
+    let copy = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: ink(k.faint), bg: ink(k.card), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) })
+    let h = rows.to_f32() * CODE_LINE * s + CODE_PAD * 2.0
+    v.row("code", ui.Box { w: .Fill, h: pt(h), pad: ui.Insets.all(CODE_PAD), style: card }) { mut v =>
+        // Wider than any window, so that a long line is cut off at the card's edge. Broken, it would run into the next.
+        v.col("lines", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let i: u64 = 0
+            for line in text.split("\n") {
+                v.col_ix(i, ui.Box { w: .Fill, h: pt(CODE_LINE * s) }) { mut v => v.text_box("text", line, pt(4000.0), .Hug, mono) }
+                i += 1
+            }
+        }
+        v.button_styled("copy", "Copy", copy, .Copy { id, block })
+    }
+}
+
+priv fn draw_spinner(busy: Busy, k: Inks, mut v: ui.View<Msg>) {
+    let side = SPIN + SPIN_LINE
+    if busy == .Layer {
+        v.surface("spinner", SPIN_SLOT, pt(side), pt(side))
+        return
+    }
+    let color = ui.Color.from_rgb(k.link, 1.0)
+    v.canvas("spinner", ui.Size { w: side, h: side }, |mut c, _| {
+        let turn = ui.motion.TAU
+        let st = ui.canvas.StrokeStyle { width: SPIN_LINE, ink: color, caps: ui.CAP_ROUND, drift: .Spin { rad_per_s: turn / 0.9 } }
+        c.arc(ui.canvas.Pt.new(side * 0.5, side * 0.5), SPIN * 0.5, turn * 0.12, turn * 0.78, st)
+    })
+    v.decorative()
+}
+
+priv fn draw_note(a: App, k: Inks, mut v: ui.View<Msg>) {
+    let faint = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: ink(k.faint) })
+    let link = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: ink(k.link), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    v.row("note", ui.Box { h: pt(NOTE), align: .Center, gap: 6.0, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
+        if a.busy != .No { draw_spinner(a.busy, k, mut v) }
+        v.text_box("words", if a.busy == .No { a.note_now() } else { "The captain is working…" }, .Fill, .Hug, faint)
+        if !a.talk.at_end { v.button_styled("latest", "Jump to the latest", link, .Latest) }
+    }
+}
+
+priv fn draw_composer(a: App, k: Inks, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style { bg: ink(k.card), radius: 10.0, border: ink(k.line), border_w: if a.contrast { 2.0 } else { 1.0 } })
+    let faint = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: ink(k.faint) })
+    let send = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), radius: 6.0, pad: ui.Insets.xy(12.0, 5.0)
+        color: ink(if a.draft_empty { k.faint } else { k.on_link }), bg: ink(if a.draft_empty { k.code } else { k.link })
+    })
+    v.col("below", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.col("composer", ui.Box { w: .Fill, h: pt(CARD + a.draft_box()), style: card, pad: ui.Insets.all(12.0), gap: 12.0 }) { mut v =>
+            v.surface("draft", DRAFT_SLOT, .Fill, pt(a.draft_box()))
+            v.row("foot", ui.Box { h: pt(30.0), align: .Center }) { mut v =>
+                v.text_box("hint", "Return starts a new line", .Fill, .Hug, faint)
+                v.button_styled("send", "Send ⌘⏎", send, .Send)
+                if a.draft_empty { v.describe(ui.DISABLED, "") }
+            }
+        }
+    }
+}

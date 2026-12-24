@@ -1,0 +1,197 @@
+/// Getting Started, Diagnostics and what the user does about notifications, in the window and without macOS.
+namespace mac
+
+priv fn first_page(seen: bool) -> data.Page {
+    let all = data.Settings {}
+    all.app.value.tour_seen = seen
+    .Settings(data.SettingsPage { settings: all })
+}
+priv fn seen_of(all: Vec<(u64, data.Command)>) -> u64 { all.count { one => one.1 == .App(.Set { key: "app.tourSeen", value: "true" }) } }
+
+test "the first launch opens the tour once, and no other launch and no test does" {
+    for (greets, seen, opens) in [(true, false, true), (true, true, false), (false, false, false)] {
+        let r = rig()
+        r.a.window.tour.greets = greets
+        r.page(boards(1))
+        assert !r.a.window.tour.is_open()
+        r.brings(.Settings, first_page(seen))
+        assert r.a.window.tour.is_open() == opens && r.says("Meet the claw") == opens
+        if !opens { continue }
+        // Nobody looks at the board under it.
+        r.hear(.Front { is: true })
+        assert r.a.window.looked is .None | .Some(.Look { at: .None, .. })
+        r.a.window.stand = .There
+        r.press("Skip")
+        assert !r.a.window.tour.is_open() && seen_of(r.commands()) == 1
+        r.brings(.Settings, first_page(false))
+        assert !r.a.window.tour.is_open()
+        // From the menu bar it comes again, and what is known already isn't saved again.
+        r.brings(.Settings, first_page(true))
+        r.hear(.Do { it: .GettingStarted })
+        assert r.says("Meet the claw")
+        r.press("Skip")
+        assert !r.a.window.tour.is_open() && seen_of(r.commands()) == 0
+    }
+}
+
+test "that the tour was seen is saved once an engine is there" {
+    let r = rig()
+    r.page(boards(1))
+    r.brings(.Settings, first_page(false))
+    r.a.window.stand = .Starting
+    r.hear(.Do { it: .GettingStarted })
+    r.hear(.Closed)
+    assert !r.a.window.tour.is_open() && seen_of(r.commands()) == 0
+    r.came(.Joined)
+    assert seen_of(r.commands()) == 1
+    r.hear(.Minute)
+    assert r.commands().is_empty()
+}
+
+test "the tour leads to Settings and to a first board, and Settings lead to the tour" {
+    for (press, says) in [("Open Settings", "Close Settings"), ("Make My First Board", "New Board")] {
+        let r = rig()
+        r.page(boards(1))
+        r.brings(.Settings, first_page(true))
+        r.hear(.Do { it: .Settings })
+        r.hear(.Prefs { what: .Wish(.Tour) })
+        assert r.says("Meet the claw") && !r.says("Close Settings")
+        r.press("That's it")
+        r.press(press)
+        assert !r.a.window.tour.is_open() && r.says(says)
+    }
+}
+
+test "what is set up in the tour goes to the engine once, and why it can't be is said there" {
+    let r = rig()
+    r.page(boards(1))
+    r.brings(.Settings, first_page(true))
+    r.hear(.Do { it: .GettingStarted })
+    r.hear(.Tour { what: .Set { what: .Set { key: "app.betaUpdates", value: "true" } } })
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.Set { key: "app.betaUpdates", value: "true" })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full." }) })
+    assert r.a.toasts.is_empty()
+    // One that is answered after it closed is told like anything else.
+    r.hear(.Tour { what: .Set { what: .Set { key: "app.betaUpdates", value: "true" } } })
+    let late = r.commands()
+    r.hear(.Tour { what: .Close })
+    r.came(.Ended { n: late[0].0, how: .Refused(data.Refused { why: "The disk is full." }) })
+    assert !r.a.toasts.is_empty()
+}
+
+test "macOS is asked about notifications only at a press, and what it says shows in the tour and in Settings" {
+    let r = rig()
+    r.page(boards(1))
+    r.brings(.Settings, first_page(true))
+    r.hear(.Do { it: .GettingStarted })
+    assert r.a.window.prefs.does == [.Look]
+    r.a.window.prefs.does.clear()
+    r.press("Let it tap your shoulder")
+    r.press("Allow Notifications")
+    assert r.a.window.prefs.does.contains(.Ask) && r.a.toasts.is_empty()
+    r.hear(.Alerts { is: .Off })
+    r.press("Open Notification Settings")
+    assert r.a.window.prefs.does.contains(.Open)
+    r.a.window.prefs.does.clear()
+    // They come back from there.
+    r.hear(.Front { is: false })
+    r.hear(.Front { is: true })
+    assert r.a.window.prefs.does == [.Look]
+    r.hear(.Alerts { is: .Allowed })
+    assert r.says("Notifications are on")
+    r.hear(.Do { it: .Settings })
+    r.hear(.Prefs { what: .Jump { section: "notifications" } })
+    assert r.says("Allowed")
+    r.a.window.prefs.does.clear()
+    r.press("Send Test Notification")
+    assert r.a.window.prefs.does.contains(.Test) && !r.says("Sent")
+    r.hear(.Alerted { is_test: true, why: "" })
+    assert r.says("Sent")
+    // No test asks macOS: this program is in no bundle, and one that a script runs isn't let either.
+    provide { shell.Notices } { for what in [AlertDo.Ask, .Open, .Test] { for is_played in [false, true] { assert do_alerts(what, is_played) != "" } } }
+    assert [alerts_of(n) for n in 0u64..6] == [.Unknown, .Allowed, .Quiet, .Off, .NotAsked, .Unknown]
+}
+
+test "once its window is up the installed app has macOS ask the user by itself, once and never after a yes or a no" {
+    let f = FirstAsk.of(store.INSTALLED, false)
+    assert f.next(.Unknown, false) == .Some(.Look) && f.next(.Unknown, true) is .None && f.next(.NotAsked, false) is .None
+    assert f.next(.NotAsked, true) == .Some(.Ask)
+    // They close the question, say no, or change it back in macOS's settings.
+    for later in [screens.settings.Alerts.NotAsked, .Off, .NotAsked, .Allowed, .Unknown, .NotAsked] { assert f.next(later, true) is .None }
+    for known in [screens.settings.Alerts.Off, .Allowed, .Quiet] {
+        let next = FirstAsk.of(store.INSTALLED, false)
+        assert next.next(.Unknown, true) == .Some(.Look) && next.next(known, false) is .None && next.next(.NotAsked, true) is .None
+    }
+}
+
+test "the installed app lets every notification out, whatever macOS has said by then, and a development build only after an answer" {
+    for (is, in_lab) in [(screens.settings.Alerts.Unknown, false), (.NotAsked, false), (.Allowed, true), (.Quiet, true), (.Off, true)] {
+        for is_up in [false, true] {
+            let (ours, lab) = (FirstAsk.of(store.INSTALLED, false), FirstAsk.of("dev.clawban.blood.pack", false))
+            assert ours.lets_out(is) && lab.lets_out(is) == in_lab
+            for _ in 0..3 { let _ = (ours.next(is, is_up), lab.next(is, is_up)) }
+            assert ours.lets_out(is) && lab.lets_out(is) == in_lab
+        }
+    }
+}
+
+test "a development build and one that a script runs never have macOS ask by themselves, not for a notification either" {
+    for (bundle, is_played) in [("dev.clawban.blood.pack", false), ("dev.clawban.blood", false), ("", false), (store.INSTALLED, true), ("dev.clawban.blood.pack", true)] {
+        let f = FirstAsk.of(bundle, is_played)
+        assert f.next(.Unknown, true) == .Some(.Look)
+        for is in [screens.settings.Alerts.Unknown, .NotAsked, .Unknown, .NotAsked] { assert f.next(is, true) is .None && !f.lets_out(is) }
+        // The user was asked at a press, and said yes.
+        assert f.next(.Allowed, true) is .None && f.lets_out(.Allowed) && f.next(.NotAsked, true) is .None && !f.lets_out(.NotAsked)
+    }
+}
+
+test "the window is up once a frame of it was shown" {
+    let r = rig()
+    assert !r.a.window.was_shown
+    shell.App.shown(mut r.a, Win.Quick, 1)
+    assert !r.a.window.was_shown
+    shell.App.shown(mut r.a, Win.Main, 1)
+    assert r.a.window.was_shown
+}
+
+test "Diagnostics takes the board's place, reads the log each time it is asked, and any board takes its place" {
+    let r = on_board()
+    r.brings(.Settings, first_page(true))
+    r.hear(.Do { it: .Diagnostics })
+    assert r.a.window.diagnosing.is_open()
+    assert std.mem.replace(mut r.a.window.diagnosing.reads, false)
+    assert r.says("Reading the log")
+    assert !r.says("Paint the pier")
+    r.hear(.Hangs { text: "2026-05-04T10:11:12.345Z [lab] Main thread blocked for 2.1 s\n  clawban +0x10\n", why: "" })
+    assert r.says("Main thread blocked for 2.1 s")
+    r.press("Copy Log")
+    assert shell.App.asks(mut r.a).any({ ask => if ask is .Copy { text } { text.contains("clawban +0x10") } else { false } })
+    r.press("Check Again")
+    assert std.mem.replace(mut r.a.window.diagnosing.reads, false)
+    r.hear(.Hangs { text: "", why: "The log is too large." })
+    assert r.says("The log is too large.")
+    assert r.says("This build doesn't update itself.")
+    r.a.window.updating.its.is_on = true
+    r.hear(.Minute)
+    assert !r.says("This build doesn't update itself.") && r.says(r.a.window.updating.its.says())
+    // News of the boards doesn't take the user away from it.
+    r.page(boards(2))
+    assert r.a.window.diagnosing.is_open()
+    r.hear(.Do { it: .Back })
+    assert !r.a.window.diagnosing.is_open() && r.a.window.side.on == .Board(number(1))
+    r.hear(.Do { it: .Diagnostics })
+    r.a.window.side.on = .Board(number(2))
+    r.hear(.Minute)
+    assert !r.a.window.diagnosing.is_open()
+    r.hear(.Hangs { text: "", why: "Late." })
+    assert !r.a.window.diagnosing.is_open()
+}
+
+test "the menu bar goes to the Bridge and back" {
+    let r = on_board()
+    r.hear(.Do { it: .ToggleBridge })
+    assert r.a.window.side.on is .Bridge
+    r.hear(.Do { it: .ToggleBridge })
+    assert r.a.window.side.on == .Board(number(1))
+}

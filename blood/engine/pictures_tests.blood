@@ -1,0 +1,102 @@
+namespace engine
+
+const PNG: [u8; 10] = [137, 80, 78, 71, 13, 10, 26, 10, 1, 2]
+
+fn picturing(change: str, by: data.Caller, path: str) -> data.Ask {
+    data.Ask { change: change.clone(), by, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: path.clone() }] }) }
+}
+/// The names in `icons`.
+fn icons(home: str) -> Vec<str> needs { std.sys.Fs } { (std.sys.Fs.list("$home/icons") ?? []).map({ e => e.name.clone() }) }
+fn icon(o: Owner) -> str {
+    if o.boards.value.boards[0].value.icon is .Some(icon) && icon.value.image is .Some(image) { image.value.file_name.clone() } else { "" }
+}
+
+/// Reads as the engine does, and notes what was asked for.
+layer Watched(asked: Shared<std.sync.Mutex<Vec<str>>>): Pictures needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { data.Refused } {
+        Shared.with_mutex(asked) { mut all => all.push(path.clone()) }
+        provide { OnThisMac } { Pictures.read(path)? }
+    }
+}
+
+test "the user's board gets its picture in the same save, and the last one's file goes" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, file): (str, str) = (dir.join("home")?, dir.join("a picture.img")?)
+        std.sys.Fs.write(file, PNG[..].to_vec())?
+        std.sys.Fs.symlink(file, dir.join("link")?)?
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        let _ = o.act(picturing("a", .User, file), AT)?
+        let first: str = icon(o)
+        assert first.starts_with("${HOME.text()}-") && first.ends_with(".png") && icons(home) == [first.clone()]
+        assert std.sys.Fs.read("$home/icons/$first")? == PNG[..].to_vec() && std.sys.Fs.read_text("$home/$FILE")?.contains(first)
+        // The same change again reads nothing anew. Another one gives it a new name, also through a link.
+        let _ = o.act(picturing("a", .User, file), AT)?
+        assert icon(o) == first
+        // Of two at once only the last is kept.
+        let _ = o.act_all([picturing("b", .User, file), picturing("c", .Agent, dir.join("link")?)], AT)
+        assert icon(o) != first && icons(home) == [icon(o)] && o.last() > 0
+    }
+}
+
+test "a picture that can't be used refuses the whole command, and nothing is written" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        let _ = o.act(asking("x", "Mow"), AT)?
+        let (saved, boards): (str, json.Kept<data.Workspace>) = (std.sys.Fs.read_text("$home/$FILE")?, o.boards.clone())
+        let big: Vec<u8> = PNG[..].to_vec()
+        while big.len() <= data.MOST_PICTURE { big.push(0) }
+        // Nobody may read this one.
+        std.sys.Fs.close_quiet(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(dir.join("locked")?), .CreateNew, 0)?)
+        for (name, bytes) in [("text", std.bytes.of_str("<svg/>")), ("empty", []), ("sound", std.bytes.of_str("RIFF0000WAVE")), ("big", big)] {
+            std.sys.Fs.write(dir.join(name)?, bytes)?
+        }
+        std.sys.Fs.make_dir_all(dir.join("folder")?)?
+        for (name, says) in [
+            ("missing", "There is no such picture."), ("locked", "The picture can't be read."), ("folder", "That is no picture but something else.")
+            ("empty", "The picture is empty."), ("big", "The picture is over 5 MB.")
+            ("text", "That is no PNG, JPEG, GIF or WebP picture."), ("sound", "That is no PNG, JPEG, GIF or WebP picture.")
+        ] {
+            let said: str = why(try o.act(picturing(name, .User, dir.join(name)?), AT))
+            assert said == says
+        }
+        assert why(try o.act(picturing("y", .User, "icon.png"), AT)) == "A picture needs its whole path."
+        assert o.boards == boards && std.sys.Fs.read_text("$home/$FILE")? == saved && !there("$home/icons")
+        // Boards that can't be saved leave no picture behind either.
+        std.sys.Fs.write(dir.join("good")?, PNG[..].to_vec())?
+        std.sys.Fs.remove("$home/$FILE")?
+        std.sys.Fs.create_dir_mode("$home/$FILE", 448)?
+        assert (try o.act(picturing("z", .User, dir.join("good")?), AT)).is_err() && icons(home).is_empty() && o.boards == boards
+    }
+}
+
+test "the file an agent of a board names is never opened" {
+    let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move asked)
+    provide { std.sys.Host, TitleRules, NoMissions, Syncs, Plain, Watched(asked) } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let file: str = dir.join("a.png")?
+        std.sys.Fs.write(file, PNG[..].to_vec())?
+        let o: Owner = Owner.new("one", dir.join("home")?, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        for by in [data.Caller.Captain { board: HOME }, .Minion { board: HOME }, .CardAgent { board: HOME, card: FIRST }, .Clawban] {
+            assert why(try o.act(picturing(std.json.encode<data.Caller>(by), by, file), AT)) == "Only the user can have a file read."
+        }
+        let before: Vec<str> = Shared.with_mutex(asked) { mut all => all.clone() }
+        assert before.is_empty() && !there(dir.join("home/$FILE")?) && icon(o).is_empty()
+        let _ = o.act(picturing("a", .User, file), AT)?
+        assert Shared.with_mutex(asked) { mut all => all.clone() } == [file]
+    }
+}
+
+test "a picture is known by its first bytes" {
+    let web: Vec<u8> = std.bytes.of_str("RIFF0000WEBPVP8 ")
+    for (bytes, kind) in [(PNG[..].to_vec(), "png"), ([255, 216, 255, 224], "jpg"), (std.bytes.of_str("GIF89a"), "gif"), (web, "webp")] {
+        let found: str = kind_of(bytes)?
+        assert found == kind
+    }
+}

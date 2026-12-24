@@ -1,0 +1,242 @@
+/// The list that a message box opens: what an "@" can name, and the skills and commands that can follow a "/". Whoever has a `Draft` keeps
+/// one beside it, fills it, and draws it over the box or under it.
+namespace kit.composer
+
+/// Something to put into a message.
+@derive(Eq, Show)
+pub struct Offer {
+    /// "card", "mission", a card's number, or "/review".
+    pub kind: str
+    pub title: str
+    /// Goes into the message in place of what was typed: a link, which the box shows as a pill, or the kind of a skill.
+    pub link: str
+    /// The card's column, or where a skill comes from.
+    pub chip: str = ""
+    /// What else a name is found by, and whether it is another board's: those come after this board's, and only once something is typed.
+    pub also: str = "", pub is_away: bool = false
+    /// For what follows a "/": whether it is a command and no skill.
+    pub is_command: Option<bool> = .None
+}
+
+/// What was done in the list.
+pub enum OfferIn {
+    /// It says what is picked and not its place, as the list may be another by the time it is heard.
+    Pick { link: str }
+    Light { ix: u64 }
+    Scroll { what: kit.ScrollIn }
+}
+
+pub struct Offers {
+    names: Vec<Offer> = []
+    /// How many more names there are than those that came.
+    left_out: u32 = 0
+    skills: Vec<Offer> = []
+    listed: Vec<Offer> = []
+    /// Which of them has the light.
+    light: u64 = 0
+    /// How many bytes before the caret were typed for it, with the "@" or the "/".
+    typed: u64 = 0
+    /// The draft that Escape closed the list for.
+    shut: str = ""
+    list: kit.Scroll
+}
+
+/// How many names are listed, and how many skills.
+priv const MOST: u64 = 8
+priv const MOST_SKILLS: u64 = 60
+/// Longer than this, in letters, it is a sentence and no name.
+priv const LONGEST_NAME: u64 = 60
+
+/// What is typed after the "@" that ends at the caret, which starts the text or follows a space. It may have spaces, as titles do.
+fn token(text: str, caret: u64) -> Option<str> {
+    let head: view str = text[..text.floor_char_boundary(caret)]
+    let at = head.rskip_bytes(head.len(), { b => b != '@' })
+    if at == 0 { return .None }
+    let query: view str = head[at..]
+    let before = if at == 1 { std.text.Char(32) } else { std.text.decode_char(head, std.text.prev_grapheme(head, at - 1)).c }
+    if !std.text.is_whitespace(before) || query.contains("\n") || query.char_count() > LONGEST_NAME { return .None }
+    .Some(query.to_owned())
+}
+
+/// Those whose title or number starts with it, then those that have every word typed, then those that are found by something else. This
+/// board's are before the others'.
+fn called_so(names: [Offer], query: str) -> Vec<Offer> {
+    let wanted = std.text.lower(query.trim())
+    let words = [word.clone() for word in std.text.split_whitespace(wanted)]
+    let ranks: Vec<Vec<u64>> = [[] for _ in 0..6]
+    for i in 0..names.len() {
+        let n = names[i]
+        if n.is_away && wanted.is_empty() { continue }
+        let (kind, title) = (std.text.lower(n.kind), std.text.lower(n.title))
+        let all = "$kind $title"
+        let rank = if title.starts_with(wanted) || kind.starts_with(wanted) { 0u64 } else if has_all(all, words) { 1 } else if !n.also.is_empty() && has_all("$all ${std.text.lower(n.also)}", words) { 2 } else { continue }
+        ranks[if n.is_away { rank + 3 } else { rank }].push(i)
+    }
+    let out: Vec<Offer> = []
+    for rank in ranks { for i in rank { if out.len() < MOST { out.push(names[i].clone()) } } }
+    out
+}
+
+priv fn has_all(text: str, words: [str]) -> bool { !words.any({ word => !text.contains(word) }) }
+
+/// What is typed after the "/" that ends at the caret. The "/" starts the text or follows a space, and a path such as `/usr/bin` is none.
+fn slash(text: str, caret: u64) -> Option<str> {
+    let head: view str = text[..text.floor_char_boundary(caret)]
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < head.len() {
+        let next = std.text.next_grapheme(head, at)
+        if std.text.is_whitespace(std.text.decode_char(head, at).c) { from = next }
+        at = next
+    }
+    let word: view str = head[from..]
+    if !word.starts_with("/") || word[1..].contains("/") { .None } else { .Some(word[1..].clone()) }
+}
+
+/// Those whose name starts with it, then those whose name has it, then those that say it of themselves.
+fn fitting(skills: [Offer], query: str) -> Vec<Offer> {
+    let wanted = std.text.lower(query)
+    let (first, named, rest): (Vec<Offer>, Vec<Offer>, Vec<Offer>) = ([], [], [])
+    for one in skills {
+        let name = std.text.lower(one.kind)
+        if name.starts_with("/$wanted") { first.push(one.clone()) } else if name.contains(wanted) { named.push(one.clone()) } else if std.text.lower(one.title).contains(wanted) { rest.push(one.clone()) }
+    }
+    first.append_move(move named)
+    first.append_move(move rest)
+    first.truncate(std.num.min(first.len(), MOST_SKILLS))
+    first
+}
+
+pub fn Offers.new() -> Offers { Offers { list: kit.Scroll.new([]) } }
+
+pub fn Offers.is_open(o: Offers) -> bool { !o.listed.is_empty() }
+
+/// The skills where the agent works. An open list takes them at once.
+pub fn Offers.take_skills(mut o: Offers, move skills: Vec<Offer>, mut d: Draft) {
+    if o.skills == skills { return }
+    o.skills = move skills
+    o.look(mut d)
+}
+
+/// What an "@" can name, in the order to list it. An open list takes them at once.
+pub fn Offers.take_names(mut o: Offers, move names: Vec<Offer>, left_out: u32, mut d: Draft) {
+    o.left_out = left_out
+    if o.names == names { return }
+    o.names = move names
+    o.look(mut d)
+}
+
+/// Whether a "/" is being typed there, for whoever has the skills read.
+pub fn wants_skills(d: Draft) -> bool { slash(d.markdown(), d.caret()) is .Some(_) }
+
+/// Whether an "@" is being typed there, for whoever has the names read.
+pub fn wants_names(d: Draft) -> bool { token(d.markdown(), d.caret()) is .Some(_) }
+
+/// Opens or closes the list, as what is typed in the box asks for it.
+pub fn Offers.look(mut o: Offers, mut d: Draft) {
+    let (text, caret) = (d.markdown(), d.caret())
+    let lit = if o.light < o.listed.len() { o.listed[o.light].link.clone() } else { "" }
+    let (now, typed): (Vec<Offer>, u64) = ([], 0)
+    if text.is_empty() || text != o.shut {
+        if slash(text, caret) is .Some(q) { now = fitting(o.skills, q); typed = q.len() + 1 }
+        else if token(text, caret) is .Some(q) { now = called_so(o.names, q); typed = q.len() + 1 }
+    }
+    o.typed = typed
+    if now != o.listed {
+        o.light = now.view_of().find_index({ one => one.link == lit }) ?? 0
+        let sizes: Vec<f32> = [ROW for _ in now]
+        o.list = kit.Scroll.new(sizes)
+        o.listed = move now
+        o.list.reveal(o.light)
+    }
+    d.open_list(o.is_open())
+}
+
+/// The same for another draft, whose list nobody closed yet.
+pub fn Offers.look_again(mut o: Offers, mut d: Draft) {
+    o.shut = ""
+    o.look(mut d)
+}
+
+/// A key that the box left to the list. False when the list is closed, and the key is somebody else's.
+pub fn Offers.key(mut o: Offers, key: ListKey, mut d: Draft) -> bool {
+    let n = o.listed.len()
+    if n == 0 { return false }
+    match key {
+        .Up => o.light = (o.light + n - 1) % n
+        .Down => o.light = (o.light + 1) % n
+        .Tab | .Submit => o.pick(o.listed[o.light].link.clone(), mut d)
+        .Escape => {
+            o.shut = d.markdown()
+            o.look(mut d)
+        }
+    }
+    o.list.reveal(o.light)
+    true
+}
+
+pub fn Offers.on<Msg>(mut o: Offers, move heard: OfferIn, mut d: Draft, mut cmds: ui.Cmds<Msg>, wrap: |move OfferIn| -> Msg from {}) {
+    match move heard {
+        .Pick { link } => o.pick(link, mut d)
+        .Light { ix } => o.light = ix
+        .Scroll { what } => o.list.on(what, mut cmds, { what => wrap(.Scroll { what }) })
+    }
+}
+
+/// With a space after it, unless there is one.
+priv fn Offers.pick(mut o: Offers, link: str, mut d: Draft) {
+    if !o.is_open() { return }
+    let (text, caret) = (d.markdown(), d.caret())
+    if caret < text.len() && text[caret..].starts_with(" ") {
+        d.complete(o.typed, link)
+        d.set_caret(d.caret() + 1)
+    } else { d.complete(o.typed, "$link ") }
+    d.focus()
+    o.look(mut d)
+}
+
+/// After a layout, with the id that `draw` was called at. For true it is laid out again.
+pub fn Offers.measured<Msg>(mut o: Offers, w: ui.Scene<Msg>, id: ui.Id) -> bool { o.is_open() && o.list.measured(w, id.child("list")) }
+
+priv const ROW: f32 = 29.0
+priv const ROOM: f32 = 4.0
+
+/// The open list, at most `most` high. Without anything to list it draws nothing.
+pub fn Offers.draw<Msg: std.Clone>(o: Offers, key: str, most: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
+    if !o.is_open() { return }
+    let is_skills = o.listed[0].is_command is .Some(_)
+    let row = t.control() + 3.0
+    let more = if is_skills || o.left_out == 0 { "" } else { "${kit.counted(o.left_out.to_u64(), "more card")} on other boards can't be listed" }
+    let high = std.num.min(row * (o.listed.len() + (if more.is_empty() { 0u64 } else { 1 })).to_f32() + ROOM * 2.0, most)
+    let frame = ui.Style { bg: .Some(t.color(.Card)), border: .Some(t.color(.HairlineStrong)), border_w: 1.0, radius: kit.RADIUS_LG }
+    v.col(key, ui.Box { w: .Fill, h: kit.pt(high), pad: ui.Insets.all(ROOM), style: v.style(frame) }) { mut v =>
+        let label = if is_skills { "Skills" } else { "Mentions" }
+        v.describe(0, label)
+        kit.scroll(mut v, "list", label, o.list, kit.ScrollLook { inside: true }, t, { what => wrap(.Scroll { what }) }) { mut v, i => o.draw_offer(i, row, t, mut v, wrap) }
+        if !more.is_empty() { v.row("more", ui.Box { w: .Fill, h: kit.pt(row), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => kit.one_line(mut v, "words", more, t.words(mut v, .Meta, .TextDim)) } }
+    }
+}
+
+priv fn Offers.draw_offer<Msg: std.Clone>(o: Offers, i: u64, high: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
+    let n = o.listed[i]
+    let (on, clear) = (i == o.light, ui.Color.clear())
+    v.stack_ix(i, ui.Box { w: .Fill, h: kit.pt(high), pad: ui.Insets { bottom: 1.0 } }) { mut v =>
+        let look = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(if on { t.color(.SelectionFill) } else { clear }), hover_bg: .Some(t.color(.SelectionFill)), border: .Some(if on { t.color(.SelectionBorder) } else { clear }), border_w: 1.0, radius: kit.RADIUS_SM }
+        v.button_box("press", "${n.kind} ${n.title}", .Fill, .Fill, v.style(look), wrap(.Pick { link: n.link.clone() }))
+        v.describe(if on { ui.SELECTED } else { 0u8 }, "")
+        v.on_input { move e => if e.kind is .Move && !on { .Send(wrap(.Light { ix: i })) } else { .Pass } }
+        v.row("over", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.decorative()
+            if n.is_command is .Some(is_command) {
+                kit.symbol(mut v, "icon", if is_command { "terminal" } else { "sparkles" }, t.icon(.Micro), t.color(if on { .Text } else { .TextFaint }))
+                v.text("kind", n.kind, t.words(mut v, .Mono, .Text))
+                kit.one_line(mut v, "title", n.title, t.words(mut v, .Meta, .TextDim))
+            } else {
+                v.text_box("kind", n.kind, kit.pt(t.scaled(62.0)), .Hug, t.words(mut v, .Mono, .TextDim))
+                v.text("title", n.title, t.words(mut v, .Body, .Text))
+                v.space()
+            }
+            if !n.chip.is_empty() { kit.badge(mut v, "chip", n.chip, kit.BadgeLook {}, t) }
+        }
+    }
+}

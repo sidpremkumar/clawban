@@ -1,0 +1,303 @@
+/// What the user does, sent to a made-up `gh`. Only `zsh` is real, to see that it reads each value as one word.
+namespace github
+
+const HEAD: str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+const PULL: str = "https://github.com/acme/trailhead/pull/4"
+const POSTED: str = "api -X POST repos/acme/trailhead/"
+
+priv fn on(line: u32, start: u32, side: data.DiffSide = .Right) -> data.PullComment { data.PullComment { by: "", path: .Some("src/map.rs"), line: .Some(line), start_line: .Some(start), side, text: "why?" } }
+priv fn line_of_run(run: outside.Run) -> str { "${run.args[0]} ${std.text.join(run.args[1..].to_vec(), " ")}" }
+priv fn steps(d: Desk) -> Vec<str> { [line_of_run(r) for r in d.runs()] }
+
+/// Each act, how `gh` is run for it, and what goes in.
+priv fn every_act() -> Vec<(data.PullAct, str, str)> {
+    let whole = r#"{"path":"src/map.rs","line":12,"side":"RIGHT","body":"why?","start_line":10,"start_side":"RIGHT"}"#
+    let graph: str = "api graphql -X POST --input -"
+    [
+        (data.PullAct.Comment { text: "Nice" }, "${POSTED}issues/4/comments --input -", r#"{"body":"Nice"}"#)
+        (.Review { head: HEAD, verdict: .RequestChanges, text: "See below", comments: [on(12, 10)] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"REQUEST_CHANGES\",\"commit_id\":\"$HEAD\",\"body\":\"See below\",\"comments\":[$whole]}")
+        (.Review { head: HEAD, verdict: .Approve, text: "", comments: [] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"APPROVE\",\"commit_id\":\"$HEAD\"}")
+        // GitHub refuses a range of one line.
+        (.Review { head: HEAD, verdict: .Comment, text: "", comments: [on(3, 3, .Left)] }, "${POSTED}pulls/4/reviews --input -", "{\"event\":\"COMMENT\",\"commit_id\":\"$HEAD\",\"comments\":[{\"path\":\"src/map.rs\",\"line\":3,\"side\":\"LEFT\",\"body\":\"why?\"}]}")
+        (.Reply { thread: "T1", text: "Done" }, graph.clone(), "{\"query\":${quoted(REPLY)},\"variables\":{\"id\":\"T1\",\"body\":\"Done\"}}")
+        (.Resolve { thread: "T1", resolved: true }, graph.clone(), "{\"query\":${quoted(RESOLVE)},\"variables\":{\"id\":\"T1\"}}")
+        (.Resolve { thread: "T1", resolved: false }, graph.clone(), "{\"query\":${quoted(UNRESOLVE)},\"variables\":{\"id\":\"T1\"}}")
+        (.Reviewers { add: ["ann", "bo"], remove: [] }, "${POSTED}pulls/4/requested_reviewers --input -", r#"{"reviewers":["ann","bo"]}"#)
+        (.Reviewers { add: [], remove: ["bo"] }, "api -X DELETE repos/acme/trailhead/pulls/4/requested_reviewers --input -", r#"{"reviewers":["bo"]}"#)
+        (.Labels { add: ["a b", "c"], remove: ["d"] }, "pr edit $PULL --add-label a b,c --remove-label d", "")
+        // `gh` splits them at commas, and a name can have one, or a quotation mark.
+        (.Labels { add: ["a, b", "c"], remove: ["say \"no\"", "d"] }, "pr edit $PULL --add-label \"a, b\",c --remove-label \"say \"\"no\"\"\",d", "")
+        (.RerunFailed { check: "https://github.com/Acme/Trailhead/actions/runs/77/job/456" }, "run rerun 77 --failed --repo Acme/Trailhead", "")
+        (.Merge { head: HEAD, method: .Squash, as_admin: false }, "pr merge $PULL --squash --match-head-commit $HEAD", "")
+        (.Merge { head: HEAD, method: .Merge, as_admin: false }, "pr merge $PULL --merge --match-head-commit $HEAD", "")
+        (.Merge { head: HEAD, method: .Rebase, as_admin: true }, "pr merge $PULL --rebase --match-head-commit $HEAD --admin", "")
+    ]
+}
+
+test "each act is sent once with its words as input, and in a dry run not at all" {
+    let mac = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move mac)
+    for (act, line, input) in every_act() {
+        // A review of a commit looks first whether that is still the one, in a dry run too, as that changes nothing.
+        let looks = act is .Review { .. }
+        let d = Desk.new(if looks { [ok("$HEAD\n"), ok("$HEAD\n"), ok("{}")] } else { [ok(r#"{"data":{}}"#)] })
+        defer Desk.close(move d)
+        provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
+            provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, act)).fault is .DryRun && d.runs().len() == (if looks { 1 } else { 0 }) } }
+            provide { Gh(d.held) } { outside.GitHub.act(PULL, act)? }
+        } }
+        let runs = d.runs()
+        if looks {
+            for _ in 0..2u64 {
+                assert line_of_run(runs[0]) == "api repos/acme/trailhead/pulls/4 --jq .head.sha" && runs[0].reads
+                let _ = runs.try_remove(0)
+            }
+        }
+        assert [line_of_run(r) for r in runs] == [line.clone()] && runs[0].tool == "gh" && !runs[0].reads && runs[0].env.contains(("GH_PROMPT_DISABLED", "1")) && runs[0].timeout_ms == (if act is .Labels { .. } { 30_000 } else { 90_000 })
+        if input.is_empty() { assert runs[0].input.is_empty() } else { assert std.json.encode<std.json.Value>(json.parsed(runs[0].input)) == std.json.encode<std.json.Value>(json.parsed(input)) }
+    }
+}
+
+test "what names nobody, no commit or nothing of GitHub's sends nothing" {
+    let d = Desk.new([ok("")])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } {
+        outside.GitHub.act(PULL, .Reviewers { add: [], remove: [] })?
+        outside.GitHub.act(PULL, .Labels { add: [], remove: [] })?
+        for head in ["", "a1b2c3", "--admin", "$HEAD "] { assert failure(try outside.GitHub.act(PULL, .Merge { head: head.clone(), method: .Squash, as_admin: true })).why.contains("only merged at the commit") }
+        for check in ["https://github.com/other/trailhead/actions/runs/77", "https://ci.example.com/o/r/actions/runs/1", "https://github.com/o/r", "https://github.com/o/r/actions/runs/x", ""] { assert failure(try outside.GitHub.act(PULL, .RerunFailed { check: check.clone() })).fault is .Refused }
+        let nowhere = data.PullComment { by: "", text: "x" }
+        for (head, verdict, on_line) in [("", data.PullVerdict.Approve, false), ("a1b2c3", .Approve, false), ("", .Comment, true), ("", .RequestChanges, true), ("", .Comment, false), ("", .RequestChanges, false), ("a1b2c3", .Comment, false), ("main", .RequestChanges, false)] {
+            let comments: Vec<data.PullComment> = if on_line { [on(3, 3)] } else { [] }
+            assert failure(try outside.GitHub.act(PULL, .Review { head: head.clone(), verdict, text: "x", comments })).why.contains("only sent for the commit")
+        }
+        assert failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict: .Comment, text: "", comments: [nowhere] })).fault is .Refused
+        assert failure(try outside.GitHub.act(PULL, .Run { action: "x" })).fault is .Refused && failure(try outside.GitHub.act("nope", .Comment { text: "x" })).fault is .Refused
+    }
+    assert d.runs().is_empty()
+}
+
+test "a review isn't sent when the pull request has other commits by now, or when nobody can tell" {
+    for ran in [ok("${"b".repeat(40)}\n"), ok(""), bad("HTTP 502")] {
+        for verdict in [data.PullVerdict.Approve, .RequestChanges, .Comment] {
+            let d = Desk.new([ran.clone()])
+            defer Desk.close(move d)
+            provide { Desks, Hub(d.wire), Gh(d.held) } {
+                let said = failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict, text: "x", comments: [on(3, 3)] }))
+                assert said.fault is .Refused && (ran.status != 0 || said.why.contains("other commits than the ones you looked at")) && d.runs().len() == 1
+            }
+        }
+    }
+}
+
+test "what GitHub refuses comes back in its words, and nothing is sent a second time" {
+    let moved = "It wasn't merged: it has other commits than the ones you looked at."
+    // The act, what `gh` says, and what the user hears.
+    for (act, ran, why, quoted) in [
+        (data.PullAct.Merge { head: HEAD, method: .Squash, as_admin: true }, bad("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)"), moved, "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)")
+        (.Merge { head: HEAD, method: .Squash, as_admin: false }, bad("Pull request is not mergeable"), "GitHub refused that.", "Pull request is not mergeable")
+        (.Resolve { thread: "T1", resolved: true }, ok(r#"{"data":{"resolveReviewThread":null},"errors":[{"type":"FORBIDDEN","message":"No access."}]}"#), "GitHub refused that.", "No access.")
+        (.Comment { text: "x" }, bad("gh: Validation Failed (HTTP 422)", r#"{"message":"Validation Failed"}"#), "GitHub refused that.", "gh: Validation Failed (HTTP 422)")
+        (.Labels { add: ["ai"], remove: [] }, bad("could not add label: 'ai' not found"), "GitHub has no such label.", "ai")
+        (.Labels { add: ["rate limit"], remove: [] }, bad("could not add label: 'rate limit' not found"), "GitHub has no such label.", "rate limit")
+        (.Labels { add: ["ai", "help wanted"], remove: [] }, bad("labels not found: ai, help wanted"), "GitHub has no such label.", "ai\nhelp wanted")
+        (.Labels { add: ["ai"], remove: [] }, bad("GraphQL: Could not resolve to a PullRequest with the number of 4."), "GitHub has nothing there, or you can't see it.", "")
+        (.Labels { add: ["x"], remove: [] }, bad(""), "GitHub refused that.", "gh ended with status 1.")
+        (.Labels { add: ["x"], remove: [] }, bad("no ${"a ".repeat(192)}AKIA${"IOSFODNN7EXAMPLE"}"), "GitHub refused that.", "no ${"a ".repeat(192)}[REDACTED]")
+    ] {
+        let d = Desk.new([ran.clone()])
+        defer Desk.close(move d)
+        provide { Desks, Hub(d.wire), Gh(d.held) } {
+            let said = failure(try outside.GitHub.act(PULL, act))
+            assert said.fault == (if why.starts_with("GitHub has no") { outside.Fault.NotFound } else { .Refused }) && said.why == why && said.quoted == quoted && d.runs().len() == 1
+            check(d.held)?
+            let unsure = outside.Failed { fault: .TimedOut, why: "gh took too long and was ended. Clawban doesn't know whether it did what it was asked to." }
+            Shared.with_mutex(d.wire) { mut w => w.fails = .Some(unsure.clone()) }
+            assert failure(try outside.GitHub.act(PULL, act)) == unsure && d.runs().len() == 2
+        }
+    }
+    for (said, names) in [("could not add label: 'security-audit' not found\n", ["security-audit"].to_vec()), ("could not add label: 'help wanted' not found", ["help wanted"]), ("labels not found: foo, bar", ["foo", "bar"]), ("Label not found: 'foo'", ["foo"]), ("GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)", []), ("HTTP 404: Not Found (https://api.github.com/graphql)", []), ("", [])] { assert missing_in(said) == names }
+}
+
+test "after an answer that was lost nobody knows, and what never got out wasn't sent" {
+    let post = "Post \"https://api.github.com/repos/acme/eof/issues/4/comments\": "
+    for (said, fault) in [
+        ("${post}EOF", outside.Fault.TimedOut), ("${post}unexpected EOF", .TimedOut), ("${post}read tcp 10.0.0.2:5000->10.0.0.3:443: read: connection reset by peer", .TimedOut)
+        ("${post}write: broken pipe", .TimedOut), ("${post}http2: server sent GOAWAY and closed the connection", .TimedOut), ("${post}read tcp 10.0.0.2:5000->10.0.0.3:443: i/o timeout", .TimedOut)
+        ("${post}read tcp 10.0.0.2:5000->10.0.0.3:443: read: operation timed out", .TimedOut), ("${post}http2: client connection lost", .TimedOut), ("${post}write tcp 10.0.0.2:5000->10.0.0.3:443: use of closed network connection", .TimedOut)
+        ("gh: HTTP 502", .TimedOut), ("HTTP 504: Gateway Timeout (https://api.github.com/graphql)", .TimedOut), ("GraphQL: Something went wrong while executing your query.", .TimedOut)
+        ("error connecting to api.github.com\ncheck your internet connection", .Unreachable), ("${post}dial tcp: lookup api.github.com: no such host", .Unreachable)
+        ("${post}dial tcp 10.0.0.3:443: connect: connection refused", .Unreachable), ("${post}dial tcp 10.0.0.3:443: i/o timeout", .Unreachable), ("${post}net/http: TLS handshake timeout", .Unreachable), ("${post}dial tcp 10.0.0.3:443: connect: operation timed out", .Unreachable)
+        ("${post}Validation Failed (HTTP 422)", .Refused)
+    ] {
+        for (act, _, _) in every_act() {
+            let looks = act is .Review { .. }
+            let d = Desk.new(if looks { [ok("$HEAD\n"), bad(said)] } else { [bad(said)] })
+            defer Desk.close(move d)
+            provide { Desks, Hub(d.wire), Gh(d.held) } {
+                assert "$said ${failure(try outside.GitHub.act(PULL, act)).fault == fault}" == "$said true" && d.runs().len() == (if looks { 2 } else { 1 })
+            }
+        }
+    }
+    // The same in the answer itself.
+    let d = Desk.new([ok(r#"{"data":{"addPullRequestReviewThreadReply":null},"errors":[{"message":"Something went wrong while executing your query."}]}"#)])
+    defer Desk.close(move d)
+    provide { Desks, Hub(d.wire), Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, .Reply { thread: "T1", text: "x" })).fault is .TimedOut }
+}
+
+priv fn reference(name: str) -> str { "\"$${CLAWBAN_$name}\"" }
+
+test "each placeholder becomes a reference that suits the quotes around it" {
+    let all = std.text.join([reference(p.1) for p in data.COMMAND_PLACES], " ")
+    for template in ["{url} {number} {repo} {owner} {name} {head} {base} {title}", "$$PR_URL $$PR_NUMBER $$REPO $$OWNER $$REPO_NAME $$HEAD_BRANCH $$BASE_BRANCH $$PR_TITLE", "$${PR_URL} $${PR_NUMBER} $${REPO} $${OWNER} $${REPO_NAME} $${HEAD_BRANCH} $${BASE_BRANCH} $${PR_TITLE}"] { assert expand(template) == all }
+    for (template, want) in [
+        (r#"echo "$PR_TITLE""#, r#"echo "${CLAWBAN_PR_TITLE}""#), (r#"echo "title: {title}!""#, r#"echo "title: ${CLAWBAN_PR_TITLE}!""#), ("echo '{title}'", r#"echo ''"${CLAWBAN_PR_TITLE}"''"#)
+        (r#"echo "a \" {title}""#, r#"echo "a \" ${CLAWBAN_PR_TITLE}""#), (r#"echo \$PR_TITLE {title}"#, r#"echo \$PR_TITLE "${CLAWBAN_PR_TITLE}""#), (r#"echo "it's" {title}"#, r#"echo "it's" "${CLAWBAN_PR_TITLE}""#), (r#"echo '\' {title}"#, r#"echo '\' "${CLAWBAN_PR_TITLE}""#)
+        (r#"$REPO/$REPO_NAME"#, r#""${CLAWBAN_REPO}"/"${CLAWBAN_REPO_NAME}""#), (r#"$REPO. $REPO-y ${REPO}SITORY {repo}SITORY"#, r#""${CLAWBAN_REPO}". "${CLAWBAN_REPO}"-y "${CLAWBAN_REPO}"SITORY "${CLAWBAN_REPO}"SITORY"#)
+        ("echo {repo} {number} {url}", r#"echo "${CLAWBAN_REPO}" "${CLAWBAN_PR_NUMBER}" "${CLAWBAN_PR_URL}""#), ("é{url}é", r#"é"${CLAWBAN_PR_URL}"é"#)
+    ] { assert expand(template) == want }
+    for same in [r#"$REPOSITORY $PR_URLS $REPO_X $PR_TITLE2"#, r#"{nope} $NOPE ${NOPE} $ { }"#, r#"$HOME ${1:-x} {PR_URL} é$"#, r#"\"#, ""] { assert expand(same) == same }
+}
+
+/// What a name or a title can hold to trick a shell, or to be read as a placeholder.
+const AWKWARD: [str; 36] = [
+    "{url}", "$$REPO", "$${PR_NUMBER}", "{title}", "$$PR_TITLE", "$${CLAWBAN_PR_URL}", "it's", "''", "'", "a\"b", "\"", "`x`", "$$(x)", "a; b", "a && b", "a | b", "x > y", "line1\nline2"
+    "cr\rlf\r\n", "nul\0here", "\\", "\\'", "*", "~", "$$HOME", "-n", "--", "%s %d", "!!", "#hash", "{head}'{base}", "' {url} '", "", " lead and trail ", "tab\there", "ünïcødé 🚀"
+]
+
+test "zsh gives every value back as one word, whatever quotes stand around it" {
+    // `_` is the value in what each should print.
+    let templates = [
+        (r#"printf '%s\n' {head} {base} {title}"#, "_\n_\n_\n"), (r#"printf '%s\n' "$HEAD_BRANCH" "${BASE_BRANCH}" "<{title}>""#, "_\n_\n<_>\n")
+        (r#"printf '%s\n' '{head}' '[$BASE_BRANCH]' x'{title}'y"#, "_\n[_]\nx_y\n"), (r#"printf '%s\n' $HEAD_BRANCH"|"$PR_TITLE"#, "_|_\n")
+    ]
+    let id = PullId.parse("o/r#7") ?? fail refused("no name")
+    provide { std.sys.Host } {
+        for (template, printed) in templates {
+            for value in AWKWARD {
+                // Without the profile of whoever runs the tests.
+                let env = ["HOME=/var/empty", "LANG=en_US.UTF-8"]
+                    .to_vec()
+                for (name, one) in variables(id, (value.clone(), value.clone(), value.clone())) { env.push("$name=$one") }
+                let out = std.sys.Process.run_status(std.sys.Command { program: "/bin/zsh", args: ["-lc", expand(template)], cwd: "/", env: .Some(env), stdout: .Capture, stderr: .Capture, timeout_ns: 20_000_000_000 })?
+                let line = value.replace("\0", "").replace("\n", " ").replace("\r", " ")
+                assert out.status == .Code { code: 0 } && out.stderr == "" && out.stdout == printed.replace("_", line)
+            }
+        }
+    }
+}
+
+test "a command of the user's gets the values as variables, and says how it went" {
+    let facts = ok(r#"{"data":{"repository":{"pullRequest":{"title":"Tiles; rm -rf /","headRefName":"map-tiles","baseRefName":"main"}}}}"#)
+    let d = Desk.new([facts.clone(), ok("done\n")])
+    defer Desk.close(move d)
+    let mac = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move mac)
+    provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
+        provide { Gh(d.held) } {
+            assert outside.GitHub.run(PULL, "review {url} --title {title}")? == "done"
+            let run = d.runs()[1]
+            assert run.tool == "zsh" && run.args == ["-lc", r#"review "${CLAWBAN_PR_URL}" --title "${CLAWBAN_PR_TITLE}""#] && !run.reads && run.timeout_ms == 300_000
+            assert run.env == [("CLAWBAN_PR_URL", PULL), ("CLAWBAN_PR_NUMBER", "4"), ("CLAWBAN_REPO", "acme/trailhead"), ("CLAWBAN_OWNER", "acme"), ("CLAWBAN_REPO_NAME", "trailhead"), ("CLAWBAN_HEAD_BRANCH", "map-tiles"), ("CLAWBAN_BASE_BRANCH", "main"), ("CLAWBAN_PR_TITLE", "Tiles; rm -rf /")]
+            let many = std.text.join(["line $n\n\n" for n in 1..=20], "")
+            d.says([facts.clone(), bad("two problems\n", many, 3)])
+            let failed = failure(try outside.GitHub.run(PULL, "x"))
+            assert failed.why == "The command exited with status 3." && failed.quoted.starts_with("line 10\nline 11\n") && failed.quoted.ends_with("line 20\ntwo problems") && failed.quoted.split("\n").len() == 12
+            d.says([facts.clone(), bad("", "-----BEGIN PRIVATE KEY-----\n${"abc\n".repeat(20)}-----END PRIVATE KEY-----\nEnd", 3)])
+            std.test.assert_eq("a key", failure(try outside.GitHub.run(PULL, "x")).quoted, "[REDACTED PEM PRIVATE KEY]\nEnd")
+            // One that hangs shows what it said until then.
+            Shared.with_mutex(d.wire) { mut w => w.fails = .Some(outside.Failed { fault: .TimedOut, why: "zsh took too long.", quoted: many.trim().clone() }) }
+            let slow = failure(try outside.GitHub.run(PULL, "x"))
+            assert slow.fault is .TimedOut && slow.why.contains("5 minutes") && slow.quoted.starts_with("line 9\nline 10\n")
+            Shared.with_mutex(d.wire) { mut w => w.fails = .None }
+            // Without GitHub, only a command that doesn't need it runs.
+            d.says([bad("HTTP 502"), ok("ok")])
+            assert outside.GitHub.run(PULL, "open {url}")? == "ok"
+            d.says([bad("HTTP 502"), ok("ok")])
+            let before = d.runs().len()
+            assert failure(try outside.GitHub.run(PULL, "git checkout {head}")).quoted == "HTTP 502" && d.runs().len() == before + 1
+        }
+        d.says([facts.clone()])
+        let before = d.runs().len()
+        provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } { assert failure(try outside.GitHub.run(PULL, "x")).fault is .DryRun && d.runs().len() == before + 1 } }
+    } }
+}
+
+priv fn a_picture(bytes: u64, name: str = "x") -> outside.Picture { outside.Picture { png: Vec.from_fn(bytes, { _ => 7 }), name: name.clone(), alt: "alt" } }
+const SHA: str = r#"{"sha":"abc","body":"Fixes it.\n"}"#
+const NO_BRANCH: str = "gh: Not Found (HTTP 404)"
+
+test "a picture's place is its own, and its Markdown can't be broken" {
+    provide { Desks } {
+        // `shasum -a 256` of ten bytes of 7 begins so.
+        assert path_of(3, "Plan & status: v2!", outside.Hashes.sha256(a_picture(10).png)) == "pr-3/plan-status-v2-bf529434.png"
+        let hash = outside.Hashes.sha256(a_picture(11).png)
+        for (name, start) in [("../../etc", "pr-3/etc-"), ("!!!", "pr-3/image-"), ("Äpfel 2", "pr-3/äpfel-2-"), (std.text.join(["a" for _ in 0..60], ""), "pr-3/${std.text.join(["a" for _ in 0..40], "")}-")] {
+            assert path_of(3, name, hash).starts_with(start) && !path_of(3, name, hash).contains("bf529434")
+        }
+    }
+    for (alt, caption, shown) in [("a [b]", Option<str>.None, "![a (b)](u)"), ("a", .Some(" Before "), "Before\n\n![a](u)"), ("a\nb", .Some(" "), "![a b](u)"), ("Beds\\", .None, "![Beds](u)"), ("The\r\n`new` beds \\\r\n", .None, "![The 'new' beds](u)")] { assert markdown("u", outside.Picture { png: [], name: "", alt: alt.clone(), caption: caption.clone() }) == shown }
+    let first = with_block("![a](u)", "Fixes it.\n")
+    assert first == "Fixes it.\n\n$MARKER\n## Images\n\n![a](u)\n" && with_block("![b](v)", first) == "$first\n![b](v)\n" && with_block("x", "").starts_with(MARKER)
+}
+
+test "a picture is stored and then shown, in a comment or in the description" {
+    let link = "https://github.com/acme/trailhead/pull/4"
+    for in_text in [false, true] {
+        let d = Desk.new([bad(NO_BRANCH), ok(SHA)])
+        defer Desk.close(move d)
+        provide { Desks, Hub(d.wire), Gh(d.held) } {
+            let picture = outside.Picture { alt: "The plan", caption: .Some("Where it stands"), ..a_picture(10, "Plan") }
+            let shown = outside.GitHub.picture(PULL, picture, in_text)?
+            assert shown == "Where it stands\n\n![The plan](https://github.com/acme/trailhead/blob/clawban-assets/pr-4/plan-bf529434.png?raw=true)"
+            let calls: Vec<str> = ["api repos/acme/trailhead/git/ref/heads/clawban-assets --silent", "${POSTED}git/trees --input -", "${POSTED}git/commits --input -", "${POSTED}git/refs --input -", "api -X PUT repos/acme/trailhead/contents/pr-4/plan-bf529434.png --input -"]
+            for more in if in_text { ["pr view $link --json body", "pr edit $link --body-file -"].to_vec() } else { ["${POSTED}issues/4/comments --input -"].to_vec() } { calls.push(more.clone()) }
+            assert steps(d) == calls
+            let sent = [r.input.clone() for r in d.runs()]
+            assert sent[1] == "{\"tree\":[{\"path\":\"README.md\",\"mode\":\"100644\",\"type\":\"blob\",\"content\":\"$README\"}]}" && sent[2] == r#"{"message":"Start the Clawban image branch","tree":"abc","parents":[]}"# && sent[3] == r#"{"ref":"refs/heads/clawban-assets","sha":"abc"}"#
+            assert sent[4] == r#"{"message":"Image for #4","content":"BwcHBwcHBwcHBw==","branch":"clawban-assets"}"#
+            assert sent[sent.len() - 1] == if in_text { "Fixes it.\n\n$MARKER\n## Images\n\n$shown\n" } else { "{\"body\":${quoted(shown)}}" }
+        }
+    }
+}
+
+test "a picture that isn't stored is linked to nowhere, and each failure says at which step" {
+    let (refused_it, there) = (bad("gh: Resource not accessible (HTTP 403)"), bad("gh: Reference already exists (HTTP 422)"))
+    // What `gh` says from the first call on, whether it goes into the description, what is said, and after how many calls.
+    let cases: Vec<(Vec<outside.Ran>, bool, str, u64)> = [
+        ([bad("gh: Server Error (HTTP 502)")], false, "checking the clawban-assets branch", 1)
+        ([bad(NO_BRANCH), bad("gh: Git Repository is empty.")], false, "creating the clawban-assets branch", 2), ([bad(NO_BRANCH), ok("oops")], false, "creating the clawban-assets branch", 2)
+        ([ok(""), refused_it.clone()], false, "storing the picture", 2), ([ok(""), refused_it.clone()], true, "storing the picture", 2)
+        ([ok(""), ok(""), bad(NO_BRANCH)], false, "adding the comment", 3), ([ok(""), ok(""), bad("no")], true, "reading the description", 3), ([ok(""), ok(""), ok("{}")], true, "reading the description", 3), ([ok(""), ok(""), ok(SHA), bad("no")], true, "updating the description", 4)
+        // One made or stored before is as good.
+        ([bad(NO_BRANCH), ok(SHA), ok(SHA), there.clone(), ok("")], false, "", 6), ([ok(""), bad("gh: Invalid request.\n\n\"sha\" wasn't supplied. (HTTP 422)"), ok("")], false, "", 3)
+    ]
+    for (says, in_text, doing, calls) in cases {
+        let d = Desk.new(says)
+        defer Desk.close(move d)
+        provide { Desks, Hub(d.wire), Gh(d.held) } {
+            let went = try outside.GitHub.picture(PULL, a_picture(40), in_text)
+            assert if went is .Err(why) { !doing.is_empty() && why.why.starts_with("It failed while $doing. ") } else { doing.is_empty() }
+            assert d.runs().len() == calls
+        }
+    }
+    let d = Desk.new([bad("please run: gh auth login", "", 4)])
+    defer Desk.close(move d)
+    let mac = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move mac)
+    provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
+        provide { Gh(d.held) } {
+            assert failure(try outside.GitHub.picture(PULL, a_picture(MOST_PNG + 1), false)).why.contains("smaller") && d.runs().is_empty()
+            assert failure(try outside.GitHub.picture(PULL, a_picture(1), false)) == outside.Failed { fault: .NotReady, why: "The GitHub CLI (gh) isn't signed in.", kind: .GhSignedOut }
+            d.says([ok("")])
+            let _ = outside.GitHub.picture(PULL, a_picture(MOST_PNG), false)?
+        }
+        provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } {
+            for says in [[bad(NO_BRANCH)], [ok("")]] {
+                let before = d.runs().len()
+                d.says(says.to_vec())
+                assert failure(try outside.GitHub.picture(PULL, a_picture(1), false)).fault is .DryRun && d.runs()[before..].len() == 1 && d.runs()[before].reads
+            }
+        } }
+    } }
+}

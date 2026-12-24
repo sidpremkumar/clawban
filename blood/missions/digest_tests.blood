@@ -1,0 +1,56 @@
+/// Digests are the Rust app's. The values were made by its code (`clawban_domain::mission::digest`) from the same JSON.
+namespace missions
+
+const TRAIL: str = r#"{"id":"00000000-0000-4000-8000-0000000000D1","title":"Trail export","goal":"Export GPX",
+"decisions":[{"number":1,"question":"Which formats?","answer":"GPX only."}],
+"stages":[{"id":"00000000-0000-4000-8000-0000000000E1","title":"GPX writer","brief":"Write GPX 1.1.","depStageIDs":[],"writeScopes":["Sources/GPX.swift"],"size":"S"},
+{"id":"00000000-0000-4000-8000-0000000000E2","title":"Export button","brief":"Add Export button.","depStageIDs":["00000000-0000-4000-8000-0000000000E1"],"writeScopes":["Sources/Button.swift"],"size":"M"}],
+"acceptance":[{"id":"AC-1","text":"Writes GPX 1.1","stageTag":"S1","proofSignal":"Validate XML"},{"id":"AC-2","text":"Button saves file","stageTag":"S2","proofSignal":"Click Export"}]}"#
+
+/// Two amendments that were approved in the other order, one that waits, and one that says approved without a time.
+const AMENDED: str = r#"{"id":"00000000-0000-4000-8000-0000000000D2","title":"Trail export","goal":"Export GPX",
+"decisions":[{"number":2,"question":"Zip?","answer":"No."},{"number":1,"question":"Which formats?","answer":"GPX only."}],
+"stages":[{"id":"00000000-0000-4000-8000-0000000000E1","title":"GPX writer","brief":"Write GPX 1.1."},{"id":"00000000-0000-4000-8000-0000000000E2","title":"Export button","brief":"Add Export button.","size":"XL"}],
+"acceptance":[{"id":"AC-1","text":"Writes GPX 1.1","stageTag":"S1","proofSignal":"Validate XML","status":"superseded","supersededBy":"AC-1b"},{"id":"AC-2","text":"Button saves file","stageTag":"S2","proofSignal":"Click Export"},{"id":"AC-1c","text":"Writes GPX 1.1 with time","stageTag":"S1","proofSignal":"Read the times"},{"id":"AC-1b","text":"Writes GPX 1.1 with names","stageTag":"S1","proofSignal":"Read the names"}],
+"amendments":[{"seq":2,"reason":"Times too","affectedStages":["s1"],"summary":"Times","supersedesAC":[{"id":"ac-1b","replacementID":"AC-1c","replacementText":"Writes GPX 1.1 with time","stageTag":"s1","proofSignal":"Read the times"}],"updatedBriefs":[{"stageTag":"s2","brief":" Add an Export button with a menu. "}],"status":"approved","proposedAt":"2026-03-01T09:00:00Z","approvedAt":"2026-03-01T10:00:00Z"},
+{"seq":1,"reason":"Names were forgotten","affectedStages":["S1","S2"],"summary":"Names","supersedesAC":[{"id":"AC-1","replacementID":"AC-1b","replacementText":"Writes GPX 1.1 with names","stageTag":"S1","proofSignal":"Read the names"}],"status":"approved","proposedAt":"2026-03-01T09:00:00Z","approvedAt":"2026-03-01T11:00:00Z"},
+{"seq":3,"reason":"Later","affectedStages":["S1"],"summary":"Waits","status":"pending","proposedAt":"2026-03-01T09:00:00Z"},{"seq":4,"reason":"Odd","affectedStages":["S1"],"summary":"No time","status":"approved","proposedAt":"2026-03-01T09:00:00Z"}]}"#
+
+/// Letters beyond ASCII, both old line endings, control characters, quotes, and white space of every kind at the ends.
+const ODD: str = r#"{"id":"00000000-0000-4000-8000-0000000000D3","title":"Odd","goal":"g","decisions":[{"number":1,"question":"\u00a0Größe?\u2003","answer":"\"Mittel\" \\ 🥾\u0001\u001f\b\f\t|\u007f\u2028</a>"}],
+"stages":[{"id":"00000000-0000-4000-8000-0000000000E1","title":"\u3000Wege\r\n","brief":"Eins\r\nZwei\rDrei\n\n","writeScopes":[" Quellen/*.swift ","new: Quellen/Weg.swift"]},{"id":"00000000-0000-4000-8000-0000000000E2","title":"Zwei","brief":"\u0085x\u200b","depStageIDs":["00000000-0000-4000-8000-0000000000E2","00000000-0000-4000-8000-0000000000E9"],"writeScopes":[]}],
+"acceptance":[{"id":" AC-1 ","text":"ß","stageTag":" s1 ","proofSignal":"Ünï","supersededBy":" AC-9 "}]}"#
+
+priv fn read(text: str) -> data.Mission fails { std.json.Bad } { std.json.decode<data.Mission>(text)? }
+
+test "digests are the Rust app's" {
+    // Each as it was planned, and as its amendments left it.
+    let plans: [(str, str, str); 3] = [
+        (TRAIL, "5136f08d2ddb95d77bba10c4168589c209344ae6174025df928a67cfad3e2e59", "5136f08d2ddb95d77bba10c4168589c209344ae6174025df928a67cfad3e2e59")
+        (AMENDED, "1d61a47b150d1596e0d62e5512d2dbaa93c2e533f7cce6d3aded2a249f1a3a7e", "91956cb9f00b368b1e6bd90a528476ecd624ac4c6e5def90df82f0de92476fa0")
+        (ODD, "80924a894b989b096fb0c05bcb16a275db80f556860b3c0cc452fa8be19b84b7", "80924a894b989b096fb0c05bcb16a275db80f556860b3c0cc452fa8be19b84b7")
+    ]
+    provide { outside.CommonCrypto, outside.AppleHashes } {
+        for (text, planned, now) in plans {
+            let m: data.Mission = read(text)?
+            assert digest(m, false) == "sha256:$planned" && digest(m, true) == "sha256:$now"
+        }
+    }
+}
+
+test "what the build changes isn't in the digest" {
+    let m: data.Mission = read(TRAIL)?
+    let plan: str = folded(m, true)
+    m.notes = .Some("Working notes changed")
+    m.decisions[0].value.answered_at = base.Moment { ms: 9_999_999 }
+    m.stages[0].value.id = stage_id(8)
+    m.stages[1].value.deps = .Some([stage_id(8)])
+    m.stages[0].value.proof = .Some("Ran the app and saw GPX.")
+    m.stages[0].value.checkpoint_at = .Some(base.Moment { ms: 5 })
+    m.acceptance[0].value.status = .Passing
+    m.acceptance[0].value.evidence = .Some("Saw 812 points")
+    assert folded(m, false) == plan && folded(m, true) == plan
+    // What the user approved is.
+    m.stages[0].value.brief.push(" And zip it.")
+    assert folded(m, false) != plan
+}

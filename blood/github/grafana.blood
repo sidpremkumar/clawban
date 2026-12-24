@@ -1,0 +1,203 @@
+/// `outside.Grafana` for real: Grafana's own API with the user's service-account token, which goes to the
+/// server they entered it for and nowhere else: no redirect is followed. It only reads, and only what `Named.canvas_may_read` allows.
+namespace github
+
+const HOUR: u64 = 60
+const LONGEST: u64 = 90 * 24 * 60
+/// Most characters of Grafana's own words to pass on.
+const GRAFANA_QUOTE: u64 = 300
+const PROMETHEUS: str = "prometheus"
+/// The user waits for these two while they enter a token.
+const TRYING_MS: u64 = 15_000
+
+/// `address` is as the user typed it, and the engine changes it with the setting.
+pub layer OwnGrafana(address: Shared<std.sync.Mutex<str>>): outside.Grafana needs { outside.Web, outside.Secrets, std.sys.Clock } {
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } {
+        if what is .GrafanaSources {} else { fail refused("Grafana has no such list.") }
+        sources(own(typed(address))?)?
+    }
+    fn query(what: data.CanvasQuery, minutes: u32) -> data.Series fails { outside.Failed } { run_query(own(typed(address))?, what, minutes.to_u64())? }
+}
+
+priv fn typed(address: Shared<std.sync.Mutex<str>>) -> str { Shared.with_mutex(address) { mut a => a.clone() } }
+
+/// The name of the organisation that the token we keep belongs to, which shows that it works.
+pub fn organisation(address: str) -> str needs { outside.Web, outside.Secrets } fails { outside.Failed } { organisation_by(address, own(address)?.token)? }
+
+/// The same by a token that isn't kept yet, so that it can be tried first. Over `http` anybody on the way can read it,
+/// which whoever asks for the token has to say. After 15 seconds it is `TimedOut`.
+pub fn organisation_by(address: str, token: outside.Secret) -> str needs { outside.Web } fails { outside.Failed } {
+    json.text_in(owned(address, token, TRYING_MS)?.asks("org", .None)?, "name") ?? "Grafana"
+}
+
+/// How many sources a canvas may read by such a token, within the same 15 seconds.
+pub fn sources_by(address: str, token: outside.Secret) -> u32 needs { outside.Web } fails { outside.Failed } {
+    sources(owned(address, token, TRYING_MS)?)?.count({ source => source.canvas_may_read() }).to_u32()
+}
+
+/// Where the user's Grafana is, without a slash at the end, and the token for it.
+priv struct Own { address: str, token: outside.Secret, within_ms: u64 }
+
+priv fn own(typed: str) -> Own needs { outside.Secrets } fails { outside.Failed } {
+    // Without an address nobody has to be asked for the token.
+    if base.web_address(typed).is_none() { fail not_set_up() }
+    // Asked before and after: the user may be entering another token meanwhile.
+    let was: Option<bool> = is_token_for(typed)?
+    let token = outside.Secrets.get(outside.GRAFANA_TOKEN)? ?? fail not_set_up()
+    if was is .None { fail outside.Failed { fault: .NotReady, kind: .GrafanaUnset, why: "${data.GRAFANA_UNSET} The saved token is used once you confirm its address in Clawban → Settings → Grafana." } }
+    if was != .Some(true) || is_token_for(typed)? != .Some(true) { fail outside.Failed { fault: .NotReady, kind: .GrafanaUnset, why: "${data.GRAFANA_UNSET} Its token was entered for another address. Enter it again in Clawban → Settings → Grafana." } }
+    owned(typed, token)?
+}
+
+/// `.None` when nobody said yet which server it is for.
+priv fn is_token_for(typed: str) -> Option<bool> needs { outside.Secrets } fails { outside.Failed } {
+    outside.Secrets.get(outside.GRAFANA_ADDRESS)?.map({ move kept => base.is_same_server(kept.expose(), typed) })
+}
+
+priv fn owned(typed: str, token: outside.Secret, within_ms: u64 = 30_000) -> Own fails { outside.Failed } {
+    let key = token.expose().trim().clone()
+    if key.is_empty() { fail not_set_up() }
+    let url = base.web_address(typed) ?? fail not_set_up()
+    let port = if url.port is .Some(p) { ":$p" } else { "" }
+    let end = url.path.len()
+    while end > 0 && url.path[..end].ends_with("/") { end -= 1 }
+    Own { address: "${url.scheme}://${url.host}$port${url.path[..end]}", token: outside.Secret.new(key), within_ms }
+}
+
+priv fn not_set_up() -> outside.Failed { outside.Failed { fault: .NotReady, kind: .GrafanaUnset, why: "${data.GRAFANA_UNSET} Add its URL and a service-account token in Clawban → Settings → Grafana." } }
+
+/// What Grafana answers at `api/<path>`; a `body` is a question too, and changes nothing. All that goes to Grafana goes through here, and
+/// the token to the address alone: `redirects` is 0, so one is a failure.
+priv fn Own.asks(own: Own, path: str, body: Option<str>) -> std.json.Value needs { outside.Web } fails { outside.Failed } {
+    let request = outside.Request { url: "${own.address}/api/$path", user_typed: true, timeout_ms: own.within_ms, headers: [outside.Header { name: "Authorization", value: outside.Secret.new("Bearer ${own.token.expose()}") }] }
+    if body is .Some(json) {
+        request.method = "POST"
+        request.reads = true
+        request.headers.push(outside.Header { name: "Content-Type", value: outside.Secret.new("application/json") })
+        request.body = std.bytes.of_str(json)
+    }
+    let answer = outside.Web.ask(request)?
+    let said = std.json.Value.parse_bytes(answer.body) ?? std.json.Value.Null
+    let status = answer.status
+    if status >= 200 && status < 300 { return said }
+    if status == 401 || status == 403 { fail outside.Failed { fault: .NotReady, why: "Grafana refused the token (HTTP $status). Check the service-account token in Settings." } }
+    if status == 429 { fail outside.Failed { fault: .Busy { until: .None }, why: "Grafana is getting too many requests. Try again later." } }
+    // A query that fails has its reason where the frames would be.
+    let words = json.text_in(said, "message") ?? error_in(said) ?? ""
+    fail outside.Failed { fault: if status >= 500 { .Unreachable } else { .Refused }, why: "Grafana answered HTTP $status.", quoted: own.quotable(words) }
+}
+
+/// Grafana's words, short, and without the token should it have echoed that.
+priv fn Own.quotable(own: Own, words: str) -> str { base.start_of(words.replace(own.token.expose(), "[redacted]"), GRAFANA_QUOTE) }
+
+/// Also those a canvas may not read; `more` is the kind of each.
+priv fn sources(own: Own) -> Vec<data.Named> needs { outside.Web } fails { outside.Failed } {
+    let out: Vec<data.Named> = []
+    for row in json.objects_of(own.asks("datasources", .None)?) ?? [] {
+        let (.Some(id), .Some(name)) = (json.text_in(row, "uid"), json.text_in(row, "name")) else { continue }
+        out.push(data.Named { id, name, more: json.text_in(row, "type") ?? "" })
+    }
+    out
+}
+
+/// The source with this id or name, if a canvas may read it.
+priv fn source(own: Own, wanted: str) -> data.Named needs { outside.Web } fails { outside.Failed } {
+    let all = sources(own)?
+    let name = std.text.lower(wanted)
+    let by_id = all.find({ s => s.id == wanted })
+    let .Some(found) = if by_id.is_some() { by_id } else { all.find({ s => std.text.lower(s.name) == name }) } else {
+        let usable: Vec<str> = [s.name.clone() for s in all if s.canvas_may_read()]
+        fail refused("No Grafana datasource \"$wanted\". Available: ${std.text.join(usable, ", ")}.")
+    }
+    if !found.canvas_may_read() { fail refused("Datasource \"${found.name}\" is a ${found.more} datasource. Canvases may only read Prometheus and ClickHouse.") }
+    found
+}
+
+/// Asks for the last `minutes`: an hour when it is 0, and 90 days at most.
+priv fn run_query(own: Own, what: data.CanvasQuery, minutes: u64) -> data.Series needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    if what.sql is .Some(sql) { if !sql.is_empty() && !only_reads(sql) { fail refused("Canvas queries only read: one SELECT, and nothing that writes or reaches another server.") } }
+    let source = source(own, what.datasource)?
+    let ms = std.num.min(if minutes == 0 { HOUR } else { minutes }, LONGEST) * 60_000
+    let parts: Vec<(str, str)> = [
+        ("refId", quoted("A")), ("datasource", object([("uid", quoted(source.id)), ("type", quoted(source.more))]))
+        ("intervalMs", "${std.num.max(ms / 120, 15_000)}"), ("maxDataPoints", "240")
+    ]
+    if source.more == PROMETHEUS {
+        let expr = what.expr.clone() ?? ""
+        if expr.is_empty() { fail refused("A Prometheus query needs `expr`.") }
+        for part in [("expr", quoted(expr)), ("range", "true"), ("instant", "false")] { parts.push(part.clone()) }
+    } else {
+        let sql = what.sql.clone() ?? ""
+        if sql.is_empty() { fail refused("A ClickHouse query needs `sql`.") }
+        // 1 is a time series. The plugin makes a table of it when there is no column with a time.
+        for part in [("rawSql", quoted(sql)), ("format", "1"), ("queryType", quoted("timeseries"))] { parts.push(part.clone()) }
+    }
+    let to = now().ms
+    let body = object([("queries", list([object(parts)])), ("from", quoted("${to - ms.to_i64()}")), ("to", quoted("$to"))])
+    let answer = own.asks("ds/query", .Some(body))?
+    if error_in(answer) is .Some(words) { fail outside.Failed { fault: .Refused, why: "Grafana couldn't run the query.", quoted: own.quotable(words) } }
+    series_in(answer, what.legend.clone() ?? "")? ?? fail outside.Failed { fault: .Unreadable, why: "Grafana returned no results." }
+}
+
+/// The functions of ClickHouse that read a file, start a program or ask another server, and those that begin with one of `FAMILIES`.
+const REACHING: str = " arrowflight bigquery catboostevaluate elasticsearch eval executable file filecluster filesystem hive input jdbc mongodb mssql mysql odbc oracle postgresql redis sqlite url urlcluster ytsaurus "
+const FAMILIES: Vec<str> = ["azureblobstorage", "cosn", "deltalake", "gcs", "hdfs", "hudi", "iceberg", "oss", "paimon", "remote", "s3", "sftp"]
+
+/// Canvas queries only read. What the user of Grafana's data source may do is the limit itself, and this one comes before it. It steps
+/// over quoted text and comments, and refuses what it can't be sure of.
+priv fn only_reads(sql: str) -> bool {
+    // `last` is the word before this place, or a quote for quoted text, whatever blanks and comments are between.
+    let (at, first, last, is_over) = (0u64, "", "", false)
+    while at < sql.len() {
+        let c = sql.byte(at)
+        if is_blank(c) { at += 1; continue }
+        if sql[at..].starts_with("--") { at = behind(sql, at, "\n") ?? sql.len(); continue }
+        if sql[at..].starts_with("/*") {
+            let end = behind(sql, at + 2, "*/") ?? return false
+            // Some servers let one stand in another.
+            if sql[at + 2..end].contains("/*") { return false }
+            at = end
+            continue
+        }
+        // Comments and quotes for some servers only.
+        for odd in ["#", "//", "‘", "“"] { if sql[at..].starts_with(odd) { return false } }
+        if is_over { return false }
+        if c == ';' { is_over = true; at += 1; continue }
+        let end = sql.skip_bytes(at) { b => is_wordy(b) }
+        let word = std.text.ascii_lower_str(sql[at..end].clone())
+        if first.is_empty() {
+            if !(" select with show describe explain ".contains(" $word ")) || word.is_empty() { return false }
+            first = word.clone()
+        }
+        if c == '\'' || c == '"' || c == '`' { at = after_quoted(sql, at) ?? return false; last = "'"; continue }
+        // `$$ … $$` and `$name$ … $name$` are quotes too. Grafana's own `$__interval` has no second one.
+        if c == '$' {
+            let close = sql.skip_bytes(at + 1) { b => is_wordy(b) }
+            if close < sql.len() && sql.byte(close) == '$' { return false }
+        }
+        if c == '(' && (last == "'" || REACHING.contains(" $last ") || FAMILIES.any({ f => last.starts_with(f) })) { return false }
+        if (word == "insert" && (first == "with" || first == "explain")) || (word == "outfile" && last == "into") { return false }
+        // To the start of the next letter. One of another alphabet can be a blank, so `last` stays.
+        at = if end > at { end } else { sql.skip_bytes(at + 1) { b => b >= 128 && b < 192 } }
+        if c < 128 { last = if word.is_empty() { "." } else { word } }
+    }
+    !first.is_empty()
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+priv fn is_wordy(b: u8) -> bool { b == '_' || std.text.is_ascii_hexdigit(b) || (b >= 'g' && b <= 'z') || (b >= 'G' && b <= 'Z') }
+
+/// Behind the next `what`.
+priv fn behind(sql: str, from: u64, what: str) -> Option<u64> { .Some(from + (sql[from..].find(what) ?? return .None) + what.len()) }
+
+/// Behind the quote that ends the one at `at`; one with a `\` before it doesn't. A doubled one ends a text and begins the next.
+priv fn after_quoted(sql: str, at: u64) -> Option<u64> {
+    let quote = sql.byte(at)
+    let i = at + 1
+    while i < sql.len() {
+        if sql.byte(i) == '\\' { i += 2; continue }
+        i += 1
+        if sql.byte(i - 1) == quote { return .Some(i) }
+    }
+    .None
+}

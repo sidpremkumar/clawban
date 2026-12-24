@@ -1,0 +1,166 @@
+/// Pages in frames of their own, in a window that is none.
+namespace screens.page
+
+struct Framed { c: Cards, t: kit.Theme }
+struct Frames { a: Framed, w: ui.Scene<CardIn> }
+
+priv fn draw_framed(a: Framed, mut v: ui.View<CardIn>) { v.col("window", ui.Box.fill()) { mut v => for key in ["a", "b", "c"] { draw_card(mut v, key, a.c, key, a.t) } } }
+priv fn wanted(keys: str) -> Vec<Wanted> { [Wanted { key: key.clone(), kind: .Item, title: if key == "b" { "" } else { "Map ${key.clone()}" } } for key in keys.split(" ") if key != ""] }
+priv fn frames(keys: str) -> Frames {
+    let f = Frames { a: Framed { c: Cards.new(50), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<CardIn>(4096, 600.0, 2000.0) }
+    f.w.prefer(.Instant)
+    f.shows(keys)
+    f
+}
+priv fn Frames.shows(mut f: Frames, keys: str) {
+    f.a.c.shows(wanted(keys))
+    for key in f.a.c.missing() { f.a.c.came(key, .Page(Source.of_item("<p>$key</p>"))) }
+    f.settle()
+}
+priv fn Frames.settle(mut f: Frames) { hands.settle(mut f.a, mut f.w, { a, mut v => draw_framed(a, mut v) }, { mut _a, _w => false }) }
+priv fn Frames.press(mut f: Frames, name: str) needs { std.test.Asserts } {
+    for ev in hands.press(f.w, "$name, button") {
+        f.w.input_with(mut f.a, ev, draw_framed, { mut a, move m, move cmds => { a.c.on(m); move cmds } })
+        f.settle()
+    }
+}
+priv fn Frames.slots(f: Frames) -> Vec<u32> { [p.slot for p in f.a.c.web()] }
+/// How high the page of `slot` is drawn.
+priv fn Frames.high(f: Frames, slot: u32) -> f32 {
+    for i in 0..f.w.surfaces().len { if f.w.surfaces()[i].slot_id == slot { return f.w.surfaces()[i].rect.h } }
+    0.0
+}
+
+test "a page is cut until it is shown whole, and is never endless" {
+    let cases: [(Kind, f32, bool, (f32, bool)); 6] = [
+        (.Drawn, 300.0, false, (300.0, false)), (.Drawn, 900.0, false, (420.0, true)), (.Drawn, 900.0, true, (900.0, true)), (.Drawn, 1000000000.0, true, (6000.0, true))
+        (.Item, 3.0, false, (60.0, false)), (.Item, 900.0, false, (340.0, true))
+    ]
+    for (kind, natural, is_tall, is) in cases { assert cut(natural, kind.room(), is_tall) == is }
+}
+
+test "a page is as high as it says up to a limit, until the user wants all of it" {
+    let f = frames("a")
+    assert f.high(50) == 60.0
+    assert f.a.c.heard(50, .Loaded { height: 200.0 })
+    f.settle()
+    assert f.high(50) == 200.0 && !hands.says(f.w).contains("Show all") && hands.says(f.w).contains("Page: Map a")
+    assert f.a.c.heard(50, .Loaded { height: 900.0 })
+    f.settle()
+    assert f.high(50) == 340.0
+    f.press("Show all")
+    assert f.high(50) == 900.0
+    f.press("Show less")
+    assert f.high(50) == 340.0
+    // Larger text makes the page larger too.
+    f.a.c.dress(kit.Palette.plain(.Dark), 1.5)
+    f.press("Show all")
+    assert f.high(50) == 1350.0
+}
+
+test "only the pages on show are in the window, and one that comes back is as high as it was" {
+    let f = frames("a b")
+    assert f.slots() == [50, 51] && f.a.c.web_html(51).ends_with("<p>b</p>") && f.a.c.web_html(9) == ""
+    assert f.a.c.heard(50, .Loaded { height: 900.0 })
+    f.settle()
+    f.press("Show all")
+    f.shows("b c")
+    assert f.slots() == [51, 52] && !hands.says(f.w).contains("Map a") && !f.a.c.heard(50, .Loaded { height: 5.0 })
+    // A slot is never used twice, or the window would take another page for the one it has.
+    f.shows("a b")
+    assert f.slots() == [53, 51] && f.high(53) == 900.0
+    // One whose item is gone begins anew.
+    f.shows("b")
+    f.a.c.keep { key => key == "b" }
+    f.shows("a b")
+    assert f.slots() == [51, 54] && f.high(54) == 60.0
+}
+
+test "never more than six pages are in the window, however many are on show" {
+    let c = Cards.new(50)
+    c.shows(wanted("a b c d e f g h"))
+    for key in c.missing() { c.came(key, .Page(Source.of_item("x"))) }
+    assert c.web().len() == 6
+    c.shows(wanted("c d e f g h"))
+    assert c.missing() == ["g", "h"]
+}
+
+test "a link of a page goes out, a part of it has nowhere to be quoted, and one that failed is tried again" {
+    let f = frames("a b")
+    assert f.a.c.heard(50, .Picked(kit.WebPart { tag: "p", at: "p", words: "a" })) && f.a.c.outs.is_empty()
+    assert f.a.c.heard(51, .Link { url: "https://example.com/map" }) && f.a.c.outs == [.Follow { url: "https://example.com/map" }]
+    f.a.c.outs.clear()
+    let was = f.a.c.web()
+    assert f.a.c.heard(51, .Failed { why: "The page stopped." })
+    f.settle()
+    assert f.slots() == [50] && hands.says(f.w).contains("The page stopped.")
+    f.press("Try Again")
+    assert f.slots() == [50, 51] && f.a.c.web()[0] == was[0] && f.a.c.web()[1].version > was[1].version
+    // One that couldn't be read is asked for once more, and only of its owner.
+    f.a.c.came("b", .Failed { why: "It is gone." })
+    f.settle()
+    f.press("Try Again")
+    assert f.a.c.missing() == ["b"] && f.a.c.outs.is_empty()
+}
+
+priv fn Frames.chat(mut f: Frames, kind: Kind, title: str, what: Got) {
+    f.a.c.shows([Wanted { key: "a", kind, title: title.clone() }])
+    f.a.c.came("a", what)
+    f.settle()
+}
+/// As high as it was said to be before it was drawn.
+priv fn Frames.is_right(f: Frames) -> bool needs { std.test.Asserts } {
+    let (is, said): (f32, f32) = (hands.rect(f.w, ui.key("window").child("a")).h, f.a.c.height("a", f.a.t))
+    assert is == said
+    true
+}
+
+test "a canvas in a chat is told of its board, gets taller, and is opened by whoever knows where it lives" {
+    let f = frames("")
+    f.a.c.on_board(.Some(a_board(1)), NOW, base.Span.hours(0))
+    f.chat(.Canvas, "Status", .Page(Source.of(data.CanvasPage { canvas: data.Canvas { id: base.TextId<base.of.Canvas> { text: "s" }, title: "Status", updated_at: NOW, version: 2 }, html: "<p>s</p>" })))
+    assert f.high(50) == 340.0 && f.is_right() && f.a.c.heard(50, .Loaded { height: 900.0 })
+    assert f.a.c.outs.len() == 1 && f.a.c.outs[0] is .Tell { slot: 50, name: "__clawbanBoard", .. }
+    f.press("Taller")
+    assert f.high(50) == 640.0 && f.is_right()
+    f.press("Open")
+    f.press("Shrink")
+    assert f.high(50) == 340.0 && f.a.c.web()[0].clear
+    f.a.c.outs.clear()
+    assert f.a.c.heard(50, .Picked(kit.WebPart { tag: "p", at: "p", words: "s" })) && f.a.c.outs == [.Quote { text: "> On the canvas \"Status\" (v2): \"s\" (`p`)" }]
+}
+
+test "beside a canvas in a chat too a button leads to the settings while Grafana isn't set up, and asks for nothing" {
+    let f = frames("")
+    let one = data.Canvas { id: base.TextId<base.of.Canvas> { text: "s" }, title: "Status", updated_at: NOW, version: 2 }
+    one.queries.insert("up", json.keep(a_query("up")))
+    f.chat(.Canvas, "Status", .Page(Source.of(data.CanvasPage { canvas: move one, html: "<p>s</p>" })))
+    assert f.a.c.heard(50, .Loaded { height: 300.0 }) && f.a.c.heard(50, .Said { text: "{\"type\":\"query\",\"id\":1,\"name\":\"up\",\"range\":\"1h\"}" })
+    f.a.c.answered(a_query("up"), 60, .Err(data.Refused { why: data.GRAFANA_UNSET.clone(), kind: .GrafanaUnset }))
+    f.settle()
+    f.a.c.outs.clear()
+    f.press("Grafana Settings…")
+    assert f.a.c.outs == [.Settings]
+}
+
+test "a page in a chat is shown as the agent wrote it, is told nothing, and is named in a quote" {
+    let f = frames("")
+    f.a.c.on_board(.Some(a_board(1)), NOW, base.Span.hours(0))
+    f.a.c.shows([Wanted { key: "a", kind: .Drawn, title: "Plan" }])
+    f.settle()
+    assert hands.says(f.w).contains(hands.spoken("Loading page…")) && f.is_right()
+    f.chat(.Drawn, "Plan", .Page(Source.of_drawn("<p>x</p>", "Plan")))
+    let was = f.a.c.web()
+    assert f.a.c.web_html(50) == "<p>x</p>" && !was[0].clear && f.a.c.heard(50, .Loaded { height: 900.0 }) && f.a.c.outs.is_empty()
+    // Other colours are no reason to load it again: it has its own.
+    f.a.c.dress(kit.Palette.plain(.Light), 1.0)
+    assert f.a.c.web() == was
+    f.settle()
+    f.press("Show all")
+    assert f.high(50) == 900.0 && f.is_right() && f.a.c.heard(50, .Picked(kit.WebPart { tag: "p", at: "", words: "x" })) && f.a.c.outs == [.Quote { text: "> On the page \"Plan\": \"x\"" }]
+    // Without a title it has a line over it only when there is more to show.
+    f.chat(.Drawn, "", .Page(Source.of_drawn("<p>x</p>", "")))
+    assert hands.says(f.w).contains("Shrink")
+    f.chat(.Drawn, "", .Failed { why: "This page is no longer available." })
+    assert hands.says(f.w).contains("no longer available") && f.is_right() && !hands.says(f.w).contains("Shrink")
+}

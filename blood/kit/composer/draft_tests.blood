@@ -1,0 +1,53 @@
+namespace kit.composer
+
+priv const ID: str = "11111111-2222-3333-4444-555555555555"
+
+/// The text after a new line at `caret`, with "|" for the new caret.
+priv fn after(text: str) -> str {
+    let n = new_line(text, text.len())
+    let all = "${text[..n.from]}${n.text}${text[n.to..]}"
+    "${all[..n.caret]}|${all[n.caret..]}"
+}
+
+test "what a new line does" {
+    let cases: [(str, str); 16] = [
+        // A fence gets its closing one, unless it is that itself, and nothing special happens inside.
+        ("```", "```\n|\n```"), ("look:\n```swift", "look:\n```swift\n|\n```"),
+        ("```\ncode\n```", "```\ncode\n```\n|"), ("```\n- not a list", "```\n- not a list\n|"),
+        ("- one", "- one\n- |"), ("- one\n- ", "- one\n|"), ("  • één", "  • één\n  • |"),
+        ("1. a\n2. b", "1. a\n2. b\n3. |"), ("9) i", "9) i\n10) |"), ("99. x", "99. x\n100. |"),
+        ("hello", "hello\n|"), ("", "\n|"), ("-no space", "-no space\n|"), ("1234. a year", "1234. a year\n|"), ("a ``` b", "a ``` b\n|"),
+        ("```\ncode\n```\nafter", "```\ncode\n```\nafter\n|"),
+    ]
+    for c in cases { std.test.assert_eq(c.0, after(c.0), c.1) }
+}
+
+priv fn found(text: str, want: Look) -> Vec<str> { [text[l.from..l.to].clone() for l in looks(text) if l.look == want] }
+
+test "looks and code blocks" {
+    let text = "before\n```swift\nlet y = 1\n\nlet z = 2\n```\nafter `x` and `` no\n```\nopen"
+    let blocks = [text[b.from..b.to].clone() for b in code_blocks(text)]
+    // Blank lines and both fences are in it, and one that isn't closed goes on to the end.
+    assert blocks == ["```swift\nlet y = 1\n\nlet z = 2\n```", "```\nopen"]
+    // Only code in a sentence has a highlight of its own.
+    assert found(text, .Code) == ["`x`"]
+    assert found(text, .Block) == ["let y = 1", "let z = 2", "open"]
+    assert found("1. hello\n2. ", .Marker) == ["1.", "2."]
+}
+
+test "links to cards, missions and captains are pills, and others are text" {
+    let card = "[PLA-1 T](clawban://card/${ID})"
+    assert parts("see ${card} now") == [Part { text: "see " }, Part { text: "PLA-1 T", link: card }, Part { text: " now" }]
+    assert parts("[a](clawban://card/${ID})[b](clawban://mission/${ID})").len() == 2
+    assert parts("[](clawban://board/${ID}/mate)") == [Part { text: "Card", link: "[](clawban://board/${ID}/mate)" }]
+    for text in ["[c](clawban://board/${ID})", "[c](clawban://card/12)", "[c](https://example.com)", "a](clawban://card/${ID})", "[a\nb](clawban://card/${ID})", "[c](clawban://card/"] {
+        assert parts(text) == [Part { text: text.clone() }]
+    }
+    assert parts("") == []
+}
+
+test "a long label is cut and its link is not" {
+    let link = "[PLA-1 ${"word ".repeat(20)}](clawban://card/${ID})"
+    let p = parts(link)
+    assert p.len() == 1 && p[0].link == link && p[0].text.ends_with("…") && p[0].text.char_count() <= 40
+}

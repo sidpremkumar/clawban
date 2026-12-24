@@ -1,0 +1,311 @@
+namespace data
+
+priv fn mission() -> base.Id<base.of.Mission> { base.Id<base.of.Mission> { uuid: std.Uuid { hi: 3, lo: 4 } } }
+priv fn card() -> base.Id<base.of.Card> { base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } } }
+priv fn column() -> base.Id<base.of.Column> { base.Id<base.of.Column> { uuid: std.Uuid { hi: 5, lo: 1 } } }
+priv fn section() -> base.Id<base.of.Section> { base.Id<base.of.Section> { uuid: std.Uuid { hi: 6, lo: 1 } } }
+priv fn question() -> base.Id<base.of.Question> { base.Id<base.of.Question> { uuid: std.Uuid { hi: 7, lo: 1 } } }
+priv fn thread() -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: "t-1" } }
+priv fn canvas() -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: "c-1" } }
+priv fn item() -> base.TextId<base.of.InboxItem> { base.TextId<base.of.InboxItem> { text: "ib-1" } }
+priv fn start() -> Start { Start {} }
+priv fn rex(approve: bool, remove: bool) -> RexWorkspace {
+    RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", approve_clove_steps: .Some(approve), auto_remove_clean_worktree: .Some(remove) }
+}
+priv fn new_board(edit: BoardEdit) -> Command { .Board(.Create { name: "Garden", columns: [], edits: [edit.clone()] }) }
+priv fn board_edit(edit: BoardEdit) -> Command { .Board(.Edit { board: board(), edits: [.Name("Garden"), edit.clone()] }) }
+priv fn new_card(edit: CardEdit) -> Command {
+    .Card(.Add { board: board(), cards: [CardDraft { title: "Water", column: .None, local_only: false, edits: [edit.clone()] }] })
+}
+priv fn card_edit(edit: CardEdit) -> Command { .Card(.Edit { card: card(), edits: [.Title("Water"), edit.clone()] }) }
+priv fn due_today(edit: BoardEdit) -> Command { .Board(.DueToday { day: .None, include_overdue: .None, issues: [], start_captain: false, edits: [edit.clone()] }) }
+priv fn act(what: PullAct) -> Command { .Pull(.Act { pull: "p", act: what.clone() }) }
+priv fn note() -> Command { .Inbox(.Add { board: board(), item: InboxDraft { detail: "", id: item(), kind: .Decision, summary: "Ship?" } }) }
+priv fn amend() -> Command {
+    .Mission(.Amend { mission: mission(), amendment: AmendmentDraft { reason: "r", summary: "s" } })
+}
+priv fn submit() -> Command {
+    .Mission(.Submit { mission: mission(), plan: "p", stages: [StageDraft { brief: "b", id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 8, lo: 1 } }, title: "t" }], edits: [] })
+}
+priv fn asks(by: Caller, command: Command) -> Call { .Act(Ask { change: "c", by, command: command.clone() }) }
+
+test "only the app speaks for the user, and only the MCP server for agents" {
+    let approve: Command = .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: true })
+    let merge: Command = .Pull(.Act { pull: "p", act: .Merge { head: "h", method: .Squash, as_admin: false } })
+    let watch: Command = .Pull(.Unwatch { board: board(), pull: "p", thread: .None })
+    let gone: Command = .Noticed(.StartFailed { card: base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } }, why: "" })
+    let follow: Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+    let push: Command = .Card(.PushIssue(IssuePush { board: board(), card: card(), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: AgreedIssue { title: "Water" } }))
+    // A call, and whether it may come from the app and from the MCP server.
+    let draw: Command = .Canvas(.Draw { board: board(), canvas: canvas(), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None })
+    let placed: Command = .Canvas(.Draw { board: board(), canvas: canvas(), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None, into: ["/w"] })
+    let cases: Vec<(Call, bool, bool)> = [
+        (asks(.User, draw), true, false), (asks(.Agent, draw), false, true), (asks(.User, placed), false, false), (asks(.Agent, placed), false, false),
+        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Pushes { board: board() }), false, false), (.Read(.Looking), false, true), (.Read(.Cards { board: board() }), false, true),
+        (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
+        (.Read(.Who { token: .Some("a"), block: .None, thread: .None }), false, true), (.Denied(Denial { by: .Agent, reason: "r", tool: "t" }), false, true),
+        (asks(.User, approve), true, false), (asks(.Agent, approve), false, false),
+        (asks(.User, merge), true, false), (asks(.Agent, merge), false, false),
+        (asks(.Agent, watch), false, true), (asks(.User, watch), true, false), (asks(.Clawban, watch), false, false),
+        (asks(.User, gone), false, false), (asks(.Agent, gone), false, false),
+        (asks(.User, follow), false, false), (asks(.Agent, follow), false, false), (asks(.Clawban, follow), false, false),
+        (asks(.User, push), false, false), (asks(.Agent, push), false, false), (asks(.Clawban, push), false, false),
+        (asks(.Agent, .App(.SetSecret { name: "n", value: .None })), false, false),
+    ]
+    for (call, app, server) in cases {
+        assert call.may_come_from(.Some(.App)) == app
+        assert call.may_come_from(.Some(.Server)) == server
+        // An agent's own program, or one that macOS can't name.
+        assert !call.may_come_from(.None)
+    }
+}
+
+// A button's command runs on the user's Mac with the user's rights.
+test "an agent neither writes the command of a button beside a pull request nor presses one" {
+    let button: ReviewAction = ReviewAction { command: "make", id: "1", title: "Make" }
+    let writes: Command = .Board(.Review { board: board(), edit: .Actions(.Some([button])) })
+    let clears: Command = .Board(.Review { board: board(), edit: .Actions(.None) })
+    let presses: Command = act(.Run { action: "1" })
+    for command in [writes, clears, presses] {
+        assert !command.has_tool() && asks(.User, command).may_come_from(.Some(.App))
+        for by in [Caller.Agent, .Captain { board: board() }] { for peer in [Program.App, .Server] { assert !asks(by, command).may_come_from(.Some(peer)) } }
+        assert !asks(.User, command).may_come_from(.Some(.Server)) && !asks(.User, command).may_come_from(.None)
+    }
+}
+
+test "what a card's menu writes in Linear, GitHub and T3 Code is the user's word alone, from the app alone" {
+    let mission: Caller = .MissionMate { board: board(), mission: mission() }
+    let others: Vec<Caller> = [.Agent, .Captain { board: board() }, mission, .Minion { board: board() }, .CardAgent { board: board(), card: card() }, .Clawban]
+    for command in [
+        Command.Card(.CreateTicket { card: card() }), .Card(.LinkIssue { card: card(), issue: "GAR-1", take_title: false, board: .None }), .Card(.LinkIssue { card: card(), issue: "GAR-1", take_title: false, board: .Some(board()) })
+        .Card(.MoveToBoard { card: card(), board: board() }), .Card(.Edit { card: card(), edits: [.PrLabels(.Some(["tar"]))] }), .Card(.SetHandsOff { card: card(), on: true }), .Card(.DismissTurn { card: card(), dismissed: true })
+        .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: false }), .Agent(.Settle { card: card(), settled: true, remove_worktree: true })
+    ] {
+        assert !command.has_tool() && asks(.User, command).may_come_from(.Some(.App))
+        assert !asks(.User, command).may_come_from(.Some(.Server)) && !asks(.User, command).may_come_from(.None)
+        for by in others { for peer in [Program.App, .Server] { assert !asks(by, command).may_come_from(.Some(peer)) } }
+    }
+    // To settle is a tool of agents too, but none of them can have a worktree removed with it, whichever way the settling goes.
+    for by in others { for settled in [true, false] { for remove_worktree in [true, false] {
+        let settle: Command = .Agent(.Settle { card: card(), settled, remove_worktree })
+        assert asks(by, settle).may_come_from(.Some(.Server)) == (!remove_worktree && by != .Clawban) && !asks(by, settle).may_come_from(.Some(.App))
+    } } }
+}
+
+test "the MCP server reads only what is named for it, and the app all of the rest" {
+    let query: CanvasQuery = CanvasQuery { datasource: "metrics" }
+    let both: Vec<Read> = [
+        .Boards, .Board(board()), .Card(card()), .Inbox(.None), .Missions(board()), .Bridge, .Pulls(board()), .Pull("p"), .Canvas { canvas: canvas(), minutes: 0 }, .Canvases { board: board() }
+        .Chat { thread: thread(), most: 1, before: .None }, .Search("w"), .Settings, .Query { query, minutes: 15 }, .Health, .Connections
+    ]
+    for from in [
+        Source.Projects, .Repos, .Branches { folder: "/w" }, .Models(.T3), .Model { name: "m", provider: .None }, .Labels { folder: "/w" }, .Reviewers { pull: "p" }, .Panes, .DueIssues { overdue: false }
+        .LinearTeams, .LinearProjects { team: .None }, .LinearStates { team: "t" }, .LinearMilestones { project: "p" }, .GrafanaSources
+    ] { both.push(.Sources(from.clone())) }
+    let apps: Vec<Read> = [.AllPulls, .Sources(.Worktrees { board: board() }), .Sources(.Repo { folder: "/w" }), .Sources(.PullLabels { pull: "p" }), .SearchThreads("w"), .SearchIssues("w"), .IssueAt("w"), .Names { board: board() }, .Mission(mission()), .Theme { picks: false }, .Theme { picks: true }, .Drawn { path: "/p.html" }, .Sessions("w"), .Importable { from: .Panes, board: .Some(board()) }, .Sources(.Threads { project: .None }), .Sources(.Files { folder: "/w" }), .Sources(.Skills { folder: .None, runtime: .T3 })]
+    for (reads, server) in [(both, true), (apps, false)] {
+        for what in reads {
+            std.test.assert_eq(std.json.encode<Read>(what), (Call.Read(what.clone()).may_come_from(.Some(.App)), Call.Read(what.clone()).may_come_from(.Some(.Server))), (true, server))
+        }
+    }
+}
+
+test "an agent gets only what a tool does" {
+    let open: Vec<Command> = [
+        new_board(.Rex(.Some(rex(false, false)))), due_today(.Name("Garden")),
+        board_edit(.PrLabels(["a"])), board_edit(.Still { t3: .None, models: .None }), .Board(.Delete { board: board() }),
+        new_card(.Notes("n")), .Card(.Move { card: card(), column: column(), before: .None }),
+        .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Move { card: card(), column: column(), before: .None }])),
+        .Board(.CreateForProject { project: NewProject { name: "Beds" }, name: "Garden", columns: [], edits: [.Name("n")] }),
+        .Card(.SetParent { card: card(), parent: .None }), .Card(.SetAutoMove { card: card(), on: true }),
+        .Card(.ImportIssue { board: board(), issue: "GAR-1", column: .None }),
+        .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }),
+        .Agent(.Import { board: board(), thread: thread(), card: .None, column: .None, ticket: .None, hands_off: true }),
+        .Crew(.Start { board: board(), seat: .Minion, how: start() }), .Crew(.Seat { board: board(), seat: .Captain, thread: .None }),
+        .Mission(.Answer { mission: mission(), question: question(), answer: "a" }), .Mission(.Continue { mission: mission(), stage: .None }),
+        .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Continue { mission: mission(), stage: .None }])),
+        .Mission(.Cards { mission: mission(), add: [card()], remove: [] }), submit(), amend(), note(), .Inbox(.Discuss { board: board(), item: item(), on: true }),
+        .Inbox(.Answer { board: board(), item: item(), answer: "a", on_own: false }), .Inbox(.Dismiss { board: board(), item: item(), on_own: true }),
+        .Canvas(.Unlink { board: board(), canvas: canvas() }), .App(.Open { at: .Board(board()) }),
+    ]
+    for command in open { assert command.has_tool() }
+
+    let told: Command = .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [] })
+    let asks: Command = .Crew(.NotifyUser { board: .None, card: .None, mission: .None, title: "", text: "t", action: .None, kind: .Question })
+    assert told.has_tool() && asks.has_tool()
+
+    let refused: Vec<Command> = [
+        .Mission(.Together([.Edit { mission: mission(), edits: [.Notes("n")] }, .Approve { mission: mission(), plan_revision: .Some(1), skip_review: true }])),
+        .Mission(.Together([.Together([])])),
+        // What only the user does, after something an agent may.
+        .Card(.Together([.Move { card: card(), column: column(), before: .None }, .SetHandsOff { card: card(), on: false }])),
+        .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Delete { card: card() }])),
+        .Card(.Together([.Edit { card: card(), edits: [.Notes("n")] }, .Edit { card: card(), edits: [.PrLabels(.Some(["a"]))] }])),
+        .Card(.Together([.Together([])])),
+        .Board(.CreateForProject { project: NewProject { name: "Beds" }, name: "Garden", columns: [], edits: [.Rex(.Some(rex(true, false)))] }),
+        .Crew(.NotifyUser { board: .Some(board()), card: .None, mission: .None, title: "", text: "t", action: .None })
+        .Crew(.NotifyUser { board: .Some(board()), card: .None, mission: .None, title: "", text: "t", action: .None, kind: .Question, item: .Some(base.TextId<base.of.InboxItem> { text: "i-1" }) })
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [.Mission { mission: mission(), note: .AllMerged }] }),
+        .Card(.Add { board: board(), cards: [CardDraft { title: "t", column: .None, local_only: false, edits: [], id: .Some(card()) }] }),
+        card_edit(.Mission(.Some(mission()))), card_edit(.Mission(.None)), due_today(.Symbol("leaf")), .Board(.CreateReview(.Mine)),
+        .Board(.Complete { board: board(), done: true }),
+        .Board(.Place { board: board(), before: .None, section: .None }),
+        .Board(.SetColumns { board: board(), columns: [] }),
+        .Board(.EditColumn { board: board(), column: column(), edit: .Hidden(true) }),
+        .Board(.Together([.Edit { board: board(), edits: [.Name("n")] }])),
+        board_edit(.Review(true)), board_edit(.Review(false)), new_board(.Review(true)),
+        .Board(.MoveColumn { board: board(), column: column(), before: .None }),
+        .Board(.Review { board: board(), edit: .ShowsOwn(true) }),
+        .Board(.Sync { board: board() }), .Board(.LabelPulls { board: board() }), .Board(.Sweep { board: board(), picks: [SweepPick { path: "/w" }] }),
+        .Board(.AddSection { name: "s" }),
+        .Board(.RenameSection { section: section(), name: "s" }),
+        .Board(.MoveSection { section: section(), before: .None }),
+        .Board(.DeleteSection { section: section() }),
+        new_board(.Linear(.None)),
+        new_board(.Rex(.None)), new_board(.Still { t3: .None, models: .None }),
+        new_board(.Rex(.Some(rex(true, false)))),
+        new_board(.Rex(.Some(rex(false, true)))),
+        board_edit(.Symbol("leaf")),
+        board_edit(.T3(.None)),
+        board_edit(.Linear(.Some(LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "l-1" }, team_key: "GAR", team_name: "Garden" }))),
+        board_edit(.Rex(.Some(rex(false, false)))),
+        board_edit(.RexModels(.None)),
+        board_edit(.CreateTicketForSessions(true)),
+        .Card(.MoveToBoard { card: card(), board: board() }),
+        .Card(.Delete { card: card() }),
+        .Card(.CreateTicket { card: card() }),
+        .Card(.LinkIssue { card: card(), issue: "GAR-1", take_title: false, board: .None }),
+        .Card(.SetHandsOff { card: card(), on: false }),
+        .Card(.DismissTurn { card: card(), dismissed: true }),
+        .Card(.MarkRead { card: .None }),
+        new_card(.PrLabels(.None)),
+        card_edit(.PrLabels(.None)),
+        card_edit(.T3(.None)),
+        card_edit(.Rex(.None)),
+        card_edit(.TitleFollowsThread(true)),
+        .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() }),
+        .Agent(.Send { thread: thread(), text: "t", deliver: .Steer, pictures: ["/work/garden/plan.png"] }),
+        .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }),
+        .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Stop { thread: thread() }), .Agent(.Show { thread: thread() }), .Agent(.ResetLoop { card: card() }),
+        .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" }, options: [ModelOption { id: "effort", value: "high" }] }),
+        .Agent(.Settle { card: card(), settled: true, remove_worktree: true }), .Agent(.Settle { card: card(), settled: true, remove_worktree: true, keep_forks: true }), .Agent(.LookAgain { thread: thread() }),
+        .Crew(.Tell { board: board(), seat: .Captain, card: .None, text: "t", notes: [], about: [PullNews { pull: "u/7", what: .Merged }] }),
+        .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: true }),
+        .Crew(.Start { board: board(), seat: .MissionMate(mission()), how: start() }),
+        .Crew(.Seat { board: board(), seat: .Minion, thread: .None }),
+        .Crew(.Seat { board: board(), seat: .MissionMate(mission()), thread: .None }), .Crew(.Replace { board: board(), seat: .Captain }), .Crew(.Replace { board: board(), seat: .Captain, without_handoff: true }), .Crew(.SendAgain { board: board() }), .Crew(.AskForCanvas { board: board() }), .Crew(.SendInbox { board: board() }),
+        .Mission(.Plan { mission: mission(), autonomy: .RunToEnd }),
+        .Mission(.ShowLive { board: board(), mission: .None }),
+        .Mission(.Approve { mission: mission(), plan_revision: .Some(1), skip_review: false }),
+        .Mission(.SendBack { mission: mission(), plan_revision: .None, note: .None }),
+        .Mission(.ResolveAmendment { mission: mission(), seq: 1, approved: true }),
+        .Mission(.Rerun { mission: mission() }),
+        .Mission(.FinishAnyway { mission: mission() }),
+        .Mission(.Cancel { mission: mission(), delete_unstarted: false }),
+        .Mission(.SyncToLinear { mission: mission(), on: true }),
+        .Mission(.RequestReview { mission: mission() }),
+        .Mission(.RequestChecks { mission: mission(), by: .Mate }),
+        .Inbox(.Discuss { board: board(), item: item(), on: false }),
+        .Canvas(.Favorite { board: board(), canvas: canvas(), on: true }),
+        act(.Comment { text: "t" }),
+        act(.Review { head: "h", verdict: .Approve, text: "", comments: [] }),
+        act(.Reply { thread: "t", text: "t" }),
+        act(.Resolve { thread: "t", resolved: true }),
+        act(.Reviewers { add: ["a"], remove: [] }),
+        act(.Labels { add: ["a"], remove: [] }),
+        act(.RerunFailed { check: "c" }),
+        act(.Merge { head: "h", method: .Squash, as_admin: false }),
+        act(.Run { action: "a" }),
+        .App(.Set { key: "app.dockBadge", value: "false" }),
+        .App(.Set { key: "links.pullRequestTemplate", value: "\"review://open/{number}\"" }),
+        .App(.Set { key: "links.pullRequests", value: "\"custom\"" }),
+        .App(.SetSecret { name: "n", value: .None }),
+        .App(.SetSecret { name: LINEAR_KEY.clone(), value: .Some("made-up") }),
+        .App(.SignIn),
+        .App(.EndSignIn),
+        .App(.Recheck {}),
+        .App(.SaveAgain),
+        .App(.T3 { opens: true }),
+        .App(.ConnectT3),
+        .App(.ConfirmGrafana { address: "https://grafana.example" }),
+        .App(.AddRepo { folder: "/w/atlas" }),
+        .App(.FindSetting { words: "dark" }),
+        .App(.FetchIcon { url: "https://example.com/a.png" }),
+        .App(.Look { at: .None }),
+        .App(.Reread { board: .None }),
+        .App(.Tools { cli: .Claude, on: true }),
+        .App(.RexHook { cli: .Codex, on: true }),
+        .App(.Clove { folder: "/work/garden", on: true }),
+        .App(.Dictate { what: .Start }),
+        .App(.Tools { cli: .Claude, on: true, of: .Hex }),
+    ]
+    for i in 0..refused.len() {
+        if refused[i].has_tool() { let _ = dbg(i) }
+        assert !refused[i].has_tool()
+    }
+}
+
+test "a quick task without edits or an id is written as it always was, and an old one has none" {
+    let plain: Command = .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() })
+    let text: str = std.json.encode<Command>(plain)
+    assert !text.contains("edits") && !text.contains("\"card\"") && std.json.decode<Command>(text)? == plain
+    let own: Command = .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start(), edits: [.PrLabels(.Some(["bug"]))], card: .Some(card()) })
+    assert !own.has_tool() && std.json.decode<Command>(std.json.encode<Command>(own))? == own
+}
+
+test "a draft has no room for the user's word, or for what only the rules know" {
+    let at: str = "\"2026-03-01T09:00:00Z\""
+    let sly: Vec<(Command, str, str)> = [
+        (submit(), "\"title\":", "\"continued_at\":$at,\"continuedAt\":$at,\"continued_by\":\"user\",\"continuedBy\":\"user\",\"proof\":\"Saw it\",\"title\":")
+        (amend(), "\"summary\":", "\"status\":\"approved\",\"approved_at\":$at,\"approvedAt\":$at,\"seq\":7,\"summary\":")
+    ]
+    for (command, before, more) in sly {
+        let plain: str = std.json.encode<Command>(command)
+        let text: str = plain.replace(before, more)
+        assert text != plain && std.json.decode<Command>(plain)? == command
+        // The words are lost on the way in: what the rules get is the plain draft.
+        assert std.json.decode<Command>(text)? == command
+    }
+}
+
+test "whoever adds an inbox item can't say what became of it" {
+    let sent: str = std.json.encode<Command>(note())
+    for key in ["resolved_at", "reviewed_at", "notified_at", "discussed_at", "user_spoke_at", "resolution", "resolved_by", "resolved_on_own", "resolvedAt"] {
+        let forged: str = sent.replace("\"summary\":", "\"$key\":\"2026-03-14T12:00:00Z\",\"summary\":")
+        assert forged != sent && std.json.decode<Command>(forged)? == note()
+    }
+}
+
+test "whoever publishes a canvas can't say which version it is, or when" {
+    let publish: Command = .Canvas(.Publish { board: board(), canvas: CanvasDraft { id: .Some(canvas()), title: .Some("Plan") }, html: "<p>" })
+    let sent: str = std.json.encode<Command>(publish)
+    for extra in ["\"version\":7", "\"updated_at\":\"2026-03-14T12:00:00Z\"", "\"updatedAt\":\"2026-03-14T12:00:00Z\""] {
+        let forged: str = sent.replace("\"title\":", "$extra,\"title\":")
+        assert forged != sent && std.json.decode<Command>(forged)? == publish
+    }
+}
+
+test "what is done outside before the answer takes long, and nothing else" {
+    let (web, mac): (BoardEdit, BoardEdit) = (.IconFrom { path: "https://example.com/a.png" }, .IconFrom { path: "/work/a.png" })
+    let long: Vec<Command> = [
+        .Agent(.Start { card: card(), how: start() }), .Agent(.QuickTask { board: board(), column: .None, ticket: .None, hands_off: false, how: start() })
+        .Crew(.Start { board: board(), seat: .Captain, how: start() }), .Crew(.Replace { board: board(), seat: .Captain })
+        .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.Recheck {}), .App(.FetchIcon { url: "https://example.com/a.png" }), .App(.SetSecret { name: "n", value: .None })
+        .Agent(.Unsend { thread: thread(), message: "m" }), .Agent(.Push { thread: thread(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread() })
+        .Agent(.Show { thread: thread() }), .Agent(.LookAgain { thread: thread() }), .Agent(.SetModel { thread: thread(), model: T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread(), title: .None }), .Agent(.Settle { card: card(), settled: true, remove_worktree: false }), .Agent(.Detach { card: card() })
+        .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true }), .App(.Dictate { what: .Stop })
+        .App(.T3 { opens: false }), .App(.ConnectT3), .App(.ConfirmGrafana { address: "a" }), .App(.AddRepo { folder: "/w" })
+        .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
+        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] }), act(.Comment { text: "t" }), act(.Resolve { thread: "t", resolved: true }), act(.Labels { add: ["a"], remove: [] })
+        act(.Merge { head: "h", method: .Squash, as_admin: false }), act(.Run { action: "a" })
+        act(.Review { head: "h", verdict: .Approve, text: "", comments: [] }), act(.Reply { thread: "t", text: "t" }), act(.Reviewers { add: ["a"], remove: [] }), act(.RerunFailed { check: "c" })
+    ]
+    for one in long { assert one.takes_long() }
+    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), .Pull(.Watch { board: board(), pull: "p", thread: .None, why: .None }), .Pull(.Unwatch { board: board(), pull: "p", thread: .None }), .App(.Look { at: .None }), .Agent(.ResetLoop { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
+}
+
+test "a debug text is for the app alone, and what says of a worktree that its forks stay is no in an older message" {
+    assert Call.Read(.Debug(board())).may_come_from(.Some(.App)) && !Call.Read(.Debug(board())).may_come_from(.Some(.Server)) && !Call.Read(.Debug(board())).may_come_from(.None)
+    let old: str = std.json.encode<Command>(.Agent(.Settle { card: card(), settled: true, remove_worktree: true, keep_forks: true })).replace(",\"keep_forks\":true", "")
+    assert !old.contains("keep_forks") && std.json.decode<Command>(old)? == .Agent(.Settle { card: card(), settled: true, remove_worktree: true })
+}

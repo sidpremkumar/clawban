@@ -1,0 +1,87 @@
+/// Whose turn it is: what an agent, a card and an inbox item ask of the user, and what a coordinator has first.
+///
+/// Nothing here takes the time, as a page has to say the same whenever it is made. Where the clock decides, it is a moment.
+namespace rules
+
+/// How long a coordinator has a card, and how often it is reminded of it, before the card is the user's.
+const HELD_FOR: base.Span = base.Span { ms: 259_200_000 }
+const NUDGES: u32 = 3
+
+priv fn is_paused(agent: data.Agent) -> bool { if agent.loop_guard is .Some(guard) { guard.value.paused_at.is_some() } else { false } }
+
+/// What a card waits with.
+@derive(Copy) struct Turn {
+    needs: Option<data.Needs> = .None
+    /// Up to when a coordinator has it, and not the user.
+    held_until: Option<base.Moment> = .None
+    since: Option<base.Moment> = .None
+}
+
+/// Whether an agent can wait for somebody at all, wherever its card is and whoever has it.
+priv fn may_wait(agent: data.Agent) -> bool { agent.status == .Failed || is_paused(agent) || agent.needs_input() || agent.gave_back() }
+
+/// In a column where work is over nothing waits but an open question of the agent.
+priv fn turn_of(boards: data.Workspace, board: data.Board, card: data.Card) -> Turn {
+    let turn: Turn = Turn {}
+    let Some(kept) = card.agent else { return turn }
+    let agent: view data.Agent = kept.value
+    if !may_wait(agent) { return turn }
+    let is_open: bool = !is_closed(board, card.column_id)
+    let finished: Option<base.Moment> = if agent.last_finished_at.is_some() { agent.last_finished_at } else { agent.updated_at }
+    if is_open && ((agent.status == .Failed && !(agent.settled ?? false)) || is_paused(agent)) { turn.needs = .Some(.Failed) }
+    else if agent.needs_input() {
+        turn.needs = .Some(.Answer)
+        turn.since = agent.updated_at
+        return turn
+    } else if is_open && agent.gave_back() {
+        turn.needs = .Some(.Look)
+        turn.held_until = held_until(boards, board, card, agent, finished)
+    } else { return turn }
+    turn.since = if ask_about(board, card.id) is .Some(item) { .Some(item.created_at) } else { finished }
+    turn
+}
+
+/// `.None` when no coordinator hears of the card, when it asked the user already, or was reminded in vain.
+priv fn held_until(boards: data.Workspace, board: data.Board, card: data.Card, agent: data.Agent, finished: Option<base.Moment>) -> Option<base.Moment> {
+    if is_paused(agent) || heard_by(boards, board, card, agent).is_none() { return .None }
+    for item in board.inbox { if asks_user(board, item.value) && card_of(item.value) == .Some(card.id) { return .None } }
+    let Some(since) = finished else { return .None }
+    if agent.nudge is .Some(nudge) { if nudge.value.since == since && nudge.value.count >= NUDGES { return .None } }
+    .Some(since.plus(HELD_FOR))
+}
+
+/// Who hears of the card: the mate of its open mission, else the board's minion, else its captain. Nobody hears of a thread that is
+/// the crew's own.
+priv fn heard_by(boards: data.Workspace, board: data.Board, card: data.Card, agent: data.Agent) -> Option<data.Seat> {
+    if (card.hands_off ?? false) || !(board.notify_captain ?? true) || board.completed_at.is_some() || is_crew(boards, board, agent.thread_id) { return .None }
+    if card.mission_id is .Some(id) && mission_of(boards, board.id, id) is .Some(mission) && mission.phase.is_open() && mission.has_mate() {
+        return .Some(.MissionMate(id))
+    }
+    if board.minion.is_some() { .Some(.Minion) } else if board.captain.is_some() { .Some(.Captain) } else { .None }
+}
+
+/// A coordinator's thread of that board, or of one of its open missions.
+priv fn is_crew(boards: data.Workspace, board: data.Board, thread: base.TextId<base.of.Thread>) -> bool {
+    boards.seats_on(board.id).any({ sits => data.same_thread(sits.1.thread_id, thread) })
+}
+
+/// Open, and not only for information.
+priv fn is_ask(item: data.InboxItem) -> bool { item.resolved_at.is_none() && item.kind != .Fyi }
+
+/// Whether it asks the user now. With a captain and a minion, the captain sees it first; and what it talks through isn't open.
+priv fn asks_user(board: data.Board, item: data.InboxItem) -> bool {
+    is_ask(item) && item.discussed_at.is_none() && !in_review(board, item)
+}
+
+/// Whether it waits for the captain, also when it is only for information.
+priv fn in_review(board: data.Board, item: data.InboxItem) -> bool {
+    if board.captain.is_none() || board.minion.is_none() || item.resolved_at.is_some() || item.discussed_at.is_some() { return false }
+    item.reviewed_at.is_none() && item.notified_at.is_none()
+}
+
+/// The latest open question about the card.
+priv fn ask_about(board: data.Board, card: base.Id<base.of.Card>) -> Option<data.InboxItem> {
+    let latest: Option<data.InboxItem> = .None
+    for item in board.inbox { if is_ask(item.value) && card_of(item.value) == .Some(card) { latest = .Some(item.value.clone()) } }
+    latest
+}

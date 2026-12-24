@@ -1,0 +1,675 @@
+/// What may be asked of the engine. Every change to the boards is one of these, whoever wants it: a screen, an agent over
+/// MCP, or the engine's own watchers. One enum for each area, so that each area's card has its own `match`.
+namespace data
+
+/// Something a link, a notification or an answer points at.
+@derive(std.Json, Eq)
+pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inbox(base.Id<base.of.Board>), Mission(base.Id<base.of.Mission>), Canvas(base.TextId<base.of.Canvas>), Thread(base.TextId<base.of.Thread>) }
+
+/// Who asks. It is only a claim: `Call.may_come_from` says whose word counts. What each may do is `tables.Tool.who`.
+@derive(std.Json, Copy, Eq) pub enum Caller {
+    /// The user in the app.
+    User
+    /// An agent of the user's that no board knows, over MCP.
+    Agent
+    Captain { board: base.Id<base.of.Board> }
+    MissionMate { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    Minion { board: base.Id<base.of.Board> }
+    CardAgent { board: base.Id<base.of.Board>, card: base.Id<base.of.Card> }
+    /// One of the engine's own watchers.
+    Clawban
+}
+
+@derive(std.Json, Eq) pub enum Command {
+    Board(BoardCommand)
+    Card(CardCommand)
+    Agent(AgentCommand)
+    Crew(CrewCommand)
+    Mission(MissionCommand)
+    Inbox(InboxCommand)
+    Canvas(CanvasCommand)
+    Pull(PullCommand)
+    App(AppCommand)
+    /// Only from the engine's own watchers.
+    Noticed(Noticed)
+}
+/// Whether it is answered only once something outside is done, or surely isn't, which can take minutes: so whoever asked hears why it failed. The
+/// engine keeps no word of how that went, so one that ended meanwhile can't say, and nobody asks a second time. By name, so that a new one is
+/// decided on. `heard_in` in `engine/late_tests.blood` says of each of the others where its failing is told.
+pub fn Command.takes_long(command: Command) -> bool {
+    match command {
+        .Agent(what) => match what {
+            .Start { .. } | .QuickTask { .. } | .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .LookAgain { .. } => true
+            .ResetLoop { .. } | .Import { .. } => false
+        }
+        .Crew(what) => match what {
+            .Start { .. } | .Replace { .. } | .Review { .. } => true
+            .Reviewing { .. } | .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .AskForCanvas { .. } | .Post { .. } | .NotifyUser { .. } => false
+        }
+        .Canvas(what) => match what {
+            .Draw { .. } => true
+            .Publish { .. } | .Favorite { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } => false
+        }
+        // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
+        .App(what) => match what {
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .T3 { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } | .Dictate { .. } => true
+            .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
+        }
+        // A project in Linear, an icon from the web, or worktrees.
+        .Board(what) => what is .Sweep { .. } || what.asks_first()
+        // The user's words stay in their box until GitHub has them.
+        .Pull(what) => match what { .Act { .. } => true, .Watch { .. } | .Unwatch { .. } => false }
+        // The sync makes a ticket later, and the card shows it.
+        .Card(_) | .Mission(_) | .Inbox(_) | .Noticed(_) => false
+    }
+}
+
+@derive(std.Json, Eq) pub enum BoardCommand {
+    Create { name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
+    /// Makes a project in Linear and then its board, linked to it: `edits` have the link to the team. Neither is made in a dry run.
+    CreateForProject { project: NewProject, name: str, columns: Vec<ColumnDraft>, edits: Vec<BoardEdit> }
+    CreateReview(ReviewPreset)
+    /// Makes the board of a day, or fills it up again. Without `day` (`2026-03-14`) it is today; without `include_overdue` it
+    /// is as on the board that is there, else as in the settings. `issues` are those the user chose, by their identifier;
+    /// none means all. `edits` are for a new board only, over what it takes from the settings and the last such board.
+    DueToday { day: Option<str>, include_overdue: Option<bool>, issues: Vec<str>, start_captain: bool, edits: Vec<BoardEdit> }
+    Edit { board: base.Id<base.of.Board>, edits: Vec<BoardEdit> }
+    Complete { board: base.Id<base.of.Board>, done: bool }
+    Delete { board: base.Id<base.of.Board> }
+    /// Before that board, or last; in that section, or in none.
+    Place { board: base.Id<base.of.Board>, before: Option<base.Id<base.of.Board>>, section: Option<base.Id<base.of.Section>> }
+    SetColumns { board: base.Id<base.of.Board>, columns: Vec<ColumnDraft> }
+    /// Save in a board's settings: all of them, in this order, or none. Only of one board, at most one `Edit` and one `SetColumns`, and
+    /// else `EditColumn` and `MoveColumn`. The user's alone.
+    Together(Vec<BoardCommand>)
+    EditColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, edit: ColumnEdit }
+    MoveColumn { board: base.Id<base.of.Board>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Column>> }
+    Review { board: base.Id<base.of.Board>, edit: ReviewEdit }
+    /// Reads Linear now instead of at the next turn, or puts the board's labels on all its open pull requests, also on those that had them.
+    Sync { board: base.Id<base.of.Board> }, LabelPulls { board: base.Id<base.of.Board> }
+    /// Takes these worktrees of the board's repository away, one after the other, each only when nothing would be lost. The user's alone,
+    /// who ticked each. The answer has `swept`.
+    Sweep { board: base.Id<base.of.Board>, picks: Vec<SweepPick> }
+    AddSection { name: str }, RenameSection { section: base.Id<base.of.Section>, name: str }
+    MoveSection { section: base.Id<base.of.Section>, before: Option<base.Id<base.of.Section>> }, DeleteSection { section: base.Id<base.of.Section> }
+}
+
+/// `ignored` and the paths of `made_again` are what the row had there when the user said yes to it. With any other in the worktree it stays.
+@derive(std.Json, Eq) pub struct SweepPick { pub path: str, pub ignored: Vec<str> = [], pub made_again: Vec<str> = [] }
+
+@derive(std.Json, Eq) pub struct NewProject { pub name: str, pub text: Option<str> = .None }
+
+/// Whether something has to come from outside before the boards change. The rules look at it first, and give it back unchanged in
+/// `Outcome.next`.
+pub fn BoardCommand.asks_first(what: BoardCommand) -> bool {
+    match what {
+        .CreateForProject { .. } => true
+        .Create { edits, .. } | .Edit { edits, .. } => icon_from(edits) is .Some(path) && is_web(path)
+        .Together(parts) => parts.any({ part => part.asks_first() })
+        _ => false
+    }
+}
+
+/// Where the board's icon comes from, when these say so. The last one counts, and the others are as if they weren't there.
+pub fn icon_from(edits: Vec<BoardEdit>) -> Option<str> {
+    let last: Option<str> = .None
+    for edit in edits { if edit is .IconFrom { path } { last = .Some(path.clone()) } }
+    last
+}
+
+/// Whether an icon comes from the web, and not from this Mac.
+pub fn is_web(path: str) -> bool { path.starts_with("https://") }
+
+/// What is `.None` stays as it is in a column that is there, and else is no colour and on show.
+@derive(std.Json, Eq) pub struct ColumnDraft { pub id: Option<base.Id<base.of.Column>>, pub name: str, pub role: ColumnRole, pub color: Option<str> = .None, pub hidden: Option<bool> = .None }
+
+/// `.None` takes away what is there, also in the other enums called `…Edit`.
+@derive(std.Json, Eq) pub enum BoardEdit {
+    Name(str), Symbol(str), Icon(Option<BoardIcon>)
+    /// A picture's whole path, or its `https` address.
+    IconFrom { path: str }
+    Linear(Option<LinearLink>), T3(Option<T3Workspace>)
+    Rex(Option<RexWorkspace>), Models(Option<ByRole<T3Model>>), RexModels(Option<ByRole<RexChoice>>), CaptainInstructions(Option<str>)
+    NotifyCaptain(bool), AutoSettleOnDone(bool), CreateTicketForSessions(bool), PrLabels(Vec<str>)
+    /// Whether it is a review board, the user's alone. `false` also takes away its queries, its buddies and which chats it has, so whoever
+    /// sends it asks the user before.
+    Review(bool)
+    /// Changes nothing. The whole edit is refused when these aren't the board's any more: whoever read them would write over the user's.
+    Still { t3: Option<T3Workspace>, models: Option<ByRole<T3Model>> }
+}
+
+@derive(std.Json, Eq) pub enum ColumnEdit { Name(str), Color(Option<str>), Hidden(bool), Collapsed(bool) }
+
+@derive(std.Json, Eq) pub enum ReviewEdit {
+    Queries(Vec<str>), Pinned(Vec<ReviewPr>), Hidden(Vec<ReviewPr>), HiddenRepos(Vec<str>), CollapsedRepos(Vec<str>)
+    RepoOrder(Vec<str>), Selected(Option<ReviewPr>), ShowsOwn(bool), ShowsKanban(bool), ChatHidden(bool)
+    Actions(Option<Vec<ReviewAction>>)
+    /// Whose chat is on show, `.None` for the pull request's own. It also unfolds the chat.
+    ActiveBuddy(Option<base.Id<base.of.Buddy>>)
+    /// These two only forget it here: the thread stays in T3 Code. A retired buddy is only out of the lists.
+    DropChat { pull: str }, RemoveBuddy(base.Id<base.of.Buddy>)
+    Retire { buddy: base.Id<base.of.Buddy>, on: bool }, BroughtIn { buddy: base.Id<base.of.Buddy>, pull: str }
+    Viewed { pull: str, files: Vec<str> }, Seen { pulls: Vec<str> }
+}
+
+@derive(std.Json, Eq) pub enum CardCommand {
+    Add { board: base.Id<base.of.Board>, cards: Vec<CardDraft> }
+    Edit { card: base.Id<base.of.Card>, edits: Vec<CardEdit> }
+    /// Before that card, or last.
+    Move { card: base.Id<base.of.Card>, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Card>> }
+    MoveToBoard { card: base.Id<base.of.Card>, board: base.Id<base.of.Board> }
+    Delete { card: base.Id<base.of.Card> }
+    /// Makes its issue in Linear.
+    CreateTicket { card: base.Id<base.of.Card> }
+    /// Ties a card to an issue, and with `board` moves it to that Linear board in the same step: a sync in between would make
+    /// a second issue.
+    LinkIssue { card: base.Id<base.of.Card>, issue: str, take_title: bool, board: Option<base.Id<base.of.Board>> }
+    ImportIssue { board: base.Id<base.of.Board>, issue: str, column: Option<base.Id<base.of.Column>> }
+    /// Puts an issue in Linear into the state that is named like the column, else the first for its role. Only a rule asks for
+    /// it, in `Outcome.next`, when a card moved that refers to an issue but doesn't sync with it. Nothing is sent when the
+    /// issue is in that state already.
+    MoveIssue { issue: base.TextId<base.of.LinearIssue>, role: ColumnRole, column: str }
+    /// Sends to Linear what a sync planned. Only `SyncRules` asks for it, in `Outcome.next`, and it is told how that went with
+    /// `Noticed.IssuePushed`.
+    PushIssue(IssuePush)
+    SetParent { card: base.Id<base.of.Card>, parent: Option<str> }
+    SetAutoMove { card: base.Id<base.of.Card>, on: bool }
+    /// Clawban and its coordinators leave the card alone.
+    SetHandsOff { card: base.Id<base.of.Card>, on: bool }
+    DismissTurn { card: base.Id<base.of.Card>, dismissed: bool }
+    /// `.None` for all cards.
+    MarkRead { card: Option<base.Id<base.of.Card>> }
+    /// One tool call that does several things to one card: all of them, in this order, or none. None of them is a `Together`.
+    Together(Vec<CardCommand>)
+}
+
+@derive(std.Json, Eq)
+pub struct CardDraft {
+    pub title: str, pub column: Option<base.Id<base.of.Column>>, pub local_only: bool, pub edits: Vec<CardEdit>
+    /// Only from a rule that has to know the card before it is made, such as an approved plan's stages.
+    pub id: Option<base.Id<base.of.Card>> = .None
+}
+
+@derive(std.Json, Eq) pub enum CardEdit {
+    Title(str), Notes(str), Priority(u8), Due(Option<base.Moment>), Labels(Vec<str>), PrLabels(Option<Vec<str>>)
+    T3(Option<T3Workspace>), Rex(Option<RexWorkspace>), Mission(Option<base.Id<base.of.Mission>>), TitleFollowsThread(bool)
+}
+
+/// Something set on a model, such as `effort` to `high`, in the words of the agent's app. A switch is `true` or `false`.
+@derive(std.Json, Eq) pub struct ModelOption { pub id: str, pub value: str }
+
+/// Where a new agent works. What is `.None` comes from the card, else its board, else the settings.
+@derive(std.Json, Eq) pub struct Start {
+    pub prompt: Option<str> = .None, pub runtime: Option<Runtime> = .None, pub model: Option<T3Model> = .None, pub rex: Option<RexChoice> = .None
+    pub base_branch: Option<str> = .None, pub branch: Option<str> = .None, pub worktree: Option<bool> = .None
+    /// In the place of an agent that is still at work, which only the user may say, or of who has the seat. Without it nobody is replaced.
+    pub replace: bool = false
+    /// The agent hears the card's issue as it is in Linear now, with its latest comments, in place of the card's own words.
+    pub from_ticket: bool = false
+    /// What isn't here stays at the model's own default. Only T3 Code takes any.
+    pub options: Vec<ModelOption> = []
+}
+
+/// How a message reaches an agent at work: after its turn, into it, or instead of it.
+@derive(std.Json, Copy, Eq) pub enum Deliver { AfterTurn, Steer, Interrupt }
+
+@derive(std.Json, Eq) pub enum AgentCommand {
+    Start { card: base.Id<base.of.Card>, how: Start }
+    /// A card with an agent at once. `edits` are set on it before that: a `T3` or a `Rex` as its place, else it is its board's, and its
+    /// `PrLabels`. The rules take no others. `card` is a new id for it, so that asking twice makes one card; only the app may give it.
+    /// `pictures` as in `Send`: the agent's first words end with their paths.
+    QuickTask { board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: Start, @std.Json(omit_empty: true) edits: Vec<CardEdit> = [], @std.Json(omit_empty: true) card: Option<base.Id<base.of.Card>> = .None, @std.Json(omit_empty: true) pictures: Vec<str> = [] }
+    /// With `reset_loop` it also goes to the agent of a card whose loop is paused, and lets it go on. The engine reports
+    /// that once the message got through. `pictures` are names of the copies of what the user pasted or attached; only the app may send any.
+    Send { thread: base.TextId<base.of.Thread>, text: str, deliver: Deliver, reset_loop: bool = false, pictures: Vec<str> = [] }
+    /// The user's button on the card: what failed counts no more. Nothing is sent.
+    ResetLoop { card: base.Id<base.of.Card> }
+    /// Takes back a message that still waits.
+    Unsend { thread: base.TextId<base.of.Thread>, message: str }
+    /// Has one that waits go into the running turn, or in its place.
+    Push { thread: base.TextId<base.of.Thread>, message: str, deliver: Deliver }
+    /// `each` is for a request that asks several questions: the user's own words for every one of them, "" where there are none.
+    Answer { thread: base.TextId<base.of.Thread>, request: str, picked: Vec<str>, text: Option<str>, @std.Json(omit_empty: true) each: Vec<str> = [] }
+    Stop { thread: base.TextId<base.of.Thread> }
+    /// Brings the agent up in its own app. Only the user may.
+    Show { thread: base.TextId<base.of.Thread> }
+    SetModel { thread: base.TextId<base.of.Thread>, model: T3Model, options: Vec<ModelOption> = [] }
+    /// The title of a thread in T3 Code. With `.None` T3 makes one up.
+    Rename { thread: base.TextId<base.of.Thread>, title: Option<str> }
+    /// The user's button: how the agent is doing now is asked at once, and not at the next look.
+    LookAgain { thread: base.TextId<base.of.Thread> }
+    /// With `keep_forks` the worktree goes though other clones were made from it. They stay.
+    Settle { card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, keep_forks: bool = false }
+    Detach { card: base.Id<base.of.Card> }
+    /// Puts a thread or a Rex pane on a card: on this one, else on a new one. With `hands_off` Clawban and its coordinators
+    /// leave the card alone from the start; an agent can say so only here, and a Rex pane's card always is.
+    Import {
+        board: base.Id<base.of.Board>, thread: base.TextId<base.of.Thread>, card: Option<base.Id<base.of.Card>>
+        column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool
+        /// What the new card is called, else like the thread. `cli` is what runs in a Rex pane, when Rex can't tell.
+        title: Option<str> = .None, cli: Option<RexCli> = .None
+    }
+}
+
+@derive(std.Json, Copy, Eq) pub enum Seat { Captain, Minion, MissionMate(base.Id<base.of.Mission>) }
+pub fn Seat.name(seat: Seat) -> str { match seat { .Captain => "captain", .Minion => "minion", .MissionMate(_) => "mission mate" } }
+
+/// What a mission's coordinator or the minion has to hear once. It is owed, and asked for again at every look, until it was
+/// told. So the engine sends a mission's note only while the same one isn't on its way, also after a restart.
+@derive(std.Json, Copy, Eq) pub enum MissionNote {
+    /// The stage's pull request waits for the user, and the build with it.
+    Checkpoint(base.Id<base.of.Stage>)
+    Merged(base.Id<base.of.Stage>)
+    AllMerged
+    /// To vet the plan with that revision.
+    ReviewAsked(u32)
+    /// To run the closing checks.
+    ChecksAsked(RunBy)
+}
+
+/// Something that somebody has to hear, as a `Tell` carries it: what counts as told once the message got through, and not before.
+@derive(std.Json, Eq) pub enum Owed {
+    /// The seat alone doesn't say which mission it is: many may talk to one captain.
+    Mission { mission: base.Id<base.of.Mission>, note: MissionNote }
+    Inbox { items: Vec<base.TextId<base.of.InboxItem>>, mark: InboxMark }
+    /// A pull request the coordinator watches, as the message says it stands.
+    Pull { url: str, seen: PrSeen }
+}
+
+/// What a message says of a card's pull request, by its address.
+@derive(std.Json, Eq) pub struct PullNews { pub pull: str, pub what: PullStep }
+@derive(std.Json, Copy, Eq) pub enum PullStep { Opened, Merged, Ready, ChecksFail, Changed(PullChange) }
+
+/// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
+/// user has the chat open and can be asked now. `UserSpoke`: the user wrote to the mate of the mission that it is about.
+@derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented, UserSpoke }
+
+/// The version of what coordinators are told when they start. It goes up when that says something else. A thread that knows an
+/// earlier one, or none, is sent the whole once.
+pub const INSTRUCTIONS: u32 = 28
+
+@derive(std.Json, Eq) pub enum CrewCommand {
+    Start { board: base.Id<base.of.Board>, seat: Seat, how: Start }
+    /// Gives the seat to a thread that is there, or empties it.
+    Seat { board: base.Id<base.of.Board>, seat: Seat, thread: Option<base.TextId<base.of.Thread>> }
+    /// A new thread takes over with the old one's handoff, or `without_handoff` when the old one can't write any, as its thread is gone.
+    Replace { board: base.Id<base.of.Board>, seat: Seat, without_handoff: bool = false }
+    /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
+    /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
+    /// `Noticed.Heard` for the others. `about` is for the engine's log of [[PullNews]] alone, and only the engine's own watchers set it.
+    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<Owed>, about: Vec<PullNews> = [] }
+    /// Starts a chat about the pull requests of a review board in T3 Code, or a lost one again. The user's alone. `text` is all it is told.
+    Review { board: base.Id<base.of.Board>, with: ReviewChat, text: str }
+    /// That chat is there. Only the engine says it. `was` is the thread it had when that began: when it has another by now, it is refused.
+    Reviewing { board: base.Id<base.of.Board>, with: ReviewChat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator }
+    /// Settles the thread of whoever sits there, or takes it back out. Only `Outcome.next` has it, when a board is completed or reopened.
+    Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
+    /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
+    SendAgain { board: base.Id<base.of.Board> }
+    /// What the user says of something from before the first start. The engine does it itself, too.
+    FromBefore(BeforeAct)
+    /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
+    SendInbox { board: base.Id<base.of.Board> }
+    /// Asks the captain to draw the board's canvas, or to bring the one that is there up to date. The words are the rules' own.
+    AskForCanvas { board: base.Id<base.of.Board> }
+    /// Leaves a line on the board where the crew writes to each other.
+    Post { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>>, to: Option<str>, text: str }
+    /// Without a board, a card or a mission a click on it opens nothing. The rules make the title when it is blank.
+    NotifyUser {
+        board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, title: str, text: str, action: Option<str>
+        kind: Telling = .Notice
+        /// The Inbox item it is about, whose notification goes once somebody settled it. The rules say it.
+        item: Option<base.TextId<base.of.InboxItem>> = .None
+    }
+}
+
+/// Whose chat beside a pull request: its own, or a buddy's that goes along from one to the next. `title` is the pull request's.
+@derive(std.Json, Eq) pub enum ReviewChat { Pull { pull: str, title: str }, NewBuddy { emoji: str, name: str }, Buddy(base.Id<base.of.Buddy>) }
+
+/// What names it on its board, also in the maps of `ReviewConfig`. `.None` for the address of anything but a pull request.
+pub fn ReviewChat.key(c: ReviewChat) -> Option<str> {
+    match c { .Pull { pull, .. } => pull_name(pull), .NewBuddy { name, .. } => .Some("new $name"), .Buddy(id) => .Some(id.text()) }
+}
+
+/// Who has that chat now.
+pub fn ReviewConfig.chat(config: ReviewConfig, with: ReviewChat) -> Option<Coordinator> {
+    match with {
+        .Pull { .. } => { let one = config.threads.lookup(with.key()?)?; .Some(one.value) }
+        .NewBuddy { .. } => .None
+        .Buddy(id) => { let one = config.buddies.find({ b => b.value.id == id })?; .Some(one.value.thread.value) }
+    }
+}
+
+/// `Question` and `ReplyToAgent`, the user's word before an agent is answered, open the chat, else the card. `Update` and `Notice`,
+/// which is Clawban's own, open the card, else the chat. Only `Update` is silent.
+@derive(std.Json, Copy, Eq) pub enum Telling { Notice, Question, ReplyToAgent, Update }
+
+/// What whoever adds an item says of it. The rest of `InboxItem` is what happened to it since, and only the rules write that.
+@derive(std.Json, Eq) pub struct InboxDraft {
+    pub card: Option<base.Id<base.of.Card>> = .None, pub detail: str, pub html: Option<str> = .None, pub id: base.TextId<base.of.InboxItem>
+    pub kind: InboxKind, pub options: Vec<InboxOption> = [], pub pick: Option<u32> = .None, pub summary: str
+}
+
+@derive(std.Json, Eq) pub enum InboxCommand {
+    Add { board: base.Id<base.of.Board>, item: InboxDraft }
+    /// `on_own` is what an agent says of itself: that it decided, and doesn't pass on what the user told it. From the user it
+    /// means nothing. Who sent it is `Ask.by` alone.
+    Answer { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, answer: str, on_own: bool }
+    Dismiss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on_own: bool }
+    Withdraw { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, why: str }
+    /// The user talks it over with the captain first.
+    Discuss { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem>, on: bool }
+}
+
+/// What whoever publishes a canvas says of it. Its version and its date are the rules' to write.
+@derive(std.Json, Eq) pub struct CanvasDraft {
+    /// The one that gets a new version, or what a new one is called. `.None` makes up an id.
+    pub id: Option<base.TextId<base.of.Canvas>> = .None
+    /// `.None` or blank keeps the old one, and so does `.None` of the next two. A blank summary takes the old one away.
+    pub title: Option<str> = .None, pub summary: Option<str> = .None, pub favorite: Option<bool> = .None
+    /// One that has a mission keeps it.
+    pub mission: Option<base.Id<base.of.Mission>> = .None
+    /// These take the place of the old ones.
+    pub queries: Map<str, CanvasQuery> = Map.new()
+}
+
+@derive(std.Json, Eq) pub enum CanvasCommand {
+    /// A canvas with an id that is there gets a new version.
+    Publish { board: base.Id<base.of.Board>, canvas: CanvasDraft, html: str }
+    Favorite { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, on: bool }
+    /// An agent takes away a favorite only `with_favorite`, which is for when the user asked for it.
+    Delete { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, with_favorite: bool = false }
+    ForMission { mission: base.Id<base.of.Mission>, canvas: Option<base.TextId<base.of.Canvas>> }
+    Link { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, title: Option<str> }
+    Unlink { board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas> }
+    /// Draws it into a file, and onto a pull request when one is named. `path` is whole and ends in `.png`; without one Clawban picks a
+    /// place among its own files. `caption`, `alt` and `in_text`, which puts it into the description and not in a comment, are for `pull`.
+    Draw {
+        board: base.Id<base.of.Board>, canvas: base.TextId<base.of.Canvas>, path: Option<str>, width: u32, scale: u32, pull: Option<str>
+        part: Option<str> = .None, theme: DrawTheme = .App, caption: Option<str> = .None, alt: Option<str> = .None, in_text: bool = false
+        /// The folders an agent's may go into. The rules fill this in, whatever was asked. The user's own `path` needs none.
+        into: Vec<str> = []
+    }
+}
+
+/// `App` is the theme the user has now.
+@derive(std.Json, Copy, Eq) pub enum DrawTheme { App, Light, Dark }
+
+/// What the user does comes first, then what a mission mate or the minion reports.
+@derive(std.Json, Eq) pub enum MissionCommand {
+    Propose { board: base.Id<base.of.Board>, goal: str, title: Option<str>, autonomy: Option<Autonomy>, milestone: Option<str> }
+    Plan { mission: base.Id<base.of.Mission>, autonomy: Autonomy }
+    ShowLive { board: base.Id<base.of.Board>, mission: Option<base.Id<base.of.Mission>> }
+    /// This and `SendBack` name the `Mission.plan_revision` the user has on screen. For another one they are refused.
+    Approve { mission: base.Id<base.of.Mission>, plan_revision: Option<u32>, skip_review: bool }
+    SendBack { mission: base.Id<base.of.Mission>, plan_revision: Option<u32>, note: Option<str> }
+    Answer { mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, answer: str }
+    Continue { mission: base.Id<base.of.Mission>, stage: Option<str> }
+    ResolveAmendment { mission: base.Id<base.of.Mission>, seq: u32, approved: bool }
+    Rerun { mission: base.Id<base.of.Mission> }, FinishAnyway { mission: base.Id<base.of.Mission> }
+    Cancel { mission: base.Id<base.of.Mission>, delete_unstarted: bool }
+    SyncToLinear { mission: base.Id<base.of.Mission>, on: bool }
+    Edit { mission: base.Id<base.of.Mission>, edits: Vec<MissionEdit> }
+    Ask { mission: base.Id<base.of.Mission>, question: QuestionDraft }
+    /// Stages name each other in `deps` by the ids the caller made for them.
+    Submit { mission: base.Id<base.of.Mission>, plan: str, stages: Vec<StageDraft>, edits: Vec<MissionEdit> }
+    RequestReview { mission: base.Id<base.of.Mission> }
+    Review { mission: base.Id<base.of.Mission>, review: ReviewDraft }
+    /// For a stage by its tag or its card, and the criteria it meets.
+    Prove { mission: base.Id<base.of.Mission>, stage: Option<str>, card: Option<base.Id<base.of.Card>>, proof: str, head: Option<str>, meets: Vec<PassingDraft> }
+    Amend { mission: base.Id<base.of.Mission>, amendment: AmendmentDraft }
+    Escaped { mission: base.Id<base.of.Mission>, escapes: Vec<EscapeDraft> }
+    RequestChecks { mission: base.Id<base.of.Mission>, by: RunBy }
+    Check { mission: base.Id<base.of.Mission>, check: CheckDraft }
+    /// Puts cards of its board into the mission, and takes others out.
+    Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
+    /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
+    Together(Vec<MissionCommand>)
+}
+
+/// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
+pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mission>> {
+    match what {
+        .Propose { .. } | .ShowLive { .. } | .Together(_) => .None
+        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } => .Some(mission)
+        .Continue { mission, .. } | .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } => .Some(mission)
+        .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
+        .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
+        .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
+        .Cards { mission, .. } => .Some(mission)
+    }
+}
+
+/// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.
+@derive(std.Json, Eq) pub struct StageDraft {
+    pub id: base.Id<base.of.Stage>, pub title: str, pub brief: str, pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
+    pub size: Option<StageSize> = .None, pub write_scopes: Option<Vec<str>> = .None
+}
+
+/// A change to an approved plan as a coordinator proposes it. Its number, times and state are the rules' to set.
+@derive(std.Json, Eq) pub struct AmendmentDraft {
+    pub reason: str, pub summary: str, pub affected_stages: Vec<str> = [], pub supersedes: Vec<Supersession> = [], pub updated_briefs: Vec<StageBrief> = []
+}
+
+/// A criterion as a plan may bring it. It starts out failing: its state and evidence come from a proof, by the rules.
+@derive(std.Json, Eq) pub struct AcceptanceDraft { pub id: str, pub text: str, pub stage_tag: str, pub proof_signal: str }
+
+/// A criterion that a proof shows met. Without evidence of its own, the proof's line about it says it.
+@derive(std.Json, Eq) pub struct PassingDraft { pub id: str, pub evidence: Option<str> = .None, pub head: Option<str> = .None }
+
+@derive(std.Json, Eq) pub struct QuestionDraft {
+    pub question: str, pub context: Option<str> = .None, pub blocks: Option<str> = .None, pub options: Vec<str> = []
+}
+
+/// Who reviewed, and when, the rules know themselves. So it is for a check.
+@derive(std.Json, Eq) pub struct ReviewDraft {
+    pub verdict: Verdict, pub summary: str, pub plan_revision: Option<u32> = .None, pub lenses: Vec<LensVerdict> = []
+    pub findings: Vec<str> = [], pub disagreements: Vec<str> = []
+}
+
+@derive(std.Json, Eq) pub struct CheckDraft { pub kind: CheckKind, pub passed: bool, pub summary: str, pub findings: Vec<str> = [] }
+
+/// Something the build turned up that planning had missed.
+@derive(std.Json, Eq) pub struct EscapeDraft { pub kind: EscapeKind, pub stage_tag: str, pub description: str }
+
+@derive(std.Json, Eq) pub enum MissionEdit {
+    Title(str), Goal(str), Notes(str), AgentDefaults(Vec<str>), BaseBranch(str), Scoping(Vec<Scoping>), Acceptance(Vec<AcceptanceDraft>)
+}
+
+/// `pull` is a pull request's address.
+@derive(std.Json, Eq) pub enum PullCommand {
+    /// `thread` is only for the user, and a coordinator of that board; `.None` is the captain. A coordinator that asks has its own.
+    Watch { board: base.Id<base.of.Board>, pull: str, thread: Option<base.TextId<base.of.Thread>>, why: Option<str> }
+    Unwatch { board: base.Id<base.of.Board>, pull: str, thread: Option<base.TextId<base.of.Thread>> }
+    Act { pull: str, act: PullAct }
+}
+
+@derive(std.Json, Copy, Eq) pub enum PullVerdict { Approve, RequestChanges, Comment }
+
+@derive(std.Json, Eq) pub enum PullAct {
+    Comment { text: str }
+    Review { head: str, verdict: PullVerdict, text: str, comments: Vec<PullComment> }
+    Reply { thread: str, text: str }
+    Resolve { thread: str, resolved: bool }
+    Reviewers { add: Vec<str>, remove: Vec<str> }
+    Labels { add: Vec<str>, remove: Vec<str> }
+    /// Runs the failed jobs again of the workflow that a check belongs to, by the check's address.
+    RerunFailed { check: str }
+    /// `head` is the commit the user saw. Refused when the pull request is at another one by now.
+    Merge { head: str, method: MergeMethod, as_admin: bool }
+    /// Runs one of the user's own commands.
+    Run { action: str }
+}
+
+@derive(std.Json, std.Show, Copy, Eq) pub enum Dictate { Start, Stop, Cancel }
+
+@derive(std.Json, Eq) pub enum AppCommand {
+    /// A setting by its key in `tables`, with its value as JSON.
+    Set { key: str, value: str }
+    /// A key or token; `.None` takes it away. It never comes back in an answer, an event or a log.
+    SetSecret { name: str, value: Option<str> }
+    /// Opens the browser to sign in to Linear, and answers when that is done or given up.
+    SignIn
+    /// Gives up the sign-in that waits for the browser: an answer that still comes keeps no key. Without one it does nothing. Like
+    /// `SignIn`, only for the app.
+    EndSignIn
+    /// Looks again how every service stands, which theme T3 Code has and what is in Clawban's file of keys. `by_itself`: the app does it every
+    /// few minutes, so it starts nothing that only Settings shows, and a dry run does none of it.
+    Recheck { @std.Json(omit_empty: true) by_itself: Option<bool> = .None }
+    /// Looks whether T3 Code runs, and nothing else: the app does it by itself while it asks the user to open it. `opens`: that app comes
+    /// up first, which only a press of the user's asks for. A dry run does neither. Only the app sends it.
+    T3 { opens: bool }
+    /// Gets a token from the T3 Code on this Mac, and keeps it.
+    ConnectT3
+    /// The user says that Grafana's saved token belongs to `address`, the one they were shown. Refused when another one is saved by now, or
+    /// the token was entered for another. Only the app sends it.
+    ConfirmGrafana { address: str }
+    /// What the user looks at, so that nobody is told of what they see already: `chat` is the coordinator's chat in view beside `at`.
+    /// `.None` when the app isn't in front. It is saved and logged nowhere.
+    Look { at: Option<Place>, chat: Option<base.TextId<base.of.Thread>> = .None }
+    /// Brings the app to the front there.
+    Open { at: Place }
+    /// Refresh. What the engine keeps of lists of pull requests is old from here on, so that the next read asks GitHub; it is still shown until
+    /// then. With a `board` its cards' pull requests are looked at now instead, unless that was just done. While one is being read, or GitHub
+    /// said to wait, nothing more is asked. Only the app sends it.
+    Reread { board: Option<base.Id<base.of.Board>> = .None }
+    /// Registers Clawban's tools, or Hex's, with an agent's command line, or takes them out. Only the app sends it, when the user presses the
+    /// button.
+    Tools { cli: RexCli, on: bool, of: McpServer = .Clawban }
+    /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
+    RexHook { cli: RexCli, on: bool }
+    Clove { folder: str, on: bool }
+    /// Has Hex listen, or stop. With `Stop` `notes` has what was said, which is in no log and no file. Only the app sends it, when the user presses
+    /// the microphone.
+    Dictate { what: Dictate }
+    /// Saves the boards and the settings once more, those of them that couldn't be saved last time. Only the app sends it, when the user
+    /// presses the button.
+    SaveAgain
+    /// Has the repository that this folder is in among those a board can use, on every board. Only the app sends it.
+    AddRepo { folder: str }
+    /// Asks the user's Claude Code which sections of the settings fit these words; `notes` has their ids. Only the app sends it, when the
+    /// user presses the button.
+    FindSetting { words: str }
+    /// Fetches the picture at an address in the web, to look at before it is a board's icon. `notes` has the path of a copy, which stays for a
+    /// week. Only the app sends it, when the user presses the button.
+    FetchIcon { url: str }
+}
+
+/// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which
+/// words, is a rule's to say. Nothing is told twice. What the card shows itself (`Asks`, `Answered`, `Finished`, `Stopped`, `Failed`,
+/// `PullMerged`) the rule compares with the card as it was before the look. Of the rest the watcher remembers what it said: it runs in
+/// the engine's process, so no answer gets lost and it asks nothing again. After a crash it begins anew, and how things stand then
+/// is no news. What the agent said, asks or failed with is on the card's agent. `pull` is an address on the card.
+@derive(std.Json, Eq) pub enum Happening {
+    Asks
+    /// The user answered in the agent's own app. `text` is what they said, when the app kept a message of it, with secrets masked. The
+    /// rule that tells of it also settles what the inbox asks about the card, even when nobody hears of the card.
+    Answered { text: Option<str> }
+    Finished, Stopped, Failed
+    /// Said once its agent no longer waits for that pull request's checks.
+    PullOpened { pull: str }
+    /// A pull request of an agent in Rex, found only now though it was there before the first start in this folder. It is no news.
+    PullWasThere { pull: str }
+    /// Said by one side only: T3 for its agents' pull requests, and GitHub for those of Rex.
+    PullMerged { pull: str }
+    /// It stayed ready for a review for two minutes, and its agent stopped working.
+    PullReady { pull: str, title: str }
+    ChecksFail { pull: str, title: str }
+    PullChanged { pull: str, title: str, change: PullChange }
+    /// The user wrote to the agent themselves.
+    UserWrote { text: str, via: Via }
+}
+
+@derive(std.Json, Eq) pub struct Happened { pub card: base.Id<base.of.Card>, pub what: Happening }
+
+/// Where the user wrote.
+@derive(std.Json, Copy, Eq) pub enum Via { T3, Clawban }
+
+/// `ReadyToMerge` covers the approval, and isn't said beside it.
+@derive(std.Json, Copy, Eq) pub enum PullChange { Approved, ChangesRequested, Queued, Closed, ReadyToMerge }
+
+/// What an Inbox's next step hangs on: how the captain's latest run stands (`.None` when nobody can say), since when the user has the
+/// captain's chat in view, and the card that is open beside it.
+@derive(std.Json, Eq) pub struct InboxLook {
+    pub board: base.Id<base.of.Board>, pub run: Option<Run> = .None, pub in_view: Option<base.Moment> = .None, pub open: Option<base.Id<base.of.Card>> = .None
+}
+
+/// How many pull requests got their labels and how many didn't, on the first try. `why` is one sentence for the user, when GitHub couldn't
+/// be asked or this is a dry run. All is 0 when none is open. A label that GitHub doesn't have is in the board's `pr_label_error`.
+@derive(std.Json, Eq) pub struct LabelsWent { pub labelled: u32 = 0, pub failed: u32 = 0, pub why: Option<str> = .None }
+
+/// Only for what lives in the engine's memory and is never saved. No rule hears of it, and only Clawban itself says it.
+@derive(std.Json, Eq) pub enum Fleeting {
+    /// The user's projects in Linear, all of them, for the sidebar.
+    Suggested { projects: Vec<Named> }
+    /// What the agent in that thread waits with now, all of it.
+    Asks { thread: base.TextId<base.of.Thread>, requests: Vec<Request> }
+}
+
+/// What the watchers saw outside. The rules decide what follows: a card that moves, a captain who is told.
+/// Blood 0.0.19 refuses all tests with "inconsistent unit input" once more than 26 of these carry something: put a new one into an enum
+/// of its own, as `Fleeting` is.
+@derive(std.Json, Eq) pub enum Noticed {
+    /// `.None` for an agent that is gone. Only what its app knows is filled in; the rest stays as it was. `happened` is what follows
+    /// from this look. Both are one change: when the look isn't taken, because the card has another agent by now, nobody is told.
+    Agent { card: base.Id<base.of.Card>, agent: Option<Agent>, happened: Vec<Happening> }
+    StartFailed { card: base.Id<base.of.Card>, why: str }
+    /// A new agent runs for that card. `was` is the thread the card had when the start began. When it is refused, the card isn't the one
+    /// the agent was started for any more, and whoever started it stops it. Said again it changes nothing. `by_user` is whether the user
+    /// asked for the start, `worktree` whether the agent got one of its own, and with `waits_for_title` T3 still makes up a title.
+    Started { card: base.Id<base.of.Card>, was: Option<base.TextId<base.of.Thread>>, agent: Agent, waits_for_title: bool, by_user: bool, worktree: bool }
+    /// Somebody took a seat. `was` is the thread that had it when that began, `.None` for an empty one: when another has it by now,
+    /// it is refused.
+    Crew { board: base.Id<base.of.Board>, seat: Seat, was: Option<base.TextId<base.of.Thread>>, now: Coordinator, handoff: Option<HandoffDigest> }
+    /// The thread that sits there knows its instructions as of this version.
+    Instructed { board: base.Id<base.of.Board>, seat: Seat, thread: base.TextId<base.of.Thread>, version: u32 }
+    /// Those that were read and are new or changed, with what follows for their cards. `pulls` can be empty: that one is ready for a
+    /// review is said two minutes after it was read.
+    Pulls { pulls: Vec<Pull>, happened: Vec<Happened> }
+    /// All of a board's issues and its team's states, never a part: a card whose issue is missing goes. `milestones` are those of
+    /// its project, and `.None` when they weren't asked for or couldn't be read. `read_at` is when the first of it was asked for, and
+    /// `team` and `project` are what the board was linked to then: with another link now, or none, it changes nothing.
+    Issues {
+        board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>
+        issues: Vec<Issue>, states: Vec<Named>, milestones: Option<Vec<Named>>, read_at: base.Moment
+    }
+    IssuePushed { push: IssuePush, went: Went }
+    /// It changes nothing once the mission's sync is off, or its board is linked to another project or to none.
+    MilestoneSaved { mission: base.Id<base.of.Mission>, linear: MissionLinear }
+    /// It was deleted in Linear, in the project that was read. A mission with another milestone by now, or whose board is linked to another
+    /// project or to none, stays as it is.
+    MilestoneGone { mission: base.Id<base.of.Mission>, milestone: base.TextId<base.of.LinearMilestone>, project: base.TextId<base.of.LinearProject> }
+    /// The mission's mate couldn't start.
+    MateFailed { mission: base.Id<base.of.Mission>, why: str }
+    /// The message with that note got through.
+    NoteTold { mission: base.Id<base.of.Mission>, note: MissionNote }
+    /// The message with these notes got through, to that thread. None of them is a mission's.
+    Heard { board: base.Id<base.of.Board>, seat: Seat, thread: base.TextId<base.of.Thread>, notes: Vec<Owed> }
+    /// Something about the board's cards or pull requests is new: `missions` answers with all that is still owed.
+    LookAtMissions { board: base.Id<base.of.Board> }
+    /// How a sync of that team and project ended; `trouble` is `.None` when it went well. A board with another link by now stays as it is.
+    Synced { board: base.Id<base.of.Board>, team: base.TextId<base.of.LinearTeam>, project: Option<base.TextId<base.of.LinearProject>>, trouble: Option<str> }
+    /// Whether this thread was settled for its card's stay in Done. Off when the card left, so that its next stay counts anew.
+    /// On a hands-off card nothing was done, and the log says that.
+    SettledInDone { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, on: bool }
+    /// The card's agent was let go of: it leaves the card, unless the card has another thread by now.
+    Detached { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread> }
+    /// A pull request of the card's agent got its labels, or GitHub has none of the `missing` names and so none were added.
+    Labelled { card: base.Id<base.of.Card>, pull: str, missing: Vec<str> }
+    /// What came of the board's `LabelPulls`. Nothing is kept of it.
+    PullsLabelled { board: base.Id<base.of.Board>, went: LabelsWent }
+    /// The user was told of these inbox items, or reminded of this card.
+    Told { board: base.Id<base.of.Board>, items: Vec<base.TextId<base.of.InboxItem>>, card: Option<base.Id<base.of.Card>> }
+    /// A message of the user's own to the card's agent got through. Nothing is said after a dry run or a failure. Without any words, as
+    /// when it is only a picture, `text` is empty: they wrote all the same, but nobody is told.
+    UserWrote { card: base.Id<base.of.Card>, text: str, via: Via }
+    /// A message from whoever has that seat of the card's board got through to the card's agent. Nothing is said after a dry run or a failure.
+    Asked { card: base.Id<base.of.Card>, thread: base.TextId<base.of.Thread>, seat: Seat }
+    /// The same for a message of anybody else's that was sent with `reset_loop`.
+    LoopReset { card: base.Id<base.of.Card> }
+    Fleeting(Fleeting)
+    /// These pull requests, which that seat watches, may be told to it now: they stayed like that long enough, and its chat is quiet.
+    Watched { board: base.Id<base.of.Board>, seat: Seat, pulls: Vec<Pull> }
+    /// Time went by, for the reminders and for these boards' Inboxes.
+    Clock { looks: Vec<InboxLook> }
+}

@@ -1,0 +1,549 @@
+/// Real programs, all of them small scripts in a home folder of the test's own. What a script leaves running ends by itself
+/// after ten minutes, so a run that is cut off leaves nothing for long. A test that waits half
+/// of that says that nobody ended it. No test needs a program to be fast: those with a limit wait until it is ready.
+namespace work
+
+/// More than any Mac takes, since how fast it goes isn't what is tested.
+const PATIENT_MS: u64 = 3_600_000
+/// How long a script's loops and sleeps go on when nobody ends them.
+priv const LIVES_S: u64 = 600
+priv fn is_in_time(began: u64) -> bool needs { std.sys.Clock } { std.sys.Clock.now() - began < LIVES_S / 2 * 1_000 * MS }
+
+priv bundle Tests = { std.sys.Host, std.os.Libc, Sys, Walk }
+
+/// The look at the folders further up, asked by itself: only root could make one that belongs to somebody else.
+priv shareable extern service Walk { fn is_kept(folder: i32, user: u32) -> i32 = "work_is_kept" }
+
+/// An empty home folder, and what [[ThisMac]] keeps.
+linear struct Home { path: str, dir: std.r#test.TempDir, state: Shared<std.sync.Mutex<Map<u64, Followed>>> }
+
+fn Home.new() -> Home needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("work")?
+    let path = std.sys.Fs.resolve(dir.path()) ?? dir.path().clone()
+    Home { path, dir, state: Shared.new_mutex<Map<u64, Followed>>(Map.new()) }
+}
+
+fn Home.close(move h: Home) needs { std.sys.Fs } {
+    let Home { dir, state, .. } = move h
+    Shared.release_mutex<Map<u64, Followed>>(move state)
+    std.r#test.TempDir.close_quiet(move dir)
+}
+
+/// A Mac with that home, where `rex` is a script with this body that starts in the home folder. Its loops go on while they are `alive`.
+priv fn mac(home: str, body: str, lives_s: u64 = LIVES_S) -> Mac needs { std.sys.Fs, std.os.Libc, Sys } fails { std.sys.IoError, std.os.Errno } {
+    script("$home/.local/bin", "rex", 493, "cd \"$home\"\nalive() { [ $$SECONDS -lt $lives_s ]; }\n$body")?
+    let env: Map<str, str> = Map.new()
+    env.insert("HOME", home.clone())
+    env.insert("PATH", "/bin:/usr/bin")
+    Mac { env, user: Sys.user(), grace_ms: 200 }
+}
+
+priv fn script(folder: str, name: str, mode: u32, body: str) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text("$folder/$name", "#!/bin/sh\n$body\n")?
+    allow("$folder/$name", mode)?
+}
+
+priv fn allow(path: str, mode: u32) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.os.fchmod(fd.borrow().raw_fd(), mode)?
+}
+
+priv fn rex(args: Vec<str>) -> outside.Run { outside.Run { tool: "rex", args: args.clone(), timeout_ms: PATIENT_MS, reads: true } }
+
+priv fn failure<T>(got: Result<T, outside.Failed>) -> outside.Failed { if got is .Err(e) { e.clone() } else { refused("nothing failed") } }
+
+/// Waits until the process whose id is in the file is gone. One that isn't our child is reaped by launchd soon after.
+priv fn wait_until_gone(file: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let pid = std.num.parse_u64(std.sys.Fs.read_text(file)?.trim())?
+    let began = std.sys.Clock.now()
+    while (try std.sys.Process.kill(pid, 0)).is_ok() {
+        assert is_in_time(began)
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}
+
+priv fn is_written(file: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.read(file) ?? []).len() > 0 }
+
+/// A busy Mac: 60 ms go by between any two looks at the time.
+priv layer Busy(looks: Shared<std.sync.Mutex<u64>>): std.sys.Clock {
+    fn now() -> u64 { Shared.with_mutex(looks) { mut n => { n += 1; n * 60 * MS } } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+/// How a run that never ends by itself fails at its limit. A busy Mac can take long to start a script, so one that hadn't
+/// written the file `ready` by then gets another run with twice the time.
+priv fn timed_out(ready: str, reads: bool = true, what: outside.Run = rex([])) -> outside.Failed needs { outside.Programs, std.sys.Fs } {
+    let ms: u64 = 500
+    loop {
+        let run = what.clone()
+        run.timeout_ms = ms
+        run.reads = reads
+        let why = failure(try outside.Programs.run(run))
+        if is_written(ready) || !(why.fault is .TimedOut) { return why }
+        ms *= 2
+    }
+}
+
+/// All lines a program says, and how it ended. It is stopped after the line `last`.
+priv fn followed() -> (Vec<str>, str) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let id = outside.Programs.follow(rex([]))?
+    let lines: Vec<str> = []
+    let began = std.sys.Clock.now()
+    loop {
+        let line = outside.Programs.next_line(id, PATIENT_MS) catch { e => return (lines, if is_in_time(began) { e.why.clone() } else { "Nobody ended it." }) }
+        let .Some(text) = line else { continue }
+        lines.push(text.clone())
+        if text == "last" { outside.Programs.stop(id) }
+    }
+}
+
+const STOPPED: str = "That program was stopped."
+/// Starts a process that ignores being asked to end, then writes its id and the shell's own.
+const WITH_A_STUBBORN_CHILD: str = r#"(trap '' TERM; while alive; do sleep 0.05; done) & echo $! > child; echo $$ > parent"#
+/// One that also ignores that nobody listens any more, and says `last` every GAP seconds.
+const WITH_A_TALKING_CHILD: str = r#"(trap '' TERM PIPE; while alive && [ ! -s parent ]; do sleep 0.01; done; while alive; do echo last; sleep GAP; done) & echo $! > child; echo $$ > parent"#
+
+test "a program is trusted only where nobody else could have put or changed it" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        let me = Sys.user()
+        assert trusted("/usr/bin/git", me) == .Some("/usr/bin/git")
+        script("$home/real", "tool-real", 493, "exit 0")?
+        std.sys.Fs.make_dir_all("$home/bin")?
+        std.sys.Fs.symlink("$home/real/tool-real", "$home/bin/tool")?
+        let real = "$home/real/tool-real"
+        assert trusted("$home/bin/tool", me) == .Some(real.clone())
+        // The same file, for somebody it doesn't belong to.
+        assert trusted(real, me + 1).is_none() && trusted("$home/bin/tool", me + 1).is_none()
+        assert trusted("bin/tool", me).is_none() && trusted("$home/real", me).is_none() && trusted("$home/nothing", me).is_none()
+        for path in [real.clone(), "$home/real"] {
+            for mode in [511u32, 509, 504, 495, 420] {
+                allow(path, mode)?
+                assert trusted(real, me).is_none()
+            }
+            allow(path, 448)?
+            assert trusted(real, me).is_some()
+        }
+        // Whoever may write a folder further up can change the one below for another, but not in one like /tmp.
+        script("$home/up/on/bin", "tool", 493, "exit 0")?
+        for (mode, is_fine) in [(511u32, false), (503, false), (1023, true), (509, true), (493, true)] { for folder in ["up", "up/on"] {
+            allow("$home/$folder", mode)?
+            assert trusted("$home/up/on/bin/tool", me).is_some() == is_fine
+            allow("$home/$folder", 493)?
+        } }
+        // Nor may one belong to somebody else, whatever its mode.
+        let bin = std.sys.Fs.open("$home/up/on/bin", .Read)?
+        defer std.sys.Fs.close_quiet(move bin)
+        assert Walk.is_kept(bin.borrow().raw_fd(), me) == 1 && Walk.is_kept(bin.borrow().raw_fd(), me + 1) == 0
+    }
+}
+
+/// One folder that others may write with a good program in it, and one the other way round, take the same place in turn.
+test "what is trusted is one program, and never put together of two that swap places" {
+    provide { Tests, std.tasks.PoolTasks } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        for (name, folder, file) in [("a", 511u32, 448u32), ("b", 448, 511)] {
+            script("$home/$name", "tool", 493, "exit 0")?
+            allow("$home/$name/tool", file)?
+            allow("$home/$name", folder)?
+            assert trusted("$home/$name/tool", Sys.user()).is_none()
+        }
+        let swaps = Shared.new_mutex<Swaps>(Swaps {})
+        defer Shared.release_mutex<Swaps>(move swaps)
+        let seen: u64 = 0
+        scope {
+            let swapping = fork { swap(home, swaps) }
+            while go_on(swaps, 20_000) { if trusted("$home/a/tool", Sys.user()).is_some() { seen += 1 } }
+            std.tasks.Task.join_ok(move swapping)
+        }
+        assert seen == 0
+        assert Shared.with_mutex(swaps) { mut s => s.count } > 100
+    }
+}
+
+/// How often two things changed places, and how often somebody looked meanwhile.
+@derive(Copy) struct Swaps { count: u64 = 0, looks: u64 = 0, since: u64 = 0, is_over: bool = false }
+
+/// Lets `a` and `b` change places until it is over, each time in one step.
+fn swap(home: str, swaps: Shared<std.sync.Mutex<Swaps>>) needs { std.os.Libc } {
+    loop {
+        let ends: bool = Shared.with_mutex(swaps) { mut s => s.is_over }
+        if ends || (try std.os.exchange("$home/a", "$home/b")).is_err() { return }
+        Shared.with_mutex(swaps) { mut s => s.count += 1 }
+    }
+}
+
+/// Whether to look once more: `least` times, and on a busy Mac until there were enough swaps, but for a minute at most.
+fn go_on(swaps: Shared<std.sync.Mutex<Swaps>>, least: u64) -> bool needs { std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    Shared.with_mutex(swaps) { mut s =>
+        if s.looks == 0 { s.since = now }
+        s.looks += 1
+        s.is_over = (s.looks > least && s.count > 100) || now - s.since > 60_000 * MS
+        !s.is_over
+    }
+}
+
+test "links are followed one by one, and a round of them ends" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        script("$home/real", "tool", 493, "exit 0")?
+        std.sys.Fs.make_dir_all("$home/bin")?
+        std.sys.Fs.symlink("$home/real", "$home/bin/folder")?
+        for (to, link) in [("../real/tool", "one"), ("one", "two"), ("$home/bin/two", "three"), ("folder/tool", "four"), ("round", "back"), ("back", "round"), ("../real", "five"), ("nothing", "six")] { std.sys.Fs.symlink(to, "$home/bin/$link")? }
+        for name in ["one", "two", "three", "four"] { assert trusted("$home/bin/$name", Sys.user()) == .Some("$home/real/tool") }
+        for name in ["back", "five", "six"] { assert trusted("$home/bin/$name", Sys.user()).is_none() }
+    }
+}
+
+test "a tool is found in its own folders, and one that is nowhere isn't installed" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        let mac = mac(home, "exit 0")?
+        let app = REX_IN_APP.replace("~", home)
+        script(app, "rex", 493, "exit 0")?
+        assert mac.find("rex", folders("rex") ?? "") == .Some("$home/.local/bin/rex")
+        provide { ThisMac(mac, h.state) } {
+            let rex = "$home/.local/bin/rex"
+            assert outside.Programs.find("rex") == .Some(rex.clone()) && outside.Programs.find("t3").is_none() && outside.Programs.find("sh").is_none() && outside.Programs.find("sqlite3") == .Some("/usr/bin/sqlite3")
+            // One that somebody else could write is passed over.
+            allow(rex, 511)?
+            assert outside.Programs.find("rex") != .Some(rex.clone())
+            allow(rex, 493)?
+        }
+        // In its app, when it isn't linked.
+        assert mac.find("rex", "~/nowhere:$app") == .Some("$app/rex") && mac.find("rex", "~/nowhere").is_none()
+        provide { ThisMac(mac, h.state) } {
+            let none = failure(try outside.Programs.run(outside.Run { tool: "t3", args: ["a-secret"] }))
+            assert none == outside.Failed { fault: .NotReady, why: "t3 isn't installed where Clawban looks for it." } && missing("gh").kind == .NoGh
+            assert failure(try outside.Programs.run(outside.Run { tool: "sh", args: ["-c", "exit"] })) == refused("Clawban doesn't start sh.")
+            let nul = rex(["a\0b"])
+            assert failure(try outside.Programs.run(nul)).fault is .Refused
+            let nowhere = rex([])
+            nowhere.folder = .Some("$home/nowhere")
+            let why = failure(try outside.Programs.run(nowhere))
+            assert why == outside.Failed { fault: .Refused, why: "rex couldn't be started.", quoted: "No such file or directory" }
+        }
+    }
+}
+
+test "a program gets its words, folder and input, and no shell reads them" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let mac = mac(h.path, r#"cd "$OLDPWD"; echo "$1|$(pwd -P)|$(cat)"; echo oops >&2; exit 3"#)?
+        std.sys.Fs.make_dir_all("${h.path}/a b")?
+        provide { ThisMac(mac, h.state) } {
+            let run = rex([r#"$HOME; `id`"#])
+            run.folder = .Some("${h.path}/a b")
+            run.input = "typed"
+            let ran = outside.Programs.run(run)?
+            assert ran.output == "${run.args[0]}|${h.path}/a b|typed\n"
+            assert ran.errors == "oops\n" && ran.status == 3
+        }
+    }
+}
+
+test "a program finds only the variables it may, with ours over them, and no token of ours" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let inherited = provide { std.sys.Env.Test } {
+            for (name, value) in [("PATH", "/mine"), ("USER", "sam"), ("GITHUB_TOKEN", "a-secret"), ("SSH_AUTH_SOCK", "/s")] { std.sys.Env.Test.set(name, value) }
+            Mac.here()
+        }
+        let mac = mac(h.path, "/usr/bin/env")?
+        mac.env = inherited.env.clone()
+        mac.env.insert("HOME", h.path.clone())
+        provide { ThisMac(mac, h.state) } {
+            let run = rex([])
+            run.env = [("NO_COLOR", "1"), ("USER", "alex")]
+            let said = outside.Programs.run(run)?.output.lines()
+            // The shell that runs the script adds these.
+            said.retain({ line => !line.starts_with("PWD=") && !line.starts_with("OLDPWD=") && !line.starts_with("SHLVL=") && !line.starts_with("_=") })
+            said.sort()
+            assert said == ["HOME=${h.path}", "NO_COLOR=1", "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/mine", "SSH_AUTH_SOCK=/s", "USER=alex"]
+        }
+    }
+}
+
+test "at its limit a program ends with all it started, and its last line is in the failure" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let home = h.path.clone()
+        provide { ThisMac(mac(home, "echo first; echo 'the last'; $WITH_A_STUBBORN_CHILD; exec sleep 600")?, h.state) } {
+            let why = timed_out("$home/parent")
+            assert why.fault is .TimedOut
+            std.test.assert_eq("said", why.why, "rex took too long and was ended.")
+            std.test.assert_eq("quoted", why.quoted, "the last")
+            wait_until_gone("$home/parent")?
+            wait_until_gone("$home/child")?
+            std.sys.Fs.remove("$home/parent")?
+            // One that was to change something may have done it.
+            let unsure = timed_out("$home/parent", false)
+            assert unsure.why == "rex took too long and was ended. Clawban doesn't know whether it did what it was asked to."
+            // A command of the user's own shows more of what it said.
+            let theirs = timed_out("$home/late", true, outside.Run { tool: "zsh", args: ["-lc", "echo one; echo; echo two; echo three >&2; echo > ~/late; exec sleep 600"] })
+            assert theirs.fault is .TimedOut && theirs.quoted == "one\ntwo\nthree"
+        }
+    }
+}
+
+test "the last words of a program that was ended are read from both streams, however busy the Mac is, and a talking child holds up nobody" {
+    provide { Tests } {
+        // The child has a group of its own, so it goes on.
+        for (body, output) in [("echo out; echo why >&2", "out\n"), ("echo why >&2; set -m; yes >&1 2>/dev/null & echo $! > child", "")] {
+            let h = Home.new()?
+            defer Home.close(move h)
+            let id = start(mac(h.path, "$body; echo > ready; exec sleep 600")?, rex([]), false)?
+            while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(5)) }
+            Sys.end(id, 0)
+            let (said, errors) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+            let looks = Shared.new_mutex<u64>(0)
+            defer Shared.release_mutex<u64>(move looks)
+            let end = provide { Busy(looks) } { read(id, mut said, mut errors, LAST_WORDS_MS, 1 << 40, true)? }
+            if is_written("${h.path}/child") { std.sys.Process.kill(std.num.parse_u64(std.sys.Fs.read_text("${h.path}/child")?.trim())?, 9)? } else { assert std.text.from_utf8_lossy(said) == output }
+            Sys.forget(id)
+            assert end is .Exited { .. }
+            assert std.text.from_utf8_lossy(errors) == "why\n"
+        }
+    }
+}
+
+test "the two streams are read in turn, an exit is told of at once, and the one still open gets every look" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let id = start(mac(h.path, "echo 0123456789; echo why >&2; echo > ready; exec sleep 600")?, rex([]), false)?
+        defer Sys.forget(id)
+        while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(5)) }
+        // Two bytes at a time, so each has more to say at the next look.
+        let buffer: [u8; 2] = [0u8; 2]
+        let (length, number): (u64, i32) = (0, 0)
+        let before: Vec<i32> = [Sys.take(id, mut buffer, mut length, mut number) for _ in 0..2]
+        Sys.end(id, 0)
+        // Its exit is the very next thing, though both still have some. Once the errors are at their end, the output gets every look.
+        let after: Vec<i32> = [Sys.take(id, mut buffer, mut length, mut number) for _ in 0..7]
+        assert before == [OUTPUT, ERRORS] && after == [EXITED, OUTPUT, ERRORS, OUTPUT, OUTPUT, OUTPUT, OUTPUT]
+        // The system may close the streams a little after the exit. An event tells of that, and nothing else comes first.
+        let last = Sys.take(id, mut buffer, mut length, mut number)
+        while last == NOTHING {
+            assert wait(id, std.sys.Clock.now() + PATIENT_MS * MS)?
+            last = Sys.take(id, mut buffer, mut length, mut number)
+        }
+        assert last == CLOSED
+    }
+}
+
+test "a child that is made just when its program is ended goes too" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let buffer: [u8; 4096] = [0u8; 4096]
+        // Two shells make at most 60 children each, and none lasts, so nothing stays on this Mac when the test fails.
+        for _ in 0..12 {
+            let id = start(mac(h.path, "trap '' TERM; echo > ready; for i in 1 2; do (for n in $$(seq 60); do /bin/sleep 5 & done) & done; exec sleep 5")?, rex([]), false)?
+            while !is_written("${h.path}/ready") { std.sys.Clock.sleep(std.time.millis(1)) }
+            std.sys.Clock.sleep(std.time.millis(10))
+            Sys.end(id, 0)
+            // Whoever is left holds its streams.
+            let until: u64 = std.sys.Clock.now() + 3_000 * MS
+            let (kind, length, number): (i32, u64, i32) = (NOTHING, 0, 0)
+            while kind != CLOSED && std.sys.Clock.now() < until {
+                kind = Sys.take(id, mut buffer, mut length, mut number)
+                if kind == NOTHING { std.sys.Clock.sleep(std.time.millis(1)) }
+            }
+            Sys.forget(id)
+            assert kind == CLOSED
+            std.sys.Fs.remove("${h.path}/ready")?
+        }
+    }
+}
+
+test "a program that ignores being asked is ended, and one that has closed its streams has its full time" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        provide { ThisMac(mac(h.path, r#"trap '' TERM; echo $$ > pid; while alive; do :; done"#)?, h.state) } {
+            assert timed_out("${h.path}/pid").fault is .TimedOut
+            wait_until_gone("${h.path}/pid")?
+        }
+        provide { ThisMac(mac(h.path, r#"echo $$ > pid; exec >&- 2>&-; sleep 0.5; echo > late; exec sleep 600"#)?, h.state) } {
+            assert timed_out("${h.path}/late").fault is .TimedOut
+            wait_until_gone("${h.path}/pid")?
+        }
+    }
+}
+
+test "what a program started gets time to tidy up too" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let mac = mac(h.path, "(trap 'sleep 0.3; echo > tidied; exit' TERM; echo up > ready; while alive; do sleep 0.05; done) &\nexec sleep 600")?
+        // It is over as soon as the child is.
+        mac.grace_ms = PATIENT_MS
+        provide { ThisMac(mac, h.state) } {
+            assert timed_out("${h.path}/ready").fault is .TimedOut && std.sys.Fs.exists("${h.path}/tidied")?
+        }
+    }
+}
+
+test "a child that is left behind doesn't hold up the result, and goes on" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        provide { ThisMac(mac(h.path, r#"sleep 600 & echo $! > child; echo done"#)?, h.state) } {
+            assert outside.Programs.run(rex([]))?.output == "done\n"
+            let child = std.num.parse_u64(std.sys.Fs.read_text("${h.path}/child")?.trim())?
+            // It is ours to end: this fails when it is gone already.
+            std.sys.Process.kill(child, 9)?
+        }
+    }
+}
+
+test "the end of a program is noticed at once, however short it is" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let mac = mac(h.path, "exec >&- 2>&-; exit 4")?
+        mac.grace_ms = PATIENT_MS
+        // macOS tells of an exit a moment before it can be seen. Whoever misses that waits for ever.
+        provide { ThisMac(mac, h.state) } {
+            for _ in 0..100 { assert outside.Programs.run(rex([]))?.status == 4 && followed()? == ([], "rex ended with status 4.") }
+        }
+    }
+}
+
+test "secrets are taken out before what was said last is shortened" {
+    let key = "-----BEGIN PRIVATE KEY-----\n${"abc\n".repeat(200)}"
+    for (words, wanted) in [("Bearer abcdefghijklmnop.1${" b".repeat(241)}", "Bearer [REDACTED]${" b".repeat(241)}"), (key.clone(), "[REDACTED PEM PRIVATE KEY]"), ("$key-----END PRIVATE KEY-----\nEnd", "End")] {
+        let said = std.bytes.Bytes.new()
+        said.push_str(words)
+        std.test.assert_eq("cut", last_lines(said, 1), wanted)
+    }
+}
+
+test "a flood is refused, much isn't, and input that nobody reads is no failure" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let loud = mac(h.path, "exec yes")?
+        loud.most_bytes = 100_000
+        provide { ThisMac(loud, h.state) } {
+            let why = failure(try outside.Programs.run(rex([])))
+            assert why.fault is .Refused && why.why == "rex printed too much and was ended." && why.quoted == "y"
+        }
+        // More than a pipe holds, on both streams at once.
+        provide { ThisMac(mac(h.path, "head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2")?, h.state) } {
+            let ran = outside.Programs.run(rex([]))?
+            assert ran.output.len() == 300_000 && ran.errors.len() == 300_000 && ran.status == 0
+        }
+        let much = rex([])
+        much.input = std.text.join(Vec.from_fn(100_000, { _ => "0123456789" }), "")
+        provide { ThisMac(mac(h.path, "exit 0")?, h.state) } { assert outside.Programs.run(much)?.status == 0 }
+        provide { ThisMac(mac(h.path, "wc -c")?, h.state) } { assert outside.Programs.run(much)?.output.trim() == "1000000" }
+        provide { ThisMac(mac(h.path, r#"kill -9 $$"#)?, h.state) } { assert outside.Programs.run(rex([]))?.status == -9 }
+    }
+}
+
+test "lines come whole and in turn, those that are too long are dropped, and the last needs no newline" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        let long = "12345678901"
+        for (body, lines, end) in [
+            (r#"printf 'on'; printf 'e\n\ntwo\n12345678901\n1234567890\nunfinished'; exit 3"#, "one two 1234567890 unfinished", "rex ended with status 3.")
+            (r#"printf 'one\nend'"#, "one end", "rex ended with status 0.")
+            // A child still holds the stream.
+            (r#"sleep 600 & echo $! > child; printf 'one\nend'"#, "one end", "rex ended with status 0.")
+            (r#"printf 'one\n12345678901'"#, "one", "rex ended with status 0.")
+            // Closed before it exits: it gets the time to.
+            (r#"sleep 600 >/dev/null & echo $! > child; echo one; exec >&-; sleep 0.1; exit 3"#, "one", "rex ended with status 3.")
+        ] {
+            let mac = mac(h.path, body)?
+            mac.longest_line = long.len() - 1
+            mac.grace_ms = 60_000
+            provide { ThisMac(mac, h.state) } {
+                let (said, why) = followed()?
+                assert std.text.join(said, " ") == lines && why == end
+                if body.contains("child") { wait_until_gone("${h.path}/child")? }
+            }
+        }
+    }
+}
+
+test "what a run that is cut off leaves behind ends by itself" {
+    provide { Tests } {
+        for body in [WITH_A_STUBBORN_CHILD, WITH_A_TALKING_CHILD.replace("GAP", "0.05")] {
+            let h = Home.new()?
+            defer Home.close(move h)
+            // The program is over, and nobody ends its child.
+            provide { ThisMac(mac(h.path, body, 1)?, h.state) } { let _ = outside.Programs.run(rex([]))? }
+            wait_until_gone("${h.path}/child")?
+        }
+    }
+}
+
+test "stopping a program that is followed ends all it started, also when it has exited or ignores it" {
+    provide { Tests } {
+        let stubborn = r#"trap '' TERM; echo $$ > parent; echo $$ > child; echo last; while alive; do sleep 0.05; done"#
+        // The third ends by itself, and its child never says a word: nobody stops it, and the child goes all the same.
+        let bodies: Vec<str> = ["$WITH_A_STUBBORN_CHILD; echo last; exec sleep 600", move stubborn, WITH_A_STUBBORN_CHILD.clone()]
+        // It exits at once and leaves a child that goes on talking, so the stop comes before and after the exit was seen.
+        for gap in ["0.01", "0.04", "0.06"] {
+            bodies.push(WITH_A_TALKING_CHILD.replace("GAP", gap))
+        }
+        for body in bodies {
+            let h = Home.new()?
+            defer Home.close(move h)
+            let home = h.path.clone()
+            provide { ThisMac(mac(home, body)?, h.state) } {
+                let (said, why) = followed()?
+                // On a busy Mac such a child can be so late that the program has ended before its first word.
+                if body == WITH_A_STUBBORN_CHILD || body.contains("PIPE") && said.is_empty() { assert said.is_empty() && why == "rex ended with status 0." } else { assert said == ["last"] && why == STOPPED }
+                wait_until_gone("$home/parent")?
+                wait_until_gone("$home/child")?
+            }
+        }
+    }
+}
+
+test "waiting for a line ends in time, and at once when the program is stopped or nobody waits any more" {
+    provide { Tests } {
+        let h = Home.new()?
+        defer Home.close(move h)
+        provide { ThisMac(mac(h.path, r#"echo $$ > pid; echo up; exec sleep 600"#)?, h.state), std.tasks.PoolTasks } {
+            let id = outside.Programs.follow(rex([]))?
+            assert outside.Programs.next_line(id, PATIENT_MS)? == .Some("up")
+            assert outside.Programs.next_line(id, 0)?.is_none() && outside.Programs.next_line(id, 20)?.is_none()
+            let cut = try { with_timeout(std.time.millis(50)) { failure(try outside.Programs.next_line(id, PATIENT_MS)) } }
+            assert cut.is_err()
+            let why = scope {
+                let waiting = fork { failure(try outside.Programs.next_line(id, PATIENT_MS)) }
+                std.sys.Clock.sleep(std.time.millis(50))
+                outside.Programs.stop(id)
+                std.tasks.Task.join_ok(move waiting)
+            }
+            assert why.why == STOPPED
+            wait_until_gone("${h.path}/pid")?
+            // Nor does a run outlive whoever waited for it.
+            std.sys.Fs.remove("${h.path}/pid")?
+            let run = try { with_timeout(std.time.seconds(2)) { failure(try outside.Programs.run(rex([]))) } }
+            assert run.is_err()
+            if is_written("${h.path}/pid") { wait_until_gone("${h.path}/pid")? }
+        }
+    }
+}

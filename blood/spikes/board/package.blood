@@ -1,0 +1,18 @@
+Package {
+    name: "board"
+    entry: "board.main"
+    toolchain: "0.0.19"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["board_*"]
+        macos: Link {
+            c_sources: ["native/menu.m", "native/page.m", "native/drive.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "WebKit"]
+        }
+    }
+}

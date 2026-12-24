@@ -1,0 +1,91 @@
+/// Dictation with Hex, for one box at a time. Only the user's press on its microphone begins it: no page, link or agent gets here. It ends once
+/// that box is out of sight, and what was said until then is kept only if a question took its place. It goes only into the draft it was begun in, which is never sent by itself.
+namespace mac
+
+@derive(Eq) enum VoiceBox { Chat(str), Session(base.Id<base.of.Card>) }
+@derive(Copy, Eq) enum VoiceStep { Starts, Records, Writes }
+/// `n` is the command it waits for. With `is_left` it is given up as soon as the start is answered: a cancel before that could come too early.
+struct Speaking { box: VoiceBox, step: VoiceStep, n: u64, is_left: bool = false }
+
+priv fn Window.has_hex(w: Window) -> bool { w.prefs.page is .Some((page, _)) && page.settings.hex.value.enabled }
+
+priv fn Window.dictates(mut w: Window, what: data.Dictate) { w.act(.App(.Dictate { what })) }
+
+/// Whether the user has that box before them, with its buttons, and nothing over it: whoever can't see them can't stop it.
+priv fn Window.has_voice_box(w: Window, box: VoiceBox) -> bool { w.has_voice_place(box) && (box is .Session(_) || w.chats.screen.has_box()) }
+
+/// The same, also while a question of the agent's stands in the place of the chat's box.
+priv fn Window.has_voice_place(w: Window, box: VoiceBox) -> bool {
+    if !w.is_open { return false }
+    match box {
+        .Chat(key) => w.sees_box(thread_of(key).text) && w.chats.screen.talks[w.chats.screen.now].key == key && w.shows_drawn() && (w.pull_talk().is_some() || w.panel.is_on() && w.panel.inside() is .Talk(_))
+        .Session(card) => w.sees_box(NEW_SESSION) && w.making.session.any({ s => s.card == card })
+    }
+}
+
+/// The user pressed the microphone at that box, or what gives the dictation up.
+fn Window.speaks(mut w: Window, box: VoiceBox, what: kit.composer.VoicePress) {
+    let .Some(one) = w.speaking.clone() else {
+        if what == .Cancel || !w.has_hex() || !w.has_voice_box(box) { return }
+        w.dictates(.Start)
+        w.speaking = .Some(Speaking { box: box.clone(), step: .Starts, n: w.count })
+        return
+    }
+    if one.box != box { return }
+    if what == .Cancel { return w.stops_speaking() }
+    if one.step != .Records { return }
+    w.dictates(.Stop)
+    w.speaking = .Some(Speaking { step: .Writes, n: w.count, ..one })
+}
+
+/// What is being recorded is thrown away. What was said before the second press is still written down.
+priv fn Window.stops_speaking(mut w: Window) {
+    let .Some(one) = w.speaking.clone() else { return }
+    if one.step == .Starts { w.speaking = .Some(Speaking { is_left: true, ..one }) }
+    if one.step != .Records { return }
+    w.speaking = .None
+    w.dictates(.Cancel)
+}
+
+/// How a command of it ended, and what the user has to be told. `.None` for any other command.
+fn Window.spoke(mut w: Window, n: u64, how: Ended) -> Option<Option<kit.Toast>> {
+    let .Some(one) = w.speaking.clone() else { return .None }
+    if one.step == .Records || one.n != n { return .None }
+    w.speaking = .None
+    // Nobody knows whether it records. A start that was refused doesn't.
+    if how is .Gone(_) || one.step == .Starts && one.is_left && how is .Did(_) { w.dictates(.Cancel) }
+    if how is .Did(answer) {
+        if one.step == .Writes { w.writes(one.box, std.text.join(answer.notes, "\n")) } else if !one.is_left { w.speaking = .Some(Speaking { step: .Records, ..one }) }
+        return .Some(.None)
+    }
+    .Some(if one.is_left { .None } else { .Some(kit.Toast { mood: .Warning, title: "Dictation didn't work.", detail: how.why(), key: "voice" }) })
+}
+
+priv fn Window.writes(mut w: Window, box: VoiceBox, text: str) {
+    match box {
+        .Chat(key) => {
+            w.chats.screen.said(key, text)
+            let outs: Vec<chat.Out> = w.chats.screen.take()
+            w.heed_chat(move outs)
+        }
+        .Session(card) => for s in mut w.making.session { if s.card == card { s.said(text) } }
+    }
+}
+
+/// After each message.
+fn Window.heed_voice(mut w: Window) {
+    if w.speaking.clone() is .Some(one) && !one.is_left && (!w.has_hex() || !w.has_voice_box(one.box)) {
+        // The user still speaks when the agent asks something, and didn't give it up: that goes into the draft, which is back after the answer.
+        if one.step == .Records && w.has_hex() && w.has_voice_place(one.box) { w.speaks(one.box, .Go) } else { w.stops_speaking() }
+    }
+    let (is_on, one) = (w.has_hex(), w.speaking.clone())
+    w.chats.screen.voice = voice_in(is_on, one, .Chat(w.chats.screen.talks[w.chats.screen.now].key.clone()))
+    for s in mut w.making.session { s.voice = voice_in(is_on, one, .Session(s.card)) }
+}
+
+priv fn voice_in(is_on: bool, speaking: Option<Speaking>, box: VoiceBox) -> kit.composer.Voice {
+    if !is_on { return .Off }
+    let .Some(one) = speaking else { return .Ready }
+    if one.box != box || one.is_left { return .Elsewhere }
+    match one.step { .Starts => .Starts, .Records => .Records, .Writes => .Writes }
+}

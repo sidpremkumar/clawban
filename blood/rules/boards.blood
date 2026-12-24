@@ -1,0 +1,419 @@
+/// Boards, their columns and what a review board shows; and the first board of a new user.
+namespace rules
+
+const REMOVED_COLUMN: str = "its column was removed in Board Settings"
+
+priv fn personal_columns() -> Vec<data.ColumnDraft> {
+    [new_column(name, role) for (name, role) in data.FIRST_COLUMNS]
+}
+priv fn new_column(name: str, role: data.ColumnRole) -> data.ColumnDraft { data.ColumnDraft { id: .None, name: name.clone(), role } }
+
+priv fn board_command(mut boards: data.Workspace, settings: data.Settings, command: data.BoardCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let made: Vec<data.Place> = []
+    let next: Vec<data.Command> = []
+    if command is .Together(parts) { return save_together(mut boards, settings, parts, by, now)? }
+    if command.asks_first() {
+        try_out(boards, command, by, now)?
+        return outside(.Board(command.clone()))
+    }
+    match command {
+        .CreateForProject { .. } => fail no("That needs its project in Linear first.")
+        .Together(_) => {}
+        .Create { name, columns, edits } => {
+            let picture: Option<str> = picture_in(edits, by)?
+            let id: base.Id<base.of.Board> = create_board(mut boards, name, columns, edits, now)?
+            made = [.Board(id)]
+            if picture is .Some(path) { next.push(read_picture(id, path)) }
+        }
+        .CreateReview(preset) => { made = [.Board(create_review(mut boards, preset, now)?)] }
+        .Edit { board, edits } => {
+            let b: u64 = board_at(boards, board)?
+            if picture_in(edits, by)? is .Some(path) { next.push(read_picture(board, path)) }
+            let new: data.Board = boards.boards[b].value.clone()
+            for edit in edits { edit_board(mut new, edit)? }
+            boards.boards[b].value = new
+        }
+        .Complete { board, done } => {
+            let b: u64 = board_at(boards, board)?
+            let was: bool = boards.boards[b].value.completed_at.is_some()
+            // The first time counts.
+            boards.boards[b].value.completed_at = if done { .Some(boards.boards[b].value.completed_at ?? now.seen.at) } else { .None }
+            if done || was { next = [.Crew(.Settle { board, seat, settled: done }) for seat in t3_seats(boards, board)] }
+            // Reopening leaves the cards' agents settled.
+            if done { for i in finished_on(boards, coordinators(boards), board, [n for n in 0..boards.cards.len()]).0 { next.push(.Agent(.Settle { card: boards.cards[i].value.id, settled: true, remove_worktree: false })) } }
+        }
+        .Delete { board } => {
+            let b: u64 = board_at(boards, board)?
+            let _ = boards.boards.try_remove(b)
+            boards.cards.retain({ card => card.value.board_id != board })
+            let _ = boards.missions.shift_remove(board.text())
+            let _ = boards.linear_sync.shift_remove(board.text())
+        }
+        .Place { board, before, section } => place_board(mut boards, board, before, section)?
+        .SetColumns { board, columns } => { next = set_columns(mut boards, board, columns, now)? }
+        .EditColumn { board, column, edit } => {
+            let b: u64 = board_at(boards, board)?
+            let .Some(i) = column_at(boards.boards[b].value, column) else { fail gone("column") }
+            match edit {
+                .Name(name) => {
+                    if boards.boards[b].value.linear.is_some() { fail follows_linear() }
+                    boards.boards[b].value.columns[i].value.name = named(name)?
+                }
+                .Color(color) => { boards.boards[b].value.columns[i].value.custom_color_hex = if color is .Some(text) { base.hex_color(text) } else { .None } }
+                .Hidden(on) => { boards.boards[b].value.columns[i].value.hidden = on }
+                .Collapsed(on) => { boards.boards[b].value.columns[i].value.collapsed = flag(on) }
+            }
+        }
+        .MoveColumn { board, column, before } => {
+            let b: u64 = board_at(boards, board)?
+            move_column(mut boards.boards[b].value, column, before)?
+        }
+        .Review { board, edit } => {
+            let b: u64 = board_at(boards, board)?
+            let .Some(review) = boards.boards[b].value.review.clone() else { fail no("This board isn't a review board.") }
+            edit_review(mut review.value, edit, now.seen.at)
+            boards.boards[b].value.review = .Some(review)
+        }
+        .AddSection { name } => {
+            let id: base.Id<base.of.Section> = fresh<base.of.Section>(now, 0)?
+            let last: Option<f64> = .None
+            for section in boards.sections { last = .Some(std.num.max(last ?? section.value.sort_order.value, section.value.sort_order.value)) }
+            let order: f64 = if last is .Some(value) { value + 1.0 } else { 0.0 }
+            boards.sections.push(json.keep(data.Section { id, name: named(name)?, sort_order: json.Order { value: order } }))
+        }
+        .RenameSection { section, name } => {
+            let i: u64 = section_at(boards, section)?
+            boards.sections[i].value.name = named(name)?
+        }
+        .MoveSection { section, before } => move_section(mut boards, section, before)?
+        .DeleteSection { section } => {
+            let i: u64 = section_at(boards, section)?
+            let _ = boards.sections.try_remove(i)
+            // Its boards go back under Boards or Linear.
+            for board in mut boards.boards { if board.value.section_id == .Some(section) { board.value.section_id = .None } }
+        }
+        .DueToday { day, include_overdue, issues, start_captain, edits } => {
+            return due_today(mut boards, settings, day, include_overdue, issues, start_captain, edits, by, now)?
+        }
+        .Sync { board } => {
+            if boards.boards[board_at(boards, board)?].value.linear.is_none() { fail no("That board isn't linked to Linear.") }
+            // Reading Linear is the engine's.
+            next.push(.Board(command.clone()))
+        }
+        .LabelPulls { board } => {
+            let _ = board_at(boards, board)?
+            next.push(.Board(command.clone()))
+        }
+        .Sweep { board, picks } => {
+            if by != .User { fail no("Only the user takes worktrees away.") }
+            let _ = board_at(boards, board)?
+            if picks.is_empty() { fail no("No worktree was chosen.") }
+            next.push(.Board(command.clone()))
+        }
+    }
+    data.Outcome { answer: data.Answer { made, notes: [] }, next }
+}
+
+/// All of them or none. When an icon has to be fetched first, they are only tried.
+priv fn save_together(mut boards: data.Workspace, settings: data.Settings, parts: Vec<data.BoardCommand>, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    if parts.is_empty() { fail no("That changes nothing.") }
+    let whole: data.BoardCommand = .Together(parts.clone())
+    let waits: bool = whole.asks_first()
+    if waits && by == .Clawban { fail no("Clawban asks for that only with what it has from outside.") }
+    let (on, edits, lists): (Vec<base.Id<base.of.Board>>, u64, u64) = ([], 0, 0)
+    let new: data.Workspace = boards.clone()
+    let next: Vec<data.Command> = []
+    for part in parts {
+        let now_part: data.BoardCommand = part.clone()
+        match part {
+            .Edit { board, edits: list } => {
+                on.push(board)
+                edits += 1
+                if waits {
+                    let _ = picture_in(list, by)?
+                    now_part = .Edit { board, edits: [edit.clone() for edit in list if !(edit is .IconFrom { .. })] }
+                }
+            }
+            .SetColumns { board, .. } => { on.push(board); lists += 1 }
+            .EditColumn { board, .. } | .MoveColumn { board, .. } => on.push(board)
+            _ => fail no("That can't be saved together with a board's settings.")
+        }
+        if on[0] != on[on.len() - 1] || edits > 1 || lists > 1 { fail no("Only one board's settings are saved at a time, each of them once.") }
+        for follows in board_command(mut new, settings, now_part, by, now)?.next { next.push(follows.clone()) }
+    }
+    if waits { return outside(.Board(whole)) }
+    boards = new
+    data.Outcome { answer: data.Answer { made: [], notes: [] }, next }
+}
+
+/// Whether the boards would take it once the engine has from outside what it needs: nothing can be taken back there. The engine then
+/// asks for the same with what it has.
+priv fn try_out(boards: data.Workspace, command: data.BoardCommand, by: data.Caller, now: data.Now) fails { data.Refused } {
+    if by == .Clawban { fail no("Clawban asks for that only with what it has from outside.") }
+    match command {
+        .CreateForProject { project, name, columns, edits } => {
+            let _ = named(project.name)?
+            if !edits.any({ edit => edit is .Linear(.Some(link)) && link.project_id.is_none() }) { fail no("A new project needs its team in Linear.") }
+            let _ = picture_in(edits, by)?
+            let _ = new_board(boards, name, columns, edits, now)?
+        }
+        .Create { name, columns, edits } => {
+            let _ = picture_in(edits, by)?
+            let _ = new_board(boards, name, columns, edits, now)?
+        }
+        .Edit { board, edits } => {
+            let _ = picture_in(edits, by)?
+            let new: data.Board = boards.boards[board_at(boards, board)?].value.clone()
+            for edit in edits { edit_board(mut new, edit)? }
+        }
+        _ => {}
+    }
+}
+
+/// The picture for the board's icon. No agent of a board may have Clawban read a file on this Mac, but one from the web is fine.
+priv fn picture_in(edits: Vec<data.BoardEdit>, by: data.Caller) -> Option<str> fails { data.Refused } {
+    let last: Option<str> = data.icon_from(edits)
+    if last is .Some(path) && !(by is .User | .Agent | .Clawban) && !data.is_web(path) { fail no("Only the user can have a file on this Mac read as an icon.") }
+    last
+}
+
+/// The engine reads the file and sets `Icon` in the same save, or refuses the whole command.
+priv fn read_picture(board: base.Id<base.of.Board>, path: str) -> data.Command {
+    .Board(.Edit { board, edits: [.IconFrom { path: path.clone() }] })
+}
+
+priv fn follows_linear() -> data.Refused { no("A Linear board's columns follow the team's workflow, so they can't be renamed here.") }
+
+priv fn named(name: str) -> str fails { data.Refused } {
+    let .Some(good) = typed(name) else { fail no("Give it a name.") }
+    good
+}
+
+priv fn look_as(mut column: data.Column, draft: data.ColumnDraft) {
+    if draft.color is .Some(color) { column.custom_color_hex = base.hex_color(color) }
+    if draft.hidden is .Some(hidden) { column.hidden = hidden }
+}
+
+/// The ids of a new board and its columns are the first of `now`, so that many are taken.
+priv fn plain_board(boards: data.Workspace, name: str, columns: Vec<data.ColumnDraft>, now: data.Now) -> data.Board fails { data.Refused } {
+    let made: Vec<json.Kept<data.Column>> = []
+    for i in 0..columns.len() {
+        let column: data.Column = data.Column { id: fresh<base.of.Column>(now, i + 1)?, name: named(columns[i].name)?, role: columns[i].role }
+        look_as(mut column, columns[i])
+        made.push(json.keep(column))
+    }
+    let order: f64 = 0.0
+    for board in boards.boards { order = std.num.max(order, board.value.sort_order.value + 1.0) }
+    data.Board { columns: made, created_at: now.seen.at, id: fresh<base.of.Board>(now, 0)?, name: named(name)?, sort_order: json.Order { value: order } }
+}
+
+/// Adds a board below the others. Without columns it gets the usual three; a Linear board waits for its team's.
+priv fn create_board(mut boards: data.Workspace, name: str, columns: Vec<data.ColumnDraft>, edits: Vec<data.BoardEdit>, now: data.Now) -> base.Id<base.of.Board> fails { data.Refused } {
+    let board: data.Board = new_board(boards, name, columns, edits, now)?
+    let id: base.Id<base.of.Board> = board.id
+    boards.boards.push(json.keep(board))
+    id
+}
+
+priv fn new_board(boards: data.Workspace, name: str, columns: Vec<data.ColumnDraft>, edits: Vec<data.BoardEdit>, now: data.Now) -> data.Board fails { data.Refused } {
+    let is_linear: bool = edits.any({ edit => edit is .Linear(.Some(_)) })
+    let list: Vec<data.ColumnDraft> = if columns.is_empty() && !is_linear { personal_columns() } else { columns.clone() }
+    let board: data.Board = plain_board(boards, name, list, now)?
+    for edit in edits { edit_board(mut board, edit)? }
+    board
+}
+
+/// There is one review board of each kind, so a second one finds the first.
+priv fn create_review(mut boards: data.Workspace, preset: data.ReviewPreset, now: data.Now) -> base.Id<base.of.Board> fails { data.Refused } {
+    for board in boards.boards {
+        if board.value.review is .Some(review) { if review.value.preset == .Some(preset) { return board.value.id } }
+    }
+    let (name, symbol, query): (str, str, str) = match preset {
+        .NeedsReview => ("Needs My Review", "eye", "is:pr is:open review-requested:@me")
+        .Mine => ("My PRs", "person.crop.circle", "is:pr is:open author:@me")
+    }
+    let board: data.Board = plain_board(boards, name, personal_columns(), now)?
+    board.symbol = symbol
+    board.review = .Some(json.keep(data.ReviewConfig { preset: .Some(preset), queries: [query], shows_own: flag(preset == .Mine) }))
+    let id: base.Id<base.of.Board> = board.id
+    boards.boards.push(json.keep(board))
+    id
+}
+
+/// The board of someone who starts Clawban for the first time. Does nothing once there is a board.
+pub fn first_board(mut boards: data.Workspace, now: data.Now) fails { data.Refused } {
+    if !boards.boards.is_empty() { return }
+    let id: base.Id<base.of.Board> = create_board(mut boards, data.FIRST_BOARD, [], [.Symbol("house")], now)?
+    let column: base.Id<base.of.Column> = boards.boards[0].value.columns[0].value.id
+    let hints: Vec<(str, str)> = [("Drag me to Doing", ""), ("Make a Linear board from the + button", "Connect Linear in Settings (⌘,) first.")]
+    for i in 0..hints.len() {
+        boards.cards.push(json.keep(data.Card {
+            board_id: id, column_id: column, created_at: now.seen.at, id: fresh<base.of.Card>(now, 4 + i)?, notes: hints[i].1.clone()
+            sort_order: json.Order { value: i.to_f64() }, title: hints[i].0.clone(), updated_at: now.seen.at
+        }))
+    }
+}
+
+priv fn edit_board(mut board: data.Board, edit: data.BoardEdit) fails { data.Refused } {
+    match edit {
+        .Name(name) => { board.name = named(name)? }
+        .Symbol(symbol) => { board.symbol = symbol.clone() }
+        .Icon(icon) => put(mut board.icon, icon)
+        .Still { t3, models } => {
+            let (now_t3, now_models): (Option<data.T3Workspace>, Option<data.ByRole<data.T3Model>>) = (if board.t3 is .Some(kept) { .Some(kept.value.clone()) } else { .None }, if board.models is .Some(kept) { .Some(kept.value.clone()) } else { .None })
+            if t3 != now_t3 || models != now_models { fail no_for("The board's settings were changed just now, so nothing was done. Read them again, then ask for what is still needed.", board.name) }
+        }
+        // `picture_in` has it already.
+        .IconFrom { .. } => {}
+        .Linear(link) => put(mut board.linear, link)
+        .T3(place) => put(mut board.t3, place)
+        .Rex(place) => put(mut board.rex, place)
+        .Models(models) => put(mut board.models, models)
+        .RexModels(models) => {
+            if board.rex.clone() is .Some(rex) {
+                put(mut rex.value.models, models)
+                board.rex = .Some(rex)
+            }
+        }
+        .CaptainInstructions(text) => {
+            let words: str = if text is .Some(given) { given.trim() } else { "" }
+            board.captain_instructions = if words.is_empty() { .None } else { .Some(words) }
+        }
+        .NotifyCaptain(on) => { board.notify_captain = unless_off(on) }
+        .AutoSettleOnDone(on) => { board.auto_settle_on_done = unless_off(on) }
+        // Only a Linear board remembers it.
+        .CreateTicketForSessions(on) => { if board.linear.is_some() { board.create_ticket_for_sessions = unless_off(on) } }
+        .PrLabels(labels) => {
+            let tidy: Vec<str> = data.tidy_labels(labels)
+            // Other labels are given another try.
+            if tidy != board.pr_labels { board.pr_label_error = .None }
+            board.pr_labels = tidy
+        }
+        // One that is a review board already keeps what it has.
+        .Review(on) => { if !on { board.review = .None } else if board.review.is_none() { board.review = .Some(json.keep(data.ReviewConfig {})) } }
+    }
+}
+
+/// Just before that column, or after the last one on show. Hidden ones stay behind.
+priv fn move_column(mut board: data.Board, column: base.Id<base.of.Column>, before: Option<base.Id<base.of.Column>>) fails { data.Refused } {
+    let .Some(from) = column_at(board, column) else { fail gone("column") }
+    if before == .Some(column) { return }
+    if before is .Some(other) { if column_at(board, other).is_none() { fail gone("column") } }
+    let moved: json.Kept<data.Column> = board.columns.remove(from) ?? { return }
+    let to: u64 = 0
+    if before is .Some(other) { to = column_at(board, other) ?? 0 } else {
+        for i in 0..board.columns.len() { if !board.columns[i].value.hidden { to = i + 1 } }
+    }
+    board.columns = with_at(board.columns, to, moved)
+}
+
+/// The columns as Board Settings leaves them; those without an id are new. Cards of a removed one go to the first.
+priv fn set_columns(mut boards: data.Workspace, id: base.Id<base.of.Board>, list: Vec<data.ColumnDraft>, now: data.Now) -> Vec<data.Command> fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    if boards.boards[b].value.linear.is_some() { fail follows_linear() }
+    if list.is_empty() { fail no("A board needs a column.") }
+    let new: Vec<json.Kept<data.Column>> = []
+    for n in 0..list.len() {
+        let name: str = named(list[n].name)?
+        let old: Option<u64> = if list[n].id is .Some(asked) { column_at(boards.boards[b].value, asked) } else { .None }
+        if old is .Some(i) {
+            let kept: json.Kept<data.Column> = boards.boards[b].value.columns[i].clone()
+            kept.value.name = name
+            kept.value.role = list[n].role
+            new.push(kept)
+        } else { new.push(json.keep(data.Column { id: fresh<base.of.Column>(now, n)?, name, role: list[n].role })) }
+        look_as(mut new[n].value, list[n])
+    }
+    let first: base.Id<base.of.Column> = new[0].value.id
+    let stays: Vec<base.Id<base.of.Column>> = [column.value.id for column in new]
+    // The moves are noted while the old columns still have their names, and the new first one has its own.
+    for old in boards.boards[b].value.columns.clone() { if !stays.contains(old.value.id) { new.push(old.clone()) } }
+    boards.boards[b].value.columns = new
+    let next: Vec<data.Command> = []
+    for i in 0..boards.cards.len() {
+        if boards.cards[i].value.board_id == id && !stays.contains(boards.cards[i].value.column_id) {
+            if shift(mut boards, i, first, .Top, REMOVED_COLUMN, now.seen.at)? is .Some(follows) { next.push(follows) }
+        }
+    }
+    boards.boards[b].value.columns.truncate(stays.len())
+    next
+}
+
+/// `new` with what the file knows besides of those that were there.
+priv fn relist<T: Eq + std.Clone>(old: Vec<json.Kept<T>>, new: Vec<T>) -> Vec<json.Kept<T>> {
+    let out: Vec<json.Kept<T>> = []
+    for value in new {
+        let extras: Vec<json.Extra> = []
+        for was in old { if was.value == value { extras = was.extras.clone() } }
+        out.push(json.Kept<T> { value: value.clone(), extras })
+    }
+    out
+}
+
+priv fn edit_review(mut review: data.ReviewConfig, edit: data.ReviewEdit, at: base.Moment) {
+    match edit {
+        .Queries(queries) => { review.queries = queries.clone() }
+        .Pinned(pulls) => { review.pinned = relist(review.pinned, pulls) }
+        .Hidden(pulls) => { review.hidden = relist(review.hidden, pulls) }
+        .HiddenRepos(repos) => { review.hidden_repos = repos.clone() }
+        .CollapsedRepos(repos) => { review.collapsed_repos = repos.clone() }
+        .RepoOrder(repos) => { review.repo_order = repos.clone() }
+        .Selected(pull) => put(mut review.selected, pull)
+        .ShowsOwn(on) => { review.shows_own = flag(on) }
+        .ShowsKanban(on) => { review.shows_kanban = flag(on) }
+        .ChatHidden(on) => { review.chat_hidden = flag(on) }
+        .Actions(actions) => { review.actions = if actions is .Some(own) { relist(review.actions, own) } else { [] } }
+        .ActiveBuddy(buddy) => {
+            review.active_buddy = buddy
+            review.chat_hidden = .None
+        }
+        .DropChat { pull } => { if data.pull_name(pull) is .Some(name) { let _ = review.threads.shift_remove(name) } }
+        .RemoveBuddy(id) => {
+            review.buddies = review.buddies.filter({ b => b.value.id != id })
+            if review.active_buddy == .Some(id) { review.active_buddy = .None }
+        }
+        .Retire { buddy, on } => {
+            for one in mut review.buddies { if one.value.id == buddy { one.value.retired_at = if on { .Some(at) } else { .None } } }
+            if on && review.active_buddy == .Some(buddy) { review.active_buddy = .None }
+        }
+        .BroughtIn { buddy, pull } => {
+            let .Some(name) = data.pull_name(pull) else { return }
+            for one in mut review.buddies { if one.value.id == buddy && !one.value.prs.contains(name) { one.value.prs.push(name.clone()) } }
+        }
+        .Viewed { pull, files } => {
+            if files.is_empty() { let _ = review.viewed.shift_remove(pull) } else { review.viewed.insert(pull.clone(), files.clone()) }
+        }
+        .Seen { pulls } => { for pull in pulls { review.seen.insert(pull.clone(), at) } }
+    }
+}
+
+/// The seats of a board whose coordinator is a T3 thread: captain, minion, and the mates of missions that are open.
+priv fn t3_seats(boards: data.Workspace, id: base.Id<base.of.Board>) -> Vec<data.Seat> {
+    [seat for (seat, who) in boards.seats_on(id) if who.runs_in() == .T3]
+}
+
+/// Of these cards those on the board whose agent is done, by their place: nothing runs or waits, and no pull request of it is open or was never
+/// read. Then how many aren't done. A settled agent, one whose thread is gone and one of the `crew` count for neither.
+priv fn finished_on(boards: data.Workspace, crew: Vec<(str, data.Coordinator)>, id: base.Id<base.of.Board>, cards: Vec<u64>) -> (Vec<u64>, u32) {
+    let (done, skipped): (Vec<u64>, u32) = ([], 0)
+    for i in cards {
+        let card: view data.Card = boards.cards[i].value
+        if card.board_id != id || card.pending_archive { continue }
+        let .Some(kept) = card.agent.clone() else { continue }
+        let agent: data.Agent = kept.value
+        if (agent.settled ?? false) || agent.status is .Missing { continue }
+        if crew.any({ one => one.1.runs_in() == agent.runs_in() && data.same_thread(one.1.thread_id, agent.thread_id) }) { continue }
+        let is_done: bool = agent.status is .Completed | .Idle && agent.background_work.is_none() && !agent.needs_input()
+        if is_done && agent.pull_requests.all({ pull => pull.value.state is .Some(.Merged) | .Some(.Closed) }) { done.push(i) } else { skipped += 1 }
+    }
+    (done, skipped)
+}
+
+/// What `BoardCommand.Complete` settles on it.
+priv fn closing_of(boards: data.Workspace, crew: Vec<(str, data.Coordinator)>, id: base.Id<base.of.Board>, cards: Vec<u64>) -> data.Closing {
+    let (done, skipped): (Vec<u64>, u32) = finished_on(boards, crew, id, cards)
+    let out: data.Closing = data.Closing { agents: done.len().to_u32(), skipped }
+    for seat in t3_seats(boards, id) { match seat { .Captain => { out.captain = true }, .Minion => { out.minion = true }, .MissionMate(_) => { out.mates += 1 } } }
+    for i in done { if boards.cards[i].value.agent is .Some(agent) && agent.value.runs_in() == .Rex { out.panes += 1 } }
+    out
+}

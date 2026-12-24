@@ -1,0 +1,242 @@
+/// What the screen calls the things of a mission, and the sentences it makes of them.
+namespace screens.missions
+
+const SCOPES: [data.ScopeLens; 4] = [.Code, .ProductSurfaces, .RelatedFeatures, .History]
+
+/// Its name in full, and its icon.
+fn lens_words(lens: data.Lens) -> (str, str) {
+    match lens {
+        .Product => ("Product", "flag"), .Architecture => ("Architecture", "square.stack.3d.up"), .Design => ("Design", "paintpalette")
+        .Devex => ("Developer experience", "wrench"), .Security => ("Security", "shield.fill")
+    }
+}
+
+/// Its name, the short one for a chip, and its icon.
+fn scope_words(lens: data.ScopeLens) -> (str, str, str) {
+    match lens {
+        .Code => ("Code", "Code", "chevron.left.forwardslash.chevron.right"), .ProductSurfaces => ("Product surfaces", "Surfaces", "rectangle.split.3x1")
+        .RelatedFeatures => ("Related features", "Related", "arrow.triangle.branch"), .History => ("History", "History", "clock")
+    }
+}
+
+fn scope_status(status: data.ScopeStatus) -> str { match status { .Covered => "Covered", .NothingFound => "Nothing found", .NotSearched => "Not searched" } }
+
+/// The last word a planner had on each place it looked, in the order they are shown.
+fn scoped(m: data.Mission, lens: data.ScopeLens) -> Option<data.Scoping> {
+    let out: Option<data.Scoping> = .None
+    for one in m.scoping { if one.value.lens == lens { out = .Some(one.value.clone()) } }
+    out
+}
+
+/// "2 covered · 1 unsearched".
+fn scoping_sum(m: data.Mission) -> str {
+    let words: Vec<str> = []
+    for (status, word) in [(data.ScopeStatus.Covered, "covered"), (data.ScopeStatus.NothingFound, "empty"), (data.ScopeStatus.NotSearched, "unsearched")] {
+        let n: u64 = 0
+        for lens in SCOPES { if scoped(m, lens) is .Some(one) && one.status == status { n += 1 } }
+        if n > 0 { words.push("$n $word") }
+    }
+    std.text.join(words, " · ")
+}
+
+/// The review, while it counts.
+fn current(row: data.MissionRow) -> Option<data.Review> { if row.verdict is .Some(_) && row.mission.review is .Some(review) { .Some(review.value.clone()) } else { .None } }
+
+/// A review's lenses in their order, each with its last verdict.
+fn lenses_of(review: data.Review) -> Vec<data.LensVerdict> {
+    let out: Vec<data.LensVerdict> = []
+    for lens in data.LENSES {
+        let last: Option<data.LensVerdict> = .None
+        for one in review.lenses { if one.value.lens == lens { last = .Some(one.value.clone()) } }
+        if last is .Some(one) { out.push(one.clone()) }
+    }
+    out
+}
+
+/// The one to open first: the worst that didn't pass, the first of equals.
+fn worst_lens(review: data.Review) -> Option<data.Lens> {
+    let all = lenses_of(review)
+    for verdict in [data.Verdict.Blocked, data.Verdict.NeedsWork] { for one in all { if one.verdict == verdict { return .Some(one.lens) } } }
+    .None
+}
+
+fn details_words(m: data.Mission) -> str {
+    let out = "Details"
+    if m.decisions.len() > 0 { out.push(" · ${kit.counted(m.decisions.len(), "decision")}") }
+    if m.agent_defaults.len() > 0 { out.push(" · ${m.agent_defaults.len()} assumed") }
+    out
+}
+
+/// "DECISION D4 · blocks S2". The rules give the number on answering, so it is only sure while one question waits.
+fn decision_tag(m: data.Mission, q: data.Question) -> str {
+    let blocks = q.blocks ?? ""
+    "DECISION${if m.questions.len() == 1 { " D${m.next_decision_number()}" } else { "" }}${if blocks != "" { " · blocks $blocks" } else { "" }}"
+}
+
+/// "Pause after each stage · Beta 2 · merging stays your call".
+fn how_it_runs(m: data.Mission) -> str {
+    let named = if m.milestone is .Some(milestone) { " · $milestone" } else { "" }
+    "${m.autonomy.label()}$named · merging stays your call"
+}
+
+/// Whether the plan says something of order, files or size, and whether some stages run side by side.
+fn is_ordered(row: data.MissionRow) -> bool { row.stages.any({ s => s.stage.deps.is_some() || (s.stage.write_scopes ?? []).len() > 0 || s.stage.size.is_some() }) }
+fn waves(row: data.MissionRow) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    for wave in 1..row.stages.len() + 1 {
+        let of: Vec<u64> = []
+        for i in 0..row.stages.len() { if row.stages[i].wave.to_u64() == wave { of.push(i) } }
+        if of.len() > 0 { out.push(move of) }
+    }
+    out
+}
+
+fn stages_title(waves: Vec<Vec<u64>>, most: u64) -> str {
+    if waves.any({ w => w.len() > 1 }) { "STAGES · ${waves.len()} WAVES · UP TO $most IN PARALLEL" } else { "STAGES · ONE CARD AND ONE PR EACH" }
+}
+
+/// The stages that it names as those it builds on, merged or not. A plan without an order names none.
+fn named_by(one: data.StageRow, row: data.MissionRow) -> str { std.text.join([of.tag.clone() for of in row.stages if (one.stage.deps ?? []).contains(of.stage.id)], ", ") }
+
+/// "Sources/Share/Li…reAndMore.swift": a long one loses its middle.
+fn short_scope(scope: str) -> str {
+    // Where each letter starts.
+    let starts: Vec<u64> = []
+    let at: u64 = 0
+    while at < scope.len() { starts.push(at); at = scope.next_grapheme(at) }
+    let n = starts.len()
+    if n <= 34 { scope.clone() } else { "${scope[0..starts[16]]}…${scope[starts[n - 15]..]}" }
+}
+
+/// "✓ Plan › Approve › Build › Checks".
+fn steps_of(m: data.Mission) -> str {
+    let all: [data.Phase; 4] = [.Planning, .Approve, .Build, .Checks]
+    let now = all.find_index({ phase => phase.label() == m.phase_label() }) ?? 0
+    std.text.join(["${if i < now { "✓ " } else if i == now { "● " } else { "" }}${all[i].label()}" for i in 0..4], " › ")
+}
+
+/// How many criteria are met, met on an older commit, and asked for.
+fn criteria(row: data.MissionRow) -> Option<(u64, u64, u64)> {
+    let (met, old, replaced) = criteria_of(row)
+    if row.mission.acceptance.len() == 0 { .None } else { .Some((met, old, row.mission.acceptance.len() - replaced)) }
+}
+
+priv fn criteria_of(row: data.MissionRow) -> (u64, u64, u64) {
+    let (met, old, replaced) = (0u64, 0u64, 0u64)
+    for one in row.mission.acceptance {
+        if one.value.status == .Superseded { replaced += 1 }
+        if one.value.status == .Passing { if row.stale.get_cloned_str(one.value.id) is .Some(_) { old += 1 } else { met += 1 } }
+    }
+    (met, old, replaced)
+}
+
+/// How the criteria stand: "2/4 passing · 1 stale · 1 superseded".
+fn chain_sum(row: data.MissionRow) -> str {
+    let (met, old, replaced) = criteria_of(row)
+    let out = "$met/${row.mission.acceptance.len() - replaced} passing"
+    if old > 0 { out.push(" · $old stale") }
+    if replaced > 0 { out.push(" · $replaced superseded") }
+    out
+}
+
+fn pending(m: data.Mission) -> u64 { m.amendments.filter({ a => a.value.status == .Pending }).len() }
+/// The number of the newest that waits, or 0.
+fn newest_pending(m: data.Mission) -> u32 {
+    let out: u32 = 0
+    for a in m.amendments { if a.value.status == .Pending { out = std.num.max(out, a.value.seq) } }
+    out
+}
+fn has_proof(stage: data.Stage) -> bool { (stage.proof ?? "") != "" }
+
+/// "abc1234 → def5678" while the pull request has moved on since the proof.
+fn proof_diff(one: data.StageRow) -> str {
+    if !one.stale_proof { return "" }
+    "${base.first_chars(one.stage.proof_head_sha ?? "", 7)} → ${base.first_chars(one.head ?? "", 7)}"
+}
+
+/// The pull request the stage's card shows: the last open one, else the last.
+fn Screen.pull_of(s: Screen, one: data.StageRow) -> Option<data.Pull> {
+    let .Some(page) = s.board else { return .None }
+    let .Some(at) = page.cards.view_of().find_index({ card => one.stage.card_id == .Some(card.id) }) else { return .None }
+    let out: Option<data.Pull> = .None
+    for pull in page.cards[at].pulls { if pull.state == .Open || !(out is .Some(had) && had.state == .Open) { out = .Some(pull.clone()) } }
+    out
+}
+
+fn stand_words(stand: data.Stand) -> (str, kit.Tone) { match stand { .NotStarted => ("Not started", .TextFaint), .Working => ("Agent working", .Amber), .PrOpen => ("PR open", .Accent), .Merged => ("Merged", .Green) } }
+fn check_words(state: data.CheckState) -> (str, kit.Tone) { match state { .Pending => ("Starting…", .TextFaint), .Running => ("Running…", .Amber), .Passed => ("PASS", .Green), .Failed => ("FAIL", .Red) } }
+
+/// The stages of a wave that haven't started. `shared` when it has more, started or not.
+struct Go { wave: u32, stages: Vec<str>, shared: bool }
+
+fn go_of(press: data.Press) -> Option<Go> { if press is .Continue { wave, stages, shared } { .Some(Go { wave, stages: stages.clone(), shared }) } else { .None } }
+
+/// What the user is asked to press Continue for.
+fn continue_of(row: data.MissionRow) -> Option<Go> {
+    for press in row.next { if go_of(press) is .Some(go) { return .Some(go) } }
+    .None
+}
+
+/// "Wave 2 (S2, S3)", or a stage that is alone in it.
+fn Go.name(go: Go) -> str { if go.shared { "Wave ${go.wave} (${std.text.join(go.stages, ", ")})" } else { std.text.join(go.stages, ", ") } }
+
+fn Go.titles(go: Go, row: data.MissionRow) -> str {
+    let titles: Vec<str> = []
+    for one in row.stages { if go.stages.contains(one.tag) { titles.push("${one.tag} ${one.stage.title}") } }
+    "Starts ${std.text.join(titles, ", ")}"
+}
+
+/// The stages they build on that haven't merged, those that wait for none, and the others.
+priv fn Go.waits(go: Go, row: data.MissionRow) -> (Vec<str>, Vec<str>, Vec<str>) {
+    let (before, ready, rest): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for one in row.stages { if row.stages.any({ of => go.stages.contains(of.tag) && of.after.contains(one.tag) }) { before.push(one.tag.clone()) } }
+    for one in row.stages { if go.stages.contains(one.tag) { if one.unblocked { ready.push(one.tag.clone()) } else { rest.push(one.tag.clone()) } } }
+    (before, ready, rest)
+}
+
+/// What a press starts at once and what of it waits. Empty when all of it starts.
+fn Go.starts(go: Go, row: data.MissionRow) -> str {
+    let (before, ready, rest) = go.waits(row)
+    if before.len() == 0 { return "" }
+    let (on, merge) = (std.text.join(before, ", "), if before.len() > 1 { "merge" } else { "merges" })
+    if !go.shared { "${go.name()} builds on $on, so it starts once ${if before.len() > 1 { "those PRs merge" } else { "that PR is merged" }}." }
+    else if ready.len() == 0 { "One Continue authorizes all of ${go.name()}; starts once $on $merge." }
+    else { "One Continue authorizes all of Wave ${go.wave}: ${std.text.join(ready, ", ")} starts immediately; ${std.text.join(rest, ", ")} starts once $on $merge." }
+}
+
+/// What goes on after it was pressed.
+fn Go.goes_on(go: Go, row: data.MissionRow, most: u64) -> str {
+    let (before, ready, _) = go.waits(row)
+    let (on, merge) = (std.text.join(before, ", "), if before.len() > 1 { "merge" } else { "merges" })
+    if !go.shared { return if before.len() == 0 { "Asked the mate to start ${go.name()}." } else { "Asked the mate to start ${go.name()}; it starts after $on $merge." } }
+    if before.len() == 0 { "Authorized ${go.name()}: up to $most run in parallel, and the next one starts as each merges." }
+    else if ready.len() == 0 { "Authorized ${go.name()}; starts after $on $merge." }
+    else { "Authorized ${go.name()}: ${std.text.join(ready, ", ")} can start now; the others wait on $on to merge." }
+}
+
+/// "AMENDMENTS (1) · ESCAPES (2)".
+fn changes_title(m: data.Mission) -> str {
+    let out: Vec<str> = []
+    if m.amendments.len() > 0 { out.push("AMENDMENTS (${m.amendments.len()})") }
+    if m.escapes.len() > 0 { out.push("ESCAPES (${m.escapes.len()})") }
+    std.text.join(out, " · ")
+}
+
+fn short_digest(digest: str) -> str { base.first_chars(digest.replace("sha256:", ""), 8) }
+
+/// "2 agents are running and 1 PR is open on its cards. …" Empty when nothing goes on.
+fn left_alone(preview: data.CancelPreview) -> str {
+    let (agents, prs) = (preview.running.len(), preview.open_prs.to_u64())
+    let parts: Vec<str> = []
+    if agents > 0 { parts.push(if agents == 1 { "1 agent is running" } else { "$agents agents are running" }) }
+    if prs > 0 { parts.push(if prs == 1 { "1 PR is open" } else { "$prs PRs are open" }) }
+    if parts.len() == 0 { return "" }
+    let them = if agents + prs == 1 { "it" } else { "them" }
+    let how = if agents == 0 { "close" } else if prs == 0 { "stop" } else { "stop or close" }
+    "${std.text.join(parts, " and ")} on its cards. Cancelling leaves $them alone; $how $them yourself."
+}
+
+/// What the mission's coordinator is asked for. The title is somebody else's text, so the mission is named by its id alone.
+fn canvas_request(id: base.Id<base.of.Mission>) -> str {
+    "[Clawban] The user asked for a canvas for the mission with the id ${id.text()}. Publish it with `clawban_canvas_publish` {mission: \"${id.text()}\", title, description, html}: the goal in one line, a diagram of the stages and how they connect, the decisions so far, what's assumed, and where each stage stands. Keep it current from now on, and reply in one line."
+}

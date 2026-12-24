@@ -1,0 +1,28 @@
+/// The bar at the top of a page or a panel.
+namespace kit
+
+/// What it says at its left. Whatever is empty isn't there.
+pub struct HeadLook {
+    pub icon: str = ""
+    pub title: str = ""
+    /// One dim line after the title.
+    pub says: str = ""
+    /// The room before all of it: more where the window's own three buttons are.
+    pub left: f32 = SPACE_LG
+}
+
+/// With the rule under it, and higher where the body takes more than one line. `body` is at the right of the words, or has the whole bar where there are none.
+@inline
+pub fn head<Msg>(mut v: ui.View<Msg>, key: str, h: HeadLook, t: Theme, body: |mut ui.View<Msg>| -> ()) {
+    // What a finger presses has some of the bar over and under it.
+    let least = if t.touch() > 0.0 { t.touch() + SPACE_MD } else { 0.0 }
+    v.row(key, ui.Box { w: .Fill, min_h: std.num.max(t.bar(.Header), least), gap: SPACE_MD, align: .Center, pad: ui.Insets { left: h.left, right: SPACE_LG, top: 2.0, bottom: 2.0 }, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)) }) }) { mut v =>
+        if h.icon != "" { symbol(mut v, "icon", h.icon, t.icon(.Body), t.color(.TextDim)) }
+        if h.title != "" || h.says != "" { v.row("about", ui.Box { w: .Fill, h: pt(t.icon_button()), align: .Center, gap: SPACE_MD, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.row("line", ui.Box { w: .Hug, min_w: 100_000.0, align: .Center, gap: SPACE_MD }) { mut v =>
+            if h.title != "" { v.text("title", h.title, t.words(mut v, .Title, .Text)) }
+            if h.says != "" { v.text("says", h.says, t.words(mut v, .Meta, .TextFaint)) }
+        } } }
+        body(mut v)
+    }
+    rule(mut v, "under-$key", t, .ToolbarBorder)
+}

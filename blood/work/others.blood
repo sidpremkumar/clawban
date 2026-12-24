@@ -1,0 +1,165 @@
+/// `outside.Others` for real: files of other programs, such as a repository's `t3.json`. Whoever reads one, even after a crash,
+/// sees all of the old file or all of the new, and what somebody else wrote meanwhile is never lost.
+namespace work
+
+const MOST_FILE: u64 = outside.MOST_PART
+/// For the user alone: a new file can be the copy of one with keys in it. One that is there keeps its own.
+const NEW_FILE_MODE: u32 = 384 // 0600
+const NEW_FOLDER_MODE: u32 = 448 // 0700
+
+pub layer OtherFiles: outside.Others needs { Sys, std.os.Libc, std.sys.Fs, std.sys.Random } {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } { whole(path)? }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> fails { outside.Failed } { some(path, under, from, most)? }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { listed_in(folder, under, most, if links { 1 } else { 0 })? }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
+        try { change(path, was, now)? } catch {
+            std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "The file can't be changed.", quoted: kind.message() },
+            _ => ?
+        }
+    }
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { outside.Failed } { put(path, was, now)? }
+    fn make_folder(folder: str, under: str) fails { outside.Failed } {
+        try { make(folder, under)? } catch {
+            std.sys.IoError { kind, .. } => fail outside.Failed { fault: .Refused, why: "The folder can't be made.", quoted: kind.message() },
+            _ => ?
+        }
+    }
+}
+
+priv fn make(folder: str, under: str) needs { std.sys.Fs } fails { outside.Failed, std.sys.IoError } {
+    if !outside.is_below(folder, under) { fail refused("That isn't a folder below $under.") }
+    if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(under))?.kind is .Dir) { fail refused("$under isn't a folder.") }
+    let at = under.clone()
+    for name in folder[under.len() + 1..].clone().split("/") {
+        at = "$at/$name"
+        std.sys.Fs.create_dir_mode(at, NEW_FOLDER_MODE) catch { e => if !(e.kind is .Exists) { fail e } }
+        // What is there already may be something else. A link will do when it leads to a folder.
+        if !(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(at))?.kind is .Dir) { fail refused("$at isn't a folder.") }
+    }
+}
+
+priv fn whole(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { outside.Failed } {
+    if !path.starts_with("/") || path.contains("\0") { fail refused("That isn't the whole path of a file.") }
+    let out = std.bytes.Bytes.new()
+    try {
+        // One that nobody writes to would hold an ordinary `open` for ever, if it is a pipe.
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail refused("Something else than a file has that name.") }
+        while out.len() <= MOST_FILE && std.sys.Fs.read_some(fd, mut out)? > 0 {}
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return .None }
+            fail outside.Failed { fault: .Unreadable, why: "The file can't be read.", quoted: kind.message() }
+        }
+        _ => ?
+    }
+    if out.len() > MOST_FILE { fail refused("The file is too big.") }
+    .Some(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Never more than [[MOST_FILE]] at once, whatever `most` says.
+priv fn some(path: str, under: str, from: u64, most: u64) -> Option<outside.Part> needs { Sys } fails { outside.Failed } {
+    if !outside.is_below(path, under) { fail refused("That isn't a file below $under.") }
+    // The folder that `under` is in.
+    let above = std.path.parent(under) ?? "/"
+    let bytes = Vec.zeroed_u8(std.num.min<u64>(most, MOST_FILE))
+    let facts: [u64; 5] = [0; 5]
+    let error = Sys.part(ended([above.clone()]), ended(["${path[above.len()..]}"]), Sys.user(), from, mut bytes, mut facts)
+    if !is_there(error, under)? { return .None }
+    bytes.truncate(facts[0])
+    .Some(outside.Part { bytes, file: "${facts[2]}:${facts[3]}", size: facts[1], modified_ns: facts[4].to_i64() })
+}
+
+/// What `errno` says about something below `under`.
+priv fn is_there(error: i32, under: str) -> bool fails { outside.Failed } {
+    if error == std.os.ENOENT { return false }
+    if error == std.os.ELOOP || error == std.os.EPERM || error == std.os.ENOTDIR { fail refused("That isn't a plain file or folder of yours below $under.") }
+    if error != 0 { fail outside.Failed { fault: .Unreadable, why: "It can't be read.", quoted: std.sys.io_of(error, "").kind.message() } }
+    true
+}
+
+priv fn listed_in(folder: str, under: str, most: u32, links: u32) -> Option<Vec<outside.Found>> needs { Sys } fails { outside.Failed } {
+    if folder != under && !outside.is_below(folder, under) || !outside.is_below("$under/a", under) { fail refused("That isn't a folder below $under.") }
+    let above = std.path.parent(under) ?? "/"
+    let buffer = Vec.zeroed_u8(65_536)
+    let length: u64 = 0
+    let error = Sys.list(ended([above.clone()]), ended(["${folder[above.len()..]}"]), Sys.user(), most, links, mut buffer, mut length)
+    while error == std.os.ERANGE {
+        buffer = Vec.zeroed_u8(buffer.len() * 4)
+        error = Sys.list(ended([above.clone()]), ended(["${folder[above.len()..]}"]), Sys.user(), most, links, mut buffer, mut length)
+    }
+    if error == std.os.EFBIG { fail refused("That folder holds more than $most files and folders.") }
+    if !is_there(error, under)? { return .None }
+    let out: Vec<outside.Found> = []
+    let entries = std.text.from_utf8_lossy(buffer[0..length]).split("\0")
+    // Two texts for each, and nothing after the last NUL.
+    for i in 0..entries.len() / 2 {
+        let (entry, leads_to) = (entries[i * 2].clone(), entries[i * 2 + 1].clone())
+        let words = entry.split(" ")
+        let (bytes, ms) = (std.num.parse_u64(words[0][1..]) ?? 0, std.num.parse_i64(words[1]) ?? 0)
+        out.push(outside.Found { name: "${entry[words[0].len() + words[1].len() + 2..]}", is_folder: entry.starts_with("d"), bytes, changed_at: base.Moment { ms }, leads_to: if leads_to.is_empty() { .None } else { .Some(leads_to) } })
+    }
+    out.sort_by { a, b => std.bytes.of_str(a.name).cmp(std.bytes.of_str(b.name)) }
+    .Some(out)
+}
+
+fn change(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) needs { std.os.Libc, std.sys.Fs, std.sys.Random } fails { outside.Failed, std.sys.IoError } {
+    is_still(path, was)?
+    if now == was { return }
+    let .Some(bytes) = now else { return std.sys.Fs.remove(path)? }
+    // A link stays one: the file it leads to is replaced, beside that file.
+    let file = std.sys.Fs.resolve(path)?
+    let mode = if was.is_some() { std.sys.Fs.lstat(file)?.mode.to_u32() & 511 } else { NEW_FILE_MODE }
+    let temp = staged(file, bytes, mode)?
+    // What is left when it fails, and the other name of a new file.
+    defer took_away(temp)
+    // Again, right before it: writing and syncing took a while.
+    is_still(file, was)?
+    if was.is_some() { std.sys.Fs.rename(temp, file)? } else {
+        // A rename would replace one that somebody else has just made.
+        std.sys.Fs.link_os(std.path.OsPath.from_str(temp), std.path.OsPath.from_str(file)) catch {
+            e => if e.kind is .Exists { fail refused(CHANGED) } else { fail e }
+        }
+    }
+    // The content is whole either way, so a disk that can't sync a folder is no reason to report a failure.
+    let _ = (try std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(file) ?? "/"))).is_ok()
+}
+
+/// The folder stays open from the first look to the last step, so a link that takes its place, or the file's, leads nowhere.
+priv fn put(path: str, was: Option<Vec<u8>>, now: Vec<u8>) needs { Sys, std.sys.Random } fails { outside.Failed } {
+    let parts = path.split("/")
+    if parts.len() < 3 || !outside.is_below(path, "/${parts[1]}") { fail refused("That isn't the whole path of a file.") }
+    let name = parts[parts.len() - 1].clone()
+    let random = std.sys.Random.bytes(8) catch { std.os.Errno { code } => fail refused("macOS gave no random numbers for a new file.") }
+    let folder = "${path[0..path.len() - name.len() - 1]}"
+    let error = Sys.save(ended([folder]), ended([name]), ended([".${std.text.to_hex(random)}.clawban-tmp"]), Sys.user(), if was.is_some() { 1 } else { 0 }, was.clone() ?? [], now)
+    if error == std.os.EEXIST { fail refused(CHANGED) }
+    if error == std.os.ELOOP || error == std.os.EPERM || error == std.os.ENOTDIR { fail refused("Something on the way is a link, or that isn't a plain file of yours.") }
+    if error != 0 { fail outside.Failed { fault: .Refused, why: "The file can't be changed.", quoted: std.sys.io_of(error, "").kind.message() } }
+}
+
+priv fn took_away(temp: str) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remove(temp)).is_ok() }
+
+const CHANGED: str = "The file has changed since Clawban read it, so it stays as it is."
+
+priv fn is_still(path: str, was: Option<Vec<u8>>) needs { std.sys.Fs } fails { outside.Failed } { if whole(path)? != was { fail refused(CHANGED) } }
+
+/// The new content on the disk, beside its target. Nothing is left when it fails.
+priv fn staged(file: str, bytes: [u8], mode: u32) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let random = std.sys.Random.bytes(4) catch { std.os.Errno { code } => fail std.sys.io_of(code, file) }
+    let temp = "$file.${std.text.to_hex(random)}.clawban-tmp"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(temp), .CreateNew, mode)?
+    let written = try {
+        // What the user's settings take off the mode of new files isn't taken off one that is replaced.
+        std.os.fchmod(fd.borrow().raw_fd(), mode) catch { std.os.Errno { code } => fail std.sys.io_of(code, file) }
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if written is .Err(e) {
+        took_away(temp)
+        fail e.clone()
+    }
+    temp
+}

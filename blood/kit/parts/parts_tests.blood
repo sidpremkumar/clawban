@@ -1,0 +1,661 @@
+/// The parts worked as someone does with a keyboard, a pointer or a screen reader, in the scene viewer without a window.
+namespace kit
+
+priv struct Rig { s: parts.Scenes, w: ui.Scene<parts.SceneIn>, now: u64 }
+
+priv fn rig(device: Device = .Mac) -> Rig {
+    let r = Rig { s: parts.Scenes.new(Theme.new(.Dark, device)), w: ui.Scene.open<parts.SceneIn>(8192, 1000.0, 700.0), now: 1 }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+
+priv fn draw(s: parts.Scenes, mut v: ui.View<parts.SceneIn>) { parts.scenes(mut v, s) }
+
+priv fn Rig.settle(mut r: Rig) {
+    let shell = ui.FakeShell {}
+    r.w.invalidate()
+    for _ in 0..10 {
+        let _ = r.w.step_with(r.s, mut shell, ui.OutlineText {}, draw)
+        if !r.s.measured(r.w, r.now) { return }
+        r.w.invalidate()
+    }
+    assert false
+}
+
+/// Timers wait in the scene for a tick that never comes, so nothing leaves by itself here.
+priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.s, ev, draw, { s, move m, move cmds =>
+        s.on(move m, mut cmds)
+        cmds
+    })
+    r.settle()
+}
+
+priv fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key }) }
+priv fn Rig.typed(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+
+priv fn Rig.tap(mut r: Rig, x: f32, y: f32) {
+    r.input(.Move { x, y })
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+}
+
+priv fn Rig.rect(r: Rig, id: ui.Id) -> ui.Rect { r.w.rect_of(id) ?? ui.Rect { x: -1.0, y: -1.0, w: 0.0, h: 0.0 } }
+
+priv fn Rig.click(mut r: Rig, id: ui.Id) {
+    let at = r.rect(id)
+    assert at.w > 0.0
+    r.tap(at.x + at.w / 2.0, at.y + at.h / 2.0)
+}
+
+/// Shows a part and gives its control the focus.
+priv fn Rig.go(mut r: Rig, part: u64, key: str) {
+    r.s.parts.reveal(part)
+    r.settle()
+    r.input(.Focus { id: parts.press_id(part, key) })
+    assert r.w.focused() == parts.press_id(part, key)
+}
+
+/// What a screen reader says of a node.
+priv fn Rig.says(r: Rig, id: ui.Id) -> str { r.w.a11y.speak(id) }
+
+priv fn Rig.all_says(r: Rig) -> str {
+    let out = ""
+    for n in r.w.a11y.curr.nodes {
+        out.push(r.says(n.id))
+        out.push("\n")
+    }
+    out
+}
+
+/// Fails unless Blood draws its ring for what has the focus.
+priv fn Rig.has_ring(r: Rig) {
+    if r.w.slab.shown.focus_anchor == ui.NO_NODE { let _ = dbg("no ring: ${r.says(r.w.focused())}"); assert false }
+}
+
+/// Goes round with Tab, and back with Shift-Tab, until a stop comes again. Each stop with what is said of it.
+priv fn Rig.walk(mut r: Rig, back: bool) -> Vec<(ui.Id, str)> {
+    let seen: Vec<(ui.Id, str)> = []
+    r.input(.Key { key: .Tab, mods: ui.Mods { shift: back } })
+    while !(seen.find_index({ one => one.0 == r.w.focused() }) is .Some(_)) {
+        assert !r.w.focused().is_none() && seen.len() < 400
+        r.has_ring()
+        seen.push((r.w.focused(), r.says(r.w.focused())))
+        r.input(.Key { key: .Tab, mods: ui.Mods { shift: back } })
+    }
+    seen
+}
+
+test "Tab reaches every control of every part, and each has a role, a name and a state" {
+    let r = rig()
+    let stops = r.walk(false)
+    // Every button and field anywhere in the list of parts, as a screen reader finds them on the way down.
+    let wanted: Vec<ui.Id> = []
+    for part in 0..14 {
+        r.s.parts.reveal(part)
+        r.settle()
+        for n in r.w.a11y.curr.nodes {
+            let control = n.role is .Button | .Switch | .TextField
+            if control {
+                let words = r.says(n.id)
+                assert !words.starts_with("button") && !words.starts_with("switch") && !words.starts_with("text field")
+            }
+            if control && (n.flags & ui.DISABLED) == 0 && !(wanted.find_index({ id => id == n.id }) is .Some(_)) { wanted.push(n.id) }
+        }
+    }
+    assert wanted.len() == 34
+    for id in wanted {
+        if !(stops.find_index({ one => one.0 == id }) is .Some(_)) { let _ = dbg(r.says(id)); assert false }
+    }
+    // Back is the same way round.
+    let back = r.walk(true)
+    for one in stops { assert back.find_index({ other => other.0 == one.0 }) is .Some(_) }
+}
+
+test "what a screen reader hears of each part: its name, its role, and its value and state where it has them" {
+    let r = rig()
+    r.s.note.set("Call back")
+    r.s.secret.set("made-up")
+    let heard: [(u64, [str]); 14] = [
+        (0, ["Rename, button, Rename the board", "Watching, button, checked", "Merging, button, busy, dimmed", "Blocked, button, dimmed"])
+        (1, ["Share, button", "Delete the card, button", "Refreshing, button, busy, dimmed", "Archive, button, dimmed"])
+        (2, ["Note, text field, Call back", "API key, text field, *******", "Checkout, button"])
+        (3, ["Play a sound, switch, checked", "Get beta updates, switch\n", "Needs a newer Mac, switch, dimmed"])
+        (4, ["Repository, button, acme/shop"])
+        (5, ["group, View", "Board, button, selected", "List, button\n"])
+        (6, ["ABC-123, text", "Working, text", "3 PRs, text"])
+        (7, ["New card, button"])
+        (8, ["About this board, button"])
+        (9, ["Info, button", "Error, button"])
+        (10, ["Rest the pointer here, button, Why is this blocked?"])
+        (11, ["No cards yet, text", "Cards you add to this board show up here., text", "Couldn't load pull requests, text", "group, Loading pull requests"])
+        // An icon is said by the words beside it, which are this row's name here.
+        (12, ["Board icon, text"])
+        (13, ["Color of Doing, button"])
+    ]
+    for one in heard {
+        r.s.parts.reveal(one.0)
+        r.settle()
+        r.hears(one.1)
+    }
+    // What opens over the window.
+    let opened: [(u64, str, [str]); 5] = [
+        (4, "repo", ["acme/shop, button, selected", "acme/site, button\n"])
+        (7, "sheet", ["dialog, New card", "Title, text field, Call back", "Cancel, button"])
+        (8, "popover", ["About this board, expanded", "Sync now, button"])
+        (13, "colour", ["Slate, button, #", "Saturation and brightness, button, #3B82F6", "Hue, button, 217", "Hex color, text field, #3B82F6", "Apply, button"])
+        (9, "error", ["group, Couldn't merge. Checks failed.", "Try again, button", "Copy full error, button", "Dismiss notification, button"])
+    ]
+    for one in opened {
+        r.go(one.0, one.1)
+        r.key(.Space)
+        r.hears(one.2)
+        r.key(.Escape)
+    }
+}
+
+priv fn Rig.hears(r: Rig, wanted: [str]) {
+    let all = r.all_says()
+    for words in wanted { if !all.contains(words) { let _ = dbg("nothing says $words"); assert false } }
+}
+
+test "Return and Space press a button once, and a disabled or busy one not at all" {
+    let r = rig()
+    for key in [ui.KeyIn.Space, ui.KeyIn.Enter] {
+        r.s.said = ""
+        r.go(0, "primary")
+        r.key(key)
+        assert r.s.said == "Merge"
+    }
+    r.s.said = ""
+    for name in ["busy", "off"] { r.click(parts.press_id(0, name)) }
+    assert r.s.said == ""
+    r.click(parts.press_id(1, "delete"))
+    assert r.s.said == "Delete the card"
+    r.go(3, "beta")
+    r.key(.Space)
+    assert r.s.on[1]
+}
+
+priv fn segment(name: str) -> ui.Id { parts.scene_id("parts").child("rows").child("strip").index(5).child("demo").child("view").child(name) }
+
+test "the arrow keys move a segmented choice, and stop at its ends" {
+    let r = rig()
+    r.s.parts.reveal(5)
+    r.settle()
+    r.input(.Focus { id: segment("Board") })
+    for step in [(ui.KeyIn.Left, 0u64), (ui.KeyIn.Right, 1u64), (ui.KeyIn.Right, 2u64), (ui.KeyIn.Right, 2u64), (ui.KeyIn.Left, 1u64)] {
+        r.key(step.0)
+        assert r.s.view == step.1
+    }
+    assert r.w.focused() == segment("List") && r.says(segment("List")).contains("selected")
+}
+
+test "a field is typed into and sent with Return" {
+    let r = rig()
+    r.s.parts.reveal(2)
+    r.settle()
+    let text = parts.scene_id("parts").child("rows").child("strip").index(2).child("demo").child("note").child("text")
+    assert r.says(text).starts_with("Note, text field")
+    r.click(text)
+    r.typed("hi")
+    r.key(.Enter)
+    assert r.s.said == "Sent: hi" && r.says(text).contains("hi")
+}
+
+test "a secret is typed in full and never drawn or said" {
+    let r = rig()
+    r.s.parts.reveal(2)
+    r.settle()
+    r.click(parts.scene_id("parts").child("rows").child("strip").index(2).child("demo").child("secret").child("text"))
+    r.typed("made-up")
+    r.key(.Backspace)
+    r.typed("p-key")
+    assert r.s.secret.value == "made-up-key"
+    let all = r.all_says()
+    assert !all.contains("made") && all.contains("***********")
+}
+
+test "words an input method hasn't finished stand in place of the hint, and a secret's stay unseen" {
+    // The field, whether its words may be seen, and what a screen reader hears of it all along.
+    for (key, seen, name) in [("note", true, "Note, text field"), ("secret", false, "API key, text field")] {
+        let r = rig()
+        r.s.parts.reveal(2)
+        r.settle()
+        let id = parts.scene_id("parts").child("rows").child("strip").index(2).child("demo").child(key).child("text")
+        r.click(id)
+        assert r.says(id) == name
+        r.input(.Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+        let .Some(at) = r.w.slab.v.decl.find(id) else { assert false; return }
+        let shown: view ui.engine.Shown = r.w.slab.shown
+        assert shown.field_preedit_node == at && shown.field_text.len() == 2
+        let ink = shown.style[at.to_u64()].color ?? ui.Color.clear()
+        assert (ink.a > 0.0) == seen
+        // Nothing else is written over them.
+        assert r.w.slab.v.decl.find(parts.scene_id("parts").child("rows").child("strip").index(2).child("demo").child(key).child("over")).is_some() != seen
+        assert r.says(id) == name
+        r.input(.Commit { text: "ni", composed: true })
+        assert (if seen { r.s.note.value } else { r.s.secret.value }) == "ni"
+    }
+}
+
+/// What an input method has so far, and the frame a window shows of it.
+priv fn Rig.marks(mut r: Rig, text: str, from: u32, to: u32) {
+    r.input(.Preedit { text: text.clone(), cursor_start: from, cursor_end: to })
+    hide_marked(mut r.w)
+    r.settle()
+}
+
+test "words an input method hasn't finished in a secret are stars too, with the caret among them, and are committed as they are" {
+    // What is there before, what is marked, with the caret or what is picked in it, and what is drawn.
+    for (had, text, from, to, stars, first, last) in [("ab", "ni", 2u32, 2u32, "****", 2u32, 2u32), ("ab", "´", 0, 2, "***", 0, 1), ("", "é日本", 2, 5, "***", 1, 2), ("ab", "*", 1, 1, "***", 1, 1)] {
+        let r = rig()
+        r.s.parts.reveal(2)
+        r.settle()
+        let id = parts.scene_id("parts").child("rows").child("strip").index(2).child("demo").child("secret").child("text")
+        r.click(id)
+        if had != "" { r.typed(had) }
+        let heard = r.all_says()
+        // Given up: nothing stays of it.
+        r.marks("shi", 3, 3)
+        r.marks("", 0, 0)
+        assert r.w.eph.preedit is .None && r.w.slab.shown.field_text.is_empty() && r.s.secret.value == had
+        // It grows letter by letter, and each stands for the ones before.
+        r.marks("x", 1, 1)
+        r.marks(text, from, to)
+        assert std.text.from_utf8_lossy(r.w.slab.shown.field_text.view_of()) == stars && std.text.from_utf8_lossy(r.w.eph.preedit_text()) == stars[had.len()..]
+        let .Some(mark) = r.w.eph.preedit else { assert false; return }
+        assert mark.cursor_start == first && mark.cursor_end == last
+        // Neither a screen reader nor the app, which keeps what is typed, knows of it.
+        assert r.all_says() == heard && r.s.secret.value == had
+        // The input method's own window goes to the caret, which is where it is once the same letters are typed.
+        r.marks(text, text.len().to_u32(), text.len().to_u32())
+        let at: ui.ImeCursor = r.w.slab.shown.ime_cursor
+        r.input(.Commit { text: text.clone(), composed: true })
+        assert r.s.secret.value == "$had$text" && r.w.eph.preedit is .None
+        assert at.active == 1 && at.x > 0.0 && at.x == r.w.slab.shown.ime_cursor.x && at.y == r.w.slab.shown.ime_cursor.y
+    }
+    // Any other field shows what is written.
+    let r = rig()
+    r.s.parts.reveal(2)
+    r.settle()
+    r.click(parts.scene_id("parts").child("rows").child("strip").index(2).child("demo").child("note").child("text"))
+    r.marks("ni", 2, 2)
+    assert std.text.from_utf8_lossy(r.w.slab.shown.field_text.view_of()) == "ni"
+}
+
+test "the caret of a secret goes by letters, however many bytes they have" {
+    // What is typed, the keys after it, then an X, and what the secret is.
+    let cases: [(str, Vec<ui.KeyIn>, str); 6] = [
+        ("aéb", [.Left, .Left], "aXéb"), ("é", [.Left, .Backspace], "Xé"), ("é", [.Left, .Right], "éX")
+        ("é", [.Left, .Right, .Backspace], "X"), ("a👩‍🚀b", [.Left, .Backspace], "aXb"), ("éé", [.Left, .Left, .Right], "éXé")
+    ]
+    for (typed, keys, after) in cases {
+        let r = rig()
+        r.s.parts.reveal(2)
+        r.settle()
+        r.click(parts.scene_id("parts").child("rows").child("strip").index(2).child("demo").child("secret").child("text"))
+        r.typed(typed)
+        for key in keys { r.key(key) }
+        r.typed("X")
+        assert r.s.secret.value == after
+    }
+}
+
+test "a name edited in place" {
+    // What is typed, the key or the press that ends it, and the name after.
+    for case in [("Payments", ui.KeyIn.Enter, "Payments"), ("Payments", ui.KeyIn.Escape, "Checkout"), ("", ui.KeyIn.Enter, "Checkout"), ("Refunds", ui.KeyIn.Tab, "Refunds")] {
+        let r = rig()
+        r.go(2, "name")
+        r.key(.Space)
+        assert r.s.edit.editing()
+        if case.0 != "" { r.typed(case.0) }
+        r.key(case.1)
+        assert !r.s.edit.editing() && r.s.name == case.2
+    }
+    let n = NameEdit {}
+    assert n.end(true) is .None
+}
+
+test "Escape closes the topmost layer, and the focus goes back to what opened it" {
+    let r = rig()
+    r.go(7, "sheet")
+    r.key(.Space)
+    assert r.s.layers.open.len() == 1 && r.all_says().contains("dialog")
+    // Tab stays inside.
+    for one in r.walk(false) { assert !one.1.starts_with("Merge, ") }
+    r.input(.Focus { id: parts.more_id() })
+    r.key(.Enter)
+    assert r.s.layers.open.len() == 2 && r.all_says().contains("Sync now, button")
+    r.key(.Escape)
+    assert r.s.layers.open.len() == 1 && r.w.focused() == parts.more_id()
+    r.key(.Escape)
+    assert r.s.layers.open.len() == 0 && r.w.focused() == parts.press_id(7, "sheet")
+}
+
+test "keys that come faster than the layout still give the focus back to the control that opened a layer" {
+    let r = rig()
+    let cmds = ui.Cmds.new<parts.SceneIn>()
+    r.go(9, "info")
+    r.s.layers.on(.Open { from: parts.press_id(8, "popover") }, mut cmds)
+    r.settle()
+    r.key(.Escape)
+    assert r.w.focused() == parts.press_id(8, "popover")
+}
+
+test "a popover stands by its control, and a press outside closes it" {
+    let r = rig()
+    r.click(parts.press_id(0, "plain"))
+    r.go(8, "popover")
+    r.key(.Enter)
+    let _ = r.walk(false)
+    let at = r.rect(parts.press_id(8, "popover"))
+    let panel = r.rect(ui.key("scenes").child("about").child("place").child("raised").child("panel"))
+    assert r.rect(ui.key("scenes").child("about").child("place").child("raised").child("shadow")) == panel && panel.x == at.x && (panel.y == at.y + at.h + BELOW || panel.y + panel.h == at.y - BELOW)
+    r.tap(990.0, 690.0)
+    assert r.s.layers.open.len() == 0
+    let window = ui.Size { w: 1000.0, h: 700.0 }
+    // At the right edge it moves in; at the foot of the window it goes above.
+    let low = place(ui.Rect { x: 960.0, y: 660.0, w: 30.0, h: 24.0 }, 200.0, 280.0, window)
+    assert low.left == 1000.0 - 200.0 - EDGE && !low.under && low.bottom == 700.0 - 660.0 + BELOW
+}
+
+test "a menu by keyboard, and a card moved without a mouse" {
+    let r = rig()
+    r.go(4, "repo")
+    r.key(.Space)
+    r.key(.Down)
+    r.key(.Down)
+    r.has_ring()
+    r.key(.Enter)
+    assert r.s.repo == 1 && r.s.layers.open.len() == 0 && r.w.focused() == parts.press_id(4, "repo")
+    r.key(.Space)
+    r.key(.Up)
+    r.key(.Space)
+    assert r.s.repo == 2
+    r.s.scene = .Board
+    r.settle()
+    r.input(.Focus { id: parts.card_id(0, 1) })
+    r.has_ring()
+    r.key(.Enter)
+    // "Move to To do" is off, as the card is there, so down goes to "Move to Doing".
+    r.key(.Down)
+    assert r.says(r.w.focused()).starts_with("Move to Doing, button")
+    r.key(.Enter)
+    assert r.s.cards == [0, 1, 1, 2] && r.w.focused() == parts.card_id(1, 1)
+    assert r.says(parts.card_id(1, 1)) == "Card 2, button, Doing"
+}
+
+test "the colour popover by keyboard" {
+    let r = rig()
+    r.go(13, "colour")
+    r.key(.Space)
+    let _ = r.walk(false)
+    let all = r.all_says()
+    for name in ["Slate, button", "Indigo, button", "Hex color, text field", "Saturation and brightness, button", "Hue, button", "Close, button"] { assert all.contains(name) }
+    assert !all.contains("Reset to Linear")
+    let body = ui.key("scenes").child("colours").child("place").child("raised").child("panel").child("colour")
+    r.input(.Focus { id: body.child("presets").index(1).child("Red").child("press") })
+    r.key(.Space)
+    assert (r.s.custom ?? white(0.0)).hex() == "#EB5757" && r.s.colour.hex.value == "#EB5757"
+    r.input(.Focus { id: body.child("hue").child("press") })
+    r.key(.Right)
+    assert (r.s.custom ?? white(0.0)).hex() != "#EB5757"
+    r.input(.Focus { id: body.child("reset").child("press") })
+    r.key(.Enter)
+    assert r.s.custom is .None && r.s.colour.hex.value == "#3B82F6"
+    r.key(.Escape)
+    assert r.s.layers.open.len() == 0
+}
+
+test "a drag in the colour square shows, and picks when it ends" {
+    let r = rig()
+    r.go(13, "colour")
+    r.key(.Space)
+    let at = r.rect(ui.key("scenes").child("colours").child("place").child("raised").child("panel").child("colour").child("square").child("press"))
+    r.input(.Move { x: at.x + 5.0, y: at.y + 5.0 })
+    r.input(.Down { x: at.x + 5.0, y: at.y + 5.0 })
+    r.input(.Move { x: at.x + at.w - 0.5, y: at.y + 0.5 })
+    assert r.s.custom is .None && r.s.colour.at.s > 0.95
+    r.input(.Up { x: at.x + at.w - 0.5, y: at.y + 0.5 })
+    assert r.s.custom is .Some(_)
+}
+
+test "a drag taken away in the colour square or the hue puts back what showed before it" {
+    for slider in ["square", "hue"] {
+        let r = rig()
+        r.go(13, "colour")
+        r.key(.Space)
+        let (hex, was) = (r.s.colour.hex.value.clone(), r.s.colour.at)
+        let at = r.rect(ui.key("scenes").child("colours").child("place").child("raised").child("panel").child("colour").child(slider).child("press"))
+        r.input(.Move { x: at.x + 5.0, y: at.y + 5.0 })
+        r.input(.Down { x: at.x + 5.0, y: at.y + 5.0 })
+        r.input(.Move { x: at.x + 30.0, y: at.y + 6.0 })
+        assert r.s.colour.at != was
+        r.input(.Cancel)
+        assert r.s.colour.at == was && r.s.colour.hex.value == hex && r.s.custom is .None
+    }
+}
+
+test "only a whole hex value is a colour, and colours survive the way there and back" {
+    for case in [("#3b82f6", "#3B82F6"), (" 3b82f6 ", "#3B82F6"), ("#fff", "#FFFFFF"), ("", ""), ("#3b82f", ""), ("#gggggg", ""), ("rgb(1,2,3)", ""), ("#é12", "")] {
+        let hex = if parse_hex(case.0) is .Some(c) { c.hex() } else { "" }
+        assert hex == case.1
+    }
+    for s in swatches() { assert (parse_hex(s.hex) ?? white(0.0)).hsv().rgb().hex() == s.hex }
+}
+
+test "the tooltip comes after half a second and goes with the pointer" {
+    let r = rig()
+    r.s.parts.reveal(10)
+    r.settle()
+    let at = r.rect(parts.press_id(10, "tip"))
+    r.input(.Move { x: at.x + 5.0, y: at.y + 5.0 })
+    assert r.s.layers.tip is .None && r.s.layers.next_due() == .Some(1 + TIP_NS)
+    r.now += TIP_NS
+    r.settle()
+    let .Some(tip) = r.s.layers.tip else { assert false; return }
+    assert tip.text.starts_with("Why is this blocked?\n") && r.s.layers.next_due() is .None
+    r.input(.Move { x: 1.0, y: 1.0 })
+    assert r.s.layers.tip is .None
+    // An icon button without a tooltip of its own shows its name.
+    r.s.parts.reveal(1)
+    r.settle()
+    let share = r.rect(parts.press_id(1, "share"))
+    r.input(.Move { x: share.x + 5.0, y: share.y + 5.0 })
+    r.now += TIP_NS
+    r.settle()
+    assert r.s.layers.tip is .Some(name) && name.text == "Share"
+}
+
+test "a press puts the tooltip off until the pointer has left the control and comes back" {
+    let r = rig()
+    r.s.parts.reveal(1)
+    r.settle()
+    let at = r.rect(parts.press_id(1, "share"))
+    r.tap(at.x + 5.0, at.y + 5.0)
+    for x in [5.0f32, 7.0] {
+        r.input(.Move { x: at.x + x, y: at.y + 5.0 })
+        r.now += 2 * TIP_NS
+        r.settle()
+        assert r.s.layers.tip is .None && r.s.layers.next_due() is .None
+    }
+    r.input(.Move { x: 1.0, y: 1.0 })
+    r.input(.Move { x: at.x + 5.0, y: at.y + 5.0 })
+    r.now += TIP_NS
+    r.settle()
+    assert r.s.layers.tip is .Some(name) && name.text == "Share"
+}
+
+test "sizes on a Mac are the Rust app's, and on an iPhone everything pressed is 44 points or more" {
+    let mac = rig()
+    for case in [("plain", 24.0f32), ("primary", 24.0f32)] { assert mac.rect(parts.press_id(0, case.0)).h == case.1 }
+    assert mac.rect(parts.press_id(1, "share")).w == 24.0 && mac.rect(parts.press_id(1, "share")).h == 24.0
+    let r = rig(.IPhone)
+    for part in 0..14 {
+        r.s.parts.reveal(part)
+        r.settle()
+        r.all_tappable()
+        r.all_centred()
+    }
+    r.go(4, "repo")
+    r.key(.Space)
+    r.all_tappable()
+    r.all_centred()
+    r.key(.Escape)
+    r.go(9, "error")
+    r.key(.Space)
+    r.all_tappable()
+    r.go(13, "colour")
+    r.key(.Space)
+    r.all_tappable()
+    // A tap just inside a corner counts.
+    let panel = ui.key("scenes").child("colours").child("place").child("raised").child("panel").child("colour")
+    let slate = r.rect(panel.child("presets").index(0).child(swatches()[0].name).child("press"))
+    for corner in [(1.0f32, 1.0f32), (slate.w - 1.0, 1.0f32), (1.0f32, slate.h - 1.0), (slate.w - 1.0, slate.h - 1.0)] {
+        r.s.custom = .None
+        r.settle()
+        r.tap(slate.x + corner.0, slate.y + corner.1)
+        assert r.s.custom is .Some(_)
+    }
+}
+
+/// Fails for anything on screen that a finger would miss.
+priv fn Rig.all_tappable(r: Rig) {
+    for n in r.w.a11y.curr.nodes {
+        if !(n.role is .Button | .Switch | .TextField) { continue }
+        let at = r.rect(n.id)
+        if at.h < 44.0 || at.w < 44.0 { let _ = dbg("${r.says(n.id)} is ${at.w} by ${at.h}"); assert false }
+    }
+}
+
+/// Fails for a label that Blood would draw at the top of a tall control.
+priv fn Rig.all_centred(r: Rig) {
+    let shown = r.w.slab.shown
+    for n in r.w.a11y.curr.nodes {
+        if !(n.role is .Button | .Switch | .TextField) { continue }
+        let .Some(i) = shown.id.find_index({ id => id == n.id }) else { continue }
+        let style = shown.style[i]
+        let seen = n.role is .TextField || !(style.color is .Some(c) && c.a == 0.0)
+        let room = shown.presented[i].h - style.pad.top - style.pad.bottom
+        if seen && style.text_trim is .None && room > style.font.effective_pt() * 2.2 {
+            let _ = dbg("${r.says(n.id)} isn't in the middle")
+            assert false
+        }
+    }
+}
+
+test "larger text makes controls taller and leaves the window its size" {
+    let r = rig()
+    let (window, control) = (r.rect(ui.key("scenes").child("window")), r.rect(parts.press_id(0, "plain")))
+    r.click(ui.key("scenes").child("window").child("header").child("larger").child("press"))
+    assert r.rect(ui.key("scenes").child("window")) == window && r.rect(parts.press_id(0, "plain")).h > control.h
+}
+
+test "Increase Contrast makes faint things stronger, and goes back" {
+    for look in [Look.Dark, Look.Light] {
+        let (plain, strong) = (Theme.new(look), Theme.new(look, .Mac, Zoom.actual(), true))
+        // One step each, not all the way for what was faintest.
+        for (tone, now) in [(Tone.TextDim, Tone.Text), (.TextFaint, .TextDim), (.Text, .Text), (.Canvas, .Canvas)] {
+            assert strong.color(tone) == plain.color(now) && strong.shade(tone) == plain.shade(now)
+        }
+        // An edge takes a text's colour, and is still drawn as an edge.
+        assert strong.shade(.HairlineStrong) == plain.shade(.TextDim) && strong.color(.HairlineStrong) == plain.laid(plain.shade(.TextDim))
+    }
+    let r = rig()
+    let was = r.s.t.color(.TextDim)
+    let switch_ = ui.key("scenes").child("window").child("header").child("contrast").child("press")
+    r.click(switch_)
+    assert r.s.t.color(.TextDim) != was && r.says(switch_).contains("checked")
+    r.click(switch_)
+    assert r.s.t.color(.TextDim) == was
+}
+
+test "text on a filled button is the one that reads better, and counts have their plural" {
+    let t = Theme.new(.Dark)
+    for (fill, ink) in [("#F2C94C", rgb(0.08, 0.08, 0.10)), ("#1D3FD9", white(1.0))] { assert t.paint(.Primary, parse_hex(fill), false).ink == ink.color() }
+    assert counted(1, "PR") == "1 PR" && counted(0, "PR") == "0 PRs" && counted(3, "PR") == "3 PRs"
+}
+
+test "a skeleton is no wider than its room" {
+    for case in [(300.0f32, 300.0f32), (900.0f32, 640.0f32)] {
+        let w = ui.Scene.open<parts.SceneIn>(256, case.0, 300.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(Theme.new(.Dark), mut shell, ui.OutlineText {}, { t, mut v => skeleton(mut v, "s", "Loading", 2, 40.0, 640.0, t) })
+        assert w.rect_of(ui.key("s").index(0)) is .Some(row) && row.w == case.1
+        assert w.rect_of(ui.key("s").index(1).child("lines").child("long")) is .Some(line) && line.w == case.1 - 24.0
+    }
+}
+
+test "a toast's buttons work, one with an action goes with the press, and Escape on it dismisses it" {
+    let r = rig()
+    r.go(9, "error")
+    r.key(.Space)
+    let card = ui.key("scenes").child("toasts").child("stack").index(1)
+    let foot = card.child("raised").child("card").child("foot")
+    assert r.all_says().contains("Couldn't merge. Checks failed.")
+    r.click(foot.child("copy").child("press"))
+    assert r.s.said.starts_with("Copied: Checks failed.\n2 of 14")
+    r.click(foot.child("retry").child("press"))
+    assert r.s.said == "Running: retry" && r.s.toasts.is_empty()
+    r.go(9, "error")
+    r.key(.Space)
+    r.input(.Focus { id: ui.key("scenes").child("toasts").child("stack").index(2) })
+    r.key(.Escape)
+    assert r.s.toasts.is_empty()
+}
+
+test "End in the 2,000 rows shows the last one, and the columns above know their view" {
+    let r = rig()
+    r.s.scene = .Long
+    r.settle()
+    let window = r.rect(ui.key("scenes").child("window"))
+    assert r.s.long.view() < window.h && r.s.across.view() == window.w
+    r.key(.End)
+    let last = r.rect(parts.scene_id("bottom").child("long").child("rows").child("strip").index(parts.LONG - 1))
+    assert last.h > 0.0 && last.y + last.h == window.y + window.h
+}
+
+/// Shows a list's bar with a turn of the wheel, presses its thumb, moves it down by `by` and lets go.
+priv fn Rig.drag_bar(mut r: Rig, list: ui.Id, by: f32) {
+    let at = r.rect(list)
+    let x = at.x + at.w - BAR / 2.0
+    r.input(.Move { x: x - 40.0, y: at.y + 4.0 })
+    r.input(.Wheel { x: x - 40.0, y: at.y + 4.0, dy: 1.0 })
+    r.input(.Move { x, y: at.y + 4.0 })
+    r.input(.Down { x, y: at.y + 4.0 })
+    r.input(.Move { x, y: at.y + 4.0 + by })
+    r.input(.Up { x, y: at.y + 4.0 + by })
+}
+
+priv fn note_id() -> ui.Id { parts.scene_id("parts").child("rows").child("strip").index(2).child("demo").child("note").child("text") }
+
+test "a drag of the bar leaves the focus with the control that had it" {
+    let r = rig()
+    let had = note_id()
+    r.input(.Focus { id: had })
+    r.drag_bar(parts.scene_id("parts"), 10.0)
+    assert r.s.parts.offset() > 5.0 && r.w.focused() == had
+    r.typed("Hi")
+    assert r.s.note.value == "Hi"
+    // For a name edited where it stands it is a press elsewhere, which saves it.
+    r.s.parts.to(0.0)
+    r.settle()
+    r.click(parts.press_id(2, "name"))
+    r.typed("New name")
+    r.drag_bar(parts.scene_id("parts"), 10.0)
+    assert !r.s.edit.editing() && r.s.name == "New name"
+}
+
+test "after a drag of the long list's bar the arrow still goes to the next scene" {
+    let r = rig()
+    r.input(.Key { key: .Tab })
+    r.key(.Right)
+    let had = r.w.focused()
+    let list = parts.scene_id("bottom").child("long")
+    r.drag_bar(list, 200.0)
+    assert r.s.long.offset() > 1000.0 && r.w.focused() == had
+    r.key(.Right)
+    assert r.s.scene is .Board
+}

@@ -1,0 +1,372 @@
+/// The pages Integrations, Reviews and Appearance, worked as in `settings_tests`.
+namespace screens.settings
+
+fn Rig.page(mut r: Rig, move page: data.SettingsPage) {
+    r.revision += 1
+    r.a.s.show(page, r.revision)
+    r.settle()
+}
+
+fn Rig.told(mut r: Rig, job: Job, words: str, failed: bool) {
+    r.a.s.told(job, words, failed)
+    r.settle()
+}
+
+/// With these secrets kept, and an address of Grafana's.
+fn kept(names: [str], address: str = "") -> data.SettingsPage {
+    let page = data.SettingsPage { settings: data.Settings {} }
+    page.settings.grafana.value.url = address.clone()
+    for name in names { let _ = page.ready.insert(name.clone(), true) }
+    page
+}
+
+priv const SAVE_LINEAR: str = "{\"SetSecret\":{\"name\":\"linear-api-key\",\"value\":\"lin_made_up\"}} "
+priv const SAVE_TOKEN: str = "{\"SetSecret\":{\"name\":\"grafana-api-key\",\"value\":\"glsa_made_up\"}} "
+
+test "signing in to Linear waits, can be given up, and only the last one counts" {
+    let r = rig(1200.0)
+    r.go("integrations")
+    r.press("Sign in with Linear")
+    assert r.outs() == "\"SignIn\" " && r.says().contains("Waiting for Linear in your browser")
+    r.press("Waiting for Linear")
+    assert r.outs() == ""
+    r.press("Cancel")
+    assert r.outs() == "\"EndSignIn\" "
+    r.press("Sign in with Linear")
+    assert r.outs() == "\"SignIn\" "
+    // The first one's answer comes late.
+    r.told(.SignIn, "Given up.", true)
+    assert !r.says().contains("Given up.") && r.says().contains("Waiting for Linear")
+    r.told(.SignIn, "Connected as Ada", false)
+    r.page(kept([data.LINEAR_SIGN_IN]))
+    assert r.says().contains("Connected as Ada") && r.says().contains("Signed in with Linear") && !r.says().contains("Sign in with Linear")
+    r.press("Sign Out")
+    assert r.outs() == "{\"SetSecret\":{\"name\":\"linear-oauth\",\"value\":null}} "
+}
+
+test "a Linear sign-in that ran out can be renewed without signing out first" {
+    let r = rig(1200.0)
+    r.go("integrations")
+    let page = kept([data.LINEAR_SIGN_IN])
+    page.services = [data.ServiceRow { service: .Linear, state: .NeedsSetup, says: "Your Linear sign-in expired." }]
+    r.page(page.clone())
+    assert r.says().contains("expired") && !r.says().contains("Signed in with Linear") && r.says().contains("Sign Out")
+    r.press("Sign in with Linear")
+    assert r.outs() == "\"SignIn\" "
+}
+
+test "a key is sent at its button and is out of its field from then on, also when it is refused" {
+    let r = rig(1200.0)
+    r.go("integrations")
+    assert !r.says().contains("Linear API key")
+    r.press("Use a personal API key instead")
+    r.press("Linear API key")
+    r.types(" lin_made_up ")
+    r.waits()
+    assert r.outs() == "" && !r.says().contains("lin_made_up")
+    r.input(.Key { key: .Enter })
+    assert r.outs() == SAVE_LINEAR
+    r.told(.Key(data.LINEAR_KEY.clone()), "Linear refused the key.", true)
+    assert r.says().contains("Linear refused the key.") && r.a.s.services.key.value == ""
+    r.press("Save & Test")
+    assert r.outs() == ""
+    r.press("Linear API key")
+    r.types("lin_made_up")
+    r.press("Save & Test")
+    assert r.outs() == SAVE_LINEAR
+    r.told(.Key(data.LINEAR_KEY.clone()), "Connected as Ada", false)
+    assert r.a.s.services.key.value == ""
+    r.press("Open Linear API Settings")
+    assert r.outs() == "Wish.LinearKeys "
+    // One that is there opens its fold, and can be removed.
+    let other = rig(1200.0)
+    other.page(kept([data.LINEAR_KEY]))
+    other.go("integrations")
+    other.press("Remove Key")
+    assert other.outs() == "{\"SetSecret\":{\"name\":\"linear-api-key\",\"value\":null}} "
+    // What was typed and not kept goes with the window.
+    other.a.s.services.token.set("glsa_made_up")
+    other.a.s.close()
+    assert other.a.s.services.token.value == ""
+}
+
+test "Grafana's address is saved by its button alone, and the token is tried after it" {
+    let r = rig(1200.0)
+    r.go("integrations")
+    r.press("Grafana address")
+    r.types("https://grafana.example.com")
+    r.waits()
+    r.press("Service-account token")
+    r.types("glsa_made_up")
+    // It goes with its page.
+    r.go("links")
+    r.go("integrations")
+    assert r.outs() == "" && r.a.s.services.token.value == ""
+    let tries: u64 = 0
+    // The second time, after the engine couldn't save the address.
+    for why in ["The disk is full.", ""] {
+        r.press("Service-account token")
+        r.types("glsa_made_up")
+        // News from the engine takes nothing away.
+        r.news(data.Settings {})
+        r.input(.Key { key: .Enter })
+        std.test.assert_eq("$tries", r.outs(), "grafana.url=\"https://grafana.example.com\" ")
+        assert r.a.s.services.token.value == ""
+        r.a.s.answered("grafana.url", why)
+        r.settle()
+        assert r.outs() == (if why == "" { SAVE_TOKEN } else { "" }) && r.says().contains(why) && r.a.s.services.address.value == "https://grafana.example.com"
+        tries += 1
+    }
+    r.told(.Key(data.GRAFANA_TOKEN.clone()), "Connected to Acme", false)
+    assert r.a.s.services.token.value == "" && r.says().contains("Connected to Acme")
+    // With a token that is kept, the button only looks again.
+    r.page(kept([data.GRAFANA_TOKEN], "https://grafana.example.com"))
+    r.press("Service-account token")
+    r.input(.Key { key: .Enter })
+    assert r.outs() == "{\"Recheck\":{}} "
+}
+
+test "a kept token goes only to the address it was entered for, and one that others could read is pointed out" {
+    // The saved address has a kept token. `sends` without typing the token again; `warns` whatever is typed.
+    for (typed, sends, warns) in [
+        ("https://grafana.example.com", true, false), ("grafana.example.com", true, false), ("https://grafana.example.com:443/team", true, false)
+        ("http://grafana.example.com", false, true), ("https://grafana.example.com:8443", false, false), ("https://charts.example.com", false, false)
+        ("http://localhost:3000", false, false), ("http://127.0.0.1:3000", false, false), ("http://10.0.0.4", false, false), ("http://grafana:3000", false, false)
+        ("ftp://grafana.example.com", false, false), ("https://ada:pass@grafana.example.com", false, false), ("", false, false)
+    ] {
+        let r = rig(1200.0)
+        r.page(kept([data.GRAFANA_TOKEN], "https://grafana.example.com"))
+        r.go("integrations")
+        r.a.s.services.address.set("")
+        r.press("Grafana address")
+        r.types(typed)
+        std.test.assert_eq("warns of $typed", r.says().contains("isn't encrypted"), warns)
+        r.input(.Key { key: .Enter })
+        std.test.assert_eq("sends to $typed", r.outs() != "", sends)
+        // Entered again, it goes to any address, http too.
+        r.press("Service-account token")
+        r.types("glsa_made_up")
+        r.input(.Key { key: .Enter })
+        std.test.assert_eq("takes $typed", r.a.s.is_busy(.Key(data.GRAFANA_TOKEN.clone())) || r.a.s.services.tries.is_some() || sends, typed != "" && !typed.contains("ftp") && !typed.contains("@"))
+    }
+}
+
+test "a saved token is used at the saved address with one press, which sends the address on show" {
+    let r = rig(1200.0)
+    let page = kept([], "https://grafana.example.com")
+    r.page(page.clone())
+    r.go("integrations")
+    assert !r.says().contains("Yes, Use It There")
+    page.confirms_grafana = true
+    r.page(page.clone())
+    assert r.says().contains("It is used only once you confirm that it belongs to https://grafana.example.com.") && r.outs() == ""
+    r.press("Yes, Use It There")
+    assert r.outs() == "{\"ConfirmGrafana\":{\"address\":\"https://grafana.example.com\"}} "
+    // Once is enough.
+    r.a.s.press(.ConfirmToken)
+    assert r.outs() == ""
+    r.told(.Key(data.GRAFANA_TOKEN.clone()), "Another address is saved for Grafana by now. Look at it again.", true)
+    assert r.says().contains("Another address is saved") && r.says().contains("Yes, Use It There")
+    // Nothing is asked while the field holds an address that isn't saved.
+    r.press("Grafana address")
+    r.types("/other")
+    r.a.s.press(.ConfirmToken)
+    assert !r.says().contains("Yes, Use It There") && !r.says().contains("There is a saved token") && r.outs() == ""
+    r.press("Remove Token")
+    assert r.outs() == "{\"SetSecret\":{\"name\":\"grafana-api-key\",\"value\":null}} "
+    page.confirms_grafana = false
+    r.page(page)
+    assert !r.says().contains("Yes, Use It There")
+}
+
+test "how a service stands is said, and a file of keys that can't be read can only be tried again" {
+    let r = rig(1200.0)
+    r.go("integrations")
+    let page = kept([])
+    page.services = [data.ServiceRow { service: .Linear, state: .Works, says: "Synced just now." }, data.ServiceRow { service: .Grafana, state: .Refused }]
+    r.page(page.clone())
+    assert r.says().contains("Synced just now.") && r.says().contains("Doesn't answer")
+    for row in mut page.services { row.state = .Unreadable; row.says = "Clawban can't read its file of keys." }
+    r.page(page)
+    for name in ["Sign in with Linear", "Use a personal", "Service-account token", "Save & Test", "Grafana address"] { assert !r.says().contains(name) }
+    r.press("Try Again")
+    assert r.outs() == "{\"Recheck\":{}} "
+}
+
+priv fn button(id: str, title: str, command: str) -> json.Kept<data.ReviewAction> { json.keep(data.ReviewAction { command: command.clone(), id: id.clone(), title: title.clone() }) }
+
+test "a review button is saved once it has a label and a command, and what a newer version wrote there stays" {
+    let r = rig(1200.0)
+    let all = data.Settings {}
+    let old = button("action-1", "Approve", "gh pr review")
+    old.extras = [json.Extra { key: "later", raw: "7" }]
+    all.review.value.actions = .Some([move old])
+    r.news(all.clone())
+    r.go("reviews")
+    r.press("Add")
+    // The new one's label has the focus.
+    r.types("Land")
+    r.waits()
+    assert r.outs() == ""
+    // News doesn't take the half of it away.
+    r.news(all)
+    r.press("Command of button 2")
+    r.types("land {number}")
+    r.waits()
+    let saved = r.outs()
+    assert saved.contains("\"later\":7") && saved.contains("land {number}") && saved.contains("action-2")
+    r.press("Icon of button 2")
+    r.press("Merge")
+    assert r.outs().contains("arrow.triangle.merge")
+    r.press("Remove button 1")
+    let left = r.outs()
+    assert !left.contains("Approve") && left.contains("Land")
+}
+
+test "a button whose label is being written anew is still there if Settings close meanwhile, and only Remove takes it away" {
+    let r = rig(1200.0)
+    let all = data.Settings {}
+    all.review.value.actions = .Some([button("a", "Approve", "gh pr review"), button("b", "Land", "land")])
+    r.news(all)
+    r.go("reviews")
+    r.press("Label of button 1")
+    for _ in 0..10 { r.input(.Key { key: .Backspace }) }
+    r.waits()
+    r.press("Command of button 2")
+    r.types(" now")
+    r.waits()
+    let saved = r.outs()
+    assert saved.contains("Approve") && saved.contains("gh pr review") && saved.contains("land now")
+    // What stays is what was saved last, not what the page came with.
+    for _ in 0..10 { r.input(.Key { key: .Backspace }) }
+    r.press("Label of button 1")
+    r.types("Yes")
+    r.a.s.close()
+    let last = r.outs()
+    assert last.contains("Yes") && !last.contains("Approve") && last.contains("land now")
+    r.press("Remove button 2")
+    let left = r.outs()
+    assert left.contains("Yes") && !left.contains("Land")
+}
+
+test "a board's buttons show while the settings have none, and are saved with the first change" {
+    let r = rig(1200.0)
+    let page = kept([])
+    page.board_actions = [button("a", "Approve", "gh pr review"), button("b", "Land", "land")]
+    r.page(page)
+    r.go("reviews")
+    r.a.s.close()
+    assert r.outs() == "close " && r.says().contains("Label of button 2")
+    r.press("Command of button 2")
+    r.types(" now")
+    r.waits()
+    let saved = r.outs()
+    assert saved.starts_with("review.actions=") && saved.contains("Approve") && saved.contains("now")
+    // With a list of the user's own, even an empty one, a board's no longer count.
+    let own = rig(1200.0)
+    let set = kept([])
+    set.settings.review.value.actions = .Some([])
+    set.board_actions = [button("a", "Approve", "gh pr review")]
+    own.page(set)
+    own.go("reviews")
+    assert !own.says().contains("Label of button 1")
+}
+
+test "a command that hands a value to a second shell is pointed out" {
+    for (command, warns) in [
+        ("sh -c 'echo {title}'", true), ("/bin/bash -lc \"land $$PR_URL\"", true), ("eval land $${PR_TITLE}", true), ("fish --command 'x {head}'", true), ("cd x; zsh -e -c '{base}'", true)
+        ("sh -c 'echo \"$$CLAWBAN_PR_TITLE\"'", false), ("gh pr review {number} --repo {repo}", false), ("sh land.sh {url}", false), ("sh -c 'ls'", false), ("echo eval", false), ("", false)
+    ] { std.test.assert_eq(command, feeds_a_shell(command), warns) }
+}
+
+test "bots are flagged by a button each, also one that only the file names" {
+    let r = rig(1200.0)
+    let all = data.Settings {}
+    all.review.value.bots = ["cursor", "harbour-bot"]
+    r.news(all)
+    r.go("reviews")
+    r.press("Claude")
+    assert r.outs() == "review.bots=[\"claude\",\"cursor\",\"harbour-bot\"] "
+    r.press("harbour-bot")
+    assert r.outs() == "review.bots=[\"claude\",\"cursor\"] "
+}
+
+test "a theme is picked by its tile or in the menu, and light or dark only where the theme has both" {
+    let r = rig(1200.0)
+    assert r.says().contains("Following T3 Code") || r.says().contains("not detected")
+    assert !r.says().contains("Light, button")
+    r.press("Refresh")
+    assert r.outs() == "{\"Recheck\":{}} "
+    r.press("Grove")
+    assert r.outs() == "appearance.theme=\"grove\" " && r.says().contains("Light")
+    r.press("Light")
+    assert r.outs() == "appearance.mode=\"light\" "
+    // The tiles show each theme in the look that is picked.
+    for tile in r.a.s.tiles { if tile.offer.id == "grove" { assert tile.look.look is .Light } }
+    r.a.s.layers.open = []
+    r.press("Theme")
+    r.press("Clawban Classic")
+    assert r.outs() == "appearance.theme=\"clawban-classic\" " && !r.says().contains("Refresh")
+}
+
+test "a kind of column gets a colour of its own, and all go back to the theme's" {
+    let r = rig(1200.0)
+    r.press("Default status colors")
+    r.press("Color of Done")
+    r.press("Pink")
+    assert r.outs() == "appearance.roleColors={\"done\":\"#EC4899\"} " && r.says().contains("#EC4899")
+    r.press("Reset to theme default")
+    assert r.outs() == "appearance.roleColors={} "
+    r.input(.Key { key: .Escape })
+    assert r.a.s.layers.open.len() == 0
+    let all = data.Settings {}
+    all.appearance.value.role_colors.insert("inProgress", "#0f8")
+    all.appearance.value.role_colors.insert("later", "#123456")
+    r.a.s.answered(COLOURS, "")
+    r.a.s.answered(COLOURS, "")
+    r.news(all)
+    assert r.says().contains("#00FF88")
+    r.press("Reset All")
+    assert r.outs() == "appearance.roleColors={} "
+}
+
+test "a key that is typed stays in its field while that is scrolled away, and goes with it once it isn't shown any more" {
+    for (section, field) in [("linear", "Linear API key"), ("grafana", "Service-account token")] {
+        for way in ["fold", "page", "file", "close"] {
+            let r = rig(130.0)
+            r.go("integrations")
+            r.tell(.Fold { key: BY_KEY.clone() })
+            r.tell(.Jump { section: section.clone() })
+            let focus = r.a.s.section_id(section).child(if section == "linear" { "key" } else { "token" }).child("text")
+            for _ in 0..12 {
+                let is_low = if r.w.rect_of(focus) is .Some(at) { at.y + at.h > 125.0 } else { true }
+                if is_low { r.tell(.Scroll { what: .LineDown }) }
+            }
+            r.press(field)
+            assert r.w.focused() == focus
+            r.types("made_up")
+            // A long answer in the other section makes the page high enough.
+            r.told(.Key(if section == "linear" { data.GRAFANA_TOKEN.clone() } else { data.LINEAR_KEY.clone() }), "It says no. ".repeat(200), true)
+            r.tell(.Scroll { what: if section == "linear" { .End } else { .Home } })
+            let at = r.a.s.list.shown()
+            let kept = r.a.s.list.kept ?? 99
+            std.test.assert_eq("$section: $kept of ${at.first} to ${at.end}", kept != 99 && (kept < at.first || kept >= at.end), true)
+            assert r.w.focused() == focus
+            r.types("_key")
+            let typed = (r.a.s.services.key.value.clone(), r.a.s.services.token.value.clone())
+            assert typed == (if section == "linear" { ("made_up_key", "") } else { ("", "made_up_key") })
+            let says = r.w.a11y.speak(focus)
+            std.test.assert_eq(says, says.contains(field) && says.contains("***") && !says.contains("made_up"), true)
+            match way {
+                "fold" => if section == "linear" { r.tell(.Fold { key: BY_KEY.clone() }) } else { continue }
+                "page" => r.go("links")
+                "file" => {
+                    let page = data.SettingsPage { settings: data.Settings {}, services: [data.ServiceRow { service: if section == "linear" { .Linear } else { .Grafana }, state: .Unreadable }] }
+                    r.page(page)
+                }
+                _ => r.tell(.Close)
+            }
+            assert r.a.s.services.key.value == "" && r.a.s.services.token.value == "" && r.a.s.list.kept is .None
+        }
+    }
+}

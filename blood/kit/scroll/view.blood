@@ -1,0 +1,276 @@
+/// Draws a `Scroll`: the rows on screen, the pull past an end, and the bar.
+namespace kit
+
+priv const BAR: f32 = 11.0
+priv const THUMB: f32 = 6.0
+priv const THUMB_OVER: f32 = 8.0
+/// Blood draws the focus ring this far outside a control.
+priv const RING: f32 = 5.0
+/// How much of the list shows past the control that Tab went to, as a part of the view.
+priv const PEEK: f32 = 0.33
+priv const LISTENS: str = "listens"
+
+/// How a list is drawn.
+@derive(Copy)
+pub struct ScrollLook {
+    /// Page Up and Down, Home and End go to this list wherever the focus is. One list on a screen can have them.
+    pub takes_keys: bool = false
+    /// Another list is around this one: send `Past` for it.
+    pub inside: bool = false
+    /// A click on a row is for something, and the row takes none itself: send `PressRow` for it.
+    pub presses_rows: bool = false
+    /// A click beside the rows is for something: send `Press` for it.
+    pub presses: bool = false
+}
+
+/// A scrolling list. `label` is what a screen reader calls it. `row` draws one row of the list, as one node with a key of
+/// its own; the layout measures it, so its height (or width, across) may be anything.
+@inline
+pub fn scroll<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, s: Scroll, look: ScrollLook, t: Theme,
+    send: |ScrollIn| -> Msg, row: |mut ui.View<Msg>, u64| -> (),
+) {
+    let all = v.open_stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { clip_children: true }) })
+    let turn: Option<Turn> = .None
+    for over in [false, true] {
+        if over {
+            turn = wheel_asked(v)
+            let (rows, strip) = open_scroll(mut v, s)
+            let at = s.shown()
+            // One more turn for the kept row.
+            let more: u64 = if s.stray() is .Some(_) { 1 } else { 0 }
+            for i in at.first..at.end + more { row(mut v, if i < at.end { i } else { s.stray() ?? i }) }
+            v.end(move strip)
+            v.end(move rows)
+        }
+        around(mut v, over, turn, label, s, look, t, { what => send(what) })
+    }
+    v.end(move all)
+}
+
+/// A turn of the wheel.
+@derive(Copy) struct Turn { dx: f32, dy: f32, precise: bool, t_ns: u64 }
+
+/// Blood draws once more to ask what listens under the pointer, and asks nobody else when that says `.Pass`: neither the box around it nor
+/// what lies under it. So the list looks before its rows whether the wheel is asked for, and after them whether one of them let it go by.
+/// Blood doesn't promise these fields. The tests of this list and of `yard` fail when they change.
+fn wheel_asked<Msg>(v: ui.View<Msg>) -> Option<Turn> {
+    if v.input_request is .Some(one) && one.event.kind is .Wheel { dx, dy, precise } { .Some(Turn { dx, dy, precise, t_ns: one.event.time_ns }) } else { .None }
+}
+fn was_let_by<Msg>(v: ui.View<Msg>) -> bool { v.input_request is .None && v.input_reply == ui.engine.INPUT_REPLY_PASS }
+fn answers<Msg>(mut v: ui.View<Msg>, move msg: Msg) {
+    v.reply = .Some(move msg)
+    v.input_reply = ui.engine.INPUT_REPLY_SEND
+}
+
+/// For what belongs to a list and stands beside it, such as a column's header: a turn of the wheel that nothing in `body` takes comes as `Past`.
+pub fn lets_by<Msg>(mut v: ui.View<Msg>, send: |ScrollIn| -> Msg, body: |mut ui.View<Msg>| -> ()) {
+    let turn = wheel_asked(v)
+    body(mut v)
+    if turn is .Some(e) && was_let_by(v) { answers(mut v, send(.Past { dx: e.dx, dy: e.dy, t_ns: e.t_ns, precise: e.precise })) }
+}
+
+/// What a turn of the wheel is for this list, if anything.
+fn Scroll.takes(s: Scroll, look: ScrollLook, e: Turn) -> Option<ScrollIn> {
+    if s.ours(e.dx, e.dy) is .Some(by) { return .Some(.Wheel { by, t_ns: e.t_ns, precise: e.precise }) }
+    if look.inside { .Some(.Past { dx: e.dx, dy: e.dy, t_ns: e.t_ns, precise: e.precise }) } else { .None }
+}
+
+/// Too little to be seen or pointed at.
+priv const SLIVER: f32 = 1.0 / 64.0
+
+/// The box of row `i`, for a list whose `kept` row has the keyboard itself. Out of sight that row is still drawn, with a point of room right
+/// above what shows: without any room Blood gives it no keys, and a screen reader loses it, as it loses what is drawn without any colour.
+/// There neither the eye nor the pointer finds it.
+pub fn held<Msg>(mut v: ui.View<Msg>, key: str, s: Scroll, i: u64, pad: ui.Insets, body: |mut ui.View<Msg>| -> ()) {
+    let away = s.stray() == .Some(i)
+    v.stack(key, ui.Box { h: if away { pt(1.0) } else { .Hug }, style: v.style(ui.Style { clip_children: away }), pad: if away { ui.Insets.zero() } else { pad } }) { mut v => body(mut v) }
+}
+
+/// Blood's list only goes down. Across, the rows on screen stand in a strip as wide as they are, held by its right end
+/// because a left inset can't be below zero.
+fn open_scroll<Msg>(mut v: ui.View<Msg>, s: Scroll) -> (ui.Group, ui.Group) {
+    let pull = v.spring("pull", s.pull(), if s.pull() == 0.0 { ui.motion.SETTLE } else { ui.motion.INSTANT })
+    let at = s.shown()
+    let from = s.top(at.first)
+    let wide = s.top(at.end) - from
+    let across = ui.Box { w: pt(std.num.max(from + wide - s.offset() - pull, 0.0)), h: .Fill, justify: .End }
+    let down = s.way is .Down
+    let rows = v.open_row("rows", if down { ui.Box.fill() } else { across })
+    // Blood's lists have a last row out of the order of the rest, meant for a pinned header.
+    // It stands a point above what shows, which is all the room it may take: there the pointer doesn't find it. But for a sliver:
+    // while a sheet is open, a screen reader hears only what reaches into the view.
+    let last: Option<ui.Sticky> = if s.stray() is .Some(row) { .Some(ui.Sticky { row, y: -1.0 + SLIVER }) } else { .None }
+    let (anchor, top) = if s.going is .Some(row) { (row, s.top(row) - s.offset()) } else { (at.anchor, at.top) }
+    let strip = if down { v.open_list("strip", ui.Box.fill(), ui.ListAt { anchor, top: top - pull, sticky: last, ..at }) } else { v.open_row("strip", ui.Box { w: pt(wide), h: .Fill }) }
+    (move rows, move strip)
+}
+
+/// What lies under the rows, and what lies over them. `turn` is what the wheel was asked for before the rows.
+fn around<Msg>(mut v: ui.View<Msg>, over: bool, turn: Option<Turn>, label: str, s: Scroll, look: ScrollLook, t: Theme, send: |ScrollIn| -> Msg) {
+    if !over { listens(mut v, label, s, look, send); return }
+    // Where a row let it go by, the list has it.
+    if turn is .Some(e) && was_let_by(v) && s.takes(look, e) is .Some(what) { answers(mut v, send(what)) }
+    let id = v.scope_id().child(LISTENS)
+    if look.takes_keys && s.can_move() {
+        v.key(.PageUp, ui.Mods {}, send(.PageUp))
+        v.key(.PageDown, ui.Mods {}, send(.PageDown))
+        v.key(.Home, ui.Mods {}, send(.Home))
+        v.key(.End, ui.Mods {}, send(.End))
+    }
+    if s.bar_shows(t.bars) { bar(mut v, s, t, send) }
+    // The list fills its place, so the ring for when it has the focus itself goes inside it.
+    v.row("ring", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(RING) }) { mut v =>
+        v.decorative()
+        v.rect("inside", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { radius: RADIUS_SM, focus_for: id }) })
+    }
+}
+
+/// Takes what the rows leave. It lies under them and isn't the box around them: Blood ends the life of all that is in a box once
+/// the box begins to listen, and a field in a list that grows past its view would lose the focus.
+priv fn listens<Msg>(mut v: ui.View<Msg>, label: str, s: Scroll, look: ScrollLook, send: |ScrollIn| -> Msg) {
+    // Nothing gives a list a name for a screen reader, so a box gets one as its value.
+    if !s.can_move() && !look.inside && !look.presses && !look.presses_rows { v.describe(0, label); return }
+    v.spacer(LISTENS, .Fill, .Fill)
+    v.describe(0, label)
+    v.on_input { move e => match e.kind {
+        .Wheel { dx, dy, precise } => if s.takes(look, Turn { dx, dy, precise, t_ns: e.time_ns }) is .Some(what) { .Send(send(what)) } else { .Pass }
+        .Down { button: .Left, .. } if look.presses_rows => .Send(send(.PressRow { y: e.y, more: e.mods.shift, names: e.mods.cmd }))
+        .Move => if s.near || !s.can_move() { .Pass } else { .Send(send(.Near)) }
+        .Down { button: .Left, .. } => if look.presses { .Send(send(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y, up: false })) } else { .Pass }
+        .Up { button: .Left } => if look.presses { .Send(send(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y, up: true })) } else { .Pass }
+        // Listening makes this box a stop for Tab. There the keys scroll it, whichever list has the window's.
+        .Key { key, .. } => if s.key(key, e.mods) is .Some(what) { .Send(send(what)) } else { .Pass }
+        _ => .Pass
+    } }
+}
+
+/// What a key does while the list itself has the focus.
+priv fn Scroll.key(s: Scroll, key: ui.KeyIn, mods: ui.Mods) -> Option<ScrollIn> {
+    let plain = ui.Mods {}
+    if mods != plain || !s.can_move() { return .None }
+    let down = s.way is .Down
+    match key {
+        .Up => if down { .Some(.LineUp) } else { .None }
+        .Down => if down { .Some(.LineDown) } else { .None }
+        .Left => if down { .None } else { .Some(.LineUp) }
+        .Right => if down { .None } else { .Some(.LineDown) }
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        _ => .None
+    }
+}
+
+priv fn bar<Msg>(mut v: ui.View<Msg>, s: Scroll, t: Theme, send: |ScrollIn| -> Msg) {
+    // A row or a column pushes the bar to the far edge.
+    let edge = ui.Box { w: .Fill, h: .Fill, justify: .End }
+    if s.way is .Down { v.row("bar", edge) { mut v => track(mut v, s, t, send) } } else { v.col("bar", edge) { mut v => track(mut v, s, t, send) } }
+}
+
+priv fn track<Msg>(mut v: ui.View<Msg>, s: Scroll, t: Theme, send: |ScrollIn| -> Msg) {
+    let down = s.way is .Down
+    let track = s.view()
+    let (from, long) = s.thumb(track)
+    let near = s.over || s.held is .Some(_)
+    let wide = if near { THUMB_OVER } else { THUMB }
+    let off = (BAR - wide) / 2.0
+    let thumb = v.style(ui.Style { corners: .Capsule, bg: .Some(t.wash(if near { 0.55 } else { 0.35 })) })
+    let size = if down {
+        ui.Box { w: pt(BAR), h: .Fill, pad: ui.Insets { left: off, top: from } }
+    } else {
+        ui.Box { w: .Fill, h: pt(BAR), pad: ui.Insets { left: from, top: off } }
+    }
+    v.col("track", size) { mut v =>
+        // A screen reader goes through the rows instead.
+        v.decorative()
+        v.rect("thumb", if down { ui.Box { w: pt(wide), h: pt(long), style: thumb } } else { ui.Box { w: pt(long), h: pt(wide), style: thumb } })
+    }
+    if s.bar_works() {
+        v.on_input { move e =>
+            let at = if down { e.y } else { e.x }
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(send(.Grab { at, track }))
+                .Move => if s.held is .Some(_) { .Send(send(.Drag { at, track })) } else if !s.over { .Send(send(.Over { on: true })) } else { .Pass }
+                .Up { .. } | .Cancel => .Send(send(.Drop))
+                .Leave => .Send(send(.Over { on: false }))
+                _ => .Pass
+            }
+        }
+    }
+}
+
+/// Takes the sizes the layout found for the view and its rows, and shows the control the focus has gone to. The main loop
+/// calls this after a layout, with the list's own id; for true it lays out again. An id that isn't on screen does nothing, so
+/// a wrong one leaves the list with its guesses: `view()` is still 1,000 then.
+pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    let .Some(node) = w.slab.v.decl.find(id) else { return false }
+    let .Some(rows) = w.slab.v.decl.find(id.child("rows").child("strip")) else { return false }
+    let laid = w.slab.laid
+    let box_ = laid.target[node.to_u64()]
+    let (was_end, was) = (s.at_end() && s.can_move(), s.view())
+    let view = if s.way is .Down { box_.h } else { box_.w }
+    s.list.view = ui.engine.height_units(view)
+    let changed = s.view() != was
+    if changed && !s.holds_end { s.move_to(if was_end { s.most() } else { s.offset() }) }
+    match s.way {
+        .Down => if s.list.measured(w.slab.v.decl, laid, rows) { changed = true }
+        .Across => if s.measured_across(w.slab.v.decl, laid, rows.to_u64()) { changed = true }
+    }
+    if s.holds_end && s.offset() != s.most() {
+        s.move_to(s.most())
+        s.holds_end = true
+        changed = true
+    }
+    // In a view that got less, as when a phone's keyboard comes, the field that is typed in goes before the row that was picked.
+    let types = s.view() < was && types_in(w, node.to_u64())
+    if types { s.going = .None }
+    if s.going is .Some(row) && changed {
+        s.go_to(row)
+        return true
+    }
+    if s.follow_focus(w, node.to_u64(), types) { changed = true }
+    changed
+}
+
+priv fn Scroll.measured_across(mut s: Scroll, decl: ui.engine.Decl, laid: ui.engine.Laid, strip: u64) -> bool {
+    let changed = false
+    let at = s.shown()
+    let row = at.first
+    let j = strip + 1
+    while j < decl.end[strip].to_u64() && row < at.end {
+        if s.list.resize(row, laid.target[j].w) { changed = true }
+        j = decl.end[j].to_u64()
+        row += 1
+    }
+    changed
+}
+
+/// Whether the user types in a field of that list.
+priv fn types_in<Msg>(w: ui.Scene<Msg>, node: u64) -> bool {
+    let .Some(at) = w.slab.v.decl.find(w.focused()) else { return false }
+    at.to_u64() > node && at.to_u64() < w.slab.v.decl.end[node].to_u64() && w.field_route(w.focused()).is_some()
+}
+
+/// Shows the control the focus has gone to, and a little of what comes after it: Tab only goes to what shows, so without
+/// that it would leave the list at its edge. For `types` it shows it also when it had the focus before.
+priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64, types: bool) -> bool {
+    let now = w.focused()
+    if now == s.focus && !types { return false }
+    s.focus = now
+    // What is clicked is in view already, and shouldn't move away from the pointer.
+    if w.eph.pointer_focus && !types { return false }
+    let .Some(at) = w.slab.v.decl.find(now) else { return false }
+    // The list itself is in view.
+    if at.to_u64() <= node + 1 || at.to_u64() >= w.slab.v.decl.end[node].to_u64() { return false }
+    let (r, view) = (w.slab.laid.target[at.to_u64()], w.slab.laid.target[node])
+    let was = s.offset()
+    // No more than leaves all of the control in view.
+    let peek = std.num.clamp((s.view() - (if s.way is .Down { r.h } else { r.w })) / 2.0, 0.0, s.view() * s.peek)
+    if s.way is .Down { s.reveal_part(was + r.y - view.y - peek, was + r.y + r.h - view.y + peek) }
+    else { s.reveal_part(was + r.x - view.x - peek, was + r.x + r.w - view.x + peek) }
+    // Something further down in a row that is higher than the view.
+    if s.going is .Some(row) && s.top(row) < s.offset() { s.going = .None }
+    s.offset() != was
+}

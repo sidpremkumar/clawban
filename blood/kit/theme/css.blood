@@ -1,0 +1,103 @@
+/// The colours of theme files, as CSS writes them: `#hex`, `oklch()`, `rgb()` and `hsl()`.
+namespace kit
+
+/// `#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`, `oklch(…)`, `rgb(…)`, `rgba(…)`, `hsl(…)` or `hsla(…)`. Nothing for anything else.
+pub fn parse_css(text: str) -> Option<Srgb> {
+    let css = std.text.ascii_lower_str(text.trim())
+    if css.starts_with("#") { return css_hex(css) }
+    let open = (try css.find("(")).ok()?
+    if !css.ends_with(")") { return .None }
+    let (parts, a) = channels(css[open + 1..css.len() - 1])?
+    let name: view str = css[0..open]
+    if name == "oklch" { oklch(parts, a) }
+    else if name == "rgb" || name == "rgba" { let u = 1.0 / 255.0; whole(number(parts[0], 1.0, u)?, number(parts[1], 1.0, u)?, number(parts[2], 1.0, u)?, a) }
+    else if name == "hsl" || name == "hsla" { hsl(parts, a) }
+    else { .None }
+}
+
+/// A colour with each part kept from 0 to 1. Numbers so large that nothing sensible comes out aren't a colour.
+priv fn whole(r: f64, g: f64, b: f64, a: f64) -> Option<Srgb> {
+    for part in [r, g, b, a] { if part.is_nan() { return .None } }
+    .Some(Srgb { r: clamp01(r), g: clamp01(g), b: clamp01(b), a: clamp01(a) })
+}
+
+priv fn css_hex(css: str) -> Option<Srgb> {
+    // From here on every byte is a character of its own.
+    for i in 1..css.len() { let _ = hex_digit(css.byte(i))? }
+    match css.len() {
+        4 | 7 => parse_hex(css)
+        5 => .Some(Srgb { a: (hex_digit(css.byte(4))? * 17).to_f64() / 255.0, ..parse_hex(css[0..4])? })
+        9 => .Some(Srgb { a: (hex_digit(css.byte(7))? * 16 + hex_digit(css.byte(8))?).to_f64() / 255.0, ..parse_hex(css[0..7])? })
+        _ => .None
+    }
+}
+
+priv fn oklch(parts: Vec<str>, alpha: f64) -> Option<Srgb> {
+    let (l, c, h) = (number(parts[0], 1.0, 1.0)?, number(parts[1], 0.4, 1.0)?, degrees(parts[2])? / 180.0 * std.f64.PI)
+    let (a, b) = (c * std.f64.cos(h), c * std.f64.sin(h))
+    let long = cube(l + 0.3963377774 * a + 0.2158037573 * b)
+    let medium = cube(l - 0.1055613458 * a - 0.0638541728 * b)
+    let short = cube(l - 0.0894841775 * a - 1.2914855480 * b)
+    whole(
+        encoded(4.0767416621 * long - 3.3077115913 * medium + 0.2309699292 * short),
+        encoded(-1.2684380046 * long + 2.6097574011 * medium - 0.3413193965 * short),
+        encoded(-0.0041960863 * long - 0.7034186147 * medium + 1.7076147010 * short),
+        alpha,
+    )
+}
+
+priv fn cube(x: f64) -> f64 { x * x * x }
+
+/// From linear light back to sRGB: the other way round from `linear`.
+priv fn encoded(part: f64) -> f64 {
+    if part.is_nan() { return part }
+    let c = clamp01(part)
+    if c <= 0.0031308 { 12.92 * c } else { 1.055 * std.f64.pow(c, 1.0 / 2.4) - 0.055 }
+}
+
+priv fn hsl(from: Vec<str>, alpha: f64) -> Option<Srgb> {
+    let (h, s, l) = (degrees(from[0])?, number(from[1], 1.0, 1.0)?, number(from[2], 1.0, 1.0)?)
+    let reach = s * std.f64.min(l, 1.0 - l)
+    let parts: [f64; 3] = [0.0, 8.0, 4.0]
+    for i in 0..3 {
+        let turn = parts[i] + h / 30.0
+        let k = turn - std.f64.floor(turn / 12.0) * 12.0
+        parts[i] = l - reach * std.f64.max(-1.0, std.f64.min(std.f64.min(k - 3.0, 9.0 - k), 1.0))
+    }
+    whole(parts[0], parts[1], parts[2], alpha)
+}
+
+/// The three channels and the opacity, from `a b c`, `a, b, c`, `a b c / d` or `a, b, c, d`. An opacity that isn't a number
+/// counts as none given.
+priv fn channels(body: str) -> Option<(Vec<str>, f64)> {
+    let slash = (try body.find("/")).ok()
+    let end = slash ?? body.len()
+    let (parts, from): (Vec<str>, u64) = ([], 0)
+    for i in 0..end + 1 {
+        if i < end && !(body.byte(i) is 44 | 32 | 9 | 10 | 13) { continue }
+        if i > from { parts.push(body[from..i].clone()) }
+        from = i + 1
+    }
+    let alpha: Option<f64> = if slash is .Some(at) { number(body[at + 1..body.len()].trim(), 1.0, 1.0) }
+        else if parts.len() == 4 { number((try parts.pop()).ok()?, 1.0, 1.0) } else { .None }
+    if parts.len() == 3 { .Some((move parts, alpha ?? 1.0)) } else { .None }
+}
+
+/// A percentage of `full`, or a plain number times `unit`.
+priv fn number(word: str, full: f64, unit: f64) -> Option<f64> {
+    if word.ends_with("%") { .Some(finite(word[0..word.len() - 1])? / 100.0 * full) } else { .Some(finite(word)? * unit) }
+}
+
+priv fn finite(word: str) -> Option<f64> {
+    let n = (try std.num.parse_f64(word)).ok()?
+    if n.is_finite() { .Some(n) } else { .None }
+}
+
+priv fn degrees(word: str) -> Option<f64> {
+    if word == "none" { return .Some(0.0) }
+    // "grad" before "rad", which it ends with.
+    for (unit, scale) in [("deg", 1.0f64), ("grad", 0.9), ("rad", 180.0 / std.f64.PI), ("turn", 360.0)] {
+        if word.ends_with(unit) { return .Some(finite(word[0..word.len() - unit.len()])? * scale) }
+    }
+    finite(word)
+}

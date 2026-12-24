@@ -1,0 +1,81 @@
+/// The menus of the sidebar, and the words of what it asks before a board goes. What is picked comes back as an `In`, with the
+/// id of what the menu is about: by then that may be elsewhere, or gone.
+namespace sidebar
+
+pub fn Sidebar.menu<Msg>(s: Sidebar, of: Of, send: |In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    match of {
+        .New => {
+            m.item("New Board…", send(.NewBoard))
+            m.item("New Section…", send(.Ask(.Section(.None))))
+        }
+        .Board(id) => if s.board(id) is .Some(at) { s.board_menu(s.page.boards[at], mut m, send) }
+        .Section(id) => {
+            m.item("Rename Section…", send(.Ask(.Section(.Some(id)))))
+            m.danger("Delete Section", send(.DeleteSection(id)))
+        }
+        .Offer { project } => {
+            m.item("Make Board and Start Captain…", send(.NewBoardFor { project: project.clone() }))
+            for p in s.page.suggested { if p.id == project && p.url is .Some(url) { m.item("Open in Linear", send(.Browse { url: url.clone() })) } }
+            m.line()
+            m.item("Don't Suggest", send(.Unsuggest { project: project.clone() }))
+        }
+        .Agent(id) => for c in s.page.agents { if c.id == id { agent_menu(c, s.now, mut m, send) } }
+        .Reviews(id) => for c in s.page.agents { if c.id == id { for p in reviews(c) { m.item(pull_name(p), send(.Agent { card: id, what: .Review { url: p.url.clone(), on_github: false } })) } } }
+    }
+    m
+}
+
+priv fn Sidebar.board_menu<Msg>(s: Sidebar, b: data.BoardRow, mut m: shell.Menu<Msg>, send: |In| -> Msg) {
+    let board = b.id
+    m.item("Board Settings…", send(.Settings(board)))
+    m.item("Rename", send(.Rename(board)))
+    m.begin("Move to Section")
+    m.item("Boards / Linear (default)", send(.File { board, section: .None }))
+    for x in s.page.sections { m.choice(x.name, send(.File { board, section: .Some(x.id) }), b.section == .Some(x.id)) }
+    m.end()
+    if b.linear { m.item_if(s.can_sync, "Sync Now", send(.Sync(board))) }
+    m.line()
+    m.item(if b.completed { "Reopen Board…" } else { "Complete Board…" }, send(.Ask(.Complete { board, done: !b.completed })))
+    m.danger("Delete Board…", send(.Ask(.Delete(board))))
+}
+
+/// "Settles 4 T3 threads (the captain, the minion and 2 missions' mates). Skips 1 agent …"
+priv fn closing_words(c: data.Closing) -> str {
+    let (who, seats): (Vec<str>, u32) = ([], (if c.captain { 1 } else { 0 }) + (if c.minion { 1 } else { 0 }) + c.mates)
+    if c.captain { who.push("the captain") }
+    if c.minion { who.push("the minion") }
+    if c.mates > 0 { who.push(if c.mates == 1 { "1 mission's mate" } else { "${c.mates} missions' mates" }) }
+    if c.agents > 0 { who.push(kit.counted(c.agents.to_u64(), "finished agent")) }
+    let all = seats + c.agents
+    let noun = if c.panes == 0 { "T3 thread" } else if c.panes == all { "Rex pane" } else { "agent" }
+    let settles = match (try who.pop()) {
+        .Ok(end) => "Settles ${kit.counted(all.to_u64(), noun)} (${if who.is_empty() { "" } else { "${std.text.join(who, ", ")} and " }}$end)."
+        .Err(_) => "No agent to settle."
+    }
+    if c.skipped == 0 { settles } else { "$settles Skips ${kit.counted(c.skipped.to_u64(), "agent")} still running, waiting on you, failed, or with an open PR." }
+}
+
+struct Words { title: str, body: str, yes: str, danger: bool = false }
+
+/// Nothing when what it is about is gone.
+fn Sidebar.words(s: Sidebar, q: Question) -> Option<Words> {
+    match q {
+        .Section(of) => .Some(Words {
+            title: if of is .Some(_) { "Rename Section" } else { "New Section" }
+            body: "Sections group boards in the sidebar. Move a board in with its right-click menu.", yes: if of is .Some(_) { "Rename" } else { "Create" }
+        })
+        .Delete(id) => {
+            let b = s.page.boards[s.board(id)?]
+            let body = if b.linear { "Removes the board from Clawban. Issues in Linear are not touched." } else { "Deletes the board and its cards. This can't be undone." }
+            .Some(Words { title: "Delete “${b.name}”?", body, yes: "Delete Board", danger: true })
+        }
+        .Complete { board, done } => {
+            let row = s.page.boards[s.board(board)?]
+            let name = row.name
+            .Some(if done {
+                Words { title: "Complete “$name”?", body: "${closing_words(row.closing)} The board's captain and minion get no more updates until you reopen it. Cards stay editable.", yes: "Complete Board" }
+            } else { Words { title: "Reopen “$name”?", body: "The board shows its own icon again.", yes: "Reopen Board" } })
+        }
+    }
+}

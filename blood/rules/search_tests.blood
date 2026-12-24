@@ -1,0 +1,159 @@
+namespace rules
+
+priv fn points(query: str, text: str) -> i64 { score(base.bare(query), base.bare(text)) ?? 0 }
+
+test "a text is found by the whole of it, its start, a word, a part, all words, then its letters" {
+    let ranked: Vec<(str, str)> = [
+        ("login", "Login"), ("login", "Login page redesign"), ("login", "Fix login bug"), ("login", "Relogin flow"), ("bug login", "Fix login bug"), ("lgn", "Login page")
+    ]
+    let last: i64 = 1001
+    for (query, text) in ranked { assert points(query, text) < last && points(query, text) > 0; last = points(query, text) }
+    assert points("xyz", "Login page") == 0 && points("ngl", "Login") == 0 && points("", "Login") == 0 && points("login", " ") == 0
+    assert points("upr", "Update PR reviewers") > points("upr", "lukewarm soup broth")
+    // The end of the lists of accents too.
+    assert points("creme brulee", "Crème Brûlée") == 1000 && points("Zoe", "žoë") == 1000 && points("日本", "日本") == 1000
+}
+
+/// Cards of Garden and House with an agent: the title, the issue's number or 0, and the pull request's number and repo.
+priv fn searched(cards: Vec<(str, u64, u64, str)>) -> data.Workspace {
+    let w: data.Workspace = world()
+    for (title, issue, pull, repo) in cards {
+        let i: u64 = with_card(mut w, w.cards.len() + 1, GARDEN, 0, title)
+        if issue > 0 { w.cards[i].value.imported_from = .Some(a_link(issue)) }
+        let agent: data.Agent = an_agent("t-$i", .Completed)
+        agent.settled = .Some(true)
+        if pull > 0 { agent.pull_requests = [json.keep(data.PullRequest { number: pull, state: .Some(.Open), url: "https://github.com/$repo/pull/$pull" })] }
+        w.cards[i].value.agent = .Some(json.keep(agent))
+    }
+    w
+}
+priv fn finds(w: data.Workspace, query: str) -> str {
+    let .Some(.Search(page)) = page_for(w, .Search(query.clone()), now().seen) else { return "NO PAGE" }
+    let names: Vec<str> = [card.title.clone() for card in page.cards]
+    std.text.join(names, ",")
+}
+
+test "a card with an agent is found by its title, issue, pull request and board" {
+    let w: data.Workspace = searched([
+        ("Clean up old migrations", 0, 0, ""), ("Migrate billing to Stripe", 0, 0, ""), ("Make it great", 0, 0, ""), ("Rotate certificates", 1731, 0, "")
+        ("Fix 404 page", 0, 0, ""), ("Web PR", 0, 404, "acme/web"), ("API PR", 0, 404, "acme/api"), ("Partial", 9904, 0, ""), ("Bump node", 0, 0, ""), ("House rules", 0, 0, "")
+    ])
+    let none: u64 = with_card(mut w, 50, GARDEN, 0, "Migration notes")
+    w.cards[8].value.board_id = n<base.of.Board>(HOUSE)
+    w.cards[8].value.column_id = col(HOUSE, 0)
+    let cases: Vec<(str, str)> = [
+        ("migrat", "Migrate billing to Stripe,Clean up old migrations,Make it great"), ("zzz", ""), ("ENG-1731", "Rotate certificates"), ("eng-1731", "Rotate certificates")
+        ("#1731", "Rotate certificates"), ("404", "Web PR,API PR,Fix 404 page"), ("house", "House rules,Bump node"), ("990", "Partial")
+        ("https://github.com/Acme/Web/pull/404/files?w=1#diff", "Web PR"), ("github.com/acme/api/pull/404", "API PR"), ("https://github.com/other/repo/pull/404", "")
+        ("https://github.com/acme/web/issues/404", ""), ("https://linear.app/acme/issue/ENG-1731/rotate", "Rotate certificates")
+    ]
+    for (query, wanted) in cases { assert finds(w, query) == wanted }
+    let .Some(.Search(page)) = page_for(w, .Search("Hous"), now().seen) else { assert false; return }
+    assert page.boards.len() == 1 && page.boards[0].name == "House" && w.cards[none].value.agent.is_none()
+}
+
+priv fn plain(w: data.Workspace, query: str) -> Vec<data.CardRow> { if page_for(w, .Search(query.clone()), now().seen) is .Some(.Search(page)) { page.plain.clone() } else { [] } }
+
+test "a query also finds cards without an agent, at most 12 a board, each with its column" {
+    let w: data.Workspace = searched([("Paint the shed", 0, 0, "")])
+    for i in 2u64..20u64 { let _ = with_card(mut w, i, GARDEN, 1, "Paint $i") }
+    let named: u64 = with_card(mut w, 30, HOUSE, 0, "Repaint")
+    w.cards[named].value.imported_from = .Some(a_link(77))
+    w.cards[named].value.hands_off = .Some(true)
+    let found: Vec<data.CardRow> = plain(w, "paint")
+    assert found.len() == 13 && found[12].title == "Repaint" && found[12].hands_off && finds(w, "paint") == "Paint the shed"
+    assert found[0].says == .Some(w.boards[0].value.columns[1].value.name.clone())
+    for query in ["#77", "eng-77", "https://linear.app/acme/issue/ENG-77/repaint"] { assert [row.title.clone() for row in plain(w, query)] == ["Repaint"] }
+    // All cards of a board share its name, so it brings only those with an agent. And no query brings none.
+    assert plain(w, "garden").is_empty() && plain(w, " ").is_empty()
+}
+
+test "without a query the agents that want the user come first, then those at work, then the latest" {
+    let w: data.Workspace = world()
+    waiting_card(mut w, 1, GARDEN, "Older", .Completed, -3600)
+    waiting_card(mut w, 2, GARDEN, "Running", .Running, 0)
+    waiting_card(mut w, 3, GARDEN, "Newer", .Completed, -60)
+    waiting_card(mut w, 4, HOUSE, "Asking", .Waiting, 0)
+    waiting_card(mut w, 5, GARDEN, "Broken", .Failed, 0)
+    waiting_card(mut w, 6, GARDEN, "Back", .Completed, 0)
+    for i in [0u64, 2u64] { if w.cards[i].value.agent.clone() is .Some(agent) { agent.value.settled = .Some(true); w.cards[i].value.agent = .Some(agent) } }
+    let _ = with_card(mut w, 7, GARDEN, 0, "Plain")
+    assert finds(w, " ") == "Broken,Asking,Back,Running,Newer,Older"
+}
+
+priv fn found_pull(repo: str, number: u64, review: data.PrReview) -> data.Pull {
+    data.Pull { checks: .None, number, review, state: .Open, title: "P$number", url: "https://github.com/$repo/pull/$number" }
+}
+priv fn pulls_of(w: data.Workspace, board: u64, pulls: Vec<data.Pull>) -> str {
+    let seen: data.Seen = now().seen
+    seen.pulls = pulls.clone()
+    let .Some(.Pulls(page)) = page_for(w, .Pulls(n<base.of.Board>(board)), seen) else { return "NO PAGE" }
+    let names: Vec<str> = ["${row.group}#${row.pull.number}${row.pull.title}" for row in page.rest]
+    std.text.join(names, ",")
+}
+
+test "a board lists its cards' pull requests once, and a review board what was found, by repo" {
+    let w: data.Workspace = searched([("One", 0, 7, "acme/web"), ("Two", 0, 8, "acme/web"), ("Same", 0, 7, "Acme/web")])
+    w.cards[1].value.updated_at = NOW.plus(base.Span.minutes(1))
+    w.cards[2].value.pending_archive = true
+    let read: Vec<data.Pull> = [found_pull("acme/web", 7, .Approved)]
+    assert pulls_of(w, GARDEN, read) == "#8,#7P7" && pulls_of(w, HOUSE, read) == "" && pulls_of(w, 9, read) == "NO PAGE"
+
+    let config: data.ReviewConfig = data.ReviewConfig { repo_order: ["zeta/first"], hidden_repos: ["acme/gone"], hidden: [json.keep(data.ReviewPr { number: 5, repo: "acme/api" })] }
+    w.boards[1].value.review = .Some(json.keep(config.clone()))
+    let draft: data.Pull = found_pull("acme/api", 1, .None)
+    draft.draft = true
+    let merged: data.Pull = found_pull("acme/api", 9, .None)
+    merged.state = .Merged
+    let found: Vec<data.Pull> = [
+        draft, merged, found_pull("acme/api", 2, .Approved), found_pull("acme/api", 3, .ChangesRequested), found_pull("acme/api", 4, .ReviewRequired), found_pull("acme/api", 5, .None)
+        found_pull("acme/gone", 6, .None), found_pull("Acme/Aaa", 7, .None), found_pull("zeta/first", 8, .None)
+    ]
+    assert pulls_of(w, HOUSE, found) == "zeta/first#8P8,Acme/Aaa#7P7,acme/api#4P4,acme/api#3P3,acme/api#2P2,acme/api#1P1"
+    // Somebody may have typed them with other capitals.
+    w.boards[1].value.review = .Some(json.keep(data.ReviewConfig { repo_order: ["Zeta/First"], hidden_repos: ["ACME/gone"], hidden: [json.keep(data.ReviewPr { number: 5, repo: "Acme/API" })] }))
+    assert pulls_of(w, HOUSE, found) == "zeta/first#8P8,Acme/Aaa#7P7,acme/api#4P4,acme/api#3P3,acme/api#2P2,acme/api#1P1"
+    w.boards[1].value.review = .Some(json.keep(config.clone()))
+    // What changed last is first, and what the user reviewed is last.
+    let dated: Vec<data.Pull> = [data.Pull { reviewed: number == 2, updated_at: .Some(NOW.plus(base.Span.minutes(number.to_i64()))), ..found_pull("acme/api", number, .None) } for number in [1u64, 2, 3]]
+    dated.push(data.Pull { draft: true, ..found_pull("acme/api", 4, .None) })
+    assert pulls_of(w, HOUSE, dated) == "acme/api#3P3,acme/api#1P1,acme/api#4P4,acme/api#2P2"
+    // The user's own only if they want them, and always one they pinned.
+    let own: Vec<data.Pull> = [data.Pull { mine: true, ..found_pull("acme/api", number, .None) } for number in [1u64, 2]]
+    config.pinned = [json.keep(data.ReviewPr { number: 2, repo: "acme/api" })]
+    for (shows, rows) in [(Option<bool>.None, "acme/api#2P2"), (.Some(false), "acme/api#2P2"), (.Some(true), "acme/api#1P1,acme/api#2P2")] {
+        config.shows_own = shows
+        w.boards[1].value.review = .Some(json.keep(config.clone()))
+        assert pulls_of(w, HOUSE, own) == rows
+    }
+}
+
+priv fn titled(id: str, title: str, minutes: i64) -> data.Thread {
+    data.Thread { id: base.TextId<base.of.Thread> { text: id.clone() }, runtime: .T3, status: .Idle, title: title.clone(), updated_at: .Some(NOW.plus(base.Span.minutes(minutes))) }
+}
+
+test "a thread that no card has is found by its title, the best first, then the latest, and never more than fifty" {
+    let w: data.Workspace = searched([("One", 0, 7, "acme/web")])
+    let on_card: str = if w.cards[0].value.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" }
+    let threads: Vec<data.Thread> = [titled("old", "Dig the pond", 1), titled("new", "Dig the pond", 2), titled("same", "Pónd", 0), titled("other", "Mend a net", 9), titled(on_card, "Pond", 9)]
+    let found: fn(data.Workspace, Vec<data.Thread>, str) -> str = { w, threads, words =>
+        let page: Option<data.Page> = page_of(w, .SearchThreads(words.clone()), data.Seen { at: NOW, zone_minutes: 0, threads: threads.clone() })
+        if page is .Some(.Threads(all)) { std.text.join([t.id.text.clone() for t in all], ",") } else { "NO PAGE" }
+    }
+    for (words, want) in [("pond", "same,new,old"), (" DIG  ", "new,old"), ("pond dig", "new,old"), ("", ""), ("ferry", "")] { std.test.assert_eq(words, found(w, threads, words), want.clone()) }
+    let many: Vec<data.Thread> = [titled("$n", "Pond and more words", n) for n in 0i64..60]
+    many.push(titled("best", "Pond", -9))
+    let all: str = found(w, many, "pond")
+    assert all.starts_with("best,59,58,") && all.ends_with(",11")
+}
+
+test "a thread that no card may take isn't found, by any of its names, and one that `check_free` lets go is" {
+    let w: data.Workspace = searched([("One", 0, 0, ""), ("Two", 0, 0, "")])
+    w.cards[1].value.pending_archive = true
+    w.boards[0].value.captain = .Some(json.keep(data.Coordinator { started_at: NOW, thread_id: base.TextId<base.of.Thread> { text: "cap-1" } }))
+    for i in 0..2 { if w.cards[i].value.agent is .Some(agent) { w.cards[i].value.agent = .Some(json.keep(data.Agent { thread_id: base.TextId<base.of.Thread> { text: "Old:ABC-$i" }, ..agent.value.clone() })) } }
+    for (id, is_free) in [("abc-0", false), ("mcp:ABC-0", false), ("abc-1", true), ("CAP-1", false), ("abc-2", true)] {
+        assert found_threads(w, [titled(id, "Pond", 1)], "pond").is_empty() != is_free
+        assert (try check_free(w, base.TextId<base.of.Thread> { text: id.clone() }, .None, .None)).is_ok() == is_free
+    }
+}

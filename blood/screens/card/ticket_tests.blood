@@ -1,0 +1,173 @@
+/// The sheet for a ticket in Linear, worked with a pointer and a keyboard, without a window and without an engine.
+namespace screens.card
+
+priv const CHART: str = "Elevation chart jumps on short trails"
+
+priv fn a_ticket(name: str, title: str) -> data.Issue {
+    data.Issue { link: data.IssueLink { identifier: name.clone(), issue_id: base.TextId { text: "of $name" }, url: "https://linear.app/acme/issue/$name" }, state: base.TextId { text: "s" }, team: base.TextId { text: "trails" }, title: title.clone(), description: "It jumps." }
+}
+priv fn ticket_at(name: str) -> data.IssueAt { data.IssueAt { issue: a_ticket(name, CHART), board: .None, card: .None, state: "Todo", board_name: "", card_title: "", card_board: "" } }
+/// The same on a Linear board, and on a card there too.
+priv fn synced(taken: bool) -> data.IssueAt {
+    let at = ticket_at("TRL-301")
+    at.board = .Some(id(9))
+    at.board_name = "Trailhead"
+    if taken {
+        at.card = .Some(id(77))
+        at.card_title = CHART.clone()
+        at.card_board = "Trailhead"
+    }
+    at
+}
+
+fn SheetRig.types(mut r: SheetRig, words: str) { r.input(.Commit { text: words.clone() }) }
+/// The typing has rested.
+fn SheetRig.rests(mut r: SheetRig) {
+    let turn = if r.a.s.open is .Some(o) && o.kind is .Ticket(l) { l.turn } else { 0u64 }
+    let cmds = ui.Cmds.new<SheetIn>()
+    r.a.s.on(.Ticket { what: .Rested { turn } }, mut cmds)
+    r.follows(move cmds)
+}
+fn SheetRig.issues(mut r: SheetRig, words: str, all: Result<Vec<data.Issue>, str>) { r.a.s.issues_came(words, all); r.settle() }
+fn SheetRig.issue(mut r: SheetRig, name: str, found: Result<data.IssueAt, str>) {
+    let cmds = ui.Cmds.new<SheetIn>()
+    r.a.s.issue_came(name, found, mut cmds)
+    r.follows(move cmds)
+}
+
+test "a ticket is looked up and linked with Return, and is confirmed first" {
+    let r = sheet(.Ticket) { mut _m => }
+    assert !r.a.s.has_draft() && r.outs() == "" && r.a.s.shown() == .Some((SheetFor.Ticket, id(2)))
+    r.types("trl-301")
+    r.has(["Press Return to look up TRL-301.", "Find TRL-301"])
+    // A name is no title to search for.
+    r.rests()
+    assert r.outs() == "" && r.a.s.has_draft()
+    r.key(.Enter)
+    r.key(.Enter)
+    assert r.outs() == "look up TRL-301"
+    r.issue("TRL-7", .Ok(ticket_at("TRL-7")))
+    r.has(["Looking up TRL-301"])
+    r.issue("TRL-301", .Ok(ticket_at("TRL-301")))
+    r.has([CHART.clone(), "Todo", "Link TRL-301", "only the ticket's ID and link are added", "Nothing is sent to Linear or synced"])
+    assert r.outs() == ""
+    r.key(.Enter)
+    r.key(.Enter)
+    assert r.outs() == "link TRL-301" && !r.went(1, .Done) && r.outs() == "closed"
+}
+
+test "a ticket is found by words of its title once the typing rests, and the card can keep its own title" {
+    let r = sheet(.Ticket) { mut _m => }
+    r.types("t")
+    r.rests()
+    assert r.outs() == ""
+    r.types("rail")
+    r.has(["Searching"])
+    r.rests()
+    assert r.outs() == "search trail"
+    // An answer for other words counts for nothing.
+    r.issues("trails", .Ok([a_ticket("TRL-9", "Another thing")]))
+    r.has(["Searching"])
+    r.issues("trail", .Ok([a_ticket("TRL-301", CHART), a_ticket("TRL-302", "Name the trails")]))
+    r.key(.Down)
+    r.key(.Enter)
+    assert r.outs() == "look up TRL-302"
+    r.issue("TRL-302", .Ok(ticket_at("TRL-302")))
+    r.press("Use ticket title")
+    r.press("Link TRL-302")
+    assert r.outs() == "link TRL-302, own title"
+    r = sheet(.Ticket) { mut _m => }
+    r.types("trail")
+    r.rests()
+    r.issues("trail", .Err("Linear didn't answer."))
+    r.has(["Couldn't search Linear", "Linear didn't answer."])
+    let _ = r.outs()
+    r.press("Try Again")
+    assert r.outs() == "search trail"
+    r.issues("trail", .Ok([]))
+    r.has(["No matching issues."])
+}
+
+test "the card can move to the board that syncs the ticket, and need not" {
+    let r = sheet(.Ticket) { mut _m => }
+    r.types("TRL-301")
+    r.key(.Enter)
+    r.issue("TRL-301", .Ok(synced(false)))
+    r.has(["Move to Trailhead and sync with Linear", "Move and Link TRL-301", "syncs from then on"])
+    r.press("Move to Trailhead and sync with Linear")
+    r.has(["Nothing is sent to Linear or synced"])
+    let _ = r.outs()
+    r.press("Link TRL-301")
+    assert r.outs() == "link TRL-301"
+    assert r.went(1, .Refused(data.Refused { why: "The disk is full." })) && r.outs() == "say The disk is full."
+    r.has(["The disk is full."])
+    r.press("Move to Trailhead and sync with Linear")
+    r.press("Move and Link TRL-301")
+    assert r.outs() == "link TRL-301, moves" && !r.went(2, .Done) && r.outs() == "to board Trailhead; closed"
+}
+
+test "a ticket that syncs on another card is only a reference" {
+    let r = sheet(.Ticket) { mut _m => }
+    r.types("TRL-301")
+    r.key(.Enter)
+    r.issue("TRL-301", .Ok(synced(true)))
+    r.has(["TRL-301 already syncs on “Trailhead” (card “$CHART”), so this card can only keep it for reference."])
+    let _ = r.outs()
+    r.press("Link TRL-301")
+    assert r.outs() == "link TRL-301"
+}
+
+test "a ticket that can't be had says why, and another can be tried" {
+    let r = sheet(.Ticket) { mut _m => }
+    r.types("TRL-999")
+    r.key(.Enter)
+    r.issue("TRL-999", .Err("Linear has no issue TRL-999."))
+    assert r.outs() == "look up TRL-999; say Linear has no issue TRL-999."
+    r.has(["Linear has no issue TRL-999."])
+    for _ in 0..3 { r.key(.Backspace) }
+    r.types("302")
+    r.key(.Enter)
+    assert !hands.says(r.w).contains("has no issue")
+    r.issue("TRL-302", .Ok(ticket_at("TRL-302")))
+    let _ = r.outs()
+    r.press("Choose another ticket")
+    r.has(["Press Return to look up TRL-302."])
+    r.key(.Enter)
+    assert r.outs() == "look up TRL-302"
+}
+
+test "everything in the ticket's sheet is reached with Tab and has a name" {
+    for confirms in [false, true] {
+        let r = sheet(.Ticket) { mut _m => }
+        r.types("TRL-301")
+        if confirms {
+            r.key(.Enter)
+            r.issue("TRL-301", .Ok(synced(false)))
+        }
+        let said: Vec<str> = []
+        for _ in 0..10 {
+            r.key(.Tab)
+            said.push(r.w.a11y.speak(r.w.focused()))
+        }
+        let seen = std.text.join(said, " | ")
+        let names: Vec<str> = if confirms { ["Use ticket title", "Move to Trailhead and sync with Linear", "Choose another ticket", "Cancel", "Move and Link TRL-301"].to_vec() } else { ["Linear ticket", "Clear", "Cancel", "Find TRL-301"].to_vec() }
+        for name in names { std.test.assert_eq("$name in $seen", seen.contains(name), true) }
+        assert !said.any({ words => words.trim() == "" || words.starts_with(",") })
+    }
+}
+
+test "a Linear board's card is offered only tickets that its board syncs" {
+    let r = sheet(.Ticket) { mut m => m.board.board.linear = .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId { text: "pond" }), team_id: base.TextId { text: "t" }, team_key: "TRL", team_name: "Trails" })) }
+    r.types("trail")
+    r.rests()
+    let all: Vec<data.Issue> = []
+    for (name, team, project) in [("TRL-1", "t", "pond"), ("TRL-2", "t", "hill"), ("TRL-3", "t", ""), ("SEA-4", "sea", "pond")] {
+        let one = a_ticket(name, "Trail $name")
+        one.team = base.TextId { text: team.clone() }
+        one.project = if project == "" { .None } else { .Some(base.TextId { text: project.clone() }) }
+        all.push(one)
+    }
+    r.issues("trail", .Ok(all))
+    r.has(["Trail TRL-1"])
+    for name in ["TRL-2", "TRL-3", "SEA-4"] { assert !hands.says(r.w).contains(hands.spoken(name)) }
+}

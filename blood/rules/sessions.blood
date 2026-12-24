@@ -1,0 +1,80 @@
+/// What is there already for a new session: those its prompt seems to be about, so that the user can go on with one.
+namespace rules
+
+/// A title is close from here on: all of its words are there, not only its letters.
+const CLOSE: i64 = 500
+/// Fewer words say too little to compare titles.
+const FEWEST_WORDS: u64 = 3
+const MOST_SIMILAR: u64 = 3
+
+/// A link to a pull request brings the cards whose agent has it, also those that are filed away. Else it is the cards of the issues the
+/// prompt names, in its order, then the closest titles, and only of agents that aren't filed away or missing.
+priv fn sessions_page(boards: data.Workspace, prompt: str, seen: data.Seen) -> data.SessionsPage {
+    let text: str = prompt.trim()
+    if text.is_empty() { return data.SessionsPage {} }
+    let names: Vec<str> = data.issues_in(text)
+    let out: data.SessionsPage = data.SessionsPage { ticket: free_issue(boards, names) }
+    if data.is_pull(text) {
+        out.like = [data.Like { card: row.clone(), why: .PullRequest } for row in search_page(boards, text, seen).cards]
+        return out
+    }
+    let known: Map<str, data.Pull> = known_pulls(seen)
+    out.like = [data.Like { card: card_row(boards, boards.boards[one.board].value, one.card, family_of(boards, boards.boards[one.board].value, data.cards_on(boards, boards.boards[one.board].value.id)), known), why: one.why } for one in alike(boards, text, names)]
+    out
+}
+
+/// A card by its place, before it has a row: only those that are said get one, however many agents there are.
+@derive(Copy) struct Alike { board: u64, card: u64, why: data.LikeWhy = .Similar, points: i64 = 0, place: u8 = 0, latest: i64 = 0 }
+
+/// Of cards that fit as well, those that want the user are first, as in a search for nothing.
+priv fn alike(boards: data.Workspace, text: str, names: Vec<str>) -> Vec<Alike> {
+    let (cards, live, out): (Map<str, Vec<u64>>, Vec<Alike>, Vec<Alike>) = (cards_by_board(boards), [], [])
+    for b in 0..boards.boards.len() {
+        for i in cards.lookup(boards.boards[b].value.id.text()) ?? [] {
+            if boards.cards[i].value.agent is .Some(agent) && !(agent.value.settled ?? false) && agent.value.status != .Missing { live.push(Alike { board: b, card: i }) }
+        }
+    }
+    for name in names { out.append_move(in_turn(boards, [Alike { why: .Ticket, ..one } for one in live if data.issue_of(boards.cards[one.card].value) is .Some(link) && std.text.upper(link.value.identifier) == name])) }
+    let wanted: str = base.bare(text)
+    if words_in(wanted) < FEWEST_WORDS { return out }
+    let close: Vec<Alike> = []
+    for one in live {
+        if out.any({ other => other.card == one.card }) { continue }
+        let title: str = base.bare(boards.cards[one.card].value.title)
+        // The title is in the prompt, or the prompt in the title.
+        let points: i64 = max(score(wanted, title) ?? 0, if words_in(title) < FEWEST_WORDS { 0 } else { score(title, wanted) ?? 0 })
+        if points >= CLOSE { close.push(Alike { points, ..one }) }
+    }
+    close = in_turn(boards, close)
+    close.truncate(MOST_SIMILAR)
+    out.append_move(close)
+    out
+}
+
+priv fn in_turn(boards: data.Workspace, found: Vec<Alike>) -> Vec<Alike> {
+    let out: Vec<Alike> = []
+    for one in found {
+        let card: view data.Card = boards.cards[one.card].value
+        let .Some(agent) = card.agent else { continue }
+        let (place, latest): (u8, i64) = standing(turn_of(boards, boards.boards[one.board].value, card).needs, agent.value)
+        out.push(Alike { place, latest, ..one })
+    }
+    out.sort_by { a, b => if a.points != b.points { b.points.cmp(a.points) } else if a.place != b.place { a.place.cmp(b.place) } else { b.latest.cmp(a.latest) } }
+    out
+}
+
+priv fn words_in(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.split_whitespace() { n += 1 }
+    n
+}
+
+/// The first that no card has, whatever becomes of that card.
+priv fn free_issue(boards: data.Workspace, names: Vec<str>) -> Option<str> {
+    if names.is_empty() { return .None }
+    let taken: std.Set<str> = std.Set.new()
+    for card in boards.cards {
+        for link in [card.value.linear.clone(), card.value.imported_from.clone()] { if link is .Some(one) { let _ = taken.insert(std.text.upper(one.value.identifier)) } }
+    }
+    names.find({ name => !taken.contains(name) })
+}

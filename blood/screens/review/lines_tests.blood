@@ -1,0 +1,284 @@
+/// Comments on lines and the review they go out with, without a window or GitHub.
+namespace screens.review
+
+/// The first file with another line taken out: what is the third line here still reads the same.
+priv const CHANGED: str = "@@ -1,3 +1,4 @@ fn water\n let a = 1\n-let b = 9\n+let b = 3\n+let c = 4\n let d = 5"
+/// The page as it is at its commit. The user didn't open it.
+fn at_head() -> data.PullPage { let page = with_files(); page.pull.head = .Some(HEAD); page }
+priv fn key(mut d: Desk, key: ui.KeyIn, shift: bool = false, cmd: bool = false) { d.input(.Key { key, mods: ui.Mods { shift, cmd } }) }
+/// The keyboard is on the header of the first file, and goes down so many lines, the last ones with Shift.
+priv fn down(mut d: Desk, plain: u64, more: u64 = 0) {
+    d.input(.Focus { id: d.a.s.head_id(0) })
+    for _ in 0..plain { key(mut d, .Down) }
+    for _ in 0..more { key(mut d, .Down, true) }
+}
+priv fn at(d: Desk) -> str { if d.a.s.files.cursor is .Some(c) { "${c.file}:${c.from}-${c.at}" } else { "none" } }
+priv fn on(side: data.DiffSide, line: u32, text: str, start: Option<u32> = .None) -> data.PullComment { data.PullComment { by: "", path: .Some("src/ui/water.rs"), side, line: .Some(line), start_line: start, text: text.clone() } }
+priv fn review(verdict: data.PullVerdict, text: str, comments: Vec<data.PullComment>) -> data.PullAct { .Review { head: HEAD, verdict, text: text.clone(), comments: comments.clone() } }
+
+/// A press on a line of a file's diff. With Shift it is as the list tells it, for a scene's press knows no keys.
+priv fn press(mut d: Desk, file: u64, line: u64, more: bool = false) {
+    let q = hands.rect(d.w, d.a.s.diffs_id().child("rows").child("strip").child(d.a.s.line_key(file, line)))
+    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
+    if more { return tell(mut d, .Diffs { what: .PressRow { y: y - hands.rect(d.w, d.a.s.diffs_id()).y, more, names: false } }) }
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { d.input(ev) }
+}
+
+test "the arrows go along the lines that can be written about, and Shift takes more of one part" {
+    let d = on_files(at_head())
+    // Under the header first: 0 is the part's heading.
+    down(mut d, 1)
+    std.test.assert_eq("first", at(d), "0:1-1")
+    assert d.w.focused() == d.a.s.line_id(0, 1) && d.says("line 1: let a = 1, button, Return comments on it")
+    for (press, shift, want) in [(ui.KeyIn.Down, false, "0:2-2"), (.Down, true, "0:2-3"), (.Down, true, "0:2-4"), (.Up, true, "0:2-3"), (.Up, false, "0:2-2"), (.End, false, "0:5-5"), (.Down, false, "0:5-5"), (.Home, false, "0:1-1"), (.Up, false, "none")] {
+        key(mut d, press, shift)
+        std.test.assert_eq("$shift $want", at(d), want)
+    }
+    assert d.w.focused() == d.a.s.head_id(0)
+    down(mut d, 2)
+    key(mut d, .Escape)
+    assert at(d) == "none" && d.w.focused() == d.a.s.head_id(0)
+    // A press picks a line, Shift goes on to another one, and what isn't a line does nothing.
+    press(mut d, 0, 3)
+    assert at(d) == "0:3-3" && d.w.focused() == d.a.s.line_id(0, 3)
+    press(mut d, 0, 5, true)
+    assert at(d) == "0:3-5"
+    press(mut d, 0, 0)
+    assert at(d) == "0:3-5" && asked(mut d).is_empty()
+    // Nothing goes over two parts.
+    let page = at_head()
+    page.files[0].patch = .Some("@@ -1 +1 @@\n a\n@@ -9 +9 @@\n b")
+    let parts = on_files(page)
+    down(mut parts, 1, 1)
+    assert at(parts) == "0:1-1"
+    key(mut parts, .Down)
+    assert at(parts) == "0:3-3"
+}
+
+/// Down so many lines, and then the page is read again and is another one.
+priv fn again(plain: u64, more: u64, change: |mut data.PullPage|) -> Desk needs { std.test.Asserts } {
+    let (d, page) = (on_files(at_head()), at_head())
+    down(mut d, plain, more)
+    change(mut page)
+    d.a.s.take(.Pull(page))
+    d.settle()
+    d
+}
+
+test "the keyboard stays on a line while the page is read again, as long as it reads the same" {
+    // What else is on the page, a file before it, or a line before it that has gone: the line is the same one, and the keyboard goes on from it.
+    let d = again(2, 1, { mut p => p.checks = [] })
+    assert at(d) == "0:2-3" && d.w.focused() == d.a.s.line_id(0, 3)
+    key(mut d, .Down)
+    assert at(d) == "0:4-4" && d.w.focused() == d.a.s.line_id(0, 4)
+    let after = again(2, 1, { mut p => p.files = [a_file("a.rs", .Some("@@ -1 +1 @@\n a")), p.files[0].clone()] })
+    assert at(after) == "1:2-3" && after.w.focused() == after.a.s.line_id(1, 3)
+    // One of the lines picked with it reads otherwise: the keyboard stays, and they are picked no more.
+    let one = again(2, 1, { mut p => p.files[0].patch = .Some(CHANGED) })
+    assert at(one) == "0:3-3" && one.w.focused() == one.a.s.line_id(0, 3)
+    // The line itself does, or its file is gone.
+    assert at(again(2, 0, { mut p => p.files[0].patch = .Some(CHANGED) })) == "none"
+    assert at(again(2, 0, { mut p => { let _ = p.files.try_remove(0) } })) == "none"
+    // Scrolled out of sight it is still there for the keys.
+    let long = at_head()
+    long.files[0].patch = .Some("@@ -1,300 +1,300 @@\n${std.text.join([" let n = $n" for n in 0u64..300], "\n")}")
+    let far = on_files(long)
+    down(mut far, 1)
+    far.a.s.files.list.to(3000.0)
+    far.settle()
+    assert far.a.s.files.list.first() > 50 && far.w.focused() == far.a.s.line_id(0, 1)
+    key(mut far, .Down)
+    assert at(far) == "0:2-2" && far.a.s.files.list.first() < 50
+    // End goes over lines that turn out to be higher than they were taken for, and ends where the last one can be seen, with the keyboard on it.
+    long.files[0].patch = .Some("@@ -1,300 +1,300 @@\n${std.text.join([" $n ${"the tide is high ".repeat(40)}" for n in 0u64..300], "\n")}")
+    let tall = on_files(long)
+    down(mut tall, 1)
+    for (press, want) in [(ui.KeyIn.End, 300u64), (.Home, 1), (.End, 300)] {
+        key(mut tall, press)
+        tall.settle()
+        let (line, around) = (hands.rect(tall.w, tall.a.s.line_id(0, want)), hands.rect(tall.w, tall.a.s.diffs_id()))
+        assert at(tall) == "0:$want-$want" && tall.w.focused() == tall.a.s.line_id(0, want)
+        assert line.h > 30.0 && line.y >= around.y - 1.0 && line.y + line.h <= around.y + around.h + 1.0
+    }
+}
+
+test "a comment on lines goes out once with its side, its lines and the commit that was read" {
+    // Added lines, an old one alone, and lines from a removed one on to an added one: those are on the side where the keyboard is.
+    for (plain, more, want) in [(3u64, 0u64, on(.Right, 2, "Why?")), (3, 1, on(.Right, 3, "Why?", .Some(2))), (2, 0, on(.Left, 2, "Why?")), (2, 1, on(.Right, 2, "Why?"))] {
+        let d = on_files(at_head())
+        down(mut d, plain, more)
+        key(mut d, .Enter)
+        assert d.a.s.files.spots.contains(.Write) && d.says(if want.start_line is .Some(_) { "Comment on lines 2–3" } else { "Comment on line 2" })
+        types(mut d, .Line, .Submit)
+        write(mut d, .Line, " Why? ")
+        types(mut d, .Line, .Submit)
+        types(mut d, .Line, .Submit)
+        d.press("Comment Now")
+        // Not kept for the review as well: then it would be there twice.
+        tell(mut d, .Later)
+        assert d.a.s.acts.pending.is_empty() && asked(mut d) == [(1, review(.Comment, "", [want.clone()]))]
+        assert ends(mut d, 1, no(true)) && d.says("Look on GitHub before you try again.") && d.a.s.acts.boxes[2].text == " Why? " && d.a.s.files.spots.contains(.Write)
+        d.press("Comment Now")
+        assert asked(mut d).len() == 1 && ends(mut d, 2, .Done) && d.says("Comment posted.") && !d.a.s.files.spots.contains(.Write) && !d.a.s.has_draft()
+    }
+}
+
+test "words that were begun go along to other lines, and none go out about lines that have changed" {
+    let d = on_files(at_head())
+    down(mut d, 1)
+    key(mut d, .Enter)
+    write(mut d, .Line, "Why?")
+    d.press("Cancel")
+    assert !d.a.s.files.spots.contains(.Write) && d.a.s.has_draft() && d.w.focused() == d.a.s.line_id(0, 1)
+    key(mut d, .Down)
+    key(mut d, .Enter)
+    assert d.a.s.acts.boxes[2].text == "Why?" && d.says("Comment on line 2")
+    // The same lines at another commit are still those lines.
+    let page = at_head()
+    page.pull.head = .Some("b".repeat(40))
+    d.a.s.take(.Pull(page.clone()))
+    d.settle()
+    let there = d.a.s.acts.lines.clone()
+    assert there is .Some(on) && d.a.s.still_there(on)
+    page.files[0].patch = .Some("@@ -1,2 +1 @@\n let a = 1\n-let z = 9")
+    d.a.s.take(.Pull(page.clone()))
+    d.settle()
+    for by_key in [false, true] { if by_key { types(mut d, .Line, .Submit) } else { d.press("Comment Now") } }
+    tell(mut d, .Later)
+    assert asked(mut d).is_empty() && d.a.s.acts.pending.is_empty() && d.says("These lines have changed since you picked them.") && d.a.s.has_draft()
+    // Its file is gone: the box with it, but not the words.
+    page.files.clear()
+    d.a.s.take(.Pull(move page))
+    d.settle()
+    assert d.a.s.acts.lines.is_none() && d.a.s.has_draft()
+}
+
+test "comments wait under their lines and go out as one review, which stays until GitHub has it" {
+    let d = on_files(at_head())
+    for (plain, text) in [(1u64, "One"), (3, "Two")] {
+        down(mut d, plain)
+        key(mut d, .Enter)
+        write(mut d, .Line, text)
+        d.press("Add to Review")
+    }
+    std.test.assert_eq("under their lines", spots(d)[..22].clone(), "H0 t1 0 1 p0 2 3 p1 4 ")
+    assert asked(mut d).is_empty() && d.says("Pending comment on line 1 of src/ui/water.rs") && d.a.s.has_draft()
+    d.press("Submit Review (2)")
+    write(mut d, .Summary, "Good ")
+    let both: Vec<data.PullComment> = [on(.Right, 1, "One"), on(.Right, 2, "Two")]
+    d.press("Submit Review")
+    types(mut d, .Summary, .Submit)
+    assert asked(mut d) == [(1, review(.Comment, "Good", both.clone()))]
+    // On its way nothing is taken out of it. Refused, all of it stays.
+    tell(mut d, .Unpend { at: 0 })
+    assert ends(mut d, 1, no(false)) && d.says("GitHub didn't take it.") && d.a.s.acts.pending.len() == 2 && d.a.s.acts.boxes[3].text == "Good "
+    d.press("Submit Review")
+    assert asked(mut d).len() == 1
+    // Written meanwhile: it waits for the next one.
+    down(mut d, 4)
+    key(mut d, .Enter)
+    write(mut d, .Line, "Three")
+    tell(mut d, .Later)
+    assert ends(mut d, 2, .Done) && d.a.s.acts.pending.len() == 1 && d.a.s.acts.pending[0].text == "Three" && d.a.s.acts.is_open
+    d.a.s.take(.Pull(at_head()))
+    d.settle()
+    d.press("Remove pending comment 1")
+    assert d.a.s.acts.pending.is_empty() && !d.a.s.has_draft() && spots(d).starts_with("H0 t1 0 1 2 3 4 t0")
+}
+
+test "an approval needs no words, anything else does, and nobody approves their own" {
+    let d = desk()
+    d.a.s.take(.Pull(at_head()))
+    d.settle()
+    d.press("Review")
+    types(mut d, .Summary, .Submit)
+    tell(mut d, .Verdict { ix: 2, focus: .None })
+    types(mut d, .Summary, .Submit)
+    assert asked(mut d).is_empty()
+    // ⌘Return from the choices too, and the form is gone once it is done.
+    d.input(.Focus { id: hands.find(d.w, "Request Changes") })
+    key(mut d, .Left)
+    key(mut d, .Enter, false, true)
+    assert asked(mut d) == [(1, review(.Approve, "", []))] && ends(mut d, 1, .Done) && d.says("Approved.") && !d.a.s.acts.is_open
+    // There are new commits while the form is open: nothing goes out before the user knows.
+    d.press("Review")
+    tell(mut d, .Verdict { ix: 1, focus: .None })
+    let page = at_head()
+    page.pull.head = .Some("b".repeat(40))
+    d.a.s.take(.Pull(page))
+    d.settle()
+    d.press("Submit Review")
+    assert asked(mut d).is_empty() && d.says("There are other commits since you opened this.")
+    d.press("Submit Review")
+    assert asked(mut d) == [(2, .Review { head: "b".repeat(40), verdict: .Approve, text: "", comments: [] })]
+    let own = at_head()
+    own.pull.mine = true
+    let e = desk()
+    e.a.s.take(.Pull(own))
+    e.settle()
+    e.press("Review")
+    tell(mut e, .Verdict { ix: 1, focus: .None })
+    assert !e.says("Approve") && e.a.s.acts.verdict is .Comment
+    // Chosen before the page said whose it is.
+    e.a.s.acts.verdict = .Approve
+    types(mut e, .Summary, .Submit)
+    assert asked(mut e).is_empty()
+}
+
+test "a review doesn't go out while the lines of one of its comments are others by now" {
+    let d = on_files(at_head())
+    down(mut d, 3)
+    key(mut d, .Enter)
+    write(mut d, .Line, "Two")
+    d.press("Add to Review")
+    let page = at_head()
+    page.files[0].patch = .Some("@@ -1 +1 @@\n let a = 1")
+    d.a.s.take(.Pull(page))
+    d.settle()
+    assert spots(d).starts_with("H0") && spots(d).contains("p0") && d.says("Its lines have changed since")
+    d.press("Submit Review (1)")
+    d.press("Submit Review")
+    assert asked(mut d).is_empty() && d.says("The lines of a pending comment have changed since.") && d.a.s.has_draft()
+    d.press("Remove pending comment 1")
+    write(mut d, .Summary, "Fine")
+    d.press("Submit Review")
+    assert asked(mut d) == [(1, review(.Comment, "Fine", []))]
+}
+
+test "a comment on lines is written, kept for the review and sent with the keyboard alone" {
+    let cmd: ui.Input = .Key { key: .Enter, mods: ui.Mods { cmd: true } }
+    // Return on a button does what it says. ⌘Return sends from any of them, and what is sent isn't kept as well.
+    for sends in [false, true] {
+        let d = on_files(at_head())
+        down(mut d, 3, 1)
+        key(mut d, .Enter)
+        write(mut d, .Line, "Why?")
+        d.input(.Focus { id: hands.find(d.w, "Cancel") })
+        key(mut d, .Tab)
+        std.test.assert_eq("after Cancel", d.w.focused() == hands.find(d.w, "Add to Review"), true)
+        if sends { d.input(cmd); d.input(cmd) } else { key(mut d, .Enter) }
+        let comment: data.PullComment = on(.Right, 3, "Why?", .Some(2))
+        if sends { assert asked(mut d) == [(1, review(.Comment, "", [comment.clone()]))] && d.a.s.acts.pending.is_empty() } else {
+            assert asked(mut d).is_empty() && d.a.s.acts.pending.len() == 1 && d.a.s.acts.pending[0].comment() == comment && !d.a.s.files.spots.contains(.Write)
+            assert d.says("Pending, goes out with your review") && d.says("Submit Review (1)")
+        }
+    }
+}
+
+test "an approval in a dry run says so and keeps its words, and its choices fit a narrow page" {
+    let d = desk()
+    d.a.s.take(.Pull(at_head()))
+    d.settle()
+    d.press("Review")
+    d.press("Approve")
+    write(mut d, .Summary, "Good to go")
+    types(mut d, .Summary, .Submit)
+    assert asked(mut d) == [(1, review(.Approve, "Good to go", []))]
+    assert ends(mut d, 1, .Refused(data.Refused { why: "This is a dry run, so nothing was sent to GitHub." }))
+    assert d.says("This is a dry run, so nothing was sent to GitHub.") && !d.says("Approved.") && d.a.s.acts.boxes[3].text == "Good to go" && d.a.s.acts.is_open && d.a.s.has_draft()
+    d.a.s.width = 420.0
+    d.w.invalidate()
+    let _ = d.w.step_with(d.a, mut ui.FakeShell {}, ui.OutlineText {}, draw_paper)
+    let last = hands.rect(d.w, hands.find(d.w, "Request Changes"))
+    assert last.w > 0.0 && last.x + last.w <= hands.rect(d.w, d.a.s.at).x + 420.0
+}

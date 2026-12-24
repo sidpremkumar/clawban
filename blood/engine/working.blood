@@ -1,0 +1,234 @@
+/// `Outside` for real: workers do what the engine gives out, each on a thread of its own, until the engine's program ends. What belongs
+/// together goes in its order, and nothing else waits for it.
+///
+/// How long a call may take is for the live services to say. One without an answer keeps its worker until then.
+namespace engine
+
+/// So many things are done at once.
+const WORKERS: u64 = 12
+/// The lane of all that the app shows of the boards, so that nothing is taken back before it was shown.
+const NOTICES: str = "notifications"
+
+pub enum Work { Errands(Vec<Errand>), Letter(Message), Show(data.Wish), SetUp { change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses }, Read { what: data.Read, wants: Needed } }
+/// Of one lane there is never more than one job at work. Only the threads that are settled together have more than one.
+pub struct Job { lanes: Vec<str>, work: Work }
+pub struct Todo { jobs: Vec<Job> = [], busy: Vec<str> = [] }
+
+/// `todo` and `bell` are for `InWorks`, and all three for `InJobs`.
+pub linear struct Works { pub todo: Shared<std.sync.Mutex<Todo>>, pub rings: std.sync.Channel<bool>, pub bell: std.sync.Sink<bool> }
+
+pub fn Works.open() -> Works {
+    let rings: std.sync.Channel<bool> = std.sync.Channel.unbounded<bool>()
+    Works { todo: Shared.new_mutex<Todo>(Todo {}), bell: rings.sink(), rings: move rings }
+}
+
+/// The workers end once they did what there is.
+pub fn Works.close(w: Works) { w.rings.close() }
+
+/// Once `work_off` is back.
+pub fn Works.release(move w: Works) {
+    let Works { todo, rings, bell } = move w
+    bell.release()
+    std.sync.Channel.release(move rings)
+    Shared.release_mutex<Todo>(move todo)
+}
+
+pub layer InWorks(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>): Outside {
+    fn after(errands: Vec<Errand>) { hand_out(todo, bell, lanes(errands)) }
+    fn send(messages: Vec<Message>) { hand_out(todo, bell, [Job { lanes: [data.thread_key(messages[i].to.thread_id)], work: .Letter(messages[i].clone()) } for i in 0..messages.len()]) }
+    fn show(wish: data.Wish) { hand_out(todo, bell, [Job { lanes: [NOTICES], work: .Show(wish.clone()) }]) }
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {
+        // A new sign-in doesn't wait for the one before: it ends that.
+        let lane: str = if what is .SignIn { "sign-in $change" } else { lane_of(.App(what.clone())) }
+        hand_out(todo, bell, [Job { lanes: [lane], work: .SetUp { change: change.clone(), what: what.clone(), grafana: grafana.clone(), repos: repos.clone(), uses } }])
+    }
+    fn read(what: data.Read, wants: Needed) { hand_out(todo, bell, [Job { lanes: ["${if what is .Chat { .. } { CHATS } else { READS }}${std.json.encode<data.Read>(what)}"], work: .Read { what: what.clone(), wants: wants.clone() } }]) }
+}
+
+priv fn hand_out(todo: Shared<std.sync.Mutex<Todo>>, bell: std.sync.Sink<bool>, jobs: Vec<Job>) {
+    Shared.with_mutex(todo) { mut t => for job in jobs { t.jobs.push(job.clone()) } }
+    for _ in jobs { let _ = bell.send(true) }
+}
+
+/// The errands by what they belong to, each in its order. The pushes to Linear stay together: what follows one that didn't get there
+/// isn't sent. So do the starts on a board, as the captain hears of the minion that starts along with it, and all that is settled, as [[carry_out]] says.
+fn lanes(errands: Vec<Errand>) -> Vec<Job> {
+    let out: Vec<Job> = []
+    for errand in errands {
+        // Reading for one command holds nothing else up.
+        let lane: str = if errand.looks.is_empty() { lane_of(errand.command) } else { "look ${errand.change}" }
+        if out.find_index({ job => job.lanes.contains(lane) || (is_settle(errand.command) && job.work is .Errands(all) && is_settle(all[0].command)) }) is .Some(i) && out[i].work is .Errands(others) {
+            let all: Vec<Errand> = others.clone()
+            all.push(errand.clone())
+            out[i].work = .Errands(all)
+            if !out[i].lanes.contains(lane) { out[i].lanes.push(lane) }
+        } else { out.push(Job { lanes: [lane], work: .Errands([errand.clone()]) }) }
+    }
+    out
+}
+
+/// All by name, so that a new one doesn't end up behind something that takes long unseen. What is only for the boards never comes here.
+priv fn lane_of(command: data.Command) -> str {
+    match command {
+        .Agent(what) => match what {
+            .Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .Show { thread } | .LookAgain { thread } | .SetModel { thread, .. } | .Rename { thread, .. } | .Import { thread, .. } => data.thread_key(thread)
+            .Start { card, .. } | .Settle { card, .. } | .Detach { card } | .ResetLoop { card } => card.text()
+            .QuickTask { board, .. } => board.text()
+        }
+        .Crew(what) => match what {
+            .NotifyUser { .. } | .FromBefore(_) => NOTICES
+            .Start { board, .. } | .Replace { board, .. } | .Review { board, .. } | .Reviewing { board, .. } | .Settle { board, .. } | .Seat { board, .. } | .Tell { board, .. } | .SendAgain { board } | .SendInbox { board } | .AskForCanvas { board } | .Post { board, .. } => board.text()
+        }
+        .Pull(what) => match what {
+            // It can take minutes, and nothing else that the user does there waits for it.
+            .Act { pull, act: .Run { action } } => "own $action ${data.pull_key(pull)}"
+            .Act { pull, .. } | .Watch { pull, .. } | .Unwatch { pull, .. } => data.pull_key(pull)
+        }
+        .Card(_) => "linear"
+        // One at a time, on whichever board.
+        .Board(what) => if what is .Sweep { .. } { "sweep" } else { "projects" }
+        .Canvas(_) => "canvas"
+        .App(what) => match what {
+            .SignIn => "sign-in"
+            // They wait for no sign-in: the one ends it.
+            .EndSignIn => "end sign-in"
+            .Recheck { .. } => "recheck"
+            .T3 { .. } => "t3"
+            .FindSetting { .. } => "find"
+            .FetchIcon { .. } => "icon"
+            .SetSecret { name, .. } => "secret $name"
+            .ConnectT3 => "secret ${data.T3_TOKEN}"
+            .ConfirmGrafana { .. } => "secret ${data.GRAFANA_TOKEN}"
+            .Set { .. } | .SaveAgain | .AddRepo { .. } => "settings"
+            .RexHook { cli, .. } => "hook ${std.json.encode<data.RexCli>(cli)}"
+            .Tools { cli, .. } => "tools ${std.json.encode<data.RexCli>(cli)}"
+            .Clove { folder, .. } => "clove $folder"
+            .Dictate { .. } => "dictation"
+            .Look { .. } | .Open { .. } | .Reread { .. } => "window"
+        }
+        .Mission(_) | .Inbox(_) | .Noticed(_) => "boards"
+    }
+}
+
+/// The first that nothing before it holds up.
+fn Todo.begin(mut t: Todo) -> Option<Job> {
+    let is_full: bool = t.busy.filter({ lane => lane.starts_with(READS) }).len() >= MOST_READS
+    let held: Vec<str> = t.busy.clone()
+    for i in 0..t.jobs.len() {
+        let is_free: bool = !t.jobs[i].lanes.any({ lane => held.contains(lane) })
+        for lane in t.jobs[i].lanes { held.push(lane.clone()) }
+        if !is_free || (is_full && t.jobs[i].lanes.any({ lane => lane.starts_with(READS) })) { continue }
+        let job: Job = t.jobs.try_remove(i)?
+        for lane in job.lanes { t.busy.push(lane.clone()) }
+        return .Some(job)
+    }
+    .None
+}
+
+/// For the workers: what there is to do.
+pub shareable service Jobs {
+    /// Waits for it. `.None` once the works are closed and all is done.
+    fn next() -> Option<Job>;
+    fn over(job: Job);
+}
+
+pub layer InJobs(todo: Shared<std.sync.Mutex<Todo>>, rings: std.sync.Channel<bool>, bell: std.sync.Sink<bool>): Jobs {
+    fn next() -> Option<Job> {
+        loop {
+            let is_closed: bool = (try rings.recv()).is_err()
+            let job: Option<Job> = Shared.with_mutex(todo) { mut t => t.begin() }
+            if is_closed || job.is_some() { return job }
+        }
+    }
+    /// Another worker may do what waited for this one.
+    fn over(job: Job) {
+        Shared.with_mutex(todo) { mut t => t.busy.retain({ lane => !job.lanes.contains(lane) }) }
+        // For each of them somebody may wait.
+        for _ in job.lanes { let _ = bell.send(true) }
+    }
+}
+
+/// Does all of it until `Works.close`, on threads of its own.
+pub fn work_off(homes: Homes, count: u64 = WORKERS) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp, Jobs, std.tasks.Tasks } {
+    if count == 1 { return work(homes) }
+    scope {
+        let one = fork { work(homes) }
+        work_off(homes, count - 1)
+        std.tasks.Task.join_ok(move one)
+    }
+}
+
+priv fn work(homes: Homes) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp, Jobs } {
+    loop {
+        let .Some(job) = Jobs.next() else { return }
+        do_job(job.work, homes)
+        Jobs.over(job)
+    }
+}
+
+priv fn do_job(work: Work, homes: Homes) needs { Reach, outside.Grafana, outside.Others, Looks, Posts, SettingUp } {
+    match work {
+        // An engine that is gone needs no word of it.
+        .Errands(errands) => {
+            let failed: Vec<(u64, outside.Failed)> = carry_out(errands) catch { data.Gone { .. } => [] }
+            for (i, why) in failed {
+                // Of a dry run one line says it all.
+                if why.fault == .DryRun { Posts.held_back() } else if is_for_health(errands[i].command) { Posts.failed(safely(why)) }
+            }
+        }
+        .Letter(m) => Posts.went(m.id, sent_to(m))
+        .Show(wish) => show(wish)
+        .SetUp { change, what, grafana, repos, uses } => SettingUp.set_up(change, what, grafana, repos, uses)
+        .Read { what, wants } => Lates.read(what, wants, match (try read_far(what, wants, homes)) { .Ok(page) => .Ok(page), .Err(why) => .Err(refusal(why)) })
+    }
+}
+
+/// A start says itself why it failed and what is left of it, of a picture only whoever asked hears, and of an issue that didn't follow its card
+/// the log has a line.
+fn is_for_health(command: data.Command) -> bool { !(command is .Crew(.Start { .. } | .Replace { .. }) || command is .Agent(.Start { .. }) || command is .Canvas(.Draw { .. }) || command is .Card(.MoveIssue { .. })) }
+
+/// Neither app can say whether it has a message already, so the agent is told that it may.
+fn sent_to(m: Message) -> Sent needs { outside.Agents, Passes } {
+    let text: str = if m.may_be_there { "$MAY_BE_THERE\n\n${m.text}" } else { m.text.clone() }
+    match (try outside.Agents.act(m.to.thread_id, .Send { text, deliver: .AfterTurn }, false)) {
+        .Ok(_) => .Arrived
+        .Err(why) => match why.fault {
+            .DryRun => .DryRun
+            .TurnGoesOn => .Arrived
+            .Busy { .. } | .NotReady | .Unreachable => .NotNow
+            .Refused | .NotFound | .TimedOut | .Unreadable => .Failed { why: Passes.clean(why.why) }
+        }
+    }
+}
+
+/// The engine, for whoever does something outside.
+pub shareable service Posts {
+    /// How a message went.
+    fn went(id: str, how: Sent);
+    /// What else couldn't be done.
+    fn failed(why: str);
+    /// Something wasn't done because this is a dry run.
+    fn held_back();
+    /// The older app can't come back by itself any more.
+    fn settled();
+    /// Does the command as Clawban, and gives what is to be done outside for it. What follows from it goes the usual way.
+    fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed };
+}
+
+pub layer InPosts(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Posts {
+    fn went(id: str, how: Sent) { let _ = (try asked_of(desk, bell, .Went { id: id.clone(), how: how.clone() })).is_ok() }
+    fn failed(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
+    fn held_back() { let _ = (try wished(desk, bell, .HeldBack)).is_ok() }
+    fn settled() { let _ = (try wished(desk, bell, .Settled)).is_ok() }
+    fn begin(command: data.Command) -> Vec<Errand> fails { data.Refused, outside.Failed } {
+        match asked_of(desk, bell, .Carry(command.clone())) catch { _ => fail gone_now() } { .Carries(errands) => errands, .Reply(.Refused(why)) => fail why, _ => fail gone_now() }
+    }
+}
+
+/// For `monitor.Carries`: comes back once it is done, here on the caller's thread. Not for an `Agent.Send`, which may have to wait for its
+/// thread.
+pub fn carry(command: data.Command) needs { Reach, Posts } fails { data.Refused, outside.Failed } {
+    let errands: Vec<Errand> = Posts.begin(command)?
+    if errands.is_empty() && is_outside(command) { fail failed(.Refused, "The rules made something else of it, so it wasn't done.") }
+    for (_, why) in (carry_out(errands) catch { data.Gone { .. } => fail gone_now() }) { fail why.clone() }
+}

@@ -1,0 +1,178 @@
+/// What brings the user's work back: `work.json` with what isn't sent yet, `running` while the app is open, `faults.json`
+/// with when it stopped, and a report for each fault. No trouble with one of them stops the app.
+namespace recover
+
+/// What comes back after a fault.
+@derive(std.Json, Eq, Show)
+pub struct Work {
+    /// The open screen, as the app names it. Empty is the board.
+    pub screen: str = ""
+    pub draft: str = ""
+    /// What is written in the chats, in the app's own words.
+    pub chats: str = ""
+    /// Titles of cards that weren't made, in the app's own words, too.
+    pub cards: str = ""
+    /// The same for the inbox, and for the Bridge.
+    pub inbox: str = ""
+    pub bridge: str = ""
+    /// The same for new sessions and a new board.
+    pub making: str = ""
+    /// What was typed on a card's page and no card has yet, in the app's own words, too.
+    pub card: str = ""
+    /// The same for Quick add.
+    pub quick: str = ""
+    /// Answers and notes for missions that no mate has yet, in the app's own words, too.
+    pub missions: str = ""
+    /// What was written about a pull request, the same way.
+    pub pulls: str = ""
+    /// A sentence about what the engine wasn't heard to have done when the app quit. The first save of the next start takes it away.
+    pub left: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Start {
+    pub work: Work = Work {}
+    /// One sentence for the user, empty after a normal end.
+    pub notice: str = ""
+}
+
+/// What the guard does once the app is gone.
+@derive(Copy, Eq, Show)
+pub enum Next { Nothing, Reopen, Ask }
+
+pub struct Keep {
+    /// `.None` when nothing is kept, or there is nowhere to.
+    priv folder: Option<files.Folder>
+    /// What is in `work.json`.
+    priv saved: Work = Work {}
+    /// `work.json` couldn't be read when the app opened, and still lies there: iCloud hadn't brought it, or it couldn't be put aside. What is in it is
+    /// for the next start, so nothing is saved until then.
+    priv is_late: bool = false
+}
+
+/// So many faults within such a time and the app doesn't open itself again. The second is for a fault that comes only a
+/// while after each start, from a timer say.
+priv const TOO_MANY: [(u64, base.Span); 2] = [(3, base.Span { ms: 60_000 }), (5, base.Span { ms: 600_000 })]
+priv const MOST_REPORTS: u64 = 10
+/// More than any draft. Nothing bigger is read, so nothing bigger is written either.
+priv const MOST_BYTES: u64 = 4_000_000
+
+/// In a folder that somebody holds, such as one inside `store.Held`'s: nothing is written once that was moved.
+pub fn Keep.on(folder: files.Folder) -> Keep { Keep { folder: .Some(folder.clone()) } }
+
+fn Keep.keeps(k: Keep) -> bool { k.folder.is_some() }
+
+/// For an app that keeps nothing.
+pub fn Keep.nowhere() -> Keep { Keep { folder: .None } }
+
+pub fn Keep.at(path: str) -> Keep needs { std.sys.Fs } { Keep { folder: try { .Some(files.Folder.open(path)?) } catch { files.Failed { .. } => .None } } }
+
+/// Whole or not at all, also after a power cut, and never over a file that iCloud hasn't brought. The drive isn't waited for: that would hold the app up at every key.
+fn Keep.put(k: Keep, name: str, text: str) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    let .Some(f) = k.folder else { return false }
+    if text.len() > MOST_BYTES { return false }
+    try { !f.is_away(name)? && { f.save(name, std.bytes.of_str(text), .Ordered)?; true } } catch { files.Failed { .. } => false }
+}
+
+/// Empty when it isn't there or can't be read. It never waits for iCloud: the app is just opening.
+fn Keep.get(k: Keep, name: str) -> str needs { std.sys.Fs, files.Notes } {
+    let .Some(f) = k.folder else { return "" }
+    let found = try { f.load_here(name, MOST_BYTES)? } catch { files.Failed { .. } => .None }
+    if found is .Some(bytes) { std.text.from_utf8_lossy(bytes) } else { "" }
+}
+
+/// False when it couldn't be taken away.
+fn Keep.drop(k: Keep, name: str) -> bool needs { std.sys.Fs } {
+    let .Some(f) = k.folder else { return true }
+    try { f.remove(name)?; true } catch { files.Failed { .. } => false }
+}
+
+/// `work.json` gets another name, as it is, so that no save writes over what can still be read in it. Never the name of one that was put aside before.
+/// False when it couldn't. [[engine.clear_unsent]] knows these names.
+fn Keep.put_aside(k: Keep, now: base.Moment) -> bool needs { std.sys.Fs, files.Notes } {
+    let .Some(f) = k.folder else { return false }
+    for name in ["work-broken.json", "work-broken-${now.ms}.json"] {
+        let (from, to) = try { if f.is_away(name)? { continue }; (f.path_of("work.json")?, f.path_of(name)?) } catch { files.Failed { .. } => return false }
+        if (try std.sys.Fs.lstat(to)) is .Err(why) && why.kind is .NotFound { return (try std.sys.Fs.rename(from, to)).is_ok() }
+    }
+    false
+}
+
+/// Saves the work if it changed. False when it couldn't.
+pub fn Keep.save(mut k: Keep, move work: Work) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if k.folder is .None || work == k.saved { return true }
+    if k.is_late || !k.put("work.json", std.json.encode(work)) { return false }
+    k.saved = move work
+    true
+}
+
+/// [[Work.left]], beside what was saved last.
+pub fn Keep.leaves(mut k: Keep, left: str) -> bool needs { std.sys.Fs, std.sys.Random, files.Notes } { k.save(Work { left: left.clone(), ..k.saved.clone() }) }
+
+/// When the app stopped by a fault, the oldest first.
+fn Keep.faults(k: Keep) -> Vec<base.Moment> needs { std.sys.Fs, files.Notes } { std.json.decode<Vec<base.Moment>>(k.get("faults.json")) ?? [] }
+
+priv fn too_many(faults: Vec<base.Moment>, now: base.Moment) -> bool {
+    for (most, within) in TOO_MANY { if (faults.count { t => t <= now && now.since(t) < within }) >= most { return true } }
+    false
+}
+
+/// The app opens. `board` is after `ask`, when the user wants the board and not the screen it stopped on.
+pub fn Keep.begin(mut k: Keep, now: base.Moment, board: bool) -> Start needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if k.folder is .Some(f) { let _ = (try f.clear_leftovers()).is_ok() }
+    let found: Result<Option<Vec<u8>>, files.Failed> = if k.folder is .Some(f) { try f.load_here("work.json", MOST_BYTES) } else { .Ok(.None) }
+    let is_away = found is .Err(why) && why.why is .Away
+    let raw: Vec<u8> = if found is .Ok(.Some(bytes)) { bytes.clone() } else { [] }
+    let words: Option<Work> = if raw.is_empty() { .Some(Work {}) } else { try std.json.decode<Work>(std.text.from_utf8_lossy(raw)) }
+    // With a byte in it that is no text it is damaged too: a save would write the mark that stands for it over the byte.
+    let is_whole = found is .Ok(_) && words is .Some(_) && (try std.text.from_utf8(raw)).is_ok()
+    k.is_late = is_away || (!is_whole && !k.put_aside(now))
+    k.saved = if is_whole { words.clone() ?? Work {} } else { Work {} }
+    let work = k.saved.clone()
+    let before = k.get("running")
+    let _ = k.put("running", now.text())
+    if !is_whole && !is_away {
+        if k.is_late { return Start { notice: "The text you hadn't sent can't be read. It stays as it is, and until it can be read what you type is lost when Clawban closes." } }
+        // The words that can be read come back, and are saved as those of a new file.
+        let back = Work { screen: "", ..words ?? Work {} }
+        let _ = k.save(back.clone())
+        let lost = if back == (Work {}) { "The text you hadn't sent can't be read." } else { "Some of the text you hadn't sent can't be read. The rest is back." }
+        return Start { work: back, notice: "$lost The file is kept as it was, in Clawban's folder under recovery, as work-broken." }
+    }
+    if is_away {
+        return Start { notice: "The text you hadn't sent is still in iCloud. Open Clawban again once it has come. Until then what you type is lost when Clawban closes." }
+    }
+    let faults = k.faults()
+    let many = !before.is_empty() && too_many(faults, now)
+    if board || many {
+        // The screen itself may be what stops it.
+        work.screen = ""
+        return Start { work, notice: "Clawban hit a bug several times in a row, so it opened on the board. Your text is still here." }
+    }
+    if before.is_empty() { return Start { work } }
+    let began = base.Moment.parse(before) ?? base.Moment { ms: 0 }
+    let fault = faults.any { t => t >= began }
+    Start { work, notice: if fault { "Clawban hit a bug and closed. Your text and screen are back." } else { "Clawban didn't close normally last time. Your text and screen are back." } }
+}
+
+/// The app closes: the user quit, or an update did.
+pub fn Keep.end(k: Keep) needs { std.sys.Fs } { let _ = k.drop("running") }
+
+/// The app is gone, and this is the last it printed. Writes the report and says what to do: nothing after a normal end or when
+/// somebody else ended it, and no more opening after too many faults in a row.
+pub fn Keep.stopped(k: Keep, printed: str, now: base.Moment) -> Next needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    let before = k.get("running")
+    if before.is_empty() { return .Nothing }
+    let .Some(fault) = read_fault(printed) else { return .Nothing }
+    let open_for = now.since(base.Moment.parse(before) ?? now)
+    let _ = k.put("crash-${now.ms}.txt", fault.text(now, std.num.max(open_for.ms, 0) / 1000))
+    let faults = k.faults()
+    faults.push(now)
+    while faults.len() > MOST_REPORTS {
+        let _ = k.drop("crash-${faults[0].ms}.txt")
+        let _ = faults.try_remove(0)
+    }
+    // A fault that can't be counted might go round for ever.
+    if !k.put("faults.json", std.json.encode(faults)) { return .Nothing }
+    if too_many(faults, now) { .Ask } else { .Reopen }
+}

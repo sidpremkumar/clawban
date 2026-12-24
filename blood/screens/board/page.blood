@@ -1,0 +1,186 @@
+/// The engine's page of a board as `board` draws it: columns and cards, the line over them, and the tools in the title bar.
+namespace screens.board
+
+/// What the window adds to the page.
+pub struct Site {
+    pub now: Now
+    /// Done and Canceled are out of sight until the user asks for them.
+    pub shows_done: bool = false
+    /// The mission whose cards are shown alone.
+    pub mission: Option<data.MissionRow> = .None
+    pub look: data.SettingsAppearance = data.SettingsAppearance {}
+    pub theme: kit.Theme
+}
+
+/// Of an agent that finished without a pull request, for who wonders what to do about it.
+priv const YOUR_TURN: str = "The agent finished without opening a pull request and nothing is running, so the next step is yours. This goes away when you reply, when a pull request opens or when the card is done. Nothing left to do? Settle the agent in the card's menu."
+priv const STAYS: str = "Auto-move off: this card stays where you put it"
+priv const REOPENED: str = "Auto-move off: this card was reopened out of Done, so it goes back to Done only by hand"
+
+priv fn is_closed(role: data.ColumnRole) -> bool { role is .Done | .Canceled }
+priv fn role_of(page: data.BoardPage, card: data.CardRow) -> data.ColumnRole {
+    for c in page.board.columns { if c.value.id == card.column { return c.value.role } }
+    .Todo
+}
+priv fn has_workspace(on: data.Board) -> bool { on.t3.is_some() || on.rex.is_some() }
+
+/// The user's own colour, Linear's, the user's for its kind, or the theme's.
+priv fn colour(c: data.Column, site: Site) -> kit.Srgb {
+    for hex in [c.custom_color_hex.clone(), screens.theme.synced_colour(c, site.look)] {
+        if hex is .Some(text) { if kit.parse_hex(text) is .Some(color) { return color } }
+    }
+    screens.theme.role_colour(c.role, site.look, site.theme)
+}
+
+pub fn columns(page: data.BoardPage, site: Site) -> Vec<board.Column> {
+    let out: Vec<board.Column> = []
+    let at: Map<str, u64> = Map.new()
+    for kept in page.board.columns {
+        let c: view data.Column = kept.value
+        if c.hidden || (is_closed(c.role) && !site.shows_done) { continue }
+        at.insert(c.id.text(), out.len())
+        out.push(board.Column {
+            id: c.id.text(), title: c.name.clone(), color: colour(c, site), done: c.role == .Done, canceled: c.role == .Canceled, collapsed: c.collapsed ?? false
+        })
+    }
+    let names: Map<str, str> = Map.new()
+    for row in page.cards { names.insert(row.id.text(), row.issue.clone() ?? row.title.clone()) }
+    for row in page.cards {
+        if site.mission is .Some(only) { if row.mission != .Some(only.mission.id) { continue } }
+        if at.lookup(row.column.text()) is .Some(ix) { out[ix].cards.push(card(page, row, names, site)) }
+    }
+    out
+}
+
+priv fn card(page: data.BoardPage, row: data.CardRow, names: Map<str, str>, site: Site) -> board.Card {
+    let (closed, starts) = (is_closed(role_of(page, row)), page.starting.contains(row.id))
+    let in_rex = if row.runtime is .Some(runs) { runs == .Rex } else { page.board.rex.is_some() }
+    let asks: Option<data.Needs> = if starts { .None } else { row.asks(site.now.at) }
+    board.Card {
+        id: row.id.text(), title: row.title.clone(), issue: row.issue.clone() ?? "", hands_off: row.hands_off, labels: row.labels.clone()
+        who: if row.assignee is .Some(who) { .Some(board.Person { name: who.name.clone(), you: who.is_you }) } else { .None }
+        priority: match row.priority { 1 => .Urgent, 2 => .High, 3 => .Medium, 4 => .Low, _ => .None }
+        due: if row.due is .Some(day) { .Some(board.Due { text: day.due_words(site.now.at, site.now.zone), late: !closed && day.is_late(site.now.at, site.now.zone) }) } else { .None }
+        parent: if row.parent is .Some(whole) { names.get_cloned_str(whole.text()) ?? "" } else { row.parent_issue.clone() ?? "" }
+        subtasks: if row.subtasks.len() == 2 { .Some(board.Subtasks { done: row.subtasks[0].to_u64(), all: row.subtasks[1].to_u64(), canceled: row.canceled.to_u64() }) } else if row.canceled > 0 { .Some(board.Subtasks { all: 0, done: 0, canceled: row.canceled.to_u64() }) } else { .None }
+        agent: agent(page, row, closed, site.now), settled: if row.agent.is_some() && row.agent != .Some(.Missing) && !(in_rex && row.settled) { .Some(row.settled) } else { .None }
+        stuck: if row.stuck is .Some(guard) && !starts { guard.badge() } else { "" }, stuck_by: if row.stuck is .Some(guard) && !starts { guard.summary.clone() ?? "" } else { "" }, pulls: [pull(p) for p in row.pulls]
+        mission: if row.mission is .Some(id) { id.text() } else { "" }
+        in_rex, chats: row.can_chat, your_turn: asks is .Some(.Review | .Look), has_place: row.agent.is_some() || has_workspace(page.board)
+        parent_id: if row.parent is .Some(whole) && names.get_cloned_str(whole.text()).is_some() { whole.text() } else { "" }
+        moves: match row.moves { .Never => .None, .Along => .Some(true), .Stays | .Reopened => .Some(false) }
+        stays: match row.moves { .Stays => STAYS.clone(), .Reopened => REOPENED.clone(), _ => "" }
+        linear_column: if row.linear_column is .Some(has) && page.board.columns.find({ c => c.value.id == has }) is .Some(c) { c.value.name.clone() } else { "" }
+        cloud: match row.linear_sync { .InStep => .InStep, .Waiting => .Waiting, .OnlyHere => .OnlyHere }
+        archives: page.board.linear.is_some() && row.issue.is_some() && row.linear_sync != .OnlyHere, dismissed: row.turn_dismissed
+        // The face has room for two lines of it.
+        help: match asks { .Some(.Failed) => why_failed(row), .Some(.Answer) => row.says.clone() ?? "", .Some(_) => YOUR_TURN.clone(), .None => "" }
+    }
+}
+
+/// What its host said and what to do about it, for who rests the pointer there. Both come from outside, so each is one line and no longer
+/// than that place has room for.
+priv fn why_failed(row: data.CardRow) -> str {
+    let line: fn(str) -> str = { text => base.first_chars(base.one_line(text), 300) }
+    let branch: Option<str> = if row.branch is .Some(name) { .Some(base.first_chars(base.one_line(name), 80)) } else { .None }
+    let fix = data.fix_for(row.failure.clone() ?? "", branch)
+    if row.failure is .Some(why) { "${line(why)}\n\n$fix" } else { fix }
+}
+
+priv fn agent(page: data.BoardPage, row: data.CardRow, closed: bool, now: Now) -> board.Agent {
+    if page.starting.contains(row.id) { return .Starting }
+    let .Some(status) = row.agent else { return .None { can_start: !closed && !row.hands_off && has_workspace(page.board) } }
+    let says = row.says.clone() ?? ""
+    match row.asks(now.at) {
+        .Some(.Failed) => return if row.stuck is .Some(guard) && guard.paused_at.is_some() { .Failed { why: guard.badge(), detail: guard.summary.clone() ?? "" } } else { .Failed { why: "Agent failed", detail: if says == "Agent failed" { "" } else { says } } }
+        .Some(.Answer) => return .Waiting { asks: ask(row.asks_for), detail: if says == "Needs input" { "" } else { says } }
+        .Some(.Review) | .Some(.Look) => return .Waiting { asks: "Agent finished, your turn", detail: "" }
+        .None => {}
+    }
+    if status.is_active() { return .Working { since: if row.agent_since is .Some(at) { now.at.since(at).compact() } else { "" }, help: row.stays.clone() ?? "" } }
+    if row.background { return .Holding { says, help: row.stays.clone() ?? "" } }
+    if status == .Missing { return .Quiet { says: if row.runtime == .Some(.Rex) { "Pane missing in Rex" } else { "Thread missing in T3" } } }
+    if status is .Failed | .Interrupted | .Cancelled | .RolledBack { return .Quiet { says: "Agent stopped" } }
+    if row.is_held(now.at) { return .Quiet { says: "Agent finished, the captain has it" } }
+    .Quiet { says: if !row.pulls.is_empty() { "" } else if row.finished_at is .Some(at) { "Agent finished ${now.ago(at)}" } else { "Agent finished" } }
+}
+
+priv fn ask(kind: Option<data.RequestKind>) -> str {
+    match kind {
+        .Some(.Approval) => "Needs your approval", .Some(.Question) => "Asked you a question", .Some(.Secret) => "Needs a secret from you"
+        .Some(.Link) => "Needs a linked environment", .None => "Waiting for you"
+    }
+}
+
+priv fn pull(p: data.Pull) -> board.Pull {
+    let open = p.state == .Open
+    let signal: board.Signal = if !open { .None } else if p.review == .ChangesRequested { .Changes } else if p.queued { .Queued { place: (p.place ?? 0).to_u64() } }
+        else if p.review == .Approved { .Approved } else if p.auto_merge { .AutoMerge } else { .None }
+    board.Pull {
+        number: p.number, state: match p.state { .Merged => .Merged, .Closed => .Closed, .Open => if p.draft { .Draft } else { .Open } }
+        failing: open && p.checks == .Failing, signal, title: p.title.clone(), url: p.url.clone(), repo: data.pull_repo(p.url), added: p.added ?? 0, removed: p.removed ?? 0, labels: [one.name.clone() for one in p.labels]
+    }
+}
+
+/// Fills in what the page knows of the line over the board. Its lists stay open. `inbox` is how many items wait for the user.
+pub fn fill_next(mut bar: board.NextBar, page: data.BoardPage, inbox: u64, syncing: bool, site: Site) {
+    // Failed ones first, then questions, then what is the user's turn; each as the board has them.
+    let ranked: [Vec<board.Waiter>; 3] = [[], [], []]
+    let (working, open) = (0u64, 0u64)
+    for row in page.cards {
+        if !is_closed(role_of(page, row)) { open += 1 }
+        let is = agent(page, row, false, site.now)
+        if is.works() { working += 1 }
+        let waiter = board.Waiter { card: row.id.text(), title: row.title.clone(), headline: "" }
+        match is {
+            .Failed { why, detail } => ranked[0].push(board.Waiter { headline: why.clone(), detail: detail.clone(), failed: true, ..waiter })
+            .Waiting { asks, detail } => {
+                let answer = row.needs == .Some(.Answer)
+                let at: u64 = if answer { 1 } else { 2 }
+                ranked[at].push(board.Waiter { headline: asks.clone(), detail: detail.clone(), asks: answer, ..waiter })
+            }
+            _ => {}
+        }
+    }
+    bar.waiting = []
+    for some in ranked { for one in some { bar.waiting.push(one.clone()) } }
+    bar.inbox = inbox
+    bar.working = working
+    bar.open = open
+    bar.mission = if site.mission is .Some(m) { .Some(board.MissionShown { id: m.mission.id.text(), title: m.mission.title.clone(), cards: m.cards.to_u64(), done: m.done.to_u64() }) } else { .None }
+    let (repo, moves) = if page.board.t3 is .Some(w) { ("${w.value.project_title} (${w.value.base_branch})", w.value.auto_move_cards) }
+        else if page.board.rex is .Some(w) { ("${w.value.repo_title} (${w.value.base_branch})", w.value.auto_move_cards) } else { ("", false) }
+    bar.repo_help = if repo == "" { "" } else if moves { "Cards move on their own as their agents work" } else { "Cards stay where you put them" }
+    bar.repo = repo
+    bar.linear = linear_note(page.board, site.now)
+    bar.canvases = [c.value.title.clone() for c in page.board.linked_canvases]
+    bar.syncing = syncing && page.board.linear.is_some()
+}
+
+priv fn linear_note(on: data.Board, now: Now) -> Option<board.LinearNote> {
+    let .Some(link) = on.linear else { return .None }
+    if link.value.last_sync_error is .Some(error) { return .Some(.Failed { error: error.clone() }) }
+    let name = link.value.project_name.clone() ?? link.value.team_name.clone()
+    .Some(.Quiet { text: if link.value.last_synced_at is .Some(at) { "Linear synced ${now.ago(at)}" } else { name.clone() }, help: name })
+}
+
+/// The board's buttons in the title bar.
+pub fn tools(page: data.BoardPage, captain_open: bool) -> board.Tools {
+    let seen: std.Set<str> = std.Set.new()
+    let count = board.PullCount {}
+    let agents = has_workspace(page.board)
+    for row in page.cards {
+        if row.agent.is_some() { agents = true }
+        for p in row.pulls {
+            // Two cards may have the same one.
+            if p.state != .Open || !seen.insert(data.pull_key(p.url)) { continue }
+            count.open += 1
+            if p.checks == .Failing { count.failing += 1 }
+        }
+    }
+    let captain: board.CaptainIs = .Quiet
+    for one in page.seats { if one.seat == .Captain {
+        if one.needs_user { captain = .NeedsUser } else if one.status is .Some(status) { if status.is_active() { captain = .Working } }
+    } }
+    board.Tools { review: page.board.review.is_some(), pulls: if agents { .Some(count) } else { .None }, captain, captain_open }
+}

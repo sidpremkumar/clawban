@@ -1,0 +1,160 @@
+namespace mcp.tools
+
+fn page_of(w: World) -> str {
+    let did: Did = does(w, "show_board", "{\"board\":\"${board_id(GARDEN)}\"}")
+    if did.said is .Some(said) { said.page ?? "no page" } else { did.why }
+}
+
+test "the page shows what needs the user, with web links, and escapes everything" {
+    let w: World = world()
+    w.boards[0].name = "Plans <b>"
+    w.boards[0].captain = a_seat("t-captain")
+    w.cards[0].title = "Login <script>"
+    w.agent(0, data.Agent { link: .Some("https://example.com/t?a=1&b='"), waiting_request: .Some("May I\ninstall \"it\"?"), pull_requests: [a_pull(31, .Some(.Open))], ..an_agent(.Waiting) })
+    w.turn(0, .Some(.Answer))
+    w.agent(1, data.Agent { failure: .Some("Out of memory"), ..an_agent(.Failed) })
+    w.turn(1, .Some(.Failed))
+    w.ask(data.InboxItem { options: [json.keep(data.InboxOption { label: "Wood" }), json.keep(data.InboxOption { label: "<i>Wire" })], pick: .Some(1), ..an_item("ib-1", "[Decision]: Which fence?") })
+    w.ask(data.InboxItem { discussed_at: .Some(NOW), ..an_item("ib-2", "Already with the captain") })
+    let html: str = page_of(w)
+    for part in [
+        "Needs you <span class=\"n\">3</span>", "May I install &quot;it&quot;?", "Needs input", "href=\"https://example.com/t?a=1&amp;b=&#39;\"", "href=\"https://github.com/acme/garden/pull/31\""
+        "<strong>Which fence?</strong>", "<p>Wood · <b>&lt;i&gt;Wire (recommended)</b></p>", "Login &lt;script&gt;", "<title>Plans &lt;b&gt;</title>", "0 agents running · Snapshot from Sun, Mar 1 at 22:20"
+    ] { assert html.contains(part) }
+    for not in ["Already with", "<script", "clawban://", "src=", "url(", "@import"] { assert !html.contains(not) }
+    // What failed comes first.
+    assert (html.find("Out of memory") ?? 9_999_999) < (html.find("May I install") ?? 0)
+}
+
+test "what the captain hasn't looked at isn't the user's yet" {
+    let w: World = world()
+    w.boards[0].captain = a_seat("t-captain")
+    w.boards[0].minion = a_seat("t-minion")
+    w.ask(an_item("ib-1", "Which fence?"))
+    w.agent(0, an_agent(.Completed))
+    w.turn(0, .Some(.Look), .Some(NOW))
+    let html: str = page_of(w)
+    assert html.contains("Nothing needs you right now.") && !html.contains("Which fence?") && !html.contains("Your turn")
+    w.inbox[0].item.reviewed_at = .Some(NOW)
+    w.rows[0].held_until = .None
+    let later: str = page_of(w)
+    assert later.contains("Which fence?") && later.contains("<span class=\"pill warn\">Your turn</span>")
+}
+
+test "a pull request says what GitHub said of it last" {
+    let known: data.Pull = data.Pull { checks: .Failing, number: 31, review: .Approved, state: .Open, title: "", url: "https://github.com/acme/garden/pull/31" }
+    let pull: data.PullRequest = a_pull(31, .Some(.Open)).value
+    let bad: str = pull_link(pull, .Some(known.clone()))
+    assert bad.contains(">#31 · checks failing · approved<") && bad.contains("class=\"pr bad\"")
+    assert pull_link(pull, .None).contains(">#31<") && pull_link(a_pull(31, .Some(.Merged)).value, .None).contains(">#31 · merged<")
+    assert pull_link(pull, .Some(data.Pull { checks: .Pending, draft: true, review: .ChangesRequested, ..known.clone() })).contains(">#31 · draft · checks running · changes requested<")
+    assert pull_link(pull, .Some(data.Pull { checks: .Unknown, ..known.clone() })).contains(">#31 · checks not known · approved<")
+    assert pull_link(pull, .Some(data.Pull { state: .Closed, ..known.clone() })).contains("class=\"pr\"")
+    let w: World = world()
+    w.agent(0, data.Agent { pull_requests: [a_pull(number, .Some(.Open)) for number in 31..37u64], ..an_agent(.Completed) })
+    w.rows = [data.CardRow { pulls: [data.Pull { checks: .Passing, ..known }], ..row_of(w.cards[0]) }]
+    let html: str = page_of(w)
+    assert html.contains("#31 · checks passing · approved") && html.contains(">#34<") && html.contains("+2 PRs") && !html.contains("#35")
+}
+
+test "a long column folds, and a hidden one stays out" {
+    let w: World = world()
+    for i in 0..14u64 { let _ = w.card(30 + i, GARDEN, 0, "T$i.") }
+    for i in 0..12u64 { let at: u64 = w.card(50 + i, GARDEN, 3, "Over $i."); w.cards[at].updated_at = NOW.plus(base.Span.minutes(i.to_i64())) }
+    let _ = w.card(70, GARDEN, 5, "Secret")
+    let html: str = page_of(w)
+    assert html.contains("Show 7 more") && html.contains("Empty: In Review<") && !html.contains("Secret")
+    assert html.contains("The 10 most recent of 12.") && html.contains(">Over 2.<") && !html.contains(">Over 1.<") && (html.find("Over 11.") ?? 0) < (html.find("Over 2.") ?? 0)
+    assert (html.find(">T0.<") ?? 9_999_999) < (html.find(">T13.<") ?? 0)
+}
+
+test "a card says how pressing it is, and nothing of its agent when the user handles it" {
+    let w: World = world()
+    w.cards[0].priority = 1
+    w.cards[0].due_date = .Some(NOW.minus(base.Span.days(3)))
+    w.cards[0].linear = .Some(json.keep(an_issue("GAR-7")))
+    w.cards[1].priority = 2
+    w.cards[1].due_date = .Some(NOW)
+    w.cards[1].hands_off = .Some(true)
+    w.agent(1, data.Agent { waiting_request: .Some("May I?"), ..an_agent(.Waiting) })
+    w.turn(1, .Some(.Answer))
+    let html: str = page_of(w)
+    for part in ["Urgent</span>", "Overdue Feb 26", "href=\"https://example.com/GAR-7\">GAR-7<", "High</span>", "Due Mar 1<", "Hands-off", "Nothing needs you"] { assert html.contains(part) }
+    assert !html.contains("Needs input") && !html.contains("May I?")
+}
+
+test "only addresses of the web are linked" {
+    for to in [Option<str>.Some("javascript:alert(1)"), .Some("clawban://card/1"), .Some(" https://a.example"), .Some("https://"), .None] { assert !web_link("x", to, "").contains("href") }
+    assert web_link("x", .Some("HTTPS://a.example/\"onclick=\"1"), "").contains("href=\"HTTPS://a.example/&quot;onclick=&quot;1\"")
+}
+
+test "the page is of the caller's own board" {
+    for by in roles(GARDEN) {
+        let did: Did = held(world(), "show_board", "{}", by)
+        assert did.words().contains("html_render") && did.at("title") == "Garden board" && did.at("height") == "2000" && did.at("path") == ""
+        assert did.said is .Some(said) && (said.page ?? "").contains("<title>Garden</title>")
+    }
+}
+
+test "nobody who is held to a board reads or opens another one" {
+    for by in roles(GARDEN) { for tool in ["board_status", "show_board", "open"] {
+        for args in ["{\"board\":\"House\"}", "{\"board\":\"${board_id(HOUSE)}\"}"] {
+            let did: Did = held(world(), tool, args, by)
+            assert did.said.is_none() && did.why.starts_with("Access denied") && did.asks.is_empty() && !did.reads.contains(.Cards { board: n<base.of.Board>(HOUSE) })
+        }
+        if tool == "open" { assert held(world(), tool, "{\"card\":\"${card_id(21)}\"}", by).asks.is_empty() }
+    } }
+    // A card's agent opens its own card, and none beside it.
+    assert held(world(), "open", "{\"card\":\"Plant beans\"}", roles(GARDEN)[3]).why == "Access denied: a card agent can only access its own card."
+}
+
+fn opened(did: Did) -> Option<data.Place> { if did.asks.get_cloned(0) is .Some(ask) && ask.command is .App(.Open { at }) { .Some(at) } else { .None } }
+
+test "opening nothing in particular opens what is the caller's own" {
+    let w: World = world()
+    let garden: Option<data.Place> = .Some(.Board(n<base.of.Board>(GARDEN)))
+    assert does(w, "open", "{}").why == "Pass `board` or `card`."
+    for by in roles(GARDEN) {
+        let did: Did = held(w, "open", "{}", by)
+        let place: data.Place = if by is .CardAgent { .. } { .Card(n<base.of.Card>(11)) } else { .Board(n<base.of.Board>(GARDEN)) }
+        assert opened(did) == .Some(place) && did.asks[0].by == by
+    }
+    w.open = .Some(GARDEN)
+    // It brings up Clawban alone, never the app that an agent runs in: only the user's press does that.
+    for by in roles(GARDEN) { for given in ["{}", "{\"card\":\"${card_id(11)}\"}"] { for ask in held(w, "open", given, by).asks { assert ask.command is .App(.Open { .. }) } } }
+    let shown: Did = does(w, "open", "{}")
+    assert opened(shown) == garden && shown.words() == "Opened Clawban. [Open in Clawban](clawban://board/${board_id(GARDEN)})"
+    assert opened(does(w, "open", "{\"board\":\"House\"}")) == .Some(.Board(n<base.of.Board>(HOUSE)))
+    let card: Did = does(w, "open", "{\"card\":\"Paint the door\",\"board\":\"House\"}")
+    assert opened(card) == .Some(.Card(n<base.of.Card>(21))) && card.words().contains(card_link(n<base.of.Card>(21)))
+    let dry: data.Pretend = data.Pretend { answers: [data.Answer { made: [], notes: [], dry_run: .Some(true) }] }
+    assert with_engine(w, a_call("open", "{\"board\":\"House\"}", .Agent, false), dry).words() == "This is a dry run, so Clawban wasn't opened."
+    // The engine lets it come forward only now and then. The link does as well.
+    let no: data.Pretend = data.Pretend { refuses: .Some(data.Refused { why: "Not again." }) }
+    assert with_engine(w, a_call("open", "{\"board\":\"House\"}", .Agent, false), no).why == "Not again. [Open in Clawban](clawban://board/${board_id(HOUSE)})"
+}
+
+fn named(id: str, name: str, more: str) -> data.Named { data.Named { id: id.clone(), name: name.clone(), more: more.clone() } }
+
+test "repos come from the settings, and what can be linked from where it is" {
+    let w: World = world()
+    let none: Did = does(w, "list_repos", "{}")
+    assert none.words() == "0 local repo(s)." && none.at("repos") == "[]"
+    w.settings.rex.value.local_repos = [json.keep(data.LocalRepo { default_branch: "main", path: "/code/garden", title: "garden", uses_clove: true })]
+    assert does(w, "list_repos", "{}").at("repos") == r#"[{"path":"/code/garden","title":"garden","default_branch":"main","clove_initialized":true}]"#
+
+    w.names = [(.Projects, []), (.LinearTeams, [named("t-1", "Gardeners", "GAR"), named("t-2", "Builders", "BLD")]), (.LinearProjects { team: .Some("t-1") }, [named("p-1", "Beds", "started")])]
+    let empty: Did = does(w, "list_t3_projects", "{}")
+    assert empty.words() == "No T3 Code projects found. Add the repo in T3 Code first." && empty.at("projects") == ""
+    w.names[0].1 = [named("g", "garden", "/code/garden")]
+    let projects: Did = does(w, "list_t3_projects", "{}")
+    assert projects.words() == "1 T3 project(s)." && projects.at("projects") == r#"[{"id":"g","title":"garden","path":"/code/garden"}]"#
+    let teams: Did = does(w, "list_linear_teams", "{}")
+    assert teams.words() == "2 team(s)." && teams.at("teams.0") == r#"{"id":"t-1","key":"GAR","name":"Gardeners"}"#
+    for team in ["t-1", "gar", " gardeners "] {
+        let did: Did = does(w, "list_linear_projects", "{\"team\":\"$team\"}")
+        assert did.words() == "1 project(s) in Gardeners." && did.at("team") == "Gardeners" && did.at("projects") == r#"[{"id":"p-1","name":"Beds","state":"started"}]"#
+    }
+    assert does(w, "list_linear_projects", "{\"team\":\"X\"}").why == "No Linear team \"X\". Teams: GAR (Gardeners), BLD (Builders)."
+    assert does(w, "list_linear_projects", "{}").why.starts_with("Missing `team`.")
+}

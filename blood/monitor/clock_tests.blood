@@ -1,0 +1,110 @@
+/// When the rules hear that time went by: only while something may still come of it.
+namespace monitor
+
+/// "Garden" with one card, and what is written in `like` of it, of its Inbox item and of its crew.
+priv fn garden(like: str) -> data.Workspace {
+    let agent: data.Agent = data.Agent { failed_at: .Some(at(0)), last_finished_at: .Some(at(0)), ..an_agent("t-1", if like.contains("failed") { .Failed } else if like.contains("finished") { .Completed } else { .Running }) }
+    let w: data.Workspace = boards([agent])
+    if like.contains("hands-off") { w.cards[0].value.hands_off = .Some(true) }
+    if like.contains("in Done") { w.boards[0].value.columns = [json.keep(data.Column { id: n<base.of.Column>(1), name: "Done", role: .Done })] }
+    if like.contains("crew") {
+        w.boards[0].value.captain = a_seat("t-cap")
+        w.boards[0].value.minion = a_seat("t-min")
+    }
+    let item: data.InboxItem = data.InboxItem { created_at: at(0), detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, card_id: .Some(n<base.of.Card>(1)), kind: if like.contains("FYI") { .Fyi } else { .Decision }, summary: "Pick" }
+    if like.contains("sent") { item.digested_at = .Some(at(0)) }
+    if like.contains("reviewed") { item.reviewed_at = .Some(at(0)) }
+    if like.contains("notified") { item.notified_at = .Some(at(0)) }
+    if like.contains("raised") { item.presented_at = .Some(at(0)) }
+    if like.contains("held") { item.discussed_at = .Some(at(0)) }
+    if like.contains("resolved") { item.resolved_at = .Some(at(0)) }
+    if like.contains("taken back") { item.withdrawn_unheard_at = .Some(at(0)) }
+    if like.contains("item") { w.boards[0].value.inbox = [json.keep(item)] }
+    if like.contains("completed") { w.boards[0].value.completed_at = .Some(at(0)) }
+    w
+}
+
+/// The user looks at the card or at the captain's chat, as `like` says it.
+priv fn before_them(like: str, since: base.Moment) -> data.Page {
+    .Looking {
+        at: if like.contains("open") { .Some(.Card(n<base.of.Card>(1))) } else { .None }, board: .Some(n<base.of.Board>(1)), since: .Some(since)
+        chat: if like.contains("chat") { .Some(base.TextId<base.of.Thread> { text: "t-cap" }) } else { .None }
+    }
+}
+
+/// What the clock's loop says in a night, how often it wakes, and how much it asks outside.
+priv fn clock_through(move night: Night) -> (Vec<data.Ask>, u64, u64) needs { std.sys.Clock } {
+    let there: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(move night)
+    defer Shared.release_mutex<Night>(move there)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { Sleeps(there), outside.FakeAgents(known) } { let _ = (try run_clock()).is_err() }
+    let asked: u64 = Shared.with_mutex(known) { mut k => k.asked.len() }
+    Shared.with_mutex(there) { mut n => (n.asks.clone(), n.wakes, asked) }
+}
+
+test "the clock is told while somebody may still have to hear of something, and otherwise there is no timer" {
+    // How often in 130 seconds: each 15 seconds, once a minute, or not at all.
+    let cases: Vec<(str, u64)> = [
+        ("", 0), ("crew", 0), ("an item, crew", 9), ("an FYI item, crew", 9), ("an item", 3), ("an FYI item", 0), ("a notified item", 0), ("a held item", 0), ("a resolved item, crew", 0)
+        ("an item, resolved and taken back, crew", 9), ("a sent item, crew", 9), ("a sent and reviewed item, crew", 9), ("a sent and reviewed FYI item, crew", 0)
+        ("a sent, reviewed and notified item, crew", 0), ("a sent item, held, crew", 0), ("an item, crew, completed", 0)
+        // What the captain left open is brought up in its chat while the user has both before them: a look at them wakes the clock.
+        ("a sent, reviewed and notified item, crew, open and chat", 9), ("a sent, reviewed and notified item, crew, open", 0), ("a sent, reviewed and notified item, crew, chat", 0)
+        ("a sent, reviewed, notified and raised item, crew, open and chat", 0), ("a sent and reviewed FYI item, crew, open and chat", 0), ("a sent, reviewed and notified item, crew, open and chat after 65", 5)
+        ("finished", 3), ("failed", 3), ("finished, hands-off", 0), ("finished, in Done", 0), ("finished, completed", 0)
+    ]
+    for (like, times) in cases {
+        let there: data.Workspace = garden(like)
+        // Boards that change all the time make it no faster.
+        for changes in [0i64, 1, 60] {
+            let from: i64 = if like.contains("after 65") { 65 } else { 0 }
+            if from > 0 && changes == 60 { continue }
+            let later: Vec<(i64, data.Workspace, data.Event)> = [(3 + i * 2, there.clone(), data.Event.Changed(.Boards)) for i in 0..changes]
+            if from > 0 { later.push((from, there.clone(), .Changed(.Looking))) }
+            let (asks, wakes, asked): (Vec<data.Ask>, u64, u64) = provide { std.sys.Clock.Test } { clock_through(Night { boards: there.clone(), ends_s: 130, later, shown: [(from, before_them(like, at(from)))] }) }
+            std.test.assert_eq(like, asks.len(), times)
+            if times == 0 { assert wakes == changes.to_u64() }
+            // Only of a captain is it asked how its run stands.
+            assert asked == if like.contains("crew") { times } else { 0 }
+        }
+    }
+}
+
+test "a card waits no longer than a week, unless something asks about it since" {
+    let (w, day): (data.Workspace, i64) = (garden("finished, an item"), 86_400)
+    w.boards[0].value.inbox[0].value.notified_at = .Some(at(0))
+    for (asked, now, waits) in [(0i64, 7 * day, true), (0, 7 * day + 1, false), (5 * day, 12 * day, true), (5 * day, 12 * day + 1, false)] {
+        w.boards[0].value.inbox[0].value.card_id = .Some(n<base.of.Card>(1))
+        w.boards[0].value.inbox[0].value.created_at = at(asked)
+        assert may_remind(w.boards[0].value, w.cards[0].value, at(now)) == waits
+    }
+}
+
+test "only the captain's own chat and a card of the board count as before the user" {
+    let board: data.Board = garden("crew").boards[0].value.clone()
+    let bare: data.InboxLook = data.InboxLook { board: board.id }
+    let both: data.Page = before_them("open and chat", at(5))
+    assert look_of(board, both) == data.InboxLook { open: .Some(n<base.of.Card>(1)), in_view: .Some(at(5)), ..bare } && look_of(board, .Health([])) == bare
+    // The minion's chat, and a card of another board.
+    board.captain = a_seat("t-other")
+    assert look_of(board, both) == data.InboxLook { open: .Some(n<base.of.Card>(1)), ..bare }
+    board.id = n<base.of.Board>(2)
+    assert look_of(board, both) == data.InboxLook { board: board.id }
+}
+
+test "missions under way are looked at first of all, when their board has news, and every five minutes" {
+    let board: data.Topic = .Board(n<base.of.Board>(1))
+    // What is new and when, for how long, and how often they are looked at. `Done` is the board here, in the middle of a build.
+    let cases: Vec<(data.Phase, Vec<(i64, data.Topic)>, i64, u64)> = [
+        (.Build, [], 299, 1), (.Build, [], 700, 3), (.Build, [(20, board.clone()), (22, board.clone()), (23, board.clone())], 200, 3), (.Build, [(20, .Missions(n<base.of.Board>(1)))], 200, 2), (.Checks, [(20, board.clone())], 200, 2), (.Approve, [], 200, 1)
+        (.Build, [(20, .Looking), (30, .Boards), (40, .Missions(n<base.of.Board>(2)))], 200, 1), (.Planning, [(20, board.clone())], 700, 0), (.Done, [(20, board)], 700, 0)
+    ]
+    for (phase, news, ends_s, times) in cases {
+        let there: data.Workspace = building(if phase == .Done { .Build } else { phase })
+        if phase == .Done { there.boards[0].value.completed_at = .Some(at(0)) }
+        let later: Vec<(i64, data.Workspace, data.Event)> = [(second, there.clone(), data.Event.Changed(topic.clone())) for (second, topic) in news]
+        let asks: Vec<data.Ask> = provide { std.sys.Clock.Test } { clock_through(Night { boards: there, ends_s, later }).0 }
+        assert asks.len() == times && asks.all({ ask => ask.command == .Noticed(.LookAtMissions { board: n<base.of.Board>(1) }) })
+    }
+}

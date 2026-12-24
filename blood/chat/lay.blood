@@ -1,0 +1,377 @@
+/// A row laid out: every place in it is worked out here, before it is drawn, so that a point finds its letter without asking
+/// the layout. Only rows near the view have one of these.
+namespace chat
+
+/// Selectable text. `bands` are what is selected in it.
+struct Bit { x: f32, y: f32, w: f32, laid: kit.text.Laid, bands: Vec<kit.text.Band> = [] }
+
+/// A quiet line of work that may unfold.
+struct Fold { id: u64, at: ui.Rect, icon: str, text: str, failed: str, state: State, unfolds: bool, open: bool }
+
+/// Room for a picture. It holds no pixels: those come and go with the view, in `Pictures`.
+struct Shot { at: ui.Rect, path: str, title: str, video: bool }
+
+@derive(Copy, Eq, Show)
+enum Fill { Bubble, Asks, Asked, Rail }
+
+/// What lies behind the text.
+@derive(Copy)
+struct Plate { at: ui.Rect, fill: Fill }
+
+@derive(Copy, Eq, Show)
+enum Role { Strong, Meta }
+
+/// Words that aren't selected: a heading of the app's own.
+struct Note { at: ui.Rect, icon: str, text: str, role: Role, tone: kit.Tone }
+
+/// Something to press that isn't a line of work.
+enum Act { ShowAll { id: u64, all: bool }, Follow { url: str, label: str }, Queue { item: str, what: Queue } }
+
+struct Press { at: ui.Rect, act: Act }
+
+struct Near {
+    /// What it was laid out from. While that stays the same it is kept.
+    row: Row
+    h: f32 = 0.0
+    plates: Vec<Plate> = []
+    bits: Vec<Bit> = []
+    folds: Vec<Fold> = []
+    shots: Vec<Shot> = []
+    notes: Vec<Note> = []
+    presses: Vec<Press> = []
+    /// Room for what a call drew.
+    drawn: Option<ui.Rect> = .None
+    /// Where in the item's text the last line starts, while that is in a code block that is still being written.
+    tail: Option<u64> = .None
+}
+
+/// What a row is laid out for.
+@derive(Copy, Eq)
+struct Room { w: f32, zoom: f32 }
+
+/// Between two parts of a message, and what a heading gets on top of that.
+priv const GAP: f32 = 10.0
+/// Room left beside a message of the user's, and inside its bubble.
+priv const BESIDE: f32 = 40.0
+priv const PAD_X: f32 = 13.0
+priv const PAD_Y: f32 = 9.0
+/// How far what a line unfolds is set in.
+priv const RAIL: f32 = 14.0
+/// The largest a picture gets, and its room until its size is known.
+priv const PICTURE: (f32, f32) = (760.0, 460.0)
+/// The most pixels of it that are ever drawn: that size on a screen with two to a point.
+pub const MOST_W: u32 = 1520
+pub const MOST_H: u32 = 920
+priv const VIDEO: (f32, f32) = (640.0, 400.0)
+priv const EMPTY: (f32, f32) = (220.0, 120.0)
+/// A picture that was sent along: small.
+priv const SMALL: (f32, f32) = (160.0, 120.0)
+priv const SMALL_EMPTY: (f32, f32) = (90.0, 70.0)
+/// Lines of what a tool said that show at first.
+priv const OUTPUT: u64 = 12
+
+/// `size` made to fit into `most`, never larger than it is.
+fn fitted(size: (f32, f32), most: (f32, f32)) -> (f32, f32) {
+    let (w, h) = (std.num.max(size.0, 1.0), std.num.max(size.1, 1.0))
+    let scale = std.num.min(std.num.min(most.0 / w, most.1 / h), 1.0)
+    ((w * scale).round(), (h * scale).round())
+}
+
+/// Who said it and when, over a message that has a time.
+priv fn Near.byline(mut n: Near, says: str, right: bool, room: Room, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    let w = std.num.min(measure(says, t.font(.Meta)).ceil() + 2.0, room.w)
+    let h = line_h(.Meta, t)
+    n.notes.push(Note { at: ui.Rect.new(if right { room.w - w } else { 0.0 }, 0.0, w, h), icon: "", text: says.clone(), role: .Meta, tone: .TextFaint })
+    n.h = h + 3.0
+}
+
+fn line_h(role: kit.TextRole, t: kit.Theme) -> f32 { (t.font(role).effective_pt() * 1.25).ceil() }
+
+/// The Copy button, and the room left of it.
+priv const COPY_ROOM: f32 = 60.0
+
+/// How wide the text really is, laid out in `room`, with `copy` beside code for its button. A line that runs backwards ends at the right edge.
+priv fn used(l: kit.text.Laid, room: f32, copy: f32) -> f32 {
+    let w: f32 = 0.0
+    for p in l.panes { w = std.num.max(w, p.at.x + std.num.min(p.at.w, p.wide + (if p.code is .Some(_) { copy } else { 0.0 }))) }
+    for n in l.lines {
+        if n.pane == 0 && n.last > n.first {
+            let (p, q) = (l.pieces[n.first.to_u64()], l.pieces[n.last.to_u64() - 1])
+            let end = n.x + q.x + q.w
+            w = std.num.max(w, if end > room - 1.0 && kit.text.runs_backwards(l.text[n.from.to_u64()..n.to.to_u64()]) { room - n.x - p.x } else { end })
+        }
+    }
+    w.ceil()
+}
+
+/// Markdown from `y` down, in the width of `room` from `x` on. Text and pictures take turns.
+priv fn Near.markdown(mut n: Near, source: str, x: f32, y: f32, room: Room, c: Talk, index: kit.text.LinkIndex, mut sizes: kit.text.Sizes, measure: |str, ui.Font| -> f32) {
+    let run: Vec<kit.text.Block> = []
+    n.h = y
+    let first = true
+    for block in move kit.text.parse_blocks(source) {
+        match move block {
+            .Picture { media } => {
+                n.text_run(mut run, x, mut first, room, index, mut sizes, measure)
+                let video = media.kind is .Video
+                let most = if video { VIDEO } else { PICTURE }
+                let (w, h) = fitted(c.size_of(media.at) ?? EMPTY, (std.num.min(most.0, room.w), most.1))
+                let top = if first { n.h } else { n.h + GAP }
+                n.shots.push(Shot { at: ui.Rect.new(x, top, w, h), path: media.at.clone(), title: media.title(), video })
+                n.h = top + h
+                first = false
+            }
+            other => run.push(move other)
+        }
+    }
+    n.text_run(mut run, x, mut first, room, index, mut sizes, measure)
+}
+
+priv fn Near.text_run(mut n: Near, mut run: Vec<kit.text.Block>, x: f32, mut first: bool, room: Room, index: kit.text.LinkIndex, mut sizes: kit.text.Sizes, measure: |str, ui.Font| -> f32) {
+    if run.len() == 0 { return }
+    let laid = kit.text.lay_message(run, room.w, room.zoom, index, { text, f => sizes.of(text, f, measure) })
+    // A heading stands further away from what is above it.
+    let extra: f32 = if first && n.row.part == 0 { 0.0 } else { match run[0] { .Heading { level, .. } => if level <= 2 { 6.0 } else { 3.0 }, _ => 0.0 } }
+    run.clear()
+    let y = n.h + extra + (if first { 0.0 } else { GAP })
+    n.h = y + laid.h
+    n.bits.push(Bit { x, y, w: room.w, laid: move laid })
+    first = false
+}
+
+/// Words as they are, without Markdown.
+priv fn Near.as_is(mut n: Near, text: str, x: f32, y: f32, w: f32, rank: kit.text.Rank, tone: kit.Tone, zoom: f32, measure: |str, ui.Font| -> f32) {
+    let laid = kit.text.Laid {}
+    laid.add(kit.text.part_emoji([kit.text.Span { text: text.clone() }]), kit.text.Spot { rank, width: w, tone }, zoom, "\n", measure)
+    n.h = y + laid.h
+    n.bits.push(Bit { x, y, w, laid: move laid })
+}
+
+/// Goes on with a code block at the end of a row: only its last line and what came in are laid out, so a line costs the same
+/// however long the code is. False when the row has to be laid out as a whole.
+fn Near.go_on(mut n: Near, row: Row, text: str, zoom: f32, measure: |str, ui.Font| -> f32) -> bool {
+    let .Some(from) = n.tail else { return false }
+    let same = Row { to: row.to, ..n.row }
+    if row != same || row.to <= n.row.to || n.bits.len() == 0 { return false }
+    let more = text[from..row.to.to_u64()].clone()
+    // The end of the block, or something the parser reads in another way.
+    if more.contains("\r") || std.text.split_views(more, "\n").any({ line => line.trim_view().starts_with("`") || line.trim_view().starts_with("~") }) { return false }
+    let bit = n.bits.len() - 1
+    if !n.bits[bit].laid.more_code(n.row.to.to_u64() - from, more, zoom, measure) { return false }
+    n.h = n.bits[bit].y + n.bits[bit].laid.h
+    n.row = row
+    n.tail = .Some(from + more.rskip_bytes(more.len(), { b => b != 10 }))
+    true
+}
+
+/// Lays a row out.
+fn Talk.lay(c: Talk, row: Row, room: Room, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: kit.text.Sizes, measure: |str, ui.Font| -> f32) -> Near {
+    let n = Near { row }
+    let item = c.item(row.seq)
+    match item.body {
+        .Words { who: .You, text, pictures } => {
+            let who = if item.by.is_empty() { "You" } else { item.by.clone() }
+            if !item.at.is_empty() { who = "$who · ${item.at}" }
+            if item.waits { who.push(" · waits for the end of the turn") }
+            if !item.at.is_empty() || !item.by.is_empty() || item.waits { n.byline(who, true, room, t, { s, f => sizes.of(s, f, measure) }) }
+            n.bubble(c, row, text, pictures, room, t, index, mut sizes, measure)
+            // What another agent or Clawban sent isn't the user's to write again.
+            if item.waits && item.by.is_empty() { n.queue(item, room, t, measure) }
+        }
+        .Words { who: .Agent, text, .. } => {
+            let source = text[row.from.to_u64()..row.to.to_u64()].clone()
+            let link: Option<kit.text.AppLink> = .None
+            // The line for T3 Code and notifications: the whole message says whether it has to be a button here.
+            if !item.is_live() && source.contains("[Open in Clawban](") {
+                let (body, found) = kit.text.split_footer(item.source(), c.board)
+                source = text[row.from.to_u64()..std.num.max(std.num.min(row.to.to_u64(), text.len() - text.trim_start_view().len() + body.len()), row.from.to_u64())].clone()
+                link = move found
+            }
+            if row.part == 0 && !item.at.is_empty() { n.byline("${c.name} · ${item.at}", false, room, t, { s, f => sizes.of(s, f, measure) }) }
+            n.markdown(source, 0.0, n.h, room, c, index, mut sizes, measure)
+            if item.is_live() && open_code(source) is .Some(at) { n.tail = .Some(row.from.to_u64() + at) }
+            if link is .Some(l) { n.press(.Follow { url: l.url(), label: l.place.label() }, 0.0, n.h + 8.0, t.control(), t, measure) }
+            n.make_room(c.room_under(row), room.w)
+        }
+        .Call { .. } | .Thought { .. } => {
+            n.work(c, row, room, t, mut sizes, measure)
+            n.make_room(c.room_for(row.seq), room.w)
+        }
+        .Question { text, answer, .. } => {
+            let waits = item.state is .Waiting
+            let h = line_h(.Meta, t)
+            let ink: kit.Tone = if waits { .AmberText } else { .TextDim }
+            let said = if waits { "Waiting for your answer" } else if answer.is_empty() { "Asked" } else { "Asked · answered" }
+            n.notes.push(Note { at: ui.Rect.new(11.0, 11.0, room.w - 22.0, h), icon: "questionmark.bubble.fill", text: said, role: .Strong, tone: ink })
+            n.as_is(if answer.is_empty() { text.clone() } else { "$text\n✓ $answer" }, 11.0, 15.0 + h, room.w - 22.0, .Body, .Text, room.zoom, { s, f => sizes.of(s, f, measure) })
+            n.h += 11.0
+            n.plates.push(Plate { at: ui.Rect.new(0.0, 0.0, room.w, n.h), fill: if waits { .Asks } else { .Asked } })
+        }
+        .Notice { text, error } => {
+            let size = t.icon(.Meta) + 10.0
+            n.notes.push(Note { at: ui.Rect.new(4.0, 0.0, size, line_h(.Meta, t)), icon: if error { "exclamationmark.triangle.fill" } else { "info.circle" }, text: "", role: .Meta, tone: if error { .RedText } else { .TextFaint } })
+            n.as_is(text.clone(), size, 0.0, room.w - size, .Cell, if error { .RedText } else { .TextDim }, room.zoom, { s, f => sizes.of(s, f, measure) })
+        }
+    }
+    n
+}
+
+fn Near.press(mut n: Near, move act: Act, x: f32, y: f32, h: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    let label = act.label()
+    let w = (measure(label, t.font_in(.Meta, ui.FACE_SEMIBOLD))).ceil() + 20.0
+    n.presses.push(Press { at: ui.Rect.new(x, y, w, h), act: move act })
+    n.h = y + h
+}
+
+fn Act.label(a: Act) -> str {
+    match a { .ShowAll { all, .. } => if all { "Show less" } else { "Show all" }, .Follow { label, .. } => label.clone(), .Queue { what, .. } => what.label() }
+}
+
+/// What the user said, on the right, with what was sent along above it.
+priv fn Near.bubble(mut n: Near, c: Talk, row: Row, text: str, pictures: [str], room: Room, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: kit.text.Sizes, measure: |str, ui.Font| -> f32) {
+    let y = n.h
+    if pictures.len() > 0 {
+        let all: Vec<(f32, f32)> = [if c.size_of(path) is .Some(s) { fitted(s, SMALL) } else { SMALL_EMPTY } for path in pictures]
+        let i: u64 = 0
+        while i < all.len() {
+            // As many as fit beside each other, the last at the right edge.
+            let (end, wide, tall) = (i, 0.0f32, 0.0f32)
+            while end < all.len() && (end == i || wide + 6.0 + all[end].0 <= room.w) {
+                wide += all[end].0 + (if end == i { 0.0 } else { 6.0 })
+                tall = std.num.max(tall, all[end].1)
+                end += 1
+            }
+            let x = room.w - wide
+            for k in i..end {
+                n.shots.push(Shot { at: ui.Rect.new(x, y, all[k].0, all[k].1), path: pictures[k].clone(), title: kit.text.file_name(pictures[k]).to_owned(), video: false })
+                x += all[k].0 + 6.0
+            }
+            y += tall + 6.0
+            i = end
+        }
+        n.h = y - 6.0
+    }
+    if text.trim_view().is_empty() { return }
+    let short = excerpt(text)
+    let all = c.is_open(row.key(), ALL)
+    let inner = Room { w: std.num.max(room.w - BESIDE - PAD_X * 2.0, 40.0), ..room }
+    let (bits, shots) = (n.bits.len(), n.shots.len())
+    let source = if !all && short is .Some(s) { s.clone() } else { text.clone() }
+    n.markdown(source, 0.0, y + PAD_Y, inner, c, index, mut sizes, measure)
+    let wide: f32 = 0.0
+    for b in n.bits[bits..] { wide = std.num.max(wide, used(b.laid, inner.w, t.scaled(COPY_ROOM))) }
+    for s in n.shots[shots..] { wide = std.num.max(wide, s.at.w) }
+    // A box of code is as wide as its room, and a line that runs backwards ends there. The room is now known to be the bubble's.
+    if wide < inner.w && n.bits[bits..].any({ b => b.laid.panes.len() > 0 || kit.text.runs_backwards(b.laid.text) }) {
+        n.bits.truncate(bits)
+        n.shots.truncate(shots)
+        n.markdown(source, 0.0, y + PAD_Y, Room { w: wide, ..inner }, c, index, mut sizes, measure)
+    }
+    if short is .Some(_) {
+        let h = line_h(.Meta, t) + 2.0
+        n.press(.ShowAll { id: fold_id(row.key(), ALL), all }, 0.0, n.h + 8.0, h, t, measure)
+        wide = std.num.max(wide, n.presses[0].at.w)
+    }
+    wide = std.num.min(wide, inner.w)
+    let x = room.w - PAD_X - wide
+    for i in bits..n.bits.len() {
+        n.bits[i].x = x
+        n.bits[i].w = wide
+    }
+    for i in shots..n.shots.len() { n.shots[i].at.x = x }
+    for p in mut n.presses { p.at.x = x }
+    n.h += PAD_Y
+    n.plates.push(Plate { at: ui.Rect.new(x - PAD_X, y, wide + PAD_X * 2.0, n.h - y), fill: .Bubble })
+}
+
+/// A run of work: one line, and unfolded a line for each step.
+priv fn Near.work(mut n: Near, c: Talk, row: Row, room: Room, t: kit.Theme, mut sizes: kit.text.Sizes, measure: |str, ui.Font| -> f32) {
+    if row.count == 1 { return n.step(c, row.seq, 0.0, room, t, mut sizes, measure) }
+    let from = row.seq - c.first
+    let items = c.items[from..from + row.count.to_u64()]
+    let failed: u64 = 0
+    for i in items { if i.state is .Failed { failed += 1 } }
+    let id = fold_id(row.key(), GROUP)
+    let open = c.is_open(row.key(), GROUP)
+    n.fold(Fold {
+        id, at: ui.Rect.new(0.0, 0.0, room.w, 0.0), icon: "", text: said_of(items), failed: if failed > 0 { "· $failed failed" } else { "" }
+        state: if items[items.len() - 1].state is .Running { .Running } else { .Done }, unfolds: true, open
+    }, t, measure)
+    if !open { return }
+    let top = n.h + 5.0
+    n.h = top
+    for i in 0..row.count.to_u64() {
+        if i > 0 { n.h += 4.0 }
+        n.step(c, row.seq + i, RAIL, Room { w: room.w - RAIL, ..room }, t, mut sizes, measure)
+    }
+    n.plates.push(Plate { at: ui.Rect.new(5.0, top, 1.0, n.h - top), fill: .Rail })
+}
+
+/// Adds a line at `n.h`, cut to its width.
+priv fn Near.fold(mut n: Near, move f: Fold, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    f.at = ui.Rect.new(f.at.x, n.h, f.at.w, line_h(.Meta, t) + 4.0)
+    // The icon, the mark of its state, the arrow and the count of what failed keep their room.
+    let taken = 60.0 + (if f.failed.is_empty() { 0.0 } else { measure(f.failed, t.font(.Mono)) + 6.0 })
+    f.text = kit.composer.cut_to(f.text, std.num.max(f.at.w - taken, 20.0), t.font(.Meta), measure)
+    n.h += f.at.h
+    n.folds.push(move f)
+}
+
+priv fn Near.step(mut n: Near, c: Talk, seq: u64, x: f32, room: Room, t: kit.Theme, mut sizes: kit.text.Sizes, measure: |str, ui.Font| -> f32) {
+    let item = c.item(seq)
+    let key = seq * 65536
+    let open = c.is_open(key, STEP)
+    let (icon, inside): (str, Vec<str>) = match item.body {
+        .Call { tool, input, output, summary } => {
+            // An edit's changes say it all.
+            let show_input = !input.is_empty() && !(tool is .Edit && !output.is_empty()) && (!output.is_empty() || input != summary)
+            (icon_of(tool), [s.clone() for s in [if show_input { input.clone() } else { "" }, output.clone()] if !s.is_empty()])
+        }
+        .Thought { text } => ("brain", if text.is_empty() { [] } else { [text.clone()] })
+        _ => return
+    }
+    n.fold(Fold { id: fold_id(key, STEP), at: ui.Rect.new(x, 0.0, room.w, 0.0), icon, text: line_of(item), failed: "", state: item.state, unfolds: inside.len() > 0, open }, t, measure)
+    if !open || inside.len() == 0 { return }
+    let top = n.h + 5.0
+    n.h = top
+    let w = room.w - RAIL
+    for i in 0..inside.len() {
+        if i > 0 { n.h += 6.0 }
+        if item.body is .Thought { .. } {
+            n.as_is(inside[i], x + RAIL, n.h, w, .Cell, .TextDim, room.zoom, { s, f => sizes.of(s, f, measure) })
+            continue
+        }
+        let all = c.is_open(key, ALL)
+        let (shown, more) = first_lines(inside[i], if all { std.u64.MAX } else { OUTPUT })
+        let y = n.h
+        let laid = kit.text.lay_message([.Code { language: "", code: shown }], w, room.zoom, kit.text.LinkIndex {}, { s, f => sizes.of(s, f, measure) })
+        n.h = y + laid.h
+        n.bits.push(Bit { x: x + RAIL, y, w, laid: move laid })
+        if more || (all && i + 1 == inside.len() && first_lines(inside[i], OUTPUT).1) { n.press(.ShowAll { id: fold_id(key, ALL), all }, x + RAIL, n.h + 4.0, line_h(.Meta, t) + 2.0, t, measure) }
+    }
+    n.plates.push(Plate { at: ui.Rect.new(x + 5.0, top, 1.0, n.h - top), fill: .Rail })
+}
+
+/// The first lines of a text, and whether there are more.
+priv fn first_lines(text: str, most: u64) -> (str, bool) {
+    let at: u64 = 0
+    for _ in 0..most {
+        at = std.text.find_byte_in(text, at, text.len(), 10)
+        if at >= text.len() { return (text.trim_end(), false) }
+        at += 1
+        if most == std.u64.MAX && at >= text.len() { return (text.trim_end(), false) }
+    }
+    if text[at..].trim_view().is_empty() { (text.trim_end(), false) } else { (text[..at - 1].clone(), true) }
+}
+
+priv fn icon_of(tool: Tool) -> str {
+    match tool {
+        .Edit => "pencil"
+        .Command => "terminal"
+        .Search => "magnifyingglass"
+        .Web => "globe"
+        .Subagent => "person.2"
+        .Mcp => "wrench"
+        .Other => "gearshape"
+    }
+}

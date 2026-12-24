@@ -1,0 +1,443 @@
+/// What a review board has for the user to look at: its queue, which the window shows at the left of the page of the one that is picked.
+/// The board keeps which one that is, what was seen, and which repositories come first, are folded or left out.
+namespace screens.review
+
+pub enum QueueIn {
+    /// The search, the rows and the arrows.
+    Find { what: screens.pick.FindIn }
+    /// Shows the board's cards instead.
+    View { cards: bool }
+    Fold { repo: str }
+    Hide { repo: str }
+    ShowRepos
+    Menu { of: Asked }
+    /// Names it in the chat beside the page.
+    Name { pull: str }
+    Chosen { what: kit.MenuIn }
+    /// A repository's heading under the pointer: a press folds it, and a drag moves it above another one.
+    Haul { repo: str, what: Hauled }
+    Form { what: FormIn }
+    /// "Add a PR", what the board searches for, and the question before it is no review board any more.
+    Add
+    Settings
+}
+
+/// `y` is in the window.
+@derive(Copy) pub enum Hauled { Down { y: f32 }, Move { y: f32 }, Up, Lost }
+
+/// What a menu is about.
+@derive(Eq) pub enum Asked { Pull(str), Repo(str) }
+
+enum QueueLine { Repo { repo: str, count: u64, fresh: u64, folded: bool }, Pull { at: u64 } }
+
+/// Points a pressed pointer travels before it drags.
+priv const NEAR: f32 = 4.0
+
+/// `over` is the repository that it would stand above.
+struct Haul { repo: str, from: f32, drags: bool = false, over: str = "" }
+
+pub struct Queue {
+    /// The id of its view, which `draw_queue` gets the last part of as its key, and that of what lies over the window.
+    pub at: ui.Id
+    pub above: ui.Id
+    pub now: base.Moment = base.Moment { ms: 0 }
+    pub zone_minutes: i64 = 0
+    /// Whose open threads are counted, from the user's settings.
+    pub bots: Vec<str> = []
+    pub outs: Vec<Wish> = []
+    board: Option<base.Id<base.of.Board>> = .None
+    config: data.ReviewConfig = data.ReviewConfig {}
+    /// The pull requests of the board's own cards.
+    cards: Vec<data.ReviewPr> = []
+    page: Option<data.PullsPage> = .None
+    why: str = ""
+    /// The one on show, as `owner/repo#12`. The search may hide its row.
+    on: str = ""
+    /// Those picked here that the board hasn't said back yet.
+    picks: Vec<str> = []
+    /// What the board was last told was seen.
+    told: str = ""
+    lines: Vec<QueueLine> = []
+    find: screens.pick.Finder
+    layers: kit.Layers = kit.Layers.new()
+    asked: Option<Asked> = .None
+    haul: Option<Haul> = .None
+    /// Where its list begins, in the window.
+    top: f32 = 0.0
+    /// With the board it is for: a link may put another one on show meanwhile.
+    form: Option<(base.Id<base.of.Board>, Form)> = .None
+}
+
+pub fn Queue.new(at: ui.Id, above: ui.Id) -> Queue {
+    let find = screens.pick.Finder { clears: true, escapes: true, ..screens.pick.Finder.new(at.child("find")) }
+    find.rows = screens.pick.Rows.new(true)
+    Queue { at, above, find: move find }
+}
+
+pub fn name_of(pr: data.ReviewPr) -> str { "${pr.repo}#${pr.number}" }
+fn named_pull(p: data.Pull) -> str { "${screens.pulls.repo_of(p)}#${p.number}" }
+/// GitHub tells no two repositories apart by capitals, and the board has them as somebody typed them.
+priv fn same(repo: str, other: str) -> bool { std.text.eq_ignore_ascii_case(repo, other) }
+priv fn has(repos: Vec<str>, repo: str) -> bool { repos.any({ one => same(one, repo) }) }
+fn is_one(a: data.ReviewPr, b: data.ReviewPr) -> bool { a.number == b.number && same(a.repo, b.repo) }
+/// The one with that name, or that address.
+fn pr_of(text: str) -> Option<data.ReviewPr> {
+    if data.pull_parts(text) is .Some((repo, number)) { return .Some(data.ReviewPr { number, repo }) }
+    let parts = text.trim().split("#")
+    if parts.len() != 2 { return .None }
+    let (repo, number) = data.pull_parts("https://github.com/${parts[0]}/pull/${parts[1]}")?
+    if repo == parts[0] { .Some(data.ReviewPr { number, repo }) } else { .None }
+}
+fn url_of(name: str) -> str { if pr_of(name) is .Some(pr) { "https://github.com/${pr.repo}/pull/${pr.number}" } else { "" } }
+
+/// Whether the board shows its queue, and not its cards.
+pub fn shows_queue(board: data.Board) -> bool { if board.review is .Some(review) { !(review.value.shows_kanban ?? false) } else { false } }
+
+/// The address of the pull request to show, or "".
+pub fn Queue.on_show(s: Queue) -> str { url_of(s.on) }
+pub fn Queue.of_board(s: Queue) -> Option<base.Id<base.of.Board>> { s.board }
+/// What was marked viewed of a pull request, on this board.
+pub fn Queue.marks(mut s: Queue, url: str, files: Vec<str>) {
+    let .Some(pr) = pr_of(url) else { return }
+    s.config.viewed.insert(name_of(pr), files.clone())
+    s.edit(.Viewed { pull: name_of(pr), files: files.clone() })
+}
+/// Which files that is.
+pub fn Queue.viewed(s: Queue, url: str) -> Vec<str> { if pr_of(url) is .Some(pr) { s.config.viewed.lookup(name_of(pr)) ?? [] } else { [] } }
+pub fn Queue.has_draft(s: Queue) -> bool { if s.form is .Some(open) { open.1.has_draft() } else { false } }
+
+/// The engine's pages for it. A review link of Linear's is looked up on GitHub.
+pub fn Queue.reads(s: Queue) -> Vec<data.Read> {
+    let out: Vec<data.Read> = []
+    if s.board is .Some(board) { out.push(.Pulls(board)) }
+    if s.form is .Some((_, .Add(add))) && add.looks != "" { out.push(.Pull(add.looks.clone())) }
+    out
+}
+
+/// Takes the board on show again. Another one begins anew, but for a form that is open.
+pub fn Queue.show(mut s: Queue, page: data.BoardPage) {
+    let .Some(review) = page.board.review else {
+        s.board = .None
+        if s.form is .Some(open) && open.0 == page.board.id { s.form = .None }
+        return
+    }
+    let picked: str = if review.value.selected is .Some(pr) { name_of(pr.value) } else { "" }
+    if s.board != .Some(page.board.id) {
+        let fresh = Queue { now: s.now, zone_minutes: s.zone_minutes, bots: s.bots.clone(), form: s.form.clone(), board: .Some(page.board.id), on: picked.clone(), ..Queue.new(s.at, s.above) }
+        fresh.outs = std.mem.replace(mut s.outs, [])
+        s = move fresh
+    } else if s.picks.view_of().find_index({ one => one == picked }) is .Some(i) { s.picks = [one.clone() for one in s.picks[i + 1..]] } else if s.picks.is_empty() { s.on = picked }
+    s.config = review.value.clone()
+    s.cards = []
+    for card in page.cards { for pull in card.pulls { if pr_of(pull.url) is .Some(pr) && !s.cards.contains(pr) { s.cards.push(pr) } } }
+    s.settles()
+}
+
+/// These are all the boards there are. One that is gone takes its queue and its open form with it, so it begins anew when it is brought back.
+pub fn Queue.has_boards(mut s: Queue, rows: [data.BoardRow]) {
+    if s.form is .Some((board, _)) && !rows.any({ row => row.id == board }) { s.form = .None }
+    let .Some(board) = s.board else { return }
+    if rows.any({ row => row.id == board }) { return }
+    s.board = .None
+    s.page = .None
+}
+
+/// Takes the page that a read gave.
+pub fn Queue.take(mut s: Queue, what: data.Read, page: data.Page) {
+    if page is .Pull(found) { return s.found(what, found) }
+    if what != data.Read.Pulls(s.board ?? { return }) || !(page is .Pulls(_)) { return }
+    let .Pulls(all) = page else { return }
+    s.why = ""
+    if s.page == .Some(all.clone()) { return }
+    s.page = .Some(all.clone())
+    s.settles()
+}
+
+/// Why a page couldn't be read. What is known stays. True when it was one for this.
+pub fn Queue.refused(mut s: Queue, what: data.Read, why: str) -> bool {
+    if s.form is .Some((board, .Add(add))) && what == .Pull(add.looks.clone()) && add.looks != "" {
+        s.form = .Some((board, .Add(Adding { looks: "", why: why.clone(), ..add.clone() })))
+        return true
+    }
+    if s.board is .Some(board) && what == .Pulls(board) {
+        s.why = why.clone()
+        return true
+    }
+    false
+}
+
+fn Queue.edit(mut s: Queue, move edit: data.ReviewEdit) { if s.board is .Some(board) { s.outs.push(.Do { n: 0, command: .Board(.Review { board, edit: move edit }) }) } }
+
+fn Queue.rows(s: Queue) -> Vec<data.PullRow> { if s.page is .Some(page) { page.rest.clone() } else { [] } }
+
+/// After another page: the first is picked where none is, and the one on show counts as seen. The first queue a board ever has is seen as a
+/// whole, so that not everything begins as new.
+priv fn Queue.settles(mut s: Queue) {
+    s.relist()
+    let rows = s.rows()
+    if rows.is_empty() { return }
+    if s.on == "" { s.picks_one(named_pull(rows[0].pull)) }
+    let (names, told): (Vec<str>, str) = if s.config.seen.is_empty() { ([named_pull(row.pull) for row in rows], "all") } else {
+        let .Some(row) = rows.find { row => named_pull(row.pull) == s.on } else { return }
+        if !s.is_new(row.pull) { return }
+        ([s.on.clone()], "${s.on} ${if row.pull.updated_at is .Some(at) { at.ms } else { 0 }}")
+    }
+    if told == s.told { return }
+    s.told = told
+    s.edit(.Seen { pulls: names })
+}
+
+/// It changed since the user looked, or they never did.
+priv fn Queue.is_new(s: Queue, p: data.Pull) -> bool {
+    if s.config.seen.is_empty() { return false }
+    let .Some(seen) = s.config.seen.lookup(named_pull(p)) else { return true }
+    if p.updated_at is .Some(at) { at.ms > seen.ms } else { false }
+}
+/// The one on show was looked at, whatever the board says yet.
+fn Queue.flags(s: Queue, p: data.Pull) -> bool { s.is_new(p) && named_pull(p) != s.on }
+
+/// The repositories in their order, also those that the search leaves out.
+fn Queue.repos(s: Queue) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in s.rows() { if !has(out, row.group) { out.push(row.group.clone()) } }
+    out
+}
+
+/// The lines again. What is typed looks into folded repositories too.
+fn Queue.relist(mut s: Queue) {
+    let (rows, words) = (s.rows(), [std.text.lower(word) for word in s.find.field.value.split(" ") if word != ""])
+    let keys: Vec<Option<str>> = []
+    s.lines = []
+    for repo in s.repos() {
+        let some = [i for i in 0..rows.len() if same(rows[i].group, repo) && fits(rows[i].pull, words)]
+        if some.is_empty() { continue }
+        let folded = words.is_empty() && has(s.config.collapsed_repos, repo)
+        s.lines.push(.Repo { repo: repo.clone(), count: some.len(), fresh: [i for i in some if s.flags(rows[i].pull)].len(), folded })
+        keys.push(.None)
+        if folded { continue }
+        for at in some {
+            s.lines.push(.Pull { at })
+            keys.push(.Some(named_pull(rows[at].pull)))
+        }
+    }
+    s.find.rows.lay(keys, 56.0)
+    s.lights()
+}
+
+/// The row of the one on show, if there is one, and no other.
+priv fn Queue.lights(mut s: Queue) {
+    s.find.rows.on = if s.find.rows.line(s.on).is_some() { s.on.clone() } else { "" }
+    s.find.rows.list.kept = s.find.rows.line(s.on)
+}
+
+priv fn fits(p: data.Pull, words: Vec<str>) -> bool {
+    let all = std.text.lower("${named_pull(p)} ${p.title} ${p.by.clone() ?? ""}")
+    words.view_of().all({ word => all.contains(word) })
+}
+
+priv fn Queue.picks_one(mut s: Queue, name: str) {
+    s.on = name.clone()
+    s.picks.push(name.clone())
+    s.edit(.Selected(pr_of(name)))
+    s.lights()
+}
+
+/// The user picked it, so its page comes, unless they stay with the words they have on another one: then the window calls `back_to`.
+priv fn Queue.opens(mut s: Queue, name: str) {
+    if name == s.on { return }
+    s.picks_one(name)
+    s.settles()
+    s.outs.push(.Pull(url_of(name)))
+}
+/// The page on show stays that of this address.
+pub fn Queue.back_to(mut s: Queue, url: str) { if pr_of(url) is .Some(pr) && name_of(pr) != s.on { s.picks_one(name_of(pr)) } }
+
+fn Queue.row_id(s: Queue, name: str) -> ui.Id { s.find.at.child("found").child("list").child("rows").child("strip").child(name).child("row").child("press") }
+fn Queue.repo_id(s: Queue, repo: str) -> ui.Id { s.find.at.child("found").child("list").child("rows").child("strip").child("repo-$repo").child("line").child("title").child("press") }
+
+/// Puts the keyboard on the picked row, or into the search where there is none.
+pub fn Queue.to_rows(s: Queue, mut cmds: ui.Cmds<QueueIn>) { if s.find.rows.on != "" { cmds.focus(s.row_id(s.on)) } else { s.find.to_field(mut cmds) } }
+
+/// What a menu offers. The words, and whether a line stands above them.
+fn Queue.choices(s: Queue) -> Vec<(str, bool)> {
+    match s.asked {
+        .None => []
+        .Some(.Pull(_)) => [("Open on GitHub", false), ("Copy Link", false), ("Hide from Queue", true)]
+        .Some(.Repo(repo)) => {
+            let (all, out): (Vec<str>, Vec<(str, bool)>) = (s.repos(), [])
+            if all.view_of().find_index({ one => one == repo }) is .Some(i) {
+                if i > 0 { out.append_move([("Move to Top", false), ("Move Up", false)]) }
+                if i + 1 < all.len() { out.push(("Move Down", false)) }
+            }
+            if !s.config.repo_order.is_empty() { out.push(("Sort Repos from A to Z", false)) }
+            out.push(("Hide $repo", !out.is_empty()))
+            out
+        }
+    }
+}
+
+priv fn Queue.does(mut s: Queue, of: Asked, what: str) {
+    match of {
+        .Pull(name) => match what {
+            "Open on GitHub" => s.outs.push(.Web(url_of(name)))
+            "Copy Link" => s.outs.push(.Copy(url_of(name)))
+            _ => s.hides(name)
+        }
+        .Repo(repo) => {
+            let all = s.repos()
+            let i = all.view_of().find_index({ one => one == repo }) ?? 0
+            match what {
+                "Move to Top" => s.moves(repo, all[0])
+                "Move Up" => s.moves(repo, all[i - 1])
+                "Move Down" => s.moves(all[i + 1], repo)
+                "Sort Repos from A to Z" => s.orders([])
+                _ => s.leaves_out(repo)
+            }
+        }
+    }
+}
+
+priv fn Queue.orders(mut s: Queue, all: Vec<str>) {
+    s.config.repo_order = all.clone()
+    s.edit(.RepoOrder(all.clone()))
+}
+/// Puts one repository right above another.
+priv fn Queue.moves(mut s: Queue, repo: str, above: str) {
+    if repo == above { return }
+    let all: Vec<str> = []
+    for one in s.repos() {
+        if one == above { all.push(repo.clone()) }
+        if one != repo { all.push(one.clone()) }
+    }
+    s.orders(all)
+}
+priv fn Queue.leaves_out(mut s: Queue, repo: str) {
+    s.config.hidden_repos.push(repo.clone())
+    s.edit(.HiddenRepos(s.config.hidden_repos.clone()))
+}
+
+/// Leaves a pull request out, whatever finds it.
+priv fn Queue.hides(mut s: Queue, name: str) {
+    let pr = pr_of(name) ?? return
+    s.config.hidden.push(json.keep(pr.clone()))
+    s.edit(.Hidden([one.value.clone() for one in s.config.hidden]))
+    if s.config.pinned.any({ one => is_one(one.value, pr) }) {
+        s.config.pinned.retain { one => !is_one(one.value, pr) }
+        s.edit(.Pinned([one.value.clone() for one in s.config.pinned]))
+    }
+    if name != s.on { return }
+    // What comes after it is next, else what is before.
+    let names = [named_pull(row.pull) for row in s.rows()]
+    let at = names.view_of().find_index({ one => one == name }) ?? 0
+    let next: str = if at + 1 < names.len() { names[at + 1].clone() } else if at > 0 { names[at - 1].clone() } else { "" }
+    if next != "" { return s.opens(next) }
+    s.on = ""
+    s.picks.push("")
+    s.edit(.Selected(.None))
+    s.lights()
+}
+
+/// Puts some into the queue by hand, and shows it when it is one.
+fn Queue.pins(mut s: Queue, prs: Vec<data.ReviewPr>) {
+    for pr in prs {
+        s.config.hidden.retain { one => !is_one(one.value, pr) }
+        if !s.config.pinned.any({ one => is_one(one.value, pr) }) { s.config.pinned.push(json.keep(pr.clone())) }
+    }
+    s.edit(.Pinned([one.value.clone() for one in s.config.pinned]))
+    s.edit(.Hidden([one.value.clone() for one in s.config.hidden]))
+    s.form = .None
+    if prs.len() == 1 { s.opens(name_of(prs[0])) }
+}
+
+/// The repository whose lines are at that height.
+priv fn Queue.repo_at(s: Queue, y: f32) -> str {
+    let i = s.find.rows.list.row_at(y - s.top) ?? return ""
+    if i >= s.lines.len() { return "" }
+    match s.lines[i] { .Repo { repo, .. } => repo.clone(), .Pull { at } => s.rows()[at].group.clone() }
+}
+
+priv fn Queue.hauls(mut s: Queue, repo: str, what: Hauled) {
+    match what {
+        .Down { y } => s.haul = .Some(Haul { repo: repo.clone(), from: y })
+        .Move { y } => if s.haul is .Some(it) {
+            let drags = it.drags || std.f32.abs(y - it.from) > NEAR
+            let over = if drags { s.repo_at(y) } else { "" }
+            s.haul = .Some(Haul { drags, over: if over == it.repo { "" } else { over }, ..it.clone() })
+        }
+        .Up => if std.mem.replace(mut s.haul, .None) is .Some(it) { if !it.drags { s.folds(it.repo) } else if it.over != "" { s.moves(it.repo, it.over) } }
+        .Lost => s.haul = .None
+    }
+}
+
+priv fn Queue.folds(mut s: Queue, repo: str) {
+    if has(s.config.collapsed_repos, repo) { s.config.collapsed_repos.retain { one => !same(one, repo) } } else { s.config.collapsed_repos.push(repo.clone()) }
+    s.edit(.CollapsedRepos(s.config.collapsed_repos.clone()))
+    s.relist()
+}
+
+priv fn Queue.leave(mut s: Queue, mut cmds: ui.Cmds<QueueIn>) {
+    s.layers.on(.Close, mut cmds)
+    s.asked = .None
+}
+
+pub fn Queue.on(mut s: Queue, move input: QueueIn, mut cmds: ui.Cmds<QueueIn>) {
+    match move input {
+        .Find { what: .Field { what: .Escape } } => {
+            s.find.field = ui.TextField {}
+            s.relist()
+            s.to_rows(mut cmds)
+        }
+        .Find { what: .Field { what: .Submit } } => s.to_rows(mut cmds)
+        // From the picked row, Return or another press goes on to its page.
+        .Find { what: .Line { key, .. } } => if key == s.on { s.outs.push(.ToPage) } else {
+            s.opens(key)
+            cmds.focus(s.row_id(key))
+        }
+        .Find { what } => match s.find.on(what, mut cmds, { move what => QueueIn.Find { what: move what } }) {
+            .Typed => s.relist()
+            .Picked => {
+                let name = s.find.rows.on.clone()
+                s.opens(name)
+                cmds.focus(s.row_id(name))
+            }
+            .Again => if s.board is .Some(board) { s.outs.push(.Anew(.Pulls(board))) }
+            _ => {}
+        }
+        .View { cards } => if cards { s.edit(.ShowsKanban(true)) }
+        .Fold { repo } => s.folds(repo)
+        .Hide { repo } => s.leaves_out(repo)
+        .ShowRepos => {
+            s.config.hidden_repos = []
+            s.edit(.HiddenRepos([]))
+        }
+        .Menu { of } => {
+            s.layers.on(.Open { from: match of { .Pull(name) => s.row_id(name), .Repo(repo) => s.repo_id(repo) } }, mut cmds)
+            s.asked = .Some(of)
+        }
+        .Chosen { what: .Layer { what: .Close } } => s.leave(mut cmds)
+        .Chosen { what: .Layer { what } } => s.layers.on(what, mut cmds)
+        .Chosen { what: .Pick { ix } } => {
+            let all = s.choices()
+            if s.asked is .Some(of) && ix < all.len() { s.does(of.clone(), all[ix].0) }
+            s.leave(mut cmds)
+        }
+        .Name { pull } => for row in s.rows() { if named_pull(row.pull) == pull { s.outs.push(.Mention(of_pull(row.pull))) } }
+        .Haul { repo, what } => s.hauls(repo, what)
+        .Add => s.begins(.Add(Adding {}), mut cmds)
+        .Settings => s.begins(s.form_now(), mut cmds)
+        .Form { what } => s.on_form(move what, mut cmds)
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn Queue.measured<Msg>(mut s: Queue, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    if w.rect_of(s.find.at.child("found").child("list")) is .Some(at) { s.top = at.y }
+    let again = s.find.measured(w)
+    if s.form is .Some((board, .Settings(form))) {
+        let form = form.clone()
+        if form.list.measured(w, kit.sheet_list(s.above)) { again = true }
+        s.form = .Some((board, .Settings(form)))
+    }
+    s.layers.measured(w, now_ns) || again
+}
+pub fn Queue.next_due(s: Queue) -> Option<u64> { s.layers.next_due() }

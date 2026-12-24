@@ -1,0 +1,70 @@
+/// From what is picked in Clawban's settings to the theme that is drawn.
+namespace screens.theme
+
+/// Two of the ids in the settings that aren't a theme of T3 Code's: "the one T3 Code shows", and Clawban's own, which is dark only.
+pub const SYNC: str = "sync"
+pub const CLASSIC: str = "clawban-classic"
+
+/// What everything is drawn with.
+pub fn chosen(set: data.SettingsAppearance, known: data.ThemePage, system_dark: bool, device: kit.Device = .Mac, zoom: kit.Zoom = kit.Zoom.actual(), contrast: bool = false) -> kit.Theme {
+    kit.Theme.of(palette(set.theme, set.mode, known, system_dark), device, zoom, contrast)
+}
+
+/// The colours of the theme `id`, also for its tile in Settings.
+pub fn palette(id: str, mode: base.LookMode, known: data.ThemePage, system_dark: bool) -> kit.Palette {
+    if shown(id, mode, known, system_dark) is .Some((theme, look)) { theme.palette(look) } else { kit.Palette.plain(.Dark) }
+}
+
+/// Light or dark for what macOS draws: menus, the title bar and dialogs. `.None` when it goes with macOS.
+pub fn frame(set: data.SettingsAppearance, known: data.ThemePage) -> Option<kit.Look> {
+    let by_day = palette(set.theme, set.mode, known, false).look
+    if by_day == palette(set.theme, set.mode, known, true).look { .Some(by_day) } else { .None }
+}
+
+/// Whether what T3 Code's files say counts for the theme `id`: it is followed, or the user may have made that one there.
+pub fn is_t3s(id: str) -> bool { id == SYNC || (id != CLASSIC && kit.built_in_theme(id).is_none()) }
+
+/// Whether Clawban's own setting for light and dark counts. Followed, T3 Code says which it is, and Classic is only dark.
+pub fn has_looks(id: str, known: data.ThemePage) -> bool {
+    if id == SYNC || id == CLASSIC { return false }
+    let theme = find(known, id) ?? t3_default()
+    theme.supports(.Light) && theme.supports(.Dark)
+}
+
+/// The theme for `id` and the look it has, or `.None` for Clawban's own.
+fn shown(id: str, mode: base.LookMode, known: data.ThemePage, system_dark: bool) -> Option<(kit.ThemeSource, kit.Look)> {
+    if id == CLASSIC || (id == SYNC && known.is_missing) { return .None }
+    if id == SYNC { if known.t3 is .Some(t3) { return .Some(followed(t3, known, system_dark)) } }
+    // Not looked yet, or a theme that is gone: T3 Code's own.
+    let theme = if id == SYNC { t3_default() } else { find(known, id) ?? t3_default() }
+    let look = look_of(theme, kit.Look.of(mode, system_dark))
+    .Some((move theme, look))
+}
+
+/// What T3 Code looks like now. A theme picked there for just the light or the dark comes first, if it has that look.
+fn followed(t3: data.T3Theme, known: data.ThemePage, system_dark: bool) -> (kit.ThemeSource, kit.Look) {
+    let wanted = kit.Look.of(t3.mode, system_dark)
+    let half: Option<str> = if wanted is .Dark { t3.dark.clone() } else { t3.light.clone() }
+    if half is .Some(id) { if find(known, id) is .Some(theme) { if theme.supports(wanted) { return (theme.clone(), wanted) } } }
+    let theme = find(known, t3.id ?? "") ?? t3_default()
+    let look = look_of(theme, wanted)
+    (move theme, look)
+}
+
+/// The wanted look, or the one a theme has instead.
+priv fn look_of(theme: kit.ThemeSource, wanted: kit.Look) -> kit.Look { if theme.supports(wanted) { wanted } else { theme.default_look } }
+
+/// The theme with this id, which may be an old one: one the user made, else one of T3 Code's.
+priv fn find(known: data.ThemePage, id: str) -> Option<kit.ThemeSource> {
+    let today = kit.theme_id(id)
+    if known.t3 is .Some(t3) {
+        for made in t3.made { if made.id == id || made.id == today { return .Some(source(made)) } }
+    }
+    kit.built_in_theme(id)
+}
+
+priv fn source(made: data.MadeTheme) -> kit.ThemeSource {
+    kit.ThemeSource { id: made.id.clone(), name: made.name.clone(), light: made.light.clone(), dark: made.dark.clone(), default_look: if made.is_light { .Light } else { .Dark } }
+}
+
+priv fn t3_default() -> kit.ThemeSource { kit.built_in_theme("") ?? kit.ThemeSource { id: "t3-default", name: "T3 Default" } }

@@ -1,0 +1,139 @@
+/// One `Sent` for each screen, with a key for each row. `asks` before a command goes out, `went` when it ended, `news` with each new page
+/// of the rows, and `keep` once the rows are known.
+namespace screens.sent
+
+/// A command that is on its way. `ask` and `words` are the draft it was made from, and a secret isn't in it.
+struct Asked { n: u64, key: str, ask: str, words: Vec<str>, secret: bool, is_over: bool = false, had_news: bool = false }
+
+/// Why something about a row couldn't be done, where its button is. `quoted` comes from outside.
+/// `unsure` is the draft that may have been sent all the same.
+@derive(Eq) pub struct Trouble { pub key: str, pub why: str, pub quoted: str = "", pub unsure: str = "" }
+
+/// What the user has put into the form of a row and not sent. `ask` is what the row asked then: the words are for nothing else.
+/// `marks` are the choices picked of many, and with `more` all of a long text shows. `who` is the thread that asks, if one does. Only words for a plain
+/// question are kept: all others count as `secret`.
+pub struct Typed { pub key: str, pub ask: str, pub who: str = "", pub secret: bool = false, pub words: ui.TextField = ui.TextField {}, pub marks: Vec<u64> = [], pub rest: Vec<ui.TextField> = [], pub more: bool = false }
+
+fn Typed.draft(t: Typed) -> kit.FormDraft { kit.FormDraft { words: t.words.clone(), marks: t.marks.clone(), rest: t.rest.clone() } }
+
+/// Such words between two runs of the app, and `rest` for the questions after the first. `unsure`: they were on their way, so they may have arrived.
+@derive(std.Json, Eq) pub struct Kept { pub key: str, pub ask: str, pub words: str, @std.Json(omit_empty: true) pub who: str = "", pub unsure: bool = false, @std.Json(omit_empty: true) pub rest: Vec<str> = [] }
+
+pub struct Sent {
+    /// One for each row at most.
+    pub troubles: Vec<Trouble> = []
+    pub typed: Vec<Typed> = []
+    asked: Vec<Asked> = []
+    count: u64 = 0
+}
+
+pub fn Sent.new() -> Sent { Sent {} }
+
+/// Whether something about it is on its way. That lasts until the engine has answered and a page came after it was sent.
+pub fn Sent.is_busy(s: Sent, key: str) -> bool { s.asked.view_of().any({ one => one.key == key }) }
+
+/// The number for a command about that row, once: none while another is on its way. `ask` names the draft that goes out with it, if one
+/// does. Its words stay until the command is done. A secret goes at once, and is typed again if it couldn't be sent.
+pub fn Sent.asks(mut s: Sent, key: str, ask: str = "", secret: bool = false) -> Option<u64> {
+    if s.is_busy(key) { return .None }
+    s.troubles.retain({ it => it.key != key })
+    s.count += 1
+    let words = if !secret && s.draft(key, ask) is .Some(t) { t.draft().fields() } else { [] }
+    s.asked.push(Asked { n: s.count, key: key.clone(), ask: ask.clone(), words, secret })
+    if secret { s.typed.retain({ t => !(t.key == key && t.ask == ask) }) }
+    .Some(s.count)
+}
+
+/// How a command ended. It gives back the row and what to say of it, which `trouble_of` has from now on, too. None when it is done, or when
+/// it isn't one of these: then the window says what there is to say.
+pub fn Sent.went(mut s: Sent, n: u64, how: data.How) -> Option<Trouble> {
+    let i = s.asked.view_of().find_index({ one => one.n == n && !one.is_over })?
+    let (why, quoted, unsure) = match how {
+        .Done => {
+            let (key, ask, words) = (s.asked[i].key.clone(), s.asked[i].ask.clone(), s.asked[i].words.clone())
+            // That page can have been the last: then none would end the wait.
+            if s.asked[i].had_news { let _ = s.asked.try_remove(i) } else { s.asked[i].is_over = true }
+            // What was typed since then wasn't sent.
+            s.typed.retain({ t => !(t.key == key && t.ask == ask && t.draft().fields() == words) })
+            return .None
+        }
+        // What is quoted may be the secret itself.
+        .Refused(it) => (it.why.clone(), if s.asked[i].secret { "" } else { it.quoted.clone() }, it.may_have_happened)
+        .Gone(it) => ("Clawban's engine didn't answer.", "", it.may_have_acted)
+    }
+    let one = s.asked.try_remove(i)?
+    s.fails(one.key, if unsure { "$why It may have been done all the same." } else { why }, quoted, if unsure { one.ask } else { "" })
+    s.trouble_of(one.key)
+}
+
+/// For what the screen itself finds, such as a question that isn't asked any more.
+pub fn Sent.fails(mut s: Sent, key: str, why: str, quoted: str = "", unsure: str = "") {
+    s.troubles.retain({ it => it.key != key })
+    s.troubles.push(Trouble { key: key.clone(), why: why.clone(), quoted: quoted.clone(), unsure: unsure.clone() })
+}
+
+pub fn Sent.trouble_of(s: Sent, key: str) -> Option<Trouble> { s.troubles.find({ it => it.key == key }) }
+
+/// For the line under a form.
+pub fn Trouble.line(t: Trouble) -> str { if t.quoted == "" { t.why.clone() } else { "${t.why} ${t.quoted}" } }
+
+/// The next page of the rows is here. With `about`, only of those whose key starts so.
+pub fn Sent.news(mut s: Sent, about: str = "") {
+    s.asked.retain({ one => !(one.is_over && one.key.starts_with(about)) })
+    for i in 0..s.asked.len() { if s.asked[i].key.starts_with(about) { s.asked[i].had_news = true } }
+}
+
+/// Forgets the drafts of what isn't asked any more, and a secret once another row is picked. `is_asked` gets whether the draft was typed as a
+/// secret: a request that is for one now, or no longer, asks something else, and those words would be shown or kept.
+pub fn Sent.keep(mut s: Sent, picked: str, is_asked: |str, str, bool| -> bool) { s.typed.retain({ t => is_asked(t.key, t.ask, t.secret) && (!t.secret || t.key == picked) }) }
+
+pub fn Sent.draft(s: Sent, key: str, ask: str) -> Option<Typed> { s.typed.find({ t => t.key == key && t.ask == ask }) }
+
+/// Where that draft is in `typed`. It is there from now on.
+pub fn Sent.typing(mut s: Sent, key: str, ask: str, secret: bool = false, who: str = "") -> u64 {
+    if s.typed.view_of().find_index({ t => t.key == key && t.ask == ask }) is .Some(i) { return i }
+    s.typed.push(Typed { key: key.clone(), ask: ask.clone(), who: who.clone(), secret })
+    s.typed.len() - 1
+}
+
+/// Puts these words in that draft. A field makes a space of a line break, and here it stays one, for a box of several lines.
+pub fn Sent.write(mut s: Sent, key: str, ask: str, words: str) {
+    let i = s.typing(key, ask)
+    s.typed[i].words.set(words)
+    s.typed[i].words.value = words.clone()
+}
+
+/// The words to have again when the app opens next. No secret is among them.
+pub fn Sent.unsent(s: Sent) -> Vec<Kept> { [Kept { key: t.key.clone(), ask: t.ask.clone(), words: t.words.value.clone(), who: t.who.clone(), unsure: s.may_be_there(t), rest: t.draft().further() } for t in s.typed if !t.secret && !t.draft().is_blank()] }
+priv fn Sent.may_be_there(s: Sent, t: Typed) -> bool {
+    t.ask != "" && (s.asked.any({ one => !one.is_over && one.key == t.key && one.ask == t.ask }) || s.trouble_of(t.key) is .Some(it) && it.unsure == t.ask)
+}
+
+/// Forgets every secret.
+pub fn Sent.leave(mut s: Sent) { s.typed.retain({ t => !t.secret }) }
+
+/// After each layout: a secret whose field isn't in the window any more is gone, whatever took it away. `forms` has the places where the
+/// form for a row and what it asks can stand.
+pub fn Sent.drop_unseen<Msg>(mut s: Sent, w: ui.Scene<Msg>, forms: |str, str| -> Vec<ui.Id>) {
+    s.typed.retain({ t => !t.secret || forms(t.key, t.ask).view_of().any({ at => kit.is_there(w, kit.form_field(at)) }) })
+}
+
+/// `unsent` as a text for `recover.Work`, empty when there is nothing, and `read_back` takes it when the app opens.
+pub fn Sent.written(s: Sent) -> str {
+    let all = s.unsent()
+    if all.is_empty() { "" } else { std.json.encode(all) }
+}
+pub fn Sent.read_back(mut s: Sent, written: str) { s.bring_back(std.json.decode<Vec<Kept>>(written) ?? []) }
+
+/// Before anything is typed.
+pub fn Sent.bring_back(mut s: Sent, all: Vec<Kept>) {
+    for one in all {
+        s.write(one.key, one.ask, one.words)
+        let i = s.typing(one.key, one.ask)
+        s.typed[i].who = one.who.clone()
+        let it = kit.FormDraft {}
+        it.takes("", one.rest)
+        s.typed[i].rest = it.rest.clone()
+        if one.unsure { s.fails(one.key, "Clawban closed before that was answered. It may have been done all the same.", "", one.ask) }
+    }
+}

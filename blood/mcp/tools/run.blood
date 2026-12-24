@@ -1,0 +1,92 @@
+/// Which function does which tool. Whether the caller may use it at all, the server asked before.
+namespace mcp.tools
+
+/// The engine, with a note once it has changed something or may have. A dry run changes nothing.
+priv layer Noting(acted: Shared<std.sync.Mutex<bool>>): data.Engine needs { data.Engine } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let answer: data.Answer = data.Engine.act(ask) catch {
+            data.Refused { why, quoted, may_have_happened } => { note(acted, may_have_happened); fail data.Refused { why, quoted, may_have_happened } }
+            data.Gone { may_have_acted } => { note(acted, may_have_acted); fail data.Gone { may_have_acted } }
+        }
+        note(acted, answer.dry_run != .Some(true))
+        answer
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { data.Engine.read(what)? }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { data.Engine.news(engine, after, wait_ms)? }
+}
+
+priv fn note(acted: Shared<std.sync.Mutex<bool>>, is: bool) { if is { Shared.with_mutex(acted) { mut did => did = true } } }
+
+/// `call.tool` is one of `tables.tools()`, by its name of today: `mcp.Request` has the old ones replaced. What goes wrong after a change
+/// says that it may have happened, or the agent would do it a second time.
+pub fn run(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    let acted: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(false)
+    defer Shared.release_mutex<bool>(move acted)
+    provide { Noting(acted) } {
+        do(call) catch {
+            data.Refused { why, quoted, may_have_happened } => fail data.Refused { why, quoted, may_have_happened: may_have_happened || Shared.with_mutex(acted) { mut did => did } }
+            data.Gone { may_have_acted } => fail data.Gone { may_have_acted: may_have_acted || Shared.with_mutex(acted) { mut did => did } }
+        }
+    }
+}
+
+priv fn do(call: Call) -> Said needs { data.Engine, std.sys.Clock } fails { data.Refused, data.Gone } {
+    match call.tool {
+        "list_boards" => list_boards(call)?
+        "get_board" => get_board(call)?
+        "board_status" => board_status(call)?
+        "show_board" => show_board(call)?
+        "open" => open(call)?
+        "list_repos" => list_repos(call)?
+        "list_t3_projects" => list_t3_projects(call)?
+        "list_linear_teams" => list_linear_teams(call)?
+        "list_linear_projects" => list_linear_projects(call)?
+        "add_cards" => add_cards(call)?
+        "update_card" => update_card(call)?
+        "set_pr_labels" => set_pr_labels(call)?
+        "import_linear_issue" => import_linear_issue(call)?
+        "import_t3_thread" => import_t3_thread(call)?
+        "import_rex_session" => import_rex_session(call)?
+        "watch_pr" => watch_pr(call)?
+        "start_agent" => start_agent(call)?
+        "send_to_agent" => send_to_agent(call)?
+        "read_agent" => read_agent(call)?
+        "answer_agent" => answer_agent(call)?
+        "detach_agent" => detach_agent(call)?
+        "settle_thread" => settle_thread(call)?
+        "start_mate" => start_mate(call)?
+        "set_mate" => set_mate(call)?
+        "ask_board_mate" => ask_board_mate(call)?
+        "notify_user" => notify_user(call)?
+        "tell_minion" => tell_minion(call)?
+        "tell_mission_mate" => tell_mission_mate(call)?
+        "post_to_board" => post_to_board(call)?
+        "create_board" => create_board(call)?
+        "update_board" => update_board(call)?
+        "set_board_icon" => set_board_icon(call)?
+        "create_due_today_board" => create_due_today_board(call)?
+        "delete_board" => delete_board(call)?
+        "start_mission" => start_mission(call)?
+        "mission_ask" => mission_ask(call)?
+        "update_mission" => update_mission(call)?
+        "submit_plan" => submit_plan(call)?
+        "stage_proof" => stage_proof(call)?
+        "review_plan" => review_plan(call)?
+        "check_result" => check_result(call)?
+        "tell_mate" => tell_mate(call)?
+        "inbox" => inbox(call)?
+        "inbox_resolve" => inbox_resolve(call)?
+        "canvas_publish" => canvas_publish(call)?
+        "canvas_get" => canvas_get(call)?
+        "canvas_list" => canvas_list(call)?
+        "canvas_delete" => canvas_delete(call)?
+        "get_canvases" => get_canvases(call)?
+        "link_canvas" => link_canvas(call)?
+        "unlink_canvas" => unlink_canvas(call)?
+        "grafana_datasources" => grafana_datasources(call)?
+        "grafana_query" => grafana_query(call)?
+        "sketch" => sketch(call)?
+        "canvas_png" => canvas_png(call)?
+        _ => fail data.Refused { why: "Unknown tool \"clawban_${call.tool}\". Call tools/list to see the clawban_* tools." }
+    }
+}

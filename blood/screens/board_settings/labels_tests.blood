@@ -1,0 +1,189 @@
+/// The labels for agents' pull requests on the sheet: where they are picked from, saving them, and putting them on what is open.
+namespace screens.board_settings
+
+priv fn kettle() -> data.Named { data.Named { id: "/made-up/kettle", name: "Kettle" } }
+priv fn harbour() -> data.Named { data.Named { id: "/made-up/harbour", name: "Harbour" } }
+priv fn asked(folder: str) -> str { "${std.json.encode(data.Source.Labels { folder: folder.clone() })} " }
+priv fn all_there() -> Vec<data.Named> { [data.Named { id: "L1", name: "agent" }, data.Named { id: "L2", name: "docs" }, data.Named { id: "L3", name: "maps" }] }
+
+/// A board without agents of its own, whose cards work in Kettle and in Harbour.
+priv fn with_cards(labels: Vec<str>) -> data.BoardPage {
+    let p = chores()
+    p.repos = [kettle(), harbour()]
+    p.board.pr_labels = labels.clone()
+    p
+}
+priv fn rig_labels(labels: Vec<str>, came: Result<Vec<data.Named>, str>, kind: data.RefusedKind = .Other) -> Rig needs { std.test.Asserts } {
+    let t = kit.Theme.new(.Dark)
+    let page = with_cards(labels)
+    let r = rig_of(Screen.new(ui.key("window").child("sheet"), 10, page, 1, data.Settings {}, t), t, page.clone())
+    r.a.s.heard(.Labels { folder: "/made-up/kettle" }, came, kind)
+    r.go(.Agents)
+    r
+}
+priv fn labels_saved(mut r: Rig) -> Option<Vec<str>> needs { std.test.Asserts } {
+    for one in r.saves() { if one is .Edit { edits, .. } { for edit in edits { if edit is .PrLabels(all) { return .Some(all.clone()) } } } }
+    .None
+}
+
+test "labels are there to pick when agents can open pull requests, or when the board has some" {
+    let (bare, labelled, used) = (chores(), chores(), chores())
+    labelled.board.pr_labels = ["docs"]
+    used.repos = [kettle()]
+    let row = data.CardRow { board: id(1), column: id(10), id: id(20), order: json.Order { value: 1.0 }, title: "Dig" }
+    bare.cards = [row.clone()]
+    let worked = bare.clone()
+    row.thread = .Some(base.TextId { text: "a-thread" })
+    worked.cards = [row]
+    for (page, shows) in [(chores(), false), (bare, false), (labelled, true), (used, true), (worked, true)] { assert rig(page.clone()).a.s.shows_labels() == shows }
+}
+
+test "labels are picked from the repository of the latest card when the board has none, and from another one of its cards" {
+    assert !rig(chores()).says().contains("Labels for agent PRs")
+    let t = kit.Theme.new(.Dark)
+    assert Screen.new(ui.key("window").child("sheet"), 10, with_cards([]), 1, data.Settings {}, t).outs.contains(.Ask(.Labels { folder: "/made-up/kettle" }))
+    let r = rig_labels([], .Ok(all_there()))
+    assert r.says().contains("From Kettle on GitHub") && r.says().contains("Some cards use another repository")
+    r.press("Repository of the labels")
+    r.press("Harbour")
+    assert r.outs() == asked("/made-up/harbour") && r.says().contains("From Harbour on GitHub")
+    // What the other one had comes too late.
+    r.a.s.heard(.Labels { folder: "/made-up/kettle" }, .Err("gh isn't signed in."))
+    r.a.s.heard(.Labels { folder: "/made-up/harbour" }, .Ok(all_there()))
+    r.settle()
+    assert !r.says().contains("gh isn't signed in")
+    // With agents of its own the board's repository counts.
+    r.press("Hand cards")
+    let _ = r.outs()
+    r.a.s.heard(.Projects, .Ok([data.Named { id: "p2", name: "Lighthouse", more: "/made-up/lighthouse" }]))
+    r.settle()
+    r.press("Project")
+    r.press("Lighthouse")
+    assert r.outs().contains(asked("/made-up/lighthouse"))
+}
+
+test "labels are ticked on a page of the sheet, and Save sends them once" {
+    let r = rig_labels(["docs"], .Ok(all_there()))
+    assert !r.a.s.has_menu()
+    r.press("Choose Labels")
+    r.press("agent")
+    r.press("docs")
+    assert r.a.s.has_menu() && !r.says().contains("Board name")
+    r.press("Done")
+    assert !r.a.s.has_menu()
+    assert r.outs() == ""
+    let has: str = r.w.a11y.speak(r.w.focused())
+    std.test.assert_eq(has, has.starts_with("Choose Labels"), true)
+    r.press("Choose Labels")
+    // Escape ends the page first, not the sheet.
+    r.tell(.Shut)
+    assert !r.a.s.has_menu() && r.outs() == ""
+    assert labels_saved(mut r) == .Some(["agent"])
+    // The same again, in another order and case, is no change.
+    let same = rig_labels(["Docs", "agent"], .Ok(all_there()))
+    same.a.s.draft.labels = ["agent", "docs"]
+    same.press("Save")
+    assert same.outs() == "close "
+}
+
+test "without a list their names are typed, and the list can be asked for again" {
+    let r = rig_labels([], .Err("gh isn't signed in."))
+    assert r.says().contains("gh isn't signed in.") && !r.says().contains("Choose Labels")
+    r.types("Labels", "agent, docs, agent")
+    assert r.a.s.draft.labels == ["agent", "docs"]
+    r.press("Try Again")
+    assert r.outs() == asked("/made-up/kettle")
+    r.a.s.heard(.Labels { folder: "/made-up/kettle" }, .Ok(all_there()))
+    r.settle()
+    assert r.says().contains("agent, docs") && labels_saved(mut r) == .Some(["agent", "docs"])
+}
+
+test "labels that come from another hand are taken unless the user picked some, and what GitHub doesn't have is said" {
+    let r = rig_labels(["docs"], .Ok(all_there()))
+    r.page.board.pr_labels = ["maps"]
+    r.page.board.pr_label_error = .Some("GitHub has no label maps.")
+    r.news()
+    assert r.a.s.draft.labels == ["maps"] && r.a.s.tags.rows.picked() == ["maps"] && r.says().contains("GitHub has no label maps.")
+    r.press("Choose Labels")
+    r.press("agent")
+    r.press("Done")
+    r.page.board.pr_labels = ["docs"]
+    r.page.board.pr_label_error = .None
+    r.news()
+    assert r.a.s.draft.labels == ["maps", "agent"] && !r.says().contains("GitHub has no label")
+}
+
+test "what is open gets the labels once the board has them, and how it went is said" {
+    let none = rig_labels([], .Ok(all_there()))
+    none.press("Label Existing PRs")
+    assert none.outs() == ""
+    let (asks, saves) = ("label ${std.json.encode(data.Command.Board(.LabelPulls { board: id(1) }))} ", "label ${std.json.encode(data.Command.Board(.Edit { board: id(1), edits: [.PrLabels(["docs", "agent"])] }))} ")
+    let r = rig_labels(["docs"], .Ok(all_there()))
+    // Those the board has already aren't saved again.
+    r.press("Label Existing PRs")
+    r.press("Label Existing PRs")
+    assert r.outs() == asks
+    r.a.s.labelling("")
+    r.a.s.labelled(.Some(data.LabelsWent { labelled: 2, failed: 1 }))
+    r.settle()
+    assert r.says().contains("Labelled 2 PRs, 1 failed.") && r.outs() == ""
+    r.press("Choose Labels")
+    r.press("agent")
+    r.press("Done")
+    r.press("Label Existing PRs")
+    assert r.outs() == saves
+    // The board didn't take them, so nothing is labelled.
+    r.a.s.labelling("The disk is full.")
+    r.settle()
+    assert r.outs() == "" && r.says().contains("The disk is full.")
+    r.press("Label Existing PRs")
+    assert r.outs() == saves
+    r.a.s.labelling("")
+    assert r.outs() == asks
+    r.a.s.labelling("")
+    r.a.s.labelled(.Some(data.LabelsWent {}))
+    r.settle()
+    assert r.says().contains("No open PRs.") && !r.says().contains("The disk is full.")
+    // What it would do, and one that was asked for elsewhere.
+    r.press("Label Existing PRs")
+    r.a.s.labelled(.Some(data.LabelsWent { why: .Some("Nothing was labelled: this is a dry run.") }))
+    r.a.s.labelled(.Some(data.LabelsWent { labelled: 9 }))
+    r.settle()
+    assert r.says().contains("this is a dry run") && r.a.s.draft.changes("", data.Settings {}).is_empty()
+}
+
+test "a new board starts with its labels when it has agents" {
+    let r = rig_new(data.Settings {})
+    r.go(.Agents)
+    assert !r.says().contains("Labels for agent PRs")
+    r.types("Board name", "Trips")
+    r.press("Hand cards")
+    r.a.s.heard(.Projects, .Ok([data.Named { id: "p1", name: "Harbour", more: "/made-up/harbour" }]))
+    r.settle()
+    r.press("Project")
+    r.press("Harbour")
+    r.a.s.heard(.Labels { folder: "/made-up/harbour" }, .Ok(all_there()))
+    r.settle()
+    assert !r.says().contains("Label Existing PRs")
+    r.press("Choose Labels")
+    r.press("maps")
+    r.press("Done")
+    let _ = r.outs()
+    r.a.s.save()
+    assert r.outs().contains("\"PrLabels\":")
+    r.a.s.saving = false
+    r.press("Hand cards")
+    r.a.s.save()
+    assert !r.outs().contains("PrLabels")
+}
+
+test "whether the GitHub CLI can be used is said, and that nothing is labelled until it can" {
+    let until = "PRs aren't labelled until gh is installed and signed in."
+    for (kind, says) in [(data.RefusedKind.GhSignedOut, "Not signed in: run gh auth login"), (.NoGh, "gh isn't installed")] {
+        let r = rig_labels([], .Err("No labels."), kind)
+        assert r.says().contains("GitHub CLI") && r.says().contains(says) && r.says().contains(until)
+    }
+    let r = rig_labels([], .Ok(all_there()))
+    assert r.says().contains("Installed and signed in") && !r.says().contains(until)
+    for why in ["GitHub can't be reached.", data.GH_SIGNED_OUT, data.not_installed("gh")] { assert !rig_labels([], .Err(why.clone())).says().contains(until) }
+}

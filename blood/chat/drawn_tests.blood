@@ -1,0 +1,131 @@
+/// What a call drew, in the conversation: its room, and which are in view.
+namespace chat
+
+priv fn drew(id: str, what: Drew) -> Item { Item { id: id.clone(), body: .Call { tool: .Mcp, summary: "Called draw", input: "", output: "ok", drew: .Some(what.clone()) } } }
+priv fn page(id: str) -> Item { drew(id, .Page { path: "/t3/$id.html", title: "Plan", height: 200.0 }) }
+priv fn some_lines(id: str, n: u64) -> Item { words(id, .You, std.text.join(["Line $i" for i in 0..n], "\n\n")) }
+
+/// The lists it gave out since the last time: the entries, or a dash for none.
+priv fn Stage.drew(mut a: Stage) -> str {
+    let out: Vec<str> = []
+    for o in a.outs { if o is .Drew { chat, all } { out.push("$chat ${if all.is_empty() { "-" } else { std.text.join([d.item.clone() for d in all], ",") }}") } }
+    a.outs.clear()
+    std.text.join(out, "; ")
+}
+/// The room of what the entry drew, or 0.
+priv fn Stage.room(a: Stage, item: str) -> f32 {
+    let c = a.s.talks[a.s.now]
+    for n in c.near { if c.item(n.row.seq).id == item { return if n.drawn is .Some(p) { p.h } else { 0.0 } } }
+    -1.0
+}
+/// Also for one that is out of view.
+priv fn Stage.has_room(a: Stage, item: str) -> bool {
+    let c = a.s.talks[a.s.now]
+    if c.find(item) is .Some(at) { c.room_for(c.first + at).is_some() } else { false }
+}
+
+test "what a call drew stands under it, in the room it is said to need, and folds with no other work" {
+    let (a, w) = staged([talk([words("a", .You, "Draw it"), Item { id: "b", body: .Thought { text: "Hm" } }, page("c"), Item { id: "d", body: .Thought { text: "So" } }])])
+    assert a.drew() == "captain c" && a.room("c") == 200.0 && a.s.talks[0].rows.len() == 4
+    a.s.talks[0].size_drawn("c", 260.0)
+    a.frame(mut w)
+    assert a.room("c") == 260.0 && a.drew() == ""
+    // Nobody found it: a call like any other.
+    a.s.talks[0].size_drawn("c", 0.0)
+    a.frame(mut w)
+    assert a.room("c") == 0.0 && a.drew() == "captain -"
+    // The card is drawn there by whoever draws the chat, and what is pressed on it goes out.
+    heard(mut a, mut w, .Drawn { item: "c", what: .Flip })
+    assert a.outs.any({ o => o is .Pressed { chat: "captain", item: "c", what: .Flip } })
+}
+
+test "a canvas shows under the last call that drew it alone" {
+    let canvas = Drew.Canvas { id: "plan" }
+    let (a, w) = staged([talk([drew("a", canvas), drew("b", .Canvas { id: "nets" }), words("c", .You, "Again")])])
+    assert a.drew() == "captain a,b" && a.room("a") > 0.0
+    a.s.talks[0].put(Item { state: .Running, ..drew("d", canvas) })
+    a.frame(mut w)
+    assert a.drew() == "captain b,d" && !a.has_room("a") && a.has_room("b")
+    // A call that has its answer only later.
+    a.s.talks[0].put(Item { id: "e", body: .Call { tool: .Mcp, summary: "Called draw", input: "", output: "" }, state: .Running })
+    a.frame(mut w)
+    assert a.drew() == ""
+    a.s.talks[0].put(drew("e", canvas))
+    a.frame(mut w)
+    assert a.drew() == "captain b,e" && !a.has_room("d") && a.has_room("e")
+}
+
+test "a canvas's calls that are read again as they were are laid out no second time" {
+    let canvas = Drew.Canvas { id: "plan" }
+    let c = talk([drew("a", canvas), words("b", .You, "Again"), drew("c", canvas)])
+    let was = [r.rev for r in c.rows]
+    for i in [drew("a", canvas), drew("c", canvas)] { c.put(i.clone()) }
+    assert [r.rev for r in c.rows] == was
+    c.put(Item { state: .Running, ..drew("c", canvas) })
+    assert c.rows[0].rev > was[0]
+}
+
+test "a page whose agent says no height gets the usual room, so that it is asked for" {
+    let (a, w) = staged([talk([drew("a", .Page { path: "/t3/a.html", title: "Plan", height: 0.0 })])])
+    assert a.drew() == "captain a" && a.room("a") == DRAWN
+    // Nobody found it.
+    a.s.talks[0].size_drawn("a", 0.0)
+    a.frame(mut w)
+    assert a.room("a") == 0.0
+}
+
+test "only what is in view is named, and nothing once another chat comes or nobody sees the window" {
+    let other = Talk.new("mate", "Mate", "The mate", [page("z")])
+    let (a, w) = staged([talk([page("a"), some_lines("b", 12), some_lines("c", 12), some_lines("d", 12), page("e")]), move other])
+    assert a.drew() == "captain e"
+    a.s.talks[0].scroll.to(0.0)
+    a.frame(mut w)
+    assert a.drew() == "captain a"
+    heard(mut a, mut w, .Seen { seen: false })
+    assert a.drew() == "captain -"
+    heard(mut a, mut w, .Seen { seen: true })
+    assert a.drew() == "captain a"
+    a.s.open("mate", "Mate", "The mate")
+    a.frame(mut w)
+    assert a.drew() == "captain -; mate z"
+    a.outs = a.s.leave()
+    assert a.drew() == "mate -"
+}
+
+test "a page above the view that turns out higher moves nothing of what the user reads" {
+    let (a, w) = staged([talk([page("a"), some_lines("b", 12), some_lines("c", 12), some_lines("d", 12), some_lines("e", 12), some_lines("f", 12)])])
+    a.s.talks[0].scroll.to(700.0)
+    a.frame(mut w)
+    let c = a.s.talks[0]
+    let was = c.scroll.top(c.row_of(c.first + 3)) - c.scroll.offset()
+    a.s.talks[0].size_drawn("a", 900.0)
+    a.frame(mut w)
+    let now = a.s.talks[0]
+    assert now.scroll.top(now.row_of(now.first + 3)) - now.scroll.offset() == was
+    // Its room is there once the user comes back to it.
+    a.s.talks[0].scroll.to(0.0)
+    a.frame(mut w)
+    assert a.room("a") == 900.0
+}
+
+priv fn Stage.highs(a: Stage) -> Vec<f32> { [n.h for n in a.s.talks[0].near] }
+
+test "a chat that nobody hangs anything in has no more under a message that links to a card than under any other" {
+    let link = "clawban://card/6A1C0E52-0D7F-4B57-9D2E-5A4F3C2B1A12"
+    let long = std.text.join(["Paragraph $i goes on for a while, and then for a while more, so that this message is cut into several rows." for i in 0..12], "\n\n")
+    let (a, w) = staged([talk([words("a", .Agent, "See $link"), words("b", .Agent, "$long\n\n$link"), words("c", .You, "And $link")])])
+    let was = a.highs()
+    assert a.drew() == "" && a.room("a") == 0.0 && [one.0.clone() for one in a.s.talks[0].linking()] == ["a", "b"]
+    a.s.talks[0].hang(["a", "b"])
+    a.frame(mut w)
+    assert a.room("a") == LIVE && a.drew().contains("b") && a.highs() != was
+    // Under a message in parts it stands once, after the last of them.
+    let c = a.s.talks[0]
+    assert [c.room_under(row).is_some() for row in c.rows if c.item(row.seq).id == "b"].count({ on => on }) == 1
+    a.s.talks[0].size_drawn("a", 90.0)
+    a.frame(mut w)
+    assert a.room("a") == 90.0 && a.s.room_of("a") is .Some(_) && a.s.room_of("c") is .None
+    a.s.talks[0].hang([])
+    a.frame(mut w)
+    assert a.highs() == was && a.room("a") == 0.0
+}

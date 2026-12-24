@@ -1,0 +1,13 @@
+/// Test only: an app that kills its engine again and again, for `check.sh` here, and says single things to one, for `trial/check.py`.
+Package {
+    name: "engine.rounds"
+    entry: "engine.rounds.main"
+    deps: [
+        Dep { name: "base", source: .Path { path: "../../base" }, caps: [] }
+        Dep { name: "json", source: .Path { path: "../../json" }, caps: [] }
+        Dep { name: "data", source: .Path { path: "../../data" }, caps: [] }
+        Dep { name: "store", source: .Path { path: "../../store" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "engine", source: .Path { path: "../../engine" }, caps: [.Clock, .Fs, .Net, .Random], allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["engine_*"] }
+}

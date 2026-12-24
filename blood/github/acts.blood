@@ -1,0 +1,137 @@
+/// What the user does to a pull request. Each is sent once: after a timeout nobody knows whether GitHub took it.
+namespace github
+
+const REPLY: str = "mutation($$id:ID!,$$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$$id,body:$$body}){comment{id}}}"
+const RESOLVE: str = "mutation($$id:ID!){resolveReviewThread(input:{threadId:$$id}){thread{id}}}"
+const UNRESOLVE: str = "mutation($$id:ID!){unresolveReviewThread(input:{threadId:$$id}){thread{id}}}"
+const LABELING_MS: u64 = 30_000
+
+fn named_pull(pull: str) -> PullId fails { outside.Failed } { PullId.parse(pull) ?? fail refused("That isn't the address of a pull request.") }
+
+fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let id = named_pull(pull)?
+    let path = "repos/${id.repo.text()}/pulls/${id.number}"
+    match what {
+        .Comment { text } => comment(held, id, text)?
+        .Review { head, verdict, text, comments } => {
+            let event = match verdict { .Approve => "APPROVE", .RequestChanges => "REQUEST_CHANGES", .Comment => "COMMENT" }
+            // The commit that was read, which the numbers of the lines are from. Without it GitHub would take the newest one.
+            if !is_commit(head) { fail refused("A review is only sent for the commit that was looked at, and none was named.") }
+            let parts: Vec<(str, str)> = [("event", quoted(event)), ("commit_id", quoted(head))]
+            if !text.is_empty() { parts.push(("body", quoted(text))) }
+            let on_lines: Vec<str> = []
+            for c in comments { on_lines.push(on_line(c)?) }
+            if !on_lines.is_empty() { parts.push(("comments", list(on_lines))) }
+            // GitHub would put it on the old commit and say nothing. For a merge it compares them itself.
+            if printed(held, gh(["api", path.clone(), "--jq", ".head.sha"], true, REVIEWING_MS))?.trim() != head { fail refused("It wasn't sent: the pull request has other commits than the ones you looked at. Refresh it to see them.") }
+            let _ = send(held, "POST", "$path/reviews", object(parts))?
+        }
+        .Reply { thread, text } => change(held, REPLY, [("id", quoted(thread)), ("body", quoted(text))])?
+        .Resolve { thread, resolved } => change(held, if resolved { RESOLVE } else { UNRESOLVE }, [("id", quoted(thread))])?
+        .Reviewers { add, remove } => {
+            for (method, names) in [("POST", add.clone()), ("DELETE", remove.clone())] {
+                if !names.is_empty() { let _ = send(held, method, "$path/requested_reviewers", object([("reviewers", std.json.encode<Vec<str>>(names))]))? }
+            }
+        }
+        .Labels { add, remove } => label(held, id, add, remove)?
+        .RerunFailed { check } => {
+            let (repo, run) = data.actions_run(check) ?? fail refused("Only a check of GitHub's own Actions can be run again from here.")
+            // The address is whatever the service behind the check wrote.
+            if !std.text.eq_ignore_ascii_case(repo, id.repo.text()) { fail refused("That check belongs to another repository.") }
+            let _ = printed(held, gh(["run", "rerun", "$run", "--failed", "--repo", repo.clone()], false, REVIEWING_MS))?
+        }
+        .Merge { head, method, as_admin } => merge(held, id, head, method, as_admin)?
+        .Run { .. } => fail refused("A command of the user's own is looked up first.")
+    }
+}
+
+/// Sends JSON to GitHub, as input, so that no word of it is in the list of processes.
+fn send(held: Shared<std.sync.Mutex<Held>>, method: str, path: str, body: str) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    printed(held, gh(["api", "-X", method.clone(), path.clone(), "--input", "-"], false, REVIEWING_MS, body))?
+}
+
+fn comment(held: Shared<std.sync.Mutex<Held>>, id: PullId, text: str) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let _ = send(held, "POST", "repos/${id.repo.text()}/issues/${id.number}/comments", object([("body", quoted(text))]))?
+}
+
+/// One that GitHub refused can still come with data, all of it null.
+priv fn change(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let _ = ask(held, query, values, false, REVIEWING_MS)?.whole()?
+}
+
+/// A comment on a line, or on the lines from `start_line` on. GitHub refuses a range of one.
+priv fn on_line(c: data.PullComment) -> str fails { outside.Failed } {
+    let (.Some(path), .Some(line)) = (c.path.clone(), c.line) else { fail refused("A comment in a review needs a file and a line.") }
+    let side = if c.side is .Left { "\"LEFT\"" } else { "\"RIGHT\"" }
+    let parts: Vec<(str, str)> = [("path", quoted(path)), ("line", "$line"), ("side", side.clone()), ("body", quoted(c.text))]
+    if c.start_line is .Some(start) {
+        if start != line {
+            parts.push(("start_line", "$start"))
+            parts.push(("start_side", side.clone()))
+        }
+    }
+    object(parts)
+}
+
+/// Its whole name, never the beginning of one.
+priv fn is_commit(head: str) -> bool { head.len() >= 40 && std.bytes.of_str(head).all({ b => std.text.is_ascii_hexdigit(b) }) }
+
+/// Only the commit the user saw. GitHub compares it as it merges, so nothing can slip in between.
+priv fn merge(held: Shared<std.sync.Mutex<Held>>, id: PullId, head: str, method: data.MergeMethod, as_admin: bool) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    if !is_commit(head) { fail refused("A pull request is only merged at the commit that was looked at, and none was named.") }
+    let args: Vec<str> = ["pr", "merge", id.url(), match method { .Squash => "--squash", .Merge => "--merge", .Rebase => "--rebase" }, "--match-head-commit", head.clone()]
+    // Past rules that aren't met.
+    if as_admin { args.push("--admin") }
+    let went = try printed(held, gh(args, false, REVIEWING_MS))
+    if went is .Err(why) {
+        if why.quoted.contains("Head branch was modified") { fail outside.Failed { fault: .Refused, why: "It wasn't merged: it has other commits than the ones you looked at.", quoted: why.quoted.clone() } }
+        fail why.clone()
+    }
+}
+
+/// `gh` reads a list of names as a line of CSV.
+priv fn one_name(name: str) -> str { if name.contains(",") || name.contains("\"") { "\"${name.replace("\"", "\"\"")}\"" } else { name.clone() } }
+
+/// Labels the repository doesn't have fail as `NotFound`, quoted one per line. For a pull request that isn't there nothing is quoted.
+priv fn label(held: Shared<std.sync.Mutex<Held>>, id: PullId, add: Vec<str>, remove: Vec<str>) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let args: Vec<str> = ["pr", "edit", id.url()]
+    for (flag, names) in [("--add-label", add.clone()), ("--remove-label", remove.clone())] {
+        if !names.is_empty() {
+            args.push(flag.clone())
+            args.push(std.text.join([one_name(name) for name in names], ","))
+        }
+    }
+    if args.len() == 3 { return }
+    let ran = run_gh(held, gh(args, false, LABELING_MS))?
+    if ran.status == 0 { return }
+    // A label may be called anything, "rate limit" too.
+    let missing = missing_in(ran.errors)
+    let words = ran.errors.split("'")
+    let unquoted = std.text.join([words[i].clone() for i in 0..words.len() if i % 2 == 0], "")
+    if !missing.is_empty() && !says_used_up(unquoted) { fail outside.Failed { fault: .NotFound, why: "GitHub has no such label.", quoted: std.text.join(missing, "\n") } }
+    // The rest of what `gh` prints is advice.
+    fail refusal(held, outside.Ran { errors: ran.errors.trim().split("\n")[0].clone(), ..ran }, true)
+}
+
+/// The labels `gh` couldn't find. `gh pr edit` stops at the first, `could not add label: 'foo' not found`; other commands name them
+/// all, `labels not found: foo, bar`.
+fn missing_in(said: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for line in said.split("\n") {
+        let small = std.text.ascii_lower_str(line)
+        if !small.contains("label") { continue }
+        let parts = line.split("' not found")
+        for part in parts[..parts.len() - 1] {
+            let words = part.split("'")
+            if words.len() > 1 { names.push(words[words.len() - 1].clone()) }
+        }
+        for start in ["label not found: ", "labels not found: "] {
+            let .Some(at) = index(small, start) else { continue }
+            let listed = line[at + start.len()..].clone().replace("'", "").replace("\"", "")
+            for name in listed.split(",") { names.push(name.trim().clone()) }
+        }
+    }
+    let out: Vec<str> = []
+    for name in names { if !name.is_empty() && !out.any({ o => std.text.lower(o) == std.text.lower(name) }) { out.push(name.clone()) } }
+    out
+}

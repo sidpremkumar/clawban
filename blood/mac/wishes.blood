@@ -1,0 +1,29 @@
+/// What the engine wishes of the app and the app can do by itself: notifications, the number on the Dock icon, the alert sound, to come
+/// to the front, and pictures of canvases (drawings.blood). The engine has decided by then that it is to be so.
+namespace mac
+
+/// What a click on a notification brings back: a place in Clawban, and the words that say there why. Nothing else.
+@derive(std.Json, Eq) pub struct Opens { pub at: Option<data.Place> = .None, pub board: Option<base.Id<base.of.Board>> = .None, pub title: str = "", pub who: str = "" }
+
+/// Whether the window's thread does it by itself. To open something is for [[Window.opens]], to draw a canvas for [[Window.drawings_take]], and the other wishes are still refused.
+fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .Badge(_) | .Play(_) | .ComeForward(_) }
+
+/// Whether it gets to macOS. `is_held`: the first notification would make macOS ask the user, and nobody may do that now, see [[FirstAsk]]. Then
+/// none goes out.
+fn gets_out(wish: data.Wish, is_held: bool) -> bool { !(is_held && wish is .Notify { .. }) }
+
+/// Only on the main thread.
+fn carry_out(wish: data.Wish) needs { shell.Notices } {
+    match wish {
+        .Notify { id, title, text, at, board, sound } =>
+            shell.post_notice([id.clone(), title.clone(), text.clone(), if board is .Some(on) { on.text() } else { "" }, std.json.encode<Opens>(opens_of(title, text, at, board))], sound)
+        .Clear { ids } => shell.take_back(ids)
+        .Badge(count) => shell.Notices.badge(count.to_u64())
+        // The Mac's own alert sound for each of them.
+        .Play(_) => shell.Notices.alert_sound()
+        _ => ()
+    }
+}
+
+/// Where the user goes who clicked on a notification that has this in it. Anything else only shows the window.
+fn opened_by(text: str) -> Opens { try { std.json.decode<Opens>(text)? } catch { std.json.Bad { .. } => Opens {} } }

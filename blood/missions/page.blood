@@ -1,0 +1,60 @@
+/// A board's missions as the screens and the reading tools get them. Only the boards and what was seen decide, never the
+/// moment.
+namespace missions
+
+priv fn Next.press(next: Next) -> data.Press { .Continue { wave: next.number.to_u32(), stages: next.stages.map({ i => tag(i) }), shared: next.size > 1 } }
+
+/// What the user can press now, the next step first.
+priv fn presses(m: data.Mission, site: Site, next: Option<Next>) -> Vec<data.Press> {
+    let out: Vec<data.Press> = []
+    match m.phase {
+        .Proposed => { return [.Plan, .Decline] }
+        .Approve => {
+            let may: bool = (try check_approval(m, site.board, false)).is_ok()
+            if may { out.push(.Approve) }
+            out.push(.SendBack)
+            if !may && (try check_approval(m, site.board, true)).is_ok() { out.push(.ApproveAnyway) }
+        }
+        .Build => if next is .Some(wave) && !wave.pressed { out.push(wave.press()) }
+        .Checks => {
+            if m.check_requested_at.is_some() { out.push(.Rerun) }
+            if can_finish(m) { out.push(.FinishAnyway) }
+        }
+        _ => {}
+    }
+    if !m.phase.is_open() { return out }
+    if m.amendments.any({ a => a.value.status == .Pending }) { out.push(.ResolveAmendment) }
+    out.push(.Cancel(touched_by_cancel(m, site).1))
+    out
+}
+
+/// The verdict that counts for the plan as it is. One of an earlier plan only does while it blocks.
+priv fn counted(m: data.Mission) -> Option<data.Verdict> {
+    let .Some(review) = m.review else { return .None }
+    let verdict: data.Verdict = effective(review.value)
+    if is_reviewed(m) || verdict == .Blocked { .Some(verdict) } else { .None }
+}
+
+fn row(m: data.Mission, site: Site) -> data.MissionRow {
+    let stands: Vec<data.Stand> = site.stands(m)
+    let waves: Vec<u64> = wave_numbers(m.stages)
+    let stages: Vec<data.StageRow> = []
+    let stale: Map<str, str> = Map.new()
+    for i in 0..m.stages.len() {
+        let head: Option<str> = site.open_head(m.stages[i].value)
+        for (id, diff) in stale_criteria(m, i, head) { stale.insert(id.clone(), diff.clone()) }
+        let unblocked: bool = prerequisites(m.stages, i).all { p => stands[p] == .Merged }
+        stages.push(data.StageRow {
+            after: direct(m.stages, i).filter({ p => stands[p] != .Merged }).map({ p => tag(p) }), head, stage: m.stages[i].value.clone(), stale: site.stale(m, i), stale_proof: moved_past(m.stages[i].value, head).is_some()
+            stands: stands[i], tag: tag(i), unblocked, wave: waves[i].to_u32()
+        })
+    }
+    let next: Option<Next> = next_wave(m, stands)
+    let (done, cards): (u32, u32) = (0, 0)
+    for kept in site.cards[..] { if kept.value.mission_id == .Some(m.id) && !kept.value.pending_archive { cards += 1; if site.is_done(kept.value) { done += 1 } } }
+    data.MissionRow { done, cards, let_go: if next is .Some(wave) && wave.pressed { .Some(wave.press()) } else { .None }, mission: m.clone(), next: presses(m, site, next), stages, stale, verdict: counted(m) }
+}
+
+fn page_of(missions: Vec<json.Kept<data.Mission>>, site: Site) -> data.MissionsPage {
+    data.MissionsPage { crew: site.board.crew_messages.map { c => c.value.clone() }, missions: missions.map { m => row(m.value, site) } }
+}

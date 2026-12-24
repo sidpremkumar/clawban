@@ -1,0 +1,418 @@
+// The app and its windows as AppKit has them: whether anyone can see a window, what the system looks like, right clicks,
+// and how to end the loop's wait.
+#import "shell.h"
+#import <Carbon/Carbon.h>
+#import <objc/runtime.h>
+
+enum { MAX_WINDOWS = 16 };
+// `lights` is where the buttons begin, or zero for where macOS has them, which is `own` once they were moved.
+static struct { uint64_t host; __weak NSWindow *window; NSPoint lights, own; bool secret; } g_windows[MAX_WINDOWS];
+
+NSWindow *shell_window(uint64_t host) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) return g_windows[i].window;
+    return nil;
+}
+
+uint64_t shell_host(NSWindow *window) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (window && g_windows[i].window == window) return g_windows[i].host;
+    return 0;
+}
+
+static NSEvent *nothing(void) {
+    return [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0
+        windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+}
+
+// With a pool of its own: another thread may have none.
+void shell_wake(void) { @autoreleasepool { [NSApp postEvent:nothing() atStart:NO]; } }
+
+// What AppKit hands out lives until the pool around it is emptied, and nothing but this puts one around the loop: a closed window
+// would stay for good. The loop swaps it right before each wait, when nothing of the last turn is in use any more. Blood's calls
+// have pools of their own inside.
+void *objc_autoreleasePoolPush(void);
+void objc_autoreleasePoolPop(void *pool);
+void shell_drain(void) {
+    static void *pool;
+    if (pool) objc_autoreleasePoolPop(pool);
+    pool = objc_autoreleasePoolPush();
+}
+
+// MARK: Right clicks
+
+// Blood 0.0.19 hands right clicks to AppKit instead of its app. This never knows what was clicked: it gives the click back to
+// Blood as a press of the right button, Blood finds the view under it as it does for the left one, and that view answers.
+// A native view in a slot keeps its own. Blood's views are the ones named Ui….
+static bool take_right_click(NSEvent *e) {
+    uint64_t host = shell_host(e.window);
+    NSView *content = e.window.contentView;
+    NSView *hit = [content hitTest:[content.superview convertPoint:e.locationInWindow fromView:nil]];
+    if (!host || !hit || (hit != content && ![NSStringFromClass(hit.class) hasPrefix:@"Ui"])) return false;
+    if (e.type == NSEventTypeRightMouseUp) return true;
+    enum { MOVE = 3, DOWN = 4, UP = 5, RIGHT = 1 << 16, PER_POINT = 16 };
+    int64_t x = llround(e.locationInWindow.x * PER_POINT), y = llround((NSHeight(content.bounds) - e.locationInWindow.y) * PER_POINT);
+    blood_ui_post_event(host, MOVE, 0, x, y);
+    blood_ui_post_event(host, DOWN, RIGHT, x, y);
+    // The menu takes the real release, so Blood gets its own now and doesn't keep the button down.
+    blood_ui_post_event(host, UP, RIGHT, x, y);
+    return true;
+}
+
+// Blood reads all that waits at once, but the loop answers only once it has. So what comes after a press that needs an answer
+// first waits in the queue: the press may move the keyboard to another box, or send or change what is typed in.
+static bool g_held;
+void shell_hold(void) { g_held = true; }
+void shell_listen(void) { g_held = false; }
+
+// Keys typed into a native text box can come all at once. The box holds the rest back itself where it has to.
+static bool needs_answer(NSEvent *e) {
+    if (e.type == NSEventTypeLeftMouseDown || e.type == NSEventTypeLeftMouseUp) return true;
+    return e.type == NSEventTypeKeyDown && ((e.modifierFlags & NSEventModifierFlagCommand) || ![e.window.firstResponder isKindOfClass:NSTextView.class]);
+}
+
+// MARK: Coming forward by itself
+
+// The user may be typing or clicking in another app when an agent has the window come forward, and none of that is meant for it. So from
+// the moment it really has the keyboard no key counts for a while, whatever it would do, and no press for a shorter one. Whoever types on
+// has the keys rest longer, until there was a pause: a held key that repeats is none. macOS may take its time to bring it, or not do so at all. `live` are the keys that went down where they count: a key that was held before stays dead
+// until it is let go. What counts is when a key was pressed, not when it is read.
+enum { KEY_CODES = 128, BUTTONS = 32 };
+static const double KEYS_REST = 1.5, PAUSE = 0.5, LONG_PAUSE = 2, PRESSES_REST = 0.5, GIVES_UP = 5;
+static struct { bool on, waits, gone, live[KEY_CODES]; double since, front, typed; uint32_t dead; } g_led;
+
+static double up_for(void) { return NSProcessInfo.processInfo.systemUptime; }
+
+void shell_led(void) {
+    memset(&g_led, 0, sizeof g_led);
+    g_led.on = g_led.waits = true, g_led.since = up_for();
+}
+
+void shell_led_front(void) { g_led.waits = false, g_led.front = up_for(); }
+
+// What the user types in has just gone, and the rest of it is meant for nothing else there: a "1" in it would answer another question. So no
+// key counts until they press somewhere or go on with Tab, or until a pause that is longer than one within a sentence. An arrow is part of a
+// sentence, as it goes back to a typo. Shortcuts with ⌘ are none and have the short pause, but Return with it still sends something.
+void shell_rest(double from) {
+    if (!g_led.on) memset(&g_led, 0, sizeof g_led);
+    memset(g_led.live, 0, sizeof g_led.live);
+    g_led.on = g_led.gone = true, g_led.typed = from;
+}
+// In another window the user goes on typing.
+void shell_typing_gone(uint64_t host) { if (shell_window(host).isKeyWindow) shell_rest(up_for()); }
+void shell_rest_ends(void) { if (g_led.gone) g_led.typed = 0; }
+void shell_typing_back(uint64_t host) { if (shell_window(host).isKeyWindow) shell_rest_ends(); }
+uint64_t shell_typing(uint64_t host) { return shell_slot_typed(shell_window(host)); }
+
+static void look_whether_led(void) {
+    if (!g_led.waits) return;
+    // Then it is the user who brings it.
+    if (up_for() - g_led.since > GIVES_UP) g_led.on = g_led.waits = false;
+    else if (NSApp.isActive && shell_host(NSApp.keyWindow)) shell_led_front();
+}
+
+void shell_lead(void) {
+    shell_led();
+    shell_to_front();
+    look_whether_led();
+}
+
+static bool is_not_meant(NSEvent *e) {
+    look_whether_led();
+    if (!g_led.on) return false;
+    double at = e.timestamp > 0 ? e.timestamp : up_for(), after = at - g_led.front;
+    switch (e.type) {
+        case NSEventTypeKeyDown: {
+            bool *live = &g_led.live[e.keyCode % KEY_CODES];
+            bool is_return = e.keyCode == 36 || e.keyCode == 76;
+            if (e.keyCode == 48 && !e.isARepeat) shell_rest_ends();
+            bool is_long = g_led.gone && (is_return || !(e.modifierFlags & NSEventModifierFlagCommand));
+            bool rests = g_led.waits || after < KEYS_REST || at - g_led.typed < (is_long ? LONG_PAUSE : PAUSE);
+            if (rests) *live = false;
+            else if (!e.isARepeat) *live = true;
+            if (rests && !e.isARepeat) g_led.typed = at;
+            return !*live;
+        }
+        case NSEventTypeKeyUp: {
+            bool was = g_led.live[e.keyCode % KEY_CODES];
+            g_led.live[e.keyCode % KEY_CODES] = false;
+            return !was;
+        }
+        case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown: {
+            uint32_t button = 1u << (e.buttonNumber % BUTTONS);
+            bool dead = g_led.waits || after < PRESSES_REST;
+            g_led.dead = dead ? g_led.dead | button : g_led.dead & ~button;
+            if (!dead) shell_rest_ends();
+            return dead;
+        }
+        case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
+            return g_led.dead & 1u << (e.buttonNumber % BUTTONS);
+        case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp: {
+            uint32_t button = 1u << (e.buttonNumber % BUTTONS), was = g_led.dead;
+            g_led.dead &= ~button;
+            return was & button;
+        }
+        default: return false;
+    }
+}
+
+// The mouse's own back and forward buttons, in the order they were pressed. Nothing else in the app hears of them.
+static NSMutableArray<NSNumber *> *g_sides;
+static bool take_side(NSEvent *e) {
+    enum { BACK = 3, FORWARD = 4 };
+    bool down = e.type == NSEventTypeOtherMouseDown;
+    if ((!down && e.type != NSEventTypeOtherMouseUp) || (e.buttonNumber != BACK && e.buttonNumber != FORWARD)) return false;
+    if (!g_sides) g_sides = [NSMutableArray new];
+    if (down) [g_sides addObject:@(e.buttonNumber == BACK ? 1 : 2)];
+    return true;
+}
+// 1 for back, 2 for forward, 0 when there is none left.
+uint64_t shell_side_next(void) {
+    uint64_t first = g_sides.firstObject.unsignedLongLongValue;
+    if (first) [g_sides removeObjectAtIndex:0];
+    return first;
+}
+
+// Every event leaves the queue here. A monitor would be too late: Blood drops a right click over a popover before that.
+@interface ShellApplication : NSApplication
+@end
+@implementation ShellApplication
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)until inMode:(NSRunLoopMode)mode dequeue:(BOOL)dequeue {
+    bool ours = dequeue && [mode isEqual:NSDefaultRunLoopMode];
+    if (ours && g_held) return nil;
+    NSEvent *e;
+    // Before menus, sheets, native views and input methods: none of them ever sees it.
+    do e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue]; while (dequeue && e && is_not_meant(e));
+    // A key that waited while its window closed was for no other window.
+    if (ours && (e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp) && e.windowNumber > 0 && !e.window) return nothing();
+    if (ours && take_side(e)) return nothing();
+    if (ours && shell_host(e.window) && needs_answer(e)) shell_hold();
+    if (ours) shell_slots_raise(e.window);
+    bool right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp
+        || (e.type == NSEventTypeLeftMouseDown && (e.modifierFlags & NSEventModifierFlagControl));
+    // Menus read their events in another mode and keep them.
+    if (!right || !ours || !take_right_click(e)) return e;
+    shell_hold();
+    return nothing();
+}
+@end
+
+// MARK: What the system looks like
+
+static uint64_t g_system;
+
+static void read_system(void) {
+    enum { DARK = 1, CONTRAST = 2, CALM = 4, BARS = 8 };
+    NSAppearanceName name = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    NSWorkspace *space = NSWorkspace.sharedWorkspace;
+    uint64_t now = ([name isEqual:NSAppearanceNameDarkAqua] ? DARK : 0) | (space.accessibilityDisplayShouldIncreaseContrast ? CONTRAST : 0)
+        | (space.accessibilityDisplayShouldReduceMotion ? CALM : 0)
+        | (NSScroller.preferredScrollerStyle == NSScrollerStyleLegacy ? BARS : 0);
+    if (now != g_system) g_system = now, shell_wake();
+}
+
+uint64_t shell_system(void) { return g_system; }
+
+uint64_t shell_front(void) { return NSApp.isActive; }
+
+// MARK: Keys that are a secret
+
+// While a field for a secret has the keyboard, macOS gives the keys to no other program. That holds for the whole Mac, also with
+// another app in front, so it ends as soon as the keys go elsewhere: this looks again whenever a window or the app gets or loses them.
+static void keep_keys(void) {
+    static bool kept;
+    bool keep = false;
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        NSWindow *window = g_windows[i].secret ? g_windows[i].window : nil;
+        // Only such a panel has the keyboard while another app is in front.
+        bool front = NSApp.isActive || (window.styleMask & NSWindowStyleMaskNonactivatingPanel);
+        keep |= window.isKeyWindow && front && !shell_slot_typed(window);
+    }
+    // macOS counts the calls.
+    if (keep != kept && (keep ? EnableSecureEventInput() : DisableSecureEventInput()) == noErr) kept = keep;
+}
+
+void shell_secret(uint64_t host, uint64_t is) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) g_windows[i].secret = is;
+    keep_keys();
+}
+
+void shell_dress(uint64_t host, uint64_t dark) {
+    // Not NSApp's: `read_system` asks that one what the user has chosen in System Settings.
+    shell_window(host).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}
+
+@interface ShellWatcher : NSObject
+@end
+@implementation ShellWatcher
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    (void)path, (void)object, (void)change, (void)context;
+    read_system();
+}
+@end
+
+// Before Blood opens anything: the first call to sharedApplication decides what NSApp is.
+void shell_start(void) {
+    static ShellWatcher *watcher;
+    if (watcher) return;
+    if (![[ShellApplication sharedApplication] isKindOfClass:ShellApplication.class]) {
+        fprintf(stderr, "shell: something made NSApp first, so there are no right clicks\n");
+    }
+    watcher = [ShellWatcher new];
+    [NSApp addObserver:watcher forKeyPath:@"effectiveAppearance" options:0 context:NULL];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSPreferredScrollerStyleDidChangeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; read_system(); }];
+    for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(), look_whether_led(), shell_wake(); }];
+    }
+    for (NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; keep_keys(), look_whether_led(); }];
+    }
+    read_system();
+    shell_drain();
+}
+
+// MARK: The end
+
+// When somebody else has the app quit, such as macOS as the user logs out or restarts the Mac, it is answered only once that is settled:
+// by the end of this program, or by `shell_stays`. AppKit would say at once that the user cancelled it, for Blood has the app quit by itself
+// a moment later, and macOS would give up the restart.
+static NSAppleEventManagerSuspensionID g_quit;
+void shell_stays(void) {
+    if (!g_quit) return;
+    NSAppleEventManager *events = NSAppleEventManager.sharedAppleEventManager;
+    [[events replyAppleEventForSuspensionID:g_quit] setParamDescriptor:[NSAppleEventDescriptor descriptorWithInt32:userCanceledErr] forKeyword:keyErrorNumber];
+    [events resumeWithSuspensionID:g_quit];
+    g_quit = NULL;
+}
+
+@interface ShellQuits : NSObject
+@end
+@implementation ShellQuits
+- (void)quit:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    (void)event, (void)reply;
+    shell_stays();
+    g_quit = [NSAppleEventManager.sharedAppleEventManager suspendCurrentAppleEvent];
+    // Blood's own, which the menu bar has too: every window hears it, also one that is closed for the user. With nobody there to hear it, nobody waits.
+    if (!NSApp.delegate || ![NSApp sendAction:NSSelectorFromString(@"cmdQuit:") to:NSApp.delegate from:nil]) shell_stays();
+}
+@end
+
+// Once AppKit has its own handler, which this takes the place of.
+void shell_hear_quits(void) {
+    static ShellQuits *quits;
+    if (quits) return;
+    quits = [ShellQuits new];
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:quits andSelector:@selector(quit:reply:) forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
+}
+
+// Only for tests: has this program itself told to quit, as macOS would, and says whether that waits for its answer. With 2 Blood's own is there to
+// hear it, as it is once a window was open.
+uint64_t shell_quit_waits(uint64_t comes) {
+    static id hears;
+    if (comes == 2) NSApp.delegate = hears = [NSClassFromString(@"UiAppDelegate") new];
+    AppleEvent reply = {typeNull, NULL};
+    NSAppleEventDescriptor *own = NSAppleEventDescriptor.currentProcessDescriptor;
+    NSAppleEventDescriptor *quit = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEQuitApplication targetDescriptor:own returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    if (comes && !AECreateAppleEvent(kCoreEventClass, kAEAnswer, own.aeDesc, kAutoGenerateReturnID, kAnyTransactionID, &reply)) {
+        [NSAppleEventManager.sharedAppleEventManager dispatchRawAppleEvent:quit.aeDesc withRawReply:&reply handlerRefCon:(SRefCon)&reply];
+        AEDisposeDesc(&reply);
+    }
+    return g_quit != NULL;
+}
+
+// MARK: Windows
+
+// Whether the display is off. A Mac that sleeps wakes for a moment now and then with it off, and the window in front counts as seen then.
+// The answer costs some 30 microseconds, so it is kept for a second, on a clock that goes on in the Mac's sleep.
+static uint64_t g_display_asked;
+static bool display_sleeps(void) {
+    static bool is;
+    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+    if (!g_display_asked || now - g_display_asked > NSEC_PER_SEC) g_display_asked = now, is = CGDisplayIsAsleep(CGMainDisplayID());
+    return is;
+}
+
+void shell_watch(uint64_t host) {
+    NSWindow *window = (__bridge NSWindow *)blood_mac_nswindow(host);
+    if (!window || shell_window(host)) return;
+    int free = 0;
+    while (free < MAX_WINDOWS && g_windows[free].window) free++;
+    if (free == MAX_WINDOWS) { fprintf(stderr, "shell: more than %d windows\n", MAX_WINDOWS); return; }
+    g_windows[free].host = host;
+    g_windows[free].window = window;
+    g_windows[free].lights = NSZeroPoint;
+    g_windows[free].secret = false;
+    // Once for all windows, as some open again and again.
+    static id seen;
+    if (seen) return;
+    shell_hear_quits();
+    seen = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil
+        usingBlock:^(NSNotification *n) { (void)n; shell_wake(); }];
+    for (NSNotificationName name in @[NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification])
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; g_display_asked = 0, shell_wake(); }];
+}
+
+// The red, yellow and green button from the window's `lights` on, and the box round them as much higher.
+static void place_lights(NSWindow *window) {
+    static bool placing;
+    int at = 0;
+    while (at < MAX_WINDOWS && (!window || g_windows[at].window != window)) at++;
+    // In full screen they are in a window of AppKit's own.
+    if (placing || at == MAX_WINDOWS || !g_windows[at].lights.y || (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+    NSView *close = [window standardWindowButton:NSWindowCloseButton], *mini = [window standardWindowButton:NSWindowMiniaturizeButton];
+    NSView *zoom = [window standardWindowButton:NSWindowZoomButton], *box = close.superview.superview;
+    if (!box || !mini || !zoom) return;
+    placing = true;
+    CGFloat x = g_windows[at].lights.x, y = g_windows[at].lights.y;
+    CGFloat step = NSMinX(mini.frame) - NSMinX(close.frame), high = NSHeight(close.frame) + 2 * y;
+    box.frame = NSMakeRect(NSMinX(box.frame), NSHeight(window.frame) - high, NSWidth(box.frame), high);
+    [close setFrameOrigin:NSMakePoint(x, y)];
+    [mini setFrameOrigin:NSMakePoint(x + step, y)];
+    [zoom setFrameOrigin:NSMakePoint(x + 2 * step, y)];
+    placing = false;
+}
+
+// AppKit puts them back whenever it lays the title bar out, not only as the window changes its size, and says so nowhere. So they
+// are placed again right after each such layout, as Rune does it.
+static void place_after_layout(NSView *view) {
+    static NSMutableSet<Class> *done;
+    if (!done) done = [NSMutableSet new];
+    Class of = object_getClass(view);
+    // What AppKit observes has a class of its own over the real one.
+    while ([NSStringFromClass(of) hasPrefix:@"NSKVONotifying_"]) of = class_getSuperclass(of);
+    if ([done containsObject:of]) return;
+    [done addObject:of];
+    void (*layout)(NSView *, SEL) = (void (*)(NSView *, SEL))class_getMethodImplementation(of, @selector(layout));
+    class_replaceMethod(of, @selector(layout), imp_implementationWithBlock(^(NSView *it) { layout(it, @selector(layout)), place_lights(it.window); }), "v@:");
+}
+
+void shell_lights(uint64_t host, float x, float y) {
+    NSWindow *window = shell_window(host);
+    NSView *bar = [window standardWindowButton:NSWindowCloseButton].superview;
+    if (!bar.superview) return;
+    int at = 0;
+    while (at < MAX_WINDOWS && g_windows[at].window != window) at++;
+    if (at == MAX_WINDOWS) return;
+    if (!g_windows[at].lights.y) g_windows[at].own = [window standardWindowButton:NSWindowCloseButton].frame.origin;
+    g_windows[at].lights = y ? NSMakePoint(x, y) : g_windows[at].own;
+    place_after_layout(bar), place_after_layout(bar.superview);
+    place_lights(window);
+    if (!y) g_windows[at].lights = NSZeroPoint;
+}
+
+// 1 while someone can see the window. The window in front counts, whatever AppKit says of it.
+static bool is_seen(NSWindow *window) {
+    if (!window.isVisible || window.isMiniaturized || display_sleeps()) return false;
+    return window.isKeyWindow || (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+}
+uint64_t shell_seen(uint64_t host) { return is_seen(shell_window(host)); }
+
+bool shell_any_seen(void) {
+    for (int i = 0; i < MAX_WINDOWS; i++) if (g_windows[i].host && is_seen(g_windows[i].window)) return true;
+    return false;
+}
+
+void shell_show_other(uint64_t pid) {
+    @autoreleasepool { [[NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)pid] activateWithOptions:NSApplicationActivateAllWindows]; }
+}

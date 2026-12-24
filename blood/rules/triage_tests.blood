@@ -1,0 +1,120 @@
+/// What a captain is sent of its Inbox, when, and when the user hears of what is left.
+namespace rules
+
+/// The captain's run ended `seconds` after NOW.
+priv fn over(seconds: i64, cleanly: bool) -> Option<data.Run> { .Some(.Over { at: .Some(NOW.plus(base.Span.seconds(seconds))), cleanly }) }
+
+/// What a look `seconds` after NOW brings, as lines, and the notes that go with it.
+priv fn looks(mut w: data.Workspace, look: data.InboxLook, seconds: i64) -> (Vec<str>, Vec<data.Owed>) {
+    let out: data.Outcome = nothing()
+    if (try triage(mut w, 0, look, data.Now { seen: data.Seen { at: NOW.plus(base.Span.seconds(seconds)), zone_minutes: 0 }, ids: now().ids }, mut out)) is .Err(_) { return (["REFUSED"], []) }
+    (lines_of(out), notes_of(out))
+}
+/// The same when the message gets through.
+priv fn arrives(mut w: data.Workspace, look: data.InboxLook, seconds: i64) -> str {
+    let (lines, notes) = looks(mut w, look, seconds)
+    if (try heard(mut w, 0, .Captain, text_of("captain"), notes, NOW.plus(base.Span.seconds(seconds)))) is .Err(_) { return "REFUSED" }
+    std.text.join(lines, "\n")
+}
+priv fn at(seconds: i64) -> Option<base.Moment> { .Some(NOW.plus(base.Span.seconds(seconds))) }
+priv fn item_in(w: data.Workspace, i: u64) -> data.InboxItem { w.boards[0].value.inbox[i].value.clone() }
+priv fn a_look(run: Option<data.Run>) -> data.InboxLook { data.InboxLook { board: n<base.of.Board>(GARDEN), run } }
+priv fn quiet() -> data.InboxLook { a_look(over(-600, true)) }
+
+test "a quiet captain is sent what is new, once, and the user hears of what it leaves once it has looked" {
+    let w: data.Workspace = crewed([an_item("ib-1", .Decision), an_item("ib-2", .Fyi), an_item("ib-3", .Action)])
+    let first: str = arrives(mut w, quiet(), 0)
+    assert first.starts_with("captain: [Clawban] Inbox triage: 3 new items from the minion.\n- ib-1 [Decision] ") && first.contains("- ib-2 [FYI] ") && first.contains("- ib-3 [Action] ")
+    assert first.contains("(clawban://board/${n<base.of.Board>(GARDEN).text()}/inbox)") && item_in(w, 1).digested_at == at(0)
+    // How its run stands, when that is looked at, and what the user hears.
+    let steps: Vec<(Option<data.Run>, i64, str)> = [
+        (.Some(.Active), 900, ""), (.None, 900, ""), (over(-600, true), 900, ""), (over(890, true), 900, "")
+        (over(890, true), 905, "user: Decision needed | Pick\nuser: Action needed | Pick"), (over(890, true), 7200, "")
+    ]
+    for (run, seconds, hears) in steps { std.test.assert_eq("at $seconds", arrives(mut w, a_look(run), seconds), hears) }
+    assert item_in(w, 0).reviewed_at == at(905) && item_in(w, 0).notified_at == at(905) && item_in(w, 1).notified_at.is_none()
+}
+
+test "a captain at work, a board without a minion or that is done, and a digest on its way get none" {
+    for (like, sent) in [
+        ("", true), ("at work", false), ("just stopped", false), ("not known", false), ("never ran", true), ("no minion", false), ("no captain", false), ("done", false)
+        ("settled", false), ("on its way", false), ("given up", true), ("something else on its way", true), ("sent a moment ago", false), ("sent a minute ago", true), ("sent later than now", true)
+    ] {
+        let w: data.Workspace = crewed([an_item("ib-1", .Decision), an_item("ib-2", .Fyi)])
+        let run: Option<data.Run> = match like { "at work" => .Some(.Active), "just stopped" => over(-7, true), "not known" => .None, "never ran" => .Some(.Over { at: .None, cleanly: false }), _ => over(-600, true) }
+        if like == "no minion" { w.boards[0].value.minion = .None }
+        if like == "no captain" { w.boards[0].value.captain = .None }
+        if like == "done" { w.boards[0].value.completed_at = .Some(NOW) }
+        if like == "settled" { for i in 0..2 { w.boards[0].value.inbox[i].value.resolved_at = .Some(NOW) } }
+        if like == "sent later than now" { w.boards[0].value.inbox[1].value.digested_at = at(3600) }
+        if like.starts_with("sent a ") { w.boards[0].value.inbox[1].value.digested_at = at(if like.ends_with("minute ago") { -60 } else { -59 }) }
+        if like.ends_with("on its way") || like == "given up" {
+            let notes: Vec<data.Owed> = if like.starts_with("something") { [] } else { [.Inbox { items: [item_id("ib-2")], mark: .Digested }] }
+            w.outbox = [json.keep(data.Letter {
+                at: NOW, board: n<base.of.Board>(GARDEN), given_up: if like == "given up" { .Some("No") } else { .None }, id: "l", lines: [json.keep(data.LetterLine { notes, text: "t" })], seat: .Captain, since: NOW
+            })]
+        }
+        std.test.assert_eq(like, looks(mut w, a_look(run), 0).0.len(), if sent { 1 } else { 0 })
+    }
+}
+
+test "what the captain's run failed on is sent again once, and what the minion took back is said" {
+    let withdrawn: data.InboxItem = data.InboxItem { digested_at: at(0), resolution: .Some("Sam\nqueued it"), resolved_at: at(10), withdrawn_unheard_at: at(10), ..an_item("ib-2", .Decision) }
+    // A new one goes along.
+    let w: data.Workspace = crewed([data.InboxItem { digested_at: at(0), ..an_item("ib-1", .Decision) }, withdrawn, an_item("ib-3", .Fyi)])
+    let (lines, notes) = looks(mut w.clone(), a_look(over(5, false)), 60)
+    assert notes == [data.Owed.Inbox { items: [item_id("ib-1")], mark: .SentAgain }, .Inbox { items: [item_id("ib-3"), item_id("ib-2")], mark: .Digested }]
+    assert lines.len() == 1 && lines[0].contains("1 item still waits for your triage") && lines[0].contains("1 new item from the minion") && lines[0].contains("the minion withdrew an item") && lines[0].contains("Sam queued it")
+    // Nothing is marked before it got through.
+    let before: data.Workspace = w.clone()
+    let _ = looks(mut w, a_look(over(5, false)), 60)
+    assert w == before
+    let _ = arrives(mut w, a_look(over(5, false)), 60)
+    assert item_in(w, 0).digested_at == at(60) && item_in(w, 0).auto_resent_at == at(60) && item_in(w, 1).withdrawn_unheard_at.is_none() && item_in(w, 2).digested_at == at(60)
+    // The next run fails too.
+    w.boards[0].value.inbox[2].value.resolved_at = at(61)
+    for seconds in [120i64, 1000, 9000] { std.test.assert_eq("again", arrives(mut w, a_look(over(65, false)), seconds), "") }
+    assert item_in(w, 0).notified_at.is_none()
+}
+
+test "a captain whose chat the user watches raises what waits about the open card, once" {
+    let left: data.InboxItem = data.InboxItem { card_id: .Some(c(1)), digested_at: at(-600), notified_at: at(-500), reviewed_at: at(-500), ..an_item("ib-1", .Decision) }
+    // What is different, how long the chat is in view, and whether it is raised.
+    for (like, seconds, raised) in [
+        ("", 20i64, true), ("", 19, false), ("not in view", 20, false), ("no card open", 20, false), ("another card", 20, false), ("busy", 20, false)
+        ("held", 20, false), ("answered elsewhere", 20, false), ("answered long ago", 20, true), ("an FYI", 20, false), ("not looked at", 20, false)
+    ] {
+        let item: data.InboxItem = left.clone()
+        if like == "held" { item.discussed_at = .Some(NOW) }
+        if like == "answered elsewhere" { item.user_spoke_at = at(-60) }
+        if like == "answered long ago" { item.user_spoke_at = at(-600) }
+        if like == "an FYI" { item.kind = .Fyi }
+        if like == "not looked at" { item.reviewed_at = .None }
+        let w: data.Workspace = crewed([item])
+        let look: data.InboxLook = data.InboxLook {
+            board: n<base.of.Board>(GARDEN)
+            run: if like == "busy" { .Some(.Active) } else { over(-700, true) }, in_view: if like == "not in view" { .None } else { .Some(NOW) }
+            open: if like == "no card open" { .None } else { .Some(c(if like == "another card" { 2 } else { 1 })) }
+        }
+        let words: str = arrives(mut w, look, seconds)
+        std.test.assert_eq(like, words.starts_with("captain: [Clawban] The user has your chat open, and 1 Inbox item is still waiting on them:\n- ib-1"), raised)
+        assert item_in(w, 0).presented_at.is_some() == raised && (!raised || arrives(mut w, look, seconds + 100).is_empty())
+    }
+    // What is new goes in the same message.
+    let w: data.Workspace = crewed([left, data.InboxItem { card_id: .Some(c(1)), ..an_item("ib-2", .Decision) }])
+    let words: str = arrives(mut w, data.InboxLook { open: .Some(c(1)), in_view: .Some(NOW), ..a_look(over(-700, true)) }, 20)
+    assert words.starts_with("captain: [Clawban] Inbox triage: 1 new item") && words.contains("1 Inbox item is still waiting") && !words.contains("\ncaptain:")
+    assert item_in(w, 0).presented_at == at(20) && item_in(w, 1).digested_at == at(20) && item_in(w, 1).presented_at.is_none()
+}
+
+test "without a captain and a minion the user hears of an item after ten minutes, and later when they just spoke" {
+    let w: data.Workspace = crewed([data.InboxItem { card_id: .Some(c(1)), summary: "[Action] Rotate the key", ..an_item("ib-1", .Action) }, an_item("ib-2", .Fyi)])
+    let _ = with_card(mut w, 1, GARDEN, 1, "Water")
+    w.boards[0].value.captain = .None
+    let spoke: data.Workspace = w.clone()
+    spoke.boards[0].value.inbox[0].value.user_spoke_at = at(300)
+    for (seconds, first, later) in [(599i64, false, false), (600, true, false), (899, false, false), (900, false, true), (5000, false, false)] {
+        std.test.assert_eq("at $seconds", looks(mut w, quiet(), seconds).0, if first { ["user: Action needed | Water — Rotate the key"] } else { [] })
+        std.test.assert_eq("spoke, at $seconds", looks(mut spoke, quiet(), seconds).0.len(), if later { 1 } else { 0 })
+    }
+}

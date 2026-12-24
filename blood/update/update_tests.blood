@@ -1,0 +1,202 @@
+namespace update
+
+/// What Sparkle is asked for by these lines, one after the other.
+fn hears(mut u: Updates, lines: Vec<str>) -> Vec<Do> {
+    let out: Vec<Do> = []
+    for line in lines { if u.hear(line) is .Some(what) { out.push(what) } }
+    out
+}
+const COMES: [str; 5] = ["found 0.1.8", "downloading 0", "downloading 50", "unpacking ", "ready "]
+
+test "no line from Sparkle or the feed fetches one or puts one in that nobody asked for" {
+    let u = Updates {}
+    assert u.says() == "Not checked yet" && u.look() == .Some(.Look)
+    assert hears(mut u, ["checking ", "found 0.1.8"]).is_empty() && u.says() == "0.1.8 is there"
+    // What a feed can write into a version changes nothing, and neither does one that Sparkle found ready.
+    for line in ["found 0.1.8 critical", "found install 0.1.8", "found 0.1.8 SUAutomaticallyUpdate=1", "install ", "automatic yes"] { assert hears(mut u, [line.clone()]).is_empty() && !u.is_asked }
+    assert hears(mut u, ["ready "]) == [.Skip] && u.state is .Idle
+}
+
+test "an update that is asked for is looked for, fetched and put in, however busy the Mac is" {
+    let u = Updates {}
+    assert u.ask() == .Some(.Look) && u.ask() == .Some(.Look)
+    assert hears(mut u, ["checking "]).is_empty() && u.ask() is .None && u.says() == "Checking for updates, then restarting"
+    assert hears(mut u, COMES.to_vec()) == [.Fetch, .Install] && u.says() == "0.1.8 goes in when Clawban quits" && u.ask() is .None
+    // Sparkle couldn't, after all.
+    assert hears(mut u, ["refused the disk is full"]).is_empty() && u.says() == "Update refused: the disk is full"
+    // One that was found already isn't looked for again.
+    let found = Updates {}
+    assert hears(mut found, ["found 0.1.8"]).is_empty() && found.ask() == .Some(.Fetch)
+    // With none there, or a bad one, the wish is over: a later one doesn't restart the app out of nothing.
+    for end in ["none ", "refused it is another app"] {
+        let u = Updates {}
+        let _ = u.ask()
+        assert hears(mut u, ["checking ", end.clone()]).is_empty() && !u.is_asked
+        assert hears(mut u, ["found 0.1.8"]).is_empty()
+    }
+}
+
+test "a wish is over with the look that it was for, and one made while Sparkle looks by itself gets a look of its own" {
+    let u = Updates {}
+    // That one follows by itself (native/sparkle.m), so nothing asks for a second.
+    assert u.ask() == .Some(.Look) && hears(mut u, ["busy "]).is_empty() && u.says() == "Checking for updates, then restarting" && u.ask() is .None
+    assert hears(mut u, ["checking ", "none ", "ended "]).is_empty() && !u.is_asked && u.state is .UpToDate
+    assert hears(mut u, ["found 0.1.8"]).is_empty() && u.state is .Found { .. }
+    // Also when it ends in an error.
+    let u = Updates { state: .Refused { why: "no network" } }
+    assert u.ask() == .Some(.Look) && hears(mut u, ["busy ", "checking ", "refused no network", "ended ", "ended "]).is_empty() && !u.is_asked && u.says() == "Update refused: no network"
+    // The user's own look ends without a word, wherever it was.
+    for at in 0..COMES.len() + 1 {
+        let u = Updates {}
+        let _ = u.ask()
+        let _ = hears(mut u, ["checking "])
+        for line in COMES[..at] { let _ = u.hear(line) }
+        assert hears(mut u, ["ended "]).is_empty() && !u.is_asked && u.state is .Idle
+        assert hears(mut u, ["found 0.1.8"]).is_empty()
+    }
+    // What was found is let go again: a press looks anew, whether the end was heard before it or not.
+    let u = Updates {}
+    assert hears(mut u, ["found 0.1.8", "ended "]).is_empty() && u.state is .Idle && u.ask() == .Some(.Look)
+    let u = Updates {}
+    assert hears(mut u, ["found 0.1.8"]).is_empty() && u.ask() == .Some(.Fetch)
+    assert hears(mut u, ["gone "]) == [.Look] && hears(mut u, ["checking ", "none ", "ended "]).is_empty() && !u.is_asked
+    // A look by itself that does find one is as good as the user's.
+    let u = Updates {}
+    assert u.ask() == .Some(.Look) && hears(mut u, ["busy ", "found 0.1.8"]) == [.Fetch] && hears(mut u, ["refused the disk is full", "ended "]).is_empty()
+}
+
+test "why an update was refused stays until somebody looks again" {
+    let u = Updates { is_asked: true }
+    assert hears(mut u, ["found 0.1.8", "downloading 9", "refused it isn't signed by the maker of this app", "ended "]) == [.Fetch]
+    assert u.says() == "Update refused: it isn't signed by the maker of this app" && u.look() == .Some(.Look)
+}
+
+const KINDS: str = "x86_64 arm64"
+/// Two small apps without a certificate, which can be told only by their code, for each of the kinds of processor in `$2`. `broken` is the first one, changed after it was signed.
+const MAKE: str = r#"cd "$1" && echo 'int main(void) { return 0; }' > x.c && clang $(printf -- '-arch %s ' $2) x.c -o x || exit 1; for app in good other; do
+    mkdir -p $app.app/Contents/MacOS && cp x $app.app/Contents/MacOS/x && plutil -create xml1 $app.app/Contents/Info.plist &&
+    for pair in CFBundleExecutable=x CFBundleIdentifier=dev.clawban.blood.$app CFBundleVersion=7; do plutil -insert ${pair%=*} -string ${pair#*=} $app.app/Contents/Info.plist || exit 1; done
+    codesign --force --sign - $app.app || exit 1
+    for arch in $(lipo -archs $app.app/Contents/MacOS/x); do codesign -dvvv --arch $arch $app.app 2>&1 | sed -n 's/^CDHash=//p'; done > $app.code
+done; cp -R good.app broken.app && echo x >> broken.app/Contents/Info.plist"#
+
+/// Runs one of the scripts here. What this Mac's Xcode can't make fails the test, with its own words.
+fn makes(how: str, at: str, kinds: str) needs { std.sys.Host, std.test.Asserts } fails { std.sys.IoError } {
+    let out = std.sys.Process.run_status(std.sys.Command { args: ["-c", how.clone(), "make", at.clone(), kinds.clone()], ..std.sys.command("/bin/sh") })?
+    std.test.assert_eq("an app for $kinds can't be made here: ${out.stderr}", out.status == .Code { code: 0 }, true)
+}
+
+fn why_not(parts: Vec<str>) -> str needs { Sparkle } {
+    let why = Vec.zeroed_u8(300)
+    if Sparkle.accepts(std.bytes.of_str(std.text.join(parts, "\0")), mut why) == 1 { return "" }
+    std.text.from_utf8_lossy(why).replace("\0", "")
+}
+
+test "only an app with the right signature, id and build is taken" {
+    provide { std.sys.Host, Sparkle } {
+        // However many kinds of processor it is for.
+        for kinds in ["arm64", KINDS.clone(), "x86_64 arm64 arm64e"] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "update")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let at = dir.path()
+            makes(MAKE, at, kinds)?
+            let codes = ["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")]
+            std.test.assert_eq("codes of an app for $kinds", codes.len(), kinds.split(" ").len())
+            let wants = std.text.join(codes, " or ")
+            let (good, id) = ("$at/good.app", "dev.clawban.blood.good")
+            assert why_not([good.clone(), wants.clone(), id.clone(), "7"]) == ""
+            // Somebody else signed it, which Sparkle alone would take, or it was changed since.
+            for bad in ["other", "broken"] { assert why_not(["$at/$bad.app", wants.clone(), id.clone(), "7"]).contains("it isn't signed by the maker of this app") }
+            // What only one kind of processor would run is looked at too, whichever it is.
+            for wrong in codes {
+                let rest = [code.clone() for code in codes if code != wrong]
+                assert rest.len() == codes.len() - 1
+                if !rest.is_empty() { assert why_not([good.clone(), std.text.join(rest, " or "), id.clone(), "7"]).contains("it isn't signed by the maker of this app") }
+            }
+            assert why_not(["$at/gone.app", wants.clone(), id.clone(), "7"]) != ""
+            assert why_not([good.clone(), wants.clone(), "dev.clawban.blood.another", "7"]) == "it is another app"
+            assert why_not([good.clone(), wants.clone(), id.clone(), "8"]) == "it isn't the build that was offered"
+            // A copy that doesn't say whom it trusts trusts nobody.
+            assert why_not([good.clone(), "", id.clone(), "7"]) == "this copy doesn't say who may sign its updates" && why_not([good, "no requirement", id, "7"]) != ""
+        }
+    }
+}
+
+/// Archives of the apps that `MAKE` makes, each in a folder like one of Sparkle's: `two` has two of them, `none` has none, and `kind` has one that isn't
+/// a zip by its name. `ours` is made as the one that is published. The rest have something beside the good app, or
+/// links: `itself` is only one to it, in `out` one of its files leads out, and `through` has a file below such a link.
+const PACK: str = r#"cd "$1" || exit 1
+one() { mkdir -p "$1/It 0.1.7" && ditto -c -k "$2" "$1/It 0.1.7/It.zip"; }
+for app in good other broken; do mkdir in-$app && cp -R $app.app in-$app/ && one $app in-$app || exit 1; done
+mkdir -p none two/1 two/2 kind/1 cut/1 case/1 ours/1 && for to in two/1/It.zip two/2/It.zip kind/1/It.dmg; do cp "good/It 0.1.7/It.zip" $to || exit 1; done
+head -c 3000 "good/It 0.1.7/It.zip" > cut/1/It.zip && ditto -c -k --sequesterRsrc --keepParent good.app ours/1/It.zip || exit 1
+for with in pkg folder link hidden both deep; do mkdir in-$with && cp -R good.app in-$with/It.app || exit 1; done
+echo x > in-pkg/Clawban.pkg; mkdir in-folder/Clawban && cp -R good.app/Contents in-folder/Clawban/; ln -s /Applications in-link/more; echo x > in-hidden/.more; cp -R other.app in-both/; mkdir in-deep/in && mv in-deep/It.app in-deep/in/
+for with in pkg folder link hidden both deep; do one $with in-$with || exit 1; done
+mkdir in-itself in-out in-through outside && ln -s "$PWD/good.app" in-itself/It.app && cp -R good.app in-out/It.app && cp -R good.app in-through/It.app && ln -s /etc/hosts in-out/It.app/Contents/more && ln -s "$PWD/outside" in-through/It.app/Contents/more || exit 1
+for with in itself out; do one $with in-$with || exit 1; done
+mkdir -p through/1 && (cd in-through && zip -qry ../through/1/It.zip It.app && rm It.app/Contents/more && mkdir It.app/Contents/more && echo x > It.app/Contents/more/evil && zip -q ../through/1/It.zip It.app/Contents/more/evil) || exit 1
+mkdir up low && cp -R good.app up/It.app && cp -R other.app low/it.app && (cd up && zip -qr ../case/1/It.zip It.app) && (cd low && zip -qr ../case/1/It.zip it.app)
+printf '#!/bin/sh\necho $$ > %s/pid\nexec sleep 60\n' "$PWD" > slow && chmod +x slow"#
+
+test "an update is looked at before it is unpacked" {
+    provide { std.sys.Host, Sparkle } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "update")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path()
+        for how in [MAKE, PACK] { makes(how, at, KINDS)? }
+        let wants = std.text.join(["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")], " or ")
+        let (id, look) = ("dev.clawban.blood.good", "$at/look/here")
+        for (says, all) in [
+            ("", "good ours"), ("it isn't signed by the maker of this app", "other broken case out"), ("the download isn't where", "none gone two kind"),
+            ("the download can't be unpacked", "cut through"), ("it isn't one app and nothing else", "pkg folder link hidden both deep itself")
+        ] {
+            for what in all.split(" ") {
+                let why = why_not(["$at/$what", wants.clone(), id.clone(), "7", look.clone()])
+                std.test.assert_eq("$what: $why", if says == "" { why == "" } else { why.contains(says) }, true)
+                // Our own copy never stays.
+                assert !std.sys.Fs.exists(look)?
+            }
+        }
+        assert !std.sys.Fs.exists("$at/outside/evil")?
+        assert why_not(["$at/good", wants.clone(), id.clone(), "8", look.clone()]) == "it isn't the build that was offered"
+        // Without the box nothing is unpacked, and one that is too big or takes too long is as good as broken.
+        for (by, most, good) in [
+            ("/usr/bin/sandbox-exec", "9000000", true), ("/usr/bin/sandbox-exec", "9000", false), ("$at/nothing", "9000000", false), ("/usr/bin/false", "9000000", false), ("$at/slow", "9000000", false)
+        ] {
+            let seconds = if by.ends_with("slow") { "3" } else { "10" }
+            let why = why_not(["$at/good", wants.clone(), id.clone(), "7", look.clone(), by.clone(), most.clone(), seconds])
+            assert (if good { why == "" } else { why.contains("the download can't be unpacked") }) && !std.sys.Fs.exists(look)?
+        }
+        // It doesn't run on.
+        let pid = std.sys.Fs.read_text("$at/pid")?.trim()
+        assert pid != "" && std.sys.Process.run(std.sys.Command { args: ["-c", "! kill -0 $pid"], ..std.sys.command("/bin/sh") })?.status == .Code { code: 0 }
+    }
+}
+
+test "an app that let nothing go ends at once" { provide { Sparkle } { assert leave() } }
+
+test "another track forgets what the last one offered" {
+    let u = Updates { is_on: true }
+    assert hears(mut u, ["found 0.1.8"]).is_empty() && u.follow(false) is .None && u.state is .Found { .. }
+    assert u.follow(true) == .Some(.Follow { beta: true }) && u.state is .Idle
+    // Not while one is on its way: it would go in on a wish for the other track.
+    let asked = Updates { is_on: true }
+    assert asked.ask() == .Some(.Look)
+    for (line, says) in [("checking ", "Checking for updates"), ("found 0.1.8", "0.1.8 is there"), ("downloading 50", "Downloading 0.1.8: 50%"), ("unpacking ", "Checking 0.1.8")] {
+        let _ = asked.hear(line)
+        assert asked.says() == "$says, then restarting" && asked.follow(true) is .None && !asked.beta && asked.follow(false) is .None
+    }
+    // So it doesn't go in once it is unpacked, and the track is followed then. One who comes back in time gets it.
+    let back = asked.clone()
+    assert asked.follow(true) is .None && back.follow(true) is .None
+    assert hears(mut asked, ["ready "]) == [.Skip] && !asked.is_asked && asked.follow(true) == .Some(.Follow { beta: true })
+    assert back.follow(false) is .None && hears(mut back, ["ready "]) == [.Install]
+    // It is ready and waits for the app to quit, as the user stayed: it is let go all the same.
+    assert back.state is .Installing { .. } && back.follow(true) == .Some(.Follow { beta: true }) && back.state is .Idle
+    // Nor is one fetched that a look finds which was under way.
+    let early = Updates { is_on: true, is_asked: true }
+    assert hears(mut early, ["checking "]).is_empty() && early.follow(true) is .None && hears(mut early, ["found 0.1.8"]).is_empty() && early.follow(true) == .Some(.Follow { beta: true })
+    let none = Updates {}
+    assert none.follow(true) is .None
+}

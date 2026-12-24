@@ -1,0 +1,70 @@
+/// What planning looked at, and the criteria `AC-1`, `AC-2`, … agreed with the plan. After approval a criterion only turns
+/// passing, with evidence, or superseded, by an amendment that the user approved.
+namespace missions
+
+const CRITERIA_MOST: u64 = 40
+/// Characters in a criterion's text, and in what to look for.
+const CRITERION_MOST: u64 = 500
+
+/// `AC-` and a name of letters, digits, `.`, `_` and `-` that begins with a letter or digit.
+fn is_criterion_id(id: str) -> bool {
+    if !id.starts_with("AC-") || id.len() == 3 || !std.text.is_ascii_alnum(id.byte(3)) { return false }
+    for i in 3..id.len() {
+        let b: u8 = id.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '.' && b != '_' && b != '-' { return false }
+    }
+    true
+}
+
+/// `S2` from `s2`. `stages` is how many there are, or `.None` before there is a plan.
+fn stage_tag(given: str, stages: Option<u64>) -> str fails { data.Refused } {
+    let name: str = std.text.upper(trimmed(given))
+    let digits: str = if name.starts_with("S") { name[1..name.len()] } else { "" }
+    let number: u64 = if digits.starts_with("0") { 0 } else { std.num.parse_u64(digits) ?? 0 }
+    if number == 0 { fail no("Invalid stage tag (expected S1, S2, ...).", given) }
+    if stages is .Some(count) && number > count { fail no("That stage does not exist (valid stages: S1..S$count).", name) }
+    name
+}
+
+/// The criteria to keep, all failing.
+fn checked_criteria(given: Vec<data.AcceptanceDraft>, stages: Option<u64>) -> Vec<json.Kept<data.Acceptance>> fails { data.Refused } {
+    if given.len() > CRITERIA_MOST { fail no("At most $CRITERIA_MOST acceptance criteria per mission (got ${given.len()}).", "") }
+    let out: Vec<json.Kept<data.Acceptance>> = []
+    for one in given {
+        let id: str = trimmed(one.id)
+        if !is_criterion_id(id) { fail no("Invalid acceptance id (expected `AC-1`, `AC-2`, etc.).", id) }
+        if out.any({ o => same(o.value.id, id) }) { fail no("Duplicate acceptance id; every `AC-*` id must be unique.", id) }
+        let text: str = first(trimmed(one.text), CRITERION_MOST)
+        if text.is_empty() { fail no("An acceptance item needs non-empty `text`.", id) }
+        let at: str = stage_tag(one.stage_tag, stages)?
+        let proof_signal: str = first(trimmed(one.proof_signal), CRITERION_MOST)
+        if proof_signal.is_empty() { fail no("An acceptance item needs a non-empty `proof_signal`.", id) }
+        out.push(json.keep(data.Acceptance { id, proof_signal, stage_tag: at, text }))
+    }
+    out
+}
+
+priv const LENSES: [data.ScopeLens; 4] = [.Code, .ProductSurfaces, .RelatedFeatures, .History]
+
+/// How far planning looked, in the order of the lenses: each once, a covered one with what was read, and one that wasn't
+/// searched with the reason.
+fn checked_scoping(given: Vec<data.Scoping>) -> Vec<json.Kept<data.Scoping>> fails { data.Refused } {
+    let out: Vec<json.Kept<data.Scoping>> = []
+    for lens in LENSES {
+        for one in given {
+            if one.lens != lens { continue }
+            let name: str = trimmed(std.json.encode<data.ScopeLens>(lens).replace("\"", ""))
+            if !out.is_empty() && out[out.len() - 1].value.lens == lens { fail no("Duplicate scoping lens `$name`.", "") }
+            let citations: Vec<str> = entries(one.citations, 20, 300)
+            let limit_reason: Option<str> = if filled(one.limit_reason) is .Some(why) { .Some(first(why, 400)) } else { .None }
+            if one.status == .Covered && citations.is_empty() {
+                fail no("Scoping lens `$name` has status `covered` and requires at least one citation.", "")
+            }
+            if one.status == .NotSearched && limit_reason.is_none() {
+                fail no("Scoping lens `$name` has status `not_searched` and requires a non-empty `limit_reason`.", "")
+            }
+            out.push(json.keep(data.Scoping { citations, lens, limit_reason, status: one.status }))
+        }
+    }
+    out
+}

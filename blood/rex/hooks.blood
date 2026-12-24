@@ -1,0 +1,204 @@
+/// Putting Clawban's hook in the settings of Claude Code, Codex and Antigravity, and taking it out again. The files are the user's: only
+/// our own entries change, after a copy of the file as it was.
+///
+/// An entry is ours only when its command runs the very program this was made for. Another copy of Clawban has a hook in the same files;
+/// to us its entries are somebody else's.
+namespace rex
+
+/// What our group in Antigravity's file is called, as in the Rust app. The installed app before it takes `clawban:rex` for its own.
+const AGY_GROUP: str = "clawban-rune:rex"
+
+/// `program` is the whole path of the hook in this app, `states` that of [[STATES]] in our data folder: the hook writes nothing unless
+/// it is told where.
+pub struct Setup { pub program: str, pub states: str, pub home: str }
+
+pub layer Hooks(setup: Setup): outside.RexHooks needs { outside.Others, std.sys.Fs } {
+    fn hook(cli: data.RexCli) -> data.HookState fails { outside.Failed } { setup.state(cli)? }
+    fn set_hook(cli: data.RexCli, on: bool) fails { outside.Failed } { if on { setup.install(cli)? } else { setup.uninstall(cli)? } }
+}
+
+fn Setup.file(s: Setup, cli: data.RexCli) -> str { "${bare(s.home)}/${match cli { .Claude => ".claude/settings.json", .Codex => ".codex/hooks.json", .Agy => ".gemini/config/hooks.json" }}" }
+/// Where Codex notes which hooks the user trusts.
+priv fn Setup.trust(s: Setup) -> str { "${bare(s.home)}/.codex/config.toml" }
+
+/// When each command line calls the hook.
+priv fn events(cli: data.RexCli) -> Vec<str> {
+    match cli {
+        .Claude => ["UserPromptSubmit", "PermissionRequest", "Notification", "Stop"], .Codex => ["UserPromptSubmit", "PermissionRequest", "Stop"]
+        .Agy => ["PreInvocation", "Stop"],
+    }
+}
+
+/// In single quotes for a shell, so that a space in the path doesn't split it.
+priv fn quoted(path: str) -> str { "'${path.replace("'", "'\\''")}'" }
+
+fn Setup.command(s: Setup, cli: data.RexCli) -> str { "${quoted(s.program)} --provider ${cli.word()} --state-dir ${quoted(s.states)}" }
+
+/// Whether `command` runs our program. Anything but a space after its name would go on with the path.
+fn Setup.is_ours(s: Setup, command: str) -> bool { command == quoted(s.program) || command.starts_with("${quoted(s.program)} ") }
+
+/// The object a settings file holds.
+priv fn opened_file(path: str, text: str) -> json.Node fails { outside.Failed } {
+    let root = json.located(text) catch { e => fail outside.unfit(path, "line ${e.location(text).line} isn't what belongs there") }
+    if !(root.kind is .Object(_)) { fail outside.unfit(path, "it isn't a JSON object") }
+    root
+}
+
+priv fn unexpected(path: str, key: str, wanted: str) -> outside.Failed { outside.Failed { fault: .Refused, why: "\"$key\" in $path isn't $wanted, so Clawban left the file alone." } }
+
+/// The hooks of a group. A hook can also stand where a group does.
+fn hooks_of(group: json.Node) -> Vec<json.Node> { if group.get("hooks") is .Some(hooks) { hooks.items() ?? [group.clone()] } else { [group.clone()] } }
+
+/// The command of each of our hooks among an event's `entries`.
+priv fn Setup.ours_in(s: Setup, entries: json.Node) -> Vec<json.Node> {
+    let out: Vec<json.Node> = []
+    for group in entries.items() ?? [] { for hook in hooks_of(group) { if hook.get("command") is .Some(command) { if s.is_ours(command.text()) { out.push(command) } } } }
+    out
+}
+
+/// The members of the file whose events have our hook: `hooks`, or groups of Antigravity's.
+priv fn Setup.homes(s: Setup, cli: data.RexCli, root: json.Node) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in root.members() {
+        if (cli == .Agy || one.key == "hooks") && one.value.members().any({ event => !s.ours_in(event.value).is_empty() }) { out.push(one.key.clone()) }
+    }
+    out
+}
+
+/// `text` with the hook at each event, once. The same text when all is as it should be.
+fn Setup.with_hook(s: Setup, cli: data.RexCli, path: str, text: str) -> str fails { outside.Failed } {
+    let now = text.clone()
+    let homes = s.homes(cli, opened_file(path, now)?)
+    let home = "hooks"
+    if cli == .Agy {
+        // One group is ours. Another copy of Clawban may have its usual name.
+        if homes.len() > 1 {
+            now = s.without_hook(cli, path, now)?
+            homes = []
+        }
+        home = if homes.is_empty() { free_name(opened_file(path, now)?) } else { homes[0].clone() }
+    }
+    for event in events(cli) { now = s.with_event(cli, path, now, Place { home: home.clone(), event: event.clone() })? }
+    now
+}
+
+priv fn free_name(root: json.Node) -> str {
+    let name = AGY_GROUP.clone()
+    let number: u32 = 2
+    while root.get(name).is_some() {
+        name = "$AGY_GROUP-$number"
+        number += 1
+    }
+    name
+}
+
+/// A list of hooks: that for `event` in the file's member `home`.
+priv struct Place { home: str, event: str }
+
+priv fn Setup.with_event(s: Setup, cli: data.RexCli, path: str, text: str, at: Place) -> str fails { outside.Failed } {
+    let command = std.json.encode<str>(s.command(cli))
+    let hook = "{\"type\":\"command\",\"command\":$command}"
+    let entry = if cli == .Agy { hook } else { "{\"matcher\":\"\",\"hooks\":[$hook]}" }
+    let root = opened_file(path, text)?
+    let .Some(all) = root.get(at.home) else { return json.add(text, root, .Some(at.home.clone()), "{${std.json.encode<str>(at.event)}:[$entry]}") }
+    if !(all.kind is .Object(_)) { fail unexpected(path, at.home, "an object") }
+    let .Some(entries) = all.get(at.event) else { return json.add(text, all, .Some(at.event.clone()), "[$entry]") }
+    if entries.items().is_none() { fail unexpected(path, at.event, "a list") }
+    let ours = s.ours_in(entries)
+    if ours.is_empty() { return json.add(text, entries, .None, entry) }
+    if ours.len() > 1 { return s.with_event(cli, path, s.without_event(path, text, at)?, at)? }
+    // An update changes what the program is told, and nothing else.
+    if ours[0].text() == s.command(cli) { text.clone() } else { json.put(text, ours[0].start, ours[0].end, command) }
+}
+
+/// `text` without our hooks, and without the lists and objects that leaves empty.
+fn Setup.without_hook(s: Setup, cli: data.RexCli, path: str, text: str) -> str fails { outside.Failed } {
+    let now = text.clone()
+    for home in s.homes(cli, opened_file(path, now)?) {
+        let .Some(all) = opened_file(path, now)?.get(home) else { continue }
+        for event in all.members() { if !s.ours_in(event.value).is_empty() { now = s.without_event(path, now, Place { home: home.clone(), event: event.key.clone() })? } }
+        now = without_empty(now, opened_file(path, now)?, home)
+    }
+    now
+}
+
+priv fn Setup.without_event(s: Setup, path: str, text: str, at: Place) -> str fails { outside.Failed } {
+    let now = text.clone()
+    loop {
+        let .Some(all) = opened_file(path, now)?.get(at.home) else { return now }
+        let .Some(entries) = all.get(at.event) else { return now }
+        let groups = entries.items() ?? []
+        let found: Option<u64> = .None
+        for i in 0..groups.len() { if found.is_none() && hooks_of(groups[i]).any({ hook => s.runs(hook) }) { found = .Some(i) } }
+        let .Some(i) = found else { return without_empty(now, all, at.event) }
+        let hooks = hooks_of(groups[i])
+        // With somebody else's hook beside it, only ours goes from the group.
+        if hooks.all({ hook => s.runs(hook) }) { now = json.take_out(now, entries, i) } else {
+            let list = groups[i].get("hooks") ?? { return now }
+            for j in 0..hooks.len() {
+                if s.runs(hooks[j]) {
+                    now = json.take_out(now, list, j)
+                    break
+                }
+            }
+        }
+    }
+}
+
+fn Setup.runs(s: Setup, hook: json.Node) -> bool { if hook.get("command") is .Some(command) { s.is_ours(command.text()) } else { false } }
+
+/// Without the member `key` of `from`, if it is an empty object or list.
+priv fn without_empty(text: str, from: json.Node, key: str) -> str {
+    let all = from.members()
+    for i in 0..all.len() { if all[i].key == key && all[i].value.parts().is_empty() { return json.take_out(text, from, i) } }
+    text.clone()
+}
+
+priv fn Setup.install(s: Setup, cli: data.RexCli) needs { outside.Others } fails { outside.Failed } {
+    let path = s.file(cli)
+    let was = outside.load_text(path)?
+    let text: str = was.clone() ?? ""
+    let now = s.with_hook(cli, path, filled(text))?
+    if was == .Some(now.clone()) { return }
+    outside.Others.make_folder(std.path.parent(path) ?? "/", bare(s.home))?
+    outside.write_back(path, was, now)?
+}
+
+/// A file with nothing in it counts as an empty object.
+priv fn filled(text: str) -> str { if text.trim().is_empty() { "{}\n" } else { text.clone() } }
+
+/// `text` without our hooks. When it is still what putting them in made of the copy, that is the copy: only it knows of an empty list
+/// or object that was there before them. Not when the hook was in there already and was only repaired: it would be back.
+priv fn Setup.before(s: Setup, cli: data.RexCli, path: str, text: str) -> str needs { outside.Others } fails { outside.Failed } {
+    let without = s.without_hook(cli, path, text)?
+    if without != text && outside.before_us(path) is .Some(old) {
+        let was = filled(old)
+        if (s.with_hook(cli, path, was) ?? "") == text && s.homes(cli, opened_file(path, was)?).is_empty() { return old }
+    }
+    without
+}
+
+priv fn Setup.uninstall(s: Setup, cli: data.RexCli) needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
+    let path = s.file(cli)
+    let .Some(text) = outside.load_text(path)? else { return }
+    if text.trim().is_empty() { return }
+    // Codex notes its trust by position, so the positions are read while the hook is still there.
+    let keys: Vec<str> = if cli == .Codex { s.trust_keys(opened_file(path, text)?) } else { [] }
+    let config: Option<str> = if keys.is_empty() { .None } else { outside.load_text(s.trust())? }
+    outside.write_back(path, .Some(text.clone()), s.before(cli, path, text)?)?
+    if config is .Some(notes) { outside.write_back(s.trust(), config, without_trust(notes, keys))? }
+}
+
+priv fn Setup.state(s: Setup, cli: data.RexCli) -> data.HookState needs { outside.Others, std.sys.Fs } fails { outside.Failed } {
+    let path = s.file(cli)
+    let .Some(text) = outside.load_text(path)? else { return .Missing }
+    if text.trim().is_empty() { return .Missing }
+    let root = opened_file(path, text)?
+    if s.homes(cli, root).is_empty() { return .Missing }
+    if s.with_hook(cli, path, text)? != text { return .Outdated }
+    if cli == .Codex {
+        let trusted = trusted_in(outside.load_text(s.trust())? ?? "")
+        if !s.trust_keys(root).all({ key => trusted.contains(key) }) { return .Untrusted }
+    }
+    .Installed
+}

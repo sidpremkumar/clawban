@@ -1,0 +1,112 @@
+/// What a Chromium app keeps in Local Storage. The app has that database open, and a second user could damage it. So nothing here
+/// opens it as a database: its table and log files are read as plain files, and `LOCK` is never touched.
+namespace themes
+
+/// The most bytes of one file. A database with a larger one counts as one that can't be read.
+const MOST_BYTES: u64 = 67_108_864
+/// How often to begin again when the app rearranges its files meanwhile.
+const TRIES: u32 = 3
+
+/// The values of `origin` by their names, or when it has none, of another origin that has `telltale`. `.None` when it can't be read.
+fn stored(folder: str, origin: str, telltale: str, mut tables: Map<str, Records>) -> Option<Map<str, str>> needs { outside.Others } {
+    let records = records_of(folder, mut tables)?
+    let from = origin.clone()
+    let all: Vec<(str, str, str)> = []
+    for key in records.newest.keys_view() {
+        let parts: Vec<str> = key.split("\0")
+        let .Some(written) = records.newest.lookup(key) else { continue }
+        if written.value is .Some(bytes) { if text_of(bytes) is .Some(text) { all.push((parts[0].clone(), parts[1].clone(), text)) } }
+    }
+    if !all.any({ one => one.0 == origin }) { for one in all { if one.1 == telltale { from = one.0.clone() } } }
+    let out: Map<str, str> = Map.new()
+    for one in all { if one.0 == from { out.insert(one.1.clone(), one.2.clone()) } }
+    .Some(out)
+}
+
+/// What all files with data hold. The app may merge some into a new one meanwhile, so it counts only when the folder still has the same
+/// files afterwards. A table is never written again once it is whole, so `tables` has what was read of each, and only those still there.
+priv fn records_of(folder: str, mut tables: Map<str, Records>) -> Option<Records> needs { outside.Others } {
+    for attempt in 0..TRIES {
+        let names = data_files(folder)
+        let (all, there): (Records, Vec<str>) = (Records { newest: Map.new() }, [])
+        for name in names {
+            let path = "$folder/$name"
+            let .Some(mark) = mark_of(path, folder) else { break }
+            if name.ends_with(".log") {
+                let .Some(bytes) = whole(path, folder, MOST_BYTES) else { break }
+                all.add_log(bytes)
+            } else if !tables.contains(mark) {
+                let .Some(bytes) = whole(path, folder, MOST_BYTES) else { break }
+                // Another one took its place meanwhile.
+                if mark_of(path, folder) != .Some(mark.clone()) { break }
+                let one = Records { newest: Map.new() }
+                one.add_table(bytes)
+                tables.insert(mark.clone(), one)
+            }
+            if tables.get_view(mark) is .Some(one) { all.join(one) }
+            there.push(mark)
+        }
+        if there.len() == names.len() && data_files(folder) == names {
+            tables.retain { mark, _ => !mark.starts_with("$folder/") || there.contains(mark) }
+            return .Some(all)
+        }
+    }
+    .None
+}
+
+/// Which file is there now, how long it is and when it was written.
+priv fn mark_of(path: str, under: str) -> Option<str> needs { outside.Others } {
+    let first = (outside.Others.part(path, under, 0, 0) catch { outside.Failed { .. } => .None })?
+    .Some("$path ${first.file} ${first.size} ${first.modified_ns}")
+}
+
+priv fn data_files(folder: str) -> Vec<str> needs { outside.Others } {
+    [f.name.clone() for f in entries_of(folder, folder) if !f.is_folder && (f.name.ends_with(".log") || f.name.ends_with(".ldb") || f.name.ends_with(".sst"))]
+}
+
+/// `_<origin>`, a zero, then the name as `encoded` reads it. Given back as both with a zero between them.
+fn key_of(key: [u8]) -> Option<str> {
+    if key.len() < 3 || key[0] != '_' { return .None }
+    let end: u64 = 1
+    while end < key.len() && key[end] != 0 { end += 1 }
+    if end == 1 || end == key.len() { return .None }
+    let origin = (try std.text.from_utf8(key[1..end].to_vec())).ok()?
+    let name = encoded(key[end + 1..])?
+    if name == "" || name.contains("\0") { .None } else { .Some("$origin\0$name") }
+}
+
+fn text_of(value: [u8]) -> Option<str> {
+    if value.is_empty() { return .Some("") }
+    if encoded(value) is .Some(text) { return .Some(text) }
+    let plain = (try std.text.from_utf8(value.to_vec())).ok()?
+    .Some(plain)
+}
+
+/// Text with its encoding before it: 1 for Latin-1, where some versions wrote UTF-8, and 0 for UTF-16.
+priv fn encoded(bytes: [u8]) -> Option<str> {
+    if bytes.is_empty() { return .None }
+    let text = bytes[1..].to_vec()
+    if bytes[0] == 1 {
+        if (try std.text.from_utf8(text)).ok() is .Some(utf8) { return .Some(utf8) }
+        let latin = ""
+        for b in text { latin.push_char(std.text.Char(b.to_u32())) }
+        return .Some(latin)
+    }
+    if bytes[0] != 0 || text.len() % 2 != 0 { return .None }
+    let out = ""
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text[i].to_u32() + text[i + 1].to_u32() * 256
+        i += 2
+        if c >= 0xd800 && c < 0xdc00 {
+            // Two halves, the high one first.
+            if i >= text.len() { return .None }
+            let low = text[i].to_u32() + text[i + 1].to_u32() * 256
+            i += 2
+            if low < 0xdc00 || low >= 0xe000 { return .None }
+            c = 0x10000 + (c - 0xd800) * 1024 + (low - 0xdc00)
+        }
+        out.push_char(std.text.Char.check(c)?)
+    }
+    .Some(out)
+}

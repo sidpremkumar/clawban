@@ -1,0 +1,398 @@
+/// What follows when somebody looked outside: the agent on its card, its loop guard, the card's title and its column. Nothing here
+/// moves a hands-off card. What would have happened to it is a line in `Outcome.log`.
+namespace rules
+
+priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.Noticed, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let out: data.Outcome = data.Outcome { answer: data.Answer { made: [], notes: [] }, next: [] }
+    match what {
+        .Agent { card, agent, happened } => agent_seen(mut boards, card_at(boards, card)?, agent, happened, now, mut out)?
+        .Pulls { pulls: all, happened } => {
+            // One that was opened or merged since is news all the same.
+            let pulls: Vec<data.Pull> = [pull.clone() for pull in all if !boards.first_read(pull.url) || [pull.created_at, pull.merged_at].any({ since => since is .Some(at) && !boards.is_old(at) })]
+            for pull in all { if !pulls.contains(pull) { taken_in(mut boards, pull) } }
+            let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(boards, happened)
+            pulls_read(mut boards, pulls, now, mut out)?
+            for b in 0..boards.boards.len() { end_watches(mut boards, b, now.seen.at) }
+            // `i` is still its place: a read changes a card's own fields, and neither adds, takes away nor reorders any.
+            for (i, told) in news { tell_of(mut boards, i, told, now, mut out)? }
+        }
+        .Crew { board, seat, was, now: new, handoff } => { out.next = seated(mut boards, board, seat, was, new, handoff)? }
+        .Instructed { board, seat, thread, version } => instructed(mut boards, board, seat, thread, version)
+        .Started { card, was, agent, waits_for_title, by_user, .. } => started(mut boards, card_at(boards, card)?, was, agent, waits_for_title, by_user, now.seen.at, mut out)?
+        .StartFailed { card, why } => start_failed(mut boards, card_at(boards, card)?, why, now.seen.at)?
+        .Synced { board, team, project, trouble } => {
+            let b: u64 = board_at(boards, board)?
+            if !boards.boards[b].value.syncs_with(team, project) { return out }
+            let Some(link) = boards.boards[b].value.linear.clone() else { return out }
+            if trouble.is_none() { link.value.last_synced_at = .Some(now.seen.at) }
+            link.value.last_sync_error = trouble.clone()
+            boards.boards[b].value.linear = .Some(link)
+        }
+        .SettledInDone { card, thread, on } => settled_in_done(mut boards, card_at(boards, card)?, thread, on, mut out)?
+        .Detached { card, thread } => {
+            let i: u64 = card_at(boards, card)?
+            if boards.cards[i].value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, thread) { boards.cards[i].value.agent = .None }
+        }
+        .Labelled { card, pull, missing } => labelled(mut boards, card_at(boards, card)?, pull, missing)?
+        .PullsLabelled { board, .. } => {
+            let _ = board_at(boards, board)?
+            // The engine says it to whoever waits.
+            out.next.push(.Noticed(what.clone()))
+        }
+        .Watched { board, seat, pulls } => tell_watchers(mut boards, board_at(boards, board)?, seat, pulls, now, mut out)?
+        .Clock { looks } => {
+            remind_all(mut boards, settings, now, mut out)
+            for look in looks { triage(mut boards, board_at(boards, look.board) ?? { continue }, look, now, mut out)? }
+        }
+        .Told { board, items, card } => {
+            let b: u64 = board_at(boards, board)?
+            for n in 0..boards.boards[b].value.inbox.len() {
+                let item: view data.InboxItem = boards.boards[b].value.inbox[n].value
+                if items.contains(item.id) && item.notified_at.is_none() { boards.boards[b].value.inbox[n].value.notified_at = .Some(now.seen.at) }
+            }
+            // A card can be gone by the time that its reminder was shown.
+            if card is .Some(id) { reminded(mut boards, card_at(boards, id) ?? { return out }, now.seen.at) }
+        }
+        .Heard { board, seat, thread, notes } => heard(mut boards, board_at(boards, board)?, seat, thread, notes, now.seen.at)?
+        .UserWrote { card, text, via } => {
+            let i: u64 = card_at(boards, card)?
+            // First what it changes: whoever hears of it reads the card after that. A message without words, such as a picture, is told to nobody.
+            user_wrote(mut boards, i, via, now.seen.at)?
+            if !text.trim().is_empty() { tell_of(mut boards, i, [.UserWrote { text: text.clone(), via }], now, mut out)? }
+        }
+        .Asked { card, thread, seat } => asked(mut boards, card, thread, seat, now.seen.at)
+        .LoopReset { card } => reset_loop(mut boards, card_at(boards, card)?, "Reset via clawban_send_to_agent (reset_loop: true)", now.seen.at)?
+        _ => fail no("The boards don't know that command.")
+    }
+    out
+}
+
+/// Whoever took a seat has it, unless somebody else sat down there while it started.
+priv fn seated(
+    mut boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, was: Option<base.TextId<base.of.Thread>>, new: data.Coordinator, handoff: Option<data.HandoffDigest>
+) -> Vec<data.Command> fails { data.Refused } {
+    if seat is .MissionMate(_) { fail no("A mission's own mate is its mission's to seat.") }
+    let b: u64 = board_at(boards, board)?
+    let is_free: bool = if sits(boards, board, seat) is .Some(one) {
+        // Said twice, it has the seat already.
+        let is_was: bool = if was is .Some(before) { data.same_thread(one.thread_id, before) } else { false }
+        is_was || data.same_thread(one.thread_id, new.thread_id)
+    } else { was.is_none() }
+    if !is_free { fail no_for("Somebody else is that board's ${seat.name()} by now.", boards.boards[b].value.name) }
+    take_seat(mut boards.boards[b].value, seat, new, was.is_some(), handoff)
+}
+
+/// Nothing when another thread sits there by now.
+priv fn instructed(mut boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, thread: base.TextId<base.of.Thread>, version: u32) {
+    let .Some(one) = sits(boards, board, seat) else { return }
+    if !data.same_thread(one.thread_id, thread) { return }
+    one.instructions_version = .Some(version)
+    sees_anew(mut boards, board, seat, one)
+}
+
+/// Puts down what is new of whoever has the seat already.
+priv fn sees_anew(mut boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, one: data.Coordinator) {
+    let b: u64 = board_at(boards, board) ?? { return }
+    match seat {
+        .Captain => { if boards.boards[b].value.captain.clone() is .Some(kept) { kept.value = one.clone(); boards.boards[b].value.captain = .Some(kept) } }
+        .Minion => { if boards.boards[b].value.minion.clone() is .Some(kept) { kept.value = one.clone(); boards.boards[b].value.minion = .Some(kept) } }
+        .MissionMate(id) => {
+            let _ = boards.missions.modify(board.text(), { mut there =>
+                for i in 0..there.len() {
+                    if there[i].value.id == id && there[i].value.mate.clone() is .Some(kept) { kept.value = one.clone(); there[i].value.mate = .Some(kept) }
+                }
+            })
+        }
+    }
+}
+
+/// The agent is at work again, and what failed before counts no more.
+priv fn user_wrote(mut boards: data.Workspace, i: u64, via: data.Via, at: base.Moment) fails { data.Refused } {
+    let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    // T3 says so itself in a moment.
+    if agent.value.runs_in() == .Rex {
+        agent.value.status = .Running
+        stop_waiting(mut agent.value)
+        agent.value.failure = .None
+        agent.value.failed_at = .None
+        agent.value.turn_dismissed = .None
+        agent.value.updated_at = .Some(at)
+        boards.cards[i].value.agent = .Some(agent)
+    }
+    reset_loop(mut boards, i, if via == .T3 { "Human replied in T3" } else { "Human replied in Clawban" }, at)?
+}
+
+priv fn reset_loop(mut boards: data.Workspace, i: u64, why: str, at: base.Moment) fails { data.Refused } {
+    let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    forgive(mut agent.value, mut boards.boards[b].value, why, at)
+    boards.cards[i].value.agent = .Some(agent)
+}
+
+const NOT_STARTED: str = "Couldn't start: "
+
+priv fn open_start(board: data.Board, card: base.Id<base.of.Card>) -> Option<u64> {
+    board.inbox.find_index { item => item.value.resolved_at.is_none() && item.value.card_id == .Some(card) && item.value.summary.starts_with(NOT_STARTED) }
+}
+
+/// Nothing on a card can hold why its agent didn't start, so the inbox does, once for a card. On a hands-off card too: the user
+/// started that one.
+priv fn start_failed(mut boards: data.Workspace, i: u64, why: str, at: base.Moment) fails { data.Refused } {
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    let id: base.Id<base.of.Card> = boards.cards[i].value.id
+    if open_start(boards.boards[b].value, id) is .Some(n) {
+        boards.boards[b].value.inbox[n].value.detail = why.clone()
+        return
+    }
+    boards.boards[b].value.inbox.push(json.keep(data.InboxItem {
+        card_id: .Some(id), created_at: at, detail: why.clone(), id: base.TextId<base.of.InboxItem> { text: "start-${first_chars(id.text(), 8)}-${at.ms / 1000}" }
+        kind: .Action, reviewed_at: .Some(at), summary: base.noted("$NOT_STARTED${boards.cards[i].value.title}", SUMMARY_LIMIT)
+    }))
+}
+
+/// Puts a new agent on the card it was started for, unless the card changed too much meanwhile. That it began is no news to anybody.
+priv fn started(
+    mut boards: data.Workspace, i: u64, was: Option<base.TextId<base.of.Thread>>, agent: data.Agent, waits_for_title: bool, by_user: bool, at: base.Moment, mut out: data.Outcome
+) fails { data.Refused } {
+    let card: data.Card = boards.cards[i].value.clone()
+    let new: data.Agent = agent.clone()
+    if card.agent is .Some(there) {
+        if data.same_thread(there.value.thread_id, new.thread_id) { return }
+        let is_was: bool = if was is .Some(before) { data.same_thread(there.value.thread_id, before) } else { false }
+        if !is_was { fail no_for("That card has another agent by now.", card.title) }
+        // Rex knows nothing of pull requests, so nobody else would remember them.
+        if new.runs_in() == .Rex { new.pull_requests = there.value.pull_requests.clone() }
+    }
+    if card.pending_archive { fail data.card_gone() }
+    if (card.hands_off ?? false) && !by_user { fail no_for("The user has taken that card over by now.", card.title) }
+    check_free(boards, new.thread_id, new.rex, .Some(card.id))?
+    if new.runs_in() == .T3 {
+        new.launched_by_clawban = .Some(true)
+        new.title_prefixed = .Some(!waits_for_title)
+    }
+    let b: u64 = board_at(boards, card.board_id)?
+    if open_start(boards.boards[b].value, card.id) is .Some(n) { settle(mut boards.boards[b].value, n, "Its agent started", at) }
+    take_agent(mut boards.cards[i].value, new)
+    let .Some(here) = column_at(boards.boards[b].value, card.column_id) else { return }
+    if !card.moves_with(boards.boards[b].value, new).0 || !(card.auto_move ?? true) || step_of(boards.boards[b].value.columns[here].value.role) >= step_of(.InProgress) { return }
+    go_ways(mut boards, i, [Way { role: .InProgress, why: "its agent started" }], at, mut out)?
+}
+
+priv fn settled_in_done(mut boards: data.Workspace, i: u64, thread: base.TextId<base.of.Thread>, on: bool, mut out: data.Outcome) fails { data.Refused } {
+    let .Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    // The card has another agent by now.
+    if !data.same_thread(agent.value.thread_id, thread) { return }
+    if on && (boards.cards[i].value.hands_off ?? false) {
+        let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+        out.log.push(left_out(boards.cards[i].value, boards.boards[b].value, "auto-settle", ""))
+        return
+    }
+    agent.value.done_settle_handled = flag(on)
+    // Leaving Done unsettles nothing.
+    if on { agent.value.settled = .Some(true) }
+    boards.cards[i].value.agent = .Some(agent)
+}
+
+priv fn labelled(mut boards: data.Workspace, i: u64, pull: str, missing: Vec<str>) fails { data.Refused } {
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    if missing.is_empty() {
+        if !(boards.cards[i].value.labelled_prs.any({ old => data.pull_key(old) == data.pull_key(pull) })) { boards.cards[i].value.labelled_prs.push(pull.clone()) }
+        boards.boards[b].value.pr_label_error = .None
+        return
+    }
+    let of_board: Vec<str> = [std.text.lower(name) for name in data.tidy_labels(boards.boards[b].value.pr_labels)]
+    let own: Vec<str> = [name.clone() for name in missing if !of_board.contains(std.text.lower(name))]
+    let place: str = if data.pull_parts(pull) is .Some((repo, _)) { " in $repo" } else { "" }
+    let why: str = "GitHub has no label ${in_quotes(missing)}$place. Create it on GitHub (Clawban doesn't create labels), then use Label existing PRs."
+    if !own.is_empty() { why = "$why ${in_quotes(own)} comes from a card's own PR labels, not the board's." }
+    boards.boards[b].value.pr_label_error = .Some(why)
+}
+
+priv fn in_quotes(names: Vec<str>) -> str { std.text.join(names.map { name => "\"$name\"" }, ", ") }
+
+/// Counts a reminder. When the card waits for something new, the count starts over.
+priv fn reminded(mut boards: data.Workspace, i: u64, at: base.Moment) {
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id) ?? { return }
+    let Some(since) = turn_of(boards, boards.boards[b].value, boards.cards[i].value).since else { return }
+    let Some(agent) = boards.cards[i].value.agent.clone() else { return }
+    let count: u32 = if agent.value.reminder is .Some(last) && last.value.since == since { last.value.count + 1 } else { 1 }
+    put(mut agent.value.reminder, .Some(data.Reminder { count, last_at: at, since }))
+    boards.cards[i].value.agent = .Some(agent)
+}
+
+priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>, happened: Vec<data.Happening>, now: data.Now, mut out: data.Outcome) fails { data.Refused } {
+    let at: base.Moment = now.seen.at
+    let .Some(kept) = boards.cards[i].value.agent.clone() else { return }
+    let old: data.Agent = kept.value.clone()
+    // The card has another agent by now.
+    if seen is .Some(there) { if !data.same_thread(there.thread_id, old.thread_id) { return } }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    let is_first: bool = boards.first_look(boards.cards[i].value.id)
+    // What it had already isn't new because it is only found now.
+    if seen is .Some(there) {
+        for pull in there.pull_requests {
+            let is_late: bool = is_first || happened.any({ one => one is .PullWasThere { pull: late } && late == pull.value.url })
+            if !is_late || old.pull_requests.any({ had => data.pull_key(had.value.url) == data.pull_key(pull.value.url) }) { continue }
+            boards.hold_pull(pull.value.url)
+            old.pull_requests.push(pull.clone())
+        }
+    }
+    let .Some(new) = after_look(old, seen, at) else {
+        boards.cards[i].value.agent = .None
+        return
+    }
+    // One that ended since is news all the same.
+    if is_first && ![new.last_finished_at, new.failed_at].any({ end => end is .Some(at) && !boards.is_old(at) }) {
+        kept.value = new
+        boards.cards[i].value.agent = .Some(kept)
+        return
+    }
+    // An agent that began since shows that a later start worked.
+    if open_start(boards.boards[b].value, boards.cards[i].value.id) is .Some(n) {
+        if !is_after(.Some(boards.boards[b].value.inbox[n].value.created_at), .Some(new.started_at)) { settle(mut boards.boards[b].value, n, "Its agent started", at) }
+    }
+    count_run(mut new, boards.cards[i].value, mut boards.boards[b].value, at)
+    kept.value = new.clone()
+    boards.cards[i].value.agent = .Some(kept)
+    if seen is .Some(there) { follow_title(mut boards.cards[i].value, boards.boards[b].value, old.thread_title, there.thread_title, at) }
+    move_after(mut boards, i, old, new, at, mut out)?
+    let news: Vec<data.Happening> = still_new(old, new, happened)
+    tell_of(mut boards, i, news, now, mut out)?
+}
+
+priv fn pulls_read(mut boards: data.Workspace, pulls: [data.Pull], now: data.Now, mut out: data.Outcome) fails { data.Refused } {
+    // What was read just now comes first.
+    let known: Vec<data.Pull> = [pull.clone() for pull in pulls]
+    for pull in now.seen.pulls { if !(pulls.any { p => data.pull_key(p.url) == data.pull_key(pull.url) }) { known.push(pull.clone()) } }
+    let by_url: std.Map<str, u64> = std.Map.new()
+    for p in 0..pulls.len() { let _ = by_url.put(data.pull_key(pulls[p].url), p) }
+    for i in 0..boards.cards.len() {
+        let mine: Vec<u64> = []
+        if boards.cards[i].value.agent is .Some(agent) {
+            for pull in agent.value.pull_requests { if by_url.get_view(data.pull_key(pull.value.url)) is .Some(p) { mine.push(p.to_owned()) } }
+        }
+        // One card without its board must not hold back what the others hear.
+        if mine.is_empty() { continue }
+        let b: u64 = board_at(boards, boards.cards[i].value.board_id) ?? { continue }
+        for p in mine {
+            let .Some(kept) = boards.cards[i].value.agent.clone() else { continue }
+            let old: data.Agent = kept.value.clone()
+            // T3 looks after the pull requests of its own threads.
+            if old.runs_in() == .Rex {
+                for n in 0..old.pull_requests.len() { if data.pull_key(old.pull_requests[n].value.url) == data.pull_key(pulls[p].url) { kept.value.pull_requests[n].value.state = .Some(pulls[p].state) } }
+            }
+            after_checks(mut kept.value, boards.cards[i].value, mut boards.boards[b].value, pulls[p], known, now.seen.at)
+            if kept.value == old { continue }
+            let new: data.Agent = kept.value.clone()
+            boards.cards[i].value.agent = .Some(kept)
+            move_after(mut boards, i, old, new, now.seen.at, mut out)?
+        }
+    }
+}
+
+/// The first read of a pull request from before: how it stands is noted, and that is all.
+priv fn taken_in(mut boards: data.Workspace, pull: data.Pull) {
+    for card in mut boards.cards {
+        let .Some(agent) = card.value.agent.clone() else { continue }
+        for n in 0..agent.value.pull_requests.len() { if data.pull_key(agent.value.pull_requests[n].value.url) == data.pull_key(pull.url) { agent.value.pull_requests[n].value.state = .Some(pull.state) } }
+        card.value.agent = .Some(agent)
+    }
+    for board in mut boards.boards {
+        for watch in board.value.watched_prs.clone() { heard_pull(mut board.value, watch.value.thread_id, pull.url, pull.stands()) }
+    }
+}
+
+/// A card that has its thread's title gets the new one when the thread was renamed. One the user named keeps its own.
+priv fn follow_title(mut card: data.Card, board: data.Board, last: Option<str>, thread: Option<str>, at: base.Moment) {
+    if !(card.title_follows_thread ?? false) { return }
+    let .Some(there) = thread else { return }
+    // Without the board's mark, as adding that is no new name.
+    let .Some(new) = typed(data.without_mark(there)) else { return }
+    if new == card.title { return }
+    if last is .Some(before) { if data.without_mark(before) == new || data.without_mark(before) != card.title { return } }
+    card.title = new
+    card.updated_at = at
+    if syncs(card, board) { card.dirty = true }
+}
+
+/// Where a card goes, and why. `stops`: from then on only the user puts it in Done.
+priv struct Way { role: data.ColumnRole, why: str, stops: bool = false }
+
+priv fn step_of(role: data.ColumnRole) -> u64 {
+    match role { .Triage => 0, .Backlog => 1, .Todo => 2, .InProgress => 3, .Review => 4, .Done => 5, .Canceled => 6 }
+}
+
+/// The columns the card goes through when its agent goes from `old` to `new`. Forward only, but for work that begins again.
+priv fn ways(card: data.Card, board: data.Board, old: data.Agent, new: data.Agent) -> Vec<Way> {
+    let out: Vec<Way> = []
+    let (moves, reviews): (bool, bool) = card.moves_with(board, new)
+    let .Some(here) = column_at(board, card.column_id) else { return out }
+    if !moves { return out }
+    let at: data.ColumnRole = board.columns[here].value.role
+    let follows: bool = card.auto_move ?? true
+    if follows && new.status.is_active() && !old.status.is_active() && step_of(at) < step_of(.InProgress) {
+        go(mut out, mut at, board, .InProgress, "its agent started running")
+    }
+    // The user did that, so the card's own switch doesn't hold it.
+    if (old.settled ?? false) && !(new.settled ?? false) && at != .InProgress {
+        if go(mut out, mut at, board, .InProgress, "its thread was unsettled") {
+            out[out.len() - 1].stops = true
+            follows = false
+        }
+    }
+    if !follows { return out }
+    if old.is_all_merged() && new.has_open_pull() && at == .Done {
+        let role: data.ColumnRole = if column_for(board, .Review).is_some() { .Review } else { .InProgress }
+        go(mut out, mut at, board, role, "its agent opened another PR after its work merged")
+    }
+    // It stays where it is until the work ends.
+    if new.is_working() { return out }
+    let stopped: bool = old.is_working()
+    if new.is_all_merged() && (stopped || !old.is_all_merged()) {
+        if step_of(at) < step_of(.Done) { go(mut out, mut at, board, .Done, "all its PRs merged or closed") }
+    } else if step_of(at) < step_of(.Review) {
+        let ended: bool = stopped && new.status is .Completed | .Idle && new.pull_requests.is_empty() && !new.needs_input()
+        if new.has_open_pull() && (stopped || !old.has_open_pull()) { go(mut out, mut at, board, .Review, "its agent opened a PR") }
+        else if ended && reviews { go(mut out, mut at, board, .Review, "its agent finished") }
+    }
+    out
+}
+
+/// A board without such a column leaves the card where it is.
+priv fn go(mut out: Vec<Way>, mut at: data.ColumnRole, board: data.Board, role: data.ColumnRole, why: str) -> bool {
+    if column_for(board, role).is_none() { return false }
+    at = role
+    out.push(Way { role, why: why.clone() })
+    true
+}
+
+priv fn move_after(mut boards: data.Workspace, i: u64, old: data.Agent, new: data.Agent, at: base.Moment, mut out: data.Outcome) fails { data.Refused } {
+    if new == old { return }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    go_ways(mut boards, i, ways(boards.cards[i].value, boards.boards[b].value, old, new), at, mut out)?
+}
+
+/// A hands-off card stays, and the log says so.
+priv fn go_ways(mut boards: data.Workspace, i: u64, steps: Vec<Way>, at: base.Moment, mut out: data.Outcome) fails { data.Refused } {
+    if steps.is_empty() { return }
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    if boards.cards[i].value.hands_off ?? false {
+        out.log.push(left_out(boards.cards[i].value, boards.boards[b].value, "auto-move", "agent transition"))
+        return
+    }
+    for step in steps {
+        let .Some(to) = column_for(boards.boards[b].value, step.role) else { continue }
+        let column: base.Id<base.of.Column> = boards.boards[b].value.columns[to].value.id
+        if shift(mut boards, i, column, .Top, "auto-move: ${step.why}", at)? is .Some(follows) { out.next.push(follows) }
+        if step.stops {
+            boards.cards[i].value.auto_move = .Some(false)
+            boards.cards[i].value.auto_move_off_by_move = .Some(true)
+        }
+    }
+}
+
+/// The line for `moves.log` about something that a hands-off card was spared. Its names are as they are: the log cleans the whole line.
+priv fn left_out(card: data.Card, board: data.Board, what: str, why: str) -> str {
+    let issue: str = if card.linear is .Some(link) { "${link.value.identifier} " } else { "" }
+    "${board.name}: $issue“${card.title}” suppressed $what${if why.is_empty() { "" } else { " ($why)" }} — hands-off"
+}

@@ -1,0 +1,406 @@
+/// The first start in the folder of an older Clawban, the quit and the second start: with the real rules, the real watchers and a real folder,
+/// and with nothing real outside. The same boards without the hold show that each old thing would have gone out.
+namespace engine
+
+const HOUR: i64 = 3_600_000
+const YARD_MISSION: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 5, lo: 1 } }
+fn before(hours: i64) -> base.Moment { base.Moment { ms: AT.ms - hours * HOUR } }
+fn nth<K>(kind: u64, i: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: kind, lo: i } } }
+fn pull_url(i: u64) -> str { "https://github.com/demo/trailhead/pull/$i" }
+
+struct Day { o: Owner, fired: Vec<str> = [] }
+
+/// What the engine's own thread does, without threads.
+layer Straight(day: Shared<std.sync.Mutex<Day>>): data.Engine, data.Boards needs { Rules, Saves, std.sys.Clock } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+        let done: Done = Shared.with_mutex(day) { mut d =>
+            let done: Done = d.o.act_all([ask.clone()], now)
+            for errand in done.after { d.fired.push(std.json.encode<data.Command>(errand.command)) }
+            done
+        }
+        for answer in move done.answers { match move answer { .Ok(said) => return said, .Err(why) => fail why } }
+        fail data.Gone { may_have_acted: false }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { Shared.with_mutex(day) { mut d => d.o.read(what)? } }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } { .Some(Shared.new(all_of(day))) }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+layer Fires(day: Shared<std.sync.Mutex<Day>>): monitor.Carries, outside.Restarts {
+    fn carry(command: data.Command) fails { data.Refused, outside.Failed } { Shared.with_mutex(day) { mut d => d.fired.push("carried ${std.json.encode<data.Command>(command)}") } }
+    fn look_at(thread: base.TextId<base.of.Thread>) {}
+    fn of(thread: base.TextId<base.of.Thread>) -> data.Restarted fails { outside.Failed } { data.Restarted {} }
+    fn note(thread: base.TextId<base.of.Thread>, now: data.Restarted) fails { outside.Failed } {}
+}
+/// Asks for the thread as `InKeeps` does.
+layer Lends(day: Shared<std.sync.Mutex<Day>>): crew.Keeps needs { Rules, Saves, files.Notes } {
+    fn shown() -> Option<base.Id<base.of.Board>> { .Some(HOME) }
+    fn prompt(who: crew.Sitter) -> str { "Look after the board." }
+    fn rename(who: crew.Sitter, title: str) fails { outside.Failed } { lent(day, who, "renamed")? }
+    fn restart(who: crew.Sitter) fails { outside.Failed } { lent(day, who, "restarted")? }
+    fn tell(who: crew.Sitter, text: str) fails { outside.Failed } { lent(day, who, "instructed")? }
+    fn let_go(who: crew.Sitter) fails { outside.Failed } { lent(day, who, "let go")? }
+    fn saw(all: Vec<crew.Found>) {}
+}
+priv fn lent(day: Shared<std.sync.Mutex<Day>>, who: crew.Sitter, what: str) needs { Rules, Saves, files.Notes } fails { outside.Failed } {
+    Shared.with_mutex(day) { mut d =>
+        let at: base.Moment = d.o.seen.at
+        if d.o.grant(.Hold { who: who.clone(), leaves: false }, at) is .Not(why) { fail why }
+        d.fired.push("$what ${who.thread.text}")
+        let _ = d.o.grant(.Free { who: who.clone(), has_left: false }, at)
+    }
+}
+
+/// The note on a file, by what macOS calls the file. A new content in the same place has none, as `save_noted` makes a new file.
+layer InMind(notes: Shared<std.sync.Mutex<Map<str, Vec<u8>>>>): files.Notes needs { std.sys.Fs } {
+    fn hash(bytes: [u8]) -> Vec<u8> { std.bytes.of_str("${bytes.len()} ${data.plain_hash(std.text.from_utf8_lossy(bytes.to_vec()))}") }
+    fn put(fd: std.os.Fd, hash: [u8]) -> bool {
+        let file: str = file_of(fd)
+        Shared.with_mutex(notes) { mut n => n.insert(file.clone(), hash.to_vec()) }
+        true
+    }
+    fn read(fd: std.os.Fd) -> Vec<u8> { let file: str = file_of(fd); Shared.with_mutex(notes) { mut n => n.lookup(file) ?? [] } }
+    fn is_here(_path: str) -> bool { true }
+}
+priv fn file_of(fd: std.os.Fd) -> str needs { std.sys.Fs } { if (try std.sys.Fs.stat_fd(fd)) is .Ok(stat) && stat.file_id() is .Some(id) { "${id.dev} ${id.low}" } else { "" } }
+
+priv fn agent(thread: str, status: data.AgentStatus) -> data.Agent {
+    data.Agent { launched_by_clawban: .Some(true), runtime: .Some(.T3), started_at: before(30), status, thread_id: text_id(thread), updated_at: .Some(before(5)) }
+}
+priv fn seat(thread: str) -> Option<json.Kept<data.Coordinator>> { .Some(json.keep(data.Coordinator { runtime: .Some(.T3), started_at: before(40), thread_id: text_id(thread) })) }
+priv fn with_pulls(a: data.Agent, all: Vec<(u64, data.PrState)>) -> data.Agent {
+    data.Agent { pull_requests: [json.keep(data.PullRequest { number: i, state: .Some(state), url: pull_url(i) }) for (i, state) in all], ..a.clone() }
+}
+priv fn ended(a: data.Agent) -> data.Agent { data.Agent { status: .Completed, last_finished_at: .Some(before(5)), ..a.clone() } }
+priv fn at_github(i: u64, state: data.PrState, checks: data.PrChecks, merged_at: Option<base.Moment> = .None) -> data.PullPage {
+    data.PullPage { pull: data.Pull { checks, merged_at, number: i, review: .None, state, title: "Pull $i", url: pull_url(i) } }
+}
+
+/// Boards on which something of every kind was under way when the older Clawban ended, and what came of it since, before the first start.
+priv fn older() -> (data.Workspace, outside.Known) fails { std.json.Bad } {
+    let w: data.Workspace = std.json.decode<data.Workspace>(START)?
+    let board: data.Board = w.boards[0].value.clone()
+    let roles: Vec<(str, data.ColumnRole)> = [("Todo", .Todo), ("Work", .InProgress), ("Review", .Review), ("Done", .Done)]
+    board.columns = [json.keep(data.Column { id: nth<base.of.Column>(3, i + 1), name: roles[i].0.clone(), role: roles[i].1, linear_state_id: .Some(base.TextId<base.of.LinearState> { text: "s$i" }) }) for i in 0..4]
+    board.captain = seat("captain")
+    board.minion = seat("minion")
+    board.t3 = .Some(json.keep(data.T3Workspace { move_to_review_on_finish: .Some(true), project_id: base.TextId<base.of.Project> { text: "garden" }, project_title: "garden", workspace_root: "/code/garden" }))
+    board.linear = .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "p" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
+    board.inbox = [json.keep(data.InboxItem { created_at: before(3), detail: "Which?", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Decision, summary: "Which seeds?" })]
+    board.pr_labels = ["seeds"]
+    board.watched_prs = [json.keep(data.PrWatch { number: 9, since: before(20), thread_id: text_id("captain"), url: pull_url(9) })]
+    w.boards = [json.keep(board.clone())]
+    // By the card: its column, its agent in the file, and its agent now.
+    let asks: data.Agent = data.Agent { status: .Waiting, pending_request_count: 1, waiting_request: .Some("May I?"), waiting_kind: .Some(.Approval), ..agent("asks", .Running) }
+    let fails_now: data.Agent = data.Agent { failed_at: .Some(before(5)), failure: .Some("It broke."), ..agent("fails", .Failed) }
+    let cards: Vec<(u64, data.Agent, data.Agent)> = [
+        (2, agent("ends", .Running), ended(agent("ends", .Running)))
+        (4, ended(agent("done", .Running)), ended(agent("done", .Running)))
+        (2, with_pulls(agent("merges", .Completed), [(7, .Open)]), with_pulls(agent("merges", .Completed), [(7, .Merged)]))
+        (2, agent("fails", .Running), fails_now)
+        (2, agent("asks", .Running), asks)
+        (3, ended(agent("rests", .Running)), ended(agent("rests", .Running)))
+        (2, with_pulls(agent("stage", .Completed), [(8, .Open)]), with_pulls(agent("stage", .Completed), [(8, .Merged)]))
+    ]
+    let known: outside.Known = outside.Known { pulls: [at_github(7, .Merged, .Passing, .Some(before(6))), at_github(8, .Merged, .Passing), at_github(9, .Open, .Failing), at_github(10, .Open, .Passing)] }
+    w.cards = []
+    for i in 0..cards.len() {
+        let (column, was, now) = cards[i].clone()
+        let card: data.Card = data.Card { agent: .Some(json.keep(was)), board_id: HOME, column_id: nth<base.of.Column>(3, column), created_at: before(50), id: nth<base.of.Card>(1, i + 1), local_only: .Some(true), sort_order: json.Order { value: i.to_f64() }, title: "Card ${now.thread_id.text}", updated_at: before(5) }
+        if i == 6 { card.mission_id = .Some(YARD_MISSION) }
+        w.cards.push(json.keep(card))
+        known.agents.push(now)
+    }
+    // Whoever sits somewhere is there, under a name that Clawban would change.
+    for thread in ["captain", "minion", "mate", "over", "plans"] { known.agents.push(data.Agent { thread_title: .Some("Somebody"), ..ended(agent(thread, .Running)) }) }
+    // T3 has a pull request of this one that the older Clawban never saw.
+    let hides: data.Agent = ended(agent("hides", .Running))
+    w.cards.push(json.keep(data.Card { agent: .Some(json.keep(hides.clone())), board_id: HOME, column_id: nth<base.of.Column>(3, 3), created_at: before(50), id: nth<base.of.Card>(1, 21), local_only: .Some(true), sort_order: json.Order {}, title: "Card hides", updated_at: before(5) }))
+    known.agents.push(with_pulls(hides, [(10, .Open)]))
+    // Where nobody sits, the user themselves is reminded.
+    let shed: data.Board = data.Board { columns: board.columns.clone(), created_at: before(50), id: nth<base.of.Board>(2, 2), name: "Shed", sort_order: json.Order {} }
+    w.boards.push(json.keep(shed.clone()))
+    let waits: data.Agent = ended(agent("waits", .Running))
+    w.cards.push(json.keep(data.Card { agent: .Some(json.keep(waits.clone())), board_id: shed.id, column_id: nth<base.of.Column>(3, 3), created_at: before(50), id: nth<base.of.Card>(1, 20), local_only: .Some(true), sort_order: json.Order {}, title: "Card waits", updated_at: before(5) }))
+    known.agents.push(waits)
+    // Two that Linear should have heard of, a change and a deletion.
+    for (i, is_gone) in [(8u64, false), (9u64, true)] {
+        w.cards.push(json.keep(data.Card { board_id: HOME, column_id: nth<base.of.Column>(3, 1), created_at: before(50), dirty: !is_gone, pending_archive: is_gone, id: nth<base.of.Card>(1, i), sort_order: json.Order { value: 9.0 }, title: "Linear $i", updated_at: before(5)
+            linear: .Some(json.keep(data.IssueLink { identifier: "GAR-$i", issue_id: base.TextId<base.of.LinearIssue> { text: "i$i" }, url: "https://linear.app/demo/issue/GAR-$i" })) }))
+        known.issues.push(data.Issue { link: data.IssueLink { identifier: "GAR-$i", issue_id: base.TextId<base.of.LinearIssue> { text: "i$i" }, url: "https://linear.app/demo/issue/GAR-$i" }, state: base.TextId<base.of.LinearState> { text: "s0" }, team: base.TextId<base.of.LinearTeam> { text: "t" }, title: "Old $i" })
+    }
+    known.names = [(.LinearStates { team: "t" }, [data.Named { id: "s$i", name: roles[i].0.clone(), more: ["unstarted", "started", "started", "completed"][i].clone() } for i in 0..4])]
+    let next: data.Stage = data.Stage { brief: "Sow.", card_id: .Some(nth<base.of.Card>(1, 8)), deps: .Some([nth<base.of.Stage>(6, 1)]), id: nth<base.of.Stage>(6, 2), title: "Sow" }
+    w.missions.insert(HOME.text(), [
+        json.keep(data.Mission { autonomy: .RunToEnd, goal: "Grow", id: YARD_MISSION, mate: seat("mate"), phase: .Build, stages: [json.keep(data.Stage { brief: "Dig.", card_id: .Some(nth<base.of.Card>(1, 7)), deps: .Some([]), id: nth<base.of.Stage>(6, 1), title: "Dig" }), json.keep(next)], title: "Beds", sync_to_linear: true })
+        // These wait for the user anyway: nothing looks after a mission that isn't approved or up for that.
+        json.keep(data.Mission { goal: "Water", id: nth<base.of.Mission>(5, 3), phase: .Proposed, stages: [json.keep(data.Stage { brief: "Dig.", deps: .Some([]), id: nth<base.of.Stage>(6, 3), title: "Pipes" })], sync_to_linear: true, title: "Pond" })
+        json.keep(data.Mission { autonomy: .RunToEnd, goal: "Light", id: nth<base.of.Mission>(5, 4), mate: seat("plans"), phase: .Planning, plan: .Some("Lamps."), questions: [json.keep(data.Question { id: nth<base.of.Question>(7, 1), question: "How bright?" })], stages: [json.keep(data.Stage { brief: "Hang.", card_id: .Some(nth<base.of.Card>(1, 6)), deps: .Some([]), id: nth<base.of.Stage>(6, 4), title: "Hang" })], sync_to_linear: true, title: "Lamps" })
+        json.keep(data.Mission { goal: "Shade", id: nth<base.of.Mission>(5, 5), phase: .Planning, sync_to_linear: true, title: "Trees" })
+        json.keep(data.Mission { goal: "Rest", id: nth<base.of.Mission>(5, 2), mate: seat("over"), phase: .Done, title: "Fence" })
+    ])
+    w.outbox = [json.keep(data.Letter { at: before(1), board: HOME, id: "l-1", lines: [json.keep(data.LetterLine { text: "Old words." })], seat: .Captain, since: before(1) })]
+    (w, known)
+}
+
+bundle AllOutside = { outside.Agents, outside.GitHub, outside.Linear }
+
+/// What a program of Clawban's does in that many minutes. Each time it is a new one, which remembers nothing.
+fn Day.lives(day: Shared<std.sync.Mutex<Day>>, minutes: u64) needs { Rules, Saves, files.Notes, AllOutside, std.sys.Clock } fails { data.Refused, data.Gone, outside.Failed } {
+    provide { Straight(day), Fires(day), Lends(day) } {
+        let (watcher, upkeep): (monitor.Watcher, crew.Upkeep) = (monitor.Watcher.new(true, [.T3, .GitHub]), crew.Upkeep.new("7"))
+        for minute in 0..minutes {
+            let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+            let _ = watcher.round(all_of(day), now)?
+            let _ = upkeep.round(all_of(day), now)?
+            let run: Option<data.Run> = .Some(.Over { at: .Some(now.minus(base.Span.minutes(1))), cleanly: true })
+            for what in [data.Noticed.Clock { looks: [data.InboxLook { board: HOME, run }] }, .LookAtMissions { board: HOME }] { notes(what)? }
+            if minute % 10 == 1 {
+                let missions: monitor.Missions = monitor.sync_missions(all_of(day), HOME)
+                for what in missions.said { notes(what)? }
+                if monitor.read_linear(all_of(day), HOME, missions.milestones)? is .Some(issues) { notes(issues)? }
+            }
+            Shared.with_mutex(day) { mut d =>
+                for m in d.o.due(now) {
+                    d.fired.push("message to ${m.to.thread_id.text}: ${m.text}")
+                    let _ = d.o.sent(m.id, .Arrived, now)
+                }
+            }
+            std.sys.Clock.sleep(std.time.Duration { ns: 60_000_000_000 })
+        }
+    }
+}
+priv fn notes(what: data.Noticed) needs { data.Engine } fails { data.Refused, data.Gone } { let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) })? }
+priv fn all_of(day: Shared<std.sync.Mutex<Day>>) -> data.Workspace { Shared.with_mutex(day) { mut d => d.o.boards.value.clone() } }
+
+/// Everything that went out, with Linear's milestones, which no errand has.
+priv fn outside_of(day: Shared<std.sync.Mutex<Day>>, known: Shared<std.sync.Mutex<outside.Known>>) -> Vec<str> {
+    let all: Vec<str> = Shared.with_mutex(day) { mut d => std.mem.replace(mut d.fired, []) }
+    let asked: Vec<str> = Shared.with_mutex(known) { mut k => std.mem.replace(mut k.asked, []) }
+    for line in asked { if line.starts_with("linear.save") || line.contains(".act ") { all.push(line.clone()) } }
+    all
+}
+
+/// What every kind of old thing would do, by words that its message or command has.
+const KINDS: [str; 19] = [
+    "Card ends", "Card fails", "Card rests", "Card waits", "Which seeds?", "Pull 9", "Old words.", "\"Dig\" is merged", "let go over", "renamed captain", "restarted captain", "instructed minion"
+    "\"Settle\"", "\"archive\":true", "\"archive\":false", "save_milestone", "moved Card ends", "moved Card merges", "\"Labels\""
+]
+
+test "nothing from before goes out by itself, neither at the first start nor after a quit at the second nor with the backup put back, and it would have without the hold" {
+    let (boards, there) = older()?
+    for is_held in [true, false] {
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(there.clone())
+        defer Shared.release_mutex<outside.Known>(move known)
+        let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+        defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+        provide { std.sys.Host } {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place: store.Place = store.Place.new(dir.join("data")?)?
+            std.sys.Fs.make_dir_all(place.path())?
+            std.sys.write_text("${place.path()}/workspace.json", std.json.encode<json.Kept<data.Workspace>>(json.keep(boards.clone())))?
+            provide { std.sys.Clock.Test, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac, outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } { provide { missions.Rules } {
+                std.sys.Clock.sleep(std.time.Duration { ns: AT.ms * 1_000_000 })
+                for start in 0..3u64 {
+                    // Then the user puts the backup in place, which is the older Clawban's boards.
+                    let folder: str = place.path()
+                    if start == 2 { std.sys.Fs.rename("$folder/workspace.backup.json", "$folder/workspace.json")? }
+                    let begun: base.Moment = base.Moment.at(std.sys.Clock.wall())
+                    let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+                    defer let_go(move held)
+                    provide { InStore(place, held) } {
+                        let o: Owner = Owner.start("e$start", place, held, data.Seen { at: base.Moment.at(std.sys.Clock.wall()), zone_minutes: 0 })?
+                        assert o.boards.value.before.is_some() && o.since() == .Some(if start == 2 { begun } else { AT })
+                        if !is_held { o.boards = json.keep(boards.clone()) }
+                        // As if a sync or a rule had changed every card since: that is no word of the user's.
+                        if start == 1 { for card in mut o.boards.value.cards { card.value.updated_at = base.Moment.at(std.sys.Clock.wall()) } }
+                        let day: Shared<std.sync.Mutex<Day>> = Shared.new_mutex<Day>(Day { o })
+                        defer Shared.release_mutex<Day>(move day)
+                        Day.lives(day, 90)?
+                        let out: Vec<str> = outside_of(day, known)
+                        for card in all_of(day).cards { for was in boards.cards { if was.value.id == card.value.id && was.value.column_id != card.value.column_id { out.push("moved ${card.value.title}") } } }
+                        // What asks the user something is still shown.
+                        let shown: data.Workspace = all_of(day)
+                        assert shown.cards.any({ card => card.value.title == "Card asks" && card.value.agent is .Some(agent) && agent.value.needs_input() })
+                        assert shown.boards.any({ board => board.value.inbox.any({ item => item.value.summary.contains("Which seeds?") && item.value.resolved_at.is_none() }) })
+                        if is_held { if !out.is_empty() { std.test.fail_msg("start $start:\n${std.text.join(out, "\n")}") } } else {
+                            for kind in KINDS { if !out.any({ line => line.contains(kind) }) { std.test.fail_msg("without the hold no $kind in\n${std.text.join(out, "\n")}") } }
+                            break
+                        }
+                    }
+                    std.sys.Clock.sleep(std.time.Duration { ns: 3_600_000_000_000 })
+                }
+            } }
+        }
+    }
+}
+
+test "our own backup put back sends nothing that went out since, neither then nor after a restart, until the user presses for it" {
+    let (boards, there) = older()?
+    // What only this Clawban writes: an issue that is just being made, an agent that is starting, and a captain who waits for an answer.
+    let new: base.Id<base.of.Card> = nth<base.of.Card>(1, 22)
+    boards.cards.push(json.keep(data.Card { board_id: HOME, column_id: nth<base.of.Column>(3, 1), created_at: before(2), dirty: true, id: new, sort_order: json.Order { value: 10.0 }, title: "Card new", updated_at: before(1) }))
+    // This one was asked for too, and has nothing more to say. Once its issue is found, it could follow the card to another board.
+    let asked_for: base.Id<base.of.Card> = nth<base.of.Card>(1, 23)
+    boards.cards.push(json.keep(data.Card { board_id: HOME, column_id: nth<base.of.Column>(3, 1), created_at: before(2), id: asked_for, sort_order: json.Order { value: 11.0 }, title: "Card asked for", updated_at: before(1) }))
+    let made: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
+    made.insert("${data.issue_note(asked_for)}${before(1).ms}:made-up-2", json.keep(data.AgreedIssue { title: "Card asked for" }))
+    made.insert("${data.issue_note(new)}${before(1).ms}:made-up", json.keep(data.AgreedIssue { title: "Card new" }))
+    boards.linear_sync.insert(HOME.text(), made)
+    boards.asked = [json.keep(data.Asked { at: before(6), board: HOME, card: nth<base.of.Card>(1, 1), seat: .Captain, thread: text_id("ends") })]
+    let ours: json.Kept<data.Workspace> = json.keep(boards)
+    set_underway(mut ours, [Underway { what: .Card(nth<base.of.Card>(1, 8)), since: before(1) }])
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(there)
+    defer Shared.release_mutex<outside.Known>(move known)
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        let folder: str = place.path()
+        provide { std.sys.Clock.Test, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac, outside.FakeAgents(known), outside.FakeGitHub(known), outside.FakeLinear(known) } { provide { missions.Rules } {
+            std.sys.Clock.sleep(std.time.Duration { ns: AT.ms * 1_000_000 })
+            files.Folder.open(folder)?.save_noted("workspace.json", std.bytes.of_str(std.json.encode<json.Kept<data.Workspace>>(ours)))?
+            for start in 0..3u64 {
+                if start == 1 { std.sys.Fs.rename("$folder/workspace.backup.json", "$folder/workspace.json")? }
+                let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+                defer let_go(move held)
+                provide { InStore(place, held) } {
+                    let at: base.Moment = base.Moment.at(std.sys.Clock.wall())
+                    let o: Owner = Owner.start("b$start", place, held, data.Seen { at, zone_minutes: 0 })?
+                    assert o.boards.value.before.is_some() == (start > 0)
+                    // The captain had the answer it waited for, so the agent's next run is none.
+                    assert o.boards.value.asked.is_empty() == (start > 0) && o.boards.value.keeps_unsent(asked_for) == (start > 0)
+                    let left: Vec<str> = [std.json.encode<data.Command>(errand.command) for errand in o.say_left(at)]
+                    let day: Shared<std.sync.Mutex<Day>> = Shared.new_mutex<Day>(Day { o })
+                    defer Shared.release_mutex<Day>(move day)
+                    Day.lives(day, 90)?
+                    let out: Vec<str> = outside_of(day, known)
+                    out.append_move(left)
+                    // An agent that was starting is said to be left once, and never by the backup.
+                    assert std.json.encode<data.Workspace>(all_of(day)).contains(LEFT) == (start == 0)
+                    if start == 0 {
+                        // The day on which all of it went out, and the backup is from its beginning.
+                        for kind in ["Old words.", "Card ends", "Card new", "restarted captain", "save_milestone"] { if !out.any({ line => line.contains(kind) }) { std.test.fail_msg("no $kind in\n${std.text.join(out, "\n")}") } }
+                        assert std.sys.Fs.read_text("$folder/workspace.backup.json")?.contains("Old words.")
+                    } else {
+                        if !out.is_empty() { std.test.fail_msg("start $start:\n${std.text.join(out, "\n")}") }
+                        Shared.with_mutex(day) { mut d =>
+                            // The card that an agent was starting for has none and isn't waiting for one, so the user can start it.
+                            assert d.o.read(.Board(HOME))? is .Board(page) && page.starting.is_empty() && page.cards.any({ row => row.id == nth<base.of.Card>(1, 8) && row.agent.is_none() && row.thread.is_none() })
+                            let rows: Vec<data.BeforeRow> = d.o.before_page().rows
+                            assert rows.any({ row => row is .Letter { text, .. } && text == "Old words." }) && rows.any({ row => row is .Mission { title, .. } && title == "Beds" }) && rows.any({ row => row is .Linear { cards, .. } && cards == 3 })
+                            // At the press it goes, and its app is asked first whether it is there already.
+                            if start == 2 {
+                                let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+                                assert d.o.due(now).is_empty() && is_done(mut d.o, .User, .Crew(.FromBefore(.Send("l-1"))), now)
+                                let goes = d.o.due(now)
+                                assert goes.len() == 1 && goes[0].id == "l-1" && goes[0].may_be_there
+                            }
+                        }
+                    }
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 3_600_000_000_000 })
+            }
+        } }
+    }
+}
+
+fn o_put(place: store.Place, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.write_text("${place.path()}/outbox.json", text)? }
+
+/// Whether it was done.
+priv fn is_done(mut o: Owner, by: data.Caller, command: data.Command, at: base.Moment) -> bool needs { Rules, Saves } {
+    let done: Done = o.act_all([data.Ask { change: "${at.ms} ${std.json.encode<data.Caller>(by)} ${std.json.encode<data.Command>(command)}", by, command: command.clone() }], at)
+    for answer in move done.answers { return (move answer) is .Ok(_) }
+    false
+}
+
+test "what waits from before goes out at the user's own word, one by one, and closing the list starts nothing" {
+    let (boards, _) = older()?
+    provide { std.sys.Host, NoHashes, files.NoNotes, rules.Rules, linear.Sync, OnThisMac } { provide { missions.Rules } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.join("data")?)?
+        std.sys.Fs.make_dir_all(place.path())?
+        std.sys.write_text("${place.path()}/workspace.json", std.json.encode<json.Kept<data.Workspace>>(json.keep(boards)))?
+        let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+        defer let_go(move held)
+        provide { InStore(place, held) } {
+            // The older Clawban's own list, with one that doesn't say since when it waits.
+            o_put(place, r#"{"version":2,"pending":{"captain":[{"text":"Never sent."}]},"batches":[]}"#)?
+            let o: Owner = Owner.start("e", place, held, data.Seen { at: AT, zone_minutes: 0 })?
+            // An engine that dies before it looked at anything leaves all of it to the next one.
+            let next: Owner = Owner.start("e-1", place, held, data.Seen { at: AT.plus(base.Span.seconds(9)), zone_minutes: 0 })?
+            assert next.boards.value.before == o.boards.value.before && next.boards.value.before is .Some(b) && b.value.cards.len() > 5 && b.value.pulls.len() > 1
+            o.take_rusts(AT.plus(base.Span.minutes(1)))
+            assert std.text.join(o.before_page().rows.map({ row => if row is .Letter { text, .. } { text.clone() } else { "" } }), " ").contains("Never sent.")
+            let found: Vec<str> = [l.value.id.clone() for l in o.boards.value.outbox if l.value.id != "l-1"]
+            assert found.len() == 1 && is_done(mut o, .User, .Crew(.FromBefore(.Drop(found[0].clone()))), AT.plus(base.Span.minutes(2)))
+            let at: base.Moment = AT.plus(base.Span.minutes(5))
+            let page: data.BeforePage = o.before_page()
+            let kinds: Vec<str> = page.rows.map({ row => match row { .Letter { id, to, text, .. } => "$id to $to: $text", .Mission { title, board, .. } => "$title on $board", .Linear { cards, missions } => "$cards cards, $missions missions for Linear" } })
+            assert kinds == ["l-1 to captain of Garden: Old words.", "Beds on Garden", "2 cards, 1 missions for Linear"] && page.copy is .Some(copy) && copy.bytes > 1_000 && !page.is_closed
+            let all: Vec<data.BeforeAct> = [.Close, .Send("l-1"), .Go(YARD_MISSION), .ToLinear, .Drop("l-1")]
+            // Whoever else asks is told no, and nothing changes.
+            let was: json.Kept<data.Workspace> = o.boards.clone()
+            for by in [data.Caller.Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission: YARD_MISSION }, .Minion { board: HOME }, .CardAgent { board: HOME, card: nth<base.of.Card>(1, 8) }, .Clawban] { for act in all { assert !is_done(mut o, by, .Crew(.FromBefore(act.clone())), at) } }
+            assert o.before_page() == page && o.boards == was
+            assert is_done(mut o, .User, .Crew(.FromBefore(.Close)), at)
+            assert o.before_page().is_closed && o.before_page().rows == page.rows && o.due(at).is_empty()
+            assert is_done(mut o, .User, .Crew(.FromBefore(all[1].clone())), at) && !is_done(mut o, .User, .Crew(.FromBefore(.Drop("l-1"))), at)
+            // The engine dies right after the press, and once more while the message is on its way: then the next one looks whether it arrived.
+            for n in 2..4u64 {
+                let after: Owner = Owner.start("e-$n", place, held, data.Seen { at, zone_minutes: 0 })?
+                assert !after.boards.value.outbox.any({ l => l.value.id == found[0] }) && !is_done(mut after, .User, .Crew(.FromBefore(.Send("l-1"))), at.plus(base.Span.seconds(n.to_i64())))
+                let again = after.due(at)
+                assert again.len() == 1 && again[0].id == "l-1" && again[0].may_be_there && after.due(at).is_empty()
+            }
+            let out = o.due(at)
+            assert out.len() == 1 && out[0].text.contains("Old words.") && o.before_page().rows.len() == 2
+            // Its mate is Clawban's to look after again, and nobody else is.
+            assert is_done(mut o, .User, .Crew(.FromBefore(all[2].clone())), at) && !is_done(mut o, .User, .Crew(.FromBefore(.Go(YARD_MISSION))), at.plus(base.Span.minutes(1)))
+            assert !o.boards.value.holds_seat(text_id("mate")) && o.boards.value.holds_seat(text_id("captain"))
+            // What the user changes goes to Linear, and what an agent changes doesn't.
+            let words: data.Command = .Card(.Edit { card: nth<base.of.Card>(1, 8), edits: [.Title("New words")] })
+            assert is_done(mut o, .Agent, words, at) && o.boards.value.keeps_unsent(nth<base.of.Card>(1, 8))
+            assert is_done(mut o, .User, .Card(.Edit { card: nth<base.of.Card>(1, 8), edits: [.Title("Own words")] }), at.plus(base.Span.minutes(1))) && !o.boards.value.keeps_unsent(nth<base.of.Card>(1, 8))
+            assert o.before_page().rows == [.Linear { cards: 1, missions: 1 }]
+            assert is_done(mut o, .User, .Crew(.FromBefore(all[3].clone())), at) && o.before_page().rows.is_empty() && !o.boards.value.keeps_unsent(nth<base.of.Card>(1, 8))
+            // On this made-up disk no file has a note, and the user reads that.
+            assert o.read(.Health)? is .Health(troubles) && troubles.any({ one => one.text.contains("can't mark what this Clawban wrote") })
+            let hello: data.Command = .Agent(.Send { thread: text_id("captain"), text: "Hello", deliver: .Steer })
+            let _ = is_done(mut o, .Agent, hello, at)
+            assert o.boards.value.holds_seat(text_id("captain"))
+            let _ = is_done(mut o, .User, hello, at)
+            assert !o.boards.value.holds_seat(text_id("captain")) && o.boards.value.holds_seat(text_id("minion"))
+            // A record that can't be read lets nothing go: no engine starts on it, and the file stays.
+            let bad: str = std.json.encode<json.Kept<data.Workspace>>(o.boards).replace("\"before\":{", "\"before\":7,\"was\":{")
+            assert bad.contains("\"before\":7")
+            std.sys.write_text("${place.path()}/workspace.json", bad)?
+            assert (try Owner.start("e-4", place, held, data.Seen { at, zone_minutes: 0 })) is .Err(_)
+            assert std.sys.Fs.read_text("${place.path()}/workspace.json")? == bad
+        }
+    } }
+}
+layer NoHashes: outside.Hashes { fn sha256(bytes: [u8]) -> Vec<u8> { bytes.to_vec() } }
+
+test "a milestone that Linear hasn't waits in the list without any card, and goes at the user's word" {
+    let (older, there) = older()?
+    older.cards = []
+    older.outbox = []
+    let boards: json.Kept<data.Workspace> = json.keep(older)
+    hold_back(mut boards, AT)
+    let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(there)
+    defer Shared.release_mutex<outside.Known>(move known)
+    provide { outside.FakeLinear(known) } {
+        for is_sent in [false, true] {
+            if is_sent { do_with_before(mut boards.value, .ToLinear, AT)? }
+            assert waiting(boards.value).contains(.Linear { cards: 0, missions: 1 }) == !is_sent
+            let _ = monitor.sync_missions(boards.value, HOME)
+            let asked: Vec<str> = Shared.with_mutex(known) { mut k => std.mem.replace(mut k.asked, []) }
+            assert asked.any({ line => line.contains("save_milestone") }) == is_sent
+        }
+    }
+}

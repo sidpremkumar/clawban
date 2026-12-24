@@ -1,0 +1,202 @@
+/// What the crew and the user hear of a card's agent: who is told, and in which words. What is news is the watchers' to say.
+namespace rules
+
+/// How much a line keeps of an agent's last words, and of what somebody wrote or an app said.
+const LAST_WORDS: u64 = 1500
+const WORDS: u64 = 600
+const QUESTION: u64 = 300
+/// How many inbox items ride along with one message.
+const MOST_ITEMS: u64 = 6
+
+const HINT: str = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback. An agent's question to the user goes to the user (your question tool), and their answer back with clawban_answer_agent: never answer it yourself. Move the plan forward yourself; ask the user (clawban_notify_user) only when you're unsure."
+const ASKER_HAS_IT: str = " The captain sent this agent that message and has been given its answer to pass to the user: don't put it in the Inbox; update the board and canvas if it changes anything"
+const YOUR_MOVE: str = "Its agent isn't watching the PR, so nothing will act on this unless you do: "
+
+/// Says what happened on the card at `i` to whoever is to hear it, and its answer to whoever waits for that. A line with
+/// the user's own words also says what the Inbox still asks about the card, and those items wait a while before they notify.
+priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, now: data.Now, mut out: data.Outcome) fails { data.Refused } {
+    if what.is_empty() { return }
+    let card: data.Card = boards.cards[i].value.clone()
+    let Some(kept) = card.agent.clone() else { return }
+    let agent: data.Agent = kept.value
+    let b: u64 = board_at(boards, card.board_id)?
+    let board: base.Id<base.of.Board> = card.board_id
+    let asker: Option<data.Seat> = if what.any({ one => one is .Finished | .Stopped | .Failed }) { answer_for(mut boards, card, agent, now.seen.at) } else { .None }
+    for one in what {
+        let .Some((title, text)) = for_user(card, agent, one) else { continue }
+        out.next.push(.Crew(.NotifyUser { board: .Some(board), card: .Some(card.id), mission: .None, title, text, action: .None }))
+    }
+    let fence: base.Fence = a_fence(now)?
+    let .Some(hears) = heard_by(boards, boards.boards[b].value, card, agent) else {
+        if card.hands_off ?? false {
+            let free: data.Card = card.clone()
+            free.hands_off = .None
+            if heard_by(boards, boards.boards[b].value, free, agent).is_some() { out.log.push(left_out(card, boards.boards[b].value, "coordinator-event", "${what.len()}")) }
+        }
+        for one in what { if user_said(agent, one) is .Some((text, via)) { hear_of_asks(mut boards, b, card, agent, text, via, now, fence, mut out) } }
+        return
+    }
+    // The question goes to whoever talks with the user, who passes the answer on.
+    let talks: data.Seat = if hears == .Minion && boards.boards[b].value.captain.is_some() { .Captain } else { hears }
+    let (lines, about): (Vec<(data.Seat, str)>, Vec<data.PullNews>) = ([], [])
+    for one in what {
+        if of_pull(one) is .Some(url) && watches(boards, board, hears, url) { continue }
+        if one is .PullChanged { pull, .. } && data.pull_parts(pull) is .Some((_, number)) && agent.watches_pull(number) { continue }
+        if one == .Asks { lines.push((talks, card_line(card, said_of(agent, one, fence)))); continue }
+        let text: str = said_of(agent, one, fence)
+        if one is .Answered { .. } | .UserWrote { .. } { text.push(open_asks(mut boards.boards[b].value, card.id, now.seen.at, fence)) }
+        if asker is .Some(who) && who != hears {
+            if one == .Finished { text.push(ASKER_HAS_IT) }
+            if reply_of(agent, one, fence) is .Some(reply) { lines.push((who, card_line(card, reply))) }
+        }
+        lines.push((hears, card_line(card, text)))
+        if news_of(one) is .Some(news) { about.push(news.clone()) }
+    }
+    for seat in [hears, talks, asker ?? hears] {
+        let mine: Vec<str> = [line.clone() for (to, line) in lines if to == seat]
+        lines = lines.filter { one => one.0 != seat }
+        if !mine.is_empty() { out.next.push(.Crew(.Tell { board, seat, card: .Some(card.id), text: message_of(mine), notes: [], about: if seat == hears { std.mem.replace(mut about, []) } else { [] } })) }
+    }
+}
+
+/// Only an open request interrupts the user, and a pull request that waits for a review; both on a hands-off card too.
+priv fn for_user(card: data.Card, agent: data.Agent, what: data.Happening) -> Option<(str, str)> {
+    match what {
+        .Asks => {
+            let title: str = match agent.waiting_kind {
+                .Some(.Approval) => "Agent needs your approval"
+                .Some(.Question) => "Agent has a question"
+                .Some(.Secret) => "Agent needs a secret"
+                _ => "Agent needs your input"
+            }
+            .Some((title, "${label(card)}${if agent.waiting_request is .Some(asks) { " — ${base.noted(asks, 120)}" } else { "" }}"))
+        }
+        .PullReady { pull, title } => .Some(("PR ready for review", "${label(card)} — #${number_of(pull)}${if title.is_empty() { "" } else { " ${base.noted(title, 80)}" }}"))
+        _ => .None
+    }
+}
+
+priv fn label(card: data.Card) -> str { base.noted("${if data.issue_of(card) is .Some(link) { "${link.value.identifier} " } else { "" }}${card.title}") }
+priv fn number_of(url: str) -> str { if data.pull_parts(url) is .Some(parts) { "${parts.1}" } else { "?" } }
+
+/// `[Clawban] PLA-1 "Title": <text>. Card: clawban://card/<id>.`
+priv fn card_line(card: data.Card, text: str) -> str {
+    let issue: str = if data.issue_of(card) is .Some(link) { "${base.noted(link.value.identifier, 20)} " } else { "" }
+    "[Clawban] $issue\"${base.noted(card.title, 60)}\": $text. Card: clawban://card/${card.id.text()}."
+}
+
+/// One message from the lines, with a notice for each fence in them.
+priv fn message_of(lines: Vec<str>) -> str {
+    let out: str = std.text.join(lines, "\n")
+    let notices: Vec<str> = [fence.instruction() for fence in base.Fence.found_in(out)]
+    let parts: Vec<str> = [if lines.len() == 1 { "$out $HINT" } else { out }]
+    for notice in notices { parts.push(notice.clone()) }
+    if lines.len() > 1 { parts.push(HINT.clone()) }
+    std.text.join(parts, "\n")
+}
+
+/// What an agent wrote, marked as its own.
+priv fn quoted(text: Option<str>, most: u64, fence: base.Fence) -> str { if text is .Some(words) { " — ${fence.inline(base.noted(words, most))}" } else { "" } }
+
+priv fn said_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> str {
+    match what {
+        .Asks => {
+            let said: str = "agent needs your input${quoted(agent.last_message, QUESTION, fence)}. "
+            if agent.runs_in() == .Rex { "${said}This is the user's to answer in Rex: do not answer it or message the agent; tell the user it is waiting" } else {
+                "${said}If it asked the user a question, ask them it here with your question tool (`clawban_read_agent` shows the exact questions and options), then pass on exactly what they answer with `clawban_answer_agent`; never answer it yourself, and don't send them to T3. An approval or a secret is theirs alone: tell them to use the card's Answer button in Clawban"
+            }
+        }
+        .Answered { text } => "the user answered the agent's question${if text is .Some(words) { " — \"${base.noted(words, WORDS)}\"" } else { "" }}. The agent has it; just note it, don't repeat it to the agent"
+        .Finished => "agent finished${quoted(agent.last_message, LAST_WORDS, fence)}. Its run has ended, so it is doing nothing until someone messages it. Read it (`clawban_read_agent`) before deciding: the quote may be cut. If it ends with a plan, a proposal or questions for the user, it is waiting on them: bring it to them as an Inbox item whose summary is the one concrete thing they do next (\"Run terraform apply in monitoring/\"), since that line is what their \"Your Turn\" list shows. If it stopped partway, saying what it would do next, send it on with `clawban_send_to_agent`. Otherwise move the plan on"
+        .Stopped => match agent.status { .Missing => "agent's thread is missing", .Interrupted => "agent stopped (interrupted)", .RolledBack => "agent stopped (rolled back)", _ => "agent stopped (cancelled)" }
+        .Failed => {
+            let why: str = (agent.failure ?? "The run failed without saying why.").clone()
+            "agent failed${quoted(.Some(why), WORDS, fence)}. Suggested fix: ${agent.suggested_fix()}"
+        }
+        .PullWasThere { pull } => "PR #${number_of(pull)} was there already"
+        .PullOpened { pull } => "agent opened PR #${number_of(pull)} $pull"
+        .PullMerged { pull } => "PR #${number_of(pull)} was merged"
+        .PullReady { pull, title } => "${pull_words(pull, title, fence)} is green and ready for review: $pull. Clawban has already told the user, so don't notify them about it again. Look it over (`clawban_read_agent`), make sure the board and canvas show it, and carry on with the next ready card"
+        .ChecksFail { pull, title } => "${pull_words(pull, title, fence)} has failing checks: $pull. If its agent is still working it may already be on it (`clawban_read_agent`); if it has finished or stalled, send it feedback to fix the checks. Ask the user only if the failure is theirs to decide"
+        .PullChanged { pull, title, change } => change_words(pull, pull_words(pull, title, fence), change)
+        .UserWrote { text, via } => "the user messaged the agent directly (in ${via_name(via)}, not through you) — \"${base.noted(text, WORDS)}\". Take it as their direction for this card: update the card, plan and canvas so you aren't working against it, and don't repeat it to the agent"
+    }
+}
+
+/// Whoever opens a pull request writes its title.
+priv fn pull_words(url: str, title: str, fence: base.Fence) -> str { "PR #${number_of(url)}${if title.trim().is_empty() { "" } else { " ${fence.inline(base.noted(title, 100))}" }}" }
+priv fn via_name(via: data.Via) -> str { if via == .T3 { "T3" } else { "Clawban" } }
+
+priv fn change_words(url: str, name: str, change: data.PullChange) -> str {
+    match change {
+        .Approved => "$name was approved: $url. ${YOUR_MOVE}work out the next step (merge if the plan says so and it's not the user's call, or bring it to the user when merging is theirs) and update the board and canvas"
+        .ChangesRequested => "a reviewer requested changes on $name: $url. Its agent isn't watching the PR: read the review (`gh pr view ${number_of(url)} --comments`), then send the agent the feedback to address (`clawban_send_to_agent`); bring it to the user only if the review needs their judgment"
+        .Queued => "$name entered the merge queue: $url. Just note it on the board and canvas"
+        .ReadyToMerge => "$name is approved with checks passing and no conflicts: ready to merge: $url. ${YOUR_MOVE}merge it if the plan says so and it's not the user's call, otherwise bring it to the user, and update the board and canvas"
+        .Closed => "$name was closed without merging: $url. Its agent isn't watching it. Find out whether that was intended (the PR's comments, the agent); if it's unclear, bring it to the user, and update the card"
+    }
+}
+
+/// For whoever wrote to the agent while its events go elsewhere. A question goes to them anyway, or to who talks with the user.
+priv fn reply_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> Option<str> {
+    match what {
+        .Finished => .Some("agent answered the message you sent it${quoted(agent.last_message, LAST_WORDS, fence)}. You asked it, so bring the answer to the user: read it in full first (`clawban_read_agent`; the quote may be cut). If it's still on an earlier task and hasn't got to your message, say so and wait for the next one. The board's events still go to the minion, which handles the board side")
+        .Stopped | .Failed => .Some("${said_of(agent, what, fence)}. You were waiting on its answer to the message you sent it: tell the user it didn't answer, and send it on again if it should retry")
+        _ => .None
+    }
+}
+
+/// The pull request that a coordinator hears of from its own watch, if it has one, and not twice.
+priv fn of_pull(what: data.Happening) -> Option<str> {
+    match what { .PullMerged { pull } | .PullReady { pull, .. } | .ChecksFail { pull, .. } | .PullChanged { pull, .. } => .Some(pull.clone()), _ => .None }
+}
+
+priv fn news_of(what: data.Happening) -> Option<data.PullNews> {
+    let (pull, step): (str, data.PullStep) = match what {
+        .PullOpened { pull } => (pull.clone(), .Opened)
+        .PullMerged { pull } => (pull.clone(), .Merged)
+        .PullReady { pull, .. } => (pull.clone(), .Ready)
+        .ChecksFail { pull, .. } => (pull.clone(), .ChecksFail)
+        .PullChanged { pull, change, .. } => (pull.clone(), .Changed(change))
+        _ => return .None
+    }
+    .Some(data.PullNews { pull, what: step })
+}
+
+priv fn watches(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, url: str) -> bool {
+    let .Some(who) = sits(boards, board, seat) else { return false }
+    let key: str = data.pull_key(url)
+    boards.boards.any({ on => on.value.id == board && on.value.watched_prs.any({ watch => data.pull_key(watch.value.url) == key && data.same_thread(watch.value.thread_id, who.thread_id) }) })
+}
+
+/// What the Inbox still asks about the card, for the end of a line with the user's words: they may have answered it.
+priv fn open_asks(mut board: data.Board, card: base.Id<base.of.Card>, at: base.Moment, fence: base.Fence) -> str {
+    let asks: Vec<str> = []
+    for i in 0..board.inbox.len() {
+        let item: data.InboxItem = board.inbox[i].value.clone()
+        if !is_ask(item) || card_of(item) != .Some(card) { continue }
+        board.inbox[i].value.user_spoke_at = .Some(at)
+        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${item.kind.name()}] ${fence.inline(base.noted(data.without_tag(item.summary), 140))}") }
+    }
+    if asks.is_empty() { return "" }
+    ". Still open in the Inbox about this card: ${std.text.join(asks, "; ")}. If what the user just said answers or overtakes one, clear it now with clawban_inbox_resolve {item, answer} (the board's minion: that withdraws its own item, `answer` is why; a captain: `answer` is the user's answer, in their words), so they aren't asked again. If it doesn't, leave it"
+}
+
+
+priv fn user_said(agent: data.Agent, what: data.Happening) -> Option<(str, str)> {
+    match what {
+        .UserWrote { text, via } => .Some((text.clone(), via_name(via)))
+        .Answered { .. } => .Some(("(answered the agent's question)", if agent.runs_in() == .T3 { "T3" } else { "Rex" }))
+        _ => .None
+    }
+}
+
+/// Nobody steers the card, but its Inbox items are still the minion's, and they wait even when nobody is there to hear. Not about the card: making it hands-off takes nothing back.
+priv fn hear_of_asks(mut boards: data.Workspace, b: u64, card: data.Card, agent: data.Agent, text: str, via: str, now: data.Now, fence: base.Fence, mut out: data.Outcome) {
+    let asks: str = open_asks(mut boards.boards[b].value, card.id, now.seen.at, fence)
+    let board: view data.Board = boards.boards[b].value
+    if asks.is_empty() || board.completed_at.is_some() || is_crew(boards, board, agent.thread_id) { return }
+    let seat: data.Seat = if board.minion.is_some() { .Minion } else if board.captain.is_some() { .Captain } else { return }
+    let words: str = "the user wrote to the agent directly (in $via) — \"${base.noted(text, WORDS)}\". This card isn't yours to steer; this is only about your Inbox items$asks"
+    out.next.push(.Crew(.Tell { board: card.board_id, seat, card: .None, text: message_of([card_line(card, words)]), notes: [] }))
+}

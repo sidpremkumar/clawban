@@ -1,0 +1,19 @@
+/// What the watchers want done outside. They do nothing there themselves, so that there is one way out: through the rules, the order
+/// in which things happen, and the gate for dry runs.
+namespace monitor
+
+/// Carries out one command as the engine does any other, `by: .Clawban`, and comes back when what it does outside has ended.
+pub shareable service Carries {
+    fn carry(command: data.Command) fails { data.Refused, outside.Failed };
+    /// Has the loops look at this thread now, as after an act: `engine.Chairs.acted` with `Topic.LookAtThread`.
+    fn look_at(thread: base.TextId<base.of.Thread>);
+}
+
+enum Came { Done, Refused, Failed(outside.Failed) }
+
+fn carry(command: data.Command) -> Came needs { Carries } {
+    try {
+        Carries.carry(command)?
+        .Done
+    } catch { data.Refused { .. } => .Refused, outside.Failed { fault, why, quoted } => .Failed(outside.Failed { fault, why, quoted }) }
+}

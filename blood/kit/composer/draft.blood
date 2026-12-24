@@ -1,0 +1,161 @@
+/// A draft: Markdown to the app and the agent, and in the box text with pills for mentions. The box itself is AppKit's; this
+/// says what it shows and what a new line does. Places are bytes.
+namespace kit.composer
+
+/// The longest label a pill has, in characters.
+priv const LONGEST: u64 = 40
+
+/// A part of a draft. With a `link` it is a pill: `text` is its label, and `link` the whole Markdown it stands for.
+@derive(Eq, Show)
+pub struct Part { pub text: str, pub link: str = "" }
+
+/// Without the signs that mean something between here and the box: `PILL`, and the two that part an edit on its way to AppKit.
+/// Text copied from an app with pictures in it can have the first.
+fn cleaned(text: str) -> str { text.replace(PILL, "").replace("\u{1e}", "").replace("\u{1f}", "") }
+
+/// Splits Markdown at the links the box shows as pills: to cards, missions and captains. The others stay text.
+pub fn parts(raw: str) -> Vec<Part> {
+    let markdown = cleaned(raw)
+    let out: Vec<Part> = []
+    let from: u64 = 0
+    let search: u64 = 0
+    loop {
+        let .Some(middle) = std.text.find_sub_in(markdown, search, markdown.len(), "](clawban://") else { break }
+        search = middle + 2
+        let open = markdown[from..middle].rskip_bytes(middle - from, { b => b != '[' && b != ']' && b != 10 }) + from
+        let close = std.text.find_byte_in(markdown, search, markdown.len(), ')')
+        if open == from || markdown.byte(open - 1) != '[' || close >= markdown.len() { continue }
+        let .Some(link) = kit.text.AppLink.parse(markdown[search..close]) else { continue }
+        if !(link.place is .Card | .Mission | .Captain) { continue }
+        if open - 1 > from { out.push(Part { text: markdown[from..open - 1].clone() }) }
+        out.push(Part { text: pill_label(markdown[open..middle]), link: markdown[open - 1..close + 1].clone() })
+        from = close + 1
+        search = from
+    }
+    if from < markdown.len() { out.push(Part { text: markdown[from..].clone() }) }
+    out
+}
+
+/// How long the issue number is that a card's label starts with, such as "PLA-1"; 0 without one.
+pub fn identifier(label: str) -> u64 {
+    let end = label.skip_bytes(0, { b => b == '-' || std.text.is_ascii_alnum(b) })
+    if label.matches_at(end, " ") && label[..end].contains("-") { end } else { 0 }
+}
+
+priv fn pill_label(label: str) -> str {
+    let text = label.trim()
+    if text.is_empty() { return "Card" }
+    if text.char_count() <= LONGEST { return text }
+    // A long identifier still leaves a few letters of the title.
+    let least = identifier(text)
+    let keep = std.num.max(if least > 0 { least + 7 } else { 0 }, LONGEST - 1)
+    "${base.first_chars(text, keep).trim_end_view()}…"
+}
+
+/// A change that a new line makes: `from..to` becomes `text`, and the caret goes to `caret`.
+@derive(Eq, Show)
+pub struct NewLine { pub from: u64, pub to: u64, pub text: str, pub caret: u64 }
+
+/// Something in a draft with its own look.
+@derive(Copy, Eq, Show, std.Enum)
+pub enum Look {
+    /// A list item's bullet or number.
+    Marker
+    /// `code` in a sentence, with its backticks.
+    Code
+    /// A line of a code block, and the lines that open and close one.
+    Block
+    Fence
+}
+
+@derive(Copy, Eq, Show)
+pub struct Looks { pub from: u64, pub to: u64, pub look: Look }
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+priv fn all_blank(text: str) -> bool { text.skip_bytes(0, is_blank) == text.len() }
+
+/// "```", maybe with a language.
+priv fn is_fence(line: str) -> bool {
+    let text: view str = line.trim_view()
+    text.starts_with("```") && text.skip_bytes(3, { b => b >= 128 || std.text.is_ascii_alnum(b) || b == '_' || b == '+' || b == '#' || b == '.' || b == '-' }) == text.len()
+}
+
+/// Where a list item's marker starts and ends in its line, and where its text starts.
+priv fn marker(line: str) -> Option<(u64, u64, u64)> {
+    let start = line.skip_bytes(0, is_blank)
+    if start == line.len() { return .None }
+    let end = start + 1
+    if line.matches_at(start, "•") { end = start + "•".len() } else if line.byte(start) != '-' && line.byte(start) != '*' {
+        let digits = line.skip_bytes(start, std.text.is_ascii_digit)
+        if digits == start || digits > start + 3 || (!line.matches_at(digits, ".") && !line.matches_at(digits, ")")) { return .None }
+        end = digits + 1
+    }
+    let words = line.skip_bytes(end, is_blank)
+    if words > end { .Some((start, end, words)) } else { .None }
+}
+
+/// What Shift-Return does at `caret`: it starts a line. It also closes a code block that was just opened and goes inside, and
+/// goes on with a list, or ends it at an empty item.
+pub fn new_line(text: str, caret: u64) -> NewLine {
+    let only = NewLine { from: caret, to: caret, text: "\n", caret: caret + 1 }
+    let start = text.rskip_bytes(caret, { b => b != 10 })
+    let end = std.text.find_byte_in(text, caret, text.len(), 10)
+    let (before, after): (view str, view str) = (text[start..caret], text[caret..end])
+    let inside = false
+    let above = "${text[..start]}"
+    for line in std.text.split_views(above, "\n") { if is_fence(line) { inside = !inside } }
+    if inside { return only }
+    if is_fence(before) && all_blank(after) { return NewLine { from: caret, to: end, text: "\n\n```", caret: caret + 1 } }
+    let .Some((at, to, words)) = marker(before) else { return only }
+    if all_blank(before[words..]) && all_blank(after) { return NewLine { from: start, to: end, text: "", caret: start } }
+    let next = before[at..to].clone()
+    if std.text.is_ascii_digit(before.byte(at)) {
+        let number = try { std.num.parse_u64(before[at..to - 1])? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        next = "${number + 1}${before[to - 1..to]}"
+    }
+    let more = "\n${before[..at]}${next} "
+    NewLine { from: caret, to: caret, caret: caret + more.len(), text: more }
+}
+
+/// The parts of a draft that have a look of their own, in order.
+pub fn looks(text: str) -> Vec<Looks> {
+    let out: Vec<Looks> = []
+    let inside = false
+    let at: u64 = 0
+    for line in std.text.split_views(text, "\n") {
+        let fence = is_fence(line)
+        if fence || inside {
+            if !line.is_empty() { out.push(Looks { from: at, to: at + line.len(), look: if fence { .Fence } else { .Block } }) }
+            if fence { inside = !inside }
+        } else {
+            if marker(line) is .Some(m) { out.push(Looks { from: at + m.0, to: at + m.1, look: .Marker }) }
+            let i: u64 = 0
+            while i < line.len() {
+                let open = std.text.find_byte_in(line, i, line.len(), '`')
+                if open + 1 >= line.len() { break }
+                let close = std.text.find_byte_in(line, open + 1, line.len(), '`')
+                if close >= line.len() { break }
+                if close > open + 1 { out.push(Looks { from: at + open, to: at + close + 1, look: .Code }) }
+                i = if close > open + 1 { close + 1 } else { close }
+            }
+        }
+        at += line.len() + 1
+    }
+    out
+}
+
+/// Each code block with both of its fences. One that isn't closed goes on to the end.
+pub fn code_blocks(text: str) -> Vec<kit.text.Reach> {
+    let out: Vec<kit.text.Reach> = []
+    let open: Option<u64> = .None
+    for l in looks(text) {
+        if !(l.look is .Fence) { continue }
+        if open is .Some(from) {
+            out.push(kit.text.Reach { from, to: l.to })
+            open = .None
+        } else { open = .Some(l.from) }
+    }
+    if open is .Some(from) { out.push(kit.text.Reach { from, to: text.len() }) }
+    out
+}

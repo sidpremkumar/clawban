@@ -1,0 +1,337 @@
+/// The box without AppKit: `Box` does what `composer.m` does with orders and keys, so a draft and its box have to agree.
+namespace kit.composer
+
+priv const CARD: str = "[PLA-1 T](clawban://card/11111111-2222-3333-4444-555555555555)"
+
+priv struct Box { d: Draft = Draft {}, text: str = "", links: Vec<str> = [], edit: u64 = 0, at: u64 = 0, did: Vec<str> = [], listed: bool = false, sendable: bool = true }
+
+/// Does the draft's orders, as AppKit does before it hears another key.
+priv fn Box.sync(mut b: Box) {
+    for order in move b.d.take_orders() {
+        match move order {
+            .Edit { edit, from, to, parts, caret, .. } => {
+                let text = ""
+                for p in parts { text.push(if p.link.is_empty() { p.text } else { PILL }) }
+                b.text = "${b.text[..from]}$text${b.text[to..]}"
+                b.edit = edit
+                b.at = caret
+            }
+            .List { open } => b.listed = open
+            _ => {}
+        }
+    }
+    b.links = b.d.links.clone()
+    assert b.text == b.d.text && b.at == b.d.to
+}
+
+priv fn Box.press(mut b: Box, move key: Heard) {
+    let sendable = b.sendable && !b.d.is_empty()
+    match b.d.hear(move key, sendable) {
+        .Some(.Send) => {
+            b.did.push("send ${b.d.markdown()}")
+            b.d.set("")
+        }
+        .Some(.Steer) => b.did.push("steer")
+        .Some(.List { key: k }) => { if b.d.list_open { b.did.push("$k") } }
+        _ => {}
+    }
+    b.sync()
+}
+
+priv fn Box.write(mut b: Box, text: str) {
+    b.text = "${b.text[..b.at]}$text${b.text[b.at..]}"
+    b.at += text.len()
+    b.press(.Text { edit: b.edit, text: b.text.clone(), links: b.links.clone(), from: b.at, to: b.at, height: 20.0 })
+}
+
+test "return sends, with shift it starts a line, and command-shift-return steers" {
+    let b = Box {}
+    b.press(.Return)
+    b.press(.Steer)
+    assert b.did.len() == 0
+    b.write("- one")
+    b.press(.NewLine)
+    b.write("two")
+    b.press(.Steer)
+    assert b.d.markdown() == "- one\n- two"
+    b.press(.NewLine)
+    b.press(.Return)
+    assert b.did == ["steer", "send - one\n- two\n- "] && b.d.markdown() == ""
+    // While there is nobody to send to, the text stays.
+    b.write("again")
+    b.sendable = false
+    b.press(.Return)
+    b.press(.Submit)
+    assert b.did.len() == 2 && b.d.markdown() == "again"
+    // ⌘Return is Return here.
+    b.sendable = true
+    b.press(.Submit)
+    assert b.did[2] == "send again" && b.d.markdown() == ""
+}
+
+test "a list over the box has its keys first" {
+    let b = Box {}
+    b.write("@p")
+    b.press(.Up)
+    b.d.open_list(true)
+    b.sync()
+    assert b.listed
+    for key in [Heard.Up, .Down, .Tab, .Escape, .Return] { b.press(key.clone()) }
+    let did = std.text.join(b.did, " ")
+    std.test.assert_eq(did, did, "ListKey.Up ListKey.Down ListKey.Tab ListKey.Escape ListKey.Submit")
+    assert b.d.markdown() == "@p"
+}
+
+test "pills: pasted, completed, deleted and sent as links" {
+    let b = Box {}
+    b.press(.Paste { text: "see $CARD" })
+    assert b.d.text == "see $PILL" && b.d.links == [CARD] && b.d.markdown() == "see $CARD"
+    b.write(" and @pla")
+    b.d.complete(4, "[x](clawban://mission/11111111-2222-3333-4444-555555555555) ")
+    b.sync()
+    assert b.d.links.len() == 2 && b.d.markdown() == "see $CARD and [x](clawban://mission/11111111-2222-3333-4444-555555555555) "
+    // AppKit deletes a pill like a letter, and tells what is left.
+    b.at = 4
+    b.text = "see "
+    b.press(.Text { edit: b.edit, text: "see ", links: [], from: 4, to: 4, height: 20.0 })
+    assert b.d.markdown() == "see "
+    // Put in before another one, it comes before it in the links too.
+    b.d.set("$CARD")
+    b.d.set_caret(0)
+    b.d.insert("[y](clawban://board/11111111-2222-3333-4444-555555555555/mate)")
+    b.sync()
+    assert b.d.links.len() == 2 && b.d.links[1] == CARD
+}
+
+test "the caret is told in markdown" {
+    let d = Draft.new("see $CARD now")
+    assert d.caret() == d.markdown().len()
+    let places: Vec<u64> = [0, 3, 4, 4 + CARD.len(), 6 + CARD.len()]
+    for place in places {
+        d.set_caret(place)
+        std.test.assert_eq("$place", d.caret(), place)
+    }
+    // Inside a link is after its pill, and past the end is the end.
+    d.set_caret(9)
+    assert d.caret() == 4 + CARD.len()
+    d.set_caret(9999)
+    assert d.caret() == d.markdown().len()
+}
+
+test "what the box said before an edit reached it is old" {
+    let d = Draft.new("one")
+    d.set("two")
+    let _ = d.hear(.Text { edit: 1, text: "one", links: [], from: 3, to: 3, height: 20.0 }, true)
+    assert d.text == "two"
+    let _ = d.hear(.Text { edit: 2, text: "two!", links: [], from: 4, to: 4, height: 60.0 }, true)
+    assert d.text == "two!" && d.height == 60.0
+}
+
+test "a new line in place of what is selected, and undo has nothing after a send" {
+    let d = Draft.new("abc")
+    d.from = 1
+    d.new_line()
+    assert d.text == "a\n" && d.to == 2
+    let _ = d.take_orders()
+    d.set("")
+    let fresh = false
+    for order in move d.take_orders() { if order is .Edit { fresh: f, .. } { fresh = f } }
+    assert fresh
+}
+
+@derive(Copy)
+priv enum Got { Press { on: Press }, Attach }
+
+test "Tab goes from the box over its buttons and back" {
+    let d = Draft.new("hello")
+    let seen: Vec<str> = []
+    let w = ui.Scene.open<Got>(256, 400.0, 300.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(d, mut shell, ui.OutlineText {}, page)
+    let keys: [(ui.KeyIn, bool); 6] = [(.Tab, false), (.Tab, false), (.Enter, false), (.Tab, false), (.Enter, false), (.Tab, true)]
+    for k in keys {
+        w.input_with(mut seen, .Key { key: k.0, mods: ui.Mods { shift: k.1 } }, { _, mut v => page(d, mut v) }, { seen, move m, move cmds =>
+            seen.push(match m { .Press { on } => "$on", .Attach => "Attach" })
+            cmds
+        })
+        let _ = w.step_with(d, mut shell, ui.OutlineText {}, page)
+    }
+    let all = std.text.join(seen, " ")
+    std.test.assert_eq(all, all, "Press.Focus Attach Press.Send")
+}
+
+priv fn page(d: Draft, mut v: ui.View<Got>) { dressed(d, Dress { slot: 1, sendable: true }, mut v) }
+
+priv fn dressed(d: Draft, dress: Dress, mut v: ui.View<Got>) {
+    v.col("window", ui.Box {}) { mut v => d.draw("write", dress, kit.Theme.new(.Dark), mut v, { on => .Press { on } }) { mut v => v.button("attach", "Attach", .Attach) } }
+}
+
+test "the button in the corner sends or stops, and not while it can't" {
+    let cases: [(SendButton, bool, str, str); 4] = [(.Send, true, "send", "Press.Send"), (.Send, false, "send", ""), (.Stop, false, "stop", "Press.Stop"), (.Stopping, false, "stop", "")]
+    for c in cases {
+        let d = Draft.new("hello")
+        let dress = Dress { slot: 1, button: c.0, sendable: c.1 }
+        let w = ui.Scene.open<Got>(256, 400.0, 300.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(d, mut shell, ui.OutlineText {}, { d, mut v => dressed(d, dress, mut v) })
+        let .Some(at) = w.rect_of(ui.key("window").child("write").child("tools").child(c.2).child("press")) else { assert c.2 == "no such button"; continue }
+        let (x, y) = (at.x + 4.0, at.y + 4.0)
+        let seen: Vec<str> = []
+        for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
+            w.input_with(mut seen, ev, { _, mut v => dressed(d, dress, mut v) }, { seen, move m, move cmds =>
+                seen.push(match m { .Press { on } => "$on", .Attach => "Attach" })
+                cmds
+            })
+            let _ = w.step_with(d, mut shell, ui.OutlineText {}, { d, mut v => dressed(d, dress, mut v) })
+        }
+        std.test.assert_eq(c.2, std.text.join(seen, " "), c.3)
+    }
+}
+
+test "signs that mean something to the box don't come in with what is pasted" {
+    let b = Box {}
+    b.press(.Paste { text: "one\u{1e}two\u{1f}three $PILL and " })
+    b.press(.Paste { text: CARD })
+    assert b.d.markdown() == "onetwothree  and $CARD" && b.d.links == [CARD]
+    b.d.set("a${PILL}b")
+    b.sync()
+    assert b.d.markdown() == "ab"
+}
+
+test "pasted pictures keep their files until they are taken off, forgotten or the box closes" {
+    let d = Draft.new("look")
+    let _ = d.take_orders()
+    for path in ["/p/1.png", "/p/2.png", "/p/3.png"] { let _ = d.hear(.PictureComing, true); assert d.hear(.PastePicture { path: path.clone() }, true) is .Some(.Picture) }
+    let _ = d.hear(.PictureComing, true)
+    assert d.hear(.PastePicture { path: "" }, true) is .Some(.NoPicture)
+    d.drop_picture(1)
+    d.drop_picture(9)
+    assert d.pictures == ["/p/1.png", "/p/3.png"] && d.take_orders() == [.Forget { path: "/p/2.png" }]
+    // What is sent stays until the app says so.
+    let sent = d.take_pictures()
+    d.set("")
+    let _ = d.take_orders()
+    d.forget(sent[0])
+    let _ = d.hear(.PictureComing, true)
+    let _ = d.hear(.PastePicture { path: "/p/4.png" }, true)
+    d.close()
+    assert d.take_orders() == [.Forget { path: "/p/1.png" }, .Forget { path: "/p/4.png" }, .Close]
+}
+
+test "return waits for pictures that are coming, and nothing else does" {
+    let b = Box {}
+    for _ in 0..2 { b.press(.PictureComing) }
+    b.press(.Return)
+    b.write("one")
+    b.press(.NewLine)
+    b.write("two")
+    b.press(.PastePicture { path: "/p/1.png" })
+    assert b.did.len() == 0 && b.d.coming == 1
+    b.press(.PastePicture { path: "/p/2.png" })
+    assert b.did == ["send one\ntwo"] && b.d.take_pictures().len() == 2
+    // One that can't be kept leaves the message for the user to look at.
+    b.press(.PictureComing)
+    b.write("three")
+    b.press(.Steer)
+    b.press(.PastePicture { path: "" })
+    b.press(.PictureComing)
+    b.press(.PastePicture { path: "/p/3.png" })
+    assert b.did.len() == 1 && b.d.markdown() == "three"
+}
+
+test "return waits for files that are being copied, and one that can't be leaves the message" {
+    let b = Box {}
+    for id in 1..4u64 { b.d.copying.push(Copying { id, name: "$id.pdf" }) }
+    assert !b.d.is_empty()
+    b.press(.PictureComing)
+    b.write("look")
+    b.press(.Return)
+    assert b.d.copied(1, .Some("/a/1.pdf")) is .None && b.d.copied(3, .Some("/a/3.pdf")) is .None && b.d.copied(2, .Some("/a/2.pdf")) is .None
+    b.press(.PastePicture { path: "/p/1.png" })
+    assert b.did == ["send look"] && b.d.take_pictures() == ["/a/1.pdf", "/a/3.pdf", "/a/2.pdf", "/p/1.png"]
+    b.d.copying = [Copying { id: 4, name: "4.pdf" }, Copying { id: 5, name: "5.pdf" }]
+    b.write("again")
+    b.press(.Steer)
+    assert b.d.copied(4, .None) is .None && b.d.copied(5, .Some("/a/5.pdf")) is .None
+    assert b.did.len() == 1 && b.d.markdown() == "again" && b.d.pictures == ["/a/5.pdf"]
+}
+
+test "files over the box light it up, and a plain box gets their paths as text" {
+    let (d, plain) = (Draft.new(""), Draft.plain("Notes", ""))
+    for is in [true, false] {
+        assert d.hear(.Over { is }, true) is .None && plain.hear(.Over { is }, true) is .None
+        assert d.dropping == is && !plain.dropping
+    }
+    // Nobody else may have what another app wrote for a box that takes no files.
+    let _ = plain.take_orders()
+    assert plain.hear(.Promised { drop: 1 }, true) is .None && plain.hear(.Written { drop: 1, paths: ["/a/mail.eml"] }, true) is .None && plain.text == ""
+    assert plain.take_orders() == [.Forget { path: "/a/mail.eml" }]
+    assert plain.hear(.Files { paths: ["/a/1.pdf", "/a/2.pdf"] }, true) is .Some(.Look) && plain.text == "/a/1.pdf\n/a/2.pdf"
+}
+
+test "a message that waits for its picture never goes to another chat" {
+    // Two chats with a slot each: the picture comes to the box it was pasted into, wherever the user is by then.
+    let (one, two) = (Box {}, Box {})
+    one.press(.PictureComing)
+    one.write("for one")
+    one.press(.Return)
+    two.write("for two")
+    one.press(.PastePicture { path: "/p/1.png" })
+    assert one.did == ["send for one"] && two.did.len() == 0 && two.d.pictures.len() == 0
+    // The window closes, or another chat takes the slot: the message stays a draft, and what still comes is nobody's.
+    let left = Box {}
+    left.press(.PictureComing)
+    left.write("a draft")
+    left.press(.Return)
+    left.d.leave()
+    left.sync()
+    for path in ["/p/2.png", ""] {
+        left.press(.PastePicture { path: path.clone() })
+        two.press(.PastePicture { path: path.clone() })
+    }
+    assert left.did.len() == 0 && left.d.markdown() == "a draft" && left.d.coming == 0 && left.d.pictures.len() == 0
+    assert two.did.len() == 0 && two.d.markdown() == "for two" && two.d.pictures.len() == 0
+    // Other text in the same draft isn't what Return was about.
+    left.press(.PictureComing)
+    left.press(.Return)
+    left.d.set("other")
+    left.sync()
+    left.press(.PastePicture { path: "/p/3.png" })
+    assert left.did.len() == 0 && left.d.markdown() == "other" && left.d.pictures.len() == 1
+}
+
+test "another theme colours the letters that are there again" {
+    let d = Draft.new("- `a`")
+    let _ = d.take_orders()
+    d.dress("", kit.Theme.new(.Dark))
+    let orders = d.take_orders()
+    assert orders.len() == 2 && orders[0] is .Dress { .. } && orders[1] is .Looks { .. }
+}
+
+test "a plain box has only text: Return is a line, and nothing becomes a pill or a picture" {
+    let d = Draft.plain("Instructions", "See [PLA-1 Sails](clawban://card/x).")
+    assert d.text == "See [PLA-1 Sails](clawban://card/x)." && d.links.is_empty()
+    let _ = d.take_orders()
+    assert d.hear(.Return, true) == .Some(.Look) && d.text.ends_with(".\n")
+    // ⌘Return sends where there is somebody to send to, and is no line: a card's notes and the like do nothing on it.
+    let text = d.text.clone()
+    assert d.hear(.Submit, true) == .Some(.Send) && d.hear(.Submit, false) is .None && d.text == text
+    let _ = d.take_orders()
+    assert d.hear(.PictureComing, true) is .None && d.hear(.PastePicture { path: "/tmp/a.png" }, true) is .None
+    assert d.pictures.is_empty() && d.take_orders() == [Order.Forget { path: "/tmp/a.png" }]
+}
+
+test "what was dictated goes in as text where the caret is, with a space only where one is needed, and no Return that waited sends it" {
+    for (had, from, to, said, is) in [
+        ("", 0u64, 0u64, "  First. ", "First."), ("First.", 6, 6, "Second.", "First. Second."), ("First. ", 7, 7, "Second.", "First. Second."), ("One\n", 4, 4, "two", "One\ntwo")
+        ("Hold it now", 5, 7, "fast", "Hold fast now"), ("Keep", 4, 4, " \n", "Keep"), ("", 0, 0, "[a](clawban://card/x)", "[a](clawban://card/x)")
+    ] {
+        let d = Draft.new(had)
+        d.from = from
+        d.to = to
+        d.waiting = .Some(.Send)
+        d.said(said)
+        std.test.assert_eq(said, d.text, is)
+        assert d.links.is_empty() && d.waiting.is_none() == (said.trim() != "")
+    }
+}

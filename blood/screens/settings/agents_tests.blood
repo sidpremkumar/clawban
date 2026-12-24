@@ -1,0 +1,136 @@
+/// The pages T3 Code, Rex and MCP, worked as in `settings_tests`.
+namespace screens.settings
+
+test "each state of T3 Code, of a tool and of a hook says what it is and offers what mends it" {
+    let on = data.Settings {}
+    on.rex.value.enabled = true
+    let page = data.SettingsPage { settings: on.clone(), bridge: "/Apps/My \"Claw\"/bridge" }
+    let drop = "{\"SetSecret\":{\"name\":\"t3-token\",\"value\":null}} "
+    let t3: Vec<(bool, data.ServiceState, str, str, str)> = [
+        (false, .Off, "Not connected", "Connect", "\"ConnectT3\" "), (true, .Works, "Connected", "Disconnect", drop.clone()), (true, .Refused, "Connected", "Reconnect", "\"ConnectT3\" "), (true, .NeedsSetup, "Connected", "Disconnect", drop.clone())
+        (true, .Unreadable, "Clawban's file of keys can't be read", "Try Again", "{\"Recheck\":{}} ")
+    ]
+    let tools: Vec<(Option<data.ToolsState>, str, str, str)> = [
+        (.Some(.Missing), "Not added", "Add to Codex", "true"), (.Some(.Elsewhere), "Points at another copy", "Repair in Codex", "true"), (.Some(.Installed), "Added", "Remove from Codex", "false"), (.Some(.NoProgram), "Not installed", "", ""), (.None, "Made-up trouble", "", "")
+    ]
+    let hooks: Vec<(Option<data.HookState>, str, str, str)> = [
+        (.Some(.Missing), "Codex", "Install Codex Hook", "true"), (.Some(.Outdated), "Outdated", "Repair Codex Hook", "true"), (.Some(.Outdated), "Outdated", "Uninstall Codex Hook", "false"), (.Some(.Installed), "Codex", "Uninstall Codex Hook", "false")
+        (.Some(.Untrusted), "Not trusted yet", "Uninstall Codex Hook", "false"), (.None, "Made-up trouble", "", "")
+    ]
+    // The page, what it says, the button and what that sends.
+    let cases: Vec<(str, data.SettingsPage, str, str, str)> = []
+    for (has, state, says, button, sends) in t3 { cases.push(("t3", data.SettingsPage { services: [data.ServiceRow { service: .T3, state }], ready: (if has { kept([data.T3_TOKEN]) } else { kept([]) }).ready, ..page.clone() }, says.clone(), button.clone(), sends.clone())) }
+    for (state, says, button, to) in tools { cases.push(("mcp", data.SettingsPage { tools: [data.ToolsRow { cli: .Codex, state, trouble: if state is .None { .Some("Made-up trouble") } else { .None } }], ..page.clone() }, says.clone(), button.clone(), "{\"Tools\":{\"cli\":\"codex\",\"on\":$to,\"of\":\"clawban\"}} ")) }
+    for (state, says, button, to) in hooks { cases.push(("rex", data.SettingsPage { hooks: [data.HookRow { cli: .Codex, state, trouble: if state is .None { .Some("Made-up trouble") } else { .None } }], ..page.clone() }, says.clone(), button.clone(), "{\"RexHook\":{\"cli\":\"codex\",\"on\":$to}} ")) }
+    for (at, given, says, button, sends) in cases {
+        let r = rig(1600.0)
+        r.page(given.clone())
+        r.go(at)
+        std.test.assert_eq("$at $says", r.says().contains(says), true)
+        if button == "" { continue }
+        r.press(button)
+        std.test.assert_eq(button, r.outs(), sends)
+        // Not twice, and a refusal is shown.
+        r.tell(.Press(if at == "t3" { .ConnectT3 } else { .Tools { cli: .Claude, on: true } }))
+        if says.contains("file of keys") { continue }
+        assert r.outs() == ""
+        let job: Job = if at == "t3" { .T3 } else if at == "mcp" { .Tools(.Codex, .Clawban) } else { .Hook(.Codex) }
+        r.told(job, "It said no.", true)
+        assert r.says().contains("It said no.")
+    }
+    // Without Rex, Codex has no use for the tools. What is copied is what a client reads.
+    let r = rig(1600.0)
+    r.page(data.SettingsPage { tools: [data.ToolsRow { cli: .Codex, state: .Some(.Missing) }], settings: data.Settings {}, ..page })
+    r.go("mcp")
+    assert !r.says().contains("Add to Codex")
+    r.press("Copy for Other Clients")
+    let copied = r.outs()
+    let read = std.json.decode<std.json.Value>(copied["copied:".len()..].clone())?
+    assert std.json.encode(read) == "{\"mcpServers\":{\"clawban\":{\"command\":${std.json.encode<str>("/Apps/My \"Claw\"/bridge")}}}}"
+}
+
+test "Hex is one switch until it is on, and then says how it stands and which files a press changes" {
+    let r = rig(1600.0)
+    let hex = data.ToolsRow { cli: .Codex, of: .Hex, state: .Some(.Missing), files: ["~/.codex/config.toml"] }
+    let page = data.SettingsPage { settings: data.Settings {}, tools: [data.ToolsRow { cli: .Claude, state: .Some(.Missing) }, hex], services: [data.ServiceRow { service: .Hex, state: .Works, says: "Hex 3.9.1" }] }
+    r.page(page.clone())
+    r.go("integrations")
+    assert r.says().contains("Enable Hex") && !r.says().contains("Hex 3.9.1") && !r.says().contains("Add to") && r.outs() == ""
+    r.press("Get Hex")
+    assert r.outs() == "Wish.HexSite "
+    r.press("Enable Hex")
+    assert r.outs() == "hex.enabled=true "
+    r.a.s.answered("hex.enabled", "")
+    assert r.outs() == "{\"Recheck\":{}} "
+    r.told(.Look, "", false)
+    page.settings.hex.value.enabled = true
+    r.page(page.clone())
+    assert r.says().contains("Hex 3.9.1") && r.says().contains("In ~/.codex/config.toml") && r.says().contains("Turning Hex off here leaves it in those files") && !r.says().contains("Add to Claude Code")
+    r.press("Add to Codex")
+    assert r.outs() == "{\"Tools\":{\"cli\":\"codex\",\"on\":true,\"of\":\"hex\"}} "
+    r.told(.Tools(.Codex, .Hex), "It said no.", true)
+    assert r.says().contains("It said no.")
+    r.page(data.SettingsPage { tools: [data.ToolsRow { cli: .Claude, of: .Hex, state: .Some(.Elsewhere) }], ..page.clone() })
+    assert r.says().contains("Another entry is named hex") && !r.says().contains("Repair in")
+    r.press("Replace in Claude Code")
+    assert r.outs() == "{\"Tools\":{\"cli\":\"claude\",\"on\":true,\"of\":\"hex\"}} "
+    r.told(.Tools(.Claude, .Hex), "", false)
+    r.page(page)
+    r.go("mcp")
+    assert !r.says().contains("It said no.") && !r.says().contains("Add to Codex") && r.says().contains("Add to Claude Code")
+}
+
+test "the page MCP says that it is being looked at until the engine has answered" {
+    let r = rig()
+    r.go("mcp")
+    assert r.says().contains("Checking")
+    r.page(data.SettingsPage { settings: data.Settings {}, bridge: "/Apps/bridge" })
+    assert !r.says().contains("Checking") && r.says().contains("Copy for Codex")
+}
+
+test "repositories and arguments change their own setting, and a bad argument stays where it was typed" {
+    let all = data.Settings {}
+    all.rex.value.enabled = true
+    all.rex.value.local_repos.push(json.keep(data.LocalRepo { path: "/w/atlas", title: "Atlas", default_branch: "main" }))
+    let r = rig(1600.0)
+    r.news(all)
+    r.go("rex")
+    r.press("Add Repository")
+    assert r.outs() == "Wish.PickRepo "
+    r.a.s.picked("/w/new")
+    assert r.outs() == "{\"AddRepo\":{\"folder\":\"/w/new\"}} "
+    r.told(.Repo, "That is no git repository.", true)
+    assert r.says().contains("That is no git repository.")
+    r.press("Remove repository Atlas")
+    assert r.outs() == "rex.localRepos=[] " && r.says().contains("No local repositories yet")
+    r.press("Custom CLI Arguments")
+    r.tell(.Menu { key: ARGS.clone(), what: .Open { from: ui.Id.none() } })
+    r.tell(.Pick { what: .Pick { ix: 1 } })
+    for (typed, why) in [("--a b", "without spaces"), ("--", "isn't allowed"), ("--verbose", "")] {
+        r.a.s.agents.arg.set(typed)
+        r.tell(.Press(.AddArg))
+        std.test.assert_eq(typed, r.outs(), if why == "" { "rex.arguments.codex=[\"--verbose\"] " } else { "" })
+        assert r.says().contains(why) && r.a.s.agents.arg.value == (if why == "" { "" } else { typed.clone() })
+    }
+    r.press("Remove argument --verbose")
+    assert r.outs() == "rex.arguments.codex=[] "
+}
+
+test "each thing Rex needs says how it is, and the look at Rex alone gives way to them" {
+    let settings = data.Settings {}
+    settings.rex.value.enabled = true
+    let page = data.SettingsPage { settings, services: [data.ServiceRow { service: .Rex, state: .NeedsSetup, says: "Rex by itself" }] }
+    let r = rig(1600.0)
+    // Before anybody looked nothing is called missing.
+    r.page(data.SettingsPage { services: [data.ServiceRow { service: .Rex, state: .Unchecked }], ..page.clone() })
+    r.go("rex")
+    assert r.says().contains("Not checked yet") && !r.says().contains("Clove") && !r.says().contains("ot found") && !r.says().contains("ot installed")
+    r.page(page.clone())
+    assert r.says().contains("Rex by itself")
+    r.page(data.SettingsPage { needs: [
+        data.NeedRow { name: "Rex CLI", state: .Works, says: "v1.0 (API rev 37)" }, data.NeedRow { name: "Rex Server", state: .Warning, says: "Not running" }
+        data.NeedRow { name: "Clove", state: .Optional, says: "Not installed" }, data.NeedRow { name: "Codex CLI", state: .Missing, says: "Gone" }
+    ], ..page })
+    for words in ["Rex CLI", "v1.0 (API rev 37)", "Rex Server", "Not running", "Clove", "Not installed", "Codex CLI", "Gone"] { std.test.assert_eq(words, r.says().contains(words), true) }
+    assert !r.says().contains("Rex by itself")
+}

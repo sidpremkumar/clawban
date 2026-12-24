@@ -1,0 +1,48 @@
+/// Takes secrets and terminal codes out of text before it is logged, kept or shown, by the rules of the Rust app.
+namespace keys
+
+/// Anything shorter would take ordinary words out too.
+const SHORTEST: u64 = 8
+
+/// Knows the secrets in use, and what the well-known kinds of token look like. It can't be printed.
+pub struct Redactor { priv known: Vec<str> = [] }
+
+pub fn Redactor.new() -> Redactor { Redactor {} }
+
+/// Takes `secret` out of everything from now on, and of a sign-in kept as JSON also the tokens in it.
+pub fn Redactor.register(mut r: Redactor, secret: str) {
+    for part in parts(secret) { if part.len() >= SHORTEST && !r.known.contains(part) { r.known.push(part.clone()) } }
+    // A long one first, or one that is part of it would leave the rest behind.
+    r.known.sort_by { a, b => b.len().cmp(a.len()) }
+}
+
+/// `secret` is no longer one, nor are the tokens in it.
+pub fn Redactor.forget(mut r: Redactor, secret: str) {
+    let gone = parts(secret)
+    r.known.retain { k => !gone.contains(k) }
+}
+
+/// `secret`, and the tokens in it if it is a sign-in.
+priv fn parts(secret: str) -> Vec<str> {
+    let all: Vec<str> = [secret.trim().clone()]
+    if (try std.json.Doc.parse(secret)) is .Ok(inside) {
+        let fields = inside.root().fields()
+        while fields.next(inside.root()) is .Some(field) {
+            if std.text.lower(field.key_str()).contains("token") && field.value.as_str() is .Some(token) { all.push(token.trim().clone()) }
+        }
+    }
+    // Also as they stand in a text that was put on one line.
+    for i in 0..all.len() { for other in [base.seen(all[i]), base.in_a_line(all[i])] { if !all.contains(other) { all.push(other.clone()) } } }
+    all
+}
+
+/// `text` with a placeholder for each secret, and without terminal codes. A secret is found also when characters that nobody sees stand in
+/// it, and all the rest is as it was: emoji, flags and line ends too. So it is for what people read; a log, a notification or a debug text
+/// takes [[Redactor.line]], or [[base.seen]] of this.
+pub fn Redactor.clean(r: Redactor, text: str) -> str {
+    base.without_secrets(text, r.known)
+}
+
+/// The same on one line without characters that nobody sees, for a log, a notification and a debug text. Give it the whole text, and cut
+/// what comes back.
+pub fn Redactor.line(r: Redactor, text: str) -> str { r.clean(base.in_a_line(r.clean(base.seen(r.clean(text))))) }

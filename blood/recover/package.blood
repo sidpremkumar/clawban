@@ -1,0 +1,18 @@
+/// How the Mac app comes back after a fault: a second process that watches it, what it writes down, and what the user typed.
+Package {
+    name: "recover"
+    caps: [.Clock, .Env, .Fs, .Process, .Random]
+    deps: [
+        Dep { name: "base", source: .Path { path: "../base" }, caps: [] }
+        Dep { name: "files", source: .Path { path: "../files" }, caps: [.Fs, .Random] }
+        Dep { name: "store", source: .Path { path: "../store" }, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["recover_*"]
+        macos: Link {
+            c_sources: ["native/recover.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
+            frameworks: ["AppKit"]
+        }
+    }
+}

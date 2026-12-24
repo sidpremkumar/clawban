@@ -1,0 +1,129 @@
+/// The claw's shape, how it leans, and the flights it makes, by the numbers.
+namespace board
+
+priv fn tips(open: f32) -> f32 { arm(1.0, open)[2].x - arm(-1.0, open)[2].x }
+
+test "the arms open outward and stay in their box, and the fingers are inside the claw" {
+    assert tips(0.0) > 0.0 && tips(1.0) > tips(0.0) + 4.0
+    for open in [0.0f32, 0.35, 1.0] { for side in [-1.0f32, 1.0] { for p in arm(side, open) { assert p.x > 1.3 && p.x < 22.7 && p.y > 1.3 && p.y < 22.7 } } }
+    assert finger() > 5.0 && finger() < 23.0
+}
+
+test "only the upper edge gives way, under the fingers and nowhere else" {
+    assert (dent(finger(), 1.0) - DEPTH).abs() < 0.1 && (dent(-finger(), 1.0) - DEPTH).abs() < 0.1
+    assert dent(0.0, 1.0) < DEPTH / 3.0 && dent(finger(), 0.0) == 0.0
+    assert edge(138.0 + finger(), 276.0, 1.0) > 4.0 && edge(60.0, 276.0, 1.0) < 0.1 && edge(0.0, 276.0, 1.0) > 8.9
+}
+
+test "it leans with the pointer up to a limit, and a pause forgets the speed" {
+    let s = Swing {}
+    s.moved(0.0, 1_000_000_000)
+    assert s.lean == 0.0
+    s.moved(10.0, 1_016_000_000)
+    assert s.lean > 0.0 && s.lean < MOST_LEAN
+    for i in 2..60 { s.moved(i.to_f32() * 60.0, 1_000_000_000 + i * 16_000_000) }
+    assert s.lean == MOST_LEAN
+    s.moved(3540.0, 3_000_000_000)
+    assert s.lean == 0.0
+}
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn flight(from: Option<Pt>, aim: Option<Pt>) -> Flight {
+    Flight { card: "a", from, size: ui.Size { w: 276.0, h: 80.0 }, left: "todo", below: FOOT.clone(), since: .Some(SECOND), aim }
+}
+
+test "a card is taken, carried over the others and put down, in two or three seconds" {
+    let to = Landing { at: Pt { x: 308.0, y: 100.0 }, seen: true }
+    let f = flight(.Some(Pt { x: 8.0, y: 300.0 }), .Some(to.at))
+    let was = f.pose(.Some(to), SECOND)
+    assert was.at == (Pt { x: 8.0, y: 300.0 }) && was.grip == 0.0 && was.above > 300.0 && was.waits && !was.landed
+    let (highest, leaned, lifted, landed, done) = (999.0f32, 0.0f32, 0u64, 0u64, 0u64)
+    for ms in 0..5000 {
+        let p = f.pose(.Some(to), SECOND + ms * 1_000_000)
+        // It never jumps.
+        assert (p.at.x - was.at.x).abs() < 3.0 && (p.at.y - was.at.y).abs() < 3.0 && (p.lean - was.lean).abs() < 0.02
+        highest = std.num.min(highest, p.at.y)
+        leaned = std.num.max(leaned, p.lean)
+        if was.waits && !p.waits { lifted = ms }
+        if !was.landed && p.landed { landed = ms; assert p.at == to.at && p.lean == 0.0 }
+        if !was.done && p.done { done = ms }
+        was = p
+    }
+    assert (highest - 66.0).abs() < 0.1 && leaned > 0.12
+    assert 0 < lifted && lifted < landed && landed < done && done > 1500 && done < 3500
+    // The other way it leans to the other side.
+    let back = flight(.Some(to.at), .Some(Pt { x: 8.0, y: 300.0 }))
+    let least: f32 = 0.0
+    for ms in 0..3000 { least = std.num.min(least, back.pose(.Some(Landing { at: Pt { x: 8.0, y: 300.0 }, seen: true }), SECOND + ms * 1_000_000).lean) }
+    assert least < -0.12
+}
+
+test "one from out of sight comes from above, one whose row is out of sight fades, one without a column flies away" {
+    let to = Landing { at: Pt { x: 308.0, y: 100.0 }, seen: true }
+    let first = flight(.None, .Some(to.at)).pose(.Some(to), SECOND)
+    assert first.at == (Pt { x: 308.0, y: -110.0 }) && first.grip == 1.0 && !first.waits
+    let hidden = flight(.Some(Pt { x: 8.0, y: 300.0 }), .Some(to.at)).pose(.Some(Landing { seen: false, ..to }), SECOND * 4)
+    assert hidden.shown == 0.0
+    let gone = flight(.Some(Pt { x: 8.0, y: 300.0 }), .None).pose(.None, SECOND * 4)
+    assert gone.done && gone.at.y == -110.0
+}
+
+test "a landing that moves while the card is in the air is where it lands" {
+    let f = flight(.Some(Pt { x: 8.0, y: 300.0 }), .Some(Pt { x: 308.0, y: 100.0 }))
+    let now = Landing { at: Pt { x: 308.0, y: 260.0 }, seen: true }
+    let p = f.pose(.Some(now), SECOND * 5)
+    assert p.landed && p.at == now.at
+}
+
+test "it is carried clear of both ends and never off the top, and long ways take no longer than short ones by much" {
+    assert carry_height(300.0, 100.0) == 66.0 && carry_height(50.0, 60.0) == 36.0
+    assert seconds(0.0) == 0.24 && seconds(9000.0) == 0.7
+}
+
+test "a shadow is weaker on light, and never darker there than Rust's" {
+    let (dark, light) = (kit.Theme.new(.Dark), kit.Theme.new(.Light))
+    // Where it is darkest: Rust lays black at 0.6 of the dark strength, a third of it on light, over the colour as the screen has it.
+    let ground = light.color(.Column)
+    let seen = ui.linear_to_srgb_u8(ground.r).to_f32()
+    let floor = seen * (1.0 - 0.6 * 0.32)
+    for on_dark in [CARD_SHADOW, COLUMN_SHADOW] {
+        let strength = light.shadow_alpha(on_dark).to_f32()
+        assert strength > 0.1 && strength.to_f64() < dark.shadow_alpha(on_dark)
+        // As macOS lays the layer over the window, and as Blood mixes where there is no such layer.
+        assert seen * (1.0 - strength) >= floor && ui.linear_to_srgb_u8(ground.r * (1.0 - strength)).to_f32() >= floor
+    }
+}
+
+/// A pixel of the edge as it is seen, of 255: `line` covers `part` of it, over `ground`, both as on the screen.
+priv fn edge_seen(line: u8, ground: f32, part: f32, coats: u64) -> f32 {
+    let open = 1.0 - part
+    for _ in 0..coats { open *= 1.0 - part }
+    ui.linear_to_srgb_u8(ui.srgb_u8_to_linear(line) * part).to_f32() + ground * open
+}
+
+test "the edge of a column in hand has no bright rim" {
+    // A light column's line over another column with the shadow on it, and the same on dark.
+    for (line, ground) in [(222u8, 212.0f32), (33, 13.0)] {
+        for part in [0.25f32, 0.5, 0.75] {
+            let seen = edge_seen(line, ground, part, kit.COATS)
+            assert seen < line.to_f32() + 3.0 && seen > ground - 25.0
+        }
+    }
+    assert edge_seen(222, 212.0, 0.5, 0) > 255.0
+}
+
+test "what is no card is carried from its middle to a point, and leans the same both ways" {
+    let from = ui.Rect { x: 500.0, y: 300.0, w: 100.0, h: 40.0 }
+    let (right, left) = (Trip { from, to_x: 950.0, to_y: 100.0, since: 0 }, Trip { from, to_x: 150.0, to_y: 100.0, since: 0 })
+    let (now, most) = (0u64, 0.0f32)
+    while !right.done(now) && now < 9_000_000_000 {
+        let (a, b) = (right.pose(now), left.pose(now))
+        assert (a.lean + b.lean).abs() < 0.001
+        most = std.num.max(most, a.lean)
+        now += 20_000_000
+    }
+    assert most > 0.0 && most <= FLIES_LEANING && right.landed(now) && right.done(now) && left.done(now)
+    let end = right.pose(now).at
+    assert (end.x - 900.0).abs() < 1.0 && (end.y - 80.0).abs() < 1.0
+}

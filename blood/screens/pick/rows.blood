@@ -1,0 +1,92 @@
+/// The lines of a list of which one is picked, for every screen the arrows go through. What a line shows and where the keyboard is
+/// stay with the screen: some give it to the picked row, and in others a field above the list keeps it.
+namespace screens.pick
+
+@derive(Copy, Eq) pub enum Step { Up, Down, First, Last }
+
+pub struct Rows {
+    pub list: kit.Scroll
+    /// The key of the picked line, and "" for none.
+    pub on: str = ""
+    /// The picked line has the keyboard, so it is drawn out of sight too, in a `kit.held`.
+    pub keeps: bool = false
+    /// `.None` for a heading or a note, which can't be picked.
+    priv keys: Vec<Option<str>> = []
+}
+
+pub fn Rows.new(keeps: bool = false) -> Rows { Rows { list: kit.Scroll.new([]), keeps } }
+
+/// What someone does in the list. Where the keyboard goes then is left to the screen.
+pub fn Rows.on<Msg>(mut r: Rows, what: FindIn, mut cmds: ui.Cmds<Msg>, wrap: |move FindIn| -> Msg from {}) -> Did {
+    match what {
+        .List { what } => {
+            r.list.on(what, mut cmds, { what => wrap(.List { what }) })
+            .Nothing
+        }
+        .Step { by } => if r.step(by) { .Picked } else { .Nothing }
+        .Line { key, takes } => {
+            let went = r.pick(key)
+            if takes && r.on == key { .Take } else if went { .Picked } else { .Nothing }
+        }
+        .Again => .Again
+        _ => .Nothing
+    }
+}
+
+/// Takes other lines, each about `guess` high. The place in the list stays, and so does what is picked while it is there. Else it is what
+/// came after it, else what came before, else the first.
+pub fn Rows.lay(mut r: Rows, keys: Vec<Option<str>>, guess: f32) {
+    let was = std.mem.replace(mut r.keys, keys.clone())
+    let sizes: Vec<f32> = [guess for _ in keys]
+    let top = r.list.first()
+    r.list.refill(sizes, top)
+    if r.on != "" && r.line(r.on).is_none() { r.on = r.next_to(was) }
+    r.keep()
+}
+
+priv fn Rows.next_to(r: Rows, was: Vec<Option<str>>) -> str {
+    let at = was.view_of().find_index({ key => key == .Some(r.on.clone()) }) ?? 0
+    let near: Vec<Option<str>> = []
+    for i in at..was.len() { near.push(was[i].clone()) }
+    for i in 0..at { near.push(was[at - 1 - i].clone()) }
+    for key in r.keys { near.push(key.clone()) }
+    for key in near { if key is .Some(it) && r.line(it).is_some() { return it.clone() } }
+    ""
+}
+
+priv fn Rows.keep(mut r: Rows) { r.list.kept = if r.keeps { r.line(r.on) } else { .None } }
+
+/// False when it is picked already, or isn't there.
+pub fn Rows.pick(mut r: Rows, key: str) -> bool {
+    if key == r.on || r.line(key).is_none() { return false }
+    r.on = key.clone()
+    r.keep()
+    true
+}
+
+/// After a layout, `at` being the box that `results` is drawn in. True when it has to be laid out again.
+pub fn Rows.measured<Msg>(mut r: Rows, w: ui.Scene<Msg>, at: ui.Id) -> bool { r.list.measured(w, at.child("found").child("list")) }
+
+/// Goes over what can't be picked, stops at both ends and shows where it is. With nothing picked, Down and Up both give the first. False
+/// when another line isn't picked by it.
+pub fn Rows.step(mut r: Rows, by: Step) -> bool {
+    let some: Vec<u64> = [i for i in 0..r.keys.len() if r.keys[i].is_some()]
+    if some.is_empty() { return false }
+    let (last, now) = (some.len() - 1, r.line(r.on))
+    let at = some.view_of().find_index({ i => now == .Some(i) })
+    let to = match by {
+        .First => 0
+        .Last => last
+        .Up => std.num.max(at ?? 0, 1) - 1
+        .Down => if at is .Some(at) { std.num.min(at + 1, last) } else { 0 }
+    }
+    let line = some[to]
+    let went = r.pick(r.keys[line].clone() ?? "")
+    r.list.go_to(line)
+    went
+}
+
+pub fn Rows.line(r: Rows, key: str) -> Option<u64> { r.keys.view_of().find_index({ one => one == .Some(key.clone()) }) }
+
+/// How many can be picked.
+pub fn Rows.count(r: Rows) -> u64 { r.keys.count { key => key.is_some() } }

@@ -1,0 +1,146 @@
+/// How agents in Rex are doing: the state files of their hook, and how their programs ended.
+///
+/// `clawban-rex-hook` of the Rust app and `rex.hook` of this one write the same file, so either works with either app: docs/interfaces.md
+/// has its form.
+namespace rex
+
+/// The folder in our data folder that the hook writes to.
+pub const STATES: str = "rex-state"
+/// The largest state file that is read.
+const MOST: u64 = 262_144
+const KEEP: base.Span = base.Span.days(7)
+/// So begins the name of every file of ours here, as [[base.is_agent]] has it. Nothing else is cleared.
+const OURS: str = "cb_"
+
+/// What the hook last said about an agent.
+@derive(Eq) pub struct Said {
+    pub state: base.HookState
+    pub at: base.Moment
+    /// Without secrets.
+    pub message: Option<str> = .None
+    pub tool: Option<str> = .None
+    pub transcript: Option<str> = .None
+}
+
+/// `.None` when it said nothing, or when the file can't be the hook's: a link, in a folder that is one, too large, not JSON, or about another agent.
+pub fn said(states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>, agent: str, block: str) -> Option<Said> needs { std.sys.Fs, files.Notes } {
+    if !base.is_agent(agent) || !base.is_block(block) { return .None }
+    let name = base.state_file(agent, block)
+    let bytes = ((states.unlinked() ?? return .None).load_here(name, MOST) ?? return .None)?
+    let file = json.object_of(std.text.from_utf8(bytes) ?? return .None)?
+    if json.text_in(file, "agent_id")? != agent || json.text_in(file, "block_id")? != block { return .None }
+    let state = std.json.decode<base.HookState>(std.json.encode<str>(std.text.lower(json.text_in(file, "state")?))) ?? return .None
+    .Some(Said {
+        state, at: time_in(file) ?? changed(states, name) ?? return .None, message: cleaned(secrets, json.text_in(file, "message"))
+        tool: cleaned(secrets, json.text_in(file, "tool_name")), transcript: json.text_in(file, "transcript_path"),
+    })
+}
+
+priv fn time_in(file: std.json.Value) -> Option<base.Moment> {
+    if file.get_view("updated_at_epoch") is .Some(value) {
+        if value.as_f64() is .Some(seconds) { if seconds >= 0.0 && seconds < 1e11 { return .Some(base.Moment { ms: (seconds * 1000.0).to_i64() }) } }
+    }
+    base.Moment.parse(json.text_in(file, "updated_at")?)
+}
+
+priv fn changed(states: files.Folder, name: str) -> Option<base.Moment> needs { std.sys.Fs } {
+    let path = states.path_of(name) ?? return .None
+    .Some(base.Moment.at((std.sys.Fs.lstat(path) ?? return .None).modified))
+}
+
+priv fn cleaned(secrets: Shared<std.sync.Mutex<keys.Redactor>>, said: Option<str>) -> Option<str> {
+    let text = said.clone()?
+    .Some(Shared.with_mutex(secrets) { mut redactor => redactor.clean(text) })
+}
+
+/// Deletes the state files and prompts of a week ago and longer, but none of `panes`, which the boards still name. A closed pane's own go with it.
+/// Whatever is from up to `since` stays, however old it gets: an older Clawban left it, and only the user takes that away.
+pub fn clear_old(places: Places, now: base.Moment, since: Option<base.Moment>, panes: Vec<data.RexPane>) needs { std.sys.Fs } fails { files.Failed } {
+    let before = std.time.Timestamp { ns: now.minus(KEEP).ms * 1_000_000 }
+    let after: Option<std.time.Timestamp> = since.map({ move at => std.time.Timestamp { ns: (at.ms + 1) * 1_000_000 } })
+    let _ = places.states.unlinked()?.remove_older(".json", before, OURS, after, [base.state_file(pane.agent_id.text, pane.block_id.text) for pane in panes])?
+    let _ = places.prompts.unlinked()?.remove_older(PROMPT, before, OURS, after, ["${pane.agent_id.text}$PROMPT" for pane in panes])?
+}
+
+/// How a pane's program ended.
+@derive(Copy, Eq) pub struct End { pub code: i32, pub at: base.Moment }
+
+/// The most ends that are remembered: Rex tells of every pane on the Mac, not only of Clawban's.
+const MOST_ENDS: u64 = 1_000
+
+/// What is known of the panes while the engine runs, made with `Shared.new_mutex<rex.Known>(rex.Known.new())`.
+pub struct Known {
+    /// By the pane. Rex closes a pane whose program ended, so nothing else tells of it then.
+    priv ends: Map<str, End> = Map.new()
+    /// By the thread.
+    priv panes: Map<str, data.RexPane> = Map.new()
+    /// The folders the agents work in, and what was read for their chats, by the thread.
+    priv folders: Map<str, str> = Map.new()
+    priv chats: Map<str, Chat> = Map.new()
+    /// How far each transcript was read for its tokens, by the thread.
+    priv counts: Map<str, Tail> = Map.new()
+    /// Whether an agent is just being started.
+    opening: bool = false
+    /// Threads in the order in which they were last looked at.
+    priv looked: Vec<str> = []
+}
+
+pub fn Known.new() -> Known { Known {} }
+
+/// Tells of a pane that is on a card or in a coordinator's seat, and of the folder its agent works in: its worktree, or the board's
+/// repository. Without that its transcript isn't read. The engine does so before it first asks about one.
+pub fn know(state: Shared<std.sync.Mutex<Known>>, pane: data.RexPane, folder: str) {
+    let thread = thread_of(pane.block_id).text
+    Shared.with_mutex(state) { mut known =>
+        known.panes.insert(thread.clone(), pane.clone())
+        known.folders.insert(thread, folder.clone())
+    }
+}
+
+/// Whether `know` was told of it, with a folder or without one. That it was in a list of all panes isn't enough.
+pub fn is_told(state: Shared<std.sync.Mutex<Known>>, thread: base.TextId<base.of.Thread>) -> bool { Shared.with_mutex(state) { mut known => known.folders.contains(thread.text) } }
+
+pub fn pane_of(state: Shared<std.sync.Mutex<Known>>, thread: base.TextId<base.of.Thread>) -> Option<data.RexPane> {
+    Shared.with_mutex(state) { mut known => known.panes.lookup(thread.text) }
+}
+
+/// The threads, those first that were never looked at or longest ago.
+fn longest_ago(state: Shared<std.sync.Mutex<Known>>, threads: Vec<base.TextId<base.of.Thread>>) -> Vec<base.TextId<base.of.Thread>> {
+    Shared.with_mutex(state) { mut known =>
+        let out = [thread.clone() for thread in threads if !known.looked.contains(thread.text)]
+        for text in known.looked { for thread in threads { if thread.text == text { out.push(thread.clone()) } } }
+        out
+    }
+}
+
+fn note_look(state: Shared<std.sync.Mutex<Known>>, thread: base.TextId<base.of.Thread>) {
+    Shared.with_mutex(state) { mut known =>
+        known.looked.retain({ text => text != thread.text })
+        known.looked.push(thread.text.clone())
+    }
+}
+
+/// Lets go of a pane and deletes what the hook said about it.
+pub fn forget(state: Shared<std.sync.Mutex<Known>>, states: files.Folder, pane: data.RexPane) needs { std.sys.Fs } fails { files.Failed } {
+    Shared.with_mutex(state) { mut known =>
+        let _ = known.ends.remove(pane.block_id.text)
+        let _ = known.panes.remove(thread_of(pane.block_id).text)
+        let _ = known.folders.remove(thread_of(pane.block_id).text)
+        let _ = known.chats.remove(thread_of(pane.block_id).text)
+        let _ = known.counts.remove(thread_of(pane.block_id).text)
+        known.looked.retain({ thread => thread != thread_of(pane.block_id).text })
+    }
+    if base.is_agent(pane.agent_id.text) && base.is_block(pane.block_id.text) { states.unlinked()?.remove(base.state_file(pane.agent_id.text, pane.block_id.text))? }
+}
+
+/// The first word on how a program ended counts: it is the nearest to when it did.
+fn note_end(state: Shared<std.sync.Mutex<Known>>, block: str, end: End) -> End {
+    Shared.with_mutex(state) { mut known =>
+        if known.ends.lookup(block) is .Some(first) { return first }
+        if known.ends.len() >= MOST_ENDS { let _ = known.ends.shift_remove(known.ends.keys_view()[0].clone()) }
+        known.ends.insert(block.clone(), end)
+        end
+    }
+}
+
+fn end_of(state: Shared<std.sync.Mutex<Known>>, block: str) -> Option<End> { Shared.with_mutex(state) { mut known => known.ends.lookup(block) } }

@@ -1,0 +1,229 @@
+namespace kit.text
+
+/// The spans of `x`: `text`, or `{marks text}` with b, i, c, s for the styles, and `[address: …]` around a link's.
+priv fn dump_inline(x: Inline) -> str {
+    let out = ""
+    let link: u32 = 0
+    for s in x.spans {
+        let m = s.marks
+        if m.link != link {
+            if link > 0 { out.push("]") }
+            if m.link > 0 { out.push("[${x.links[m.link.to_u64() - 1]}: ") }
+            link = m.link
+        }
+        let marks = "${if m.bold { "b" } else { "" }}${if m.italic { "i" } else { "" }}${if m.code { "c" } else { "" }}${if m.strike { "s" } else { "" }}"
+        out.push(if marks.is_empty() { s.text.clone() } else { "{${marks} ${s.text}}" })
+    }
+    if link > 0 { out.push("]") }
+    out
+}
+
+priv fn check_inline(cases: [(str, str)], index: LinkIndex = LinkIndex {}) needs { std.test.Asserts } {
+    for c in cases { std.test.assert_eq(c.0, dump_inline(Inline.parse(c.0, index)), if c.1.is_empty() { c.0 } else { c.1 }) }
+}
+
+test "styles, code, escapes and links" {
+    check_inline([
+        ("a **bold** and *slanted* _word_, ~~gone~~ é", "a {b bold} and {i slanted} {i word}, {s gone} é"),
+        ("***both*** and **bold *slanted* more**", "{bi both} and {b bold }{bi slanted}{b  more}"),
+        ("run `a **b** [c](d)` and ``x ` y``", "run {c a **b** [c](d)} and {c x ` y}"),
+        ("`` `a` ``", "{c `a`}"),
+        ("\\*not\\* &lt;b&gt; \\d", "*not* <b> \\d"),
+        ("**[PLA-1](https://linear.app/x \"t\"):** see <https://a.example/b> or https://c.example/d?e=1. [`f`](/g (h))",
+            "[https://linear.app/x: {b PLA-1}]{b :} see [https://a.example/b: https://a.example/b] or [https://c.example/d?e=1: https://c.example/d?e=1]. [/g (h): {c f}]"),
+        ("one\n**two**\n\nthree", "one\n{b two}\n\nthree"),
+        ("a ![pic](x.txt) b", "a pic b"),
+    ])
+    assert plain("one\n**two**\n\nthree") == "one\ntwo\n\nthree"
+}
+
+test "marks that pair with nothing stay" {
+    let same: Vec<(str, str)> = [(t.clone(), "") for t in ["2 * 3 * 4", "snake_case_name", "**open", "a ~ b", "``", "`open", "[x]", "[x] (y)", "a & b", "<b>", "~~~a~~~"]]
+    check_inline(same)
+}
+
+test "a link can get other words" {
+    let x = Inline.parse("**see [#12 *now*](https://x.example) now** and [b](https://y.example)")
+    let words: Map<u32, str> = Map.new()
+    let _ = words.insert(1, "Fix the login")
+    x.relabel(words)
+    assert dump_inline(x) == "{b see }[https://x.example: {b Fix the login}]{b  now} and [https://y.example: b]"
+}
+
+test "no part of a line breaks it" {
+    let source = "**é** `ñ` [ü](https://x.example/ö) ~~ß~~ *_*_ \\é &amp; ![ä](b) <ß:> 😀**😀* PLA-1 PR #1, #é-2 a/é#3 https://é"
+    let index = LinkIndex.new([LinkedCard { issue: "PLA-1", issue_url: "https://linear.app/x/issue/PLA-1" }], Map.new())
+    for at in 0..=source.len() {
+        if !source.is_char_boundary(at) { continue }
+        assert Inline.parse(source[..at], index).text().len() <= at
+        let _ = Inline.parse(source[at..], index)
+    }
+}
+
+test "a bare address keeps the brackets it opens" {
+    let page = "https://x.example/a_(b)"
+    let link = "[${page}: ${page}]"
+    check_inline([
+        (page.clone(), link.clone()), ("(see ${page}), or", "(see ${link}), or"), ("(${page}).", "(${link})."), ("${page}: ${page}?", "${link}: ${link}?"),
+        ("(https://x.example/a).", "([https://x.example/a: https://x.example/a])."),
+        ("Ends: https://x.example/a.", "Ends: [https://x.example/a: https://x.example/a]."),
+    ])
+    let long = "https://example.com/?q=${"a".repeat(10_000)}"
+    assert Inline.parse("[a](${long})").links == [long]
+}
+
+test "very many marks that open nothing stay, soon" {
+    for mark in ["<", "<a:", "[", "[a](", "[a](\n)", "&", "a", "*a ", "a* ", "#1, "] {
+        let text = mark.repeat(200_000 / mark.len())
+        let x = Inline.parse(text)
+        assert x.text() == text && x.links.len() == 0
+    }
+    let marks = "[a](<".repeat(40_000)
+    for end in [" > x)", "${" ".repeat(40_000)})"] {
+        let x = Inline.parse("${marks}${end}")
+        assert x.text() == "${marks}${end}" && x.links.len() == 0
+    }
+}
+
+priv const CARD: str = "clawban://card/11111111-2222-3333-4444-555555555555"
+priv const BOARD: str = "11111111-2222-3333-4444-555555555555"
+priv const OTHER: str = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
+
+priv fn issue(id: str) -> str { "https://linear.app/x/issue/${id}" }
+
+priv fn card(id: str, pulls: [(u64, str)]) -> LinkedCard {
+    LinkedCard {
+        link: CARD, issue: id.clone(), issue_url: if id.is_empty() { "" } else { issue(id) }
+        pulls: [CardPull { number: p.0, url: "https://github.com/octo/${p.1}/pull/${p.0}" } for p in pulls]
+    }
+}
+
+/// One card, so one repository and one Linear team.
+priv fn one() -> LinkIndex { LinkIndex.new([card("PLA-1868", [(26209, "web-app")])], Map.new()) }
+
+priv fn three() -> LinkIndex {
+    LinkIndex.new([
+        card("PLA-1868", [(26209, "web-app")])
+        card("PLA-1900", [(5312, "internal-apps"), (5393, "web-app")])
+        card("", [(5312, "web-app"), (12, "web-app")])
+    ], Map.new())
+}
+
+priv fn web(label: str, number: u64) -> str { "[https://github.com/octo/web-app/pull/${number}: ${label}]" }
+
+priv fn linear(id: str) -> str { "[${issue(id)}: ${id}]" }
+
+test "mentions of issues and pull requests become links" {
+    let own = "https://linear.app/x/issue/PLA-1868/some-title"
+    let pull = "https://github.com/octo/web-app/pull/26209"
+    let internal = "https://github.com/octo/internal-apps/pull/5312"
+    check_inline([
+        ("Working on PLA-1868 now.", "Working on ${linear("PLA-1868")} now."),
+        ("see pla-1900.", "see [${issue("PLA-1900")}: pla-1900]."),
+        ("I left PLA-9999 open", "I left ${linear("PLA-9999")} open"),
+        ("ABC-12, UTF-8, SHA-256 and GPT-5", ""),
+        ("pla-9999 isn't how Linear writes it", ""),
+        ("PR #26209 is up", "PR ${web("#26209", 26209)} is up"),
+        ("#5393 merged", "${web("#5393", 5393)} merged"),
+        // Two cards have a 5312.
+        ("#5312 is ambiguous", ""),
+        ("item #12 and #1", ""),
+        ("PR #12 is up", "PR ${web("#12", 12)} is up"),
+        ("**PR #12**", "{b PR }[https://github.com/octo/web-app/pull/12: {b #12}]"),
+        ("spr #12", ""),
+        ("Linear issue: PLA-1868 (${own})\n", "Linear issue: [${own}: PLA-1868]\n"),
+        ("PLA-1868 (${pull})", "${linear("PLA-1868")} (${web("web-app#26209", 26209)})"),
+        // Two repositories: can't tell which.
+        ("#777", ""),
+        ("web-app#777", web("web-app#777", 777)),
+        ("acme/api#7", "[https://github.com/acme/api/pull/7: acme/api#7]"),
+        ("internal-apps#5312", "[${internal}: internal-apps#5312]"),
+        ("web-app#5312", web("web-app#5312", 5312)),
+        ("octo/internal-apps#5312.", "[${internal}: octo/internal-apps#5312]."),
+        ("other-repo#5312", ""),
+        ("**PLA-1868:** done", "[${issue("PLA-1868")}: {b PLA-1868}]{b :} done"),
+        ("branch feature/PLA-1868-fix and &#26209; and PLA-1868-fix", ""),
+        ("- PLA-1868 (#26209)", "- ${linear("PLA-1868")} (${web("#26209", 26209)})"),
+        ("Nothing here — just words, a dash-ed thing and a # sign.\n\n- list\n", ""),
+        // Code, links and other addresses are left alone.
+        ("run `PLA-1868` and `fix #26209`", "run {c PLA-1868} and {c fix #26209}"),
+        ("[the PR #26209](https://example.com)", "[https://example.com: the PR #26209]"),
+        ("<img src=\"${pull}\" alt=\"PLA-1868\">", ""),
+        ("<${pull}#issuecomment-1>", "[${pull}#issuecomment-1: ${pull}#issuecomment-1]"),
+        ("https://x.example/PLA-1868_(PLA-1900).", "[https://x.example/PLA-1868_(PLA-1900): https://x.example/PLA-1868_(PLA-1900)]."),
+        ("https://example.com/PLA-1868#26209.", "[https://example.com/PLA-1868#26209: https://example.com/PLA-1868#26209]."),
+    ], three())
+}
+
+test "a board with one repository" {
+    check_inline([
+        ("#777", web("#777", 777)),
+        ("PRs #36, #35 and #34 are up", "PRs ${web("#36", 36)}, ${web("#35", 35)} and ${web("#34", 34)} are up"),
+        ("PR #36 fixes item #3", "PR ${web("#36", 36)} fixes item #3"),
+    ], one())
+    let x = Inline.parse("PRs ${"#26209, ".repeat(20_000)}", one())
+    assert x.links.len() == 20_000
+}
+
+test "teams known from elsewhere, and an issue that isn't Linear's" {
+    let teams: Map<str, str> = Map.new()
+    let _ = teams.insert("FRN", "acme")
+    check_inline([("FRN-8786", "[https://linear.app/acme/issue/FRN-8786: FRN-8786]")], LinkIndex.new([], teams))
+    check_inline([("ODD-1", "[${CARD}: ODD-1]")], LinkIndex.new([LinkedCard { link: CARD, issue: "ODD-1" }], Map.new()))
+}
+
+test "bare addresses get short names without any card" {
+    let pull = "https://github.com/octo/web-app/pull/26209"
+    let own = "https://linear.app/x/issue/PLA-1868/some-title"
+    let short = web("web-app#26209", 26209)
+    let other = "https://github.com/octo/web-app/issues/1"
+    let inbox = "clawban://board/${BOARD}/inbox"
+    check_inline([
+        ("See ${pull}. And (${own}), **x**", "See ${short}. And ([${own}: PLA-1868]), {b x}"),
+        (other.clone(), "[${other}: ${other}]"),
+        ("PLA-1868", ""),
+        ("in your inbox (${inbox}). Also ${CARD}.", "in your inbox ([${inbox}: Open inbox]). Also [${CARD}: Open card]."),
+        ("[Open in Clawban](${CARD})", "[${CARD}: Open in Clawban]"),
+    ])
+    for (url, host, path) in [
+        ("HTTPS://GitHub.com/Octo/web?a=/1#/b", "github.com", "Octo/web"), ("https://a:b@github.com:8080/x", "github.com", "x"), ("http://[::1]:4000/x", "[::1]", "x"), ("https://x.example", "x.example", "")
+        ("https://\\x", "none", ""), ("https://x.example/a\nb", "none", ""), ("https://x.example/a b", "none", ""), ("https://x.example/\ta", "none", ""), ("https://x.example/\0", "none", ""), ("https://x.example/\u{7f}", "none", ""), ("https://x.\u{1b}example/", "none", ""), ("https://", "none", ""), ("ssh://x.example", "none", "")
+    ] {
+        let got = if Web.parse(url) is .Some(it) { "${it.host} ${it.path}" } else { "none " }
+        std.test.assert_eq(url, got, "$host $path")
+    }
+}
+
+test "an app link reads back as it was written" {
+    for place in std.Variants.values<Place>() {
+        let link = AppLink.new(place, OTHER)
+        assert AppLink.parse(link.url()) == Option.Some(link)
+    }
+    assert AppLink.parse("clawban://canvas/${BOARD}/plan") == Option.Some(AppLink.new(.Board, BOARD))
+    for text in ["clawban://board/nope", "https://board/x", "clawban://what/x", "clawban://", "é"] { assert AppLink.parse(text) is .None }
+}
+
+priv fn footer(place: Place, id: str) -> str { "[Open in Clawban](${AppLink.new(place, id).url()})" }
+
+test "the footer is dropped or becomes a button" {
+    let inbox = AppLink.new(.Inbox, BOARD)
+    let said = "Answer in the [inbox](${inbox.url()})."
+    assert split_footer("${said}\n\n${footer(.Inbox, BOARD)}", BOARD) == (said, Option.None)
+    for place in [Place.Captain, Place.Board] { assert split_footer("Done.\n\n${footer(place, BOARD)}", BOARD) == ("Done.", Option.None) }
+    for c in [(Place.Inbox, BOARD), (Place.Card, OTHER), (Place.Board, OTHER)] {
+        assert split_footer("Done.\n\n${footer(c.0, c.1)}\n", BOARD) == ("Done.", Option.Some(AppLink.new(c.0, c.1)))
+    }
+    let link = footer(.Inbox, BOARD)
+    let others: Vec<str> = ["Done.", link.clone(), "It's waiting: ${link}", "${link}\n\nMore."]
+    for text in others { assert split_footer(text, BOARD) == (text.clone(), Option.None) }
+}
+
+test "code that names a file and a line links to that place, only where the screen knows the files" {
+    let text = "See `app/gate.txt:7`, `app/gate.txt:7-9`, `gate:7`, `http://x.y:80`, `a b.txt:7` and `app/gate.txt:`."
+    assert Inline.parse(text).links.is_empty()
+    let r = Inline.parse(text, LinkIndex { places: true })
+    assert r.links == ["place:app/gate.txt:7", "place:app/gate.txt:7-9"] && r.text() == Inline.parse(text).text()
+    assert r.spans.any({ s => s.text == "app/gate.txt:7" && s.marks.code && s.marks.link == 1 })
+    // The words of another link stay that link's.
+    assert Inline.parse("[`app/gate.txt:7`](https://example.com)", LinkIndex { places: true }).links == ["https://example.com"]
+}

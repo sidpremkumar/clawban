@@ -1,0 +1,31 @@
+/// `outside.Linear` for real: through the sign-in if there is one, else with the user's key.
+namespace linear
+
+/// The user's key, or a failure that says what to do. `.None` when there is a sign-in, which goes first.
+priv fn key_now() -> Option<outside.Secret> needs { outside.Secrets } fails { outside.Failed } {
+    if !saved_sign_in()?.is_empty() { return .None }
+    let key: str = if outside.Secrets.get(outside.LINEAR_KEY)? is .Some(secret) { secret.expose().trim() } else { "" }
+    if key.is_empty() { fail not_connected() }
+    .Some(outside.Secret.new(key))
+}
+
+/// Each call looks up the sign-in and the key anew, so a changed one counts at once. Provide it once for the whole engine: all who
+/// use one share the refresh of a sign-in.
+pub layer Live: outside.Linear needs { outside.Web, outside.Secrets, outside.Programs, std.sys.Clock } {
+    let session: Shared<std.sync.Mutex<SignedIn>> = Shared.new_mutex<SignedIn>(SignedIn {})
+    fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { if key_now()? is .Some(key) { gql_names(key, what)? } else { mcp_names(session, what)? } }
+    fn issues(what: outside.IssueQuery) -> Vec<data.Issue> fails { outside.Failed } { if key_now()? is .Some(key) { gql_issues(key, what)? } else { mcp_issues(session, what)? } }
+    fn save(issue: Option<base.TextId<base.of.LinearIssue>>, change: data.IssueChange) -> data.SavedIssue fails { outside.Failed } {
+        let id: Option<str> = issue.clone().map({ move i => i.text })
+        if key_now()? is .Some(key) { gql_save(key, id, change)? } else { mcp_save(session, id, change)? }
+    }
+    fn archive(issue: base.TextId<base.of.LinearIssue>) fails { outside.Failed } { if key_now()? is .Some(key) { gql_archive(key, issue.text)? } else { mcp_archive(session, issue.text)? } }
+    fn save_milestone(project: str, milestone: Option<str>, name: str, text: str) -> data.Named fails { outside.Failed } {
+        if key_now()? is .Some(key) { gql_milestone(key, project, milestone, name, text)? } else { mcp_milestone(session, project, milestone, name, text)? }
+    }
+    fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { outside.Failed } {
+        if key_now()? is .Some(key) { gql_project(key, name, text, teams)? } else { mcp_project(session, name, text, teams)? }
+    }
+    fn who() -> str fails { outside.Failed } { if key_now()? is .Some(key) { gql_who(key)? } else { mcp_who(session)? } }
+    fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { opens_at(url, links, { ticket => donzo_task(home, ticket) }) }
+}

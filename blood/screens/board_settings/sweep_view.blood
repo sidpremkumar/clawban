@@ -1,0 +1,76 @@
+/// Draws the sheet with a board's worktrees.
+namespace screens.board_settings
+
+priv const SWEEP_WIDE: f32 = 620.0
+priv const SWEEP_HIGH: f32 = 560.0
+
+/// `key` is the last part of `s.at`.
+pub fn draw_sweep(mut v: ui.View<SweepIn>, key: str, s: Sweep, t: kit.Theme) {
+    let rows = s.rows.clone() ?? []
+    let can = rows.filter({ row => may_go(row) }).len()
+    let look = kit.SheetLook {
+        title: "Worktrees", icon: "arrow.triangle.branch", w: t.scaled(SWEEP_WIDE), h: t.scaled(SWEEP_HIGH)
+        subtitle: if s.rows is .None { "What agents left in this board's repository." } else { "${kit.counted(rows.len(), "worktree")}, $can can go. The branches stay." }
+    }
+    kit.sheet(mut v, key, look, t, .Close, { mut v =>
+        kit.button(mut v, "all", "Tick All", kit.ButtonLook { disabled: !s.can_tick(), tip: "Tick every worktree that can go. Nothing is removed yet." }, t, .TickAll)
+        kit.button(mut v, "look", "Look Again", kit.ButtonLook { busy: s.is_looking, disabled: s.is_sweeping }, t, .Look)
+    }, { mut v => draw_trees(mut v, s, rows, t) }, { mut v =>
+        let (picks, bytes) = (s.picks(), s.bytes())
+        let waits = rows.filter({ row => may_go(row) && s.finder.ticked.contains(row.path) && !s.goes(row) }).len()
+        let words = if s.failed != "" { s.failed.clone() } else if waits > 0 { "${kit.counted(waits, "worktree")} more only with a yes to the files in it." } else if !picks.is_empty() && bytes > 0 { "Frees ${size(bytes)}." } else { "" }
+        let go = if picks.is_empty() { "Remove" } else { "Remove ${kit.counted(picks.len(), "worktree")}" }
+        kit.foot(mut v, kit.Foot { words, wrong: s.failed != "", close: "Close", go, key: "sweep", danger: true, can_go: !picks.is_empty() && !s.is_looking, busy: s.is_sweeping }, t, .Close, .Sweep)
+    })
+}
+
+/// Of those that go.
+priv fn Sweep.bytes(s: Sweep) -> u64 {
+    let all: u64 = 0
+    for row in s.rows ?? [] { if s.goes(row) { all += row.bytes ?? 0 } }
+    all
+}
+
+priv fn draw_trees(mut v: ui.View<SweepIn>, s: Sweep, rows: Vec<data.WorktreeRow>, t: kit.Theme) {
+    if s.went != "" || !s.kept.is_empty() || !s.dropped.is_empty() {
+        v.col("came", ui.Box { gap: 2.0, pad: ui.Insets.xy(kit.SPACE_XL, 8.0) }) { mut v =>
+            if s.went != "" { draw_words(mut v, t, "went", s.went, .Text) }
+            for i in 0..s.dropped.len() { draw_words(mut v, t, "dropped $i", s.dropped[i], .AmberText) }
+            for i in 0..s.kept.len() { draw_words(mut v, t, "kept $i", s.kept[i], .AmberText) }
+        }
+    }
+    let found: screens.pick.Found = if s.rows is .None { if s.is_looking { .Looking { title: "Looking at the worktrees…" } } else { .Failed { title: "The worktrees can't be looked at", why: s.failed.clone() } } } else if rows.is_empty() { .Nothing { icon: "checkmark.circle", title: "No worktrees", why: "Nothing is left in this board's repository." } } else { .Here }
+    screens.pick.results(mut v, "Worktrees", s.finder.rows, found, t, { move what => SweepIn.Find { what: move what } }) { mut v, i => draw_tree(mut v, i, s, rows[i], t) }
+}
+
+/// Its name with a tick when it may go, and under it why it stays, or all that goes along with it.
+priv fn draw_tree(mut v: ui.View<SweepIn>, i: u64, s: Sweep, row: data.WorktreeRow, t: kit.Theme) {
+    let name = name_of(row)
+    v.col_ix(i, ui.Box { gap: 2.0, pad: ui.Insets.xy(kit.SPACE_XL, 6.0) }) { mut v =>
+        let bytes = if row.bytes is .Some(bytes) { size(bytes) } else { "" }
+        if may_go(row) { screens.pick.tick(mut v, row.path, name, s.finder, t, { move what => SweepIn.Find { what: move what } }) { mut v => v.text("size", bytes, t.words(mut v, .Meta, .TextFaint)) } } else {
+            v.row("name", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(kit.SPACE_MD, 5.0) }) { mut v =>
+                v.text("words", name, t.words(mut v, .Body, .TextDim))
+                v.text("size", bytes, t.words(mut v, .Meta, .TextFaint))
+            }
+        }
+        v.col("more", ui.Box { gap: 2.0, pad: ui.Insets { left: 30.0 } }) { mut v =>
+            draw_words(mut v, t, "path", if row.title == "" { row.path } else { "${row.title} · ${row.path}" }, .TextFaint)
+            let from = came_from(row)
+            if from != "" { draw_words(mut v, t, "from", from, .TextFaint) }
+            if !may_go(row) { draw_words(mut v, t, "stays", "Stays: ${std.text.join(row.why_not, "; ")}.", .AmberText) }
+            if !row.made_again.is_empty() {
+                let folders: Vec<str> = [if one.bytes is .Some(bytes) { "${one.path} (${size(bytes)})" } else { "${one.path} (size not known)" } for one in row.made_again]
+                draw_words(mut v, t, "made", "Goes along, as a build or a tool fills it again: ${std.text.join(folders, ", ")}", .TextDim)
+            }
+        }
+        if may_go(row) && !row.ignored.is_empty() {
+            let count = row.ignored.len()
+            screens.pick.tick(mut v, files_key(row.path), if count == 1 { "Delete this file too, which git ignores and nobody can bring back:" } else { "Delete these $count files too, which git ignores and nobody can bring back:" }, s.finder, t, { move what => SweepIn.Find { what: move what } }) { mut _v => }
+            v.col("names", ui.Box { pad: ui.Insets { left: 30.0 } }) { mut v => for n in 0..count { v.text_box("file $n", row.ignored[n], .Fill, .Hug, t.words(mut v, .Mono, .TextDim)) } }
+        }
+    }
+}
+
+/// On as many lines as they need.
+priv fn draw_words(mut v: ui.View<SweepIn>, t: kit.Theme, key: str, words: str, tone: kit.Tone) { v.text_box(key, words, .Fill, .Hug, t.words(mut v, .Meta, tone)) }

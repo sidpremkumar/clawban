@@ -1,0 +1,84 @@
+/// `outside.Web` over URLSession.
+namespace web
+
+/// Sends a request and waits for the whole answer. A task that is cancelled ends its request.
+///
+/// URLSession sends a GET again by itself when the server hangs up without an answer, so a GET must be harmless to repeat. A
+/// POST is sent once.
+pub layer Apple: outside.Web needs { Native, Names, std.sys.Poll, std.sys.Clock } {
+    fn ask(request: outside.Request) -> outside.Response fails { outside.Failed } {
+        let post = request.method == "POST"
+        if !post && (request.method != "GET" || !request.body.is_empty()) {
+            fail outside.Failed { fault: .Refused, why: "Only GET and POST can be sent, and a GET has no body." }
+        }
+        // Nobody needs it, and it would send the body somewhere else.
+        if post && request.redirects > 0 { fail outside.Failed { fault: .Refused, why: "A POST doesn't follow redirects." } }
+        if request.guarded is .Some(kind) { return guarded(request, kind)? }
+        let headers = packed(request.headers)?
+        let id = Native.ask(
+            std.bytes.of_str(request.url), headers, request.body, if post { 1 } else { 0 }, if request.user_typed { 1 } else { 0 },
+            request.timeout_ms, request.max_bytes, request.redirects,
+        )
+        let got = try answer(id)
+        Native.close(id)
+        match got {
+            .Ok(response) => response,
+            .Err(trouble) => fail if post && !request.reads { trouble.of_change() } else { trouble.failed() },
+        }
+    }
+}
+
+priv fn answer(id: u64) -> outside.Response needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let watch = Watch.open(id)?
+    let got = try gather(mut watch)
+    Watch.close(move watch)
+    match got {
+        .Ok(response) => response,
+        .Err(trouble) => fail trouble,
+    }
+}
+
+priv fn gather(mut watch: Watch) -> outside.Response needs { Native, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let answer = outside.Response { status: 0, headers: Map.new(), body: [] }
+    loop {
+        let .Some(taken) = watch.next(.None)? else { continue }
+        if taken.kind == HEAD {
+            answer.status = taken.number
+            answer.headers = unpacked(taken.bytes)
+        } else if taken.kind == BYTES {
+            answer.body.push_bytes(taken.bytes)
+        } else {
+            return answer
+        }
+    }
+}
+
+/// `name\0value\0`... The native side refuses other control characters; a NUL here would make two headers of one.
+pub fn packed(headers: Vec<outside.Header>) -> Vec<u8> fails { outside.Failed } {
+    let out = std.bytes.Bytes.new()
+    for header in headers {
+        let value = header.value.expose()
+        if header.name.contains("\0") || value.contains("\0") { fail outside.Failed { fault: .Refused, why: "A header can't be sent." } }
+        out.push_str("${header.name}\0$value\0")
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// The texts between the NULs of `bytes`.
+pub fn split_nul(bytes: [u8]) -> Vec<str> {
+    let parts: Vec<str> = std.text.from_utf8_lossy(bytes).split("\0")
+    // What follows the last NUL is nothing. `split` always gives at least that.
+    parts.truncate(parts.len() - 1)
+    parts
+}
+
+priv fn unpacked(bytes: [u8]) -> Map<str, str> {
+    let headers: Map<str, str> = Map.new()
+    let parts = split_nul(bytes)
+    let i: u64 = 0
+    while i + 1 < parts.len() {
+        headers.insert(parts[i].clone(), parts[i + 1].clone())
+        i += 2
+    }
+    headers
+}

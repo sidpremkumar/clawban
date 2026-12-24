@@ -1,0 +1,258 @@
+/// A folder that iCloud has brought only in part, with made-up files.
+namespace store
+
+/// Of the files in `gone`, whole paths, only the name is on this Mac.
+layer Elsewhere(gone: Shared<std.sync.Mutex<Vec<str>>>): files.Notes {
+    fn hash(bytes: [u8]) -> Vec<u8> { bytes.to_vec() }
+    fn put(_fd: std.os.Fd, _hash: [u8]) -> bool { false }
+    fn read(_fd: std.os.Fd) -> Vec<u8> { [] }
+    fn is_here(path: str) -> bool { !Shared.with_mutex(gone, { mut g => g.contains(path) }) }
+}
+/// A disk on which opening or listing one of `gone` fails: for real it would wait for iCloud.
+layer Waits(gone: Shared<std.sync.Mutex<Vec<str>>>, waited: Shared<std.sync.Mutex<Vec<str>>>): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } { ask(gone, waited, path)?; std.sys.Fs.open(path, how)? }
+    fn list(path: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } { ask(gone, waited, path)?; std.sys.Fs.list(path)? }
+    ..
+}
+priv fn ask(gone: Shared<std.sync.Mutex<Vec<str>>>, waited: Shared<std.sync.Mutex<Vec<str>>>, path: str) fails { std.sys.IoError } {
+    if !Shared.with_mutex(gone, { mut g => g.contains(path) }) { return }
+    Shared.with_mutex(waited) { mut w => w.push(path.clone()) }
+    fail std.sys.io_of(std.os.EIO, path)
+}
+
+/// What the copy holds at every depth, beside `older_folder`'s.
+const DEEP: [str; 4] = ["canvases/sub/deep/c.html", "canvases/.own", "icons/.sets/b.png", "rex-state/old/cb_2.b.json"]
+
+fn deep_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    older_folder(path)?
+    for name in DEEP {
+        std.sys.Fs.make_dir_all(std.path.parent("$path/$name") ?? "")?
+        std.sys.write_text("$path/$name", "made up")?
+    }
+}
+
+test "a file that iCloud hasn't brought has the start refused by its name, before anything is written or waited for, and once it is there the start works" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        deep_folder(place.path())?
+        let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move gone)
+        let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move waited)
+        let before = all_of(dir.path())?
+        let names: Vec<str> = ["", "canvases", "canvases/sub/deep", "icons/.sets"]
+        for name in COPIED { names.push(name.clone()) }
+        for name in DEEP { names.push(name.clone()) }
+        provide { Elsewhere(gone), Waits(gone, waited) } {
+            for name in names {
+                let path = if name.is_empty() { place.path() } else { "${place.path()}/$name" }
+                let cut = path.len() - (std.path.file_name(path) ?? "").len()
+                let placeholder = "${path[..cut]}.${path[cut..]}.icloud"
+                let is_file = std.sys.Fs.lstat(path)?.kind is .File
+                // Its name is there and nothing in it, and, as iCloud did it before, another name is there in its place.
+                for is_renamed in [false, true] {
+                    if is_renamed && !is_file { continue }
+                    if is_renamed { std.sys.Fs.rename(path, placeholder)? }
+                    let was = all_of(dir.path())?
+                    if !is_renamed { Shared.with_mutex(gone) { mut g => g.push(path.clone()) } }
+                    for who in [Who.App, .Engine] {
+                        let e = Held.take(place, who) catch { e => { let no = e.refusal(place); assert no.why.starts_with("iCloud hasn't brought all") && no.quoted == path; continue } }
+                        e.release()
+                        dbg((name.clone(), is_renamed))
+                        assert false
+                    }
+                    Shared.with_mutex(gone) { mut g => g.clear() }
+                    assert all_of(dir.path())? == was
+                    if is_renamed { std.sys.Fs.rename(placeholder, path)? }
+                }
+            }
+            assert Shared.with_mutex(waited, { mut w => w.is_empty() }) && all_of(dir.path())? == before
+            assert opened(place) == "boards"
+        }
+    }
+}
+
+test "what iCloud takes away between the start and the older copy is named, and no copy is made without it" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        deep_folder(place.path())?
+        let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move gone)
+        let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move waited)
+        provide { Elsewhere(gone), Waits(gone, waited) } {
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            let _ = held.open()
+            for (name, is_renamed) in [("ui-state.json", true), ("ui-state.json", false), ("canvases/a.html", true), ("canvases/a.html", false), ("canvases/.own", true), ("icons", false), ("canvases/sub/deep", false)] {
+                let path = "${place.path()}/$name"
+                let cut = path.len() - (std.path.file_name(path) ?? "").len()
+                let placeholder = "${path[..cut]}.${path[cut..]}.icloud"
+                if is_renamed { std.sys.Fs.rename(path, placeholder)? }
+                let was = all_of(dir.path())?
+                if !is_renamed { Shared.with_mutex(gone) { mut g => g.push(path.clone()) } }
+                let said = try { let _ = held.keep_older(now()) { _ => false }?; "a copy without it" } catch { e => e.text() }
+                Shared.with_mutex(gone) { mut g => g.clear() }
+                assert said.contains("${std.path.file_name(name) ?? name} can't be read: iCloud hasn't brought it to this Mac yet.") && all_of(dir.path())? == was
+                if is_renamed { std.sys.Fs.rename(placeholder, path)? }
+            }
+            assert Shared.with_mutex(waited, { mut w => w.is_empty() }) && held.keep_older(now()) { _ => false }?.copy.is_some()
+        }
+    }
+}
+
+test "settings that iCloud takes away while Clawban runs can't be read, nothing waits for them, and no first values go in their place" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move gone)
+        let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move waited)
+        provide { Elsewhere(gone), Waits(gone, waited) } {
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            let _ = held.open()
+            held.save(json.keep(data.Workspace {}))?
+            let (path, placeholder) = ("${place.path()}/settings.json", "${place.path()}/.settings.json.icloud")
+            std.sys.write_text(path, r#"{"schema":1,"app":{"betaUpdates":true}}"#)?
+            for is_renamed in [false, true] {
+                if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(gone) { mut g => g.push(path.clone()) } }
+                let was = all_of(dir.path())?
+                let is_read = try { let _ = held.prefs<data.Settings>("settings", now())?; true } catch { e => { assert e is .Disk(_); false } }
+                assert !is_read && all_of(dir.path())? == was
+                Shared.with_mutex(gone) { mut g => g.clear() }
+            }
+            std.sys.Fs.rename(placeholder, path)?
+            assert held.prefs<data.Settings>("settings", now())?.file.value.app.value.beta_updates
+            assert Shared.with_mutex(waited, { mut w => w.is_empty() })
+        }
+    }
+}
+
+test "boards that go to iCloud before the first save are neither replaced nor waited for, and it says so until they are back" {
+    provide { std.sys.Host } {
+        // Whether iCloud brings what was read, or what somebody else saved there since.
+        for (is_renamed, is_changed) in [(false, false), (true, false), (false, true), (true, true)] {
+            let dir = std.r#test.TempDir.with_prefix("away")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place = Place.new(dir.join("data")?)?
+            let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+            defer Shared.release_mutex<Vec<str>>(move gone)
+            let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+            defer Shared.release_mutex<Vec<str>>(move waited)
+            let (path, placeholder, backup) = ("${place.path()}/workspace.json", "${place.path()}/.workspace.json.icloud", "${place.path()}/workspace.backup.json")
+            std.sys.Fs.make_dir_all(place.path())?
+            std.sys.write_text(path, FILE)?
+            std.sys.write_text(backup, "an older one")?
+            std.sys.Fs.set_times(backup, .Omit, .At(std.time.Timestamp { ns: 1_000_000_000 }))?
+            provide { Elsewhere(gone), Waits(gone, waited) } {
+                let held = Held.take(place, .Engine)?
+                defer held.release()
+                let .Boards(boards) = held.open() else { assert false; return }
+                if is_renamed { std.sys.Fs.rename(path, placeholder)? } else { Shared.with_mutex(gone) { mut g => g.push(path.clone()) } }
+                let was = all_of(dir.path())?
+                for _ in 0..2u64 { assert why(try held.save(boards)) == "workspace.json can't be saved: iCloud hasn't brought it to this Mac yet." }
+                assert all_of(dir.path())? == was && Shared.with_mutex(waited, { mut w => w.is_empty() })
+
+                if is_renamed { std.sys.Fs.rename(placeholder, path)? } else { Shared.with_mutex(gone) { mut g => g.clear() } }
+                let there = if is_changed { FILE.replace("Garden", "Elsewhere") } else { FILE.clone() }
+                if is_changed { std.sys.write_text(path, there)? }
+                held.save(boards)?
+                assert std.sys.Fs.read_text(backup)? == there
+                assert Shared.with_mutex(waited, { mut w => w.is_empty() })
+                // From then on it is this engine's own file that iCloud may take, and the next save goes on.
+                std.sys.Fs.rename(path, placeholder)?
+                held.save(json.keep(data.Workspace { minor: 9 }))?
+            }
+            assert std.sys.Fs.read_text(path)?.contains("\"minor\": 9")
+        }
+    }
+}
+
+priv fn broken(place: Place) -> Vec<str> needs { std.sys.Fs } { [n.clone() for n in left_in(place.path()) ?? [] if n.starts_with("settings.unreadable-")] }
+
+test "a broken file's copy that only iCloud has stays, and the next copy gets another name" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move gone)
+        let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move waited)
+        provide { Elsewhere(gone), Waits(gone, waited) } {
+            let held = Held.take(place, .Engine)?
+            defer held.release()
+            std.sys.write_text("${place.path()}/settings.json", "{ not json")?
+            for _ in 0..2u64 { let _ = held.prefs<data.Settings>("settings", now())? }
+            let first = broken(place)
+            assert first.len() == 1
+            Shared.with_mutex(gone) { mut g => g.push("${place.path()}/${first[0]}") }
+            let _ = held.prefs<data.Settings>("settings", now())?
+            assert broken(place).len() == 2 && broken(place).contains(first[0]) && Shared.with_mutex(waited, { mut w => w.is_empty() })
+        }
+    }
+}
+
+test "what the copy doesn't hold may stay in iCloud, an old message's picture above all, and the start neither fails nor waits" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        deep_folder(place.path())?
+        let names = ["attachments", "attachments/Ab12Cd", "attachments/Ab12Cd/image.png", "renders", "digests/a.md", "logs/moves.log", "workspace.saved", "older-clawban-1", "older-clawban-1/copy.json", "something.new", "swift-backup-1/store.json", "canvases/.DS_Store", "canvases/.a.html.0a.clawban-tmp", "older-clawban-1/workspace.json"]
+        std.sys.Fs.make_dir_all("${place.path()}/older-clawban-1")?
+        std.sys.Fs.make_dir_all("${place.path()}/attachments/Cd34Ef")?
+        for name in ["canvases/.DS_Store", "canvases/.a.html.0a.clawban-tmp", "older-clawban-1/workspace.json", "older-clawban-1/copy.json", "workspace.saved", "attachments/Cd34Ef/.image.png.icloud", ".something.else.icloud"] { std.sys.write_text("${place.path()}/$name", "x")? }
+        let gone: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([ "${place.path()}/$name" for name in names])
+        defer Shared.release_mutex<Vec<str>>(move gone)
+        let waited: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move waited)
+        let old = std.sys.Fs.list("${place.path()}/attachments")?.len()
+        provide { Elsewhere(gone), Waits(gone, waited) } {
+            let (is_first, copy, _) = begins(place, now())?
+            assert is_first && copy.is_some() && Shared.with_mutex(waited, { mut w => w.is_empty() })
+        }
+        assert std.sys.Fs.read_text("${place.path()}/attachments/Ab12Cd/image.png")? == "png" && std.sys.Fs.list("${place.path()}/attachments")?.len() == old
+    }
+}
+
+test "the copy has every file at any depth, one with a dot in front too, and leaves out by name only what macOS and a cut off save left" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place = Place.new(dir.join("data")?)?
+        deep_folder(place.path())?
+        for name in ["canvases/.DS_Store", "icons/.localized", "canvases/sub/.DS_Store", "canvases/sub/.x.html.0a.clawban-tmp"] { std.sys.write_text("${place.path()}/$name", "x")? }
+        let copy = begins(place, now())?.1 ?? { assert false; return }
+        let there = all_of(copy.path)?.filter({ one => one.1 != "a folder" && one.0 != LIST })
+        let names = [one.0.clone() for one in there]
+        names.sort()
+        let wanted: Vec<str> = COPIED[..].to_vec()
+        for name in DEEP { wanted.push(name.clone()) }
+        wanted.sort()
+        assert names == wanted
+        for (name, text) in there { assert std.sys.Fs.read_text("${place.path()}/$name")? == text }
+        // Nothing of it counts as new at the next start, and a change far down does.
+        assert begins(place, LATER)?.1 == .Some(copy)
+        std.sys.write_text("${place.path()}/canvases/sub/deep/c.html", "changed")?
+        assert begins(place, LATER)?.1.map({ move c => c.at }) == .Some(LATER)
+    } } }
+}
+
+test "macOS says what a file's flags are, of a link itself too, and a file made here is here" {
+    provide { std.sys.Host, Attributes, outside.CommonCrypto } { provide { outside.AppleHashes } { provide { FileNotes } {
+        // Every Mac has these: restricted, and a link that is hidden too.
+        assert flags_of("/System") & 0x80000 != 0 && flags_of("/System") & 0x8000 == 0 && flags_of("/tmp") & 0x88000 == 0x88000 && flags_of("/nowhere") == 0
+        let dir = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("a")?, "x")?
+        assert flags_of(dir.join("a")?) & DATALESS == 0 && files.Notes.is_here(dir.join("a")?) && files.Notes.is_here(dir.path())
+    } } }
+}

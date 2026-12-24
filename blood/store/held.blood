@@ -1,0 +1,216 @@
+/// Who may write in the data folder, and what is found there. Nothing is written to a folder whose boards aren't there or
+/// can't be read, not even a lock.
+namespace store
+
+const BOARDS: str = "workspace.json"
+const FILE_MODE: u32 = 384 // 0600
+
+/// Each has a lock of its own, since both work on one folder. The engine's is the Rust app's too, so neither starts beside
+/// the other.
+@derive(Copy, Eq) pub enum Who { App, Engine }
+
+@derive(Copy, Eq) enum Boards { Closed, New, Open }
+
+/// The data folder, held against a second app or engine until `release` or the end of this process, however that comes.
+pub linear struct Held {
+    priv fd: std.os.Fd
+    /// The data folder is ours while this file is in it: its path, and which one it is on the disk.
+    priv lock: (str, std.sys.FileId)
+    priv who: Who
+    priv place: Place
+    /// Everything with it fails with `Gone` once the data folder was moved or replaced. The engine gives it to `keys.Stored` too.
+    pub folder: files.Folder
+    boards: Boards
+    /// The hash of what `open` read.
+    opened: Option<Vec<u8>>
+    /// The boards from before this process were copied, or it was tried.
+    is_backed_up: bool
+    /// Whether the disk keeps a note on a file. `.None` before anything showed it.
+    has_notes: Option<bool> = .None
+}
+
+pub enum NotHeld {
+    /// Another copy has the folder; `pid` is its process, when it left a note.
+    Busy { pid: Option<u64> }
+    /// Never `New` or `Boards`.
+    Boards(data.Opened)
+    /// iCloud has the content of this file and this Mac hasn't. "" is the data folder.
+    Away { name: str }
+    /// Refused rather than risking two writers.
+    Lock { why: str }
+}
+
+/// What `Busy` says. By its kind the app knows that an engine couldn't begin because another one still has the folder.
+pub const IN_USE: str = "Another Clawban is using this data folder."
+
+/// As the user reads it.
+pub fn NotHeld.refusal(e: NotHeld, place: Place) -> data.Refused {
+    let other = data.Refused { why: IN_USE, quoted: place.path(), kind: .Held }
+    match e {
+        .Busy { .. } => other
+        .Boards(found) => found.refusal(place.path()) ?? other
+        .Away { name } => data.Refused { why: "iCloud hasn't brought all of Clawban's files to this Mac yet, so Clawban didn't start and wrote nothing. Download this one in Finder, then open Clawban again.", quoted: if name.is_empty() { place.path() } else { "${place.path()}/$name" } }
+        .Lock { why } => data.Refused { why: "Clawban can't get hold of its data folder, and wrote nothing.", quoted: "${place.path()}: $why" }
+    }
+}
+
+/// Says that there were boards. It lies beside the folder, since the folder itself can go.
+priv fn sign(place: Place) -> str { "${place.path()}.had-boards" }
+
+/// The name a file has once it is here. iCloud keeps `.boards.json.icloud` in the place of a `boards.json` that isn't on this Mac.
+fn name_here(name: str) -> str {
+    if name.len() > 8 && name.starts_with(".") && name.ends_with(".icloud") { name[1..name.len() - 7].clone() } else { name.clone() }
+}
+
+/// What one name in the data folder tells of a folder without `workspace.json`. This is the one list for it.
+@derive(Copy, Eq) enum Tells {
+    /// There were boards: nothing starts in that folder.
+    Boards
+    /// The Swift app's own, which newer boards may lie beside.
+    Swift
+    /// There were boards too, but the Swift app has it as well.
+    Likely
+    /// An older Clawban was there, perhaps without any boards. The engine starts, and nobody gets a first board.
+    Older
+    Nothing
+}
+
+fn tells(name: str) -> Tells {
+    if name.starts_with("workspace.") { return .Boards }
+    if name.starts_with("swift-backup-") || name.starts_with(COPIES) { return .Likely }
+    match name {
+        "store.json" => .Swift
+        "settings.json" | "canvases" => .Likely
+        "icons" | "outbox.json" | "rex-prompts" | "rex-state" | "secrets.json" | "session-restarts.json" | "t3-token" | "tokens" => .Older
+        // How the window was left. This Clawban's window may write it before its engine first saves, so a new user may have it.
+        "ui-state.json" => .Nothing
+        _ => .Nothing
+    }
+}
+
+/// Whether nothing of an older Clawban is in a folder that `open` found to be a new user's. It was read to its end for that, or it isn't.
+pub fn Held.is_bare(h: Held) -> bool needs { std.sys.Fs } {
+    if h.boards != .New { return false }
+    try {
+        // Every start of the engine makes some of these folders, and a quiet one leaves them empty.
+        for entry in std.sys.Fs.list(h.place.path())? { if tells(name_here(entry.name)) == .Older && has_any(h.place, entry)? { return false } }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// What the names in the folder say, without writing anything. `.None` is a `workspace.json` to read.
+fn look(place: Place) -> Option<data.Opened> needs { std.sys.Fs } {
+    try {
+        // Copies of the boards tell as much as the sign does.
+        let had_boards = std.sys.Fs.exists(sign(place))?
+        let is_likely = false
+        let is_swift = false
+        let is_away = false
+        if std.sys.Fs.exists(place.path())? {
+            for entry in std.sys.Fs.list(place.path())? {
+                if entry.name == BOARDS { return .None }
+                let name = name_here(entry.name)
+                is_away = is_away || name == BOARDS
+                match tells(name) {
+                    .Boards => had_boards = true
+                    .Swift => is_swift = true
+                    // An empty folder for canvases tells nothing.
+                    .Likely => is_likely = is_likely || name != "canvases" || has_any(place, entry)?
+                    .Older | .Nothing => {}
+                }
+            }
+        }
+        // The Swift app has canvases too, and its file stays for good beside newer boards.
+        if is_away { .Some(.Unreadable { why: "iCloud hasn't brought $BOARDS to this Mac yet" }) } else if had_boards { .Some(.Missing) } else if is_swift { .Some(.OldSwift) } else if is_likely { .Some(.Missing) } else { .Some(.New) }
+    } catch { e => .Some(.Unreadable { why: said(e.kind) }) }
+}
+
+priv fn has_any(place: Place, folder: std.sys.DirEntry) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    !(folder.kind is .Dir) || !std.sys.Fs.list("${place.path()}/${folder.name}")?.is_empty()
+}
+
+/// Takes the folder, and makes it for a new user. It doesn't wait for another copy to finish.
+pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs, files.Notes } fails { NotHeld } {
+    let missing = away(place) catch { e => fail .Boards(.Unreadable { why: said(e.kind) }) }
+    if missing is .Some(name) { fail .Away { name: name.clone() } }
+    if look(place) is .Some(found) {
+        if !(found is .New) { fail .Boards(found.clone()) }
+    }
+    let folder = files.Folder.open(place.path()) catch { e => fail .Lock { why: e.text() } }
+    let lock = "${place.path()}/${if who is .App { "app.lock" } else { "store.lock" }}"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(lock), .ReadWriteCreateNoFollow, FILE_MODE) catch {
+        e => fail .Lock { why: said(e.kind) }
+    }
+    let id: Option<std.sys.FileId> = .None
+    let refused: Option<NotHeld> = try {
+        std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+        id = std.sys.Fs.stat_fd(fd)?.file_id()
+        if id.is_some() { .None } else { .Some(NotHeld.Lock { why: said(.NotFound) }) }
+    } catch {
+        e => .Some(if e.kind is .WouldBlock { NotHeld.Busy { pid: note_in(fd) } } else { NotHeld.Lock { why: said(e.kind) } })
+    }
+    if move refused is .Some(why) {
+        std.sys.Fs.close_quiet(move fd)
+        fail why
+    }
+    let lock = (lock, id ?? std.sys.FileId { dev: 0, low: 0 })
+    folder = folder.known_by(lock.0, lock.1)
+    // The lock holds without the note.
+    let _ = has_left_note(fd)
+    Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, opened: .None, is_backed_up: false }
+}
+
+pub fn Held.release(move h: Held) needs { std.sys.Fs } {
+    let Held { fd, .. } = move h
+    std.sys.Fs.close_quiet(move fd)
+}
+
+priv fn note_in(fd: std.os.Fd) -> Option<u64> needs { std.sys.Fs } {
+    let note = std.bytes.Bytes.new()
+    try {
+        let _ = std.sys.Fs.read_at(fd, 0, 32, mut note)?
+        .Some(std.num.parse_u64(note.to_str()?.trim())?)
+    } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+priv fn has_left_note(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.truncate(fd, 0)?
+        std.sys.Fs.write_at(fd, 0, "${std.os.current_pid()}")? > 0
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Takes away what saves of this engine's left that were cut off. What was there `before` stays. For the start, and saves work beside it too.
+pub fn Held.clear_leftovers(h: Held, before: Option<base.Moment>) needs { std.sys.Fs } { let _ = (try h.folder.clear_leftovers(before.map({ move at => std.time.Timestamp { ns: at.ms * 1_000_000 } }))).is_ok() }
+
+/// Without the sign the boards are as safe, and the next save tries again.
+fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
+    let path = sign(h.place)
+    try {
+        if !std.sys.Fs.exists(path)? {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, FILE_MODE)?
+            std.sys.Fs.close_quiet(move fd)
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// One of the folders in the data folder, made for this user alone when it isn't there. A link in its place is refused, also later.
+/// `files.Folder` takes no name that leads out of it, and its files are this user's alone. It is ours only as long as the data folder is.
+pub fn Held.inner(h: Held, which: Inner) -> files.Folder needs { std.sys.Fs } fails { files.Failed } {
+    let name = match which { .Canvases => "canvases", .Icons => "icons", .Logs => "logs", .Digests => "digests", .Renders => "renders", .States => "rex-state", .Prompts => "rex-prompts", .Tokens => "tokens", .Attachments => "attachments", .Asks => "asks", .Recovery => "recovery" }
+    let path = "${h.place.path()}/$name"
+    if !h.folder.is_same() { fail files.Failed { doing: .Open, name, why: .Gone } }
+    files.Folder.open(path)?.known_by(h.lock.0, h.lock.1).unlinked()?
+}
+
+@derive(Copy, Eq) pub enum Inner {
+    /// The canvases' pages, the boards' icons, the logs, the handoffs of coordinators, the pictures of canvases, and those pasted into messages.
+    Canvases, Icons, Logs, Digests, Renders, Attachments
+    /// What the hook in Rex says of its agents (`rex.STATES`), what a new one there is told to read, and their tokens.
+    States, Prompts, Tokens
+    /// Empty: Claude Code is asked in it, so that it reads no project's instructions.
+    Asks
+    /// What `recover` keeps of the app: unsent text, and how it ended.
+    Recovery
+}

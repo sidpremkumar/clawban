@@ -1,0 +1,95 @@
+/// What a new board is made with, without its form.
+namespace screens.board_settings
+
+priv fn team(name: str, key: str) -> data.Named { data.Named { id: "id-$key", more: key.clone(), name: name.clone() } }
+
+priv fn made(f: Fresh, d: Draft, words: str = "") -> str { std.json.encode(f.command(d, words, data.Settings {})) }
+
+test "a board of one's own is made with its columns, icon and what the user changed, in one command" {
+    let (f, d) = (Fresh { is_connected: true, day: field_of("2026-03-14") }, Draft.fresh())
+    assert f.wrong(d) == "The board needs a name."
+    d.name.set(" Harbour ")
+    assert f.wrong(d) == ""
+    d.columns[1].name.set("")
+    assert f.wrong(d) == "Each column needs a name."
+    d.columns[1].name.set("Under way")
+    d.columns[2].colour = .Some("#336699")
+    d.columns[0].hidden = true
+    d.is_review = true
+    let .Board(.Create { name, columns, edits }) = f.command(d, "", data.Settings {}) else { assert false; return }
+    assert name == "Harbour" && edits == [.Symbol("checklist"), .Review(true)]
+    assert [c.name.clone() for c in columns] == ["To Do", "Under way", "Done"] && [c.role for c in columns] == [data.ColumnRole.Todo, .InProgress, .Done]
+    assert columns[2].color == .Some("#336699") && columns[0].hidden == .Some(true) && columns[1].hidden is .None && columns.all({ c => c.id is .None })
+}
+
+test "a team's board needs Linear and a team, takes the team's name until the user writes one, and has its columns" {
+    let (f, d) = (Fresh { is_connected: true, day: field_of("2026-03-14") }, Draft.fresh())
+    f.kind = .Linear
+    f.is_connected = false
+    assert f.wrong(d) == "Connect Linear in Settings first."
+    f.is_connected = true
+    assert f.wrong(d) == "Choose a team."
+    f.pick_team(mut d, team("Boats", "BOA"))
+    assert d.name.value == "Boats" && f.wrong(d) == "Asking Linear for the team's columns…"
+    f.states = .Some([data.Named { id: "s1", more: "started", name: "Sailing" }, data.Named { id: "s2", more: "completed", name: "Ashore" }])
+    f.project = .Some(data.Named { id: "p1", name: "Spring" })
+    assert f.wrong(d) == ""
+    let .Board(.Create { columns, edits, .. }) = f.command(d, "", data.Settings {}) else { assert false; return }
+    assert [c.name.clone() for c in columns] == ["Sailing", "Ashore"] && [c.role for c in columns] == [data.ColumnRole.InProgress, .Done]
+    let .Some(.Linear(.Some(link))) = edits.get_cloned(1) else { assert false; return }
+    assert (link.team_id.text.clone(), link.team_key.clone(), link.project_name.clone()) == ("id-BOA", "BOA", .Some("Spring"))
+    // What belonged to the other team goes, and the name follows.
+    f.pick_team(mut d, team("Docks", "DOC"))
+    assert d.name.value == "Docks" && f.project is .None && f.states is .None
+    d.name.set("Mine")
+    f.pick_team(mut d, team("Boats", "BOA"))
+    assert d.name.value == "Mine"
+}
+
+test "a day's board is named after its day until the user names it, and what they leave is up to the settings" {
+    let (f, d) = (Fresh { is_connected: true, day: field_of("2026-03-14") }, Draft.fresh())
+    f.kind = .Day
+    f.suggest(mut d)
+    assert d.name.value == "Due ${(base.Moment.of_day("2026-03-14") ?? base.Moment { ms: 0 }).short_day()}" && d.icon is .Emoji
+    let first = d.name.value.clone()
+    f.day.set("2026-3-1")
+    f.suggest(mut d)
+    assert d.name.value == first && f.wrong(d) == "Write the day as year-month-day, like 2026-12-31."
+    f.day.set("2026-03-15")
+    f.suggest(mut d)
+    assert d.name.value != first && f.wrong(d) == ""
+    let .Board(.DueToday { day, include_overdue, issues, edits, .. }) = f.command(d, " ", data.Settings {}) else { assert false; return }
+    assert day == .Some("2026-03-15") && include_overdue == .Some(false) && issues.is_empty() && !edits.any({ e => e is .CaptainInstructions(_) })
+    assert made(f, d, "Sail").contains("Sail")
+    d.icon = .Image
+    d.address.set("https://example.com/a.png")
+    assert f.wrong(d).starts_with("Press Show Picture first")
+    d.file = "/copies/icon-1.img"
+    assert f.wrong(d) == ""
+    d.file = ""
+    // Back to one of the user's own: what was filled in goes again.
+    d.icon = .Emoji
+    d.name.set(f.named)
+    f.kind = .Chores
+    f.suggest(mut d)
+    assert d.name.value == "" && d.icon is .Symbol && d.symbol == "checklist"
+}
+
+fn day_edits(f: Fresh, d: Draft) -> Vec<data.BoardEdit> { if f.command(d, "", data.Settings {}) is .Board(.DueToday { edits, .. }) { edits.clone() } else { [] } }
+
+test "a day's board keeps the symbol and the icon it has by itself until the user picks others" {
+    let (f, d) = (Fresh { kind: .Day, is_connected: true, day: field_of("2026-03-14") }, Draft.fresh())
+    f.suggest(mut d)
+    let name = d.name.value.clone()
+    assert day_edits(f, d) == [.Icon(.Some(data.BoardIcon { emoji: .Some(data.DAY_ICON) })), .Name(name.clone())]
+    // A symbol in place of the icon: another day doesn't bring the icon back.
+    d.icon = .Symbol
+    f.day.set("2026-03-14")
+    f.suggest(mut d)
+    assert d.icon is .Symbol && d.symbol == data.DAY_SYMBOL && day_edits(f, d) == [.Icon(.None), .Name(name.clone())]
+    // One the user picks is said, also the one other boards start with.
+    for picked in ["cart", "checklist"] {
+        d.symbol = picked.clone()
+        assert day_edits(f, d) == [.Symbol(picked.clone()), .Icon(.None), .Name(name.clone())]
+    }
+}

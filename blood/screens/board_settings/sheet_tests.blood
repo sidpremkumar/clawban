@@ -1,0 +1,622 @@
+/// The sheet worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
+namespace screens.board_settings
+
+struct Shown { s: Screen, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In>, page: data.BoardPage, revision: u64 = 1 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        if a.s.fresh is .Some(_) { draw_form(mut v, "form", a.s, a.t) } else { draw(mut v, "sheet", a.s, a.t) }
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+priv fn column(n: u64, name: str, role: data.ColumnRole) -> json.Kept<data.Column> { json.keep(data.Column { id: id(n), name: name.clone(), role }) }
+
+/// A board of the user's own, and the same as a Linear team has it.
+fn chores() -> data.BoardPage {
+    data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: id(1), name: "Chores", sort_order: json.Order { value: 1.0 }, columns: [column(10, "To Do", .Todo), column(11, "Doing", .InProgress), column(12, "Done", .Done)] } }
+}
+fn from_linear() -> data.BoardPage {
+    let p = chores()
+    p.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t1" }, team_key: "HRB", team_name: "Harbour" }))
+    p
+}
+
+/// As high as all of the page, so that each control is there to press.
+fn rig(move page: data.BoardPage) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    let s = Screen.new(ui.key("window").child("sheet"), 10, page, 1, data.Settings {}, t)
+    rig_of(move s, t, move page)
+}
+
+/// A new board's form.
+fn rig_new(settings: data.Settings) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    rig_of(Screen.new_board(ui.key("window").child("form"), 10, settings, "2026-03-14", t), t, chores())
+}
+
+priv fn rig_of(move s: Screen, t: kit.Theme, move page: data.BoardPage) -> Rig {
+    let r = Rig { a: Shown { s: move s, t: t.clone() }, w: ui.Scene.open<In>(8192, 760.0, 700.0), page: move page }
+    r.w.prefer(.Instant)
+    r.settle()
+    let _ = r.outs()
+    r
+}
+
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, 0) }) }
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, a.t, mut cmds)
+    move cmds
+}
+
+fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+
+/// Something done in a native box, or in a part that has tests of its own.
+fn Rig.tell(mut r: Rig, move what: In) {
+    let _ = hear(mut r.a, move what, ui.Cmds.new<In>())
+    r.settle()
+}
+
+/// The engine has another page.
+fn Rig.news(mut r: Rig) {
+    r.revision += 1
+    r.a.s.show(r.page, r.revision)
+    r.settle()
+}
+
+/// Shows that group of the page.
+fn Rig.go(mut r: Rig, part: Part) {
+    let parts = r.a.s.parts()
+    for i in 0..parts.len() { if parts[i] == part { r.a.s.list.to(r.a.s.list.top(i)) } }
+    r.settle()
+}
+
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
+    // What is further down or up is brought to the middle first, as with the wheel.
+    let q = hands.rect(r.w, hands.find(r.w, name))
+    if r.a.s.layers.open.is_empty() && q.w > 0.0 && (q.y < 100.0 || q.y + q.h > 560.0) {
+        r.a.s.list.to(r.a.s.list.offset() + q.y - 300.0)
+        r.settle()
+    }
+    for ev in hands.press(r.w, name) { r.input(ev) }
+}
+
+fn Rig.types(mut r: Rig, field: str, text: str) needs { std.test.Asserts } {
+    r.press(field)
+    for _ in 0..16 { r.input(.Key { key: .Backspace }) }
+    r.input(.Commit { text: text.clone() })
+}
+
+/// What was asked of the engine and of the app. Orders to the box don't count.
+fn Rig.outs(mut r: Rig) -> str {
+    let out = ""
+    for one in std.mem.replace(mut r.a.s.outs, []) {
+        match one {
+            .Do(command) => out.push("${std.json.encode(command)} ")
+            .Ask(what) => out.push("${std.json.encode(what)} ")
+            .Label(command) => out.push("label ${std.json.encode(command)} ")
+            .Web { url } => out.push("web $url ")
+            .Copy { text } => out.push("copy $text ")
+            .ChooseImage => out.push("choose ")
+            .FetchImage { url } => out.push("fetch $url ")
+            .ChooseFolder => out.push("folder ")
+            .AddRepo { folder } => out.push("add $folder ")
+            .Delete { .. } => out.push("delete ")
+            .Settings => out.push("settings ")
+            .Worktrees { board, .. } => out.push(if board == id(1) { "worktrees " } else { "another board's worktrees " })
+            .Close => out.push("close ")
+            .Box { .. } => ()
+        }
+    }
+    out
+}
+
+/// The parts of the one command that Save sends.
+fn Rig.saves(mut r: Rig) -> Vec<data.BoardCommand> needs { std.test.Asserts } {
+    r.press("Save")
+    let all = std.mem.replace(mut r.a.s.outs, [])
+    for one in all { if one is .Do(.Board(.Together(parts))) { return parts.clone() } }
+    []
+}
+
+test "nothing changes until Save, and then it is one command with only what changed" {
+    let r = rig(chores())
+    r.types("Board name", " Meadow ")
+    r.press("cart")
+    r.go(.Captain)
+    r.tell(.Typed { heard: .Text { edit: 99, text: "Groceries first.", links: [], from: 16, to: 16, height: 20.0 } })
+    r.tell(.Typed { heard: .Submit })
+    assert r.outs() == ""
+    assert r.saves() == [.Edit { board: id(1), edits: [.Name("Meadow"), .Symbol("cart"), .CaptainInstructions(.Some("Groceries first."))] }]
+    // It is on its way: a second press sends nothing, and a page that has it already changes nothing.
+    r.press("Save")
+    r.page.board.name = "Meadow"
+    r.news()
+    assert r.outs() == ""
+    r.a.s.answered("The disk is full.")
+    r.settle()
+    assert r.outs() == "" && r.says().contains("The disk is full.") && r.a.s.draft.name.value == " Meadow "
+    assert r.saves().len() == 1
+    r.a.s.answered("")
+    assert r.outs() == "close "
+}
+
+test "a sheet nobody touched, Cancel and Escape send nothing" {
+    for page in [chores(), from_linear()] {
+        let r = rig(page.clone())
+        r.press("Save")
+        assert r.outs() == "close "
+        let other = rig(page.clone())
+        other.types("Board name", "x")
+        other.press("Cancel")
+        assert other.outs() == "close "
+        let last = rig(page.clone())
+        last.types("Board name", "x")
+        last.input(.Key { key: .Escape })
+        assert last.outs() == "close "
+    }
+}
+
+test "columns are added, moved, colored and removed" {
+    let r = rig(chores())
+    r.go(.Columns)
+    r.press("Add Column")
+    r.go(.Columns)
+    r.types("Name of New column", "Waiting")
+    r.press("Move Waiting up")
+    r.press("Role of Waiting")
+    r.press("In Review")
+    r.press("Color of Waiting")
+    r.press("Orange")
+    r.input(.Key { key: .Escape })
+    assert r.outs() == "" && r.a.s.layers.open.len() == 0
+    r.press("Color of Done")
+    r.press("Red")
+    r.input(.Key { key: .Escape })
+    r.press("Remove Doing")
+    let list: Vec<data.ColumnDraft> = [data.ColumnDraft { id: .Some(id(10)), name: "To Do", role: .Todo }, data.ColumnDraft { id: .None, name: "Waiting", role: .Review, color: .Some("#F2994A") }, data.ColumnDraft { id: .Some(id(12)), name: "Done", role: .Done }]
+    assert r.saves() == [.SetColumns { board: id(1), columns: list }, .EditColumn { board: id(1), column: id(12), edit: .Color(.Some("#EB5757")) }]
+    // One is always left.
+    let d = Draft.of(chores().board)
+    for key in 0..3 { d.remove(key) }
+    assert d.columns.len() == 1
+}
+
+test "a Linear board's columns are only moved, hidden and colored" {
+    let r = rig(from_linear())
+    assert r.says().contains("Harbour") && r.says().contains("All issues in the team")
+    r.go(.Columns)
+    assert !r.says().contains("Add Column") && !r.says().contains("Remove Done") && !r.says().contains("Role of")
+    r.press("Move Done up")
+    r.press("Doing")
+    let (last, first): (data.BoardCommand, data.BoardCommand) = (.MoveColumn { board: id(1), column: id(12), before: .Some(id(11)) }, .MoveColumn { board: id(1), column: id(10), before: .Some(id(12)) })
+    assert r.saves() == [last, first, .EditColumn { board: id(1), column: id(11), edit: .Hidden(true) }]
+}
+
+test "a column the user removed stays away when the board changes, and one that is new comes in" {
+    let r = rig(chores())
+    r.a.s.draft.remove(1)
+    r.page.board.columns = [column(10, "To Do", .Todo), column(11, "Doing now", .InProgress), column(12, "Done", .Done), column(13, "New", .Review)]
+    r.news()
+    assert [c.name.value.clone() for c in r.a.s.draft.columns] == ["To Do", "Done", "New"]
+}
+
+test "a new board is one command, and what was typed is still there when it is refused" {
+    let r = rig_new(data.Settings {})
+    assert r.a.s.wrong() == "The board needs a name." && !r.says().contains("Delete Board") && !r.says().contains("Send agent updates")
+    r.a.s.save()
+    r.types("Board name", "Harbour")
+    r.press("cart")
+    assert r.outs() == ""
+    for _ in 0..2 { r.a.s.save() }
+    let sent = r.outs()
+    assert sent.starts_with("{\"Board\":") && sent.contains("\"Harbour\"") && sent.contains("\"cart\"") && sent.split("\"Create\"").len() == 2
+    r.a.s.answered("The disk is full.")
+    r.settle()
+    assert r.a.s.draft.name.value == "Harbour"
+    r.a.s.save()
+    assert r.outs() == sent
+    r.a.s.answered("")
+    assert r.outs() == "close "
+}
+
+test "the form for a suggested project is filled in, takes its team and project once Linear says them, and starts a captain" {
+    let team = data.Named { id: "t2", more: "DOC", name: "Docks" }
+    let own = data.Named { id: "p7", more: "DOC", name: "Ferries", teams: ["t2"] }
+    let t3 = data.T3Workspace { base_branch: "trunk", project_id: base.TextId { text: "docks" }, project_title: "Docks", workspace_root: "/made-up/docks" }
+    let rex = data.RexWorkspace { repo_path: "/made-up/slips", repo_title: "slips" }
+    // Where agents work: in T3 Code, in Rex, and nowhere yet.
+    for (in_t3, in_rex) in [(true, false), (false, true), (false, false)] {
+        let page = data.BoardsPage { suggested: [own.clone()], starts: [data.BoardStart { project: "p7", rex: if in_rex { .Some(rex.clone()) } else { .None }, t3: if in_t3 { .Some(t3.clone()) } else { .None }, team: "t2" }] }
+        let r = rig_new(data.Settings {})
+        r.a.s.fill("gone", page)
+        assert r.a.s.draft.name.value == "" && r.a.s.fresh is .Some(f) && f.kind is .Chores
+        r.a.s.fill("p7", page)
+        r.settle()
+        assert r.a.s.draft.name.value == "Ferries" && r.a.s.wrong() == "Connect Linear in Settings first."
+        let _ = r.outs()
+        r.a.s.linear(true)
+        assert r.outs().contains(std.json.encode<data.Source>(.LinearTeams)) && r.a.s.wrong() == "Choose a team."
+        r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t1", more: "BOA", name: "Boats" }, team.clone()]))
+        let asks: Vec<data.Source> = [.LinearProjects { team: .Some("t2") }, .LinearStates { team: "t2" }]
+        assert r.outs() == "${std.json.encode(asks[0])} ${std.json.encode(asks[1])} "
+        // It stays when Linear's list ends before it.
+        r.a.s.heard(asks[0], .Ok([data.Named { id: "p1", name: "Buoys" }]))
+        r.a.s.heard(asks[1], .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+        r.settle()
+        assert r.a.s.wrong() == "" && r.says().contains("Ferries") && r.a.s.fresh is .Some(now) && (now.projects ?? []).len() == 2
+        assert r.a.s.crew(id(5)).len() == (if in_t3 || in_rex { 2 } else { 0 })
+        r.a.s.save()
+        let sent = r.outs()
+        assert sent.contains("Ferries") && sent.contains("p7") && sent.contains("t2") && sent.contains("Mooring")
+        assert sent.contains("/made-up/docks") == in_t3 && sent.contains("trunk") == in_t3 && sent.contains("/made-up/slips") == in_rex
+    }
+}
+
+test "the yes to a repository's own commands isn't taken over by a new board, also when the page has it" {
+    let rex = data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: "/made-up/slips", repo_title: "slips" }
+    let page = data.BoardsPage { suggested: [data.Named { id: "p7", name: "Ferries", teams: ["t2"] }], starts: [data.BoardStart { project: "p7", rex: .Some(rex), team: "t2" }] }
+    let r = rig_new(data.Settings {})
+    r.a.s.fill("p7", page)
+    assert !r.a.s.draft.agents.steps && r.a.s.draft.agents.folder() == "/made-up/slips"
+    r.a.s.linear(true)
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t2", more: "DOC", name: "Docks" }]))
+    r.a.s.heard(.LinearStates { team: "t2" }, .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    let _ = r.outs()
+    r.a.s.save()
+    let sent = r.outs()
+    assert sent.contains("/made-up/slips") && !sent.contains("\"approveCloveSteps\":true")
+    // The user's own yes on the form holds.
+    let own = rig_new(data.Settings {})
+    own.a.s.fill("p7", page)
+    own.a.s.draft.agents.steps = true
+    own.a.s.linear(true)
+    own.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t2", more: "DOC", name: "Docks" }]))
+    own.a.s.heard(.LinearStates { team: "t2" }, .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    let _ = own.outs()
+    own.a.s.save()
+    assert own.outs().contains("\"approveCloveSteps\":true")
+}
+
+test "another team than the suggested project's has no project of it, and going back brings it back" {
+    let (f, d) = (Fresh { kind: .Linear, is_connected: true, wanted: .Some(data.Named { id: "p7", name: "Ferries" }), wanted_team: "t2" }, Draft.fresh())
+    d.name.set("Ferries")
+    let (boats, docks) = (data.Named { id: "t1", name: "Boats" }, data.Named { id: "t2", name: "Docks" })
+    f.hear(.LinearTeams, .Ok([boats.clone()]))
+    // Its team isn't there, so the user chooses.
+    assert !f.pick_wanted(mut d) && f.team is .None
+    f.hear(.LinearTeams, .Ok([boats.clone(), docks.clone()]))
+    assert f.pick_wanted(mut d) && !f.pick_wanted(mut d) && f.project is .Some(first) && first.id == "p7"
+    f.pick_team(mut d, boats)
+    f.hear(.LinearProjects { team: .Some("t1") }, .Ok([]))
+    assert f.project is .None && (f.projects ?? []).is_empty()
+    f.pick_team(mut d, docks)
+    f.hear(.LinearProjects { team: .Some("t2") }, .Ok([data.Named { id: "p7", name: "Ferries" }]))
+    assert f.project is .Some(again) && again.id == "p7" && (f.projects ?? []).len() == 1 && d.name.value == "Ferries"
+}
+
+test "a team's board asks Linear once it is connected, and shows what there is to choose" {
+    let r = rig_new(data.Settings {})
+    r.press("Linear")
+    assert r.says().contains("Connect Linear in Settings first.") && r.outs() == ""
+    // The first look at Linear ends late.
+    for _ in 0..2 { r.a.s.linear(true) }
+    r.settle()
+    assert r.outs() == "${std.json.encode<data.Source>(.LinearTeams)} " && r.says().contains("Asking Linear")
+    r.a.s.heard(.LinearTeams, .Err("Linear didn't answer."))
+    r.settle()
+    assert r.says().contains("Linear didn't answer.")
+    r.press("Try Again")
+    assert r.outs() == "${std.json.encode<data.Source>(.LinearTeams)} "
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t1", more: "BOA", name: "Boats" }, data.Named { id: "t2", more: "DOC", name: "Docks" }]))
+    r.settle()
+    r.press("Team")
+    assert r.a.s.has_menu()
+    r.press("Docks")
+    let asks: Vec<data.Source> = [.LinearProjects { team: .Some("t2") }, .LinearStates { team: "t2" }]
+    assert !r.a.s.has_menu() && r.outs() == "${std.json.encode(asks[0])} ${std.json.encode(asks[1])} " && r.a.s.draft.name.value == "Docks"
+    // An answer about another team comes too late.
+    r.a.s.heard(.LinearStates { team: "t1" }, .Ok([data.Named { id: "s9", more: "started", name: "Elsewhere" }]))
+    assert r.a.s.wrong() == "Asking Linear for the team's columns…"
+    r.a.s.heard(asks[0], .Ok([data.Named { id: "p1", name: "Spring" }]))
+    r.a.s.heard(asks[1], .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    r.settle()
+    assert r.a.s.wrong() == "" && r.says().contains("Columns: Mooring")
+    r.press("Project")
+    r.press("Spring")
+    r.a.s.save()
+    let sent = r.outs()
+    assert sent.contains("Mooring") && sent.contains("\"p1\"") && !sent.contains("Doing")
+}
+
+test "a list that failed is asked for again with Try Again or for another team, and says so until it is there" {
+    let r = rig_new(data.Settings {})
+    r.press("Linear")
+    r.a.s.linear(true)
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t1", name: "Boats" }, data.Named { id: "t2", name: "Docks" }]))
+    r.settle()
+    r.press("Team")
+    r.press("Boats")
+    let _ = r.outs()
+    // The projects fail, and then the states come.
+    r.a.s.heard(.LinearProjects { team: .Some("t1") }, .Err("Linear is busy."))
+    r.a.s.heard(.LinearStates { team: "t1" }, .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    r.a.s.linear(true)
+    r.settle()
+    assert r.says().contains("Linear is busy.") && r.outs() == "" && r.a.s.wrong() == ""
+    r.press("Try Again")
+    assert r.outs() == "${std.json.encode<data.Source>(.LinearProjects { team: .Some("t1") })} " && !r.says().contains("Linear is busy.")
+    r.a.s.heard(.LinearProjects { team: .Some("t1") }, .Err("Linear is busy."))
+    r.settle()
+    // Another team begins anew, without Try Again.
+    r.press("Team")
+    r.press("Docks")
+    let asks: Vec<data.Source> = [.LinearProjects { team: .Some("t2") }, .LinearStates { team: "t2" }]
+    assert r.outs() == "${std.json.encode(asks[0])} ${std.json.encode(asks[1])} " && !r.says().contains("Linear is busy.")
+}
+
+test "a day's board is asked for by its day, and says what is wrong with it" {
+    let settings = data.Settings {}
+    settings.due_today.value.include_overdue = true
+    let r = rig_new(settings)
+    r.a.s.linear(true)
+    r.press("Due day")
+    assert r.outs() == "" && r.a.s.wrong() == ""
+    r.types("Day, text field", "soon")
+    assert r.says().contains("Write the day as year-month-day") && r.a.s.wrong() != ""
+    r.types("Day, text field", "2026-12-31")
+    r.press("Include overdue")
+    r.go(.Captain)
+    r.tell(.Typed { heard: .Text { edit: 99, text: "Oldest first.", links: [], from: 13, to: 13, height: 20.0 } })
+    r.a.s.save()
+    let sent = r.outs()
+    assert sent.contains("\"2026-12-31\"") && sent.contains("Oldest first.") && sent.contains("false") && sent.contains("DueToday")
+}
+
+test "what can't be saved says why" {
+    let cases: Vec<(fn(mut Draft) -> (), str)> = [
+        ({ mut d => d.name.set("  ") }, "The board needs a name."), ({ mut d => d.columns[1].name.set(" ") }, "Each column needs a name.")
+        ({ mut d => { d.icon = .Emoji; d.emoji.set("a") } }, "The icon isn't an emoji."), ({ mut d => { d.icon = .Image; d.address.set("http://example.com/a.png") } }, "The image's address has to start with https://.")
+    ]
+    for (change, why) in cases {
+        let r = rig(chores())
+        change(mut r.a.s.draft)
+        r.settle()
+        assert r.says().contains(why)
+        r.press("Save")
+        assert r.outs() == ""
+    }
+}
+
+test "the icon is a symbol, the emoji typed last, or a picture that is read when it is saved" {
+    for (typed, is) in [("🎨", "🎨"), ("🎨🚢", "🚢"), ("a 👩‍🚀", "👩‍🚀"), ("👍🏽", "👍🏽"), ("🇳🇴🇯🇵", "🇯🇵"), ("1️⃣", "1️⃣"), ("❤️", "❤️"), ("🎨a", ""), ("a", ""), ("", "")] { std.test.assert_eq(typed, last_emoji(typed) ?? "", is) }
+    let r = rig(chores())
+    r.press("Emoji")
+    r.types("Emoji, text field", "🚢")
+    assert r.saves() == [.Edit { board: id(1), edits: [.Icon(.Some(data.BoardIcon { emoji: .Some("🚢") }))] }]
+    r.a.s.answered("No.")
+    r.settle()
+    r.press("Image")
+    assert r.saves().len() == 0
+    let other = rig(chores())
+    other.press("Image")
+    other.press("Choose Image")
+    assert other.outs() == "choose "
+    other.a.s.chose("/pictures/ship.png")
+    other.settle()
+    assert other.says().contains("ship.png")
+    assert other.a.s.draft.changes("", data.Settings {}) == [.Edit { board: id(1), edits: [.IconFrom { path: "/pictures/ship.png" }] }]
+    assert other.a.s.picture() == .Some(.Chosen { path: "/pictures/ship.png" })
+    // A saved name stays one, whatever it says, in the settings and in the form.
+    for is_new in [false, true] {
+        let named = if is_new { rig_new(data.Settings {}) } else { rig(chores()) }
+        named.a.s.draft.was.icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "/pictures/ship.png" })) }))
+        assert named.a.s.picture() == .Some(.Saved { name: "/pictures/ship.png" })
+    }
+    // An address takes the file's place.
+    other.types("Image address", "https://example.com/a.png")
+    assert other.saves() == [.Edit { board: id(1), edits: [.IconFrom { path: "https://example.com/a.png" }] }]
+    // Its picture can be there before Save, and is then what is saved.
+    other.a.s.answered("No.")
+    other.settle()
+    other.press("Show Picture")
+    other.press("Fetching")
+    assert other.outs() == "fetch https://example.com/a.png " && other.a.s.picture() is .None
+    other.a.s.fetched("https://example.com/a.png", .Err("There is no picture at that address (status 404)."))
+    other.settle()
+    assert other.says().contains("status 404")
+    other.press("Show Picture")
+    other.a.s.fetched("https://example.com/a.png", .Ok("/copies/icon-1.img"))
+    other.settle()
+    assert !other.says().contains("status 404") && !other.says().contains("icon-1.img") && other.a.s.picture() == .Some(.Chosen { path: "/copies/icon-1.img" })
+    assert other.outs() == "fetch https://example.com/a.png " && other.a.s.draft.changes("", data.Settings {}) == [.Edit { board: id(1), edits: [.IconFrom { path: "/copies/icon-1.img" }] }]
+    // Another address drops it, and an answer for the one before comes too late.
+    other.types("Image address", "2")
+    let now = other.a.s.draft.address.value.clone()
+    assert now != "https://example.com/a.png" && other.a.s.picture() is .None
+    other.a.s.fetched("https://example.com/a.png", .Ok("/copies/icon-1.img"))
+    assert other.a.s.picture() is .None && other.a.s.draft.changes("", data.Settings {}) == [.Edit { board: id(1), edits: [.IconFrom { path: now }] }]
+    // And back to the symbol.
+    let page = chores()
+    page.board.icon = .Some(json.keep(data.BoardIcon { emoji: .Some("🎨") }))
+    let back = rig(move page)
+    back.press("Symbol")
+    assert back.saves() == [.Edit { board: id(1), edits: [.Icon(.None)] }]
+}
+
+test "what an agent or Linear changes meanwhile isn't undone by saving" {
+    let r = rig(chores())
+    r.a.s.draft.columns[1].name.set("At work")
+    r.page.board.name = "Renamed"
+    r.page.board.columns = [column(12, "Finished", .Done), column(11, "Doing", .Todo), column(13, "New", .Review)]
+    r.news()
+    let names = [c.name.value.clone() for c in r.a.s.draft.columns]
+    assert names == ["Finished", "At work", "New"]
+    let kept: Vec<data.ColumnDraft> = [data.ColumnDraft { id: .Some(id(12)), name: "Finished", role: .Done }, data.ColumnDraft { id: .Some(id(11)), name: "At work", role: .Todo }, data.ColumnDraft { id: .Some(id(13)), name: "New", role: .Review }]
+    assert r.saves() == [.SetColumns { board: id(1), columns: kept }]
+    // Of a column that the user changed only that stays: its new name isn't taken back with its color.
+    let part = rig(chores())
+    part.a.s.draft.columns[1].colour = .Some("#112233")
+    part.page.board.columns[1] = column(11, "At work", .Review)
+    part.news()
+    assert part.saves() == [.EditColumn { board: id(1), column: id(11), edit: .Color(.Some("#112233")) }]
+    // An order the user made stays, with the new one at its end. A menu of a column that is gone closes.
+    let other = rig(from_linear())
+    other.a.s.draft.move_column(2, true)
+    other.go(.Columns)
+    other.press("Color of To Do")
+    other.page.board.columns = [column(11, "Doing", .InProgress), column(12, "Done", .Done), column(13, "New", .Review)]
+    other.news()
+    assert [c.name.value.clone() for c in other.a.s.draft.columns] == ["Done", "Doing", "New"] && other.a.s.layers.open.len() == 0
+}
+
+test "a review board says what goes before it is none anymore" {
+    let page = chores()
+    page.board.review = .Some(json.keep(data.ReviewConfig {}))
+    let r = rig(move page)
+    r.go(.Review)
+    assert !r.says().contains("takes away")
+    r.press("Review pull requests")
+    assert r.says().contains(NO_MORE_REVIEW)
+    assert r.saves() == [.Edit { board: id(1), edits: [.Review(false)] }]
+    let other = rig(chores())
+    other.go(.Review)
+    other.press("Review pull requests")
+    other.press("Review pull requests")
+    assert other.saves().len() == 0 && other.outs() == ""
+}
+
+test "the captain is told of agents only when there is one, and deleting is asked by the app" {
+    let r = rig(chores())
+    r.go(.Captain)
+    assert r.says().contains("A T3 thread becomes the captain")
+    r.press("Send agent updates")
+    assert r.a.s.draft.tells_captain
+    r.page.board.captain = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: base.TextId { text: "a-thread" } }))
+    r.news()
+    assert r.says().contains("a-thread")
+    r.press("Send agent updates")
+    assert !r.a.s.draft.tells_captain
+    r.go(.Shared)
+    r.press("Open Settings")
+    r.go(.Worktrees)
+    r.press("Clean Up Worktrees")
+    assert r.outs() == "settings worktrees "
+    r.go(.Delete)
+    r.press("Delete Board")
+    assert r.outs() == "close delete "
+}
+
+test "a column's color says where it comes from" {
+    let t = kit.Theme.new(.Dark)
+    let linear = data.Column { id: id(1), name: "Doing", role: .InProgress, color_hex: .Some("#f2c94c"), color_from_linear: .Some(true) }
+    let old = data.Column { id: id(1), name: "Doing", role: .InProgress, color_hex: .Some("#f2c94c") }
+    let (plain, own) = (data.SettingsAppearance {}, data.SettingsAppearance { sync_linear_status_colors: false })
+    own.role_colors.insert("inProgress", "#112233")
+    let cases: Vec<(Option<str>, data.Column, data.SettingsAppearance, str, str)> = [
+        (.None, linear.clone(), plain.clone(), "Synced from Linear (#F2C94C)", "#F2C94C"), (.Some("#ABCDEF"), linear.clone(), plain.clone(), "Custom (Linear: #F2C94C)", "#ABCDEF")
+        (.None, linear.clone(), own.clone(), "Default In Progress color", "#112233"), (.Some("#ABCDEF"), old.clone(), plain.clone(), "Custom color", "#ABCDEF")
+        (.None, old.clone(), plain.clone(), "Default In Progress color", t.shade(.Purple).hex())
+    ]
+    for (custom, was, look, words, hex) in cases {
+        let choice = screens.theme.colour_choice("Doing", .InProgress, custom, .Some(was.clone()), look, t)
+        assert choice.subtitle == words && (choice.custom ?? choice.own).hex() == hex
+        assert choice.reset == if words.contains("Linear") { "Reset to Linear color" } else { "Reset to default" }
+    }
+}
+
+/// What a screen reader says of each control that Tab goes to, from the board's name on.
+fn Rig.tabs(mut r: Rig, times: u64) -> str needs { std.test.Asserts } {
+    r.press("Board name")
+    let (seen, boxes): (str, u64) = ("", 0)
+    for _ in 0..times {
+        r.input(.Key { key: .Tab })
+        let says = r.w.a11y.speak(r.w.focused())
+        if says == "" { boxes += 1 }
+        seen.push("$says\n")
+    }
+    // Only the native box, which says its own name. The keys went round almost twice.
+    assert boxes <= 2
+    seen
+}
+
+test "every control has a name and is reached with Tab" {
+    let r = rig(chores())
+    let seen = r.tabs(70)
+    for name in ["cart", "Emoji", "Hand cards", "Settle T3", "Review pull requests", "Color of Doing", "Name of Doing", "Role of Doing", "Move Doing up", "Remove Doing", "Add Column", "Open Settings", "Clean Up Worktrees", "Delete Board", "Cancel", "Save"] { assert seen.contains(name) }
+    let page = chores()
+    page.board.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "Kettle" }))
+    let rex = rig(move page)
+    let more = rex.tabs(80)
+    for name in ["Hand cards", "Repository", "Give each agent", "Base branch", "Create worktrees with Clove", "Run the repository's Clove", "Remove clean worktrees", "Move cards", "Move to In Review", "Settle Rex", "Captain command line", "Card agents command line", "Review pull requests", "Remove Doing", "Delete Board", "Save"] { assert more.contains(name) }
+}
+
+/// Another form, a day later, with what this one keeps.
+priv fn Rig.falls(r: Rig) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    let s = Screen.new_board(ui.key("window").child("form"), 10, data.Settings {}, "2026-03-15", t)
+    s.linear(true)
+    if r.a.s.unsent() is .Some(kept) { s.bring_back(std.json.decode<Unsent>(std.json.encode(kept)) ?? kept) }
+    rig_of(move s, t, chores())
+}
+
+test "a form that fell with the app is the same again and makes the same board" {
+    let r = rig_new(data.Settings {})
+    assert r.a.s.unsent() is .None
+    r.a.s.linear(true)
+    r.a.s.draft.name.set("Lighthouse")
+    r.a.s.draft.symbol = SYMBOLS[3].clone()
+    r.a.s.draft.is_review = true
+    r.a.s.draft.remove(1)
+    r.a.s.draft.columns[0].name.set("Paint")
+    r.a.s.draft.columns[1].hidden = true
+    r.a.s.draft.columns[1].colour = .Some("#ff0000")
+    r.tell(.Typed { heard: .Text { edit: 100_000, text: "Oldest first.", links: [], from: 13, to: 13, height: 20.0 } })
+    let next = r.falls()
+    r.a.s.save()
+    next.a.s.save()
+    let made = r.outs()
+    assert made.contains("Lighthouse") && made.contains("Oldest first.") && next.outs() == made
+}
+
+test "a team that was picked is asked about again, and a day that wasn't changed is the new one" {
+    let r = rig_new(data.Settings {})
+    r.press("Linear")
+    r.a.s.linear(true)
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t1", name: "Boats" }]))
+    r.settle()
+    r.press("Team")
+    r.press("Boats")
+    let next = r.falls()
+    assert next.says().contains("Boats") && next.a.s.fresh is .Some(f) && f.wants().is_empty() && f.asked.contains(.LinearStates { team: "t1" })
+    let day = rig_new(data.Settings {})
+    day.a.s.linear(true)
+    day.press("Due day")
+    let later = day.falls()
+    later.a.s.save()
+    let sent = later.outs()
+    assert sent.contains("\"2026-03-15\"") && !sent.contains("2026-03-14") && sent.contains(data.day_name(base.Moment.of_day("2026-03-15") ?? base.Moment { ms: 0 }))
+}
+
+test "a form that was only filled in for a suggested project is kept, and another team and back still brings the project" {
+    let r = rig_new(data.Settings {})
+    r.a.s.linear(true)
+    r.a.s.fill("p7", data.BoardsPage { suggested: [data.Named { id: "p7", name: "Ferries" }], starts: [data.BoardStart { project: "p7", team: "t2" }] })
+    let next = r.falls()
+    let (boats, docks) = (data.Named { id: "t1", name: "Boats" }, data.Named { id: "t2", name: "Docks" })
+    next.a.s.heard(.LinearTeams, .Ok([boats.clone(), docks.clone()]))
+    assert next.a.s.draft.name.value == "Ferries" && next.a.s.fresh is .Some(now) && now.team is .Some(team) && team.id == "t2" && now.project is .Some(first) && first.id == "p7"
+    let last = next.falls()
+    let (.Some(f), d) = (last.a.s.fresh.clone(), last.a.s.draft.clone()) else { assert false; return }
+    f.pick_team(mut d, boats)
+    assert f.project is .None
+    f.pick_team(mut d, docks)
+    assert f.project is .Some(again) && again.id == "p7"
+}

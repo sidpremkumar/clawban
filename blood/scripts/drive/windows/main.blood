@@ -1,0 +1,138 @@
+namespace windows
+
+@derive(Copy, Eq)
+pub enum Win { First, Second }
+
+priv fn name(win: Win) -> str { if win is .First { "First" } else { "Second" } }
+
+pub enum Msg {
+    Count { win: Win }
+    Close { first: bool, second: bool }
+    Ask { open: bool }
+    Turn
+    Boxes { it: BoxesMsg }
+    Canvas { it: CanvasMsg }
+    Page { slot: u32, it: kit.WebEvent }
+    /// What someone did in a box to write in.
+    Typed { slot: u32, heard: kit.composer.Heard }
+    Quit
+}
+
+pub struct Both {
+    theme: kit.Theme
+    open: Vec<Win>
+    first: u64 = 0
+    second: u64 = 0
+    asking: bool = false
+    /// Whether Blood itself draws something that keeps moving.
+    turning: bool = false
+    asks: Vec<shell.Ask<Win, Msg>> = []
+    /// `windows boxes` shows this instead, in one window.
+    shows_boxes: bool = false
+    boxes: Boxes
+    /// And `windows canvas` this.
+    shows_canvas: bool = false
+    canvas: Canvas = Canvas {}
+}
+
+/// A line to click, 60 points high.
+priv fn line(t: kit.Theme, mut v: ui.View<Msg>, key: str, says: str, move msg: Msg) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 60.0 }, gap: 12.0, align: .Center }) { mut v =>
+        v.on_click(move msg)
+        kit.spinner(mut v, "turns", .Text, 16.0)
+        v.text("says", says, v.style(ui.Style { font: t.font(.Title), color: .Some(t.color(.Text)) }))
+        // Where the dialog comes to lie over it.
+        if key == "both" { kit.moving(mut v, "works", .Comet, .Blue, .Fixed { pt: 200.0 }, .Fixed { pt: 40.0 }, 8.0) }
+    }
+}
+
+impl shell.App<Win, Msg> for Both {
+    fn theme(a: Self) -> view kit.Theme { a.theme }
+    fn menus(_a: Self) -> shell.Menu<Msg> { shell.Menu.new<Msg>() }
+    fn windows(a: Self) -> Vec<shell.Spec<Win>> { [shell.Spec { win, title: name(win), w: if a.shows_canvas { 1280.0 } else { 500.0 }, h: if a.shows_canvas { 800.0 } else { 500.0 } } for win in a.open] }
+
+    fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
+        if a.shows_boxes { return a.boxes.draw(a.theme, mut v) }
+        if a.shows_canvas { return a.canvas.draw(a.theme, mut v) }
+        let clicks = if win is .First { a.first } else { a.second }
+        let back = v.style(ui.Style { bg: .Some(a.theme.color(.Canvas)), pad: ui.Insets { top: 40.0, left: 20.0 } })
+        v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("window", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+                line(a.theme, mut v, "count", "${name(win)} has $clicks clicks of ${a.open.len()} windows", .Count { win })
+                line(a.theme, mut v, "first", "Close the first", .Close { first: true, second: false })
+                line(a.theme, mut v, "second", "Close the second", .Close { first: false, second: true })
+                line(a.theme, mut v, "both", "Close both", .Close { first: true, second: true })
+                line(a.theme, mut v, "ask", "Ask something", .Ask { open: true })
+                line(a.theme, mut v, "turn", "Let Blood draw what moves", .Turn)
+                if a.turning { ui.kit.spinner(mut v, "blood", 40.0, a.theme.color(.Red)) }
+            }
+            ui.kit.dialog(mut v, "asks", a.asking, "Really", .Dark, .Ask { open: false }) { mut v =>
+                kit.moving(mut v, "waits", .Shimmer, .Text, .Fill, .Fixed { pt: 40.0 })
+                kit.spinner(mut v, "turns", .Red, 40.0)
+            }
+        }
+    }
+
+    fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match move msg.clone() {
+            .Boxes { it } => a.boxes.update(it, mut cmds)
+            .Canvas { it } => a.canvas.update(it, mut a.asks)
+            .Page { slot, it } => a.canvas.said = page_says(slot, it)
+            .Typed { slot, heard } => a.boxes.typed(slot, move heard, mut cmds)
+            .Count { win } => if win is .First { a.first += 1 } else { a.second += 1 }
+            .Close { first, second } => {
+                a.open = [win for win in a.open if !(if win is .First { first } else { second })]
+                a.asks.push(.Copy { text: "closed" })
+            }
+            .Ask { open } => a.asking = open
+            .Turn => a.turning = !a.turning
+            .Quit => cmds.quit()
+        }
+    }
+
+    fn hear(_a: Self, event: shell.Event<Win>) -> Option<Msg> {
+        match event {
+            .QuitAsked => .Some(.Quit)
+            .Page { slot, it, .. } => .Some(.Page { slot, it: it.clone() })
+            .CloseAsked { win } => .Some(.Close { first: win is .First, second: win is .Second })
+            _ => .None
+        }
+    }
+
+    fn asks(mut a: Self) -> Vec<shell.Ask<Win, Msg>> { if a.shows_boxes { a.boxes.asks() } else { std.mem.replace(mut a.asks, []) } }
+    fn laid_out(mut a: Self, _win: Win, scene: ui.Scene<Msg>, _now_ns: u64) -> bool { a.shows_boxes && a.boxes.laid_out(scene) }
+    fn due(_a: Self) -> Option<u64> { .None }
+    fn pages(a: Self, _win: Win) -> Vec<kit.WebPage> { if a.shows_canvas { a.canvas.pages() } else { [] } }
+    fn page_html(a: Self, _win: Win, slot: u32) -> str { a.canvas.html(slot) }
+    fn prepare(mut _a: Self, _win: Win, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(.Typed { slot, heard: move heard }) }
+}
+
+extern service Live {
+    @c_symbol("windows_live_frame")
+    fn frame() -> std.ffi.CFn<ui.LiveEventCAbi>
+    @c_symbol("windows_live_parts")
+    fn parts() -> std.ffi.CFn<ui.LiveEventCAbi>
+}
+
+@c_fn("windows_live_frame")
+fn live_frame(host: u64, ev: ui.engine.HostEvent, place: u64) -> u64 needs { ui.WindowHost, shell.Native } {
+    shell.live_frame<Both, Win, Msg>(host, ev, place)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Composers, Live } {
+        let a = Both { theme: kit.Theme.new(.Dark), open: [.First, .Second], boxes: Boxes.new(kit.Theme.new(.Dark)) }
+        let what = std.sys.Env.arg(0) ?? ""
+        if what == "parts" {
+            open_parts(if std.sys.Env.arg(1) == .Some("light") { .Light } else { .Dark })
+            return 0
+        }
+        a.shows_boxes = what == "boxes"
+        a.shows_canvas = what == "canvas"
+        if what != "" { a.open = [.First] }
+        let l = shell.Loop.open<Both, Win, Msg>(move a, Live.frame())
+        while l.turn() {}
+        0
+    }
+}

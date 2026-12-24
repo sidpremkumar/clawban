@@ -1,0 +1,231 @@
+/// The missions in the app's window, on pages and answers that the test brings.
+namespace mac
+
+fn Rig.missions(mut r: Rig, n: u64, page: data.MissionsPage) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Missions(number(n)), revision: r.revision, page: .Missions(page.clone()) } })
+}
+/// Board 1 with a mission whose plan waits, one that is being built and asks, and a proposal.
+fn at_missions() -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    r.missions(1, samples.missions())
+    r
+}
+/// The mission that is being built asks something, and its tab is open.
+fn Rig.asked(mut r: Rig) -> data.Mission {
+    let page = samples.missions()
+    page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
+    let asks = page.missions[1].mission.clone()
+    r.missions(1, page)
+    r.hear(.Missions { what: .Tab { mission: .Some(asks.id) } })
+    let _ = r.commands()
+    asks
+}
+/// As the shell passes it on.
+fn Rig.key(mut r: Rig, ch: u32, down: bool) {
+    if down && !shell.is_free(r.w) { return }
+    if shell.App.hear(r.a, shell.Event<Win>.Key { win: .Main, key: .Char { ch }, mods: ui.Mods {}, down }) is .Some(msg) { r.hear(msg) }
+}
+
+test "the missions stand over the captain's chat, and not over another board's or a closed panel" {
+    let r = at_missions()
+    assert r.a.window.reads.contains(.Missions(number(1))) && r.says("Missions")
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    // The last board's page comes late.
+    r.missions(1, samples.missions())
+    assert !r.a.window.has_missions() && !r.says("Missions")
+    r.missions(2, data.MissionsPage {})
+    assert r.a.window.has_missions() && r.a.window.missions.screen.on is .None
+    r.hear(.Captain)
+    // The toolbar counts the plans that wait, as long as there is a captain.
+    assert !r.a.window.has_missions() && r.a.window.reads.contains(.Missions(number(2)))
+    r.shows(board_page(2, false))
+    assert !r.a.window.reads.contains(.Missions(number(2)))
+}
+
+test "over the minion's chat and that of a card's agent stand no missions, and a number key answers nothing there" {
+    let r = crewed()
+    let asks = r.asked()
+    let to: Vec<(screens.captain.In, str)> = [(.Tab { tab: .Minion, focus: .None }, "minion-1"), (.Switch { card: .Some(number(9)) }, "agent")]
+    for (what, whose) in to {
+        assert r.a.window.has_missions() && r.says("Hemp or steel?")
+        r.presses(what.clone())
+        assert r.a.window.chats.thread == .Some(chat_of(whose)) && !r.a.window.has_missions() && !r.says("Missions") && !r.says("Hemp or steel?")
+        r.key('1', true)
+        r.key('1', false)
+        assert r.commands().is_empty()
+        r.presses(.Back)
+        r.presses(.Tab { tab: .Chat, focus: .None })
+    }
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Mission(.Answer { mission, .. }) && mission == asks.id
+}
+
+test "a mission's button is sent once, waits, and says there why it wasn't done" {
+    let r = at_missions()
+    let id = samples.missions().missions[0].mission.id
+    r.hear(.Missions { what: .Tab { mission: .Some(id) } })
+    assert r.a.window.panel.left.mission == .Some(id) && left_of(r, 1).mission == .Some(id)
+    let shown = r.commands()
+    assert shown.len() == 1 && shown[0].1 == .Mission(.ShowLive { board: number(1), mission: .Some(id) })
+    for _ in 0..2 { r.hear(.Missions { what: .Act { mission: id, act: .SendBack } }) }
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Mission(.SendBack { .. })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That plan was replaced." }) })
+    assert r.says("That plan was replaced.") && r.a.toasts.is_empty()
+    r.hear(.Missions { what: .Act { mission: id, act: .SendBack } })
+    assert r.commands().len() == 1
+}
+
+test "a number key answers the question on show once, a held one nothing more, and it answers nothing while the panel is closed" {
+    let r = at_missions()
+    let asks = r.asked()
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Mission(.Answer { mission: asks.id, question: number(70), answer: "Hemp" })
+    r.came(.Ended { n: sent[0].0, how: .Gone(data.Gone { may_have_acted: true }) })
+    assert r.says("may be done already") && r.a.toasts.is_empty()
+    r.key('1', true)
+    assert r.commands().is_empty()
+    // The window went to the back before the key was let go.
+    r.hear(.Front { is: false })
+    r.hear(.Front { is: true })
+    r.hear(.Captain)
+    r.key('1', true)
+    assert r.commands().is_empty()
+}
+
+test "a number key answers nothing under Settings, and the question once they are closed" {
+    let r = at_missions()
+    r.came(.Page { it: data.Held { read: .Settings, revision: 9, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    let asks = r.asked()
+    assert r.says("Hemp or steel?")
+    r.hear(.Do { it: .Settings })
+    // A screen reader finds nothing under them, and the question is still there.
+    assert r.a.window.prefs.is_open() && r.a.window.has_missions() && !r.says("Hemp or steel?")
+    r.key('1', true)
+    r.key('1', false)
+    assert r.commands().is_empty()
+    r.hear(.Prefs { what: .Close })
+    let _ = r.commands()
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Mission(.Answer { mission: asks.id, question: number(70), answer: "Hemp" })
+}
+
+test "a number key answers no question on a card's page, under Settings either" {
+    let r = at_missions()
+    r.came(.Page { it: data.Held { read: .Settings, revision: 9, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    let _ = r.asked()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier", [data.Request { id: "k", kind: .Question, text: "Which paint?", choices: [data.InboxOption { label: "Red" }, data.InboxOption { label: "Blue" }] }]))
+    assert r.says("Which paint?")
+    let _ = r.commands()
+    for is_over in [true, false] {
+        if is_over { r.hear(.Do { it: .Settings }) } else { r.hear(.Prefs { what: .Close }) }
+        r.key('1', true)
+        r.key('1', false)
+        assert r.commands().is_empty() && r.says("Which paint?") == !is_over
+    }
+}
+
+test "a number key answers no question that a card's page or its sheet covers" {
+    let r = at_missions()
+    let asks = r.asked()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    r.key('1', true)
+    r.key('1', false)
+    assert r.says("Card: Paint the pier") && r.commands().is_empty()
+    r.a.window.card.screen.outs.push(.Wish { card: number(21), wish: .LinkIssue })
+    r.hear(.Minute)
+    // The page goes from under the sheet, and the captain's panel with the question is there again. No field has the keyboard.
+    r.hear(.Captain)
+    r.w.input_with(mut r.a, .Focus { id: ui.Id.none() }, shown, heard)
+    r.hear(.Minute)
+    assert r.says("Link Linear Ticket") && r.a.window.has_missions()
+    let _ = r.commands()
+    r.key('1', true)
+    r.key('1', false)
+    std.test.assert_eq("under the sheet", r.commands().len(), 0)
+    r.hear(.Card { what: .Sheet { what: .Close } })
+    assert !r.says("Link Linear Ticket")
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Mission(.Answer { mission: asks.id, question: number(70), answer: "Hemp" })
+}
+
+test "the Bridge leads to a mission, its name goes into the message, and only a web address opens" {
+    let r = rig()
+    r.page(boards(2))
+    r.hear(.Side { what: .Go(.Bridge) })
+    let id = samples.missions().missions[0].mission.id
+    r.hear(.Bridge { what: .Show(.Mission { board: number(2), mission: id }) })
+    r.board(2)
+    r.missions(2, samples.missions())
+    assert r.a.window.has_missions() && r.a.window.missions.screen.on == .Some(id)
+    r.hear(.Missions { what: .Wish(.Mention(id)) })
+    assert r.draft().contains("](clawban://mission/${std.text.ascii_upper_str(id.text())})")
+    let _ = shell.App.asks(mut r.a)
+    for url in ["file:///usr/bin/true", "https://example.com/a"] { r.hear(.Missions { what: .Wish(.Web(url.clone())) }) }
+    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a"]
+    r.hear(.Missions { what: .Wish(.Filter(.Some(id))) })
+    assert left_of(r, 2).filter_mission == .Some(id)
+}
+
+test "a folded mission stays folded on its board alone, also the next time" {
+    let r = at_missions()
+    r.hear(.Missions { what: .Tab { mission: .Some(samples.missions().missions[1].mission.id) } })
+    r.hear(.Missions { what: .Fold })
+    assert left_of(r, 1).mission_collapsed
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    r.missions(2, data.MissionsPage {})
+    assert !r.a.window.missions.screen.folded && !left_of(r, 2).mission_collapsed
+    let next = rig()
+    next.a.restore_left(r.a.window.left)
+    next.page(boards(2))
+    next.board(1)
+    next.missions(1, samples.missions())
+    assert next.a.window.missions.screen.folded && left_of(next, 1).mission_collapsed
+}
+
+test "a mission the user was on the way to doesn't open once they went elsewhere" {
+    let id = samples.missions().missions[0].mission.id
+    let gone = "clawban://board/${number<base.of.Board>(9).text()}"
+    let ways: Vec<Msg> = [
+        .Side { what: .Go(.Board(number(1))) }, .Do { it: .Back }, .Link { url: "clawban://board/${number<base.of.Board>(1).text()}" }, .Link { url: gone }
+        .Clicked { at: Opens { at: .Some(.Board(number(1))) } }, .Bridge { what: .Show(.Board(number(1))) }
+    ]
+    for way in ways {
+        let r = rig()
+        r.page(boards(2))
+        r.board(1)
+        r.hear(.Bridge { what: .Show(.Mission { board: number(2), mission: id }) })
+        r.board(2)
+        // Its missions haven't come yet.
+        r.hear(way.clone())
+        r.hear(.Side { what: .Go(.Board(number(2))) })
+        r.board(2)
+        r.missions(2, samples.missions())
+        assert r.a.window.has_missions() && r.a.window.missions.screen.on is .None
+    }
+}
+
+test "the chat of a mission's mate has the mission's name, and the captain's has its own again after it" {
+    let r = at_missions()
+    let page = samples.missions()
+    page.missions[1].mission.mate = .Some(json.keep(data.Coordinator { started_at: base.Moment { ms: 0 }, thread_id: chat_of("mate") }))
+    let mission = page.missions[1].mission.clone()
+    r.missions(1, page)
+    r.hear(.Missions { what: .Tab { mission: .Some(mission.id) } })
+    let now = r.a.window.chats.screen.now
+    assert r.a.window.chats.thread == .Some(chat_of("mate")) && r.a.window.chats.screen.talks[now].name == "Sort the ropes" && r.a.window.chats.screen.talks[now].who == "The mission's mate"
+    r.hear(.Missions { what: .Tab { mission: .None } })
+    now = r.a.window.chats.screen.now
+    assert r.a.window.chats.thread == .Some(chat_of("captain-1")) && r.a.window.chats.screen.talks[now].name == "Captain"
+}

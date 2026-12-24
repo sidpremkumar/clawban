@@ -1,0 +1,35 @@
+namespace mcp
+
+test "a page is for the user alone, and those older than a day go with the next one" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mcp")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (old, young): (str, str) = (write_page(dir.path(), "<p>old")?, write_page(dir.path(), "<p>young")?)
+        let now: i64 = std.sys.Clock.wall().ns
+        let other: str = "${dir.path()}/pages/other.html"
+        std.sys.write_text(other, "of somebody else")?
+        for (path, age) in [(old.clone(), A_DAY_NS + 60_000_000_000), (other.clone(), A_DAY_NS * 9), (young.clone(), A_DAY_NS - 60_000_000_000)] {
+            let at: std.sys.FileTime = .At { value: std.time.Timestamp { ns: now - age } }
+            std.sys.Fs.set_times(path, at, at)?
+        }
+        // Another file there isn't a page.
+        std.sys.write_text("${dir.path()}/mcp.json", "{}")?
+        let next: str = write_page(dir.path(), "<p>next é")?
+        let left: Vec<bool> = [std.sys.Fs.exists(path)? for path in [old.clone(), young.clone(), next.clone(), "${dir.path()}/mcp.json", other.clone()]]
+        assert left == [false, true, true, true, true] && next != young && next.starts_with("${dir.path()}/pages/") && next.ends_with(".html")
+        assert std.sys.Fs.read_text(next)? == "<p>next é"
+        assert std.sys.Fs.stat(next)?.mode & 511 == 384 && std.sys.Fs.stat("${dir.path()}/pages")?.mode & 511 == 448
+    }
+}
+
+test "a page isn't written where a link leads" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mcp")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all("${dir.path()}/elsewhere")?
+        std.sys.Fs.symlink("${dir.path()}/elsewhere", "${dir.path()}/pages")?
+        let why: str = try { write_page(dir.path(), "x")? } catch { data.Refused { why, .. } => why }
+        assert why.starts_with("The page can't be saved.") && !why.contains(dir.path())
+        assert std.sys.Fs.list("${dir.path()}/elsewhere")?.is_empty()
+    }
+}

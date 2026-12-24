@@ -1,0 +1,116 @@
+/// What was typed on a card's page and no card has yet: it waits while another card is on show, and until the app opens again. A secret is
+/// never among it.
+namespace screens.card
+
+/// Such words between two runs of the app. `answer` is for the request `ask` of the thread `who`, and with `unsure` it may have arrived.
+@derive(std.Json, Eq) pub struct Kept {
+    pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub title: Option<str> = .None, pub notes: Option<str> = .None
+    pub extra: str = "", pub ask: str = "", pub answer: str = "", @std.Json(omit_empty: true) pub who: str = "", pub unsure: bool = false
+    /// And for the questions after the first, where it asks several.
+    @std.Json(omit_empty: true) pub rest: Vec<str> = []
+}
+
+/// The instructions for an agent that hasn't started, and an answer to a plain question that isn't sent, of a card that isn't on show. `why` is there when nobody
+/// knows whether it arrived.
+struct Aside { board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, extra: str, ask: str, who: str, answer: kit.FormDraft, why: str }
+
+priv const CLOSED: str = "Clawban closed before that."
+
+fn Screen.asks_secret(s: Screen) -> bool { s.known is .Some(k) && k.requests.len() > 0 && k.requests[0].kind == .Secret }
+
+/// After each layout: a secret whose field isn't in the window any more is gone, whatever took it away. It is asked for again, and typed again.
+/// One that is scrolled away stays: until it is sent or dropped, its section is drawn out of sight too.
+fn Screen.drop_unseen<Msg>(mut s: Screen, w: ui.Scene<Msg>) {
+    if s.asks_secret() && !kit.is_there(w, s.answer_field()) { s.draft = kit.FormDraft {} }
+    s.list.kept = if s.asks_secret() && s.draft.words.value != "" { .Some(AGENT) } else { .None }
+}
+
+/// The window closed, or there is no engine that could take one.
+pub fn Screen.drop_secrets(mut s: Screen) { if s.asks_secret() { s.draft = kit.FormDraft {} } }
+
+/// For tests: whether that is typed as the answer.
+pub fn Screen.has_answer(s: Screen, words: str) -> bool { s.draft.words.value.contains(words) }
+
+/// What the card on show would lose with its page.
+priv fn Screen.beside(s: Screen) -> Option<Aside> {
+    let k = s.known?
+    let extra = if s.has_extra() { s.extra.text.clone() } else { "" }
+    let answer = if s.kind != .Question || s.ask == "" { kit.FormDraft {} } else { s.draft.clone() }
+    if extra == "" && answer.is_blank() && answer.marks.is_empty() { return .None }
+    .Some(Aside { board: k.card.board_id, card: k.card.id, extra, ask: s.ask.clone(), who: k.thread(), answer, why: if s.trouble is .Some(it) && it.about == .Answers && it.unsure { it.why.clone() } else { "" } })
+}
+
+/// Before another card is on show, or none.
+fn Screen.sets_aside(mut s: Screen) { if s.beside() is .Some(one) { s.aside.push(one) } }
+
+/// The card `k` is on show again. Its agent may have started, or ask something else by now: then nobody waits for those words.
+fn Screen.takes_up(mut s: Screen, k: Known) {
+    let mine: Vec<Aside> = [it.clone() for it in s.aside if it.card == k.card.id]
+    s.aside.retain({ it => it.card != k.card.id })
+    for it in mine {
+        if it.extra != "" && k.card.agent.is_none() { s.extra.set(it.extra) }
+        if it.ask == "" || it.who != k.thread() { continue }
+        // What its agent asks may not be here yet.
+        if k.requests.is_empty() && k.waits() { s.ask = it.ask.clone() }
+        if it.ask != s.ask || s.kind != .Question { continue }
+        s.draft = it.answer.clone()
+        if it.why != "" { s.trouble = .Some(Trouble { about: .Answers, why: it.why.clone(), quoted: "", unsure: true, removes: false }) }
+    }
+}
+
+/// The engine has this answer, so its words go. What was typed since stays.
+fn Screen.arrived(mut s: Screen, one: Asked) {
+    if s.card() == .Some(one.card) && s.ask == one.ask && s.draft.fields() == one.words { s.draft = kit.FormDraft {} }
+    for it in mut s.aside { if it.card == one.card && it.ask == one.ask && it.answer.fields() == one.words { it.answer = kit.FormDraft {} } }
+    s.aside.retain({ it => it.extra != "" || !it.answer.is_blank() || !it.answer.marks.is_empty() })
+}
+
+/// All of it, for the next time the app opens.
+pub fn Screen.unsent(s: Screen) -> Vec<Kept> {
+    let out: Vec<Kept> = []
+    let words: Vec<Asked> = [one.clone() for one in s.asked if one.about == .Words && !one.is_over]
+    for it in s.lost { words.push(it.one.clone()) }
+    for one in words {
+        let at = place_in(mut out, one.board, one.card)
+        if one.title is .Some(text) { out[at].title = .Some(text.clone()) }
+        if one.notes is .Some(text) { out[at].notes = .Some(text.clone()) }
+    }
+    if s.known is .Some(k) {
+        if s.title is .Some(t) && t.is_new() { let at = place_in(mut out, k.card.board_id, k.card.id); out[at].title = .Some(t.field.value.clone()) }
+        if s.notes.text != s.notes_was { let at = place_in(mut out, k.card.board_id, k.card.id); out[at].notes = .Some(s.notes.text.clone()) }
+    }
+    let aside: Vec<Aside> = [it.clone() for it in s.aside]
+    if s.beside() is .Some(it) { aside.push(it) }
+    for it in aside {
+        let at = place_in(mut out, it.board, it.card)
+        out[at].extra = it.extra.clone()
+        if it.answer.is_blank() { continue }
+        out[at].ask = it.ask.clone()
+        out[at].answer = it.answer.words.value.clone()
+        out[at].rest = it.answer.further()
+        out[at].who = it.who.clone()
+        out[at].unsure = it.why != "" || s.asked.any({ one => one.card == it.card && one.ask == it.ask && !one.is_over })
+    }
+    out.retain({ one => one.title.is_some() || one.notes.is_some() || one.extra != "" || one.answer != "" || !one.rest.is_empty() })
+    out
+}
+
+priv fn place_in(mut all: Vec<Kept>, board: base.Id<base.of.Board>, card: base.Id<base.of.Card>) -> u64 {
+    if all.view_of().find_index({ one => one.card == card }) is .Some(at) { return at }
+    all.push(Kept { board, card })
+    all.len() - 1
+}
+
+/// Before the first card. A title and notes come back as words that weren't saved, so that the user decides about them.
+pub fn Screen.bring_back(mut s: Screen, all: Vec<Kept>) {
+    for one in all {
+        if one.title.is_some() || one.notes.is_some() {
+            let asked = Asked { n: 0, board: one.board, card: one.card, revision: 0, about: .Words, title: one.title.clone(), notes: one.notes.clone(), secret: false, removes: false }
+            s.lost.push(Lost { one: asked, trouble: Trouble { about: .Words, why: CLOSED, quoted: "", unsure: false, removes: false } })
+        }
+        if one.extra == "" && one.answer == "" && one.rest.is_empty() { continue }
+        let answer = kit.FormDraft {}
+        answer.takes(one.answer, one.rest)
+        s.aside.push(Aside { board: one.board, card: one.card, extra: one.extra.clone(), ask: one.ask.clone(), who: one.who.clone(), answer, why: if one.unsure { CLOSED } else { "" } })
+    }
+}

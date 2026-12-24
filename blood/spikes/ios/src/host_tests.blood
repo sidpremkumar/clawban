@@ -1,0 +1,105 @@
+namespace iosspike.host
+
+priv const DOWN: u32 = 4
+priv const UP: u32 = 5
+
+/// A phone 400 by 800 with nothing behind it: what Blood draws goes nowhere.
+priv fn phone(native_field: bool) -> iosspike.host.Host needs { ui.WindowHost } {
+    let h = Host.new(native_field)
+    h.set_look(iosspike.Look { top: 60.0, bottom: 34.0 })
+    let _ = send(mut h, ui.engine.EV_RESIZE, 400.0, 800.0, "")
+    h
+}
+
+priv fn send(mut h: iosspike.host.Host, kind: u32, x: f32, y: f32, text: str) -> u32 needs { ui.WindowHost } {
+    let ev = ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 1_000_000_000 }
+    h.turn(0, ev, true, std.bytes.of_str(text))
+}
+
+priv fn tap(mut h: iosspike.host.Host, x: f32, y: f32) -> u32 needs { ui.WindowHost } {
+    let _ = send(mut h, DOWN, x, y, "")
+    send(mut h, UP, x, y, "")
+}
+
+priv fn look_at(h: iosspike.host.Host) -> [f32; 21] {
+    let out: [f32; 21] = [0.0; 21]
+    let n = h.slots(mut out)
+    assert n == SLOT_FLOATS
+    out
+}
+
+test "the field is above the bottom inset, and moves up with the keyboard" {
+    provide { ui.WindowHost } {
+        let h = phone(true)
+        let at = look_at(h)
+        assert at[4] == 1.0
+        assert at[1] + at[3] == 800.0 - 34.0 - 8.0
+        h.set_look(iosspike.Look { top: 60.0, bottom: 336.0 })
+        let _ = send(mut h, ui.engine.EV_TICK, 0.0, 0.0, "")
+        let up = look_at(h)
+        assert up[1] + up[3] == 800.0 - 336.0 - 8.0
+        // The list gave up the room.
+        assert up[17] == at[17] - 302.0
+    }
+}
+
+test "the list scrolls to where it is told, and no further than its end" {
+    provide { ui.WindowHost } {
+        let h = phone(true)
+        let most = look_at(h)[18]
+        assert most > 4000.0
+        let _ = h.scroll_to(0, 1234.5, 2_000_000_000)
+        assert look_at(h)[19] == 1234.5
+        let _ = h.scroll_to(0, most + 500.0, 2_100_000_000)
+        assert look_at(h)[19] == most
+        let _ = h.scroll_to(0, 0.0, 2_200_000_000)
+        assert look_at(h)[19] == 0.0
+    }
+}
+
+test "a tap opens a card with its canvas, and Back returns" {
+    provide { ui.WindowHost } {
+        let h = phone(true)
+        let list = look_at(h)
+        let _ = tap(mut h, 200.0, list[15] + 60.0)
+        assert h.state.open == 1
+        let open = look_at(h)
+        assert open[4] == 0.0 && open[9] == 1.0 && open[20] == 1.0
+        let _ = tap(mut h, 40.0, 80.0)
+        assert h.state.open == 0
+    }
+}
+
+test "Blood's own field takes the whole text each time, and Add lets the keyboard go" {
+    provide { ui.WindowHost } {
+        let h = phone(false)
+        let .Some(field) = h.surface.window.rect_of(iosspike.field_id()) else { assert false; return }
+        let wants = tap(mut h, field.x + 20.0, field.y + 20.0)
+        assert (wants & 2) == 2 && wants >> 8 == FIELD_BYTES
+        let _ = send(mut h, ui.engine.EV_COMMIT, 0.0, 0.0, "Buy")
+        let _ = send(mut h, ui.engine.EV_COMMIT, 0.0, 0.0, "Buy twine")
+        assert h.state.draft == "Buy twine"
+        let after = tap(mut h, 400.0 - 16.0 - 30.0, field.y + 20.0)
+        assert h.state.cards[0].title == "Buy twine"
+        assert (after & 2) == 0
+    }
+}
+
+test "every card and button has a name for VoiceOver" {
+    provide { ui.WindowHost } {
+        let h = phone(true)
+        let names: Vec<str> = []
+        let buttons: u64 = 0
+        for node in h.surface.shell.a11y_nodes {
+            if node.role == ui.engine.Role.Button.raw() { buttons = buttons + 1 }
+            let text = h.surface.window.a11y.curr.bytes.view_of()
+            let from = node.label_at.to_u64()
+            names.push(std.text.from_utf8_lossy(text[from..from + node.label_len.to_u64()]))
+        }
+        assert names.contains("Garden board")
+        assert names.contains("Add")
+        assert names.contains("Water the tomato seedlings, Made-up card 1 of 120")
+        assert buttons > 6
+        for name in names { assert !name.is_empty() }
+    }
+}

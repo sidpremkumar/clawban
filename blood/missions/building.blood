@@ -1,0 +1,157 @@
+/// What a mission says to its coordinator while it is built, in the Rust app's words.
+namespace missions
+
+const PROOF_LAST: str = "in the PR's `## Proof` section (Clawban records it; if it isn't there, record it with `clawban_stage_proof`). Never merge."
+
+/// ` (card …)`, once the stage has one.
+fn card_of(stage: data.Stage) -> str { if stage.card_id is .Some(id) { " (card ${id.text()})" } else { "" } }
+
+/// `S2 "Export" (card …); S3 …`.
+priv fn with_cards(m: data.Mission, stages: Vec<u64>) -> str {
+    std.text.join(stages.map { k => "${tag(k)} \"${base.noted(m.stages[k].value.title)}\"${card_of(m.stages[k].value)}" }, "; ")
+}
+
+/// The plan is approved and its cards exist.
+fn approved(m: data.Mission, most: u64) -> str {
+    let numbers: Vec<u64> = wave_numbers(m.stages)
+    let lines: Vec<str> = []
+    for i in 0..m.stages.len() {
+        let stage: view data.Stage = m.stages[i].value
+        let wave: str = if says_more(m.stages) { "[W${numbers[i]}] " } else { "" }
+        let deps: Vec<str> = named_tags(m.stages, i)
+        let after: str = if deps.is_empty() { "" } else { ", deps: ${std.text.join(deps, ", ")}" }
+        lines.push("$wave${tag(i)} \"${base.noted(stage.title)}\" (card ${if stage.card_id is .Some(id) { id.text() } else { "" }}$after)")
+    }
+    let parallel: bool = runs_side_by_side(m.stages)
+    let pauses: bool = m.autonomy == .PauseEachStage
+    let now: Batch = batch(m, waves(m.stages)[0], [], most)
+    let s: str = "[Clawban] The user approved the plan for mission \"${base.noted(m.title)}\". Its cards now exist: ${std.text.join(lines, "; ")}. Build phase: one PR per card"
+    s.push(if parallel { ", grouped into Waves (up to $most non-overlapping stages in parallel in isolated worktrees). " } else { ", in order. " })
+    s.push("Each card's agent must show the change working in the running app before it opens its PR; green tests alone don't count. The agent puts what was shown in its PR description under `## Proof` and Clawban records it for the stage; when a PR has none, record it with `clawban_stage_proof`. Clawban tells you when each stage's PR is up. ")
+    s.push(if pauses { "Autonomy is pause after each stage: " } else { "Autonomy is run to the end: " })
+    if now.start.len() <= 1 {
+        s.push("start ${if now.start.is_empty() { "S1" } else { tags(now.start) }}'s agent with `clawban_start_agent`, and ")
+        s.push(if !pauses { "wait for Clawban's merge message before starting each dependent stage." }
+            else if parallel { "when its PR is up, stop and tell the user before starting the next Wave (one Continue authorizes the whole next Wave)." }
+            else { "when its PR is up, stop and tell the user before starting the next." })
+    } else {
+        let queued: str = if now.queued.is_empty() { "" } else { " (${tags(now.queued)} refill as slots open)." }
+        s.push("start Wave 1's ready non-overlapping stages (${tags(now.start)}) with `clawban_start_agent` in isolated worktrees$queued ")
+        s.push(if pauses { "When Wave 1's PRs are up, stop and wait for one Continue to authorize Wave 2." } else { "Wait for Clawban's merge message before starting dependent stages." })
+    }
+    s.push(" Never merge; merging is the user's call. If the build shows the plan is wrong (not a style or error-path issue), stop that card and ask the user the new decision with `clawban_mission_ask`.")
+    s
+}
+
+/// What to do about a stage's proof: it went stale, it's there, or it has to be recorded.
+priv fn proof_line(stage: data.Stage, me: str, head: Option<str>) -> str {
+    if shown_proof(stage).is_none() {
+        return "No proof is recorded for $me yet: record it now with `clawban_stage_proof` (stage $me: the steps run in the running app, what was seen, and a screenshot path; ask its agent if you don't have them). The user sees it missing on the Build card. "
+    }
+    if moved_on(stage.proof_head_sha, head) is .Some(diff) {
+        return "Proof stale for $me ($diff; commits were pushed after proof was recorded). Re-verify in the running app and update `## Proof` on the PR or call `clawban_stage_proof`. "
+    }
+    if is_from_pull(stage) { "Its proof was taken from the PR description. " } else { "Its proof is recorded. " }
+}
+
+/// A stage's pull request is up, or merged already: see to its proof, then stop, wait or go on.
+fn checkpoint(m: data.Mission, i: u64, stands: Vec<data.Stand>, next: Option<Next>, pull: Option<data.PullRequest>, head: Option<str>) -> str {
+    let is_merged: bool = stands[i] == .Merged
+    let about: str = if pull is .Some(p) { "has PR #${p.number} ${if is_merged { "merged" } else { "up" }} (${p.url})" } else if is_merged { "is merged" } else { "has its PR up" }
+    let stage: view data.Stage = m.stages[i].value
+    "[Clawban] Mission \"${base.noted(m.title)}\": ${tag(i)} \"${base.noted(stage.title)}\" $about. ${proof_line(stage, tag(i), head)}${what_next(m, i, stands, next)} Never merge; merging is the user's call."
+}
+
+priv fn what_next(m: data.Mission, i: u64, stands: Vec<data.Stand>, next: Option<Next>) -> str {
+    let me: str = tag(i)
+    let numbers: Vec<u64> = wave_numbers(m.stages)
+    let wave: u64 = numbers[i]
+    let on_it: Vec<u64> = []
+    let unfinished: Vec<u64> = []
+    for k in 0..m.stages.len() {
+        if direct(m.stages, k).contains(i) { on_it.push(k) }
+        if k != i && numbers[k] == wave && !has_delivered(stands[k]) { unfinished.push(k) }
+    }
+    let for_them: str = if stands[i] == .Merged { "" } else { " to review and merge" }
+    if next is .Some(asked) {
+        let short: str = if asked.size > 1 { "W${asked.number}" } else { tag(asked.stages[0]) }
+        let name: str = if asked.size > 1 { "Wave ${asked.number}" } else { short }
+        return "Autonomy is pause after each stage: STOP here and tell the user $me is ready for them$for_them. Clawban asks them in the chat with a \"Continue to $name\" card and a notification, so point them at that card; never just tell them to go press Continue. If they tell you in the chat to go on, call `clawban_update_mission` {continue: \"$short\"} for them (one Continue authorizes ${asked.label()}). Don't start ${asked.label()} until it's pressed (you'll get a [Clawban] message)."
+    }
+    if !unfinished.is_empty() {
+        return "Tell the user $me's PR is ready for them to merge. Wave $wave still has ${tags(unfinished)} in progress; don't start dependent stages until their prerequisites merge."
+    }
+    if on_it.is_empty() && numbers.all({ n => n <= wave }) {
+        return "That is the last stage: tell the user it is ready for them to merge. The closing checks start once every stage is merged."
+    }
+    let pauses: bool = m.autonomy == .PauseEachStage
+    let after: str = if !on_it.is_empty() { tags(on_it) } else if i + 1 < m.stages.len() { tag(i + 1) } else if pauses { "the next wave" } else { "dependent stages" }
+    if pauses {
+        return "Autonomy is pause after each stage: STOP here and tell the user $me is ready for them$for_them. Don't start $after until the user presses Continue."
+    }
+    let verb: str = if on_it.len() > 1 { "build" } else { "builds" }
+    let them: str = if on_it.len() > 1 { "them" } else { "it" }
+    "Autonomy is run to the end: tell the user $me's PR is ready for them to merge. $after $verb on $me, so don't start $them yet; Clawban tells you when $me is merged."
+}
+
+/// A stage merged, so these may start now.
+fn merged(m: data.Mission, i: u64, now: Batch, most: u64) -> str {
+    let stage: view data.Stage = m.stages[i].value
+    let s: str = "[Clawban] Mission \"${base.noted(m.title)}\": ${tag(i)} \"${base.noted(stage.title)}\" is merged. "
+    if shown_proof(stage).is_none() { s.push(proof_line(stage, tag(i), .None)) }
+    if now.start.len() == 1 {
+        let next: view data.Stage = m.stages[now.start[0]].value
+        s.push("Start ${tag(now.start[0])} \"${base.noted(next.title)}\"'s agent now with `clawban_start_agent`${card_of(next)}. ")
+    } else if now.start.len() > 1 {
+        s.push("Start these ${now.start.len()} non-overlapping stages in parallel now with `clawban_start_agent` (isolated worktrees): ${with_cards(m, now.start)}. ")
+    }
+    if !now.queued.is_empty() {
+        s.push("Remaining authorized stage${plural(now.queued.len())} (${tags(now.queued)}) wait for a parallel slot (cap $most) and will refill automatically as siblings merge — no extra Continue needed. ")
+    }
+    s.push("It must show the change working in the running app before its PR and put that in the PR's `## Proof` section, which Clawban records; if it doesn't, record it with `clawban_stage_proof`. Clawban tells you when its PR is up. Never merge.")
+    s
+}
+
+/// The user pressed Continue: start what is ready, and wait for merges for the rest.
+fn continued(m: data.Mission, next: Next, stands: Vec<data.Stand>, active: Vec<u64>, most: u64) -> str {
+    if next.stages.len() == 1 && next.before.len() == 1 && next.size == 1 { return continued_one(m, next.stages[0], next.before[0], stands[next.before[0]] == .Merged) }
+    let n: u64 = next.number
+    let is_ready: Vec<u64> = next.stages.filter { i => prerequisites(m.stages, i).all({ p => stands[p] == .Merged }) }
+    let waiting: Vec<u64> = next.stages.filter { i => !is_ready.contains(i) }
+    let now: Batch = batch(m, is_ready, active, most)
+    let s: str = "[Clawban] The user pressed Continue on mission \"${base.noted(m.title)}\" for Wave $n (${tags(next.stages)}). This authorizes the entire Wave $n (no separate Continue needed for siblings). "
+    if now.start.len() == 1 {
+        s.push("Start ${with_cards(m, now.start)}'s agent now with `clawban_start_agent`. ")
+    } else if now.start.len() > 1 {
+        s.push("Start up to ${now.start.len()} ready non-overlapping stages in parallel now with `clawban_start_agent` (isolated worktrees): ${with_cards(m, now.start)}. ")
+    }
+    if !now.queued.is_empty() {
+        s.push("Queued authorized Wave $n stage${plural(now.queued.len())} (${tags(now.queued)}) wait for a parallel slot (cap $most) and will refill as siblings merge. ")
+    }
+    if !waiting.is_empty() {
+        let before: Vec<u64> = next.before.filter { p => stands[p] != .Merged && waiting.any({ i => direct(m.stages, i).contains(p) }) }
+        s.push("${tags(waiting)} wait${if waiting.len() == 1 { "s" } else { "" }} on ${tags(before)} to merge first (merging is the user's call); Clawban tells you as ${if before.len() == 1 { "it merges" } else { "they merge" }}. ")
+    }
+    s.push("Show the change working in the running app before each PR, $PROOF_LAST")
+    s
+}
+
+/// The same for a wave of one stage that builds on one other.
+priv fn continued_one(m: data.Mission, i: u64, before: u64, is_merged: bool) -> str {
+    let me: str = tag(i)
+    let prev: str = tag(before)
+    let start: str = "`clawban_start_agent`${card_of(m.stages[i].value)}"
+    let how: str = if is_merged { "$prev is merged: start $me's agent now with $start." }
+        else { "$me builds on $prev, and $prev's PR hasn't merged yet. Start $me's agent with $start only after $prev has merged. Until then tell the user $me is waiting on that merge (merging is their call). Clawban tells you once $prev merges." }
+    "[Clawban] The user pressed Continue on mission \"${base.noted(m.title)}\" for $me \"${base.noted(m.stages[i].value.title)}\". $how Show the change working in the running app before its PR, $PROOF_LAST"
+}
+
+/// Every stage merged, and the closing checks are asked for.
+fn all_merged(m: data.Mission, has_minion: bool) -> str {
+    "[Clawban] Every stage of mission \"${base.noted(m.title)}\" is merged; it moves to Checks. Clawban has asked the ${if has_minion { "minion" } else { "captain (you)" }} to run the closing checks: performance sweep and bug sweep (they are checks, not PRs; don't open cards or PRs for them yourself). Tell the user the build is merged and the checks are running."
+}
+
+/// The notification when a paused build waits: what is ready, and what a Continue starts.
+fn continue_note(m: data.Mission, i: u64, next: Next, is_merged: bool) -> str {
+    "${tag(i)} \"${one_line(m.stages[i].value.title, 80)}\" is ${if is_merged { "merged" } else { "ready to review and merge" }}. Continue to ${next.label()} when you're ready."
+}

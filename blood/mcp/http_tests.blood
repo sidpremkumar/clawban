@@ -1,0 +1,61 @@
+namespace mcp
+
+fn head_of(text: str) -> Option<Head> fails { Malformed } { Head.read(std.bytes.of_str(text), 0)? }
+priv fn wrong_with(text: str) -> str {
+    let _ = head_of(text) catch { e => return "${e.status.words()[..3]} ${e.why}" }
+    "nothing"
+}
+
+test "a request whose length could be read in two ways is refused at once" {
+    let post: str = "POST /call HTTP/1.1\r\nHost: 127.0.0.1:1\r\n"
+    let cases: Vec<(str, str)> = [
+        ("Content-Length: -1", "400 Invalid Content-Length header."), ("Content-Length: +1", "400 Invalid Content-Length header.")
+        ("Content-Length:", "400 Invalid Content-Length header."), ("Content-Length: 2, 2", "400 Invalid Content-Length header.")
+        ("Content-Length: 2\r\ncontent-length: 2", "400 Duplicate content-length header."), ("Transfer-Encoding: chunked", "400 Transfer-Encoding is not supported.")
+        ("Host: other", "400 Duplicate host header."), ("Authorization: Bearer a\r\nauthorization: Bearer b", "400 Duplicate authorization header.")
+        ("no colon", "400 Malformed HTTP header line."), ("Content-Length: 8388609", "413 Request body exceeds 8388608 byte limit.")
+        ("Content-Length: 99999999999999999999999", "413 Request body exceeds 8388608 byte limit."), ("Content-Length: 8388608", "nothing")
+    ]
+    for (lines, why) in cases { std.test.assert_eq(lines, wrong_with("$post$lines\r\n\r\n"), why) }
+    for text in ["GET\r\n\r\n", "\r\n\r\n"] { std.test.assert_eq(text, wrong_with(text), "400 Malformed HTTP request line.") }
+}
+
+test "a head over the limit is refused whether or not it ends" {
+    let long: str = "GET / HTTP/1.1\r\nX: ${"a".repeat(MOST_HEAD)}"
+    for text in [long.clone(), "$long\r\n\r\n"] { std.test.assert_eq("long", wrong_with(text), "400 Request headers exceed limit.") }
+    let most: str = "GET / HTTP/1.1\r\nX: ${"a".repeat(MOST_HEAD - 19)}\r\n\r\n"
+    assert most.len() == MOST_HEAD + 4
+    assert head_of(most)?.is_some()
+    // Its last byte may come alone.
+    assert head_of(most[..MOST_HEAD + 3])?.is_none()
+}
+
+test "a request is read once its head is there, however it is cut" {
+    let text: str = "post /call?x=1 HTTP/1.1\r\nHOST: LocalHost:80\r\nAuthorization: Bearer abc\r\nContent-Length: 2\r\n\r\n{}"
+    let whole: Head = head_of(text)? ?? fail Malformed { status: .Bad, why: "no head" }
+    for cut in 0..text.len() + 1 {
+        let is_there: bool = cut >= whole.length
+        assert head_of(text[..cut])?.is_some() == is_there
+        // What was looked at before the last piece isn't looked at again, and nothing is missed by that.
+        assert Head.read(std.bytes.of_str(text), if is_there { whole.length - 1 } else { cut })? == .Some(whole.clone())
+    }
+    assert whole.method == "POST" && whole.path == "/call" && whole.body_length == 2 && whole.bearer() == "abc" && text[whole.length..] == "{}"
+    assert whole.is_for(80) && !whole.is_for(81) && !whole.has_origin
+    assert Head { authorization: "Basic abc", ..whole.clone() }.bearer() == ""
+}
+
+test "only a loopback name with the port is this server, and any origin is a web page" {
+    let cases: Vec<(str, bool)> = [
+        ("Host: 127.0.0.1:80", true), ("Host: localhost:80", true), ("Host: evil.example:80", false), ("Host: 127.0.0.1", false), ("Host: 127.0.0.1:81", false)
+        ("Host: 127.0.0.1:80.evil.example", false), ("Host: 127.0.0.1:80\nOrigin: x", false), ("Host:", false), ("X: y", false)
+    ]
+    for (line, is_ours) in cases { std.test.assert_eq(line, (head_of("GET / HTTP/1.1\r\n$line\r\n\r\n")? ?? continue).is_for(80), is_ours) }
+    for lines in ["Origin: https://evil.example\r\nOrigin:", "Origin:"] { assert head_of("GET / HTTP/1.1\r\n$lines\r\n\r\n")? is .Some(head) && head.has_origin }
+}
+
+test "an answer says how long it is" {
+    let text: str = error(.Forbidden, "no \"entry\" é")
+    let body: str = "{\"error\":\"no \\\"entry\\\" é\"}"
+    assert text.starts_with("HTTP/1.1 403 Forbidden\r\n") && text.contains("Content-Length: ${body.len()}\r\n") && text.ends_with("\r\n\r\n$body")
+    assert error(.Unavailable, "").starts_with("HTTP/1.1 503 Service Unavailable\r\n") && answer(.Fine, "{}").starts_with("HTTP/1.1 200 OK\r\n")
+}

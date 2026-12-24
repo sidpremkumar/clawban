@@ -1,0 +1,60 @@
+namespace data
+
+/// A folder with at most one engine, by its build. `broken` ones start and are gone again.
+struct Folder { engine: Option<str>, app: str, broken: bool, did: Vec<str> }
+
+layer OneFolder(state: Shared<std.sync.Mutex<Folder>>): EngineHost {
+    fn hello(mine: str) -> Option<str> { Shared.with_mutex(state) { mut f => f.engine.clone() } }
+    fn start() fails { Refused } {
+        Shared.with_mutex(state) { mut f =>
+            f.did.push("start")
+            if f.engine.is_none() && !f.broken { f.engine = .Some(f.app.clone()) }
+        }
+    }
+    fn end() fails { Refused } {
+        Shared.with_mutex(state) { mut f =>
+            f.did.push("end")
+            f.engine = .None
+        }
+    }
+}
+
+priv fn did(state: Shared<std.sync.Mutex<Folder>>) -> Vec<str> { Shared.with_mutex(state) { mut f => f.did.clone() } }
+
+test "the app starts an engine, joins its own build and replaces another" {
+    let cases: Vec<(Option<str>, Vec<str>)> = [
+        (.None, ["start"]),
+        // Another copy of the app started it.
+        (.Some("2"), []),
+        // After an update, also one that went back.
+        (.Some("1"), ["end", "start"]),
+        (.Some("3"), ["end", "start"]),
+    ]
+    for (there, wanted) in cases {
+        let folder: Shared<std.sync.Mutex<Folder>> = Shared.new_mutex<Folder>(Folder { engine: there.clone(), app: "2", broken: false, did: [] })
+        defer Shared.release_mutex<Folder>(move folder)
+        provide { OneFolder(folder) } {
+            connect("2")?
+            assert did(folder) == wanted && EngineHost.hello("2") == .Some("2")
+            // Asking again starts no second one.
+            connect("2")?
+            assert did(folder) == wanted
+        }
+    }
+}
+
+test "an engine that never comes up is said, not tried for ever" {
+    let folder: Shared<std.sync.Mutex<Folder>> = Shared.new_mutex<Folder>(Folder { engine: .None, app: "2", broken: true, did: [] })
+    defer Shared.release_mutex<Folder>(move folder)
+    provide { OneFolder(folder) } {
+        assert (try connect("2")).is_err()
+        assert did(folder).len() == 3
+    }
+}
+
+test "an engine ends with its app, and soon after one that doesn't come back" {
+    let cases: Vec<(bool, i64, bool)> = [(false, 0, false), (true, 0, true), (false, 1_000, false), (false, ALONE_MS - 1, false), (false, ALONE_MS, true)]
+    for (quit, silent_ms, ends) in cases {
+        assert is_left_behind(quit, 5_000, 5_000 + silent_ms) == ends
+    }
+}

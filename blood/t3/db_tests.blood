@@ -1,0 +1,225 @@
+namespace t3
+
+const TITLES: str = "SELECT title FROM projection_projects"
+
+test "a database that isn't there or isn't one says so" {
+    provide { std.sys.Host, Sqlite } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let gone = Db.at("/nonexistent/statev2.sqlite")
+        let why = outside.Failed { fault: .NotReady, why: "T3 Code has no database at /nonexistent/statev2.sqlite" }
+        assert failure(try gone.check()) == why && failure(try look(mut gone, ["x"])) == why
+        std.sys.write_text(home.join("s.db")?, "not a database, but long enough to be looked at")?
+        let other = Db.at(home.join("s.db")?)
+        assert failure(try look(mut other, ["x"])) == unreadable("file is not a database")
+        other.close()
+    }
+}
+
+test "it stays open, and opens again when T3 has put another file there" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        for name in ["one", "two"] {
+            write_once(home.join(name)?, sample(false)?)?
+            write_once(home.join(name)?, "INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES ('t', '{\"title\":\"$name\"}')")?
+        }
+        let db = Db.at(home.join("one")?)
+        assert db.opens == 0
+        assert title(mut db, "t")? == .Some("one") && title(mut db, "t")? == .Some("one") && db.opens == 1
+        std.sys.Fs.rename(home.join("two")?, home.join("one")?)?
+        assert title(mut db, "t")? == .Some("two") && db.opens == 2
+        db.close()
+        assert title(mut db, "t")? == .Some("two") && db.opens == 3
+        db.close()
+    }
+}
+
+test "it can't write, not even when asked to" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        write_once(home.join("s.db")?, sample(true)?)?
+        let before = std.sys.Fs.read(home.join("s.db")?)?
+        let db = Db.at(home.join("s.db")?)
+        for _ in 0..2 {
+            for sql in ["INSERT INTO projection_projects (project_id) VALUES ('x')", "UPDATE projection_projects SET title = 'x'", "DELETE FROM projection_projects", "CREATE TABLE mine (id TEXT)"] {
+                assert failure(try db.rows(sql, [])) == unreadable("attempt to write a readonly database")
+            }
+            // Nor does it help to turn the pragma off.
+            let _ = db.rows("PRAGMA query_only = 0", [])?
+        }
+        db.close()
+        assert std.sys.Fs.read(home.join("s.db")?)? == before
+    }
+}
+
+test "T3 writes while it is read, and neither waits for the other" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), sample(true)?)?
+        let t3 = writer(path)?
+        // As T3 Code has it. It waits for nobody here: with a lock in its way a write would fail at once.
+        write(t3, "PRAGMA journal_mode = wal; PRAGMA busy_timeout = 0; BEGIN IMMEDIATE; UPDATE projection_projects SET title = 'new'")?
+        let db = Db.at(path)
+        assert db.rows(TITLES, [])?.len() == 3 && db.rows(TITLES, [])?[0].text(0) == .Some("Trailhead")
+        // A read that is under way, with rows still to come.
+        let query = Sqlite.prepare(db.handle, TITLES, 0)
+        assert Sqlite.step(query) == 1
+        write(t3, "COMMIT; UPDATE projection_projects SET title = 'newer'")?
+        assert Sqlite.step(query) == 1
+        Sqlite.finish(query)
+        assert db.rows(TITLES, [])?[0].text(0) == .Some("newer")
+        write(t3, "PRAGMA wal_checkpoint(TRUNCATE); UPDATE projection_projects SET title = 'newest'")?
+        assert db.rows(TITLES, [])?[0].text(0) == .Some("newest") && db.opens == 1
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
+test "a database T3 has closed is read as well, and nothing is put beside it" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let folder = home.join("50% of #1?")?
+        std.sys.Fs.make_dir_all(folder)?
+        let path = "$folder/s.db"
+        write_once(path, sample(true)?)?
+        write_once(path, "PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'new'")?
+        // T3's SQLite takes them away. The one of macOS, which writes here, leaves them.
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        let db = Db.at(path)
+        for _ in 0..2 { assert db.rows(TITLES, [])?[0].text(0) == .Some("new") }
+        db.check()?
+        assert std.sys.Fs.list(folder)?.len() == 1
+        // Once T3 is back, it is open as usual.
+        let t3 = writer(path)?
+        write(t3, "UPDATE projection_projects SET title = 'newer'")?
+        assert db.rows(TITLES, [])?[0].text(0) == .Some("newer")
+        let opens = db.opens
+        assert db.rows(TITLES, [])?.len() == 3 && db.opens == opens
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
+/// The rest of what makes a stamp differ is in the test of what a look costs.
+test "a stamp stays while nothing is written, whether T3 runs or not" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), "${sample(true)?}PRAGMA journal_mode = wal; UPDATE projection_projects SET title = 'new'")?
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        let db = Db.at(path)
+        let closed = db.stamp()?
+        assert db.stamp()? == closed
+        // T3 starts, writes and quits again before the next question.
+        write_once(path, "UPDATE projection_projects SET title = 'newer'")?
+        for log in ["wal", "shm"] { std.sys.Fs.remove("$path-$log")? }
+        let later = db.stamp()?
+        assert later != closed && db.stamp()? == later
+        let t3 = writer(path)?
+        write(t3, "UPDATE projection_projects SET title = 'newest'")?
+        let open = db.stamp()?
+        assert open != later && db.stamp()? == open
+        // Another opening, as after a new start of Clawban, never gives the same.
+        let other = Db.at(path)
+        assert other.stamp()? != open
+        other.close()
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
+/// It would count for ever.
+const ENDLESS: str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"
+
+test "a call comes back in time from a database T3 won't let go of, and from a query that doesn't end" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), sample(true)?)?
+        let db = Db.at(path)
+        let late = outside.Failed { fault: .TimedOut, why: "T3 Code's database took too long to answer." }
+        db.until = Sqlite.until(200)
+        assert failure(try db.rows(ENDLESS, [])) == late && failure(try db.rows(ENDLESS, [])) == late
+        // The next call has its own time, on the same connection.
+        assert look(mut db, ["thread-maps"])?.len() == 1 && db.opens == 1
+        let t3 = writer(path)?
+        write(t3, "BEGIN EXCLUSIVE")?
+        let locked = outside.Failed { fault: .TimedOut, why: "T3 Code kept its database locked." }
+        assert failure(try look(mut db, ["thread-sharing"])) == locked
+        assert failure(try db.threads(.None)) == locked && failure(try db.check()) == locked
+        assert failure(try db.news("")) == locked
+        db.close()
+        assert failure(try db.threads(.None)) == locked
+        write(t3, "COMMIT")?
+        assert db.threads(.None)?.len() == 9
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
+test "every query fits a database with just the tables and columns the check asks for" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        for line in LAYOUT.lines() {
+            let parts = line.split(": ")
+            write_once(home.join("s.db")?, "CREATE TABLE ${parts[0]} (${parts[1].replace(" ", ", ")})")?
+        }
+        let db = Db.at(home.join("s.db")?)
+        db.check()?
+        for sql in [THREADS, LISTED, RUNS, PENDING, REQUESTS, LAST_SAID, FAILURES, PROVIDERS, QUEUED, ACTIVE, SESSIONS, PROVIDER, PROJECT_MODEL, LAST_MODELS] { assert db.rows(sql, ["[]"])?.is_empty() }
+        assert db.rows(SUBAGENTS, ["[]", ""])?.is_empty() && db.rows(ITEM, ["t", "i"])?.is_empty() && db.rows(PROJECTS, [])?.is_empty()
+        db.close()
+    }
+}
+
+test "a table or a column that is gone is named" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let path = made(home.path(), sample(true)?)?
+        let t3 = writer(path)?
+        let db = Db.at(path)
+        for line in LAYOUT.lines() {
+            let parts = line.split(": ")
+            let table = parts[0].clone()
+            for column in parts[1].split(" ") {
+                write(t3, "ALTER TABLE $table RENAME COLUMN $column TO other")?
+                assert failure(try db.check()) == missing("the column $column of $table")
+                write(t3, "ALTER TABLE $table RENAME COLUMN other TO $column")?
+            }
+            write(t3, "ALTER TABLE $table RENAME TO other")?
+            assert failure(try db.check()) == missing("the table $table")
+            write(t3, "ALTER TABLE other RENAME TO $table")?
+        }
+        db.check()?
+        // A query that doesn't fit any more says all that is missing.
+        write(t3, "ALTER TABLE orchestration_v2_projection_runs DROP COLUMN completed_at; DROP TABLE orchestration_v2_projection_provider_sessions")?
+        let both = missing("the column completed_at of orchestration_v2_projection_runs, the table orchestration_v2_projection_provider_sessions")
+        // Noticed while it is open, and when it opens.
+        assert failure(try look(mut db, ["thread-maps"])) == both
+        db.close()
+        assert failure(try look(mut db, ["thread-maps"])) == both
+        db.close()
+        let _ = Writer.close(t3)
+    }
+}
+
+test "a text of any length comes whole" {
+    provide { std.sys.Host, Sqlite } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        std.sys.write_text(home.join("s.db")?, "")?
+        let db = Db.at(home.join("s.db")?)
+        for n in [0u64, 1, 255, 256, 257, 70_000] {
+            let row = db.rows("SELECT ?1, ?2, length(?1), NULL, x'00'", ["🦞${"x".repeat(n)}", ""])?[0].clone()
+            assert (row.text(0) ?? "").len() == n + 4 && row.text(1) == .Some("") && row.number(2) == .Some(n.to_i64() + 1)
+            assert row.text(3).is_none() && row.text(4).is_none()
+        }
+        db.close()
+    }
+}

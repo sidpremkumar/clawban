@@ -1,0 +1,229 @@
+/// A token for each pane in Rex whose agent may use Clawban's tools. Each lies in `tokens/<agent>.token`, which only the user
+/// can read. The list beside them, `registry.json`, has hashes alone and the form that the Swift and the Rust app gave it, so
+/// either goes on with the other's. No token is in a command, a failure or a log.
+namespace engine
+
+const LIST: str = "registry.json"
+const MOST_TOKEN: u64 = 4096
+
+/// The Rust app has one name for a captain and a mission's mate.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") enum TokenRole { Card, Mate, Minion }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") enum TokenStatus { Pending, Active }
+
+/// Its `createdAt` stays among the keys nobody knows: nothing here asks for it, and some builds wrote it in another form.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") struct PaneToken {
+    @std.Json(rename: "agentID") agent: base.TextId<base.of.Agent>
+    /// Without a pane the token does nothing yet.
+    @std.Json(omit_empty: true, rename: "blockID") block: Option<base.TextId<base.of.RexBlock>> = .None
+    @std.Json(rename: "boardID") board: base.Id<base.of.Board>
+    @std.Json(omit_empty: true, rename: "cardID") card: Option<base.Id<base.of.Card>> = .None
+    /// May be missing for a mission's mate too. See `Tokens.whose`.
+    @std.Json(omit_empty: true, rename: "missionID") mission: Option<base.Id<base.of.Mission>> = .None
+    role: TokenRole
+    /// Says the same as `block`.
+    status: TokenStatus = .Pending
+    token_hash: str
+}
+
+@derive(Eq) pub enum Bearer {
+    Pane { agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>, board: base.Id<base.of.Board>, seat: outside.PaneRole }
+    /// Its pane hasn't started yet.
+    NotYet
+    Nobody
+}
+
+/// `folder` is `tokens` in the data folder.
+pub struct Tokens {
+    priv folder: files.Folder, priv panes: Vec<json.Kept<PaneToken>> = []
+    /// Why the list couldn't be read. It is never written then, no token is made and none works.
+    priv broken: Option<data.Refused> = .None
+    /// The list is one that iCloud hasn't brought yet, and so are the tokens of these.
+    priv is_away: bool = false, priv missing: Vec<base.TextId<base.of.Agent>> = []
+}
+
+priv fn refused(e: files.Failed) -> data.Refused { data.Refused { why: "Clawban couldn't keep an agent's token. ${e.text()}" } }
+
+/// For the user, who sees it in Settings.
+priv fn token_unread(e: files.Failed) -> data.Refused { data.Refused { why: "Agents in Rex may be unable to use Clawban's tools: ${e.text()}", kind: if e.why is .Away { .Away } else { .Other } } }
+
+fn hash_of(token: str) -> str needs { outside.Hashes } { std.text.to_hex(outside.Hashes.sha256(std.bytes.of_str(token))) }
+
+/// Its name, which holds nothing but what Clawban's own ids do.
+priv fn token_file(agent: base.TextId<base.of.Agent>) -> str fails { data.Refused } {
+    let id: str = agent.text
+    if !id.starts_with("cb_") || id.len() > 64 || !is_plain(id) || id.contains(".") { fail data.Refused { why: "That is no agent of Clawban's.", quoted: id.clone() } }
+    "$id.token"
+}
+
+priv fn listed(folder: files.Folder) -> Vec<json.Kept<PaneToken>> needs { std.sys.Fs, files.Notes } fails { data.Refused } {
+    let bytes: Vec<u8> = (folder.load_here(LIST, MOST_BYTES) catch { e => fail token_unread(e) }) ?? return []
+    let unread: data.Refused = data.Refused { why: "The list of the agents' tokens can't be read, so agents in Rex can't use Clawban's tools." }
+    let text: str = std.text.from_utf8(bytes) catch { _ => fail unread }
+    std.json.decode<Vec<json.Kept<PaneToken>>>(text) catch { _ => fail unread }
+}
+
+/// Reads what is there and writes nothing: a token whose pane never started opens nothing anyway. A list that can't be read is left alone, and then no token works until
+/// the engine is started again with a good one, or [[look_again]] finds one that iCloud hadn't brought. `troubles` says so.
+pub fn Tokens.open(folder: files.Folder, mut redactor: keys.Redactor) -> Tokens needs { std.sys.Fs, files.Notes } {
+    let panes: Vec<json.Kept<PaneToken>> = listed(folder) catch { why => return Tokens { folder: folder.clone(), is_away: why.kind == .Away, broken: .Some(why) } }
+    let t: Tokens = Tokens { folder: folder.clone(), panes }
+    t.missing = [one.value.agent.clone() for one in t.panes]
+    t.learn(mut redactor)
+    t
+}
+
+/// Each token that can be read now is a secret from here on. The missing ones that iCloud hasn't brought stay so.
+priv fn Tokens.learn(mut t: Tokens, mut redactor: keys.Redactor) needs { std.sys.Fs, files.Notes } {
+    let left: Vec<base.TextId<base.of.Agent>> = []
+    for agent in t.missing {
+        match (try t.read(agent)) {
+            .Ok(.Some(token)) => redactor.register(token)
+            .Ok(.None) => {}
+            .Err(why) => if why.kind == .Away { left.push(agent.clone()) }
+        }
+    }
+    t.missing = left
+}
+
+/// Before each use: what iCloud hadn't brought may be there by now. With nothing missing it looks at no file.
+pub fn Tokens.look_again(mut t: Tokens, mut redactor: keys.Redactor) needs { std.sys.Fs, files.Notes } {
+    if t.is_away { t = Tokens.open(t.folder, mut redactor) } else if !t.missing.is_empty() { t.learn(mut redactor) }
+}
+
+/// `.None` when there is no file, or nothing in it.
+priv fn Tokens.read(t: Tokens, agent: base.TextId<base.of.Agent>) -> Option<str> needs { std.sys.Fs, files.Notes } fails { data.Refused } {
+    let name: str = token_file(agent)?
+    let bytes: Option<Vec<u8>> = t.folder.load_here(name, MOST_TOKEN) catch { e => fail token_unread(e) }
+    // What is in it isn't shown: it may still be most of a token.
+    let text: str = std.text.from_utf8(bytes ?? return .None) catch { _ => fail data.Refused { why: "The token of an agent can't be read.", quoted: name } }
+    if text.trim().is_empty() { .None } else { .Some(text.trim()) }
+}
+priv fn Tokens.token_of(t: Tokens, agent: base.TextId<base.of.Agent>) -> Option<str> needs { std.sys.Fs, files.Notes } { t.read(agent) ?? .None }
+
+/// What is wrong with the files now. They are left as they are, and the other tokens work.
+pub fn Tokens.troubles(t: Tokens) -> Vec<data.Refused> needs { std.sys.Fs, files.Notes } {
+    let out: Vec<data.Refused> = if t.broken is .Some(why) { [why.clone()] } else { [] }
+    for one in t.panes { if (try t.read(one.value.agent)) is .Err(why) { out.push(why.clone()) } }
+    out
+}
+
+/// The disk first: what isn't in the file isn't in memory either.
+priv fn Tokens.put(mut t: Tokens, move panes: Vec<json.Kept<PaneToken>>) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    if t.broken is .Some(why) { fail why.clone() }
+    t.folder.save(LIST, std.bytes.of_str(std.json.encode<Vec<json.Kept<PaneToken>>>(panes))) catch { e => fail refused(e) }
+    t.panes = panes
+}
+
+/// Makes the id and the token for a pane that is about to start, and gives the id and the path of the token's file. The token
+/// does nothing before `activate`.
+pub fn Tokens.issue(mut t: Tokens, board: base.Id<base.of.Board>, seat: outside.PaneRole, at: base.Moment, mut redactor: keys.Redactor) -> (base.TextId<base.of.Agent>, str) needs { std.sys.Fs, std.sys.Random, outside.Hashes, files.Notes } fails { data.Refused } {
+    t.look_again(mut redactor)
+    if t.broken is .Some(why) { fail if t.is_away { data.Refused { why: "The agent wasn't started, as its token can't be kept. ${why.why}" } } else { why.clone() } }
+    let random: Vec<u8> = std.sys.Random.bytes(48) catch { _ => fail data.Refused { why: "macOS gave no random numbers for an agent's token." } }
+    let agent: base.TextId<base.of.Agent> = base.TextId<base.of.Agent> { text: "cb_${std.text.to_hex(random.slice(0, 16))}" }
+    let (token, name): (str, str) = (std.text.to_hex(random.slice(16, 48)), token_file(agent)?)
+    let (role, card, mission): (TokenRole, Option<base.Id<base.of.Card>>, Option<base.Id<base.of.Mission>>) = match seat {
+        .Card(card) => (.Card, .Some(card), .None)
+        .Seat(.Captain) => (.Mate, .None, .None)
+        .Seat(.Minion) => (.Minion, .None, .None)
+        .Seat(.MissionMate(mission)) => (.Mate, .None, .Some(mission))
+    }
+    redactor.register(token)
+    let made: json.Kept<PaneToken> = json.keep(PaneToken { agent: agent.clone(), board, card, mission, role, token_hash: hash_of(token) })
+    made.extras.push(json.Extra { key: "createdAt", raw: "${at.apple_seconds()}" })
+    let panes: Vec<json.Kept<PaneToken>> = t.panes.clone()
+    panes.push(made)
+    t.folder.save(name, std.bytes.of_str(token)) catch { e => fail refused(e) }
+    if (try t.put(panes)) is .Err(why) {
+        t.forget(agent, mut redactor)
+        fail why
+    }
+    (agent, t.folder.path_of(name) catch { e => fail refused(e) })
+}
+
+/// From now on the token works, for this pane.
+pub fn Tokens.activate(mut t: Tokens, agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) needs { std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let panes: Vec<json.Kept<PaneToken>> = t.panes.clone()
+    let at: u64 = panes.find_index({ one => one.value.agent == agent }) ?? fail data.Refused { why: "No token was made for that agent." }
+    panes[at].value.block = .Some(block.clone())
+    panes[at].value.status = .Active
+    t.put(panes)?
+}
+
+/// Deletes the token's file. Its text is no secret any more.
+priv fn Tokens.forget(t: Tokens, agent: base.TextId<base.of.Agent>, mut redactor: keys.Redactor) needs { std.sys.Fs, files.Notes } {
+    if t.token_of(agent) is .Some(token) { redactor.forget(token) }
+    // Off the list it opens nothing, so a file that stays does no harm.
+    let _: Option<()> = try { .Some(t.folder.remove(token_file(agent)?)?) } catch { data.Refused { .. } => .None, files.Failed { .. } => .None }
+}
+
+/// Ends the tokens of these agents. In memory they are gone in any case. A list that couldn't be written still has them, which opens nothing: no
+/// board names them. `end_gone` finds those whose panes are gone.
+pub fn Tokens.revoke(mut t: Tokens, agents: Vec<base.TextId<base.of.Agent>>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    if agents.is_empty() { return }
+    t.look_again(mut redactor)
+    for agent in agents { t.forget(agent, mut redactor) }
+    t.panes.retain({ one => !agents.contains(one.value.agent) })
+    let _ = (try t.put(t.panes.clone())).is_ok()
+}
+
+/// The panes that have one.
+pub fn Tokens.blocks(t: Tokens) -> Vec<base.TextId<base.of.RexBlock>> {
+    let out: Vec<base.TextId<base.of.RexBlock>> = []
+    for one in t.panes { if one.value.block is .Some(block) { out.push(block.clone()) } }
+    out
+}
+
+/// Ends those of panes that are gone for sure, as `outside.Sight.Gone` says it. Rex's list of its panes says less: it leaves out a session
+/// that doesn't answer. One that was made up to `since` stays, and so does one that doesn't say when.
+pub fn Tokens.end_gone(mut t: Tokens, blocks: Vec<base.TextId<base.of.RexBlock>>, since: Option<base.Moment>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    t.look_again(mut redactor)
+    let gone: Vec<base.TextId<base.of.Agent>> = []
+    for one in t.panes { if one.value.block is .Some(block) && blocks.contains(block) && is_after(one, since) { gone.push(one.value.agent.clone()) } }
+    t.revoke(gone, mut redactor)
+}
+priv fn is_after(one: json.Kept<PaneToken>, since: Option<base.Moment>) -> bool {
+    let .Some(start) = since else { return true }
+    let .Some(made) = one.extras.find({ extra => extra.key == "createdAt" }) else { return false }
+    (try std.json.decode<f64>(made.raw)) is .Ok(seconds) && base.Moment.from_apple_seconds(seconds).ms > start.ms
+}
+
+/// Ends those of everybody on a board.
+pub fn Tokens.end_on(mut t: Tokens, board: base.Id<base.of.Board>, mut redactor: keys.Redactor) needs { std.sys.Fs, std.sys.Random, files.Notes } {
+    t.look_again(mut redactor)
+    let gone: Vec<base.TextId<base.of.Agent>> = []
+    for one in t.panes { if one.value.board == board { gone.push(one.value.agent.clone()) } }
+    t.revoke(gone, mut redactor)
+}
+
+/// Whose token has this hash. Hashes are compared, which gives away nothing about a token.
+///
+/// The list says only that there was such a token. Whether it works the boards say, at each call: its board is there, and its agent, who isn't
+/// settled, is named where the token was made for: on that card, or in that seat of that board. Anywhere else it opens nothing: no agent in Rex changes
+/// its card or its seat. So one that ended works no more, whatever became of the list. An agent that no board names may be just starting. Nothing is
+/// ended here.
+///
+/// A card that the user moves to another board keeps its agent, and the token its first board: nobody reaches a further board by a card being moved.
+///
+/// An entry with neither card, minion nor mission may be a captain's or a mission mate's: the list tells them apart only by the mission.
+/// Without a mission in its entry it is whichever of the two its board names.
+pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
+    for one in t.panes {
+        let p: view PaneToken = one.value
+        if p.token_hash != hash { continue }
+        let .Some(block) = p.block.clone() else { return .NotYet }
+        if !boards.boards.any({ b => b.value.id == p.board }) { return .Nobody }
+        let .Some((by, is_settled)) = agent_named(boards, p.agent, p.card) else { return .NotYet }
+        if is_settled { return .Nobody }
+        // The entry says only what it was made for.
+        let seat: outside.PaneRole = match (p.role, by) {
+            (.Card, .CardAgent { card, .. }) if p.card == .Some(card) => .Card(card)
+            (.Minion, .Minion { board }) if board == p.board => .Seat(.Minion)
+            (.Mate, .MissionMate { board, mission }) if board == p.board && (p.mission.is_none() || p.mission == .Some(mission)) => .Seat(.MissionMate(mission))
+            (.Mate, .Captain { board }) if board == p.board && p.mission.is_none() => .Seat(.Captain)
+            _ => return .Nobody
+        }
+        return .Pane { agent: p.agent.clone(), block, board: p.board, seat }
+    }
+    .Nobody
+}

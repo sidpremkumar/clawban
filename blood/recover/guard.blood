@@ -1,0 +1,91 @@
+/// The two sides of the guard: how the app starts it, and what it does. `mac guard FOLDER PID` is the guard and `mac stopped`
+/// the message after the last of too many faults; both are for the app itself to run.
+namespace recover
+
+pub extern service Native {
+    fn guard_start(folder: [u8]) = "recover_guard_start";
+    fn guard_next(pid: u64, mut printed: [u8]) -> i64 = "recover_guard_next";
+    /// Whether somebody ended the app, as the user can by force. Asked once `guard_next` said that it is gone.
+    fn was_ended() -> u64 = "recover_was_ended";
+    fn ask() -> u64 = "recover_ask";
+}
+
+/// A trap prints a few thousand bytes, and only the end matters.
+priv const KEPT: u64 = 32_768
+
+/// The bundle to open again, and whether it is the installed app: one answer for both, by where `program` really lies. `.None` outside a
+/// bundle, in one within another, and when nobody can tell which app it is: that may be the installed one.
+fn bundle_of(program: str) -> Option<(str, bool)> needs { std.sys.Fs } {
+    if (store.installed_app(program) ?? return .None) is .Some(bundle) { return .Some((bundle, true)) }
+    let parts = (std.sys.Fs.resolve(program) ?? return .None).split("/Contents/MacOS/")
+    if parts.len() == 2 && parts[0].ends_with(".app") && !parts[1].contains("/") { .Some((parts[0].clone(), false)) } else { .None }
+}
+
+/// Starts the guard, first thing in the app, and gives the folder it shares with it: `folder`, which only whoever holds the data folder has.
+/// Without one nothing is kept, and there is no guard. Nor is there outside a bundle, as there
+/// is nothing to open again, nor with `CLAWBAN_REOPEN=off`, which is for measuring and for tests of something else. Only the installed
+/// app keeps it in its own folder: [[store.Place.for_program]].
+///
+/// One `on_trial` in an older app's place is watched only once it is up, by [[Keep.guarded]]. Until then the older one goes back if it fails, and
+/// nobody may open it again.
+pub fn watched(move folder: Option<files.Folder>, on_trial: bool = false) -> Keep needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let (.Some(own), .Some(path)) = (folder, own_folder()) else { return Keep.nowhere() }
+    if !on_trial { Native.guard_start(std.bytes.of_str(path)) }
+    Keep.on(own)
+}
+
+pub fn Keep.guarded(k: Keep) needs { Native, std.sys.Env, std.sys.Fs, std.sys.Process } { if k.to_guard() is .Some(path) { Native.guard_start(std.bytes.of_str(path)) } }
+
+/// Without a folder of the app's own there is nothing to guard.
+fn Keep.to_guard(k: Keep) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } { if k.keeps() { own_folder() } else { .None } }
+
+priv fn own_folder() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let program = std.sys.Process.self_path() ?? ""
+    if (std.sys.Env.var("CLAWBAN_REOPEN") ?? "") == "off" || bundle_of(program).is_none() { return .None }
+    (try folder_in(program, std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "")).ok()
+}
+
+fn folder_in(program: str, told: Option<str>, home: str) -> str needs { std.sys.Fs } fails { store.BadPlace } {
+    std.path.join(store.Place.for_program(program, told, home)?.path(), "recovery")
+}
+
+/// Waits until the app is gone, writes down why, and opens it again or has it say that it stays closed.
+pub fn guard(folder: str, pid: str) needs { Native, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, files.Notes } {
+    let some: [u8; 4096] = [0; 4096]
+    let printed = std.bytes.Bytes.new()
+    loop {
+        let n = Native.guard_next(std.num.parse_u64(pid) ?? 0, mut some)
+        if n < 0 { break }
+        printed.push_bytes(some[0..n.to_u64()])
+        if printed.len() > KEPT * 2 {
+            let end = printed.view_of()[printed.len() - KEPT..].to_vec()
+            printed.clear()
+            printed.push_bytes(end)
+        }
+    }
+    // What was printed may be about a fault of the engine's, which prints to the same place and was started again since.
+    if Native.was_ended() == 1 || !(std.sys.Fs.exists(folder) ?? false) { return }
+    let next = Keep.at(folder).stopped(std.text.from_utf8_lossy(printed), base.Moment.at(std.sys.Clock.wall()))
+    if next is .Nothing { return }
+    let (bundle, is_installed) = bundle_of(std.sys.Process.self_path() ?? "") ?? return
+    let args = opening(bundle, std.sys.Env.var("CLAWBAN_HOME") ?? "", next)
+    let _ = (try std.sys.Process.run_status(open_with(args, is_installed, std.sys.Env.var("CLAWBAN_REOPEN")))).is_ok()
+}
+
+/// `open` hands its environment on to the app, and the installed one gets nothing of it: its folder comes in `args`. Only another build
+/// keeps it, and can be `told` to have another program open it, which is how `drive/play.sh` looks on.
+fn open_with(args: [str], is_installed: bool, told: Option<str>) -> std.sys.Command {
+    let command = std.sys.command(if told is .Some(program) && !is_installed { program.clone() } else { "/usr/bin/open" })
+    for arg in args { std.sys.arg(mut command, arg) }
+    if is_installed { command.env = .Some([]) }
+    command
+}
+
+/// `-g`: the app comes to the front by itself.
+fn opening(bundle: str, home: str, next: Next) -> Vec<str> {
+    let out: Vec<str> = ["-n", "-g"]
+    if !home.is_empty() { for arg in ["--env", "CLAWBAN_HOME=$home"] { out.push(arg.clone()) } }
+    out.push(bundle.clone())
+    if next is .Ask { for arg in ["--args", "stopped"] { out.push(arg.clone()) } }
+    out
+}

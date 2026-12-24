@@ -1,0 +1,205 @@
+/// Where a card is: its place in a column, and how it gets to another column or board.
+namespace rules
+
+@derive(Copy) priv enum Spot {
+    /// Above the others, as a card arrives that nobody placed by hand. In its own column, the end.
+    Top
+    /// Just before that card, or last.
+    Before(Option<base.Id<base.of.Card>>)
+}
+
+/// The indexes of the cards on show in a column, in order. Those with the same place stand as they were made.
+priv fn in_column(boards: data.Workspace, column: base.Id<base.of.Column>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..boards.cards.len() {
+        if boards.cards[i].value.column_id == column && !boards.cards[i].value.pending_archive { out.push(i) }
+    }
+    out.sort_by { a, b => boards.cards[a].value.sort_order.value.cmp(boards.cards[b].value.sort_order.value) }
+    out
+}
+
+/// The place above the others, not counting the card `but`.
+priv fn top(boards: data.Workspace, column: base.Id<base.of.Column>, but: base.Id<base.of.Card>) -> json.Order {
+    for i in in_column(boards, column) {
+        if boards.cards[i].value.id != but { return json.Order { value: boards.cards[i].value.sort_order.value - 1.0 } }
+    }
+    json.Order {}
+}
+
+priv fn bottom(boards: data.Workspace, column: base.Id<base.of.Column>) -> json.Order {
+    let there: Vec<u64> = in_column(boards, column)
+    if there.is_empty() { return json.Order {} }
+    json.Order { value: boards.cards[there[there.len() - 1]].value.sort_order.value + 1.0 }
+}
+
+/// Linear and the card are kept the same.
+priv fn syncs(card: data.Card, board: data.Board) -> bool { board.linear.is_some() && !(card.local_only ?? false) }
+
+/// Moves card `i` within its board and notes who did it. `by` is what the card shows: "you", "Clawban", "the captain".
+/// On a board that isn't Linear's, the issue a card refers to follows it to another column: that is the command. Linear's
+/// state for that column may be the one the issue has already, and then the engine sends nothing.
+priv fn shift(mut boards: data.Workspace, i: u64, column: base.Id<base.of.Column>, spot: Spot, by: str, at: base.Moment) -> Option<data.Command> fails { data.Refused } {
+    let id: base.Id<base.of.Card> = boards.cards[i].value.id
+    let old: base.Id<base.of.Column> = boards.cards[i].value.column_id
+    let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    let .Some(to) = column_at(boards.boards[b].value, column) else { fail gone("column") }
+
+    let before: Option<base.Id<base.of.Card>> = if spot is .Before(card) { card } else { .None }
+    if spot is .Top && old != column {
+        boards.cards[i].value.sort_order = top(boards, column, id)
+    } else {
+        let order: Vec<u64> = [c for c in in_column(boards, column) if c != i]
+        let place: u64 = order.len()
+        for n in 0..order.len() { if before == .Some(boards.cards[order[n]].value.id) { place = n } }
+        for n in 0..order.len() {
+            boards.cards[order[n]].value.sort_order = json.Order { value: (if n < place { n } else { n + 1 }).to_f64() }
+        }
+        boards.cards[i].value.sort_order = json.Order { value: place.to_f64() }
+    }
+    if old == column { return .None }
+
+    let from: str = if column_at(boards.boards[b].value, old) is .Some(c) { boards.boards[b].value.columns[c].value.name.clone() } else { "?" }
+    let name: str = boards.boards[b].value.columns[to].value.name.clone()
+    // The user took it back out of Done: its agent would only put it there again.
+    let reopened: bool = by == BY_USER && is_closed(boards.boards[b].value, old) && !is_closed(boards.boards[b].value, column)
+    let is_synced: bool = syncs(boards.cards[i].value, boards.boards[b].value)
+    boards.cards[i].value.last_move = .Some(json.keep(data.CardMove { at, by: by.clone(), from, to: name.clone() }))
+    boards.cards[i].value.column_id = column
+    boards.cards[i].value.updated_at = at
+    // The move goes to Linear, which then agrees with the card again.
+    unpin(mut boards.cards[i].value)
+    if reopened && boards.cards[i].value.agent.is_some() && (boards.cards[i].value.auto_move ?? true) {
+        boards.cards[i].value.auto_move = .Some(false)
+        boards.cards[i].value.auto_move_off_by_move = .Some(true)
+    }
+    if is_synced { boards.cards[i].value.dirty = true }
+
+    if boards.boards[b].value.linear.is_some() || boards.cards[i].value.linear.is_some() { return .None }
+    let .Some(issue) = boards.cards[i].value.imported_from.clone() else { return .None }
+    let role: data.ColumnRole = boards.boards[b].value.columns[to].value.role
+    .Some(.Card(.MoveIssue { issue: issue.value.issue_id.clone(), role, column: name }))
+}
+
+const BY_USER: str = "you"
+
+priv fn mover(by: data.Caller) -> str {
+    match by {
+        .User => BY_USER
+        .Clawban => "Clawban"
+        .Captain { .. } => "the captain"
+        .MissionMate { .. } => "a mission mate"
+        .Minion { .. } => "the minion"
+        .Agent | .CardAgent { .. } => "an agent"
+    }
+}
+
+priv fn unpin(mut card: data.Card) {
+    let .Some(link) = card.linear.clone() else { return }
+    link.value.pinned_state_id = .None
+    card.linear = .Some(link)
+}
+
+/// The column Linear has the card in, when that isn't the card's own because auto-move is off.
+priv fn pinned_column(card: data.Card, board: data.Board) -> Option<base.Id<base.of.Column>> {
+    if card.auto_move ?? true { return .None }
+    let .Some(link) = card.linear.clone() else { return .None }
+    if link.value.pinned_state_id.is_none() { return .None }
+    for c in board.columns {
+        if c.value.linear_state_id == link.value.pinned_state_id { return if c.value.id == card.column_id { .None } else { .Some(c.value.id) } }
+    }
+    .None
+}
+
+/// "Move to Board": to the top of the column with the same role, else To Do, else the first. Its Linear side follows: to a
+/// Linear board the card takes its issue along, or gets a new one; elsewhere it only refers to it.
+priv fn move_to_board(mut boards: data.Workspace, id: base.Id<base.of.Card>, target: base.Id<base.of.Board>, at: base.Moment) fails { data.Refused } {
+    let i: u64 = card_at(boards, id)?
+    let from: u64 = board_at(boards, boards.cards[i].value.board_id)?
+    let to: u64 = board_at(boards, target)?
+    if from == to { return }
+    if boards.boards[to].value.due_today.is_some() { fail no("The board of a day gets its cards from that day, so none is moved there.") }
+    let card: data.Card = boards.cards[i].value.clone()
+    if card.pending_archive { fail no("That card is being deleted.") }
+    let issue: Option<json.Kept<data.IssueLink>> = data.issue_of(card)
+    if issue is .Some(link) && boards.boards[to].value.linear.is_some() {
+        if syncing(boards, link.value.issue_id, id) is .Some(other) {
+            fail no_for("Its issue already syncs on another board.", "${link.value.identifier}, card \"${boards.cards[other].value.title}\"")
+        }
+    }
+    let column: base.Id<base.of.Column> = arrival(boards.boards[from].value, card.column_id, boards.boards[to].value)?
+
+    keep_workspace(mut card, boards.boards[from].value, boards.boards[to].value)
+    card.sort_order = top(boards, column, id)
+    card.board_id = target
+    card.updated_at = at
+    // A mission, a parent and a milestone belong to one board.
+    card.mission_id = .None
+    card.parent_card_id = .None
+    card.local_only = .None
+    if boards.boards[to].value.linear is .Some(there) {
+        card.dirty = true
+        card.linear = .None
+        if issue is .Some(link) {
+            let own: json.Kept<data.IssueLink> = link.clone()
+            own.value.milestone_id = .None
+            card.linear = .Some(own)
+            card.imported_from = .None
+            let changes_team: bool = if boards.boards[from].value.linear is .Some(here) { here.value.team_id != there.value.team_id } else { false }
+            // A card moved twice goes back to where it began if Linear refuses.
+            let first: data.Rehome = if card.rehome is .Some(r) { r.value } else {
+                data.Rehome { clear_project: false, from_board_id: boards.boards[from].value.id, from_column_id: card.column_id }
+            }
+            first.clear_project = changes_team && there.value.project_id.is_none()
+            put(mut card.rehome, .Some(first))
+        }
+    } else {
+        card.dirty = false
+        card.linear = .None
+        card.imported_from = issue.clone()
+        card.rehome = .None
+    }
+    card.column_id = column
+    boards.cards[i].value = card
+}
+
+/// The other card that syncs with an issue, on any board.
+priv fn syncing(boards: data.Workspace, issue: base.TextId<base.of.LinearIssue>, but: base.Id<base.of.Card>) -> Option<u64> {
+    for i in 0..boards.cards.len() {
+        if boards.cards[i].value.id == but { continue }
+        if boards.cards[i].value.linear is .Some(link) { if link.value.issue_id == issue { return .Some(i) } }
+    }
+    .None
+}
+
+priv fn arrival(from: data.Board, column: base.Id<base.of.Column>, to: data.Board) -> base.Id<base.of.Column> fails { data.Refused } {
+    let found: Option<u64> = .None
+    if column_at(from, column) is .Some(old) {
+        for i in 0..to.columns.len() {
+            if found.is_none() && !to.columns[i].value.hidden && to.columns[i].value.role == from.columns[old].value.role { found = .Some(i) }
+        }
+    }
+    if found.is_none() { found = column_for(to, .Todo) }
+    if found.is_none() { found = first_shown(to) }
+    if found.is_none() && !to.columns.is_empty() { found = .Some(0) }
+    let .Some(i) = found else { fail no_for("That board has no columns yet.", to.name) }
+    to.columns[i].value.id
+}
+
+/// A card whose agent worked in the old board's project gets that project as its own.
+priv fn keep_workspace(mut card: data.Card, from: data.Board, to: data.Board) {
+    if card.rex.clone() is .Some(own) {
+        own.value = own.value.for_another_board()
+        card.rex = .Some(own)
+    }
+    let .Some(agent) = card.agent.clone() else { return }
+    if agent.value.runs_in() == .Rex {
+        let there: Option<str> = if to.rex is .Some(r) { .Some(r.value.repo_path.clone()) } else { .None }
+        if from.rex.clone() is .Some(r) && card.rex.is_none() && there != .Some(r.value.repo_path.clone()) {
+            r.value = r.value.for_another_board()
+            card.rex = .Some(r)
+        }
+    } else {
+        let there: Option<str> = if to.t3 is .Some(t) { .Some(t.value.project_id.text.clone()) } else { .None }
+        if from.t3 is .Some(t) { if card.t3.is_none() && there != .Some(t.value.project_id.text.clone()) { card.t3 = .Some(t.clone()) } }
+    }
+}

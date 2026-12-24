@@ -1,0 +1,232 @@
+namespace engine
+
+/// Stands in for `missions`. A look sends the captain what the mission is owed, until it was told: then the board is called
+/// "told", and the user is notified. No agent may give a card the title "leave". Everything else is refused.
+layer Owes: data.MissionRules {
+    fn apply(mut boards: data.Workspace, settings: data.Settings, command: data.Command, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+        let (next, log): (Vec<data.Command>, Vec<str>) = ([], [])
+        match command {
+            .Noticed(.LookAtMissions { board }) => {
+                if boards.boards[0].value.name != "told" { next.push(.Crew(.Tell { board, seat: .Captain, card: .None, text: "All is merged.", notes: [OWED] })) }
+            }
+            .Noticed(.NoteTold { mission, note }) if by == .Clawban && OWED == (data.Owed.Mission { mission, note }) => {
+                boards.boards[0].value.name = "told"
+                log.push("Garden: told")
+                next.push(.Crew(.NotifyUser { board: .Some(HOME), card: .None, mission: .Some(mission), title: "t", text: "n", action: .None }))
+            }
+            // Goes wrong halfway, after a card was moved.
+            .Noticed(.NoteTold { note: .ChecksAsked(.Minion), .. }) => {
+                boards.boards[0].value.name = "half"
+                next = [titled(SECOND, "to Done"), titled(SECOND, "")]
+            }
+            _ => fail data.Refused { why: "Not for missions." }
+        }
+        data.Outcome { answer: data.Answer { made: [], notes: [] }, next, log }
+    }
+    fn allows(boards: data.Workspace, settings: data.Settings, seen: data.Seen, command: data.Command, by: data.Caller) fails { data.Refused } {
+        if by != .User && command == titled(FIRST, "leave") { fail data.Refused { why: "The plan says no." } }
+        if command == titled(SECOND, "followed") { fail data.Refused { why: "Nobody asked for that." } }
+    }
+    fn reminders(boards: data.Workspace, settings: data.Settings, seen: data.Seen, board: base.Id<base.of.Board>, seat: data.Seat) -> str { if board == HOME && seat is .Captain { " [Q1]" } else { "" } }
+    fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str { if mission == MISSION { "Go on." } else { "" } }
+    fn page(boards: data.Workspace, settings: data.Settings, what: data.Read, seen: data.Seen) -> Option<data.Page> { .None }
+}
+
+const OWED: data.Owed = data.Owed.Mission { mission: MISSION, note: .AllMerged }
+bundle Owing = { files.NoNotes, TitleRules, Owes, Syncs, Plain, OnThisMac }
+
+fn noticing(what: data.Noticed) -> data.Ask { data.Ask { change: "", by: .Clawban, command: .Noticed(what.clone()) } }
+fn look() -> data.Ask { noticing(.LookAtMissions { board: HOME }) }
+
+test "what a mission is owed goes once, also over a restart, and counts as told only once it arrived" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        // With nobody in the seat it stays owed, and nothing waits or is given up.
+        let _ = o.act(look(), AT)?
+        assert letters(o).is_empty() && troubles(o)?.is_empty()
+        seat_somebody(mut o)
+        let _ = o.act(asking("a", "tell nudge"), AT)?
+        for _ in 0..3u64 { let _ = o.act(look(), AT)? }
+        // It has a letter of its own, which no later line joins.
+        let _ = o.act(asking("b", "tell another"), AT)?
+        assert texts(o) == ["tell nudge", "All is merged.", "tell another"] && letters(o).len() == 3
+        let first: Vec<Message> = o.due(AT)
+        assert o.sent(first[0].id, .Arrived, AT).is_empty()
+        let out: Vec<Message> = o.due(AT)
+        assert out.len() == 1 && out[0].text == "All is merged." && o.boards.value.boards[0].value.name == "Garden"
+        // The engine ends while it is on its way. The next one doesn't send it beside itself.
+        let next: Owner = opened("two")?
+        let _ = next.act(look(), AT)?
+        assert letters(next).len() == 2 && next.due(AT).map({ m => (m.id.clone(), m.may_be_there) }) == [(out[0].id.clone(), true)]
+        let after: Vec<Errand> = next.sent(out[0].id, .Arrived, AT)
+        assert after.len() == 1 && after[0].command is .Crew(.NotifyUser { .. })
+        // That it was told is in the same save as that it is gone.
+        let disk: Owner = opened("three")?
+        assert disk.boards.value.boards[0].value.name == "told" && texts(disk) == ["tell another"]
+        let _ = next.act(look(), AT)?
+        assert texts(next) == ["tell another"]
+    }
+}
+
+test "a card that goes hands-off takes back its nudges, and nothing that a mission is owed" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(asking("a", "tell nudge"), AT)?
+        let _ = o.act(look(), AT)?
+        // Even one that names the card.
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(FIRST), "merged", [.Mission { mission: MISSION, note: .ChecksAsked(.Mate) }], AT)
+        let _ = o.act(asking("b", "take"), AT)?
+        assert texts(o) == ["All is merged.", "merged"]
+        assert std.sys.Fs.read_text("/boards/logs/moves.log")?.ends_with("hands-off ON (suppressed 1 queued message(s))\n")
+    }
+}
+
+test "when the missions refuse to hear that a note was told, the message is gone and nothing else changed" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "Check it.", [.Mission { mission: MISSION, note: .ChecksAsked(.Minion) }], AT)
+        assert o.due(AT).len() == 1 && o.sent("m", .Arrived, AT).is_empty()
+        assert letters(o).is_empty() && titles(o) == ["Water", "Weed"] && o.boards.value.boards[0].value.name == "Garden"
+        assert !std.sys.Fs.exists("/boards/logs/moves.log")?
+    }
+}
+
+test "a note that was given up is shown, and goes again when it is still owed an hour later" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        let _ = o.act(look(), AT)?
+        let at: base.Moment = AT
+        for _ in 0..MOST_TRIES {
+            at = o.next_due() ?? at
+            assert o.due(at).len() == 1 && o.sent(letters(o)[0].id, .Failed { why: "It is down." }, at).is_empty()
+        }
+        let _ = o.act(look(), at.plus(base.Span { ms: 3_599_999 }))?
+        assert troubles(o)?.len() == 1 && o.due(at.plus(base.Span.minutes(59))).is_empty() && o.boards.value.boards[0].value.name == "Garden"
+        at = at.plus(base.Span.hours(1))
+        let _ = o.act(look(), at)?
+        let again: Vec<Message> = o.due(at)
+        assert troubles(o)?.is_empty() && again.len() == 1 && again[0].may_be_there && letters(o).len() == 1
+        // Nobody has the seat any more: it isn't given up, for it is asked for again.
+        let _ = o.sent(again[0].id, .NotNow, at)
+        o.boards.value.boards[0].value.captain = .None
+        assert o.due(at).is_empty() && letters(o).is_empty() && troubles(o)?.is_empty()
+    }
+}
+
+test "the missions are asked before every command, whoever gives it, and not about what follows" {
+    provide { files.Fake, Owing } {
+        let o: Owner = opened("one")?
+        for by in agents() { assert why(try o.act(data.Ask { change: "a", by, command: titled(FIRST, "leave") }, AT)) == "The plan says no." }
+        assert !std.sys.Fs.exists("$FOLDER/$FILE")? && titles(o)[0] == "Water"
+        let _ = o.act(asking("a", "leave"), AT)?
+        assert why(try o.act(data.Ask { change: "b", by: .User, command: titled(SECOND, "followed") }, AT)) == "Nobody asked for that."
+        let _ = o.act(asking("c", "follow"), AT)?
+        assert titles(o) == ["follow", "followed"]
+    }
+}
+
+test "what Clawban notices about a mission goes to the missions, and the rest to the boards" {
+    provide { files.Fake, Owing } {
+        let o: Owner = opened("one")?
+        let now: data.Coordinator = data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: "t" } }
+        for what in [
+            data.Noticed.MilestoneGone { mission: MISSION, milestone: base.TextId<base.of.LinearMilestone> { text: "gone" }, project: base.TextId<base.of.LinearProject> { text: "p" } }, .MateFailed { mission: MISSION, why: "" }, .NoteTold { mission: MISSION, note: .ReviewAsked(1) }
+            .Crew { board: HOME, seat: .MissionMate(MISSION), was: .None, now: now.clone(), handoff: .None }
+        ] { assert why(try o.act(noticing(what), AT)) == "Not for missions." }
+        for what in [data.Noticed.Crew { board: HOME, seat: .Captain, was: .None, now: now.clone(), handoff: .None }, .Synced { board: HOME, team: base.TextId<base.of.LinearTeam> { text: "t" }, project: .None, trouble: .None }] {
+            assert why(try o.act(noticing(what), AT)) == "Only titles."
+        }
+        assert o.prompt(MISSION) == "Go on."
+    }
+}
+
+test "what waits for the user goes along with the user's words to a coordinator, and with nobody else's" {
+    provide { files.Fake, Owing } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        for (change, by, thread, text) in [("a", data.Caller.User, "captain", "Go. [I1] [Q1]"), ("d", .User, "mac:CAPTAIN", "Go. [I1] [Q1]"), ("b", .User, "other", "Go."), ("c", .Agent, "captain", "Go.")] {
+            let send: data.Command = .Agent(.Send { thread: base.TextId<base.of.Thread> { text: thread.clone() }, text: "Go.", deliver: .AfterTurn, reset_loop: true })
+            let done: Done = o.act_all([data.Ask { change: change.clone(), by, command: send }], AT)
+            assert done.after.len() == 1 && done.after[0].command is .Agent(.Send { text: said, reset_loop: true, .. }) && said == text && done.after[0].by_user == (by == .User)
+            over(mut o, thread)
+        }
+    }
+}
+
+test "what a sync says of issues goes to its own rules, and what it has to send goes out after the save" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
+        let o: Owner = opened("one")?
+        let done: Done = o.act_all([noticing(.Issues { board: HOME, team: base.TextId<base.of.LinearTeam> { text: "t" }, project: .None, issues: [], states: [], milestones: .None, read_at: AT })], AT)
+        assert done.answers.len() == 1 && done.answers[0] is .Ok(said) && said.notes == ["from the sync"]
+        assert done.after.len() == 1 && titles(opened("two")?)[0] == "synced"
+        let .Card(.PushIssue(push)) = done.after[0].command else { assert false; return }
+        let _ = o.act(noticing(.IssuePushed { push: push.clone(), went: .Unknown }), AT)?
+        assert titles(opened("three")?)[0] == "\"Unknown\""
+        // Nobody asks for one, not even Clawban: it only follows.
+        let move_it: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i" }, role: .Done, column: "Done" })
+        for by in [data.Caller.User, .Agent, .Clawban] {
+            for command in [data.Command.Card(.PushIssue(push.clone())), move_it.clone()] {
+                let done: Done = o.act_all([data.Ask { change: "p", by, command: command.clone() }], AT)
+                assert why(done.answers[0]) == "Only what a rule planned goes to Linear." && done.after.is_empty()
+            }
+            let settle: Done = o.act_all([data.Ask { change: "p", by, command: .Crew(.Settle { board: HOME, seat: .Captain, settled: true }) }], AT)
+            assert why(settle.answers[0]).starts_with("Only what a rule planned settles") && settle.after.is_empty()
+        }
+    }
+}
+
+fn row(blocking: bool, what: data.Waits) -> data.BridgeRow { data.BridgeRow { blocking, board: HOME, board_name: "Garden", what: what.clone() } }
+fn card_row(needs: data.Needs) -> data.BridgeRow {
+    let card: data.CardRow = data.CardRow { id: FIRST, board: HOME, column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, order: json.Order { value: 1.0 }, title: "Water", needs: .Some(needs) }
+    row(needs == .Answer, .Card { row: card, requests: [] })
+}
+fn paused() -> data.BridgeRow { row(true, .Continue { mission: MISSION, title: "Pond", wave: 2, stages: ["Dig"] }) }
+
+test "a mission that waits for the user's Continue is on the Bridge, after the questions and before the inbox" {
+    let question: data.BridgeRow = row(true, .Question { mission: MISSION, title: "Pond", question: data.Question { id: base.Id<base.of.Question> { uuid: std.Uuid { hi: 4, lo: 2 } }, question: "Fish?" }, waiting: 1 })
+    let inbox: data.BridgeRow = row(true, .Inbox(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i" }, kind: .Decision, summary: "Which?" }))
+    let cases: Vec<(Vec<data.BridgeRow>, Vec<data.BridgeRow>)> = [
+        ([card_row(.Answer), question.clone()], [inbox.clone(), card_row(.Failed), card_row(.Look)])
+        ([card_row(.Answer)], [inbox.clone()]), ([], [card_row(.Failed)]), ([question.clone()], []), ([], [])
+    ]
+    for (before, after) in cases {
+        provide { files.Fake, Boards(.Bridge(joined([before.clone(), after.clone()]))), Missions(.Pauses), Syncs, Plain, OnThisMac } {
+            assert opened("one")?.read(.Bridge)? == .Bridge(joined([before.clone(), [paused()], after.clone()]))
+        }
+    }
+}
+
+/// Every state of the file that an engine which ends at any moment could leave. With `is_over` it ended before it saved.
+layer Remembers(states: Shared<std.sync.Mutex<Vec<data.Workspace>>>, is_over: bool): Keeper needs { std.sys.Fs, std.sys.Random } {
+    fn save(home: str, boards: json.Kept<data.Workspace>) fails { data.Refused } {
+        if is_over { fail data.Refused { why: "Nothing was changed. The engine ended." } }
+        Shared.with_mutex(states) { mut all => all.push(boards.value.clone()) }
+    }
+    fn save_settings(home: str, settings: json.Kept<data.Settings>, at: base.Moment) fails { data.Refused } {}
+    fn folder(home: str, which: Which) -> files.Folder fails { data.Refused } { files.Folder.open(std.path.join(home, "logs")) catch { e => fail data.Refused { why: e.text() } } }
+    fn put(home: str, which: Which, name: str, bytes: [u8]) -> bool fails { data.Refused } { fail data.Refused { why: "Gone." } }
+    fn read(folder: files.Folder, name: str, most: u64) -> Option<Vec<u8>> fails { files.Failed } { provide { files.NoNotes } { folder.load_here(name, most)? } }
+    fn append(folder: files.Folder, name: str, entry: str, most: u64) fails { files.Failed } { provide { files.NoNotes } { folder.append(name, entry, most)? } }
+    fn is_away(folder: files.Folder, name: str) -> bool fails { files.Failed } { provide { files.NoNotes } { folder.is_away(name)? } }
+}
+
+test "a mission goes into Build together with its cards: neither an end in between nor a refused card leaves it without them" {
+    // Whether a card is refused, whether the engine ends before it saved, and what the user hears.
+    for (is_refused, is_over, said) in [(false, false, ""), (true, false, "A card needs a title."), (false, true, "Nothing was changed. The engine ended.")] {
+        let states: Shared<std.sync.Mutex<Vec<data.Workspace>>> = Shared.new_mutex<Vec<data.Workspace>>([])
+        defer Shared.release_mutex<Vec<data.Workspace>>(move states)
+        provide { files.Fake, Boards(.Adds), Missions(.Approves), Syncs, Remembers(states, is_over), OnThisMac } {
+            let o: Owner = opened("one")?
+            let before: json.Kept<data.Workspace> = o.boards.clone()
+            let done: Done = o.act_all([data.Ask { change: "a", by: .User, command: .Mission(.Approve { mission: MISSION, plan_revision: .None, skip_review: is_refused }) }], AT)
+            let all: Vec<data.Workspace> = Shared.with_mutex(states) { mut s => s.clone() }
+            if said.is_empty() {
+                assert done.answers[0].is_ok() && all.len() == 1 && all[0].boards[0].value.name == "Build"
+                assert [c.value.title.clone() for c in all[0].cards] == ["Water", "Weed", "Dig", "Plant"]
+            } else { assert why(done.answers[0]) == said && all.is_empty() && o.boards == before && done.after.is_empty() }
+        }
+    }
+}

@@ -1,0 +1,168 @@
+/// Linear's issues as cards: importing, linking, following a card, and the board of what is due today.
+namespace rules
+
+priv fn state(id: str) -> base.TextId<base.of.LinearState> { base.TextId<base.of.LinearState> { text: id.clone() } }
+priv fn an_issue(number: u64, title: str) -> data.Issue {
+    data.Issue { link: a_link(number).value, state: state("s-1"), team: base.TextId<base.of.LinearTeam> { text: "t-1" }, title: title.clone() }
+}
+
+/// Runs a command when Linear was read, and gives what came of it.
+priv fn with_issues(mut w: data.Workspace, command: data.Command, seen: data.Seen, settings: data.Settings) -> data.Outcome fails { data.Refused } {
+    let ids: Vec<std.Uuid> = [std.Uuid { hi: 1, lo: i } for i in 0..20]
+    provide { Rules } { data.BoardRules.apply(mut w, settings, command, .User, data.Now { seen: seen.clone(), ids })? }
+}
+priv fn why_not(mut w: data.Workspace, command: data.Command, seen: data.Seen) -> str {
+    let before: data.Workspace = w.clone()
+    try { let _ = with_issues(mut w, command, seen, data.Settings {})?; "" } catch { data.Refused { why, quoted } => {
+        if w != before { "IT CHANGED SOMETHING. $why" } else if quoted.is_empty() { why } else { "$why [$quoted]" }
+    } }
+}
+priv fn read(issues: Vec<data.Issue>) -> data.Seen { data.Seen { at: NOW, zone_minutes: -300, issues: issues.clone() } }
+
+test "an issue becomes a card that syncs on its team's board and refers to it elsewhere" {
+    let issue: data.Issue = an_issue(5, "Water")
+    issue.description = " All of it "
+    issue.priority = 2
+    issue.labels = ["bug"]
+    issue.due = .Some("2026-03-14")
+    issue.parent = .Some("ENG-1")
+    // Which board, and the column asked for: its state's column wins only on the team's board.
+    let cases: Vec<(u64, Option<base.Id<base.of.Column>>, u64, str)> = [
+        (ENG, .Some(col(ENG, 3)), 1, " All of it "), (GARDEN, .Some(col(GARDEN, 2)), 2, "All of it"), (GARDEN, .None, 0, "All of it"), (GARDEN, .Some(col(HOUSE, 2)), 0, "All of it")
+    ]
+    for (board, asked, at, notes) in cases {
+        let w: data.Workspace = world()
+        let _ = with_card(mut w, 1, board, at, "There")
+        let command: data.Command = .Card(.ImportIssue { board: n<base.of.Board>(board), issue: " eng-5 ", column: asked })
+        assert with_issues(mut w, command, read([issue.clone()]), data.Settings {})?.answer.made == [.Card(w.cards[1].value.id)]
+        let card: view data.Card = w.cards[1].value
+        assert titles(w, board, at) == "There,Water" && card.notes == notes && card.priority == 2 && card.labels == ["bug"] && !card.dirty
+        // Noon where the user is, five hours behind.
+        assert card.due_date == base.Moment.parse("2026-03-14T17:00:00Z") && card.parent_identifier == .Some("ENG-1")
+        assert card.linear.is_some() == (board == ENG) && card.imported_from.is_some() == (board == GARDEN)
+        // Once more finds it.
+        assert with_issues(mut w, command, read([issue.clone()]), data.Settings {})?.answer.notes == ["That issue is on this board already."] && w.cards.len() == 2
+    }
+}
+
+/// A Linear board without columns.
+const BARE: u64 = 7
+
+test "an issue that can't be a card says why and changes nothing" {
+    let w: data.Workspace = world()
+    let _ = with_synced(mut w, 1, ENG, 0, "Has five")
+    w.cards[0].value.linear = .Some(a_link(5))
+    let _ = with_synced(mut w, 2, ENG, 0, "Is going")
+    w.cards[1].value.linear = .Some(a_link(6))
+    w.cards[1].value.pending_archive = true
+    let _ = with_card(mut w, 3, OPS, 0, "Free")
+    let _ = with_card(mut w, 4, GARDEN, 0, "Own")
+    w.cards[3].value.imported_from = .Some(a_link(7))
+    let _ = with_card(mut w, 5, GARDEN, 0, "Bare")
+    let _ = with_card(mut w, 6, AWAY, 0, "Other team")
+    let _ = with_card(mut w, 7, 6, 0, "Far")
+    let _ = with_card(mut w, 8, GARDEN, 0, "Being made")
+    let note: Map<str, json.Kept<data.AgreedIssue>> = Map.new()
+    note.insert("${data.issue_note(n<base.of.Card>(8))}5:x", json.keep(data.AgreedIssue { title: "Being made" }))
+    w.linear_sync.insert(n<base.of.Board>(ENG).text(), note)
+    w.boards.push(json.keep(a_board(6, "Far", "t-1")))
+    w.boards.push(json.keep(a_board(BARE, "Bare", "t-1")))
+    w.boards[6].value.columns = []
+    if w.boards[3].value.linear.clone() is .Some(link) {
+        link.value.project_id = .Some(base.TextId<base.of.LinearProject> { text: "p-1" })
+        w.boards[3].value.linear = .Some(link)
+    }
+    let seen: data.Seen = read([an_issue(5, "Five"), an_issue(6, "Six"), an_issue(7, "Seven"), an_issue(8, "Eight")])
+    let going: str = "That issue was just deleted here and is still being archived in Linear. Try again after the next sync. [ENG-6]"
+    let team: str = "That issue is in another team than this board's. It can be on a board of its team, or on one of your own. [ENG-8]"
+    let project: str = "That issue isn't in this board's project, so the next sync would drop it. Add it to the project in Linear first. [ENG-8]"
+    let cases: Vec<(data.CardCommand, str)> = [
+        (.ImportIssue { board: n<base.of.Board>(GARDEN), issue: "ENG-9", column: .None }, "Clawban hasn't read that issue from Linear, so nothing was changed. [ENG-9]")
+        (.ImportIssue { board: n<base.of.Board>(OPS), issue: "ENG-5", column: .None }, "That issue already syncs on another board. Import it onto one of your own instead. [ENG-5]")
+        (.ImportIssue { board: n<base.of.Board>(GARDEN), issue: "ENG-6", column: .None }, going.clone()), (.ImportIssue { board: n<base.of.Board>(AWAY), issue: "ENG-8", column: .None }, team.clone())
+        (.ImportIssue { board: n<base.of.Board>(OPS), issue: "ENG-8", column: .None }, project.clone())
+        (.LinkIssue { card: n<base.of.Card>(2), issue: "ENG-8", take_title: false, board: .None }, "That card no longer exists.")
+        (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-6", take_title: false, board: .None }, going.clone()), (.LinkIssue { card: n<base.of.Card>(6), issue: "ENG-8", take_title: false, board: .None }, team.clone())
+        (.LinkIssue { card: n<base.of.Card>(3), issue: "ENG-8", take_title: false, board: .None }, project.clone())
+        (.LinkIssue { card: n<base.of.Card>(4), issue: "ENG-8", take_title: false, board: .None }, "This card is linked to an issue already. [ENG-7]")
+        (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-7", take_title: false, board: .None }, "Another card has that issue already. [ENG-7, card \"Own\"]")
+        (.LinkIssue { card: n<base.of.Card>(8), issue: "ENG-8", take_title: false, board: .None }, "Linear is just making a ticket for this card. Try again after the next sync. [Being made]")
+        // Onto a Linear board in the same step.
+        (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-8", take_title: true, board: .Some(n<base.of.Board>(HOUSE)) }, "That isn't a Linear board, so the card can't sync there. [House]")
+        (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-8", take_title: true, board: .Some(n<base.of.Board>(9)) }, "That board no longer exists.")
+        (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-5", take_title: true, board: .Some(n<base.of.Board>(ENG)) }, "Another card has that issue already. [ENG-5, card \"Has five\"]")
+        (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-8", take_title: true, board: .Some(n<base.of.Board>(AWAY)) }, team.clone())
+        (.LinkIssue { card: n<base.of.Card>(7), issue: "ENG-5", take_title: true, board: .None }, "That issue already syncs on another board. [ENG-5, card \"Has five\" on \"Eng\"]")
+        (.LinkIssue { card: n<base.of.Card>(5), issue: "ENG-8", take_title: true, board: .Some(n<base.of.Board>(BARE)) }, "That board has no columns yet. [Bare]")
+        (.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i-5" }, role: .Done, column: "Done" }, "Only Clawban itself moves an issue after its card.")
+        (.PushIssue(data.IssuePush { board: n<base.of.Board>(ENG), card: n<base.of.Card>(5), team: base.TextId<base.of.LinearTeam> { text: "t" }, sent: data.AgreedIssue { title: "t" } }), "Only Clawban itself sends a card to Linear.")
+    ]
+    for (command, why) in cases { assert why_not(mut w, .Card(command.clone()), seen) == why }
+}
+
+test "a linked card says what its issue says on a Linear board, and keeps its own words elsewhere" {
+    let issue: data.Issue = an_issue(5, "Ticket")
+    issue.description = "From Linear"
+    issue.state = state("s-2")
+    issue.parent = .Some("ENG-1")
+    for (board, take_title) in [(ENG, true), (ENG, false), (GARDEN, true), (GARDEN, false)] {
+        let w: data.Workspace = world()
+        let i: u64 = with_card(mut w, 1, board, 0, "Mine")
+        w.cards[i].value.notes = "My notes"
+        w.cards[i].value.title_follows_thread = .Some(true)
+        w.cards[i].value.parent_card_id = .Some(n<base.of.Card>(9))
+        let _ = with_issues(mut w, .Card(.LinkIssue { card: n<base.of.Card>(1), issue: "ENG-5", take_title, board: .None }), read([issue.clone()]), data.Settings {})?
+        let card: view data.Card = w.cards[i].value
+        assert card.title == (if take_title { "Ticket" } else { "Mine" }) && card.title_follows_thread.is_none() == take_title
+        assert card.parent_identifier == .Some("ENG-1") && card.parent_card_id.is_none() && !card.dirty && card.updated_at == NOW
+        if board == ENG {
+            assert card.linear.is_some() && card.local_only.is_none() && card.notes == "From Linear" && card.column_id == col(ENG, 2)
+        } else { assert card.imported_from.is_some() && card.linear.is_none() && card.notes == "My notes" && card.column_id == col(GARDEN, 0) }
+    }
+}
+
+test "a card goes to a Linear board and is linked there in one step" {
+    let issue: data.Issue = an_issue(5, "Ticket")
+    let cases: Vec<(u64, str, u64)> = [(GARDEN, "s-0", 0), (GARDEN, "s-2", 2), (OPS, "s-2", 2)]
+    for (from, state_id, at) in cases {
+        issue.state = state(state_id)
+        let w: data.Workspace = world()
+        let _ = with_card(mut w, 9, ENG, at, "There")
+        let i: u64 = with_card(mut w, 1, from, 0, "Mine")
+        w.cards[i].value.agent = .Some(json.keep(an_agent("t-1", .Running)))
+        w.cards[i].value.mission_id = .Some(n<base.of.Mission>(1))
+        let link: data.Command = .Card(.LinkIssue { card: n<base.of.Card>(1), issue: "ENG-5", take_title: true, board: .Some(n<base.of.Board>(ENG)) })
+        // Nothing is left to push: no second issue, and none that moves.
+        assert with_issues(mut w, link, read([issue.clone()]), data.Settings {})?.next.is_empty()
+        let card: view data.Card = w.cards[i].value
+        assert card.board_id == n<base.of.Board>(ENG) && titles(w, ENG, at) == "Ticket,There" && card.mission_id.is_none() && card.agent.is_some()
+        assert data.issue_of(card) == .Some(a_link(5)) && card.linear.is_some() && !card.dirty && card.local_only.is_none() && card.rehome.is_none()
+    }
+}
+
+test "an issue a card refers to follows it to any other column, and nothing else sends anything" {
+    let follows: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i-5" }, role: .Done, column: "Done" })
+    // The board, whether the card refers to an issue, the column it goes to, and what follows.
+    // From "In Progress" to "In QA" too, which is of the same kind: Linear may have a state of that name.
+    let to_qa: data.Command = .Card(.MoveIssue { issue: base.TextId<base.of.LinearIssue> { text: "i-5" }, role: .InProgress, column: "In QA" })
+    let cases: Vec<(u64, bool, u64, Vec<data.Command>)> = [
+        (GARDEN, true, 3, [follows]), (GARDEN, false, 3, []), (GARDEN, true, 1, []), (GARDEN, true, 4, [to_qa]), (ENG, true, 3, []), (ENG, true, 4, [])
+    ]
+    for (board, refers, to, wanted) in cases {
+        let w: data.Workspace = world()
+        w.boards[board - 1].value.columns.push(json.keep(data.Column { id: col(board, 4), name: "In QA", role: .InProgress }))
+        let i: u64 = with_card(mut w, 1, board, 1, "Water")
+        if refers { w.cards[i].value.imported_from = .Some(a_link(5)) }
+        let came: data.Outcome = with_issues(mut w, .Card(.Move { card: n<base.of.Card>(1), column: col(board, to), before: .None }), read([]), data.Settings {})?
+        assert came.next == wanted && w.cards[i].value.column_id == col(board, to)
+    }
+}
+
+test "long notes are cut at a line or word and point to Linear" {
+    let end: str = "\n\n… (cut short; the full description is in Linear: u)"
+    let cases: Vec<(str, str)> = [
+        (" short ", "short"), ("x".repeat(4000), "x".repeat(4000)), ("x".repeat(4001), "${"x".repeat(4000)}$end")
+        ("${"x".repeat(3000)}\n${"y ".repeat(900)}", "${"x".repeat(3000)}$end"), ("a ${"x".repeat(4500)}", "a ${"x".repeat(3998)}$end")
+    ]
+    for (text, wanted) in cases { assert short_notes(text, "u") == wanted }
+}

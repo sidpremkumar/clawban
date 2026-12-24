@@ -1,0 +1,114 @@
+/// Hex's dictation, played: no program is started here.
+namespace work
+
+priv fn ran(output: str, status: i32 = 0) -> outside.Ran { outside.Ran { status, output: output.clone(), errors: "" } }
+priv fn no(code: str, status: i32 = 1) -> outside.Ran { ran("{\"status\":\"error\",\"code\":\"$code\",\"message\":\"Made-up reason\"}", status) }
+const DONE: str = "{\"version\":6,\"status\":\"done\",\"changed\":true}"
+const START: str = "run hex dictation start --json"
+const STOP: str = "run hex dictation stop --print --json"
+const CANCEL: str = "run hex dictation cancel --json"
+
+/// Does these with Hex's answers, one after the other, and gives what each came to and what Hex was asked.
+priv fn hears(steps: Vec<data.Dictate>, answers: Vec<outside.Ran>, rests: bool = false, wall: Option<outside.Wall> = .None) -> (Vec<str>, Vec<str>) {
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    let voice: Shared<std.sync.Mutex<Voice>> = Shared.new_mutex<Voice>(Voice {})
+    defer Shared.release_mutex<Voice>(move voice)
+    Shared.with_mutex(system) { mut s => { s.tools.insert("hex", "/bin/hex"); s.ran = answers.clone() } }
+    let came: Vec<str> = provide { outside.FakeSystem(system) } { if wall is .Some(it) { provide { outside.DryRun(it) } { goes(voice, steps, rests) } } else { goes(voice, steps, rests) } }
+    (came, outside.asked(system))
+}
+priv fn goes(voice: Shared<std.sync.Mutex<Voice>>, steps: Vec<data.Dictate>, rests: bool) -> Vec<str> needs { outside.Programs } {
+    provide { HexDictation(voice) } {
+        let out: Vec<str> = []
+        for what in steps {
+            let came: Result<str, outside.Failed> = try { match what { .Start => { outside.Dictation.start()?; "" }, .Stop => outside.Dictation.stop()?, .Cancel => { outside.Dictation.cancel()?; "" } } }
+            out.push(match came { .Ok(said) => said.clone(), .Err(why) => "${why.why} ${why.quoted}".trim().clone() })
+        }
+        if rests { outside.Dictation.rest(); outside.Dictation.rest() }
+        out
+    }
+}
+
+test "what is said between two presses is given as text, and Hex is asked only that" {
+    let (came, asked) = hears([.Start, .Stop, .Start, .Cancel], [ran(DONE), ran("{\"status\":\"transcript\",\"text\":\" Ship it.\\r\\n\\u001b[2JNow. \"}"), ran(DONE), ran(DONE)])
+    std.test.assert_eq("the words", came[1], "Ship it.\nNow.")
+    assert came[0] == "" && came[3] == "" && asked == [START, STOP, START, CANCEL]
+    let long: str = "ab".repeat(HEX_WROTE)
+    let (cut, _) = hears([.Stop], [ran("{\"status\":\"transcript\",\"text\":\"$long\"}")])
+    assert cut[0].char_count() == HEX_WROTE
+}
+
+test "each no of Hex's is said, and one cancel goes out when nobody can tell whether it records" {
+    let heard: str = "Hex heard nothing."
+    let didnt: str = "Hex didn't do what Clawban asked it for."
+    for (what, answer, says, cancels) in [
+        (data.Dictate.Start, no("not-running", 3), "Hex isn't running. Open Hex.app first.", false), (.Start, ran("", 3), "Hex isn't running. Open Hex.app first.", false)
+        // The user dictates somewhere else, which goes on.
+        (.Start, no("busy"), "$didnt Made-up reason", false), (.Start, no("not-ready"), "$didnt Made-up reason", false), (.Start, ran("what?"), didnt.clone(), true), (.Start, ran("{\"status\":\"transcript\"}"), didnt.clone(), true)
+        (.Stop, no("no-speech", 4), heard.clone(), false), (.Stop, no("discarded", 4), heard.clone(), false), (.Stop, ran("", 4), heard.clone(), false), (.Stop, ran("{\"status\":\"transcript\",\"text\":\" \"}"), heard.clone(), false)
+        (.Stop, ran(DONE), didnt.clone(), true)
+    ] {
+        let (came, asked) = hears([what], [answer.clone(), ran(DONE)])
+        std.test.assert_eq(answer.output, came[0], says)
+        assert asked == (if cancels { [if what == .Start { START } else { STOP }, CANCEL] } else { [if what == .Start { START } else { STOP }] })
+    }
+}
+
+test "a stop that Hex refuses ends in one cancel if the recording is ours, and else Hex is left alone" {
+    let cases: Vec<(outside.Ran, bool)> = [
+        (no("busy"), true), (no("not-ready"), true), (no("a-new-word", 9), true), (ran("what?"), true)
+        // Nothing records any more.
+        (no("not-running", 3), false), (no("no-speech", 4), false), (no("discarded", 4), false)
+    ]
+    for (answer, cancels) in cases {
+        // The engine ends afterwards, and has nothing left to give up.
+        let (came, asked) = hears([.Start, .Stop], [ran(DONE), answer.clone(), ran(DONE)], true)
+        std.test.assert_eq(answer.output, asked.len(), if cancels { 3 } else { 2 })
+        assert came[1] != "" && asked[..2] == [START, STOP] && (!cancels || asked[2] == CANCEL)
+    }
+    // The user dictates somewhere else: nothing here began it, or Hex said no when it was to begin.
+    assert hears([.Stop], [no("busy")], true).1 == [STOP]
+    assert hears([.Start, .Stop], [no("busy"), no("busy")], true).1 == [START, STOP]
+}
+
+layer NeverAnswers(asked: Shared<std.sync.Mutex<Vec<str>>>): outside.Programs {
+    fn find(tool: str) -> Option<str> { .None }
+    fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
+        Shared.with_mutex(asked) { mut all => all.push("${what.args[1]} ${what.timeout_ms}") }
+        fail outside.Failed { fault: .TimedOut, why: "hex took too long and was ended.", quoted: "half of what was said" }
+    }
+    fn follow(what: outside.Run) -> u64 fails { outside.Failed } { 0 }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { outside.Failed } { .None }
+    fn stop(program: u64) {}
+}
+
+test "an answer that never comes ends in one cancel, and what was printed by then is told nobody" {
+    let cases: Vec<(data.Dictate, Vec<str>)> = [(data.Dictate.Start, ["start 5000", "cancel 5000"]), (.Stop, ["stop 30000", "cancel 5000"]), (.Cancel, ["cancel 5000"])]
+    for (what, all) in cases {
+        let asked: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex<Vec<str>>(move asked)
+        let voice: Shared<std.sync.Mutex<Voice>> = Shared.new_mutex<Voice>(Voice {})
+        defer Shared.release_mutex<Voice>(move voice)
+        let came: Vec<str> = provide { NeverAnswers(asked) } { goes(voice, [what], true) }
+        assert Shared.with_mutex(asked) { mut it => it.clone() } == all && (what != .Stop || !came[0].contains("half"))
+    }
+}
+
+test "an engine that ends gives a recording up once, and lets none begin" {
+    let cases: Vec<(Vec<data.Dictate>, Vec<outside.Ran>, Vec<str>)> = [
+        ([data.Dictate.Start], [ran(DONE), ran(DONE)], [START, CANCEL]), ([.Start, .Stop], [ran(DONE), ran("{\"status\":\"transcript\",\"text\":\"a\"}")], [START, STOP])
+        ([.Start, .Cancel], [ran(DONE), ran(DONE)], [START, CANCEL]), ([.Start], [no("busy")], [START]), ([], [], [])
+    ]
+    for (steps, answers, all) in cases { assert hears(steps, answers, true).1 == all }
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    let voice: Shared<std.sync.Mutex<Voice>> = Shared.new_mutex<Voice>(Voice { is_over: true })
+    defer Shared.release_mutex<Voice>(move voice)
+    provide { outside.FakeSystem(system) } { assert goes(voice, [.Start], false) == ["Clawban is quitting."] }
+    assert outside.asked(system).is_empty()
+}
+
+test "a dry run starts no Hex, whatever is pressed" {
+    for wall in [outside.Wall.Dry, .Quiet] { assert hears([.Start, .Stop, .Cancel], [], true, .Some(wall)).1.is_empty() }
+}

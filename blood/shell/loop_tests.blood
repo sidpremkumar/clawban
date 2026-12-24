@@ -1,0 +1,327 @@
+namespace shell
+
+test "the wait ends for a timer, for the display while something moves or a frame missed the display, and else hardly ever" {
+    let ms: u64 = 1_000_000
+    let cases: [(u64, bool, Option<u64>, u64); 10] = [
+        (0, false, .None, LONG_MS),
+        (0, true, .None, TICK_MS),
+        // Due already, or right now.
+        (0, false, .Some(5 * ms), 0),
+        (0, true, .Some(10 * ms), 0),
+        // Never before it is due.
+        (0, false, .Some(10 * ms + 1), 1),
+        (0, false, .Some(40 * ms), 31),
+        (0, true, .Some(900 * ms), TICK_MS),
+        // A frame that isn't on screen yet is tried again soon, whatever else there is.
+        (1, false, .None, 4),
+        (2, true, .Some(5 * ms), 0),
+        // And less and less often on a display that takes none.
+        (5_000, true, .None, 1_000),
+    ]
+    for (misses, moving, due, wait) in cases { assert wait_ms(misses, moving, due, 10 * ms) == wait }
+}
+
+test "a frame that was dropped, or that the one before it may cover, is shown again until it is surely on screen" {
+    assert misses_after(0, 90, true) == 0 && misses_after(3, 90, true) == 0
+    assert misses_after(0, 0, true) == 1 && misses_after(0, 90, false) == 1
+    // A GPU that hangs is asked less and less often.
+    assert misses_after(5, 90, false) == 6 && wait_ms(6, true, .None, 0) == 1_000
+}
+
+@derive(Copy, Eq)
+priv enum Two { First, Second }
+
+@derive(Copy, Eq)
+priv enum Told { Close, Open, Quit }
+
+/// Has two windows, and when one is asked to close only those in `left` stay. The first has a draft, which ends with it. `is_closed`: the user
+/// closed them, and only the item in the menu bar is left. `stays`: it has something to ask before it quits.
+priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, draft: kit.composer.Draft, asks: Vec<Ask<Two, Told>> = [], pages: Vec<kit.WebPage> = [], comes: bool = false, is_closed: bool = false, stays: bool = false }
+
+impl App<Two, Told> for Pair {
+    fn theme(a: Self) -> view kit.Theme { a.theme }
+    /// Closing puts a line before the one that was there.
+    fn menus(a: Self) -> Menu<Told> {
+        let m = Menu.new<Told>()
+        if a.open.len() < 2 { m.item("Open", .Open) }
+        m.item("Close", .Close)
+        m
+    }
+    fn windows(a: Self) -> Vec<Spec<Two>> { [Spec { win, title: "", w: 100.0, h: 100.0, shown: !a.is_closed, lights: if a.open.len() < 2 { .Some((14.0, 15.0)) } else { .None } } for win in a.open] }
+    fn draw(_a: Self, _win: Two, mut _v: ui.View<Told>) {}
+    fn update(mut a: Self, msg: Told, mut cmds: ui.Cmds<Told>) {
+        if msg == .Quit {
+            if !a.stays { cmds.quit() }
+            return
+        }
+        a.open = a.left.clone()
+        a.asks.push(.Copy { text: "gone" })
+        a.asks.push(.Say { text: "gone" })
+        if !a.open.contains(.First) { a.draft.close() }
+        a.hand_over()
+    }
+    fn hear(_a: Self, event: Event<Two>) -> Option<Told> { 
+        match event {
+            .CloseAsked { .. } => .Some(.Close)
+            .QuitAsked => .Some(.Quit)
+            .Folder { win: .Second, path: "/work/Gärten" } => .Some(.Open)
+            .Files { win: .Second, paths } if paths == ["/work/a b.pdf", "/work/Gärten.txt"] => .Some(.Open)
+            .PictureFile { win: .Second, path: "/work/mole.png" } => .Some(.Open)
+            .Front { is: false } => .Some(.Open)
+            _ => .None
+        }
+    }
+    fn asks(mut a: Self) -> Vec<Ask<Two, Told>> { std.mem.replace(mut a.asks, []) }
+    fn laid_out(mut a: Self, _win: Two, _scene: ui.Scene<Told>, _now_ns: u64) -> bool {
+        if a.comes { a.pages = [kit.WebPage { slot: 3, version: 1 }] }
+        false
+    }
+    fn pages(a: Self, _win: Two) -> Vec<kit.WebPage> { a.pages.clone() }
+    fn due(_a: Self) -> Option<u64> { .None }
+    fn prepare(mut _a: Self, _win: Two, _size: ui.Size, _measure: |str, ui.Font| -> f32, _stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {}
+    fn typed(_a: Self, _win: Two, _slot: u32, move _heard: kit.composer.Heard) -> Option<Told> { .None }
+}
+
+priv fn Pair.hand_over(mut a: Pair) { for order in move a.draft.take_orders() { a.asks.push(.Box { win: .First, slot: 1, order: move order }) } }
+
+test "a window that ends inside AppKit's own loop keeps its place, and the menu bar its lines, until the turn changes them" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let cases: [Vec<Two>; 3] = [[.Second], [.First], []]
+        for left in cases {
+            let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone(), draft: kit.composer.Draft.new("") }
+            // One picture is still in the draft, the other was sent.
+            let dir = pasted_folder()
+            let (pasted, sent) = (keep_picture(dir, "png") ?? "", keep_picture(dir, "png") ?? "")
+            assert std.sys.Fs.exists(pasted)? && std.sys.Fs.exists(sent)?
+            for heard in [kit.composer.Heard.PictureComing, .PastePicture { path: pasted.clone() }] { let _ = app.draft.hear(heard.clone(), true) }
+            let bar = App.menus(app)
+            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: move bar, seat: Seat { app: move app, win: .None } }
+            for win in [Two.First, Two.Second] {
+                l.panes.push(Pane { win, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+            }
+            let place = std.hot.box_new<Loop<Pair, Two, Told>>(move l)
+            // Windows without a host all have the handle 0, so this is the first one's.
+            let close = ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 0, a: 0, b: 0, t_ns: 0 }
+            assert live_frame<Pair, Two, Told>(0, close, place) == 1
+            l = std.hot.box_into_inner<Loop<Pair, Two, Told>>(place)
+            assert l.panes.len() == 2
+            for p in l.panes { assert p.gone == !left.contains(p.win) && p.lights.is_some() == left.contains(p.win) }
+            // Someone may still have the old menu bar open, so what they pick in it is looked up there.
+            assert l.bar_old && sent_by(l.bar, 0) is .Some(.Close)
+            l.do_asks()
+            l.close_gone()
+            assert [p.win for p in l.panes] == left
+            assert std.sys.Fs.exists(pasted)? == left.contains(.First)
+            // Asking when no window is left does nothing, except that a file goes.
+            l.seat.app.asks.push(.Copy { text: "late" })
+            l.seat.app.draft.forget(sent)
+            l.seat.app.hand_over()
+            l.do_asks()
+            assert !std.sys.Fs.exists(sent)?
+        }
+    }
+}
+
+priv extern service Picking { fn keep(host: u64, files: u64, paths: [u8]) = "shell_picked_keep"; }
+
+test "T3 Code gets no page or a thread's as it was put together, and Rex gets none" {
+    let page = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555/mcp%3At"
+    assert is_for(.T3, page) && is_for(.Rex, "") && is_for(.T3, "") && !is_for(.Rex, page)
+    for odd in ["https://example.com", "https://app.t3.codes/threads", "$page?a=b", "$page#a", "$page/", page.replace("%3A", ":"), page.replace("https", "http"), "file:///usr/bin/true"] { assert !is_for(.T3, odd) }
+}
+
+test "a page that an agent's app can't show goes to the browser, and only when that can't either there is a beep" {
+    provide { Native } {
+        let page = std.bytes.of_str("https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555/mcp%3At")
+        // Nothing is opened here: 1 stands for the browser, 2 for the beep.
+        assert Native.open_went(page, 1, 1) == 0 && Native.open_went(page, 0, 1) == 1 && Native.open_went(page, 0, 0) == 3
+        // An app without a page has none for the browser.
+        assert Native.open_went(std.bytes.of_str(""), 0, 1) == 2 && Native.open_went(std.bytes.of_str(""), 1, 1) == 0
+    }
+}
+
+test "a folder, files or a picture the user picked are told once, to the window that is still there" {
+    provide { ui.WindowHost, Native, Picking } {
+        for (files, paths) in [(0u64, "/work/Gärten"), (1, "/work/a b.pdf\0/work/Gärten.txt\0"), (2, "/work/mole.png\0")] {
+            let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: [.First], draft: kit.composer.Draft.new("") }
+            let bar = App.menus(app)
+            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: move bar, seat: Seat { app: move app, win: .None } }
+            for win in [Two.First, Two.Second] {
+                l.panes.push(Pane { win, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+            }
+            l.panes[0].gone = true
+            l.hear_picked()
+            // Windows without a host have the handle 0, and nobody has 9.
+            let unheard: [(u64, str); 2] = [(9, paths.clone()), (0, "/work")]
+            for (host, path) in unheard {
+                Picking.keep(host, files, std.bytes.of_str(path))
+                l.hear_picked()
+                assert l.seat.app.open.len() == 2
+            }
+            Picking.keep(0, files, std.bytes.of_str(paths))
+            l.hear_picked()
+            let none: [u64; 3] = [0; 3]
+            assert l.seat.app.open.len() == 1 && Native.picked_next(mut none) == 0
+            for p in mut l.panes { p.gone = true }
+            l.close_gone()
+        }
+    }
+}
+
+test "an app that isn't in front hears so first thing, and not again" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: [.Second], draft: kit.composer.Draft.new("") }
+        let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: move app, win: .None } }
+        l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+        l.look_around()
+        assert l.seat.app.open == [Two.Second]
+        l.seat.app.open = [.First]
+        l.look_around()
+        assert l.seat.app.open == [Two.First]
+        l.close_gone()
+    }
+}
+
+test "each bit of the system's state is one setting" {
+    let cases: [(u64, System); 5] = [
+        (0, System {}), (1, System { dark: true }), (2, System { contrast: true }), (4, System { less_motion: true }), (8, System { bars: .Always })
+    ]
+    for (bits, is) in cases { assert system_of(bits) == is }
+}
+
+test "what the native side says of a picture" {
+    let ready = picture_of<Two>(.Second, [77, 5, 3, 1520, 920, 0])
+    assert ready == Event<Two>.Picture { win: .Second, id: 5, image: ui.ImageId { raw: 3 }, w: 1520, h: 920, ms: 0 }
+    assert picture_of<Two>(.First, [77, 5, 3, 640, 360, 12_400]) is .Picture { ms: 12_400, .. }
+    assert picture_of<Two>(.First, [77, 5, 0, 0, 0, 0]) == Event<Two>.NoPicture { win: .First, id: 5 }
+}
+
+test "a pasted picture is a file of its own until it is forgotten, and nothing else is removed" {
+    provide { files.Fake } {
+        let path = keep_picture("/tmp/pasted", "png") ?? ""
+        assert path.starts_with("/tmp/pasted/") && path.ends_with(".png") && std.sys.Fs.read_text(path)? == "png"
+        std.sys.write_text("/tmp/mine.png", "x")?
+        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_in("/tmp/pasted", other) }
+        assert std.sys.Fs.exists("/tmp/mine.png")? && std.sys.Fs.exists(path)?
+        assert forget_in("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        // What another app wrote for one drop: its folder goes with the last file.
+        for name in ["one.eml", "two.eml"] { files.Folder.open("/tmp/pasted/drop")?.save(name, "x")? }
+        for (name, left) in [("drop/../../mine.png", true), ("drop/one.eml/x", true), ("drop/one.eml", true), ("drop/two.eml", false)] {
+            std.test.assert_eq(name, forget_in("/tmp/pasted", "/tmp/pasted/$name"), name.ends_with(".eml"))
+            assert std.sys.Fs.exists("/tmp/pasted/drop")? == left
+        }
+        assert std.sys.Fs.exists("/tmp/mine.png")?
+        assert keep_picture("/tmp/pasted", "").is_none() && keep_picture("no full path", "png").is_none()
+    }
+}
+
+test "a page that only a layout brings into view is loaded in the next turn, which comes at once, and then the loop sleeps" {
+    provide { ui.WindowHost, Native } {
+        let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new("") }, win: .None, changed: false } }
+        l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) })
+        Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
+        assert !l.seat.changed
+        l.seat.app.comes = true
+        l.panes[0].scene.invalidate()
+        // What a turn does before it waits. Two lay something out, and the third has nothing to do.
+        for (loaded, more) in [(0u64, true), (1, false), (1, false)] {
+            l.refresh()
+            l.sync_pages()
+            assert l.panes[0].pages.len() == loaded
+            Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
+            assert l.seat.changed == more
+        }
+        // Frames that miss the display aside, which a window without a host always does, nothing ends the wait early.
+        assert !l.panes[0].scene.wants_frame_now() && l.panes[0].scene.next_deadline_ns().is_none() && wait_ms(0, false, .None, 0) == LONG_MS
+        Native.page_keep(0, [])
+    }
+}
+
+test "what an app asks for while it is told something is taken out at once, with no frame and no event, also of a window that isn't seen" {
+    provide { ui.WindowHost } {
+        for seen in [true, false] {
+            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [.First], draft: kit.composer.Draft.new("") }, win: .None, changed: false } }
+            l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0), seen })
+            // The box has an order of its own from the start.
+            let _ = l.seat.app.draft.take_orders()
+            let (taken, times): (u64, u64) = (0, 0)
+            l.tell([]) { mut a =>
+                times += 1
+                taken += App.asks(mut a).len()
+            }
+            // Each of the two asks for two things, and all four are out in one go.
+            l.tell([.Open, .Open]) { mut a =>
+                times += 1
+                taken += App.asks(mut a).len()
+            }
+            assert (taken, times) == (4, 1) && l.seat.app.asks.is_empty()
+        }
+    }
+}
+
+test "an address opens in the first app that takes it, and an app that fails with it ends the search" {
+    // What each app says, 0 for none that takes it, and how many are asked.
+    let cases: Vec<(Vec<u64>, bool, u64)> = [([0, 1, 1], true, 2), ([1, 1], true, 1), ([0, 0], false, 2), ([2, 1], false, 1), ([0, 2, 1], false, 2), ([], false, 0)]
+    for (says, opened, asked) in cases {
+        let (apps, seen): (Vec<str>, u64) = (["$n" for n in 0..says.len()], 0)
+        assert opens_first(apps, { app => seen += 1; says[(std.text.parse_u64(app) ?? 0)] }) == opened && seen == asked
+    }
+}
+
+test "animated pictures move only in a window that is seen, and never with less motion" {
+    provide { ui.WindowHost } {
+        let p = Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0) }
+        let asked: u64 = 0
+        // Whether it is seen, whether macOS wants less motion, what a step answers, and then the next moment, whether a frame is to be shown again, and
+        // whether it was asked at all.
+        for (seen, still, says, due, stale, asks) in [
+            (false, false, (true, 50u64), Option<u64>.None, false, 0u64), (true, true, (true, 50), .None, false, 0), (false, true, (true, 50), .None, false, 0),
+            (true, false, (false, 0), .None, false, 1), (true, false, (false, 50), .Some(50), false, 1), (true, false, (true, 90), .Some(90), true, 1)
+        ] {
+            p.seen = seen
+            p.stale = false
+            asked = 0
+            assert Pane.move_pictures(mut p, still, { _ => asked += 1; says }) == due && p.stale == stale && asked == asks
+        }
+    }
+}
+
+priv extern service Quits {
+    fn hear() = "shell_hear_quits";
+    fn waits(comes: u64) -> u64 = "shell_quit_waits";
+}
+
+test "whoever has the app quit, as macOS does when the Mac restarts, is heard with the window closed too, and waits until it ends or says that it stays" {
+    provide { ui.WindowHost, Native, Composers, files.Fake, Quits } {
+        Native.start()
+        Quits.hear()
+        // Nobody is there to hear it yet, so nobody waits.
+        assert Quits.waits(1) == 0
+        for ends in [false, true] {
+            let app = Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new(""), is_closed: true, stays: !ends }
+            let l = Loop.unseen<Pair, Two, Told>(move app, .First, ui.Size { w: 100.0, h: 100.0 })
+            l.panes[0].seen = false
+            // Nothing on the screen either, but what macOS says reaches it as it reaches a window.
+            l.panes[0].shell = ui.Window.open(100.0, 100.0, "", .Dark, .Headless {})
+            l.refresh()
+            assert !l.panes[0].wanted && !l.panes[0].shown && Quits.waits(2) == 1
+            let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+            let events: [ui.engine.HostEvent; 32] = [none; 32]
+            let n = ui.WindowHost.poll(l.panes[0].shell.host_handle(), 0, mut events)
+            assert events[0..n].any({ ev => ev.kind == ui.engine.EV_QUIT && (ev.mods & ui.QUIT_APP) != 0 })
+            for ev in events[0..n] { l.route(0, ev) }
+            // It still asks the user, or is about to end.
+            assert l.quit == ends && Quits.waits(0) == 1
+            if !ends {
+                // The user quits too while the question is open, from the menu bar. macOS goes on waiting for its one answer.
+                for ev in events[0..n] { l.route(0, ev) }
+                assert !l.quit && Quits.waits(0) == 1
+                l.seat.app.asks.push(.Stays)
+                l.do_asks()
+                assert !l.quit && Quits.waits(0) == 0
+            }
+        }
+        // For the tests after this one.
+        Native.stays()
+    }
+}

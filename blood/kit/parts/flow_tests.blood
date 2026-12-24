@@ -1,0 +1,155 @@
+/// Parts beside and under each other, laid out without a window.
+namespace kit
+
+priv struct Flowing { room: f32, widths: Vec<f32> }
+
+priv fn draw_flowing(a: Flowing, mut v: ui.View<bool>) {
+    v.col("page", ui.Box.fill()) { mut v => flow(mut v, "flow", a.room, 8.0, a.widths) { mut v, i => v.rect("part-$i", ui.Box { w: pt(a.widths[i]), h: pt(20.0) }) } }
+}
+
+test "parts stand beside each other while there is room, and else under each other, none left out" {
+    let three: Vec<f32> = [100.0, 60.0, 40.0]
+    // The room, the widths, and the row each part is in.
+    let cases: Vec<(f32, Vec<f32>, Vec<u64>)> = [
+        (0.0, three.clone(), [0, 0, 0]), (216.0, three.clone(), [0, 0, 0]), (215.0, three.clone(), [0, 0, 1]), (110.0, three.clone(), [0, 1, 1])
+        (50.0, three, [0, 1, 2]), (300.0, [], [])
+    ]
+    for (room, widths, rows) in cases {
+        let a = Flowing { room, widths: widths.clone() }
+        let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText {}, draw_flowing)
+        let (all, last, first) = (ui.key("page").child("flow"), 0u64, 0u64)
+        let one = rows.view_of().all({ row => row == 0 })
+        for i in 0..widths.len() {
+            if i > 0 && rows[i] != rows[i - 1] { first = i }
+            let id = if one { all.child("part-$i") } else { all.child("line").index(first).child("part-$i") }
+            let at = w.rect_of(id) ?? ui.Rect.zero()
+            assert at.w == widths[i] && at.y == rows[i].to_f32() * 25.0
+            last = i + 1
+        }
+        assert last == widths.len()
+    }
+}
+
+priv fn draw_button(room: f32, mut v: ui.View<bool>) {
+    v.col("page", ui.Box.fill()) { mut v => v.row("line", ui.Box {}) { mut v => button(mut v, "go", "Approve and make 4 cards", ButtonLook { room }, Theme.new(.Dark), true) } }
+}
+
+priv fn button_at(room: f32) -> ui.Rect {
+    let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+    w.invalidate()
+    let _ = w.step_with(room, mut ui.FakeShell {}, ui.OutlineText {}, draw_button)
+    w.rect_of(ui.key("page").child("line").child("go")) ?? ui.Rect.zero()
+}
+
+test "a button is as wide as its words and one line high, and only where they need more room than it has they go on" {
+    let (plain, roomy, tight) = (button_at(0.0), button_at(1000.0), button_at(80.0))
+    assert plain.h == Theme.new(.Dark).control() && roomy.h == plain.h && roomy.w == plain.w && plain.w > 80.0
+    assert tight.w == 400.0 && tight.h >= plain.h
+}
+
+priv fn draw_choices(most: f32, mut v: ui.View<bool>) {
+    v.col("page", ui.Box.fill()) { mut v => segmented(mut v, "which", "Autonomy", ["Pause after each stage", "Run to the end"], 0, Theme.new(.Dark), { _ => true }, most) }
+}
+
+test "choices share a line, each as wide as the longest, until their words would get too small, and then have a line each" {
+    // The room, whether both are as wide, and whether they are under each other.
+    for (most, alike, under) in [(0.0f32, true, false), (1000.0f32, true, false), (240.0f32, false, false), (120.0f32, true, true)] {
+        let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(most, mut ui.FakeShell {}, ui.OutlineText {}, draw_choices)
+        let all = ui.key("page").child("which")
+        let (one, two) = (w.rect_of(all.child("Pause after each stage")) ?? ui.Rect.zero(), w.rect_of(all.child("Run to the end")) ?? ui.Rect.zero())
+        assert one.w > 0.0 && (one.w == two.w) == alike && one.h == two.h
+        if under { assert two.x == one.x && two.y == one.y + one.h } else { assert two.y == one.y && two.x == one.x + one.w }
+    }
+}
+
+test "a menu is never wider than the window, and else as wide as it was asked to be" {
+    for (wide, is) in [(170.0f32, 170.0f32), (527.0f32, 384.0f32)] {
+        let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(wide, mut ui.FakeShell {}, ui.OutlineText {}, draw_menu)
+        let at = w.rect_of(ui.key("window").child("menu").child("place").child("raised").child("panel")) ?? ui.Rect.zero()
+        assert at.w == is && at.x >= 8.0 && at.x + at.w <= 392.0
+    }
+}
+
+priv fn draw_menu(wide: f32, mut v: ui.View<bool>) {
+    v.stack("window", ui.Box.fill()) { mut v => menu(mut v, "menu", "Mission actions", Layer { from: ui.key("window"), at: ui.Rect.new(300.0, 20.0, 24.0, 24.0) }, [MenuItem { label: "Cancel mission…" }], wide, Theme.new(.Dark), { _ => true }) }
+}
+
+priv fn draw_measured(a: bool, mut v: ui.View<bool>) {
+    let (t, _) = (Theme.new(.Dark), a)
+    v.col("page", ui.Box.fill()) { mut v =>
+        for i in 0..3u64 {
+            let (as_, icon): (Badge, str) = match i { 0 => (.Mono, ""), 1 => (.Chip, "flag"), _ => (.Pill, "") }
+            let w = badge_width(mut v, "Harbour", t, as_, icon != "")
+            v.rect("w-$i", ui.Box { w: pt(w), h: pt(1.0) })
+            v.row("r-$i", ui.Box {}) { mut v => badge(mut v, "it", "Harbour", BadgeLook { as_, icon: icon.clone() }, t) }
+        }
+        let w = toggle_width(mut v, "Sync to Linear", t)
+        v.rect("w-3", ui.Box { w: pt(w), h: pt(1.0) })
+        v.row("r-3", ui.Box {}) { mut v => toggle(mut v, "it", "Sync to Linear", ToggleLook {}, t, true) }
+        // Not all fit, and each still has its name.
+        flow(mut v, "whole", 100.0, 8.0, [60.0, 30.0, 40.0], { mut v, i => v.rect("part-$i", ui.Box { w: pt(30.0), h: pt(20.0) }) }, .Whole)
+    }
+}
+
+test "badges and check boxes are as wide as is said of them, and parts that keep their names go under each other" {
+    let w = ui.Scene.open<bool>(256, 400.0, 500.0)
+    w.invalidate()
+    // Without a window `measure_text` takes a letter for 7.8 wide, so they are drawn as wide.
+    let _ = w.step_with(true, mut ui.FakeShell {}, ui.OutlineText { advance: 7.8 }, draw_measured)
+    let page = ui.key("page")
+    for i in 0..4u64 {
+        let (said, is) = (w.rect_of(page.child("w-$i")) ?? ui.Rect.zero(), w.rect_of(page.child("r-$i").child("it")) ?? ui.Rect.zero())
+        assert is.w > 13.0 && (said.w - is.w).abs() <= 1.5
+    }
+    let top = w.rect_of(page.child("whole")) ?? ui.Rect.zero()
+    for i in 0..3u64 { assert w.rect_of(page.child("whole").child("part-$i")) is .Some(at) && at.y == top.y + i.to_f32() * 25.0 }
+}
+
+@derive(Copy)
+priv struct Low { window: f32, sheet: f32, left: f32, right: f32 }
+priv fn draw_low(a: Low, mut v: ui.View<bool>) {
+    let t = Theme.new(.Dark)
+    let look = SheetLook { title: "Cancel it?", w: a.sheet, taken: ui.Insets { left: a.left, right: a.right } }
+    let wide = look.wide(v.vp())
+    v.stack("window", ui.Box.fill()) { mut v => sheet(mut v, "sheet", look, t, true, { mut _v => }, { mut _v => }, { mut v => foot(mut v, Foot { wide, close: "Keep the mission", go: "Cancel the mission" }, t, true, true) }) }
+}
+
+test "the buttons of a sheet stay in it, whatever is taken at its sides and however narrow it is" {
+    // The words of both take about 240 points: beside each other in the first, in two lines in the others.
+    for (a, whole) in [(Low { window: 400.0, sheet: 520.0, left: 0.0, right: 0.0 }, true), (Low { window: 400.0, sheet: 520.0, left: 90.0, right: 60.0 }, false), (Low { window: 900.0, sheet: 230.0, left: 0.0, right: 0.0 }, false)] {
+        let w = ui.Scene.open<bool>(512, a.window, 500.0)
+        w.invalidate()
+        let _ = w.step_with(a, mut ui.FakeShell {}, ui.OutlineText { advance: 7.8 }, draw_low)
+        let panel = ui.key("window").child("sheet").child("place").child("raised").child("panel")
+        let (all, foot) = (w.rect_of(panel) ?? ui.Rect.zero(), panel.child("foot"))
+        let (no, yes) = (w.rect_of(foot.child("cancel").child("press")) ?? ui.Rect.zero(), w.rect_of(foot.child("yes").child("press")) ?? ui.Rect.zero())
+        assert all.x >= a.left && all.x + all.w <= a.window - a.right && no.w > 0.0 && yes.w > 0.0
+        assert no.x >= all.x && no.x + no.w <= yes.x && yes.x + yes.w <= all.x + all.w && (yes.h < 30.0) == whole
+    }
+}
+
+priv struct Asks { words: str }
+priv fn draw_question(a: Asks, mut v: ui.View<bool>) {
+    v.stack("window", ui.Box.fill()) { mut v => question(mut v, "Delete this card?", a.words, Foot { go: "Delete Card", danger: true }, Theme.new(.Dark), true, true) }
+}
+
+test "a question is as high as what it says, and never higher than the window" {
+    let highs: Vec<f32> = []
+    for words in ["It goes away.", std.text.repeat("It goes away for good. ", 12), std.text.repeat("It goes away for good. ", 200)] {
+        let w = ui.Scene.open<bool>(512, 900.0, 500.0)
+        w.invalidate()
+        let _ = w.step_with(Asks { words: words.clone() }, mut ui.FakeShell {}, ui.OutlineText { advance: 7.8 }, draw_question)
+        let panel = ui.key("window").child("question").child("place").child("raised").child("panel")
+        let (all, text, foot) = (w.rect_of(panel) ?? ui.Rect.zero(), w.rect_of(panel.child("body").child("words").child("text")) ?? ui.Rect.zero(), w.rect_of(panel.child("foot")) ?? ui.Rect.zero())
+        assert all.h > 0.0 && all.y >= 0.0 && all.y + all.h <= 500.0 && foot.y + foot.h <= all.y + all.h
+        if all.h < 400.0 { assert (foot.y - text.y - text.h - SPACE_XL - 1.0).abs() < 1.5 }
+        highs.push(all.h)
+    }
+    assert highs[0] < 140.0 && highs[1] > highs[0] && highs[2] > highs[1]
+}

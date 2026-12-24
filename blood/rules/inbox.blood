@@ -1,0 +1,196 @@
+/// What agents bring to the user, and what became of it. Whoever asked hears the answer through `Outcome.next`.
+namespace rules
+
+/// How many settled items a board keeps; the oldest go.
+const SETTLED_LIMIT: u64 = 50
+const SUMMARY_LIMIT: u64 = 120
+const DRAWN_LIMIT: u64 = 20_000
+
+priv fn inbox_command(mut boards: data.Workspace, command: data.InboxCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
+    let made: Vec<data.Place> = []
+    let next: Vec<data.Command> = []
+    match command {
+        .Add { board, item } => {
+            let b: u64 = board_at(boards, board)?
+            if boards.boards.any({ other => other.value.inbox.any({ old => old.value.id == item.id }) }) { fail no("Another inbox item already has that id.") }
+            boards.boards[b].value.inbox.push(json.keep(new_item(item, now.seen.at)?))
+            made = [.Inbox(board)]
+        }
+        .Answer { board, item, answer, on_own } => {
+            may_settle(by)?
+            let b: u64 = board_at(boards, board)?
+            let i: u64 = open_item(boards.boards[b].value, item)?
+            let words: str = one_line(answer)
+            if words.is_empty() { fail no("Write the answer first.") }
+            next = tell_minion(boards.boards[b].value, boards.boards[b].value.inbox[i].value, words, by, on_own)
+            settle(mut boards.boards[b].value, i, if by == .User { words } else if on_own { "${agent_name(by)}: $words" } else { "$words${passed_on(by)}" }, now.seen.at)
+            sent_by(mut boards.boards[b].value, item, by, on_own)
+        }
+        .Dismiss { board, item, on_own } => {
+            may_settle(by)?
+            let b: u64 = board_at(boards, board)?
+            let i: u64 = open_item(boards.boards[b].value, item)?
+            // Nobody waits for word on an FYI.
+            if boards.boards[b].value.inbox[i].value.kind != .Fyi {
+                next = tell_minion(boards.boards[b].value, boards.boards[b].value.inbox[i].value, "dismissed", by, on_own)
+            }
+            settle(mut boards.boards[b].value, i, if by == .User { "Dismissed" } else if on_own { "${agent_name(by)} dismissed it" } else { "Dismissed${passed_on(by)}" }, now.seen.at)
+            sent_by(mut boards.boards[b].value, item, by, on_own)
+        }
+        .Withdraw { board, item, why } => {
+            let b: u64 = board_at(boards, board)?
+            let i: u64 = open_item(boards.boards[b].value, item)?
+            let old: view data.InboxItem = boards.boards[b].value.inbox[i].value
+            // The captain has to hear it only when it knew of the item.
+            let is_news: bool = old.digested_at.is_some() || old.discussed_at.is_some()
+            if is_news { boards.boards[b].value.inbox[i].value.withdrawn_unheard_at = .Some(now.seen.at) }
+            let words: str = one_line(why)
+            settle(mut boards.boards[b].value, i, if words.is_empty() { "Withdrawn by the minion" } else { "Withdrawn: $words" }, now.seen.at)
+        }
+        .Discuss { board, item, on } => {
+            let b: u64 = board_at(boards, board)?
+            if on && boards.boards[b].value.captain.is_none() { fail no("This board has no captain to talk it through with.") }
+            let i: u64 = open_item(boards.boards[b].value, item)?
+            if boards.boards[b].value.inbox[i].value.discussed_at.is_some() != on {
+                // A captain that takes it up knows it already.
+                if on && !(by is .Captain { .. }) {
+                    let fence: base.Fence = a_fence(now)?
+                    next = [.Crew(.Tell { board, seat: .Captain, card: card_of(boards.boards[b].value.inbox[i].value), text: to_discuss(boards, boards.boards[b].value.inbox[i].value, fence), notes: [] })]
+                }
+                boards.boards[b].value.inbox[i].value.discussed_at = if on { .Some(now.seen.at) } else { .None }
+            }
+        }
+    }
+    data.Outcome { answer: data.Answer { made, notes: [] }, next }
+}
+
+/// As an agent brought it, but tidy, open and from now.
+priv fn new_item(asked: data.InboxDraft, at: base.Moment) -> data.InboxItem fails { data.Refused } {
+    if asked.id.text.is_empty() { fail no("An inbox item needs an id.") }
+    if asked.pick is .Some(pick) { if pick.to_u64() >= asked.options.len() { fail no("The pick isn't one of the options.") } }
+    let detail: str = data.without_tag(asked.detail)
+    let summary: str = data.without_tag(one_line(asked.summary))
+    data.InboxItem {
+        card_id: asked.card, created_at: at, html: if asked.html is .Some(page) { .Some(first_chars(page, DRAWN_LIMIT)) } else { .None }
+        id: asked.id.clone(), kind: asked.kind, options: [json.keep(option.clone()) for option in asked.options], pick: asked.pick
+        summary: if summary.is_empty() { summary_of(detail) } else { cap(summary, SUMMARY_LIMIT) }, detail
+    }
+}
+
+priv fn open_item(board: data.Board, id: base.TextId<base.of.InboxItem>) -> u64 fails { data.Refused } {
+    for i in 0..board.inbox.len() { if board.inbox[i].value.id == id && board.inbox[i].value.resolved_at.is_none() { return i } }
+    fail no("That inbox item isn't open any more.")
+}
+
+/// The minion only withdraws what it brought, and a card's agent has no say, even with the user's words in its mouth.
+priv fn may_settle(by: data.Caller) fails { data.Refused } {
+    if by is .Minion { .. } | .CardAgent { .. } { fail no("Only the user answers that, or the captain for them. The minion can withdraw it.") }
+}
+
+priv fn agent_name(by: data.Caller) -> str {
+    match by { .Captain { .. } => "Captain", .MissionMate { .. } => "Mission mate", _ => "Agent" }
+}
+
+/// Follows an answer that an agent sent as the user's, so that it never reads as if the user had pressed it.
+priv fn passed_on(by: data.Caller) -> str {
+    let who: str = match by { .Captain { .. } => "the captain", .MissionMate { .. } => "the mission mate", _ => "an agent" }
+    " (the user's word, passed on by $who)"
+}
+
+/// Records who sent it, by who asks, and what they say of it. The item is gone already if it was among the oldest settled.
+priv fn sent_by(mut board: data.Board, id: base.TextId<base.of.InboxItem>, by: data.Caller, on_own: bool) {
+    let i: u64 = board.inbox.find_index({ item => item.value.id == id }) ?? { return }
+    board.inbox[i].value.resolved_by = match by { .User => .Some(.User), .Captain { .. } => .Some(.Captain), _ => .None }
+    board.inbox[i].value.resolved_on_own = if by == .User { .None } else { .Some(on_own) }
+}
+
+/// From the last of the new ids, which nothing else in the command takes.
+priv fn a_fence(now: data.Now) -> base.Fence fails { data.Refused } {
+    if now.ids.is_empty() { fail no("That is too much at once. Do it in parts.") }
+    base.Fence.new(now.ids[now.ids.len() - 1])
+}
+
+priv fn settle(mut board: data.Board, i: u64, how: str, at: base.Moment) {
+    board.inbox[i].value.resolved_at = .Some(at)
+    board.inbox[i].value.resolution = .Some(how.clone())
+    let settled: Vec<base.Moment> = []
+    for item in board.inbox { if item.value.resolved_at is .Some(when) { settled.push(when) } }
+    if settled.len() <= SETTLED_LIMIT { return }
+    settled.sort_by { a, b => a.ms.cmp(b.ms) }
+    // Of those settled at the same moment, the first in the list goes.
+    let extra: u64 = settled.len() - SETTLED_LIMIT
+    let last: i64 = settled[extra - 1].ms
+    let at_item: u64 = 0
+    while extra > 0 && at_item < board.inbox.len() {
+        let goes: bool = if board.inbox[at_item].value.resolved_at is .Some(when) { when.ms <= last } else { false }
+        if goes {
+            let _ = board.inbox.try_remove(at_item)
+            extra -= 1
+        } else { at_item += 1 }
+    }
+}
+
+/// Only what the user typed here goes as it is. Their answer that an agent passes on arrives whole, on one line.
+priv fn tell_minion(board: data.Board, item: data.InboxItem, answer: str, by: data.Caller, on_own: bool) -> Vec<data.Command> {
+    if board.minion.is_none() { return [] }
+    let text: str = if by == .User { "[User] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — $answer" } else if on_own {
+        let name: str = agent_name(by)
+        "[$name] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — ${base.noted(answer, WORDS)} (the ${std.text.lower(name)} answered this, not the user, and it is still the user's to change)"
+    } else { "[User] Re: ${base.noted(item.summary, SUMMARY_LIMIT)} — ${base.in_a_line(answer)}${passed_on(by)}" }
+    [.Crew(.Tell { board: board.id, seat: .Minion, card: card_of(item), text, notes: [] })]
+}
+
+/// What the captain hears when the user brings an item to talk it through.
+priv fn to_discuss(boards: data.Workspace, item: data.InboxItem, fence: base.Fence) -> str {
+    let text: str = "[Inbox] ${base.noted(item.summary, SUMMARY_LIMIT)}"
+    if card_of(item) is .Some(id) {
+        for card in boards.cards {
+            if card.value.id != id { continue }
+            let issue: str = if card.value.linear is .Some(link) { "${link.value.identifier} " } else { "" }
+            text.push("\nCard: ${base.noted("$issue${card.value.title}")} clawban://card/${id.text()}")
+        }
+    }
+    let detail: str = item.detail.trim()
+    if !detail.is_empty() && detail != item.summary { text.push("\n\n${fence.instruction()}\n${fence.block(detail)}") }
+    if !item.options.is_empty() { text.push("\n\nOptions:") }
+    for i in 0..item.options.len() {
+        let option: view data.InboxOption = item.options[i].value
+        text.push("\n${i + 1}. ${base.noted(option.label, 200)}")
+        if option.detail is .Some(more) { text.push(" — ${base.noted(more, WORDS)}") }
+        if item.pick is .Some(pick) { if pick.to_u64() == i { text.push(" (the minion's pick)") } }
+    }
+    let id: str = item.id.text.clone()
+    // The chat cuts the message where this note begins.
+    text.push("\n\n(The user brought this from their inbox (item $id, from the board's minion) to talk it through with you. Help them decide ")
+    text.push("(post the short decision brief first — what it's about with a link, what happened, what's at stake, your pick and why, and what's waiting; ")
+    text.push("check the card or agent first if anything is missing — before opening a picker); once they have, call clawban_inbox_resolve ")
+    text.push("{item: \"$id\", answer} and Clawban passes the answer to the minion.)")
+    text
+}
+
+/// The card an item is about: the one it names, else the first one linked in its text.
+priv fn card_of(item: data.InboxItem) -> Option<base.Id<base.of.Card>> {
+    if item.card_id.is_some() { return item.card_id }
+    let link: str = "clawban://card/"
+    for text in [item.detail.clone(), item.summary.clone()] {
+        let at: u64 = text.find(link) ?? { continue }
+        let rest: str = first_chars(text[at + link.len()..], 36)
+        if base.Id.parse<base.of.Card>(rest) is .Some(id) { return .Some(id) }
+    }
+    .None
+}
+
+/// For a message that came without a summary: its first sentence, without Markdown's marks.
+priv fn summary_of(message: str) -> str {
+    let paragraph: str = ""
+    for part in message.split("\n\n") { if paragraph.is_empty() { paragraph = part.trim() } }
+    let line: str = one_line(paragraph.replace("**", "").replace("`", ""))
+    let flat: str = line[line.skip_bytes(0, { b => b == '#' || b == '-' || b == '>' || b == '*' || b == ' ' })..].clone()
+    let words: Vec<str> = []
+    for word in flat.split(" ") {
+        if word.ends_with(".") { words.push(word[0..word.len() - 1].clone()); break }
+        words.push(word.clone())
+        if word.ends_with("!") || word.ends_with("?") { break }
+    }
+    cap(std.text.join(words, " "), SUMMARY_LIMIT)
+}

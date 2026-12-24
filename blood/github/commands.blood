@@ -1,0 +1,98 @@
+/// The user's own commands about a pull request: shell text with placeholders for its values. The one place where Clawban uses a
+/// shell. The values go in as variables, and each placeholder becomes a quoted reference to one, so this shell reads none as a
+/// command. Another one that the user's command hands the text to does: `sh -c 'echo {title}'`, or `ssh` with it.
+namespace github
+
+const COMMAND_MS: u64 = 300_000
+/// Most lines of what it printed to show.
+const TAIL: u64 = 12
+const MOST_SAID: u64 = 65_536
+const FACTS: str = "query($$owner:String!,$$name:String!,$$number:Int!){rateLimit{remaining resetAt} repository(owner:$$owner,name:$$name){pullRequest(number:$$number){title headRefName baseRefName}}}"
+
+/// What it printed last, also when it failed.
+fn run_command(held: Shared<std.sync.Mutex<Held>>, pull: str, command: str) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let id = named_pull(pull)?
+    let text = expand(command)
+    let known = ("", "", "")
+    let read = try facts(held, id)
+    if read is .Err(why) {
+        // A command that names only the address or the number does without the rest.
+        if data.COMMAND_PLACES[5..].any({ p => text.contains("CLAWBAN_${p.1}") }) { fail why.clone() }
+    } else { known = read? }
+    let run = outside.Run { tool: "zsh", args: ["-lc", text], env: variables(id, known), timeout_ms: COMMAND_MS, reads: false }
+    let went = try outside.Programs.run(run)
+    if went is .Err(why) {
+        if why.fault is .TimedOut { fail outside.Failed { fault: .TimedOut, why: "The command took more than 5 minutes and was ended. Clawban doesn't know how much of it was done.", quoted: last_lines(why.quoted) } }
+        fail why.clone()
+    }
+    let ran = went?
+    let said = last_lines("${ran.output}\n${ran.errors}")
+    if ran.status != 0 { fail outside.Failed { fault: .Refused, why: "The command exited with status ${ran.status}.", quoted: said } }
+    said
+}
+
+/// Its branch, the branch it goes into, and its title.
+priv fn facts(held: Shared<std.sync.Mutex<Held>>, id: PullId) -> (str, str, str) needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let answer = ask(held, FACTS, [("owner", quoted(id.repo.owner)), ("name", quoted(id.repo.name)), ("number", "${id.number}")], true, READING_MS)?
+    let pull = pull_in(answer.data, "repository") ?? fail answer.missing()
+    (json.text_in(pull, "headRefName") ?? "", json.text_in(pull, "baseRefName") ?? "", json.text_in(pull, "title") ?? "")
+}
+
+/// Those of `data.COMMAND_PLACES`, in its order, each on one line. They are called `CLAWBAN_PR_URL` and so on, so that a login profile's
+/// own `REPO` can't replace one. No variable can hold a NUL.
+fn variables(id: PullId, facts: (str, str, str)) -> Vec<(str, str)> {
+    let values = [id.url(), "${id.number}", id.repo.text(), id.repo.owner.clone(), id.repo.name.clone(), facts.0.clone(), facts.1.clone(), facts.2.clone()]
+    [("CLAWBAN_${data.COMMAND_PLACES[i].1}", values[i].replace("\0", "").replace("\n", " ").replace("\r", " ")) for i in 0..data.COMMAND_PLACES.len()]
+}
+
+/// `template` with each placeholder as a reference that suits the quotes around it. In one pass: what is put in isn't read again.
+fn expand(template: str) -> str {
+    let out = ""
+    let bytes = std.bytes.of_str(template)
+    // The quotes the shell is inside of, or a space.
+    let quote: u8 = ' '
+    let at: u64 = 0
+    while at < bytes.len() {
+        let b = bytes[at]
+        if b == '{' || b == '$' {
+            if place_at(template[at..]) is .Some((name, length)) {
+                let value = "$${CLAWBAN_$name}"
+                out.push(match quote { '"' => value, '\'' => "'\"$value\"'", _ => "\"$value\"" })
+                at += length
+                continue
+            }
+        }
+        let next = after(template, at)
+        // A backslash keeps the next character as it was typed, such as a quote or a `$`.
+        if b == '\\' && quote != '\'' && next < bytes.len() { next = after(template, next) }
+        if b == '"' || b == '\'' { quote = if quote == ' ' { b } else if quote == b { ' ' } else { quote } }
+        out.push(template[at..next])
+        at = next
+    }
+    out
+}
+
+/// Where the next character begins.
+priv fn after(text: str, at: u64) -> u64 {
+    let next = at + 1
+    while next < text.len() && !text.is_char_boundary(next) { next += 1 }
+    next
+}
+
+/// The placeholder that begins here, by its variable, and its length. `$REPOSITORY` isn't `$REPO`.
+priv fn place_at(text: str) -> Option<(str, u64)> {
+    for (brace, name) in data.COMMAND_PLACES {
+        if text.starts_with("{$brace}") { return .Some((name.clone(), brace.len() + 2)) }
+        if text.starts_with("$${$name}") { return .Some((name.clone(), name.len() + 3)) }
+        let end = name.len() + 1
+        if text.starts_with("$$$name") && !(end < text.len() && (std.text.is_ascii_alnum(text.byte(end)) || text.byte(end) == '_')) { return .Some((name.clone(), end)) }
+    }
+    .None
+}
+
+/// Those with something in them.
+priv fn last_lines(said: str) -> str {
+    let lines = [line.clone() for line in base.end_of(said, MOST_SAID).split("\n") if !line.trim().is_empty()]
+    let last: Vec<str> = lines[lines.len() - std.num.min(lines.len(), TAIL)..].to_vec()
+    std.text.join(last, "\n").trim().clone()
+}

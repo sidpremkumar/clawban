@@ -1,0 +1,244 @@
+/// The inbox in the app's window, on pages and answers that the test brings.
+namespace mac
+
+/// The captain's chat of board 1, an agent on it that waits for a secret, and an item of the minion's.
+fn crewed_inbox() -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.has_cards(1)
+    r.hear(.Captain)
+    r.items([item("ib-1", "Which colour?")])
+    r
+}
+priv fn agent_row() -> data.CardRow { data.CardRow { can_chat: true, needs: .Some(.Answer), ..board_page(1, true).cards[0].clone() } }
+priv fn Rig.has_cards(mut r: Rig, n: u64) {
+    let p = board_page(n, true)
+    if n == 1 { p.cards = [agent_row()] }
+    r.brings(.Board(number(n)), .Board(p))
+}
+priv fn Rig.items(mut r: Rig, rows: Vec<data.InboxRow>) { r.brings(.Inbox(.Some(number(1))), .Inbox(rows.clone())) }
+fn Rig.brings(mut r: Rig, move read: data.Read, move page: data.Page) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: move read, revision: r.revision, page: move page } })
+}
+priv fn item(id: str, summary: str, detail: str = "") -> data.InboxRow {
+    data.InboxRow { board: number(1), needs_user: true, item: data.InboxItem { created_at: base.Moment { ms: 0 }, detail: detail.clone(), id: base.TextId { text: id.clone() }, kind: .Decision, summary: summary.clone() } }
+}
+fn Rig.asks_secret(mut r: Rig) {
+    let row = agent_row()
+    let card = data.Card { board_id: number(1), column_id: row.column, created_at: base.Moment { ms: 0 }, id: row.id, sort_order: json.Order {}, title: row.title.clone(), updated_at: base.Moment { ms: 0 } }
+    r.brings(.Card(row.id), .Card(data.CardPage { card, requests: [data.Request { id: "k", kind: .Secret, text: "The key?" }], row }))
+}
+fn Rig.hears(mut r: Rig, move what: screens.inbox.In) { r.hear(.Inbox { what: move what }) }
+fn Rig.tab(mut r: Rig, tab: screens.captain.Tab) { r.hear(.Panel { what: .Tab { tab, focus: .None } }) }
+fn Rig.fills(mut r: Rig, key: str, ask: str, text: str) {
+    r.hears(.Form { key: key.clone(), ask: ask.clone(), what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } })
+}
+fn item_key(id: str) -> str { "inbox-${number<base.of.Board>(1).text()}-$id" }
+fn agent_key() -> str { "agent-${number<base.of.Board>(1).text()}-${number<base.of.Card>(9).text()}" }
+/// Everything that is kept or shown, but for the order to the engine.
+fn Rig.knows(r: Rig, secret: str) -> bool {
+    r.says(secret) || r.a.work().chats.contains(secret) || r.a.work().inbox.contains(secret) || r.a.window.inbox.screen.unsent().contains(secret) || std.json.encode(r.a.window.left).contains(secret)
+}
+
+test "the inbox shows in its tab, and as the tray between the captain's chat and its box, but over no other chat" {
+    let r = crewed_inbox()
+    let room = r.a.window.panel.room_id()
+    let spot: fn(Rig, ui.Id) -> ui.Rect = { r, at => hands.rect(r.w, at) }
+    let (talk, tray, foot) = (spot(r, room.child("talk").child("chat")), spot(r, room.child("tray").child("all")), spot(r, room.child("foot").child("chat")))
+    assert r.says("Inbox: 1 agent waiting") && tray.h > 0.0 && talk.h > 0.0 && talk.y + talk.h == tray.y && tray.y + tray.h == foot.y && foot.y + foot.h == 800.0
+    assert r.a.window.reads.contains(.Card(number(9)))
+    r.press("Inbox: 1 agent waiting")
+    assert r.says("Which colour?") && spot(r, room.child("tray").child("all")).h > tray.h && spot(r, room.child("foot").child("chat")) == foot
+    r.tab(.Minion)
+    assert !r.says("Inbox: 1 agent waiting") && !r.a.window.reads.contains(.Card(number(9)))
+    r.tab(.Inbox)
+    assert r.says("Which colour?") && r.says("Agents waiting, 1") && !r.says("Inbox: 1 agent waiting") && r.a.window.reads.contains(.Card(number(9)))
+    // What comes while it is hidden is there when it shows.
+    r.tab(.Minion)
+    r.items([item("ib-2", "Which rope?")])
+    r.tab(.Inbox)
+    assert r.says("Which rope?") && !r.says("Which colour?")
+    // The next board begins with an empty one.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.has_cards(2)
+    r.hear(.Captain)
+    r.tab(.Inbox)
+    assert !r.says("Which rope?")
+}
+
+test "an item is answered once from the window, and the inbox alone says why that couldn't be done" {
+    let r = crewed_inbox()
+    r.tab(.Inbox)
+    let _ = r.commands()
+    r.fills(item_key("ib-1"), "ib-1", "Teal")
+    for _ in 0..2 { r.hears(.Form { key: item_key("ib-1"), ask: "ib-1", what: .Send }) }
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Inbox(.Answer { board: number(1), item: base.TextId { text: "ib-1" }, answer: "Teal", on_own: false })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The minion is gone." }) })
+    assert r.says("The minion is gone.") && r.a.toasts.is_empty() && r.commands().is_empty()
+    // The words are there the next time, too.
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    next.page(boards(2))
+    next.has_cards(1)
+    next.hear(.Captain)
+    next.tab(.Inbox)
+    next.items([item("ib-1", "Which colour?")])
+    assert next.says("Teal")
+}
+
+test "a secret goes to the engine hidden, and nowhere else: not to a file, a notice or what is said of a refusal" {
+    let r = crewed_inbox()
+    r.tab(.Inbox)
+    r.asks_secret()
+    r.fills(item_key("ib-1"), "ib-1", "Teal")
+    r.fills(agent_key(), "k", "made-up-key")
+    // What goes to `work.json` has the other words that wait, and not these.
+    assert std.json.encode(r.a.work()).contains("Teal") && !std.json.encode(r.a.work()).contains("made-up-key") && !r.knows("made-up-key")
+    // With the inbox out of sight it is gone.
+    r.tab(.Minion)
+    r.tab(.Inbox)
+    let _ = r.commands()
+    r.hears(.Form { key: agent_key(), ask: "k", what: .Send })
+    assert r.commands().is_empty()
+    r.fills(agent_key(), "k", "made-up-key")
+    r.a.window.orders.clear()
+    r.hears(.Form { key: agent_key(), ask: "k", what: .Send })
+    assert r.a.window.orders == [ToLink.Act { n: r.a.window.count, hides: true, command: .Agent(.Answer { thread: chat_of("agent"), request: "k", picked: [], text: .Some("made-up-key") }) }]
+    assert !r.knows("made-up-key")
+    r.came(.Ended { n: r.a.window.count, how: .Refused(data.Refused { why: "It wasn't taken.", quoted: "made-up-key" }) })
+    assert r.says("It wasn't taken.") && !r.knows("made-up-key") && r.a.toasts.is_empty()
+    for ask in shell.App.asks(mut r.a) { if ask is .Say { text, .. } { assert !text.contains("made-up-key") } }
+}
+
+test "a secret half typed in the inbox is gone when the window closes or the engine goes, and other words stay" {
+    for how in [Loses.Closed, .NoEngine] {
+        let r = crewed_inbox()
+        r.tab(.Inbox)
+        r.asks_secret()
+        r.fills(item_key("ib-1"), "ib-1", "Teal")
+        r.fills(agent_key(), "k", "made-up-key")
+        assert !r.leaks("made-up-key")
+        r.loses(how)
+        assert !r.leaks("made-up-key") && r.a.work().inbox.contains("Teal")
+        let _ = r.commands()
+        r.hears(.Form { key: agent_key(), ask: "k", what: .Send })
+        assert r.commands().is_empty()
+    }
+}
+
+/// What ends a secret in the inbox's tab or in the tray over the captain's chat: the user goes on in another item's form, or this one is
+/// out of sight. `Chat` has the tray folded in.
+@derive(Copy, Eq) priv enum Hides { Nothing, Item, Page, Chat, OtherTab, Fold, Agent, Panel, Board, Bridge, Settled, Window, Engine }
+priv fn Rig.hides(mut r: Rig, how: Hides) needs { std.test.Asserts } {
+    match how {
+        .Nothing => r.hear(.Front { is: false })
+        .Item => r.fills(item_key("ib-1"), "ib-1", "Teal")
+        .Page => r.hears(.Page { pick: kit.Pick { ix: 1, focus: .None } })
+        .Chat => r.tab(.Chat)
+        .OtherTab => r.tab(.Minion)
+        .Fold => r.press("Inbox: 1 agent waiting")
+        .Agent => { r.a.window.panel.left.agent_card = .Some(number(9)); r.hear(.Front { is: true }) }
+        .Panel => r.hear(.Captain)
+        .Board => r.hear(.Side { what: .Go(.Board(number(2))) })
+        .Bridge => r.hear(.Side { what: .Go(.Bridge) })
+        .Settled => { let p = board_page(1, true); p.cards = []; r.brings(.Board(number(1)), .Board(p)) }
+        .Window => r.hear(.Closed)
+        .Engine => r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    }
+}
+
+test "a secret half typed in the inbox is gone with its form, whatever takes that away, in the tab and in the tray" {
+    for (in_tray, ways) in [(false, [Hides.Nothing, .Item, .Page, .Chat, .OtherTab, .Panel, .Board, .Bridge, .Settled, .Window, .Engine]), (true, [.Nothing, .Item, .Fold, .OtherTab, .Agent, .Panel, .Board, .Bridge, .Settled, .Window, .Engine])] {
+        for how in ways {
+            let r = crewed_inbox()
+            r.asks_secret()
+            if in_tray { r.press("Inbox: 1 agent waiting") } else { r.tab(.Inbox) }
+            assert r.says("The secret")
+            r.fills(agent_key(), "k", "made-up-key")
+            r.hides(how)
+            // Back to where the form is on show.
+            if how is .Window { r.hear(.Reopened) }
+            if how is .Engine { r.came(.Joined) }
+            if how is .Agent { r.a.window.panel.left.agent_card = .None }
+            r.hear(.Side { what: .Go(.Board(number(1))) })
+            r.has_cards(1)
+            if !r.a.window.panel.left.open { r.hear(.Captain) }
+            r.tab(.Inbox)
+            if how is .Page { r.hears(.Page { pick: kit.Pick { ix: 0, focus: .None } }) }
+            r.asks_secret()
+            assert r.says("The secret")
+            let _ = r.commands()
+            r.hears(.Form { key: agent_key(), ask: "k", what: .Send })
+            assert r.commands().is_empty() == !(how is .Nothing)
+        }
+    }
+}
+
+test "the message board has a box of its own, which hears what is typed there and is whole again in the next window" {
+    let r = crewed_inbox()
+    r.hear(.System { is: shell.System {} })
+    r.tab(.Inbox)
+    r.hears(.Page { pick: kit.Pick { ix: 1, focus: .None } })
+    let _ = shell.App.asks(mut r.a)
+    let .Some(msg) = shell.App.typed(r.a, Win.Main, SLOT, .Text { edit: 100_000, text: "Light it", links: [], from: 8, to: 8, height: 20.0 }) else { assert false; return }
+    r.hear(move msg)
+    assert r.draft() == "" && r.a.work().inbox.contains("Light it")
+    let _ = r.commands()
+    r.press("Send")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Crew(.Tell { board: number(1), seat: .Captain, card: .None, text: "Light it", notes: [] })
+    r.hear(.Closed)
+    assert shell.App.asks(mut r.a).any({ ask => ask is .Box { slot, order: .Close, .. } && slot == SLOT })
+    r.hear(.Reopened)
+    assert shell.App.asks(mut r.a).any({ ask => ask is .Box { slot, .. } && slot == SLOT }) && r.a.work().inbox.contains("Light it")
+}
+
+test "from the inbox the user comes to a card, its chat and a web page, and a page never leads into Clawban" {
+    let r = crewed_inbox()
+    r.tab(.Inbox)
+    for url in ["file:///usr/bin/true", "clawban://board/${number<base.of.Board>(2).text()}", "https://example.com/a"] { r.hears(.Show(.Page { url: url.clone() })) }
+    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a"] && r.a.window.side.on == .Board(number(1))
+    r.hears(.Show(.Chat(number(9))))
+    assert r.a.window.goal == .Some(.Card(number(9))) && r.a.window.part == .Some(.Agent(number(9)))
+    r.hears(.Show(.Card(number(9))))
+    assert r.a.window.goal == .Some(.Card(number(9))) && r.a.window.part is .None
+    r.hears(.Show(.Link { url: "clawban://board/${number<base.of.Board>(2).text()}" }))
+    assert r.a.window.side.on == .Board(number(2))
+    // No row says where that agent runs, so its card shows.
+    r.hears(.Show(.App { card: number(8), is_rex: false }))
+    assert r.a.window.goal == .Some(.Card(number(8)))
+}
+
+test "an item's page is in the window beside the board only while its inbox shows, and its links open like every other" {
+    let r = crewed_inbox()
+    let row = item("ib-1", "Which map?")
+    row.item.html = .Some("<p>Topo</p>")
+    r.items([row])
+    r.tab(.Inbox)
+    assert shell.App.pages(r.a, Win.Main).is_empty()
+    r.press("Full message")
+    let pages = shell.App.pages(r.a, Win.Main)
+    assert pages.len() == 1 && pages[0].slot == INBOX_PAGES && shell.App.page_html(r.a, Win.Main, INBOX_PAGES).ends_with("<p>Topo</p>")
+    let _ = r.opened()
+    for (url, opens) in [("https://example.com/map", true), ("javascript:alert(1)", false), ("file:///etc/hosts", false)] {
+        r.hear(.Page { slot: INBOX_PAGES, it: .Link { url: url.clone() } })
+        assert r.opened() == (if opens { [url.clone()] } else { [] })
+    }
+    r.tab(.Minion)
+    assert shell.App.pages(r.a, Win.Main).is_empty()
+    r.hear(.Page { slot: INBOX_PAGES, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty()
+}
+
+test "words that are selected in the inbox reach the clipboard when they are copied" {
+    let r = crewed_inbox()
+    r.tab(.Inbox)
+    r.items([item("ib-1", "Which colour?", "Teal or slate")])
+    r.press("Full message")
+    for what in [screens.inbox.ToldIn.All, .CopyChosen] { r.hears(.Told { key: item_key("ib-1"), in_tray: false, what }) }
+    let copied: Vec<str> = []
+    for one in shell.App.asks(mut r.a) { if one is .Copy { text } { copied.push(text.clone()) } }
+    assert copied == ["Teal or slate"]
+}

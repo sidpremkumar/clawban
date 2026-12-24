@@ -1,0 +1,160 @@
+namespace engine
+
+const SITE: str = "https://example.com/a.png"
+
+/// What came of it, what was asked outside, what the engine was asked, and whether anything was left behind.
+struct Fetched { came: Result<data.Answer, outside.Failed>, web: Vec<str>, linear: Vec<str>, asks: Vec<data.Ask>, is_empty: bool }
+
+fn fetches(what: data.BoardCommand, web: Vec<outside.Response>, move known: outside.Known, move engine: data.Pretend) -> Fetched fails { data.Gone } {
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: web.clone() })
+    defer Shared.release_mutex<outside.System>(move system)
+    let linear: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
+    defer Shared.release_mutex<outside.Known>(move linear)
+    let asked: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(move engine)
+    defer Shared.release_mutex<data.Pretend>(move asked)
+    let pocket: Shared<std.sync.Mutex<Kept>> = Shared.new_mutex<Kept>(Kept {})
+    defer Shared.release_mutex<Kept>(move pocket)
+    provide { data.FakeEngine(asked), outside.FakeSystem(system), outside.FakeLinear(linear), InPocket(pocket) } {
+        let came: Result<data.Answer, outside.Failed> = first(what)?
+        Fetched {
+            came, web: outside.asked(system), linear: Shared.with_mutex(linear) { mut s => s.asked.clone() }
+            asks: Shared.with_mutex(asked) { mut s => s.asks.clone() }, is_empty: Pocket.look("download 1").is_none()
+        }
+    }
+}
+
+fn with_no_web(edits: Vec<data.BoardEdit>) -> (Vec<data.BoardEdit>, Option<str>) needs { Pocket } fails { outside.Failed } {
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { outside.FakeSystem(system) } { with_picture(edits)? }
+}
+
+fn picture(status: u32, body: Vec<u8>) -> outside.Response { outside.Response { status, headers: Map.new(), body: body.clone() } }
+
+fn team(project: Option<str> = .None) -> data.BoardEdit {
+    let link: data.LinearLink = data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t-1" }, team_key: "GAR", team_name: "Garden" }
+    if project is .Some(id) {
+        link.project_id = .Some(base.TextId<base.of.LinearProject> { text: id.clone() })
+        link.project_name = .Some("Beds")
+    }
+    .Linear(.Some(link))
+}
+fn for_project(edits: Vec<data.BoardEdit>) -> data.BoardCommand { .CreateForProject { project: data.NewProject { name: " Beds ", text: .Some("In spring") }, name: "Garden", columns: [], edits: edits.clone() } }
+
+test "a new project is made in Linear, then its board in one change with the link" {
+    let made: data.Answer = data.Answer { made: [.Board(HOME)], notes: [] }
+    let got: Fetched = fetches(for_project([.Symbol("leaf"), team()]), [], outside.Known {}, data.Pretend { answers: [made.clone()] })?
+    assert got.came == .Ok(made) && got.linear == ["linear.new_project Beds in t-1: In spring"] && got.web.is_empty()
+    assert got.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Create { name: "Garden", columns: [], edits: [.Symbol("leaf"), team(.Some("p-new"))] }) }]
+}
+
+test "without its project there is no board, and when nobody knows whether it was made, that is said" {
+    for (fault, may_be_there) in [(outside.Fault.Refused, false), (.DryRun, false), (.NotReady, false), (.TimedOut, true), (.Unreadable, true)] {
+        let got: Fetched = fetches(for_project([team()]), [], failing("linear.new_project", fault), data.Pretend {})?
+        let .Err(why) = got.came else { assert false; return }
+        assert why.fault == fault && why.why.starts_with("No board was made.") && why.why.contains("may be in Linear") == may_be_there
+        assert got.linear.len() == 1 && got.asks.is_empty()
+    }
+    // The project can't be taken back.
+    let late: Fetched = fetches(for_project([team()]), [], outside.Known {}, data.Pretend { refuses: .Some(data.Refused { why: "No." }) })?
+    assert late.came is .Err(why) && why.why == "The project \"Beds\" is in Linear now, but it has no board. No."
+    assert (try fetches(for_project([team()]), [], outside.Known {}, data.Pretend { gone: .Some(data.Gone { may_have_acted: false }) })) is .Err(gone) && gone.may_have_acted
+}
+
+test "an icon from the web is fetched once, guarded, and goes into the same change as the rest" {
+    let edits: Vec<data.BoardEdit> = [.IconFrom { path: "https://example.com/first.png" }, .Name("Meadow"), .IconFrom { path: SITE }]
+    let got: Fetched = fetches(.Edit { board: HOME, edits }, [picture(200, PNG[..].to_vec())], outside.Known {}, data.Pretend {})?
+    assert got.came.is_ok() && got.web == ["GET $SITE guarded image/"] && got.linear.is_empty() && got.is_empty
+    assert got.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: "download 1" }] }) }]
+}
+
+test "the picture at an address is fetched guarded for the user to look at, as a copy, and nothing else is kept" {
+    provide { files.Fake, Titles } {
+        let cases: Vec<(str, u32, Vec<u8>, str)> = [(SITE, 200, PNG[..].to_vec(), ""), (SITE, 404, PNG[..].to_vec(), "status 404"), (SITE, 200, std.bytes.of_str("<html>"), "no PNG"), ("/w/a.png", 200, PNG[..].to_vec(), "https://")]
+        for (address, status, body, why) in cases {
+            let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [picture(status, body)] })
+            defer Shared.release_mutex<outside.System>(move system)
+            let came: Result<data.Answer, outside.Failed> = provide { outside.FakeSystem(system) } { try fetch_icon(FOLDER, address) }
+            let copies: Vec<std.sys.DirEntry> = std.sys.Fs.list("$FOLDER/renders") ?? []
+            assert copies.len() == 1 && copies[0].name.starts_with(ICON_COPY)
+            assert outside.asked(system) == (if address == SITE { ["GET $SITE guarded image/"] } else { [] })
+            match came {
+                .Ok(answer) => { assert why.is_empty() && answer.notes == ["$FOLDER/renders/${copies[0].name}"] && std.sys.Fs.read(answer.notes[0])? == PNG[..].to_vec() }
+                .Err(said) => { assert !why.is_empty() && said.why.contains(why) }
+            }
+        }
+    }
+}
+
+test "an icon from the web goes into a board's settings before any of them is saved, or none is" {
+    let hide: data.BoardCommand = .EditColumn { board: HOME, column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, edit: .Hidden(true) }
+    let save: data.BoardCommand = .Together([hide.clone(), .Edit { board: HOME, edits: [.IconFrom { path: SITE }, .Name("Meadow")] }])
+    assert save.asks_first()
+    let got: Fetched = fetches(save, [picture(200, PNG[..].to_vec())], outside.Known {}, data.Pretend {})?
+    assert got.came.is_ok() && got.is_empty
+    assert got.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Together([hide, .Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: "download 1" }] }])) }]
+    let failed: Fetched = fetches(save, [picture(404, [])], outside.Known {}, data.Pretend {})?
+    assert failed.came.is_err() && failed.asks.is_empty() && failed.is_empty
+}
+
+test "of several icons only the last counts, also when that is a file and another is from the web" {
+    let (web, file): (data.BoardEdit, data.BoardEdit) = (.IconFrom { path: SITE }, .IconFrom { path: "/pictures/a.png" })
+    // The engine reads the file itself.
+    let edited: Fetched = fetches(.Edit { board: HOME, edits: [web.clone(), .Name("Meadow"), file.clone()] }, [], outside.Known {}, data.Pretend {})?
+    assert edited.came.is_ok() && edited.web.is_empty()
+    assert edited.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), file.clone()] }) }]
+    let made: Fetched = fetches(for_project([web, team(), file.clone()]), [], outside.Known {}, data.Pretend {})?
+    assert made.came.is_ok() && made.web.is_empty() && made.linear.len() == 1
+    assert made.asks == [data.Ask { change: "", by: .Clawban, command: .Board(.Create { name: "Garden", columns: [], edits: [team(.Some("p-new")), file] }) }]
+}
+
+test "what is no picture at that address changes nothing, neither here nor in Linear" {
+    let page: Vec<u8> = std.bytes.of_str("<html>")
+    let cases: Vec<(Vec<outside.Response>, str)> = [
+        ([picture(404, PNG[..].to_vec())], "There is no picture at that address (status 404)."), ([picture(200, page)], "That is no PNG, JPEG, GIF or WebP picture.")
+        ([picture(200, [])], "The picture is empty."), ([], "The fake has no answer for $SITE.")
+    ]
+    for (answers, says) in cases {
+        let got: Fetched = fetches(for_project([team(), .IconFrom { path: SITE }]), answers, outside.Known {}, data.Pretend {})?
+        assert got.came is .Err(why) && why.why == says
+        assert got.asks.is_empty() && got.linear.is_empty() && got.is_empty
+    }
+}
+
+test "the engine leaves the boards alone until all is there, and then saves board and picture at once" {
+    let pocket: Shared<std.sync.Mutex<Kept>> = Shared.new_mutex<Kept>(Kept {})
+    defer Shared.release_mutex<Kept>(move pocket)
+    provide { std.sys.Host, rules.Rules, NoMissions, Syncs, Plain, InPocket(pocket) } { provide { OnThisMac } { provide { Downloaded } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        let before: data.Workspace = o.boards.value.clone()
+        let what: data.BoardCommand = .Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: SITE }] }
+        let done: Done = o.act_all([data.Ask { change: "a", by: .Captain { board: HOME }, command: .Board(what.clone()) }], AT)
+        assert done.answers[0].is_ok() && done.after == [Errand { command: .Board(what), by_user: false, asked_by: .Some((HOME, .Captain)), change: "a" }] && o.boards.value.boards == before.boards
+        let name: str = Pocket.put(PNG[..].to_vec())
+        let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.Name("Meadow"), .IconFrom { path: name.clone() }] }) }, AT)?
+        assert o.boards.value.boards[0].value.name == "Meadow" && icons(home) == [icon(o)] && std.sys.Fs.read("$home/icons/${icon(o)}")? == PNG[..].to_vec()
+        // With a file as the last one nothing is needed from the web, and the engine takes what is left for a new project's board.
+        let file: str = dir.join("a.png")?
+        std.sys.Fs.write(file, PNG[..].to_vec())?
+        let both: data.BoardCommand = .Edit { board: HOME, edits: [.IconFrom { path: SITE }, .Symbol("leaf"), .IconFrom { path: file.clone() }] }
+        assert !both.asks_first()
+        let _ = o.act(data.Ask { change: "b", by: .User, command: .Board(both) }, AT)?
+        assert o.boards.value.boards[0].value.symbol == "leaf" && std.sys.Fs.read("$home/icons/${icon(o)}")? == PNG[..].to_vec()
+        let (left, _) = with_no_web([.IconFrom { path: SITE }, team(.Some("p-new")), .IconFrom { path: file }])?
+        let _ = o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Create { name: "Beds", columns: [], edits: left }) }, AT)?
+        assert o.boards.value.boards.any({ kept => kept.value.name == "Beds" && kept.value.icon.is_some() }) && icons(home).len() == 2
+        // One of the board's settings at once: without its file nothing is saved.
+        let was: data.Workspace = o.boards.value.clone()
+        for (from, comes) in [(dir.join("gone.png")?, false), (dir.join("a.png")?, true)] {
+            let save: data.BoardCommand = .Together([.Edit { board: HOME, edits: [.Name("Field"), .IconFrom { path: from.clone() }] }])
+            assert (try o.act(data.Ask { change: "c $comes", by: .User, command: .Board(save) }, AT)).is_ok() == comes
+            assert o.boards.value.boards[0].value.name == (if comes { "Field" } else { "Meadow" }) && (comes || o.boards.value.boards == was.boards)
+        }
+        // Once it was taken it is no name of anything.
+        Pocket.empty(name)
+        assert (try o.act(data.Ask { change: "", by: .Clawban, command: .Board(.Edit { board: HOME, edits: [.IconFrom { path: name }] }) }, AT)).is_err()
+    } } }
+}

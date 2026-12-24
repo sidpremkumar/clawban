@@ -1,0 +1,53 @@
+/// Missions as files of earlier builds have them, and as this one writes them.
+namespace missions
+
+priv const BARE: str = r#""id":"00000000-0000-4000-8000-0000000000D1","title":"Offline","goal":"g""#
+priv fn reads(more: str) -> data.Mission fails { std.json.Bad } { std.json.decode<data.Mission>("{$BARE$more}")? }
+
+test "a mission from before a field was there still loads" {
+    let bare: data.Mission = reads("")?
+    assert bare.phase == .Proposed && bare.autonomy == .PauseEachStage && bare.mate.is_none() && bare.base_branch.is_none() && bare.canvas_id.is_none()
+    assert !bare.sync_to_linear && bare.original_plan_digest.is_none() && bare.checks.is_empty() && !can_finish(bare)
+    let built: data.Mission = reads(r#","phase":"build","decisions":[{"number":1,"question":"Size?","answer":"50 MB","answeredAt":"2026-02-02T10:00:00Z"}],"stages":[
+        {"id":"00000000-0000-4000-8000-0000000000E1","title":"One","brief":"b","cardID":"00000000-0000-4000-8000-0000000000A1","proof":"Saw it"},
+        {"id":"00000000-0000-4000-8000-0000000000E2","title":"Two","brief":"b","depStageIDs":[],"writeScopes":["Sources/GPX.swift"],"size":"S","proof":"Verified","provedAt":"2026-02-02T11:00:00Z","proofSource":"pr","proofHeadSHA":"abc1234567890"}]"#)?
+    let (one, two): (data.Stage, data.Stage) = (built.stages[0].value.clone(), built.stages[1].value.clone())
+    assert one.deps.is_none() && one.write_scopes.is_none() && one.size.is_none() && one.checkpoint_at.is_none() && one.card_id.is_some()
+    // Proof whose source wasn't saved is the coordinator's, so no pull request replaces it.
+    assert shown_proof(one) == .Some("Saw it") && !is_from_pull(one) && is_from_pull(two)
+    assert two.deps == .Some([]) && two.size == .Some(.S) && two.proof_head_sha == .Some("abc1234567890") && built.decisions[0].value.answer == "50 MB"
+}
+
+test "a review from before there were lenses counts" {
+    let w: World = World.new()?
+    let m: data.Mission = reads(r#","phase":"approve","stages":[{"id":"00000000-0000-4000-8000-0000000000E1","title":"S1","brief":"b"}],
+        "review":{"verdict":"needs_work","summary":"No error path","findings":["S1: time-out"],"by":"minion","at":"2026-02-02T10:00:00Z"}"#)?
+    w.gets_minion()
+    w.set(m)
+    assert is_reviewed(m) && w.does(.User, .Approve { mission: mission_id(), plan_revision: .None, skip_review: false }) == ""
+}
+
+test "a mission with everything in it survives a save" {
+    let w: World = World.building(diamond(), .PauseEachStage, [criterion("AC-1", "S1"), criterion("AC-2", "S2")])?
+    w.read_pr(0, "## Proof\n- [x] AC-1: Saw it", .Some("abc1234567890abcdef1234567890abcdef12345"))
+    w.pr(0, .Open)
+    let _ = w.looks()
+    let swap: data.Supersession = data.Supersession { id: "AC-2", proof_signal: "Look", replacement_id: "AC-2b", replacement_text: "Better", stage_tag: "S2" }
+    let brief: data.StageBrief = data.StageBrief { brief: "New", stage_tag: "S2" }
+    assert w.does(mate(), .Amend { mission: mission_id(), amendment: data.AmendmentDraft { affected_stages: ["S2"], reason: "r", summary: "s", supersedes: [swap], updated_briefs: [brief] } }) == ""
+    assert w.does(.User, .ResolveAmendment { mission: mission_id(), seq: 1, approved: true }) == ""
+    assert w.does(mate(), .Escaped { mission: mission_id(), escapes: [data.EscapeDraft { description: "Missed", kind: .Scope, stage_tag: "S2" }] }) == ""
+    assert w.does(mate(), .Ask { mission: mission_id(), question: data.QuestionDraft { blocks: .Some("S2"), context: .Some("Why"), options: ["A", "B"], question: "Which?" } }) == ""
+    let m: data.Mission = w.m()
+    m.scoping = [json.keep(data.Scoping { lens: .History, limit_reason: .Some("Shallow clone"), status: .NotSearched })]
+    m.review = .Some(json.keep(data.Review { by: .Minion, lenses: [json.keep(data.LensVerdict { lens: .Devex, summary: "Fine", verdict: .NeedsWork })], summary: "Fine", verdict: .Pass }))
+    m.mate = .Some(json.keep(data.Coordinator { started_at: LATER, thread_id: base.TextId<base.of.Thread> { text: "t-mate" } }))
+    m.handoff_digest = .Some(json.keep(data.HandoffDigest { path_or_canvas: "/tmp/handoff.md", session_id: base.TextId<base.of.Thread> { text: "t-old" }, written_at: LATER }))
+    m.linear = .Some(json.keep(data.MissionLinear { milestone_id: base.TextId<base.of.LinearMilestone> { text: "ms" }, project_id: base.TextId<base.of.LinearProject> { text: "p" }, pushed_goal: "g", pushed_name: "n" }))
+    m.canvas_id = .Some(base.TextId<base.of.Canvas> { text: "c-1" })
+    m.base_branch = .Some("feat/x")
+    restart_checks(mut m, LATER)
+    let text: str = std.json.encode<data.Mission>(m)
+    assert std.json.decode<data.Mission>(text)? == m
+    assert missing(text, ["\"depStageIDs\"", "\"writeScopes\"", "\"cardID\"", "\"proofHeadSHA\"", "\"proofPRURL\"", "\"supersedesAC\"", "\"replacementID\"", "\"needs_work\"", "\"not_searched\""]) == []
+}

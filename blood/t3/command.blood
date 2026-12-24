@@ -1,0 +1,60 @@
+/// T3 Code's own command, `t3`: sending to a thread, and the token for its server.
+namespace t3
+
+const COMMAND_MS: u64 = 60_000
+
+/// What a run of the command is for.
+@derive(Copy, Eq) enum Aim {
+    Change
+    /// It changes nothing, so a dry run lets it through.
+    Look
+    /// What it prints may be a secret, so a failure quotes only what it says on the side.
+    Secret
+}
+
+/// Runs `t3` with `args`.
+fn t3(args: Vec<str>, input: str, due: Due, aim: Aim) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let run = outside.Run { tool: "t3", args: args.clone(), env: [("NO_COLOR", "1")], input: input.clone(), timeout_ms: due.sooner(COMMAND_MS).left(), reads: aim == .Look }
+    if run.timeout_ms == 0 { fail failed(.Unreachable, "T3 Code took too long, so Clawban didn't ask it for the rest.") }
+    let ran = outside.Programs.run(run) catch { e => fail match e.fault {
+        .NotReady | .NotFound => failed(.NotReady, "T3 Code's command isn't installed at ~/.t3/bin/t3. Open T3 Code once to install it."),
+        .TimedOut => unsure("T3 Code's command didn't end in time"),
+        _ => e.clone(),
+    } }
+    if ran.status == 0 { return ran.output }
+    let said = ran.errors.trim().clone()
+    if said == "" && aim != .Secret { said = ran.output.trim().clone() }
+    let low = std.text.ascii_lower_str(said)
+    // A branch called "fix-timeout" says nothing about the connection.
+    for arg in args { low = low.replace("\"${std.text.ascii_lower_str(arg)}\"", "") }
+    // A message may have arrived before the connection went. Only words that say it was never there rule that out.
+    let lost = has(low, ["timed out", "timeout", "etimedout", "econnreset", "epipe", "hang up", "disconnect", "connection closed", "connection lost"])
+    let never = has(low, ["econnrefused", "could not connect", "cannot connect", "unable to connect"])
+    let other = low.contains("connect")
+    if lost || other && !never && aim == .Change { fail outside.Failed { quoted: said, ..unsure("T3 Code's command lost its connection") } }
+    if never || other {
+        fail outside.Failed { fault: .Unreachable, why: "T3 Code's command can't reach it. Is T3 Code running?", quoted: said }
+    }
+    fail outside.Failed { fault: .Refused, why: "T3 Code's command failed with the status ${ran.status}.", quoted: said }
+}
+
+/// An id as the command is given it. One that begins with a dash could be read as a switch, and no id does.
+fn as_id(id: str) -> str fails { outside.Failed } {
+    if id.starts_with("-") { fail failed(.Refused, "\"$id\" begins with a dash, so Clawban doesn't give it to T3 Code's command. Nothing was sent.") }
+    id.clone()
+}
+
+/// Has T3 make a token that may read and change threads for a year, and keeps it.
+pub fn connect() needs { outside.Programs, outside.Secrets, std.sys.Clock } fails { outside.Failed } { connect_by(Due.within(COMMAND_MS))? }
+
+fn connect_by(due: Due) needs { outside.Programs, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
+    let asks = "auth session issue --scope orchestration:read --scope orchestration:operate --label Clawban --subject clawban --ttl 365d --token-only"
+    let token = t3([word.clone() for word in asks.split(" ")], "", due, .Secret)?.trim().clone()
+    for odd in [" ", "\n", "\t"] { if token == "" || token.contains(odd) { fail failed(.Unreadable, "T3 didn't return a token.") } }
+    outside.Secrets.set(outside.T3_TOKEN, .Some(outside.Secret.new(token)))?
+}
+
+priv fn has(text: str, words: [str]) -> bool {
+    for word in words { if text.contains(word) { return true } }
+    false
+}

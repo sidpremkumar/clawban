@@ -1,0 +1,157 @@
+/// Which threads are settled because their cards are in Done, once for each stay there, and when one that failed is tried again.
+/// Pure: whoever asks carries it out.
+namespace monitor
+
+const SETTLE_AGAIN: base.Span = base.Span { ms: 180_000 }
+const SETTLE_TRIES: u32 = 3
+
+/// What to do about a card's thread.
+@derive(Copy, Eq, Show) pub enum Verdict {
+    /// Nothing, for now or for good.
+    Leave
+    /// The next time that the card is in Done counts anew.
+    NotInDone
+    /// The same, and its last stay is still noted on it.
+    LeftDone
+    /// It would be settled, but the user looks after this card.
+    HandsOff
+    /// It is settled already, which only has to be noted.
+    IsSettled
+    Settle
+}
+
+pub fn verdict(card: data.Card, board: data.Board, coordinators: Vec<base.TextId<base.of.Thread>>) -> Verdict {
+    let .Some(kept) = card.agent else { return .Leave }
+    let agent: view data.Agent = kept.value
+    let handled: bool = agent.done_settle_handled ?? false
+    if !(board.columns.any { c => c.value.id == card.column_id && c.value.role == .Done }) { return if handled { .LeftDone } else { .NotInDone } }
+    if handled || coordinators.any({ one => data.same_thread(one, agent.thread_id) }) || !(board.auto_settle_on_done ?? true) { return .Leave }
+    if card.hands_off ?? false { return .HandsOff }
+    if agent.settled ?? false { return .IsSettled }
+    let is_busy: bool = stand(agent) is .Queued | .Running | .Asks | .Background
+    // Closing its window would close the others in it.
+    let shares: bool = if is_rex(agent) && agent.rex is .Some(pane) { (pane.value.pane_count ?? 1) > 1 } else { false }
+    if is_busy || agent.status == .Missing || shares { .Leave } else { .Settle }
+}
+
+/// How often settling one thread failed, and when it last did.
+@derive(Copy, Eq) pub struct Tries { pub count: u32 = 0, pub last: Option<base.Moment> = .None }
+
+/// When it may be tried. `.None`: given up until the card comes back to Done, or the engine starts anew.
+pub fn Tries.next(t: Tries) -> Option<base.Moment> {
+    if t.count >= SETTLE_TRIES { return .None }
+    .Some(if t.last is .Some(at) { at.plus(SETTLE_AGAIN) } else { base.Moment { ms: 0 } })
+}
+
+pub fn Tries.failed(t: Tries, now: base.Moment) -> Tries { Tries { count: std.num.min<u32>(t.count + 1, SETTLE_TRIES), last: .Some(now) } }
+
+/// It couldn't be tried at all, which counts as none.
+pub fn Tries.waited(t: Tries, now: base.Moment) -> Tries { Tries { count: t.count, last: .Some(now) } }
+
+/// Nothing is left to try for this stay.
+pub fn Tries.over() -> Tries { Tries { count: SETTLE_TRIES } }
+
+/// Where the card and its board are.
+priv fn placed(boards: data.Workspace, id: base.Id<base.of.Card>) -> Option<(u64, u64)> {
+    let card: u64 = boards.cards.find_index({ c => c.value.id == id }) ?? { return .None }
+    let on: base.Id<base.of.Board> = boards.cards[card].value.board_id
+    let board: u64 = boards.boards.find_index({ b => b.value.id == on }) ?? { return .None }
+    .Some((card, board))
+}
+
+/// Whether the card came to where it is before this Clawban began. Then the user settles it, also when its words were changed since.
+priv fn lay_there(boards: data.Workspace, card: data.Card) -> bool {
+    let came: base.Moment = if card.last_move is .Some(last) { last.value.at } else { card.created_at }
+    let is_new: bool = card.agent is .Some(agent) && !boards.is_old(agent.value.started_at)
+    boards.is_old(card.updated_at) || (boards.is_old(came) && !is_new)
+}
+
+priv fn judge(boards: data.Workspace, coordinators: Vec<base.TextId<base.of.Thread>>, place: Option<(u64, u64)>) -> Verdict {
+    let (card, board) = place ?? { return .Leave }
+    if lay_there(boards, boards.cards[card].value) { return .Leave }
+    verdict(boards.cards[card].value, boards.boards[board].value, coordinators)
+}
+
+/// Settles what is due among the threads of one app, and says when the next try is.
+fn Watcher.settle_done(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, rex: bool, now: base.Moment) -> Option<base.Moment> needs { data.Engine, data.Boards, Carries } fails { data.Gone } {
+    let next: Option<base.Moment> = .None
+    let coordinators: Vec<base.TextId<base.of.Thread>> = boards.live_coordinators()
+    for on in agents {
+        if is_rex(on.agent) != rex { continue }
+        let key: str = on.card.text()
+        let thread: base.TextId<base.of.Thread> = on.agent.thread_id.clone()
+        let what: Verdict = judge(boards, coordinators, on.place)
+        let loses: bool = false
+        if what == .Settle {
+            // Another agent on this card since then is settled like the first.
+            if w.settled.get_view(key) is .Some(settled) && settled == data.thread_key(on.agent.thread_id) { continue }
+            let .Some(at) = (w.settling.lookup(key) ?? Tries {}).next() else { continue }
+            if at.ms > now.ms {
+                next = sooner(next, .Some(at))
+                continue
+            }
+            // Looking took a while, and so does settling. The user may have done something since, so it is read again before each.
+            let .Some(all) = move data.Boards.now()? else { return next }
+            defer Shared.release(move all)
+            loses = Shared.with(all) { there =>
+                what = judge(there, there.live_coordinators(), placed(there, on.card))
+                loses_worktree(there, on.card)
+            }
+        }
+        match what {
+            .Leave => {}
+            .NotInDone => w.forget_stay(key)
+            .LeftDone => {
+                w.forget_stay(key)
+                let _ = w.say(.SettledInDone { card: on.card, thread, on: false })?
+            }
+            // The rules have the log say it.
+            .HandsOff => {
+                if w.left_alone.get_view(key).is_some() { continue }
+                let _ = w.left_alone.put(key, true)
+                let _ = w.say(.SettledInDone { card: on.card, thread, on: true })?
+            }
+            .IsSettled => { let _ = w.say(.SettledInDone { card: on.card, thread, on: true })? }
+            .Settle => {
+                let tries: Tries = w.settling.lookup(key) ?? Tries {}
+                match carry(.Agent(.Settle { card: on.card, settled: true, remove_worktree: loses })) {
+                    .Done => {
+                        tries = Tries {}
+                        let _ = w.settled.put(key.clone(), data.thread_key(on.agent.thread_id))
+                        let _ = w.say(.SettledInDone { card: on.card, thread, on: true })?
+                    }
+                    .Refused => { tries = tries.failed(now) }
+                    .Failed(why) => match why.fault {
+                        .DryRun => { tries = Tries.over() }
+                        .NotReady => { tries = tries.waited(now) }
+                        .TimedOut => {
+                            tries = tries.failed(now)
+                            // It may have happened all the same.
+                            let _ = w.looks.put(key.clone(), on.unseen())
+                        }
+                        _ => { tries = tries.failed(now) }
+                    }
+                }
+                if tries.count > 0 || tries.last.is_some() { next = sooner(next, tries.next()) }
+                let _ = w.settling.put(key, tries)
+            }
+        }
+    }
+    next
+}
+
+fn Watcher.forget_stay(mut w: Watcher, card: str) {
+    w.settling.retain { key, _ => key != card }
+    w.settled.retain { key, _ => key != card }
+    w.left_alone.retain { key, _ => key != card }
+}
+
+/// Whether its worktree goes too: where the board, or the card's own project, says so, and its work merged. The engine asks whether
+/// all that is in it did.
+priv fn loses_worktree(boards: data.Workspace, id: base.Id<base.of.Card>) -> bool {
+    let (card, board) = placed(boards, id) ?? { return false }
+    let .Some(agent) = boards.cards[card].value.agent else { return false }
+    let own: Option<json.Kept<data.RexWorkspace>> = boards.cards[card].value.rex.clone()
+    let .Some(place) = (if own.is_some() { own } else { boards.boards[board].value.rex.clone() }) else { return false }
+    is_rex(agent.value) && (place.value.auto_remove_clean_worktree ?? false) && agent.value.is_all_merged()
+}

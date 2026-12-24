@@ -1,0 +1,76 @@
+/// The chat beside a card: what the agent's transcript says, or for command lines without one the text in the pane.
+namespace rex
+
+/// How often a pane's text is asked for.
+const CAPTURE_NS: u64 = 2_000 * MS
+const LONGEST_CAPTURE: u64 = 65_536
+/// Of how many agents what was read is kept, those last read. It is read again when one is shown once more.
+const MOST_CHATS: u64 = 8
+
+/// What was read for an agent's chat.
+struct Chat { tail: Tail = Tail {}, captured_at: Option<u64> = .None, screen: str = "" }
+
+/// The newest `most` entries, or those before the one with the id `before`: none once that one is gone. Rex can say nothing of messages that wait, and what an
+/// agent asks is answered in Rex. The thread's status is only what the hook said and events told: [[look]] asks Rex.
+fn chat(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: Places, pane: data.RexPane, most: u32, before: Option<str>)
+    -> data.ChatPage needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs, files.Notes } fails { outside.Failed } {
+    let id = thread_of(pane.block_id)
+    // Taken out while it is read, so that nothing waits for a file. A second reader meanwhile begins afresh.
+    let (folder, chat) = Shared.with_mutex(state) { mut known => (known.folders.lookup(id.text) ?? "", known.chats.remove(id.text) ?? Chat {}) }
+    let last = said(places.states, secrets, pane.agent_id.text, pane.block_id.text)
+    let got = try entries(secrets, places.home, pane, folder, last, mut chat)
+    Shared.with_mutex(state) { mut known =>
+        if known.chats.len() >= MOST_CHATS { let _ = known.chats.shift_remove(known.chats.keys_view()[0].clone()) }
+        known.chats.insert(id.text.clone(), chat)
+    }
+    let all = got?
+    let end = all.len()
+    if before is .Some(first) {
+        end = 0
+        for i in 0..all.len() { if all[i].id == first { end = i } }
+    }
+    let start = end - std.num.min<u64>(end, most.to_u64())
+    let agent = if end_of(state, pane.block_id.text) is .Some(e) { ended(pane, e) } else { going(pane, last, false, base.Moment.at(std.sys.Clock.wall())) }
+    // Its result won't come any more.
+    if agent.status is .Completed | .Failed { for item in mut all { if item.state == .Running { item.state = .Stopped } } }
+    data.ChatPage {
+        items: all[start..end].to_vec(), more: start > 0
+        thread: data.Thread { folder: if folder.is_empty() { .None } else { .Some(folder) }, id, pane: .Some(pane.clone()), runtime: .Rex, status: agent.status, title: "", updated_at: agent.updated_at }
+    }
+}
+
+/// The transcript that the hook named, and the folder of the agent's own project that it has to be in.
+fn transcript_of(home: str, pane: data.RexPane, folder: str, last: Option<Said>) -> Option<(str, str)> needs { std.sys.Fs } {
+    if pane.cli != .Claude { return .None }
+    let path = last?.transcript?
+    .Some((path.clone(), project_of(path, folder, "${bare(home)}/.claude/projects")?))
+}
+
+priv fn entries(secrets: Shared<std.sync.Mutex<keys.Redactor>>, home: str, pane: data.RexPane, folder: str, last: Option<Said>, mut chat: Chat)
+    -> Vec<data.ChatItem> needs { outside.Programs, outside.Others, std.sys.Clock, std.sys.Fs } fails { outside.Failed } {
+    if transcript_of(home, pane, folder, last) is .Some((path, under)) {
+        // One that can't be read leaves the pane's text.
+        let read = chat.tail.clone().read(secrets, path, under) catch { outside.Failed { .. } => .None }
+        if read is .Some(tail) {
+            chat.tail = tail
+            return chat.tail.items.clone()
+        }
+    }
+    screen(secrets, pane, mut chat)?
+}
+
+/// The text in the pane as one entry, asked for only every so often.
+priv fn screen(secrets: Shared<std.sync.Mutex<keys.Redactor>>, pane: data.RexPane, mut chat: Chat) -> Vec<data.ChatItem>
+    needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let now = std.sys.Clock.now()
+    if !(chat.captured_at is .Some(at) && now < at + CAPTURE_NS) {
+        if !is_session(pane.session_id.text) || !base.is_block(pane.block_id.text) { fail refused("That isn't a pane in Rex.") }
+        let text = read_rex(secrets, ["capture", "--trim", "--unwrap", "-s", pane.session_id.text.clone(), "-b", pane.block_id.text.clone()], now + LOOK_MS * MS)?
+        // Cleaned as a whole, or a secret could be cut in two.
+        let all = base.printable(cleaned(secrets, .Some(text)) ?? "").trim().clone()
+        chat.screen = all[all.floor_char_boundary(all.len() - std.num.min<u64>(all.len(), LONGEST_CAPTURE))..].clone()
+        chat.captured_at = .Some(now)
+    }
+    if chat.screen.is_empty() { return [] }
+    [data.ChatItem { by: .Agent, id: "rex-capture-${pane.block_id.text}", text: chat.screen.clone() }]
+}

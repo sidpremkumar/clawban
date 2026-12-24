@@ -1,0 +1,320 @@
+/// What comes from outside and is shown or acted on as it is: threads, chats, pull requests and issues. The interfaces in
+/// `outside` hand these over, and the pages carry them on.
+namespace data
+
+@derive(std.Json, Eq) pub struct Thread {
+    pub created_at: Option<base.Moment> = .None
+    /// The folder it works in, as its app has it.
+    pub folder: Option<str> = .None, pub id: base.TextId<base.of.Thread>, pub link: Option<str> = .None
+    /// Of an agent in Rex.
+    pub pane: Option<RexPane> = .None
+    pub parent: Option<base.TextId<base.of.Thread>> = .None, pub project: Option<base.TextId<base.of.Project>> = .None
+    pub pulls: Vec<PullRequest> = [], pub runtime: Runtime, pub settled: bool = false, pub status: AgentStatus, pub title: str
+    pub updated_at: Option<base.Moment> = .None
+}
+
+/// Who a chat shows as speaking. All but `User` and `Agent` come from how a message begins, such as "[Captain]", and anybody can
+/// type that. So this decides how a line looks, and never what somebody may do. `Instructions` is what a coordinator started with.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum Speaker { User, Agent, Captain, MissionMate, Minion, Clawban, Inbox, Instructions }
+
+/// What a tool call did. A run of them folds into "Edited 2 files, ran 3 commands", in this order.
+@derive(std.Json, Copy, Eq, std.Enum) @std.Json(rename_all: "camelCase") pub enum ChatTool { Edit, Command, Search, Web, Subagent, Mcp, Other }
+
+/// `Waiting`: for the user.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum ChatState { Done, Running, Waiting, Failed, Stopped }
+
+/// A picture in a message. `path` comes from what somebody else wrote, so it may be anything. A web address there is never fetched.
+/// `shell/native/picture.m` reads it, only a plain file on this Mac up to a limit, and shows only a picture by its first bytes, or an
+/// SVG. For anything else there is the name alone. The same goes for a Markdown picture in an entry's `text`, which the screen loads itself.
+@derive(std.Json, Eq) pub struct ChatPicture { pub name: str, pub path: str }
+
+/// The name of the file of each picture the user pasted, in a folder of its own, and the most bytes one has.
+pub const PICTURE_FILE: str = "image.png"
+pub const MOST_PICTURE: u64 = 5_242_880
+
+/// What an entry's `text` is.
+@derive(std.Json, Eq) pub enum ChatBody {
+    /// Markdown, without the opening that says who speaks.
+    Words
+    /// A line of Markdown, such as "Ran `harbour check`". `input` and `output` come cut to a length.
+    Call { tool: ChatTool, input: str, output: str, drawn: Option<ChatDrawn> }
+    Thought
+    /// What was asked. While it waits, `ChatPage.requests` has it under the same id. `answer` is what was picked or typed, never a secret.
+    Question { kind: RequestKind, choices: Vec<InboxOption>, answer: str }
+    Notice { error: bool }
+}
+
+/// One entry of a chat.
+@derive(std.Json, Eq) pub struct ChatItem {
+    pub at: Option<base.Moment> = .None, pub body: ChatBody = .Words, pub by: Speaker, pub id: str
+    pub pictures: Vec<ChatPicture> = [], pub state: ChatState = .Done, pub text: str
+}
+
+/// The last thing the user typed to an agent in the agent's own app. Another `id` than before is another message.
+@derive(std.Json, Eq) pub struct Said {
+    pub id: str, pub text: str
+    /// It answers a question or an approval. T3 keeps some answers as a message; of the others there is none, and what comes next isn't one.
+    pub is_answer: bool = false
+}
+
+/// What the user typed to an agent themselves. `Nothing` is an answer too: whatever comes after it is new.
+@derive(std.Json, Eq) pub enum Typed { Nothing, Last { said: Said } }
+
+/// How a thread's latest run stands.
+@derive(std.Json, Copy, Eq) pub enum Run {
+    /// It goes on, waits or is queued; an earlier one of the thread that still goes on counts too.
+    Active
+    /// `at` is `.None` when it never ran, or the time isn't known. `cleanly`: it finished, and neither failed nor was stopped.
+    Over { at: Option<base.Moment>, cleanly: bool }
+}
+
+/// How long a chat must have been quiet before Clawban begins with something new in it.
+const LULL: base.Span = base.Span { ms: 15_000 }
+
+/// Whether its chat is quiet at `now`. One that ended nobody knows when is.
+pub fn Run.is_quiet(run: Run, now: base.Moment) -> bool {
+    match run { .Active => false, .Over { at: .Some(ended), .. } => now.ms >= ended.plus(LULL).ms, .Over { .. } => true }
+}
+
+/// How full an agent's chat is. `limit` is what its model can hold, and never 0. `exact`: the agent counted the tokens itself;
+/// otherwise they are guessed from the text.
+@derive(std.Json, Copy, Eq) pub struct Filled { pub tokens: u64, pub limit: u64, pub exact: bool }
+
+/// One of the questions of a request that asks several.
+@derive(std.Json, Eq) pub struct Asks { pub text: str, pub many: bool = false }
+
+/// A question an agent waits with.
+@derive(std.Json, Eq) pub struct Request {
+    /// What may be picked. With none, only words will do.
+    pub choices: Vec<InboxOption> = [], pub id: str, pub kind: RequestKind
+    /// Whether more than one choice may be picked.
+    pub many: bool = false, pub text: str
+    /// Each question, where it asks several: `text` has all of them, and each choice its question's number before it, "2. Yes".
+    @std.Json(omit_empty: true) pub asks: Vec<Asks> = []
+    /// Of a secret or a sign-in: the page to open.
+    pub url: Option<str> = .None
+}
+
+/// What stands over a form that shows each of the questions itself.
+pub fn Request.over(r: Request) -> str {
+    if r.asks.is_empty() { return r.text.clone() }
+    let all = std.text.join(["${i + 1}. ${r.asks[i].text}" for i in 0..r.asks.len()], "\n\n")
+    "The agent asks ${r.asks.len()} questions.${if r.text.starts_with(all) { r.text[all.len()..] } else { "" }}"
+}
+
+/// `color` as `#rrggbb`.
+@derive(std.Json, Eq) pub struct Label { pub color: Option<str> = .None, pub name: str }
+
+/// A pull request as GitHub has it. One is kept for each that is open, so what only its own page shows is in `PullPage`.
+@derive(std.Json, Eq) pub struct Pull {
+    pub added: Option<u32> = .None, pub auto_merge: bool = false, pub branch: Option<str> = .None, pub checks: PrChecks
+    pub conflicts: Option<bool> = .None, pub created_at: Option<base.Moment> = .None, pub draft: bool = false, pub head: Option<str> = .None, pub labels: Vec<Label> = []
+    pub merged_at: Option<base.Moment> = .None, pub number: u64
+    /// Its place in the merge queue.
+    pub place: Option<u32> = .None, pub queued: bool = false, pub removed: Option<u32> = .None, pub review: PrReview, pub state: PrState
+    /// The proof its description gives, cut to a length.
+    pub text: Option<str> = .None, pub title: str, pub url: str
+
+    // These only a search and `PullPage` fill in: they change with every word somebody writes, and a watched one shouldn't count as
+    // changed for that.
+    /// Whoever opened it.
+    pub by: Option<str> = .None, pub comments: u32 = 0
+    /// The user opened it.
+    pub mine: bool = false
+    /// The user reviewed it, and nobody asked them again.
+    pub reviewed: bool = false
+    /// How many threads aren't resolved, by who began them: in small letters and without the `[bot]` of an app.
+    pub threads: Map<str, u32> = Map.new(), pub updated_at: Option<base.Moment> = .None
+}
+
+/// The side of a diff: `Left` has the lines that were removed, `Right` the rest.
+@derive(std.Json, Copy, Eq) pub enum DiffSide { Left, Right }
+@derive(std.Json, Copy, Eq) pub enum Reviewed { Approved, ChangesRequested, Commented, Dismissed }
+
+/// A comment on a pull request, on a line of it, or what a review says. Those with the same `thread` belong together.
+@derive(std.Json, Eq) pub struct PullComment {
+    pub at: Option<base.Moment> = .None
+    /// Empty when the account is gone.
+    pub by: str
+    /// With `start_line`, the last line of several.
+    pub line: Option<u32> = .None
+    /// The line has changed since.
+    pub outdated: bool = false, pub path: Option<str> = .None, pub resolved: bool = false, pub side: DiffSide = .Right
+    pub start_line: Option<u32> = .None, pub text: str, pub thread: Option<str> = .None, pub url: Option<str> = .None
+    /// Of a review.
+    pub verdict: Option<Reviewed> = .None
+}
+
+@derive(std.Json, Copy, Eq) pub enum FileChange { Added, Removed, Renamed, Modified }
+
+@derive(std.Json, Eq) pub struct PullFile {
+    pub added: u32, pub change: FileChange = .Modified
+    /// The unified diff; `.None` when GitHub leaves it out for its size.
+    pub patch: Option<str> = .None, pub path: str, pub removed: u32
+    /// Its path before it was renamed.
+    pub was: Option<str> = .None
+}
+
+@derive(std.Json, Copy, Eq) pub enum CheckEnd { Passed, Failed, Pending, Skipped }
+
+@derive(std.Json, Eq) pub struct PullCheck {
+    pub end: CheckEnd, pub name: str
+    /// What it says about itself.
+    pub note: Option<str> = .None
+    pub required: bool = false, pub took_ms: Option<u64> = .None, pub url: Option<str> = .None
+}
+
+/// A person, or a team. Without a verdict they still have to review it.
+@derive(std.Json, Eq) pub struct Reviewer { pub is_team: bool = false, pub name: str, pub verdict: Option<Reviewed> = .None }
+
+/// What stands between a pull request and its merge. `Behind`: its branch has to be brought up to date. `Blocked`: a rule isn't met.
+/// `Dirty`: it conflicts. `Unstable`: it can be merged, though a check that isn't required fails.
+@derive(std.Json, Copy, Eq) pub enum MergeState { Behind, Blocked, Clean, Dirty, Draft, HasHooks, Unstable, Unknown }
+
+/// Written by anybody who can write in the user's Linear: whoever puts one before an agent marks it as from outside.
+@derive(std.Json, Eq) pub struct IssueComment { pub at: Option<base.Moment> = .None, pub by: Option<str> = .None, pub text: str }
+
+@derive(std.Json, Eq) pub struct Issue {
+    /// Gone to Linear's archive.
+    pub archived: bool = false, pub assignee: Option<Assignee> = .None
+    /// Only of an issue asked for by itself: at most 50, each at most 20,000 bytes. Never saved with a board, nor logged.
+    pub comments: Vec<IssueComment> = []
+    /// Linear has more comments than these. Whoever shows them says so.
+    pub more_comments: bool = false
+    /// `.None` when the answer didn't say; so is `sort_order`.
+    pub created_at: Option<base.Moment> = .None
+    pub description: str = "", pub due: Option<str> = .None, pub labels: Vec<str> = [], pub link: IssueLink
+    /// False when the answer left the milestone out. Then `link.milestone_id` is `.None` and says nothing.
+    pub milestone_known: bool = true
+    pub parent: Option<str> = .None, pub priority: u8 = 0
+    pub project: Option<base.TextId<base.of.LinearProject>> = .None
+    /// Linear's own order, smallest first.
+    pub sort_order: Option<json.Order> = .None
+    pub state: base.TextId<base.of.LinearState>, pub team: base.TextId<base.of.LinearTeam>, pub title: str
+}
+
+/// The link a card gets to it. Who has it is what the issue says, also when that is nobody.
+pub fn Issue.to_link(issue: Issue) -> json.Kept<IssueLink> {
+    let link: IssueLink = issue.link.clone()
+    link.assignee = if issue.assignee is .Some(person) { .Some(json.keep(person.clone())) } else { .None }
+    json.keep(link)
+}
+
+/// What to change of an issue, or what a new one says; `.None` leaves it. An empty `milestone` or `project` takes the issue out
+/// of the one it is in.
+@derive(std.Json, Eq) pub struct IssueChange {
+    pub description: Option<str> = .None
+    /// An empty text takes the date away.
+    pub due: Option<str> = .None
+    /// Only of a new issue: a UUID made up here, so that asking twice makes one issue. Linear's server for a sign-in can't take
+    /// one, and the issue gets another id there.
+    pub id: Option<base.TextId<base.of.LinearIssue>> = .None
+    pub milestone: Option<base.TextId<base.of.LinearMilestone>> = .None, pub priority: Option<u8> = .None
+    pub project: Option<base.TextId<base.of.LinearProject>> = .None, pub state: Option<base.TextId<base.of.LinearState>> = .None
+    pub team: Option<base.TextId<base.of.LinearTeam>> = .None, pub title: Option<str> = .None
+}
+
+/// An issue Linear has just saved. `title` and `text` are as it kept them, when it said so: it tidies what it gets.
+@derive(std.Json, Eq) pub struct SavedIssue { pub link: IssueLink, pub title: Option<str> = .None, pub text: Option<str> = .None }
+
+/// One request of a sync: to archive an issue, to make one (`issue` is `.None`), or to change one.
+@derive(std.Json, Eq) pub struct IssuePush {
+    pub archive: bool = false
+    pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub change: IssueChange = IssueChange {}
+    /// What the board was linked to when this was planned. By the answer it may have another link.
+    pub team: base.TextId<base.of.LinearTeam>, pub project: Option<base.TextId<base.of.LinearProject>> = .None
+    pub issue: Option<base.TextId<base.of.LinearIssue>> = .None
+    /// What the card said when this was planned. Whether it was edited since shows when the answer comes.
+    pub sent: AgreedIssue
+    /// What the issue said then; `.None` when it wasn't on the board's list.
+    pub theirs: Option<AgreedIssue> = .None
+}
+
+@derive(std.Json, Eq) pub enum Went {
+    Saved(SavedIssue), Archived
+    /// Linear won't have it, in its own words.
+    Refused(str)
+    /// It never got there, so it may be sent again.
+    NotSent
+    /// Nobody knows whether it was done, as after a time-out. It isn't sent again before Linear was read anew.
+    Unknown
+}
+
+/// One value that an option of a model can have.
+@derive(std.Json, Eq) pub struct ModelChoice {
+    /// The model has it when nothing is set.
+    pub is_default: bool = false
+    /// What to call the value, and the option.
+    pub label: str, pub of: str, pub sets: ModelOption
+    /// The option says how hard the model thinks. At most one does.
+    pub thinks: bool = false
+}
+
+/// A skill, or a command that is one Markdown file, and whose it is.
+@derive(std.Json, Copy, Eq) pub struct SkillOf { pub from: SkillFrom, pub is_command: bool }
+
+@derive(std.Json, Copy, Eq) pub enum SkillFrom { User, Project, Plugin }
+
+/// Something with a name: a team, a project, a state or a milestone of Linear's, a model or a skill.
+@derive(std.Json, Eq) pub struct Named {
+    /// Of a model: all that can be set on it, one option after the other. With `Source.StartsWith` only what is set.
+    pub choices: Vec<ModelChoice> = []
+    /// Of a state: its colour in Linear, as `#rrggbb`.
+    pub color: Option<str> = .None
+    pub id: str
+    /// A team's key, a state's kind, a milestone's description, how a team's project stands (`started`).
+    pub more: str = "", pub name: str
+    /// Of what can follow a slash; `more` is then what it does, in the words of whoever wrote it.
+    pub skill: Option<SkillOf> = .None
+    /// Of a project: the ids of its teams, the first is the one a new board takes. `more` then has that one's key.
+    pub teams: Vec<str> = []
+    /// Its page in Linear.
+    pub url: Option<str> = .None
+}
+
+/// Of a state of Linear's: the kind of column it is. In Progress and In Review are both "started" there, and only the name tells
+/// them apart.
+pub fn Named.column_role(state: Named) -> ColumnRole {
+    match state.more {
+        "triage" => .Triage
+        "backlog" => .Backlog
+        "started" => if std.text.lower(state.name).contains("review") { .Review } else { .InProgress }
+        "completed" => .Done
+        "canceled" => .Canceled
+        _ => .Todo
+    }
+}
+
+/// The state for an issue whose card on a board of the user's own went to a column: the one with the column's name, else the
+/// first for its role. `.None` leaves the issue where it is.
+pub fn state_for(states: Vec<Named>, role: ColumnRole, column: str) -> Option<Named> {
+    let name: str = std.text.lower(column)
+    for state in states { if std.text.lower(state.name) == name { return .Some(state.clone()) } }
+    for state in states { if state.column_role() == role { return .Some(state.clone()) } }
+    // A team without a review state has its reviews in progress, and the other way round.
+    if role != .InProgress && role != .Review { return .None }
+    for state in states { if state.more == "started" { return .Some(state.clone()) } }
+    .None
+}
+
+/// How it is said that no query can be asked. Who tries several stops there, and knows it by this.
+pub const GRAFANA_UNSET: str = "Grafana isn't set up."
+
+/// How it is said that the GitHub CLI has no account, and that a program isn't there. The settings of a board know it by these.
+pub const GH_SIGNED_OUT: str = "The GitHub CLI (gh) isn't signed in."
+pub fn not_installed(tool: str) -> str { "$tool isn't installed where Clawban looks for it." }
+
+/// Whether a canvas may read this source of Grafana's: logs and SQL databases can hold what isn't for one.
+pub fn Named.canvas_may_read(source: Named) -> bool {
+    source.more == "prometheus" || source.more == "grafana-clickhouse-datasource" || source.more == "vertamedia-clickhouse-datasource"
+}
+
+@derive(std.Json, Eq) pub struct Series {
+    pub columns: Vec<str> = []
+    /// The first column of a time series is the time in milliseconds.
+    pub rows: Vec<Vec<str>> = []
+    /// A time series, so every cell that isn't empty is a number.
+    pub timed: bool = false
+    /// There were more rows than these.
+    pub cut: bool = false
+}

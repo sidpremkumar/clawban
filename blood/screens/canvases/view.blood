@@ -1,0 +1,140 @@
+/// Draws a board's canvases: the row of tabs, what the one on show is for, the place of its page, and the two sheets.
+namespace screens.canvases
+
+/// How wide a title gets in a tab, and the space around it.
+priv const TITLE: f32 = 220.0
+priv const SIDE: f32 = 9.0
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.describe(0, "Canvases")
+        if s.board is .None { return }
+        let .Some(id) = s.on_show() else {
+            if s.place is .Yard {
+                let says = "The captain keeps one page for the whole board here: what's running, what waits on you, where each mission stands."
+                return kit.empty_state(mut v, "none", .Empty, "square.stack", "No board canvas yet", says, t) { mut v => draw_ask(mut v, s, t) }
+            }
+            let says = "The captain keeps a page here: status, where things are, what's left, diagrams. Ask it to draw one."
+            kit.empty_state(mut v, "none", .Empty, "square.stack", "No canvas yet", says, t) { mut v =>
+                kit.button(mut v, "link", "Link Canvas…", kit.ButtonLook { icon: "link" }, t, .Link { address: "", title: "" })
+            }
+            return
+        }
+        if s.place is .Yard { draw_strip(mut v, s, t) }
+        if s.has_tabs() { draw_bar(mut v, s, id, t) }
+        let name = if s.canvas(id) is .Some(c) { c.title.clone() } else { "" }
+        v.scope("on-show", { move what => In.Page(move what) }) { mut v => screens.page.draw(mut v, "page", s.page, "Canvas: $name", t) }
+    }
+}
+
+/// The board's own canvas and how old it is, over whichever page the yard shows.
+priv fn draw_strip(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.row("strip", ui.Box { w: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 5.0, bottom: 5.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        kit.symbol(mut v, "icon", "square.stack", t.icon(.Micro), t.color(.TextDim))
+        if s.boards_own() is .Some(c) {
+            kit.row_name(mut v, c.title, 1.0, t.strong(mut v, .Body, .Text))
+            v.text("age", "v${c.version} · updated ${s.page.now.since(c.updated_at).compact()} ago", t.words(mut v, .Mono, .TextFaint))
+        } else { kit.row_name(mut v, "No board canvas yet", 1.0, t.words(mut v, .Body, .TextDim)) }
+        draw_ask(mut v, s, t)
+    }
+    kit.rule(mut v, "strip-line", t)
+}
+
+priv fn draw_ask(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.boards_own() is .Some(_) { kit.button(mut v, "ask", "Ask captain to refresh", kit.ButtonLook { icon: "arrow.clockwise", busy: s.is_sending, tip: "Ask the captain to bring this canvas up to date" }, t, .Ask) }
+    else { kit.button(mut v, "ask", "Make canvas", kit.ButtonLook { icon: "plus", kind: .Primary, busy: s.is_sending, tip: "Ask the captain to draw the board's canvas" }, t, .Ask) }
+}
+
+priv fn draw_bar(mut v: ui.View<In>, s: Screen, on: base.TextId<base.of.Canvas>, t: kit.Theme) {
+    let high = t.control() + 12.0
+    v.col("bar", ui.Box { w: .Fill }) { mut v =>
+        v.row("line", ui.Box { w: .Fill, h: kit.pt(high), align: .Center, gap: 6.0, pad: ui.Insets { left: 10.0, right: 6.0 } }) { mut v =>
+            v.stack("strip", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                kit.scroll(mut v, "tabs", "Canvases", s.tabs, kit.ScrollLook {}, t, { what => In.Tabs { what } }) { mut v, i => draw_tab(mut v, s.rows[i].canvas, s.rows[i].canvas.id == on, t) }
+            }
+            kit.icon_button(mut v, "options", "Canvas options", "ellipsis", kit.ButtonLook { tip: "Link a Studio page to this board, or open one that is linked" }, t, .Menu { of: .Options, at: .None })
+        }
+        if s.canvas(on) is .Some(c) && c.summary is .Some(about) {
+            v.stack("about", ui.Box { w: .Fill, h: kit.pt(t.scaled(20.0)), pad: ui.Insets { left: 12.0, right: 12.0, bottom: 6.0 } }) { mut v =>
+                kit.tip(mut v, about)
+                kit.row_name(mut v, about, 1.0, t.words(mut v, .Meta, .TextDim))
+            }
+        }
+        kit.rule(mut v, "under", t)
+    }
+}
+
+/// What a tab hears besides its press.
+priv fn heard(id: base.TextId<base.of.Canvas>, e: ui.InputEvent) -> ui.Reply<In> {
+    if kit.menu_press(e) is .Some(press) { return .Send(.Menu { of: .Tab(id.clone()), at: if press.by_key { .None } else { .Some((press.x, press.y)) } }) }
+    if e.kind is .Down { button: .Left, .. } && e.mods.cmd { .Send(.Mention(id.clone())) } else { .Pass }
+}
+
+priv fn draw_tab(mut v: ui.View<In>, c: data.Canvas, on: bool, t: kit.Theme) {
+    let favorite = c.favorite == .Some(true)
+    let star: f32 = if favorite { t.icon(.Micro) * 1.2 + 4.0 } else { 0.0 }
+    let words = std.num.min(v.measure_text(c.title, t.font_in(.Meta, ui.FACE_SEMIBOLD)), t.scaled(TITLE))
+    let id = c.id.clone()
+    v.row(tab_key(id), ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { right: 5.0 } }) { mut v =>
+        v.stack("tab", ui.Box { w: kit.pt(words + star + SIDE * 2.0 + 1.0), h: kit.pt(t.control()) }) { mut v =>
+            let help = "${c.summary ?? c.title}\n⌘-click to mention this canvas in the chat"
+            let (fill, edge): (kit.Tone, kit.Tone) = if on { (.SelectionFill, .SelectionBorder) } else { (.CardHover, .HairlineStrong) }
+            let bg = ui.Style { bg: .Some(t.color(fill)), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(edge)) }
+            v.rect("back", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) })
+            kit.pressable(mut v, if favorite { "${c.title}, favorite" } else { c.title }, kit.RowLook { chosen: on, help }, t, .Go(id.clone()))
+            v.on_input { move e => heard(id, e) }
+            kit.row_face(mut v, SIDE, 4.0) { mut v =>
+                if favorite { kit.symbol(mut v, "star", "star.fill", t.icon(.Micro), t.color(.AmberText)) }
+                kit.row_name(mut v, c.title, 1.0, if on { t.strong(mut v, .Meta, .Text) } else { t.words(mut v, .Meta, .TextDim) })
+            }
+        }
+    }
+}
+
+/// What lies over the window: a sheet, or the tooltip. `key` is the last part of `s.over`; the window draws it last, in a stack
+/// that fills it.
+pub fn draw_over(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
+    if s.asking is .Some(q) {
+        v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+            match q {
+                .Delete(id) => if s.canvas(id) is .Some(c) { draw_delete(mut v, c.title, t) }
+                .Link => draw_link(mut v, s, t)
+            }
+        }
+        return
+    }
+    kit.tooltip(mut v, s.tips, t)
+}
+
+priv fn draw_delete(mut v: ui.View<In>, title: str, t: kit.Theme) {
+    let words = "The page and its versions go away for good. The board's cards and chats stay as they are."
+    kit.question(mut v, "Delete “$title”?", words, kit.Foot { close: "Keep Canvas", go: "Delete Canvas", danger: true }, t, .Cancel, .Confirm)
+}
+
+priv fn draw_link(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let linked = s.linked()
+    let rows = std.num.min(linked.len(), 8).to_f32()
+    let look = kit.SheetLook { title: "Link Canvas", icon: "square.stack", w: t.scaled(500.0), h: t.scaled(280.0 + (if rows > 0.0 { 60.0 } else { 0.0 })) + rows * (t.control() + 10.0) }
+    let wide = look.wide(v.vp())
+    kit.sheet(mut v, "question", look, t, .Cancel, { mut _v => }, { mut v =>
+        v.col("form", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.text("about", "Paste a Vitalize canvas to use as this board's status page. The board's agents can read and update it.", t.words(mut v, .Body, .TextDim))
+            kit.field(mut v, "address", "Canvas link", s.address, kit.FieldLook { hint: "https://studio.vitalize.build/c/…", role: .Mono, invalid: s.is_wrong() }, t, { move what => In.Address { what: move what } })
+            kit.field(mut v, "title", "Title", s.title, kit.FieldLook { hint: "Title (optional)" }, t, { move what => In.Title { what: move what } })
+            if s.is_wrong() { v.text("wrong", "That isn't a Studio canvas link or id.", t.words(mut v, .Meta, .RedText)) }
+            if linked.len() > 0 {
+                kit.group(mut v, "linked", kit.GroupLook { title: "Linked", icon: "link" }, t) { mut v =>
+                    for c in linked {
+                        kit.labelled(mut v, c.id.text, c.title, t) { mut v =>
+                            kit.badge(mut v, "id", c.id.text, kit.BadgeLook { as_: .Mono }, t)
+                            kit.icon_button(mut v, "unlink", "Unlink ${c.title}", "minus", kit.ButtonLook {}, t, .Unlink(c.id.clone()))
+                        }
+                    }
+                }
+            }
+        }
+    }, { mut v =>
+        kit.foot(mut v, kit.Foot { wide, close: "Close", go: "Link", can_go: s.typed() is .Some(_) }, t, .Cancel, .Confirm)
+    })
+}

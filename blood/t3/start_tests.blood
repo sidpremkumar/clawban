@@ -1,0 +1,173 @@
+namespace t3
+
+priv fn launch(model: Option<str>, provider: Option<str>, worktree: data.WorktreeKind) -> outside.Launch {
+    outside.Launch {
+        title: "[🦞 App] Go", prompt: "Fix it", works_in: .T3 { project: base.TextId<base.of.Project> { text: "project-trailhead" }, provider: provider.clone() },
+        model: model.clone(), base_branch: "main", branch: .Some("sample/go"), worktree,
+    }
+}
+
+/// Starts one with the sample database, after `sql`. What the command was given, and how it went.
+priv fn started(launch: outside.Launch, sql: str, play: World) -> (Vec<str>, Result<data.Agent, outside.Failed>)
+    needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let (said, got, _) = started_and_shown(launch, sql, play)?
+    (said, got)
+}
+
+/// The same, and the model that the screens show for the project.
+priv fn started_and_shown(launch: outside.Launch, sql: str, play: World) -> (Vec<str>, Result<data.Agent, outside.Failed>, Result<data.Named, outside.Failed>)
+    needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let home = std.r#test.TempDir.with_prefix("t3-")?
+    defer std.r#test.TempDir.close(move home)?
+    std.sys.Fs.make_dir_all(home.join("userdata")?)?
+    write_once(home.join("userdata/statev2.sqlite")?, "${sample(true)?}$sql")?
+    let world = Shared.new_mutex<World>(World { ran: play.ran.clone(), runs_ms: play.runs_ms })
+    defer Shared.release_mutex<World>(move world)
+    let folder = home.path()
+    let files: Map<str, Vec<u8>> = Map.new()
+    let system = Shared.new_mutex<outside.System>(outside.System { folders: with_models(folder, mut files), files })
+    defer Shared.release_mutex<outside.System>(move system)
+    let got = provide { outside.FakeSystem(system) } { provide { MadeUp(world) } { try start(folder, launch, now()) } }
+    let db = Db.at("$folder/userdata/statev2.sqlite")
+    db.begin()
+    let shown = provide { outside.FakeSystem(system) } { try db.starts_with(folder, "project-trailhead") }
+    db.close()
+    (Shared.with_mutex(world) { mut w => w.said.clone() }, got, shown)
+}
+
+priv fn says(output: str) -> World { World { ran: [outside.Ran { status: 0, output: output.clone(), errors: "" }] } }
+
+test "a thread starts with the title, the worktree and the model, and its message stays off the command line" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let none: Option<str> = .None
+        let told = says("{\"thread\":{\"id\":\"inner\",\"link\":\"https://x/y\"},\"threadId\":\"mcp:a\"}")
+        let (said, got) = started(launch(.None, .None, .Clove), "", told)?
+        assert said == ["t3 thread start --json --title [🦞 App] Go --worktree main --branch sample/go --provider claudeAgent --model claude-opus-5-5 --option effort=high project-trailhead - < Fix it"]
+        let .Ok(agent) = got else { assert false; return }
+        assert agent.thread_id == thread("mcp:a") && agent.link == .Some("https://x/y") && agent.status == .Starting && agent.runtime == .Some(.T3)
+        assert agent.started_at == now() && agent.thread_title == .Some("[🦞 App] Go") && agent.branch.is_none()
+        // Nothing free is read as a switch: a title loses its dashes, and an id with one is refused.
+        for (title, want) in [("--worktree x", "start --json --title worktree x --provider"), (" - -- ", "start --json --provider")] { assert started(outside.Launch { title: title.clone(), ..launch(.None, .None, .None) }, "", told)?.0[0].contains(want) }
+        let odd = outside.Launch { works_in: .T3 { project: base.TextId<base.of.Project> { text: "--json" }, provider: .None }, ..launch(.None, .None, .None) }
+        assert started(odd, "", told)?.0.is_empty()
+        // In the project's folder, with a model the user chose.
+        let asks = "t3 thread start --json --title [🦞 App] Go"
+        for (model, provider) in [(Option<str>.Some("a/b"), Option<str>.Some("codex")), (.Some("codex/a/b"), .None)] {
+            let (chosen, _) = started(launch(model, provider, .None), "", told)?
+            assert chosen == ["$asks --provider codex --model a/b project-trailhead - < Fix it"]
+        }
+        // What is set goes along, in place of what the project has. What the model doesn't list goes nowhere.
+        let cases: Vec<(Option<str>, Vec<data.ModelOption>, str)> = [
+            (.Some("opus-1"), [option("effort", "low"), option("fast", "false")], "--provider claudeAgent --model opus-1 --option effort=low --option fast=false project"),
+            (.Some("opus-1"), [option("effort", "huge")], ""), (.Some("nope"), [], ""), (none, [option("effort", "low")], ""),
+        ]
+        for (model, options, want) in cases {
+            let (chosen, _) = started(outside.Launch { options: options.clone(), ..launch(model, .None, .None) }, "", told)?
+            assert if want == "" { chosen.is_empty() } else { chosen[0].contains(want) }
+        }
+        // Without a branch to begin from, nobody lands in the project's own folder who was to have a worktree. Nor does what isn't a name go out.
+        let none_set = "This board has no base branch, so the agent can't get its own worktree. Choose a \"Base branch\" in Board Settings. Nothing was started."
+        for (branch, base_branch, kind, why) in [
+            ("sample/go", "", data.WorktreeKind.Clove, none_set.clone()), ("sample/go", " ", .Clove, none_set.clone()), ("sample/go", "", .Git, none_set), ("-rf", "main", .Git, "\"-rf\" can't be"), ("", "main", .Git, "\"\" can't be"),
+            ("a b", "main", .Git, "\"a b\" can't be"), ("sample/go", "--help", .Git, "\"--help\" can't be"), ("sample/go", "a..b", .Git, "\"a..b\" can't be"),
+        ] {
+            let (sent, refused) = started(outside.Launch { base_branch: base_branch.clone(), branch: .Some(branch.clone()), ..launch(.None, .None, kind) }, "", told)?
+            assert sent.is_empty() && failure(refused).fault == .Refused && failure(refused).why.starts_with(why) && failure(refused).why.ends_with("Nothing was started.")
+        }
+        assert started(outside.Launch { base_branch: "", ..launch(.None, .None, .None) }, "", told)?.0.len() == 1
+    }
+}
+
+test "without a model it is the project's, then the last used, then a fixed one" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let bare = "UPDATE projection_projects SET default_model_selection_json = NULL;"
+        let used = "UPDATE orchestration_v2_projection_threads SET payload_json = '{\"modelSelection\":{\"provider\":\"codex\",\"model\":\"gpt-x\",\"options\":{\"fast\":true}}}' WHERE thread_id = 'thread-maps';"
+        let others = "UPDATE orchestration_v2_projection_threads SET payload_json = '{}' WHERE thread_id != 'thread-maps';"
+        for (sql, want) in [
+            ("", "--provider claudeAgent --model claude-opus-5-5 --option effort=high project"),
+            (bare.replace("NULL", "'{\"instanceId\":\"claudeAgent\",\"model\":\"opus-1\",\"options\":[{\"id\":\"effort\",\"value\":\"high\"}]}'"), "--provider claudeAgent --model opus-1 --option effort=high project"),
+            ("$bare$others$used", "--provider codex --model gpt-x --option fast=true project"),
+            ("$bare${others}UPDATE orchestration_v2_projection_threads SET payload_json = '{}'", "--provider claudeAgent --model claude-opus-5-5 project"),
+        ] {
+            let (said, _, shown) = started_and_shown(launch(.None, .None, .None), sql, says("{\"id\":\"x\"}"))?
+            assert said[0].contains(want)
+            // The screens show the very same one, with T3's names for what is in its list.
+            let model = shown?
+            if model.id == "claudeAgent/opus-1" { assert model.name == "Opus" && model.more == "Claude" && model.choices[0].label == "High" && model.choices[0].of == "Reasoning" }
+            std.test.assert_eq("$sql", "--provider ${model.id.replace("/", " --model ")}${std.text.join([" --option ${c.sets.id}=${c.sets.value}" for c in model.choices], "")} project", want)
+        }
+    }
+}
+
+test "a model with what is set on it, as T3 writes it now and wrote it before" {
+    let options: Vec<(str, str)> = [("effort", "xhigh"), ("fastMode", "false")]
+    let want: Option<Selection> = .Some(Selection { provider: "cursor", model: "m", options })
+    assert selection_in(json.parsed("{\"instanceId\":\"cursor\",\"model\":\"m\",\"options\":[{\"id\":\"effort\",\"value\":\"xhigh\"},{\"id\":\" \",\"value\":\"x\"},{\"id\":\"n\",\"value\":3},{\"id\":\"fastMode\",\"value\":false}]}")) == want
+    assert selection_in(json.parsed("{\"provider\":\"cursor\",\"model\":\"m\",\"options\":{\"effort\":\"xhigh\",\"fastMode\":false}}")) == want
+    for part in ["", "null", "{\"instanceId\":\"cursor\"}", "{\"model\":\"m\"}"] { assert selection_in(json.parsed(part)).is_none() }
+}
+
+/// T3's answer when a branch is there already.
+priv fn taken(name: str) -> outside.Ran { outside.Ran { status: 1, output: "", errors: "T3 Code: Branch \"$name\" already exists in project \"web-app\". No thread was created." } }
+
+/// The branches it was asked for, and how it went.
+priv fn tried(branch: str, ran: Vec<outside.Ran>, runs_ms: u64) -> (Vec<str>, Option<outside.Fault>)
+    needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let (said, got) = started(outside.Launch { branch: .Some(branch.clone()), ..launch(.None, .None, .Clove) }, "", World { ran: ran.clone(), runs_ms })?
+    for line in said { assert line.ends_with(" - < Fix it") }
+    ([line.split(" --branch ")[1].split(" ")[0].clone() for line in said], if got is .Err(why) { .Some(why.fault) } else { .None })
+}
+
+test "a taken branch is left alone and the next name is used, and nothing else is tried again" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let there = outside.Ran { status: 0, output: "{\"threadId\":\"mcp:a\"}", errors: "" }
+        let all = [taken(if n == 1 { "sample/go" } else { "sample/go-$n" }) for n in 1u64..30]
+        // How many names were tried, and the last of them.
+        let cases: Vec<(str, Vec<outside.Ran>, u64, u64, str, Option<outside.Fault>)> = [
+            // In any letter case, and also when the name itself sounds like a lost connection.
+            ("sample/Fix-timeout-", [taken("sample/fix-TIMEOUT-"), taken("sample/Fix-timeout-2"), there.clone()], 0, 3, "sample/Fix-timeout-3", .None),
+            // Another branch, another failure, and two that may have happened.
+            ("sample/go", [taken("sample/go-2"), there.clone()], 0, 1, "sample/go", .Some(.Refused)),
+            ("sample/go", [outside.Ran { status: 1, output: "", errors: "Project \"go\" not found." }, there.clone()], 0, 1, "sample/go", .Some(.Refused)),
+            ("sample/go", [outside.Ran { status: 1, output: "", errors: "${taken("sample/go").errors} Connection lost" }, there.clone()], 0, 1, "sample/go", .Some(.TimedOut)), ("sample/go", [], 0, 1, "sample/go", .Some(.TimedOut)),
+            // All share the 75 seconds: with ten for each, the eighth has five left.
+            ("sample/go", all.clone(), 0, 20, "sample/go-20", .Some(.Refused)), ("sample/go", all, 10_000, 8, "sample/go-8", .Some(.TimedOut)),
+        ]
+        for (branch, ran, runs_ms, count, last, fault) in cases {
+            let (names, got) = tried(branch, ran, runs_ms)?
+            assert names[0] == branch && names.len() == count && names[names.len() - 1] == last && got == fault
+        }
+    }
+}
+
+test "a start that may have happened says so" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        for play in [World {}, says("nothing"), says("[]")] {
+            let (said, got) = started(launch(.None, .None, .None), "", play)?
+            assert failure(got).fault == .TimedOut && said.len() == 1
+        }
+        std.test.assert_eq("cut", failure(started(launch(.None, .None, .None), "", says("${"a ".repeat(142)}AKIA${"IOSFODNN7EXAMPLE"}"))?.1).quoted, "${"a ".repeat(142)}[REDACTED]")
+        let (_, refused) = started(launch(.None, .None, .None), "", World { ran: [outside.Ran { status: 1, output: "", errors: "No such project" }] })?
+        assert failure(refused).fault == .Refused && failure(refused).quoted == "No such project"
+    }
+}
+
+test "a started thread's id keeps what stands before it" {
+    let uuid = "3f2b8c1e-0a4d-4c6b-9e57-1d2a3b4c5d6e"
+    for (output, want) in [
+        ("{\"thread\":{\"id\":\"inner\"},\"threadId\":\"mcp:$uuid\"}", "mcp:$uuid"), ("{\"thread\":{\"id\":\"inner\"}}", "inner"),
+        ("Started thread mcp:$uuid ok", "mcp:$uuid"), ("id $uuid\n", uuid.clone()), ("nothing", ""),
+    ] { std.test.assert_eq(output, if started_in(output) is .Some((id, _)) { id } else { "" }, want.clone()) }
+}
+
+test "projects are listed as T3 lists them" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let db = Db.at(made(home.path(), sample(true)?)?)
+        let found = db.projects()?
+        assert [p.id.clone() for p in found] == ["project-trailhead", "project-cookbook"]
+        assert found[0].name == "Trailhead" && found[0].more == "/Users/sample/code/trailhead"
+        db.close()
+    }
+}

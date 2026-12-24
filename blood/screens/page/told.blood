@@ -1,0 +1,83 @@
+/// What a canvas's page gets of its board: `clawban.board` in the page. The names of its fields are what pages that are published already
+/// go by. A page is an agent's work, so of a card the user handles it gets nothing about the agent.
+namespace screens.page
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+struct ToldBoard { id: str, name: str, link: str, columns: Vec<ToldColumn>, counts: ToldCounts, updated_at: i64 }
+
+@derive(std.Json) struct ToldColumn { name: str, role: data.ColumnRole, count: u64, cards: Vec<ToldCard> }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ToldCounts { cards: u64, agents_working: u64, waiting_on_user: u64 }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ToldCard {
+    id: str, title: str, link: str, priority: str
+    @std.Json(omit_empty: true) identifier: Option<str>
+    @std.Json(omit_empty: true) url: Option<str>
+    /// The user's day, as `2026-12-24`.
+    @std.Json(omit_empty: true) due: Option<str>
+    @std.Json(omit_empty: true) labels: Vec<str>
+    @std.Json(omit_empty: true) hands_off: Option<bool>
+    @std.Json(omit_empty: true) agent: Option<ToldAgent>
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ToldAgent {
+    status: data.AgentStatus
+    /// The state in words.
+    state: str
+    needs_input: bool, working: bool
+    @std.Json(omit_empty: true) branch: Option<str>
+    @std.Json(omit_empty: true) failure: Option<str>
+    prs: Vec<ToldPull>
+}
+
+/// The last four are there once GitHub was asked.
+@derive(std.Json) struct ToldPull {
+    number: u64, url: str, state: data.PrState
+    @std.Json(omit_empty: true) title: Option<str>
+    @std.Json(omit_empty: true) checks: Option<data.PrChecks>
+    @std.Json(omit_empty: true) review: Option<data.PrReview>
+    @std.Json(omit_empty: true) draft: Option<bool>
+}
+
+priv fn told_pull(p: data.Pull) -> ToldPull {
+    let told = ToldPull { number: p.number, url: p.url.clone(), state: p.state, title: .None, checks: .None, review: .None, draft: .None }
+    if p.title == "" { return told }
+    ToldPull { title: .Some(p.title.clone()), checks: .Some(p.checks), review: .Some(p.review), draft: .Some(p.draft), ..told }
+}
+
+priv fn needs_input(c: data.CardRow) -> bool { !c.hands_off && c.agent.is_some() && c.needs == .Some(.Answer) }
+priv fn is_working(c: data.CardRow) -> bool { !c.hands_off && (c.background || if c.agent is .Some(status) { status.is_active() } else { false }) }
+
+priv fn told_card(c: data.CardRow, zone: base.Span) -> ToldCard {
+    let agent: Option<ToldAgent> = .None
+    if !c.hands_off && c.agent is .Some(status) {
+        agent = .Some(ToldAgent {
+            status, state: c.says.clone() ?? "", needs_input: needs_input(c), working: is_working(c)
+            branch: c.branch.clone(), failure: c.failure.clone(), prs: c.pulls.map { p => told_pull(p) }
+        })
+    }
+    ToldCard {
+        id: c.id.text(), title: c.title.clone(), link: "clawban://card/${c.id.text()}", priority: data.priority_name(c.priority)
+        identifier: c.issue.clone(), url: c.issue_url.clone(), due: if c.due is .Some(at) { .Some(at.plus(zone).day()) } else { .None }, labels: c.labels.clone()
+        hands_off: if c.hands_off { .Some(true) } else { .None }, agent
+    }
+}
+
+/// `zone` is how far the user's clock is ahead of UTC.
+fn told_board(page: data.BoardPage, now: base.Moment, zone: base.Span) -> str {
+    let columns: Vec<ToldColumn> = []
+    for column in page.board.columns {
+        if column.value.hidden { continue }
+        let cards: Vec<ToldCard> = [told_card(c, zone) for c in page.cards if c.column == column.value.id]
+        columns.push(ToldColumn { name: column.value.name.clone(), role: column.value.role, count: cards.len(), cards })
+    }
+    let (working, waiting) = (0u64, 0u64)
+    for c in page.cards {
+        if is_working(c) { working += 1 }
+        if needs_input(c) { waiting += 1 }
+    }
+    std.json.encode(ToldBoard {
+        id: page.board.id.text(), name: page.board.name.clone(), link: "clawban://board/${page.board.id.text()}", columns
+        counts: ToldCounts { cards: page.cards.len(), agents_working: working, waiting_on_user: waiting }, updated_at: now.ms
+    })
+}

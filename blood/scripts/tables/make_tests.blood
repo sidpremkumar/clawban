@@ -1,0 +1,48 @@
+namespace tables.make
+
+test "what is made from the tables is up to date" {
+    provide { std.sys.Host } {
+        for (path, text) in files() { assert std.sys.Fs.read_text(path)? == text }
+    }
+}
+
+test "keys are in order, and each stands once" {
+    let rows: Vec<tables.Setting> = tables.settings()
+    for i in 1..rows.len() { assert std.bytes.of_str(rows[i - 1].key).cmp(std.bytes.of_str(rows[i].key)) == .Less }
+}
+
+/// The search of the window goes by sections, so a setting without one can't be found there.
+test "each setting has a section, but for the three that are set elsewhere" {
+    let known: Vec<str> = []
+    for s in tables.sections() { known.push(s.id.clone()) }
+    let elsewhere: Vec<str> = []
+    for s in tables.settings() {
+        if s.section == "" { elsewhere.push(s.key.clone()) } else { assert known.contains(s.section) && s.title != "" }
+    }
+    assert elsewhere == ["app.quickAddBoard", "app.tourSeen", "linear.teamKeys"]
+}
+
+test "every choice is JSON and has words" {
+    let menus: u32 = 0
+    for s in tables.settings() {
+        for (value, words) in s.choices { assert words != "" && std.json.encode(std.json.decode<std.json.Value>(value)?) == value }
+        if s.choices.len() > 0 { menus = menus + 1 }
+    }
+    assert menus == 9
+}
+
+test "a schema has every kind of argument" {
+    let text: tables.Kind = .Text
+    let tool: tables.Tool = tables.Tool {
+        name: "try", family: .Boards, who: tables.Who {}, about: "Say \"hi\".",
+        args: [
+            tables.Arg { name: "n", kind: .Count { min: .Some(1), max: .Some(9) }, needed: true },
+            tables.Arg { name: "all", kind: .ListOf(Box.new(tables.Kind.Record { members: [tables.Arg { name: "id", kind: text }], open: true })) },
+            tables.Arg { name: "by", kind: .ByName(Box.new(tables.Kind.OneOf(["a", "b"]))) },
+        ],
+    }
+    assert std.json.format_pretty(tool.definition())?.lines().len() > 20
+    assert tool.definition().contains("\"n\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":9}")
+    assert tool.definition().contains("\"additionalProperties\":{\"type\":\"string\",\"enum\":[\"a\",\"b\"]}")
+    assert tool.definition().contains("\"required\":[\"n\"]")
+}

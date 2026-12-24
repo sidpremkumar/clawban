@@ -1,0 +1,22 @@
+/// Slots in a view that is in no window. How they move is played in scripts/drive/cases/windows/canvas-scroll.txt.
+namespace shell
+
+test "a view gets into its slot before the slot was ever drawn, stays there, and makes room for another" {
+    provide { Objects } {
+        let parent = Objects.selector(c"superview")
+        let views: Vec<u64> = [Objects.ask(Objects.class(c"NSView"), Objects.selector(c"new")) for _ in 0..3]
+        let (content, first, second) = (views[0], views[1], views[2])
+        Objects.fill(content, 1, first)
+        let box = Objects.ask(first, parent)
+        assert box != 0 && Objects.ask(box, parent) == content
+        Objects.fill(content, 1, first)
+        assert Objects.ask(first, parent) == box
+        Objects.fill(content, 1, second)
+        assert Objects.ask(first, parent) == 0 && Objects.ask(second, parent) == box
+        Objects.fill(content, 1, 0)
+        assert Objects.ask(second, parent) == 0
+        // Without a window there is nothing to put it in.
+        Objects.fill(0, 1, first)
+        assert Objects.ask(first, parent) == 0
+    }
+}

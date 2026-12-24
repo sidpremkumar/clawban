@@ -1,0 +1,124 @@
+#!/bin/bash
+# Publishes the last commit as a beta: a GitHub prerelease with the app, and the feeds that offer it to copies on the beta track.
+#   publish.sh                                            the real thing, which only the workflow starts, and only with "on" in blood/pack/switch
+#   publish.sh --dry-run --out FOLDER --team TEAM|none    all but the upload. FOLDER, which has to be empty, gets what would be uploaded
+#
+# It packs the app itself, in this run, and takes none from anywhere else: pack.sh gives one only after check.sh found nothing wrong.
+# Then it zips it, unpacks that and looks again, writes and signs the feeds, and compares all of it. Anything wrong ends it before the first upload.
+#   appcast.xml               the feed of this app, on both tracks. Its signature covers the whole file, so nothing may change it afterwards
+#   beta.json, stable.json    the same offer for copies of the app in rust/. Nobody reads stable.json until promote.sh
+#
+# A dry run makes an app for development, with an id of its own, and signs its updates with a key made for the run. It never reads the release key.
+# With a team it has the certificate that PACK_SIGN names by its SHA-1. With --team none there is no certificate, and nothing for rust/ either.
+# BLOOD is pack.sh's. No app is left behind.
+set -euo pipefail
+die() { echo "publish: $*" >&2; exit 1; }
+root="$(cd "$(dirname "$0")/../.." && pwd)" && cd "$root"
+dry="" out="" team=""
+if [ $# -gt 0 ]; then
+    [ $# = 5 ] && [ "$1 $2 $4" = "--dry-run --out --team" ] && [ -n "$3" ] || die "usage: publish.sh [--dry-run --out FOLDER --team TEAM|none]"
+    dry=1 out="$3" team="$5"
+    [[ "$team" =~ ^(none|[A-Z0-9]{10})$ ]] || die "$team is no team"
+    [ "$team" != none ] || [ "${PACK_SIGN:--}" = - ] || die "a certificate needs its team named"
+    [ "$team" = none ] || [ "${PACK_SIGN:--}" != - ] || die "without a certificate it is nobody's, and not $team's"
+fi
+. blood/pack/feed.sh
+work="$(mktemp -d "${TMPDIR:-/tmp}/clawban-publish.XXXXXX")" && work="$(cd "$work" && pwd -P)" && [ -n "$work" ] || exit 1
+trap 'rm -rf "$work"' EXIT
+# Runs gh, or says how it would with --dry-run.
+upload() {
+    if [ -z "$dry" ]; then gh "$@"; else { printf '  gh'; printf ' %q' "$@"; echo; } | sed "s#$out/##g"; fi
+}
+
+# 1. Whether it may, and with what.
+certificate="${PACK_SIGN:--}"
+if [ -z "$dry" ]; then
+    only_from_main
+    team="$(project DEVELOPMENT_TEAM)" out="$work/out"
+    certificate="$(rust/scripts/signing-identity.sh find "$(project CODE_SIGN_IDENTITY)" "$team" 2>/dev/null)" || die "this Mac has no certificate that project.yml names and that can be used"
+fi
+[ -z "$(git status --porcelain -- blood)" ] || die "there are changes in blood/ that aren't committed, and an update has to be a commit"
+[ "$(git rev-parse --is-shallow-repository)" = false ] || die "this is a shallow clone, and the version is the number of commits"
+version="0.1.$(git rev-list --count HEAD)" build="$(date -u +%Y%m%d%H%M)" sha="$(git rev-parse HEAD)"
+tag="v$version" zip="Clawban-$version.zip" url="https://github.com/$repo/releases/download/v$version/Clawban-$version.zip"
+if [ -z "$dry" ]; then
+    # 2 is "there is none"; whatever else but 0 says nothing.
+    there=0; git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1 || there=$?
+    [ $there != 0 ] || die "$tag is published already"
+    [ $there = 2 ] || die "origin doesn't say whether $tag is published already"
+fi
+mkdir -p "$out" && out="$(cd "$out" && pwd -P)"
+[ -z "$(ls -A "$out")" ] || die "$out isn't empty"
+[ "$team" = none ] || [ "$team" = "$(project DEVELOPMENT_TEAM)" ] || die "$team isn't the team of project.yml"
+release=""
+if [ -n "$dry" ]; then
+    key_file="$work/key"
+    (umask 077 && head -c 32 /dev/urandom | base64 >"$key_file")
+    echo "Updates are signed with a key made for this run, which no installed copy takes"
+else
+    release=--release
+    the_release_key
+fi
+sparkle="$(blood/pack/sparkle.sh)"
+
+# 2. The app, packed and then as it comes out of its zip.
+app="$work/Clawban.app" public="$(rust/scripts/ed25519.sh public "$key_file")"
+env -u PACK_ID -u PACK_REQUIREMENT PACK_VERSION="$version" PACK_BUILD="$build" PACK_SIGN="$certificate" PACK_TEAM="$team" PACK_KEY="$public" \
+    PACK_FEED="$(project SUFeedURL)" PACK_BETA_FEED="$(project ClawbanBetaFeedURL)" blood/pack/pack.sh "$app" $release
+value() { plutil -extract "$1" raw "$app/Contents/Info.plist"; }
+id="$(value CFBundleIdentifier)"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$out/$zip"
+rm -rf "$app" && ditto -x -k "$out/$zip" "$work"
+blood/pack/check.sh "$app" --id "$id" --version "$version" --build "$build" --team "$team" $release || die "what comes out of the zip isn't the app"
+[ "$team" = none ] || rust/scripts/signing-identity.sh check "$app" "$id" "$(project CODE_SIGN_IDENTITY)" "$team" >/dev/null 2>&1 || die "installed copies wouldn't take this app's signature"
+public="$(value SUPublicEDKey)" length="$(stat -f %z "$out/$zip")" sum="$(shasum -a 256 "$out/$zip" | cut -d' ' -f1)"
+rm -rf "$app"
+
+# 3. The notes, and the feeds. Both plans read "Built from", and the workflow and promote.sh "App: blood".
+attributes="$(sign_update "$out/$zip")" || die "Sparkle doesn't sign the zip"
+signature="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$attributes")"
+if [ -n "$dry" ]; then from=(--dry-run); else
+    from=(--repo "$repo")
+    # The first beta of this app has a few sentences in place of its commits. All later ones find one before them.
+    texts="$(gh api "repos/$repo/releases?per_page=100" --jq '.[].body // ""')" || die "GitHub doesn't say which betas there are"
+    grep -qx "App: blood" <<<"${texts//$'\r'/}" || from+=(--override-notes "$(cat blood/pack/first-beta.txt)")
+fi
+rust/scripts/xtask.sh beta-notes --version "$version" --build "$build" --html-out "$work/notes.html" --notes-out "$work/notes.md" "${from[@]}"
+printf '%s\n\nApp: blood\nBuilt from `%s` (build `%s`).\n' "$(cat "$work/notes.md")" "$sha" "$build" >"$work/text.md"
+files=("$out/$zip" "$out/appcast.xml") feeds=("$out/appcast.xml")
+if [ "$team" != none ]; then
+    tool="$(rust/scripts/bundle-mac.sh --tool rune-update-sign)"
+    for track in beta stable; do
+        "$tool" manifest --app clawban --artifact mac --channel $track --version "$version" --sequence "$build" --target "darwin-aarch64=$out/$zip@$url" \
+            --notes-file "$work/notes.md" --key-file "$key_file" -o "$out/$track.json" >/dev/null || die "$track.json can't be made"
+        files+=("$out/$track.json")
+    done
+    feeds+=("$out/beta.json")
+fi
+scripts/rune/appcast.sh "$version" "$build" "$url" "$attributes" "$work/notes.html" >"$out/appcast.xml"
+# The last change to it.
+sign_update "$out/appcast.xml" >/dev/null || die "Sparkle doesn't sign the feed"
+
+# 4. Whether all of them say the same, and a copy of this app would take it.
+signed "$public" "$signature" "$out/$zip" || die "the app doesn't take the signature of its own zip"
+signed_feed "$public" "$out/appcast.xml" || die "the app doesn't take the signature of the feed"
+[ "$(offers "$out/appcast.xml")" = "$(printf '%s\n' "$version" "$build" "$url" "$length" "$signature")" ] || die "the feed offers something else"
+if [ "$team" != none ]; then
+    rust/scripts/xtask.sh manifest-check "$sum" "$out/beta.json" "$out/stable.json" >/dev/null || die "beta.json or stable.json isn't right"
+    for track in beta stable; do
+        for pair in "channel=$track" "sequence=$build" "release.version=$version"; do
+            [ "$(plutil -extract "${pair%%=*}" raw "$out/$track.json" 2>/dev/null)" = "${pair#*=}" ] || die "$track.json says something else for ${pair%%=*}"
+        done
+    done
+fi
+echo "Clawban $version ($build), $((length / 1024)) KB, sha256 $sum, signed for: $team"
+
+# 5. The upload. The feed of the beta track is last: until then nobody is offered anything.
+[ -z "$dry" ] || echo "It would run:"
+upload release create "$tag" "${files[@]}" --repo "$repo" --target "$sha" --prerelease --latest=false --title "Clawban $version" --notes-file "$work/text.md"
+if [ -z "$dry" ] && ! gh release view "$beta_feed" --repo "$repo" >/dev/null 2>&1; then
+    gh release create "$beta_feed" --repo "$repo" --target "$sha" --prerelease --latest=false --title "Clawban beta feed" \
+        --notes "The feeds that copies opted in to beta updates read. Every build replaces them. Don't delete it."
+fi
+upload release upload "$beta_feed" "${feeds[@]}" --repo "$repo" --clobber
+if [ -n "$dry" ]; then echo "Dry run: nothing left this Mac."; else echo "$tag is out as a beta."; fi

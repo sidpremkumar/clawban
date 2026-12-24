@@ -1,0 +1,52 @@
+/// A dry run: Clawban looks at everything and changes nothing outside. This is the one gate for it, so no caller asks.
+namespace outside
+
+/// Why nothing is changed: the build is one that never does, or the engine was started quiet. The user reads which.
+@derive(Copy) pub enum Wall { Dry, Quiet }
+
+priv fn stopped(wall: Wall, what: str) -> Failed {
+    Failed { fault: .DryRun, why: match wall { .Dry => "This is a dry run, so Clawban didn't $what.", .Quiet => "Clawban is quiet now, so it didn't $what." } }
+}
+
+/// Lies over the real services. It lets through a `GET`, reading a file or a key, and what says that it only `reads`; all
+/// else fails with `Fault.DryRun`. So whoever forgets to say it is held back as well, and nothing slips out.
+pub layer DryRun(wall: Wall): Web, Sockets, Programs, Others, Secrets, Desktop, Accounts needs { Web, Sockets, Programs, Others, Secrets, Desktop, Accounts } {
+    fn ask(request: Request) -> Response fails { Failed } {
+        if request.method != "GET" && !request.reads { fail stopped(wall, "send a request") }
+        Web.ask(request)?
+    }
+    fn open(url: str, headers: Vec<Header>) -> u64 fails { Failed } { Sockets.open(url, headers)? }
+    fn send(socket: u64, text: str, reads: bool) fails { Failed } {
+        if !reads { fail stopped(wall, "send a message") }
+        Sockets.send(socket, text, reads)?
+    }
+    fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed } { Sockets.next(socket, wait_ms)? }
+    fn close(socket: u64) { Sockets.close(socket) }
+    fn find(tool: str) -> Option<str> { Programs.find(tool) }
+    fn run(what: Run) -> Ran fails { Failed } {
+        if !what.reads { fail stopped(wall, "run ${what.tool}") }
+        Programs.run(what)?
+    }
+    fn follow(what: Run) -> u64 fails { Failed } {
+        if !what.reads { fail stopped(wall, "start ${what.tool}") }
+        Programs.follow(what)?
+    }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed } { Programs.next_line(program, wait_ms)? }
+    fn stop(program: u64) { Programs.stop(program) }
+    fn load(path: str) -> Option<Vec<u8>> fails { Failed } { Others.load(path)? }
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<Part> fails { Failed } { Others.part(path, under, from, most)? }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<Found>> fails { Failed } { Others.list(folder, under, most, links)? }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed } { fail stopped(wall, "change another program's file") }
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed } { fail stopped(wall, "write a file outside of its own folder") }
+    fn make_folder(folder: str, under: str) fails { Failed } { fail stopped(wall, "make a folder for another program") }
+    fn get(name: str) -> Option<Secret> fails { Failed } { Secrets.get(name)? }
+    fn may_set() fails { Failed } { fail stopped(wall, "try or keep a key") }
+    fn set(name: str, value: Option<Secret>) fails { Failed } { fail stopped(wall, if value.is_some() { "keep a key" } else { "take a key away" }) }
+    fn grant(wish: data.Wish) -> bool fails { Failed } { fail stopped(wall, "ask the Mac for that") }
+    fn whose(name: str, address: str, key: Secret) -> str fails { Failed } { Accounts.whose(name, address, key)? }
+    fn sign_in() -> SignedIn fails { Failed } { fail stopped(wall, "sign in") }
+    fn connect_t3() fails { Failed } { fail stopped(wall, "connect to T3 Code") }
+    fn stands(service: data.Service) -> data.ServiceRow { Accounts.stands(service) }
+    fn needs() -> Needs { Accounts.needs() }
+    fn is_here(app: data.Runtime) -> bool { Accounts.is_here(app) }
+}

@@ -1,0 +1,491 @@
+/// The sidebar's state, and the one place that changes it. It never draws, reads a clock or calls the system: what the user
+/// did waits in `outs`. The page comes in through `show`, and what a command changed comes back with the next page.
+namespace sidebar
+
+/// How wide it can be, and is at first.
+pub const LEAST: f32 = 200.0
+pub const MOST: f32 = 420.0
+pub const WIDTH: f32 = 230.0
+
+@derive(Eq) pub enum Out {
+    /// For the engine.
+    Do(data.BoardCommand)
+    Show(On)
+    Settings(base.Id<base.of.Board>)
+    NewBoard
+    /// A new board for one of Linear's projects, filled in, whose captain then starts.
+    NewBoardFor { project: str }
+    Unsuggest { project: str }
+    /// A page to open in the browser, or in Linear's app.
+    Browse { url: str }
+    /// The width, or what is folded, is another: the window keeps it.
+    Keep
+    Agent { card: base.Id<base.of.Card>, what: AgentDo }
+    /// Its finished run was seen; `.None` for all.
+    Read { card: Option<base.Id<base.of.Card>> }
+    Back
+    Forward
+    AppSettings
+    /// The settings of a service.
+    Fix(data.Service)
+    /// Rex is to be used from now on.
+    OfferRex
+    /// Open the menu `Sidebar.menu` makes, at a point of the window.
+    Menu { of: Of, x: f32, y: f32 }
+    /// A press with ⌘ on a board, while `names`.
+    Name(base.Id<base.of.Board>)
+}
+
+/// What the window shows beside the sidebar, as far as its rows can say it.
+@derive(Copy, Eq) pub enum On { Nothing, Bridge, Pulls, Board(base.Id<base.of.Board>) }
+
+/// What a menu is about.
+@derive(Eq) pub enum Of {
+    New, Board(base.Id<base.of.Board>), Section(base.Id<base.of.Section>), Offer { project: str }
+    Agent(base.Id<base.of.Card>)
+    /// Which of its pull requests to open.
+    Reviews(base.Id<base.of.Card>)
+}
+
+/// What is asked over the window before it is done.
+@derive(Copy, Eq) pub enum Question {
+    /// A name, for a new section or for this one.
+    Section(Option<base.Id<base.of.Section>>)
+    Delete(base.Id<base.of.Board>)
+    Complete { board: base.Id<base.of.Board>, done: bool }
+}
+
+pub enum In {
+    // The pointer on a row that can be dragged.
+    Down { what: Moving, x: f32, y: f32 }
+    Move { x: f32, y: f32 }
+    Up
+    Lost
+    /// A right click, or without a point a key or a button.
+    Menu { of: Of, at: Option<Pt> }
+    Go(On)
+    NameBoard(base.Id<base.of.Board>)
+    Create { what: data.ReviewPreset }
+    Fold { part: Part }
+    // From menus and buttons.
+    NewBoard
+    NewBoardFor { project: str }
+    Unsuggest { project: str }
+    Browse { url: str }
+    Settings(base.Id<base.of.Board>)
+    Rename(base.Id<base.of.Board>)
+    File { board: base.Id<base.of.Board>, section: Option<base.Id<base.of.Section>> }
+    Sync(base.Id<base.of.Board>)
+    DeleteSection(base.Id<base.of.Section>)
+    Ask(Question)
+    Confirm
+    Cancel
+    /// The field that is open: a board's name, or a section's in its question.
+    Name { what: kit.FieldIn }
+    Upper { what: kit.ScrollIn }
+    Lower { what: kit.ScrollIn }
+    Edge { what: kit.EdgeIn }
+    Agent { card: base.Id<base.of.Card>, what: AgentDo }
+    Read { card: Option<base.Id<base.of.Card>> }
+    Back
+    Forward
+    /// The list of services.
+    Services { open: bool }
+    AppSettings
+    Fix(data.Service)
+    OfferRex
+    /// ⌘B.
+    Toggle
+}
+
+pub struct Sidebar {
+    /// The id of its view, which `draw` gets the last part of as its key, and that of what lies over the window.
+    pub at: ui.Id
+    pub over: ui.Id
+    /// The id of the view `draw_beside` makes, if the window has one.
+    pub beside: ui.Id = ui.Id.none()
+    pub on: On = .Nothing
+    /// How much waits on the user, over all boards.
+    pub waiting: u64 = 0
+    /// What counts as waiting now: a card that a coordinator has doesn't until its time is over. Whoever owns the window sets it
+    /// each minute and when something happened; the sidebar reads no clock.
+    pub now: base.Moment = base.Moment { ms: 0 }
+    /// A chat is on show in which a press with ⌘ names a board.
+    pub names: bool = false
+    /// Linear is connected.
+    pub can_sync: bool = false
+    pub hidden: bool = false
+    pub width: f32 = WIDTH
+    pub folded: Folded = Folded {}
+    /// Pictures of boards, by the name of their file.
+    pub pictures: Map<str, kit.BoardIcon> = Map.new()
+    /// How the services stand, from the page `Connections`.
+    pub services: Vec<data.ServiceRow> = []
+    /// Rex is on this Mac and isn't used, and there is no T3 Code: the engine says so.
+    pub offers_rex: bool = false
+    /// Whether the window's `History` has a place there.
+    pub can_back: bool = false
+    pub can_forward: bool = false
+    pub outs: Vec<Out> = []
+    /// The list of services, and the line it is over.
+    list_open: Option<kit.Layer> = .None
+    /// The moment the agents were listed for, and when the first of them changes its group.
+    listed: base.Moment = base.Moment { ms: 0 }
+    regroup: Option<i64> = .None
+    page: data.BoardsPage
+    revision: Option<u64> = .None
+    /// How often the rows were made.
+    pub made: u64 = 0
+    rows: Vec<Row> = []
+    pinned: Vec<Row> = []
+    upper: kit.Scroll
+    lower: kit.Scroll
+    /// Where the rows that scroll are in the window.
+    area: ui.Rect = ui.Rect.zero()
+    pub hold: Hold = .Free
+    pointer: Pt = Pt {}
+    /// The board whose name is edited in its row, and that name as it was.
+    renaming: Option<(base.Id<base.of.Board>, str)> = .None
+    asking: Option<Question> = .None
+    /// What is in the field of either.
+    typed: ui.TextField = ui.TextField {}
+    edge: kit.Edge = kit.Edge {}
+    focus: ui.Id = ui.Id.none()
+}
+
+pub fn Sidebar.new(at: ui.Id, over: ui.Id) -> Sidebar {
+    Sidebar { at, over, page: data.BoardsPage {}, upper: kit.Scroll.new([]), lower: kit.Scroll.new([]) }
+}
+
+/// The room it takes in the window.
+pub fn Sidebar.wide(s: Sidebar) -> f32 { if s.hidden { 0.0 } else { s.width } }
+
+/// Within the limits. A saved width that is no number is as at first.
+pub fn within(width: f32) -> f32 { if width.is_finite() { std.num.clamp(width, LEAST, MOST) } else { WIDTH } }
+
+/// Takes the page. With the revision it has, that costs nothing, and rows are made again only once an agent changed its group
+/// since. What is in hand stays there unless it is gone.
+pub fn Sidebar.show(mut s: Sidebar, page: data.BoardsPage, revision: u64) {
+    if s.revision == .Some(revision) {
+        // A clock that was set back counts as well.
+        if s.now.ms < s.listed.ms || s.regroup is .Some(ms) && s.now.ms >= ms { s.list(s.tops()) }
+        return
+    }
+    s.revision = .Some(revision)
+    let tops = s.tops()
+    s.page = page.clone()
+    s.list(tops)
+    s.hold = match s.hold {
+        .Free => .Free
+        .Pressed { what, from } => if s.has(what) { .Pressed { what, from } } else { .Free }
+        // Where it would go is only known after the next layout.
+        .Dragging { what, .. } => if s.has(what) && s.can_drag(what) { .Dragging { what, target: .None } } else { .Free }
+    }
+    if s.renaming is .Some((id, _)) && !s.has(.Board(id)) { s.renaming = .None }
+    if s.asking is .Some(q) && !s.has_question(q) { s.asking = .None }
+    if s.on is .Board(id) && !s.has(.Board(id)) { s.go(if s.first_board() is .Some(b) { .Board(b) } else { .Nothing }) }
+}
+
+priv fn Sidebar.first_board(s: Sidebar) -> Option<base.Id<base.of.Board>> {
+    for r in s.rows { if r is .Board { at, .. } { return .Some(s.page.boards[at].id) } }
+    .None
+}
+
+/// The rows at the top of each list, which stay there.
+priv fn Sidebar.tops(s: Sidebar) -> (str, str) { (top_of(s.upper, s.rows, s.page), top_of(s.lower, s.pinned, s.page)) }
+
+priv fn top_of(list: kit.Scroll, rows: Vec<Row>, page: data.BoardsPage) -> str {
+    let at = row_at(list, list.offset())
+    if at < rows.len() { rows[at].key(page) } else { "" }
+}
+
+/// The row at a distance from the start of its list, or its end.
+priv fn row_at(list: kit.Scroll, y: f32) -> u64 {
+    let (lo, hi) = (0u64, list.len())
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if list.top(mid + 1) <= y { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// The least a row can be high; the layout finds out how high it is.
+priv const GUESS: f32 = 20.0
+
+priv fn Sidebar.list(mut s: Sidebar, tops: (str, str)) {
+    s.made += 1
+    s.listed = s.now
+    s.regroup = .None
+    for c in s.page.agents { s.regroup = regroups(c, s.now, s.regroup) }
+    s.rows = upper(s.page, s.folded, s.now)
+    s.pinned = lower(s.page, s.folded)
+    refill(mut s.upper, s.rows, s.page, tops.0)
+    refill(mut s.lower, s.pinned, s.page, tops.1)
+}
+
+priv fn refill(mut list: kit.Scroll, rows: Vec<Row>, page: data.BoardsPage, top: str) {
+    let was = row_at(list, list.offset())
+    let sizes: Vec<f32> = [GUESS for _ in rows]
+    list.refill(sizes, rows.view_of().find_index({ r => r.key(page) == top }) ?? was)
+}
+
+fn Sidebar.board(s: Sidebar, id: base.Id<base.of.Board>) -> Option<u64> { s.page.boards.view_of().find_index({ b => b.id == id }) }
+fn Sidebar.section(s: Sidebar, id: base.Id<base.of.Section>) -> Option<u64> { s.page.sections.view_of().find_index({ x => x.id == id }) }
+
+priv fn Sidebar.has(s: Sidebar, what: Moving) -> bool {
+    match what { .Board(id) => s.board(id) is .Some(_), .Section(id) => s.section(id) is .Some(_) }
+}
+
+priv fn Sidebar.has_question(s: Sidebar, q: Question) -> bool {
+    match q { .Section(.None) => true, .Section(.Some(id)) => s.has(.Section(id)), .Delete(id) => s.has(.Board(id)), .Complete { board, .. } => s.has(.Board(board)) }
+}
+
+/// Completed boards stay where they are.
+priv fn Sidebar.can_drag(s: Sidebar, what: Moving) -> bool {
+    if what is .Board(id) && s.board(id) is .Some(at) { !s.page.boards[at].completed } else { true }
+}
+
+// Where things are.
+
+fn Sidebar.upper_id(s: Sidebar) -> ui.Id { s.at.child("inside").child("upper") }
+fn Sidebar.lower_id(s: Sidebar) -> ui.Id { s.at.child("inside").child("pinned").child("lower") }
+/// Where Back, Forward and New are: over the sidebar, or while it is hidden in the strip beside it.
+fn Sidebar.nav_id(s: Sidebar) -> ui.Id { if s.hidden { s.beside } else { s.at.child("inside").child("top") } }
+pub fn Sidebar.new_id(s: Sidebar) -> ui.Id { s.nav_id().child("new").child("press") }
+pub fn Sidebar.services_id(s: Sidebar) -> ui.Id { s.at.child("inside").child("foot").child("services") }
+pub fn Sidebar.edge_id(s: Sidebar) -> ui.Id { s.at.child("edge") }
+
+/// The place of a row by its key, in the list it is in.
+fn Sidebar.row_id(s: Sidebar, key: str) -> ui.Id {
+    let below = s.pinned.view_of().find_index({ r => r.key(s.page) == key }) is .Some(_)
+    (if below { s.lower_id() } else { s.upper_id() }).child("rows").child("strip").child(key).child("row")
+}
+
+/// The control of a row, by the row's key: what has the keyboard.
+pub fn Sidebar.press_id(s: Sidebar, key: str) -> ui.Id { s.row_id(key).child("press") }
+pub fn Sidebar.board_id(s: Sidebar, id: base.Id<base.of.Board>) -> ui.Id { s.press_id(board_key(id)) }
+pub fn Sidebar.section_id(s: Sidebar, id: base.Id<base.of.Section>) -> ui.Id { s.press_id(section_key(id)) }
+
+fn Sidebar.moving_id(s: Sidebar, what: Moving) -> ui.Id { match what { .Board(id) => s.board_id(id), .Section(id) => s.section_id(id) } }
+
+fn Sidebar.name_id(s: Sidebar, id: base.Id<base.of.Board>) -> ui.Id { s.row_id(board_key(id)).child("name").child("field").child("name").child("text") }
+
+fn Sidebar.sheet_id(s: Sidebar) -> ui.Id { kit.panel_id(s.over.child("question")) }
+
+fn Sidebar.of_id(s: Sidebar, of: Of) -> ui.Id {
+    match of { .New => s.new_id(), .Board(id) => s.board_id(id), .Section(id) => s.section_id(id), .Offer { project } => s.press_id("offer-$project"), .Agent(id) | .Reviews(id) => s.press_id(agent_key(id)) }
+}
+
+/// Takes from a layout what the sidebar goes by. The main loop calls it after each, and for true lays out again.
+pub fn Sidebar.measured<Msg>(mut s: Sidebar, w: ui.Scene<Msg>) -> bool {
+    // A menu opens below what it is about.
+    for i in 0..s.outs.len() {
+        if s.outs[i] is .Menu { of, x, y } && x < 0.0 && y < 0.0 {
+            let r = w.rect_of(s.of_id(of)) ?? ui.Rect.zero()
+            s.outs[i] = .Menu { of: of.clone(), x: r.x, y: r.y + r.h }
+        }
+    }
+    if s.hidden { return false }
+    let again = s.upper.measured(w, s.upper_id())
+    if s.list_open is .Some(open) && w.rect_of(open.from) is .Some(at) && at != open.at {
+        s.list_open = .Some(kit.Layer { from: open.from, at })
+        again = true
+    }
+    if s.lower.measured(w, s.lower_id()) { again = true }
+    if w.rect_of(s.upper_id()) is .Some(r) { s.area = r }
+    if s.focus != w.focused() {
+        s.focus = w.focused()
+        again = true
+    }
+    // Scrolled so far away that its view is gone, and the pointer with it.
+    let held: Option<Moving> = match s.hold { .Free => .None, .Pressed { what, .. } => .Some(what), .Dragging { what, .. } => .Some(what) }
+    if held is .Some(what) && w.slab.v.decl.find(s.moving_id(what)) is .None {
+        s.hold = .Free
+        return true
+    }
+    if s.hold is .Dragging { what, target } {
+        let to = s.aim(what)
+        if to != target {
+            s.hold = .Dragging { what, target: to }
+            again = true
+        }
+    }
+    again
+}
+
+/// Where what is dragged would go: the row under the pointer, if it takes it.
+priv fn Sidebar.aim(s: Sidebar, what: Moving) -> Option<Target> {
+    let (p, a) = (s.pointer, s.area)
+    if p.x < a.x || p.x >= a.x + a.w || p.y < a.y || p.y >= a.y + a.h { return .None }
+    let at = row_at(s.upper, p.y - a.y + s.upper.offset())
+    if at >= s.rows.len() { return .None }
+    let to = s.rows[at].target(s.page)?
+    if to.drop(what) is .Some(_) { .Some(to) } else { .None }
+}
+
+// What the user does.
+
+priv fn Sidebar.tell(mut s: Sidebar, move what: data.BoardCommand) { s.outs.push(.Do(move what)) }
+
+priv fn Sidebar.go(mut s: Sidebar, on: On) {
+    s.on = on
+    s.outs.push(.Show(on))
+}
+
+priv fn Sidebar.let_go(mut s: Sidebar) {
+    match std.mem.replace(mut s.hold, .Free) {
+        .Pressed { what: .Board(id), .. } => s.go(.Board(id))
+        .Dragging { what, target: .Some(to) } => if to.drop(what) is .Some(command) { s.tell(command) }
+        _ => ()
+    }
+}
+
+priv fn Sidebar.moved(mut s: Sidebar, to: Pt) {
+    s.pointer = to
+    match s.hold {
+        .Pressed { what, from } => if !to.is_near(from) { s.hold = if s.can_drag(what) { .Dragging { what, target: s.aim(what) } } else { .Free } }
+        .Dragging { what, .. } => s.hold = .Dragging { what, target: s.aim(what) }
+        .Free => ()
+    }
+}
+
+priv fn Sidebar.rename(mut s: Sidebar, id: base.Id<base.of.Board>, mut cmds: ui.Cmds<In>) {
+    s.stop_renaming(true)
+    let .Some(at) = s.board(id) else { return }
+    s.type_from(s.page.boards[at].name)
+    s.renaming = .Some((id, s.typed.value.clone()))
+    cmds.focus(s.name_id(id))
+}
+
+fn Sidebar.renames(s: Sidebar, id: base.Id<base.of.Board>) -> bool { s.renaming is .Some((of, _)) && of == id }
+
+priv fn Sidebar.type_from(mut s: Sidebar, text: str) {
+    s.typed = ui.TextField {}
+    s.typed.set(text)
+    s.typed.select_all()
+}
+
+/// Closes the field in a row, and with `save` takes what was typed. A name nobody touched never overwrites one that changed
+/// meanwhile.
+priv fn Sidebar.stop_renaming(mut s: Sidebar, save: bool) {
+    let .Some((board, was)) = std.mem.replace(mut s.renaming, .None) else { return }
+    let name = s.typed.value.trim().clone()
+    if save && name != "" && name != was { s.tell(.Edit { board, edits: [.Name(name)] }) }
+}
+
+/// Saves a name that is half typed, as the app quits.
+pub fn Sidebar.put_down(mut s: Sidebar) { s.stop_renaming(true) }
+
+priv fn Sidebar.ask(mut s: Sidebar, q: Question, mut cmds: ui.Cmds<In>) {
+    if !s.has_question(q) { return }
+    s.stop_renaming(true)
+    s.asking = .Some(q)
+    let sheet = s.sheet_id()
+    if q is .Section(of) {
+        s.type_from(if of is .Some(id) && s.section(id) is .Some(at) { s.page.sections[at].name.clone() } else { "" })
+        cmds.focus(sheet.child("body").child("words").child("name").child("text"))
+    } else { cmds.focus(sheet.child("foot").child("cancel").child("press")) }
+}
+
+/// Closes the question. The focus goes back to what it was about, if that is still there.
+priv fn Sidebar.answer(mut s: Sidebar, yes: bool, mut cmds: ui.Cmds<In>) {
+    let .Some(q) = s.asking else { return }
+    let name = s.typed.value.trim().clone()
+    if yes && q is .Section(_) && name == "" { return }
+    s.asking = .None
+    cmds.focus(match q { .Section(.None) => s.new_id(), .Section(.Some(id)) => s.section_id(id), .Delete(id) => s.board_id(id), .Complete { board, .. } => s.board_id(board) })
+    if !yes { return }
+    match q {
+        .Section(.None) => s.tell(.AddSection { name })
+        .Section(.Some(section)) => s.tell(.RenameSection { section, name })
+        .Delete(board) => s.tell(.Delete { board })
+        .Complete { board, done } => s.tell(.Complete { board, done })
+    }
+}
+
+priv fn Sidebar.named(mut s: Sidebar, what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
+    if what is .Change { change } {
+        let _ = s.typed.apply_change(change)
+        return
+    }
+    if s.asking is .Some(_) {
+        if what is .Submit { s.answer(true, mut cmds) }
+        return
+    }
+    // Return and Escape leave the keyboard on the row.
+    if !(what is .Leave) && s.renaming is .Some((id, _)) { cmds.focus(s.board_id(id)) }
+    s.stop_renaming(!(what is .Escape))
+}
+
+priv fn Sidebar.fold(mut s: Sidebar, part: Part) {
+    match part { .Completed => s.folded.completed = !s.folded.completed, .Suggested => s.folded.suggested = !s.folded.suggested, .Agents => s.folded.agents = !s.folded.agents }
+    let tops = s.tops()
+    s.list(tops)
+    s.outs.push(.Keep)
+}
+
+priv fn Sidebar.drag_edge(mut s: Sidebar, what: kit.EdgeIn) { if s.edge.on(what, mut s.width, within) { s.outs.push(.Keep) } }
+
+priv fn Sidebar.toggle(mut s: Sidebar, mut cmds: ui.Cmds<In>) {
+    s.stop_renaming(true)
+    s.hold = .Free
+    s.drag_edge(.Cancel)
+    s.list_open = .None
+    s.hidden = !s.hidden
+    if s.hidden { cmds.focus(ui.Id.none()) }
+}
+
+/// `show` goes to the first board when the page hasn't the one in `on`. So after New Board the window sets `on` only once it has a
+/// page with that board: one read just before would jump away from it.
+pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
+        .Down { what, x, y } => if s.has(what) {
+            s.pointer = Pt { x, y }
+            s.hold = .Pressed { what, from: s.pointer }
+        }
+        .Move { x, y } => s.moved(Pt { x, y })
+        .Up => s.let_go()
+        .Lost => s.hold = .Free
+        .Menu { of, at } => {
+            s.hold = .Free
+            // Without a point, `measured` finds one.
+            let to = at ?? Pt { x: -1.0, y: -1.0 }
+            s.outs.push(.Menu { of, x: to.x, y: to.y })
+        }
+        .Go(on) => s.go(on)
+        .NameBoard(id) => s.outs.push(.Name(id))
+        .Create { what } => s.tell(.CreateReview(what))
+        .Fold { part } => s.fold(part)
+        .NewBoard => s.outs.push(.NewBoard)
+        .NewBoardFor { project } => s.outs.push(.NewBoardFor { project })
+        .Unsuggest { project } => s.outs.push(.Unsuggest { project })
+        .Browse { url } => s.outs.push(.Browse { url })
+        .Settings(id) => s.outs.push(.Settings(id))
+        .Rename(id) => s.rename(id, mut cmds)
+        .File { board, section } => s.tell(.Place { board, before: .None, section })
+        .Sync(board) => s.tell(.Sync { board })
+        .DeleteSection(section) => s.tell(.DeleteSection { section })
+        .Ask(q) => s.ask(q, mut cmds)
+        .Confirm => s.answer(true, mut cmds)
+        .Cancel => s.answer(false, mut cmds)
+        .Name { what } => s.named(what, mut cmds)
+        .Upper { what } => s.upper.on(what, mut cmds, { what => .Upper { what } })
+        .Lower { what } => s.lower.on(what, mut cmds, { what => .Lower { what } })
+        .Edge { what } => s.drag_edge(what)
+        .Agent { card, what } => s.outs.push(.Agent { card, what })
+        .Read { card } => s.outs.push(.Read { card })
+        .Back => s.outs.push(.Back)
+        .Forward => s.outs.push(.Forward)
+        .Services { open } => {
+            if !open && s.list_open is .Some(_) { cmds.focus(s.services_id().child("press")) }
+            s.list_open = if open { .Some(kit.Layer { from: s.services_id(), at: ui.Rect.zero() }) } else { .None }
+        }
+        .AppSettings => s.outs.push(.AppSettings)
+        .Fix(service) => {
+            s.list_open = .None
+            s.outs.push(.Fix(service))
+        }
+        .OfferRex => s.outs.push(.OfferRex)
+        .Toggle => s.toggle(mut cmds)
+    }
+}

@@ -1,0 +1,215 @@
+/// Reading the records out of LevelDB's files: sorted tables (`.ldb`, `.sst`) and logs (`.log`). It works on bytes alone, so it
+/// can't open, lock or change a database. What is broken or cut short is left out.
+namespace themes
+
+/// How a table ends.
+const TABLE_MAGIC: [u8; 8] = [0x57, 0xfb, 0x80, 0x8b, 0x24, 0x75, 0x47, 0xdb]
+/// Two places of blocks, padding and the magic number.
+const FOOTER: u64 = 48
+/// A log is made of blocks of this size, and no record goes from one into the next.
+const LOG_BLOCK: u64 = 32_768
+/// A record's checksum, length and kind.
+const LOG_HEADER: u64 = 7
+/// Blocks are a few KB; a file that claims more than this is broken.
+const MOST_UNPACKED: u64 = 16_777_216
+
+/// When a key was written last, and its value, unless that deleted it.
+struct Written { at: u64, value: Option<Vec<u8>> }
+
+/// The newest record of each key of a Chromium app's Local Storage, from any number of files in any order. A key is `key_of`'s.
+struct Records { newest: Map<str, Written> }
+
+priv fn Records.add(mut r: Records, key: [u8], at: u64, value: Option<Vec<u8>>) {
+    let .Some(name) = key_of(key) else { return }
+    r.put(name, Written { at, value: if value.is_some() && !is_of_themes(name) { .Some([]) } else { value.clone() } })
+}
+
+priv fn Records.put(mut r: Records, name: str, one: Written) {
+    if r.newest.get_view(name) is .Some(before) && before.at > one.at { return }
+    r.newest.insert(name.clone(), one.clone())
+}
+
+/// Adds what was read of another file.
+fn Records.join(mut r: Records, other: Records) { for name in other.newest.keys_view() { if other.newest.get_view(name) is .Some(one) { r.put(name, one) } } }
+
+/// Of all else that the app keeps there only the names are remembered. They say which database it uses.
+priv fn is_of_themes(name: str) -> bool { name.contains("\0t3code:theme") || name.contains("\0t3code:default-theme") }
+
+/// The next `count` bytes from `at` on, which moves behind them. `.None` when there are fewer.
+priv fn take(b: [u8], mut at: u64, count: u64) -> Option<Vec<u8>> {
+    if at > b.len() || count > b.len() - at { return .None }
+    at += count
+    .Some(b[at - count..at].to_vec())
+}
+
+/// A number in up to eight bytes, the lowest first.
+priv fn little(b: [u8], mut at: u64, count: u64) -> Option<u64> {
+    let bytes = take(b, mut at, count)?
+    let n: u64 = 0
+    for i in 0..count { n = n * 256 + bytes[count - 1 - i].to_u64() }
+    .Some(n)
+}
+
+/// A number with seven bits in each byte, the lowest first. None here is beyond 56 bits.
+priv fn varint(b: [u8], mut at: u64) -> Option<u64> {
+    let n: u64 = 0
+    let unit: u64 = 1
+    for i in 0..8 {
+        if at >= b.len() { return .None }
+        let byte = b[at].to_u64()
+        at += 1
+        n += byte % 128 * unit
+        if byte < 128 { return .Some(n) }
+        unit *= 128
+    }
+    .None
+}
+
+/// Bytes with their length before them.
+priv fn sized(b: [u8], mut at: u64) -> Option<Vec<u8>> {
+    let count = varint(b, mut at)?
+    take(b, mut at, count)
+}
+
+/// Adds what a log holds. A write that is too long for one block is cut into a first, middle and last record.
+fn Records.add_log(mut r: Records, file: [u8]) {
+    let whole: Vec<u8> = []
+    let is_begun = false
+    let start: u64 = 0
+    while start < file.len() {
+        let block = file[start..std.num.min(start + LOG_BLOCK, file.len())].to_vec()
+        start += LOG_BLOCK
+        let at: u64 = 0
+        loop {
+            let .Some(header) = take(block, mut at, LOG_HEADER) else { break }
+            let .Some(record) = take(block, mut at, header[4].to_u64() + header[5].to_u64() * 256) else { break }
+            match header[6] {
+                1 => {
+                    is_begun = false
+                    let _ = r.add_batch(record)
+                }
+                2 => {
+                    whole = record
+                    is_begun = true
+                }
+                3 | 4 => {
+                    if !is_begun { continue }
+                    for b in record { whole.push(b) }
+                    if header[6] == 4 { let _ = r.add_batch(whole) }
+                    is_begun = header[6] == 3
+                }
+                // The rest of the block is padding.
+                _ => break,
+            }
+        }
+    }
+}
+
+/// Adds one write, as far as it can be read.
+priv fn Records.add_batch(mut r: Records, batch: [u8]) -> Option<bool> {
+    let at: u64 = 0
+    let first = little(batch, mut at, 8)?
+    for i in 0..little(batch, mut at, 4)? {
+        let kind = take(batch, mut at, 1)?[0]
+        let key = sized(batch, mut at)?
+        if kind > 1 { return .None }
+        r.add(key, first.wrapping_add(i), if kind == 1 { .Some(sized(batch, mut at)?) } else { .None })
+    }
+    .Some(true)
+}
+
+/// Adds what a sorted table holds.
+fn Records.add_table(mut r: Records, file: [u8]) {
+    for block in table_blocks(file) ?? [] {
+        for (key, value) in entries(block) {
+            if key.len() < 8 { continue }
+            let end = key.len() - 8
+            let at = end + 1
+            // Behind each key: its kind in one byte, and when it was written in seven.
+            let written = little(key, mut at, 7) ?? 0
+            if key[end] <= 1 { r.add(key[..end], written, if key[end] == 1 { .Some(value.clone()) } else { .None }) }
+        }
+    }
+}
+
+/// The table's blocks of entries, unpacked.
+priv fn table_blocks(file: [u8]) -> Option<Vec<Vec<u8>>> {
+    if file.len() < FOOTER { return .None }
+    let footer = file[file.len() - FOOTER..].to_vec()
+    for i in 0..8 { if footer[FOOTER - 8 + i] != TABLE_MAGIC[i] { return .None } }
+    let at: u64 = 0
+    // The first place is that of a block about blocks.
+    for i in 0..2 { let _ = varint(footer, mut at)? }
+    let index = block_at(file, footer, mut at)?
+    let blocks: Vec<Vec<u8>> = []
+    for (_, place) in entries(index) {
+        let from: u64 = 0
+        if block_at(file, place, mut from) is .Some(block) { blocks.push(block) }
+    }
+    .Some(blocks)
+}
+
+/// The block whose start and size `place` has from `at` on.
+priv fn block_at(file: [u8], place: [u8], mut at: u64) -> Option<Vec<u8>> {
+    let start = varint(place, mut at)?
+    let size = varint(place, mut at)?
+    let bytes = take(file, mut start, size)?
+    match take(file, mut start, 1)?[0] {
+        0 => .Some(bytes),
+        1 => unpacked(bytes),
+        _ => .None,
+    }
+}
+
+/// A block's keys and values. Each key leaves out what it has in common with the one before.
+priv fn entries(block: [u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let out: Vec<(Vec<u8>, Vec<u8>)> = []
+    if block.len() < 4 { return out }
+    let tail = block.len() - 4
+    let restarts = little(block, mut tail, 4) ?? 0
+    if restarts * 4 > block.len() - 4 { return out }
+    let within = block[..block.len() - 4 - restarts * 4].to_vec()
+    let at: u64 = 0
+    let key: Vec<u8> = []
+    loop {
+        let (.Some(shared), .Some(own), .Some(size)) = (varint(within, mut at), varint(within, mut at), varint(within, mut at)) else { return out }
+        if shared > key.len() { return out }
+        let (.Some(rest), .Some(value)) = (take(within, mut at, own), take(within, mut at, size)) else { return out }
+        key = key[..shared].to_vec()
+        for b in rest { key.push(b) }
+        out.push((key.clone(), value))
+    }
+}
+
+/// What Snappy packed, which is how LevelDB packs its blocks. `.None` when it isn't valid.
+fn unpacked(packed: [u8]) -> Option<Vec<u8>> {
+    let at: u64 = 0
+    let size = varint(packed, mut at)?
+    if size > MOST_UNPACKED { return .None }
+    let out: Vec<u8> = []
+    while at < packed.len() {
+        let tag = packed[at].to_u64()
+        at += 1
+        let upper = tag / 4
+        let length = upper + 1
+        let back: u64 = 0
+        match tag % 4 {
+            0 => {
+                if upper >= 60 { length = little(packed, mut at, upper - 59)? + 1 }
+                if length > size - out.len() { return .None }
+                for b in take(packed, mut at, length)? { out.push(b) }
+                continue
+            }
+            1 => {
+                length = upper % 8 + 4
+                back = tag / 32 * 256 + little(packed, mut at, 1)?
+            }
+            2 => back = little(packed, mut at, 2)?,
+            _ => back = little(packed, mut at, 4)?,
+        }
+        if back == 0 || back > out.len() || length > size - out.len() { return .None }
+        // The copy may run into what it is writing, which repeats it.
+        for i in 0..length { out.push(out[out.len() - back]) }
+    }
+    if out.len() == size { .Some(out) } else { .None }
+}

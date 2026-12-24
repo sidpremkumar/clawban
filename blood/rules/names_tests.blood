@@ -1,0 +1,41 @@
+/// What an "@" can name.
+namespace rules
+
+priv fn names(w: data.Workspace) -> data.NamesPage {
+    if page_for(w, .Names { board: n<base.of.Board>(GARDEN) }, now().seen) is .Some(.Own(.Names(page))) { page.clone() } else { data.NamesPage {} }
+}
+
+priv fn led(number: u64, phase: data.Phase, mate: Option<json.Kept<data.Coordinator>>) -> json.Kept<data.Mission> {
+    json.keep(data.Mission { goal: "", id: n<base.of.Mission>(number), mate: mate.clone(), phase, title: "Mission $number" })
+}
+priv fn sort_name(sort: data.NameSort) -> str { match sort { .Mission => "mission", .Card => "card", .Board => "board", .Captain => "captain", .Mate => "mate", .Canvas => "canvas" } }
+
+test "a message can name this board's missions and cards first, then other boards with who is on them, and their cards last" {
+    let w: data.Workspace = staffed(true, false)
+    for (number, board, at, title) in [(1u64, GARDEN, 3u64, "Rake"), (2, GARDEN, 0, "Plant  the\nroses"), (3, HOUSE, 0, "Paint")] { let _ = with_card(mut w, number, board, at, title) }
+    let gone: u64 = with_card(mut w, 4, GARDEN, 0, "Gone")
+    w.cards[gone].value.pending_archive = true
+    let agent: data.Agent = an_agent("t-1", .Completed)
+    agent.branch = .Some("rake-leaves")
+    agent.pull_requests = [json.keep(data.PullRequest { number: 12, state: .Some(.Open), url: "https://github.com/acme/web/pull/12" })]
+    w.cards[1].value.agent = .Some(json.keep(agent))
+    w.cards[1].value.imported_from = .Some(a_link(7))
+    w.boards[1].value.captain = a_seat("theirs")
+    w.boards[1].value.canvases = [json.keep(data.Canvas { id: base.TextId { text: "plan" }, title: "The plan", updated_at: NOW })]
+    w.missions.insert(n<base.of.Board>(HOUSE).text(), [led(5, .Build, a_seat("m5")), led(6, .Build, .None), led(7, .Done, a_seat("m7"))])
+    let lines: Vec<str> = []
+    for row in names(w).rows { if row.board_name == "Garden" || row.board_name == "House" { lines.push("${sort_name(row.sort)} ${row.title}|${row.issue}|${row.column}|${row.also}") } }
+    let want: Vec<str> = [
+        "mission Grow|||Grow", "card Plant the roses|ENG-7|To Do|#12 rake-leaves", "card Rake||Done|"
+        "board House|||", "captain House|||", "mate Mission 5|||", "canvas The plan|||", "card Paint||To Do|"
+    ]
+    std.test.assert_eq("rows", std.text.join(lines, "\n"), std.text.join(want, "\n"))
+}
+
+test "of thousands of cards a page has this board's, and says how many it leaves out" {
+    let w: data.Workspace = world()
+    for i in 0..2_500 { let _ = with_card(mut w, i + 1, if i % 50 == 0 { GARDEN } else { HOUSE }, 0, "Card $i") }
+    let page: data.NamesPage = names(w)
+    assert page.rows.len() == MOST_NAMES && page.rows.count({ row => row.sort == .Card && row.board == n<base.of.Board>(GARDEN) }) == 50
+    assert page.rows[49].board == n<base.of.Board>(GARDEN) && page.left_out > 500
+}

@@ -1,0 +1,62 @@
+/// A Linear board's columns, which mirror its team's states.
+namespace linear
+
+const GONE_STATE: str = "Linear sync (its Linear state was removed)"
+
+priv fn state_id(text: str) -> Option<base.TextId<base.of.LinearState>> { .Some(base.TextId<base.of.LinearState> { text: text.clone() }) }
+
+priv fn column_of(columns: Vec<json.Kept<data.Column>>, state: str) -> Option<u64> {
+    for i in 0..columns.len() { if columns[i].value.linear_state_id is .Some(id) { if id.text == state { return .Some(i) } } }
+    .None
+}
+
+/// Makes the columns match `states`, which are in Linear's order. Names and colours follow; the order is the user's, and a new
+/// state goes right after the nearest one before it in Linear. Cards whose state is gone go to the first column on show. No
+/// states at all is an answer nobody can use, and changes nothing.
+priv fn match_columns(mut boards: data.Workspace, b: u64, states: Vec<data.Named>, now: data.Now, mut used: u64) {
+    if states.is_empty() { return }
+    let columns: Vec<json.Kept<data.Column>> = []
+    for old in boards.boards[b].value.columns {
+        for state in states {
+            if old.value.linear_state_id != state_id(state.id) || column_of(columns, state.id).is_some() { continue }
+            let column: json.Kept<data.Column> = old.clone()
+            column.value.name = state.name.clone()
+            column.value.role = state.column_role()
+            // The server behind the sign-in leaves colours out: the last one known stays.
+            if state.color.is_some() { column.value.color_hex = state.color.clone() }
+            columns.push(column)
+        }
+    }
+    let after: u64 = 0
+    for state in states {
+        if column_of(columns, state.id) is .Some(at) { after = at + 1; continue }
+        let .Some(id) = fresh<base.of.Column>(now, mut used) else { return }
+        let role: data.ColumnRole = state.column_role()
+        let new: json.Kept<data.Column> = json.keep(data.Column {
+            color_hex: state.color.clone(), hidden: role == .Canceled, id, linear_state_id: state_id(state.id), name: state.name.clone(), role
+        })
+        columns.insert(after, new) catch { std.NotFound => return }
+        after += 1
+    }
+    let board: base.Id<base.of.Board> = boards.boards[b].value.id
+    let first: u64 = first_shown(columns)
+    for card in mut boards.cards {
+        if card.value.board_id != board || columns.any({ c => c.value.id == card.value.column_id }) { continue }
+        card.value.column_id = columns[first].value.id
+        card.value.last_move = .Some(json.keep(data.CardMove { at: now.seen.at, by: GONE_STATE, from: "a removed column", to: columns[first].value.name.clone() }))
+    }
+    if boards.boards[b].value.columns != columns { boards.boards[b].value.columns = columns }
+}
+
+/// 0 when all are hidden.
+priv fn first_shown(columns: Vec<json.Kept<data.Column>>) -> u64 {
+    for i in 0..columns.len() { if !columns[i].value.hidden { return i } }
+    0
+}
+
+/// The next new id. The engine hands in more than a pass needs; what finds none comes with the next pass.
+priv fn fresh<K>(now: data.Now, mut used: u64) -> Option<base.Id<K>> {
+    if used >= now.ids.len() { return .None }
+    used += 1
+    .Some(base.Id<K> { uuid: now.ids[used - 1] })
+}

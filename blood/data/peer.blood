@@ -1,0 +1,131 @@
+/// Whose word counts on `engine.sock`. Any program of the user's can open it, an agent too, and claim to be the user.
+namespace data
+
+/// The program at the other end, as macOS names it and never as it calls itself: both lie in the engine's own bundle.
+@derive(Copy, Eq) pub enum Program { App, Server }
+
+/// `from` is `.None` for any other program, and when macOS can't tell.
+pub fn Call.may_come_from(call: Call, from: Option<Program>) -> bool {
+    let .Some(program) = from else { return false }
+    // Where a picture may go is for the rules to say, so nobody sends it.
+    if call is .Act(ask) && ask.command is .Canvas(.Draw { into, .. }) && !into.is_empty() { return false }
+    match call {
+        .Hello { .. } | .News { .. } => true
+        .Read(.Who { .. }) | .Denied(_) => program == .Server
+        .Read(what) => if program == .Server { what.has_tool() } else { !(what is .Pushes { .. } || what is .Looking || what is .Cards { .. }) }
+        .Quit | .Granted { .. } => program == .App
+        .Act(ask) => match program {
+            .App => ask.by == .User && !(ask.command is .Noticed(_)) && !(ask.command is .Card(.MoveIssue { .. })) && !(ask.command is .Card(.PushIssue(_))) && !(ask.command is .Crew(.Settle { .. } | .Reviewing { .. }))
+            .Server => ask.by != .User && ask.by != .Clawban && ask.command.has_tool()
+        }
+    }
+}
+
+/// Whether the MCP server may read it. Each kind stands here by name, so a new one is the app's alone until someone names it. What it
+/// can't have goes past every board: a search through all the user's threads or issues, a repository's files, their skills, and the pages drawn in any chat.
+fn Read.has_tool(what: Read) -> bool {
+    match what {
+        .Boards | .Board(_) | .Card(_) | .Cards { .. } | .Inbox(_) | .Missions(_) | .Bridge | .Pulls(_) | .Pull(_) | .Canvas { .. } | .Canvases { .. } => true
+        // The engine refuses a chat that no board has.
+        .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking => true
+        .Sources(.Projects | .Repos | .Branches { .. } | .Models(_) | .Model { .. } | .Labels { .. } | .Reviewers { .. } | .Panes | .DueIssues { .. }) => true
+        .Sources(.LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } | .GrafanaSources) => true
+        _ => false
+    }
+}
+
+/// Whether an agent may ask for it at all: only what one of the 55 tools does. Every such command stands here by name, and
+/// whatever doesn't is refused. So a new one is the user's alone until someone names it, as are deleting a card, approving a
+/// mission, merging a pull request and changing a setting. The rules may still refuse an agent what is let through here.
+pub fn Command.has_tool(command: Command) -> bool {
+    match command {
+        .Board(what) => match what {
+            .Create { edits, .. } | .CreateForProject { edits, .. } => !edits.any({ e => !e.has_tool(true) })
+            .Edit { edits, .. } => !edits.any({ e => !e.has_tool(false) })
+            .DueToday { edits, .. } => !edits.any({ e => !e.has_tool(true) })
+            .Delete { .. } => true
+            _ => false
+        }
+        .Card(what) => what.has_tool()
+        .Agent(what) => match what {
+            .Start { .. } | .Answer { .. } | .Detach { .. } => true
+            // By its path an agent could have any file of the user's read.
+            .Send { pictures, .. } => pictures.is_empty()
+            // A worktree goes only at the user's word, and a card's own agent isn't replaced.
+            .Settle { remove_worktree, .. } => !remove_worktree
+            .Import { card, .. } => card.is_none()
+            _ => false
+        }
+        .Crew(what) => match what {
+            .Start { seat, .. } => !(seat is .MissionMate(_))
+            .Seat { seat, .. } => seat == .Captain
+            // A note makes something count as told. Only Clawban's own rules may say so.
+            .Tell { notes, about, .. } => notes.is_empty() && about.is_empty()
+            .Post { .. } => true
+            // Nor may it take the notification of somebody else's Inbox item, or have it taken back.
+            .NotifyUser { kind, item, .. } => kind != .Notice && item.is_none()
+            _ => false
+        }
+        .Mission(what) => what.has_tool()
+        .Inbox(what) => match what {
+            .Add { .. } | .Answer { .. } | .Dismiss { .. } | .Withdraw { .. } => true
+            .Discuss { on, .. } => on
+        }
+        .Canvas(what) => match what {
+            .Publish { .. } | .Delete { .. } | .ForMission { .. } | .Link { .. } | .Unlink { .. } | .Draw { .. } => true
+            _ => false
+        }
+        .Pull(what) => match what {
+            .Watch { .. } | .Unwatch { .. } => true
+            _ => false
+        }
+        .App(what) => (what is .Open { .. })
+        .Noticed(_) => false
+    }
+}
+
+/// Linear and Rex are linked only when the board is made, and Rex without what it would do unasked.
+priv fn BoardEdit.has_tool(edit: BoardEdit, is_new: bool) -> bool {
+    match edit {
+        .Name(_) | .Icon(_) | .IconFrom { .. } | .Models(_) | .CaptainInstructions(_) => true
+        .NotifyCaptain(_) | .AutoSettleOnDone(_) | .PrLabels(_) => true
+        .T3(to) => to.is_some()
+        .Still { .. } => !is_new
+        .Linear(to) => is_new && to.is_some()
+        .Rex(.Some(to)) => is_new && to.approve_clove_steps != .Some(true) && to.auto_remove_clean_worktree != .Some(true)
+        _ => false
+    }
+}
+
+priv fn CardCommand.has_tool(what: CardCommand) -> bool {
+    match what {
+        .Add { cards, .. } => !cards.any({ c => c.id.is_some() || c.edits.any({ e => !e.has_tool() }) })
+        .Edit { edits, .. } => !edits.any({ e => !e.has_tool() })
+        .Move { .. } | .ImportIssue { .. } | .SetParent { .. } | .SetAutoMove { .. } => true
+        // Nothing comes in this way that couldn't by itself.
+        .Together(all) => !all.any({ one => one is .Together(_) || !one.has_tool() })
+        _ => false
+    }
+}
+
+/// Which mission a card is in changes through `MissionCommand.Cards` alone.
+pub fn CardEdit.has_tool(edit: CardEdit) -> bool {
+    match edit {
+        .Title(_) | .Notes(_) | .Priority(_) | .Due(_) | .Labels(_) => true
+        .T3(to) => to.is_some()
+        _ => false
+    }
+}
+
+fn MissionCommand.has_tool(what: MissionCommand) -> bool {
+    match what {
+        .Propose { .. } | .Edit { .. } | .Ask { .. } | .Review { .. } | .Prove { .. } | .Escaped { .. } | .Check { .. } | .Cards { .. } => true
+        // The user's word, passed on by the board's captain or the mission's own mate. Which of them may, `missions` alone decides.
+        .Answer { .. } | .Continue { .. } => true
+        // Their drafts have no room for the user's word.
+        .Submit { .. } | .Amend { .. } => true
+        // Nothing comes in this way that couldn't by itself.
+        .Together(all) => !all.any({ one => one is .Together(_) || !one.has_tool() })
+        _ => false
+    }
+}

@@ -1,0 +1,43 @@
+/// Whether a caller may use a tool at all. On which board and card is each tool's own to check.
+namespace mcp
+
+/// `reason` is a word for the log. Without one nothing is written there. With `Fine` it is a tool's answer, else the server's.
+@derive(Eq) pub struct Denied { pub why: str, pub reason: str = "", pub status: Status = .Fine }
+
+@derive(Copy, Eq) pub struct Caller { pub by: data.Caller, pub is_confined: bool }
+
+/// `known` is the engine's word for who calls, `has_pane_token` whether by a token of its own.
+pub fn may_use(known: data.Known, has_pane_token: bool, asked: Request, tools: Vec<tables.Tool>) -> Caller fails { Denied } {
+    let .Is { by, block, is_confined, .. } = known else {
+        fail if known == .NotYet { Denied { why: NOT_YET, status: .Unavailable } } else { Denied { why: NOBODY, status: .Unauthorized } }
+    }
+    if !is_agent(known) { fail Denied { why: NOBODY, reason: "not_an_agent", status: .Unauthorized } }
+    // A token works only in the pane it was made for: not beside it, and not with the pane's name taken away.
+    if has_pane_token && asked.block != block {
+        fail Denied { reason: "rex_block_mismatch", why: "Access denied: REX_BLOCK (${if asked.block is .Some(id) { id.text } else { "missing" }}) does not match this token's bound block." }
+    }
+    let name: str = if asked.tool.starts_with("clawban_") { asked.tool[8..].clone() } else { "" }
+    let tool: Option<tables.Tool> = tools.find({ t => t.name == name })
+    let who: tables.Who = if tool is .Some(row) { row.who } else { tables.Who {} }
+    if by != .Agent && who.interactive_only { fail Denied { reason: "interactive_only", why: "`${asked.tool}` is restricted to interactive callers." } }
+    let (role, may): (str, bool) = role_of(by, who)
+    if is_confined && !may { fail Denied { reason: "role_allowlist", why: "Tool \"${asked.tool}\" is not allowed for role \"$role\"." } }
+    if tool.is_none() { fail Denied { why: "Unknown tool \"${asked.tool}\". Call tools/list to see the clawban_* tools." } }
+    Caller { by, is_confined }
+}
+
+/// The user and Clawban itself never come through here, so a word that says so is wrong, and opens nothing.
+fn is_agent(known: data.Known) -> bool { known is .Is { by, .. } && by != .User && by != .Clawban }
+
+pub const NOT_YET: str = "Clawban has no card or seat with this agent on it yet. Nothing was done. If you just started, try again in a few seconds. If it says so again, stop: you were taken off."
+pub const NOBODY: str = "Missing or wrong bearer token."
+
+/// What agents call the role, who know a captain as a mate too, and whether it has the tool.
+priv fn role_of(by: data.Caller, who: tables.Who) -> (str, bool) {
+    match by {
+        .Agent => ("interactive", true)
+        .Captain { .. } => ("mate", who.captain), .MissionMate { .. } => ("mate", who.mate), .Minion { .. } => ("minion", who.minion), .CardAgent { .. } => ("card", who.card)
+        // Refused above.
+        .User | .Clawban => ("", false)
+    }
+}

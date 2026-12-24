@@ -1,0 +1,118 @@
+/// What the engine needs of `rules` and `missions`, which it doesn't know: it owns the boards and lends them out.
+namespace data
+
+/// Why something for a card that is no longer there is refused. By its kind a screen knows that words for the card have no place any more.
+pub const CARD_GONE: str = "That card no longer exists."
+pub fn card_gone() -> Refused { Refused { why: CARD_GONE, kind: .Gone } }
+/// Why an agent can't start from its card's ticket: the engine says it, and the card's page before anybody tries.
+pub const NO_LINEAR: str = "Connect Linear in Settings to fetch the ticket."
+
+/// What was seen outside until now. The engine fills it in from what it has; a rule can't look anything up.
+///
+/// What isn't in here was not looked up, which doesn't mean that there is none. So a command takes it with the functions
+/// below, which refuse. A page leaves out what it can't know.
+pub struct Seen {
+    pub at: base.Moment
+    /// Local time less UTC, for what "today" is.
+    pub zone_minutes: i64
+    pub issues: Vec<Issue> = []
+    /// The identifiers of the user's open issues that are due today or overdue, when that was read on the day of `at`; for a
+    /// command that names another day, those due by then. Each is in `issues` too.
+    pub due: Option<Vec<str>> = .None
+    /// The states of the issues' teams, each team's in its order. `more` is the kind, such as `started`.
+    pub states: Vec<Named> = []
+    pub threads: Vec<Thread> = []
+    /// T3's projects: only `project_id`, `project_title` and `workspace_root` are from there.
+    pub projects: Vec<T3Workspace> = []
+    pub pulls: Vec<Pull> = []
+    /// Cards whose agent is being started.
+    pub starting: Vec<base.Id<base.of.Card>> = []
+    /// The names of the files in the repo a plan is for, never what is in them. Only when a plan is submitted.
+    pub files: Option<Vec<str>> = .None
+}
+
+pub fn Seen.issue(seen: Seen, identifier: str) -> Issue fails { Refused } {
+    for issue in seen.issues { if issue.link.identifier == identifier { return issue.clone() } }
+    fail Refused { why: "Clawban hasn't read that issue from Linear, so nothing was changed.", quoted: identifier.clone() }
+}
+
+/// The user's open issues that are due today or overdue: all of them, or it refuses.
+pub fn Seen.all_due(seen: Seen) -> Vec<Issue> fails { Refused } {
+    let .Some(names) = seen.due.clone() else {
+        fail Refused { why: "Clawban hasn't read from Linear what is due today, so nothing was changed." }
+    }
+    let out: Vec<Issue> = []
+    for name in names { out.push(seen.issue(name)?) }
+    out
+}
+
+pub fn Seen.thread(seen: Seen, id: base.TextId<base.of.Thread>) -> Thread fails { Refused } {
+    // Rex has one name for a pane, and T3 may have two for a thread.
+    for thread in seen.threads { if thread.id == id || (thread.runtime == .T3 && same_thread(thread.id, id)) { return thread.clone() } }
+    fail Refused { why: "Clawban hasn't read that thread, so nothing was changed.", quoted: id.text.clone() }
+}
+
+pub fn Seen.pull(seen: Seen, url: str) -> Pull fails { Refused } {
+    for pull in seen.pulls { if pull_key(pull.url) == pull_key(url) { return pull.clone() } }
+    fail Refused { why: "Clawban hasn't read that pull request from GitHub, so nothing was changed.", quoted: url.clone() }
+}
+
+pub fn Seen.repo_files(seen: Seen) -> Vec<str> fails { Refused } {
+    seen.files.clone() ?? { fail Refused { why: "Clawban doesn't know which files the repo has, so nothing was changed." } }
+}
+
+/// What was seen, and new ids for what is made. The same ones give the same result.
+pub struct Now { pub seen: Seen, pub ids: Vec<std.Uuid> }
+
+/// What came of a command, before anything is saved.
+@derive(Eq) pub struct Outcome {
+    pub answer: Answer
+    /// What follows: changes to boards go into the same save, and what happens outside comes after it.
+    pub next: Vec<Command>
+    /// Lines for `moves.log`: what was left out because a card is hands-off. As in the Rust app each has the board's name, the
+    /// card's title, what was left out and why, and nothing of what a message says. And the text of a mission that Linear's
+    /// replaced, so that it isn't lost. The engine cleans each line of secrets and makes it one line.
+    pub log: Vec<str> = []
+}
+
+/// `apply` changes `boards` or refuses, and then has changed nothing. `page` is `.None` for a page of someone else's.
+///
+/// What goes along with the user's words, and what counts as heard once they got through, and not before: the engine says it as
+/// `Noticed.Heard`. After any failure, also when nobody knows whether they got through, it says nothing.
+@derive(Eq) pub struct Aside { pub text: str = "", pub notes: Vec<Owed> = [] }
+
+/// A page is the same for any `seen.at`: what the clock alone changes is in it as a moment (`CardRow.held_until`).
+pub shareable service BoardRules {
+    fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
+    /// What whoever takes that seat of the board is told when it starts. Empty for a board that is gone, and for a mission mate,
+    /// whose words are in `MissionRules`. It says whether the board has a minion, so start that one first.
+    fn prompt(boards: Workspace, settings: Settings, seen: Seen, board: base.Id<base.of.Board>, seat: Seat) -> str;
+    fn page(boards: Workspace, settings: Settings, what: Read, seen: Seen) -> Option<Page>;
+    /// What goes along with the user's words to that coordinator: what is new in the Inbox, for a captain, and the open questions,
+    /// which those words may answer. Empty when there is none. The engine puts it before `MissionRules.reminders`.
+    /// The items are an agent's words, so they come in `fence`, with its instruction.
+    fn reminders(boards: Workspace, board: base.Id<base.of.Board>, seat: Seat, fence: base.Fence) -> Aside;
+}
+
+/// The same, for what a sync with Linear says of issues: `Noticed.Issues` and `Noticed.IssuePushed`.
+/// What the user should hear is in `Answer.notes`.
+pub shareable service SyncRules {
+    fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
+}
+
+/// The same, for `Command.Mission`, `Read.Missions` and what `Noticed` says of missions: `Crew` with a mission mate's seat,
+/// `MilestoneSaved`, `MilestoneGone`, `MateFailed`, `NoteTold` and `LookAtMissions`.
+pub shareable service MissionRules {
+    fn apply(mut boards: Workspace, settings: Settings, command: Command, by: Caller, now: Now) -> Outcome fails { Refused };
+    /// Refuses what a plan the user approved doesn't let happen to its cards: an agent that starts before its turn, and a
+    /// card that leaves the mission. The engine asks before every command. The user may take a card out.
+    fn allows(boards: Workspace, settings: Settings, seen: Seen, command: Command, by: Caller) fails { Refused };
+    /// What goes along with the user's words to that coordinator: the decisions and Continues that wait, so that an answer in
+    /// the chat settles them too. Empty when none do.
+    fn reminders(boards: Workspace, settings: Settings, seen: Seen, board: base.Id<base.of.Board>, seat: Seat) -> str;
+    /// What a mate is told that carries on with a mission: after a `Replace`, or when its start is tried again. Empty for a
+    /// mission that is gone or over. A first start has its words in `Start.prompt`.
+    fn prompt(boards: Workspace, settings: Settings, seen: Seen, mission: base.Id<base.of.Mission>) -> str;
+    /// For the Bridge only the missions that wait for a Continue. The engine puts them after the questions `BoardRules` lists.
+    fn page(boards: Workspace, settings: Settings, what: Read, seen: Seen) -> Option<Page>;
+}

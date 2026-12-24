@@ -1,0 +1,96 @@
+namespace t3
+
+/// The sample database after `sql` in `folder`, with T3's other files, and a T3 whose command answers with `ran`.
+priv fn made_up(folder: str, sql: str, ran: Vec<outside.Ran>) -> (outside.System, World) needs { std.sys.Fs, Writer, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let path = "$folder/userdata/statev2.sqlite"
+    std.sys.Fs.make_dir_all("$folder/userdata")?
+    write_once(path, "${sample(true)?}$sql")?
+    let files: Map<str, Vec<u8>> = Map.new()
+    let folders = with_models(folder, mut files)
+    (outside.System { folders, files }, World { path, ran: ran.clone() })
+}
+
+priv fn status_now(id: str) -> data.AgentStatus needs { outside.Agents } fails { outside.Failed } {
+    if outside.Agents.look([thread(id)])?[0] is .Seen(agent) { agent.status } else { .Missing }
+}
+
+priv fn ran(output: str, errors: str) -> outside.Ran { outside.Ran { status: if errors == "" { 0 } else { 1 }, output: output.clone(), errors: errors.clone() } }
+
+test "the service reads and lists what T3 has with one database, and no secret is in what it quotes" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let folder = home.path().clone()
+        let (files, play) = made_up(folder, "", [ran("", "no: old-photos,\n\n👩\u{200D}🚀 ❤\u{FE0F} 🇳🇿 old-\u{200B}photos"), ran("", "")])?
+        let system = Shared.new_mutex<outside.System>(files)
+        defer Shared.release_mutex<outside.System>(move system)
+        let world = Shared.new_mutex<World>(play)
+        defer Shared.release_mutex<World>(move world)
+        let redactor = keys.Redactor.new()
+        redactor.register("old-photos")
+        let secrets = Shared.new_mutex<keys.Redactor>(redactor)
+        defer Shared.release_mutex<keys.Redactor>(move secrets)
+        let state = Shared.new_mutex<Known>(Known.new(folder))
+        defer Shared.release_mutex<Known>(move state)
+        provide { std.sys.Random.Fixed, outside.FakeSystem(system) } { provide { MadeUp(world) } { provide { T3(state, secrets, folder) } {
+            let news = outside.Agents.news("")?
+            assert news.threads.is_none() && outside.Agents.news(news.stamp)?.threads == .Some([])
+            let .Seen(agent) = outside.Agents.look([thread("thread-cleanup")])?[0] else { fail failed(.NotFound, "") }
+            std.test.assert_eq("a card", agent.waiting_request ?? "", "Approve: rm -rf build/[REDACTED]")
+            let page = outside.Agents.chat(thread("thread-cleanup"), 100, .None)?
+            assert !std.json.encode<data.ChatPage>(page).contains("old-photos") && page.requests.len() == 1
+            assert outside.Agents.threads(.None, .None)?.len() > 3 && outside.Agents.names(.Projects)?.len() > 1 && outside.Agents.names(.Models(.T3))?.len() == 4
+            // One model by another name, one that the user hid, one that two providers have, and one that nobody has.
+            let models: Vec<(str, Option<str>, str)> = [
+                ("OPUS", .Some("claudeAgent"), "claudeAgent/opus-1"), ("old-1", .None, "claudeAgent/old-1"), ("codex/a/b", .None, "codex/a/b")
+                ("opus", .None, "Several of T3's providers offer \"opus\". Say which: claudeAgent, codex."), ("nope", .None, "T3 Code has no model \"nope\". It has claudeAgent/opus-1,")
+            ]
+            for (name, provider, want) in models {
+                let found = try outside.Agents.names(.Model { name: name.clone(), provider: provider.clone() })
+                let got: str = match found { .Ok(one) => std.text.join([m.id.clone() for m in one], ", "), .Err(why) => why.why.clone() }
+                assert got.starts_with(want)
+            }
+            // Models that can't be read aren't models that nobody has.
+            Shared.with_mutex(system) { mut s => s.folders.insert("$folder/caches", [outside.Found { name: "$i.json", is_folder: false, bytes: 2, changed_at: base.Moment { ms: 0 } } for i in 0..201]) }
+            assert failure(try outside.Agents.names(.Model { name: "old-1", provider: .None })).why.starts_with("Clawban couldn't read T3 Code's models. That folder holds more")
+            assert outside.Agents.runs([thread("thread-maps")])? == [.Some(data.Run.Active)] && outside.Agents.filled([thread("thread-maps")])?[0].is_some()
+            assert !std.json.encode(outside.Agents.said([thread("thread-cleanup")])?).contains("old-photos")
+            assert failure(try outside.Agents.names(.Repos)).fault == .Refused && failure(try outside.Agents.chat(thread("gone"), 1, .None)).fault == .NotFound
+            let hi: outside.AgentAct = .Send { text: "Hi", deliver: .AfterTurn }
+            std.test.assert_eq("a failure", failure(try outside.Agents.act(thread("thread-maps"), hi, true)).quoted, "no: [REDACTED],\n\n👩\u{200D}🚀 ❤\u{FE0F} 🇳🇿 [REDACTED]")
+            assert Shared.with_mutex(state) { mut known => known.stale }
+            outside.Agents.act(thread("thread-maps"), hi, false)?
+            assert status_now("thread-maps")? == .Waiting && !Shared.with_mutex(state) { mut known => known.stale }
+            // The mark is that of the opening, so the database was never closed in between.
+            assert outside.Agents.news(news.stamp)?.threads == .Some([])
+        } } }
+        Shared.with_mutex(state) { mut known => known.close() }
+    }
+}
+
+test "T3's command is asked only for a status nobody knows, and once until the thread changes" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let home = std.r#test.TempDir.with_prefix("t3-")?
+        defer std.r#test.TempDir.close(move home)?
+        let folder = home.path().clone()
+        let odd = "UPDATE orchestration_v2_projection_runs SET status = 'dreaming' WHERE thread_id = 'thread-sharing';"
+        let (files, play) = made_up(folder, odd, [ran("{\"thread\":{\"status\":\"running\"}}", ""), ran("", "no")])?
+        let system = Shared.new_mutex<outside.System>(files)
+        defer Shared.release_mutex<outside.System>(move system)
+        let world = Shared.new_mutex<World>(play)
+        defer Shared.release_mutex<World>(move world)
+        let secrets = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+        defer Shared.release_mutex<keys.Redactor>(move secrets)
+        let state = Shared.new_mutex<Known>(Known.new(folder))
+        defer Shared.release_mutex<Known>(move state)
+        provide { std.sys.Random.Fixed, outside.FakeSystem(system) } { provide { MadeUp(world) } { provide { T3(state, secrets, folder) } {
+            assert status_now("thread-maps")? == .Waiting && status_now("thread-sharing")? == .Running && status_now("thread-sharing")? == .Running
+            assert Shared.with_mutex(world) { mut w => w.said.clone() } == ["t3 thread show --messages 1 --json thread-sharing < "]
+            write_once("$folder/userdata/statev2.sqlite", "UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$$.updatedAt', '2026-12-08T10:00:00.000Z') WHERE thread_id = 'thread-sharing'")?
+            // The command can't say either.
+            assert status_now("thread-sharing")? == .Unknown && status_now("thread-sharing")? == .Unknown
+            assert Shared.with_mutex(world) { mut w => w.said.len() } == 2
+        } } }
+        Shared.with_mutex(state) { mut known => known.close() }
+    }
+}

@@ -1,0 +1,246 @@
+/// A mission, as `workspace.json` has it.
+namespace data
+
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum Phase { Proposed, Planning, Approve, Build, Checks, Done, Cancelled }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum Autonomy { PauseEachStage, RunToEnd }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum Verdict { Pass, NeedsWork, Blocked }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum Lens { Product, Architecture, Design, Devex, Security }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum ScopeLens { Code, ProductSurfaces, RelatedFeatures, History }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "snake_case") pub enum ScopeStatus { Covered, NothingFound, NotSearched }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum AcceptanceStatus { Failing, Passing, Superseded }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum AmendmentStatus { Pending, Approved, Rejected }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum EscapeKind { Scope, Design, Plan }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum CheckKind { Performance, Bugs }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum CheckState { Pending, Running, Passed, Failed }
+
+/// Who reviewed or checked: the board's minion, or the mission's own mate.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum RunBy { Minion, Mate }
+/// Whose words an answer or a Continue came in: the user's own, or those of a coordinator that passed them on.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum AnswerVoice { User, Captain, Mate }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "lowercase") pub enum ProofSource { Pr, Mate }
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "UPPERCASE") pub enum StageSize { Xs, S, M, L, Xl }
+
+/// For what older files leave out.
+const LONG_AGO: base.Moment = base.Moment { ms: 0 }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Stage {
+    pub brief: str
+    @std.Json(omit_empty: true, rename: "cardID") pub card_id: Option<base.Id<base.of.Card>> = .None
+    @std.Json(omit_empty: true) pub checkpoint_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub continued_at: Option<base.Moment> = .None
+    /// Who pressed Continue, as for `Decision.answered_by`.
+    @std.Json(omit_empty: true) pub continued_by: Option<AnswerVoice> = .None
+    /// `.None` when the plan didn't say, which isn't the same as none.
+    @std.Json(omit_empty: true, rename: "depStageIDs") pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
+    pub id: base.Id<base.of.Stage>
+    @std.Json(omit_empty: true) pub merged_note_at: Option<base.Moment> = .None
+    /// The proof, and with it the next four.
+    @std.Json(omit_empty: true) pub proof: Option<str> = .None
+    @std.Json(omit_empty: true, rename: "proofHeadSHA") pub proof_head_sha: Option<str> = .None
+    @std.Json(omit_empty: true, rename: "proofPRURL") pub proof_pr_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub proof_source: Option<ProofSource> = .None
+    @std.Json(omit_empty: true) pub proved_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub size: Option<StageSize> = .None
+    pub title: str
+    @std.Json(omit_empty: true) pub write_scopes: Option<Vec<str>> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Decision {
+    pub answer: str
+    pub answered_at: base.Moment = LONG_AGO
+    /// `missions` sets it from who asked, never from what they say. `.None` is "not known": the file may come without the key.
+    @std.Json(omit_empty: true) pub answered_by: Option<AnswerVoice> = .None
+    pub number: u32
+    pub question: str
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Question {
+    pub asked_at: base.Moment = LONG_AGO
+    /// What waits for the answer.
+    @std.Json(omit_empty: true) pub blocks: Option<str> = .None
+    @std.Json(omit_empty: true) pub context: Option<str> = .None
+    pub id: base.Id<base.of.Question>
+    pub options: Vec<str> = []
+    pub question: str
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct LensVerdict { pub findings: Vec<str> = [], pub lens: Lens, pub summary: str, pub verdict: Verdict }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Review {
+    pub at: base.Moment = LONG_AGO
+    pub by: RunBy
+    @std.Json(omit_empty: true) pub disagreements: Vec<str> = []
+    pub findings: Vec<str> = []
+    @std.Json(omit_empty: true) pub lenses: Vec<json.Kept<LensVerdict>> = []
+    @std.Json(omit_empty: true) pub plan_revision: Option<u32> = .None
+    pub summary: str
+    pub verdict: Verdict
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Check {
+    @std.Json(omit_empty: true) pub at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub by: Option<RunBy> = .None
+    pub findings: Vec<str> = []
+    pub kind: CheckKind
+    pub state: CheckState = .Pending
+    pub summary: str = ""
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Scoping {
+    pub citations: Vec<str> = []
+    pub lens: ScopeLens
+    @std.Json(omit_empty: true) pub limit_reason: Option<str> = .None
+    pub status: ScopeStatus
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Acceptance {
+    @std.Json(omit_empty: true) pub evidence: Option<str> = .None
+    /// `AC-1`; so are the ids in `Supersession`.
+    pub id: str
+    @std.Json(omit_empty: true, rename: "proofHeadSHA") pub proof_head_sha: Option<str> = .None
+    pub proof_signal: str
+    /// `S2`: a stage by its place in the plan.
+    pub stage_tag: str
+    pub status: AcceptanceStatus = .Failing
+    @std.Json(omit_empty: true) pub superseded_by: Option<str> = .None
+    pub text: str
+    @std.Json(omit_empty: true) pub verified_at: Option<base.Moment> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Supersession {
+    pub id: str
+    pub proof_signal: str
+    @std.Json(rename: "replacementID") pub replacement_id: str
+    pub replacement_text: str
+    pub stage_tag: str
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct StageBrief { pub brief: str, pub stage_tag: str }
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Amendment {
+    pub affected_stages: Vec<str> = []
+    @std.Json(omit_empty: true) pub approved_at: Option<base.Moment> = .None
+    pub proposed_at: base.Moment = LONG_AGO
+    pub reason: str
+    pub seq: u32
+    pub status: AmendmentStatus = .Pending
+    pub summary: str
+    @std.Json(omit_empty: true, rename: "supersedesAC") pub supersedes: Vec<json.Kept<Supersession>> = []
+    @std.Json(omit_empty: true) pub updated_briefs: Vec<json.Kept<StageBrief>> = []
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Escape {
+    pub description: str
+    pub id: base.Id<base.of.Escape>
+    pub kind: EscapeKind
+    pub recorded_at: base.Moment = LONG_AGO
+    pub stage_tag: str
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct MissionLinear {
+    @std.Json(rename: "milestoneID") pub milestone_id: base.TextId<base.of.LinearMilestone>
+    @std.Json(rename: "projectID") pub project_id: base.TextId<base.of.LinearProject>
+    pub pushed_goal: str
+    pub pushed_name: str
+    @std.Json(omit_empty: true) pub remote_updated_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub url: Option<str> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Mission {
+    @std.Json(omit_empty: true) pub acceptance: Vec<json.Kept<Acceptance>> = []
+    pub agent_defaults: Vec<str> = []
+    @std.Json(omit_empty: true) pub amendments: Vec<json.Kept<Amendment>> = []
+    pub autonomy: Autonomy = .PauseEachStage
+    @std.Json(omit_empty: true) pub base_branch: Option<str> = .None
+    @std.Json(omit_empty: true, rename: "canvasID") pub canvas_id: Option<base.TextId<base.of.Canvas>> = .None
+    @std.Json(omit_empty: true) pub check_requested_at: Option<base.Moment> = .None
+    pub checks: Vec<json.Kept<Check>> = []
+    pub created_at: base.Moment = LONG_AGO
+    pub decisions: Vec<json.Kept<Decision>> = []
+    @std.Json(omit_empty: true) pub effective_plan_digest: Option<str> = .None
+    @std.Json(omit_empty: true) pub escapes: Vec<json.Kept<Escape>> = []
+    @std.Json(omit_empty: true) pub frozen_at: Option<base.Moment> = .None
+    pub goal: str
+    @std.Json(omit_empty: true) pub handoff_digest: Option<json.Kept<HandoffDigest>> = .None
+    pub id: base.Id<base.of.Mission>
+    @std.Json(omit_empty: true) pub linear: Option<json.Kept<MissionLinear>> = .None
+    @std.Json(omit_empty: true) pub linear_note: Option<str> = .None
+    @std.Json(omit_empty: true) pub mate: Option<json.Kept<Coordinator>> = .None
+    @std.Json(omit_empty: true) pub milestone: Option<str> = .None
+    @std.Json(omit_empty: true) pub notes: Option<str> = .None
+    @std.Json(omit_empty: true) pub original_plan_digest: Option<str> = .None
+    pub phase: Phase = .Proposed
+    @std.Json(omit_empty: true) pub plan: Option<str> = .None
+    @std.Json(omit_empty: true) pub plan_revision: Option<u32> = .None
+    pub questions: Vec<json.Kept<Question>> = []
+    @std.Json(omit_empty: true) pub review: Option<json.Kept<Review>> = .None
+    @std.Json(omit_empty: true) pub review_requested_at: Option<base.Moment> = .None
+    @std.Json(omit_empty: true) pub scoping: Vec<json.Kept<Scoping>> = []
+    pub stages: Vec<json.Kept<Stage>> = []
+    pub sync_to_linear: bool = false
+    pub title: str
+    pub updated_at: base.Moment = LONG_AGO
+}
+
+/// What the user calls it.
+pub fn Phase.label(phase: Phase) -> str {
+    match phase {
+        .Proposed => "Proposed", .Planning => "Plan", .Approve => "Approve", .Build => "Build"
+        .Checks => "Checks", .Done => "Done", .Cancelled => "Cancelled"
+    }
+}
+
+pub fn CheckKind.label(kind: CheckKind) -> str { if kind == .Performance { "Performance sweep" } else { "Bug sweep" } }
+
+/// What it looks for, as whoever runs it is told.
+pub fn CheckKind.means(kind: CheckKind) -> str {
+    match kind {
+        .Performance => "Performance sweep (`performance`): look at the mission's merged PRs for regressions (main-thread work, extra redraws, repeated network or disk work, unbounded lists, memory), and measure in the running app where you can; report numbers when you have them."
+        .Bugs => "Bug sweep (`bugs`): read every merged PR's diff together for bugs, edge cases and error paths, and for how the stages fit together; run the tests."
+    }
+}
+
+/// What a whole review of a plan covers, in this order.
+pub const LENSES: [Lens; 5] = [.Product, .Architecture, .Design, .Devex, .Security]
+
+pub fn Lens.label(lens: Lens) -> str { match lens { .Product => "Product", .Architecture => "Arch", .Design => "Design", .Devex => "DevEx", .Security => "Security" } }
+
+pub fn Verdict.label(verdict: Verdict) -> str { match verdict { .Pass => "PASS", .NeedsWork => "NEEDS WORK", .Blocked => "BLOCKED" } }
+
+pub fn Autonomy.label(autonomy: Autonomy) -> str { if autonomy == .RunToEnd { "Run to the end" } else { "Pause after each stage" } }
+
+pub fn Phase.is_open(phase: Phase) -> bool { !(phase is .Done | .Cancelled) }
+/// It is open, and more than a proposal.
+pub fn Phase.is_started(phase: Phase) -> bool { !(phase is .Proposed | .Done | .Cancelled) }
+
+/// The phase as the user sees it: a build whose mate asks something is planned again.
+pub fn Mission.phase_label(m: Mission) -> str { (if m.phase == .Build && !m.questions.is_empty() { Phase.Planning } else { m.phase }).label() }
+
+/// Whether the user is reading its plan, or the new one of an amendment. Nothing may change under their eyes then.
+pub fn Mission.is_being_read(m: Mission) -> bool { m.phase == .Approve || m.amendments.any { a => a.value.status == .Pending } }
+
+/// A cancelled mission keeps its switch and its milestone, but nothing goes between them any more.
+pub fn Mission.is_synced(m: Mission) -> bool { m.sync_to_linear && m.phase != .Cancelled }
+
+/// Without what Linear changes by itself: spaces and the ends of lines.
+pub fn even_words(text: str) -> str { std.text.join([word.clone() for word in std.text.split_whitespace(text)], " ") }
+
+/// Whether Linear may have its milestone from here. Not before the plan is approved, nor while the user reads one.
+pub fn Mission.may_write_milestone(m: Mission) -> bool { m.phase is .Build | .Checks | .Done && !m.is_being_read() }
+
+/// Whether its milestone in that project hasn't its words yet, or isn't there.
+pub fn Mission.is_unsent(m: Mission, project: base.TextId<base.of.LinearProject>) -> bool {
+    if !m.is_synced() || !m.may_write_milestone() { return false }
+    if m.linear is .Some(to) && to.value.project_id == project { m.title != to.value.pushed_name || even_words(m.goal) != even_words(to.value.pushed_goal) } else { true }
+}
+
+/// Whether a mate of its own has it. One that was settled has left it, and then the captain does.
+pub fn Mission.has_mate(m: Mission) -> bool { m.mate is .Some(mate) && !(mate.value.settled ?? false) }
+
+/// The number that the user's next decision gets: the "3" of "D3".
+pub fn Mission.next_decision_number(m: Mission) -> u32 {
+    let last: u32 = 0
+    for one in m.decisions { last = std.num.max(last, one.value.number) }
+    last + 1
+}

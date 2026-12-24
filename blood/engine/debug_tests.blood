@@ -1,0 +1,121 @@
+namespace engine
+
+priv fn about(text: str, what: data.PullStep, letter: str) -> Vec<ToldOfPull> { news_in(letter, HOME, .Captain, text, [], [data.PullNews { pull: PULL, what }], AT) }
+/// The events, without when they were.
+priv fn events(o: Owner) -> Vec<str> fails { data.Refused } {
+    let text: str = o.debug(HOME)?
+    let lines: Vec<str> = text[text.find("pull request events") ?? 0..].lines().map({ line => line.clone() })
+    lines.slice(1, lines.len()).map({ line => { let parts: Vec<str> = line.split(" · "); if parts.len() == 1 { line.clone() } else { "${parts[0]} · ${parts[2]} · ${parts[3]}" } } })
+}
+
+test "the log says of each event about a pull request how its message stands, and a line that was taken back never arrived" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        assert events(o)? == ["- none"]
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(FIRST), "opened it", [], AT)
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(SECOND), "merged it", [], AT)
+        o.pull_log.add(about("opened it", .Opened, "m"))
+        o.pull_log.add(about("merged it", .Merged, "m"))
+        assert events(o)? == ["- $PULL merged → captain · card · waits", "- $PULL opened → captain · card · waits"]
+        assert take_back(mut o.boards.value.outbox, FIRST, Map.new()) == 1
+        let out: Vec<Message> = o.due(AT)
+        assert events(o)? == ["- $PULL merged → captain · card · sending", "- $PULL opened → captain · card · dropped"]
+        let _ = o.sent(out[0].id, .Arrived, AT)
+        assert events(o)? == ["- $PULL merged → captain · card · arrived", "- $PULL opened → captain · card · dropped"]
+        // One that was given up says so. A watch says how it stands.
+        let watched: data.Owed = a_pull(PULL, .Failing)
+        assert put_down(mut o.boards.value.outbox, "w", HOME, .Captain, .None, "look", [watched.clone()], AT) == .Some("w")
+        o.pull_log.add(news_in("w", HOME, .Captain, "look", [watched.clone()], [], AT))
+        let _ = fail_all(mut o, "w")
+        let newest: str = o.debug(HOME)?.lines().filter({ line => line.starts_with("- $PULL") })[0].clone()
+        assert newest.starts_with("- $PULL open · checks failing · no conflicts → captain · ") && newest.ends_with(" · watch · failed")
+        assert put_down(mut o.boards.value.outbox, "x", HOME, .Captain, .None, "look", [watched.clone()], AT) == .None
+    }
+}
+
+priv fn merge_told(change: str) -> data.Ask {
+    data.Ask { change: change.clone(), by: .Clawban, command: .Crew(.Tell { board: HOME, seat: .Captain, card: .None, text: change.clone(), notes: [], about: [data.PullNews { pull: PULL, what: .Merged }] }) }
+}
+
+test "an event is noted once its message is saved, and not when it can't be" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        assert o.act_all([merge_told("a")], AT).answers[0].is_ok() && events(o)? == ["- $PULL merged → captain · card · waits"]
+        std.sys.Fs.remove_tree(FOLDER)?
+        assert o.act_all([merge_told("b")], AT).answers[0].is_err() && o.pull_log.told.len() == 1
+    }
+}
+
+test "the newest 300 events are kept, and no secret of theirs is in the text" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        for i in 0..MOST_TOLD + 5 { o.pull_log.add(about("n $i", .Opened, "m$i")) }
+        assert o.pull_log.told.len() == MOST_TOLD && o.pull_log.told[0].line == "n 5"
+        o.redactor.register("made-up-secret-1234")
+        o.pull_log.add([ToldOfPull { letter: "s", line: "s", at: AT, board: HOME, seat: .Captain, pull: "$PULL?key=made-up-secret-1234", what: "opened", by_card: true }])
+        assert events(o)?[0].starts_with("- $PULL?key=") && !o.debug(HOME)?.contains("made-up-sec")
+    }
+}
+
+test "a debug text has the coordinators, the inbox and what waits, and no secret, also not in a message that wasn't sent" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        o.redactor.register("made-up-secret-1234")
+        o.boards.value.boards[0].value.name = "Garden made-up-secret-1234"
+        o.boards.value.boards[0].value.inbox = [json.keep(data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Action, summary: "Paste made-up-secret-1234 there" })]
+        // An answer that waits is the user's, and nobody else reads it here.
+        let _ = put_down(mut o.boards.value.outbox, "u", HOME, .Captain, .Some(FIRST), "Take the blue rope", [], AT, .User)
+        // In the same letter. Cut in the middle, it would be half a secret.
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "${"x".repeat(105)} made-up-secret-1234", [], AT)
+        let text: str = o.debug(HOME)?
+        // The same helper as the log has.
+        for hidden in ["\u{200E}", "\u{200B}", "\u{2060}", "\u{206A}", "\u{FE0F}", "\u{E0041}", "\u{1b}[31m", "\u{1b}\u{200B}[31m"] {
+            o.boards.value.boards[0].value.name = "${"x".repeat(45)} made-up${hidden}-secret-1234"
+            let now: str = o.debug(HOME)?
+            assert !now.contains("made-up") && !now.contains(hidden)
+        }
+        o.boards.value.boards[0].value.name = "Garden made-up-secret-1234"
+        // Nor is another board in it.
+        o.undone.push(data.Trouble { since: AT, text: "The lamp couldn't be lit." })
+        assert o.troubles().any({ one => one.text.contains("lamp") }) && !o.debug(HOME)?.contains("lamp")
+        assert !text.contains("blue rope") && text.contains("(the user's own words)")
+        assert !text.contains("made-up-sec") && text.contains("Garden ") && text.contains("captain: captain · T3 Code") && text.contains("minion: none")
+        assert text.contains("inbox (1 open, 0 settled)") && text.contains("- ib-1 [action] Paste ") && text.contains("open, the captain wasn't told")
+        assert text.contains("messages that aren't there yet (${o.boards.value.outbox.len()})") && text.contains("to the captain")
+        assert (try o.debug(base.Id<base.of.Board> { uuid: std.Uuid { hi: 9, lo: 9 } })).is_err()
+        assert o.read(.Debug(HOME))? == .Own(.Debug(text))
+    }
+}
+
+test "a debug text says how each chat's run stands, how full it is, and what Rex has of it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        o.redactor.register("made-up-secret-1234")
+        let pane: data.RexPane = data.RexPane {
+            agent_id: base.TextId<base.of.Agent> { text: "a-1" }, block_id: base.TextId<base.of.RexBlock> { text: "b-1" }, cli: .Codex, session_id: base.TextId<base.of.RexSession> { text: "s-1" }, window_id: base.TextId<base.of.RexWindow> { text: "w-1" }, worktree_kind: .Git
+        }
+        let its: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0005 } }
+        let mate: data.Coordinator = data.Coordinator { rex: .Some(json.keep(pane)), runtime: .Some(.Rex), started_at: AT, thread_id: text_id("mate-1") }
+        o.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "", id: its, mate: .Some(json.keep(mate)), phase: .Build, title: "Beds made-up-secret-1234" })])
+        o.boards.value.cards[0].value.title = "Dig"
+        o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { failure: .Some("No made-up-secret-1234 there"), started_at: AT, status: .Failed, thread_id: text_id("agent-1") }))
+        o.found = [
+            crew.Found { thread: text_id("captain"), filled: .Some(data.Filled { tokens: 90_000, limit: 200_000, exact: true }), status: .Some(.Running) }
+            crew.Found { thread: text_id("mate-1"), filled: .Some(data.Filled { tokens: 5_000, limit: 200_000, exact: false }) }
+        ]
+        let text: str = o.debug(HOME)?
+        for words in [" · running · 90000 of 200000 tokens\n", "mission mate of \"Beds ", "mate-1 · Rex", "not seen yet · 5000 of 200000 tokens, about · codex in pane b-1, window w-1, session s-1\n", "agents on cards (the last 1 of 1):\n- Dig: agent-1 · T3 Code", " · failed · No "] {
+            if !text.contains(words) { std.test.assert_eq(words, text, "") }
+        }
+        assert !text.contains("made-up-sec") && !text.contains("Rex's hooks")
+        o.settings.value.rex.value.enabled = true
+        assert o.debug(HOME)?.contains("Rex's hooks: nobody looked yet\n")
+        o.hooks = [data.HookRow { cli: .Claude, state: .Some(.Installed) }, data.HookRow { cli: .Codex, trouble: .Some("It holds made-up-secret-1234") }]
+        let hooks: str = o.debug(HOME)?
+        assert hooks.contains("Rex's hooks: claude installed, codex can't be read: It holds ") && !hooks.contains("made-up-sec")
+    }
+}

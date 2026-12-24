@@ -1,0 +1,87 @@
+/// One request to the server, on a connection of its own. It always comes back.
+namespace mcp.bridge
+
+@derive(Eq) enum Reply {
+    Said { status: u64, body: str }
+    /// The server didn't get all of it, so it did nothing.
+    Unheard
+    /// It got all of it, and its answer didn't come: the connection broke, or the time was up.
+    Cut
+    Late
+}
+bundle Net = { std.sys.Net, std.sys.Poll, std.sys.Clock }
+
+const MS: u64 = 1_000_000
+/// More than any answer takes: a canvas's picture is the largest.
+const MOST_ANSWER: u64 = 67_108_864
+
+/// Without a `body` it only asks. `token` is "" for none.
+fn send(port: u16, token: str, path: str, body: Option<str>, ms: u64) -> Reply needs { Net } {
+    let end: u64 = std.sys.Clock.now() + ms * MS
+    let length: str = if body is .Some(text) { "Content-Type: application/json\r\nContent-Length: ${text.len()}\r\n" } else { "" }
+    let shown: str = if token.is_empty() { "" } else { "Authorization: Bearer $token\r\n" }
+    let request: std.bytes.Bytes = std.bytes.Bytes.new()
+    request.push_str("${if body.is_some() { "POST" } else { "GET" }} $path HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n$shown$length\r\n${body ?? ""}")
+    let here: std.sys.SocketAddr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(2_130_706_433), port)
+    let fd: std.os.Fd = std.sys.Net.connect(here, .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { std.sys.IoError { .. } => return .Unheard }
+    defer std.sys.Net.close_quiet(move fd)
+    let poll: std.sys.Poller = std.sys.Poll.open() catch { std.sys.IoError { .. } => return .Unheard }
+    defer { let _ = (try std.sys.Poll.close(mut poll)).is_ok() }
+    let is_ready: bool = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !is_ready || !is_sent(fd, mut poll, request, end) { return .Unheard }
+    if !(try std.sys.Poll.modify(mut poll, fd.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))).is_ok() { return .Cut }
+    heard(fd, mut poll, end)
+}
+
+/// False when the time is up.
+priv fn waited(mut poll: std.sys.Poller, end: u64) -> bool needs { Net } {
+    let (now, ready): (u64, Vec<std.sys.PollEvent>) = (std.sys.Clock.now(), [])
+    if now >= end { return false }
+    let _ = (try std.sys.Poll.wait(mut poll, mut ready, .Some(end - now))).is_ok()
+    true
+}
+priv fn is_early(e: std.sys.IoError) -> bool { (e.kind is .WouldBlock) || e.is_interrupted() }
+
+priv fn is_sent(fd: std.os.Fd, mut poll: std.sys.Poller, request: std.bytes.Bytes, end: u64) -> bool needs { Net } {
+    let sent: u64 = 0
+    while sent < request.len() {
+        let went: Option<u64> = try { .Some(std.sys.Net.send_from(fd, request, sent)?) } catch { e => if is_early(e) { .None } else { return false } }
+        if went is .Some(count) { sent += count } else if !waited(mut poll, end) { return false }
+    }
+    true
+}
+
+priv fn heard(fd: std.os.Fd, mut poll: std.sys.Poller, end: u64) -> Reply needs { Net } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    let looked_at: u64 = 0
+    let whole: Option<(u64, u64, u64)> = .None
+    loop {
+        let came: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut input, 65_536)?) } catch { e => if is_early(e) { .None } else { return .Cut } }
+        if whole.is_none() && came.is_some() {
+            whole = head_of(input.view_of(), looked_at)
+            looked_at = input.len()
+        }
+        if whole is .Some((status, start, length)) {
+            if length > MOST_ANSWER { return .Cut }
+            if input.len() >= start + length { return .Said { status, body: std.text.from_utf8_lossy(input.view_of()[start..start + length]) } }
+        } else if input.len() > 65_536 { return .Cut }
+        if came == .Some(0) { return .Cut }
+        if (came.is_none() && !waited(mut poll, end)) || std.sys.Clock.now() >= end { return .Late }
+    }
+}
+
+/// The status, where the body begins and how long it is.
+priv fn head_of(bytes: [u8], looked_at: u64) -> Option<(u64, u64, u64)> {
+    let at: u64 = looked_at.saturating_sub(3)
+    while at + 4 <= bytes.len && !(bytes[at] == '\r' && bytes[at + 1] == '\n' && bytes[at + 2] == '\r' && bytes[at + 3] == '\n') { at += 1 }
+    if at + 4 > bytes.len { return .None }
+    let lines: Vec<str> = [line.clone() for line in std.text.from_utf8_lossy(bytes[..at]).split("\r\n")]
+    let words: Vec<str> = [word.clone() for word in lines[0].split_whitespace()]
+    let length: u64 = std.u64.MAX
+    for line in lines { if std.text.lower(line).starts_with("content-length:") { length = std.num.parse_u64(line[15..].trim()) ?? std.u64.MAX } }
+    .Some((if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 }, at + 4, length))
+}

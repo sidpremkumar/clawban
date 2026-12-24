@@ -1,0 +1,73 @@
+/// The tools for the user's Grafana: what it reads from, a query to try, and whether a canvas's queries work.
+namespace mcp.tools
+
+/// How many rows of an answer are shown.
+const ROWS: u64 = 5
+
+@derive(std.Json) struct SourcesInfo { datasources: Vec<SourceInfo> }
+/// `allowed`: a canvas may read it.
+@derive(std.Json) struct SourceInfo { uid: str, name: str, @std.Json(rename: "type") kind: str, allowed: bool }
+
+fn grafana_datasources(_call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let .Named(all) = data.Engine.read(.Sources(.GrafanaSources))? else { fail unexpected() }
+    let lines: Vec<str> = ["${one.name} — uid ${one.id}, ${one.more}${if one.canvas_may_read() { "" } else { " (not allowed in canvases)" }}" for one in all]
+    said(if lines.is_empty() { "No datasources." } else { std.text.join(lines, "\n") }, SourcesInfo {
+        datasources: [SourceInfo { uid: one.id.clone(), name: one.name.clone(), kind: one.more.clone(), allowed: one.canvas_may_read() } for one in all]
+    })?
+}
+
+@derive(std.Json) struct FirstRows {
+    columns: Vec<str>, kind: str
+    /// The first few. In a time series the time is in milliseconds, and `null` is no value.
+    rows: Vec<Vec<std.json.Value>>
+    @std.Json(omit_empty: true) series: Option<Vec<str>>
+    total_rows: u64
+    /// Grafana had more rows than were read.
+    @std.Json(omit_empty: true) is_cut: Option<bool>
+}
+
+fn grafana_query(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let source: str = call.words("datasource")? ?? { fail refused("Pass `datasource`.") }
+    let query: data.CanvasQuery = data.CanvasQuery { datasource: source, expr: call.text("expr")?, legend: call.text("legend")?, sql: call.text("sql")? }
+    let .Query(found) = data.Engine.read(.Query { query, minutes: data.minutes_of(call.words("range")? ?? "1h") })? else { fail unexpected() }
+    let total: u64 = found.rows.len()
+    let first: Vec<Vec<std.json.Value>> = []
+    for i in 0..std.num.min(total, ROWS) { first.push([data.cell_of(cell, found.timed) for cell in found.rows[i]]) }
+    said("${if found.cut { "More than " } else { "" }}$total row(s); columns: ${call.fence.inline(listed(found.columns))}.", FirstRows {
+        columns: found.columns.clone(), kind: if found.timed { "timeseries" } else { "table" }, rows: first
+        series: if found.timed { .Some(found.columns.slice(1, found.columns.len())) } else { .None }, total_rows: total, is_cut: yes(found.cut)
+    })?
+}
+
+priv const LONGEST_CHECK_NS: u64 = 60_000_000_000
+
+/// Runs each query once over the last 15 minutes, so that a typo shows now and not as an empty chart later. It never fails: by then
+/// the page is up. When one gets no answer, or all of them take a minute, the rest aren't tried: a caller that gave up waiting may publish
+/// the page a second time.
+fn Call.try_queries(call: Call, queries: Map<str, data.CanvasQuery>) -> Vec<str> needs { data.Engine, std.sys.Clock } {
+    let warnings: Vec<str> = []
+    let until: u64 = std.sys.Clock.now() + LONGEST_CHECK_NS
+    let (names, at): (Vec<str>, u64) = (["\"$name\"" for (name, _) in queries.entries()], 0)
+    for (name, query) in queries.entries() {
+        at += 1
+        let (failed, is_late, is_unset): (Option<str>, bool, bool) = try {
+            if data.Engine.read(.Query { query: query.clone(), minutes: 15 })? is .Query(found) && found.rows.is_empty() { warnings.push("Query \"$name\" returned no rows.") }
+            (.None, false, false)
+        } catch {
+            data.Refused { why, quoted, may_have_happened, kind } => (.Some(call.in_words(data.Refused { why, quoted })), may_have_happened, kind == .GrafanaUnset)
+            data.Gone { .. } => (.Some("Clawban's engine didn't answer."), true, false)
+        }
+        is_late = is_late || std.sys.Clock.now() >= until
+        let rest: str = if is_late && at < names.len() { " Not checked after that: ${std.text.join(names[at..].to_vec(), ", ")}." } else { "" }
+        let .Some(why) = failed else {
+            if rest.is_empty() { continue }
+            warnings.push("The queries took a minute.$rest")
+            break
+        }
+        // The same for all of them, and nothing more to learn.
+        if is_unset { return ["${data.GRAFANA_UNSET} These queries weren't checked and will fail in the page. The user can set it up in Clawban → Settings → Grafana: its URL, a token, and that the token is for that URL."] }
+        warnings.push("Query \"$name\" failed: $why$rest")
+        if is_late { break }
+    }
+    warnings
+}

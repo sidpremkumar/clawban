@@ -1,0 +1,69 @@
+/// Menus as data: the menu bar and what a right click opens are written the same way. AppKit gets a menu as lines of text and
+/// answers with the number of a line. (A tree of generic items would read better, but Blood 0.0.20 can't build one.)
+namespace shell
+
+pub struct Menu<Msg> {
+    /// One item a line: its depth, its flags with the name of its symbol after a colon, its keys and its title, with a tab between them.
+    priv text: str = ""
+    /// What each line sends.
+    priv msgs: Vec<Option<Msg>> = []
+    priv depth: u64 = 0
+}
+
+pub fn Menu.new<Msg>() -> Menu<Msg> { Menu {} }
+
+/// Starts a submenu, or in the menu bar a menu: what follows is in it, up to `end`.
+pub fn Menu.begin<Msg>(mut m: Menu<Msg>, title: str) {
+    m.add(title, "e", "", .None)
+    m.depth += 1
+}
+
+pub fn Menu.end<Msg>(mut m: Menu<Msg>) { m.depth -= 1 }
+
+/// `keys` as the menu shows them, such as "⇧⌘N".
+pub fn Menu.item<Msg>(mut m: Menu<Msg>, title: str, move msg: Msg, keys: str = "") { m.add(title, "e", keys, .Some(move msg)) }
+
+/// An item that is grey, and whose keys do nothing, unless `on`.
+pub fn Menu.item_if<Msg>(mut m: Menu<Msg>, on: bool, title: str, move msg: Msg, keys: str = "") {
+    m.add(title, if on { "e" } else { "" }, keys, .Some(move msg))
+}
+
+/// One of several to choose from, with a check at the chosen one. `symbol` is the name of a system symbol before the title.
+pub fn Menu.choice<Msg>(mut m: Menu<Msg>, title: str, move msg: Msg, chosen: bool, symbol: str = "") {
+    m.add(title, "${if chosen { "ec" } else { "e" }}${if symbol == "" { "" } else { ":${plain(symbol)}" }}", "", .Some(move msg))
+}
+
+/// Red, for what can't be undone.
+pub fn Menu.danger<Msg>(mut m: Menu<Msg>, title: str, move msg: Msg) { m.add(title, "ed", "", .Some(move msg)) }
+
+/// A line between items.
+pub fn Menu.line<Msg>(mut m: Menu<Msg>) { m.add("-", "", "", .None) }
+
+/// The lines, for AppKit and for tests.
+pub fn Menu.lines<Msg>(m: Menu<Msg>) -> str { m.text.clone() }
+
+/// A board or a section may have any name.
+priv fn plain(words: str) -> str { words.replace("\n", " ").replace("\t", " ") }
+
+priv fn Menu.add<Msg>(mut m: Menu<Msg>, title: str, flags: str, keys: str, move msg: Option<Msg>) {
+    m.text.push("${m.depth}\t$flags\t$keys\t${plain(title)}")
+    m.text.push("\n")
+    m.msgs.push(move msg)
+}
+
+/// The app's own item in the menu bar, there while the app runs. A press opens the menu.
+pub struct Tray<Msg> {
+    pub menu: Menu<Msg>
+    /// Beside the icon, which is filled then. Nothing at 0.
+    pub count: u64 = 0
+    /// What VoiceOver says for it.
+    pub label: str
+}
+
+fn Tray.is_like<Msg>(t: Tray<Msg>, other: Tray<Msg>) -> bool { t.count == other.count && t.label == other.label && t.menu.lines() == other.menu.lines() }
+
+/// What a line sends; nothing for a line that isn't there.
+pub fn sent_by<Msg: std.Clone>(m: Menu<Msg>, line: i64) -> Option<Msg> {
+    if line < 0 || line.to_u64() >= m.msgs.len() { return .None }
+    m.msgs[line.to_u64()].clone()
+}

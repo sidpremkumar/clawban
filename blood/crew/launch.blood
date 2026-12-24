@@ -1,0 +1,147 @@
+/// How an agent on a card starts: where it works, on which branch, and under which title. Nothing happens here: the engine asks the
+/// rules first, then starts what [[card_launch]] gives.
+namespace crew
+
+/// How much of a card's title goes into the name of its branch.
+const BRANCH_TITLE: u64 = 40
+
+priv fn no(why: str) -> data.Refused { data.Refused { why: why.clone() } }
+
+/// Where the card's agent would work. `of_card`: the card has a place of its own.
+struct Place { of_card: bool, works_in: outside.Works, model: Option<str>, base_branch: str, in_folder: bool, kind: data.WorktreeKind }
+
+/// The start of a new agent on the card, or why there can be none. `seen.starting` are the others: ask before this card is one of
+/// them. With `can_ask`, T3 may be asked for a title later, and a card named after its thread leaves the title empty for that.
+/// In Rex the owner's id and token file are left empty too.
+///
+/// It works in the project's own folder only when the card or its board says so, or `how`, which the rules let only the user say.
+/// `ticket` is the card's issue as Linear has it now. It is read before, and only when `how.from_ticket` asks for it.
+///
+/// Without a branch to start a worktree from it doesn't start, and says so.
+pub fn card_launch(
+    boards: data.Workspace, settings: data.Settings, seen: data.Seen, id: base.Id<base.of.Card>, how: data.Start, ticket: Option<data.Issue>, fence: base.Fence, can_ask: bool
+) -> outside.Launch fails { data.Refused } {
+    let .Some(c) = boards.cards.find_index { one => one.value.id == id } else { fail data.card_gone() }
+    let card: data.Card = boards.cards[c].value.clone()
+    if card.pending_archive { fail no("That card is being deleted.") }
+    let .Some(b) = boards.boards.find_index { one => one.value.id == card.board_id } else { fail no("That board no longer exists.") }
+    let board: data.Board = boards.boards[b].value.clone()
+    let runtime: data.Runtime = how.runtime ?? card.runs_in(board)
+    // Nobody knows here in which app that one starts.
+    if seen.starting.contains(id) { fail no("This card's agent is already starting; open it once it's up.") }
+    if card.agent is .Some(agent) {
+        if !how.replace && agent.value.is_live() { fail no("This card's agent is already running; open it in ${if agent.value.runs_in() == .Rex { "Rex" } else { "T3" }}.") }
+    }
+
+    if how.from_ticket && ticket.is_none() {
+        let .Some(issue) = data.issue_of(card) else { fail no("This card has no Linear issue to start from.") }
+        fail no("Couldn't fetch ${issue.value.identifier}: it hasn't been read from Linear. Nothing was started.")
+    }
+
+    let place: Place = place_of(card, board, settings, how, runtime)?
+    let in_worktree: bool = how.worktree ?? !place.in_folder
+    let base_branch: str = filled(how.base_branch) ?? filled(mission_branch(boards, card)) ?? place.base_branch.trim()
+    if in_worktree && base_branch.is_empty() {
+        let (whose, what, choose): (str, str, str) = match (place.of_card, place.works_in is .Rex { .. }) {
+            (false, _) => ("board", "", "Choose a \"Base branch\" in Board Settings.")
+            (true, true) => ("card", "'s repo", "Choose it again with \"Choose a Rex repo…\" on the card.")
+            (true, false) => ("card", "'s project", "Choose it again with \"Choose a project…\" on the card.")
+        }
+        fail no("This $whose$what has no base branch, so the agent can't get its own worktree. $choose Nothing was started.")
+    }
+    outside.Launch {
+        title: title_of(card, board, place.works_in is .T3 { .. }, can_ask), prompt: card_prompt(card, board, how.prompt ?? "", if how.from_ticket { ticket.clone() } else { .None }, place.works_in, in_worktree, fence)
+        works_in: place.works_in.clone(), model: place.model.clone(), base_branch: if in_worktree { base_branch } else { "" }
+        options: if place.works_in is .T3 { .. } { how.options.clone() } else { [] }
+        branch: if in_worktree { .Some(filled(how.branch) ?? branch_for(card)) } else { .None }, worktree: if in_worktree { place.kind } else { .None }
+    }
+}
+
+/// The folder of whose repository the card's agent would get a worktree. `.None` when it works in the folder itself.
+pub fn repo_folder(card: data.Card, board: data.Board, how: data.Start) -> Option<str> {
+    let (folder, in_folder): (str, Option<bool>) = if (how.runtime ?? card.runs_in(board)) == .Rex && rex_of(card, board) is .Some(at) {
+        (at.value.repo_path.clone(), at.value.project_folder)
+    } else if how.runtime != .Some(.Rex) && t3_of(card, board) is .Some(at) { (at.value.workspace_root.clone(), at.value.project_folder) } else { return .None }
+    if folder.is_empty() || !(how.worktree ?? !(in_folder ?? false)) { .None } else { .Some(folder) }
+}
+
+/// Where its agents work in each of the two apps: as the card itself says, else as its board. The user allows a repository's commands
+/// on each board: what counts is the switch of the card's board as it is now, and only for that board's own repository.
+pub fn rex_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.RexWorkspace>> {
+    let .Some(own) = card.rex.clone() else { return board.rex.clone() }
+    own.value = own.value.for_another_board()
+    if board.rex is .Some(at) && at.value.repo_path == own.value.repo_path { own.value.approve_clove_steps = at.value.approve_clove_steps }
+    .Some(own)
+}
+pub fn t3_of(card: data.Card, board: data.Board) -> Option<json.Kept<data.T3Workspace>> { if card.t3.is_some() { card.t3.clone() } else { board.t3.clone() } }
+
+priv fn filled(text: Option<str>) -> Option<str> {
+    let .Some(some) = text else { return .None }
+    if some.trim().is_empty() { .None } else { .Some(some.trim().clone()) }
+}
+
+/// The branch that all of a mission's stages start from, if it has one of its own.
+priv fn mission_branch(boards: data.Workspace, card: data.Card) -> Option<str> {
+    let (.Some(id), .Some(there)) = (card.mission_id, boards.missions.get_view(card.board_id.text())) else { return .None }
+    for mission in there.view_of() { if mission.value.id == id { return mission.value.base_branch.clone() } }
+    .None
+}
+
+priv fn place_of(card: data.Card, board: data.Board, settings: data.Settings, how: data.Start, runtime: data.Runtime) -> Place fails { data.Refused } {
+    let rex: Option<json.Kept<data.RexWorkspace>> = rex_of(card, board)
+    let t3: Option<json.Kept<data.T3Workspace>> = t3_of(card, board)
+    if runtime == .Rex && rex is .Some(at) {
+        let usual: Option<data.RexChoice> = if at.value.models is .Some(by) { if by.value.agent is .Some(own) { .Some(own.value.clone()) } else { .None } } else { .None }
+        let choice: data.RexChoice = how.rex.clone() ?? usual ?? data.RexChoice { cli: settings.rex.value.default_cli.value.card }
+        let owner: outside.PaneOwner = outside.PaneOwner {
+            agent: base.TextId<base.of.Agent> { text: "" }, token_file: "", board: board.id, board_name: board.name.clone()
+            session: at.value.session_name.clone(), seat: .Card(card.id)
+        }
+        return Place {
+            of_card: card.rex.is_some()
+            works_in: .Rex {
+                folder: at.value.repo_path.clone(), cli: choice.cli
+                args: rex_args(settings, choice.cli), owner
+            }
+            model: filled(choice.model), base_branch: at.value.base_branch.clone(), in_folder: at.value.project_folder ?? false
+            kind: if at.value.use_clove { .Clove } else { .Git }
+        }
+    }
+    // An agent that ran in Rex goes on in T3 when that is all there is now, but not when Rex was asked for.
+    if how.runtime == .Some(.Rex) { fail no("Neither this card nor its board has a repo for Rex. Link one in Board Settings first. Nothing was started.") }
+    let .Some(at) = t3 else {
+        fail no(if rex.is_some() { "Neither this card nor its board has a T3 Code project. Link one in Board Settings first. Nothing was started." } else { "Link the board to a project or repo in Board Settings first." })
+    }
+    let model: Option<data.T3Model> = if how.model.is_some() { how.model.clone() } else { settings.card_model(board) }
+    let (provider, name): (Option<str>, Option<str>) = match model { .Some(m) => (.Some(m.provider.clone()), .Some(m.model.clone())), .None => (.None, .None) }
+    Place {
+        of_card: card.t3.is_some(), works_in: .T3 { project: at.value.project_id.clone(), provider }, model: name
+        base_branch: at.value.base_branch.clone(), in_folder: at.value.project_folder ?? false, kind: .Git
+    }
+}
+
+priv fn rex_args(settings: data.Settings, cli: data.RexCli) -> Vec<str> {
+    let all: view data.SettingsRexArguments = settings.rex.value.arguments.value
+    match cli { .Claude => all.claude.clone(), .Codex => all.codex.clone(), .Agy => all.agy.clone() }
+}
+
+priv fn title_of(card: data.Card, board: data.Board, in_t3: bool, can_ask: bool) -> str {
+    if !in_t3 { return card.title.clone() }
+    let follows: bool = card.title_follows_thread ?? false
+    if follows && can_ask { return "" }
+    if data.issue_of(card) is .Some(issue) { if !follows { return data.with_mark("${issue.value.identifier} ${card.title}", board.name) } }
+    data.with_mark(card.title, board.name)
+}
+
+/// The card's own branch. Linear links a branch to its issue when the name has the issue's id in it.
+fn branch_for(card: data.Card) -> str {
+    let slug: str = ""
+    let title: str = std.text.lower(card.title)
+    for i in 0..title.len() {
+        let b: u8 = title.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { slug.push(title[i..i + 1]) } else if !slug.is_empty() && !slug.ends_with("-") { slug.push("-") }
+    }
+    if slug.ends_with("-") { slug = slug[..slug.len() - 1].clone() }
+    if slug.len() > BRANCH_TITLE { slug = slug[..BRANCH_TITLE].clone() }
+    if data.issue_of(card) is .Some(issue) { "clawban/${std.text.lower(issue.value.identifier)}-$slug" } else { "clawban/$slug-${std.text.lower(card.id.text())[..4]}" }
+}

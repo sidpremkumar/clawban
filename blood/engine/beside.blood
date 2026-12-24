@@ -1,0 +1,167 @@
+/// The engine from another program: what `data.Engine` is there, over `engine.sock`. Each call has a connection of its own, and each comes
+/// back, also when the engine hangs or ends in the middle of an answer.
+namespace engine
+
+/// How long a call may take, and how long an engine that isn't there is waited for: the next one is up in a moment.
+/// Without `asks_again` there is one try, for a caller that starts the engine itself and asks anew with the same `change`.
+@derive(Copy) pub struct Patience { pub call_ms: u64 = 30_000, pub long_ms: u64 = 330_000, pub back_ms: u64 = 10_000, pub asks_again: bool = true }
+/// Between two looks whether it is there again.
+const AGAIN_NS: u64 = 100 * MS
+
+/// How a try ended without an answer.
+@derive(Copy, Eq) priv enum Lost {
+    /// The engine didn't get all of the call, or it isn't there.
+    Unheard
+    /// It is one of another build, or speaks another version. It wasn't asked.
+    Other
+    /// The connection broke after the call.
+    Cut
+    /// The time was up after the call.
+    Late
+}
+
+priv bundle Wire = { std.sys.Net, std.sys.Poll, std.sys.Clock, Codes }
+
+/// `path` is the socket's and `build` the caller's own: only an engine of the same one is asked.
+///
+/// A command whose connection broke is asked once more, with the same `change`, which the engine knows even after a restart. After a
+/// time limit nothing is asked again.
+pub layer Beside(path: str, build: str, patience: Patience): data.Engine needs { Wire } {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        // Something is read outside for some of the others.
+        let ms: u64 = if ask.command.takes_long() || !lookups(data.Workspace {}, ask.command, "2026-03-14").is_empty() { patience.long_ms } else { patience.call_ms }
+        match reply_to(path, build, .Act(ask.clone()), ms, patience)? { .Did(answer) => answer.clone(), .Refused(why) => fail why.clone(), _ => fail data.Gone { may_have_acted: true } }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        match reply_to(path, build, .Read(what.clone()), if is_far(what) { patience.long_ms } else { patience.call_ms }, patience)? { .Page(page) => page.clone(), .Refused(why) => fail why.clone(), _ => fail data.Gone { may_have_acted: false } }
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        match reply_to(path, build, .News { engine: engine.clone(), after, wait_ms }, wait_ms + patience.call_ms, patience)? { .News(news) => news.clone(), _ => fail data.Gone { may_have_acted: false } }
+    }
+}
+
+/// Tells the engine that somebody was refused a tool. Nothing waits on it, so it isn't tried again.
+pub fn tell_denied(path: str, build: str, what: data.Denial) needs { Wire } {
+    let end: u64 = std.sys.Clock.now() + 5 * SECOND_NS
+    let _ = (try once(path, build, false, line_of(.Denied(what.clone())), end, end)).is_ok()
+}
+
+/// The build of the engine that is there, whichever it is, and "" when it speaks another version. `.None` when nobody answers within
+/// `ms`.
+pub fn build_there(path: str, build: str, ms: u64) -> Option<str> needs { Wire } {
+    let end: u64 = std.sys.Clock.now() + ms * MS
+    match (try once(path, build, true, line_of(.Hello { build: build.clone() }), end, end)) { .Ok(.Hello { build: theirs, .. }) => .Some(theirs.clone()), .Err(.Other) => .Some(""), _ => .None }
+}
+
+/// Whether the engine of this build that is there says of itself that it is quiet. `.None` when none answers within `ms`.
+pub fn is_quiet_there(path: str, build: str, ms: u64) -> Option<bool> needs { Wire } {
+    let end: u64 = std.sys.Clock.now() + ms * MS
+    if (try once(path, build, false, line_of(.Hello { build: build.clone() }), end, end)) is .Ok(.Hello { is_quiet, .. }) { .Some(is_quiet) } else { .None }
+}
+
+/// For the app: what isn't in `data.Engine`, once. `Quit` goes to an engine of any build, which then hangs up on whoever waits for news. But
+/// it takes that only from the app it lies beside: one that an update left behind says `Refused`, and ends by itself soon after its app.
+pub fn tell_engine(path: str, build: str, call: data.Call, ms: u64) needs { Wire } fails { data.Refused, data.Gone } {
+    let end: u64 = std.sys.Clock.now() + ms * MS
+    match (try once(path, build, call == .Quit, line_of(call.clone()), end, end)) {
+        .Ok(.Refused(why)) => fail why.clone()
+        .Ok(_) => {}
+        .Err(.Other) => fail updated()
+        .Err(why) => fail data.Gone { may_have_acted: why != .Unheard }
+    }
+}
+
+priv fn line_of(move call: data.Call) -> str { "${std.json.encode<Asks>(Asks { v: data.WIRE, call })}\n" }
+
+priv fn reply_to(path: str, build: str, call: data.Call, ms: u64, patience: Patience) -> data.Reply needs { Wire } fails { data.Gone } {
+    let line: str = line_of(call.clone())
+    if line.len() > MOST_BYTES { return .Refused(data.Refused { why: "That is too much at once." }) }
+    let acts: bool = call is .Act(_)
+    // Whoever waits for news wants to hear at once that the engine is gone.
+    let again: bool = match call { .Act(ask) => !ask.command.takes_long(), .Read(_) => true, _ => false }
+    let end: u64 = std.sys.Clock.now() + ms * MS
+    let (back, was_cut): (u64, bool) = (std.num.min<u64>(end, std.sys.Clock.now() + patience.back_ms * MS), false)
+    loop {
+        match (try once(path, build, false, line, back, end)) {
+            .Ok(reply) => return reply.clone()
+            .Err(.Other) if !patience.asks_again => return .Refused(updated())
+            .Err(.Late) => fail data.Gone { may_have_acted: acts }
+            .Err(.Cut) => {
+                if was_cut || !again || !patience.asks_again { fail data.Gone { may_have_acted: acts } }
+                was_cut = true
+                back = std.num.min<u64>(end, std.sys.Clock.now() + patience.back_ms * MS)
+            }
+            .Err(.Unheard | .Other) => if !patience.asks_again || std.sys.Clock.now() >= back { fail data.Gone { may_have_acted: was_cut && acts } }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: AGAIN_NS.to_i64() })
+    }
+}
+
+/// One connection. The engine has to have said hello by `back`, and has to answer by `end`. With `is_any` one of another build will do.
+priv fn once(path: str, build: str, is_any: bool, line: str, back: u64, end: u64) -> data.Reply needs { Wire } fails { Lost } {
+    let raw: i32 = Codes.connect(std.bytes.of_str(path))
+    if raw < 0 { fail Lost.Unheard }
+    let fd: std.os.Fd = std.os.from_raw(raw)
+    defer std.sys.Net.close_quiet(move fd)
+    // Another user's program gets no token here.
+    if token_of(fd.borrow()).is_none() { fail Lost.Unheard }
+    let poll: std.sys.Poller = std.sys.Poll.open() catch { _ => fail Lost.Unheard }
+    defer { let _ = (try std.sys.Poll.close(mut poll)).is_ok() }
+    let is_ready: bool = try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !is_ready { fail Lost.Unheard }
+    // The engine speaks first, and hangs up on whoever doesn't wait for it.
+    let first: data.Reply = heard_back(fd, mut poll, back) catch { why => fail if why == .Other { why } else { Lost.Unheard } }
+    let .Hello { build: theirs, .. } = first else { fail Lost.Unheard }
+    if !is_any && theirs != build { fail Lost.Other }
+    said(fd, mut poll, line_of(.Hello { build: build.clone() }), back)?
+    let _ = heard_back(fd, mut poll, back) catch { _ => fail Lost.Unheard }
+    said(fd, mut poll, line, end)?
+    heard_back(fd, mut poll, end)?
+}
+
+/// Waits until the engine may be read from or written to again. False when the time is up.
+priv fn waited(mut poll: std.sys.Poller, end: u64) -> bool needs { Wire } {
+    let (now, ready): (u64, Vec<std.sys.PollEvent>) = (std.sys.Clock.now(), [])
+    if now >= end { return false }
+    let _ = (try std.sys.Poll.wait(mut poll, mut ready, .Some(end - now))).is_ok()
+    true
+}
+
+/// Half a line does nothing at the other end, so one that didn't get out whole wasn't heard.
+priv fn said(fd: std.os.Fd, mut poll: std.sys.Poller, line: str, end: u64) needs { Wire } fails { Lost } {
+    let (out, sent): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), 0)
+    out.push_str(line)
+    while sent < out.len() {
+        let went: Option<u64> = try { .Some(std.sys.Net.send_from(fd, out, sent)?) } catch { e => if is_early(e) { .None } else { fail Lost.Unheard } }
+        if went is .Some(count) { sent += count } else {
+            wants(fd, mut poll, std.sys.Interest.of(.Writable))?
+            if !waited(mut poll, end) { fail Lost.Unheard }
+        }
+    }
+    wants(fd, mut poll, std.sys.Interest.of(.Readable))?
+}
+
+priv fn wants(fd: std.os.Fd, mut poll: std.sys.Poller, what: std.sys.Interest) needs { Wire } fails { Lost } {
+    if !(try std.sys.Poll.modify(mut poll, fd.borrow().raw_fd(), std.sys.Token { raw: 1 }, what)).is_ok() { fail Lost.Cut }
+}
+
+/// The engine's next line. It sends none before it was asked for one.
+priv fn heard_back(fd: std.os.Fd, mut poll: std.sys.Poller, end: u64) -> data.Reply needs { Wire } fails { Lost } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    loop {
+        let came: Option<u64> = try { .Some(std.sys.Net.recv_upto(fd, mut input, 65_536)?) } catch { e => if is_early(e) { .None } else { fail Lost.Cut } }
+        if came == .Some(0) || input.len() > MOST_BYTES { fail Lost.Cut }
+        if came.is_some() && input.view_of()[input.len() - 1] == '\n' { break }
+        if came.is_none() && !waited(mut poll, end) { fail Lost.Late }
+        if std.sys.Clock.now() >= end { fail Lost.Late }
+    }
+    let text: str = std.text.from_utf8_lossy(input)
+    let v: u64 = version(text) catch { std.json.Bad { .. } => fail Lost.Cut }
+    if v != data.WIRE.to_u64() { fail Lost.Other }
+    let says: Says = std.json.decode<Says>(text) catch { _ => fail Lost.Cut }
+    says.reply
+}

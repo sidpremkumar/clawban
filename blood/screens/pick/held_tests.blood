@@ -1,0 +1,64 @@
+/// A list whose picked line has the keyboard itself, and is scrolled out of sight.
+namespace screens.pick
+
+struct Held { rows: Rows, at: ui.Id, t: kit.Theme }
+struct HeldRig { a: Held, w: ui.Scene<FindIn> }
+
+fn draw_held(a: Held, mut v: ui.View<FindIn>) {
+    v.col("window", ui.Box.fill()) { mut v => results(mut v, "Boards", a.rows, .Here, a.t, { move what => what }) { mut v, i => draw_board(mut v, a, i) } }
+}
+fn draw_board(mut v: ui.View<FindIn>, a: Held, i: u64) {
+    kit.held(mut v, "b$i", a.rows.list, i, ui.Insets.zero()) { mut v =>
+        v.button_box("press", "Board $i", .Fill, kit.pt(30.0), v.style(ui.Style {}), .Line { key: "b$i", takes: false })
+        keys(mut v, { move what => what }, true)
+    }
+}
+fn hear_held(mut a: Held, move m: FindIn, move cmds: ui.Cmds<FindIn>) -> ui.Cmds<FindIn> {
+    let steps = m is .Step { .. }
+    let _ = a.rows.on(m, mut cmds, { move what => what })
+    if steps { cmds.focus(a.line_id()) }
+    move cmds
+}
+fn Held.line_id(a: Held) -> ui.Id { a.at.child("found").child("list").child("rows").child("strip").child(a.rows.on).child("press") }
+fn HeldRig.input(mut r: HeldRig, ev: ui.Input) { r.w.input_with(mut r.a, ev, draw_held, hear_held); r.settle() }
+fn HeldRig.settle(mut r: HeldRig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_held(a, mut v) }, { mut a, w => a.rows.measured(w, a.at) }) }
+/// The sixth of a hundred is picked and has the keyboard, and is scrolled away. With the first that is in sight then.
+fn far() -> (HeldRig, u64) {
+    let a = Held { rows: Rows.new(true), at: ui.key("window"), t: kit.Theme.new(.Dark) }
+    a.rows.lay([.Some("b$i") for i in 0..100], 30.0)
+    let _ = a.rows.pick("b5")
+    let r = HeldRig { a, w: ui.Scene.open<FindIn>(8192, 400.0, 300.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r.input(.Focus { id: r.a.line_id() })
+    r.input(.Wheel { x: 50.0, y: 150.0, dy: 1500.0 })
+    let first = r.a.rows.list.shown().first
+    (move r, first)
+}
+fn HeldRig.said(r: HeldRig) -> str { r.w.a11y.speak(r.w.focused()) }
+
+test "neither the pointer nor a click finds the picked line where it is out of sight" {
+    let (r, first) = far()
+    let list = hands.rect(r.w, r.a.at.child("found").child("list"))
+    let said: Vec<str> = []
+    for at in 0..12 {
+        let y = list.y + 0.25 + at.to_f32() / 4.0
+        r.input(.Move { x: 50.0, y })
+        said.push(r.w.a11y.speak(r.w.hovered()))
+    }
+    std.test.assert_eq("under the pointer", said.any({ one => one.starts_with("Board 5,") }), false)
+    for ev in [ui.Input.Move { x: 50.0, y: list.y + 0.5 }, ui.Input.Down { x: 50.0, y: list.y + 0.5 }, ui.Input.Up { x: 50.0, y: list.y + 0.5 }] { r.input(ev) }
+    // A click there picks the line that shows there.
+    assert r.a.rows.on != "b5" && (r.a.rows.line(r.a.rows.on) ?? 0) >= first
+}
+
+test "a picked line that was scrolled out of sight still hears the keys and is still said, and comes back with them" {
+    for (key, on) in [(ui.KeyIn.Down, 6u64), (.Up, 4), (.Home, 0), (.End, 99)] {
+        let (r, first) = far()
+        assert first > 5 && r.said().starts_with("Board 5,")
+        r.input(.Key { key })
+        let shown = r.a.rows.list.shown()
+        assert r.a.rows.on == "b$on" && on >= shown.first && on < shown.end
+        assert r.w.focused() == r.a.line_id() && r.said().starts_with("Board $on,") && hands.rect(r.w, r.a.line_id()).h == 30.0
+    }
+}

@@ -1,0 +1,835 @@
+/// The board's state, and the one place that changes it. It never draws, reads a clock or calls the system: what it wants
+/// done waits in `asks`, and what the user did in `outs`.
+namespace board
+
+/// Something pressed on a card besides the card itself, or picked in its menu.
+@derive(Copy, Eq, Show)
+pub enum Press {
+    Start, Answer, Chat, OpenApp, Pulls
+    /// The page of its issue, or the card it is part of.
+    Issue, Parent
+    CopyIssue, LinkIssue
+    /// Makes an issue in Linear for it.
+    CreateTicket
+    /// Its only pull request, on GitHub whatever the settings say; or that one's address.
+    PullOnGitHub, CopyPull
+    /// The labels of its pull requests, or another thread for it.
+    Labels, Thread
+    /// Turns it on, or off again.
+    HandsOff
+    /// The same for whether it moves along with its agent.
+    AutoMove
+    /// Files its agent away, or brings it back.
+    Settle
+    /// It isn't the user's turn after all, or it is again.
+    Dismiss
+}
+
+/// Where a session comes from that gets a card in a column: a new one, or one of T3's or Rex's.
+@derive(Copy, Eq, Show)
+pub enum Session { New, T3, Rex }
+
+/// What the menus offer besides what is on the board: the other boards by id and name, and where agents run on this one, first the
+/// one it starts them in.
+pub struct Around { pub boards: Vec<(str, str)> = [], pub apps: Vec<str> = [] }
+
+/// What someone did, for whoever keeps the cards. The board shows moves, names, priorities, colours and collapsing at once;
+/// the rest waits for new cards through `show`.
+@derive(Eq, Show)
+pub enum Out {
+    Opened { card: str }
+    Pressed { card: str, what: Press }
+    Moved { card: str, column: str, at: u64 }
+    Renamed { card: str, title: str }
+    Prioritised { card: str, to: Priority }
+    ToBoard { card: str, board: str }
+    Deleted { card: str }
+    /// A new card's title, typed at the end of a column.
+    Added { column: str, title: str }
+    ColumnMoved { column: str, at: u64 }
+    ColumnRenamed { column: str, name: str }
+    /// Without a colour it has its usual one again.
+    Coloured { column: str, to: Option<kit.Srgb> }
+    /// The user wants to choose a colour of their own, under `Board.colour_id`.
+    Colours { column: str }
+    Collapsed { column: str, is: bool }
+    /// Issues from Linear are to come into this column.
+    Imports { column: str }
+    Sessions { column: str, what: Session }
+    /// A click with Command, while `Board.names`: the card is to be named in what the user writes.
+    Named { card: str }
+    /// A click beside the columns, while something is open that it closes: see `Board.closes`.
+    Beside
+}
+
+/// What only the main loop can do: open a menu at a point of the window, or have VoiceOver say something.
+pub enum Ask { CardMenu { at: Slot, x: f32, y: f32 }, MoveMenu { at: Slot, x: f32, y: f32 }, ColumnMenu { col: u64, x: f32, y: f32 }, Say { text: str } }
+
+/// What is under the pointer or has the keyboard: a card, or a column's header.
+@derive(Copy, Eq, Show)
+pub enum Part { Card { at: Slot }, Header { col: u64 } }
+
+/// Everything the board hears, from its own views, menus and timers. Points are the window's.
+pub enum In {
+    Down { on: Part, x: f32, y: f32, clicks: u32, cmd: bool = false }
+    Context { on: Part, at: kit.MenuPress }
+    Move { x: f32, y: f32, t_ns: u64 }
+    Up
+    /// The system took the pointer away, or the focus went elsewhere.
+    Lost
+    Blur
+    Key { on: Part, key: ui.KeyIn }
+    Wheel { col: u64, dx: f32, dy: f32, t_ns: u64, precise: bool }
+    /// By the column's id, as a list's timers may go off once the columns have changed places.
+    Cards { column: str, what: kit.ScrollIn }
+    Across { what: kit.ScrollIn }
+    Landed { attempt: u64 }
+    Pressed { at: Slot, what: Press }
+    /// From a menu, about the card or column with this id: new cards may have come while the menu was open.
+    Picked { id: str, what: Pick }
+    Rename { on: Part }
+    /// Opens the menu of the columns it can go to.
+    Moves { at: Slot }
+    Colours { col: u64 }
+    Collapse { col: u64, is: bool }
+    Add { col: u64 }
+    Import { col: u64 }
+    /// The field that is open.
+    Field { what: kit.FieldIn }
+}
+
+/// What a card's menu has, or a column's.
+@derive(Eq)
+pub enum Pick {
+    Rename
+    /// To the end of another column.
+    MoveTo { column: str }
+    ToBoard { board: str }
+    Top
+    Bottom
+    Rank { to: Priority }
+    Press { what: Press }
+    Delete
+    Add
+    Import
+    Session { what: Session }
+    Left
+    Right
+    Paint { to: kit.Srgb }
+    Unpaint
+    /// Opens the picker, for any colour.
+    Colours
+    Collapse { is: bool }
+}
+
+/// What the open field is for.
+@derive(Copy, Eq, Show)
+pub enum Editing { Name { of: Part }, NewCard { col: u64 } }
+
+@derive(Copy, Eq, Show)
+pub struct Pt { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+/// A column's list of cards. The last row is the foot, where one is added.
+struct Lane { list: kit.Scroll, area: ui.Rect = ui.Rect.zero(), seen: Seen = Seen {} }
+
+pub struct Board {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    pub cols: Vec<Column>
+    pub drag: Drag = .Idle
+    /// The card that was opened last.
+    pub selected: str = ""
+    /// Washes columns and cards in the column's colour.
+    pub tint: bool = false
+    /// Colors a card all over while its agent works.
+    pub loud: bool = false
+    /// A click beside the columns closes something of the window's.
+    pub closes: bool = false
+    pub around: Around = Around {}
+    /// There is a message that a card can be named in.
+    pub names: bool = false
+    /// Where the pointer went down beside the columns.
+    beside: Option<Pt> = .None
+    pub asks: Vec<Ask> = []
+    pub outs: Vec<Out> = []
+    /// The columns, and after the last a row of no use but to hold the gap.
+    across: kit.Scroll
+    /// Where it is to be scrolled to once it is laid out, and where that has brought it so far.
+    goes: Option<f32> = .None
+    went: Option<f32> = .None
+    /// What has the keyboard, as of the last layout.
+    focus: ui.Id = ui.Id.none()
+    lanes: Vec<Lane>
+    seen: Seen = Seen {}
+    /// The board's place in the window.
+    area: ui.Rect = ui.Rect.zero()
+    /// The size of what is in hand, and the room it leaves in its list.
+    held: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    hole: f32 = 0.0
+    pointer: Pt = Pt {}
+    /// Where the pointer went down, and where on the thing that was.
+    pressed: Pt = Pt {}
+    grab: Pt = Pt {}
+    /// Where it was let go, which its landing starts from.
+    release: Pt = Pt {}
+    /// Where the gap was laid out last.
+    gap: Pt = Pt {}
+    editing: Option<Editing> = .None
+    /// What is typed in the field.
+    name: kit.NameEdit
+    attempts: u64 = 0
+    /// Cards the claw has, and the time as of the last layout.
+    flights: Vec<Flight> = []
+    clock: u64 = 0
+    /// Cards that were moved are where they belong at once.
+    pub less_motion: bool = false
+    /// How much larger the user has everything: a column that wasn't laid out yet is guessed by it.
+    pub scale: f32 = 1.0
+    swing: Swing = Swing {}
+    /// Since when the pointer rests, while the claw still leans.
+    rests: Option<u64> = .None
+    /// While something scrolls under the pointer: when it last did, and when it goes on.
+    crept_ns: u64 = 0
+    due: Option<u64> = .None
+}
+
+/// How far a pressed pointer travels before anything is lifted.
+priv const SLOP: f32 = 4.0
+/// Longer than the springs in view.blood take to come to rest.
+priv const LANDING_MS: i64 = 420
+/// Beyond the board by this much, nothing is under the pointer and a drop puts things back.
+priv const OUTSIDE: f32 = 24.0
+/// How far to the side of a column a card may be and still land in it.
+priv const REACH: f32 = 120.0
+
+/// How high a card's row will be, before it is laid out: a line of its title holds about 36 letters.
+priv fn guess(card: Card) -> f32 {
+    let lines = std.num.min(card.title.len() / 36 + 1, 3)
+    46.0 + 15.0 * lines.to_f32() + (if card.agent is .None { can_start: false } { 0.0 } else { 40.0 })
+}
+
+priv fn lane(col: Column) -> Lane {
+    let sizes = [guess(c) for c in col.cards]
+    sizes.push(40.0)
+    Lane { list: kit.Scroll.new(sizes) }
+}
+
+priv fn width(c: Column, scale: f32) -> f32 { (if c.collapsed { STRIP } else { COLUMN * scale }) + COLUMN_GAP }
+
+/// The rows of the board: its columns, the first with the room before it, and the last row.
+priv fn rows_across(move widths: Vec<f32>) -> Vec<f32> {
+    if widths.len() > 0 { widths[0] += SIDE }
+    widths.push(SIDE - COLUMN_GAP)
+    widths
+}
+
+pub fn Board.new(at: ui.Id, move cols: Vec<Column>) -> Board {
+    let lanes: Vec<Lane> = [lane(c) for c in cols]
+    let across = kit.Scroll.new(rows_across([width(c, 1.0) for c in cols]), .Across)
+    Board { at, cols: move cols, across: move across, lanes: move lanes, name: kit.NameEdit.new() }
+}
+
+/// How far it is scrolled to the side.
+pub fn Board.aside(b: Board) -> f32 { b.goes ?? b.across.offset() }
+
+// New cards. Whatever is in hand, open or on screen is found again by its id.
+
+/// Takes new cards, as when an agent moved one. Lists stay where they were, and heights that are known stay too: only new
+/// cards are guessed. What is in hand stays there, over the column it was over. If that column is gone it is over nothing, or
+/// with the keyboard over its place; if somebody else moved the thing itself, it is let go of and nothing is saved.
+pub fn Board.show(mut b: Board, move cols: Vec<Column>) {
+    let held = b.drag.held()
+    let id = if held is .Some(h) { b.id_of(h) } else { "" }
+    let open = b.drag.gap()
+    let over = if open is .Some(at) { b.cols[at.col].id.clone() } else { "" }
+    if b.drag.floats() is .Some(h) { b.level(h) }
+    let leaving = b.leaving(cols, if held is .Some(h) && !h.column { id } else { "" })
+    let old = std.mem.replace(mut b.cols, move cols)
+    let lanes = std.mem.replace(mut b.lanes, [])
+    b.show_across(old)
+    for c in b.cols {
+        let .Some(was) = column_at(old, c.id) else { b.lanes.push(lane(c)); continue }
+        let one = std.mem.replace(mut lanes[was], Lane { list: kit.Scroll.new([]) })
+        // The field for new cards stays in sight for whoever is at it.
+        let ends = b.editing == .Some(.NewCard { col: was }) && one.list.at_end()
+        one.show(old[was], c)
+        if ends { one.list.to_end() }
+        b.lanes.push(move one)
+    }
+    b.editing = if b.editing is .Some(e) { b.moved_field(e, old) } else { .None }
+    b.keep(.None)
+    b.send_off(move leaving)
+    let .Some(h) = held else { return }
+    let now: Option<Slot> = if h.column { if column_at(b.cols, id) is .Some(col) { .Some(Slot { col, ix: 0 }) } else { .None } } else { find_card(b.cols, id) }
+    if now is .Some(now) && (h.column || b.cols[now.col].id == old[h.from.col].id) {
+        let to: Option<Slot> = if open is .Some(at) { b.still_over(over, if at == h.from { now } else { at }, h.column, now) } else { .None }
+        b.drag.follow(now, to)
+        if b.drag.floats() is .Some(h) { b.make_room(h) }
+    } else {
+        b.drag = .Idle
+        b.rest()
+    }
+}
+
+/// The columns' widths. Nothing to do when they are the same ones.
+priv fn Board.show_across(mut b: Board, old: [Column]) {
+    let same = old.len() == b.cols.len()
+    for i in 0..b.cols.len() { if same && (b.cols[i].id != old[i].id || b.cols[i].collapsed != old[i].collapsed) { same = false } }
+    if same { return }
+    let had = sizes_of(b.across)
+    if old.len() > 0 { had[0] -= SIDE }
+    let widths: Vec<f32> = []
+    for c in b.cols { widths.push(if column_at(old, c.id) is .Some(i) && old[i].collapsed == c.collapsed { had[i] } else { width(c, b.scale) }) }
+    b.across.refill(rows_across(move widths), b.across.first())
+}
+
+/// Has the cards of `new` instead of those of `old`. The card at the top stays there, wherever it is in the column now.
+priv fn Lane.show(mut l: Lane, old: Column, new: Column) {
+    l.seen = Seen {}
+    let (was, now) = (old.cards.len(), new.cards.len())
+    let least = std.num.min(was, now)
+    // Mostly one card comes or goes, so what is before it and after it is as it was.
+    let first: u64 = 0
+    while first < least && old.cards[first].id == new.cards[first].id { first += 1 }
+    if first == was && first == now { return }
+    let last: u64 = 0
+    while last < least - first && old.cards[was - 1 - last].id == new.cards[now - 1 - last].id { last += 1 }
+    let had = sizes_of(l.list)
+    let between = std.Map<str, u64>.new()
+    for i in first..was - last { let _ = between.insert(old.cards[i].id.clone(), i) }
+    let sizes: Vec<f32> = [had[i] for i in 0..first]
+    for i in first..now - last { sizes.push(if between.contains(new.cards[i].id) { had[between.get(new.cards[i].id) ?? i] } else { guess(new.cards[i]) }) }
+    // The foot, too.
+    for i in was - last..was + 1 { sizes.push(had[i]) }
+    let top = l.list.first()
+    l.list.refill(sizes, if top < was { card_in(new, old.cards[top].id) ?? top } else { now })
+}
+
+priv fn column_at(cols: [Column], id: str) -> Option<u64> { cols.find_index({ c => c.id == id }) }
+
+priv fn card_in(col: Column, id: str) -> Option<u64> { col.cards.view_of().find_index({ c => c.id == id }) }
+
+priv fn Board.id_of(b: Board, h: Held) -> str {
+    if h.column { b.cols[h.from.col].id.clone() } else { b.cols[h.from.col].cards[h.from.ix].id.clone() }
+}
+
+/// What the field is for, once the columns aren't `old` any more.
+priv fn Board.moved_field(b: Board, e: Editing, old: [Column]) -> Option<Editing> {
+    match e {
+        .Name { of: .Card { at } } => .Some(.Name { of: .Card { at: find_card(b.cols, old[at.col].cards[at.ix].id)? } })
+        .Name { of: .Header { col } } => .Some(.Name { of: .Header { col: column_at(b.cols, old[col].id)? } })
+        .NewCard { col } => .Some(.NewCard { col: column_at(b.cols, old[col].id)? })
+    }
+}
+
+/// The slot that `at` in the column `over` is now, for what is in hand at `now`: as near as there still is one.
+priv fn Board.still_over(b: Board, over: str, at: Slot, column: bool, now: Slot) -> Option<Slot> {
+    if column { return .Some(Slot { col: std.num.min(at.col, b.cols.len() - 1), ix: 0 }) }
+    let col = column_at(b.cols, over)?
+    .Some(Slot { col, ix: std.num.min(at.ix, b.others(col, now)) })
+}
+
+/// How many cards a column has besides the one at `held`.
+fn Board.others(b: Board, col: u64, held: Slot) -> u64 { b.cols[col].cards.len() - (if held.col == col { 1 } else { 0 }) }
+
+// What floats keeps its place in its list, without a size, as Blood takes the pointer and the keyboard from a view that goes
+// elsewhere. The gap is over another row.
+
+/// The card of a column that floats, and the column that does.
+fn Board.card_out(b: Board, col: u64) -> Option<u64> {
+    let h = b.drag.floats()?
+    if !h.column && h.from.col == col { .Some(h.from.ix) } else { .None }
+}
+
+fn Board.column_out(b: Board) -> Option<u64> {
+    let h = b.drag.floats()?
+    if h.column { .Some(h.from.col) } else { .None }
+}
+
+/// The row a slot's gap is over, in a list where `out` floats.
+fn gap_row(out: Option<u64>, slot: u64) -> u64 { if out is .Some(o) && slot >= o { slot + 1 } else { slot } }
+
+priv fn sizes_of(s: kit.Scroll) -> Vec<f32> { [s.size(i) for i in 0..s.len()] }
+
+/// Takes a row out of a list, and puts one without a size in. The first row has `lead` besides, whichever that is.
+priv fn without(mut s: kit.Scroll, ix: u64, lead: f32) {
+    let (sizes, top) = (sizes_of(s), s.first())
+    sizes[0] -= lead
+    let _ = sizes.try_remove(ix)
+    if sizes.len() > 0 { sizes[0] += lead }
+    s.refill(sizes, if ix < top { top - 1 } else { top })
+}
+
+priv fn with(mut s: kit.Scroll, ix: u64, lead: f32) {
+    let (sizes, top) = (sizes_of(s), s.first())
+    if sizes.len() > 0 { sizes[0] -= lead }
+    put(mut sizes, ix, 0.0)
+    sizes[0] += lead
+    s.refill(sizes, if ix <= top { top + 1 } else { top })
+}
+
+/// Which row is drawn even out of sight: the place of what floats.
+priv fn Board.keep(mut b: Board, held: Option<Held>) {
+    b.across.kept = if held is .Some(h) { .Some(h.from.col) } else { .None }
+    for i in 0..b.lanes.len() { b.lanes[i].list.kept = if held is .Some(h) && !h.column && h.from.col == i { .Some(h.from.ix) } else { .None } }
+}
+
+/// Takes the size of what was lifted from its row and gives it to the gap. What is on screen stays.
+priv fn Board.make_room(mut b: Board, h: Held) {
+    if h.column { open_gap(mut b.across, h.from.col, b.hole, SIDE) } else { open_gap(mut b.lanes[h.from.col].list, h.from.ix, b.hole, 0.0) }
+    b.keep(.Some(h))
+}
+
+priv fn open_gap(mut s: kit.Scroll, ix: u64, hole: f32, lead: f32) {
+    s.resize(ix + 1, s.size(ix + 1) + hole)
+    s.resize(ix, if ix == 0 { lead } else { 0.0 })
+}
+
+/// The other way round: gives it its size back where the data has it, and takes every gap away.
+priv fn Board.level(mut b: Board, h: Held) {
+    if h.column { level_list(mut b.across, mut b.seen, .Some(h.from.col), b.hole) } else {
+        for i in 0..b.lanes.len() { level_list(mut b.lanes[i].list, mut b.lanes[i].seen, if i == h.from.col { .Some(h.from.ix) } else { .None }, b.hole) }
+    }
+    b.seen = Seen {}
+    b.keep(.None)
+}
+
+priv fn level_list(mut s: kit.Scroll, mut seen: Seen, held: Option<u64>, hole: f32) {
+    let was = std.mem.replace(mut seen, Seen {})
+    if held is .None && was.gaps.len() == 0 { return }
+    if held is .Some(ix) { s.resize(ix, s.size(ix) + hole) }
+    for (row, gap) in was.gaps { if row < s.len() { s.resize(row, std.num.max(s.size(row) - gap, 0.0)) } }
+}
+
+// The drag.
+
+/// The top left corner of what the pointer carries.
+fn Board.hand(b: Board) -> Pt { Pt { x: b.pointer.x - b.grab.x, y: b.pointer.y - b.grab.y } }
+
+fn Board.is_outside(b: Board) -> bool {
+    let (a, p) = (b.area, b.pointer)
+    p.x < a.x - OUTSIDE || p.x > a.x + a.w + OUTSIDE || p.y < a.y - OUTSIDE || p.y > a.y + a.h + OUTSIDE
+}
+
+/// The slot under what the pointer carries, by what was laid out last: after every other one whose middle it is past.
+fn Board.aim(b: Board) -> Option<Slot> {
+    let .Dragging { held, target } = b.drag else { return .None }
+    if b.is_outside() { return .None }
+    // Nothing was laid out since it was lifted.
+    if !b.seen.known { return target }
+    let at = b.hand()
+    if held.column { return .Some(Slot { col: b.seen.after(at.x, b.cols.len() - 1), ix: 0 }) }
+    let col = b.column_near(at.x + b.held.w / 2.0)?
+    // A column out of the way takes it at its top.
+    .Some(Slot { col, ix: if b.cols[col].collapsed { 0 } else { b.lanes[col].seen.after(at.y, b.others(col, held.from)) } })
+}
+
+priv fn Board.column_near(b: Board, x: f32) -> Option<u64> {
+    let best: Option<(u64, f32)> = .None
+    // The last row isn't a column.
+    for i in 0..b.seen.rows.len() {
+        if b.seen.first + i >= b.cols.len() { break }
+        let r = b.seen.rows[i]
+        let off = (r.middle - x).abs()
+        if off <= r.half + REACH && (best is .None || best is .Some((_, least)) && off < least) { best = .Some((b.seen.first + i, off)) }
+    }
+    if best is .Some((col, _)) { .Some(col) } else { .None }
+}
+
+/// The held thing's title, the column a card would land in, its place and among how many.
+priv fn Board.said(b: Board, said: Said, held: Held, to: Slot) -> str {
+    if held.column { return moved_words(said, b.cols[held.from.col].title, "", to.col, b.cols.len()) }
+    let many = b.cols[to.col].cards.len() + (if held.from.col == to.col { 0 } else { 1 })
+    moved_words(said, b.cols[held.from.col].cards[held.from.ix].title, b.cols[to.col].title, to.ix, many)
+}
+
+/// One event through the rules in drag.blood, and what they ask for.
+priv fn Board.drags(mut b: Board, event: DragEvent, mut cmds: ui.Cmds<In>) {
+    let held = b.drag.floats()
+    let fx = b.drag.step(event)
+    if fx.lift is .Some(h) {
+        b.hole = if h.column { b.held.w + COLUMN_GAP } else { b.lanes[h.from.col].list.size(h.from.ix) }
+        b.make_room(h)
+    }
+    // In words before the data moves, as `held` says where it was.
+    let to = b.drag.gap()
+    if fx.say is .Some(said) && to is .Some(to) && (if held is .Some(_) { held } else { fx.lift }) is .Some(h) { b.asks.push(.Say { text: b.said(said, h, to) }) }
+    if fx.commit is .Some((h, to)) {
+        let id = b.id_of(h)
+        let _ = move_to(mut b.cols, h.column, h.from, to)
+        if h.column {
+            if b.lanes.try_remove(h.from.col) is .Some(lane) { put(mut b.lanes, to.col, move lane) }
+            without(mut b.across, h.from.col, SIDE)
+            with(mut b.across, to.col, SIDE)
+            b.outs.push(.ColumnMoved { column: id, at: to.col })
+        } else {
+            without(mut b.lanes[h.from.col].list, h.from.ix, 0.0)
+            with(mut b.lanes[to.col].list, to.ix, 0.0)
+            b.outs.push(.Moved { card: id, column: b.cols[to.col].id.clone(), at: to.ix })
+            // In another column it is another view, which takes the keyboard over.
+            if h.from.col != to.col { cmds.focus(b.card_id(to)) }
+        }
+        b.keep(.Some(Held { column: h.column, from: to }))
+    }
+    if fx.land is .Some(attempt) { cmds.after(std.time.millis(LANDING_MS), .Landed { attempt }) }
+}
+
+/// Nothing scrolls by itself any more.
+priv fn Board.rest(mut b: Board) {
+    b.due = .None
+    b.crept_ns = 0
+}
+
+priv fn Board.let_go(mut b: Board, cancel: bool, mut cmds: ui.Cmds<In>) {
+    b.release = if b.drag is .Lifted { .. } { b.gap } else { b.hand() }
+    b.attempts += 1
+    b.rest()
+    b.swing = Swing {}
+    b.rests = .None
+    let attempt = b.attempts
+    b.drags(if cancel { .Cancel { attempt } } else { .Drop { attempt } }, mut cmds)
+}
+
+/// Nobody sees the board any more: what is in hand goes back to its place, and a name is taken as it was typed.
+pub fn Board.put_down(mut b: Board, mut cmds: ui.Cmds<In>) {
+    if !(b.drag is .Idle | .Landing { .. }) { b.let_go(true, mut cmds) }
+    b.settle()
+    if b.editing is .Some(.Name { .. }) { b.stop_editing(true) }
+}
+
+/// Ends a landing now, as its data moved already: the row gets its size back.
+priv fn Board.settle(mut b: Board) {
+    let .Landing { column, to, .. } = b.drag else { return }
+    b.level(Held { column, from: to })
+    b.drag = .Idle
+}
+
+/// Whether nothing is in hand, once a landing has ended.
+priv fn Board.is_free(mut b: Board) -> bool {
+    b.settle()
+    b.drag is .Idle
+}
+
+/// A move from a menu follows the same rules as any other.
+priv fn Board.send(mut b: Board, held: Held, to: Slot, mut cmds: ui.Cmds<In>) {
+    if !b.is_free() || held.from == to { return }
+    b.size_up(held)
+    b.drags(.Lift { held }, mut cmds)
+    let _ = b.asks.try_remove(b.asks.len() - 1)
+    b.gap = b.pressed
+    b.drags(.Step { target: to }, mut cmds)
+    let _ = b.asks.try_remove(b.asks.len() - 1)
+    b.let_go(false, mut cmds)
+}
+
+/// Remembers where a thing is and how large, from what was laid out last. It is the user's from here on.
+priv fn Board.size_up(mut b: Board, held: Held) {
+    if !held.column { b.end_flight(b.id_of(held).clone()) }
+    let r = if held.column { b.column_rect(held.from.col) } else { b.card_rect(held.from) }
+    b.held = ui.Size { w: r.w, h: r.h }
+    b.pressed = Pt { x: r.x, y: r.y }
+}
+
+fn Board.has_card(b: Board, at: Slot) -> bool { at.col < b.cols.len() && at.ix < b.cols[at.col].cards.len() }
+
+priv fn Board.has(b: Board, on: Part) -> bool { match on { .Card { at } => b.has_card(at), .Header { col } => col < b.cols.len() } }
+
+priv fn held_of(on: Part) -> Held {
+    match on { .Card { at } => Held { column: false, from: at }, .Header { col } => Held { column: true, from: Slot { col, ix: 0 } } }
+}
+
+/// How many cards a held one, or the focus, finds in each column.
+priv fn Board.counts(b: Board) -> Vec<u64> {
+    [if b.cols[i].collapsed { 0 } else { b.cols[i].cards.len() - (if b.card_out(i) is .Some(_) { 1 } else { 0 }) } for i in 0..b.cols.len()]
+}
+
+priv fn way_of(key: ui.KeyIn) -> Option<Way> {
+    match key {
+        .Up => .Some(.Up), .Down => .Some(.Down), .Left => .Some(.Left), .Right => .Some(.Right), .Home => .Some(.First), .End => .Some(.Last)
+        _ => .None
+    }
+}
+
+priv fn Board.key(mut b: Board, on: Part, key: ui.KeyIn, mut cmds: ui.Cmds<In>) {
+    if b.drag is .Dragging { .. } | .Pressed { .. } {
+        if key is .Escape { b.let_go(true, mut cmds) }
+        return
+    }
+    if b.drag is .Lifted { held, target } {
+        if key is .Escape { b.let_go(true, mut cmds) } else if key is .Space | .Enter { b.let_go(false, mut cmds) }
+        else if way_of(key) is .Some(way) {
+            let to = if held.column { column_step(target, way, b.cols.len()) } else { next_slot(target, way, b.counts(), true) }
+            b.drags(.Step { target: to }, mut cmds)
+        }
+        return
+    }
+    let _ = b.is_free()
+    if !b.has(on) { return }
+    if key is .Space {
+        let held = held_of(on)
+        b.size_up(held)
+        b.gap = b.pressed
+        b.drags(.Lift { held }, mut cmds)
+    } else if key is .Enter {
+        if on is .Card { at } { b.open(at) } else { b.rename(on, mut cmds) }
+    } else if way_of(key) is .Some(way) && on is .Card { at } { b.focus(next_slot(at, way, b.counts(), false), mut cmds) }
+}
+
+priv fn column_step(at: Slot, way: Way, count: u64) -> Slot {
+    let last = if count == 0 { 0 } else { count - 1 }
+    match way {
+        .Left | .Up => Slot { col: if at.col == 0 { 0 } else { at.col - 1 }, ix: 0 }
+        .Right | .Down => Slot { col: std.num.min(at.col + 1, last), ix: 0 }
+        .First => Slot { col: 0, ix: 0 }
+        .Last => Slot { col: last, ix: 0 }
+    }
+}
+
+/// Gives a card the keyboard, and shows it first if it is out of sight.
+priv fn Board.focus(mut b: Board, at: Slot, mut cmds: ui.Cmds<In>) {
+    if !b.has_card(at) { return }
+    b.across.reveal(at.col)
+    b.lanes[at.col].list.reveal(at.ix)
+    cmds.focus(b.card_id(at))
+}
+
+/// Opens a card that something beside the board names, and brings it into view. False when the board shows no such card.
+pub fn Board.show_card(mut b: Board, id: str, mut cmds: ui.Cmds<In>) -> bool {
+    if !b.is_free() { return false }
+    let .Some(at) = find_card(b.cols, id) else { return false }
+    b.stop_editing(true)
+    b.goes = .None
+    b.collapse(at.col, false)
+    b.open(at)
+    b.focus(at, mut cmds)
+    true
+}
+
+/// Gives the keyboard to the card that was opened last, or else to the first.
+pub fn Board.take_keys(mut b: Board, mut cmds: ui.Cmds<In>) {
+    let first = b.cols.view_of().find_index({ c => !c.collapsed && c.cards.len() > 0 })
+    if find_card(b.cols, b.selected) is .Some(at) { b.focus(at, mut cmds) } else if first is .Some(col) { b.focus(Slot { col, ix: 0 }, mut cmds) }
+}
+
+priv fn Board.open(mut b: Board, at: Slot) {
+    b.selected = b.cols[at.col].cards[at.ix].id.clone()
+    b.outs.push(.Opened { card: b.selected.clone() })
+}
+
+priv fn Board.menu(mut b: Board, on: Part, x: f32, y: f32) {
+    b.asks.push(match on { .Card { at } => .CardMenu { at, x, y }, .Header { col } => .ColumnMenu { col, x, y } })
+}
+
+// Names.
+
+priv fn Board.rename(mut b: Board, on: Part, mut cmds: ui.Cmds<In>) {
+    b.stop_editing(true)
+    if on is .Header { col } { b.collapse(col, false) }
+    let name = match on { .Card { at } => b.cols[at.col].cards[at.ix].title.clone(), .Header { col } => b.cols[col].title.clone() }
+    if on is .Card { at } { b.end_flight(b.cols[at.col].cards[at.ix].id.clone()) }
+    b.name.begin(name)
+    b.editing = .Some(.Name { of: on })
+    cmds.focus(b.field_id(.Name { of: on }))
+}
+
+/// Closes the field that is open, and with `save` takes what was typed.
+priv fn Board.stop_editing(mut b: Board, save: bool) {
+    let .Some(what) = b.editing else { return }
+    b.editing = .None
+    let .Some(typed) = b.name.end(save) else { return }
+    let name = typed.trim().clone()
+    if name == "" { return }
+    match what {
+        .Name { of: .Card { at } } => if b.has_card(at) {
+            b.cols[at.col].cards[at.ix].title = name.clone()
+            b.outs.push(.Renamed { card: b.cols[at.col].cards[at.ix].id.clone(), title: name })
+        }
+        .Name { of: .Header { col } } => if col < b.cols.len() {
+            b.cols[col].title = name.clone()
+            b.outs.push(.ColumnRenamed { column: b.cols[col].id.clone(), name })
+        }
+        .NewCard { col } => if col < b.cols.len() { b.outs.push(.Added { column: b.cols[col].id.clone(), title: name }) }
+    }
+}
+
+/// Puts a column out of the way, or back. A field in one opens it first, as a strip has no room for it.
+priv fn Board.collapse(mut b: Board, col: u64, is: bool) {
+    if b.cols[col].collapsed == is { return }
+    b.cols[col].collapsed = is
+    b.outs.push(.Collapsed { column: b.cols[col].id.clone(), is })
+}
+
+/// Opens the field at the end of a column, and shows it.
+priv fn Board.add(mut b: Board, col: u64, mut cmds: ui.Cmds<In>) {
+    b.stop_editing(true)
+    b.collapse(col, false)
+    b.name.begin("")
+    b.editing = .Some(.NewCard { col })
+    b.lanes[col].list.to_end()
+    cmds.focus(b.field_id(.NewCard { col }))
+}
+
+/// The column and the words of a new card that is being typed.
+pub fn Board.written(b: Board) -> Option<(str, str)> {
+    let .Some(.NewCard { col }) = b.editing else { return .None }
+    if b.name.text.value.trim_view().is_empty() { .None } else { .Some((b.cols[col].id.clone(), b.name.text.value.clone())) }
+}
+
+/// Puts words that were typed before back into the field for new cards. False while the field is in use, or without that column.
+pub fn Board.write(mut b: Board, column: str, words: str) -> bool {
+    let .Some(col) = column_at(b.cols, column) else { return false }
+    if !(b.drag is .Idle) || b.editing is .Some(open) && (open != .NewCard { col } || b.written().is_some()) { return false }
+    b.collapse(col, false)
+    b.name.begin("")
+    b.name.text.set(words)
+    b.editing = .Some(.NewCard { col })
+    b.lanes[col].list.to_end()
+    true
+}
+
+priv fn Board.typed(mut b: Board, what: kit.FieldIn, mut cmds: ui.Cmds<In>) {
+    match what {
+        .Change { change } => { let _ = b.name.text.apply_change(change) }
+        // The field for new cards stays, so that several can be written in a row.
+        .Submit => if b.editing is .Some(.NewCard { col }) {
+            let more = b.name.text.value.trim() != ""
+            b.stop_editing(true)
+            if more { b.add(col, mut cmds) }
+        } else {
+            let on = b.editing
+            b.stop_editing(true)
+            b.back_to(on, mut cmds)
+        }
+        .Escape => {
+            let on = b.editing
+            b.stop_editing(false)
+            b.back_to(on, mut cmds)
+        }
+        .Leave => b.stop_editing(true)
+    }
+}
+
+/// The focus goes back to what was named.
+priv fn Board.back_to(b: Board, was: Option<Editing>, mut cmds: ui.Cmds<In>) {
+    if was is .Some(.Name { of }) { cmds.focus(match of { .Card { at } => b.card_id(at), .Header { col } => b.header_id(col) }) }
+}
+
+/// A wheel over a card or a header, which Blood gives to nobody else: for the column's list, or else for the board.
+priv fn Board.wheel(mut b: Board, col: u64, dx: f32, dy: f32, t_ns: u64, precise: bool, mut cmds: ui.Cmds<In>) {
+    // What is in hand scrolls what it is over.
+    let over = if b.drag is .Dragging { held: Held { column: false, .. }, target: .Some(at) } { at.col } else { col }
+    let past: kit.ScrollIn = .Past { dx, dy, t_ns, precise }
+    if over < b.lanes.len() && !b.cols[over].collapsed && b.lanes[over].list.ours(dx, dy) is .Some(_) {
+        let column = b.cols[over].id.clone()
+        b.lanes[over].list.on(past, mut cmds, { what => .Cards { column: column.clone(), what } })
+    } else { b.across.on(past, mut cmds, { in_ => .Across { what: in_ } }) }
+}
+
+/// Does what a menu said, to what it was opened on. Nothing if that is gone.
+priv fn Board.picked(mut b: Board, id: str, what: Pick, mut cmds: ui.Cmds<In>) {
+    if !b.is_free() { return }
+    if find_card(b.cols, id) is .Some(at) {
+        let last = b.cols[at.col].cards.len() - 1
+        match what {
+            .Rename => b.rename(.Card { at }, mut cmds)
+            .MoveTo { column } => if column_at(b.cols, column) is .Some(col) && col != at.col { b.send(Held { column: false, from: at }, Slot { col, ix: b.cols[col].cards.len() }, mut cmds) }
+            .Top => b.send(Held { column: false, from: at }, Slot { ix: 0, ..at }, mut cmds)
+            .Bottom => b.send(Held { column: false, from: at }, Slot { ix: last, ..at }, mut cmds)
+            .Rank { to } => {
+                b.cols[at.col].cards[at.ix].priority = to
+                b.outs.push(.Prioritised { card: id.clone(), to })
+            }
+            .Press { what: button } => b.outs.push(.Pressed { card: id.clone(), what: button })
+            .ToBoard { board } => b.outs.push(.ToBoard { card: id.clone(), board: board.clone() })
+            .Delete => b.outs.push(.Deleted { card: id.clone() })
+            _ => {}
+        }
+        return
+    }
+    let .Some(col) = column_at(b.cols, id) else { return }
+    let held = Held { column: true, from: Slot { col, ix: 0 } }
+    match what {
+        .Rename => b.rename(.Header { col }, mut cmds)
+        .Add => b.add(col, mut cmds)
+        .Left => if col > 0 { b.send(held, Slot { col: col - 1, ix: 0 }, mut cmds) }
+        .Right => if col + 1 < b.cols.len() { b.send(held, Slot { col: col + 1, ix: 0 }, mut cmds) }
+        .Paint { to } => {
+            b.cols[col].color = to
+            b.outs.push(.Coloured { column: id.clone(), to: .Some(to) })
+        }
+        // Which one that is only the keeper knows.
+        .Unpaint => b.outs.push(.Coloured { column: id.clone(), to: .None })
+        .Colours => b.outs.push(.Colours { column: id.clone() })
+        .Import => b.outs.push(.Imports { column: id.clone() })
+        .Session { what: from } => b.outs.push(.Sessions { column: id.clone(), what: from })
+        .Collapse { is } => b.collapse(col, is)
+        _ => {}
+    }
+}
+
+pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
+    match move input {
+        .Down { on, x, y, clicks, cmd } => {
+            let _ = b.is_free()
+            if !b.has(on) { return }
+            if cmd && b.names { if on is .Card { at } { return b.outs.push(.Named { card: b.cols[at.col].cards[at.ix].id.clone() }) } }
+            b.pointer = Pt { x, y }
+            if on is .Header { .. } && clicks == 2 { return b.rename(on, mut cmds) }
+            let held = held_of(on)
+            b.size_up(held)
+            b.grab = Pt { x: x - b.pressed.x, y: y - b.pressed.y }
+            b.pressed = b.pointer
+            b.drags(.Press { held }, mut cmds)
+        }
+        .Context { on, at } => if b.is_free() && b.has(on) {
+            if !at.by_key { b.menu(on, at.x, at.y); return }
+            // By key it stands under the first line of what has the keyboard.
+            b.size_up(held_of(on))
+            b.menu(on, b.pressed.x + 12.0, b.pressed.y + 24.0)
+        }
+        .Move { x, y, t_ns } => {
+            b.pointer = Pt { x, y }
+            if b.drag is .Dragging { held: Held { column: false, .. }, .. } {
+                b.swing.moved(x, t_ns)
+                b.rests = .None
+            }
+            if b.drag is .Pressed { .. } {
+                let (dx, dy) = (x - b.pressed.x, y - b.pressed.y)
+                if dx * dx + dy * dy < SLOP * SLOP { return }
+                b.drags(.Start, mut cmds)
+            } else if b.drag is .Dragging { .. } { b.drags(.Aim { target: b.aim() }, mut cmds) }
+        }
+        .Up => {
+            if b.drag is .Pressed { held } && !held.column { b.open(held.from) }
+            b.let_go(false, mut cmds)
+        }
+        .Lost => b.let_go(true, mut cmds)
+        .Blur => if b.drag is .Lifted { .. } { b.let_go(true, mut cmds) }
+        .Key { on, key } => b.key(on, key, mut cmds)
+        .Wheel { col, dx, dy, t_ns, precise } => b.wheel(col, dx, dy, t_ns, precise, mut cmds)
+        .Cards { column, what } => if column_at(b.cols, column) is .Some(col) {
+            if what is .Past { dx, dy, t_ns, precise } { b.wheel(col, dx, dy, t_ns, precise, mut cmds) }
+            else { b.lanes[col].list.on(what, mut cmds, { in_ => .Cards { column: column.clone(), what: in_ } }) }
+        }
+        .Across { what: .Press { x, y, up } } => {
+            if !up { b.beside = .Some(Pt { x, y }); return }
+            let .Some(from) = std.mem.replace(mut b.beside, .None) else { return }
+            // One that went elsewhere meanwhile is no click.
+            if b.is_free() && (x - from.x).abs() < SLOP && (y - from.y).abs() < SLOP { b.outs.push(.Beside) }
+        }
+        .Across { what } => b.across.on(what, mut cmds, { in_ => .Across { what: in_ } })
+        .Landed { attempt } => if b.drag is .Landing { attempt: current, .. } && current == attempt { b.settle() }
+        .Pressed { at, what } => if b.has_card(at) { b.outs.push(.Pressed { card: b.cols[at.col].cards[at.ix].id.clone(), what }) }
+        .Picked { id, what } => b.picked(id, what, mut cmds)
+        .Rename { on } => if b.is_free() && b.has(on) { b.rename(on, mut cmds) }
+        .Moves { at } => if b.is_free() && b.has_card(at) {
+            let r = b.card_rect(at)
+            b.asks.push(.MoveMenu { at, x: r.x + r.w - TOOLS, y: r.y + TOOLS / 2.0 })
+        }
+        .Colours { col } => if b.is_free() && col < b.cols.len() { b.outs.push(.Colours { column: b.cols[col].id.clone() }) }
+        .Collapse { col, is } => if b.is_free() && col < b.cols.len() { b.collapse(col, is) }
+        .Add { col } => if b.is_free() && col < b.cols.len() { b.add(col, mut cmds) }
+        .Import { col } => if b.is_free() && col < b.cols.len() { b.outs.push(.Imports { column: b.cols[col].id.clone() }) }
+        .Field { what } => b.typed(what, mut cmds)
+    }
+}

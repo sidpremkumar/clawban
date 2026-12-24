@@ -1,0 +1,48 @@
+/// Which texts from outside may be opened as a web address, and how a link is written.
+namespace base
+
+/// Whether it is an `http` or `https` address with a host, and nothing in it that no address has: a space or a control
+/// character. `std.url` drops line breaks and extra slashes by itself, as a browser does, so those are looked for first.
+pub fn is_web(url: str) -> bool {
+    let b: [u8] = url
+    for c in b { if c <= ' ' || c == 127 { return false } }
+    let lower = std.text.ascii_lower_str(url)
+    let web = ["http://", "https://"].any({ start => lower.starts_with(start) && !lower.starts_with("$start/") && !lower.starts_with("$start\\") })
+    if !web { return false }
+    let known = std.url.parse(url) catch { std.Malformed { .. } => return false }
+    !known.host.is_empty()
+}
+
+/// Where T3 Code's own web app shows a thread.
+priv const THREADS: str = "https://app.t3.codes/threads/"
+
+/// The page of `thread` in T3's web app, when `link` is exactly that. It is put together anew from the parts that were looked at: T3's own
+/// host, the id of an environment and the thread's, and nothing else. The text of `link` itself never comes out.
+pub fn thread_page(link: str, thread: str) -> Option<str> {
+    let (environment, there) = thread_in(link)?
+    if there != thread { return .None }
+    .Some("$THREADS$environment/${thread.replace(":", "%3A")}")
+}
+
+/// The environment and the thread in such an address.
+pub fn thread_in(link: str) -> Option<(str, str)> {
+    if !link.starts_with(THREADS) { return .None }
+    let rest: str = link[THREADS.len()..].clone()
+    let parts: Vec<str> = [part.clone() for part in rest.split("/")]
+    if parts.len() != 2 { return .None }
+    let environment = try { std.Uuid.parse(parts[0])?.text() } catch { std.Malformed { .. } => return .None }
+    // A colon is all that an id has written in another way, so whatever else is escaped is no thread.
+    let thread = parts[1].replace("%3A", ":").replace("%3a", ":")
+    let b: [u8] = thread
+    if b.len() == 0 || b.len() > 200 || b[0] == '-' || b[0] == '.' { return .None }
+    for c in b { if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == ':' || c == '-' || c == '_' || c == '.') { return .None } }
+    .Some((environment, thread))
+}
+
+/// A link for a message. `label` can be a title that anybody wrote, so what would end or break the link goes: it is on one line, with no
+/// bracket, no backtick, and no backslash at its end.
+pub fn link_to(label: str, url: str) -> str {
+    let text = in_a_line(label).replace("[", "(").replace("]", ")").replace("`", "'")
+    while text.ends_with("\\") { text = text[..text.len() - 1].trim_end_view().to_owned() }
+    "[$text]($url)"
+}

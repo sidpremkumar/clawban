@@ -1,0 +1,67 @@
+/// Writes what is made from the tables: `blood run tables.make.main`, in `blood/`. A test fails when it is behind.
+namespace tables.make
+
+/// `quickAddBoard` as Blood names it, and as a type's name has it.
+priv fn snake(name: str) -> str {
+    let out: str = ""
+    for c in std.bytes.of_str(name) {
+        if c >= 'A' && c <= 'Z' { out.push("_") }
+        out.push(std.text.from_utf8_lossy([if c >= 'A' && c <= 'Z' { c + 32 } else { c }]))
+    }
+    out
+}
+
+priv fn pascal(name: str) -> str { "${std.text.ascii_upper_str(name[0..1].clone())}${name[1..].clone()}" }
+
+/// The record `name` of the rows below `path`, after those of its groups.
+priv fn record(rows: Vec<tables.Setting>, name: str, path: str) -> str {
+    let (fields, groups, last): (str, str, str) = ("", "", "")
+    let holds_text: bool = false
+    for r in rows {
+        if !r.key.starts_with(path) { continue }
+        let parts: Vec<str> = r.key[path.len()..].clone().split(".")
+        let key: str = parts[0].clone()
+        if parts.len() > 1 {
+            if key == last { continue }
+            let of: str = "$name${pascal(key)}"
+            holds_text = true
+            groups.push(record(rows, of, "$path$key."))
+            fields.push("    pub ${snake(key)}: json.Kept<$of> = json.keep($of {})\n")
+        } else {
+            let mark: str = if r.kind.starts_with("Option<") { "@std.Json(omit_empty: true) " } else { "" }
+            for heavy in ["str", "Vec<", "Map<", "Kept<"] { holds_text = holds_text || r.kind.contains(heavy) }
+            fields.push("    ${mark}pub ${snake(key)}: ${r.kind} = ${r.start}\n")
+        }
+        last = key
+    }
+    let copy: str = if holds_text { "" } else { ", Copy" }
+    "$groups\n@derive(std.Json, Eq$copy) @std.Json(rename_all: \"camelCase\")\npub struct $name {\n$fields}\n"
+}
+
+priv fn yes(is: bool) -> str { if is { "yes" } else { "no" } }
+
+/// Every made file, by its path from `blood/`.
+pub fn files() -> Vec<(str, str)> {
+    let words: str = "| Setting | Key | At first | What it does |\n| --- | --- | --- | --- |\n"
+    for s in tables.settings() { words.push("| ${s.title} | `${s.key}` | ${s.start} | ${s.about} |\n") }
+    let (list, docs): (Vec<str>, str) = ([], "| Tool | Family | Captain | Mission mate | Minion | Card agent |\n| --- | --- | --- | --- | --- | --- |\n")
+    for t in tables.tools() {
+        list.push(t.definition())
+        docs.push("| `clawban_${t.name}` | ${"${t.family}".replace("Family.", "")} | ${yes(t.who.captain)} | ${yes(t.who.mate)} | ${yes(t.who.minion)} | ${yes(t.who.card)} |\n")
+    }
+    let head: str = "/// Made from `tables/settings.blood` by `tables.make`. Don't edit.\nnamespace data\n"
+    [
+        ("data/generated/settings.blood", "$head${record(tables.settings(), "Settings", "")}"),
+        ("tables/generated/settings.md", words),
+        ("tables/generated/tools.md", docs),
+        ("tables/generated/tools.json", "{\"tools\":[\n${std.text.join(list, ",\n")}\n]}\n"),
+    ]
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    for (path, text) in files() {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.write_text(path, text)?
+        std.sys.Stdio.eprintln("made $path")
+    }
+}

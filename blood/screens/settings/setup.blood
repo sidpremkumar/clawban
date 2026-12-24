@@ -1,0 +1,47 @@
+/// What Getting Started has of Settings: for a section, what is left to do on this Mac, with the page's own controls, or that it is
+/// done. So what is set up there is set up here.
+namespace screens.settings
+
+/// The tools that agents run in, by name.
+pub const AGENTS: [(data.Service, str); 2] = [(.T3, "T3 Code"), (.Rex, "Rex")]
+
+pub fn draw_setup(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
+    if s.revision is .None { return v.text("later", "You can do this in Settings once your boards are open.", t.words(mut v, .Meta, .TextDim)) }
+    match section {
+        "linear" => if !s.is_unreadable(.Linear) && s.has_secret(data.LINEAR_SIGN_IN) { draw_done(mut v, "done", "Signed in with Linear", t) }
+            else if !s.is_unreadable(.Linear) && s.has_secret(data.LINEAR_KEY) { draw_done(mut v, "done", "Linear API key saved", t) } else { draw_linear(mut v, s, t) }
+        "t3" => draw_found(mut v, s, t)
+        "notifications" => if s.around.alerts is .Allowed | .Quiet { draw_done(mut v, "done", "Notifications are on", t) }
+            else if s.around.alerts is .Off {
+                v.text("off", "macOS has them turned off for Clawban.", t.words(mut v, .Meta, .TextDim))
+                buttons(mut v, "buttons") { mut v => kit.button(mut v, "open", "Open Notification Settings", kit.ButtonLook {}, t, .Wish(.OpenAlerts)) }
+            } else { buttons(mut v, "buttons") { mut v => kit.button(mut v, "ask", "Allow Notifications", kit.ButtonLook { kind: .Primary }, t, .Wish(.AskAlerts)) } }
+        "updates" => if s.around.updates is .Some(u) {
+            let beta = s.is_on("app.betaUpdates")
+            kit.toggle(mut v, "look", "Check for updates automatically", kit.ToggleLook { on: u.by_itself }, t, .Wish(.LookByItself(!u.by_itself)))
+            kit.toggle(mut v, "beta", "Join the beta (every merged build)", kit.ToggleLook { on: beta }, t, .Set { key: "app.betaUpdates", value: if beta { "false" } else { "true" } })
+            if s.refused.get_cloned_str("app.betaUpdates") is .Some(why) { draw_said(mut v, "refused", why, true, t) }
+            v.text("later", "You can change either one later in Settings, under App & Updates.", t.words(mut v, .Meta, .TextFaint))
+        } else { v.text("local", LOCAL, t.words(mut v, .Meta, .TextDim)) }
+        _ => ()
+    }
+}
+
+/// Whether what `draw_setup` shows for `section` has a field, which then needs the arrow keys.
+pub fn Screen.has_field(s: Screen, section: str) -> bool { section == "linear" && s.is_open(BY_KEY) }
+
+/// Something that needs no more setting up.
+priv fn draw_done(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) { draw_mark(mut v, key, "checkmark.circle.fill", words, .Green, t) }
+
+priv fn draw_found(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    let any = false
+    for (service, name) in AGENTS {
+        let state = (s.services.rows.find({ row => row.service == service }) ?? data.ServiceRow { service, state: .Unchecked }).state
+        if !(state is .Off | .Unchecked) {
+            any = true
+            draw_done(mut v, name, "$name found", t)
+        } else { draw_said(mut v, name, if state is .Off { "$name isn't set up" } else { "Looking for $name…" }, false, t) }
+    }
+    if !any { v.text("none", "Install one of them, then check again. Rex is turned on in Settings, under Agents.", t.words(mut v, .Meta, .TextFaint)) }
+    buttons(mut v, "buttons") { mut v => kit.button(mut v, "look", "Check Again", kit.ButtonLook { busy: s.is_busy(.Look) }, t, .Press(.Look)) }
+}

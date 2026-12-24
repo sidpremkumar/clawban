@@ -1,0 +1,222 @@
+/// The two strips over the board, drawn and pressed without a window.
+namespace board
+
+priv enum BarIn { Tool { what: ToolIn }, Next { what: NextIn } }
+
+priv struct Bars { tools: Toolbar, next: NextBar, t: kit.Theme, wide: f32 }
+priv struct BarRig { a: Bars, w: ui.Scene<BarIn> }
+
+priv fn draw_bars(a: Bars, mut v: ui.View<BarIn>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.col("bars", ui.Box { w: kit.pt(a.wide), h: .Fill }) { mut v =>
+            v.scope("a", { move what: ToolIn => BarIn.Tool { what: move what } }) { mut v => draw_toolbar(mut v, "tools", a.tools, a.wide, a.t) }
+            v.scope("b", { move what: NextIn => BarIn.Next { what: move what } }) { mut v => draw_next(mut v, "next", a.next, a.wide, a.t) }
+        }
+        v.scope("c", { move what: NextIn => BarIn.Next { what: move what } }) { mut v => draw_next_over(mut v, "more", a.next, a.t) }
+    }
+}
+
+priv fn hear_bars(mut a: Bars, move m: BarIn, move cmds: ui.Cmds<BarIn>) -> ui.Cmds<BarIn> {
+    match move m {
+        .Tool { what } => a.tools.on(move what)
+        .Next { what } => {
+            let mine = ui.Cmds.new<NextIn>()
+            a.next.on(move what, mut mine)
+            mine.drain({ move effect => cmds.push((move effect).map({ move what => BarIn.Next { what: move what } })) })
+        }
+    }
+    cmds
+}
+
+priv fn waiter(id: str, title: str, failed: bool) -> Waiter { Waiter { card: id.clone(), title: title.clone(), headline: "Needs your answer", failed, asks: true } }
+
+priv fn bars(wide: f32) -> BarRig {
+    let bars = ui.key("window").child("bars")
+    let next = NextBar {
+        waiting: [waiter("a", "Rotate the lamps in every tower along the whole northern shore", false), waiter("b", "Pick a berth", false)], inbox: 2, working: 3, open: 12
+        repo: "harbour-monorepo (main)", repo_help: "Cards stay where you put them", linear: .Some(.Failed { error: "401 Unauthorized" }), canvases: ["Tide table"]
+        ..NextBar.new(bars.child("b").child("next"))
+    }
+    let tools = Toolbar { title: "Harbour", tools: .Some(Tools { review: true, pulls: .Some(PullCount { open: 4, failing: 1 }), yard: .Some(2) }), ..Toolbar.new(bars.child("a").child("tools")) }
+    let r = BarRig { a: Bars { tools: move tools, next: move next, t: kit.Theme.new(.Dark), wide }, w: ui.Scene.open<BarIn>(4096, 1500.0, 700.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+
+priv fn BarRig.settle(mut r: BarRig) {
+    let shell = ui.FakeShell {}
+    for _ in 0..4 {
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_bars)
+        r.a.tools.measured(r.w)
+        if !r.a.next.measured(r.w) { return }
+    }
+    assert false
+}
+
+priv fn BarRig.input(mut r: BarRig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_bars, hear_bars)
+    r.settle()
+}
+
+priv fn BarRig.tool(r: BarRig, path: [str]) -> ui.Id { under(r.a.tools.at, path) }
+priv fn BarRig.next(r: BarRig, path: [str]) -> ui.Id { under(r.a.next.at, path) }
+priv fn under(at: ui.Id, path: [str]) -> ui.Id {
+    let id = at
+    for key in path { id = id.child(key) }
+    id
+}
+
+priv fn BarRig.click(mut r: BarRig, id: ui.Id) {
+    let .Some(q) = r.w.rect_of(id) else { assert false; return }
+    let (x, y) = (q.x + q.w / 2.0, q.y + q.h / 2.0)
+    for ev in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { r.input(ev) }
+}
+
+priv fn BarRig.shows(r: BarRig, id: ui.Id) -> bool { r.w.rect_of(id) is .Some(_) }
+
+priv fn BarRig.spoken(r: BarRig) -> str {
+    let out = ""
+    for n in r.w.a11y.curr.nodes { out.push(r.w.a11y.speak(n.id)); out.push("\n") }
+    out
+}
+
+test "the line drops what matters least as it narrows, and says a failed sync at every width without its ends meeting" {
+    let r = bars(1440.0)
+    let seen: Vec<str> = []
+    for i in 0..18 {
+        let wide = 1440.0 - 60.0 * i.to_f32()
+        r.a.wide = wide
+        r.settle()
+        let tier = if r.shows(r.next(["facts", "repo"])) { "full" } else if r.shows(r.next(["lead", "first", "title"])) { "compact" } else { "narrow" }
+        if seen.len() == 0 || seen[seen.len() - 1] != tier { seen.push(tier.clone()) }
+        // What is told by its place in one tier is gone with it.
+        assert r.shows(r.next(["lead", "first", "headline"])) == (tier == "full") && r.shows(r.next(["facts", "canvas-0"])) == (tier == "full")
+        let (lead, facts, sync) = (r.w.rect_of(r.next(["lead", "inbox"])), r.w.rect_of(r.next(["facts", "counts"])), r.w.rect_of(r.next(["facts", "linear"])))
+        let (.Some(a), .Some(b), .Some(c)) = (lead, facts, sync) else { assert false; return }
+        assert a.x + a.w <= b.x && c.x + c.w <= wide - 14.0 + 0.5
+    }
+    assert seen == ["full", "compact", "narrow"]
+    // Larger text needs more room.
+    let z = bars(1200.0)
+    assert z.shows(z.next(["facts", "repo"]))
+    z.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(1.8))
+    z.settle()
+    assert !z.shows(z.next(["facts", "repo"]))
+}
+
+test "with too little room even for the narrowest line, whole parts go and no two touch" {
+    let r = bars(420.0)
+    let parts: Vec<Vec<str>> = [["lead", "first"], ["facts", "linear"], ["lead", "inbox"], ["lead", "more"], ["facts", "counts", "working"], ["facts", "counts", "open"]]
+    let most: u64 = parts.len()
+    for i in 0..13 {
+        let wide = 420.0 - 20.0 * i.to_f32()
+        r.a.wide = wide
+        r.settle()
+        let shown: u64 = 0
+        for part in parts { if r.shows(r.next(part)) { shown += 1 } }
+        // They go from the end of the list, one after another, and none comes back.
+        assert shown <= most && shown >= 2
+        for k in 0..parts.len() { assert r.shows(r.next(parts[k])) == (k < shown) }
+        most = shown
+        // Each ends before the next begins, from left to right.
+        let end: f32 = 0.0
+        for k in [0u64, 3, 2, 4, 5, 1] {
+            if k >= shown { continue }
+            let .Some(at) = r.w.rect_of(r.next(parts[k])) else { assert false; return }
+            if shown > 2 { assert at.x >= end && at.x + at.w <= wide }
+            end = at.x + at.w
+        }
+    }
+    assert most == 2
+}
+
+test "the first card, the others and the counts are a press away" {
+    let r = bars(1300.0)
+    r.click(r.next(["lead", "first", "show", "press"]))
+    let list = ui.key("window").child("c").child("more")
+    r.click(r.next(["lead", "more", "more", "press"]))
+    assert r.shows(list) && r.spoken().contains("Pick a berth: Needs your answer, button")
+    r.input(.Key { key: .Escape })
+    assert !r.shows(list)
+    r.click(r.next(["lead", "more", "more", "press"]))
+    let row: Option<ui.Id> = .None
+    for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id).contains("Pick a berth: ") { row = .Some(n.id) } }
+    r.click(row ?? list)
+    assert !r.shows(list)
+    r.click(r.next(["facts", "counts", "open", "press"]))
+    r.click(r.next(["lead", "inbox", "inbox", "press"]))
+    assert r.shows(r.a.next.count_id(.Open)) && r.shows(r.a.next.count_id(.Working))
+    assert r.a.next.outs == [NextOut.Show { card: "a" }, .Show { card: "b" }, .Cards { of: .Open }, .Inbox]
+    // The list goes with the last card in it.
+    r.click(r.next(["lead", "more", "more", "press"]))
+    r.a.next.waiting.truncate(1)
+    r.settle()
+    assert !r.shows(list) && !r.shows(r.next(["lead", "more"]))
+}
+
+test "a failed card is shown and not answered, a quiet board says so, and a mission says how far it is" {
+    let r = bars(1300.0)
+    r.a.next.waiting[0].failed = true
+    r.a.next.mission = .Some(MissionShown { title: "Lighthouse", cards: 5, done: 1 })
+    r.settle()
+    let says = r.spoken()
+    assert says.contains("Show") && !says.contains("Answer") && says.contains("5 cards") && says.contains("1 done")
+    r.click(r.next(["lead", "mission", "clear", "press"]))
+    assert r.a.next.outs == [NextOut.ClearMission]
+    r.a.next = NextBar { open: 3, ..NextBar.new(r.a.next.at) }
+    r.settle()
+    let quiet = r.spoken()
+    assert quiet.contains("Nothing needs you") && quiet.contains("3 open") && !quiet.contains("working") && !quiet.contains("Linear sync")
+}
+
+test "the tools fit the smallest window, in their order, and a menu opens under its button" {
+    for (hidden, wide) in [(false, 670.0f32), (true, 720.0), (false, 1200.0)] {
+        let r = bars(wide)
+        r.a.tools.sidebar_hidden = hidden
+        r.settle()
+        let last: f32 = 0.0
+        for key in ["sidebar", "title", "options", "review", "pulls", "new", "captain", "yard", "filter", "find"] {
+            let .Some(q) = r.w.rect_of(r.a.tools.at.child(key)) else { assert false; return }
+            assert q.x >= last && q.w > 0.0 && q.x + q.w <= wide
+            last = q.x + q.w
+        }
+    }
+    let r = bars(1200.0)
+    r.click(r.tool(["options", "press"]))
+    r.click(r.tool(["new", "session", "press"]))
+    let at = r.w.rect_of(r.tool(["options"])) ?? ui.Rect.zero()
+    assert at.w > 0.0 && r.a.tools.outs == [ToolOut.Pressed { what: .Options, x: at.x, y: at.y + at.h }, .Pressed { what: .NewSession }]
+    r.a.tools.tools = .None
+    r.settle()
+    assert !r.shows(r.tool(["options"])) && r.shows(r.tool(["find"]))
+}
+
+test "the captain's button says that it needs the user, and what it does otherwise" {
+    let r = bars(1200.0)
+    for (is, open, word) in [(CaptainIs.Quiet, false, "Captain: show"), (.Working, false, "Captain, working"), (.NeedsUser, true, "Captain needs you")] {
+        r.a.tools.tools = .Some(Tools { captain: is, captain_open: open })
+        r.settle()
+        assert r.spoken().contains(word)
+    }
+}
+
+test "the filter finds cards by title, issue and label, and Escape clears it" {
+    let r = bars(1200.0)
+    r.click(r.tool(["filter", "field", "text"]))
+    r.input(.Commit { text: "PIER" })
+    r.input(.Key { key: .Escape })
+    assert r.a.tools.outs == [ToolOut.Filter { text: "PIER" }, .Filter { text: "" }, .Leave]
+    let col = Column { id: "a", title: "A", color: kit.white(0.5), cards: [Card { id: "1", title: "Mend the pier" }, Card { id: "2", title: "Nets", labels: ["Pier"] }, Card { id: "3", title: "Ropes", issue: "HRB-3" }] }
+    for (text, finds) in [(" PIER ", 2u64), ("hrb-3", 1), ("", 3), ("buoy", 0)] { assert narrowed([col.clone()], text)[0].cards.len() == finds }
+}
+
+test "the board's menu offers what the board has" {
+    let bare = Options {}.menu({ p => p.clone() }).lines()
+    assert !bare.contains("Linear") && bare.contains("Link Canvas…") && !bare.contains("Unlink") && bare.contains("Use as a PR Review Board")
+    let all = Options { linear: true, syncing: true, opens_linear: true, review: true, due_today: true, canvases: [LinkedCanvas { id: "t", title: "Tide table" }] }.menu({ p => p.clone() }).lines()
+    for has in ["Syncing with Linear…", "Open in Linear", "Missing Tickets", "Tide table", "Copy Link", "Unlink", "Stop Reviewing"] { assert all.contains(has) }
+    let more = new_menu(["Rex", "T3"], { p => p.clone() }).lines()
+    for has in ["New Rex Session…", "Import Rex Session…", "Import T3 Session…", "New Card", "Import Linear Issue…"] { assert more.contains(has) }
+}

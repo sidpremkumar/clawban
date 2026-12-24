@@ -1,0 +1,162 @@
+/// Pictures that the user pasted into a message, and files that they attached. The app puts each into a folder of its own in `attachments`:
+/// a picture as `image.png`, which `Send` names by that folder, and a file under its own name, as "folder/name". The agent gets its path in
+/// a line and opens it later, so the engine never removes one that it has taken. What is in an attached file it never reads.
+namespace engine
+
+/// This empty file beside a picture or a file says that no message has it yet. The app puts it there first, and the engine takes it away
+/// before the message goes out. Only with it is a copy ever cleared, so whatever goes wrong with it, too much stays and nothing is missing.
+pub const UNSENT: str = "unsent"
+
+pub const MOST_ATTACHED: u64 = 10
+/// The most bytes of one attached file, and of all that go with one message.
+pub const MOST_FILE: u64 = 200_000_000
+pub const MOST_FILES: u64 = 1_000_000_000
+/// The longest name in bytes, and the longest ending that a cut leaves.
+priv const LONGEST_NAME: u64 = 120
+priv const LONGEST_ENDING: u64 = 16
+
+/// What the copy of a file is called: its own name on one line, with nothing hidden in it, no `]`, which ends the line with its path, no dot
+/// in front, and not the name of the mark or of a picture's copy. One that comes out as it went in is a name that a copy may have.
+pub fn file_name(given: str) -> str {
+    let plain: str = base.one_line(base.printable(given)).replace("/", "-").replace("[", "(").replace("]", ")")
+    let start: u64 = 0
+    while start < plain.len() && (plain[start..].starts_with(".") || plain[start..].starts_with(" ")) { start += 1 }
+    let name: str = plain[start..].clone()
+    if name.is_empty() || std.text.eq_ignore_ascii_case(name, UNSENT) { return "file" }
+    if std.text.eq_ignore_ascii_case(name, data.PICTURE_FILE) { return "picture.png" }
+    if name.len() <= LONGEST_NAME { return name }
+    let dot: u64 = name.rfind(".") ?? name.len()
+    let ending: str = if name.len() - dot <= LONGEST_ENDING { name[dot..].clone() } else { "" }
+    "${name[..name.floor_char_boundary(LONGEST_NAME - ending.len())].trim()}$ending"
+}
+
+/// The user's message with the files' paths in the place of their names. One that isn't as the app makes them refuses it whole.
+fn attached(home: str, command: data.Command, at: base.Moment) -> data.Command needs { Keeper, std.sys.Fs } fails { data.Refused } {
+    let .Agent(.Send { thread, text, deliver, reset_loop, pictures }) = command else { return command.clone() }
+    if pictures.is_empty() { return command.clone() }
+    .Agent(.Send { thread: thread.clone(), text: text.clone(), deliver, reset_loop, pictures: taken(home, pictures, "Nothing was sent.", at)? })
+}
+
+/// What only the user may attach.
+fn attached_to(command: data.Command) -> Vec<str> {
+    match command { .Agent(.Send { pictures, .. }) => pictures.clone(), .Agent(.QuickTask { pictures, .. }) => pictures.clone(), _ => [] }
+}
+
+/// The start of a quick task's agent, whose first words end with the paths of its files. They aren't on its card, which Linear may get.
+fn starting_with(home: str, command: data.Command, asked: data.Command, at: base.Moment) -> data.Command needs { Keeper, std.sys.Fs } fails { data.Refused } {
+    let names: Vec<str> = attached_to(asked)
+    let .Agent(.Start { card, how }) = command else { return command.clone() }
+    if names.is_empty() { return command.clone() }
+    let own: data.Start = how.clone()
+    own.prompt = .Some(lines_of(taken(home, names, "Nothing was started.", at)?))
+    .Agent(.Start { card, how: own })
+}
+
+/// Whether such a start has files, which nobody has any more once it failed.
+fn has_files(how: data.Start) -> bool { let words: str = how.prompt ?? ""; words.contains(data.IMAGE_PATH) || words.contains(data.FILE_PATH) }
+
+/// Where the files called so are. From here on they are the message's. `none` ends each refusal.
+priv fn taken(home: str, pictures: Vec<str>, none: str, at: base.Moment) -> Vec<str> needs { Keeper, std.sys.Fs } fails { data.Refused } {
+    if pictures.len() > MOST_ATTACHED { fail data.Refused { why: "A message can have $MOST_ATTACHED pictures and files. $none" } }
+    let folder: files.Folder = Keeper.folder(home, .Attachments)?
+    let paths: Vec<str> = []
+    let size: u64 = 0
+    for name in pictures {
+        if is_file(name) {
+            // Its name is the user's, so no refusal says it.
+            let (path, bytes) = file_in(folder, name) catch { data.Refused { why, .. } => fail data.Refused { why: "$why $none" } }
+            paths.push(path)
+            size += bytes
+        } else { paths.push(path_in(folder, name) catch { data.Refused { why, .. } => fail data.Refused { why: "$why $none", quoted: name.clone() } }) }
+    }
+    if size > MOST_FILES { fail data.Refused { why: "The files are over 1 GB together. $none" } }
+    for i in 0..pictures.len() {
+        let name: str = pictures[i].clone()
+        let (own, what) = if is_file(name) { (name[..OWN].clone(), "file") } else { (name.clone(), "picture") }
+        take(folder, own, paths[i], at) catch { files.Failed { .. } => fail data.Refused { why: "The $what can't be kept. $none" } }
+    }
+    paths
+}
+
+/// How long the name of a copy's folder is.
+const OWN: u64 = 32
+priv fn is_file(name: str) -> bool { name.contains("/") }
+
+/// Where the copy is, and how large. Its folder may have nothing but that one file and the mark, and neither may be a link.
+priv fn file_in(all: files.Folder, name: str) -> (str, u64) needs { std.sys.Fs, Keeper } fails { data.Refused } {
+    let parts: Vec<str> = name.split("/")
+    if parts.len() != 2 || !is_name(parts[0]) || file_name(parts[1]) != parts[1] { fail data.Refused { why: "That is no file of a message." } }
+    let unread = data.Refused { why: "An attached file can't be read." }
+    let own: str = all.path_of(parts[0]) catch { files.Failed { .. } => fail unread }
+    let gone = data.Refused { why: "An attached file isn't there any more." }
+    let away = data.Refused { why: "An attached file is only in iCloud." }
+    if Keeper.is_away(all, parts[0]) catch { files.Failed { .. } => fail unread } { fail away }
+    if !((std.sys.Fs.lstat(own) ?? fail gone).kind is .Dir) { fail gone }
+    if try { Keeper.is_away(files.Folder.open(own)?.unlinked()?, parts[1])? } catch { files.Failed { .. } => fail unread } { fail away }
+    let size: Option<u64> = .None
+    let all_in: Vec<std.sys.DirEntry> = std.sys.Fs.list(own) ?? fail unread
+    for entry in all_in {
+        if entry.name == UNSENT { continue }
+        let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(own, entry.name)) ?? fail unread
+        if entry.name != parts[1] || !(stat.kind is .File) { fail unread }
+        size = .Some(stat.len)
+    }
+    let bytes: u64 = size ?? fail gone
+    if bytes > MOST_FILE { fail data.Refused { why: "An attached file is over 200 MB." } }
+    (std.path.join(own, parts[1]), bytes)
+}
+
+priv fn path_in(all: files.Folder, name: str) -> str needs { std.sys.Fs, Keeper } fails { data.Refused } {
+    if !is_name(name) { fail data.Refused { why: "That is no file of a message." } }
+    let own: str = all.path_of(name) catch { files.Failed { .. } => fail data.Refused { why: "The picture can't be read." } }
+    if Keeper.is_away(all, name) catch { files.Failed { .. } => fail data.Refused { why: "The picture can't be read." } } { fail data.Refused { why: "The picture is only in iCloud." } }
+    // `Folder.open` would make one that is missing.
+    let is_there: bool = try { std.sys.Fs.lstat(own)?.kind is .Dir } catch { std.sys.IoError { .. } => false }
+    let picture: Option<Vec<u8>> = if !is_there { .None } else {
+        try { Keeper.read(files.Folder.open(own)?.unlinked()?, data.PICTURE_FILE, data.MOST_PICTURE)? } catch {
+            files.Failed { why, .. } => fail data.Refused { why: if why is .TooBig { "The picture is over 5 MB." } else if why is .Away { "The picture is only in iCloud." } else { "The picture can't be read." } }
+        }
+    }
+    if kind_of(picture ?? fail data.Refused { why: "The picture isn't there any more." })? != "png" { fail data.Refused { why: "The picture is no PNG." } }
+    std.path.join(own, data.PICTURE_FILE)
+}
+
+/// From here on the copy at `path` is the message's, and stays. One that [[clear_unsent]] may be taking away just now is none any more.
+priv fn take(all: files.Folder, name: str, path: str, at: base.Moment) needs { std.sys.Fs } fails { files.Failed } {
+    let own: files.Folder = files.Folder.open(all.path_of(name)?)?.unlinked()?
+    if (try std.sys.Fs.lstat(own.path_of(UNSENT)?)) is .Ok(mark) && mark.modified.ns < a_week_before(at).ns { fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
+    own.remove(UNSENT)?
+    // It may have had the mark before this, and then the file goes, or is gone.
+    let is_cleared: bool = std.sys.Fs.exists(std.path.join(all.path_of(name)?, CLEARING)) ?? true
+    if is_cleared || !(std.sys.Fs.exists(path) ?? false) { fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
+    // Or it had it and gave it back in between, because it was young.
+    own.remove(UNSENT)?
+    // After a power cut the mark could be back though the message went out, and the picture would go a week later. So the drive has to have
+    // it first, also when the mark was gone already: then an earlier try may have failed right here.
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(all.path_of(name) catch { files.Failed { .. } => fail std.sys.io(.NotFound, name) }, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch { _ => fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
+}
+
+/// Whether a folder in `attachments` has such a name as the app gives a copy.
+pub fn is_copy(name: str) -> bool { is_name(name) }
+fn is_name(name: str) -> bool {
+    let bytes: [u8] = name
+    bytes.len() == 32 && bytes.all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' })
+}
+
+/// What the agent gets: the user's words, and a line for each picture and each file. Without words it is asked to look at them.
+fn with_lines(text: str, paths: Vec<str>) -> str {
+    if paths.is_empty() { return text.clone() }
+    let pictures: u64 = paths.count { path => is_picture(path) }
+    let what: str = if pictures == paths.len() { "image" } else { "file" }
+    let words: str = if !text.trim().is_empty() { text.clone() } else { "Please look at the attached $what${if paths.len() == 1 { "" } else { "s" }}." }
+    "$words\n\n${lines_of(paths)}"
+}
+
+priv fn lines_of(paths: Vec<str>) -> str { std.text.join(paths.map({ path => "${if is_picture(path) { data.IMAGE_PATH } else { data.FILE_PATH }}$path]" }), "\n") }
+
+/// Only a pasted picture's copy is called so: see [[file_name]].
+priv fn is_picture(path: str) -> bool { path.ends_with("/${data.PICTURE_FILE}") }

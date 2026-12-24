@@ -1,0 +1,132 @@
+/// A board's missions in the window, over the chat of the captain or of a mission's mate. What the user does there goes to the engine once.
+namespace mac
+
+struct Missions {
+    screen: screens.missions.Screen
+    /// By the number of a command, the mission it is for.
+    asked: Vec<(u64, base.Id<base.of.Mission>)> = []
+    /// Those of the board on show, and a count that goes up with each page of them or of the board.
+    page: Option<data.MissionsPage> = .None
+    news: u64 = 0
+    /// The board whose missions the screen has.
+    of: Option<base.Id<base.of.Board>> = .None
+    /// The mission to open once its board shows.
+    goal: Option<(base.Id<base.of.Board>, base.Id<base.of.Mission>)> = .None
+}
+
+/// `room` is what they are drawn in, over the chat.
+fn Missions.new(room: ui.Id) -> Missions { Missions { screen: screens.missions.Screen.new(room.child("missions").child("all"), ui.key("mac").child("asks").child("over")) } }
+
+fn Missions.takes(mut s: Missions, page: data.MissionsPage) {
+    s.page = .Some(page.clone())
+    s.news += 1
+}
+
+/// The missions, or with `over` what lies over the window for them.
+fn draw_missions(w: Window, t: kit.Theme, mut v: ui.View<Msg>, over: bool) {
+    if !w.has_missions() { return }
+    v.scope(if over { "asks" } else { "missions" }, { move what: screens.missions.In => Msg.Missions { what: move what } }) { mut v =>
+        if over { screens.missions.draw_over(mut v, "over", w.missions.screen, t) } else { screens.missions.draw(mut v, "all", w.missions.screen, t) }
+    }
+}
+
+/// Whether the panel shows a chat that the missions stand above: not the minion's, nor that of a card's agent.
+fn Window.has_missions(w: Window) -> bool {
+    if w.missions.page.is_none() || !(w.panel.tab() is .Chat) || w.panel.talk().is_none() { return false }
+    w.page is .Some((page, _)) && !page.cards.any({ c => w.panel.left.agent_card == .Some(c.id) && c.thread.is_some() })
+}
+
+/// After each message, once the pages of its board are there. The live mission is the board's own, so its tab is open wherever it was picked.
+fn Window.show_missions(mut w: Window) {
+    let (is_new, goal) = (w.missions.of != w.on, w.missions.goal)
+    if w.page is .Some((page, _)) && w.missions.page is .Some(them) {
+        w.missions.screen.show(page, them, w.missions.news)
+        if is_new { w.missions.screen.fold(w.panel.left.mission_collapsed) }
+        // The board comes back with the filter that the user left on it.
+        if w.panel.left.filter_mission is .Some(id) && !them.missions.any({ row => row.mission.id == id && row.mission.phase.is_open() }) {
+            // A mission that is over narrows nothing.
+            w.panel.left.filter_mission = .None
+            w.keep_panel()
+        } else if is_new { w.missions.screen.filter = w.panel.left.filter_mission }
+        if goal is .Some((board, id)) && w.on == .Some(board) {
+            w.missions.goal = .None
+            // What was only proposed is on the board's own tab.
+            let begun = them.missions.any({ row => row.mission.id == id && row.mission.phase != .Proposed })
+            w.missions.screen.open(if begun { .Some(id) } else { .None })
+        }
+        w.panel.mates = []
+        w.panel.mate_notes = [(data.Seat.MissionMate(row.mission.id), left.value.clone()) for row in them.missions if row.mission.handoff_digest is .Some(left)]
+        for row in them.missions { if row.mission.has_mate() && row.mission.mate is .Some(mate) { w.panel.mates.push((row.mission.id, mate.value.thread_id.clone())) } }
+    } else { return }
+    w.missions.of = w.on
+    let (on, folded) = (w.missions.screen.on, w.missions.screen.folded)
+    if w.panel.left.mission != on || w.panel.left.mission_collapsed != folded {
+        w.panel.left.mission = on
+        w.panel.left.mission_collapsed = folded
+        w.keep_panel()
+    }
+}
+
+/// Lets the missions do something, and passes on what they want of the keyboard and the clock.
+fn Mac.on_missions(mut a: Mac, move what: screens.missions.In, mut cmds: ui.Cmds<Msg>) {
+    if what is .Tab { .. } { a.window.led.went = true }
+    kit.give(move what, mut cmds, { move what => Msg.Missions { what: move what } }) { move what, mut asked => a.window.missions.screen.on(move what, mut asked) }
+}
+
+/// How a command ended. True when the missions say why themselves.
+fn Window.mission_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let .Some(mission) = take_own(mut w.missions.asked, n) else { return false }
+    w.missions.screen.answered(mission, how.why())
+    w.crane.sets_off(n, how is .Did(_))
+    !(how is .Did(_))
+}
+
+/// Does what the missions gave out.
+fn Window.heed_missions(mut w: Window) {
+    for out in std.mem.replace(mut w.missions.screen.outs, []) {
+        match out {
+            .Do(command) => {
+                w.act(command.clone())
+                w.load_crane(command)
+                // Its buttons wait for that. Showing a tab waits for nothing.
+                if (if command is .Mission(what) { what.mission() } else { w.missions.screen.on }) is .Some(id) { w.missions.asked.push((w.count, id)) }
+            }
+            .Wish(.Filter(wanted)) => {
+                let to = wanted
+                // The cards are on the board, so in the yard this always shows them.
+                if w.panel.in_yard() {
+                    to = w.missions.screen.on
+                    w.missions.screen.filter = to
+                    w.leave_yard()
+                }
+                w.panel.left.filter_mission = to
+                w.keep_panel()
+            }
+            .Wish(.Workbench(id)) => w.open_bench(id)
+            .Wish(.Mention(id)) => w.mention(id)
+            // A mate wrote it, so nothing but a web address counts.
+            .Wish(.Web(url)) => w.open_web(url)
+        }
+    }
+}
+
+/// Names the mission in the message the user writes, as a link to it.
+fn Window.mention(mut w: Window, id: base.Id<base.of.Mission>) {
+    let .Some(page) = w.missions.page else { return }
+    let .Some(row) = page.missions.find({ row => row.mission.id == id }) else { return }
+    w.puts("${base.link_to(row.mission.title, kit.text.AppLink.new(.Mission, id.text()).url())} ")
+}
+
+/// Into the message the user writes in the chat on show, or in the captain's when the panel beside the board has something else.
+fn Window.puts(mut w: Window, text: str) {
+    if !w.has_yard() && w.pull_talk().is_none() { w.needs_chat() }
+    if w.chats.thread.is_none() { return }
+    w.missions.screen.shows_chat()
+    let now = w.chats.screen.now
+    w.chats.screen.talks[now].draft.insert(text)
+    w.chats.screen.talks[now].draft.focus()
+}
+
+/// After something that may have put words or files into the box of the chat on show, which `was` like this: a workbench that hides it shows
+/// it then.
+fn Window.shows_new(mut w: Window, was: (str, u64)) { if w.chats.in_box() != was { w.missions.screen.shows_chat() } }

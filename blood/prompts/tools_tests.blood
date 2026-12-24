@@ -1,0 +1,21 @@
+namespace prompts
+
+test "every tool a text in this package names is one of the table's" {
+    provide { std.sys.Host } {
+        let known = tools()
+        let named: u64 = 0
+        for entry in std.sys.Fs.list("prompts")? {
+            if !entry.name.ends_with(".blood") || entry.name.ends_with("_tests.blood") { continue }
+            for name in tools_in(std.sys.Fs.read_text("prompts/${entry.name}")?) {
+                assert known.contains(name)
+                named += 1
+            }
+        }
+        assert named > 30
+    }
+}
+
+test "a text's tools are found wherever they stand" {
+    assert tools_in("clawban_inbox: call `clawban_get_board` or clawban_*, then clawban_open.") == ["inbox", "get_board", "open"]
+    assert tools_in("No tool of clawban") == []
+}

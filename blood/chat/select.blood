@@ -1,0 +1,249 @@
+/// Selecting text over messages. `kit.text.Selection` covers one text; this one goes from a letter in one message to a letter
+/// in another, over rows that aren't laid out any more. Letters are found as there: a press is noted, and looked up before
+/// the next frame, when the window's fonts are at hand.
+namespace chat
+
+/// A place between two letters: the item, its part, the text in that, and the byte.
+@derive(Copy, Eq, Show)
+struct Place { seq: u64, part: u32, bit: u32, at: u64 }
+
+priv const LAST: u32 = 4_000_000_000
+
+priv fn Place.before(a: Place, b: Place) -> bool {
+    if a.seq != b.seq { return a.seq < b.seq }
+    if a.part != b.part { return a.part < b.part }
+    if a.bit != b.bit { a.bit < b.bit } else { a.at < b.at }
+}
+
+/// A point in a row, counted from its top left.
+@derive(Copy, Eq, Show)
+struct Spot { seq: u64, part: u32, x: f32, y: f32 }
+
+@derive(Copy)
+enum Do {
+    Press { at: Spot, grain: kit.text.Grain, extend: bool }
+    Drag { at: Spot }
+    /// A right click, and where in the window its menu goes.
+    Menu { at: Spot, x: f32, y: f32 }
+    Release { at: Spot, names: bool }
+    Copy
+}
+
+struct Selection {
+    from: Place = Place { seq: 0, part: 0, bit: 0, at: 0 }
+    to: Place = Place { seq: 0, part: 0, bit: 0, at: 0 }
+    /// What the first press took. It stays selected whichever way the pointer goes.
+    held_from: Place = Place { seq: 0, part: 0, bit: 0, at: 0 }
+    held_to: Place = Place { seq: 0, part: 0, bit: 0, at: 0 }
+    grain: kit.text.Grain = .Letter
+    dragging: bool = false
+    /// The row and the text the pointer went down on, which has the pointer until it goes up.
+    grip: Option<(u64, u32, u32)> = .None
+    /// Where the pointer was last, in the window.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    dos: Vec<Do> = []
+    /// The bands have to be found again.
+    stale: bool = false
+}
+
+fn Selection.is_empty(s: Selection) -> bool { !s.from.before(s.to) }
+
+fn Selection.clear(mut s: Selection) {
+    s.from = s.held_from
+    s.to = s.from
+    s.stale = true
+}
+
+/// All of an item.
+fn Selection.whole(mut s: Selection, seq: u64) {
+    s.held_from = Place { seq, part: 0, bit: 0, at: 0 }
+    s.held_to = Place { seq, part: LAST, bit: LAST, at: 0 }
+    s.from = s.held_from
+    s.to = s.held_to
+    s.stale = true
+}
+
+/// The row folds, so places in it mean nothing any more.
+fn Selection.forget(mut s: Selection, r: Row) {
+    if s.is_empty() { return }
+    let end = r.seq + r.count.to_u64()
+    if s.from.seq >= r.seq && s.from.seq < end || s.to.seq >= r.seq && s.to.seq < end { s.clear() }
+}
+
+/// A row was laid out again as more of its text came in. That can change what was there, as when a link closes: then nothing
+/// is selected rather than something else.
+fn Selection.check(mut s: Selection, old: Near, new: Near) {
+    s.stale = true
+    if s.is_empty() { return }
+    for p in [s.from, s.to] {
+        if p.seq != old.row.seq || p.part != old.row.part || p.bit.to_u64() >= old.bits.len() { continue }
+        let bit = p.bit.to_u64()
+        let was: view str = old.bits[bit].laid.text
+        let upto = std.num.min(p.at, was.len())
+        if bit >= new.bits.len() || !new.bits[bit].laid.text.starts_with(was[..upto]) { return s.clear() }
+    }
+}
+
+priv fn Near.place(n: Near, bit: u64, at: u64) -> Place { Place { seq: n.row.seq, part: n.row.part, bit: bit.to_u32(), at } }
+
+/// The text nearest to a point.
+priv fn Near.bit_at(n: Near, y: f32) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = 1.0e30
+    for i in 0..n.bits.len() {
+        let b = n.bits[i]
+        let far = if y < b.y { b.y - y } else { std.num.max(y - b.y - b.laid.h, 0.0) }
+        if far < least { least = far; best = .Some(i) }
+    }
+    best
+}
+
+/// What a press on a point takes: nothing between two letters, a word or a paragraph.
+priv fn Near.grown(n: Near, x: f32, y: f32, grain: kit.text.Grain, zoom: f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) -> (Place, Place) {
+    let .Some(i) = n.bit_at(y) else {
+        // A line of work that is folded has no text: it is a place all the same.
+        let here = n.place(0, 0)
+        return (here, here)
+    }
+    let b = n.bits[i]
+    let hit = b.laid.hit(x - b.x, y - b.y, zoom, stops)
+    let r = match grain {
+        .Letter => kit.text.Reach { from: hit.near, to: hit.near }
+        .Word => kit.text.word_at(b.laid.text, hit.on)
+        .Paragraph => kit.text.paragraph_at(b.laid.text, hit.on)
+    }
+    (n.place(i, r.from), n.place(i, r.to))
+}
+
+/// The address of the link at a point, and what it says.
+fn Near.link_at(n: Near, x: f32, y: f32) -> Option<(str, str)> {
+    for b in n.bits {
+        if y < b.y || y >= b.y + b.laid.h { continue }
+        let link = b.laid.link_under(x - b.x, y - b.y)
+        if link > 0 { return .Some((b.laid.links[link.to_u64() - 1].clone(), b.laid.link_words(link))) }
+    }
+    .None
+}
+
+/// Does what was done since the last frame, in order: ⌘C may come before the frame after a drag.
+fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: kit.text.Sizes, mut outs: Vec<Out>, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+    let zoom = c.laid_for.zoom
+    let named: str = ""
+    for one in std.mem.replace(mut c.sel.dos, []) {
+        let spot = match one {
+            .Press { at, .. } | .Drag { at } | .Menu { at, .. } | .Release { at, .. } => at
+            .Copy => {
+                if !c.sel.is_empty() { outs.push(.Copy { text: c.selected(index) }) }
+                continue
+            }
+        }
+        let ix = c.row_of(spot.seq, spot.part)
+        if ix >= c.rows.len() { continue }
+        // It may have been scrolled away between the press and this frame.
+        let away: Option<Near> = if c.near_of(c.rows[ix]) is .None { .Some(c.lay(c.rows[ix], c.laid_for, t, index, mut sizes, measure)) } else { .None }
+        let kept = c.near_of(c.rows[ix]) ?? 0
+        let n: view Near = if away is .Some(a) { a } else { c.near[kept] }
+        match one {
+            .Press { grain, extend: asked, .. } => {
+                let extend = asked && c.sel.held_from.seq > 0
+                let took = n.grown(spot.x, spot.y, if extend { c.sel.grain } else { grain }, zoom, stops)
+                if extend { c.sel.reach_to(took) } else {
+                    c.sel.grain = grain
+                    c.sel.held_from = took.0
+                    c.sel.held_to = took.1
+                    c.sel.from = took.0
+                    c.sel.to = took.1
+                }
+            }
+            .Drag { .. } => {
+                let took = n.grown(spot.x, spot.y, c.sel.grain, zoom, stops)
+                c.sel.reach_to(took)
+            }
+            .Menu { x, y, .. } => {
+                let here = n.grown(spot.x, spot.y, .Letter, zoom, stops).0
+                if here.before(c.sel.from) || !here.before(c.sel.to) {
+                    let took = n.grown(spot.x, spot.y, .Word, zoom, stops)
+                    c.sel.grain = .Word
+                    c.sel.held_from = took.0
+                    c.sel.held_to = took.1
+                    c.sel.from = took.0
+                    c.sel.to = took.1
+                }
+                let link: Option<str> = if n.link_at(spot.x, spot.y) is .Some((url, _)) { .Some(url.clone()) } else { .None }
+                outs.push(.Menu { x, y, selected: !c.sel.is_empty(), link: move link, seq: spot.seq })
+            }
+            .Release { names, .. } => {
+                if c.sel.is_empty() {
+                    if n.link_at(spot.x, spot.y) is .Some((url, words)) {
+                        if !names { if leaving(url) is .Some(out) { outs.push(move out) } }
+                        else if base.is_web(url) || kit.text.AppLink.parse(url) is .Some(_) {
+                            named.push("${base.link_to(words, url)} ")
+                        }
+                    }
+                } else {
+                    let text = c.selected(index)
+                    let letters = text.char_count()
+                    outs.push(.Say { text: if letters <= 200 { "$text, selected" } else { "$letters characters selected" }, urgent: false })
+                }
+            }
+            .Copy => {}
+        }
+        c.sel.stale = true
+    }
+    if named != "" {
+        c.draft.insert(named)
+        c.draft.focus()
+    }
+    if !c.sel.stale { return }
+    c.sel.stale = false
+    let (from, to) = (c.sel.from, c.sel.to)
+    for n in mut c.near {
+        for i in 0..n.bits.len() {
+            let r = n.reach_in(i, from, to)
+            n.bits[i].bands = if r.from >= r.to { [] } else { n.bits[i].laid.bands(r, zoom, stops) }
+        }
+    }
+}
+
+priv fn Selection.reach_to(mut s: Selection, took: (Place, Place)) {
+    s.from = if took.0.before(s.held_from) { took.0 } else { s.held_from }
+    s.to = if s.held_to.before(took.1) { took.1 } else { s.held_to }
+}
+
+/// The bytes of text `bit` between two places.
+priv fn Near.reach_in(n: Near, bit: u64, from: Place, to: Place) -> kit.text.Reach {
+    let text: view str = n.bits[bit].laid.text
+    let (start, end) = (n.place(bit, 0), n.place(bit, text.len()))
+    if !from.before(end) || !start.before(to) { return kit.text.Reach { from: 0, to: 0 } }
+    kit.text.Reach {
+        from: if start.before(from) { text.floor_char_boundary(from.at) } else { 0 }
+        to: if to.before(end) { text.floor_char_boundary(to.at) } else { text.len() }
+    }
+}
+
+/// What copying gives: the text itself, an empty line between two messages. Rows that were let go of are laid out again for
+/// it, without the fonts, as only their text matters. What is folded isn't in it.
+fn Talk.selected(c: Talk, index: kit.text.LinkIndex) -> str {
+    let out = ""
+    if c.sel.is_empty() { return out }
+    let (from, to) = (c.sel.from, c.sel.to)
+    let was: Option<u64> = .None
+    let theme = kit.Theme.new(.Dark)
+    let sizes = kit.text.Sizes {}
+    for i in c.row_of(from.seq, from.part)..c.rows.len() {
+        let row = c.rows[i]
+        if row.seq > to.seq { break }
+        let kept = c.near_of(row)
+        let away: Option<Near> = if kept is .None { .Some(c.lay(row, c.laid_for, theme, index, mut sizes, { _, _ => 1.0 })) } else { .None }
+        let n: view Near = if away is .Some(a) { a } else { c.near[kept ?? 0] }
+        for bit in 0..n.bits.len() {
+            let r = n.reach_in(bit, from, to)
+            if r.from >= r.to { continue }
+            if was is .Some(seq) { out.push(if seq == row.seq { "\n" } else { "\n\n" }) }
+            out.push(n.bits[bit].laid.text[r.from..r.to])
+            was = .Some(row.seq)
+        }
+    }
+    out
+}

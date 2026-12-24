@@ -1,0 +1,394 @@
+/// A board's settings and its worktrees in the app's window, on pages and answers that the test brings. No worktree of this Mac is in it, and
+/// nothing goes to an engine.
+namespace mac
+
+priv const POND: str = "/work/harbour.worktrees/pond"
+/// Board 1 of two, with the settings read and its own open.
+priv fn at_board() -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.brings(.Board(number(1)), .Board(labelled_page(1)))
+    let _ = r.commands()
+    r.hear(.Do { it: .BoardSettings })
+    r
+}
+priv fn labelled_page(n: u64) -> data.BoardPage {
+    let page = board_page(n, false)
+    page.board.pr_labels = ["harbour"]
+    page
+}
+priv fn Rig.on_own(mut r: Rig, move what: screens.board_settings.In) { r.hear(.BoardPrefs { what: move what }) }
+priv fn Rig.renames(mut r: Rig, text: str) { r.on_own(.Name { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }) }
+priv fn Rig.sent(mut r: Rig) -> Vec<data.Command> { [one.1.clone() for one in r.commands()] }
+priv fn Rig.waits_for(r: Rig, what: data.Source) -> bool { r.a.window.reads.contains(.Sources(what.clone())) }
+priv fn Rig.hits(mut r: Rig, key: ui.KeyIn) {
+    r.w.input_with(mut r.a, ui.Input.Key { key }, shown, heard)
+    r.hear(.Minute)
+}
+/// The settings of board `n` are on screen.
+priv fn Rig.shows_own(r: Rig, n: u64) -> bool { r.says("how agents work on its cards") && r.a.window.board_prefs.page is .Some((page, _)) && page.board.id == number(n) }
+priv fn worktrees() -> data.Source { .Worktrees { board: number(1) } }
+priv fn trees(ignored: Vec<str> = []) -> data.Page {
+    .Own(.Worktrees([data.WorktreeRow { path: POND, branch: .Some("pond"), head: .Some("abc"), pull: .Some("u/7"), kind: .Git, bytes: .Some(88_000_000), ignored: ignored.clone() }]))
+}
+/// The sheet with the worktrees over the settings, with one that may go.
+priv fn at_trees() -> Rig needs { std.test.Asserts } {
+    let r = at_board()
+    r.on_own(.Worktrees { from: r.w.focused() })
+    assert r.says("Looking at the worktrees") && r.waits_for(worktrees())
+    r.brings(.Sources(worktrees()), trees())
+    assert !r.waits_for(worktrees()) && r.commands().is_empty()
+    r
+}
+/// The user ticks it and presses the button. The one command that this sends.
+priv fn Rig.sweeps(mut r: Rig) -> u64 needs { std.test.Asserts } {
+    r.press("pond")
+    assert r.commands().is_empty()
+    r.press("Remove 1 worktree")
+    let sent = r.commands()
+    let picks: Vec<data.SweepPick> = [data.SweepPick { path: POND, ignored: [], made_again: [] }]
+    assert sent.len() == 1 && sent[0].1 == .Board(.Sweep { board: number(1), picks })
+    sent[0].0
+}
+priv fn lost() -> Ended { .Gone(data.Gone { may_have_acted: true }) }
+
+test "a board's settings open from the menu bar, its toolbar and its row, also of a board that isn't on show" {
+    let r = at_board()
+    for way in [Msg.Do { it: .BoardSettings }, .Cards { what: .Option(.Settings) }, .Side { what: .Settings(number(1)) }] {
+        r.hear(way.clone())
+        assert r.shows_own(1)
+        // The user looks at the settings, not at the board under them.
+        r.hear(.Front { is: true })
+        assert r.a.window.looked is .None | .Some(.Look { at: .None, .. })
+        r.press("Cancel")
+        assert !r.a.window.board_prefs.is_open() && r.commands().is_empty()
+    }
+    r.hear(.Side { what: .Settings(number(2)) })
+    assert !r.a.window.board_prefs.is_open() && r.a.window.reads.contains(.Board(number(2)))
+    r.brings(.Board(number(2)), .Board(board_page(2, false)))
+    assert r.shows_own(2) && r.a.window.side.on == .Board(number(1))
+    let none = rig()
+    none.hear(.Do { it: .BoardSettings })
+    assert none.says("Open a board first.")
+}
+
+test "Save is one command, a refusal is said in the sheet with all that was typed, and after Cancel over the window" {
+    let r = at_board()
+    r.renames("Lighthouse")
+    r.press("Save")
+    r.press("Save")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Board(.Together(_))
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full." }) })
+    assert r.says("The disk is full.") && r.a.toasts.is_empty() && r.a.window.board_prefs.is_open()
+    r.press("Save")
+    let again = r.commands()
+    r.came(.Ended { n: again[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+    assert again.len() == 1 && again[0].1 == sent[0].1 && !r.a.window.board_prefs.is_open()
+    // The next sheet hears nothing of an older one.
+    r.hear(.Do { it: .BoardSettings })
+    r.renames("Mole")
+    r.press("Save")
+    let old = r.commands()
+    r.press("Cancel")
+    r.hear(.Do { it: .BoardSettings })
+    r.came(.Ended { n: old[0].0, how: .Refused(data.Refused { why: "The disk is full." }) })
+    assert !r.a.toasts.is_empty() && r.a.window.board_prefs.open[0].foot("Save", "save", 0.0).words == ""
+}
+
+test "a link leaves settings open that the user changed, and closes others; a window that closes keeps what was typed" {
+    for changed in [true, false] {
+        let r = at_board()
+        if changed { r.renames("Lighthouse") }
+        r.hear(.Closed)
+        r.hear(.Reopened)
+        assert r.a.window.board_prefs.is_open()
+        r.hear(.Link { url: "clawban://board/${number<base.of.Board>(2).text()}" })
+        assert r.a.window.board_prefs.is_open() == changed && r.a.window.side.on == .Board(number(2)) && r.commands().is_empty()
+    }
+}
+
+test "a folder that is picked goes to the sheet that asked, once" {
+    let r = at_board()
+    r.a.window.board_prefs.open[0].outs.push(.ChooseFolder)
+    r.hear(.Minute)
+    let picked = shell.App.hear(r.a, shell.Event.Folder { win: Win.Main, path: "/src/mole" })
+    if move picked is .Some(msg) { r.hear(move msg) }
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .App(.AddRepo { folder: "/src/mole" })
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That folder isn't in a repository." }) })
+    assert r.a.toasts.is_empty()
+    r.hear(.Folder { path: "/src/mole" })
+    assert r.commands().is_empty()
+}
+
+test "the app's settings open over a board's and leave them as they were, and a menu command waits for changes" {
+    let r = at_board()
+    r.renames("Lighthouse")
+    r.on_own(.Settings)
+    assert r.a.window.prefs.is_open() && r.a.window.board_prefs.is_open() && !r.says("how agents work on its cards")
+    r.hits(.Escape)
+    assert !r.a.window.prefs.is_open() && r.shows_own(1) && r.a.window.board_prefs.open[0].is_changed()
+    // Nothing opens under the sheet, where nobody would see it.
+    r.hear(.Do { it: .NewTask })
+    assert !r.a.window.making.is_open() && r.says("Save or cancel the board's settings first.") && r.shows_own(1) && r.commands().is_empty()
+    r.press("Cancel")
+    r.hear(.Do { it: .BoardSettings })
+    r.a.window.making.card = .Some(number(77))
+    r.hear(.Do { it: .NewTask })
+    assert r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
+    // One sheet at a time: they don't open over New Session, nor by themselves once that has closed.
+    r.hear(.Do { it: .BoardSettings })
+    assert r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
+    r.press("Cancel")
+    r.hear(.Minute)
+    assert !r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
+    // Files dropped while it is open go nowhere.
+    r.hear(.Do { it: .BoardSettings })
+    let had = r.a.window.orders.len()
+    r.hear(.Chat { it: .Typed { slot: 1, heard: .Files { paths: ["/made-up/a.txt"] } } })
+    r.hear(.Chat { it: .Typed { slot: 1, heard: .Promised { drop: 7 } } })
+    // Those for a new session, whose sheet is still there under it, too.
+    r.hear(.Making { what: .Session { what: .Typed { heard: .Files { paths: ["/made-up/b.txt"] } } } })
+    r.hear(.Making { what: .Session { what: .Typed { heard: .Promised { drop: 8 } } } })
+    assert r.a.window.orders.len() == had && !r.says("b.txt") && !r.says("File from another app")
+}
+
+test "the search and the import take the place of a board's settings unless something changed there, and an agent that leads elsewhere waits" {
+    for other in [Command.FindAgent, .ImportSession, .ImportLinearIssue] {
+        let r = on_board()
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.hear(.Do { it: other })
+        assert r.a.window.finds.is_open()
+        r.hear(.Do { it: .BoardSettings })
+        assert r.a.window.finds.is_open() && !r.a.window.board_prefs.is_open()
+        r.a.window.finds = Finds {}
+        // Nor do they come by themselves once that has closed.
+        r.hear(.Minute)
+        assert !r.a.window.board_prefs.is_open()
+        r.hear(.Do { it: .BoardSettings })
+        assert r.a.window.board_prefs.is_open()
+        r.renames("Pond")
+        r.hear(.Do { it: other })
+        assert !r.a.window.finds.is_open() && r.a.window.board_prefs.is_open() && r.says("Save or cancel the board's settings first.")
+        r.hear(.Leads { at: .Board(number(2)) })
+        r.hear(.Led)
+        assert r.a.window.led.to == .Some(.Board(number(2))) && r.a.window.board_prefs.is_open()
+        // Without a change they go, and what was asked for opens.
+        r.on_own(.Close)
+        r.hear(.Do { it: .BoardSettings })
+        assert r.a.window.board_prefs.is_open()
+        r.hear(.Do { it: other })
+        assert r.a.window.finds.is_open() && !r.a.window.board_prefs.is_open()
+    }
+}
+
+test "a list that can't be read is said in the sheet, and Delete asks as the sidebar does" {
+    let r = at_board()
+    assert r.waits_for(.Projects)
+    r.came(.Unread { it: data.Unread { read: .Sources(.Projects), why: data.Refused { why: "T3 Code isn't running." } } })
+    assert r.says("T3 Code isn't running.") && r.a.toasts.is_empty() && !r.waits_for(.Projects)
+    r.on_own(.Delete)
+    assert !r.a.window.board_prefs.is_open() && r.says("Deletes the board and its cards.") && r.commands().is_empty()
+}
+
+test "worktrees are removed only by the user's press: nothing that opens, comes or ends sends the command" {
+    let r = at_trees()
+    // Without a tick the button does nothing.
+    r.press("Remove")
+    r.hits(.Enter)
+    for _ in 0..2 {
+        r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+        r.came(.Joined)
+        r.came(.Missed)
+        r.hear(.Minute)
+        r.press("Look Again")
+        r.brings(.Sources(worktrees()), trees())
+    }
+    assert r.commands().is_empty()
+    // A tick alone neither, also when the sheet closes with it.
+    r.press("pond")
+    r.press("Look Again")
+    r.brings(.Sources(worktrees()), trees())
+    r.press("Close")
+    r.press("Cancel")
+    assert r.commands().is_empty() && !r.a.window.board_prefs.shows_sweep()
+    r.hear(.Do { it: .BoardSettings })
+    r.on_own(.Worktrees { from: r.w.focused() })
+    r.brings(.Sources(worktrees()), trees())
+    // The sheet that opens has no tick from the one before.
+    r.press("Remove")
+    assert r.commands().is_empty()
+    let _ = r.sweeps()
+}
+
+test "while worktrees are being removed a second press sends nothing, also from a sheet that was closed and opened again" {
+    let r = at_trees()
+    let n = r.sweeps()
+    r.press("Remove 1 worktree")
+    r.hear(.Sweep { what: .Sweep })
+    r.hits(.Escape)
+    assert !r.a.window.board_prefs.shows_sweep() && r.a.window.board_prefs.is_open()
+    r.on_own(.Worktrees { from: r.w.focused() })
+    assert r.a.window.board_prefs.shows_sweep() && r.says("pond")
+    r.hear(.Sweep { what: .Sweep })
+    // Another board's have to wait for it.
+    r.press("Close")
+    r.press("Cancel")
+    r.hear(.Side { what: .Settings(number(2)) })
+    r.brings(.Board(number(2)), .Board(board_page(2, false)))
+    r.on_own(.Worktrees { from: r.w.focused() })
+    assert r.says("Worktrees of another board are still being removed.") && !r.a.window.board_prefs.shows_sweep()
+    assert r.commands().is_empty()
+    // Nobody shows them now, so the window says how it went.
+    r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [], swept: .Some(data.Swept { gone: [POND] }) }) })
+    assert r.says("Removed 1 worktree, 88 MB.") && r.a.window.board_prefs.sweep.is_empty()
+}
+
+test "a connection that is cut while worktrees are removed sends nothing again, and the user reads that some may be gone" {
+    for hidden in [false, true] {
+        let r = at_trees()
+        let n = r.sweeps()
+        if hidden { r.press("Close") }
+        r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+        r.came(.Ended { n, how: lost() })
+        assert r.says("Some may be gone all the same: look again.") && r.a.window.board_prefs.shows_sweep() != hidden
+        r.came(.Joined)
+        r.came(.Missed)
+        r.hear(.Minute)
+        assert r.commands().is_empty() && r.waits_for(worktrees()) != hidden
+        if hidden { continue }
+        // It looks, and that alone. The words stay until the user does something.
+        r.brings(.Sources(worktrees()), .Own(.Worktrees([])))
+        assert r.says("Some may be gone all the same") && r.says("No worktrees") && r.commands().is_empty()
+    }
+}
+
+/// What VoiceOver says of the control that has the keyboard.
+priv fn Rig.speaks(r: Rig) -> str { if r.w.focused().is_none() { "" } else { r.w.a11y.speak(r.w.focused()) } }
+
+test "Escape closes the worktrees alone, the keyboard is on their button again, and the next Escape closes the settings" {
+    let r = at_board()
+    // Tab brings it into view.
+    for _ in 0..80 { if r.speaks().contains("Clean Up Worktrees") { break }; r.hits(.Tab) }
+    assert r.speaks().contains("Clean Up Worktrees")
+    r.hits(.Enter)
+    r.brings(.Sources(worktrees()), trees())
+    assert r.a.window.board_prefs.shows_sweep()
+    r.hits(.Tab)
+    assert !r.speaks().contains("Clean Up Worktrees")
+    r.hits(.Escape)
+    assert !r.a.window.board_prefs.shows_sweep() && r.a.window.board_prefs.is_open()
+    assert r.speaks().contains("Clean Up Worktrees")
+    r.hits(.Escape)
+    assert !r.a.window.board_prefs.is_open() && r.commands().is_empty()
+}
+
+/// Presses "Label Existing PRs", and gives the number of its command.
+priv fn Rig.labels(mut r: Rig) -> u64 needs { std.test.Asserts } {
+    r.on_own(.Labels { what: .Existing })
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == .Board(.LabelPulls { board: number(1) })
+    sent[0].0
+}
+priv const NOBODY_KNOWS: str = "nobody knows whether they were labelled"
+
+test "labelling open pull requests ends with the answer, or when the engine goes away, and then nobody knows whether it was done" {
+    for way in 0..4u64 {
+        let r = at_board()
+        let n = r.labels()
+        r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) })
+        r.on_own(.Labels { what: .Existing })
+        assert r.commands().is_empty()
+        match way {
+            0 => { r.came(.Labelled { board: number(2), went: data.LabelsWent {} }); r.came(.Labelled { board: number(1), went: data.LabelsWent { labelled: 2 } }) }
+            1 => r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+            2 => r.came(.Missed)
+            _ => { r.press("Cancel"); r.came(.Missed) }
+        }
+        assert r.says("Labelled 2 PRs.") == (way == 0) && r.says(NOBODY_KNOWS) == (way != 0) && r.a.toasts.is_empty() == (way != 3)
+        assert r.commands().is_empty() && r.a.window.board_prefs.labels.is_empty()
+        // It can be pressed again.
+        if way != 3 { let _ = r.labels() }
+    }
+}
+
+test "the labels go to the board first, and the pull requests get them also when the settings were closed meanwhile" {
+    for closes in [false, true] {
+        let r = at_board()
+        r.a.window.board_prefs.open[0].outs.push(.Label(.Board(.Edit { board: number(1), edits: [.PrLabels(["mole"])] })))
+        r.hear(.Minute)
+        let sent = r.commands()
+        assert sent.len() == 1
+        if !closes { continue }
+        r.press("Cancel")
+        r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        assert r.sent() == [data.Command.Board(.LabelPulls { board: number(1) })]
+        r.came(.Labelled { board: number(1), went: data.LabelsWent { labelled: 1 } })
+        assert r.says("Labels on Board 1") && r.says("Labelled 1 PR.")
+    }
+}
+
+test "what is in a project's folder comes to the sheet, and Clove is turned on there by Save alone" {
+    let r = at_board()
+    let look: data.Source = .Repo { folder: "/work/harbour" }
+    r.a.window.board_prefs.open[0].outs.push(.Ask(look.clone()))
+    r.hear(.Minute)
+    assert r.waits_for(look) && r.commands().is_empty()
+    r.brings(.Sources(look.clone()), .Own(.Repo(data.RepoPage { is_git: true, has_clove: true })))
+    assert !r.waits_for(look) && r.commands().is_empty()
+    let on: data.Command = .App(.Clove { folder: "/work/harbour", on: true })
+    r.a.window.board_prefs.open[0].outs.push(.Do(on.clone()))
+    r.hear(.Minute)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == on
+    // Closed by then, the window says why it didn't work, and nothing is sent again.
+    r.press("Cancel")
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The file can't be changed." }) })
+    assert r.says("The file can't be changed.") && r.commands().is_empty()
+}
+
+test "a captain who has no place to work leads to the settings of the board on show" {
+    let r = rig()
+    r.page(boards(2))
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    let page = board_page(1, false)
+    page.board.t3 = .None
+    r.shows(page)
+    r.hear(.Captain)
+    assert r.says("No captain for this board") && r.a.window.board_prefs.open.is_empty()
+    r.presses(.Settings)
+    assert r.shows_own(1) && !r.says("isn't in this version yet") && r.commands().is_empty()
+}
+
+test "a sheet that closes and leads to a board's settings or the form for a new board isn't in their way" {
+    let r = crewed()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.shows(board_page(1, false))
+    for (way, is_form) in [(Msg.Panel { what: .Settings }, false), (.Side { what: .Settings(number(1)) }, false), (.Side { what: .NewBoard }, true)] {
+        r.presses(.PickThread)
+        assert r.a.window.is_asked()
+        // The layout still has the sheet while both are heard.
+        let _ = r.at_once([.Panel { what: .Pick { what: .Close } }, way.clone()])
+        assert r.a.window.is_asked() && r.a.window.board_prefs.is_open() != is_form && r.a.window.making.is_open() == is_form
+        r.hear(.Minute)
+        assert r.a.window.sheets == 1 && !r.a.window.is_asked()
+        r.a.window.board_prefs.open = []
+        r.a.window.making.session = []
+        r.a.window.making.form = []
+        r.hear(.Minute)
+    }
+}
+
+test "a board's settings whose page comes late don't open over a question that came meanwhile" {
+    for asks in [false, true] {
+        let r = on_board()
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.hear(.Side { what: .Settings(number(2)) })
+        assert !r.a.window.board_prefs.is_open()
+        if asks { r.hear(.Side { what: .Ask(.Delete(number(1))) }) }
+        r.shows(board_page(2, false))
+        assert r.a.window.board_prefs.is_open() == !asks && r.a.window.is_asked() == asks && r.a.window.sheets == 1
+    }
+}

@@ -1,0 +1,124 @@
+/// The labels that agents' pull requests get on a board: which repository they are picked from, and putting them on those that are open
+/// already.
+namespace screens.board_settings
+
+pub enum LabelsIn {
+    /// `from` is the button, which has the keyboard again after `Done`.
+    Open { from: ui.Id }
+    Done
+    Rows { what: screens.pick.LabelIn }
+    Existing
+}
+
+/// Labelling what is open: the board gets the labels first, then the engine is asked, and it says once how it went.
+@derive(Copy, Eq) enum Labelling { No, Saving, Asked }
+
+struct Tags {
+    /// Where the labels on show are from, or "" when there is nowhere to ask.
+    folder: str = ""
+    /// The repository the user picked for that, on a board whose cards use several.
+    chosen: str = ""
+    rows: screens.pick.Labels = screens.pick.Labels.new(ui.Id.none(), "", [])
+    from: Option<ui.Id> = .None
+    /// Those that are on their way to the board.
+    sent: Vec<str> = []
+    does: Labelling = .No
+    report: str = ""
+    refused: str = ""
+}
+
+/// Agents can open pull requests for the board, or it has labels already.
+fn Screen.shows_labels(s: Screen) -> bool { s.draft.agents.on || s.has_threads || !s.repos.is_empty() || !s.draft.was.pr_labels.is_empty() }
+
+/// The repository that the labels are from: the board's own, else one that its cards use.
+fn Screen.label_repo(s: Screen) -> data.Named {
+    if s.draft.agents.on { return if s.draft.agents.place() is .Some(place) { data.Named { id: place.folder(), name: place.name() } } else { data.Named { id: "", name: "" } } }
+    s.repos.find({ one => one.id == s.tags.chosen }) ?? s.repos.get_cloned(0) ?? data.Named { id: "", name: "" }
+}
+
+/// Other rows for another repository, and its labels are asked for once.
+fn Screen.follow_repo(mut s: Screen) {
+    let repo = s.label_repo()
+    if !s.shows_labels() || repo.id == s.tags.folder { return }
+    s.tags.folder = repo.id.clone()
+    s.tags.from = .None
+    s.tags.rows = screens.pick.Labels.new(s.body_id().child("picks").child("labels"), repo.name, s.draft.labels)
+    if repo.id != "" { s.outs.push(.Ask(.Labels { folder: repo.id.clone() })) }
+}
+
+/// The board has other labels now, by another hand. Those the user picked stay.
+fn Screen.follow_labels(mut s: Screen, now: data.Board) {
+    let is_own = !screens.pick.same_labels(s.draft.labels, s.draft.was.pr_labels)
+    s.draft.was.pr_labels = now.pr_labels.clone()
+    s.draft.was.pr_label_error = now.pr_label_error.clone()
+    if is_own || screens.pick.same_labels(s.draft.labels, now.pr_labels) { return }
+    s.draft.labels = now.pr_labels.clone()
+    s.tags.rows.pick(now.pr_labels)
+}
+
+fn Screen.labels_came(mut s: Screen, folder: str, came: Result<Vec<data.Named>, str>, kind: data.RefusedKind) {
+    if folder != s.tags.folder { return }
+    s.tags.rows.came(came, kind)
+    if s.tags.rows.is_typed() { s.tags.from = .None }
+}
+
+fn Screen.on_labels(mut s: Screen, move what: LabelsIn, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .Open { from } => {
+            s.tags.from = .Some(from)
+            cmds.focus(s.tags.rows.field_id())
+        }
+        .Done => s.leave_labels(mut cmds)
+        .Rows { what } => match s.tags.rows.on(move what, mut cmds, { move what => In.Labels { what: .Rows { what: move what } } }) {
+            .Changed => {
+                s.draft.labels = s.tags.rows.picked()
+                s.tags.report = ""
+            }
+            .Again => s.outs.push(.Ask(.Labels { folder: s.tags.folder.clone() }))
+            .Submit => s.save()
+            .Nothing => ()
+        }
+        .Existing => {
+            if s.draft.labels.is_empty() || s.saving || s.tags.does != .No { return }
+            s.tags.report = ""
+            s.tags.refused = ""
+            s.tags.sent = s.draft.labels.clone()
+            if screens.pick.same_labels(s.draft.labels, s.draft.was.pr_labels) { return s.ask_to_label() }
+            s.tags.does = .Saving
+            s.outs.push(.Label(.Board(.Edit { board: s.draft.was.id, edits: [.PrLabels(s.tags.sent.clone())] })))
+        }
+    }
+}
+
+fn Screen.leave_labels(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    if s.tags.from is .Some(id) { cmds.focus(id) }
+    s.tags.from = .None
+}
+
+priv fn Screen.ask_to_label(mut s: Screen) {
+    s.tags.does = .Asked
+    s.outs.push(.Label(.Board(.LabelPulls { board: s.draft.was.id })))
+}
+
+/// How the engine took an `Out.Label`: `why` is empty when it did. Once the board has the labels, the pull requests get them.
+pub fn Screen.labelling(mut s: Screen, why: str) {
+    if why != "" {
+        s.tags.does = .No
+        s.tags.refused = why.clone()
+    } else if s.tags.does is .Saving {
+        s.draft.was.pr_labels = s.tags.sent.clone()
+        s.ask_to_label()
+    }
+}
+
+/// `Event.PullsLabelled` of this board: how it went, or `.None` when nobody will hear that any more. One that wasn't asked for here says nothing.
+pub fn Screen.labelled(mut s: Screen, went: Option<data.LabelsWent>) {
+    if s.tags.does != .Asked { return }
+    s.tags.does = .No
+    if went is .Some(_) { s.tags.report = labels_words(went) } else { s.tags.refused = labels_words(went) }
+}
+
+pub fn labels_words(went: Option<data.LabelsWent>) -> str {
+    let .Some(went) = went else { return "Clawban's engine stopped meanwhile, so nobody knows whether they were labelled. Look at them on GitHub." }
+    went.why.clone() ?? (if went.labelled == 0 && went.failed == 0 { "No open PRs." } else { "Labelled ${kit.counted(went.labelled.to_u64(), "PR")}${if went.failed > 0 { ", ${went.failed} failed" } else { "" }}." })
+}

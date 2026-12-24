@@ -1,0 +1,134 @@
+/// Which canvas comes first, who may delete which, and what an agent hears once there are too many.
+namespace rules
+
+/// A canvas last changed `minutes` after `NOW`.
+priv fn drawn(id: str, minutes: i64, mission: Option<u64>) -> json.Kept<data.Canvas> {
+    let of: Option<base.Id<base.of.Mission>> = if mission is .Some(number) { .Some(n<base.of.Mission>(number)) } else { .None }
+    json.keep(data.Canvas { id: canvas_id(id), mission_id: of, title: std.text.ascii_upper_str(id), updated_at: NOW.plus(base.Span.minutes(minutes)) })
+}
+
+/// Mission 1 shows `plan`.
+priv fn with_plan(phase: data.Phase, mate: bool) -> data.Workspace {
+    let w: data.Workspace = world()
+    let mission: json.Kept<data.Mission> = a_mission(phase, [])
+    mission.value.canvas_id = .Some(canvas_id("plan"))
+    if mate { mission.value.mate = a_seat("mate") }
+    w.missions.insert(n<base.of.Board>(GARDEN).text(), [mission])
+    w
+}
+
+test "a board's page has the favorites first, then the latest" {
+    let w: data.Workspace = world()
+    w.boards[0].value.canvases = [drawn("old", 1, .None), drawn("b", 5, .None), drawn("fav-old", 0, .None), drawn("a", 5, .None), drawn("fav-new", 2, .None)]
+    for i in [2u64, 4] { w.boards[0].value.canvases[i].value.favorite = .Some(true) }
+    let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+    assert [canvas.value.id.text.clone() for canvas in page.board.canvases] == ["fav-new", "fav-old", "a", "b", "old"]
+    // The board's main canvas is the first that is no mission's plan.
+    for (plan, main) in [("", "fav-new"), ("fav-new", "fav-old"), ("old", "fav-new")] {
+        let mission: json.Kept<data.Mission> = a_mission(.Done, [])
+        mission.value.canvas_id = .Some(canvas_id(plan))
+        w.missions.insert(n<base.of.Board>(GARDEN).text(), [mission])
+        assert main_canvas(w, w.boards[0].value) == .Some(canvas_id(main))
+    }
+    w.boards[0].value.canvases = [drawn("old", 1, .None)]
+    let .Some(.Board(planned)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
+    assert page.main_canvas == .Some(canvas_id("fav-new")) && planned.main_canvas.is_none()
+}
+
+test "a mission's mate deletes its canvases, and everyone else the others" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let grow: base.Id<base.of.Mission> = n<base.of.Mission>(1)
+    let (mate, captain): (data.Caller, data.Caller) = (.MissionMate { board, mission: grow }, .Captain { board })
+    let boards_own: str = "That canvas is the board's, not your mission's. Ask the board's captain about it. [SKETCH]"
+    let has_mate: str = "That canvas belongs to a mission that is still open and has its own mate. [Grow]"
+    let plan: str = "That canvas is the plan of a mission that is still open. Update it instead. [Grow]"
+    // The mission's phase, whether it has a mate, who asks, for which canvas, and why not.
+    let cases: Vec<(data.Phase, bool, data.Caller, str, str)> = [
+        (.Build, true, mate, "draft", ""), (.Build, true, mate, "plan", plan.clone()), (.Build, true, mate, "sketch", boards_own), (.Done, true, mate, "plan", "")
+        (.Build, true, .MissionMate { board, mission: n<base.of.Mission>(2) }, "draft", "That canvas belongs to another mission. [Grow]")
+        (.Build, true, captain, "sketch", ""), (.Build, true, captain, "draft", has_mate.clone()), (.Build, true, .Minion { board }, "plan", has_mate.clone()), (.Build, true, .Agent, "draft", has_mate)
+        (.Build, false, captain, "draft", ""), (.Build, false, captain, "plan", plan), (.Done, true, captain, "plan", ""), (.Cancelled, true, captain, "draft", "")
+        (.Build, true, captain, "status", "That canvas is a favorite, one of the main ones. Delete it only if the user asked for it, and say so. [STATUS]"), (.Build, true, .User, "status", "")
+        (.Build, true, .User, "plan", ""), (.Build, true, .User, "draft", ""), (.Build, true, captain, "other", "That canvas no longer exists.")
+    ]
+    for (phase, has, by, id, why) in cases {
+        let w: data.Workspace = with_plan(phase, has)
+        w.boards[0].value.canvases = [drawn("sketch", 0, .None), drawn("plan", 0, .None), drawn("draft", 0, .Some(1)), drawn("status", 0, .None)]
+        w.boards[0].value.canvases[3].value.favorite = .Some(true)
+        assert run(mut w, .Canvas(.Delete { board, canvas: canvas_id(id) }), by) == why
+        assert w.boards[0].value.canvases.any({ canvas => canvas.value.id.text == id }) == (!why.is_empty() && id != "other")
+        // The user asked for it: that is a favorite's only hindrance, and no way round the others.
+        if why.is_empty() || id == "other" { continue }
+        assert run(mut w, .Canvas(.Delete { board, canvas: canvas_id(id), with_favorite: true }), by) == (if id == "status" { "" } else { why })
+    }
+    // One that doesn't say so leaves favorites alone.
+    let plain: data.CanvasCommand = .Delete { board, canvas: canvas_id("status"), with_favorite: false }
+    let sent: str = std.json.encode<data.CanvasCommand>(plain)
+    let without: str = sent.replace(",\"with_favorite\":false", "")
+    assert without != sent && std.json.decode<data.CanvasCommand>(without)? == plain
+}
+
+test "a new canvas too many asks an agent to tidy up, and names the oldest first" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let (mate, captain): (data.Caller, data.Caller) = (.MissionMate { board, mission: n<base.of.Mission>(1) }, .Captain { board })
+    // How many canvases there are, whether they are the mission's, who draws one more, how many it hears of, and those it can delete.
+    let cases: Vec<(u64, bool, data.Caller, str, Vec<str>)> = [
+        (5, false, captain, "", []), (6, false, captain, "This board has 7 ", ["C5", "C4", "C3", "C2", "C1"]), (6, false, .User, "", []), (6, false, mate, "", [])
+        (6, true, captain, "", []), (6, true, mate, "Your mission has 7 ", ["C5", "C4", "C3", "C2", "C1"])
+        (10, false, .Agent, "This board has 11 ", ["C9", "C8", "C7", "C6", "C5", "C4", "C3", "C2"])
+    ]
+    for (count, missions_own, by, said, named) in cases {
+        let w: data.Workspace = with_plan(.Build, true)
+        // The first is a favorite, and each is older than the one before.
+        w.boards[0].value.canvases = [drawn("c$i", -60 * i.to_i64(), if missions_own { .Some(1) } else { .None }) for i in 0..count]
+        w.boards[0].value.canvases[0].value.favorite = .Some(true)
+        w.boards[0].value.canvases[1].value.summary = .Some("the tide")
+        provide { Rules } {
+            let publish: data.Command = .Canvas(.Publish { board, canvas: a_canvas("new", "New"), html: "" })
+            let at: data.Now = now()
+            at.seen.at = NOW
+            let came: data.Outcome = data.BoardRules.apply(mut w, data.Settings {}, publish, by, at)?
+            assert came.answer.notes.is_empty() == said.is_empty()
+            if said.is_empty() { continue }
+            let lines: Vec<str> = came.answer.notes[0].split("\n")
+            assert lines[0].starts_with("Tidy up: $said") && lines[0].contains("clawban_canvas_delete {ids: [...]}")
+            let more: u64 = if count == 10 { 1 } else { 0 }
+            assert lines.len() == 1 + named.len() + more && (more == 0 || lines[9] == "- …and 1 more (clawban_canvas_list)")
+            for i in 0..named.len() { assert lines[i + 1].contains(named[i]) && lines[i + 1].contains("(id ${std.text.ascii_lower_str(named[i])}, updated ") }
+            if more == 0 { assert lines[5].contains("C1: the tide") && lines[5].ends_with("updated 60m ago)") && base.Fence.found_in(lines[5]).len() == 1 }
+            // Its next version is nothing new.
+            assert data.BoardRules.apply(mut w, data.Settings {}, publish, by, at)?.answer.notes.is_empty()
+        }
+    }
+}
+
+test "a board's list of canvases says whose each is, and what each agent should tidy up" {
+    let board: base.Id<base.of.Board> = n<base.of.Board>(GARDEN)
+    let w: data.Workspace = with_plan(.Build, true)
+    let on_board: Vec<json.Kept<data.Canvas>> = [drawn("b$i", i.to_i64(), .None) for i in 0..7u64]
+    w.boards[0].value.canvases = on_board.clone()
+    w.boards[0].value.canvases.push(drawn("plan", 100, .None))
+    for i in 0..6u64 { w.boards[0].value.canvases.push(drawn("m$i", 10 + i.to_i64(), .Some(1))) }
+    let .Some(.Canvases(page)) = page_for(w, .Canvases { board }, now().seen) else { assert false; return }
+    let whose: data.DrawnFor = data.DrawnFor { id: n<base.of.Mission>(1), is_open: true, title: "Grow" }
+    assert page.canvases.len() == 14 && page.canvases[0] == data.CanvasRow { canvas: drawn("plan", 100, .None).value, mission: .Some(whose) }
+    assert [row.canvas.id.text.clone() for row in page.canvases if row.mission.is_none()] == ["b6", "b5", "b4", "b3", "b2", "b1", "b0"]
+    // The plan of an open mission counts, but it stays.
+    assert page.tidy.map({ t => t.count }) == [7, 7] && page.tidy.map({ t => t.mission }) == [.None, .Some(n<base.of.Mission>(1))]
+    assert [canvas.id.text.clone() for canvas in page.tidy[0].old] == ["b0", "b1", "b2", "b3", "b4", "b5", "b6"]
+    assert [canvas.id.text.clone() for canvas in page.tidy[1].old] == ["m0", "m1", "m2", "m3", "m4", "m5"]
+    // A mate that was settled has left it, so the captain looks after its canvases too. The plan still stays.
+    let left: data.Workspace = w.clone()
+    let missions: Vec<json.Kept<data.Mission>> = left.missions.lookup(board.text()) ?? []
+    missions[0].value.mate = .Some(json.keep(data.Coordinator { settled: .Some(true), started_at: NOW, thread_id: text_of("mate") }))
+    left.missions.insert(board.text(), missions)
+    let .Some(.Canvases(alone)) = page_for(left, .Canvases { board }, now().seen) else { assert false; return }
+    assert alone.tidy.map({ t => t.count }) == [14] && alone.tidy[0].mission.is_none() && alone.tidy[0].old.len() == 13
+    assert run(mut left, .Canvas(.Delete { board, canvas: canvas_id("m0") }), .Captain { board }) == "" && left.boards[0].value.canvases.len() == 13
+    // Once it is over, everybody looks after its canvases.
+    let over: data.Workspace = with_plan(.Done, true)
+    over.boards[0].value.canvases = w.boards[0].value.canvases.clone()
+    let .Some(.Canvases(then)) = page_for(over, .Canvases { board }, now().seen) else { assert false; return }
+    assert then.tidy.map({ t => t.count }) == [14] && then.tidy[0].old.len() == 14 && then.tidy[0].mission.is_none()
+    assert page_for(w, .Canvases { board: n<base.of.Board>(99) }, now().seen).is_none()
+}

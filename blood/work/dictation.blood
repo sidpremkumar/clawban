@@ -1,0 +1,53 @@
+/// Dictation with Hex. It records only between the user's two presses: whatever else ends it, one `cancel` goes out.
+namespace work
+
+/// Writing down what was said takes a while.
+const HEX_WRITES_MS: u64 = 30_000
+/// The most characters of it that anybody gets.
+const HEX_WROTE: u64 = 20_000
+
+@derive(Copy) pub struct Voice { records: bool = false, is_over: bool = false }
+
+pub layer HexDictation(voice: Shared<std.sync.Mutex<Voice>>): outside.Dictation needs { outside.Programs } {
+    /// All of it under the lock, so that `rest` waits for it.
+    fn start() fails { outside.Failed } {
+        Shared.with_mutex(voice) { mut v =>
+            if v.is_over { fail outside.Failed { fault: .NotReady, why: "Clawban is quitting." } }
+            let _ = hex(["dictation", "start", "--json"], "done") catch { why => {
+                give_up(why)
+                fail why
+            } }
+            v.records = true
+        }
+    }
+    fn stop() -> str fails { outside.Failed } {
+        let was_ours: bool = Shared.with_mutex(voice) { mut v => std.mem.replace(mut v.records, false) }
+        let reply: HexReply = hex(["dictation", "stop", "--print", "--json"], "transcript", HEX_WRITES_MS) catch { why => {
+            // A recording of ours never goes on behind the user's back, whatever Hex said. In these three cases there is none.
+            if was_ours && why.fault != .NotReady && why.fault != .DryRun && why != heard_nothing() { call_off() } else { give_up(why) }
+            // What an ended program had printed by then may be what was said.
+            fail if why.fault == .TimedOut { outside.Failed { quoted: "", ..why } } else { why }
+        } }
+        let said: str = wrote(reply.text)
+        if said == "" { fail heard_nothing() }
+        said
+    }
+    fn cancel() fails { outside.Failed } {
+        Shared.with_mutex(voice) { mut v => v.records = false }
+        let _ = hex(["dictation", "cancel", "--json"], "done")?
+    }
+    fn rest() {
+        Shared.with_mutex(voice) { mut v =>
+            if v.records { call_off() }
+            v.records = false
+            v.is_over = true
+        }
+    }
+}
+
+/// Hex may record all the same when its answer never came or makes no sense. When it said no, it is left alone: it may write for the user elsewhere.
+priv fn give_up(why: outside.Failed) needs { outside.Programs } { if why.fault == .TimedOut || why.fault == .Unreadable { call_off() } }
+priv fn call_off() needs { outside.Programs } { let _ = hex(["dictation", "cancel", "--json"], "done") catch { outside.Failed { .. } => HexReply {} } }
+
+/// Only text: no sign in it does anything.
+priv fn wrote(text: str) -> str { base.cut(std.text.join([base.in_a_line(line) for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")], "\n").trim(), HEX_WROTE) }

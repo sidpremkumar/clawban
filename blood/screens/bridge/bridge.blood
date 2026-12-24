@@ -1,0 +1,374 @@
+/// The Bridge's state, and the one place that changes it. It never draws or calls the system: what the user did waits in `outs`. The
+/// engine's pages come in through `take`; which ones it wants, `reads` says.
+namespace screens.bridge
+
+/// Narrower than this, all of an item stands in the list.
+pub const TWO_PANES: f32 = 720.0
+/// What a row and an item may be high; the layout finds out how high they are.
+priv const GUESS: f32 = 48.0
+
+/// Where something lives. The window goes there, and Back leads to the Bridge again.
+@derive(Eq) pub enum Place {
+    Board(base.Id<base.of.Board>)
+    Card(base.Id<base.of.Card>)
+    /// The chat of the card's agent.
+    Chat(base.Id<base.of.Card>)
+    Mission { board: base.Id<base.of.Board>, mission: base.Id<base.of.Mission> }
+    Inbox { board: base.Id<base.of.Board>, item: base.TextId<base.of.InboxItem> }
+    /// The app the card's agent runs in, T3 Code or Rex.
+    App { card: base.Id<base.of.Card>, is_rex: bool }
+    /// A page that an agent asks the user to open, always an `http` or `https` address.
+    Page { url: str }
+    /// A pull request, where the user reads them.
+    Pull { url: str }
+}
+
+pub enum Out {
+    /// For the engine. `went` hears how it went, by the same number. `secret`: there is one in it, so the window hides it, as it does
+    /// for the chat.
+    Do { n: u64, command: data.Command, secret: bool = false }
+    /// Only after a press of the user's.
+    Show(Place)
+    /// `by_board` is another: the window keeps it.
+    Keep
+    /// For a screen reader: it stands on the screen already.
+    Say { text: str }
+}
+
+pub enum In {
+    Order { by_board: bool, focus: Option<ui.Id> }
+    /// The list: another item is picked, or it is scrolled.
+    Find { what: screens.pick.FindIn }
+    /// From the list to what answers the picked item, and back.
+    ToForm, ToList
+    /// The picked item's main step.
+    Submit
+    Show(Place)
+    Dismiss { key: str, card: base.Id<base.of.Card> }
+    /// `ask` is the question that was on screen.
+    Form { key: str, ask: str, what: kit.FormIn }
+    /// More or less of what stands behind that question.
+    More { key: str, ask: str }
+    /// Lets the next stages of a mission start.
+    Go { key: str }
+    Pane { what: kit.ScrollIn }
+    Drawn(screens.page.CardIn)
+}
+
+/// A line of the list. `at` is the item's place in `rows`.
+@derive(Eq) enum Line { Heading { title: str, count: u64 }, Item { at: u64 } }
+
+pub struct Bridge {
+    /// The id of its view, which `draw` gets the last part of as its key.
+    pub at: ui.Id
+    /// One board at a time, instead of what presses most first. The window keeps it.
+    pub by_board: bool = false
+    /// The room it has. The window sets it before each layout.
+    pub width: f32 = 1000.0
+    /// The boards' icons, as the sidebar has them.
+    pub icons: Vec<(base.Id<base.of.Board>, kit.BoardIcon)> = []
+    pub outs: Vec<Out> = []
+    /// What waits, also what a coordinator still has. The window counts these for the sidebar, so that it has no copy of its own.
+    pub rows: Vec<data.BridgeRow> = []
+    /// Whether they are here yet. Until then nobody knows what isn't asked any more.
+    has_rows: bool = false
+    lines: Vec<Line> = []
+    /// The items in the order of `lines`, by their keys.
+    keys: Vec<str> = []
+    /// What the list was measured for: its items are far higher in a narrow window.
+    was_wide: bool = true
+    /// The lines on screen. The picked item's row has the keyboard.
+    list: screens.pick.Rows
+    /// What all is shown of: what is picked in `list`.
+    picked: str = ""
+    cards: Vec<data.CardPage> = []
+    /// Those that ask something, for a decision's number and what a stage waits for.
+    missions: Vec<data.MissionRow> = []
+    now: base.Moment = base.Moment { ms: 0 }
+    listed: base.Moment = base.Moment { ms: 0 }
+    pane: kit.Scroll
+    /// By the items' keys.
+    sent: screens.sent.Sent = screens.sent.Sent.new()
+    /// Where `draw_live` puts an item, by its key.
+    pub live: Vec<(str, ui.Id)> = []
+    /// The keyboard is on this screen.
+    has_keys: bool = false
+    /// The pages that were drawn for the items, by the items' keys. The window lists them while it shows the Bridge, and follows
+    /// the links in `pages.outs`.
+    pub pages: screens.page.Cards
+}
+
+/// `slot` is the first of the slots its web pages get.
+pub fn Bridge.new(at: ui.Id, slot: u32) -> Bridge { Bridge { at, list: screens.pick.Rows.new(true), pane: kit.Scroll.new([GUESS]), pages: screens.page.Cards.new(slot) } }
+
+fn Bridge.is_wide(s: Bridge) -> bool { s.width >= TWO_PANES }
+/// How wide the list is that stands beside an item.
+fn Bridge.side(s: Bridge) -> f32 { std.num.clamp(s.width * 0.3, 280.0, 310.0) }
+/// The room of an item, and of the form in it.
+fn Bridge.whole(s: Bridge) -> f32 { if s.is_wide() { std.num.min(WHOLE, s.width - s.side() - 1.0 - 2.0 * AROUND) } else { std.num.max(s.width - 40.0, 1.0) } }
+fn Bridge.inside(s: Bridge) -> f32 { std.num.max(s.whole() - (if s.is_wide() { 28.0 } else { 30.0 }), 1.0) }
+
+/// Tells an item from all others, as long as it waits.
+pub fn key_of(row: data.BridgeRow) -> str {
+    let what = match row.what {
+        .Card { row: card, .. } => "${if card.needs == .Some(.Answer) { "agent" } else { "card" }}-${card.id.text()}"
+        .Inbox(item) => "inbox-${item.id.text}"
+        .Question { question, .. } => "question-${question.id.text()}"
+        .Continue { mission, wave, .. } => "continue-${mission.text()}-$wave"
+    }
+    "${row.board.text()}-$what"
+}
+
+fn Bridge.item(s: Bridge, key: str) -> Option<data.BridgeRow> { s.rows.find { row => key_of(row) == key } }
+fn Bridge.mission_of(s: Bridge, id: base.Id<base.of.Mission>) -> Option<data.MissionRow> { s.missions.find { one => one.mission.id == id } }
+fn Bridge.page_of(s: Bridge, card: base.Id<base.of.Card>) -> Option<data.CardPage> { s.cards.find { page => page.card.id == card } }
+
+/// A wide window shows one item, a narrow one all that are in sight.
+priv fn Bridge.is_open(s: Bridge, line: u64, key: str) -> bool {
+    let shown = s.list.list.shown()
+    if s.is_wide() { key == s.picked } else { line >= shown.first && line < shown.end }
+}
+
+/// What a mate drew for the item `key`.
+priv fn drawn_for(rows: [data.BridgeRow], key: str) -> Option<str> {
+    for row in rows { if is_drawn(row) && row.what is .Inbox(item) && key_of(row) == key { return item.html.clone() } }
+    .None
+}
+priv fn is_drawn(row: data.BridgeRow) -> bool { row.what is .Inbox(item) && item.html is .Some(html) && !html.trim_view().is_empty() }
+
+/// Puts the pages of the items in the window that are open.
+priv fn Bridge.show_pages(mut s: Bridge) {
+    let wanted: Vec<screens.page.Wanted> = []
+    for i in 0..s.lines.len() {
+        let .Item { at } = s.lines[i] else { continue }
+        if !is_drawn(s.rows[at]) { continue }
+        let key = key_of(s.rows[at])
+        if s.is_open(i, key) { wanted.push(screens.page.Wanted { key, kind: .Item, title: title_of(s.rows[at]) }) }
+    }
+    s.pages.shows(wanted)
+    for key in s.pages.missing() { if drawn_for(s.rows, key) is .Some(html) { s.pages.came(key, .Page(screens.page.Source.of_item(html))) } }
+}
+
+/// The pages it needs now. The window reads them, and gives it each new one with `take`.
+pub fn Bridge.reads(s: Bridge) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [.Bridge]
+    for i in 0..s.lines.len() {
+        let .Item { at } = s.lines[i] else { continue }
+        let row = s.rows[at].clone()
+        if row.what is .Question { .. } | .Continue { .. } && !out.contains(.Missions(row.board)) { out.push(.Missions(row.board)) }
+        if s.is_open(i, key_of(row)) && row.what is .Card { row: card, .. } { out.push(.Card(card.id)) }
+    }
+    out
+}
+
+/// Takes one of those pages. When the picked item is gone, the keyboard goes on to the next with it.
+pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
+    match page {
+        .Bridge(rows) => {
+            // One that was drawn anew is another page.
+            let old = std.mem.replace(mut s.rows, rows.clone())
+            s.pages.keep { key => drawn_for(old, key) == drawn_for(rows, key) }
+            s.has_rows = true
+            s.sent.news()
+            let was = s.picked.clone()
+            s.relist()
+            if s.has_keys && was != s.picked && s.picked != "" { s.to_list(mut cmds) }
+        }
+        .Card(card) => {
+            s.cards.retain({ one => one.card.id != card.card.id })
+            s.cards.push(card.clone())
+        }
+        .Missions(all) => for one in all.missions {
+            s.missions.retain({ was => was.mission.id != one.mission.id })
+            s.missions.push(one.clone())
+        }
+        _ => {}
+    }
+    s.forget()
+}
+
+/// The window closes, or nobody is there who could take an answer: a secret that is half typed goes. Other words stay.
+pub fn Bridge.leave(mut s: Bridge) { s.sent.leave() }
+
+/// What is typed and not sent, for the next time the app opens. No secret is in it. Empty when there is nothing.
+pub fn Bridge.unsent(s: Bridge) -> str { s.sent.written() }
+
+/// The same, before its first page.
+pub fn Bridge.bring_back(mut s: Bridge, unsent: str) { s.sent.read_back(unsent) }
+
+/// The time now. A card that a coordinator has had long enough is then the user's.
+pub fn Bridge.look(mut s: Bridge, now: base.Moment) {
+    let was = s.now
+    s.now = now
+    if s.rows.any({ row => row.waits(now) != row.waits(was) }) { s.relist() }
+}
+
+/// When the window has to call `look` and draw again although nothing happened: the waits are said in minutes.
+pub fn Bridge.next_look(s: Bridge) -> Option<base.Moment> {
+    let next = s.next_unheld(s.now)
+    if s.keys.is_empty() { return next }
+    let minute = base.Moment { ms: s.now.ms + 60_000 }
+    .Some(if next is .Some(at) && at.ms < minute.ms { at } else { minute })
+}
+
+/// When the next card that a coordinator has is the user's: then another number waits.
+pub fn Bridge.next_unheld(s: Bridge, now: base.Moment) -> Option<base.Moment> {
+    let next: Option<i64> = .None
+    for row in s.rows {
+        if row.what is .Card { row: card, .. } && card.held_until is .Some(until) && card.is_held(now) { next = .Some(std.num.min(next ?? until.ms + 1, until.ms + 1)) }
+    }
+    if next is .Some(ms) { .Some(base.Moment { ms }) } else { .None }
+}
+
+/// The items in their order. By board, the boards come in the order of what presses most on them.
+priv fn Bridge.order(s: Bridge) -> Vec<u64> {
+    let waiting: Vec<u64> = [i for i in 0..s.rows.len() if s.rows[i].waits(s.now)]
+    if !s.by_board { return waiting }
+    let out: Vec<u64> = []
+    for i in waiting {
+        if out.contains(i) { continue }
+        for j in waiting { if s.rows[j].board == s.rows[i].board { out.push(j) } }
+    }
+    out
+}
+
+priv fn Bridge.relist(mut s: Bridge) {
+    s.was_wide = s.is_wide()
+    s.keys = []
+    s.lines = []
+    let heading: u64 = 0
+    let last: Option<u64> = .None
+    for i in s.order() {
+        let row = s.rows[i].clone()
+        // Two boards can have one name.
+        let same = if last is .Some(l) { if s.by_board { s.rows[l].board == row.board } else { s.rows[l].blocking == row.blocking } } else { false }
+        if !same {
+            heading = s.lines.len()
+            s.lines.push(.Heading { title: if s.by_board { row.board_name.clone() } else if row.blocking { "Blocking work" } else { "Waiting for your review" }, count: 0 })
+        }
+        if s.lines[heading] is .Heading { title, count } { s.lines[heading] = .Heading { title: title.clone(), count: count + 1 } }
+        s.lines.push(.Item { at: i })
+        s.keys.push(key_of(row))
+        last = .Some(i)
+    }
+    settle(mut s.list, [if line is .Item { at } { .Some(key_of(s.rows[at])) } else { .None } for line in s.lines], GUESS)
+    s.follow()
+    let keys = s.keys.clone()
+    s.sent.troubles.retain({ t => keys.contains(t.key) })
+    s.cards.retain({ page => keys.any({ key => key.ends_with(page.card.id.text()) }) })
+}
+
+/// Other lines. One is always picked: the first, when none was.
+fn settle(mut list: screens.pick.Rows, lines: Vec<Option<str>>, guess: f32) {
+    list.lay(lines, guess)
+    if list.on == "" { for line in lines { if line is .Some(key) && list.pick(key) { return } } }
+}
+
+/// Another item starts at its top.
+fn Bridge.follow(mut s: Bridge) {
+    if s.list.on == s.picked { return }
+    s.picked = s.list.on.clone()
+    s.forget()
+    s.pane = kit.Scroll.new([GUESS])
+}
+
+// Where things are.
+
+/// The same in both forms, so that the keyboard stays on a row when the window gets narrow or wide.
+fn Bridge.list_id(s: Bridge) -> ui.Id { s.at.child("body").child("side").child("list") }
+fn Bridge.pane_id(s: Bridge) -> ui.Id { s.at.child("body").child("pane").child("item") }
+fn Bridge.row_id(s: Bridge, key: str) -> ui.Id { s.list_id().child("rows").child("strip").child(key).child("row").child("press") }
+/// The view with all of an item: beside the list, or in its row.
+fn Bridge.whole_id(s: Bridge, key: str) -> ui.Id { (if s.is_wide() { s.pane_id() } else { s.list_id() }).child("rows").child("strip").child(key).child("whole") }
+fn Bridge.main_id(s: Bridge, key: str) -> ui.Id { s.whole_id(key).child("form").child("buttons").child("main").child("press") }
+
+/// Puts the keyboard on the picked item's row. The window calls it when it shows the Bridge.
+pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
+    if s.list.line(s.picked) is .Some(line) {
+        s.list.list.go_to(line)
+        cmds.focus(s.row_id(s.picked))
+    }
+}
+
+/// What an item's main button leads to.
+fn place_of(row: data.BridgeRow) -> Place {
+    match row.what {
+        .Card { row: card, .. } => if card.needs == .Some(.Answer) { .App { card: card.id, is_rex: card.runtime == .Some(.Rex) } } else if card.can_chat { .Chat(card.id) } else { .Card(card.id) }
+        .Inbox(item) => .Inbox { board: row.board, item: item.id.clone() }
+        .Question { mission, .. } | .Continue { mission, .. } => .Mission { board: row.board, mission }
+    }
+}
+
+/// Sends something about an item, once. `ask` names the draft that goes with it.
+fn Bridge.asks(mut s: Bridge, key: str, command: data.Command, ask: str = "", secret: bool = false) {
+    if s.sent.asks(key, ask, secret) is .Some(n) { s.outs.push(.Do { n, command: command.clone(), secret }) }
+}
+
+/// How a command of this screen ended. True when the screen says what there is to say: then the window needn't.
+pub fn Bridge.went(mut s: Bridge, n: u64, how: data.How) -> bool {
+    let .Some(it) = s.sent.went(n, how) else { return false }
+    if !s.keys.contains(it.key) {
+        s.sent.troubles.retain({ t => t.key != it.key })
+        return false
+    }
+    s.outs.push(.Say { text: it.why })
+    true
+}
+
+pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .Order { by_board, focus } => {
+            if by_board != s.by_board {
+                s.by_board = by_board
+                s.relist()
+                s.outs.push(.Keep)
+            }
+            if focus is .Some(id) { cmds.focus(id) }
+        }
+        .Find { what } => {
+            let steps = what is .Step { .. }
+            let _ = s.list.on(what, mut cmds, finds)
+            s.follow()
+            if steps { s.to_list(mut cmds) }
+        }
+        .ToForm => s.to_form(mut cmds)
+        .ToList => s.to_list(mut cmds)
+        .Submit => s.submit(mut cmds)
+        .Form { key, ask, what } => s.heard(key, ask, move what, mut cmds)
+        .More { key, ask } => if s.item(key) is .Some(row) && s.asked(row) is .Some(it) && it.id == ask {
+            let i = s.sent.typing(key, ask, it.kind != .Question, it.who)
+            s.sent.typed[i].more = !s.sent.typed[i].more
+        }
+        .Go { key } => s.go_on(key)
+        .Show(place) => {
+            let opens = match place { .Page { url } | .Pull { url } => base.is_web(url), _ => true }
+            if opens { s.outs.push(.Show(place.clone())) }
+        }
+        .Dismiss { key, card } => s.asks(key, .Card(.DismissTurn { card, dismissed: true }))
+        .Pane { what } => s.pane.on(what, mut cmds, { what => In.Pane { what } })
+        .Drawn(what) => s.pages.on(what)
+    }
+}
+
+/// After a layout, also of a window without it. True when it has to be laid out again.
+pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
+    if s.is_wide() != s.was_wide {
+        s.relist()
+        if s.list.line(s.picked) is .Some(line) { s.list.list.go_to(line) }
+        return true
+    }
+    // Only for a list that was made for this width.
+    let at = if s.is_wide() { s.pane_id() } else { s.list_id() }
+    let live = s.live.clone()
+    s.sent.drop_unseen(w, { key, ask =>
+        let places: Vec<ui.Id> = [at.child("rows").child("strip").child(key).child("whole")]
+        for one in live { if one.0 == key { places.push(one.1) } }
+        [place.child("form").child("ask-$ask") for place in places]
+    })
+    if !kit.is_there(w, s.at) { return false }
+    s.has_keys = kit.has_focus_in(w, s.at)
+    let again = s.list.list.measured(w, s.list_id())
+    if s.is_wide() && s.pane.measured(w, s.pane_id()) { again = true }
+    s.show_pages()
+    again
+}

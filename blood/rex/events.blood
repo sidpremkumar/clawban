@@ -1,0 +1,59 @@
+/// What `rex events --all --json` prints, a line each.
+namespace rex
+
+/// The longest line that is read; Rex's own are far shorter.
+const LONGEST_LINE: u64 = 65_536
+
+@derive(Eq) pub enum Event {
+    /// The program in the pane ended. The code is -1 when Rex didn't say.
+    Ended { block: str, code: i32 }
+    Closed { block: str }
+}
+
+/// `.None` for any other event, and for a line that isn't one.
+pub fn Event.parse(line: str) -> Option<Event> {
+    if line.len() > LONGEST_LINE { return .None }
+    let all = json.object_of(line)?
+    let kind = std.text.lower(json.text_in(all, "type") ?? json.text_in(all, "event") ?? json.text_in(all, "kind") ?? return .None).replace("-", "_")
+    if kind == "session_event" && inner(all) is .Some(event) { return nested(event) }
+    let data = json.object_in(all, "data") ?? json.object_in(all, "payload") ?? all.clone()
+    let block = json.text_in(all, "block_id")
+    if block.is_none() { block = json.text_in(data, "block_id") }
+    event_of(kind, block, first_code(all, data))
+}
+
+priv fn event_of(kind: str, pane: Option<str>, code: i32) -> Option<Event> {
+    let block = pane.clone()?
+    if !base.is_block(block) { return .None }
+    match kind {
+        "child_exited" | "process_exited" => .Some(.Ended { block, code }),
+        "block_close" | "block_closed" => .Some(.Closed { block }),
+        _ => .None,
+    }
+}
+
+/// Rex 1.0.2 and later wrap a pane's event in its session's: `{"type":"session_event","payload":{"event":{"type":…,"payload":…}}}`.
+priv fn inner(line: std.json.Value) -> Option<std.json.Value> {
+    let event = json.object_in(json.object_in(line, "payload")?, "event")?
+    if json.text_in(event, "type").is_some() && json.object_in(event, "payload").is_some() { .Some(event) } else { .None }
+}
+
+/// A pane that closed, or in a `block_event` what its program did, by `name`.
+priv fn nested(event: std.json.Value) -> Option<Event> {
+    let kind = std.text.lower(json.text_in(event, "type")?).replace("-", "_")
+    let pane = json.object_in(event, "payload")?
+    let block = json.text_in(pane, "block_id")
+    if kind is "block_close" | "block_closed" { return event_of(kind, block, -1) }
+    if kind != "block_event" { return .None }
+    let name = std.text.lower(json.text_in(pane, "name") ?? "").replace("-", "_")
+    // What a program says of itself can't close its pane.
+    if name.contains("close") { return .None }
+    let data = json.object_in(pane, "payload") ?? pane.clone()
+    event_of(name, block, first_code(pane, data))
+}
+
+/// The first of these that is a whole number, `inner` before `outer`.
+priv fn first_code(outer: std.json.Value, inner: std.json.Value) -> i32 {
+    for key in ["exit_code", "code"] { if inner.get_view(key) is .Some(value) { if status_in(value) is .Some(code) { return code } } }
+    if outer.get_view("exit_code") is .Some(value) { status_in(value) ?? -1 } else { -1 }
+}

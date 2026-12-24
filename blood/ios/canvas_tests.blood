@@ -1,0 +1,257 @@
+namespace ios
+
+fn on(mut r: Rig, move what: In) {
+    r.p.on(move what, mut ui.Cmds.new<In>())
+    r.settle()
+}
+
+test "a wide screen has the canvas beside the captain, and a narrow one over everything, and it loads once" {
+    let wide = rig(.Captain, 0, 744.0, 852.0)
+    assert wide.says("How a card gets shipped") && wide.says("Built by the captain") && wide.p.is_split() && wide.w.surface(SLOT_CANVAS) is .Some(at) && at.rect.w > 300.0
+    // The chat has its half, with all of its text in it, and scrolls to its end.
+    let half = wide.part(["foot"])
+    assert half.w < 370.0 && half.y + half.h <= 818.5 && wide.part(["talk", "chat"]).h > 0.0 && wide.p.talk.place().1
+    on(mut wide, .Go { place: .Board })
+    assert wide.w.surface(SLOT_CANVAS) is .None && !wide.says("Built by the captain")
+    let r = rig()
+    assert r.w.surface(SLOT_CANVAS) is .None && r.p.web().is_empty() && !r.p.pages.held.any({ h => h.read is .Canvas { .. } })
+    r.tap("Canvas")
+    assert r.p.is_over && r.says("How a card gets shipped") && r.w.surface(SLOT_CANVAS).is_some()
+    let load = r.p.web()[0].version
+    assert r.p.web_html(SLOT_CANVAS).contains("What happens at each step") && r.p.web_html(SLOT_CANVAS).contains("--accent:")
+    r.p.page_heard(SLOT_CANVAS, .Loaded { height: 900.0 })
+    assert r.p.tells.len() == 1 && r.p.tells[0].starts_with("2\n__clawbanBoard\n{")
+    r.tap("Close")
+    // Out of sight it stays as it is.
+    assert !r.p.is_over && r.w.surface(SLOT_CANVAS) is .None && r.p.web()[0].version == load
+    r.tap("Canvas")
+    assert r.p.web()[0].version == load && r.p.web()[0].slot == SLOT_CANVAS
+    // Another version loads, and so does the canvas of another chat.
+    r.made.canvases[0].canvas.version = 2
+    r.made.changed(.Canvas(r.made.canvases[0].canvas.id.clone()))
+    r.settle()
+    assert r.p.web()[0].version > load
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(2) })
+    assert !r.p.is_over
+    r.tap("Canvas")
+    assert r.says("Canvases on the phone") && r.p.web_html(SLOT_CANVAS).contains("One decision is open")
+    // A mission without one has no button for it.
+    on(mut r, .OpenMission { mission: ios.made_up.mission_id(1) })
+    assert r.p.canvas_of() is .None && r.spot("Canvas") is .None
+    on(mut r, .Over { on: true })
+    assert !r.p.is_over && r.p.web().is_empty()
+}
+
+test "a canvas that can't be shown says so, and can be tried again" {
+    let r = rig()
+    let all = r.made.canvases.clone()
+    r.made.canvases = []
+    r.tap("Canvas")
+    assert r.says("Couldn't load this canvas") && r.says("That canvas is gone.") && r.p.web().is_empty()
+    r.tap("Try Again")
+    assert r.says("Couldn't load this canvas")
+    r.made.canvases = move all
+    r.tap("Try Again")
+    assert !r.says("Couldn't load this canvas") && r.p.web().len() == 1
+    let load = r.p.web()[0].version
+    r.p.page_heard(SLOT_CANVAS, .Failed { why: "The page stopped working." })
+    r.settle()
+    assert r.says("The page stopped working.") && r.p.web().is_empty()
+    r.tap("Try Again")
+    assert r.p.web()[0].version > load && !r.says("The page stopped working.")
+}
+
+test "what is written under the canvas has a box of its own, says what it is about, and goes to who drew it" {
+    let r = rig()
+    r.p.typed("For the chat")
+    r.tap("Canvas")
+    assert r.p.draft() == "" && r.p.hint() == "Ask for a change to this canvas"
+    r.p.typed(" Explain the review step ")
+    r.settle()
+    let before = r.p.refills
+    r.tap("Send")
+    assert r.p.draft() == "" && r.p.refills > before && r.p.trouble == ""
+    let said = r.made.talks[0].items[5].clone()
+    assert said.by == .User && said.text.starts_with("> On the canvas \"How a card gets shipped\" (v1)") && said.text.ends_with("\n\nExplain the review step")
+    r.tap("Close")
+    assert r.p.draft() == "For the chat"
+}
+
+test "a page may have a link opened that the user pressed, and only while it can be seen" {
+    let r = rig()
+    r.tap("Canvas")
+    r.p.page_heard(SLOT_CANVAS, .Link { url: "https://example.com/a" })
+    r.p.page_heard(SLOT_CANVAS, .Link { url: "file:///etc/hosts" })
+    assert r.p.links == ["https://example.com/a"]
+    on(mut r, .Over { on: false })
+    r.p.page_heard(SLOT_CANVAS, .Link { url: "https://example.com/b" })
+    assert r.p.links.len() == 1
+    // To a card, as in a chat.
+    r.tap("Canvas")
+    r.p.page_heard(SLOT_CANVAS, .Link { url: kit.text.AppLink.new(.Card, ios.made_up.card_id(212).text()).url() })
+    r.settle()
+    assert r.p.card == .Some(ios.made_up.card_id(212)) && !r.p.is_over
+    // What a page asks Grafana for is answered, or it would wait for good.
+    let q = rig()
+    q.made.canvases[0].canvas.queries.insert("load", json.keep(data.CanvasQuery { datasource: "prom", expr: .Some("up") }))
+    q.tap("Canvas")
+    q.p.page_heard(SLOT_CANVAS, .Loaded { height: 100.0 })
+    q.p.page_heard(SLOT_CANVAS, .Said { text: "{\"type\":\"query\",\"id\":1,\"name\":\"load\",\"range\":\"1h\"}" })
+    q.settle()
+    assert q.p.tells.any({ t => t.contains("__clawbanReply") && t.contains("can't ask Grafana yet") })
+}
+
+priv fn high_at(r: Rig, slot: u32) -> f32 { if r.w.surface(slot) is .Some(p) { p.rect.h } else { 0.0 } }
+
+test "the page of an item stands in the Inbox, as high as it is, and leads to the web" {
+    let r = rig(.Inbox, 0, 393.0, 3000.0)
+    assert r.says("Is the digest right like this?") && r.p.web().len() == 1
+    let slot = r.p.web()[0].slot
+    assert slot >= PAGE_SLOT && r.p.web_html(slot).contains("Digest, Thursday edition")
+    let high = high_at(r, slot)
+    r.p.page_heard(slot, .Loaded { height: 900.0 })
+    r.settle()
+    let cut = high_at(r, slot)
+    assert cut > high && cut < 900.0
+    r.tap("Show all")
+    assert high_at(r, slot) == 900.0
+    r.p.page_heard(slot, .Link { url: "https://example.com/digest" })
+    r.settle()
+    assert r.p.links == ["https://example.com/digest"]
+    // Elsewhere it isn't there, and comes back with the Inbox.
+    on(mut r, .Go { place: .Board })
+    assert r.p.web().is_empty()
+    r.p.page_heard(slot, .Link { url: "https://example.com/late" })
+    assert r.p.links.len() == 1
+    on(mut r, .Go { place: .Inbox })
+    assert r.p.web().len() == 1
+    // Once it is answered its page is gone.
+    let waited = r.p.waiting()
+    r.made.items[0].1.resolved_at = .Some(r.now)
+    r.made.changed(.Inbox(ios.made_up.board_id(3)))
+    r.settle()
+    assert r.p.waiting() == waited - 1 && r.p.web().is_empty()
+}
+
+test "a board is found by its name and picked, and a search that finds none says so" {
+    let r = rig(.Board)
+    r.tap("Switch board, current board Clawban")
+    assert r.says("Switch board") && r.says("PINNED") && r.says("Rex Runtime, 2 working") && r.p.is_covered(r.w)
+    let field = ui.Id.none()
+    for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains("Search boards, text field") { field = id } }
+    r.input(.Focus { id: field })
+    assert r.w.focused() == field && !field.is_none()
+    r.input(.Commit { text: "OPS" })
+    assert [f.1.len() for f in r.p.found_boards()] == [1] && r.says("Field Ops") && r.spot("Rex Runtime") is .None
+    r.input(.Commit { text: "x" })
+    assert r.says("No boards found")
+    r.input(.Key { key: .Backspace })
+    r.tap("Field Ops")
+    assert r.p.sheet is .None && r.p.on == .Some(ios.made_up.board_id(2)) && r.p.place == .Board && r.says("Rotate the staging credentials")
+    // In every alphabet, capitals or not.
+    r.made.boards[2].board.name = "Überlauf"
+    r.made.changed(.Boards)
+    r.tap("Switch board")
+    r.input(.Focus { id: field })
+    r.input(.Commit { text: "über" })
+    assert [f.1.len() for f in r.p.found_boards()] == [1] && r.spot("Rex Runtime") is .None
+    r.tap("Close")
+    r.tap("Switch board")
+    // What was searched for is forgotten.
+    assert r.p.found_boards().len() == 3
+    r.input(.Key { key: .Escape })
+    assert r.p.sheet is .None
+    r.tap("Settings")
+    assert r.says("Sync, notifications and the Mac connection will live here.")
+    r.tap("Close")
+    assert r.p.sheet is .None
+}
+
+test "nothing of the sheets and the canvas is cut off at the largest text, on a small phone or on its side" {
+    for (w, h) in [(375.0f32, 667.0f32), (844.0, 390.0)] {
+        for text in [1.0f32, 1.8, 3.1] {
+            for what in [In.Sheet { which: .Some(.Boards) }, .Sheet { which: .Some(.Settings) }, .Over { on: true }] {
+                let r = rig(.Captain, 0, w, h, Room { text, top: 20.0, bottom: 20.0 })
+                on(mut r, what.clone())
+                let floor = if r.p.is_over { r.p.at } else { r.p.at.child("sheet") }
+                let count: u64 = 0
+                for id in r.w.slab.v.decl.id {
+                    if !(r.w.a11y.node(id) is .Some(sem) && sem.role is .Button) || !is_in(r.w, id, floor) { continue }
+                    let .Some(at) = r.w.rect_of(id) else { continue }
+                    if at.w >= w { continue }
+                    count += 1
+                    let name = r.w.a11y.speak(id)
+                    assert "$name $text ${at.w >= 44.0 && at.h >= 44.0} ${at.x >= 0.0 && at.x + at.w <= w + 0.5}" == "$name $text true true"
+                }
+                assert count >= 1
+            }
+        }
+    }
+}
+
+test "how long something waits goes on by itself in the Inbox, and elsewhere only what changes how many wait" {
+    let r = rig(.Inbox)
+    let .Some(next) = r.p.next_look() else { assert false; return }
+    assert next.ms == r.p.now.ms + 60_000
+    let said = r.words()
+    r.now = r.now.plus(base.Span { ms: 3 * 3_600_000 })
+    r.made.pass(r.now)
+    r.settle()
+    assert r.words() != said
+    on(mut r, .Go { place: .Board })
+    assert r.p.next_look() is .None
+    // A coordinator has the card for ten more seconds.
+    let until = r.p.now.plus(base.Span { ms: 10_000 })
+    for i in 0..r.made.boards[0].cards.len() { if r.made.boards[0].cards[i].id == ios.made_up.card_id(208) { r.made.boards[0].cards[i].held_until = .Some(until) } }
+    r.made.touched(0, ios.made_up.card_id(208))
+    r.settle()
+    let waited = r.p.waiting()
+    assert r.p.next_look() == .Some(base.Moment { ms: until.ms + 1 })
+    r.now = base.Moment { ms: until.ms + 1 }
+    r.made.pass(r.now)
+    r.settle()
+    assert r.p.waiting() == waited + 1 && r.p.next_look() is .None
+}
+
+test "of two columns with one name a card goes to the one that was picked" {
+    for to in [ios.made_up.WORKING, ios.made_up.BACKLOG] {
+        let r = rig(.Board, 0, 900.0)
+        for i in [ios.made_up.WORKING, ios.made_up.BACKLOG] { r.made.boards[0].board.columns[i].value.name = "Later" }
+        r.made.changed(.Board(ios.made_up.board_id(0)))
+        r.settle()
+        let node = ui.Id.none()
+        for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains("Add review step") && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { node = id } }
+        let .Some(i) = r.p.moves(r.w, node).view_of().find_index({ c => c.id == ios.made_up.column_id(to) }) else { assert false; return }
+        r.p.move_to(r.w, node, "Later", i)
+        r.settle()
+        assert r.in_column(to).contains(ios.made_up.card_id(212))
+    }
+}
+
+test "a card goes to another column without a finger, and one step back leads out of whatever is open" {
+    let r = rig(.Board, 0, 900.0)
+    let press = ui.Id.none()
+    for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains("Add review step") && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { press = id } }
+    assert [c.name.clone() for c in r.p.moves(r.w, press)] == ["Review", "Working", "Backlog", "Done"]
+    assert r.p.moves(r.w, r.p.at).is_empty()
+    r.p.move_to(r.w, press, "Nowhere")
+    assert r.p.todo.is_empty()
+    r.p.move_to(r.w, press, "Backlog")
+    r.settle()
+    assert r.in_column(ios.made_up.BACKLOG).contains(ios.made_up.card_id(212)) && r.p.says == ["Moved to Backlog"]
+    let names: Vec<str> = [r.p.screen_name()]
+    for way in [In.Open { card: ios.made_up.card_id(208) }, .Sheet { which: .Some(.Settings) }, .Go { place: .Captain }, .Over { on: true }] {
+        on(mut r, way.clone())
+        assert !names.contains(r.p.screen_name())
+        names.push(r.p.screen_name())
+        if way is .Go { .. } { continue }
+        r.p.back(r.w, mut ui.Cmds.new<In>())
+        r.settle()
+        assert r.p.card is .None && r.p.sheet is .None && !r.p.is_over
+    }
+    on(mut r, .Missions { what: .Ask { mission: ios.made_up.mission_id(0), act: .Cancel, from: r.p.at } })
+    assert r.p.is_covered(r.w)
+    r.p.back(r.w, mut ui.Cmds.new<In>())
+    r.settle()
+    assert !r.p.is_covered(r.w) && r.made.missions[0].1.mission.phase != .Cancelled
+}

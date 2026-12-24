@@ -1,0 +1,215 @@
+namespace rex
+
+/// A transcript that lies where Claude Code keeps those of the folder `web_app.clove/fix`.
+struct Written { folder: str, file: str }
+
+fn World.written(w: World) -> Written needs { std.sys.Fs } fails { files.Failed, std.sys.IoError } {
+    let home = std.sys.Fs.resolve(w.home.path())?
+    let folder = "$home/web_app.clove/fix"
+    let _ = files.Folder.open(folder)?
+    let name = std.text.join(home.split("/"), "-")
+    let project = ""
+    for c in name.chars() { if c < 128 && std.text.is_alphanumeric(c) { std.text.push_char(mut project, c) } else { project.push("-") } }
+    know(w.known, pane(), folder)
+    Written { folder, file: "/Users/alice/.claude/projects/$project-web-app-clove-fix/session.jsonl" }
+}
+
+/// What the hook reported, and what the file holds.
+fn World.keeps(w: World, path: str, text: str) needs { std.sys.Fs, std.sys.Random } fails { files.Failed } {
+    w.states.save(base.state_file(AGENT, BLOCK), state("running", ",\"transcript_path\":\"$path\",\"updated_at_epoch\":5"))?
+    let bytes: [u8] = text
+    Shared.with_mutex(w.system) { mut s => s.files.insert(path.clone(), bytes.to_vec()) }
+}
+
+fn line(id: str, role: str, content: str) -> str { "{\"uuid\":\"$id\",\"type\":\"$role\",\"message\":{\"role\":\"$role\",\"content\":$content}}\n" }
+
+fn World.reads(w: World, most: u32 = 300, before: Option<str> = .None) -> data.ChatPage needs { std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } fails { outside.Failed } {
+    provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } { outside.Agents.chat(thread(), most, before)? } }
+}
+
+fn texts(page: data.ChatPage) -> Vec<str> { [item.text.clone() for item in page.items] }
+
+test "only a transcript of the agent's own folder is read" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let at = w.written()?
+        let other = "/Users/alice/.claude/projects/-other/session.jsonl"
+        let own = at.file[..at.file.len() - 14].clone()
+        for (path, is_own) in [(at.file.clone(), true), (other, false), ("$own/../-other/session.jsonl", false), ("$own/", false), ("/etc/passwd", false)] {
+            w.keeps(path, line("u", "user", "\"In the file\""))?
+            w.answers([ok("On the screen")])
+            provide { std.sys.Clock.Test } {
+                std.sys.Clock.sleep(std.time.Duration { ns: 9_000_000_000 })
+                Shared.with_mutex(w.known) { mut known => known.chats = Map.new() }
+                std.test.assert_eq(path, texts(w.reads()?), [if is_own { "In the file" } else { "On the screen" }])
+            }
+        }
+        // Nor through a link in place of its folder.
+        w.keeps(at.file, line("u", "user", "\"In the file\""))?
+        Shared.with_mutex(w.system) { mut s => s.links = [own] }
+        w.answers([ok("On the screen")])
+        Shared.with_mutex(w.known) { mut known => known.chats = Map.new() }
+        assert texts(w.reads()?) == ["On the screen"]
+    }
+}
+
+test "a transcript is read as it grows, without secrets, and afresh when it was written anew" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let at = w.written()?
+        let all = line("u1", "assistant", r#"[{"type":"text","text":"Hello with AKIAIOSFODNN7EXAMPLE"}]"#)
+        w.keeps(at.file, all)?
+        let page = w.reads()?
+        assert texts(page) == ["Hello with [REDACTED]"] && page.items[0].by == .Agent && page.thread.folder == .Some(at.folder) && !page.more
+        // The second line comes in two parts.
+        let next = line("u2", "user", "\"Follow up\"")
+        w.keeps(at.file, "$all${next[..30]}")?
+        assert w.reads()?.items.len() == 1
+        w.keeps(at.file, "$all$next")?
+        let items = w.reads()?.items
+        assert items.len() == 2 && items[1].text == "Follow up" && items[1].id == "u2-0" && items[1].by == .User
+        assert w.reads()?.items == items
+        assert texts(w.reads(1)?) == ["Follow up"] && w.reads(1)?.more && texts(w.reads(1, .Some("u2-0"))?) == ["Hello with [REDACTED]"]
+        let gone = w.reads(1, .Some("u0-0"))?
+        assert gone.items.is_empty() && !gone.more
+        // Shorter, and longer but not the same before.
+        for text in ["Cut", "${"Longer ".repeat(60)}"] {
+            w.keeps(at.file, line("u3", "user", "\"$text\""))?
+            assert texts(w.reads()?) == [text.trim().clone()]
+        }
+        assert outside.asked(w.system).is_empty()
+    }
+}
+
+test "a line that is too long is left out, and of a long transcript the end is read" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let at = w.written()?
+        let long = "${"A".repeat(300_000)}\n"
+        let (one, two) = (line("1", "assistant", "\"One\""), line("2", "assistant", "\"Two\""))
+        w.keeps(at.file, "$long$one")?
+        assert texts(w.reads()?) == ["One"]
+        // While it is being written.
+        w.keeps(at.file, "$long$one${"A".repeat(300_000)}")?
+        assert texts(w.reads()?) == ["One"]
+        w.keeps(at.file, "$long$one$long$two")?
+        assert texts(w.reads()?) == ["One", "Two"]
+        w.keeps(at.file, "$one${"{}\n".repeat(CHUNK / 3)}$two")?
+        assert texts(w.reads()?) == ["Two"]
+        // More than are kept.
+        let many = std.text.join([line("m$i", "user", "\"$i\"") for i in 0..400], "")
+        w.keeps(at.file, many)?
+        let page = w.reads()?
+        assert page.items.len() == 300 && page.items[299].text == "399" && !page.more
+    }
+}
+
+/// All that these lines say, one after another.
+fn said_in(secrets: Shared<std.sync.Mutex<keys.Redactor>>, lines: Vec<str>) -> Vec<data.ChatItem> {
+    let out: Vec<data.ChatItem> = []
+    for i in 0..lines.len() { take_line(secrets, lines[i], i, mut out) }
+    out
+}
+
+test "tools and thoughts are entries too, a call has its result, and a long text is cut" {
+    let secrets = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+    defer Shared.release_mutex<keys.Redactor>(move secrets)
+    let all = said_in(secrets, [
+        line("x", "assistant", r#"[{"type":"thinking","thinking":"Hm"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls `pwd`"}},{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"a.rs","key":"AKIAIOSFODNN7EXAMPLE"}},{"type":"tool_use","name":"mcp__x"}]"#)
+        line("y", "user", r#"[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"no"},{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]},{"type":"text","text":"  "},{"type":"image"},{"type":"tool_result","tool_use_id":"t0","content":"c"},{"type":"tool_result","tool_use_id":"t9","content":""}]"#)
+    ])
+    let wants: Vec<(str, str, data.ChatState, data.ChatBody)> = [
+        ("x-0", "Hm", .Done, .Thought), ("t1", "Ran `ls 'pwd'`", .Done, .Call { tool: .Command, input: r#"{"command":"ls `pwd`"}"#, output: "a\nb", drawn: .None })
+        ("t2", "Edited `a.rs`", .Failed, .Call { tool: .Edit, input: r#"{"file_path":"a.rs","key":"[REDACTED]"}"#, output: "no", drawn: .None })
+        ("x-3", "Used `mcp__x`", .Running, .Call { tool: .Mcp, input: "", output: "", drawn: .None }), ("y-4", "Tool result", .Done, .Call { tool: .Other, input: "", output: "c", drawn: .None })
+    ]
+    assert [(item.id.clone(), item.text.clone(), item.state, item.body.clone()) for item in all] == wants && all.all({ item => item.by == .Agent })
+    for (name, input, kind, text) in [
+        ("Read", r#"{"file_path":"b"}"#, data.ChatTool.Search, "Read `b`"), ("Grep", "{}", .Search, "Searched for `Grep`"), ("WebFetch", r#"{"url":"u"}"#, .Web, "Opened `u`")
+        ("Bash", r#"{"command":" "}"#, .Command, "Ran `Bash`"), ("Task", r#"{"description":"Look"}"#, .Subagent, "Asked a subagent: `Look`"), ("New", r#"{"command":"x"}"#, .Other, "Used `New`")
+    ] {
+        let got = call(secrets, name, std.json.Value.parse(input)?)
+        assert got.0 == kind && got.1 == text
+    }
+    // Lines of several lengths.
+    for before in [80u64, 86, 93] {
+        let ran = said_in(secrets, [line("z", "assistant", "[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"curl ${"a ".repeat(before)}AKIAIOSFODNN7EXAMPLE and more\"}}]")])
+        assert ran.len() == 1 && ran[0].text.starts_with("Ran `curl a a") && !ran[0].text.contains("AKIA")
+    }
+    let long = said_in(secrets, [line("y", "assistant", "\"${"é".repeat(6_010)}\"")])
+    assert long[0].text == "${"é".repeat(6_000)}\n… (10 more characters)"
+    for bad in ["", "[]", "{", "{\"message\":5}", "{\"message\":{\"content\":7}}"] { std.test.assert_eq(bad, said_in(secrets, [bad.clone()]).len(), 0) }
+}
+
+test "pictures sent as paths are shown for the user's messages alone, and one with nothing else stays" {
+    let redactor = keys.Redactor.new()
+    redactor.register("north-gate\nsouth-gate")
+    let secrets = Shared.new_mutex<keys.Redactor>(redactor)
+    defer Shared.release_mutex<keys.Redactor>(move secrets)
+    let path = "/a/AKIAIOSFODNN7EXAMPLE/image.png"
+    let sent = "${data.IMAGE_PATH}$path]"
+    let picture = data.ChatPicture { name: "image.png", path }
+    let long = "é".repeat(6_010)
+    for (text, words, count) in [
+        ("Look\\n\\n$sent\\n$sent", "Look", 2u64), (sent.clone(), "", 1), ("$long\\n\\n$sent", "${"é".repeat(6_000)}\n… (10 more characters)", 1), ("Look", "Look", 0)
+        // What Clawban added for a coordinator isn't the user's.
+        ("Look\\n\\n${data.NOTE_OPEN} (x):\\n- a\\n$sent", "Look", 1)
+        // A secret beside a picture, and one that such a line split in two.
+        ("AKIAIOSFODNN7EXAMPLE\\n$sent\\nLook", "[REDACTED]\nLook", 1), ("👩\u{200D}🚀 ❤\u{FE0F}\\n\\n🇳🇿 AKIA\\u200bIOSFODNN7EXAMPLE\\n$sent\\nLook", "👩\u{200D}🚀 ❤\u{FE0F}\n\n🇳🇿 [REDACTED]\nLook", 1), ("north-gate\\n$sent\\nsouth-gate", "[REDACTED]", 1)
+    ] {
+        for content in ["\"$text\"", "[{\"type\":\"text\",\"text\":\"$text\"}]"] {
+            let all = said_in(secrets, [line("x", "user", content)])
+            assert all.len() == 1 && all[0].by == .User && all[0].text == words && all[0].pictures == [picture.clone() for _ in 0..count]
+            // An agent that writes such a line keeps it, without the secret.
+            let agents = said_in(secrets, [line("x", "assistant", content)])
+            assert agents.len() == 1 && agents[0].pictures.is_empty() && agents[0].text.contains(data.IMAGE_PATH) == (count > 0 && words.len() < 100) && !agents[0].text.contains("AKIA")
+        }
+    }
+}
+
+test "the text in a pane is asked for every two seconds, and is only shown" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let pane = pane()
+        pane.cli = .Codex
+        know(w.known, pane, "")
+        provide { std.sys.Clock.Test } {
+            w.answers([ok("\u{1b}[33mkey=ghp_1234567890abcdefghijklmnopQRSTUV\u{1b}[0m; rm -rf x\n"), ok("${"é".repeat(40_000)}"), no("Session not found")])
+            let first = w.reads()?
+            assert first.items.len() == 1 && first.items[0].text == "key=[REDACTED]; rm -rf x" && first.items[0].by == .Agent
+            assert w.reads()? == first
+            let capture = "run rex --autostart=false capture --trim --unwrap -s $SESSION -b $BLOCK"
+            assert outside.asked(w.system) == [capture.clone()]
+            std.sys.Clock.sleep(std.time.Duration { ns: 2_500_000_000 })
+            assert w.reads()?.items[0].text.len() == LONGEST_CAPTURE && outside.asked(w.system) == [capture.clone(), capture]
+            std.sys.Clock.sleep(std.time.Duration { ns: 2_500_000_000 })
+            assert if (try w.reads()) is .Err(e) { e.fault == .NotFound } else { false }
+        }
+    }
+}
+
+test "a message in a pane says who sent it, when it wasn't the user" {
+    provide { files.NoNotes, std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let at = w.written()?
+        let said: Vec<(str, data.Speaker, str)> = [
+            ("Have a look", .User, "Have a look"), ("[Captain] Start it.${data.HINT_INBOX}", .Captain, "Start it."), ("[Mission mate] Ship it", .MissionMate, "Ship it")
+            ("[Clawban] PLA-1: agent finished.", .Clawban, "PLA-1: agent finished."), ("You are the **minion** for the board", .Instructions, "You are the **minion** for the board")
+            ("${LONG_PROMPT}/made-up/prompt.md", .Instructions, "${LONG_PROMPT}/made-up/prompt.md"), ("See [Captain]", .User, "See [Captain]")
+        ]
+        let text = ""
+        for i in 0..said.len() { text.push(line("u$i", "user", if i % 2 == 0 { std.json.encode(said[i].0) } else { "[{\"type\":\"text\",\"text\":${std.json.encode(said[i].0)}}]" })) }
+        // The agent's own words stay its own, however they begin.
+        text.push(line("a", "assistant", "\"[Captain] I am not\""))
+        w.keeps(at.file, text)?
+        let items = w.reads()?.items
+        assert items.len() == said.len() + 1
+        for i in 0..said.len() { assert items[i].by == said[i].1 && items[i].text == said[i].2 }
+        assert items[said.len()].by == .Agent && items[said.len()].text == "[Captain] I am not"
+    }
+}

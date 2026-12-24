@@ -1,0 +1,313 @@
+/// The state of a board's canvases, and the one place that changes it. It never draws or calls the system: what the user did waits
+/// in `outs`.
+namespace screens.canvases
+
+@derive(Eq) pub enum Out {
+    /// For the engine.
+    Do(data.CanvasCommand)
+    /// This canvas was picked in the captain's panel: the app keeps that and gives it back to `show`.
+    Keep(base.TextId<base.of.Canvas>)
+    /// Words for the box of the chat. Nothing is sent.
+    Quote { text: str }
+    /// A page to open in the browser.
+    Browse { url: str }
+    Copy { text: str }
+    /// The captain draws the board's canvas, or brings it up to date.
+    Ask
+    /// Open the menu `Screen.menu` makes, at a point of the window.
+    Menu { of: Of, x: f32, y: f32 }
+}
+
+/// What a menu is about.
+@derive(Eq) pub enum Of { Options, Tab(base.TextId<base.of.Canvas>) }
+
+/// Where the canvases stand.
+@derive(Eq) pub enum Place {
+    /// The captain's panel.
+    Panel
+    /// The Shipping Yard, which keeps its pick to itself and forgets it once the board has another main canvas.
+    Yard
+    /// A mission that has a canvas of its own: only that one shows, without tabs. When it is gone, it is as in the yard.
+    Mission(base.TextId<base.of.Canvas>)
+}
+
+/// What is asked over the window before it is done.
+@derive(Eq) pub enum Question {
+    Delete(base.TextId<base.of.Canvas>)
+    /// The address and the title of a page elsewhere. One that is linked already gets another title.
+    Link
+}
+
+pub enum In {
+    Go(base.TextId<base.of.Canvas>)
+    Mention(base.TextId<base.of.Canvas>)
+    /// Without a point the menu opens below what it is about.
+    Menu { of: Of, at: Option<(f32, f32)> }
+    Favorite { canvas: base.TextId<base.of.Canvas>, on: bool }
+    Delete(base.TextId<base.of.Canvas>)
+    /// Opens the sheet with these in its fields.
+    Link { address: str, title: str }
+    Unlink(base.TextId<base.of.Canvas>)
+    Browse { url: str }
+    Copy { text: str }
+    Address { what: kit.FieldIn }
+    Title { what: kit.FieldIn }
+    Confirm
+    Cancel
+    Ask
+    Page(screens.page.In)
+    Tabs { what: kit.ScrollIn }
+    Tip { what: kit.LayerIn }
+}
+
+pub struct Screen {
+    /// The ids of its views, which `draw` and `draw_over` get the last part of as their key.
+    pub at: ui.Id
+    pub over: ui.Id
+    pub place: Place = .Panel
+    /// The canvas picked in the panel.
+    picked: Option<base.TextId<base.of.Canvas>> = .None
+    pub outs: Vec<Out> = []
+    /// The page of the canvas on show. The app gives it its colours and the time, hears for it, and takes its `outs` too: `Again` means
+    /// the canvas that `wants` names.
+    pub page: screens.page.Holder
+    board: Option<data.BoardPage> = .None
+    rows: Vec<data.CanvasRow> = []
+    /// What the yard shows, and the main canvas it was picked over.
+    yard: Option<(base.TextId<base.of.Canvas>, base.TextId<base.of.Canvas>)> = .None
+    tabs: kit.Scroll
+    /// The tab to bring into sight once a layout knows how wide they are.
+    goal: Option<base.TextId<base.of.Canvas>> = .None
+    tips: kit.Layers = kit.Layers.new()
+    asking: Option<Question> = .None
+    /// While the engine passes the user's `Ask` on.
+    pub is_sending: bool = false
+    address: ui.TextField = ui.TextField {}
+    title: ui.TextField = ui.TextField {}
+}
+
+/// `slot` is the one its page gets.
+pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, page: screens.page.Holder.new(slot), tabs: kit.Scroll.new([], .Across) } }
+
+/// Whether its sheet lies over the window.
+pub fn Screen.asks(s: Screen) -> bool { s.asking.is_some() }
+
+/// How wide a tab is taken to be until a layout finds out.
+priv const GUESS: f32 = 120.0
+
+/// The pages `Board` and `Canvases` of one board, whenever one of them is another. `kept` is what the app keeps as picked for this board. It
+/// counts when the board comes: from then on the screen knows it itself.
+pub fn Screen.show(mut s: Screen, move board: data.BoardPage, move page: data.CanvasesPage, kept: Option<base.TextId<base.of.Canvas>>) {
+    let same = if s.board is .Some(old) { old.board.id == board.board.id } else { false }
+    if !same {
+        s.asking = .None
+        s.yard = .None
+        s.picked = kept.clone()
+    }
+    let ids = s.rows.map { r => r.canvas.id.clone() }
+    s.board = .Some(move board)
+    s.rows = page.canvases
+    if ids != s.rows.map({ r => r.canvas.id.clone() }) {
+        let sizes: Vec<f32> = [GUESS for _ in s.rows]
+        s.tabs = kit.Scroll.new(sizes, .Across)
+        s.goal = s.on_show()
+    }
+    // What is asked goes with what it is about.
+    if s.asking is .Some(.Delete(id)) && s.canvas(id) is .None { s.asking = .None }
+    s.turn()
+}
+
+fn Screen.canvas(s: Screen, id: base.TextId<base.of.Canvas>) -> Option<data.Canvas> {
+    for r in s.rows { if r.canvas.id == id { return .Some(r.canvas.clone()) } }
+    .None
+}
+
+fn Screen.linked(s: Screen) -> Vec<data.LinkedCanvas> { if s.board is .Some(b) { b.board.linked_canvases.map { c => c.value.clone() } } else { [] } }
+
+/// The board's own canvas, or else the first in the list.
+priv fn Screen.first(s: Screen) -> Option<base.TextId<base.of.Canvas>> {
+    if s.board is .Some(b) && b.main_canvas is .Some(id) && s.canvas(id) is .Some(_) { return .Some(id.clone()) }
+    if s.rows.len() > 0 { .Some(s.rows[0].canvas.id.clone()) } else { .None }
+}
+
+/// The canvas whose page shows.
+pub fn Screen.on_show(s: Screen) -> Option<base.TextId<base.of.Canvas>> {
+    if s.place is .Mission(id) && s.canvas(id) is .Some(_) { return .Some(id.clone()) }
+    if s.place is .Panel {
+        if s.picked is .Some(id) && s.canvas(id) is .Some(_) { return .Some(id.clone()) }
+        return if s.rows.len() > 0 { .Some(s.rows[0].canvas.id.clone()) } else { .None }
+    }
+    let main = s.first()?
+    if s.yard is .Some((id, over)) && over == main && s.canvas(id) is .Some(_) { .Some(id.clone()) } else { .Some(main) }
+}
+
+/// The canvas that the captain keeps for the whole board, which `Out.Ask` is about.
+fn Screen.boards_own(s: Screen) -> Option<data.Canvas> { if s.board is .Some(b) && b.main_canvas is .Some(id) { s.canvas(id) } else { .None } }
+
+fn Screen.has_tabs(s: Screen) -> bool {
+    match s.place {
+        .Panel => s.rows.len() > 0
+        .Yard => s.rows.len() > 1
+        .Mission(id) => s.canvas(id) is .None && s.rows.len() > 1
+    }
+}
+
+/// The canvas whose page the app reads and hands to `came`, and reads again whenever that changes.
+pub fn Screen.wants(s: Screen) -> Option<base.TextId<base.of.Canvas>> { if s.board is .Some(_) { s.on_show() } else { .None } }
+
+/// The page of a canvas, or why there is none. One that isn't on show any more is let go.
+pub fn Screen.came(mut s: Screen, canvas: base.TextId<base.of.Canvas>, move what: screens.page.Got) { if s.wants() == .Some(canvas.clone()) { s.page.came(what) } }
+
+/// Something else may be on show, or the board changed.
+priv fn Screen.turn(mut s: Screen) {
+    s.page.wants(if s.wants() is .Some(id) { id.text.clone() } else { "" })
+    s.page.on_board(s.board)
+}
+
+/// A canvas as the captain is asked about it.
+fn reference(c: data.Canvas) -> str { "> About the canvas \"${c.title}\" (v${c.version}, id `${c.id.text}`)" }
+
+/// The menu for `Out.Menu`. What is picked comes back as an `In`.
+pub fn Screen.menu<Msg>(s: Screen, of: Of, send: |In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    match of {
+        .Tab(id) => if s.canvas(id) is .Some(c) {
+            let on = c.favorite != .Some(true)
+            m.item(if on { "Favorite" } else { "Unfavorite" }, send(.Favorite { canvas: id.clone(), on }))
+            m.item("Mention in Chat", send(.Mention(id.clone())))
+            m.line()
+            m.danger("Delete Canvas…", send(.Delete(id.clone())))
+        }
+        .Options => {
+            m.item("Link Canvas…", send(.Link { address: "", title: "" }))
+            let linked = s.linked()
+            if linked.len() > 0 { m.line() }
+            for c in linked {
+                m.begin(c.title)
+                m.item("Open in the Browser", send(.Browse { url: c.address() }))
+                m.item("Copy Link", send(.Copy { text: c.address() }))
+                m.item("Rename…", send(.Link { address: c.address(), title: c.title.clone() }))
+                m.line()
+                m.item("Unlink", send(.Unlink(c.id.clone())))
+                m.end()
+            }
+        }
+    }
+    m
+}
+
+// Where things are.
+
+fn Screen.tabs_id(s: Screen) -> ui.Id { s.at.child("bar").child("line").child("strip").child("tabs") }
+pub fn Screen.tab_id(s: Screen, id: base.TextId<base.of.Canvas>) -> ui.Id { s.tabs_id().child("rows").child("strip").child(tab_key(id)).child("tab").child("press") }
+pub fn Screen.options_id(s: Screen) -> ui.Id { s.at.child("bar").child("line").child("options").child("press") }
+fn Screen.link_id(s: Screen) -> ui.Id { s.at.child("none").child("actions").child("link").child("press") }
+fn Screen.sheet_id(s: Screen) -> ui.Id { kit.panel_id(s.over.child("question")) }
+fn tab_key(id: base.TextId<base.of.Canvas>) -> str { "canvas-${id.text}" }
+
+/// Takes from a layout what the screen goes by. The main loop calls it after each, and for true lays out again.
+pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> bool {
+    for i in 0..s.outs.len() {
+        if s.outs[i] is .Menu { of, x, y } && x < 0.0 && y < 0.0 {
+            let r = w.rect_of(match of { .Options => s.options_id(), .Tab(id) => s.tab_id(id) }) ?? ui.Rect.zero()
+            s.outs[i] = .Menu { of: of.clone(), x: r.x, y: r.y + r.h }
+        }
+    }
+    let again = s.tabs.measured(w, s.tabs_id())
+    if !again && s.goal.clone() is .Some(id) {
+        s.goal = .None
+        let was = s.tabs.offset()
+        if s.rows.view_of().find_index({ r => r.canvas.id == id }) is .Some(row) { s.tabs.reveal(row) }
+        again = s.tabs.offset() != was
+    }
+    s.tips.measured(w, now_ns) || again
+}
+
+/// When the main loop has to call `measured` again for a tooltip, if nothing else happens.
+pub fn Screen.next_due(s: Screen) -> Option<u64> { s.tips.next_due() }
+
+// What the user does.
+
+/// The app picks one in the panel, for this board. It shows as soon as the list has it, which may still be on its way.
+pub fn Screen.pick(mut s: Screen, id: base.TextId<base.of.Canvas>) {
+    s.picked = .Some(id.clone())
+    s.goal = s.on_show()
+    s.turn()
+}
+
+priv fn Screen.go(mut s: Screen, id: base.TextId<base.of.Canvas>) {
+    if s.canvas(id) is .None { return }
+    if s.place is .Panel {
+        s.picked = .Some(id.clone())
+        s.outs.push(.Keep(id.clone()))
+    } else if s.first() is .Some(main) { s.yard = .Some((id.clone(), main)) }
+    s.goal = .Some(id.clone())
+    s.turn()
+}
+
+/// The page elsewhere that is typed, once it is one.
+fn Screen.typed(s: Screen) -> Option<base.TextId<base.of.Canvas>> { data.LinkedCanvas.id_in(s.address.value) }
+fn Screen.is_wrong(s: Screen) -> bool { s.address.value.trim() != "" && s.typed() is .None }
+
+/// Closes the question. The focus goes back to what it was about.
+priv fn Screen.answer(mut s: Screen, board: base.Id<base.of.Board>, yes: bool, mut cmds: ui.Cmds<In>) {
+    let .Some(q) = s.asking.clone() else { return }
+    let typed = s.typed()
+    if yes && q is .Link && typed is .None { return }
+    s.asking = .None
+    cmds.focus(match q { .Delete(id) => if yes { s.options_id() } else { s.tab_id(id) }, .Link => if s.has_tabs() { s.options_id() } else { s.link_id() } })
+    if !yes { return }
+    let title = s.title.value.trim().clone()
+    match q {
+        // The user was asked, so it may be a favorite.
+        .Delete(canvas) => s.outs.push(.Do(.Delete { board, canvas, with_favorite: true }))
+        .Link => if typed is .Some(canvas) {
+            let named: Option<str> = if title == "" { .None } else { .Some(title) }
+            s.outs.push(.Do(.Link { board, canvas, title: named }))
+        }
+    }
+}
+
+pub fn Screen.on(mut s: Screen, move input: In, mut cmds: ui.Cmds<In>) {
+    let board = if s.board is .Some(b) { b.board.id } else { return }
+    match move input {
+        .Go(id) => s.go(id)
+        .Mention(id) => if s.canvas(id) is .Some(c) { s.outs.push(.Quote { text: reference(c) }) }
+        .Menu { of, at } => {
+            // Without a point, `measured` finds one.
+            let (x, y) = at ?? (-1.0f32, -1.0f32)
+            s.outs.push(.Menu { of, x, y })
+        }
+        .Favorite { canvas, on } => s.outs.push(.Do(.Favorite { board, canvas, on }))
+        .Delete(id) => if s.canvas(id) is .Some(_) {
+            s.asking = .Some(.Delete(id))
+            cmds.focus(s.sheet_id().child("foot").child("cancel").child("press"))
+        }
+        .Link { address, title } => {
+            s.asking = .Some(.Link)
+            s.address = ui.TextField {}
+            s.address.set(address)
+            s.title = ui.TextField {}
+            s.title.set(title)
+            // One that is linked already gets another title.
+            cmds.focus(s.sheet_id().child("body").child("form").child(if address == "" { "address" } else { "title" }).child("text"))
+        }
+        .Unlink(canvas) => s.outs.push(.Do(.Unlink { board, canvas }))
+        .Browse { url } => s.outs.push(.Browse { url })
+        .Copy { text } => s.outs.push(.Copy { text })
+        .Address { what: .Change { change } } => { let _ = s.address.apply_change(change) }
+        .Title { what: .Change { change } } => { let _ = s.title.apply_change(change) }
+        .Address { what: .Submit } | .Title { what: .Submit } | .Confirm => s.answer(board, true, mut cmds)
+        .Address { .. } | .Title { .. } => ()
+        .Cancel => s.answer(board, false, mut cmds)
+        .Ask => if !s.is_sending { s.outs.push(.Ask) }
+        .Page(what) => {
+            let again = what is .Retry
+            s.page.on(what)
+            // The button is gone.
+            if again && s.has_tabs() && s.on_show() is .Some(id) { cmds.focus(s.tab_id(id)) }
+        }
+        .Tabs { what } => s.tabs.on(what, mut cmds, { what => .Tabs { what } })
+        .Tip { what } => s.tips.on(what, mut cmds)
+    }
+}

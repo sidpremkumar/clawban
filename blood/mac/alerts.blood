@@ -1,0 +1,56 @@
+/// What the user does about notifications in Settings and in Getting Started, and what the app asks macOS by itself. A script of ours that runs the
+/// app never has it ask: the question would be from an app that they don't know.
+namespace mac
+
+@derive(Copy, Eq) enum AlertDo {
+    /// How it stands now.
+    Look
+    /// Has macOS ask the user. It does so once, and after that only its own settings change it.
+    Ask
+    Open, Test
+}
+
+/// macOS's answer, as `shell.Notices.permission` has it.
+fn alerts_of(is: u64) -> screens.settings.Alerts { match is { 1 => .Allowed, 2 => .Quiet, 3 => .Off, 4 => .NotAsked, _ => .Unknown } }
+
+/// What the app asks macOS by itself: at its start how it stands, and once its window is up the question, if the user was never asked. That is the
+/// installed app alone. A development build may be started by an agent while nobody is there to answer, so there only a press asks.
+@derive(Copy) struct FirstAsk { by_itself: bool, looked: bool = false, is_over: bool = false }
+
+fn FirstAsk.of(bundle: str, is_played: bool) -> FirstAsk { FirstAsk { by_itself: bundle == store.INSTALLED && !is_played } }
+
+/// `is` is what macOS said, which takes it a moment. After a yes or a no the question never comes again.
+fn FirstAsk.next(mut f: FirstAsk, is: screens.settings.Alerts, is_up: bool) -> Option<AlertDo> {
+    if !std.mem.replace(mut f.looked, true) { return .Some(.Look) }
+    if is is .Allowed | .Quiet | .Off { f.is_over = true }
+    if !(is is .NotAsked) || f.is_over || !f.by_itself || !is_up { return .None }
+    f.is_over = true
+    .Some(.Ask)
+}
+
+/// Whether a notification may go out. The first one has macOS ask, too, where nobody was asked yet. The installed app loses none to an answer that
+/// isn't there yet: `shell.post_notice` keeps it until the user has said yes or no, and macOS asks once.
+fn FirstAsk.lets_out(f: FirstAsk, is: screens.settings.Alerts) -> bool { f.by_itself || is is .Allowed | .Quiet | .Off }
+
+/// Only on the main thread. Gives why it wasn't done, or "".
+fn do_alerts(what: AlertDo, is_played: bool) -> str needs { shell.Notices } {
+    if what is .Look {
+        shell.Notices.look()
+        return ""
+    }
+    if is_played || shell.Notices.can_post() == 0 { return "macOS takes no notifications from this build of Clawban." }
+    match what {
+        .Look => ()
+        .Ask => shell.Notices.ask()
+        .Open => shell.Notices.open_settings()
+        .Test => shell.post_notice(["clawban-test", "Clawban test notification", "Agent notifications will look like this.", "", std.json.encode<Opens>(Opens {})], true)
+    }
+    ""
+}
+
+/// How macOS has it now, also after the user changed it in its settings.
+fn Window.takes_alerts(mut w: Window, is: screens.settings.Alerts) {
+    w.prefs.alerts = is
+    w.each_setup({ mut s => s.around.alerts = is })
+}
+fn Window.sent_test(mut w: Window) { w.each_setup({ mut s => s.around.sent = true }) }

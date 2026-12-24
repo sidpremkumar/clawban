@@ -1,0 +1,50 @@
+/// Settings on made-up values. What is set stays while the scene shows; nothing is saved, asked of macOS or updated.
+namespace scenes
+
+/// The slots of its boxes, away from the chat's.
+const SETTINGS_SLOT: u32 = 100
+
+fn made_up_settings(t: kit.Theme) -> screens.settings.Screen {
+    let s = screens.settings.Screen.new(ui.key("window").child("scene").child("all").child("settings"), SETTINGS_SLOT, t)
+    s.around = screens.settings.Around { version: "1.4 (210)", updates: .Some(screens.settings.Updates { says: "Up to date." }), alerts: .NotAsked }
+    let all = data.Settings {}
+    all.captain.value.instructions = "Tie up every open thread before you sail."
+    all.hex.value.enabled = true
+    all.grafana.value.url = "http://grafana.example.com"
+    all.appearance.value.role_colors.insert("done", "#14B8A6")
+    all.review.value.actions = .Some([json.keep(data.ReviewAction { command: "gh pr review {number} --repo {repo} --approve", id: "action-1", symbol: .Some("checkmark.circle"), title: "Approve" })])
+    let page = data.SettingsPage { settings: all, services: [data.ServiceRow { service: .Linear, state: .Works, says: "Synced just now." }, data.ServiceRow { service: .Grafana, state: .Unchecked }, data.ServiceRow { service: .Hex, state: .Works, says: "Hex 3.9.1 · Finch v3" }]
+        tools: [data.ToolsRow { cli: .Claude, of: .Hex, state: .Some(.Installed), files: ["~/.claude.json"] }, data.ToolsRow { cli: .Codex, of: .Hex, state: .Some(.Missing), files: ["~/.codex/config.toml"] }] }
+    page.ready.insert(data.GRAFANA_TOKEN.clone(), true)
+    s.show(page, 1)
+    s.themes(data.ThemePage {}, t.look is .Dark)
+    s
+}
+
+/// In another look, the tiles of the themes too.
+fn dress_settings(mut s: screens.settings.Screen, t: kit.Theme) {
+    s.dress(t)
+    s.themes(data.ThemePage {}, t.look is .Dark)
+}
+
+fn draw_settings(t: kit.Theme, s: screens.settings.Screen, mut v: ui.View<Msg>) {
+    v.scope("scene", { move what: screens.settings.In => Msg.Settings { what: move what } }) { mut v =>
+        v.stack("all", ui.Box.fill()) { mut v =>
+            screens.settings.draw(mut v, "settings", s, t)
+            screens.settings.draw_over(mut v, "above", s, t)
+        }
+    }
+}
+
+/// The boxes' orders go to the shell. Every setting is taken, and what only an app or an engine can do isn't done.
+fn settings_outs(mut s: screens.settings.Screen, mut asks: Vec<shell.Ask<Win, Msg>>) {
+    for one in std.mem.replace(mut s.outs, []) {
+        match one {
+            .Box { slot, order } => asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .Do(.App(.Set { key, .. })) => s.answered(key, "")
+            // Signing in stays at waiting, to be looked at; a key is taken and nothing is asked anywhere.
+            .Do(command) => if screens.settings.Job.of(command) is .Some(job) && !(job is .SignIn) { s.told(job, "This is a scene: nothing was tried or kept.", false) }
+            _ => ()
+        }
+    }
+}

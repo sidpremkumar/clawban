@@ -1,0 +1,61 @@
+/// Whether each tool for missions, canvases, inbox and Grafana stays on the caller's board, with that board's cards.
+namespace mcp.tools
+
+/// House has a mission, a canvas and an item of its own, and nothing of Garden is named like them.
+priv fn two_boards() -> Easel {
+    let e: Easel = easel([a_canvas("plan", "Plan")])
+    e.w.boards[1].canvases = [json.keep(a_canvas("attic", "Attic"))]
+    e.w.inbox = [an_inbox_row("ib-9", "Sell it?", HOUSE)]
+    e.pages = on_garden([row(planned(1, "Beds"))])
+    e.pages.push((.Missions(n<base.of.Board>(HOUSE)), .Missions(data.MissionsPage { missions: [row(planned(9, "Roof"))] })))
+    e
+}
+
+/// Whether anything of House was read. The lists of all boards and of the whole inbox aren't of one board.
+priv fn Did.looked_into_house(did: Did) -> bool {
+    let house: base.Id<base.of.Board> = n<base.of.Board>(HOUSE)
+    did.reads.any({ what => what is .Board(id) && id == house || what is .Missions(at) && at == house || what is .Cards { board } && board == house })
+}
+
+test "each tool keeps whoever is held to a board on it" {
+    let e: Easel = two_boards()
+    let without: Vec<str> = []
+    for tool in tables.tools() {
+        let is_mine: bool = tool.family is .Missions | .Canvases | .Grafana || tool.name is "tell_mate" | "inbox" | "inbox_resolve"
+        if !is_mine || does(world(), tool.name, "{}").why.starts_with("Unknown tool") { continue }
+        if !tool.args.any({ arg => arg.name == "board" }) {
+            without.push(tool.name.clone())
+            continue
+        }
+        let rest: str = samples(tool.args.filter({ arg => arg.needed && arg.name != "board" }))
+        let more: str = if rest == "{}" { "}" } else { ",${rest[1..]}" }
+        for by in roles(GARDEN) {
+            for board in [board_id(HOUSE), "House", "clawban://board/${board_id(HOUSE)}", "clawban://mission/${n<base.of.Mission>(9).text()}", "clawban://canvas/${board_id(HOUSE)}/attic"] {
+                let did: Did = e.by(by, tool.name, "{\"board\":\"$board\"$more", true)
+                std.test.assert_eq("${tool.name} $board: ${did.words()}", did.said.is_none() && did.asks.is_empty() && !did.looked_into_house(), true)
+                assert !did.why.contains("Roof") && !did.why.contains("Attic") && (board == "House" || !did.why.contains("House"))
+            }
+        }
+    }
+    // What Grafana has is of no board, and an item is looked for below.
+    assert without == ["inbox_resolve", "grafana_datasources", "grafana_query"]
+}
+
+test "what is on another board can't be named from one's own" {
+    let e: Easel = two_boards()
+    let of_house: [(str, str); 9] = [
+        ("tell_mate", "\"summary\":\"s\",\"kind\":\"fyi\",\"card\":\"${card_id(21)}\""), ("inbox_resolve", "\"item\":\"ib-9\",\"answer\":\"Yes\"")
+        ("mission_ask", "\"mission\":\"Roof\",\"question\":\"q\""), ("update_mission", "\"add_cards\":[\"${card_id(21)}\"]"), ("submit_plan", "\"mission\":\"Roof\"")
+        ("stage_proof", "\"card\":\"${card_id(21)}\",\"passing_ac\":[]"), ("canvas_get", "\"id\":\"attic\""), ("canvas_get", "\"id\":\"clawban://canvas/${board_id(HOUSE)}/attic\"")
+        ("canvas_delete", "\"id\":\"attic\"")
+    ]
+    for (tool, args) in of_house {
+        for by in roles(GARDEN) {
+            let did: Did = e.by(by, tool, "{$args}", true)
+            // A mission's mate has only its own mission, so a name nobody on its board knows means that one.
+            let is_own: bool = by is .MissionMate { .. } && args.contains("Roof") && did.asks.all({ ask => !std.json.encode<data.Command>(ask.command).contains(n<base.of.Mission>(9).text()) })
+            std.test.assert_eq("$tool: ${did.words()}", (is_own || did.said.is_none() && did.asks.is_empty()) && !did.looked_into_house(), true)
+            assert !did.why.contains("Sell it?") && !did.why.contains("Paint the door")
+        }
+    }
+}

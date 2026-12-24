@@ -1,0 +1,55 @@
+/// Columns that mirror a team's states.
+namespace linear
+
+priv fn column_names(s: Side) -> str { std.text.join([c.value.name.clone() for c in s.w.boards[0].value.columns], ",") }
+
+test "columns mirror the states: names and colours follow, and the user's order and own colour stay" {
+    let s: Side = synced([])
+    assert column_names(s) == "Todo,In Progress,In Review,Done,Canceled"
+    let roles: Vec<data.ColumnRole> = [c.value.role for c in s.w.boards[0].value.columns]
+    assert roles == [.Todo, .InProgress, .Review, .Done, .Canceled]
+    assert s.w.boards[0].value.columns[4].value.hidden && !s.w.boards[0].value.columns[3].value.hidden
+    // An answer without states changes nothing.
+    let before: Vec<json.Kept<data.Column>> = s.w.boards[0].value.columns.clone()
+    s.states = []
+    let _ = s.pass()
+    assert s.w.boards[0].value.columns == before
+
+    let (review, done): (json.Kept<data.Column>, json.Kept<data.Column>) = (before[2].clone(), before[3].clone())
+    s.w.boards[0].value.columns[2] = done
+    s.w.boards[0].value.columns[3] = review
+    s.w.boards[0].value.columns[0].value.custom_color_hex = .Some("#FF0000")
+    s.states = the_states()
+    s.states[0].name = "To do"
+    s.states[0].color = .Some("#ABCDEF")
+    let _ = s.pass()
+    // The server for a sign-in leaves colours out.
+    s.states[0].color = .None
+    let _ = s.pass()
+    assert column_names(s) == "To do,In Progress,Done,In Review,Canceled"
+    let first: view data.Column = s.w.boards[0].value.columns[0].value
+    assert first.id == before[0].value.id && first.color_hex == .Some("#ABCDEF") && first.custom_color_hex == .Some("#FF0000")
+}
+
+test "a new state goes after the one before it in Linear, and cards of a removed one to the first column" {
+    let s: Side = synced(["R"])
+    let done: json.Kept<data.Column> = s.w.boards[0].value.columns[3].clone()
+    let _ = s.w.boards[0].value.columns.try_remove(3)
+    s.w.boards[0].value.columns.insert(1, done)?
+    let w: data.Workspace = s.w.clone()
+    s.states = [
+        a_state("s-tri", "Triage", "triage"), a_state("s-todo", "Todo", "unstarted"), a_state("s-prog", "In Progress", "started"), a_state("s-rev", "In Review", "started")
+        a_state("s-qa", "QA", "started"), a_state("s-merge", "Merging", "started"), a_state("s-done", "Done", "completed"), a_state("s-cxl", "Canceled", "canceled")
+    ]
+    let _ = s.pass()
+    assert column_names(s) == "Triage,Todo,Done,In Progress,In Review,QA,Merging,Canceled"
+
+    s.w = w
+    s.w.cards[0].value.column_id = s.column("s-rev")
+    s.w.cards[0].value.dirty = true
+    s.states = [state.clone() for state in the_states() if state.id != "s-rev"]
+    let used: u64 = 0
+    match_columns(mut s.w, 0, s.states, s.now(), mut used)
+    assert column_names(s) == "Todo,Done,In Progress,Canceled" && s.state_of(0) == "s-todo"
+    assert s.card(0).last_move is .Some(moved) && moved.value.by == GONE_STATE && moved.value.to == "Todo"
+}

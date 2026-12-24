@@ -1,0 +1,167 @@
+/// Starts an agent outside, on a thread that may wait. In Rex that takes a worktree, a token and a pane, one after the other,
+/// and what was made for an agent that surely didn't start goes again. The caller has the words, the branch and the title
+/// ready, and tells the engine what came of it.
+namespace engine
+
+/// The tokens for panes, for whoever starts and ends them.
+pub shareable service Passes {
+    /// The new agent's id and the path of its token's file. The token does nothing yet.
+    fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused };
+    fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused };
+    fn revoke(agent: base.TextId<base.of.Agent>);
+    /// For everybody on a board that is gone.
+    fn end_on(board: base.Id<base.of.Board>);
+    /// `text` without any secret there is now: `keys.Redactor.clean`.
+    fn clean(text: str) -> str;
+    /// What knows every secret there is now, for a text of several parts that are cut.
+    fn redactor() -> keys.Redactor;
+}
+
+pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>): Passes needs { std.sys.Fs, std.sys.Random, std.sys.Clock, outside.Hashes, files.Notes } {
+    fn issue(board: base.Id<base.of.Board>, seat: outside.PaneRole) -> (base.TextId<base.of.Agent>, str) fails { data.Refused } {
+        Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.issue(board, seat, today(), mut r)? } }
+    }
+    fn activate(agent: base.TextId<base.of.Agent>, block: base.TextId<base.of.RexBlock>) fails { data.Refused } { Shared.with_mutex(tokens) { mut t => t.activate(agent, block)? } }
+    fn revoke(agent: base.TextId<base.of.Agent>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.revoke([agent.clone()], mut r) } } }
+    fn end_on(board: base.Id<base.of.Board>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.end_on(board, mut r) } } }
+    fn clean(text: str) -> str { Shared.with_mutex(redactor) { mut r => r.clean(text) } }
+    fn redactor() -> keys.Redactor { Shared.with_mutex(redactor) { mut r => r.clone() } }
+}
+
+bundle Starts = { outside.Agents, outside.Repos, Passes }
+
+/// The new agent, with its branch and its worktree. In `launch` the agent's id and the token's file are left empty: they are made
+/// here. `allowed` as for `outside.Repos.make`: only when the user starts it.
+pub fn start(launch: outside.Launch, allowed: Option<str>) -> data.Agent needs { Starts } fails { outside.Failed } {
+    let .Rex { folder, cli, args, owner } = launch.works_in.clone() else { return outside.Agents.start(launch)? }
+    let made: Option<outside.Made> = .None
+    if launch.worktree != .None && launch.branch is .Some(branch) { made = .Some(outside.Repos.make(folder, branch, launch.base_branch, launch.worktree, allowed)?) }
+    let (agent, token_file): (base.TextId<base.of.Agent>, str) = Passes.issue(owner.board, owner.seat) catch {
+        data.Refused { why, .. } => {
+            give_up(made, allowed)
+            fail outside.Failed { fault: .NotReady, why: why.clone() }
+        }
+    }
+    owner.agent = agent.clone()
+    owner.token_file = token_file
+    let own: outside.Launch = launch.clone()
+    own.works_in = .Rex { folder: if made is .Some(tree) { tree.path.clone() } else { folder }, cli, args, owner }
+    own.branch = if made is .Some(tree) { .Some(tree.branch.clone()) } else { .None }
+    own.worktree = if made is .Some(tree) { tree.kind } else { .None }
+    match (try in_pane(own, agent)) {
+        .Ok(started) => {
+            let out: data.Agent = started.clone()
+            // By this its token ends later, so it is the one that was issued, whatever the answer says.
+            if out.rex is .Some(pane) {
+                let own: json.Kept<data.RexPane> = pane.clone()
+                own.value.agent_id = agent
+                out.rex = .Some(own)
+            }
+            if made is .Some(tree) {
+                out.branch = .Some(tree.branch.clone())
+                out.worktree_path = .Some(tree.path.clone())
+                if out.rex is .Some(pane) {
+                    let kept: json.Kept<data.RexPane> = pane.clone()
+                    kept.value.worktree_kind = tree.kind
+                    out.rex = .Some(kept)
+                }
+            }
+            out
+        }
+        .Err(why) => {
+            Passes.revoke(agent)
+            // Otherwise it may be running in there.
+            if !(why.fault is .TimedOut | .Unreadable) { give_up(made, allowed) }
+            fail why.clone()
+        }
+    }
+}
+
+/// One that can't go safely stays, and the user finds it among the board's worktrees.
+priv fn give_up(made: Option<outside.Made>, allowed: Option<str>) needs { outside.Repos } {
+    if made is .Some(tree) { let _ = (try outside.Repos.remove(tree.path, .GivenUp, allowed)).is_ok() }
+}
+
+/// The agent in its pane, whose token works. A pane without one is closed: its agent could do nothing in Clawban.
+priv fn in_pane(launch: outside.Launch, agent: base.TextId<base.of.Agent>) -> data.Agent needs { outside.Agents, Passes } fails { outside.Failed } {
+    let started: data.Agent = outside.Agents.start(launch)?
+    let .Some(pane) = started.rex.clone() else { fail outside.Failed { fault: .Unreadable, why: "Rex didn't say which pane the agent is in." } }
+    Passes.activate(agent, pane.value.block_id) catch {
+        data.Refused { why, .. } => {
+            // When it doesn't close, that is what failed, and the worktree stays with it.
+            outside.Agents.act(started.thread_id, .Settle(true), false) catch { _ => fail outside.Failed { fault: .TimedOut, why: "$why The agent's pane couldn't be closed." } }
+            fail outside.Failed { fault: .NotReady, why: why.clone() }
+        }
+    }
+    started
+}
+
+/// Nobody in Clawban looks after it, so the user gets the way there.
+fn still_there(link: Option<str>) -> str { "The one that was just started couldn't be stopped${if link is .Some(url) { ": $url" } else { "." }}" }
+
+/// Tells the engine who sits there now. When it refuses, whatever the reason, nobody would ever talk to the one that was just
+/// started, so that one is stopped and its token ends. `why` is what the engine said.
+pub fn sit_down(board: base.Id<base.of.Board>, seat: data.Seat, was: Option<base.TextId<base.of.Thread>>, now: data.Coordinator, handoff: Option<data.HandoffDigest>) -> Result<(), outside.Failed>
+    needs { data.Engine, outside.Agents, Passes } fails { data.Gone } {
+    took(.Noticed(.Crew { board, seat, was: was.clone(), now: now.clone(), handoff: handoff.clone() }), now)?
+}
+
+/// The same for whatever says to the engine who is there now.
+fn took(what: data.Command, now: data.Coordinator) -> Result<(), outside.Failed> needs { data.Engine, outside.Agents, Passes } fails { data.Gone } {
+    let _ = data.Engine.act(data.Ask { change: "", by: .Clawban, command: what.clone() }) catch {
+        data.Refused { why, .. } => {
+            let is_stopped: bool = (try outside.Agents.act(now.thread_id, .Settle(true), false)).is_ok()
+            if now.rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
+            return .Err(outside.Failed { fault: .Refused, why: if is_stopped { why.clone() } else { "$why ${still_there(now.link)}" } })
+        }
+        data.Gone { may_have_acted } => fail data.Gone { may_have_acted }
+    }
+    .Ok(())
+}
+
+/// A `Crew.Start` or a `Crew.Replace`, from the look who sits there to the end of the one before.
+fn seat_one(command: data.Command, board: base.Id<base.of.Board>, seat: data.Seat) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+    let came: Result<Option<data.Coordinator>, outside.Failed> = fill(command, board, seat)?
+    let trouble: Option<str> = if came is .Err(why) { .Some(safely(why)) } else { .None }
+    if came is .Err(fault) && trouble is .Some(why) && seat is .MissionMate(mission) && data.of_boards({ boards => seated(boards, board, seat).0.is_none() })? is .Some(is_empty) {
+        // While the one before still sits there, the mission needs nobody.
+        if is_empty { tell(.MateFailed { mission, why: why.clone() })? } else if fault.fault != .DryRun { Chairs.left(why) }
+    }
+    Chairs.ended(board, seat, trouble)
+    match came { .Ok(.Some(old)) => leave_after(old.thread_id, old.rex), .Ok(.None) => .Ok(()), .Err(why) => .Err(why) }
+}
+
+/// Who has to go now that somebody else has the seat, if any.
+priv fn fill(command: data.Command, board: base.Id<base.of.Board>, seat: data.Seat) -> Result<Option<data.Coordinator>, outside.Failed> needs { Reach } fails { data.Gone } {
+    let (launch, was, handoff, has_minion): (outside.Launch, Option<data.Coordinator>, Option<data.HandoffDigest>, bool) = match (try Chairs.chair(command)) {
+        .Ok(.Free { launch, was, handoff, has_minion }) => (launch, was, handoff, has_minion)
+        .Ok(.NotNeeded) => return .Ok(.None)
+        .Ok(.Asked(why)) => return .Err(failed(.NotReady, why))
+        .Err(why) => return .Err(why)
+    }
+    let agent: data.Agent = match (try start(launch, .None)) { .Ok(agent) => agent, .Err(why) => return .Err(why) }
+    let now: data.Coordinator = data.Coordinator {
+        instructions_version: .Some(data.INSTRUCTIONS), link: agent.link.clone(), rex: agent.rex.clone(), runtime: agent.runtime, started_at: agent.started_at, thread_id: agent.thread_id.clone()
+    }
+    let thread: Option<base.TextId<base.of.Thread>> = if was is .Some(old) { .Some(old.thread_id.clone()) } else { .None }
+    if sit_down(board, seat, thread, now, handoff)? is .Err(why) { return .Err(why) }
+    // A minion that came or left while the captain started isn't in what the captain was told, so it is told all of it again.
+    if seat == .Captain && data.of_boards({ boards => seated(boards, board, .Minion).0.is_some() })? is .Some(has_now) && has_now != has_minion { tell(.Instructed { board, seat, thread: now.thread_id, version: 0 })? }
+    // A thread in T3 Code that broke or was put aside stays for the user to read.
+    .Ok(if was is .Some(old) && (handoff.is_some() || old.rex.is_some()) { was } else { .None })
+}
+
+/// For one that has lost its seat or its card to another. A pane goes on without Clawban, and a thread is put aside. The token ends in
+/// any case.
+fn leave(old: base.TextId<base.of.Thread>, rex: Option<json.Kept<data.RexPane>>) -> Result<(), outside.Failed> needs { outside.Agents, Passes } {
+    let came: Result<(), outside.Failed> = try outside.Agents.act(old, if rex.is_some() { .LetGo } else { .Settle(true) }, false)
+    if rex is .Some(pane) { Passes.revoke(pane.value.agent_id) }
+    if came is .Err(why) && why.fault != .NotFound { .Err(outside.Failed { fault: why.fault, why: "The new one is there, but Clawban couldn't let go of the one before: ${why.why}", quoted: why.quoted.clone() }) } else { .Ok(()) }
+}
+
+/// The same after a start, which went well for all who look at the seat or the card.
+fn leave_after(old: base.TextId<base.of.Thread>, rex: Option<json.Kept<data.RexPane>>) -> Result<(), outside.Failed> needs { Reach } {
+    let came: Result<(), outside.Failed> = leave(old, rex)
+    if came is .Err(why) { Chairs.left(safely(why)) }
+    came
+}

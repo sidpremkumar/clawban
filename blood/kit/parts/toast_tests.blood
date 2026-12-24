@@ -1,0 +1,134 @@
+namespace kit
+
+priv struct Center { ts: Toasts, due: Vec<ToastIn> }
+
+priv fn Center.new() -> Center { Center { ts: Toasts {}, due: [] } }
+
+/// Keeps the timers that some effects set.
+priv fn Center.keep(mut c: Center, mut cmds: ui.Cmds<ToastIn>) {
+    while cmds.pop() is .Some(effect) { if move effect is .After { msg, .. } { c.due.push(msg) } }
+}
+
+priv fn Center.show(mut c: Center, move toast: Toast) -> u64 {
+    let cmds = ui.Cmds.new<ToastIn>()
+    let id = c.ts.show(move toast, mut cmds, { what => what })
+    c.keep(mut cmds)
+    id
+}
+
+priv fn Center.on(mut c: Center, what: ToastIn) -> Option<ToastDo> {
+    let cmds = ui.Cmds.new<ToastIn>()
+    let out = c.ts.on(what, mut cmds, { what => what })
+    c.keep(mut cmds)
+    out
+}
+
+/// Every timer set so far goes off.
+priv fn Center.wait(mut c: Center) {
+    let due = std.mem.replace(mut c.due, [])
+    for what in due { let _ = c.on(what) }
+}
+
+priv fn info(title: str, key: str = "") -> Toast { Toast { mood: .Info, title: title.clone(), key: key.clone() } }
+
+priv fn retry(title: str) -> Toast { Toast { actions: [ToastAction { name: "retry", label: "Try again" }], ..info(title) } }
+
+priv fn Center.titles(c: Center) -> str {
+    let out = ""
+    for s in c.ts.shown { out.push(s.toast.title); out.push(" ") }
+    out
+}
+
+test "a toast leaves after its time, and one that stays only when it is told to" {
+    let c = Center.new()
+    let _ = c.show(info("a"))
+    let id = c.show(Toast { stays: true, ..info("b", "k") })
+    assert c.due.len() == 1
+    c.wait()
+    assert c.titles() == "b "
+    let _ = c.on(.Dismiss { id })
+    assert c.ts.is_empty()
+}
+
+test "the same key updates in place and has its whole time again" {
+    let c = Center.new()
+    let first = c.show(info("a", "k"))
+    let _ = c.show(info("b"))
+    let old = c.due[0]
+    assert c.show(info("a2", "k")) == first && c.titles() == "a2 b "
+    let _ = c.on(old)
+    assert c.titles() == "a2 b "
+    c.wait()
+    assert c.ts.is_empty()
+}
+
+test "a fourth toast pushes out the oldest, also one with a button that stays" {
+    let c = Center.new()
+    let _ = c.show(Toast { stays: true, ..retry("a") })
+    for title in ["b", "c", "d"] { let _ = c.show(info(title)) }
+    assert c.titles() == "b c d "
+}
+
+test "the pointer holds a toast, and leaving starts its time again" {
+    let c = Center.new()
+    let id = c.show(info("a"))
+    let _ = c.on(.Over { id, on: true })
+    c.wait()
+    assert c.titles() == "a "
+    let _ = c.on(.Over { id, on: false })
+    assert c.due.len() == 1
+    c.wait()
+    assert c.ts.is_empty()
+}
+
+test "an action runs once and takes its toast along" {
+    let c = Center.new()
+    let id = c.show(retry("a"))
+    assert c.on(.Act { id, ix: 1 }) is .None && c.titles() == "a "
+    assert c.on(.Act { id, ix: 0 }) == .Some(.Act { name: "retry" })
+    assert c.ts.is_empty() && c.on(.Act { id, ix: 0 }) is .None && c.on(.Copy { id }) is .None
+}
+
+test "only problems offer their error to copy, and say for a moment that they did" {
+    let cases: [(Mood, str, str, str); 4] = [(.Info, "x", "", ""), (.Error, "short", "", "short"), (.Error, "short", " long ", "long"), (.Warning, "", "", "")]
+    for one in cases { assert (Toast { mood: one.0, title: "a", detail: one.1.clone(), raw: one.2.clone() }).to_copy() == one.3 }
+    let c = Center.new()
+    let id = c.show(Toast { mood: .Error, title: "a", detail: "why", stays: true })
+    assert c.on(.Copy { id }) == .Some(.Copy { text: "why" }) && c.ts.copied.is_on(c.ts.shown[0].id)
+    let first = c.due[0]
+    let _ = c.on(.Copy { id })
+    let _ = c.on(first)
+    assert c.ts.copied.is_on(c.ts.shown[0].id)
+    c.wait()
+    assert !c.ts.copied.is_on(c.ts.shown[0].id)
+}
+
+test "a dry run says what would have happened, once" {
+    for words in ["Merge pull request #12.", "Merge pull request #12"] {
+        let toast = dry_run(words)
+        assert toast.title == "Dry run: nothing was sent" && toast.detail.starts_with("Would have: Merge pull request #12. This") && toast.detail.contains("--live")
+    }
+    let c = Center.new()
+    let _ = c.show(dry_run("a"))
+    let _ = c.show(dry_run("b"))
+    assert c.ts.shown.len() == 1
+}
+
+test "a new message under the same key starts afresh" {
+    let c = Center.new()
+    let first = Toast { mood: .Error, key: "merge", stays: true, detail: "why", ..retry("first") }
+    let id = c.show(move first)
+    let _ = c.on(.Copy { id })
+    assert c.show(Toast { key: "merge", stays: true, ..retry("second") }) == id
+    assert !c.ts.copied.is_on(c.ts.shown[0].id) && c.titles() == "second "
+    assert c.on(.Act { id, ix: 0 }) == .Some(.Act { name: "retry" }) && c.ts.is_empty()
+}
+
+test "each toast is handed over once to be said, and only an error interrupts" {
+    let c = Center.new()
+    let _ = c.show(info("Saved", "k"))
+    let _ = c.show(Toast { mood: .Error, title: "Couldn't merge", detail: "Checks failed." })
+    let _ = c.show(info("Saved again", "k"))
+    assert c.ts.to_say() == [Spoken { text: "Saved", urgent: false }, Spoken { text: "Couldn't merge. Checks failed.", urgent: true }, Spoken { text: "Saved again", urgent: false }]
+    assert c.ts.to_say().len() == 0
+}

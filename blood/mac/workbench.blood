@@ -1,0 +1,94 @@
+/// A mission's workbench in the Shipping Yard. Its blueprint, with the mission's canvas when it has one, stands between the yard's list and the
+/// column with what the mission asks, so that what the user decides is beside what it is about. The board's own canvas stands there beside
+/// the board's own chat.
+namespace mac
+
+/// How wide the column with the chat starts, and the least and the most of it. The canvas gets about half in any case.
+const COLUMN: f32 = 410.0
+priv const COLUMN_LEAST: f32 = 330.0
+priv const COLUMN_MOST: f32 = 560.0
+/// The line beside the yard's list, as the panel draws it.
+priv const YARD_LINE: f32 = 1.0
+
+@derive(Copy) struct Bench {
+    /// As wide as the user made it, until the app ends.
+    column: f32 = COLUMN
+    edge: kit.Edge = kit.Edge { side: .Left }
+    /// Where there is little room, the yard's list leaves its own to the canvas.
+    has_list: bool = true
+}
+
+/// The column's width in `room`, which it shares with the canvas.
+fn column_in(room: f32, wanted: f32) -> f32 { std.num.max(std.num.min(wanted, std.num.min(room * 0.48, COLUMN_MOST)), COLUMN_LEAST) }
+
+/// Of the mission whose chat the yard shows, while the board still has it.
+priv fn Window.canvas_of_mission(w: Window) -> Option<base.TextId<base.of.Canvas>> {
+    let .Some((page, _)) = w.page else { return .None }
+    let .Some(them) = w.missions.page else { return .None }
+    let .Some(row) = them.missions.find({ row => w.panel.left.mission == .Some(row.mission.id) }) else { return .None }
+    let .Some(canvas) = row.mission.canvas_id else { return .None }
+    if page.board.canvases.any({ c => c.value.id == canvas }) { .Some(canvas.clone()) } else { .None }
+}
+
+/// Whether the board's canvas goes with the chat on show. Without a canvas its place says how to get one.
+priv fn Window.has_board_canvas(w: Window) -> bool { w.has_yard() && w.panel.on_board_chat() && !w.panel.left.board_canvas_hidden }
+
+/// What the canvas and the column share.
+priv fn Window.bench_room(w: Window) -> f32 { if w.bench.has_list { w.panel.room - screens.yard.WIDTH - YARD_LINE } else { w.panel.room } }
+
+/// What the coordinator of the mission on show is at.
+priv fn Window.mate(w: Window) -> screens.missions.Mate {
+    if w.chats.thread.is_none() { return screens.missions.Mate {} }
+    let talk: view chat.Talk = w.chats.screen.talks[w.chats.screen.now]
+    screens.missions.Mate { sends: talk.is_sending(), works: talk.running, waits: talk.waits_for_user(), is_written: talk.is_written(), latest: talk.latest(), gets: w.crane.says.clone() }
+}
+
+/// After each message and before each layout: the workbench is there or not, and each side has its width.
+fn Window.show_bench(mut w: Window) {
+    let is_on = w.has_yard() && w.has_missions() && w.missions.screen.has_bench()
+    let mate = if is_on { w.mate() } else { screens.missions.Mate {} }
+    if !is_on || w.crane.of != w.missions.screen.on { w.crane = Crane { of: w.missions.screen.on, is_still: w.crane.is_still } }
+    w.missions.screen.stands_at_bench(is_on, w.panel.at.child("yard").child("canvas").child("blueprint").child("all"), move mate)
+    w.panel.yard = screens.yard.WIDTH
+    let drawn = w.panel.at.child("yard").child("canvas").child("drawn")
+    let canvas: Option<(screens.canvases.Place, ui.Id)> = .None
+    if is_on { if w.canvas_of_mission() is .Some(id) { canvas = .Some((.Mission(id), drawn)) } } else if w.has_board_canvas() { canvas = .Some((.Yard, drawn)) }
+    let has_any = is_on || canvas.is_some()
+    w.canvas_beside(canvas)
+    if !has_any {
+        let _ = w.bench.edge.on(.Cancel, mut w.bench.column, { wide => wide })
+        w.bench.has_list = true
+        return
+    }
+    w.bench.has_list = w.panel.room - screens.yard.WIDTH - YARD_LINE >= 2.0 * COLUMN_LEAST
+    w.panel.yard = std.num.max(w.panel.room - YARD_LINE - column_in(w.bench_room(), w.bench.column), 0.0)
+}
+
+/// "Workbench" on a mission: the yard with its blueprint and what it asks.
+fn Window.open_bench(mut w: Window, id: base.Id<base.of.Mission>) {
+    if w.missions.screen.on != .Some(id) { w.shows_mission(.Some(id)) }
+    w.missions.screen.fold(false)
+    if !w.has_yard() { w.turn_yard() }
+}
+
+/// The line between the canvas and the column goes from where it is, also when the user once wanted more than there is room for.
+fn Window.drag_bench(mut w: Window, what: kit.EdgeIn) {
+    let room = w.bench_room()
+    let now = column_in(room, w.bench.column)
+    let to = now
+    let _ = w.bench.edge.on(what, mut to, { wide => column_in(room, wide) })
+    if to != now { w.bench.column = to }
+}
+
+/// What stands left of the chat in the yard.
+fn draw_yard(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.bench.has_list { v.scope("list", { move what: screens.yard.In => Msg.Yard { what: move what } }) { mut v => screens.yard.draw(mut v, "all", w.yard, t) } }
+    if !w.missions.screen.is_at_bench && !w.canvases.is_beside { return }
+    if w.bench.has_list { v.col("line", ui.Box { w: kit.pt(YARD_LINE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) }) { _ => } }
+    v.col("canvas", ui.Box.fill()) { mut v =>
+        if w.missions.screen.is_at_bench { v.scope("blueprint", { move what: screens.missions.In => Msg.Missions { what: move what } }) { mut v => screens.missions.draw_blueprint(mut v, "all", w.missions.screen, w.canvases.is_beside, t) } }
+        if w.canvases.is_beside { v.col("drawn", ui.Box.fill()) { mut v => draw_canvases(w, BESIDE, t, mut v) } }
+    }
+    // A page takes the pointer for itself, so the line has a place of its own.
+    kit.edge(mut v, "edge", if w.missions.screen.is_at_bench { "Mission" } else { "Board chat" }, w.bench.edge, column_in(w.bench_room(), w.bench.column), t.color(.Column)) { what => Msg.Bench { what } }
+}

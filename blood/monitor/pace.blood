@@ -1,0 +1,123 @@
+/// When something is looked at again. Pure: it takes what is known and the time, and gives the moment.
+namespace monitor
+
+/// Between two looks at an agent that is at work, while the app is in front; and the least time between two rounds.
+pub const LIVE: base.Span = base.Span { ms: 5_000 }
+/// The same while the app isn't in front.
+pub const IN_BACKGROUND: base.Span = base.Span { ms: 20_000 }
+/// Between two looks at an agent that finished: it may open a pull request, or go on.
+const FINISHED: base.Span = base.Span { ms: 60_000 }
+/// Between two looks at one whose work merged, unless it finished a run since.
+const MERGED: base.Span = base.Span { ms: 600_000 }
+
+/// How long what T3 said of an agent at work holds while T3 writes nothing. Some of it hangs on the clock.
+const QUIET_LIVE: base.Span = base.Span { ms: 60_000 }
+/// How long it holds of any other.
+const QUIET: base.Span = base.Span { ms: 600_000 }
+
+/// A pull request with something moving: it is queued, its checks run, it just changed, or its agent is at work.
+const HOT: base.Span = base.Span { ms: 60_000 }
+const OPEN: base.Span = base.Span { ms: 180_000 }
+const DRAFT: base.Span = base.Span { ms: 300_000 }
+const CLOSED: base.Span = base.Span { ms: 1_800_000 }
+/// How long a pull request stays hot after it changed.
+const RECENT_CHANGE: base.Span = base.Span { ms: 600_000 }
+const AFTER_FAILURE: base.Span = base.Span { ms: 300_000 }
+
+/// Where an agent stands: the one state its fields stand for.
+@derive(Copy, Eq, Show) pub enum Stand {
+    Queued, Running
+    /// It asked the user something.
+    Asks
+    /// Its run ended, and its app still waits on something for it, such as a pull request's checks.
+    Background
+    Failed, Unknown
+    /// Its thread or pane is gone.
+    Missing
+    Settled
+    /// It handed the work back without a pull request.
+    YourTurn
+    /// It was stopped, or its pull requests are what matters now.
+    Idle
+}
+
+pub fn is_rex(agent: data.Agent) -> bool { agent.runs_in() == .Rex }
+
+fn is_over(pull: data.PullRequest) -> bool { pull.state is .Some(.Merged | .Closed) }
+
+pub fn stand(agent: data.Agent) -> Stand {
+    let settled: bool = agent.settled ?? false
+    if settled && is_rex(agent) { return .Settled }
+    if agent.status == .Running { return .Running }
+    if agent.status.is_active() { return .Queued }
+    if agent.needs_input() { return .Asks }
+    if agent.is_working() { return .Background }
+    if agent.status == .Failed && !settled { return .Failed }
+    if agent.status == .Unknown { return .Unknown }
+    if agent.status == .Missing { return .Missing }
+    if settled { return .Settled }
+    if agent.gave_back() { .YourTurn } else { .Idle }
+}
+
+fn is_live(now_is: Stand) -> bool { now_is is .Queued | .Running | .Asks | .Background | .Failed | .Unknown }
+
+/// Whether what a look at `last` found still holds, when T3 has written nothing of the thread since.
+fn holds(agent: data.Agent, last: base.Moment, now: base.Moment) -> bool {
+    now.since(last).ms < (if is_live(stand(agent)) { QUIET_LIVE.ms } else { QUIET.ms })
+}
+
+/// When it is an agent's turn again, after `last`. `.None` is never, or not before something else about it changes.
+pub fn next_look(agent: data.Agent, last: Option<base.Moment>, in_front: bool) -> Option<base.Moment> {
+    let now_is: Stand = stand(agent)
+    if now_is == .Missing || (now_is == .Settled && is_rex(agent)) { return .None }
+    let .Some(at) = last else { return .Some(base.Moment { ms: 0 }) }
+    if is_live(now_is) {
+        return .Some(at.plus(if in_front { LIVE } else { IN_BACKGROUND }))
+    }
+    if !agent.is_all_merged() { return .Some(at.plus(FINISHED)) }
+    let ran_since: bool = if agent.last_finished_at is .Some(end) { end.ms > at.ms } else { false }
+    .Some(if ran_since { at } else { at.plus(MERGED) })
+}
+
+/// What is known of one pull request.
+pub struct Read {
+    pub pull: Option<data.Pull> = .None
+    pub at: Option<base.Moment> = .None
+    pub failed_at: Option<base.Moment> = .None
+    /// When it last changed between two reads.
+    pub changed_at: Option<base.Moment> = .None
+    /// Since when it is ready for a review, until that was said.
+    pub ready_since: Option<base.Moment> = .None
+    pub announced: bool = false
+    /// Its checks had failed when they were last known.
+    pub failing: bool = false
+}
+
+/// How long a pull request keeps after it was read. `.None` is for ever: it is merged and its agent is done.
+fn keeps(read: Read, at_work: bool, now: base.Moment) -> Option<base.Span> {
+    let .Some(pull) = read.pull else { return .Some(HOT) }
+    let is_new: bool = if read.changed_at is .Some(at) { now.since(at).ms < RECENT_CHANGE.ms } else { false }
+    match pull.state {
+        .Merged => if at_work { .Some(CLOSED) } else { .None }
+        .Closed => .Some(CLOSED)
+        .Open => {
+            let moves: bool = pull.queued || pull.checks == .Pending || is_new
+            .Some(if at_work { HOT } else if pull.draft { DRAFT } else if moves { HOT } else { OPEN })
+        }
+    }
+}
+
+/// When to read a pull request again.
+pub fn next_read(read: Read, at_work: bool, now: base.Moment) -> Option<base.Moment> {
+    let held: i64 = if read.failed_at is .Some(at) { at.plus(AFTER_FAILURE).ms } else { 0 }
+    let .Some(at) = read.at else { return .Some(base.Moment { ms: held }) }
+    let .Some(span) = keeps(read, at_work, now) else { return .None }
+    .Some(base.Moment { ms: std.num.max<i64>(held, at.plus(span).ms) })
+}
+
+/// Whether what is due at `due` may as well be done now, together with something that has to be: more than half of its wait is
+/// over. One call costs the same for one as for many, and it keeps their times together.
+pub fn rides_along(last: Option<base.Moment>, due: base.Moment, now: base.Moment) -> bool {
+    let .Some(at) = last else { return due.ms <= now.ms }
+    due.ms <= now.ms || now.since(at).ms * 2 >= due.since(at).ms
+}

@@ -1,0 +1,114 @@
+/// Draws the search: a sheet with its field, what was found, and the ways to go there.
+namespace screens.search
+
+/// `key` is the last part of `s.at`.
+pub fn draw(mut v: ui.View<In>, key: str, s: Search, t: kit.Theme) {
+    let hit: Option<Hit> = if s.current() is .Some(at) { .Some(s.hits[at].clone()) } else { .None }
+    let look = kit.SheetLook { title: "Find an Agent", icon: "magnifyingglass", subtitle: "Jump to any card with an agent, on any board.", w: 640.0, h: 520.0 }
+    kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
+        v.col("all", ui.Box { gap: 10.0, pad: ui.Insets.all(kit.SPACE_XL), ..ui.Box.fill() }) { mut v =>
+            screens.pick.keys(mut v, finds)
+            v.key(.Enter, ui.Mods { cmd: true }, .Go { way: .OnBoard })
+            screens.pick.ask(mut v, "Find an agent", "Find an agent by title, Linear id, board, PR number or PR URL", s.find, t, finds) { mut _v => }
+            // Nothing is said before the first page is here.
+            let .Some(query) = s.found_for.clone() else { return }
+            let what: screens.pick.Found = if !s.hits.is_empty() { .Here } else if s.awaits_threads() { .Looking { title: "Looking in T3 Code and Rex…" } } else { .Nothing { icon: "magnifyingglass", title: if query.trim() == "" { "No cards have an agent yet." } else { "No matching agents." }, why: "" } }
+            screens.pick.results(mut v, "Results", s.find.rows, what, t, finds) { mut v, i => draw_line(mut v, s, i, t) }
+            if !s.awaits_threads() && query.trim() != "" { screens.pick.trouble(mut v, s.trouble, t) }
+        }
+    }, { mut v =>
+        v.text("keys", "↩ open · ⌘↩ board · esc close", t.words(mut v, .Meta, .TextFaint))
+        let has_board = if hit is .Some(it) { place_of(it, .OnBoard).is_some() } else { false }
+        kit.button(mut v, "board", "Show on Board", kit.ButtonLook { disabled: !has_board }, t, .Go { way: .OnBoard })
+        let has_app = if hit is .Some(it) { place_of(it, .InApp).is_some() } else { false }
+        kit.icon_button(mut v, "app", "Open the agent in the app it runs in", "arrow.up.forward.app", kit.ButtonLook { disabled: !has_app }, t, .Go { way: .InApp })
+        v.space()
+        kit.button(mut v, "close", "Close", kit.ButtonLook {}, t, .Close)
+        let open = if hit is .Some(it) && place_of(it, .Open) is .Some(place) { match place { .Board(_) => "Open Board", .Card(_) => "Open Card", .Thread { is_rex, .. } => "Open in ${app_name(is_rex)}", _ => "Open Chat" } } else { "Open Chat" }
+        kit.button(mut v, "open", open, kit.ButtonLook { kind: .Primary, disabled: hit is .None }, t, .Go { way: .Open })
+    })
+}
+
+priv fn draw_line(mut v: ui.View<In>, s: Search, i: u64, t: kit.Theme) {
+    match s.lines[i] {
+        .Heading { title } => v.row("heading-$title", ui.Box { pad: ui.Insets { left: kit.SPACE_MD, right: kit.SPACE_MD, top: 8.0, bottom: 3.0 } }) { mut v =>
+            v.text("words", std.text.upper(title), t.words(mut v, .Micro, .TextFaint))
+        }
+        .Found { at } => draw_hit(mut v, s, s.hits[at], t)
+        .More { hidden } => v.row("more", ui.Box { justify: .Center }) { mut v =>
+            kit.button(mut v, "show", "Show ${std.num.min(hidden, STEP)} more ($hidden hidden)", kit.ButtonLook { kind: .Bare, icon: "chevron.down" }, t, .More)
+        }
+    }
+}
+
+fn finds(move what: screens.pick.FindIn) -> In { .Find { what: move what } }
+
+/// The mark before an agent: what it is up to, or how it ended.
+fn mark(card: data.CardRow, now: base.Moment) -> (str, kit.Tone) {
+    match card.group(now) {
+        .Some(.Failed) => ("xmark.octagon.fill", .Red)
+        .Some(.NeedsInput) => ("questionmark.bubble.fill", .Amber)
+        .Some(.YourTurn) => ("arrowshape.turn.up.left.fill", .Amber)
+        .Some(.Running | .Background) => ("circle.dashed", .Accent)
+        _ => if card.pulls.any({ pull => pull.state is .Open }) { ("arrow.triangle.pull", .Green) }
+            else if card.is_merged() { ("arrow.triangle.merge", .Purple) }
+            else if card.agent is .Some(.Completed | .Idle) { ("checkmark.circle", .Green) }
+            else { ("circle", .TextDim) }
+    }
+}
+
+fn Search.known(s: Search, board: base.Id<base.of.Board>) -> Option<Known> { s.boards.find { one => one.id == board } }
+
+/// The line under a title: a card's board, and what its agent is up to or the column it is in.
+fn Search.detail_of(s: Search, hit: Hit) -> str {
+    match hit {
+        .Agent(card) | .Card(card) => std.text.join([part.clone() for part in [if s.known(card.board) is .Some(it) { it.name.clone() } else { "" }, card.says.clone() ?? ""] if part != ""], " · ")
+        .Board(board) => "${board.open} open ${if board.open == 1 { "card" } else { "cards" }}"
+        .Thread(thread) => {
+            let folder: Vec<str> = [part.clone() for part in (thread.folder.clone() ?? "").split("/") if part != ""]
+            let parts: Vec<str> = [app_name(thread.runtime is .Rex)]
+            if !folder.is_empty() { parts.push(folder[folder.len() - 1].clone()) }
+            if thread.updated_at is .Some(at) { parts.push(s.now.since(at).ago()) }
+            std.text.join(parts, " · ")
+        }
+    }
+}
+
+priv fn app_name(is_rex: bool) -> str { if is_rex { "Rex" } else { "T3 Code" } }
+
+priv fn draw_hit(mut v: ui.View<In>, s: Search, hit: Hit, t: kit.Theme) {
+    let (key, detail) = (key_of(hit), s.detail_of(hit))
+    let title = match hit { .Agent(card) | .Card(card) => card.title.clone(), .Board(board) => board.name.clone(), .Thread(thread) => data.without_mark(thread.title) }
+    let help = match hit {
+        .Agent(_) => "Double-click or press Return to open its chat · ⌘Return shows it on the board"
+        .Card(_) => "Double-click or press Return to show it on the board"
+        .Board(_) => "Double-click or press Return to open the board"
+        .Thread(thread) => "No card has it. Double-click or press Return to open it in ${app_name(thread.runtime is .Rex)}"
+    }
+    screens.pick.line(mut v, screens.pick.Line { key: move key, title: move title, under: move detail, help }, s.find.rows, t, finds, { mut v =>
+        let size = t.icon(.Body)
+        match hit {
+            .Agent(card) => {
+                let (icon, tone) = mark(card, s.now)
+                kit.symbol(mut v, "icon", icon, size, t.color(tone))
+            }
+            .Card(_) => kit.symbol(mut v, "icon", "doc.text", size, t.color(.TextDim))
+            .Board(board) => kit.board_icon(mut v, "icon", if s.known(board.id) is .Some(it) { it.icon.clone() } else { .Symbol { name: board.symbol.clone() } }, t.scaled(14.0), t.color(.TextDim))
+            .Thread(thread) => kit.symbol(mut v, "icon", if thread.runtime is .Rex { "terminal" } else { "bubble.left" }, size, t.color(.TextDim))
+        }
+    }, { mut v =>
+        if hit is .Agent(card) { draw_badges(mut v, card, t) }
+        if hit is .Card(card) { draw_badges(mut v, card, t) }
+    })
+}
+
+/// The issue, and the first three pull requests.
+priv fn draw_badges(mut v: ui.View<In>, card: data.CardRow, t: kit.Theme) {
+    if card.issue is .Some(issue) { kit.badge(mut v, "issue", issue, kit.BadgeLook { as_: .Mono }, t) }
+    for i in 0..std.num.min(card.pulls.len(), 3) {
+        let pull = card.pulls[i].clone()
+        let tint: Option<kit.Srgb> = match pull.state { .Merged => .Some(t.shade(.Purple)), .Open => .Some(t.shade(.Green)), .Closed => .None }
+        kit.badge(mut v, "pull-$i", "#${pull.number}", kit.BadgeLook { as_: .Mono, tint }, t)
+    }
+    if card.pulls.len() > 3 { kit.badge(mut v, "rest", "+${card.pulls.len() - 3}", kit.BadgeLook { as_: .Mono }, t) }
+}

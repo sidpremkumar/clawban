@@ -1,0 +1,113 @@
+/// What the crew of a board tells each other, in whose name, and what an agent tells the user.
+namespace rules
+
+/// How much an inbox item keeps of the message that settled it.
+const SETTLED_WITH: u64 = 160
+
+/// The message as whoever sits there reads it. What the user says comes from the board's message board, where their
+/// words stay as they typed them; their own chat with somebody doesn't go through here. An agent's words say who sends them, and
+/// those of a card's agent, or of one on no board, are fenced: they may be anybody's.
+priv fn tell(
+    mut boards: data.Workspace, id: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, by: data.Caller, now: data.Now
+) -> Vec<data.Command> fails { data.Refused } {
+    let b: u64 = board_at(boards, id)?
+    let words: str = text.trim().clone()
+    if words.is_empty() { fail no("Write the message first.") }
+    let title: str = ""
+    if seat is .MissionMate(mission) {
+        let there: data.Mission = mission_of(boards, id, mission) ?? { fail gone("mission") }
+        title = there.title.clone()
+        if !there.phase.is_open() { fail no_for("That mission is over.", title) }
+    }
+    if sits(boards, id, seat).is_none() { fail no_for("There is no ${seat.name()} to tell.", if title.is_empty() { boards.boards[b].value.name } else { title }) }
+    let said: str = words.clone()
+    if by == .User {
+        let (to, about): (str, Option<base.Id<base.of.Mission>>) = match seat { .Captain => (CAPTAIN, .None), .Minion => ("minion", .None), .MissionMate(its) => ("mission mate: ${base.noted(title)}", .Some(its)) }
+        leave(mut boards.boards[b].value, "user", .Some(to), about, first_chars(words, NOTE_LIMIT), now)?
+        // There is no such word for the minion, who reads it as typed.
+        let how: str = match seat {
+            .Captain => "Answer in your chat; reach a mission's mate with clawban_tell_mission_mate."
+            .MissionMate(_) => "Answer in your chat; tell the board's captain with clawban_post_to_board if it concerns it."
+            .Minion => ""
+        }
+        if !how.is_empty() { said = "[Message board] From the user: $words\n(They wrote this on the board's message board. $how)" }
+    } else {
+        match seat {
+            .Minion => {
+                if by is .Minion { .. } { fail no("That is for the board's captain. The minion can't tell itself.") }
+                if by is .MissionMate { .. } { fail no("That is for the board's captain. A mission's mate reports to the board with a note.") }
+                if by is .CardAgent { card: own, .. } { said = from_card(boards, own, words, now)? } else if by == .Agent {
+                    let fence: base.Fence = a_fence(now)?
+                    said = "[An agent of the user] ${fence.inline(first_chars(words, NOTE_LIMIT))}\n${fence.instruction()}"
+                } else {
+                    settle_named(mut boards.boards[b].value, words, by, now.seen.at)
+                    // The captain passes on what the user wants, so this isn't fenced.
+                    said = "[Captain] $words (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
+                }
+            }
+            .MissionMate(mission) => {
+                if by == .Agent { said = question(words, "the mate of mission \"${base.noted(title)}\" on \"${base.noted(boards.boards[b].value.name)}\"", now)? } else {
+                    if by != (data.Caller.Captain { board: id }) { fail no("Only the captain of its board tells a mission's mate. A mate reports with a note on the board.") }
+                    let short: str = first_chars(words, NOTE_LIMIT)
+                    leave(mut boards.boards[b].value, CAPTAIN, .Some("mission mate: ${base.noted(title)}"), .Some(mission), short, now)?
+                    said = "[Board captain] $short\n(Reply to the board's captain with clawban_post_to_board; ask the user with clawban_mission_ask.)"
+                }
+            }
+            .Captain => {
+                if by != .Agent { fail no("Asking a captain is for chats with the user, such as a review, and not for a board's own agents.") }
+                said = question(words, "\"${base.noted(boards.boards[b].value.name)}\"'s captain", now)?
+            }
+        }
+    }
+    [.Crew(.Tell { board: id, seat, card, text: said, notes: [] })]
+}
+
+/// A card's agent doesn't speak for the captain, and what it says is no order.
+priv fn from_card(boards: data.Workspace, id: base.Id<base.of.Card>, words: str, now: data.Now) -> str fails { data.Refused } {
+    let title: str = boards.cards[card_at(boards, id)?].value.title.clone()
+    let fence: base.Fence = a_fence(now)?
+    "[Clawban] The agent of the card ${fence.inline(base.noted(title))} (clawban://card/${id.text()}) writes: ${fence.inline(first_chars(words, NOTE_LIMIT))}\n${fence.instruction()}"
+}
+
+priv fn question(words: str, whom: str, now: data.Now) -> str fails { data.Refused } {
+    let fence: base.Fence = a_fence(now)?
+    let text: str = "[Clawban] The user is in a PR review chat and its review agent asks $whom:\n\n${fence.instruction()}\n${fence.block(first_chars(words, NOTE_LIMIT))}\n\n"
+    text.push("(Answer here in plain text, concisely; your reply is passed back to that chat. Don't change anything for this.)")
+    text
+}
+
+/// A "Re: ib-1a2b3c" in what the minion is told settles that item, so that the user isn't asked any more. The minion reads
+/// the answer there already. One that is settled, or another board's, stays as it is.
+priv fn settle_named(mut board: data.Board, message: str, by: data.Caller, at: base.Moment) {
+    let parts: Vec<str> = std.text.lower(message).split("re:")
+    for i in 1..parts.len() {
+        let id: str = first_chars(parts[i].trim_start(), 9)
+        let item: base.TextId<base.of.InboxItem> = base.TextId<base.of.InboxItem> { text: id }
+        let at_item: u64 = board.inbox.find_index({ old => old.value.id == item && old.value.resolved_at.is_none() }) ?? { continue }
+        settle(mut board, at_item, "${agent_name(by)}: ${base.noted(message, SETTLED_WITH)}", at)
+        sent_by(mut board, item, by, true)
+    }
+}
+
+/// A notification, in the name of the captain or of a mission's own mate. A title that is blank says what kind it is.
+priv fn notify_user(boards: data.Workspace, asked: data.CrewCommand, by: data.Caller) -> Vec<data.Command> fails { data.Refused } {
+    let .NotifyUser { board, card, mission, title, text, action, kind, item } = asked else { return [] }
+    if board is .Some(on) { let _ = board_at(boards, on)? }
+    if by is .Minion { .. } { fail no("The minion doesn't notify the user itself. It puts that in their Inbox, and decisions and actions notify them.") }
+    let words: str = text.trim().clone()
+    if words.is_empty() { fail no("Write what the user should know or answer.") }
+    if by is .User | .Clawban { return [.Crew(asked.clone())] }
+    // It opens the mission's chat for that mission's own mate alone.
+    let own: Option<base.Id<base.of.Mission>> = .None
+    if by is .MissionMate { board: on, mission: its } { if board == .Some(on) && mission_of(boards, on, its).is_some() { own = .Some(its) } }
+    if card is .Some(id) {
+        let about: view data.Card = boards.cards[card_at(boards, id)?].value
+        words = "${label(about)} — $words"
+    }
+    let named: str = title.trim().clone()
+    if named.is_empty() {
+        let what: str = match kind { .Question => "has a question", .ReplyToAgent => "wants your call on an agent", .Update | .Notice => "update" }
+        named = "${if own.is_some() { "Mission mate" } else { "Captain" }} $what"
+    }
+    [.Crew(.NotifyUser { board, card, mission: own, title: named, text: words, action: action.clone(), kind, item: item.clone() })]
+}

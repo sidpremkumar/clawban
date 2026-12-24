@@ -1,0 +1,48 @@
+/// A board's settings on a made-up board. Saving begins the sheet anew, and nothing is asked of an engine.
+namespace scenes
+
+fn made_up_sheet(t: kit.Theme) -> screens.board_settings.Screen {
+    let columns: Vec<json.Kept<data.Column>> = []
+    for (n, name, role) in [(1u64, "To Do", data.ColumnRole.Todo), (2, "Under way", .InProgress), (3, "Ashore", .Done)] { columns.push(json.keep(data.Column { id: id(n), name: name.clone(), role })) }
+    let page = data.BoardPage { board: data.Board { created_at: NOW, id: id(1), name: "Harbour", symbol: "shippingbox", sort_order: json.Order { value: 1.0 }, columns, captain_instructions: .Some("Tie up every open thread before you sail.") } }
+    screens.board_settings.Screen.new(ui.key("window").child("scene").child("all").child("sheet"), SETTINGS_SLOT, page, 1, data.Settings {}, t)
+}
+
+/// Linear and T3 Code answer it at once, with two teams and two projects.
+fn made_up_form(t: kit.Theme) -> screens.board_settings.Screen {
+    let s = screens.board_settings.Screen.new_board(ui.key("window").child("scene").child("all").child("form"), SETTINGS_SLOT, data.Settings {}, "2026-03-14", t)
+    s.linear(true)
+    s
+}
+
+fn draw_sheet(t: kit.Theme, s: screens.board_settings.Screen, mut v: ui.View<Msg>) {
+    v.scope("scene", { move what: screens.board_settings.In => Msg.BoardSettings { what: move what } }) { mut v =>
+        v.stack("all", ui.Box.fill()) { mut v =>
+            if s.is_new() { screens.board_settings.draw_form(mut v, "form", s, t) } else { screens.board_settings.draw(mut v, "sheet", s, t) }
+            screens.board_settings.draw_over(mut v, "above", s, t)
+        }
+    }
+}
+
+/// The box's orders go to the shell. True when the sheet is done.
+fn sheet_outs(mut s: screens.board_settings.Screen, mut asks: Vec<shell.Ask<Win, Msg>>) -> bool {
+    let done = false
+    for one in std.mem.replace(mut s.outs, []) {
+        match one {
+            .Box { slot, order } => asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .Ask(what) => s.heard(what, .Ok(match what {
+                .Projects => [data.Named { id: "p1", name: "Harbour", more: "/made-up/harbour" }, data.Named { id: "p2", name: "Lighthouse", more: "/made-up/lighthouse" }]
+                .Branches { .. } => [data.Named { id: "main", more: "default", name: "main" }, data.Named { id: "next", name: "next" }]
+                .Models(_) => [data.Named { id: "claude/opus", more: "Claude", name: "Opus" }, data.Named { id: "codex/gpt", more: "Codex", name: "GPT" }]
+                .Labels { .. } => [data.Named { id: "L1", name: "agent", color: .Some("8B5CF6"), more: "Opened by an agent" }, data.Named { id: "L2", name: "docs" }, data.Named { id: "L3", name: "maps", color: .Some("0E8A16") }]
+                .LinearTeams => [data.Named { id: "t1", more: "BOA", name: "Boats" }, data.Named { id: "t2", more: "DOC", name: "Docks" }]
+                .LinearProjects { .. } => [data.Named { id: "p1", name: "Spring refit" }]
+                _ => [data.Named { id: "s1", more: "unstarted", name: "To Do" }, data.Named { id: "s2", more: "started", name: "Under way" }, data.Named { id: "s3", more: "completed", name: "Ashore" }]
+            }))
+            .Do(_) | .Close => done = true
+            .Label(_) => s.labelling("Nothing is labelled on a made-up board.")
+            _ => ()
+        }
+    }
+    done
+}

@@ -1,0 +1,47 @@
+/// The colour that stands for a kind of column, on a board, in a card and in Settings: the user's own, else the theme's.
+namespace screens.theme
+
+/// The kinds of columns, in their order on a board.
+pub const ROLES: [data.ColumnRole; 7] = [.Triage, .Backlog, .Todo, .InProgress, .Review, .Done, .Canceled]
+
+/// What the settings call the kind.
+pub fn role_id(role: data.ColumnRole) -> str {
+    match role { .Triage => "triage", .Backlog => "backlog", .Todo => "todo", .InProgress => "inProgress", .Review => "review", .Done => "done", .Canceled => "canceled" }
+}
+
+/// What the user calls it.
+pub fn role_name(role: data.ColumnRole) -> str {
+    match role { .Triage => "Triage", .Backlog => "Backlog", .Todo => "To Do", .InProgress => "In Progress", .Review => "In Review", .Done => "Done", .Canceled => "Canceled" }
+}
+
+/// The colour the theme gives it.
+pub fn role_shade(role: data.ColumnRole, t: kit.Theme) -> kit.Srgb {
+    let ground = t.shade(.Canvas)
+    match role {
+        .Triage => t.shade(.Cyan), .Backlog => ground.blended(t.ink(), 0.35), .Todo => ground.blended(t.ink(), 0.55), .InProgress => t.shade(.Purple)
+        .Review => t.shade(.Blue), .Done => t.shade(.Green), .Canceled => ground.blended(t.ink(), 0.3)
+    }
+}
+
+/// The user's own, from `role_colors` of the settings. What is no colour there counts as none.
+pub fn own_role_colour(role: data.ColumnRole, own: Map<str, str>) -> Option<kit.Srgb> { kit.parse_hex(own.get_cloned_str(role_id(role))?) }
+
+/// The one that counts.
+pub fn role_colour(role: data.ColumnRole, set: data.SettingsAppearance, t: kit.Theme) -> kit.Srgb { own_role_colour(role, set.role_colors) ?? role_shade(role, t) }
+
+/// The colour Linear gave the column, while the user wants those. Old boards of the user's own have one that nothing used.
+pub fn synced_colour(c: data.Column, look: data.SettingsAppearance) -> Option<str> {
+    if look.sync_linear_status_colors && (c.linear_state_id is .Some(_) || c.color_from_linear == .Some(true)) { base.hex_color(c.color_hex?) } else { .None }
+}
+
+/// For a column's picker: the user's own colour, and the one it has without that. Linear's comes before the settings' for its role, and
+/// those before the theme's.
+pub fn colour_choice(title: str, role: data.ColumnRole, custom: Option<str>, was: Option<data.Column>, look: data.SettingsAppearance, t: kit.Theme) -> kit.ColourChoice {
+    let linear: Option<str> = if was is .Some(c) { synced_colour(c, look) } else { .None }
+    let own = role_colour(role, look, t)
+    if linear is .Some(hex) { own = kit.parse_hex(hex) ?? own }
+    let mine: Option<kit.Srgb> = if custom is .Some(hex) { kit.parse_hex(hex) } else { .None }
+    let subtitle = if linear is .Some(hex) { if mine is .Some(_) { "Custom (Linear: $hex)" } else { "Synced from Linear ($hex)" } }
+        else if mine is .Some(_) { "Custom color" } else { "Default ${role_name(role)} color" }
+    kit.ColourChoice { title: title.clone(), subtitle, custom: mine, own, reset: if linear is .Some(_) { "Reset to Linear color" } else { "Reset to default" } }
+}

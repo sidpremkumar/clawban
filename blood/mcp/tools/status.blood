@@ -1,0 +1,138 @@
+/// `board_status`: what happens on a board, in words for its captain.
+namespace mcp.tools
+
+/// How many of the last messages between the coordinators it tells.
+const MESSAGES: u64 = 10
+
+/// A heading with how many there are, and a line for each. Nothing when there are none.
+priv fn section(mut lines: Vec<str>, title: str, items: Vec<str>) {
+    if items.is_empty() { return }
+    lines.push("$title (${items.len()}):")
+    for item in items { lines.push("  - $item") }
+}
+
+/// The board, with what a line about one of its cards needs.
+struct Report { page: data.BoardPage, cards: Vec<data.Card> }
+
+fn Report.named(r: Report, card: data.Card) -> str {
+    let Some(parent) = parent_of(card, r.cards) else { return label(card) }
+    "${label(card)} (subtask of ${if data.issue_of(parent) is .Some(link) { link.value.identifier } else { "\"${parent.title}\"" }})"
+}
+fn Report.placed(r: Report, card: data.Card) -> str { "${r.named(card)} [${column_name(r.page.board, card.column_id)}]" }
+
+/// The parts of a card, and what its column should be when that doesn't fit them.
+fn Report.parts(r: Report, card: data.Card, of: SubtasksInfo) -> str {
+    let line: str = "${r.placed(card)} — ${of.summary}"
+    if of.in_progress > 0 { line = "$line, ${of.in_progress} in progress" }
+    if of.canceled > 0 && of.total > 0 { line = "$line, ${of.canceled} canceled" }
+    let role: Option<data.ColumnRole> = if column_at(r.page.board, card.column_id) is .Some(column) { .Some(column.role) } else { .None }
+    let is_done: bool = of.total > 0 && of.done == of.total
+    if is_done && !(role is .Some(.Done | .Canceled)) { return "$line — all subtasks are done: move it to Done" }
+    if !is_done && of.done + of.in_progress > 0 && role is .Some(.Triage | .Backlog | .Todo) { return "$line — subtasks are underway: move it to In Progress" }
+    line
+}
+
+/// A card can be in several of its sections, one the user handles only in that of its own.
+priv fn board_status(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page: data.BoardPage = call.board_or_own()?
+    let r: Report = Report { page: page.clone(), cards: cards_on(page.board.id)? }
+    let .Inbox(rows) = data.Engine.read(.Inbox(.Some(page.board.id)))? else { fail unexpected() }
+    let inbox: Vec<data.InboxItem> = [row.item.clone() for row in rows if row.item.resolved_at.is_none()]
+    let (running, waiting, turn, held, failed): (Vec<str>, Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [], [])
+    let (open, merged, blocked, overdue, parents, hands_off): (Vec<str>, Vec<str>, Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [], [], [])
+    for card in r.cards {
+        let (name, link): (str, str) = (r.named(card), card_link(card.id))
+        if card.hands_off ?? false {
+            hands_off.push("${r.placed(card)} $link")
+            continue
+        }
+        if card.agent is .Some(kept) {
+            let agent: view data.Agent = kept.value
+            // One that waits for its pull request or a task it started is still on the job.
+            if agent.needs_input() { waiting.push("$name — ${agent.link ?? ""}") } else if agent.is_working() { running.push(r.placed(card)) }
+            if agent.status.ended_badly() {
+                let why: str = if agent.failure is .Some(text) { " — ${call.fence.inline(one_line(text, 200))}" } else { "" }
+                failed.push("$name: ${std.json.encode<data.AgentStatus>(agent.status).replace("\"", "")}$why")
+            }
+            for pull in agent.pull_requests {
+                if pull.value.state == .Some(.Open) { open.push("#${pull.value.number} ${pull.value.url} ($name)") }
+                if pull.value.state == .Some(.Merged) { merged.push("#${pull.value.number} ($name)") }
+            }
+            if page.cards.find({ row => row.id == card.id }) is .Some(row) {
+                let ago: str = if agent.last_finished_at is .Some(at) { ", finished ${call.now.since(at).compact()} ago" } else { "" }
+                let listed: str = if inbox.any({ item => item.card_id == .Some(card.id) || "${item.detail} ${item.summary}".contains(link) }) { " (in the Inbox)" } else { " (not in the Inbox)" }
+                if row.asks(call.now) is .Some(.Look | .Review) { turn.push("${r.placed(card)}$listed$ago $link") } else if row.is_held(call.now) { held.push("${r.placed(card)}$ago $link") }
+            }
+        }
+        if !is_over(page.board, card) {
+            if card.labels.any({ one => std.text.lower(one).contains("block") }) { blocked.push(name.clone()) }
+            if card.due_date is .Some(due) && call.day(due) < call.day(call.now) { overdue.push("$name (due ${call.day(due)})") }
+        }
+        if subtasks_info(card, page.board, r.cards) is .Some(of) { parents.push(r.parts(card, of)) }
+    }
+
+    let counts: Vec<str> = ["${column.value.name}: ${r.cards.count({ card => card.column_id == column.value.id })}" for column in page.board.columns if !column.value.hidden]
+    let lines: Vec<str> = ["Board \"${page.board.name}\" — ${std.text.join(counts, " · ")}"]
+    section(mut lines, "Running agents", running)
+    section(mut lines, "Waiting on the user", waiting)
+    section(mut lines, "Your turn (the agent finished and handed the work back; it is idle until someone messages it)", turn)
+    section(mut lines, "Finished and handed back, yours (captain/minion) before the user's: not shown to the user as their turn until you raise it in the Inbox or the nudges run out. Read the agent, then send it on, settle it, move it to Done, or raise what the user must decide", held)
+    section(mut lines, "Agents that stopped badly", failed)
+    section(mut lines, "Open PRs", open)
+    section(mut lines, "Merged PRs", merged)
+    section(mut lines, "Blocked", blocked)
+    section(mut lines, "Overdue", overdue)
+    section(mut lines, "Subtasks (the work happens on the subtasks; the parent's column follows them)", parents)
+    call.crew(r, inbox, mut lines)?
+    section(mut lines, "Hands-off (the user handles these; do not act on them)", hands_off)
+    if running.is_empty() && waiting.is_empty() && turn.is_empty() && held.is_empty() && failed.is_empty() { lines.push("No agents running.") }
+    call.standing(page.board, mut lines)?
+    Said { words: std.text.join(lines, "\n") }
+}
+
+/// What the inbox asks, the open missions, and what the coordinators wrote each other last.
+fn Call.crew(call: Call, r: Report, inbox: Vec<data.InboxItem>, mut lines: Vec<str>) needs { data.Engine } fails { data.Refused, data.Gone } {
+    let items: Vec<str> = []
+    for item in inbox {
+        let about: str = if r.cards.find({ card => item.card_id == .Some(card.id) }) is .Some(card) { " (${r.named(card)})" } else { "" }
+        items.push("${item.id.text} [${std.text.lower(item.kind.name())}] ${call.fence.inline(item.summary)}$about — ${call.now.since(item.created_at).compact()} old")
+    }
+    section(mut lines, "Inbox (waiting on the user)", items)
+    let .Missions(page) = data.Engine.read(.Missions(r.page.board.id))? else { fail unexpected() }
+    let missions: Vec<str> = []
+    for row in page.missions {
+        let m: view data.Mission = row.mission
+        if !m.phase.is_open() { continue }
+        let is_waiting: bool = m.phase is .Proposed | .Approve || !m.questions.is_empty() || m.amendments.any({ one => one.value.status == .Pending })
+        let mate: str = if m.has_mate() { "has its own mate" } else { "no mate of its own (the board's captain runs it)" }
+        missions.push("\"${m.title}\" ${mission_link(m.id)} — ${m.phase_label()}${if is_waiting { ", waiting on the user" } else { "" }}, $mate")
+    }
+    section(mut lines, "Missions (open)", missions)
+    let from: u64 = page.crew.len() - std.num.min(MESSAGES, page.crew.len())
+    let said: Vec<str> = ["${one.from}${if one.to is .Some(to) { " -> $to" } else { "" }}: ${call.fence.inline(one_line(one.text, 240))}" for one in page.crew.slice(from, page.crew.len())]
+    section(mut lines, "Message board (oldest first; mission mates and the board's captain)", said)
+}
+
+/// What always holds on the board, and how whoever asks should work.
+fn Call.standing(call: Call, board: data.Board, mut lines: Vec<str>) needs { data.Engine } fails { data.Refused, data.Gone } {
+    if board.linear is .Some(link) && link.value.last_sync_error is .Some(why) { lines.push("Linear sync error: ${call.fence.inline(why)}") }
+    if !board.linked_canvases.is_empty() {
+        lines.push("Board canvas (the tracking page; keep it current): ${listed(["${one.value.title} ${one.value.address()}" for one in board.linked_canvases])}")
+    }
+    let (everywhere, here): (str, str) = (settings()?.captain.value.instructions.trim(), (board.captain_instructions ?? "").trim())
+    let rules: str = if everywhere.is_empty() || here.is_empty() { "$everywhere$here" } else { "For every board:\n$everywhere\n\nFor this board:\n$here" }
+    if !rules.is_empty() { lines.push("The user's standing instructions (follow them):\n$rules") }
+    if board.captain is .Some(who) { lines.push("Captain thread: ${who.value.thread_id.text}") }
+    if board.minion is .Some(who) { lines.push("Minion thread: ${who.value.thread_id.text}") }
+    let is_minion: bool = if call.by is .Minion { board: own } { own == board.id } else { false }
+    lines.push((if is_minion { FOR_THE_MINION } else if board.minion.is_some() { FOR_A_CAPTAIN_WITH_A_MINION } else { FOR_A_CAPTAIN }).clone())
+    lines.push(open_in_clawban(board_link(board.id)))
+}
+
+/// On one line, and at most that long.
+priv fn one_line(text: str, most: u64) -> str { base.cut(base.one_line(text), most) }
+
+/// How to work, at the end of each status, so that an agent that has worked for long hears it again.
+const FOR_A_CAPTAIN: str = r#"How to work: you are the user's minion. Act on your own for clear, reversible things (plan and tighten cards, start agents on well-briefed cards, steer agents, keep the canvas current) and say what you did. When you'd be guessing, or a step is costly or irreversible, first post a short brief in chat so the user switching in cold can decide without opening anything else (what it's about with a link, what happened and what you checked, what's at stake for each option including cost/risk/reversibility, your pick and why, and what's waiting; check the card or agent first if anything is missing), call clawban_notify_user (kind question), then ask with your question tool (AskUserQuestion: 2-4 short options, your pick first; the user can also type their own answer) and wait for their answer. Clawban itself already notifies the user when an agent needs their input and when a PR is green and ready for review. Report through your canvas (clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short. When you tell the user anything from an agent or a [Clawban] event, or about a ticket or a decision, first sketch it with clawban_sketch (a flow of boxes and arrows, a compare with a column per option and your pick marked, steps, a sticky note), shown in this chat, then reply in one or two sentences (or the short decision brief above)."#
+const FOR_A_CAPTAIN_WITH_A_MINION: str = r#"How to work: you talk with the user; the board's minion runs it day to day and gets every [Clawban] event. Pass the user's direction to the minion with clawban_tell_minion. The minion puts what the user needs into their Inbox, so keep your chat on what the user is discussing. For a [Clawban] Inbox digest, tell the user briefly what's waiting; for an [Inbox] message or any decision you bring up in chat, first post a short brief so the user switching in cold can decide without opening anything else (what it's about with a link, what happened and what was checked, what's at stake for each option including cost/risk/reversibility, your pick and why, and what's waiting; check the card, agent or Inbox item first if anything is missing), then ask with your question tool (AskUserQuestion) when there are options to pick from, and clawban_inbox_resolve with their answer (clawban_inbox lists items). Keep chat replies short. When you tell the user anything from an agent, the minion, the Inbox or Clawban, or about a ticket or a decision, first sketch it with clawban_sketch (a flow of boxes and arrows, a compare with a column per option and your pick marked, steps, a sticky note), shown in this chat, then reply in one or two sentences (or the short decision brief above)."#
+const FOR_THE_MINION: str = r#"How to work: you are this board's minion. Run it day to day on your own: handle every [Clawban] event, plan and tighten cards, start and steer agents, keep the canvas current. You don't talk to the user: when they need to know, decide or do something, put it in their Inbox with clawban_tell_mate, one item per decision (kind, a one-line summary, card, options and your pick; fyi only when really worth knowing), never your built-in question tool (nobody reads your thread). Their answers arrive as [User] Re: … messages: act on them, and on the captain's [Captain] messages."#

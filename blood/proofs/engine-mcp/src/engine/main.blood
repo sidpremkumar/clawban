@@ -1,0 +1,161 @@
+/// The engine: it owns the boards in `CLAWBAN_HOME`, answers the MCP server on `engine.sock` and keeps one running.
+namespace proof.engine
+
+const MOST_CONNECTIONS: u64 = 128
+const LOOK_NS: u64 = 50_000_000
+/// Before each start: a server that outlived the last engine has time to say so, and one that can't live doesn't keep the
+/// Mac busy.
+const PAUSE_NS: u64 = proof.SECOND_NS / 2
+
+bundle Needs = {
+    std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    std.sys.Process,
+}
+
+priv linear struct Engine {
+    boards: Boards
+    /// The connection the server keeps open.
+    server: Option<u64>
+    child: Option<std.sys.IoChild>
+    /// The earliest moment for the next one.
+    start_at: u64
+}
+
+/// It has no way to end in good order: a quit is a kill, so there is one path back from both.
+pub fn main() -> u8 needs { Needs, std.os.Libc } {
+    std.sys.Process.ignore_sigpipe()
+    let why: str = try { run(proof.home()?)? } catch {
+        proof.Refused { why } => why,
+        std.sys.IoError { kind, path } => "$path: ${kind.message()}",
+    }
+    std.sys.Stdio.eprintln("clawban-engine: $why")
+    1
+}
+
+/// Held for as long as the process lives, however it ends.
+priv fn lock(folder: str) -> std.os.Fd needs { std.sys.Fs } fails { proof.Refused, std.sys.IoError } {
+    let path: std.path.OsPath = std.path.OsPath.from_str(std.path.join(folder, "store.lock"))
+    let fd: std.os.Fd = std.sys.Fs.open_mode_os(path, .ReadWriteCreateNoFollow, proof.FILE_MODE)?
+    if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)).is_err() {
+        std.sys.Fs.close_quiet(move fd)
+        fail proof.Refused { why: "another engine has these boards" }
+    }
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        if entry.name.contains(proof.TEMP_MARK) {
+            let _ = try std.sys.Fs.remove(std.path.join(folder, entry.name))
+        }
+    }
+    move fd
+}
+
+/// Runs until it can't, and says why.
+priv fn run(folder: str) -> str needs { Needs } fails { proof.Refused, std.sys.IoError } {
+    let held: std.os.Fd = lock(folder)?
+    defer std.sys.Fs.close_quiet(move held)
+    let boards: Boards = Boards.load(folder)?
+    let path: str = std.path.join(folder, "engine.sock")
+    // Left by the last engine. The lock says that nobody listens on it.
+    let _ = try std.sys.Fs.remove(path)
+    let listener: std.os.Fd = std.sys.Unix.listen(path, 128)?
+    defer std.sys.Net.close_quiet(move listener)
+    let hub: proof.Hub = proof.Hub.open(listener)?
+    let engine: Engine = Engine {
+        boards: boards
+        server: .None
+        child: .None
+        start_at: std.sys.Clock.now() + PAUSE_NS
+    }
+    let ended: std.sys.IoError = loop {
+        if (try engine.go_on(mut hub, listener)) is .Err(e) { break e }
+    }
+    let Engine { child, .. } = move engine
+    if move child is .Some(server) { std.sys.IoChild.abort(move server) }
+    fail ended
+}
+
+priv fn Engine.go_on(mut e: Engine, mut hub: proof.Hub, listener: std.os.Fd) needs { Needs } fails { std.sys.IoError } {
+    for event in hub.next(e.wake())? {
+        match event {
+            .Knock => let_in(mut hub, listener),
+            .Came { id } => e.came(mut hub, id),
+            .Gone { id } => if e.server == .Some(id) { e.server = .None },
+            // It waited long enough.
+            .Due { id } => hub.say(id, "{\"waited\":1}\n", true),
+        }
+    }
+    e.keep_a_server(std.sys.Clock.now())
+}
+
+/// When something has to be done though nothing happened: while there is no server, look after that.
+priv fn Engine.wake(e: Engine) -> u64 needs { std.sys.Clock } {
+    if e.server.is_some() { return proof.FOREVER }
+    if e.child.is_some() { std.sys.Clock.now() + LOOK_NS } else { e.start_at }
+}
+
+/// Only this user's own processes get in. The folder keeps others out as well.
+pub fn is_own(fd: std.os.Fd, owner: Option<u32>) -> bool needs { std.sys.Unix } {
+    let who: std.os.UnixPeer = std.sys.Unix.peer(fd) catch { std.sys.IoError { .. } => return false }
+    owner == .Some(who.uid())
+}
+
+priv fn let_in(mut hub: proof.Hub, listener: std.os.Fd) needs { Needs } {
+    loop {
+        let fd: std.os.Fd = std.sys.Unix.accept(listener) catch { std.sys.IoError { .. } => return }
+        let most: u64 = if is_own(fd, std.os.current_euid()) { MOST_CONNECTIONS } else { 0 }
+        let _ = hub.add(move fd, most)
+    }
+}
+
+priv fn Engine.came(mut e: Engine, mut hub: proof.Hub, id: u64) needs { Needs } {
+    if hub.input(id).len() > proof.MOST_BYTES { return hub.say(id, "{\"error\":\"That is too much at once.\"}\n", true) }
+    let .Some(line) = hub.take_line(id) else { return }
+    let asked: std.json.Value = std.json.Value.parse(line) ?? .Null
+    let what: str = proof.str_at(asked, "do") ?? ""
+    if what == "serve" {
+        // One is enough: a second ends when it hears so.
+        if e.server.is_some() { return hub.say(id, "{\"no\":1}\n", true) }
+        e.server = .Some(id)
+        hub.keep(id, proof.FOREVER)
+        return hub.say(id, "{\"ok\":1}\n", false)
+    }
+    if what == "wait" {
+        let seconds: u64 = std.num.min<u64>(proof.u64_at(asked, "seconds"), 300)
+        return hub.keep(id, std.sys.Clock.now() + seconds * proof.SECOND_NS)
+    }
+    let answer: str = try { e.answer(what, asked)? } catch {
+        proof.Refused { why } => proof.object([("error", proof.quoted(why))]),
+    }
+    hub.say(id, "$answer\n", true)
+}
+
+priv fn Engine.answer(mut e: Engine, what: str, asked: std.json.Value) -> str
+    needs { std.sys.Env, std.sys.Fs } fails { proof.Refused } {
+    if what == "boards" { return e.boards.summary() }
+    if what != "note" { fail proof.Refused { why: "The engine doesn't know \"$what\"." } }
+    let (card, note): (str, str) = (proof.str_at(asked, "card") ?? "", proof.str_at(asked, "note") ?? "")
+    let change: str = proof.str_at(asked, "id") ?? ""
+    if e.boards.add_note(card, note, change)? { "{\"again\":1}" } else { "{\"added\":1}" }
+}
+
+/// Notices that the server ended and starts the next one.
+priv fn Engine.keep_a_server(mut e: Engine, now: u64) needs { Needs } {
+    if e.child.take() is .Some(child) {
+        if (try child.try_wait()) is .Ok(.None) { return e.adopt(move child) }
+        let _ = try std.sys.IoChild.close_exit(move child)
+    }
+    if e.server.is_some() || now < e.start_at { return }
+    e.start_at = now + PAUSE_NS
+    let own: str = std.sys.Process.self_path() ?? ""
+    let command: std.sys.Command = std.sys.command(std.path.join(std.path.parent(own) ?? ".", "clawban-mcp-server"))
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true
+    }
+    let child: std.sys.IoChild = std.sys.spawn_io(command, options) catch {
+        why => return std.sys.Stdio.eprintln("clawban-engine: can't start the MCP server: ${why.kind.message()}"),
+    }
+    e.adopt(move child)
+}
+
+priv fn Engine.adopt(mut e: Engine, move child: std.sys.IoChild) needs { std.sys.Process } {
+    if std.mem.replace(mut e.child, .Some(move child)) is .Some(old) { std.sys.IoChild.abort(move old) }
+}

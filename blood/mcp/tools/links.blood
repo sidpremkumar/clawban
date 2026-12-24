@@ -1,0 +1,61 @@
+/// What an agent can write for a thing in Clawban or on GitHub, besides its name.
+namespace mcp.tools
+
+pub fn board_link(id: base.Id<base.of.Board>) -> str { "clawban://board/${id.text()}" }
+pub fn inbox_link(id: base.Id<base.of.Board>) -> str { "${board_link(id)}/inbox" }
+pub fn card_link(id: base.Id<base.of.Card>) -> str { "clawban://card/${id.text()}" }
+pub fn mission_link(id: base.Id<base.of.Mission>) -> str { "clawban://mission/${id.text()}" }
+
+pub fn open_in_clawban(link: str) -> str { "[Open in Clawban]($link)" }
+
+/// What a `clawban://` link leads to: a board, also by its captain, its inbox or a canvas on it, a card or a mission.
+priv fn linked(text: str) -> Option<data.Place> {
+    let parts: Vec<str> = data.address_parts(text.trim())
+    if parts.len() < 3 || std.text.lower(parts[0]) != "clawban:" { return .None }
+    match std.text.lower(parts[1]) {
+        "board" | "canvas" => .Some(.Board(base.Id.parse<base.of.Board>(parts[2])?))
+        "card" => .Some(.Card(base.Id.parse<base.of.Card>(parts[2])?))
+        "mission" => .Some(.Mission(base.Id.parse<base.of.Mission>(parts[2])?))
+        _ => .None
+    }
+}
+
+/// `clawban://canvas/<board>/<id>` names the board too.
+fn canvas_link(text: str) -> Option<(base.Id<base.of.Board>, base.TextId<base.of.Canvas>)> {
+    let parts: Vec<str> = data.address_parts(text.trim())
+    if parts.len() != 4 || std.text.lower(parts[0]) != "clawban:" || std.text.lower(parts[1]) != "canvas" { return .None }
+    .Some((base.Id.parse<base.of.Board>(parts[2])?, base.TextId<base.of.Canvas> { text: parts[3].clone() }))
+}
+
+/// A pull request or a branch, to find the card whose agent has it. `repo` may lack its owner.
+enum OnGitHub { Pull { repo: str, number: u64 }, Branch { repo: str, name: str } }
+
+/// `https://github.com/acme/garden/pull/12`, `acme/garden#12`, `garden#12` or a branch's address. A bare number is too loose to count.
+priv fn on_github(text: str) -> Option<OnGitHub> {
+    let pair = try text.split_once("#")
+    if pair is .Ok(short) {
+        let number: Option<u64> = try std.text.parse_u64(short.after)
+        let repo: str = short.before
+        if number is .Some(n) && !repo.is_empty() && repo.split("/").all({ part => data.is_repo_part(part) }) && repo.split("/").len() < 3 { return .Some(.Pull { repo, number: n }) }
+    }
+    if data.pull_parts(text) is .Some(pull) { return .Some(.Pull { repo: pull.0, number: pull.1 }) }
+    let parts: Vec<str> = data.address_parts(if text.contains("://") { text } else { "https://$text" })
+    if parts.len() < 6 || !(std.text.lower(parts[1]) is "github.com" | "www.github.com") || parts[4] != "tree" { return .None }
+    .Some(.Branch { repo: "${parts[2]}/${parts[3]}", name: std.text.join(parts.slice(5, parts.len()), "/") })
+}
+
+fn OnGitHub.text(it: OnGitHub) -> str {
+    match it { .Pull { repo, number } => "PR $repo#$number", .Branch { repo, name } => "branch $name ($repo)" }
+}
+
+/// Whether the agent opened this pull request or works on this branch. A card keeps the branch without its repo.
+fn OnGitHub.is_of(it: OnGitHub, agent: data.Agent) -> bool {
+    match it {
+        .Branch { name, .. } => agent.branch == .Some(name.clone())
+        .Pull { repo, number } => agent.pull_requests.any { pull =>
+            let have: str = std.text.lower(pull.value.repository ?? data.pull_repo(pull.value.url))
+            let want: str = std.text.lower(repo)
+            pull.value.number == number && (have == want || !want.contains("/") && have.ends_with("/$want"))
+        }
+    }
+}

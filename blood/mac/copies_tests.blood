@@ -1,0 +1,341 @@
+/// The copies of pasted pictures, in folders that the test makes.
+namespace mac
+
+/// Takes a message, or ends it as told. What it got is in `asks`.
+priv layer Ends(how: data.How, asks: Shared<std.sync.Mutex<Vec<data.Command>>>): data.Engine, ForApp {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        Shared.with_mutex(asks) { mut all => all.push(ask.command.clone()) }
+        match how { .Done => data.Answer { made: [], notes: [] }, .Refused(why) => fail why.clone(), .Gone(gone) => fail gone }
+    }
+    fn read(_what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+    fn answer(_number: u64, _granted: bool, _why: str) {}
+    fn quit() {}
+    fn why_quiet() -> str { "" }
+    fn leave_quiet() {}
+    fn listen(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
+}
+
+/// Sends a message with `pictures`: how it ended, the names that the engine got, and how many copies are there afterwards.
+priv fn sent(dir: std.r#test.TempDir, pictures: Vec<str>, ends: data.How, is_new: bool = false) -> (Option<Came>, Vec<str>, u64) needs { std.sys.Host, shell.Room, shell.Waker } fails { std.sys.IoError, files.Failed } {
+    let all = files.Folder.open(dir.join("attachments")?)?
+    let asks = Shared.new_mutex<Vec<data.Command>>([])
+    defer Shared.release_mutex<Vec<data.Command>>(move asks)
+    let (orders, came) = (std.sync.Channel.unbounded<Order>(), std.sync.Channel.unbounded<Came>())
+    defer orders.release()
+    defer came.release()
+    let command: data.Command = if is_new { .Agent(.QuickTask { board: number(1), column: .None, ticket: .None, hands_off: true, how: data.Start { prompt: .Some("Like this") }, pictures: pictures.clone() }) } else {
+        .Agent(.Send { thread: chat_of("captain-1"), text: "Like this", deliver: .AfterTurn, pictures: pictures.clone() })
+    }
+    let _ = orders.send(.Ask { n: 1, ask: data.Ask { change: "one", by: .User, command }, hides: false })
+    orders.close()
+    provide { Ends(ends, asks), InFolder(.Some(all), "") } { pass_on(orders, came) }
+    let names: Vec<str> = Shared.with_mutex(asks) { mut got =>
+        if got.len() != 1 { return [] }
+        match got[0] {
+            .Agent(.Send { pictures: names, .. }) => names.clone()
+            .Agent(.QuickTask { pictures: names, how, .. }) => if how.prompt == .Some("Like this") { names.clone() } else { [] }
+            _ => []
+        }
+    }
+    (came.try_recv().ok(), names, std.sys.Fs.list(dir.join("attachments")?)?.len())
+}
+
+test "pasted pictures go with a message or a new session as names of copies, which stay unless it surely wasn't sent" {
+    provide { std.sys.Host, shell.Room, shell.Waker } {
+        let refused = data.Refused { why: "No." }
+        for (how, stays, is_new) in [
+            (data.How.Done, true, false), (.Refused(refused.clone()), false, false), (.Refused(data.Refused { may_have_happened: true, ..refused.clone() }), true, false)
+            (.Gone(data.Gone { may_have_acted: true }), true, false), (.Gone(data.Gone { may_have_acted: false }), false, false), (.Done, true, true), (.Refused(refused.clone()), false, true)
+        ] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let (one, two) = (dir.join("one.png")?, dir.join("two.png")?)
+            std.sys.write_text(one, "first")?
+            std.sys.write_text(two, "second")?
+            let (_, names, left) = sent(dir, [one.clone(), two], how, is_new)?
+            assert names.len() == 2 && names[0] != names[1] && left == if stays { 2 } else { 0 }
+            for name in names { let bytes: [u8] = name; assert bytes.len() == 32 && bytes.all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' }) }
+            // Marked until the engine has taken the message, which here it only says.
+            for name in names { assert std.sys.Fs.exists(dir.join("attachments/$name/${engine.UNSENT}")?)? == stays }
+            if stays { assert std.sys.Fs.read_text(dir.join("attachments/${names[1]}/image.png")?)? == "second" }
+            assert std.sys.Fs.read_text(one)? == "first"
+        }
+    }
+}
+
+test "a picture that came back into the box with Take back is sent again as a new copy, and the first one stays" {
+    provide { std.sys.Host, shell.Room, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("one.png")?, "first")?
+        let first: Vec<str> = sent(dir, [dir.join("one.png")?], .Done)?.1
+        // The page of the chat names it by its path, and that is what the box then has.
+        let (_, again, left) = sent(dir, [dir.join("attachments/${first[0]}/image.png")?], .Done)?
+        assert again.len() == 1 && again[0] != first[0] && again[0].char_count() == 32 && left == 2
+        for name in [first[0].clone(), again[0].clone()] { assert std.sys.Fs.read_text(dir.join("attachments/$name/image.png")?)? == "first" }
+    }
+}
+
+test "a picture that is gone, too big or a link keeps the whole message back, and leaves no copy" {
+    provide { std.sys.Host, shell.Room, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("one.png")?, "first")?
+        std.sys.write_text(dir.join("big.png")?, "x".repeat(data.MOST_PICTURE + 1))?
+        std.sys.Fs.symlink(dir.join("one.png")?, dir.join("link.png")?)?
+        for (bad, why) in [("gone.png", "A picture isn't there any more. Nothing was sent."), ("big.png", "A picture is over 5 MB. Nothing was sent."), ("link.png", "A picture can't be read. Nothing was sent.")] {
+            let (came, names, left) = sent(dir, [dir.join("one.png")?, dir.join(bad)?], .Done)?
+            assert came is .Some(.Ended { n: 1, how: .Refused(said) }) && said.why == why && names.is_empty() && left == 0
+        }
+    }
+}
+
+/// What the window asks of the thread that copies, and what came of each: the copy's path, or why there is none.
+priv fn copied_by(all: files.Folder, needs_all: Vec<FileNeed>, count: u64, pasted: str = "") -> Vec<str> needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } {
+    let (asks, came) = (std.sync.Channel.unbounded<FileNeed>(), std.sync.Channel.unbounded<Came>())
+    defer asks.release()
+    defer came.release()
+    let going = Shared.new_mutex<UnderWay>(UnderWay {})
+    defer Shared.release_mutex<UnderWay>(move going)
+    for one in needs_all { let _ = asks.send(one.clone()) }
+    let out: Vec<str> = []
+    provide { InFolder(.Some(all.clone()), pasted) } {
+        scope {
+            let thread = fork { copy_files(asks, going, came) }
+            for _ in 0..count { if came.recv_timeout(10_000_000_000).ok() is .Some(.Copied { how, .. }) { out.push(match how { .Ok(it) => it.path.clone(), .Err(why) => why.clone() }) } }
+            asks.close()
+            std.tasks.Task.join_ok(move thread)
+        }
+    }
+    out
+}
+
+test "what another app wrote for a message goes once it is copied or can't be, and the user's own files stay" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (all, pasted) = (files.Folder.open(dir.join("attachments")?)?, dir.join("pasted")?)
+        files.Folder.open("$pasted/drop")?.save("mail.eml", std.bytes.of_str("mail"))?
+        std.sys.Fs.create_dir_mode("$pasted/other", 448)?
+        std.sys.Fs.symlink(dir.join("mine.pdf")?, "$pasted/other/link.pdf")?
+        std.sys.write_text(dir.join("mine.pdf")?, "mine")?
+        let needs_all: Vec<FileNeed> = [FileNeed.Copy { id: id + 1, path: path.clone() } for (id, path) in [(0u64, "$pasted/drop/mail.eml"), (1, dir.join("mine.pdf")?), (2, "$pasted/other/gone.pdf")]]
+        let went = copied_by(all, needs_all, 3, pasted)
+        assert went.len() == 3 && std.sys.Fs.read_text(went[0])? == "mail" && std.sys.Fs.read_text(went[1])? == "mine" && went[2] == "The file isn't there any more."
+        assert !std.sys.Fs.exists("$pasted/drop")? && std.sys.Fs.read_text(dir.join("mine.pdf")?)? == "mine" && std.sys.Fs.list("$pasted/other")?.len() == 1
+    }
+}
+
+test "a file that was attached eight days ago goes with its message, and a mark that is gone stays gone" {
+    provide { std.sys.Host, shell.Room, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let all = files.Folder.open(dir.join("attachments")?)?
+        let wall = std.sys.Clock.wall().ns
+        let old = std.sys.FileTime.At { value: std.time.Timestamp { ns: wall - 8 * 86_400_000_000_000 } }
+        let paths: Vec<str> = []
+        for digit in ["0", "1"] {
+            let own = files.Folder.open(all.path_of(digit.repeat(32))?)?
+            own.save("plan.pdf", std.bytes.of_str("plan"))?
+            if digit == "0" { own.save(engine.UNSENT, [])? ; std.sys.Fs.set_times(own.path_of(engine.UNSENT)?, old, old)? }
+            paths.push(own.path_of("plan.pdf")?)
+        }
+        let (_, names, _) = sent(dir, paths, .Done)?
+        assert names == ["${"0".repeat(32)}/plan.pdf", "${"1".repeat(32)}/plan.pdf"]
+        // The engine takes one whose mark is younger than a week.
+        assert std.sys.Fs.lstat("${all.path_of("0".repeat(32))?}/${engine.UNSENT}")?.modified.ns > wall - 60_000_000_000
+        assert !std.sys.Fs.exists("${all.path_of("1".repeat(32))?}/${engine.UNSENT}")?
+    }
+}
+
+/// A disk that doesn't answer once it is asked to do `what` with the user's file, until the test lets go: a file that iCloud has yet to bring.
+priv layer Still(dir: str, what: str): std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        if path == "$dir/plan.mov" { stand_still(dir, what == "resolve") }
+        std.sys.Fs.resolve(path)?
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.ends_with("/plan.mov") { stand_still(dir, what == "open") }
+        std.sys.Fs.open(path, how)?
+    }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        if at == PART { stand_still(dir, what == "read") }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    ..
+}
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+priv fn put(path: str) needs { std.sys.Fs } { let _ = (try std.sys.write_text(path, "")).is_ok() }
+priv fn stand_still(dir: str, does: bool) needs { std.sys.Fs, std.sys.Clock } {
+    if !does { return }
+    put("$dir/stands")
+    while !is_there("$dir/go") { moment() }
+}
+/// The program's end only leaves a file.
+priv layer Lasting(dir: str): std.sys.Process needs { std.sys.Process, std.sys.Fs } {
+    fn exit(code: u8) { put("$dir/over-$code") }
+    ..
+}
+
+/// Quits while the thread stands at the file: whether the program ended before the disk answered, and what lies beside the copy then.
+priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) -> (bool, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker, update.Sparkle } fails { files.Failed } {
+    let all = files.Folder.open("$dir/attachments")?
+    let state = Shared.new_mutex<Far>(Far { held: 1 })
+    defer Shared.release_mutex<Far>(move state)
+    let times = std.sync.Channel.unbounded<ForLogs>()
+    defer times.release()
+    let (is_over, left): (bool, Vec<str>) = (false, [])
+    scope {
+        let copying = fork { provide { Still(dir, what) } { provide { InFolder(.Some(all.clone()), "") } { copy_files(asks, going, came) } } }
+        l.file(.Copy { id: 1, path: "$dir/plan.mov" })
+        for _ in 0..10_000 { if is_there("$dir/stands") { break }; moment() }
+        provide { FarEngine(state), Lasting(dir) } { end_all(l, times) }
+        is_over = is_there("$dir/stands") && is_there("$dir/over-0") && came.try_recv().is_err()
+        for own in std.sys.Fs.list("$dir/attachments") ?? [] { for one in std.sys.Fs.list("$dir/attachments/${own.name}") ?? [] { left.push(one.name.clone()) } }
+        put("$dir/go")
+        std.tasks.Task.join_ok(move copying)
+    }
+    left.sort()
+    (is_over, left)
+}
+
+test "the app quits though the disk doesn't answer for a file that is copied, and the part that is there keeps its mark" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker, update.Sparkle } {
+        for (what, left) in [("resolve", Vec<str>.new()), ("open", []), ("read", ["plan.mov", engine.UNSENT])] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            std.sys.write_text(dir.join("plan.mov")?, "0123456789".repeat(150_000))?
+            let l = Link.new()
+            defer l.release()
+            std.test.assert_eq(what, quits_at(l, std.sys.Fs.resolve(dir.path())?, what, l.copies, l.going, l.came)?, (true, left.clone()))
+        }
+    }
+}
+
+/// Hands over what `keys` say, and quits at once, with `most_ms` for the last orders. How many of them the engine had done when it was told to
+/// end, and what is said of the rest.
+priv fn quits_after(l: Link, keys: Vec<str>, most_ms: u64, dir: str, orders: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>) -> (Option<u64>, str) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker, update.Sparkle } {
+    let state = Shared.new_mutex<Far>(Far {})
+    defer Shared.release_mutex<Far>(move state)
+    let times = std.sync.Channel.unbounded<ForLogs>()
+    defer times.release()
+    provide { FarEngine(state), Lasting(dir), InFolder(.None, "") } {
+        scope {
+            let one = fork { pass_on(orders, came) }
+            let other = fork { pass_on(long, came) }
+            for i in 0..keys.len() { l.act(i, if keys[i] == "draw" { .App(.SignIn) } else if keys[i] == "mic" { .App(.Dictate { what: .Stop }) } else if keys[i].starts_with("Room") { .Board(.AddSection { name: keys[i].clone() }) } else { .App(.Set { key: keys[i].clone(), value: "1" }) }) }
+            l.finish(most_ms) { _ => }
+            let left = l.left()
+            end_all(l, times)
+            let done = Shared.with_mutex(state) { mut f =>
+                f.may_go_on = true
+                f.at_end
+            }
+            std.tasks.Task.join_ok(move one)
+            std.tasks.Task.join_ok(move other)
+            (done, left)
+        }
+    }
+}
+
+test "what is typed as the app quits is with the engine before that ends, nothing that takes long is waited for, and the rest is named" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker, update.Sparkle } {
+        for (keys, most_ms, done, left) in [
+            (Vec<str>.new(), LAST_MS, 0u64, ""), (["zoom"], LAST_MS, 1, ""), (["slow", "slow", "Room 1"], LAST_MS, 3, ""), (["draw", "slow"], LAST_MS, 1, "1 change")
+            // Nothing of a dictation is a change that could be missing.
+            (["mic", "slow"], LAST_MS, 1, "")
+            // In vain, and refused.
+            (["slow", "Room 1", "zoom"], 1, 0, "“Room 1”, 2 other changes"), (["late", "Room 2"], LAST_MS, 2, "1 change")
+        ] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let l = Link.new()
+            defer l.release()
+            std.test.assert_eq(std.text.join(keys, " "), quits_after(l, keys, most_ms, dir.path(), l.orders, l.long, l.came), (.Some(done), if left.is_empty() { "" } else { "Clawban closed before it heard whether this was saved: $left. Look whether it is there." }))
+        }
+    }
+}
+
+test "a rename in a board's settings is named, and a look for T3 Code isn't one of the user's changes" {
+    let board = number<base.of.Board>(1)
+    let parts: Vec<data.BoardCommand> = [.Edit { board, edits: [.Name("Pier"), .Review(false)] }, .AddSection { name: "Room 1" }, .Edit { board, edits: [.Review(true)] }]
+    for (command, typed) in [
+        (data.Command.Board(.Together(parts)), Option<str>.Some("Pier, Room 1")), (.Board(.Together([])), .Some(""))
+        (.App(.T3 { opens: false }), .None), (.App(.T3 { opens: true }), .Some(""))
+    ] { std.test.assert_eq("typed", typed_in(command, false), typed) }
+}
+
+/// A disk with this much left, however much is written.
+priv layer HasFree(all: files.Folder, free: u64): Copies needs { Copies, std.sys.Fs, std.sys.Random } {
+    fn take(id: u64, path: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> Copied fails { data.Refused } { copy_file(.Some(all.clone()), id, path, { _ => free }, asks, going)? }
+    ..
+}
+
+priv fn hear_copied(l: Link, count: u64, mut out: Vec<(u64, str)>) {
+    for _ in 0..count { if next(l) is .Some(.Copied { id, how }) { out.push((id, match how { .Ok(_) => "copied", .Err(why) => why.clone() })) } }
+}
+
+/// Copies beside one that stands: how each went, in the order in which they ended. The disk has room for it and four bytes more.
+priv fn beside_one(l: Link, dir: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) -> Vec<(u64, str)> needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } fails { files.Failed } {
+    let all = files.Folder.open("$dir/attachments")?
+    let out: Vec<(u64, str)> = []
+    provide { Still(dir, "read") } { provide { InFolder(.Some(all.clone()), "") } { provide { HasFree(all.clone(), LEAST_FREE + 1_500_004) } {
+        scope {
+            let copying = fork { copy_two(asks, going, came) }
+            l.file(.Copy { id: 1, path: "$dir/plan.mov" })
+            for _ in 0..10_000 { if is_there("$dir/stands") { break }; moment() }
+            l.file(.Stop { id: 2 })
+            for (id, name) in [(2u64, "four"), (3, "four"), (4, "five")] { l.file(.Copy { id, path: "$dir/$name" }) }
+            hear_copied(l, 2, mut out)
+            // The user takes the first one out too, and then the disk answers.
+            l.file(.Stop { id: 1 })
+            put("$dir/go")
+            hear_copied(l, 1, mut out)
+            l.file(.Copy { id: 5, path: "$dir/five" })
+            hear_copied(l, 1, mut out)
+            l.close()
+            std.tasks.Task.join_ok(move copying)
+        }
+    } } }
+    out
+}
+
+test "a file that the disk doesn't bring holds up no other, counts for the room that is left, and can be taken out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("plan.mov")?, "0123456789".repeat(150_000))?
+        std.sys.write_text(dir.join("four")?, "1234")?
+        std.sys.write_text(dir.join("five")?, "12345")?
+        let l = Link.new()
+        defer l.release()
+        let went = beside_one(l, std.sys.Fs.resolve(dir.path())?, l.copies, l.going, l.came)?
+        assert went == [(3, "copied"), (4, "The disk has less than 2 GB left with this file."), (1, "It was taken out."), (5, "copied")]
+        assert std.sys.Fs.list(dir.join("attachments")?)?.len() == 2
+        assert Shared.with_mutex(l.going) { mut g => g.stopped.is_empty() && g.coming == 0 }
+    }
+}
+
+test "an attached file goes by the name of its copy, and after a refusal the same copy goes with the message again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("plan.pdf")?, "plan")?
+        std.sys.write_text(dir.join("one.png")?, "first")?
+        let all = files.Folder.open(dir.join("attachments")?)?
+        let plan = dir.join("plan.pdf")?
+        let made = copied_by(all.clone(), [.Copy { id: 7, path: plan.clone() }, .Copy { id: 8, path: dir.join("gone.pdf")? }, .Copy { id: 9, path: plan }], 3)
+        assert made.len() == 3 && made[0].ends_with("/plan.pdf") && made[1] == "The file isn't there any more." && made[2] != made[0]
+        // Refused, the picture's copy goes and the file's stays, for the message that is in the box again.
+        let name = name_of_copy(all, made[0]) ?? ""
+        for (how, left) in [(data.How.Refused(data.Refused { why: "No." }), 2u64), (.Done, 3)] {
+            let (_, names, there) = sent(dir, [made[0].clone(), dir.join("one.png")?], how)?
+            assert names.len() == 2 && names[0] == name && name.char_count() == 41 && !names[1].contains("/") && there == left
+            assert std.sys.Fs.read_text(made[0])? == "plan"
+        }
+        // The user takes the other out of the box.
+        assert copied_by(all, [.Drop { path: made[2].clone() }, .Copy { id: 1, path: "/dev/null" }], 1) == ["Only plain files can be attached."]
+        assert !std.sys.Fs.exists(made[2])? && std.sys.Fs.exists(made[0])?
+    }
+}

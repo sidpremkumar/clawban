@@ -1,0 +1,268 @@
+/// The made-up engine of the cases in `scripts/drive/cases/mac`.
+namespace mac
+
+test "the made-up pull requests of the window cases are ones that the app reads" {
+    provide { std.sys.Host, engine.Codes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let socket = dir.join(engine.SOCKET)?
+        // As in a case with the line "engine pulls", but for the time that the first list takes.
+        std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))?
+        let own = Shared.new_mutex<Own>(Own {})
+        defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+        let starts = Shared.new_mutex<Starts>(Starts {})
+        defer Shared.release_mutex<Starts>(move starts)
+        provide { files.NoNotes, engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+            data.EngineHost.start()?
+            let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
+            let mine = page.boards[2].id
+            assert page.boards.len() == 3 && page.boards[2].review == .Some(.Mine)
+            let .Board(board) = data.Engine.read(.Board(mine))? else { assert false; return }
+            let has_project = board.board.t3.is_some()
+            let .Some(review) = board.board.review.clone() else { assert false; return }
+            let config = review.value.clone()
+            assert config.buddies.len() == 1 && config.threads.lookup("acme/garden#37") is .Some(_) && has_project
+            let .Chat(talk) = data.Engine.read(.Chat { thread: chat_of("review-37"), most: 10, before: .None })? else { assert false; return }
+            assert talk.items.len() == 2
+            let .AllPulls(all) = data.Engine.read(.AllPulls)? else { assert false; return }
+            assert all.trouble.is_none() && [one.pulls.len() for one in all.repos] == [7, 1, 0] && all.repos[0].pulls[0].pull.updated_at.is_some()
+            let first: data.Pull = all.repos[0].pulls[0].pull.clone()
+            let (url, ready_one, late_one): (str, str, str) = (first.url.clone(), all.repos[0].pulls[1].pull.url.clone(), all.repos[1].pulls[0].pull.url.clone())
+            let .Pull(one) = data.Engine.read(.Pull(url.clone()))? else { assert false; return }
+            assert one.pull == first && one.files.len() == 4 && one.files[3].patch.is_none() && one.comments[0].verdict == .Some(.Approved)
+            // One that can't be read, and one that GitHub would merge.
+            let late: Option<data.Page> = try data.Engine.read(.Pull(late_one.clone()))
+            assert late.is_none()
+            assert data.Engine.read(.Pull(ready_one.clone()))? is .Pull(ready) && ready.merge == .Clean
+            assert data.Engine.read(.Sources(.Reviewers { pull: url.clone() }))? is .Named(people) && people.len() == 4 && data.Engine.read(.Sources(.PullLabels { pull: url.clone() }))? is .Named(_)
+            assert data.Engine.read(.Settings)? is .Settings(settings) && (settings.settings.review.value.actions ?? []).len() == 2
+            // It takes nothing for GitHub, a button of the user's answers, and Refresh finds that GitHub is away.
+            let posted: Option<data.Answer> = try data.Engine.act(data.Ask { change: "a", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Comment { text: "Fine" } }) })
+            assert posted.is_none()
+            assert data.Engine.act(data.Ask { change: "b", by: .User, command: .Pull(.Act { pull: url.clone(), act: .Run { action: "stage" } }) })?.notes.len() == 1
+            let _ = data.Engine.act(data.Ask { change: "c", by: .User, command: .App(.Reread {}) })?
+            assert data.Engine.read(.AllPulls)? is .AllPulls(later) && later.trouble.is_some() && later.repos.len() == 3
+            data.EngineHost.end()?
+        }
+    }
+}
+
+test "the engine that the window cases play with speaks the app's words" {
+    provide { std.sys.Host, engine.Codes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let socket = dir.join(engine.SOCKET)?
+        // As in a case with the line "engine full".
+        std.sys.write_text(dir.join("missions.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/missions.json")?)?
+        let own = Shared.new_mutex<Own>(Own {})
+        defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+        let starts = Shared.new_mutex<Starts>(Starts {})
+        defer Shared.release_mutex<Starts>(move starts)
+        provide { files.NoNotes, engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+            data.EngineHost.start()?
+            let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
+            let .Board(first) = data.Engine.read(.Board(page.boards[0].id))? else { assert false; return }
+            assert first.board.columns.len() == 4 && first.cards.len() == 16
+            // The file is `samples.missions()` as JSON, and its stages have their cards on the board.
+            let .Missions(all) = data.Engine.read(.Missions(page.boards[0].id))? else { assert false; return }
+            assert all == samples.missions()
+            let .Cancel(left_over) = all.missions[1].next[1] else { assert false; return }
+            let ids = [all.missions[1].stages[0].stage.card_id ?? left_over.unstarted[0], left_over.unstarted[0], left_over.unstarted[1]]
+            for i in 0..3 { assert first.cards.view_of().any({ c => c.id == ids[i] && c.title == all.missions[1].stages[i].stage.title }) }
+            // What New Session offers, and two canvases that aren't the same.
+            assert data.Engine.read(.Sources(.Projects))? is .Named(projects) && projects.len() == 2 && data.Engine.read(.Sources(.Models(.T3)))? is .Named(models) && models.len() == 2
+            let .Canvases(drawn) = data.Engine.read(.Canvases { board: page.boards[0].id })? else { assert false; return }
+            let pages: Vec<str> = []
+            for c in drawn.canvases { if data.Engine.read(.Canvas { canvas: c.canvas.id.clone(), minutes: 0 })? is .Canvas(it) { pages.push(it.html.clone()) } }
+            assert pages.len() == 2 && pages[0] != pages[1]
+            // The cases begin with the captain's chat of both boards open.
+            // T3 Code is closed until the app asks for it, as in a case with the line "engine closed".
+            assert data.Engine.read(.Connections)? is .Connections(runs) && runs.t3 is .Fine
+            std.sys.write_text(dir.join("t3-closed")?, "")?
+            for (opens, t3) in [(false, data.T3Stand.Closed), (true, .Fine)] {
+                let _ = data.Engine.act(data.Ask { change: "t3 $opens", by: .User, command: .App(.T3 { opens }) })?
+                assert data.Engine.read(.Connections)? is .Connections(now) && now.t3 == t3
+            }
+            let left = std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?
+            for b in page.boards { assert left.value.boards.value.captain_panels.get(b.id.text())?.value.open }
+            let thread = chat_of("captain-1")
+            assert first.board.captain is .Some(who) && who.value.thread_id == thread
+            let read: data.Read = .Chat { thread: thread.clone(), most: 10, before: .None }
+            let .Chat(before) = data.Engine.read(read)? else { assert false; return }
+            assert page.boards.len() == 2 && data.Engine.read(.Bridge)? is .Bridge(_) && data.Engine.read(.Connections)? is .Connections(_) && data.Engine.read(.Settings)? is .Settings(_) && data.Engine.read(.Missions(page.boards[0].id))? is .Missions(_) && data.Engine.read(.Inbox(.Some(page.boards[0].id)))? is .Inbox(_) && before.more && before.items.len() == 10
+            let .Chat(older) = data.Engine.read(.Chat { thread: thread.clone(), most: 100, before: .Some(before.items[0].id.clone()) })? else { assert false; return }
+            assert !older.more && older.items.len() == 51
+            let last = data.Engine.news("", 0, 0)?
+            let ask = data.Ask { change: "one", by: .User, command: .Agent(.Send { thread: thread.clone(), text: "Light the lamp", deliver: .AfterTurn }) }
+            let _ = data.Engine.act(ask)?
+            let _ = data.Engine.act(ask)?
+            let news = data.Engine.news(last.engine, last.last, 5_000)?
+            assert !news.missed && news.events[0] == .Changed(.Chat(thread.clone()))
+            let _ = data.Engine.news(last.engine, last.last + 1, 5_000)?
+            let .Chat(after) = data.Engine.read(read)? else { assert false; return }
+            assert [i.text.clone() for i in after.items[8..]] == ["Light the lamp", "I read 3 words."]
+            data.EngineHost.end()?
+            assert data.EngineHost.hello(data.BUILD) is .None
+        }
+    }
+}
+
+/// What the window wants to know from the engine, and what it wants done, until it wants nothing new. `n` numbers what is done.
+priv fn Rig.settles(mut r: Rig, mut n: u64) needs { data.Engine } {
+    let (known, is_new): (Vec<data.Read>, bool) = ([], true)
+    while is_new {
+        is_new = false
+        for read in r.a.window.reads.clone() {
+            if known.contains(read) { continue }
+            known.push(read.clone())
+            is_new = true
+            let page: Result<data.Page, data.Refused> = try { .Ok(data.Engine.read(read)?) } catch { data.Refused { why, kind, .. } => .Err(data.Refused { why, kind }), data.Gone { .. } => .Err(data.Refused { why: "gone" }) }
+            match page { .Ok(it) => r.gives(read.clone(), it.clone()), .Err(why) => r.came(.Unread { it: data.Unread { read: read.clone(), why: why.clone() } }) }
+        }
+        for (at, command) in r.commands() {
+            n += 1
+            is_new = true
+            known.clear()
+            let done: Option<data.Answer> = try data.Engine.act(data.Ask { change: "case-$n", by: .User, command: command.clone() })
+            if done is .Some(answer) { r.came(.Ended { n: at, how: .Did(answer.clone()) }) }
+        }
+    }
+}
+
+/// Whether something to press is called just this, as `eyes press` looks for it.
+priv fn Rig.has(r: Rig, name: str) -> bool {
+    let wanted = hands.spoken(name)
+    r.w.a11y.curr.nodes.view_of().any({ n =>
+        let words = r.w.a11y.speak(n.id)
+        words.starts_with("$wanted, button") || words.starts_with("$wanted, menu item") || words.starts_with("$wanted, tab") || words.starts_with("$wanted, radio button")
+    })
+}
+
+/// Whether these words are there, or come within five seconds, as `eyes expect` waits for them. The box to write in is AppKit's, and its
+/// words are there too.
+priv fn Rig.comes(mut r: Rig, words: str) -> bool {
+    let host = ui.FakeShell {}
+    for i in 1..50u64 {
+        if r.says(words) || (!r.a.window.chats.screen.talks.is_empty() && r.draft().contains(words)) { return true }
+        if shell.App.laid_out(mut r.a, Win.Main, r.w, i * 100_000_000) { r.w.invalidate(); let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown) }
+    }
+    false
+}
+
+/// The colour behind everything, as `pixel` has it.
+priv fn Rig.canvas(r: Rig) -> str {
+    let c = r.a.theme.color(.Canvas)
+    std.text.to_hex([std.f64.round(part.to_f64() * 255.0).to_u64().to_u8() for part in [c.r, c.g, c.b]])
+}
+
+/// What this item of the menu bar sends, for those that the cases choose.
+priv fn chosen(path: str) -> Option<Command> {
+    match path {
+        "View/Theme/Dark" => .Some(.Look { mode: .Dark }), "View/Theme/Light" => .Some(.Look { mode: .Light }), "View/Toggle Sidebar" => .Some(.ToggleSidebar)
+        "File/New T3 Session or Board…" => .Some(.NewTask), "File/New Board…" => .Some(.NewBoard), "Board/Shipping Yard" => .Some(.ToggleShippingYard)
+        "Clawban/Settings…" => .Some(.Settings), "Board/Board Settings…" => .Some(.BoardSettings), "Board/The Bridge" => .Some(.ToggleBridge)
+        "Board/Pull Requests" => .Some(.PullRequests), "Board/Find Agent…" => .Some(.FindAgent), "Help/Diagnostics" => .Some(.Diagnostics)
+        "Help/Getting Started" => .Some(.GettingStarted), _ => .None
+    }
+}
+
+/// Whether the menu bar has this item now, and it is on.
+priv fn has_item(bar: str, path: str) -> bool {
+    let over: Vec<str> = []
+    for row in bar.split("\n") {
+        let parts: Vec<str> = row.split("\t")
+        if parts.len() != 4 { continue }
+        over.truncate(std.num.parse_u64(parts[0]) ?? 0)
+        over.push(parts[3].clone())
+        if std.text.join(over, "/") == path { return parts[1].contains("e") }
+    }
+    false
+}
+
+/// What these window cases ask for that isn't there with the made-up engine: an item, a button or a word.
+priv fn missed(cases: Vec<str>) -> str needs { std.sys.Host, engine.Codes, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, files.Failed, data.Refused } {
+    let missing: Vec<str> = []
+    // What a case does by its place in the window, or in a box, only a real window can play, unless it has the size of the test's: there its
+    // reading ends.
+    for case in cases {
+        provide { files.NoNotes } {
+            let file = "scripts/drive/cases/mac/$case.txt"
+            let script = std.sys.Fs.read_text(file)?
+            let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let socket = dir.join(engine.SOCKET)?
+            if script.contains("\nengine full\n") { std.sys.write_text(dir.join("missions.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/missions.json")?)? }
+            if script.contains("\nengine pulls\n") { std.sys.write_text(dir.join("pulls.json")?, std.sys.Fs.read_text("scripts/drive/cases/mac/pulls.json")?.replace("\"wait\": 2", "\"wait\": 0"))? }
+            let own = Shared.new_mutex<Own>(Own {})
+            defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+            let starts = Shared.new_mutex<Starts>(Starts {})
+            defer Shared.release_mutex<Starts>(move starts)
+            let is_sized = script.contains("\nsize 1280 800\n")
+            provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+                data.EngineHost.start()?
+                let (r, n) = (rig(), 0u64)
+                r.a.window.restore(std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?)
+                r.came(.Joined)
+                r.settles(mut n)
+                let played: Vec<str> = []
+                for line in script.split("\n") {
+                    // `frames` goes back and forth twenty times.
+                    if case == "frames" && played.contains(line) { continue }
+                    played.push(line.clone())
+                    let what = line.split(" ")[0].clone()
+                    let words = line.strip_prefix("$what ") ?? ""
+                    let is_there = match what {
+                        "menu" => has_item(shell.App.menus(r.a).lines(), words), "press" => r.has(words), "expect" => r.comes(words), "gone" => !r.says(words), "pixel" => words.ends_with(r.canvas())
+                        "down" | "quit" => break
+                        "click" | "type" => { if !is_sized { break }; true }
+                        _ => true
+                    }
+                    if !is_there { missing.push("$case: $line") }
+                    if what == "menu" && chosen(words) is .Some(it) { r.hear(.Do { it }) }
+                    if is_there && what == "press" { r.press(words) }
+                    // The test's window has that size, too.
+                    if what == "click" {
+                        let at: Vec<f32> = [(std.num.parse_u64(one) ?? 0).to_f32() for one in words.split(" ")]
+                        r.click_at(at[0], at[1])
+                    }
+                    if what == "type" { r.writes(words) }
+                    if what == "wheel" && is_sized {
+                        let at: Vec<f32> = [(std.num.parse_i64(one) ?? 0).to_f32() for one in words.split(" ")]
+                        // Down is less than 0 for a mouse.
+                        for _ in 0..(if at.len() > 3 { at[3].to_u64() } else { 1 }) { r.w.input_with(mut r.a, .Wheel { x: at[0], y: at[1], dy: 0.0 - at[2] }, shown, heard) }
+                        r.hear(.Front { is: true })
+                    }
+                    if line == "key 53" { r.presses_key(.Escape) }
+                    if what == "menu" || what == "press" || what == "key" || what == "click" || what == "wheel" { r.settles(mut n) }
+                }
+                data.EngineHost.end()?
+            }
+        }
+    }
+    std.text.join(missing, "\n")
+}
+
+test "each item, button and word that the window cases of the review board, the chats and the seats ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["queue", "drawn", "seat", "claw", "write", "text"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of deleting and light ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["delete-card", "light"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of the settings and of no board ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["no-board", "board-settings", "settings"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of the board, its cards and its missions ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["card", "making", "yard", "canvases", "inbox", "board", "board-acts", "missions"])? }
+    assert gone == ""
+}
+
+test "each item, button and word that the window cases of the menus and the frames ask for is there with the made-up engine" {
+    let gone = provide { std.sys.Host, engine.Codes } { missed(["menus", "frames", "press"])? }
+    assert gone == ""
+}

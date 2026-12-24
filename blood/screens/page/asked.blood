@@ -1,0 +1,89 @@
+/// What a page asks Grafana. It names a query, and only those its canvas was published with are run.
+namespace screens.page
+
+/// How long an answer is good. A page asks again whenever it loads and when the user goes from tab to tab.
+priv const GOOD_FOR: base.Span = base.Span { ms: 20_000 }
+/// So many questions of a page wait at once.
+priv const MOST_WAITING: u64 = 60
+
+@derive(Eq) struct Query { query: data.CanvasQuery, minutes: u32 }
+struct Answer { of: Query, at: base.Moment, found: data.Series }
+/// `id` is the page's own for it. An answer for a load that is over goes nowhere.
+struct Waiting { of: Query, load: u64, id: u64 }
+
+@derive(std.Json) struct Asks { @std.Json(rename: "type") kind: str, id: u64, name: str, range: str }
+@derive(std.Json) struct Reply {
+    id: u64
+    @std.Json(omit_empty: true) error: Option<str> = .None
+    @std.Json(omit_empty: true) found: Option<Found> = .None
+}
+@derive(std.Json) struct Found {
+    columns: Vec<str>, kind: str, rows: Vec<Vec<std.json.Value>>
+    @std.Json(omit_empty: true) series: Option<Vec<str>>
+}
+
+fn Found.of(it: data.Series) -> Found {
+    Found {
+        columns: it.columns.clone(), kind: if it.timed { "timeseries" } else { "table" }, rows: [[data.cell_of(cell, it.timed) for cell in row] for row in it.rows]
+        series: if it.timed { .Some(it.columns.slice(1, it.columns.len())) } else { .None }
+    }
+}
+
+/// Anything but a question is left alone.
+fn Holder.asked(mut h: Holder, text: str) {
+    let read: Option<Asks> = try std.json.decode<Asks>(text)
+    let .Some(Asks { kind, id, name, range }) = read else { return }
+    let .Some(p) = h.page else { return }
+    let .Some(.Page(it)) = h.got else { return }
+    if kind != "query" { return }
+    let load = p.load
+    let .Some(query) = it.queries.lookup(name) else {
+        let names: Vec<str> = [n.clone() for (n, _) in it.queries.entries()]
+        let some = if names.is_empty() { "" } else { " Declared: ${std.text.join(names, ", ")}." }
+        return h.reply(Reply { id, error: .Some("No query \"$name\" was declared when this canvas was published.$some") })
+    }
+    let of = Query { query: query.value.clone(), minutes: data.minutes_of(range) }
+    let now = h.now
+    if h.answers.view_of().find_index({ a => a.of == of && a.is_good(now) }) is .Some(i) { return h.reply(Reply { id, found: .Some(Found.of(h.answers[i].found)) }) }
+    if [w.id for w in h.waiting if w.load == load].len() >= MOST_WAITING { return h.reply(Reply { id, error: .Some("This page asks too much at once.") }) }
+    if !h.waiting.view_of().any({ w => w.of == of }) { h.outs.push(.Ask { query: of.query.clone(), minutes: of.minutes }) }
+    h.waiting.push(Waiting { of, load, id })
+}
+
+/// A clock that was set back makes it old.
+fn Answer.is_good(a: Answer, now: base.Moment) -> bool {
+    let age = now.since(a.at).ms
+    age >= 0 && age < GOOD_FOR.ms
+}
+
+/// What came of an `Out.Ask`. `quoted` of a refusal is Grafana's own word, and the page shows it.
+pub fn Holder.answered(mut h: Holder, query: data.CanvasQuery, minutes: u32, came: Result<data.Series, data.Refused>) {
+    let of = Query { query: query.clone(), minutes }
+    let now = h.now
+    h.answers.retain { a => a.of != of && a.is_good(now) }
+    h.is_unset = came is .Err(why) && why.kind == .GrafanaUnset
+    let waiting = std.mem.replace(mut h.waiting, [])
+    for w in waiting {
+        if w.of != of { h.waiting.push(w.clone()); continue }
+        if !(h.page is .Some(p) && p.load == w.load) { continue }
+        h.reply(match came {
+            .Ok(found) => Reply { id: w.id, found: .Some(Found.of(found)) }
+            .Err(why) => Reply { id: w.id, error: .Some(if why.quoted == "" { why.why.clone() } else { "${why.why} ${why.quoted}" }) }
+        })
+    }
+    if came is .Ok(found) { h.answers.push(Answer { of, at: now, found: found.clone() }) }
+}
+
+priv fn Holder.reply(mut h: Holder, move it: Reply) { h.outs.push(.Tell { slot: h.slot, name: "__clawbanReply", json: std.json.encode(it) }) }
+
+/// Whether the page waits for an answer.
+fn Holder.is_asking(h: Holder) -> bool { h.page is .Some(p) && h.waiting.view_of().any({ w => w.load == p.load }) }
+
+/// Whether it was published with queries.
+fn Holder.has_queries(h: Holder) -> bool { h.got is .Some(.Page(it)) && it.queries.len() > 0 }
+
+/// Has the page ask everything again.
+fn Holder.refresh(mut h: Holder) {
+    h.answers.clear()
+    if h.page is .Some(p) && p.is is .Ready { h.outs.push(.Tell { slot: h.slot, name: "__clawbanRefresh", json: "null" }) }
+}

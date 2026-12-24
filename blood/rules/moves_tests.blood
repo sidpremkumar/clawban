@@ -1,0 +1,165 @@
+/// Cards on their way: within a column, to another one, and to another board.
+namespace rules
+
+test "a drop goes where it was dropped, and anyone else's move to the top" {
+    // Who moves C out of To Do, and before which card; then the order in In Review.
+    let cases: Vec<(data.Caller, Option<base.Id<base.of.Card>>, str)> = [
+        (.User, .None, "A,B,C"), (.User, .Some(c(1)), "C,A,B"), (.User, .Some(c(2)), "A,C,B"), (.User, .Some(c(99)), "A,B,C")
+        (.Agent, .None, "C,A,B"), (.Agent, .Some(c(2)), "A,C,B")
+    ]
+    for (by, before, order) in cases {
+        let w: data.Workspace = world()
+        let _ = with_card(mut w, 1, GARDEN, 2, "A")
+        let _ = with_card(mut w, 2, GARDEN, 2, "B")
+        let _ = with_card(mut w, 3, GARDEN, 0, "C")
+        assert run(mut w, .Card(.Move { card: c(3), column: col(GARDEN, 2), before }), by) == ""
+        assert titles(w, GARDEN, 2) == order && titles(w, GARDEN, 0) == ""
+        // Again, now within the column. Without a place it goes to the end, whoever asks.
+        assert run(mut w, .Card(.Move { card: c(1), column: col(GARDEN, 2), before: .None }), by) == ""
+        assert titles(w, GARDEN, 2).ends_with(",A")
+    }
+}
+
+test "a move says who made it, and none is noted when the card stays" {
+    let movers: Vec<(data.Caller, str)> = [
+        (.User, "you"), (.Agent, "an agent"), (.Captain { board: n<base.of.Board>(GARDEN) }, "the captain"), (.Clawban, "Clawban")
+    ]
+    for (by, name) in movers {
+        let w: data.Workspace = world()
+        let i: u64 = with_card(mut w, 1, GARDEN, 0, "Water")
+        assert run(mut w, .Card(.Move { card: c(1), column: col(GARDEN, 0), before: .None }), by) == ""
+        assert w.cards[i].value.last_move.is_none() && w.cards[i].value.updated_at == NOW
+        assert run(mut w, .Card(.Move { card: c(1), column: col(GARDEN, 3), before: .None }), by) == ""
+        let .Some(last) = w.cards[i].value.last_move.clone() else { assert false; return }
+        assert last.value == data.CardMove { at: now().seen.at, by: name.clone(), from: "To Do", to: "Done" } && w.cards[i].value.updated_at == now().seen.at
+    }
+}
+
+test "taking a card with an agent out of Done by hand stops it from moving by itself" {
+    // From, to, who, whether it has an agent, and whether it still moves.
+    let cases: Vec<(u64, u64, data.Caller, bool, bool)> = [
+        (3, 1, .User, true, false), (3, 1, .Clawban, true, true), (3, 1, .User, false, true), (2, 1, .User, true, true), (1, 3, .User, true, true)
+    ]
+    for (from, to, by, has_agent, moves) in cases {
+        let w: data.Workspace = world()
+        let i: u64 = with_card(mut w, 1, GARDEN, from, "Water")
+        if has_agent { w.cards[i].value.agent = .Some(json.keep(an_agent("t-1", .Completed))) }
+        assert run(mut w, .Card(.Move { card: c(1), column: col(GARDEN, to), before: .None }), by) == ""
+        assert (w.cards[i].value.auto_move ?? true) == moves && (w.cards[i].value.auto_move_off_by_move ?? false) != moves
+        assert does(mut w, .SetAutoMove { card: c(1), on: true }) == ""
+        assert w.cards[i].value.auto_move.is_none() && w.cards[i].value.auto_move_off_by_move.is_none()
+    }
+}
+
+test "auto-move turned back on follows Linear, and a move by hand unpins the card" {
+    let w: data.Workspace = world()
+    let i: u64 = with_synced(mut w, 1, ENG, 1, "Login")
+    let pinned: json.Kept<data.IssueLink> = a_link(1)
+    pinned.value.pinned_state_id = .Some(base.TextId<base.of.LinearState> { text: "s-3" })
+    assert does(mut w, .SetAutoMove { card: c(1), on: false }) == "" && w.cards[i].value.auto_move == .Some(false)
+    w.cards[i].value.linear = .Some(pinned.clone())
+    assert does(mut w, .SetAutoMove { card: c(1), on: true }) == ""
+    assert titles(w, ENG, 3) == "Login" && w.cards[i].value.linear == .Some(a_link(1))
+    w.cards[i].value.linear = .Some(pinned)
+    w.cards[i].value.dirty = false
+    assert does(mut w, .Move { card: c(1), column: col(ENG, 0), before: .None }) == ""
+    assert w.cards[i].value.linear == .Some(a_link(1)) && w.cards[i].value.dirty
+}
+
+test "a card goes to the same kind of column on another board, else To Do, else the first" {
+    let w: data.Workspace = world()
+    let _ = with_card(mut w, 1, HOUSE, 2, "There")
+    let shown: Vec<json.Kept<data.Column>> = w.boards[3].value.columns.clone()
+    shown.retain({ column => column.value.role != .Review })
+    w.boards[3].value.columns = shown
+    let odd: data.Board = a_board(9, "Odd", "")
+    odd.columns.retain({ column => column.value.role is .Done | .InProgress })
+    odd.columns[0].value.hidden = true
+    w.boards.push(json.keep(odd))
+    let ends: Vec<(u64, u64)> = [(HOUSE, 2), (OPS, 0), (9, 3)]
+    for (to, at) in ends {
+        let number: u64 = 10 + to
+        let _ = with_card(mut w, number, GARDEN, 2, "moved $to")
+        w.cards[w.cards.len() - 1].value.mission_id = .Some(n<base.of.Mission>(7))
+        w.cards[w.cards.len() - 1].value.parent_card_id = .Some(c(1))
+        assert does(mut w, .MoveToBoard { card: c(number), board: n<base.of.Board>(to) }) == ""
+        let card: view data.Card = w.cards[w.cards.len() - 1].value
+        assert card.board_id == n<base.of.Board>(to) && card.column_id == col(to, at)
+        assert card.mission_id.is_none() && card.parent_card_id.is_none()
+    }
+    assert titles(w, HOUSE, 2) == "moved 2,There"
+}
+
+test "a card's issue goes with it to a Linear board, and stays a reference elsewhere" {
+    let w: data.Workspace = world()
+    let i: u64 = with_synced(mut w, 1, ENG, 1, "Login")
+    let link: json.Kept<data.IssueLink> = a_link(1)
+    link.value.milestone_id = .Some(base.TextId<base.of.LinearMilestone> { text: "m-1" })
+    w.cards[i].value.linear = .Some(link)
+    // To another team without a project, on to a board of the same team, and to a board of the user's own.
+    for (to, clears) in [(AWAY, true), (OPS, true), (ENG, false)] {
+        assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(to) }) == ""
+        let card: view data.Card = w.cards[i].value
+        assert card.linear == .Some(a_link(1)) && card.dirty && card.column_id == col(to, 1)
+        let .Some(rehome) = card.rehome.clone() else { assert false; return }
+        // Should Linear refuse, it goes back to where it began.
+        assert rehome.value == data.Rehome { clear_project: clears, from_board_id: n<base.of.Board>(ENG), from_column_id: col(ENG, 1) }
+    }
+    assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(GARDEN) }) == ""
+    assert w.cards[i].value.linear.is_none() && w.cards[i].value.imported_from == .Some(a_link(1))
+    assert !w.cards[i].value.dirty && w.cards[i].value.rehome.is_none() && w.cards[i].value.local_only.is_none()
+    assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(OPS) }) == ""
+    assert w.cards[i].value.linear == .Some(a_link(1)) && w.cards[i].value.imported_from.is_none() && w.cards[i].value.rehome.is_some()
+    // One without an issue gets a ticket there, also when it was local.
+    let ideas: Vec<(u64, u64)> = [(2, GARDEN), (3, ENG)]
+    for (number, from) in ideas {
+        let at: u64 = with_card(mut w, number, from, 0, "Idea")
+        assert does(mut w, .MoveToBoard { card: c(number), board: n<base.of.Board>(OPS) }) == ""
+        let card: view data.Card = w.cards[at].value
+        assert card.dirty && card.local_only.is_none() && card.linear.is_none() && card.rehome.is_none()
+    }
+}
+
+test "the user allows a repository's commands on each board: a card that changes boards leaves the yes behind" {
+    let repo: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden", approve_clove_steps: .Some(true), auto_remove_clean_worktree: .Some(true) }
+    // The old board's place, and one that the card had already.
+    for is_own in [false, true] {
+        let w: data.Workspace = world()
+        let i: u64 = with_card(mut w, 1, GARDEN, 1, "Water")
+        let agent: data.Agent = an_agent("t-1", .Completed)
+        agent.runtime = .Some(.Rex)
+        w.cards[i].value.agent = .Some(json.keep(agent))
+        if is_own { w.cards[i].value.rex = .Some(json.keep(repo.clone())) } else { w.boards[0].value.rex = .Some(json.keep(repo.clone())) }
+        assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(HOUSE) }) == ""
+        assert w.cards[i].value.rex == .Some(json.keep(data.RexWorkspace { approve_clove_steps: .None, ..repo.clone() }))
+        assert w.boards[0].value.rex == (if is_own { .None } else { .Some(json.keep(repo.clone())) })
+        // Nor does it bring one back.
+        assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(GARDEN) }) == ""
+        assert w.cards[i].value.rex is .Some(place) && place.value.approve_clove_steps.is_none()
+    }
+}
+
+test "the agent and its project stay with a card that changes boards" {
+    let place: data.T3Workspace = data.T3Workspace { project_id: base.TextId<base.of.Project> { text: "p-1" }, project_title: "Garden", workspace_root: "/work/garden" }
+    let repo: data.RexWorkspace = data.RexWorkspace { repo_path: "/work/garden", repo_title: "Garden" }
+    // Where it runs, whether the new board has the same project, and whether the card then needs one of its own.
+    let cases: Vec<(data.Runtime, bool, bool)> = [(.T3, false, true), (.T3, true, false), (.Rex, false, true), (.Rex, true, false)]
+    for (runtime, is_same, keeps) in cases {
+        let w: data.Workspace = world()
+        let boards: u64 = if is_same { 2 } else { 1 }
+        for b in 0..boards {
+            w.boards[b].value.t3 = .Some(json.keep(place.clone()))
+            w.boards[b].value.rex = .Some(json.keep(repo.clone()))
+        }
+        let i: u64 = with_card(mut w, 1, GARDEN, 1, "Water")
+        let agent: data.Agent = an_agent("t-1", .Running)
+        agent.runtime = .Some(runtime)
+        w.cards[i].value.agent = .Some(json.keep(agent))
+        w.cards[i].value.hands_off = .Some(true)
+        w.cards[i].value.pr_label_override = .Some(["x"])
+        assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(HOUSE) }) == ""
+        let card: view data.Card = w.cards[i].value
+        assert card.agent.is_some() && card.hands_off == .Some(true) && card.pr_label_override == .Some(["x"])
+        assert card.t3.is_some() == (keeps && runtime == .T3) && card.rex.is_some() == (keeps && runtime == .Rex)
+    }
+}

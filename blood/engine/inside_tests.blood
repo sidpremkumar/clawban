@@ -1,0 +1,269 @@
+namespace engine
+
+/// Waits for the engine's lines and says these two, as the app does when it quits.
+fn quit(path: str) needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let app: std.os.Fd = std.sys.Unix.connect(path)?
+    defer std.sys.Net.close_quiet(move app)
+    for call in [data.Call.Hello { build: "7" }, .Quit] {
+        let input: std.bytes.Bytes = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_upto(app, mut input, 65_536)?
+        send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: call.clone() })}\n")?
+    }
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(app, mut input, 65_536)?
+}
+
+/// What runs beside the engine in a test, on another thread, until it quits it.
+@derive(Copy) enum Visitor { Watcher, Crowd, App }
+
+/// The engine serves in `dir` with `who` beside it, after one that ended while a card's agent was starting. What went wrong there, which is "" when nothing did, and the engine's cards afterwards.
+fn served(dir: str, who: Visitor) -> (str, Vec<str>) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError, std.json.Bad, data.Refused } {
+    provide { Titles, From(.Some(.App)), Quiet, NoBearers } {
+        let listener: std.os.Fd = std.sys.Unix.listen(std.path.join(dir, SOCKET), 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir, listener)?
+        set_underway(mut b.server.owner.boards, [Underway { what: .Card(FIRST), since: AT }])
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        provide { Inside(desk.door, desk.bell), InApp(desk.door, desk.bell) } {
+            scope {
+                let path: str = b.path.clone()
+                let beside = fork { match who { .Watcher => watched(path), .Crowd => crowd(path), .App => granted_all(path) } }
+                let is_good: bool = (try b.server.serve(mut b.hub, listener, desk)).is_ok()
+                desk.close()
+                let wrong: str = std.tasks.Task.join_ok(move beside)
+                if !is_good || !underway(b.server.owner.boards).is_empty() || wished_for(.Badge(1)) != "Clawban's engine is gone." { wrong = "$wrong and it didn't end well" }
+                (wrong, titles(b.server.owner))
+            }
+        }
+    }
+}
+
+/// What a watcher does: "", or the step that went wrong.
+fn watched(path: str) -> str needs { data.Engine, std.sys.Unix, std.sys.Net } {
+    try {
+        let start: data.News = data.Engine.news("", 0, 0)?
+        let seen: data.Ask = data.Ask { change: "", by: .Clawban, command: titled(FIRST, "Prune") }
+        if data.Engine.act(seen)?.notes != ["Prune"] { return "1" }
+        // Only what Clawban noticed comes this way, and the rules' refusals come back.
+        for (ask, why) in [(asking("a", "Mow"), "Only what Clawban noticed"), (data.Ask { change: "", by: .Clawban, command: titled(FIRST, "") }, "A card needs")] {
+            let said: str = try { data.Engine.act(ask)?.notes[0].clone() } catch { data.Refused { why: no, .. } => no, data.Gone { .. } => "gone" }
+            if !said.starts_with(why) { return "2" }
+        }
+        if data.Engine.news(start.engine, start.last, 60_000)?.events != [.Changed(.Card(FIRST)), .Changed(.Board(HOME))] { return "3" }
+        // Nothing new comes, so it hears so when the time is up.
+        if !data.Engine.news(start.engine, start.last + 2, 50)?.events.is_empty() { return "4" }
+        if !(data.Engine.read(.Boards)? is .Boards(_)) { return "5" }
+        quit(path)?
+        // The engine ends while this waits, or before it asks.
+        if (try data.Engine.news(start.engine, start.last + 2, 3_600_000)) is .Err(_) { "" } else { "6" }
+    } catch { data.Refused { .. } => "7", data.Gone { .. } => "8", std.sys.IoError { .. } => "9" }
+}
+
+test "what runs beside the engine asks it from its own thread, and hears when the engine is gone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (wrong, cards): (str, Vec<str>) = served(dir.path(), .Watcher)?
+        std.test.assert_eq("the step that went wrong", wrong, "")
+        assert cards[0] == "Prune" && std.sys.Fs.read_text(dir.join(FILE)?)?.contains("\"Prune\"")
+    }
+}
+
+/// Moves the card `MOVES` times.
+fn moved(who: str) -> bool needs { data.Engine } {
+    for n in 0..MOVES {
+        let done: Option<data.Answer> = try data.Engine.act(data.Ask { change: "", by: .Clawban, command: titled(FIRST, "to $who$n") })
+        if done.is_none() { return false }
+    }
+    true
+}
+
+/// Four at once, and then the app quits.
+fn crowd(path: str) -> str needs { data.Engine, std.tasks.Tasks, std.sys.Unix, std.sys.Net } {
+    let all_good: bool = scope {
+        let (a, b, c, d) = (fork { moved("a") }, fork { moved("b") }, fork { moved("c") }, fork { moved("d") })
+        let (a, b, c, d) = (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b), std.tasks.Task.join_ok(move c), std.tasks.Task.join_ok(move d))
+        a && b && c && d
+    }
+    if (try quit(path)).is_ok() && all_good { "" } else { "not all of it was done" }
+}
+const MOVES: u64 = 25
+
+test "whoever asks at once, one thread writes the log: every move has its line, whole and once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        assert served(dir.path(), .Crowd)?.0.is_empty()
+        let lines: Vec<str> = [line.clone() for line in std.sys.Fs.read_text(dir.join("logs/moves.log")?)?.split("\n")]
+        assert lines.len() == 4 * MOVES + 1 && lines[4 * MOVES].is_empty()
+        for who in ["a", "b", "c", "d"] {
+            for n in 0..MOVES { assert lines.filter({ line => line.ends_with(" Garden: “to $who$n” To Do → $who$n by you") }).len() == 1 }
+        }
+    }
+}
+
+test "the socket is the user's alone, takes the place of an old one, and a path that is too long is said" {
+    provide { std.sys.Host, Limits } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let place: store.Place = store.Place.new(dir.path())?
+        std.sys.write_text(dir.join(SOCKET)?, "left behind")?
+        let listener: std.os.Fd = listen(place, files.Folder.open(dir.path())?)?
+        defer std.sys.Net.close_quiet(move listener)
+        assert std.sys.Fs.lstat(dir.join(SOCKET)?)?.mode.to_u32() % 512 == 384
+        let long: str = "/tmp/${std.text.repeat("x", 100)}"
+        match move (try listen(store.Place.new(long)?, files.Folder.open(dir.path())?)) {
+            .Ok(other) => { std.sys.Net.close_quiet(move other); assert false }
+            .Err(no) => { assert no.why.contains("too long") }
+        }
+    }
+}
+
+/// The engine's next line to the app. `.None` when it hung up.
+fn heard_by(app: std.os.Fd) -> Option<data.Reply> needs { std.sys.Net } {
+    let input: std.bytes.Bytes = std.bytes.Bytes.new()
+    while input.is_empty() || input.view_of()[input.len() - 1] != '\n' { if (std.sys.Net.recv_upto(app, mut input, 65_536) ?? 0) == 0 { return .None } }
+    try { .Some(std.json.decode<Says>(std.text.from_utf8_lossy(input))?.reply) } catch { std.json.Bad { .. } => .None }
+}
+fn call(app: std.os.Fd, move what: data.Call) -> Option<data.Reply> needs { std.sys.Net } {
+    if (try send(app, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: what })}\n")).is_err() { return .None }
+    heard_by(app)
+}
+fn wished_for(wish: data.Wish) -> str needs { outside.Desktop } {
+    match (try outside.Desktop.grant(wish)) { .Ok(granted) => "$granted", .Err(why) => if why.fault == .TimedOut { "nobody knows" } else { why.why.clone() } }
+}
+
+/// The app does what it is asked by another thread, a wish at a time, and is gone at the last. "" when each got its answer.
+fn granted_all(path: str) -> str needs { outside.Desktop, std.tasks.Tasks, std.sys.Unix, std.sys.Net } {
+    try {
+        if wished_for(.Badge(9)) != "false" { return "there was no app" }
+        let app: std.os.Fd = std.sys.Unix.connect(path)?
+        let wrong: str = if heard_by(app).is_some() && call(app, .Hello { build: "7" }).is_some() { "" } else { "no hello" }
+        for (n, granted, why, wanted) in [(1u64, true, "", "true"), (2, false, "", "false"), (3, false, "You don't let Clawban notify you.", "You don't let Clawban notify you.")] {
+            let got: str = scope {
+                let asker = fork { wished_for(.Badge(n.to_u32())) }
+                let news: Option<data.Reply> = call(app, .News { engine: "one", after: n - 1, wait_ms: 20_000 })
+                if !(news is .Some(.News(came)) && came.events == [.Wished { number: n, wish: .Badge(n.to_u32()) }]) { wrong = "$wrong no wish $n" }
+                // What nobody asked for is no answer to anything.
+                let _ = call(app, .Granted { number: n + 70, granted: !granted, why: "" })
+                let _ = call(app, .Granted { number: n, granted, why: why.clone() })
+                // Only the first word on a wish counts.
+                let _ = call(app, .Granted { number: n, granted: !granted, why: "" })
+                std.tasks.Task.join_ok(move asker)
+            }
+            if got != wanted { wrong = "$wrong $n: $got" }
+        }
+        let last: str = scope {
+            let asker = fork { wished_for(.Badge(4)) }
+            let _ = call(app, .News { engine: "one", after: 3, wait_ms: 20_000 })
+            std.sys.Net.close_quiet(move app)
+            std.tasks.Task.join_ok(move asker)
+        }
+        quit(path)?
+        if last == "nobody knows" { wrong } else { "$wrong gone: $last" }
+    } catch { std.sys.IoError { kind, .. } => kind.message() }
+}
+
+test "the app does what it is wished for once and says how that went, and when it quits before that nobody knows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.test.assert_eq("went wrong", served(dir.path(), .App)?.0, "")
+    }
+}
+
+test "a wish the app says nothing to is given up after half a minute, and no other program hears of one" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let (app, server): (Guest, Guest) = (Guest { peer: Peer { program: .Some(.App), token: Token {} } }, Guest { peer: Peer { program: .Some(.Server), token: Token {} } })
+        b.server.guests.insert(1, app)
+        provide { InApp(desk.door, desk.bell) } {
+            scope {
+                let asker = fork { wished_for(.Badge(1)) }
+                let waits: Vec<Waiting> = []
+                while waits.is_empty() { b.server.hear(mut b.hub, desk, mut waits) }
+                assert b.server.news(app, "one", 0).events.len() == 1 && b.server.news(server, "one", 0).events.is_empty() && b.server.news(server, "one", 0).last == 1
+                let sent: u64 = std.sys.Clock.now()
+                provide { std.sys.Clock.Test } {
+                    std.sys.Clock.sleep(std.time.Duration { ns: (sent + (WISH_MS - 1_000) * MS).to_i64() })
+                    b.server.hear(mut b.hub, desk, mut waits)
+                    assert waits.len() == 1
+                    std.sys.Clock.sleep(std.time.Duration { ns: (1_000 * MS).to_i64() })
+                    b.server.hear(mut b.hub, desk, mut waits)
+                    assert waits.is_empty()
+                }
+                for w in move waits { gone(move w) }
+                assert std.tasks.Task.join_ok(move asker) == "nobody knows"
+                // The app's own minute for a picture is over first.
+                assert patience(.Draw { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "c" }, path: "", width: 1, scale: 1, theme: .Light, part: .None }) == 75_000 && patience(.Badge(1)) == WISH_MS
+            }
+        }
+    }
+}
+
+/// What comes back once the engine heard it.
+fn heard_all(mut b: Bench, desk: Desk, move all: Vec<Within>) -> bool needs { Serves } {
+    let (backs, waits): (Vec<std.sync.Channel<Told>>, Vec<Waiting>) = (Vec.new_linear<std.sync.Channel<Told>>(), [])
+    for what in move all {
+        let back: std.sync.Channel<Told> = std.sync.Channel.new<Told>(1)
+        if move desk.door.send(Question { what: move what, back: back.sink() }) is .Err(.Full { item } | .Closed { item }) { let Question { back: unheard, .. } = move item; unheard.release() }
+        backs.push_linear(move back)
+    }
+    b.server.hear(mut b.hub, desk, mut waits)
+    for w in move waits { gone(move w) }
+    let is_done: bool = true
+    for back in move backs {
+        match back.try_recv() { .Ok(.Granted(.Done)) | .Ok(.Reply(.Did(_))) => (), _ => { is_done = false } }
+        std.sync.Channel.release(move back)
+    }
+    is_done
+}
+/// What a loop has that takes the boards now.
+fn on_shelf(desk: Desk) -> Shared<data.Workspace> { Shared.with_mutex(desk.shelf) { mut s => if s.laid is .Some(there) { there.share() } else { Shared.new(data.Workspace {}) } } }
+fn first_two(boards: Shared<data.Workspace>) -> Vec<str> { Shared.with(boards) { all => [card.value.title.clone() for card in all.cards.slice(0, 2)] } }
+
+test "all loops look at one copy of the boards, as new as their question, whole, and the same for as long as they look" {
+    provide { std.sys.Host, Titles, From(.Some(.App)), Quiet, NoBearers } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
+        defer std.sys.Net.close_quiet(move listener)
+        let b: Bench = bench(dir.path(), listener)?
+        let desk: Desk = Desk.open(mut b.hub)?
+        defer desk.release()
+        let edits: Vec<data.Call> = [.Act(data.Ask { change: "", by: .Clawban, command: titled(card, "Mow") }) for card in [FIRST, SECOND]]
+        assert heard_all(mut b, desk, [.Look])
+        let old: Shared<data.Workspace> = on_shelf(desk)
+        defer Shared.release(move old)
+        let was: Vec<str> = first_two(old)
+        // Nothing changed, so it is the same one: the shelf's, and one for each that looks.
+        assert heard_all(mut b, desk, [.Look, .Look])
+        let again: Shared<data.Workspace> = on_shelf(desk)
+        assert Shared.strong_count(old) == 3
+        Shared.release(move again)
+        // A loop that wakes in the middle of a batch sees none of it, and the next that asks sees all.
+        assert heard_all(mut b, desk, [.Call(edits[0].clone()), .Look, .Call(edits[1].clone())])
+        let between: Shared<data.Workspace> = on_shelf(desk)
+        assert first_two(between) == was && titles(b.server.owner).slice(0, 2) == ["Mow", "Mow"]
+        Shared.release(move between)
+        assert heard_all(mut b, desk, [.Look])
+        let new: Shared<data.Workspace> = on_shelf(desk)
+        defer Shared.release(move new)
+        assert first_two(new) == ["Mow", "Mow"]
+        // Whoever still looks at the older one alone has it as it was, and no change of the engine's own boards gets into either.
+        b.server.owner.boards.value.cards[0].value.title = "Changed"
+        assert first_two(old) == was && first_two(new) == ["Mow", "Mow"] && Shared.strong_count(old) == 1
+        // Nothing told of that change, and still nobody gets the older one.
+        assert heard_all(mut b, desk, [.Look])
+        let newest: Shared<data.Workspace> = on_shelf(desk)
+        assert first_two(newest) == ["Changed", "Mow"]
+        Shared.release(move newest)
+    }
+}

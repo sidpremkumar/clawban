@@ -1,0 +1,33 @@
+/// Which pictures a chat may have read. A message can name any path, so whatever isn't surely a picture's stays a frame with a
+/// name. The shell looks at the file itself: that it is one, how large it is, and that it decodes.
+namespace chat
+
+fn readable(path: str) -> bool { kit.text.media_kind(path) is .Some(.Image) }
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// How long a video is: "0:07", "12:30" or "1:02:03". Nothing when that isn't known.
+fn length_words(ms: u64) -> str {
+    if ms == 0 { return "" }
+    let all = (ms + 500) / 1_000
+    let (h, m, s) = (all / 3_600, all / 60 % 60, all % 60)
+    if h > 0 { "$h:${two(m)}:${two(s)}" } else { "$m:${two(s)}" }
+}
+
+/// What pressing a link of a message does. Only the web and Clawban's own places leave as a link, and a path only for a file
+/// that a message may name. For everything else, such as `javascript:`, `file:` or a program, nothing happens. A path is as
+/// `Laid.links` and `Media.at` have it, decoded once by the parser, so it isn't read as an address again.
+fn leaving(url: str) -> Option<Out> {
+    if base.is_web(url) || kit.text.AppLink.parse(url) is .Some(_) || url.starts_with(kit.text.PLACE) { return .Some(.Open { url: url.clone() }) }
+    if kit.text.media_kind(url) is .Some(_) { .Some(.File { path: url.clone() }) } else { .None }
+}
+
+priv fn is_plain(name: str) -> bool { !name.is_empty() && name.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }) == name.len() }
+
+/// Where T3 keeps a picture that was sent along. Its id comes out of a message, so one that isn't plain letters and numbers
+/// names nothing: it could lead out of the folder.
+pub fn stored(folder: str, id: str, kind: str) -> Option<str> {
+    if !is_plain(id) || !is_plain(kind) { return .None }
+    let path = "$folder/$id.$kind"
+    if readable(path) { .Some(path) } else { .None }
+}

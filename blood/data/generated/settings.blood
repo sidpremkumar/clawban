@@ -1,0 +1,121 @@
+/// Made from `tables/settings.blood` by `tables.make`. Don't edit.
+namespace data
+
+@derive(std.Json, Eq, Copy) @std.Json(rename_all: "camelCase")
+pub struct SettingsApp {
+    pub beta_updates: bool = false
+    pub dock_badge: bool = true
+    pub perf_timings: bool = false
+    @std.Json(omit_empty: true) pub quick_add_board: Option<base.Id<base.of.Board>> = .None
+    pub tour_seen: bool = false
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsAppearance {
+    pub loud_working_cards: bool = false
+    pub mode: base.LookMode = .System
+    pub role_colors: Map<str, str> = Map.new()
+    pub status_colors: bool = false
+    pub sync_linear_status_colors: bool = true
+    pub theme: str = "sync"
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsCaptain {
+    pub instructions: str = ""
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsDueToday {
+    pub auto: bool = false
+    pub include_overdue: bool = false
+    pub instructions: str = ""
+    pub start_captain: bool = true
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsGrafana {
+    pub url: str = ""
+}
+
+@derive(std.Json, Eq, Copy) @std.Json(rename_all: "camelCase")
+pub struct SettingsHex {
+    pub enabled: bool = false
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsLinear {
+    pub team_keys: Vec<str> = []
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsLinks {
+    @std.Json(omit_empty: true) pub linear: Option<LinearTarget> = .None
+    pub pull_request_template: str = ""
+    @std.Json(omit_empty: true) pub pull_requests: Option<PrTarget> = .None
+    pub sessions: SessionTarget = .Clawban
+}
+
+@derive(std.Json, Eq, Copy) @std.Json(rename_all: "camelCase")
+pub struct SettingsMissions {
+    pub max_parallel_stages: u32 = 0
+}
+
+@derive(std.Json, Eq, Copy) @std.Json(rename_all: "camelCase")
+pub struct SettingsReminders {
+    pub after_hours: u32 = 4
+    pub waiting_threads: bool = true
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsReview {
+    @std.Json(omit_empty: true) pub actions: Option<Vec<json.Kept<ReviewAction>>> = .None
+    pub bots: Vec<str> = ["cursor"]
+    pub merge_method: MergeMethod = .Squash
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsRexArguments {
+    pub agy: Vec<str> = []
+    pub claude: Vec<str> = []
+    pub codex: Vec<str> = []
+}
+
+@derive(std.Json, Eq, Copy) @std.Json(rename_all: "camelCase")
+pub struct SettingsRexDefaultCli {
+    pub captain: RexCli = .Claude
+    pub card: RexCli = .Claude
+    pub minion: RexCli = .Claude
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsRex {
+    pub arguments: json.Kept<SettingsRexArguments> = json.keep(SettingsRexArguments {})
+    pub default_cli: json.Kept<SettingsRexDefaultCli> = json.keep(SettingsRexDefaultCli {})
+    pub enabled: bool = false
+    pub local_repos: Vec<json.Kept<LocalRepo>> = []
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct SettingsT3 {
+    @std.Json(omit_empty: true) pub model: Option<str> = .None
+    pub models: json.Kept<ByRole<T3Model>> = no_models()
+    @std.Json(omit_empty: true) pub provider: Option<str> = .None
+}
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase")
+pub struct Settings {
+    pub app: json.Kept<SettingsApp> = json.keep(SettingsApp {})
+    pub appearance: json.Kept<SettingsAppearance> = json.keep(SettingsAppearance {})
+    pub captain: json.Kept<SettingsCaptain> = json.keep(SettingsCaptain {})
+    pub due_today: json.Kept<SettingsDueToday> = json.keep(SettingsDueToday {})
+    pub grafana: json.Kept<SettingsGrafana> = json.keep(SettingsGrafana {})
+    pub hex: json.Kept<SettingsHex> = json.keep(SettingsHex {})
+    pub linear: json.Kept<SettingsLinear> = json.keep(SettingsLinear {})
+    pub links: json.Kept<SettingsLinks> = json.keep(SettingsLinks {})
+    pub missions: json.Kept<SettingsMissions> = json.keep(SettingsMissions {})
+    pub reminders: json.Kept<SettingsReminders> = json.keep(SettingsReminders {})
+    pub review: json.Kept<SettingsReview> = json.keep(SettingsReview {})
+    pub rex: json.Kept<SettingsRex> = json.keep(SettingsRex {})
+    pub t3: json.Kept<SettingsT3> = json.keep(SettingsT3 {})
+}

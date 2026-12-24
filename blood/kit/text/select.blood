@@ -1,0 +1,305 @@
+/// Selecting text in what `lay.blood` laid out. Blood 0.0.19 has no selection outside its own inputs.
+///
+/// One message is one selection, as in the Rust app: a drag goes on past the end of a paragraph, not into the next message.
+/// Where a letter is on a line only the window's fonts can say, so a press is noted first (`press`, `drag`) and looked up
+/// once before the frame is drawn (`settle`), however many times the pointer moved.
+namespace kit.text
+
+@derive(Copy, Eq, Show)
+pub enum Grain { Letter, Word, Paragraph }
+
+/// Bytes `from..to` of a message's text.
+@derive(Copy, Eq, Show)
+pub struct Reach { pub from: u64, pub to: u64 }
+
+/// A box behind selected text, inside `pane` (0 is none) before that is scrolled.
+@derive(Copy, Eq)
+pub struct Band { pub at: ui.Rect, pub pane: u32 }
+
+@derive(Copy, Eq, Show)
+priv enum Ask {
+    Press { x: f32, y: f32, grain: Grain, extend: bool }
+    Drag { x: f32, y: f32 }
+    Menu { x: f32, y: f32 }
+    /// The pointer went up after a drag or a press.
+    Done
+    Copy
+}
+
+pub struct Selection {
+    /// The message it is in; 0 is none.
+    pub of: u64 = 0
+    pub dragging: bool = false
+    /// Whether there was a press to go on from with shift.
+    pressed: bool = false
+    grain: Grain = .Letter
+    /// What the first press took, which stays selected whichever way the pointer goes.
+    held: Reach = Reach { from: 0, to: 0 }
+    pub reach: Reach = Reach { from: 0, to: 0 }
+    /// The text in `reach`, to tell whether it is still the same after more of the message came in.
+    chosen: str = ""
+    /// What to draw behind the text, from the message's top left.
+    pub bands: Vec<Band> = []
+    /// What was done and not looked up yet, in order: ⌘C may come before the frame after a drag.
+    asks: Vec<Ask> = []
+    copies: Option<str> = .None
+    says: Option<str> = .None
+}
+
+pub fn Selection.is_empty(s: Selection) -> bool { s.of == 0 || s.reach.from >= s.reach.to }
+
+pub fn Selection.clear(mut s: Selection) { s = Selection {} }
+
+/// The pointer went down on message `of`, at a point counted from its top left.
+pub fn Selection.press(mut s: Selection, of: u64, x: f32, y: f32, clicks: u32, extend: bool) {
+    if s.of != of { s = Selection { of } }
+    let grain = if clicks <= 1 { Grain.Letter } else { if clicks == 2 { Grain.Word } else { Grain.Paragraph } }
+    s.dragging = true
+    s.asks.push(.Press { x, y, grain, extend })
+}
+
+pub fn Selection.drag(mut s: Selection, x: f32, y: f32) {
+    if !s.dragging { return }
+    if s.asks.len() > 0 && s.asks[s.asks.len() - 1] is .Drag { .. } { s.asks.truncate(s.asks.len() - 1) }
+    s.asks.push(.Drag { x, y })
+}
+
+/// A right click, before its menu opens: on what is selected it keeps that, elsewhere it takes the word there.
+pub fn Selection.menu(mut s: Selection, of: u64, x: f32, y: f32) {
+    if s.of != of { s = Selection { of } }
+    s.asks.push(.Menu { x, y })
+}
+
+pub fn Selection.release(mut s: Selection) {
+    if s.dragging { s.asks.push(.Done) }
+    s.dragging = false
+}
+
+/// ⌘C. What to put on the clipboard is in `take_copied` after the next `settle`.
+pub fn Selection.ask_copy(mut s: Selection) { s.asks.push(.Copy) }
+
+pub fn Selection.take_copied(mut s: Selection) -> Option<str> { std.mem.replace(mut s.copies, .None) }
+
+/// What a screen reader should say after the last `settle`.
+pub fn Selection.take_said(mut s: Selection) -> Option<str> { std.mem.replace(mut s.says, .None) }
+
+pub fn Selection.all(mut s: Selection, of: u64, l: Laid) {
+    s = Selection { of, pressed: true, reach: Reach { from: 0, to: l.text.len() }, chosen: l.text.clone() }
+    s.held = s.reach
+}
+
+/// What copying gives. The space at a line's end stays, a line's break inside a paragraph isn't in the text at all.
+pub fn Selection.copied(s: Selection, l: Laid) -> str {
+    let r = s.reach.within(l.text)
+    l.text[r.from..r.to].clone()
+}
+
+/// What a screen reader says once something was selected: the text itself, or how much it is when that would take long.
+pub fn Selection.said(s: Selection, l: Laid) -> str {
+    let text = s.copied(l)
+    if text.is_empty() { return "Nothing selected" }
+    let n = text.char_count()
+    if n <= 200 { "$text, selected" } else { "$n characters selected" }
+}
+
+/// Finds the letters under what was pressed, the bands to draw, and what to copy and to say. `stops` answers how far each of some byte offsets of a
+/// text is from its left end. True when something changed.
+pub fn Selection.settle(mut s: Selection, l: Laid, zoom: f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) -> bool {
+    if s.asks.len() == 0 { return false }
+    let was = s.reach
+    for ask in std.mem.replace(mut s.asks, []) {
+        match ask {
+            .Press { x, y, grain, extend } => {
+                let at = l.hit(x, y, zoom, stops)
+                if extend && s.pressed {
+                    s.reach = joined(s.held, l.grown(at, s.grain))
+                } else {
+                    s.pressed = true
+                    s.grain = grain
+                    s.held = l.grown(at, grain)
+                    s.reach = s.held
+                }
+            }
+            .Drag { x, y } => {
+                let at = l.hit(x, y, zoom, stops)
+                s.reach = joined(s.held, l.grown(at, s.grain))
+            }
+            .Menu { x, y } => {
+                let at = l.hit(x, y, zoom, stops)
+                if at.on >= s.reach.from && at.on < s.reach.to { continue }
+                s.pressed = true
+                s.grain = .Word
+                s.held = l.grown(at, .Word)
+                s.reach = s.held
+            }
+            .Done => if !s.is_empty() { s.says = .Some(s.said(l)) }
+            .Copy => if !s.is_empty() { s.copies = .Some(s.copied(l)) }
+        }
+    }
+    if s.reach == was { return false }
+    s.chosen = s.copied(l)
+    s.bands = l.bands(s.reach, zoom, stops)
+    true
+}
+
+/// The same in a text that may have become shorter: nothing past its end, and no part of a letter.
+priv fn Reach.within(r: Reach, text: view str) -> Reach {
+    let end = text.len()
+    Reach { from: text.floor_char_boundary(std.num.min(r.from, end)), to: text.floor_char_boundary(std.num.min(r.to, end)) }
+}
+
+/// After the text was laid out again: the same bytes, in new places. A message that still arrives can change before its end, as
+/// when a link closes. Then something else would be selected, so nothing is, and a drag goes on from where it began.
+pub fn Selection.place(mut s: Selection, l: Laid, zoom: f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+    s.held = s.held.within(l.text)
+    if s.copied(l) != s.chosen {
+        s.reach = Reach { from: s.held.from, to: s.held.from }
+        s.chosen = ""
+    }
+    s.bands = l.bands(s.reach, zoom, stops)
+}
+
+priv fn joined(a: Reach, b: Reach) -> Reach { Reach { from: std.num.min(a.from, b.from), to: std.num.max(a.to, b.to) } }
+
+/// The nearest place between two letters, and the letter the point is on.
+@derive(Copy, Eq, Show)
+pub struct Hit { pub near: u64, pub on: u64 }
+
+/// The line at `y`, or the nearest one. Lines beside each other (a table's cells) are told apart by `x`.
+priv fn Laid.line_at(l: Laid, x: f32, y: f32) -> Option<u64> {
+    if l.lines.len() == 0 { return .None }
+    let best: u64 = 0
+    let least: f32 = 1.0e30
+    for i in 0..l.lines.len() {
+        let n = l.lines[i]
+        let dy = if y < n.y { n.y - y } else { if y >= n.y + n.h { y - n.y - n.h + 0.01 } else { 0.0 } }
+        let left = n.x - l.shift(n.pane)
+        let dx = if x < left { left - x } else { 0.0 }
+        let far = dy * 10_000.0 + dx
+        if far < least || (far == least && left > l.lines[best].x - l.shift(l.lines[best].pane)) {
+            least = far
+            best = i
+        }
+    }
+    .Some(best)
+}
+
+/// Every place between two letters of a piece, from its start in the text to its end.
+priv fn breaks(text: view str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let at: u64 = 0
+    while at < text.len() {
+        at = std.text.next_grapheme(text, at)
+        out.push(at)
+    }
+    out
+}
+
+pub fn Laid.hit(l: Laid, x: f32, y: f32, zoom: f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) -> Hit {
+    let .Some(at) = l.line_at(x, y) else { return Hit { near: 0, on: 0 } }
+    let line = l.lines[at]
+    // Above the first line is the text's start, below the last its end, as everywhere on a Mac.
+    if at == 0 && y < line.y - line.h { return Hit { near: 0, on: 0 } }
+    if y >= l.h && at + 1 == l.lines.len() { return Hit { near: line.to.to_u64(), on: line.to.to_u64() } }
+    if line.first == line.last { return Hit { near: line.from.to_u64(), on: line.from.to_u64() } }
+    let dx = x - line.x + l.shift(line.pane)
+    let which = line.first.to_u64()
+    for i in line.first.to_u64()..line.last.to_u64() { if dx >= l.pieces[i].x { which = i } }
+    let p = l.pieces[which]
+    let from = p.from.to_u64()
+    let text = l.text[from..p.to.to_u64()]
+    let at_byte = breaks(text)
+    let at_x: Vec<f32> = if p.marks.emoji { [0.0, p.w] } else { stops(text.clone(), font(line.rank, p.marks, zoom), at_byte) }
+    if at_x.len() != at_byte.len() { return Hit { near: from, on: from } }
+    let inside = dx - p.x
+    let near: u64 = 0
+    let on: u64 = 0
+    let least: f32 = 1.0e30
+    for i in 0..at_byte.len() {
+        let far = (at_x[i] - inside).abs()
+        if far < least { least = far; near = i }
+        if i + 1 < at_byte.len() {
+            let (a, b) = (std.num.min(at_x[i], at_x[i + 1]), std.num.max(at_x[i], at_x[i + 1]))
+            if inside >= a && inside < b { on = i }
+        }
+    }
+    let past = inside >= p.w
+    Hit { near: from + at_byte[near], on: if past { from + at_byte[at_byte.len() - 1] } else { from + at_byte[on] } }
+}
+
+/// Letters and digits of any script and `_` make a word; a run of spaces is one too; any other sign is alone.
+priv fn kind_of(c: u32) -> u8 {
+    if std.text.is_whitespace(std.text.Char(c)) { return 0 }
+    if c < 0x80 { return if std.text.is_ascii_alnum(c.to_u8()) || c == 95 { 1 } else { 2 } }
+    if (c >= 0x2010 && c <= 0x206f) || (c >= 0x3000 && c <= 0x303f) || c == 0xab || c == 0xbb || is_emoji(c) { 2 } else { 1 }
+}
+
+priv fn joins(c: u32) -> bool { c == 39 || c == 0x2019 }
+
+/// The word at byte `at`. An apostrophe between two letters belongs to it.
+pub fn word_at(text: view str, at: u64) -> Reach {
+    if text.len() == 0 { return Reach { from: 0, to: 0 } }
+    let start = if at >= text.len() { std.text.prev_grapheme(text, text.len()) } else { text.floor_char_boundary(at) }
+    let kind = kind_of(std.text.decode_char(text, start).c)
+    let from = start
+    let to = std.text.next_grapheme(text, start)
+    if text.byte(start) == 10 || kind == 2 { return Reach { from, to } }
+    while from > 0 {
+        let before = std.text.prev_grapheme(text, from)
+        let c = std.text.decode_char(text, before).c
+        let bridge = kind == 1 && joins(c) && before > 0 && kind_of(std.text.decode_char(text, std.text.prev_grapheme(text, before)).c) == 1
+        if c == 10 || (kind_of(c) != kind && !bridge) { break }
+        from = before
+    }
+    while to < text.len() {
+        let c = std.text.decode_char(text, to)
+        let after = to + c.len
+        let bridge = kind == 1 && joins(c.c) && after < text.len() && kind_of(std.text.decode_char(text, after).c) == 1
+        if c.c == 10 || (kind_of(c.c) != kind && !bridge) { break }
+        to = std.text.next_grapheme(text, to)
+    }
+    Reach { from, to }
+}
+
+pub fn paragraph_at(text: view str, at: u64) -> Reach {
+    let from = std.num.min(at, text.len())
+    let to = from
+    while from > 0 && text.byte(from - 1) != 10 { from -= 1 }
+    while to < text.len() && text.byte(to) != 10 { to += 1 }
+    Reach { from, to }
+}
+
+priv fn Laid.grown(l: Laid, at: Hit, grain: Grain) -> Reach {
+    match grain {
+        .Letter => Reach { from: at.near, to: at.near }
+        .Word => word_at(l.text, at.on)
+        .Paragraph => paragraph_at(l.text, at.on)
+    }
+}
+
+/// The bands behind bytes `r`: one for each line, or more where a line runs both ways.
+pub fn Laid.bands(l: Laid, r: Reach, zoom: f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) -> Vec<Band> {
+    let out: Vec<Band> = []
+    if r.from >= r.to { return out }
+    for line in l.lines {
+        if line.to.to_u64() < r.from || line.from.to_u64() >= r.to { continue }
+        let had = out.len()
+        for p in l.pieces[line.first.to_u64()..line.last.to_u64()] {
+            let (from, to) = (p.from.to_u64(), p.to.to_u64())
+            if to <= r.from || from >= r.to { continue }
+            let (x0, x1): (f32, f32) = if from >= r.from && to <= r.to { (0.0, p.w) } else {
+                let text = l.text[from..to]
+                let xs = stops(text.clone(), font(line.rank, p.marks, zoom), [std.num.max(r.from, from) - from, std.num.min(r.to, to) - from])
+                if xs.len() == 2 { (std.num.min(xs[0], xs[1]), std.num.max(xs[0], xs[1])) } else { (0.0, p.w) }
+            }
+            let (left, right) = (line.x + p.x + x0, line.x + p.x + x1)
+            // Pieces that touch share a band, so no seam shows between them.
+            if out.len() > had && (out[out.len() - 1].at.x + out[out.len() - 1].at.w - left).abs() < 1.0 {
+                out[out.len() - 1].at.w = right - out[out.len() - 1].at.x
+            } else if right > left { out.push(Band { at: ui.Rect.new(left, line.y, right - left, line.h), pane: line.pane }) }
+        }
+        // An empty line, or a line's end that is selected into the next: a little band, so the break shows.
+        if out.len() == had && line.from == line.to { out.push(Band { at: ui.Rect.new(line.x, line.y, 4.0, line.h), pane: line.pane }) }
+    }
+    out
+}

@@ -1,0 +1,108 @@
+/// A plan's fingerprint, the same as the Rust app's: over the decisions, the stages, the criteria and the approved
+/// amendments. What the build changes isn't in it: cards, proofs, evidence, notes, times and ids.
+namespace missions
+
+// The canonical form is these records as compact JSON, so their fields stay in the order of the alphabet.
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct PlainStage {
+    brief: str
+    @std.Json(omit_empty: true) deps: Option<Vec<str>>
+    @std.Json(omit_empty: true) size: Option<data.StageSize>
+    tag: str
+    title: str
+    @std.Json(omit_empty: true) write_scopes: Option<Vec<str>>
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct PlainCriterion {
+    id: str
+    proof_signal: str
+    stage_tag: str
+    @std.Json(omit_empty: true) superseded_by: Option<str>
+    text: str
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct PlainAmendment {
+    affected_stages: Vec<str>
+    reason: str
+    seq: u32
+    summary: str
+    @std.Json(omit_empty: true, rename: "supersedesAC") supersedes: Vec<data.Supersession>
+    @std.Json(omit_empty: true) updated_briefs: Vec<data.StageBrief>
+}
+
+@derive(std.Json) priv struct PlainDecision { answer: str, number: u32, question: str }
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Plain {
+    acceptance: Vec<PlainCriterion>
+    applied_amendments: Vec<PlainAmendment>
+    decisions: Vec<PlainDecision>
+    digest_version: u32 = 1
+    stages: Vec<PlainStage>
+}
+
+priv fn capital(text: str) -> str { std.text.upper(normalized(text)) }
+
+/// Applies an amendment to the plan as it stands after those before it.
+priv fn Plain.replay(mut plain: Plain, a: data.Amendment) {
+    let supersedes: Vec<data.Supersession> = a.supersedes.map { s => data.Supersession {
+        id: normalized(s.value.id), proof_signal: normalized(s.value.proof_signal), replacement_id: normalized(s.value.replacement_id)
+        replacement_text: normalized(s.value.replacement_text), stage_tag: capital(s.value.stage_tag)
+    } }
+    for s in supersedes {
+        if plain.acceptance.find_index({ c => same(c.id, s.id) }) is .Some(i) { plain.acceptance[i].superseded_by = .Some(s.replacement_id.clone()) }
+        if plain.acceptance.any({ c => same(c.id, s.replacement_id) }) { continue }
+        plain.acceptance.push(PlainCriterion {
+            id: s.replacement_id.clone(), proof_signal: s.proof_signal.clone(), stage_tag: s.stage_tag.clone(), superseded_by: .None, text: s.replacement_text.clone()
+        })
+    }
+    let updated_briefs: Vec<data.StageBrief> = a.updated_briefs.map { b => data.StageBrief { brief: normalized(b.value.brief), stage_tag: capital(b.value.stage_tag) } }
+    for b in updated_briefs {
+        if plain.stages.find_index({ s => s.tag == b.stage_tag }) is .Some(i) { plain.stages[i].brief = b.brief.clone() }
+    }
+    plain.applied_amendments.push(PlainAmendment {
+        affected_stages: a.affected_stages.map { t => capital(t) }, reason: normalized(a.reason), seq: a.seq, summary: normalized(a.summary), supersedes, updated_briefs
+    })
+}
+
+fn is_approved(a: data.Amendment) -> bool { a.status == .Approved && a.approved_at.is_some() }
+
+/// The amendments that the user approved, in the order they apply.
+fn approved_ones(m: data.Mission) -> Vec<data.Amendment> {
+    let out: Vec<data.Amendment> = m.amendments.filter({ a => is_approved(a.value) }).map { a => a.value.clone() }
+    out.sort_by { a, b => a.seq.cmp(b.seq) }
+    out
+}
+
+/// The text a digest is made of: the plan as first approved, or `amended` by every approved amendment in turn.
+fn canonical(m: data.Mission, amended: bool) -> str {
+    let applied: Vec<data.Amendment> = if amended { approved_ones(m) } else { [] }
+    let plain: Plain = Plain {
+        acceptance: [], applied_amendments: [], stages: []
+        decisions: m.decisions.map { d => PlainDecision { answer: normalized(d.value.answer), number: d.value.number, question: normalized(d.value.question) } }
+    }
+    plain.decisions.sort_by { a, b => a.number.cmp(b.number) }
+    for i in 0..m.stages.len() {
+        let s: view data.Stage = m.stages[i].value
+        plain.stages.push(PlainStage {
+            brief: normalized(s.brief), deps: if s.deps.is_some() { .Some(named_tags(m.stages, i)) } else { .None }, size: s.size, tag: tag(i)
+            title: normalized(s.title), write_scopes: if s.write_scopes is .Some(all) { .Some(all.map { w => normalized(w) }) } else { .None }
+        })
+    }
+    for kept in m.acceptance {
+        let c: view data.Acceptance = kept.value
+        // A replay adds what its amendment brought in, in the amendments' order and not in that of their approval.
+        if applied.any({ a => a.supersedes.any { s => same(trimmed(s.value.replacement_id), trimmed(c.id)) } }) { continue }
+        plain.acceptance.push(PlainCriterion {
+            id: normalized(c.id), proof_signal: normalized(c.proof_signal), stage_tag: capital(c.stage_tag)
+            superseded_by: if c.superseded_by is .Some(by) { .Some(normalized(by)) } else { .None }, text: normalized(c.text)
+        })
+    }
+    for a in applied { plain.replay(a) }
+    std.json.encode<Plain>(plain)
+}
+
+/// It ties the user's approval to exactly this plan.
+fn digest(m: data.Mission, amended: bool) -> str needs { outside.Hashes } { "sha256:${std.enc.hex_str(outside.Hashes.sha256(std.bytes.of_str(canonical(m, amended))))}" }
+
+/// Its first eight digits, to show.
+fn short_digest(digest: str) -> str { first(digest.replace("sha256:", ""), 8) }

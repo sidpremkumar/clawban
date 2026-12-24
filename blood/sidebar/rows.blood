@@ -1,0 +1,117 @@
+/// The rows of the sidebar, made from the page `Boards` once for each of its revisions.
+namespace sidebar
+
+/// The parts that fold up. The window keeps which are folded.
+@derive(Copy, Eq, Show) pub struct Folded { pub completed: bool = true, pub suggested: bool = false, pub agents: bool = false }
+
+@derive(Copy, Eq, Show) pub enum Part { Completed, Suggested, Agents }
+
+/// A row. Numbers are places in the page it was made from, which `Sidebar` keeps beside it.
+@derive(Copy, Eq) pub enum Row {
+    Bridge
+    /// The boards in no section.
+    Boards
+    Linear
+    Reviews
+    Section { at: u64 }
+    Board { at: u64, section: Option<base.Id<base.of.Section>> }
+    /// Offers a review board there isn't.
+    Create { what: data.ReviewPreset }
+    Fold { part: Part, count: u64 }
+    Offer { at: u64 }
+    Group { group: data.AgentGroup, count: u64 }
+    Agent { at: u64, group: data.AgentGroup }
+}
+
+/// The boards of `page` that `fits`, as rows.
+@inline
+priv fn boards(page: data.BoardsPage, section: Option<base.Id<base.of.Section>>, mut out: Vec<Row>, fits: |data.BoardRow| -> bool) {
+    for at in 0..page.boards.len() { if fits(page.boards[at]) { out.push(.Board { at, section }) } }
+}
+
+/// The section a board is listed in. One that is gone counts as none.
+fn section_of(page: data.BoardsPage, b: data.BoardRow) -> Option<base.Id<base.of.Section>> {
+    if b.section is .Some(id) && page.sections.view_of().find_index({ s => s.id == id }) is .Some(_) { .Some(id) } else { .None }
+}
+
+/// Open, and in no section: a review board or not.
+priv fn is_loose(page: data.BoardsPage, b: data.BoardRow, review: bool) -> bool { !b.completed && (b.review is .Some(_)) == review && section_of(page, b) is .None }
+
+/// The rows that scroll: the Bridge, the open boards in their groups, and the agents as they are at that moment.
+fn upper(page: data.BoardsPage, folded: Folded, now: base.Moment) -> Vec<Row> {
+    let out: Vec<Row> = [.Bridge, .Boards]
+    boards(page, .None, mut out, { b => is_loose(page, b, false) && !b.linear })
+    let before = out.len()
+    out.push(.Linear)
+    boards(page, .None, mut out, { b => is_loose(page, b, false) && b.linear })
+    if out.len() == before + 1 { out.truncate(before) }
+    out.push(.Reviews)
+    boards(page, .None, mut out, { b => is_loose(page, b, true) })
+    for what in [data.ReviewPreset.NeedsReview, data.ReviewPreset.Mine] {
+        if page.boards.view_of().find_index({ b => is_loose(page, b, true) && b.review == .Some(what) }) is .None { out.push(.Create { what }) }
+    }
+    for at in 0..page.sections.len() {
+        let id = page.sections[at].id
+        out.push(.Section { at })
+        boards(page, .Some(id), mut out, { b => !b.completed && b.section == .Some(id) })
+    }
+    agent_rows(page, folded.agents, now, mut out)
+    out
+}
+
+/// Those pinned below: completed boards, then projects without a board.
+fn lower(page: data.BoardsPage, folded: Folded) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let done: u64 = 0
+    for b in page.boards { if b.completed { done += 1 } }
+    if done > 0 {
+        out.push(.Fold { part: .Completed, count: done })
+        if !folded.completed { boards(page, .None, mut out, { b => b.completed }) }
+    }
+    let offers = page.suggested.len()
+    if offers > 0 {
+        out.push(.Fold { part: .Suggested, count: offers })
+        if !folded.suggested { for at in 0..offers { out.push(.Offer { at }) } }
+    }
+    out
+}
+
+fn board_key(id: base.Id<base.of.Board>) -> str { "board-${id.text()}" }
+fn agent_key(id: base.Id<base.of.Card>) -> str { "agent-${id.text()}" }
+fn section_key(id: base.Id<base.of.Section>) -> str { "section-${id.text()}" }
+
+/// A row's name among the others. It stays when the row goes elsewhere, and with it the pointer and the keyboard.
+fn Row.key(r: Row, page: data.BoardsPage) -> str {
+    match r {
+        .Bridge => "bridge"
+        .Boards => "boards"
+        .Linear => "linear"
+        .Reviews => "reviews"
+        .Section { at } => section_key(page.sections[at].id)
+        .Board { at, .. } => board_key(page.boards[at].id)
+        .Create { what } => if what is .Mine { "create-mine" } else { "create-review" }
+        .Fold { part } => match part { .Completed => "fold-completed", .Suggested => "fold-suggested", .Agents => "fold-agents" }
+        .Offer { at } => "offer-${page.suggested[at].id}"
+        .Group { group, .. } => "group-${group.label()}"
+        .Agent { at, .. } => agent_key(page.agents[at].id)
+    }
+}
+
+/// Where a drag can end on this row.
+fn Row.target(r: Row, page: data.BoardsPage) -> Option<Target> {
+    match r {
+        .Boards => .Some(.Section(.None))
+        .Section { at } => .Some(.Section(.Some(page.sections[at].id)))
+        .Board { at, section } => if page.boards[at].completed { .None } else { .Some(.Board(page.boards[at].id, section)) }
+        _ => .None
+    }
+}
+
+/// What a screen reader says of a board.
+fn board_words(b: data.BoardRow, now: base.Moment) -> str {
+    let says = b.name.clone()
+    let waiting = b.waiting(now)
+    if waiting > 0 { says.push(", $waiting waiting for you") } else if b.open > 0 { says.push(", ${b.open} open") }
+    if b.trouble is .Some(why) { says.push(", sync failed: $why") }
+    says
+}

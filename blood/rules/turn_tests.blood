@@ -1,0 +1,97 @@
+/// Whose turn a card is, and until when a coordinator has it.
+namespace rules
+
+const LATER: base.Moment = base.Moment { ms: 1_772_400_060_000 }
+
+/// Garden's first card in column `at`, with this agent.
+priv fn worked(agent: data.Agent, at: u64) -> data.Workspace {
+    let w: data.Workspace = world()
+    let i: u64 = with_card(mut w, 1, GARDEN, at, "Water")
+    w.cards[i].value.agent = .Some(json.keep(agent.clone()))
+    w
+}
+priv fn turn_in(w: data.Workspace) -> Turn { turn_of(w, w.boards[0].value, w.cards[0].value) }
+priv fn a_pull(number: u64, state: Option<data.PrState>) -> json.Kept<data.PullRequest> {
+    json.keep(data.PullRequest { number, state, url: "https://github.com/acme/garden/pull/$number" })
+}
+
+test "what an agent wants of the user follows from its state" {
+    // Status, what it asks, in Rex, its pull request, at Done, and what the card needs.
+    let cases: Vec<(data.AgentStatus, str, bool, Option<data.PrState>, bool, Option<data.Needs>)> = [
+        (.Completed, "", false, .None, false, .Some(.Look)), (.Idle, "", false, .None, false, .Some(.Look))
+        // With a pull request the work goes on there, unless that was closed.
+        (.Completed, "", false, .Some(.Open), false, .None), (.Completed, "", false, .Some(.Merged), false, .None)
+        (.Completed, "", false, .Some(.Closed), false, .Some(.Look))
+        (.Running, "", false, .None, false, .None), (.Interrupted, "", false, .None, false, .None)
+        // A T3 agent that waits without a question watches something. In Rex it waits for the user.
+        (.Waiting, "", false, .None, false, .None), (.Waiting, "", true, .None, false, .Some(.Answer)), (.Waiting, "Which?", false, .None, false, .Some(.Answer))
+        (.Running, "Which?", false, .Some(.Open), false, .Some(.Answer)), (.Failed, "", false, .Some(.Open), false, .Some(.Failed))
+        // Where work is over, only a question counts.
+        (.Completed, "", false, .None, true, .None), (.Failed, "", false, .None, true, .None), (.Waiting, "Which?", false, .None, true, .Some(.Answer))
+    ]
+    for (status, asks, in_rex, pull, is_done, needs) in cases {
+        let agent: data.Agent = an_agent("t-1", status)
+        if !asks.is_empty() { agent.waiting_request = .Some(asks.clone()) }
+        if in_rex { agent.runtime = .Some(.Rex) }
+        if pull is .Some(state) { agent.pull_requests = [a_pull(7, .Some(state))] }
+        assert turn_in(worked(agent, if is_done { 3 } else { 1 })).needs == needs
+    }
+    // A pull request nobody has read yet may be open.
+    let unread: data.Agent = an_agent("t-1", .Completed)
+    unread.pull_requests = [a_pull(7, .None)]
+    assert turn_in(worked(unread, 1)).needs.is_none()
+    for change in 0..5 {
+        let agent: data.Agent = an_agent("t-1", if change == 4 { .Running } else { .Completed })
+        if change == 0 { agent.settled = .Some(true) }
+        if change == 1 { agent.turn_dismissed = .Some(true) }
+        if change == 2 { agent.background_work = .Some("Checks") }
+        if change >= 3 { agent.loop_guard = .Some(json.keep(data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(NOW) })) }
+        assert turn_in(worked(agent, 1)).needs == if change >= 3 { .Some(data.Needs.Failed) } else { .None }
+    }
+}
+
+test "a coordinator has a finished card for three days, and only one that hears of it" {
+    let until: Option<base.Moment> = .Some(NOW.plus(base.Span.days(3)))
+    let agent: data.Agent = an_agent("t-1", .Completed)
+    agent.last_finished_at = .Some(NOW)
+    let whole: data.Workspace = worked(agent, 1)
+    whole.boards[0].value.captain = a_seat("captain")
+    assert turn_in(whole).held_until == until && turn_in(whole).needs == .Some(.Look) && turn_in(whole).since == .Some(NOW)
+    let mission: data.Mission = data.Mission { goal: "Grow", id: n<base.of.Mission>(1), mate: a_seat("mate"), phase: .Build, title: "Grow" }
+    // What is different, and whether a coordinator still has it.
+    let cases: Vec<(u64, bool)> = [(0, false), (1, false), (2, false), (3, false), (4, false), (5, false), (6, true), (7, false), (8, true), (9, true), (10, true), (11, false), (12, true), (13, false)]
+    for (change, is_held) in cases {
+        let w: data.Workspace = whole.clone()
+        let key: str = n<base.of.Board>(GARDEN).text()
+        let item: data.InboxItem = an_item("ib-1", .Decision)
+        item.card_id = .Some(n<base.of.Card>(1))
+        if change == 0 { w.boards[0].value.captain = .None }
+        if change == 1 { w.boards[0].value.notify_captain = .Some(false) }
+        if change == 2 { w.boards[0].value.completed_at = .Some(NOW) }
+        if change == 3 { w.cards[0].value.hands_off = .Some(true) }
+        // The agent is the captain itself, by its other name; or, in the last one, the mission's mate.
+        if change == 4 { w.boards[0].value.captain = a_seat("mcp:T-1") }
+        // The captain asked the user. While it still has the question to itself, or talks it through, the card stays with it.
+        if change == 5 { w.boards[0].value.inbox = [json.keep(item.clone())] }
+        if change == 6 {
+            w.boards[0].value.minion = a_seat("minion")
+            w.boards[0].value.inbox = [json.keep(item)]
+        }
+        // Reminded in vain three times; only twice; or three times of another finish.
+        if change >= 7 && change <= 9 {
+            let guard: data.Reminder = data.Reminder { count: if change == 8 { 2 } else { 3 }, last_at: LATER, since: if change == 9 { LATER } else { NOW } }
+            let nudged: json.Kept<data.Agent> = json.keep(agent.clone())
+            nudged.value.nudge = .Some(json.keep(guard))
+            w.cards[0].value.agent = .Some(nudged)
+        }
+        if change >= 10 {
+            w.boards[0].value.captain = .None
+            w.cards[0].value.mission_id = .Some(n<base.of.Mission>(1))
+            let own: data.Mission = mission.clone()
+            if change == 11 { own.phase = .Done }
+            if change == 13 { own.mate = a_seat("mcp:T-1") }
+            w.missions.insert(key, [json.keep(own)])
+        }
+        assert turn_in(w).held_until.is_some() == is_held && turn_in(w).needs == .Some(.Look)
+    }
+}

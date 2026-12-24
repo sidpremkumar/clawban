@@ -1,0 +1,14 @@
+/// The parts of a prompt that are filled in.
+namespace prompts
+
+test "the chosen number of stages at once is said everywhere" {
+    let seven: str = missions(7)
+    for part in ["can run up to 7 in parallel", "dispatching up to 7 ready", "start up to 7 ready stages", "(up to cap 7)"] { assert seven.contains(part) }
+    assert !seven.contains("up to 2 ") && !seven.contains("cap 2")
+}
+
+test "the user's instructions come last, every board's first" {
+    assert standing_instructions("  \n", "") == ""
+    assert standing_instructions("Be brief.", " Label PRs. ").ends_with("current ones.\n\nFor every board:\nBe brief.\n\nFor this board:\nLabel PRs.")
+    assert standing_instructions("", "Label PRs.").starts_with("\n\n## The user's standing instructions\n")
+}

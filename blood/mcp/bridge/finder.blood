@@ -1,0 +1,90 @@
+/// Where the server says how to reach it, and which token to show.
+namespace mcp.bridge
+
+/// What the environment says, "" for what it doesn't. `main` reads it, nothing else.
+struct Env {
+    home: str = "", root: str = "", config: str = ""
+    /// Set but empty still means that the caller has a token of its own.
+    token_file: Option<str> = .None
+    thread: str = "", agent: str = "", block: str = ""
+}
+
+/// Why there is no answer. The agent reads it.
+/// `goes_on`: nothing failed so far, it only takes long.
+@derive(Eq) struct Trouble { why: str, goes_on: bool = false }
+fn no(why: str) -> Trouble { Trouble { why: why.clone() } }
+
+/// What `mcp.json` says.
+@derive(std.Json, Eq) struct Address { port: u16 = 0, token: str = "" }
+/// `shown` is the token that the server gets, `own` the one it proves itself with.
+@derive(Eq) struct Server { port: u16, own: str, shown: str }
+
+/// Finds the server, again at each try: each one has another port and token.
+/// `opens` is what `/usr/bin/open` gets, if this bridge may start the app: [[opening]].
+struct Finder { folder: str, name: str, token_file: Option<str>, opens: Option<Vec<str>> = .None }
+
+const MOST_FILE: u64 = 65_536
+const MOST_TOKEN: u64 = 4_096
+
+/// `program` is the bridge's own path as macOS says it: [[store.Place.for_program]].
+fn Finder.new(env: Env, program: str) -> Finder needs { std.sys.Fs } fails { Trouble } {
+    if env.root.is_empty() && env.config.is_empty() && !env.home.starts_with("/") { fail no("HOME isn't set, so Clawban's folder can't be found. Set CLAWBAN_HOME.") }
+    let told: str = if env.config.is_empty() { env.root.clone() } else { std.path.parent(env.config) ?? "" }
+    let name: str = if env.config.is_empty() { "mcp.json" } else { (std.path.file_name(env.config) ?? "") }
+    let home: str = if env.home.starts_with("/") { env.home.clone() } else { "/" }
+    try {
+        let folder: str = store.Place.for_program(program, .Some(told), home)?.path()
+        let own: str = store.Place.of_the_installed_app(home)?.path()
+        Finder { opens: opening(store.bundle_of(program)?, folder, own), folder, name, token_file: env.token_file.clone() }
+    } catch {
+        store.BadPlace.InstalledApp => fail no("This is a development build's bridge. It doesn't talk to the installed Clawban.")
+        store.BadPlace.NoInfo => fail no("This bridge can't tell which app it is part of, so it doesn't know which Clawban it belongs to. Open Clawban again, or install it again.")
+        store.BadPlace.NotAbsolute => fail no("CLAWBAN_HOME and CLAWBAN_MCP_CONFIG have to be full paths without \"..\".")
+        store.BadPlace.Disk { why } => fail no("Clawban's folder can't be looked at: $why.")
+    }
+}
+
+/// The whole decision whether the app is started, and with which arguments: the bundle that the bridge lies in itself, by its full path. By
+/// its id or name macOS could start another copy. `bridge` is where it really lies, and the `Info.plist` there: [[store.bundle_of]]. Only the
+/// installed app counts, and only for a bridge right among its programs. It also has to look in that app's folder (`own`), since an app
+/// that is started has a server there and nowhere else. Nothing that a caller says gets in here.
+fn opening(bridge: Option<(str, str)>, folder: str, own: str) -> Option<Vec<str>> {
+    let (real, info) = bridge?
+    if folder != own { return .None }
+    // Behind the window the user works in.
+    .Some(["-g", store.app_of(real, info)?])
+}
+
+/// The caller has a token of its own, and never gets to use another.
+fn Finder.is_scoped(f: Finder) -> bool { f.token_file.is_some() }
+
+/// `.None` when no server has been here.
+fn Finder.find(f: Finder) -> Option<Server> needs { std.sys.Fs, files.Notes } fails { Trouble } {
+    let own: Option<str> = if f.token_file is .Some(path) { .Some(own_token(path)?) } else { .None }
+    let text: str = read(f.folder, f.name, MOST_FILE) ?? return .None
+    let said: Address = std.json.decode<Address>(text) catch { std.json.Bad { .. } => return .None }
+    // The one installed before this app was written in Blood may still run there. It takes no agent of ours.
+    if said.port == 0 || said.token.is_empty() || !fits_header(said.token) { .None } else { .Some(Server { port: said.port, own: said.token.clone(), shown: own ?? said.token.clone() }) }
+}
+
+priv fn own_token(path: str) -> str needs { std.sys.Fs, files.Notes } fails { Trouble } {
+    if path.trim().is_empty() { fail no("CLAWBAN_TOKEN_FILE is set but empty; refusing fallback to mcp.json.") }
+    let text: str = read(std.path.parent(path) ?? "", std.path.file_name(path) ?? "", MOST_TOKEN) ?? fail no("Scoped token file missing, non-regular, or unreadable; refusing fallback to mcp.json.")
+    if text.trim().is_empty() { fail no("Scoped token file is empty; refusing fallback to mcp.json.") }
+    if !fits_header(text.trim()) { fail no("Scoped token file holds more than a token: there is a line break or another control character in it. Refusing fallback to mcp.json.") }
+    text.trim().clone()
+}
+
+/// A token goes into the head of a request as it is, where a line break would begin another line.
+priv fn fits_header(token: str) -> bool {
+    for c in token.chars() { if c < 32 || c >= 0x7F && c <= 0x9F { return false } }
+    true
+}
+
+/// An ordinary file. A link isn't followed, and no folder is made.
+priv fn read(folder: str, name: str, most: u64) -> Option<str> needs { std.sys.Fs, files.Notes } {
+    if !(std.sys.Fs.exists(folder) ?? false) { return .None }
+    let bytes: Option<Vec<u8>> = try { files.Folder.open(folder)?.load_here(name, most)? } catch { files.Failed { .. } => .None }
+    let text: str = std.text.from_utf8(bytes?) ?? return .None
+    .Some(text)
+}

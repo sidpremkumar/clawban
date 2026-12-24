@@ -1,0 +1,104 @@
+/// Grafana's data frames, made into the one table that a canvas gets.
+namespace github
+
+/// The most rows of a table, or moments of a time series: the rest is cut.
+const ROWS: u64 = 5_000
+/// The most series. A query with more of them fails, before anything is made of it.
+const MOST_SERIES: u64 = 200
+
+/// The answer to the one query, which is called `A`.
+priv fn outcome(answer: std.json.Value) -> Option<std.json.Value> {
+    json.object_in(answer.get_view("results")?, "A")
+}
+
+/// Why the query failed, if it says.
+fn error_in(answer: std.json.Value) -> Option<str> { json.text_in(outcome(answer)?, "error") }
+
+/// All series on one time line, where a series without a point at a moment has an empty cell; or a table, for a frame without a
+/// time. `legend` names the series: a template over their labels, such as `{{namespace}}`.
+fn series_in(answer: std.json.Value, legend: str) -> Option<data.Series> fails { outside.Failed } {
+    let frames = json.objects_in(outcome(answer) ?? return .None, "frames") ?? []
+    let count: u64 = 0
+    for frame in frames {
+        let types: Vec<Option<str>> = [json.text_in(f, "type") for f in fields_of(frame)]
+        if types.contains(.Some("time")) { for t in types { if t == .Some("number") { count += 1 } } }
+    }
+    if count > MOST_SERIES { fail refused("That query gives $count series; a canvas can show $MOST_SERIES. Group them, or ask for the top ones.") }
+    let names: Vec<str> = ["time"]
+    let points: Vec<(i64, u64, str)> = []
+    for frame in frames {
+        let fields: Vec<std.json.Value> = fields_of(frame)
+        let values: Vec<Vec<std.json.Value>> = columns_of(frame)
+        if fields.is_empty() || fields.len() != values.len() { continue }
+        let .Some(time) = fields.find_index({ f => json.text_in(f, "type") == .Some("time") }) else { return .Some(table(fields, values)) }
+        for c in 0..fields.len() {
+            if json.text_in(fields[c], "type") != .Some("number") { continue }
+            names.push(series_name(fields[c], legend, names[1..]))
+            for row in 0..std.num.min(values[time].len(), values[c].len()) {
+                if values[c][row].is_number() { points.push((millis(values[time][row]), names.len() - 1, cell(values[c][row]))) }
+            }
+        }
+    }
+    // Of two at one moment in a series the later one counts, so the order they came in stays.
+    points.sort_by { a, b => a.0.cmp(b.0) }
+    let rows: Vec<Vec<str>> = []
+    let (last, cut): (Option<i64>, bool) = (.None, false)
+    for (at, column, value) in points {
+        if last != .Some(at) {
+            if rows.len() == ROWS { cut = true; break }
+            let row: Vec<str> = Vec.filled(names.len(), "")
+            row[0] = "$at"
+            rows.push(row)
+            last = .Some(at)
+        }
+        let end = rows.len() - 1
+        rows[end][column] = value.clone()
+    }
+    .Some(data.Series { columns: names, rows, timed: true, cut })
+}
+
+priv fn fields_of(frame: std.json.Value) -> Vec<std.json.Value> { if frame.get_view("schema") is .Some(schema) { json.objects_in(schema, "fields") ?? [] } else { [] } }
+
+/// One list for each field.
+priv fn columns_of(frame: std.json.Value) -> Vec<Vec<std.json.Value>> {
+    let out: Vec<Vec<std.json.Value>> = []
+    let .Some(data) = frame.get_view("data") else { return out }
+    let .Some(lists) = data.get_view("values") else { return out }
+    if !lists.is_array() { return out }
+    for i in 0..lists.len() { if lists.at_view(i) is .Some(column) { out.push(if column.is_array() { [if column.at_view(r) is .Some(v) { v.to_owned() } else { std.json.Value.Null } for r in 0..column.len()] } else { [] }) } }
+    out
+}
+
+priv fn table(fields: Vec<std.json.Value>, values: Vec<Vec<std.json.Value>>) -> data.Series {
+    let longest: u64 = 0
+    for column in values { longest = std.num.max(longest, column.len()) }
+    let rows: Vec<Vec<str>> = [[if row < column.len() { cell(column[row]) } else { "" } for column in values] for row in 0..std.num.min(longest, ROWS)]
+    data.Series { columns: [json.text_in(f, "name") ?? "" for f in fields], rows, cut: longest > ROWS }
+}
+
+priv fn millis(time: std.json.Value) -> i64 { time.as_i64() ?? if time.as_f64() is .Some(ms) { ms.to_i64() } else { 0 } }
+
+/// 3.0 is "3", and yes is "1".
+priv fn cell(value: std.json.Value) -> str {
+    match value {
+        .Null => "",
+        .Str { value: text } => text.clone(),
+        .Bool { value: yes } => if yes { "1" } else { "0" },
+        .Number { value: number } => if number.text.ends_with(".0") { "${number.text[..number.text.len() - 2]}" } else { number.text.clone() },
+        _ => std.json.encode<std.json.Value>(value),
+    }
+}
+
+/// The legend filled in, else what the labels say, else the field's name; numbered when another series has it.
+priv fn series_name(field: std.json.Value, legend: str, taken: [str]) -> str {
+    let labels: Vec<(str, str)> = []
+    if field.get_view("labels") is .Some(all) { if all.to_owned() is .Object { keys, values } { for i in 0..keys.len() { if values[i].as_str() is .Some(said) { labels.push((keys[i].clone(), said)) } } } }
+    labels.sort_by { a, b => a.0.cmp(b.0) }
+    let name = legend.clone()
+    if legend.is_empty() { name = std.text.join([l.1.clone() for l in labels], " ") } else { for (label, said) in labels { name = name.replace("{{$label}}", said) } }
+    if name.is_empty() { name = json.text_in(field, "name") ?? "value" }
+    if !taken.any({ t => t == name }) { return name }
+    let same: u64 = 1
+    for t in taken { if t.starts_with(name) { same += 1 } }
+    "$name ($same)"
+}

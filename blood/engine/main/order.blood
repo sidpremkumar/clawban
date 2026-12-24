@@ -1,0 +1,181 @@
+/// How the engine's program begins and ends, in one order for `clawban-engine` and for the one that trials start (`scripts/engine/trial`).
+/// Neither can do it otherwise: all that `run` takes only `begun` makes. What is outside the caller brings.
+namespace engine.main
+
+/// How long a folder is waited for that another engine is just leaving.
+const LEAVING_MS: u64 = 5_000
+const AGAIN_MS: u64 = 50
+const MS: u64 = 1_000_000
+priv const FIRST_IDS: u64 = 6
+
+/// What a process has. The rules are the real ones for whoever begins.
+pub bundle Starts = { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, engine.Limits, engine.Codes, engine.Rules, engine.Pictures, engine.Zone, files.Notes }
+
+/// An engine that listens, and answers nobody before `run`.
+pub linear struct Begun {
+    pub place: store.Place, pub held: Shared<std.sync.Mutex<store.Held>>
+    pub server: engine.Server, pub hub: engine.Hub, pub listener: std.os.Fd, pub desk: engine.Desk
+    /// What the engine gives out, for `engine.InWorks` and `engine.InJobs`.
+    pub works: engine.Works
+    /// Pictures from the web on their way to a board, for `engine.InPocket`.
+    pub pocket: Shared<std.sync.Mutex<engine.Kept>>
+}
+
+/// Whether one of the three descriptors this program was started with leads to an engine. Then it has to end at once and without a word, since
+/// whatever it prints may go there.
+pub fn is_led_astray() -> bool needs { engine.Codes } { !engine.begins_clean() }
+
+/// First the folder, then its lock, the settings and the boards, and only then the socket, so that nobody finds an engine that has no boards.
+pub fn begun(build: str) -> Begun needs { Starts } fails { data.Refused } {
+    let home: str = std.sys.Env.var("CLAWBAN_HOME") ?? ""
+    if home.is_empty() { fail data.Refused { why: "Clawban's engine wasn't told which data folder is meant." } }
+    let user: str = std.sys.Env.var("HOME") ?? ""
+    // Without it nobody could say which folder is the installed app's, or where the user's other apps have theirs.
+    if user.is_empty() { fail data.Refused { why: "Clawban's engine wasn't told the user's home folder." } }
+    // Only macOS says which program this is. The installed app's folder is for that app's own engine, whatever `home` says.
+    let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(home), user) catch { e => fail data.Refused { why: e.text() } }
+    if !is_real(engine.own_program() ?? "")? && !is_made_for_it(user, engine.user_home() ?? "") {
+        fail data.Refused { why: "A development build needs a HOME of its own. Start it with HOME set to a folder made for it." }
+    }
+    let held: Shared<std.sync.Mutex<store.Held>> = Shared.new_mutex<store.Held>(taken(place, LEAVING_MS)?)
+    errdefer let_go(move held)
+    provide { engine.InStore(place, held) } {
+        let seen: data.Seen = data.Seen { at: today(), zone_minutes: engine.Zone.minutes() }
+        let is_quiet: bool = std.sys.Env.var(engine.QUIET).is_some()
+        let first: data.Workspace = if is_quiet { data.Workspace {} } else { first_boards(seen)? }
+        let owner: engine.Owner = engine.Owner.start("${std.os.current_pid()}-${today().ms}", place, held, seen, first, is_quiet)?
+        if !is_quiet { engine.clear_renders(place.path(), today(), owner.since()) }
+        let listener: std.os.Fd = engine.listen(place, owner.folder)?
+        errdefer std.sys.Net.close_quiet(move listener)
+        let hub: engine.Hub = engine.Hub.open(listener) catch { _ => fail no_room() }
+        let desk: engine.Desk = engine.Desk.open(mut hub) catch { _ => fail no_room() }
+        Begun { place, held: move held, server: engine.Server.new(owner, build), hub, listener: move listener, desk: move desk, works: engine.Works.open(), pocket: Shared.new_mutex<engine.Kept>(engine.Kept.new()) }
+    }
+}
+
+/// Whether `home` is another folder than `real`, the user's own as macOS says it: a development build reads what other apps have there. By what
+/// macOS has on the disk, so no link and no other spelling hides it. When that can't be told, it isn't.
+fn is_made_for_it(home: str, real: str) -> bool needs { std.sys.Fs } {
+    let theirs: Option<std.sys.FileId> = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(real))) is .Ok(there) { there.file_id() } else { .None }
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(home))) {
+        .Ok(there) => theirs.is_some() && there.file_id().is_some() && there.file_id() != theirs
+        .Err(why) => theirs.is_some() && why.kind is .NotFound
+    }
+}
+
+/// What somebody finds who starts Clawban for the first time.
+fn first_boards(seen: data.Seen) -> data.Workspace needs { std.sys.Random } fails { data.Refused } {
+    let boards = data.Workspace {}
+    // One for the board, for each of its columns and for each card.
+    let ids: Vec<std.Uuid> = []
+    for _ in 0..FIRST_IDS { ids.push(std.Uuid.v4() catch { _ => fail data.Refused { why: "macOS gave no random numbers for new ids." } }) }
+    rules.first_board(mut boards, data.Now { seen: seen.clone(), ids })?
+    boards
+}
+
+priv fn no_room() -> data.Refused { data.Refused { why: "Clawban's engine can't start: macOS has no room for it now." } }
+priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }
+priv fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
+
+/// The lock of the folder. An engine that just ended may still have it, or one whose app is gone.
+fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std.sys.Clock, files.Notes } fails { data.Refused } {
+    let end: u64 = std.sys.Clock.now() + wait_ms * MS
+    loop {
+        match move (try store.Held.take(place, .Engine)) {
+            .Ok(held) => return move held
+            .Err(why) => if !(why is .Busy { .. }) || std.sys.Clock.now() >= end { fail why.refusal(place) }
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: (AGAIN_MS * MS).to_i64() })
+    }
+}
+
+/// What `run` does beside serving.
+pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, engine.Looks, outside.RexStirs, outside.Dictation, engine.Keeper, files.Notes }
+
+/// For the watchers, on their own thread.
+pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
+    fn carry(command: data.Command) fails { data.Refused, outside.Failed } { engine.carry(command)? }
+    fn look_at(thread: base.TextId<base.of.Thread>) { engine.Chairs.acted(.LookAtThread(thread.clone())) }
+}
+
+/// Only `open_up` makes one, so nothing is served before its steps are done.
+@derive(Copy)
+pub struct Opened { priv is_done: bool }
+
+/// The first steps of the program. No start writes into the file of keys.
+pub fn open_up() -> Opened needs { outside.Secrets } {
+    // The redactor has each once it was read.
+    for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN] { let _ = (try outside.Secrets.get(name)).is_ok() }
+    Opened { is_done: true }
+}
+
+/// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
+/// A quiet one watches nothing, looks after nobody and clears nothing away.
+/// `homes` is where the workers look for the user's skills. With `with_server` it keeps the MCP server running beside it. `denials` is what
+/// `engine.KnownBearers` was given to tell of refused tools, and `places` where they are written down and
+/// old things of Rex are cleared.
+pub fn run(
+    mut b: Begun, _first: Opened, homes: engine.Homes, with_server: bool
+    denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, places: rex.Places
+) needs { Runs, std.tasks.Tasks, std.os.Libc } {
+    let (place, is_dry_run, is_quiet, at, kept): (store.Place, bool, bool, Option<base.Moment>, Since) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.is_quiet, b.server.owner.since(), since(b.server.owner))
+    let is_tried = may_go_back()
+    b.server.is_settled = !is_tried
+    let named: Vec<data.RexPane> = [pane.clone() for (pane, _) in panes_on(b.server.owner.boards.value)]
+    scope {
+        let server = fork { if with_server { engine.keep_server(place, homes.home) } }
+        let watchers = fork { if !is_quiet { monitor.watch() } }
+        let workers = fork { engine.work_off(homes) }
+        let crew = fork { if !is_quiet { tend() } }
+        let refusals = fork { write_refusals(denials, panes, secrets, if is_quiet { .None } else { .Some(places.logs.clone()) }) }
+        let settling = fork { if is_tried && !is_quiet { settle() } }
+        // The last, and nobody waits for them.
+        let clearing = fork { if !is_quiet { engine.clear_unsent(place.path(), today(), is_dry_run, at) } }
+        let rex_clearing = fork { clear_rex(places, today(), is_dry_run, kept, named) }
+        b.server.run(mut b.hub, b.listener, b.desk)
+        denials.close()
+        std.tasks.Task.join_ok(move refusals)
+        std.tasks.Task.join_ok(move server)
+        std.tasks.Task.join_ok(move watchers)
+        std.tasks.Task.join_ok(move workers)
+        std.tasks.Task.join_ok(move crew)
+        std.tasks.Task.join_ok(move settling)
+        std.tasks.Task.join_ok(move clearing)
+        std.tasks.Task.join_ok(move rex_clearing)
+    }
+}
+
+/// Each refused tool, until no more come. The disk may be slow, so the engine doesn't write them itself. Without `logs`, in a quiet engine, nobody does.
+fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: Option<files.Folder>) needs { std.sys.Fs, std.sys.Clock, files.Notes } {
+    loop {
+        let one: data.Denial = denials.recv() catch { std.sync.ChannelClosed { .. } => return }
+        if logs is .Some(folder) { rex.note_denied(one, panes, secrets, folder) }
+    }
+}
+
+/// Whether the older app may still come back by itself. Where nobody can tell, it may.
+priv fn may_go_back() -> bool needs { engine.Codes, std.sys.Fs } { if engine.own_program() is .Some(program) { takeover.may_go_back(program) } else { true } }
+
+/// Until the app that is on trial is up.
+priv fn settle() needs { engine.Posts, engine.Codes, std.sys.Fs, std.sys.Clock } {
+    while may_go_back() { std.sys.Clock.sleep(std.time.seconds(2)) }
+    engine.Posts.settled()
+}
+
+/// Until the engine is gone.
+priv fn tend() needs { crew.Tends, std.sys.Clock } {
+    let all: crew.Upkeep = crew.Upkeep.new(data.BUILD)
+    let _ = (try all.run()).is_err()
+}
+
+pub fn Begun.release(move b: Begun) needs { std.sys.Net, std.sys.Fs } {
+    let Begun { held, listener, desk, works, pocket, .. } = move b
+    Shared.release_mutex<engine.Kept>(move pocket)
+    works.release()
+    desk.release()
+    std.sys.Net.close_quiet(move listener)
+    let_go(move held)
+}
+
+/// The one line that says why there is no engine. It names no folder: `why` is for the user, and what is quoted stays here.
+pub fn said(why: data.Refused) -> str { "${std.json.encode<data.Refused>(data.Refused { why: why.why.clone(), kind: why.kind })}\n" }

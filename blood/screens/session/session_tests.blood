@@ -1,0 +1,556 @@
+/// New Session worked with a pointer and a keyboard, without a window and without an engine.
+namespace screens.session
+
+struct Shown { s: Session, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In> }
+const SLOT: u32 = 7
+
+fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw(mut v, "sheet", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, mut cmds)
+    move cmds
+}
+
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn project(name: str) -> data.Named { data.Named { id: "p-$name", name: name.clone(), more: "/w/$name" } }
+fn t3(name: str, branch: str = "main", in_folder: Option<bool> = .None) -> data.T3Workspace {
+    data.T3Workspace { base_branch: branch.clone(), project_folder: in_folder, project_id: base.TextId { text: "p-$name" }, project_title: name.clone(), workspace_root: "/w/$name" }
+}
+fn repo(name: str) -> data.LocalRepo { data.LocalRepo { default_branch: "trunk", path: "/r/$name", title: name.clone() } }
+
+fn harbour(t3: Option<data.T3Workspace> = .None, rex: Option<data.RexWorkspace> = .None) -> data.BoardPage {
+    let board = data.Board { created_at: base.Moment { ms: 0 }, id: id(1), name: "Harbour", sort_order: json.Order { value: 1.0 } }
+    if t3 is .Some(at) { board.t3 = .Some(json.keep(at.clone())) }
+    if rex is .Some(at) { board.rex = .Some(json.keep(at.clone())) }
+    data.BoardPage { board }
+}
+fn synced(create: Option<bool> = .None) -> data.BoardPage {
+    let p = harbour(.Some(t3("pier")))
+    p.board.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId { text: "t1" }, team_key: "HRB", team_name: "Harbour" }))
+    p.board.create_ticket_for_sessions = create
+    p
+}
+fn card(n: u64, issue: str = "") -> data.CardRow {
+    data.CardRow { board: id(1), column: id(50), id: id(n), issue: if issue == "" { .None } else { .Some(issue.clone()) }, order: json.Order { value: 1.0 }, title: "Card $n" }
+}
+fn settings(rex: bool = false, repos: Vec<str> = [], ready: Vec<(str, bool)> = []) -> data.SettingsPage {
+    let p = data.SettingsPage { settings: data.Settings {} }
+    p.settings.rex.value.enabled = rex
+    p.settings.rex.value.local_repos = [json.keep(repo(name)) for name in repos]
+    for (name, on) in ready { p.ready.insert(name.clone(), on) }
+    p
+}
+
+fn rig(board: data.BoardPage, page: data.SettingsPage, column: Option<base.Id<base.of.Column>> = .None) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    let r = Rig { a: Shown { s: Session.new(ui.key("window").child("sheet"), SLOT, id(77), board, column, page, t), t: t.clone() }, w: ui.Scene.open<In>(16384, 760.0, 700.0) }
+    r.w.prefer(.Instant)
+    r.settle()
+    r
+}
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w, 0) }) }
+fn Rig.input(mut r: Rig, one: ui.Input) {
+    r.w.input_with(mut r.a, one, draw_shown, hear)
+    r.settle()
+}
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for one in hands.press(r.w, name) { r.input(one) } }
+fn Rig.picks(mut r: Rig, menu: str, row: str) needs { std.test.Asserts } {
+    r.press(menu)
+    r.press(row)
+    assert !r.a.s.has_menu()
+}
+fn Rig.does(mut r: Rig, move what: In) {
+    r.a.s.on(move what, mut ui.Cmds.new<In>())
+    r.settle()
+}
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
+/// Whether the sheet has these words.
+fn Rig.has(r: Rig, words: str) -> bool { r.says().contains(hands.spoken(words)) }
+fn Rig.hears(mut r: Rig, what: kit.composer.Heard) { r.does(.Typed { heard: what.clone() }) }
+fn Rig.writes(mut r: Rig, text: str) { r.hears(.Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) }
+fn Rig.answer(mut r: Rig, what: data.Source, all: Vec<data.Named>) { r.a.s.heard(what, .Ok(all.clone())); r.settle() }
+fn Rig.board(mut r: Rig, page: data.BoardPage) { r.a.s.show(page); r.settle() }
+
+/// What it asked for since the last time, without the orders to the box.
+fn Rig.outs(mut r: Rig) -> Vec<Out> { [one.clone() for one in std.mem.replace(mut r.a.s.outs, []) if !(one is .Box { .. })] }
+fn Rig.asks(mut r: Rig) -> Vec<data.Source> { [what.clone() for one in r.outs() if one is .Ask(what)] }
+
+/// The one start that was sent.
+struct Start { n: u64, board: base.Id<base.of.Board>, column: Option<base.Id<base.of.Column>>, ticket: Option<bool>, hands_off: bool, how: data.Start, edits: Vec<data.CardEdit>, card: Option<base.Id<base.of.Card>> }
+fn Rig.started(mut r: Rig) -> Option<Start> {
+    let all = r.outs()
+    if all.len() != 1 { return .None }
+    if all[0] is .Do { n, command: .Agent(.QuickTask { board, column, ticket, hands_off, how, edits, card }) } {
+        .Some(Start { n, board, column, ticket, hands_off, how: how.clone(), edits: edits.clone(), card })
+    } else { .None }
+}
+
+/// A board without a place, and T3 Code with two projects.
+fn in_t3(board: data.BoardPage) -> Rig {
+    let r = rig(board, settings(false, [], [(data.LINEAR_KEY.clone(), true)]))
+    r.answer(.Projects, [project("pier"), project("mole")])
+    r
+}
+
+test "a session starts with one command, in the project that was picked, with what was set for it" {
+    let r = rig(harbour(), settings(), .Some(id(50)))
+    assert r.asks() == [.Projects, .Models(.T3)] && r.has("Reading T3 Code's projects") && r.has("no project") && r.has("New T3 Session")
+    r.answer(.Projects, [project("pier"), project("mole")])
+    assert r.asks() == [.StartsWith { project: "p-pier" }, .Branches { folder: "/w/pier" }]
+    r.answer(.Models(.T3), [data.Named { id: "p/one", name: "One", more: "Maker" }, data.Named { id: "p/two", name: "Two", more: "Maker" }])
+    r.picks("T3 project", "mole")
+    assert r.asks() == [.StartsWith { project: "p-mole" }, .Branches { folder: "/w/mole" }]
+    r.writes("  Paint the mole\nTwice.  ")
+    // Without its branch it isn't known what a worktree starts from.
+    r.press("Start Session")
+    assert r.outs() == [] && r.a.s.lacks() == "Choose a project first."
+    r.answer(.Branches { folder: "/w/mole" }, [data.Named { id: "dev", name: "dev", more: "default" }])
+    assert r.has("Work in a new worktree off dev") && r.has("worktree:dev")
+    r.picks("T3 model", "Two")
+    // Without one is for the place where the user said so, and for no other.
+    r.press("Work in a new worktree")
+    r.picks("T3 project", "pier")
+    assert r.a.s.in_worktree()
+    r.picks("T3 project", "mole")
+    assert r.a.s.in_worktree() && r.has("worktree:dev")
+    r.press("Work in a new worktree")
+    r.press("Captain hands-off")
+    assert r.has("in-place") && r.has("captain-managed")
+    r.press("Start Session")
+    let .Some(it) = r.started() else { assert false; return }
+    assert it.board == id(1) && it.column == .Some(id(50)) && it.ticket.is_none() && !it.hands_off && it.card == .Some(id(77)) && it.edits == [.T3(.Some(t3("mole", "dev")))]
+    assert it.how == data.Start { prompt: .Some("Paint the mole\nTwice."), runtime: .Some(.T3), model: .Some(data.T3Model { model: "two", provider: "p" }), worktree: .Some(false) }
+}
+
+test "a second press of Start sends nothing, a refusal keeps the words, and the next try is for the same card" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("Paint")
+    let _ = r.outs()
+    // Return in the box, then the button and Return again before the engine has answered.
+    r.hears(.Return)
+    let .Some(first) = r.started() else { assert false; return }
+    r.press("Start Session")
+    r.hears(.Return)
+    r.hears(.Steer)
+    assert r.outs() == [] && r.a.s.has_draft()
+    assert r.a.s.went(first.n, .Refused(data.Refused { why: "The disk is full." }))
+    r.settle()
+    assert r.has("The disk is full.") && r.outs() == [] && r.a.s.draft.text == "Paint"
+    r.press("Start Session")
+    let .Some(second) = r.started() else { assert false; return }
+    assert second.card == first.card && second.n != first.n && !r.has("The disk is full.")
+    // It isn't known whether the card was made, so the sheet says so and stays.
+    assert r.a.s.went(second.n, .Gone(data.Gone { may_have_acted: true }))
+    r.settle()
+    assert r.has("It may have been done all the same.") && r.outs() == []
+    // Nor does an answer to something else change anything.
+    assert !r.a.s.went(99, .Done)
+}
+
+test "the sheet goes once the board has its card, however the start ends, and what went wrong is still said" {
+    // Whether the engine's answer comes first, and what it is.
+    for (first, why) in [(false, ""), (true, ""), (true, "T3 Code didn't answer.")] {
+        let r = in_t3(harbour(.Some(t3("pier"))))
+        r.writes("Paint")
+        let _ = r.outs()
+        r.press("Start Session")
+        let .Some(it) = r.started() else { assert false; return }
+        if first { assert r.a.s.went(it.n, if why == "" { .Done } else { .Refused(data.Refused { why: why.clone() }) }) }
+        let page = harbour(.Some(t3("pier")))
+        // Another's card is not this one.
+        page.cards = [card(5)]
+        r.a.s.show(page)
+        assert r.a.s.is_over == (first && why == "")
+        page.cards.push(card(77))
+        r.a.s.show(page)
+        assert r.outs() == (if why == "" { [Out.Close] } else { [Out.Say { text: why.clone() }, .Close] }) && !r.a.s.has_draft()
+        // The window hears the answer that comes later.
+        if !first { assert !r.a.s.went(it.n, .Done) }
+        r.a.s.show(page)
+        r.does(.Start)
+        assert r.outs() == []
+    }
+}
+
+test "the project is the board's last one, else its own, else the first, and each works as the board says" {
+    // The board's own, its last, whether T3's list comes, and what it is then.
+    let cases: Vec<(str, str, bool, str)> = [("", "", true, "pier"), ("mole", "", true, "mole"), ("mole", "p-pier", true, "pier"), ("mole", "p-gone", true, "mole"), ("gone", "", true, "pier"), ("mole", "p-pier", false, "mole"), ("", "", false, "")]
+    for (own, last, comes, wanted) in cases {
+        let page = harbour(if own == "" { .None } else { .Some(t3(own, "dev", .Some(true))) })
+        if last != "" { page.board.last_task_project_id = .Some(base.TextId { text: last.clone() }) }
+        let r = rig(page, settings())
+        assert r.a.s.place().is_none()
+        r.a.s.heard(.Projects, if comes { .Ok([project("pier"), project("mole")]) } else { .Err("no answer") })
+        r.settle()
+        assert (if r.a.s.place() is .Some(at) { at.name() } else { "" }) == wanted && r.has("Couldn't read T3 Code's projects: no answer") == !comes
+        // Where the board works in the project's own folder a session does too, until the user says otherwise.
+        assert r.a.s.in_worktree() == (wanted != own || own == "")
+    }
+    let none = rig(harbour(), settings())
+    none.answer(.Projects, [])
+    assert none.has("No T3 Code projects found.")
+    let missing = rig(harbour(), settings(false, [], [(data.T3_APP.clone(), false)]))
+    assert missing.has("CLI isn't installed") && missing.asks() == []
+}
+
+test "a new session runs where its board works, and else where the setting says" {
+    // Whether the board has a project and a repository, whether Rex is on and T3 Code here, whether it asks, and where it runs.
+    let cases: Vec<(bool, bool, bool, bool, bool, data.Runtime)> = [
+        (false, false, false, true, false, .T3), (false, false, true, true, true, .Rex), (false, false, true, false, false, .Rex), (true, false, true, true, false, .T3)
+        (false, true, true, true, false, .Rex), (true, true, true, true, false, .Rex)
+    ]
+    for (project, repo, on, has_t3, asks, wanted) in cases {
+        let page = harbour(if project { .Some(t3("pier")) } else { .None }, if repo { .Some(data.RexWorkspace { repo_path: "/r/pier", repo_title: "pier" }) } else { .None })
+        let r = rig(page, settings(on, [], [(data.T3_APP.clone(), has_t3)]))
+        assert r.a.s.runtime() == (wanted, asks) && r.has("Session runtime") == asks && r.has(if wanted == .Rex { "New Rex Session" } else { "New T3 Session" })
+        if asks {
+            r.press("T3 Code")
+            assert r.a.s.runtime() == (data.Runtime.T3, true) && r.asks() == [.Projects, .Models(.T3)]
+        }
+    }
+}
+
+test "in Rex it takes a repository, a command line and a model, which go with the card" {
+    let r = rig(harbour(), settings(true, ["pier", "mole"], [(data.T3_APP.clone(), false)]))
+    assert r.a.s.which_cli() == .Claude && r.has("Work in a new worktree off trunk") && r.outs() == []
+    r.picks("Rex repository", "mole")
+    r.press("Codex")
+    r.press("Optional Rex model slug")
+    r.input(.Commit { text: "--rm" })
+    r.writes("Paint")
+    assert r.has("Invalid model slug.") && !r.a.s.can_start()
+    for _ in 0..4 { r.input(.Key { key: .Backspace }) }
+    r.press("Optional Rex model slug")
+    r.input(.Commit { text: "deep/one" })
+    r.press("Start Session")
+    let .Some(it) = r.started() else { assert false; return }
+    let place = data.RexWorkspace { base_branch: "trunk", repo_path: "/r/mole", repo_title: "mole", use_clove: false, models: .Some(json.keep(data.ByRole<data.RexChoice> { agent: .Some(json.keep(data.RexChoice { cli: .Codex, model: .Some("deep/one") })) })) }
+    assert it.edits == [.Rex(.Some(place))] && it.how == data.Start { prompt: .Some("Paint"), runtime: .Some(.Rex) }
+
+    // The board's own goes before its last one, with what it has for its agents and all else that it says.
+    let captain = json.keep(data.RexChoice { cli: .Agy })
+    let own = data.RexWorkspace { repo_path: "/r/quay", repo_title: "Quay", project_folder: .Some(true), models: .Some(json.keep(data.ByRole<data.RexChoice> { agent: .Some(json.keep(data.RexChoice { cli: .Codex, model: .Some("m") })), captain: .Some(captain) })) }
+    let page = harbour(.None, .Some(own.clone()))
+    page.board.last_task_project_id = .Some(base.TextId { text: "/r/mole" })
+    let b = rig(page, settings(true, ["pier", "mole"]))
+    b.writes("Paint")
+    b.press("Start Session")
+    let .Some(its) = b.started() else { assert false; return }
+    assert its.edits == [.Rex(.Some(own))] && b.has("in-place")
+}
+
+test "a folder that isn't a known repository becomes one first, whichever of the answer and the settings comes first" {
+    for page_first in [true, false] {
+        let r = rig(harbour(), settings(true, ["pier"], [(data.T3_APP.clone(), false)]))
+        r.press("Choose folder")
+        assert r.outs() == [.ChooseFolder]
+        r.a.s.picked("/r/mole/docs")
+        let out = r.outs()
+        assert out == [.Do { n: 1, command: .App(.AddRepo { folder: "/r/mole/docs" }) }]
+        r.press("Choose folder")
+        r.a.s.picked("/r/other")
+        assert r.outs() == []
+        if page_first { r.a.s.knows(settings(true, ["mole", "pier"], [(data.T3_APP.clone(), false)])) }
+        assert r.a.s.went(1, .Done)
+        if !page_first { r.a.s.knows(settings(true, ["mole", "pier"], [(data.T3_APP.clone(), false)])) }
+        r.settle()
+        assert (if r.a.s.place() is .Some(at) { at.folder() } else { "" }) == "/r/mole" && !r.a.s.adds_folder()
+    }
+    // It can be in a new repository inside a known one, and then the outer one is only for now, unless the user keeps another.
+    for picks in [false, true] {
+        let r = rig(harbour(), settings(true, ["pier", "mole"], [(data.T3_APP.clone(), false)]))
+        let at: fn(Rig) -> str = { r => if r.a.s.place() is .Some(at) { at.folder() } else { "" } }
+        r.a.s.picked("/r/mole/lamp/src")
+        assert r.a.s.went(1, .Done) && at(r) == "/r/mole"
+        if picks {
+            r.a.s.menu = .Some(.Place)
+            r.a.s.choose("repo /r/mole")
+        }
+        r.a.s.knows(settings(true, ["pier", "mole", "mole/lamp"], [(data.T3_APP.clone(), false)]))
+        assert at(r) == (if picks { "/r/mole" } else { "/r/mole/lamp" })
+    }
+    let r = rig(harbour(), settings(true, ["pier"]))
+    r.a.s.picked("/r/mole")
+    assert r.a.s.went(1, .Refused(data.Refused { why: "That is no git repository." }))
+    r.settle()
+    assert r.has("That is no git repository.") && !r.a.s.adds_folder()
+}
+
+test "an issue that the prompt names and no card has is linked once the card is there, and then none is made" {
+    let r = in_t3(synced())
+    assert r.has("Create Linear ticket")
+    let page = synced()
+    page.cards = [card(7, "HRB-7")]
+    r.board(page)
+    r.writes("Go on with HRB-7 and hrb-8, then HRB-9")
+    // Another board has a card for the second one, which only the engine knows.
+    assert r.has("Link this card to HRB-8")
+    r.finds([], .Some("HRB-9"))
+    assert r.has("Link this card to HRB-9") && !r.has("Create Linear ticket")
+    let _ = r.outs()
+    r.press("Start Session")
+    let .Some(it) = r.started() else { assert false; return }
+    assert it.ticket == .Some(false)
+    page.cards.push(card(77))
+    r.a.s.show(page)
+    assert r.outs() == [.Do { n: 0, command: .Card(.LinkIssue { card: id(77), issue: "HRB-9", take_title: true, board: .None }) }, .Close]
+
+    // Without Linear, or once the user doesn't want it, nothing is linked.
+    let off = rig(synced(), settings())
+    off.writes("HRB-9")
+    assert !off.has("Link this card")
+    let own = in_t3(synced())
+    own.writes("HRB-9")
+    own.press("Link this card")
+    assert own.a.s.link().is_none() && own.has("Create Linear ticket")
+}
+
+test "whether a session makes a ticket is the board's to say, and what the user changes there is the board's from then on" {
+    // What the board says, whether the user changes it, and what the board is told.
+    for (says, changes, told) in [(Option<bool>.None, false, Option<bool>.None), (.None, true, .Some(false)), (.Some(false), true, .Some(true))] {
+        let r = in_t3(synced(says))
+        r.writes("Paint")
+        if changes { r.press("Create Linear ticket") }
+        let _ = r.outs()
+        r.press("Start Session")
+        let .Some(it) = r.started() else { assert false; return }
+        assert it.ticket == told
+        assert r.a.s.went(it.n, .Done)
+        let after: Vec<Out> = if told is .Some(on) { [.Do { n: 0, command: .Board(.Edit { board: id(1), edits: [.CreateTicketForSessions(on)] }) }, .Close] } else { [.Close] }
+        assert r.outs() == after
+    }
+    assert !in_t3(harbour(.Some(t3("pier")))).has("Create Linear ticket")
+}
+
+test "the pull requests get the board's labels until the session has its own" {
+    let page = harbour(.Some(t3("pier")))
+    page.board.pr_labels = ["bug", "Pier"]
+    let r = in_t3(page)
+    assert r.a.s.chosen_labels() == ["bug", "Pier"]
+    r.does(.Labels)
+    r.does(.Label { ix: 0 })
+    assert r.a.s.labels == .Some(["Pier"]) && r.a.s.all_labels() == ["bug", "Pier"]
+    // The same ones again are the board's.
+    r.does(.Label { ix: 0 })
+    assert r.a.s.labels.is_none()
+    let field = ui.TextField {}
+    field.set(" ui, BUG ")
+    r.a.s.label = field
+    r.does(.NewLabel { what: .Submit })
+    assert r.a.s.labels == .Some(["bug", "Pier", "ui"]) && r.a.s.label.value == ""
+    r.writes("Paint")
+    let _ = r.outs()
+    r.does(.Start)
+    let .Some(it) = r.started() else { assert false; return }
+    assert it.edits == [.T3(.Some(t3("pier"))), .PrLabels(.Some(["bug", "Pier", "ui"]))]
+}
+
+test "Escape closes the menu before the sheet, and closing takes the box with it" {
+    let r = in_t3(harbour())
+    r.press("T3 project")
+    assert r.a.s.has_menu()
+    r.does(.Shut)
+    assert !r.a.s.has_menu() && r.outs().find({ one => one == .Close }).is_none()
+    r.hears(.Escape)
+    let boxed = r.a.s.outs.any({ one => one is .Box { slot: SLOT, order: .Close } })
+    assert boxed && r.outs() == [.Close]
+}
+
+priv fn Rig.finds(mut r: Rig, like: Vec<data.Like>, ticket: Option<str> = .None) {
+    r.does(.Rested { n: r.a.s.keys })
+    if r.a.s.looks_for() is .Some(prompt) { r.a.s.finds(prompt, data.SessionsPage { like: like.clone(), ticket: ticket.clone() }, [data.BoardRow { id: id(1), name: "Harbour", symbol: "tray" }]) }
+    r.settle()
+}
+
+test "sessions like the prompt are shown once typing rests, and the user goes to one, or hides them and starts anew" {
+    let near = card(8, "HRB-8")
+    near.can_chat = true
+    near.says = .Some("Waiting for you")
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("Paint the")
+    let early = r.a.s.keys
+    r.writes("Paint the pier again")
+    r.does(.Rested { n: early })
+    assert r.a.s.looks_for().is_none()
+    r.finds([data.Like { card: near.clone(), why: .Similar }])
+    assert r.has("Similar sessions in progress") && r.has("HRB-8") && r.has("Similar session · Harbour · Waiting for you")
+    // It stays while the next words are typed, and what comes for the words before changes nothing.
+    r.writes("Paint the pier again today")
+    r.a.s.finds("Paint the", data.SessionsPage {}, [])
+    r.settle()
+    assert r.has("Similar sessions in progress")
+    r.press("Hide suggestions")
+    assert !r.has("Similar sessions in progress") && r.a.s.can_start()
+    for (button, chat) in [("Open Chat", true), ("Show Card", false)] {
+        let next = in_t3(harbour(.Some(t3("pier"))))
+        next.writes("HRB-8")
+        next.finds([data.Like { card: near.clone(), why: .Ticket }])
+        assert next.has("This ticket already has a session in progress")
+        let _ = next.outs()
+        next.press(button)
+        assert next.outs() == [.Go { card: id(8), chat }, .Close]
+    }
+}
+
+test "the address of a pull request alone opens the session that has it, and starts none while that is looked for" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("https://github.com/acme/pier/pull/7")
+    assert r.a.s.looks_for() == .Some("https://github.com/acme/pier/pull/7") && !r.a.s.can_start()
+    r.finds([data.Like { card: card(8), why: .PullRequest }])
+    assert r.has("This PR already has a session") && r.has("Open Session") && !r.has("Start Session")
+    let _ = r.outs()
+    r.hears(.Return)
+    assert r.outs() == [.Go { card: id(8), chat: true }, .Close]
+    for hides in [true, false] {
+        let next = in_t3(harbour(.Some(t3("pier"))))
+        next.writes("https://github.com/acme/pier/pull/7")
+        next.finds(if hides { [data.Like { card: card(8), why: .PullRequest }] } else { [] })
+        if hides { next.press("Hide suggestions") }
+        let _ = next.outs()
+        next.press("Start Session")
+        assert next.started().is_some()
+    }
+}
+
+test "a slash lists the skills of the place, a key puts one into the prompt, and the next slash has them read again" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    let from: data.Source = .Skills { folder: .Some("/w/pier"), runtime: .T3 }
+    let _ = r.outs()
+    r.writes("/")
+    assert r.asks() == [from.clone()]
+    let of = data.SkillOf { from: .Project, is_command: false }
+    r.answer(from, [data.Named { id: "paint", name: "paint", more: "Paints things", skill: .Some(of) }, data.Named { id: "plan", name: "plan", more: "Plans things", skill: .Some(of) }])
+    assert r.has("Paints things") && r.has("Plans things")
+    r.writes("/pl")
+    assert !r.has("Paints things") && r.asks().is_empty()
+    r.hears(.Return)
+    assert r.a.s.draft.markdown() == "/plan " && r.started().is_none() && !r.a.s.is_over
+    r.writes("/plan the pier /")
+    assert r.asks() == [from.clone()] && r.has("Paints things")
+    // Escape closes the list first, then the sheet.
+    r.hears(.Escape)
+    assert !r.has("Paints things") && !r.a.s.is_over
+    r.hears(.Escape)
+    assert r.a.s.is_over
+}
+
+/// Whether the app was told to remove the file at `at`.
+fn Rig.forgot(r: Rig, at: str) -> bool { r.a.s.outs.any({ one => one is .Box { order: .Forget { path }, .. } && path == at }) }
+
+/// Where a copy of an attached file lies.
+priv fn copy_of(name: str) -> str { "/lab/attachments/0123456789abcdef0123456789abcdef/$name" }
+
+test "pictures and files go with the prompt, once all are there, and what was taken out doesn't" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("Paint it like this")
+    r.press("Attach files")
+    assert r.outs().any({ one => one == .PickFiles })
+    r.hears(.PictureComing)
+    r.hears(.PastePicture { path: "/tmp/made-up.png" })
+    r.hears(.Files { paths: ["/home/one.pdf", "/home/two.pdf", "/home/three.pdf"] })
+    let asked: Vec<u64> = [id for one in r.outs() if one is .CopyFile { id, .. }]
+    assert asked.len() == 3 && r.has("Picture 1") && r.has("two.pdf") && r.has("Adding the files")
+    r.does(.TakeOut { what: .File { id: asked[0] } })
+    assert r.outs() == [.LeaveFile { id: asked[0] }] && !r.has("one.pdf")
+    r.does(.Start)
+    assert r.started().is_none() && r.has("Starts once the files are ready")
+    r.a.s.copied(asked[1], .Ok(copy_of("two.pdf")))
+    assert r.started().is_none()
+    r.a.s.copied(asked[2], .Ok(copy_of("three.pdf")))
+    let sent: Vec<Vec<str>> = [pictures.clone() for one in r.outs() if one is .Do { command: .Agent(.QuickTask { pictures, .. }), .. }]
+    assert sent == [["/tmp/made-up.png", copy_of("two.pdf"), copy_of("three.pdf")]]
+}
+
+test "an attached picture shows its pixels, opens on a press, and lets go of them when it goes, the window closes or the sheet does" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    let shot = "/tmp/made-up.png"
+    r.hears(.PictureComing)
+    r.hears(.PastePicture { path: shot.clone() })
+    assert r.outs().any({ one => one == .Picture { path: shot.clone() } })
+    r.does(.Picture { path: shot.clone(), image: .None, w: 0.0, h: 0.0 })
+    r.does(.Picture { path: "/tmp/another.png", image: .None, w: 9.0, h: 9.0 })
+    assert r.a.s.thumb(shot).is_none() && r.a.s.thumb("/tmp/another.png").is_none()
+    r.press("Picture 1")
+    assert r.outs().any({ one => one == .Open { path: shot.clone() } })
+    let gone = Out.DropPicture { path: shot.clone() }
+    r.a.s.leave()
+    assert r.outs().any({ one => one == gone })
+    r.a.s.dress(r.a.t)
+    assert r.outs().any({ one => one == .Picture { path: shot.clone() } })
+    r.does(.TakeOut { what: .Picture { ix: 0 } })
+    assert r.outs().any({ one => one == gone })
+    r.hears(.PictureComing)
+    r.hears(.PastePicture { path: shot.clone() })
+    let _ = r.outs()
+    r.a.s.close()
+    assert r.outs().any({ one => one == gone })
+}
+
+test "a file that can't be copied is said and starts nothing, there are ten at most, and closing lets go of all" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("Paint")
+    r.a.s.attach(["/home/one.pdf"])
+    let _ = r.outs()
+    r.does(.Start)
+    r.a.s.copied(1, .Err("The file is over 200 MB."))
+    assert r.outs() == [.Say { text: "one.pdf isn't attached. The file is over 200 MB." }] && r.a.s.has_draft()
+    r.hears(.Promised { drop: 1 })
+    r.hears(.Written { drop: 1, paths: [] })
+    assert r.outs() == [.Say { text: kit.composer.PROMISED.clone() }] && r.a.s.draft.is_ready()
+    let many: Vec<str> = ["/home/$n.pdf" for n in 0..12u64]
+    r.a.s.attach(many)
+    let outs = r.outs()
+    assert outs.len() == 11 && outs[10] == .Say { text: kit.composer.TOO_MANY.clone() }
+    // The drop had the number before them.
+    r.a.s.copied(3, .Ok(copy_of("0.pdf")))
+    r.does(.TakeOut { what: .Picture { ix: 0 } })
+    assert r.a.s.outs.any({ one => one is .Box { order: .Forget { path }, .. } && path == copy_of("0.pdf") })
+    let _ = r.outs()
+    let left = r.a.s.unsent()
+    assert left is .Some(one) && one.copying.len() == 9 && one.pictures.is_empty()
+    r.a.s.close()
+    assert [1u64 for one in r.outs() if one is .LeaveFile { .. }].len() == 9
+}
+
+test "a pull request's address with a picture is for a new session" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("https://github.com/acme/pier/pull/7")
+    assert r.a.s.pasted().1
+    r.hears(.PictureComing)
+    r.hears(.PastePicture { path: "/tmp/made-up.png" })
+    assert r.a.s.pasted() == (.None, false) && r.a.s.can_start()
+}
+
+test "what another app still writes goes with the prompt once it is there, and whatever nobody waits for is removed" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("Paint")
+    r.hears(.Promised { drop: 7 })
+    r.does(.Start)
+    assert r.has("File from another app") && r.started().is_none()
+    r.hears(.Written { drop: 7, paths: ["/drop/one.eml"] })
+    let id = r.a.s.files
+    assert r.outs() == [.CopyFile { id, path: "/drop/one.eml" }]
+    r.a.s.copied(id, .Ok(copy_of("one.eml")))
+    assert r.outs().any({ one => one is .Do { command: .Agent(.QuickTask { pictures, .. }), .. } && pictures == [copy_of("one.eml")] })
+    // Taken out before it was there, more than there is room for, and still being written when the window closes.
+    let next = in_t3(harbour(.Some(t3("pier"))))
+    next.hears(.Promised { drop: 8 })
+    next.does(.TakeOut { what: .File { id: next.a.s.files } })
+    next.hears(.Written { drop: 8, paths: ["/drop/late.eml"] })
+    assert next.forgot("/drop/late.eml") && next.a.s.draft.is_ready()
+    let nine: Vec<str> = ["/home/$n.pdf" for n in 0..9u64]
+    next.a.s.attach(nine)
+    next.hears(.Promised { drop: 9 })
+    let _ = next.outs()
+    next.hears(.Written { drop: 9, paths: ["/drop/a.eml", "/drop/b.eml"] })
+    assert next.forgot("/drop/b.eml") && !next.forgot("/drop/a.eml") && next.outs().any({ one => one == .Say { text: kit.composer.TOO_MANY.clone() } })
+    let last = in_t3(harbour(.Some(t3("pier"))))
+    last.hears(.Promised { drop: 10 })
+    last.a.s.leave()
+    assert last.a.s.draft.is_ready() && !last.a.s.waits_for(last.a.s.files)
+}

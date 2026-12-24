@@ -1,0 +1,65 @@
+/// What the user can still put on a board, and what is on one already. The commands that import go by the same.
+namespace rules
+
+/// Who has a thread or a pane: the coordinator of the board with that name, or the card at that place.
+priv enum Holder { Seat(str), Card(u64) }
+/// By `data.thread_key` and `pane_key`.
+priv struct Held { threads: Map<str, Holder> = Map.new(), panes: Map<str, Holder> = Map.new() }
+
+/// All that somebody has, but for one card. A card on its way out holds no thread, but has its pane until it is gone.
+priv fn held(boards: data.Workspace, but: Option<base.Id<base.of.Card>>) -> Held {
+    let out: Held = Held {}
+    for i in 0..boards.cards.len() {
+        let card: view data.Card = boards.cards[i].value
+        if but == .Some(card.id) { continue }
+        let .Some(agent) = card.agent.clone() else { continue }
+        if agent.value.rex is .Some(pane) { out.panes.insert(pane_key(pane.value), .Card(i)) }
+        if !card.pending_archive && agent.value.runs_in() == .T3 { out.threads.insert(data.thread_key(agent.value.thread_id), .Card(i)) }
+    }
+    // A coordinator's is never offered, whatever a card says.
+    for (board, one) in coordinators(boards) {
+        if one.rex is .Some(pane) { out.panes.insert(pane_key(pane.value), .Seat(board.clone())) }
+        if one.runs_in() == .T3 { out.threads.insert(data.thread_key(one.thread_id), .Seat(board.clone())) }
+    }
+    out
+}
+
+priv fn pane_key(pane: data.RexPane) -> str { "${pane.session_id.text} ${pane.block_id.text}" }
+
+/// From what was just read: `seen.threads`, or the issues of `seen.due`. Coordinators and threads that a thread started are left out.
+/// The latest thread comes first, and the most urgent issue.
+priv fn importable(boards: data.Workspace, board: Option<data.Board>, from: data.Source, seen: data.Seen) -> Vec<data.Importable> {
+    if from is .DueIssues { .. } {
+        let .Some(of) = board else { return [] }
+        let (.Some(day), .Ok(due)) = (of.due_today.clone(), try seen.all_due()) else { return [] }
+        let mine: Vec<data.Issue> = due.filter({ issue => is_due(issue, day.value.day, day.value.include_overdue) })
+        return [data.Importable { what: .Issue(one.0.clone()), was_removed: one.1 } for one in missing_from(boards, of, mine)]
+    }
+    let (held, out): (Held, Vec<data.Importable>) = (held(boards, .None), [])
+    let threads: Vec<data.Thread> = seen.threads.filter({ thread => thread.parent.is_none() })
+    threads.sort_by { a, b => at_ms(b).cmp(at_ms(a)) }
+    for thread in threads {
+        let on: Option<data.OnCard> = match (if thread.pane is .Some(pane) { held.panes.lookup(pane_key(pane)) } else { held.threads.lookup(data.thread_key(thread.id)) }) {
+            .Some(.Seat(_)) => continue
+            .Some(.Card(i)) => .Some(on_card(boards, boards.cards[i].value))
+            .None => .None
+        }
+        out.push(data.Importable { what: .Thread(thread.clone()), on })
+    }
+    out
+}
+
+priv fn at_ms(thread: data.Thread) -> i64 { if thread.updated_at is .Some(at) { at.ms } else { 0 } }
+
+priv fn on_card(boards: data.Workspace, card: data.Card) -> data.OnCard {
+    let b: Option<u64> = boards.boards.find_index({ board => board.value.id == card.board_id })
+    data.OnCard { card: card.id, board: card.board_id, name: if b is .Some(b) { boards.boards[b].value.name.clone() } else { "" } }
+}
+
+/// Those that aren't on the day's board, the most urgent first and those without a priority last, and whether the user deleted it there.
+priv fn missing_from(boards: data.Workspace, board: data.Board, due: Vec<data.Issue>) -> Vec<(data.Issue, bool)> {
+    let removed: Vec<base.TextId<base.of.LinearIssue>> = if board.due_today is .Some(link) { link.value.dismissed_issues.clone() } else { [] }
+    let out: Vec<(data.Issue, bool)> = [(issue.clone(), removed.contains(issue.link.issue_id)) for issue in due if having(boards, board.id, issue.link.issue_id, .None).is_none()]
+    out.sort_by { x, y => if rank(x.0) == rank(y.0) { x.0.link.identifier.cmp(y.0.link.identifier) } else { rank(x.0).cmp(rank(y.0)) } }
+    out
+}

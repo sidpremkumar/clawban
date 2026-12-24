@@ -1,0 +1,94 @@
+/// What the user does with a message that waits for the end of the turn. Its words are in the box again, or still in the chat, but never gone.
+namespace chat
+
+@derive(Copy, Eq, Show) pub enum Queue {
+    /// Into the turn that runs.
+    Steer
+    /// In the place of that turn.
+    Now
+    TakeBack
+}
+
+/// How it went. `Unsure`: it may have happened, but no answer came.
+@derive(Copy, Eq) pub enum Went { Did, Not, Unsure }
+
+/// What the engine was asked and hasn't answered. `text` are the words of a message that is to come back, and `after` what it stood below.
+struct Asking { item: str, what: Queue, text: str, pictures: Vec<str> = [], after: str }
+
+fn Queue.label(q: Queue) -> str { match q { .Steer => "Steer", .Now => "Send now", .TakeBack => "Take back" } }
+fn Queue.icon(q: Queue) -> str { match q { .Steer => "arrow.turn.down.right", .Now => "bolt", .TakeBack => "arrow.uturn.backward" } }
+fn Queue.tip(q: Queue, who: str, running: bool) -> str {
+    match q {
+        .Steer => "Send it into the current turn of $who, without stopping it"
+        .Now => if running { "Stop the current turn of $who and start with this message, before the others that wait" } else { "Start with this message now" }
+        .TakeBack => "Put it back into the box, before $who gets it"
+    }
+}
+
+/// The buttons below a message, at the right. Where one line has no room for them, each has its own.
+fn Near.queue(mut n: Near, item: Item, room: Room, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    let (from, y, h, x) = (n.presses.len(), n.h + 6.0, t.control(), 0.0f32)
+    for what in [Queue.Steer, .Now, .TakeBack] {
+        n.press(.Queue { item: item.id.clone(), what }, x, y, h, t, measure)
+        let last = n.presses.len() - 1
+        n.presses[last].at.w += t.icon(.Meta) + 6.0
+        x += n.presses[last].at.w + 6.0
+    }
+    let fits = x - 6.0 <= room.w
+    for i in from..n.presses.len() {
+        let at = n.presses[i].at
+        n.presses[i].at.x = if fits { at.x + room.w - (x - 6.0) } else { std.num.max(room.w - at.w, 0.0) }
+        if !fits { n.presses[i].at.y = y + (i - from).to_f32() * (h + 4.0) }
+        n.h = n.presses[i].at.y + h
+    }
+}
+
+/// Without a turn there is nothing to steer.
+fn Screen.draw_queue(s: Screen, item: str, what: Queue, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    if what is .Steer && !c.running { return }
+    let asked = c.asking.any({ a => a.item == item }) || what is .TakeBack && c.find(item) is .Some(at) && c.items[at].is_blank()
+    kit.button(mut v, "queue", what.label(), kit.ButtonLook { icon: what.icon(), tip: what.tip(c.called(), c.running), disabled: asked }, t, .Queue { item: item.clone(), what })
+}
+
+/// T3 lists a message a moment before it has its words. Taken back then, it would be lost.
+priv fn Item.is_blank(i: Item) -> bool { i.body is .Words { text, pictures, .. } && text.is_empty() && pictures.is_empty() }
+
+/// A second press does nothing until the engine has said how the first went.
+fn Screen.queue(mut s: Screen, item: str, what: Queue) {
+    let c = s.talks[s.now]
+    let .Some(at) = c.find(item) else { return }
+    if !c.items[at].waits || c.asking.any({ a => a.item == item }) || what is .TakeBack && c.items[at].is_blank() { return }
+    let after = ""
+    for i in c.items[..at] { if !i.waits { after = i.id.clone() } }
+    let (key, text) = (c.key.clone(), c.items[at].source())
+    let pictures: Vec<str> = if c.items[at].body is .Words { pictures: own, .. } { own.clone() } else { [] }
+    s.talks[s.now].asking.push(Asking { item: item.clone(), what, text, pictures, after })
+    s.outs.push(.Queue { chat: key, item: item.clone(), what })
+}
+
+/// What the engine writes where it took a secret out.
+priv const MARKS: [str; 2] = ["[REDACTED PEM PRIVATE KEY]", "[REDACTED]"]
+const LEFT_OUT: str = "Something that looked like a secret was left out. Type it again."
+const ONLY_SECRET: str = "The message was only something that looked like a secret. Type it again."
+
+/// Words that a page showed, into the box. No page has a secret, so the user hears when one is missing.
+fn Screen.give_shown(mut s: Screen, ix: u64, text: str, move pictures: Vec<str>) {
+    let rest = text.clone()
+    for mark in MARKS { rest = rest.replace(mark, "") }
+    let is_all = rest != text && rest.trim_view().is_empty()
+    s.talks[ix].give_back(if is_all { "" } else { text.clone() }, move pictures)
+    if rest != text { s.troubles(ix, if is_all { ONLY_SECRET } else { LEFT_OUT }) }
+}
+
+/// How that went. After Take back the words and pictures are in the box again. When nobody knows whether it was taken back, they stay in the chat as a
+/// message that may not have arrived, until a page has it.
+pub fn Screen.queue_went(mut s: Screen, key: str, item: str, went: Went) {
+    let .Some(ix) = s.talk_of(key) else { return }
+    let .Some(at) = s.talks[ix].asking.view_of().find_index({ a => a.item == item }) else { return }
+    let .Some(a) = s.talks[ix].asking.try_remove(at) else { return }
+    if a.what != .TakeBack || went is .Not { return }
+    s.talks[ix].take_items([i.clone() for i in s.talks[ix].items if i.id != item])
+    s.talks[ix].found = [id.clone() for id in s.talks[ix].found if id != item]
+    if went is .Did { s.give_shown(ix, a.text, a.pictures.clone()) } else { s.talks[ix].keep_unsure(a.text, a.pictures.clone(), a.after) }
+}

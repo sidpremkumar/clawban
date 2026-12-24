@@ -1,0 +1,89 @@
+/// The message board of a board: what the missions' mates and the captain tell each other, as the Mac's Inbox lists it, and the phone's own
+/// box to write to one of them.
+namespace ios
+
+/// The words for each reader stand under their name, so they never reach somebody else, also after a restart.
+priv fn wall_box(board: base.Id<base.of.Board>, to: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: "wall ${board.text()} $to" } }
+
+/// Its box, while it is open.
+fn Phone.wall_draft(p: Phone) -> Option<base.TextId<base.of.Thread>> {
+    let (.Some(to), .Some(board)) = (p.wall.clone(), p.on) else { return .None }
+    .Some(wall_box(board, to))
+}
+
+/// Who gets what is written: whoever was picked, or the first there is, but nobody while words wait for one who isn't there now.
+fn Phone.reader(p: Phone) -> Option<screens.inbox.Reader> { p.tray.reader(p.wall.clone()?, p.draft() == "") }
+
+/// Whether somebody would read what is written into the box.
+fn Phone.is_heard(p: Phone) -> bool { if p.wall.is_some() { p.reader().is_some() } else { p.thread().is_some() } }
+
+/// Opens it, with the words that wait there if there are any, or closes it.
+fn Phone.open_wall(mut p: Phone, on: bool) {
+    if on == p.wall.is_some() || (on && (p.place != .Captain || p.card.is_some())) { return }
+    let .Some(board) = p.on else { return }
+    p.wall = .None
+    if on {
+        let (all, start) = (p.tray.readers(), wall_box(board, "").text)
+        p.wall = .Some(if all.is_empty() { "" } else { all[0].key() })
+        for d in p.drafts { if d.of.text.starts_with(start) { p.wall = .Some(d.of.text[start.len()..].clone()) } }
+        p.is_over = false
+        // Nobody sees the tray's fields now.
+        p.tray.drop_secrets()
+    }
+    p.show_tray()
+    p.moved()
+}
+
+/// The words go along to whoever is picked now.
+fn Phone.pick_reader(mut p: Phone, key: str) {
+    p.sheet = .None
+    let .Some(was) = p.wall.clone() else { return }
+    if was == key || !p.tray.readers().any({ one => one.key() == key }) { return }
+    let words = p.draft()
+    p.typed("")
+    p.wall = .Some(key.clone())
+    if words != "" { p.typed(both(p.draft(), words, "\n\n")) }
+    p.refills += 1
+}
+
+/// Sends what is written there, once.
+fn Phone.posts(mut p: Phone, mut cmds: ui.Cmds<In>) {
+    let written = p.draft()
+    let text = written.trim().clone()
+    if text == "" || p.todo.any({ one => one.1 is .Message { .. } }) { return }
+    let (.Some(board), .Some(one), .Some(of)) = (p.on, p.reader(), p.wall_draft()) else { p.trouble = p.hint(); return }
+    p.todo.push((.Crew(.Tell { board, seat: one.seat(), card: .None, text, notes: [] }), .Message { it: Draft { of, text: written } }))
+    p.tray.to_latest()
+    p.wait(mut cmds)
+}
+
+fn draw_wall(mut v: ui.View<In>, p: Phone, cramped: bool) {
+    let t = p.t
+    v.col("wall", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if !cramped { page_bar(mut v, "Message board", .Wall { on: false }, p.low) { mut _v => } }
+        v.scope("list", { move what: screens.inbox.In => In.Tray { what: move what } }) { mut v => screens.inbox.draw_messages(mut v, "all", p.tray, t) }
+        trouble(mut v, p, 4.0)
+        let to = if p.reader() is .Some(one) { one.name() } else { "Pick someone" }
+        if !cramped && !p.tray.readers().is_empty() {
+            v.row("whom", ui.Box { w: .Fill, pad: ui.Insets { left: SIDE, right: SIDE, top: 4.0 } }) { mut v =>
+                tap(mut v, "to", "To $to, pick someone else", .Fill, ui.Box { min_h: t.touch(), gap: 8.0, align: .Center }, t, .Sheet { which: .Some(.Readers) }) { mut v =>
+                    v.text("label", "To", t.words(mut v, .Meta, .TextFaint))
+                    v.text_box("name", to, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+                    kit.symbol(mut v, "more", "chevron.down", t.icon(.Meta), t.color(.TextDim))
+                }
+            }
+        }
+        composer(mut v, p, p.hint())
+    }
+}
+
+/// Everybody who can be written to, in a sheet.
+fn draw_readers(mut v: ui.View<In>, p: Phone) {
+    let t = p.t
+    let now = if p.reader() is .Some(one) { one.key() } else { "" }
+    v.col("readers", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(SIDE) }) { mut v =>
+        for one in p.tray.readers() {
+            pick_row(mut v, "to-${one.key()}", one.name(), one.key() == now, t, .Reader { key: one.key() }) { mut v => v.text_box("name", one.name(), .Fill, .Hug, t.words(mut v, .Body, .Text)) }
+        }
+    }
+}

@@ -1,0 +1,270 @@
+/// The engine for the parts of its own process that run beside it, such as `monitor`: they ask from other threads, the engine
+/// answers on its own, and nothing is written down as JSON in between.
+namespace engine
+
+/// What one of them asks, and where the answer goes. Closed without one, the engine is gone.
+pub linear struct Question { what: Within, back: std.sync.Sink<Told> }
+
+/// `Wish` is only for `InKeeps`, `Late`, `Found` and `Read` for `InLates`, `App` for `InApp`, `Went` and `Carry` for `InPosts`, `Look` for `InView`, and `SetUp` for `InSettingUp`.
+pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, App(data.Wish), Went { id: str, how: Sent }, Carry(data.Command), Look, SetUp { change: str, came: Result<SetUp, data.Refused> }, Read { what: data.Read, wants: Needed, came: Result<data.Page, data.Refused> } }
+/// `Carries` is what whoever asked does itself now.
+pub enum Told { Reply(data.Reply), Granted(Granted), App(Result<bool, outside.Failed>), Carries(Vec<Errand>) }
+
+/// Where they ask. The engine looks at it whenever `bell` wakes it.
+/// `door` and `bell` are for `Inside`, and with `shelf` for `InView`.
+pub linear struct Desk { priv questions: std.sync.Channel<Question>, pub door: std.sync.Sink<Question>, pub bell: std.sys.Waker, pub shelf: Shared<std.sync.Mutex<Shelf>> }
+
+/// The boards as the engine laid them out last.
+pub linear struct Shelf { priv laid: Option<Shared<data.Workspace>> }
+
+fn Shelf.put(mut s: Shelf, move new: Option<Shared<data.Workspace>>) { if move std.mem.replace(mut s.laid, move new) is .Some(old) { Shared.release(move old) } }
+
+/// Only the engine's thread does it, and between two batches. While nothing changed, the copy that is there stays. Whoever still looks at an
+/// older one keeps it until they are done.
+fn Desk.lay(d: Desk, boards: data.Workspace) {
+    Shared.with_mutex(d.shelf) { mut s =>
+        if s.laid is .Some(there) && Shared.with(there, { old => old == boards }) { return }
+        // The old one first, so that there aren't two for a moment.
+        s.put(.None)
+        s.put(.Some(Shared.new(boards.clone())))
+    }
+}
+
+/// It waits for what comes after this event, or for what the app says to the wish of this number.
+@derive(Copy) enum Awaits { News(u64), App(u64) }
+linear struct Waiting { back: std.sync.Sink<Told>, what: Awaits, until: u64 }
+/// How long the app may take. Drawing a canvas it gives up by itself after a minute, and says why.
+const WISH_MS: u64 = 30_000
+const DRAW_MS: u64 = 75_000
+fn patience(wish: data.Wish) -> u64 { if wish is .Draw { .. } { DRAW_MS } else { WISH_MS } }
+
+pub fn Desk.open(mut hub: Hub) -> Desk fails { std.sys.IoError } {
+    let bell: std.sys.Waker = hub.bell()?
+    let questions: std.sync.Channel<Question> = std.sync.Channel.unbounded<Question>()
+    Desk { bell: move bell, shelf: Shared.new_mutex<Shelf>(Shelf { laid: .None }), door: questions.sink(), questions: move questions }
+}
+
+/// Whoever asks from now on, or waits for an answer, hears that the engine is gone.
+pub fn Desk.close(d: Desk) {
+    d.questions.close()
+    loop {
+        let .Ok(Question { back, .. }) = d.questions.try_recv() else { return }
+        hang_up(move back)
+    }
+}
+
+priv fn hang_up(move back: std.sync.Sink<Told>) {
+    back.close()
+    back.release()
+}
+
+fn gone(move w: Waiting) {
+    let Waiting { back, .. } = move w
+    hang_up(move back)
+}
+
+priv fn answer(move back: std.sync.Sink<Told>, move reply: data.Reply) { give(move back, .Reply(reply)) }
+
+priv fn give(move back: std.sync.Sink<Told>, move told: Told) {
+    // Whoever asked may have stopped waiting.
+    let _ = back.send(move told)
+    back.release()
+}
+
+/// What `data.Engine` is inside the engine's process.
+pub layer Inside(desk: std.sync.Sink<Question>, bell: std.sys.Waker): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        match asked(desk, bell, .Act(ask.clone()))? { .Did(answer) => answer, .Refused(why) => fail why, _ => fail data.Gone { may_have_acted: true } }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        match asked(desk, bell, .Read(what.clone()))? { .Page(page) => page, .Refused(why) => fail why, _ => fail data.Gone { may_have_acted: false } }
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        match asked(desk, bell, .News { engine: engine.clone(), after, wait_ms })? { .News(news) => news, _ => fail data.Gone { may_have_acted: false } }
+    }
+}
+
+/// What `data.Boards` is there. The engine lays them out when it is asked, so what is taken is as new as the question or newer.
+pub layer InView(desk: std.sync.Sink<Question>, bell: std.sys.Waker, shelf: Shared<std.sync.Mutex<Shelf>>): data.Boards {
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let _ = asked_of(desk, bell, .Look)?
+        Shared.with_mutex(shelf) { mut s => if s.laid is .Some(there) { .Some(there.share()) } else { .None } }
+    }
+}
+
+/// How long after one agent had the app come to the front no other may.
+const LED_NS: u64 = 30_000_000_000
+
+/// The app comes to the front with that on show. Whoever asked doesn't wait for it, as the boards don't change. An agent that asks again
+/// and again, or many at once, don't take the keyboard from the user each time.
+fn Server.opens(mut s: Server, at: data.Place) -> data.Reply needs { std.sys.Clock } {
+    if !s.has_app() { return .Refused(data.Refused { why: "Clawban isn't open on this Mac, so it showed nothing." }) }
+    if s.owner.is_dry_run { return .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }) }
+    let now: u64 = std.sys.Clock.now()
+    if (if s.led is .Some(last) { now < last + LED_NS } else { false }) { return .Refused(data.Refused { why: "Clawban was just opened for the user, so it wasn't again. Give the user the link instead." }) }
+    s.led = .Some(now)
+    s.wishes += 1
+    s.owner.say(.Wished { number: s.wishes, wish: .ComeForward(at.clone()) })
+    .Did(data.Answer { made: [], notes: [] })
+}
+
+/// `outside.Desktop` for real: the app that is connected does it, and says how it went. When it quits before that, or takes too long, it may
+/// have happened.
+pub layer InApp(desk: std.sync.Sink<Question>, bell: std.sys.Waker): outside.Desktop {
+    fn grant(wish: data.Wish) -> bool fails { outside.Failed } {
+        match (try asked_of(desk, bell, .App(wish.clone()))) {
+            .Ok(.App(.Ok(granted))) => granted
+            .Ok(.App(.Err(why))) => fail why
+            .Err(data.Gone { may_have_acted: false }) => fail gone_now()
+            _ => fail failed(.TimedOut, "Clawban's engine went away before the app answered.")
+        }
+    }
+}
+
+fn asked(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move call: data.Call) -> data.Reply fails { data.Gone } {
+    match asked_of(desk, bell, .Call(call))? { .Reply(reply) => reply, _ => fail data.Gone { may_have_acted: true } }
+}
+
+fn asked_of(desk: std.sync.Sink<Question>, bell: std.sys.Waker, move what: Within) -> Told fails { data.Gone } {
+    let back: std.sync.Channel<Told> = std.sync.Channel.new<Told>(1)
+    defer std.sync.Channel.release(move back)
+    match move desk.send(Question { what: move what, back: back.sink() }) {
+        .Ok(_) => bell.wake()
+        .Err(.Full { item } | .Closed { item }) => {
+            let Question { back: unheard, .. } = move item
+            unheard.release()
+            fail data.Gone { may_have_acted: false }
+        }
+    }
+    back.recv() catch { _ => fail data.Gone { may_have_acted: true } }
+}
+
+/// Answers all that was asked inside since the last time. What it does shares a save, as over the socket.
+fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>) needs { Serves } {
+    let (asks, backs): (Vec<data.Ask>, Vec<std.sync.Sink<Told>>) = ([], [])
+    loop {
+        let .Ok(Question { what, back }) = desk.questions.try_recv() else { break }
+        let call: data.Call = match move what {
+            .Call(call) => call
+            .Wish(wish) => {
+                give(move back, .Granted(s.owner.grant(wish, s.now())))
+                continue
+            }
+            .Look => {
+                desk.lay(s.owner.boards.value)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .App(wish) => {
+                if s.has_app() {
+                    s.wishes += 1
+                    let until: u64 = std.sys.Clock.now() + patience(wish) * MS
+                    s.owner.say(.Wished { number: s.wishes, wish })
+                    waits.push(Waiting { back: move back, what: .App(s.wishes), until })
+                } else { give(move back, .App(.Ok(false))) }
+                continue
+            }
+            .Late { change, reply } => {
+                s.over(mut hub, change, reply)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Found { change, seen } => {
+                s.found(mut hub, change, seen)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .SetUp { change, came } => {
+                s.began_voice(change, came is .Ok(_))
+                let reply: data.Reply = try {
+                    let done: SetUp = came?
+                    s.owner.has_set_up(done, s.now())?
+                    .Did(done.answer.clone())
+                } catch { why => .Refused(why) }
+                s.over(mut hub, change, reply)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Read { what, wants, came } => {
+                s.has_read(mut hub, what, wants, came)
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Went { id, how } => {
+                let next: Vec<Errand> = s.owner.sent(id, how, s.now())
+                if !next.is_empty() { Outside.after(next) }
+                give(move back, .Granted(.Done))
+                continue
+            }
+            .Carry(command) => {
+                let Done { answers, after } = s.owner.act_all([data.Ask { change: "", by: .Clawban, command: command.clone() }], s.now())
+                let follows: Vec<Errand> = after.filter({ e => e.command != command })
+                if !follows.is_empty() { Outside.after(follows) }
+                give(move back, match answers[0] { .Ok(_) => .Carries(after.filter({ e => e.command == command })), .Err(why) => .Reply(.Refused(why.clone())) })
+                continue
+            }
+        }
+        match move call {
+            // They tell what they saw, and nobody else's word comes this way.
+            .Act(ask) => if ask.by == .Clawban {
+                asks.push(ask)
+                backs.push(move back)
+            } else { answer(move back, .Refused(data.Refused { why: "Only what Clawban noticed is told from inside." })) }
+            .Read(what) => {
+                let page: data.Reply = try { .Page(s.owner.read(what)?) } catch { why => .Refused(why) }
+                answer(move back, page)
+            }
+            .News { engine, after, wait_ms } => {
+                let news: data.News = s.owner.news(engine, after, true)
+                if news.missed || !news.events.is_empty() || wait_ms == 0 { answer(move back, .News(news)) } else {
+                    waits.push(Waiting { back: move back, what: .News(after), until: std.sys.Clock.now() + std.num.min<u64>(wait_ms, 3_600_000) * MS })
+                }
+            }
+            _ => answer(move back, .Refused(data.Refused { why: "Not from inside." }))
+        }
+    }
+    let Done { answers, after } = if asks.is_empty() { Done { answers: [], after: [] } } else { s.owner.act_all(asks, s.now()) }
+    let n: u64 = 0
+    for back in move backs {
+        answer(move back, match answers[n] { .Ok(said) => .Did(said.clone()), .Err(why) => .Refused(why.clone()) })
+        n += 1
+    }
+    if !after.is_empty() { Outside.after(after) }
+    s.send_waiting()
+    s.tell_all(mut hub)
+    let (now, last): (u64, u64) = (std.sys.Clock.now(), s.owner.last())
+    let i: u64 = 0
+    while i < waits.len() {
+        let is_over: bool = waits[i].until <= now
+        let told: Option<Told> = match waits[i].what {
+            .News(after) => if after < last || is_over { .Some(.Reply(.News(s.owner.news(s.owner.name, after, true)))) } else { .None }
+            .App(number) => if s.granted.find({ g => g.0 == number }) is .Some(said) { .Some(.App(said.1.clone())) } else if is_over || !s.has_app() {
+                .Some(.App(.Err(failed(.TimedOut, "Clawban's app didn't say whether it did that."))))
+            } else { .None }
+        }
+        let .Some(said) = move told else {
+            i += 1
+            continue
+        }
+        if move (try waits.swap_remove(i)) is .Ok(w) {
+            let Waiting { back, .. } = move w
+            give(move back, move said)
+        }
+    }
+    s.granted.clear()
+}
+
+/// Once nobody asks any more.
+pub fn Desk.release(move d: Desk) {
+    let Desk { questions, door, bell, shelf } = move d
+    Shared.release_mutex_with<Shelf>(move shelf) { move s =>
+        let Shelf { laid } = move s
+        if move laid is .Some(left) { Shared.release(move left) }
+    }
+    door.release()
+    std.sync.Channel.close_drain(move questions) { move q =>
+        let Question { back, .. } = move q
+        hang_up(move back)
+    }
+    bell.release()
+}

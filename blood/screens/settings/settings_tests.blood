@@ -1,0 +1,419 @@
+/// Settings worked with a pointer, a keyboard or a screen reader, without a window and without an engine.
+namespace screens.settings
+
+/// `timers` are what was to come after a pause; a test sends it.
+struct Shown { s: Screen, t: kit.Theme, timers: Vec<In> = [] }
+struct Rig { a: Shown, w: ui.Scene<In>, revision: u64 = 0 }
+
+priv fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw(mut v, "settings", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+fn rig(high: f32 = 620.0) -> Rig {
+    let t = kit.Theme.new(.Dark)
+    let r = Rig { a: Shown { s: Screen.new(ui.key("window").child("settings"), 10, t), t }, w: ui.Scene.open<In>(8192, 760.0, high) }
+    r.w.prefer(.Instant)
+    r.news(data.Settings {})
+    let _ = r.outs()
+    r
+}
+
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, { a, mut v => draw_shown(a, mut v) }, { mut a, w => a.s.measured(w, 0) }) }
+
+priv fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(move m, mut cmds)
+    let (due, rest) = hands.timers(mut cmds)
+    for one in due { a.timers.push(one.clone()) }
+    move rest
+}
+
+fn Rig.input(mut r: Rig, ev: ui.Input) {
+    r.w.input_with(mut r.a, ev, draw_shown, hear)
+    r.settle()
+}
+
+/// What no pointer or key brings in the test: a timer, or something done in a native box.
+fn Rig.tell(mut r: Rig, move what: In) {
+    let cmds = hear(mut r.a, move what, ui.Cmds.new<In>())
+    r.settle()
+    for id in hands.focuses(mut cmds) { r.input(.Focus { id }) }
+}
+
+/// The pause after the last key is over; those after the keys before it say nothing.
+fn Rig.waits(mut r: Rig) { for one in std.mem.replace(mut r.a.timers, []) { r.tell(one.clone()) } }
+
+/// The engine has these settings now.
+fn Rig.news(mut r: Rig, move settings: data.Settings) {
+    r.revision += 1
+    r.a.s.show(data.SettingsPage { settings: move settings }, r.revision)
+    r.settle()
+}
+
+fn Rig.go(mut r: Rig, page: str) { r.tell(.Page { id: page.clone() }) }
+
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
+
+/// Presses what a screen reader calls `name`.
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for ev in hands.press(r.w, name) { r.input(ev) } }
+
+fn Rig.types(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+
+/// What was asked of the engine and of the app, a word each. Orders to the boxes don't count.
+fn Rig.outs(mut r: Rig) -> str {
+    let out = ""
+    for one in std.mem.replace(mut r.a.s.outs, []) {
+        match one {
+            .Do(.App(.Set { key, value })) => out.push("$key=$value ")
+            .Do(.App(what)) => out.push("${std.json.encode(what)} ")
+            .Do(command) => out.push("${std.json.encode(command)} ")
+            .Wish(wish) => out.push("$wish ")
+            .Copy { text } => out.push("copied:$text ")
+            .Close => out.push("close ")
+            .Box { .. } => ()
+        }
+    }
+    out
+}
+
+/// Someone types in the box of the captain's instructions, which are then `text`.
+fn Rig.boxed(mut r: Rig, text: str) { r.tell(.Typed { at: 0, heard: .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } }) }
+
+test "a page has its sections, and each setting a row or a reason" {
+    let ids: Vec<str> = []
+    for one in pages() {
+        assert rig().a.s.sections_of(one.id).len() > 0
+        for s in rig().a.s.sections_of(one.id) { ids.push(s.id.clone()) }
+    }
+    assert ids.len() == tables.sections().len()
+    let later = ""
+    for row in tables.settings() { if row.section != "" && !is_drawn(row) { later.push("${row.key} ") } }
+    // These get theirs with their pages.
+    assert later == "rex.arguments.agy rex.arguments.claude rex.arguments.codex rex.localRepos t3.model t3.models t3.provider "
+    // And what is drawn stands on its page.
+    let r = rig(2400.0)
+    let all = data.Settings {}
+    all.links.value.pull_requests = .Some(.Custom)
+    all.rex.value.enabled = true
+    all.appearance.value.theme = "grove"
+    r.a.s.around.updates = .Some(Updates {})
+    r.news(all)
+    for page in pages() {
+        r.go(page.id)
+        r.settle()
+        let says = r.says()
+        for row in tables.settings() {
+            // A native box says its own name.
+            let here = rig().a.s.sections_of(page.id).view_of().any({ s => s.id == row.section }) && is_drawn(row) && long_at(row.key) is .None && row.key != "missions.maxParallelStages"
+            // The colours and the buttons say what they are in more words than the table has.
+            if here && row.key != COLOURS && row.key != ACTIONS { assert says.contains(row.title) }
+        }
+    }
+}
+
+test "a search wants every word and puts titles first" {
+    let first = ""
+    for (query, id) in [
+        ("grafana", "grafana"), ("theme", "appearance"), ("dark mode", "appearance"), ("api key", "linear"), ("stages in parallel", "missions"), ("squash", "reviews")
+        ("dock badge", "notifications"), ("zeppelin", ""), ("theme zeppelin", ""), ("paste pr links", "links"), ("beta", "updates"), ("  ", ""), ("hex", "hex"), ("voice", "hex"), ("dictation", "hex"), ("microphone", "hex")
+    ] {
+        let all = found(tables.sections(), query)
+        first = if all.len() > 0 { all[0].id.clone() } else { "" }
+        assert first == id
+    }
+    for s in tables.sections() { assert found(tables.sections(), s.title)[0].id == s.id }
+    for (query, id) in [("bridge dock", "notifications"), ("pull request t3", "links")] { assert found(tables.sections(), query).view_of().any({ s => s.id == id }) }
+    // What is set elsewhere isn't here to be found.
+    assert !found(tables.sections(), "board for quick tasks").view_of().any({ _s => true })
+}
+
+test "a search goes to its section, and the rail works while it finds nothing" {
+    let r = rig()
+    r.go("links")
+    r.input(.Focus { id: r.a.s.search_id() })
+    r.types("stages")
+    assert r.says().contains("Missions, button")
+    r.input(.Key { key: .Enter })
+    assert r.a.s.page == "captain" && r.a.s.lit == .Some("missions")
+    // At the top of the page, as far as that goes.
+    assert r.a.s.list.first() == 1 || r.a.s.list.at_end()
+    r.waits()
+    assert r.a.s.lit is .None
+    r.press("Clear")
+    r.types("zzzz")
+    assert r.says().contains("Nothing found.")
+    r.press("Rex Runtime")
+    assert r.a.s.page == "rex"
+}
+
+test "switches, steps and menus change a setting at once, and go back when it is refused" {
+    let r = rig()
+    r.go("captain")
+    r.press("More stages at once")
+    assert r.outs() == "missions.maxParallelStages=3 " && r.a.s.stages() == 3
+    r.go("system")
+    r.press("Record timings")
+    assert r.outs() == "app.perfTimings=true " && r.a.s.is_on("app.perfTimings")
+    // A page from before the answer says nothing of it.
+    r.news(data.Settings {})
+    assert r.a.s.is_on("app.perfTimings") && r.a.s.stages() == 3
+    r.a.s.answered("app.perfTimings", "The disk is full.")
+    r.a.s.answered("missions.maxParallelStages", "")
+    r.settle()
+    assert !r.a.s.is_on("app.perfTimings") && r.says().contains("The disk is full.") && r.a.s.stages() == 3
+    r.go("links")
+    r.press("Open agents in")
+    r.press("In T3 Code / Rex")
+    assert r.outs() == "links.sessions=\"agentApp\" " && r.a.s.layers.open.len() == 0
+    r.press("Open agents in")
+    r.press("In T3 Code / Rex")
+    assert r.outs() == ""
+}
+
+test "what is typed is saved after a pause, with another page and on closing" {
+    let r = rig()
+    r.go("captain")
+    r.boxed("Be")
+    r.boxed("Be brief.")
+    assert r.outs() == ""
+    r.waits()
+    assert r.outs() == "captain.instructions=\"Be brief.\" "
+    // What comes from the engine meanwhile takes no letter away.
+    r.a.s.answered("captain.instructions", "")
+    r.boxed("Be brief. Ask")
+    let old = data.Settings {}
+    old.captain.value.instructions = "Be brief."
+    r.news(old)
+    assert r.a.s.texts[0].draft.text == "Be brief. Ask"
+    r.go("links")
+    assert r.outs() == "captain.instructions=\"Be brief. Ask\" "
+    r.boxed("Be brief. Ask first.")
+    r.input(.Key { key: .Escape })
+    assert r.outs() == "captain.instructions=\"Be brief. Ask first.\" close "
+}
+
+test "a text that was refused stays, and one from the engine shows" {
+    let r = rig()
+    r.boxed("Be brief.")
+    r.waits()
+    r.a.s.answered("captain.instructions", "Not now.")
+    assert r.a.s.texts[0].draft.text == "Be brief."
+    let _ = r.outs()
+    // The next pause tries again.
+    r.a.s.close()
+    assert r.outs() == "captain.instructions=\"Be brief.\" close "
+    let other = rig()
+    let set = data.Settings {}
+    set.due_today.value.instructions = "Triage.\nThen start."
+    other.news(set)
+    assert other.a.s.texts[1].draft.text == "Triage.\nThen start."
+}
+
+test "an address of one's own is asked for only with a program of one's own" {
+    let r = rig()
+    r.go("links")
+    assert !r.says().contains("Address for pull requests")
+    r.press("Open pull requests in")
+    r.press("Custom")
+    assert r.outs() == "links.pullRequests=\"custom\" " && r.says().contains("Placeholders: {owner}")
+    r.press("Address for pull requests")
+    r.types("app://{number}")
+    r.waits()
+    assert r.outs() == "links.pullRequestTemplate=\"app://{number}\" "
+}
+
+test "an app for links that isn't on this Mac says so, and can be chosen all the same" {
+    let r = rig()
+    r.go("links")
+    r.a.s.around.lacks = ["Donzo Code"]
+    r.press("Open pull requests in")
+    assert r.says().contains("Linear app") && !r.says().contains("Linear app (not")
+    r.press("Donzo Code (not installed)")
+    assert r.outs() == "links.pullRequests=\"donzoCode\" " && r.says().contains("Donzo Code (not installed)")
+}
+
+test "notifications say what macOS allows, and ask it only at the button" {
+    let r = rig()
+    r.go("notifications")
+    for (is, words, button) in [
+        (Alerts.Unknown, "Checking", ""), (.Allowed, "Allowed", ""), (.Quiet, "Allowed quietly (provisional)", "")
+        (.Off, "in System Settings", "Open Notification Settings"), (.NotAsked, "Request permission to hear", "Request Permission")
+    ] {
+        r.a.s.around.alerts = is
+        r.settle()
+        assert r.outs() == ""
+        assert r.says().contains(words)
+        for name in ["Open Notification Settings", "Request Permission"] { assert r.says().contains("$name, button") == (name == button) }
+    }
+    r.press("Request Permission")
+    assert r.outs() == "Wish.AskAlerts "
+    r.press("Remind me of waiting cards")
+    assert !r.says().contains("Remind me after")
+}
+
+test "a new version waits for the user, and no switch says that it goes in by itself" {
+    let r = rig()
+    r.go("system")
+    assert r.says().contains("This is a local build") && !r.says().contains("Beta updates")
+    r.a.s.around = Around { version: "1.2 (34)", updates: .Some(Updates { waits: .Some("1.3") }) }
+    r.settle()
+    assert r.says().contains("Clawban 1.3 is there") && r.says().contains("It waits until you restart.") && r.says().contains("1.2 (34)")
+    assert !r.says().contains("Install updates") && !r.says().contains("installs by itself")
+    r.press("Restart to Update")
+    r.press("Check for updates automatically")
+    assert r.outs() == "Wish.Restart Wish.LookByItself { 0: false } "
+}
+
+test "today's board is built with what was just typed" {
+    let r = rig()
+    r.go("captain")
+    r.tell(.Typed { at: 1, heard: .Text { edit: 99, text: "Triage.", links: [], from: 7, to: 7, height: 20.0 } })
+    r.tell(.Typed { at: 1, heard: .Submit })
+    assert r.outs() == ""
+    r.tell(.Build)
+    let outs = r.outs()
+    assert outs.starts_with("dueToday.instructions=\"Triage.\" ") && outs.contains("DueToday") || outs.contains("due_today")
+}
+
+test "Escape closes the window, and a menu before it" {
+    let r = rig()
+    r.go("links")
+    r.press("Open agents in")
+    r.input(.Key { key: .Escape })
+    assert r.a.s.layers.open.len() == 0 && r.outs() == ""
+    r.input(.Key { key: .Escape })
+    assert r.outs() == "close "
+}
+
+test "what the pointer rests on says what it does" {
+    let r = rig()
+    let .Some(q) = r.w.rect_of(r.a.s.at.child("pane").child("bar").child("close").child("press")) else { assert false; return }
+    r.input(.Move { x: q.x + 5.0, y: q.y + 5.0 })
+    r.a.s.layers = kit.Layers.new()
+    let _ = r.a.s.measured(r.w, 1)
+    let .Some(due) = r.a.s.next_due() else { assert false; return }
+    assert r.a.s.measured(r.w, due) && r.a.s.next_due() is .None
+    r.w.invalidate()
+    let shell = ui.FakeShell {}
+    let _ = r.w.step_with(r.a, mut shell, ui.OutlineText {}, draw_shown)
+    assert r.w.rect_of(ui.key("window").child("tooltip")) is .Some(_)
+}
+
+test "every control has a name and is reached with Tab" {
+    let r = rig()
+    r.a.s.around = Around { updates: .Some(Updates { waits: .Some("1.3") }), alerts: .NotAsked, troubles: [data.Trouble { since: base.Moment { ms: 1 }, text: "A file" }] }
+    for (page, names) in [("links", ["Open agents in", "Open pull requests in", "Open Linear issues in"]), ("system", ["Beta updates", "Check for Updates", "Restart to Update"])] {
+        r.go(page)
+        r.input(.Focus { id: r.a.s.search_id() })
+        let seen = ""
+        for _ in 0..40 {
+            r.input(.Key { key: .Tab })
+            let says = r.w.a11y.speak(r.w.focused())
+            assert says != ""
+            seen.push("$says\n")
+        }
+        for name in names { assert seen.contains(name) }
+    }
+}
+
+test "Tab goes on from the native box that someone types in" {
+    let r = rig(1600.0)
+    r.go("captain")
+    let next: Vec<str> = []
+    for at in 0..LONG.len() {
+        r.tell(.Typed { at, heard: .Focus })
+        assert r.w.focused() == r.a.s.box_id(at) && r.w.rect_of(r.a.s.box_id(at)) is .Some(_)
+        r.input(.Key { key: .Tab })
+        next.push(r.w.a11y.speak(r.w.focused()))
+    }
+    std.test.assert_eq(std.text.join(next, " | "), next[0] != "" && next[0] != next[1], true)
+}
+
+test "Claude is asked at the button alone, and what it names can be pressed" {
+    let r = rig()
+    assert !r.says().contains("Claude Code")
+    r.input(.Focus { id: r.a.s.search_id() })
+    r.types("make it dark")
+    r.waits()
+    assert r.outs() == "" && r.says().contains("Your words and the names of the settings go to Claude Code.")
+    r.press("Ask Claude")
+    assert r.outs() == "{\"FindSetting\":{\"words\":\"make it dark\"}} " && r.says().contains("Asking Claude")
+    r.press("Asking Claude")
+    assert r.outs() == ""
+    r.a.s.told(.Find, "links made-up", false)
+    r.settle()
+    r.press("Links")
+    assert r.a.s.lit == .Some("links")
+    for (words, failed, says) in [("", false, "Claude found no setting for that."), ("Claude Code gave no answer.", true, "Claude Code gave no answer.")] {
+        r.press("Ask Claude")
+        r.a.s.told(.Find, words, failed)
+        r.settle()
+        assert r.says().contains(says)
+    }
+    r.a.s.asked = Asked {}
+    let _ = r.outs()
+    // Return asks too, where the search found nothing. What Claude named first opens by itself, and Return goes there again.
+    r.press("Search the settings")
+    r.input(.Key { key: .Enter })
+    assert r.outs() == "{\"FindSetting\":{\"words\":\"make it dark\"}} "
+    r.a.s.told(.Find, "made-up rex links", false)
+    r.a.s.follow_claude(mut ui.Cmds.new<In>())
+    assert r.a.s.lit == .Some("rex") && r.a.s.asked.found == ["rex", "links"] && !r.a.s.asked.leads
+    r.tell(.Page { id: "appearance" })
+    r.tell(.Search { what: .Submit })
+    assert r.outs() == "" && r.a.s.lit == .Some("rex") && r.a.s.page != "appearance"
+    // Not once the user went somewhere else or writes something.
+    for meant in [In.Page { id: "appearance" }, .Set { key: "app.dockBadge", value: "false" }] {
+        r.tell(.Ask)
+        r.tell(meant.clone())
+        r.a.s.lit = .None
+        r.a.s.told(.Find, "links", false)
+        r.a.s.follow_claude(mut ui.Cmds.new<In>())
+        assert r.a.s.lit is .None && r.a.s.asked.found == ["links"]
+    }
+    let _ = r.outs()
+    r.settle()
+    // Other words, and the answer to those before says nothing.
+    r.press("Ask Claude")
+    r.tell(.ClearSearch)
+    r.a.s.told(.Find, "links", false)
+    assert r.a.s.asked == Asked {} && !r.a.s.is_busy(.Find)
+}
+
+test "the wheel over a field of the settings moves them" {
+    let r = rig(240.0)
+    r.go("links")
+    r.press("Open pull requests in")
+    r.press("Custom")
+    let was = r.a.s.list.offset()
+    let by: f32 = if was > 10.0 { -10.0 } else { 10.0 }
+    r.input(hands.wheel(r.w, hands.find(r.w, "Address for pull requests"), by))
+    std.test.assert_eq("moved", r.a.s.list.offset() - was, by)
+}
+
+test "what waits from the older Clawban is in Settings with its buttons, and gone when nothing does" {
+    let r = rig(1600.0)
+    r.go("system")
+    assert !r.says().contains("From Before") && found(r.a.s.sections(), "backup").len() == 0
+    let at = base.Moment { ms: 0 }
+    let mission: base.Id<base.of.Mission> = base.Id.parse<base.of.Mission>("00000000-0000-4000-8000-000000000007") ?? return
+    let copy = data.OlderCopy { path: "/tmp/made-up/before", bytes: 1_250_001, at }
+    let page = data.BeforePage { copy: .Some(copy), rows: [.Letter { id: "l1", to: "captain of Pier", text: "Paint it", since: at }, .Mission { mission, title: "Dredge", board: "Pier" }, .Linear { cards: 2, missions: 1 }] }
+    r.a.s.show_before(page)
+    r.settle()
+    for words in ["For the captain of Pier, Thu, Jan 1", "Paint it", "Mission \"Dredge\" on Pier", "2 cards and 1 mission have changes that Linear may not have", "Thu, Jan 1, 1.3 MB", "/tmp/made-up/before", "The keys and sign-ins that Clawban keeps are not in the copy. What you and your agents wrote is, as it was written."] { assert r.says().contains(words) }
+    assert found(r.a.s.sections(), "backup")[0].id == OLDER && r.outs() == ""
+    for name in ["Send Now", "Don't Send", "Continue", "Send to Linear", "Copy Its Path"] { r.press(name) }
+    let want = ""
+    for act in [data.BeforeAct.Send("l1"), .Drop("l1"), .Go(mission), .ToLinear] { want.push("${std.json.encode(data.Command.Crew(.FromBefore(act.clone())))} ") }
+    assert r.outs() == "${want}copied:/tmp/made-up/before "
+    // Only a mission's milestone waits.
+    r.a.s.show_before(data.BeforePage { rows: [.Linear { cards: 0, missions: 1 }] })
+    r.settle()
+    assert r.says().contains("1 mission has changes that Linear may not have")
+    r.a.s.show_before(data.BeforePage {})
+    r.settle()
+    assert !r.says().contains("From Before")
+}

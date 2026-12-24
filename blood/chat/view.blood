@@ -1,0 +1,390 @@
+/// Draws the chat screen.
+namespace chat
+
+priv fn at(x: f32, y: f32) -> ui.Insets { ui.Insets { left: x, top: y } }
+
+/// The line over the box, and the least room for the box with what is round it.
+priv const LINE: f32 = 26.0
+priv const BELOW: f32 = 110.0
+/// The most that the list over the box takes: eight rows.
+priv const OFFERS: f32 = 240.0
+
+/// `card` draws what the entry with that id drew, in all the room it gets.
+pub fn Screen.draw(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.View<In>, str|) {
+    v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        s.fill_talk(t, mut v, { mut v, item => card(mut v, item) })
+        s.fill_foot(t, mut v)
+    }
+}
+
+/// What was said, and in `draw_foot` the box or the question in its place: together they are `draw`.
+pub fn Screen.draw_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.View<In>, str|) { v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v => s.fill_talk(t, mut v, { mut v, item => card(mut v, item) }) } }
+pub fn Screen.draw_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) { v.col("chat", ui.Box { w: .Fill, h: .Hug }) { mut v => s.fill_foot(t, mut v) } }
+
+/// Whether the box is there, and not a question in its place.
+pub fn Screen.has_box(s: Screen) -> bool { s.talks[s.now].has_box() }
+
+/// Whether a question waits and the box is there all the same, as the user wanted. `In.Aside` leads back to it.
+pub fn Screen.is_aside(s: Screen) -> bool { s.talks[s.now].aside && s.talks[s.now].waiting().is_some() }
+
+priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.View<In>, str|) {
+    let c = s.talks[s.now]
+    if s.has_bar { s.draw_header(t, mut v) }
+    v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if c.has_box() {
+            v.surface("drops", slot_of(s.now) + kit.composer.DROPS, .Fill, .Fill)
+            v.decorative()
+        }
+        if c.is_empty() && c.unread != "" {
+            kit.empty_state(mut v, "unread", .Failed, "", "The chat can't be read", c.unread, t) { mut v => kit.button(mut v, "again", "Try Again", kit.ButtonLook { busy: c.opening }, t, .ReadAgain) }
+        } else if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
+            kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v, { mut v, item => card(mut v, item) }) })
+        }
+        if !c.scroll.at_end() {
+            v.row("jump", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: 14.0, bottom: 10.0 } }) { mut v =>
+                kit.icon_button(mut v, "latest", "Jump to latest", "arrow.down", kit.ButtonLook { kind: .Plain, on: .Some(true) }, t, .Latest)
+            }
+        }
+        if c.has_box() && c.draft.dropping { draw_dropping(t, mut v) }
+    }
+    if !c.sel.is_empty() { v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopySelected) }
+}
+
+/// Over the messages while files are held over the chat.
+priv fn draw_dropping(t: kit.Theme, mut v: ui.View<In>) {
+    let look = ui.Style { bg: .Some(t.color(.SelectionFill)), border: .Some(t.color(.FocusRing)), border_w: 2.0, radius: kit.RADIUS_MD }
+    v.col("dropping", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("over", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_SM, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+            kit.symbol(mut v, "icon", "paperclip", t.icon(.Body), t.color(.Text))
+            v.text("says", "Drop files to attach", t.strong(mut v, .Body, .Text))
+        }
+    }
+}
+
+priv fn Screen.fill_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    if c.running || !c.note.is_empty() {
+        v.row("line", ui.Box { w: .Fill, h: kit.pt(LINE), gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v => s.draw_line(t, 10.5, mut v) }
+    }
+    if c.has_box() { s.draw_box(t, mut v) } else { s.draw_form(t, mut v) }
+}
+
+/// What the line over the box says, in a row: that the agent works and how many messages wait, or how its last run ended.
+pub fn Screen.draw_line(s: Screen, t: kit.Theme, spins: f32, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    if c.running { kit.spinner(mut v, "works", .Blue, spins) }
+    v.text("note", c.line(), t.words(mut v, .Meta, if c.running { .Blue } else { c.note_tone }))
+}
+
+priv fn Screen.draw_header(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
+    kit.head(mut v, "header", kit.HeadLook { left: if s.leftmost { kit.LIGHTS_ROOM } else { kit.SPACE_LG } }, t) { mut v =>
+        if s.talks.len() > 1 {
+            let names: Vec<str> = [talk.name.clone() for talk in s.talks]
+            kit.segmented(mut v, "which", "Conversation", names, s.now, t, { pick => .Show { pick } }, std.num.max(s.view.w - (if s.leftmost { kit.LIGHTS_ROOM } else { kit.SPACE_LG }) - kit.SPACE_LG, 0.0))
+        } else { v.text("name", s.talks[s.now].name, t.strong(mut v, .Body, .Text)) }
+    }
+}
+
+/// A row of the list. The one the pointer drags from is drawn even once it is scrolled away (`Scroll.kept`): Blood takes the
+/// pointer from a view that isn't there any more, and the drag would end.
+priv fn Screen.draw_row(s: Screen, i: u64, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.View<In>, str|) {
+    let c = s.talks[s.now]
+    let row = c.rows[i]
+    let kept = c.near_of(row)
+    // Not laid out yet: the pass after this one has it.
+    let h = if kept is .Some(k) { c.near[k].h + c.under(i) } else { c.scroll.size(i) }
+    v.stack_ix(row.key(), ui.Box { w: .Fill, h: kit.pt(h) }) { mut v =>
+        if kept is .Some(k) {
+            let left = std.num.max(((s.view.w - c.laid_for.w) / 2.0).round(), 0.0)
+            let top = c.scroll.offset() - c.scroll.top(i)
+            s.draw_near(c.near[k], if s.view.w > 0.0 { left } else { EDGE }, top, t, mut v)
+            c.near[k].draw_drawn(if s.view.w > 0.0 { left } else { EDGE }, mut v, { mut v => card(mut v, c.item(row.seq).id) })
+        } else if c.scroll.kept == .Some(i) && c.sel.grip is .Some((_, _, bit)) { s.draw_grip(bit.to_u64(), t, mut v) }
+    }
+}
+
+/// Holds the pointer for a text that isn't laid out while its row is away.
+priv fn Screen.draw_grip(_s: Screen, bit: u64, t: kit.Theme, mut v: ui.View<In>) {
+    let none: Vec<kit.text.Band> = []
+    v.col_at("bit", bit, ui.Box { w: kit.pt(1.0) }) { mut v =>
+        kit.text.Laid { h: 1.0 }.draw(kit.text.Paint { bands: none, top: 0.0, bottom: 0.0 }, t, 1.0, mut v, { act => .Did { seq: 0, part: 0, bit: 0, act } }, { move e => held(e) })
+    }
+}
+
+/// What the pointer does once a text has it.
+priv fn held(e: ui.InputEvent) -> ui.Reply<In> {
+    match e.kind {
+        .Move => .Send(.Hand { it: .Move { x: e.rect.x + e.x, y: e.rect.y + e.y } })
+        .Up { .. } => .Send(.Hand { it: .Up { names: e.mods.cmd } })
+        .Cancel => .Send(.Hand { it: .Lost })
+        _ => .Pass
+    }
+}
+
+/// The pointer moves over the text `bit` of `n`. Nothing is sent as long as it is on the same link, or on none.
+priv fn passes(n: Near, bit: u64, s: Screen, e: ui.InputEvent) -> ui.Reply<In> {
+    let l = n.bits[bit].laid
+    let (url, at): (str, ui.Rect) = if l.link_box(e.x, e.y) is .Some((link, box)) { (l.links[link.to_u64() - 1].clone(), ui.Rect.new(e.rect.x + box.x, e.rect.y + box.y, box.w, box.h)) } else { ("", ui.Rect.new(0.0, 0.0, 0.0, 0.0)) }
+    let is_same = if s.resting is .Some(rest) { rest.url == url && rest.at == at } else { url == "" }
+    if is_same { .Pass } else { .Send(.Hand { it: .Rest { url, at } }) }
+}
+
+priv fn hear(n: Near, bit: u64, s: Screen, e: ui.InputEvent) -> ui.Reply<In> {
+    let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
+    match e.kind {
+        .Down { button, clicks } => {
+            if button is .Left { .Send(.Hand { it: .Down { x, y, clicks, extend: e.mods.shift, seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } }) }
+            else { .Send(.Hand { it: .Right { x, y } }) }
+        }
+        .Move | .Up { .. } | .Cancel => if s.talks[s.now].sel.dragging { held(e) } else if e.kind is .Move { passes(n, bit, s, e) } else { .Pass }
+        // What isn't for the code under it is the list's (`kit.scroll`).
+        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(.Hand { it: .Slide { x, y, by: dx } }) } else { .Pass }
+        .Focus => .Send(.Hand { it: .Focus { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
+        .Blur => .Send(.Hand { it: .Blur { seq: n.row.seq, part: n.row.part, bit: bit.to_u32() } })
+        .Key { key, .. } if key == .Char { ch: 'c' } && e.mods.cmd => .Send(.Hand { it: .Copy })
+        .Key { key, .. } if key == .Char { ch: 'a' } && e.mods.cmd => .Send(.Hand { it: .All { seq: n.row.seq } })
+        _ => .Pass
+    }
+}
+
+/// `left` is where the column starts, and `top` how much of the row is above the view.
+priv fn Screen.draw_near(s: Screen, n: Near, left: f32, top: f32, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    for i in 0..n.plates.len() {
+        let p = n.plates[i]
+        let (tone, fill, edge): (kit.Tone, f64, f64) = match p.fill {
+            .Bubble => (.Accent, if t.look is .Dark { 0.16 } else { 0.12 }, 0.28)
+            .Asks => (.Amber, 0.10, 0.40)
+            .Asked => (.Amber, 0.04, 0.18)
+            .Rail => (.HairlineStrong, 1.0, 0.0)
+        }
+        let look = ui.Style { bg: .Some(t.laid(t.shade(tone), fill)), border: .Some(t.laid(t.shade(tone), edge)), border_w: if edge > 0.0 { 1.0 } else { 0.0 }, radius: if edge > 0.0 { kit.RADIUS_LG } else { 0.0 } }
+        v.col_at("plate", i, ui.Box { pad: at(left + p.at.x, p.at.y) }) { mut v =>
+            v.rect("fill", ui.Box { w: kit.pt(p.at.w), h: kit.pt(p.at.h), style: v.style(look) })
+            v.decorative()
+        }
+    }
+    for i in 0..n.notes.len() { draw_note(n.notes[i], i, left, t, mut v) }
+    for i in 0..n.folds.len() { draw_fold(n.folds[i], left, t, mut v) }
+    for i in 0..n.shots.len() { s.draw_shot(n.shots[i], i, left, t, mut v) }
+    for i in 0..n.bits.len() {
+        let b = n.bits[i]
+        let paint = kit.text.Paint {
+            bands: b.bands, top: top - b.y, bottom: top - b.y + std.num.max(c.scroll.view(), 1.0)
+            copied: if s.copied.now() is .Some(it) && it.row == n.row.key() && it.bit.to_u64() == i { it.pane } else { 0 }
+            focused: s.focused == .Some((n.row.seq, n.row.part, i.to_u32()))
+        }
+        v.col_at("bit", i, ui.Box { w: kit.pt(left + b.x + b.w), pad: at(left + b.x, b.y) }) { mut v =>
+            b.laid.draw(paint, t, b.w, mut v, { act => .Did { seq: n.row.seq, part: n.row.part, bit: i.to_u32(), act } }, { move e => hear(n, i, s, e) })
+        }
+    }
+    for i in 0..n.presses.len() {
+        let p = n.presses[i]
+        v.col_at("press", i, ui.Box { pad: at(left + p.at.x, p.at.y) }) { mut v =>
+            match p.act {
+                .ShowAll { id, all } => {
+                    let look = ui.Style { font: t.font_in(.Meta, ui.FACE_SEMIBOLD), color: .Some(t.color(.Accent)), radius: kit.RADIUS_SM, text_trim: .Cap }
+                    v.button_box("all", p.act.label(), .Hug, kit.pt(p.at.h), v.style(look), .Fold { id })
+                    v.describe(if all { ui.EXPANDED } else { 0u8 }, "")
+                }
+                .Queue { item, what } => s.draw_queue(item, what, t, mut v)
+                .Follow { url, .. } => kit.button(mut v, "follow", p.act.label(), kit.ButtonLook {}, t, .Open { url: url.clone() })
+            }
+        }
+    }
+}
+
+priv fn draw_note(n: Note, i: u64, left: f32, t: kit.Theme, mut v: ui.View<In>) {
+    v.col_at("note", i, ui.Box { pad: at(left + n.at.x, n.at.y) }) { mut v =>
+        v.row("line", ui.Box { w: kit.pt(n.at.w), h: kit.pt(n.at.h), gap: 5.0, align: .Center }) { mut v =>
+            if !n.icon.is_empty() { kit.symbol(mut v, "icon", n.icon, t.icon(.Meta), t.color(n.tone)) }
+            if !n.text.is_empty() { v.text("text", n.text, if n.role is .Strong { t.strong(mut v, .Meta, n.tone) } else { t.words(mut v, .Meta, n.tone) }) }
+        }
+    }
+}
+
+/// How a line of work reads out what isn't normal.
+priv fn State.said(s: State) -> str {
+    match s { .Done => "", .Running => ", running", .Waiting => ", waiting", .Failed => ", failed", .Stopped => ", stopped" }
+}
+
+priv fn draw_fold(f: Fold, left: f32, t: kit.Theme, mut v: ui.View<In>) {
+    v.col_at("fold", f.id, ui.Box { pad: at(left + f.at.x, f.at.y) }) { mut v =>
+        v.stack("line", ui.Box { w: kit.pt(f.at.w), h: kit.pt(f.at.h) }) { mut v =>
+            let clear = ui.Color.clear()
+            let says = "${f.text}${if f.failed.is_empty() { "" } else { " ${f.failed}" }}${f.state.said()}"
+            if f.unfolds {
+                let look = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(clear), hover_bg: .Some(t.wash(0.04)), pressed_bg: .Some(t.wash(0.08)), radius: kit.RADIUS_SM }
+                v.button_box("press", says, .Fill, .Fill, v.style(look), .Fold { id: f.id })
+                v.describe(if f.open { ui.EXPANDED } else { 0u8 }, if f.open { "open" } else { "closed" })
+            } else {
+                v.text_box("says", "", .Fill, .Fill, v.style(ui.Style { skip_text_measure: true }))
+                v.describe(ui.READ_ONLY, says)
+            }
+            v.row("over", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                v.decorative()
+                if !f.icon.is_empty() { kit.symbol(mut v, "icon", f.icon, t.icon(.Micro), t.color(.TextDim)) }
+                if f.icon.is_empty() && f.state is .Running { kit.spinner(mut v, "busy", .Blue, 9.0) }
+                v.text("text", f.text, t.words(mut v, .Meta, .TextDim))
+                if !f.failed.is_empty() { v.text("failed", f.failed, t.words(mut v, .Mono, .RedText)) }
+                if !f.icon.is_empty() {
+                    match f.state {
+                        .Running => kit.spinner(mut v, "busy", .Blue, 9.0)
+                        .Waiting => kit.dot(mut v, "waits", 6.0, t.color(.Amber))
+                        .Failed => kit.symbol(mut v, "failed", "xmark.circle.fill", t.icon(.Micro), t.color(.RedText))
+                        .Stopped => kit.symbol(mut v, "stopped", "stop.circle", t.icon(.Micro), t.color(.TextFaint))
+                        .Done => {}
+                    }
+                }
+                if f.unfolds { kit.symbol(mut v, "arrow", if f.open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro) * 0.8, t.color(.TextFaint)) }
+            }
+        }
+    }
+}
+
+/// Over what a picture shows, whatever that is.
+priv const DARK: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.65 }
+priv const LIGHT: ui.Color = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+
+/// A picture or a video's still, or its place with its name until the app has its pixels.
+priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mut v: ui.View<In>) {
+    let (image, long): (Option<ui.ImageId>, str) = if s.pixels.view_of().find_index({ one => one.path == p.path }) is .Some(k) { (s.pixels[k].image, length_words(s.pixels[k].ms)) } else { (.None, "") }
+    v.col_at("shot", i, ui.Box { pad: at(left + p.at.x, p.at.y) }) { mut v =>
+        let look = ui.Style { bg: .Some(t.color(.CodeBackground)), border: .Some(t.color(.Hairline)), border_w: 1.0, radius: kit.RADIUS_MD, clip_children: true }
+        v.stack("frame", ui.Box { w: kit.pt(p.at.w), h: kit.pt(p.at.h), style: v.style(look) }) { mut v =>
+            v.on_click(.OpenShot { path: p.path.clone() })
+            let is_file = !p.video && !readable(p.path)
+            v.describe(0, "${if p.video { "Video" } else if is_file { "File" } else { "Picture" }}: ${p.title}${if long != "" { ", $long" } else { "" }}")
+            if image is .Some(id) {
+                v.image("pixels", ui.Size { w: p.at.w, h: p.at.h }, id)
+                v.decorative()
+                if p.video { draw_playable(long, t, mut v) }
+                return
+            }
+            v.col("over", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
+                v.decorative()
+                // A name in large text needs the whole frame.
+                if t.icon(.Title) * 1.2 + t.font(.Micro).effective_pt() * 2.6 + 12.0 < p.at.h { kit.symbol(mut v, "icon", if p.video { "play.rectangle" } else if is_file { "doc" } else { "photo" }, t.icon(.Title), t.color(.TextFaint)) }
+                v.text("name", p.title, t.words(mut v, .Micro, .TextFaint))
+            }
+        }
+    }
+}
+
+/// What tells a still from a picture: that pressing it plays, and for how long.
+priv fn draw_playable(long: str, t: kit.Theme, mut v: ui.View<In>) {
+    let round = t.icon(.Title) * 1.8
+    v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        v.col("play", ui.Box { w: kit.pt(round), h: kit.pt(round), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(DARK), radius: round / 2.0 }) }) { mut v => kit.symbol(mut v, "icon", "play.fill", t.icon(.Body), LIGHT) }
+    }
+    if long == "" { return }
+    v.col("end", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.decorative()
+        v.row("long", ui.Box { pad: ui.Insets.xy(6.0, 2.0), style: v.style(ui.Style { bg: .Some(DARK), radius: kit.RADIUS_SM }) }) { mut v => v.text("words", long, v.style(ui.Style { font: t.font(.Micro), color: .Some(LIGHT) })) }
+    }
+}
+
+/// What a press on a file that goes with the message does.
+priv fn Screen.opens(_s: Screen, path: str) -> Option<In> { if leaving(path).is_some() { .Some(.OpenShot { path: path.clone() }) } else { .None } }
+
+/// A picture that goes with the message, once the app has its pixels: with its size.
+priv fn Screen.thumb(s: Screen, path: str) -> Option<(ui.ImageId, f32, f32)> {
+    let .Some(at) = s.pixels.view_of().find_index({ one => one.path == path }) else { return .None }
+    let .Some(image) = s.pixels[at].image else { return .None }
+    .Some((image, s.pixels[at].w, s.pixels[at].h))
+}
+
+/// The box to write in, the list over it, and the pictures and files that go with the message.
+priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    v.row("write", ui.Box { w: .Fill, min_h: BELOW, justify: .Center, pad: ui.Insets { left: EDGE, right: EDGE, top: 8.0, bottom: EDGE } }) { mut v =>
+        v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 6.0 }) { mut v =>
+            s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => .Offer { what: move what } }
+            if c.waiting() is .Some(_) { kit.button(mut v, "back", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Aside { on: false }) }
+            c.draft.draw_attached("attached", c.laid_for.w, t, mut v, { what => match what { .Picture { ix } => In.Detach { ix }, .File { id } => In.Uncopy { id } } }, { ix => s.opens(c.draft.pictures[ix]) }, { path => s.thumb(path) })
+            if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }
+            if c.trouble != "" { v.text_box("trouble", c.trouble, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
+            let stops = c.running && !c.sendable()
+            let dress = kit.composer.Dress { slot: slot_of(s.now), button: if !stops { .Send } else if c.stopping { .Stopping } else { .Stop }, sendable: c.sendable(), steers: c.steers }
+            c.draft.draw("box", dress, t, mut v, { on => .Press { on } }) { mut v => s.draw_settings(t, mut v); v.space() }
+        }
+    }
+}
+
+/// Where `draw_form` puts the field for the user's own answer.
+pub fn Screen.own_field(s: Screen) -> ui.Id { s.form_id().child(s.own_key()).child("text") }
+/// And where there are several questions: on the Mac they are in a list, on a phone not.
+pub fn Screen.own_fields(s: Screen) -> Vec<ui.Id> {
+    let all: Vec<ui.Id> = [s.own_field()]
+    let .Some(look) = s.talks[s.now].look() else { return all }
+    for form in [s.roll_id().child("rows").child("strip"), s.form_id()] { for of in 0..look.parts.len() { all.push(kit.form_field(form.child("asks"), of)) } }
+    all
+}
+priv fn Screen.form_id(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle") }
+fn Screen.roll_id(s: Screen) -> ui.Id { s.form_id().child("several").child("roll") }
+/// Each question has a field of its own. In one for all, whoever types on when the next question comes would answer that, and the rest of a
+/// secret could stand there to read.
+fn Screen.own_key(s: Screen) -> str { "own ${s.talks[s.now].asks} ${s.talks[s.now].key}" }
+
+/// Several questions at once, which scroll where they are higher than that. A phone scrolls all of this itself.
+priv const MOST: f32 = 420.0
+
+priv fn Screen.draw_several(s: Screen, look: kit.FormLook, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    let of = s.own_key()
+    if t.device is .IPhone { kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) } else {
+        v.col("several", ui.Box { w: .Fill, h: kit.pt(std.num.min(c.roll.total(), t.scaled(MOST))) }) { mut v =>
+            kit.scroll(mut v, "roll", "Questions", c.roll, kit.ScrollLook {}, t, { what => .Roll { what } }) { mut v, _ => kit.form(mut v, "asks", "Your answer", c.form.words, look, t, { move what => .Form { what: move what, of: of.clone() } }) }
+        }
+    }
+    kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare }, t, .Aside { on: true })
+}
+
+/// The question that waits, in the place of the box.
+priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    let .Some(ix) = c.waiting() else { return }
+    let several = c.look()
+    let .Question { text, choices, many, url, secret, .. } = c.items[ix].body else { return }
+    let fill = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.06)) })
+    let room = c.laid_for.w
+    v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.5)) }) })
+    v.decorative()
+    v.row("form", ui.Box { w: .Fill, justify: .Center, style: fill, pad: ui.Insets.xy(EDGE, 12.0) }) { mut v =>
+        v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 8.0 }) { mut v =>
+            v.text("needs", "The agent needs your answer to continue", t.strong(mut v, .Meta, .AmberText))
+            if several is .Some(look) { return s.draw_several(look, t, mut v) }
+            v.text_box("question", text, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+            if !url.is_empty() { kit.button(mut v, "page", "Open the page", kit.ButtonLook { icon: "arrow.up.right.square", tip: url.clone() }, t, .Open { url: url.clone() }) }
+            if many { v.text("many", "Pick one or more.", t.words(mut v, .Meta, .TextDim)) }
+            for i in 0..choices.len() {
+                let on = c.picked.contains(i)
+                v.stack_at("choice", i, ui.Box { w: .Fill }) { mut v =>
+                    let look = ui.Style { bg: .Some(t.color(.Card)), hover_bg: .Some(t.color(.CardHover)), border: .Some(t.color(if on { .Amber } else { .HairlineStrong })), border_w: 1.0, radius: kit.RADIUS_MD, pad: ui.Insets.xy(10.0, 7.0) }
+                    v.col("press", ui.Box { w: .Fill, min_h: t.touch(), gap: 2.0, justify: .Center, style: v.style(look) }) { mut v =>
+                        v.on_click(.Pick { ix: i })
+                        v.describe(if on { ui.CHECKED } else { 0u8 }, "${choices[i].label}. ${choices[i].says}")
+                        v.row("label", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            v.decorative()
+                            kit.symbol(mut v, "mark", if many { if on { "checkmark.square.fill" } else { "square" } } else if on { "largecircle.fill.circle" } else { "circle" }, t.icon(.Meta), t.color(if on { .Amber } else { .TextDim }))
+                            v.text("words", choices[i].label, t.strong(mut v, .Meta, .Text))
+                        }
+                        if !choices[i].says.is_empty() {
+                            v.row("says", ui.Box { w: .Fill, pad: ui.Insets { left: t.icon(.Meta) * 1.2 + 8.0 } }) { mut v =>
+                                v.decorative()
+                                v.text_box("words", choices[i].says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                            }
+                        }
+                    }
+                }
+            }
+            kit.field(mut v, s.own_key(), "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what, of: s.own_key() } })
+            let widths = [kit.button_width(mut v, "Write a message instead", t), kit.button_width(mut v, "Send answer", t)]
+            kit.flow(mut v, "acts", room, 8.0, widths, { mut v, i =>
+                if i == 0 { kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare, room }, t, .Aside { on: true }) }
+                else { kit.button(mut v, "reply", "Send answer", kit.ButtonLook { kind: .Primary, disabled: s.answer().is_empty(), room }, t, .Reply) }
+            }, .Apart)
+        }
+    }
+}

@@ -1,0 +1,34 @@
+/// The settings of other programs, which are the user's: Clawban changes only its own entries in them, after a copy of the file as it
+/// was.
+namespace outside
+
+pub const BACKUP: str = ".clawban-rune.bak"
+
+/// With `within` nothing below that folder may be a link, and one is refused before anything is written.
+priv fn bytes_of(path: str, within: str) -> Option<Vec<u8>> needs { Others } fails { Failed } {
+    if within.is_empty() { return Others.load(path)? }
+    let .Some(all) = Others.part(path, within, 0, MOST_PART)? else { return .None }
+    if all.size > all.bytes.len() { fail Failed { fault: .Refused, why: "The file is too big." } }
+    .Some(all.bytes.clone())
+}
+priv fn keep(path: str, was: Option<Vec<u8>>, now: Vec<u8>, within: str) needs { Others } fails { Failed } { if within.is_empty() { Others.save(path, was, .Some(now.clone()))? } else { Others.save_unlinked(path, was, now)? } }
+
+/// The text of such a file, or `.None` without one. `path` is shown in what went wrong. `within` is as in `bytes_of`.
+pub fn load_text(path: str, within: str = "") -> Option<str> needs { Others } fails { Failed } {
+    let .Some(bytes) = bytes_of(path, within)? else { return .None }
+    .Some(std.text.from_utf8(bytes) ?? fail unfit(path, "it isn't UTF-8 text"))
+}
+
+pub fn unfit(path: str, why: str) -> Failed { Failed { fault: .Unreadable, why: "$path can't be read: $why. Fix the file, then try again." } }
+
+/// Saves `now` unless it is what was read, after a copy of the file as it was before Clawban first changed it.
+pub fn write_back(path: str, was: Option<str>, now: str, within: str = "") needs { Others } fails { Failed } {
+    if was == .Some(now.clone()) { return }
+    let before: Option<Vec<u8>> = if was is .Some(text) { .Some(std.bytes.of_str(text)) } else { .None }
+    if before is .Some(bytes) { if bytes_of("$path$BACKUP", within)?.is_none() { keep("$path$BACKUP", .None, bytes, within)? } }
+    keep(path, before, std.bytes.of_str(now), within)?
+}
+
+/// The text of the file at `path` as it was before Clawban first changed it. `.None` also when that copy can't be read: taking our own
+/// entry out doesn't wait for it.
+pub fn before_us(path: str, within: str = "") -> Option<str> needs { Others } { try { load_text("$path$BACKUP", within)? } catch { Failed { .. } => .None } }

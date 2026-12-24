@@ -1,0 +1,120 @@
+namespace engine
+
+fn chat(thread: str) -> Option<base.TextId<base.of.Thread>> { if thread.is_empty() { .None } else { .Some(base.TextId<base.of.Thread> { text: thread.clone() }) } }
+fn looks(by: data.Caller, thread: str) -> data.Ask { data.Ask { change: "look", by, command: .App(.Look { at: .Some(.Inbox(HOME)), chat: chat(thread) }) } }
+
+test "a chat is in view since it came there, wherever else the user looks meanwhile" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        assert o.read(.Looking)? == .Looking { at: .None, board: .None, chat: .None, since: .None }
+        // When, where, which chat, and since when it is in view, -1 for none.
+        let steps: Vec<(i64, data.Place, str, i64)> = [
+            (0, .Board(HOME), "", -1), (1, .Board(HOME), "captain", 1), (2, .Card(FIRST), "captain", 1), (3, .Inbox(HOME), "captain", 1), (4, .Inbox(HOME), "mate", 4)
+            (5, .Inbox(HOME), "captain", 5), (6, .Inbox(HOME), "", -1), (7, .Inbox(HOME), "captain", 7)
+        ]
+        for (when, at, thread, since) in steps {
+            o.look(.Some(at.clone()), chat(thread), later(when))
+            assert o.read(.Looking)? == .Looking { at: .Some(at.clone()), board: .Some(HOME), chat: chat(thread), since: if since < 0 { .None } else { .Some(later(since)) } }
+        }
+        // From inside or after another command nobody says it.
+        assert why(try o.act(looks(.Clawban, "captain"), AT)).starts_with("Only the app says") && !std.sys.Fs.exists("$FOLDER/$FILE")?
+    }
+}
+
+test "Clawban's own loops wake when the user looks at another place or chat, and nobody else hears of it" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let other: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }
+        o.boards.value.boards.push(json.keep(data.Board { id: other, ..o.boards.value.boards[0].value.clone() }))
+        o.boards.value.boards[1].value.canvases = [json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "beds" }, title: "Beds", updated_at: AT })]
+        o.boards.value.cards[1].value.board_id = other
+        o.boards.value.cards[1].value.agent = .Some(json.keep(data.Agent { started_at: AT, status: .Running, thread_id: base.TextId<base.of.Thread> { text: "t" } }))
+        seat_somebody(mut o)
+        // Where the user looks, at which chat, and on which board that is. Nothing was looked at before.
+        let steps: Vec<(Option<data.Place>, str, Option<base.Id<base.of.Board>>)> = [
+            (.Some(.Board(HOME)), "", .Some(HOME)), (.Some(.Board(HOME)), "captain", .Some(HOME)), (.Some(.Board(HOME)), "mate", .Some(HOME)), (.Some(.Card(FIRST)), "mate", .Some(HOME))
+            (.None, "", .None), (.Some(.Inbox(HOME)), "", .Some(HOME)), (.Some(.Card(SECOND)), "", .Some(other)), (.Some(.Thread(base.TextId<base.of.Thread> { text: "t" })), "", .Some(other))
+            (.Some(.Card(base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 9 } })), "", .None), (.Some(.Canvas(base.TextId<base.of.Canvas> { text: "beds" })), "", .Some(other))
+            (.Some(.Thread(base.TextId<base.of.Thread> { text: "captain" })), "", .Some(HOME)), (.None, "", .None)
+        ]
+        for (at, thread, on) in steps {
+            let before: u64 = o.last()
+            // The same twice is one event, however much later.
+            for when in [0i64, 9] { o.look(at, chat(thread), later(when)) }
+            assert o.read(.Looking)? is .Looking { board, .. } && board == on
+            assert o.news("one", before, true).events == [data.Event.Changed(.Looking)]
+            assert o.news("one", before).events.is_empty() && !o.news("one", before).missed
+        }
+    }
+}
+
+test "only the app says what the user looks at, only the MCP server reads it over the socket, and it ends with the app" {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let no: str = "Clawban's engine doesn't take that from this program."
+        {
+            let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+            defer std.sys.Net.close_quiet(move app)
+            let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+            // Somebody waits for news meanwhile, and hears none.
+            let waits: std.os.Fd = b.joined(at.listener, .Some(.Server))?
+            defer std.sys.Net.close_quiet(move waits)
+            let _ = b.ask(at.listener, waits, .Hello { build: "7" })?
+            send(waits, "${std.json.encode<Asks>(Asks { v: data.WIRE, call: .News { engine: "one", after: 0, wait_ms: 60_000 } })}\n")?
+            b.server.turn(mut b.hub, at.listener)?
+            assert b.ask(at.listener, app, .Act(looks(.User, "captain")))? is .Did(_)
+            let input: std.bytes.Bytes = std.bytes.Bytes.new()
+            assert b.server.owner.last() == 1 && (try std.sys.Net.recv_upto(waits, mut input, 64)).is_err()
+            assert b.server.owner.read(.Looking)? is .Looking { at: .Some(.Inbox(_)), chat: .Some(thread), since: .Some(_) } && thread.text == "captain"
+            for by in [data.Caller.User, .Agent, .Captain { board: HOME }, .Minion { board: HOME }, .MissionMate { board: HOME, mission: MISSION }, .CardAgent { board: HOME, card: FIRST }, .Clawban] {
+                let other: std.os.Fd = b.joined(at.listener, .Some(.Server))?
+                defer std.sys.Net.close_quiet(move other)
+                let _ = b.ask(at.listener, other, .Hello { build: "7" })?
+                assert b.ask(at.listener, other, .Read(.Looking))? is .Page(.Looking { board: .Some(on), .. }) && on == HOME
+                assert is_refused(b.ask(at.listener, other, .Act(looks(by, "mate")))?, no)
+            }
+            // It is there still, and in no file.
+            assert b.server.owner.read(.Looking)? is .Looking { chat: .Some(_), .. } && !std.sys.Fs.exists(at.dir.join(FILE)?)?
+            assert is_refused(b.ask(at.listener, app, .Read(.Looking))?, no)
+        }
+        let before: u64 = b.server.owner.last()
+        while b.server.has_app() { b.server.turn(mut b.hub, at.listener)? }
+        assert b.server.owner.news("one", before, true).events == [data.Event.Changed(.Looking)]
+        assert b.server.owner.read(.Looking)? == .Looking { at: .None, board: .None, chat: .None, since: .None }
+    }
+}
+
+test "an agent has the app show a place, and hears it when Clawban isn't open or nothing really happens" {
+    provide { std.sys.Host, Titles, Stranger, Quiet, NoBearers } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        let agent: std.os.Fd = b.joined(at.listener, .Some(.Server))?
+        defer std.sys.Net.close_quiet(move agent)
+        let _ = b.ask(at.listener, agent, .Hello { build: "7" })?
+        let what: data.Call = .Act(data.Ask { change: "a", by: .Captain { board: HOME }, command: .App(.Open { at: .Card(FIRST) }) })
+        assert is_refused(b.ask(at.listener, agent, what.clone())?, "Clawban isn't open on this Mac, so it showed nothing.")
+        let app: std.os.Fd = b.joined(at.listener, .Some(.App))?
+        defer std.sys.Net.close_quiet(move app)
+        let _ = b.ask(at.listener, app, .Hello { build: "7" })?
+        let before: u64 = b.server.owner.last()
+        b.server.owner.is_dry_run = true
+        assert b.ask(at.listener, agent, what.clone())? is .Did(answer) && answer.dry_run == .Some(true) && b.server.owner.last() == before
+        b.server.owner.is_dry_run = false
+        assert b.ask(at.listener, agent, what.clone())? is .Did(answer) && answer.dry_run.is_none()
+        assert b.ask(at.listener, app, .News { engine: "one", after: before, wait_ms: 0 })? is .News(news) && news.events == [data.Event.Wished { number: 1, wish: .ComeForward(.Card(FIRST)) }]
+        // Whoever asks next, within half a minute it comes no second time.
+        let last: u64 = b.server.owner.last()
+        for by in [data.Caller.Captain { board: HOME }, .Agent] {
+            let again: data.Call = .Act(data.Ask { change: "b", by, command: .App(.Open { at: .Board(HOME) }) })
+            assert is_refused(b.ask(at.listener, agent, again)?, "Clawban was just opened for the user, so it wasn't again. Give the user the link instead.") && b.server.owner.last() == last
+        }
+        b.server.led = .Some(std.sys.Clock.now().saturating_sub(LED_NS))
+        assert b.ask(at.listener, agent, what.clone())? is .Did(_) && b.server.owner.last() == last + 1
+        // No other program hears of it, and it is in no file.
+        assert b.ask(at.listener, agent, .News { engine: "one", after: before, wait_ms: 0 })? is .News(others) && others.events.is_empty()
+        assert !std.sys.Fs.exists(at.dir.join(FILE)?)?
+    }
+}

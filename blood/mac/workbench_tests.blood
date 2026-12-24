@@ -1,0 +1,376 @@
+/// A mission's workbench, with its canvas or its plan beside what it asks, in the Shipping Yard of the app's window, on pages that the test brings.
+namespace mac
+
+/// Board 1 with a mission that is being built, asks something and has a canvas. Its chat is on show beside the board.
+priv fn at_ropes() -> Rig {
+    let r = crewed()
+    r.has_canvases(["quay", "reef"])
+    r.lists(1, ["quay", "reef"])
+    let page = samples.missions()
+    page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })]
+    page.missions[1].mission.canvas_id = .Some(cv("reef"))
+    let ropes = page.missions[1].mission.id
+    r.missions(1, page)
+    r.hear(.Missions { what: .Tab { mission: .Some(ropes) } })
+    r
+}
+priv fn Rig.has_canvases(mut r: Rig, ids: [str]) {
+    let page = board_page(1, true)
+    page.board.canvases = [json.keep(canvas(id, "Map $id")) for id in ids]
+    r.shows(page)
+}
+/// The canvas, the mission's column and the yard's list, as far as they are drawn.
+priv fn Rig.canvas_at(r: Rig) -> Option<ui.Rect> { r.w.rect_of(r.a.window.panel.at.child("yard").child("canvas").child("drawn")) }
+priv fn Rig.column(r: Rig) -> f32 { if r.w.rect_of(r.a.window.panel.at.child("inside").child("room")) is .Some(at) { at.w } else { 0.0 } }
+priv fn Rig.has_list(r: Rig) -> bool { r.w.rect_of(r.a.window.panel.at.child("yard").child("list").child("all")).is_some() }
+
+test "Workbench opens the yard with the mission's canvas beside what it asks, and both ways lead back to the board" {
+    for by_key in [true, false] {
+        let r = at_ropes()
+        assert r.says("Workbench") && r.web() == ""
+        r.hear(.Missions { what: .Fold })
+        r.press("Workbench")
+        r.has_page("reef")
+        assert r.a.window.has_yard() && r.says("Mission chat") && r.says("Hemp or steel?") && r.web() == "reef ${CANVAS_SLOT + 1}"
+        // The canvas is there already, and the board's other ones aren't the mission's.
+        assert !r.says("Workbench") && !r.says("Map quay")
+        assert r.canvas_at() is .Some(at) && r.has_list() && at.w >= r.column()
+        if by_key { r.w.input_with(mut r.a, ui.Input.Key { key: .Escape }, shown, heard); r.hear(.Minute) } else { r.press("Back to the board") }
+        assert !r.a.window.has_yard() && r.web() == "" && r.says("Workbench") && !r.a.window.reads.contains(canvas_read("reef"))
+    }
+}
+
+test "the canvas goes with the chat it stands beside, and is back with it" {
+    let r = at_ropes()
+    let ropes = r.a.window.panel.left.mission
+    r.press("Workbench")
+    r.has_page("reef")
+    r.hear(.Panel { what: .Canvas })
+    let others: Vec<screens.yard.Chat> = [.Board, .Crew, .Agent(number(9))]
+    for chat in others {
+        r.hear(.Yard { what: .Show { chat, mention: false } })
+        assert r.a.window.has_yard() && r.canvas_at() is .None && r.web() == ""
+        if chat is .Agent(_) {
+            // The card's agent is gone, so its chat is, too.
+            let page = board_page(1, true)
+            page.board.canvases = [json.keep(canvas("reef", "Map reef"))]
+            page.cards[0].agent = .None
+            page.cards[0].thread = .None
+            r.shows(page)
+        } else if ropes is .Some(id) { r.hear(.Yard { what: .Show { chat: .Mission(id), mention: false } }) }
+        r.has_page("reef")
+        assert r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}"
+    }
+    // Somebody deleted it: the chat has the room again.
+    if ropes is .Some(id) { r.hear(.Yard { what: .Show { chat: .Mission(id), mention: false } }) }
+    r.has_canvases(["quay"])
+    assert r.canvas_at() is .None && r.web() == "" && r.says("Mission chat")
+    r.has_canvases(["quay", "reef"])
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, true))
+    r.lists(2, ["reef"])
+    // Nothing of the first board's is there. The second one's own place is empty, as it has no canvas of its own yet.
+    assert r.web() == "" && !r.says("Map reef")
+}
+
+test "a card's page, the yard and the canvas beside it don't lie over each other, and both ways back show the canvas again" {
+    let r = at_ropes()
+    // The board has one of its own. The mission's goes before it, also after the card's page.
+    let page = board_page(1, true)
+    page.board.canvases = [json.keep(canvas(id, "Map $id")) for id in ["quay", "reef"]]
+    page.main_canvas = .Some(cv("quay"))
+    r.shows(page)
+    r.press("Workbench")
+    r.has_page("reef")
+    let ropes = r.a.window.panel.left.mission
+    for by_button in [true, false] {
+        r.a.window.panel.outs.push(.ShowCard(number(9)))
+        r.hear(.Minute)
+        assert r.says("Card panel") && !r.a.window.has_yard() && r.canvas_at() is .None && !r.has_list() && r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
+        if by_button { r.press("Close panel") } else if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
+        r.has_page("reef")
+        assert !r.says("Card panel") && r.a.window.card.on.is_none() && r.a.window.has_yard() && r.canvas_at().is_some() && r.web() == "reef ${CANVAS_SLOT + 1}" && !r.a.window.reads.contains(canvas_read("quay"))
+    }
+}
+
+test "the board's canvas stands beside the board's chat alone, until the user hides it" {
+    let r = at_ropes()
+    let page = board_page(1, true)
+    page.board.canvases = [json.keep(canvas(id, "Map $id")) for id in ["quay", "reef"]]
+    page.main_canvas = .Some(cv("quay"))
+    r.shows(page.clone())
+    r.press("Workbench")
+    r.hear(.Yard { what: .Show { chat: .Board, mention: false } })
+    r.has_page("quay")
+    assert r.says("Board chat") && r.has_list() && r.canvas_at() is .Some(at) && at.w >= r.column() && r.web() == "quay ${CANVAS_SLOT + 1}"
+    r.press("Hide the board canvas")
+    assert r.canvas_at() is .None && r.web() == "" && left_of(r, 1).board_canvas_hidden && !r.a.window.reads.contains(canvas_read("quay"))
+    r.press("Show the board canvas")
+    r.hear(.Yard { what: .Show { chat: .Crew, mention: false } })
+    assert r.canvas_at() is .None && !r.says("Hide the board canvas") && !r.says("Show the board canvas")
+    r.hear(.Yard { what: .Show { chat: .Board, mention: false } })
+    r.has_page("quay")
+    // Pressed twice, it is asked once, and again only after the engine answered.
+    let _ = r.commands()
+    for how in [Ended.Refused(data.Refused { why: "No." }), .Did(data.Answer { made: [], notes: [] })] {
+        r.press("Ask captain to refresh")
+        r.hear(.Canvases { at: BESIDE, what: .Ask })
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 == .Crew(.AskForCanvas { board: number(1) })
+        r.came(.Ended { n: sent[0].0, how: how.clone() })
+    }
+    // The board has none yet, and its place says how to get one.
+    page.main_canvas = .None
+    page.board.canvases = []
+    r.shows(page)
+    r.lists(1, [])
+    r.press("Make canvas")
+    assert r.commands().len() == 1 && r.canvas_at().is_some()
+}
+
+test "the mission's column stays between its widths" {
+    for (wanted, room, width) in [(410.0f32, 1000.0f32, 410.0f32), (900.0, 2000.0, 560.0), (900.0, 1000.0, 480.0), (100.0, 1000.0, 330.0), (410.0, 400.0, 330.0)] {
+        std.test.assert_eq("$wanted in $room", column_in(room, wanted), width)
+    }
+}
+
+test "the line beside the canvas is dragged, and in a narrow window the list leaves its room to the canvas" {
+    let r = at_ropes()
+    r.press("Workbench")
+    let was = r.column()
+    let drags: Vec<kit.EdgeIn> = [.Down { x: 900.0 }, .Move { x: 930.0 }, .Up]
+    for what in drags { r.hear(.Bench { what }) }
+    assert r.column() == was - 30.0
+    // Let go with Escape, it is where it was.
+    let back: Vec<kit.EdgeIn> = [.Down { x: 900.0 }, .Move { x: 915.0 }, .Cancel]
+    for what in back { r.hear(.Bench { what }) }
+    assert r.column() == was - 30.0
+    r.hear(.Bench { what: .Nudge { by: -10.0 } })
+    assert r.column() == was - 20.0 && r.canvas_at() is .Some(at) && at.w + r.column() < r.a.window.panel.room
+    r.a.window.side.width = 700.0
+    r.hear(.Minute)
+    assert !r.has_list() && r.column() < was && r.canvas_at() is .Some(small) && small.w > 200.0
+    r.a.window.side.width = 240.0
+    r.hear(.Minute)
+    assert r.has_list() && r.column() == was - 20.0
+}
+
+test "a mission without a canvas has the workbench too, with its plan, and a canvas that comes takes its place" {
+    let r = at_ropes()
+    r.has_canvases(["quay"])
+    let ropes = r.a.window.panel.left.mission
+    if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Workbench(id)) }) }
+    assert r.a.window.has_yard() && r.says("Blueprint: Sort the ropes") && r.says("No visual blueprint canvas yet") && r.says("Hemp or steel?") && r.canvas_at().is_none() && r.web() == "" && r.column() >= 330.0
+    // The chat is folded while it asks, and what is put into its box shows it.
+    assert r.a.window.missions.screen.hides_chat()
+    let _ = r.commands()
+    r.press("Draw blueprint canvas")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { .. })
+    r.has_canvases(["quay", "reef"])
+    r.has_page("reef")
+    assert r.canvas_at().is_some() && r.says("Blueprint: Sort the ropes") && !r.says("No visual blueprint canvas yet") && r.web() == "reef ${CANVAS_SLOT + 1}"
+    if ropes is .Some(id) { r.hear(.Missions { what: .Wish(.Mention(id)) }) }
+    assert !r.a.window.missions.screen.hides_chat() && r.draft().contains("Sort the ropes")
+}
+
+test "on the workbench nothing is answered or approved without the user's own press: not by a held key, while typing, under a sheet, in the back or in a closed window" {
+    let r = at_ropes()
+    r.press("Workbench")
+    let _ = r.commands()
+    // In the answer's own field.
+    r.press("Your answer")
+    r.key('1', true)
+    r.key('1', false)
+    assert r.commands().is_empty()
+    r.w.input_with(mut r.a, .Focus { id: ui.Id.none() }, shown, heard)
+    // Under what lies over the window.
+    r.press("Mission details")
+    r.key('1', true)
+    r.key('1', false)
+    assert r.commands().is_empty()
+    r.presses_key(.Escape)
+    r.w.input_with(mut r.a, .Focus { id: ui.Id.none() }, shown, heard)
+    // Held since before the window was closed.
+    r.hear(.Closed)
+    r.key('1', true)
+    r.hear(.Reopened)
+    assert r.commands().is_empty()
+    r.key('1', false)
+    r.hear(.Minute)
+    r.key('1', true)
+    r.key('1', true)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Mission(.Answer { answer, .. }) && answer == "Hemp"
+    // A plan is approved by its button alone.
+    let page = samples.missions()
+    r.missions(1, page)
+    r.hear(.Yard { what: .Show { chat: .Mission(page.missions[0].mission.id), mention: false } })
+    let _ = r.commands()
+    r.key('1', false)
+    r.key('1', true)
+    r.presses_key(.Enter)
+    assert r.says("Approve the plan?") && r.commands().is_empty()
+}
+
+test "half an answer to a mission is kept for the next start, and is in no file besides, in no log and in nothing that goes out" {
+    let r = at_ropes()
+    r.press("Workbench")
+    r.press("Your answer")
+    r.w.input_with(mut r.a, .Commit { text: "tarred-twine" }, shown, heard)
+    r.hear(.Minute)
+    let work = r.a.work()
+    assert work.missions.contains("tarred-twine")
+    let next = rig()
+    next.a.restore(recover.Start { work })
+    assert next.a.work().missions == r.a.work().missions && next.commands().is_empty()
+    let kept = r.a.work()
+    kept.missions = ""
+    assert !std.json.encode(kept).contains("tarred-twine") && !std.json.encode(r.a.window.left).contains("tarred-twine") && !r.a.window.orders.view_of().any({ one => one is .Act { command, .. } && std.json.encode(command).contains("tarred-twine") })
+}
+
+test "whatever is put into the box of a chat that the user hid shows it, and sends nothing" {
+    for way in ["blueprint", "part", "file", "message", "answer"] {
+        let r = at_ropes()
+        r.press("Workbench")
+        r.has_page("reef")
+        let asks = data.Request { id: "q", kind: .Question, text: "Which rope?" }
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")], if way == "answer" { [asks] } else { [] })
+        r.hear(.Missions { what: .Chat { open: true } })
+        let _ = r.commands()
+        if way == "message" {
+            r.writes("Light the lamp")
+            r.box(.Return)
+        }
+        if way == "answer" {
+            r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Twine" } } } })
+            r.hear(.Chat { it: .Reply })
+        }
+        let sent = r.commands()
+        r.hear(.Missions { what: .Chat { open: false } })
+        assert r.a.window.missions.screen.hides_chat() && r.draft() == ""
+        match way {
+            "blueprint" => r.hear(.Canvases { at: BESIDE, what: .Mention(cv("reef")) })
+            "part" => r.hear(.Page { slot: CANVAS_SLOT + 1, it: .Picked(kit.WebPart { at: "p", tag: "p", words: "High water" }) })
+            "file" => {
+                r.a.window.chats.picks_for = "captain-1"
+                r.hear(.Files { paths: ["/home/plan.pdf"] })
+            }
+            _ => for one in sent { r.came(.Ended { n: one.0, how: .Refused(data.Refused { why: "No. Nothing was sent." }) }) }
+        }
+        assert !r.a.window.missions.screen.hides_chat() && r.commands().is_empty()
+        let words = match way { "blueprint" => "> About the canvas \"Map reef\" (v1, id `reef`)\n\n", "part" => "> On the canvas \"Map reef\" (v1): \"High water\" (`p`)\n\n", "message" => "Light the lamp", _ => "" }
+        std.test.assert_eq("the box, by $way", r.draft(), words)
+        std.test.assert_eq("what is seen, by $way", (r.says("plan.pdf"), r.says("Which rope?"), sent.len()), (way == "file", way == "answer", if way == "message" || way == "answer" { 1u64 } else { 0 }))
+    }
+}
+
+test "the claw takes an answer and an approved plan to the mate, once the engine has them, and another mission ends that" {
+    for (approves, says) in [(false, "Catching D"), (true, "Catching Approve")] {
+        let r = at_ropes()
+        let page = samples.missions()
+        let i: u64 = if approves { 0 } else { 1 }
+        if !approves { page.missions[1].mission.questions = [json.keep(data.Question { id: number(70), question: "Hemp or steel?", options: ["Hemp", "Steel"] })] }
+        r.missions(1, page)
+        r.hear(.Missions { what: .Wish(.Workbench(page.missions[i].mission.id)) })
+        // That its tab is the open one goes to the engine with the next event.
+        r.hear(.Front { is: true })
+        let _ = r.commands()
+        if approves {
+            // The next test goes by the buttons.
+            r.hear(.Missions { what: .Ask { mission: page.missions[0].mission.id, act: .ApproveAnyway, from: ui.Id.none() } })
+            std.test.assert_eq("it asks", r.says("before the 5-lens review finishes?"), true)
+            r.hear(.Missions { what: .Yes })
+        } else { r.press("Hemp") }
+        let sent = r.commands()
+        std.test.assert_eq("$says: ${sent.len()} commands, on the way, waits, at the bench", (sent.len(), r.says("Catching"), r.a.window.crane.waits is .Some(_), r.a.window.missions.screen.is_at_bench), (1u64, false, true, true))
+        r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
+        std.test.assert_eq("$says, a trip, more to come, commands", (r.says(says), r.a.window.crane.trip is .Some(_), r.a.window.next_due() is .Some(_), r.commands().len()), (true, true, true, 0u64))
+        r.hear(.Missions { what: .Wish(.Workbench(page.missions[1 - i].mission.id)) })
+        assert !r.says("Catching") && r.a.window.crane.trip.is_none()
+    }
+}
+
+fn Rig.sized(mut r: Rig, w: f32, h: f32) {
+    r.size = ui.Size { w, h }
+    r.w.input_with(mut r.a, .Resize { width: w, height: h }, shown, heard)
+    r.hear(.Front { is: true })
+}
+/// The last that a screen reader calls so: what lies over the window comes after what is under it.
+priv fn Rig.last(r: Rig, name: str) -> ui.Id {
+    let at = ui.Id.none()
+    for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id).starts_with(name) { at = n.id } }
+    at
+}
+priv fn Rig.clicks_last(mut r: Rig, name: str) {
+    for ev in hands.click(r.w, r.last(name)) { r.w.input_with(mut r.a, ev, shown, heard) }
+    r.hear(.Front { is: true })
+}
+/// The list with what the mission asks. The line that makes its column wider has the same name.
+priv fn Rig.asks_at(r: Rig) -> ui.Rect {
+    for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id) == "group, Mission" && hands.rect(r.w, n.id).w > 100.0 { return hands.rect(r.w, n.id) } }
+    ui.Rect.zero()
+}
+/// Turns the wheel over what the mission asks until all of `name` shows there. Says where it was when it never does.
+priv fn Rig.wheels_to(mut r: Rig, name: str) -> str {
+    let last = ""
+    for _ in 0..100 {
+        let (at, list) = (hands.rect(r.w, r.last(name)), r.asks_at())
+        if at.h > 0.0 && at.y >= list.y && at.y + at.h <= list.y + list.h && at.x >= list.x && at.x + at.w <= list.x + list.w && list.y + list.h <= r.size.h && list.x + list.w <= r.size.w { return "" }
+        last = "$name at ${at.x} ${at.y}, ${at.w} by ${at.h}; the list at ${list.x} ${list.y}, ${list.w} by ${list.h}"
+        r.w.input_with(mut r.a, .Wheel { x: list.x + list.w / 2.0, y: list.y + list.h / 2.0, dy: 40.0 }, shown, heard)
+        r.hear(.Front { is: true })
+    }
+    last
+}
+
+test "the user gets to Approve anyway at the workbench and presses it, also in the smallest window" {
+    for (w, h) in [(1280.0f32, 800.0f32), (900.0, 560.0)] {
+        let r = at_ropes()
+        r.sized(w, h)
+        let id = samples.missions().missions[0].mission.id
+        r.hear(.Missions { what: .Wish(.Workbench(id)) })
+        // That its tab is the open one goes to the engine with the next event.
+        r.hear(.Front { is: true })
+        let _ = r.commands()
+        let found = r.wheels_to("Approve anyway")
+        std.test.assert_eq("$w by $h, in view: $found", found, "")
+        r.clicks_last("Approve anyway")
+        let (asks, out) = (r.says("before the 5-lens review finishes?"), r.commands().len())
+        std.test.assert_eq("$w by $h, it asks first: $asks, $out", (asks, out), (true, 0u64))
+        let yes = hands.rect(r.w, r.last("Approve anyway"))
+        std.test.assert_eq("$w by $h, the sheet's button ends at ${yes.x + yes.w} ${yes.y + yes.h}", yes.h > 0.0 && yes.x >= 0.0 && yes.y >= 0.0 && yes.x + yes.w <= w && yes.y + yes.h <= h, true)
+        r.clicks_last("Approve anyway")
+        let sent = r.commands()
+        std.test.assert_eq("$w by $h, sent", sent.len(), 1u64)
+        assert sent[0].1 is .Mission(.Approve { mission, skip_review, .. }) && mission == id && skip_review
+        assert r.a.window.crane.waits is .Some(_)
+    }
+}
+
+test "the user approves a reviewed plan at the workbench with one press, also in the smallest window, and it goes once" {
+    for (w, h) in [(1280.0f32, 800.0f32), (900.0, 560.0)] {
+        let r = at_ropes()
+        r.sized(w, h)
+        let page = samples.missions()
+        let (id, name) = (page.missions[0].mission.id, "Approve and make 4 cards")
+        page.missions[0].mission.review = .Some(json.keep(samples.review(2)))
+        page.missions[0].next = [.Approve, .SendBack, .Cancel(data.CancelPreview {})]
+        r.missions(1, page)
+        r.hear(.Missions { what: .Wish(.Workbench(id)) })
+        // That its tab is the open one goes to the engine with the next event.
+        r.hear(.Front { is: true })
+        let _ = r.commands()
+        let found = r.wheels_to(name)
+        std.test.assert_eq("$w by $h, in view: $found", found, "")
+        std.test.assert_eq("$w by $h, still waits for its review", r.says("Approve anyway"), false)
+        // Twice on the same place: the second press finds it on its way.
+        let press = hands.click(r.w, r.last(name))
+        for _ in 0..2 { for ev in press { r.w.input_with(mut r.a, ev, shown, heard) } }
+        r.hear(.Front { is: true })
+        let sent = r.commands()
+        std.test.assert_eq("$w by $h, sent", sent.len(), 1u64)
+        assert sent[0].1 is .Mission(.Approve { mission, plan_revision, skip_review }) && mission == id && plan_revision == .Some(2) && !skip_review
+        assert r.a.window.crane.waits is .Some(_)
+    }
+}

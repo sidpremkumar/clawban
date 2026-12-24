@@ -1,0 +1,286 @@
+/// The app's own window on pages that the test brings, without an engine.
+namespace mac
+
+fn number<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn boards(count: u64) -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n + 1), name: "Board ${n + 1}", symbol: "tray", open: 2 } for n in 0..count] }) }
+
+struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0, looks: Vec<data.Command> = [], size: ui.Size = ui.Size { w: 1280.0, h: 800.0 } }
+
+fn rig() -> Rig {
+    let r = Rig { a: Mac { theme: kit.Theme.new(.Dark) }, w: ui.Scene.open<Msg>(4096, 1280.0, 800.0) }
+    r.w.prefer(.Instant)
+    r
+}
+
+fn shown(a: Mac, mut v: ui.View<Msg>) { shell.App.draw(a, Win.Main, mut v) }
+
+/// The window hears it, and lays out until nothing changes, as the main loop does.
+fn Rig.hear(mut r: Rig, move msg: Msg) {
+    let (cmds, host) = (ui.Cmds.new<Msg>(), ui.FakeShell {})
+    shell.App.update(mut r.a, msg, mut cmds)
+    for _ in 0..4 {
+        shell.App.prepare(mut r.a, Win.Main, r.size, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
+        r.w.invalidate()
+        let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown)
+        if !shell.App.laid_out(mut r.a, Win.Main, r.w, 0) { return }
+    }
+}
+fn heard(mut a: Mac, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    shell.App.update(mut a, msg, mut cmds)
+    cmds
+}
+/// A click on what a screen reader calls `name`.
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
+    for ev in hands.press(r.w, name) { r.w.input_with(mut r.a, ev, shown, heard) }
+    r.hear(.Front { is: true })
+}
+/// A click at that point of the window.
+fn Rig.click_at(mut r: Rig, x: f32, y: f32) {
+    for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.a, ev, shown, heard) }
+    r.hear(.Front { is: true })
+}
+fn Rig.presses_key(mut r: Rig, key: ui.KeyIn) {
+    r.w.input_with(mut r.a, .Key { key }, shown, heard)
+    r.hear(.Front { is: true })
+}
+fn Rig.came(mut r: Rig, move it: Came) { r.hear(.Came { it: move it }) }
+fn Rig.page(mut r: Rig, move page: data.Page) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Boards, revision: r.revision, page: move page } })
+}
+/// Whether VoiceOver finds it.
+fn Rig.says(r: Rig, text: str) -> bool { hands.says(r.w).contains(hands.spoken(text)) }
+/// The commands that wait for the engine, which gets them now.
+fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
+    let out: Vec<(u64, data.Command)> = []
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command, .. } { if command is .App(.Recheck { by_itself: .Some(true) }) { continue }; if !(command is .App(.Look { .. })) { out.push((n, command.clone())) } else { r.looks.push(command.clone()) } } }
+    out
+}
+
+/// How a window loses a secret that is half typed.
+@derive(Copy) enum Loses { Closed, NoEngine }
+/// The window closes and is there again, or the engine goes and the next one is there.
+fn Rig.loses(mut r: Rig, how: Loses) {
+    match how {
+        .Closed => { r.hear(.Closed); r.hear(.Reopened) }
+        .NoEngine => { r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false }); r.came(.Joined) }
+    }
+}
+/// Whether these words are anywhere but in the field they were typed into: on screen, in a file that the app saves, in its log, in what
+/// goes to the engine or in what macOS is asked for.
+fn Rig.leaks(mut r: Rig, secret: str) -> bool needs { std.test.Asserts } {
+    let out: Vec<str> = [std.json.encode(r.a.work()), std.json.encode(r.a.window.left)]
+    for one in r.a.window.orders { if one is .Act { command, .. } { out.push(std.json.encode(command)) } }
+    // What the log gets: how long it took until the sidebar was gone.
+    r.a.window.timings.on = true
+    let had = r.a.window.timings.done.len()
+    for n in 1..3u64 {
+        shell.App.shown(mut r.a, Win.Main, n)
+        r.hear(.Side { what: .Toggle })
+    }
+    shell.App.shown(mut r.a, Win.Main, 3)
+    assert r.a.window.timings.done.len() > had
+    for one in r.a.window.timings.done { out.push(one.text(base.Moment { ms: 0 })) }
+    for ask in shell.App.asks(mut r.a) { match ask { .Say { text, .. } => out.push(text.clone()), .Copy { text } => out.push(text.clone()), _ => () } }
+    r.says(secret) || out.view_of().any({ text => text.contains(secret) })
+}
+
+test "a command goes to the engine once, and nothing sends it again when the answer is lost or no" {
+    let r = rig()
+    r.page(boards(2))
+    r.hear(.Side { what: .Sync(number(1)) })
+    r.hear(.Side { what: .Sync(number(2)) })
+    let sent = r.commands()
+    assert sent.len() == 2 && sent[0].0 != sent[1].0 && sent[1].1 == .Board(.Sync { board: number(2) })
+    r.came(.Ended { n: sent[0].0, how: .Gone(data.Gone { may_have_acted: true }) })
+    assert r.says("may be done already. Look before you do it again.")
+    r.came(.Ended { n: sent[1].0, how: .Refused(data.Refused { why: "Linear said no.", quoted: "limit reached" }) })
+    assert r.says("Linear said no.") && r.says("limit reached")
+    r.came(.Joined)
+    assert r.commands().is_empty()
+}
+
+test "a window without any board offers what helps: a new one, Getting Started, and Rex where only that is there" {
+    let r = rig()
+    r.came(.Joined)
+    r.page(.Boards(data.BoardsPage {}))
+    assert r.says("Make a board for chores") && r.says("Getting Started") && !r.says("Pick one in the sidebar.") && !r.says("Rex")
+    r.came(.Page { it: data.Held { read: .Connections, revision: 1, page: .Connections(data.Connections { offers_rex: true }) } })
+    // What is heard has "?" for each letter that isn't plain, so the dots are left out.
+    assert r.says("Use Rex Runtime") && r.says("Getting Started") && r.says("New Board")
+    // Completed ones are out of sight, so the same helps.
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Old", symbol: "tray", completed: true }] }))
+    assert r.says("New Board")
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.a.window.making.card = .Some(number(77))
+    r.press("New Board…")
+    assert r.a.window.making.is_open()
+}
+
+/// The app's window for a user without any board.
+priv fn bare() -> Rig {
+    let r = rig()
+    r.came(.Joined)
+    r.page(.Boards(data.BoardsPage {}))
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r
+}
+
+test "what a window without any board offers opens by a press: Getting Started, the settings of Rex, and an import from Rex where that is in use" {
+    let r = bare()
+    assert !r.a.window.tour.is_open()
+    r.press("Getting Started")
+    assert r.a.window.tour.is_open()
+    let r = bare()
+    r.came(.Page { it: data.Held { read: .Connections, revision: 1, page: .Connections(data.Connections { offers_rex: true }) } })
+    r.press("Use Rex Runtime…")
+    // Only the settings open: Rex is turned on by a press there.
+    assert r.a.window.prefs.is_open() && r.commands().is_empty()
+    let r = bare()
+    r.uses_rex()
+    r.press("Import Rex Sessions…")
+    assert r.a.window.finds.is_open() && r.commands().is_empty()
+}
+
+test "a time on screen goes on with each minute, and in a hidden window once it shows again" {
+    let r = rig()
+    r.page(boards(1))
+    let page = data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: number(1), name: "Board 1", sort_order: json.Order {}, columns: [json.keep(data.Column { id: number(70), name: "Doing", role: .InProgress })] } }
+    page.cards = [data.CardRow { agent: .Some(.Running), agent_since: .Some(base.Moment { ms: 0 }), board: number(1), column: number(70), id: number(9), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Rotate the lamps" }]
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Board(number(1)), revision: r.revision, page: .Board(page) } })
+    r.hear(.Now { at: base.Moment { ms: 5 * 60_000 } })
+    assert r.says("5m")
+    r.hear(.Now { at: base.Moment { ms: 6 * 60_000 } })
+    assert r.says("6m") && !r.says("5m")
+    r.hear(.Chat { it: .Seen { seen: false } })
+    r.hear(.Now { at: base.Moment { ms: 7 * 60_000 } })
+    r.hear(.Chat { it: .Seen { seen: true } })
+    assert r.says("7m")
+}
+
+test "without an engine the boards stay, a line says why, and only the user starts one that was given up" {
+    let r = rig()
+    r.hear(.Now { at: base.Moment { ms: 0 } })
+    assert r.says("Starting Clawban's engine") && r.a.window.orders == [ToLink.Show([.Boards, .Bridge, .Connections, .Settings, .Before, .Health])]
+    // An older engine still has them: that isn't the same as having none.
+    r.came(.Apart { why: data.Refused { why: HELD }, gave_up: false })
+    assert r.says(HELD) && r.says("Your boards aren't open yet") && !r.says("No board") && !r.says("Try Again")
+    r.came(.Joined)
+    assert r.says("Opening your boards") && !r.says("No board")
+    r.page(boards(2))
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    assert r.says("Board 2") && r.says("The engine stopped.") && !r.says("Try Again")
+    r.came(.Apart { why: data.Refused { why: "It stopped several times." }, gave_up: true })
+    assert r.says("It stopped several times.") && r.says("Try Again")
+    r.a.window.orders.clear()
+    r.hear(.Again)
+    assert r.a.window.orders == [ToLink.Again] && !r.says("Try Again")
+    r.came(.Joined)
+    assert r.says("Board 2") && !r.says("stopped several")
+}
+
+test "a board just made shows, whether its page or the answer comes first" {
+    for page_first in [true, false] {
+        let r = rig()
+        r.page(boards(1))
+        let answer: Came = .Ended { n: 1, how: .Did(data.Answer { made: [.Board(number(2))], notes: [] }) }
+        if page_first { r.page(boards(2)) }
+        r.came(move answer)
+        if !page_first {
+            assert r.a.window.board() is .Some(row) && row.name == "Board 1"
+            r.page(boards(2))
+        }
+        assert r.a.window.board() is .Some(row) && row.name == "Board 2"
+    }
+}
+
+test "each engine hears what the user looks at, and that it is nothing once the app is behind" {
+    let r = rig()
+    r.page(boards(2))
+    r.hear(.Front { is: true })
+    let _ = r.commands()
+    assert r.looks.is_empty()
+    r.came(.Joined)
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.hear(.Now { at: base.Moment { ms: 0 } })
+    r.hear(.Front { is: false })
+    r.came(.Ended { n: 1, how: .Gone(data.Gone { may_have_acted: true }) })
+    assert !r.says("didn't answer")
+    r.came(.Joined)
+    r.hear(.Front { is: true })
+    r.board(2)
+    r.hear(.Panel { what: .Tab { tab: .Inbox, focus: .None } })
+    // The chat goes with its board: the next one never has it.
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    let _ = r.commands()
+    let want: Vec<(Option<data.Place>, Option<base.TextId<base.of.Thread>>)> = [
+        (.Some(.Board(number(1))), .None), (.Some(.Board(number(2))), .None), (.None, .None), (.None, .None)
+        (.Some(.Board(number(2))), .None), (.Some(.Board(number(2))), .Some(chat_of("captain-2"))), (.Some(.Inbox(number(2))), .None), (.Some(.Board(number(1))), .None)
+    ]
+    assert r.looks == [data.Command.App(.Look { at: w.0.clone(), chat: w.1.clone() }) for w in want]
+}
+
+test "a board can be synced from both menus once Linear is connected, and not before" {
+    for (state, can) in [(data.ServiceState.Works, true), (.Unchecked, true), (.Off, false), (.NeedsSetup, false)] {
+        let r = rig()
+        r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Garden", symbol: "tray", linear: true }, data.BoardRow { id: number(2), name: "Home", symbol: "tray" }] }))
+        r.page(.Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state }] }))
+        for (board, on) in [(1u64, can), (2, false)] {
+            r.hear(.Side { what: .Go(.Board(number(board))) })
+            assert flags(shell.App.menus(r.a), "Sync with Linear") == .Some(if on { "e" } else { "" })
+        }
+        // "Sync Now" in the sidebar's menu goes by this alone.
+        assert r.a.window.side.can_sync == can
+        let _ = r.commands()
+        r.hear(.Side { what: .Go(.Board(number(1))) })
+        r.hear(.Do { it: .SyncLinear })
+        assert !can || r.commands().any({ c => c.1 == .Board(.Sync { board: number(1) }) })
+    }
+}
+
+test "a card that a coordinator has counts at the Bridge only once its time is over" {
+    let r = rig()
+    let card = data.CardRow { board: number(1), column: number(70), held_until: .Some(base.Moment { ms: 5 }), id: number(9), needs: .Some(.Look), order: json.Order {}, title: "Rake" }
+    r.page(.Bridge([data.BridgeRow { blocking: false, board: number(1), board_name: "Garden", what: .Card { row: card, requests: [] } }]))
+    assert r.a.window.side.waiting == 0
+    r.hear(.Now { at: base.Moment { ms: 6 } })
+    assert r.a.window.side.waiting == 1
+}
+
+test "the sidebar's agents stay folded the next time, and one is marked as read by the engine" {
+    let r = rig()
+    r.hear(.Side { what: .Fold { part: .Agents } })
+    r.hear(.Side { what: .Read { card: .Some(number(31)) } })
+    assert r.commands().map({ c => c.1.clone() }) == [data.Command.Card(.MarkRead { card: .Some(number(31)) })]
+    let next = Window.new()
+    next.restore(r.a.window.left)
+    assert next.side.folded.agents
+}
+
+test "an app that a script of ours plays shows no notification, as macOS would ask the user for the permission" {
+    let note: data.Wish = .Notify { id: "n", title: "t", text: "t", at: .None, board: .None, sound: false }
+    assert gets_out(note, false) && !gets_out(note, true) && gets_out(.Badge(1), true)
+}
+
+test "the app takes the wishes that it can carry out, and says no to the others" {
+    for wish in [data.Wish.ComeForward(.Board(number(2))), .Badge(1), .Clear { ids: [] }, .Play(.Finished)] { assert is_ours(wish) }
+    assert !is_ours(.Show { what: "https://example.com", app: .None })
+}
+
+test "a click on a notification opens the window at its board, also before the first page, and says so when that is gone" {
+    let r = rig()
+    r.hear(.Closed)
+    r.hear(.Clicked { at: opened_by(std.json.encode<Opens>(Opens { at: .Some(.Mission(number(9))), board: .Some(number(2)) })) })
+    r.page(boards(3))
+    r.hear(.Clicked { at: opened_by("https://example.com") })
+    assert r.a.open && r.a.window.side.on == .Board(number(2)) && !r.says("That is gone.")
+    // The part that a link before it waits to open stays closed, and one about the inbox opens that.
+    r.hear(.Link { url: "clawban://card/${number<base.of.Card>(31).text()}/chat" })
+    r.hear(.Clicked { at: Opens { at: .Some(.Board(number(3))) } })
+    assert r.a.window.side.on == .Board(number(3)) && !r.a.window.panel.left.open
+    r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(2))) } })
+    assert r.a.window.side.on == .Board(number(2)) && r.a.window.panel.left.open && r.a.window.panel.left.tab == .Inbox
+    r.hear(.Clicked { at: Opens { at: .Some(.Inbox(number(4))) } })
+    assert r.a.window.side.on == .Board(number(2)) && r.says("That is gone.")
+}

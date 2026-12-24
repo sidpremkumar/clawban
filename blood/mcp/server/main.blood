@@ -1,0 +1,30 @@
+/// The program itself. The engine tells it in the environment which folder is its own (`CLAWBAN_HOME`), and where
+/// the user's is (`HOME`). An engine of another build doesn't answer it.
+namespace mcp.server
+
+struct Stop { why: str }
+bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, std.tasks.Tasks, engine.Codes, mcp.Same, outside.CommonCrypto }
+
+layer ToEngine(socket: str): mcp.Notes needs { std.sys.Net, std.sys.Poll, std.sys.Clock, engine.Codes } { fn denied(what: data.Denial) { engine.tell_denied(socket, data.BUILD, what) } }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, engine.Codes, mcp.Same, outside.CommonCrypto } {
+        // Before anything else is opened.
+        if !engine.begins_clean() { return said("it was started with a connection to the engine") }
+        std.sys.Process.ignore_sigpipe()
+        provide { outside.AppleHashes, store.Attributes } { provide { store.FileNotes } { try { run()?; 0 } catch { Stop { why } => said(why) } } }
+    }
+}
+priv fn said(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("clawban-mcp-server: $why"); 1 }
+
+priv fn run() needs { Needs, files.Notes } fails { Stop } {
+    let (told, home): (str, str) = (std.sys.Env.var("CLAWBAN_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
+    if told.is_empty() || home.is_empty() { fail Stop { why: "The engine has to say which folder is its own, and which the user's." } }
+    let place: store.Place = store.Place.for_program(engine.own_program() ?? "", .Some(told), home) catch { e => fail Stop { why: e.text() } }
+    let socket: str = std.path.join(place.path(), engine.SOCKET)
+    let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
+    let listener: std.os.Fd = mcp.listen() catch { e => fail Stop { why: "It can't listen on this Mac: ${e.kind.message()}" } }
+    provide { outside.AppleHashes, ToEngine(socket), engine.Beside(socket, data.BUILD, engine.Patience {}) } { provide { Tools(place.path(), home) } {
+        mcp.serve(move listener, folder, mcp.Limits {}, true) catch { e => fail Stop { why: e.why } }
+    } }
+}

@@ -1,0 +1,325 @@
+/// A chat beside the pages the engine reads, with what the user sends and answers meanwhile.
+namespace chat
+
+const TALK: str = "captain"
+
+/// What the chat says from top to bottom.
+priv fn Stage.reads(a: Stage) -> str { std.text.join([i.source() for i in a.s.talks[0].items], "|") }
+priv fn Stage.show(mut a: Stage, mut w: ui.Scene<In>, page: [Item], more: bool = false) {
+    a.s.talks[0].show(page, more)
+    a.frame(mut w)
+}
+/// Sends it, and gives the id it went under.
+priv fn Stage.sends(mut a: Stage, mut w: ui.Scene<In>, text: str, move by: kit.composer.Heard = .Return) -> str {
+    typed(mut a, mut w, text)
+    a.outs.clear()
+    heard(mut a, mut w, .Typed { slot: 1, heard: move by })
+    for o in a.outs { if o is .Send { id, .. } { return id.clone() } }
+    ""
+}
+priv fn said(from: u64, to: u64) -> Vec<Item> { [words("m$i", if i % 2 == 0 { .You } else { .Agent }, "Line $i") for i in from..to] }
+
+test "a message that was sent shows once, whether the page has it before the answer or after" {
+    for answer_first in [true, false] {
+        let (a, w) = staged([talk([])])
+        a.show(mut w, said(0, 2))
+        let id = a.sends(mut w, "Yes")
+        // Pages from before it still come, and another of the user's messages with the same words is far above.
+        a.show(mut w, [words("m0", .You, "Yes"), words("m1", .Agent, "Line 1 goes on")])
+        same(a.reads(), "Yes|Line 1 goes on|Yes")
+        if answer_first { a.s.taken(TALK, id) }
+        let page: Vec<Item> = [words("m0", .You, "Yes"), words("m1", .Agent, "Line 1 goes on"), words("m2", .You, "Yes\n\nWith what the app adds")]
+        a.show(mut w, page)
+        if !answer_first { a.s.taken(TALK, id) }
+        same(a.reads(), "Yes|Line 1 goes on|Yes\n\nWith what the app adds")
+        // The same again is another message, and the one above isn't taken for it.
+        let again = a.sends(mut w, "Yes")
+        a.show(mut w, page)
+        same(a.reads(), "Yes|Line 1 goes on|Yes\n\nWith what the app adds|Yes")
+        page.push(words("m3", .You, "Yes"))
+        a.show(mut w, page)
+        assert a.s.talks[0].len() == 4 && !a.s.talks[0].is_sending()
+        a.s.taken(TALK, again)
+        assert a.s.talks[0].len() == 4 && a.s.talks[0].sent.is_empty()
+    }
+}
+
+test "two messages sent at once with the same words are two, also when the page has only the first" {
+    let (a, w) = staged([talk([])])
+    let ids = [a.sends(mut w, "Go on"), a.sends(mut w, "Go on")]
+    a.show(mut w, [words("m0", .You, "Go on")])
+    a.show(mut w, [words("m0", .You, "Go on")])
+    same(a.reads(), "Go on|Go on")
+    a.show(mut w, [words("m0", .You, "Go on"), words("m1", .You, "Go on")])
+    assert a.s.talks[0].len() == 2 && !a.s.talks[0].is_sending()
+    for id in ids { a.s.taken(TALK, id) }
+    assert a.s.talks[0].len() == 2 && a.s.talks[0].sent.is_empty()
+}
+
+/// How a send ended.
+priv fn Stage.ends(mut a: Stage, id: str, went: str) { match went { "not" => a.s.not_sent(TALK, id), "unsure" => a.s.unsure(TALK, id), _ => a.s.taken(TALK, id) } }
+
+test "of two messages with the same words, one refused and one sent, the page's is the one that was sent" {
+    for lost in [0u64, 1] {
+        for went in ["not", "unsure"] {
+            for page_first in [true, false] {
+                for lost_first in [true, false] {
+                    let (a, w) = staged([talk([])])
+                    a.show(mut w, said(0, 2))
+                    let ids = [a.sends(mut w, "Go on"), a.sends(mut w, "Go on")]
+                    let page = said(0, 2)
+                    page.push(words("m2", .You, "Go on"))
+                    if page_first { a.show(mut w, page) }
+                    for first in [true, false] { if first == lost_first { a.ends(ids[lost], went) } else { a.ends(ids[1 - lost], "taken") } }
+                    a.show(mut w, page)
+                    let what = "$lost $went, page first $page_first, lost first $lost_first"
+                    std.test.assert_eq("$what: the box", a.s.talks[0].draft.markdown(), if went == "not" { "Go on" } else { "" })
+                    std.test.assert_eq("$what: the chat", a.reads(), if went == "not" { "Line 0|Line 1|Go on" } else { "Line 0|Line 1|Go on|Go on" })
+                    std.test.assert_eq("$what: what is unsure", a.s.unsent().any({ one => one.sent.len() == 1 }), went == "unsure")
+                }
+            }
+        }
+    }
+}
+
+test "after a restart a message that may not have arrived isn't taken for one that was there, waited or only begins alike" {
+    let waits = Item { waits: true, ..words("q1", .You, "Go on") }
+    let cases: Vec<(str, bool, Vec<Item>, bool)> = [
+        // No page had come when it was sent, so the first may have older ones. The one after that has it.
+        ("sent blind", true, [words("m0", .You, "Go on")], false)
+        ("waited before", false, [words("m0", .Agent, "On it"), waits.clone()], false)
+        ("begins alike", false, [words("m0", .Agent, "On it"), words("m1", .You, "Go on, but slower")], false)
+        ("arrived", false, [words("m0", .Agent, "On it"), waits.clone(), words("m1", .You, "Go on")], true)
+        ("arrived, as T3 writes it", false, [words("m0", .Agent, "On it"), waits, words("m1", .You, "Go on\n\nWith what the app adds")], true)
+    ]
+    for (what, blind, all, is_there) in cases {
+        // Once it was still on its way, also with its words on a page, and once nobody knew.
+        for how in ["on its way", "on a page", "unsure"] {
+            let page = all.clone()
+            let (a, w) = staged([talk([])])
+            if !blind { a.show(mut w, page.filter({ i => i.id == "m0" || i.waits })) }
+            let id = a.sends(mut w, "Go on")
+            if how == "on a page" { a.show(mut w, page) }
+            if how == "unsure" { a.s.unsure(TALK, id) }
+            let kept = std.json.encode(a.s.unsent())
+            let (b, x) = staged([talk([])])
+            b.s.talks = []
+            b.s.bring_back(std.json.decode<Vec<Unsent>>(kept) ?? [])
+            b.s.open(TALK, "Captain", "The captain")
+            for _ in 0..2 { b.show(mut x, page) }
+            std.test.assert_eq("$what, $how: still said", read_out(x).contains("may not have arrived"), !is_there)
+            std.test.assert_eq("$what, $how: kept", b.s.unsent().len(), if is_there { 0u64 } else { 1u64 })
+            assert b.sent() == 0
+            if blind {
+                page.push(words("m9", .You, "Go on"))
+                b.show(mut x, page)
+                assert b.s.unsent().is_empty()
+            }
+        }
+    }
+}
+
+test "a message that wasn't sent is in the box again, before what was typed since and with its pictures" {
+    let (a, w) = staged([talk(said(0, 2))])
+    paste(mut a, mut w, 1, "/tmp/plan.png")
+    let id = a.sends(mut w, "The *long* one")
+    typed(mut a, mut w, "And more")
+    a.s.not_sent(TALK, id)
+    a.frame(mut w)
+    same(a.reads(), "Line 0|Line 1")
+    same(a.s.talks[0].draft.markdown(), "The *long* one\n\nAnd more")
+    assert a.s.talks[0].draft.pictures == ["/tmp/plan.png"] && !a.forgot("/tmp/plan.png")
+}
+
+test "a message that may have arrived stays and says so, and nothing sends it again" {
+    let (a, w) = staged([talk(said(0, 2))])
+    let id = a.sends(mut w, "Light the lamp")
+    a.outs.clear()
+    a.s.unsure(TALK, id)
+    a.show(mut w, said(0, 2))
+    assert read_out(w).contains("may not have arrived") && a.sent() == 0 && a.s.talks[0].draft.is_empty()
+    a.show(mut w, [words("m0", .You, "Line 0"), words("m1", .Agent, "Line 1"), words("m2", .You, "Light the lamp")])
+    assert !read_out(w).contains("may not have arrived") && a.s.talks[0].len() == 3
+}
+
+test "Command and Return steer the running turn, and Return waits for its end" {
+    for (key, wanted) in [(kit.composer.Heard.Return, false), (.Steer, true)] {
+        let (a, w) = staged([talk(said(0, 2))])
+        let _ = a.sends(mut w, "Stop there", key.clone())
+        assert a.outs.any({ o => o is .Send { steer, .. } && steer == wanted })
+    }
+}
+
+test "a page that begins later keeps what was loaded above it, and one with a gap before it doesn't" {
+    let (a, w) = staged([talk([])])
+    a.show(mut w, said(10, 20), true)
+    a.s.talks[0].older(said(0, 11), false)
+    a.show(mut w, said(12, 24), true)
+    assert a.s.talks[0].len() == 24 && !a.s.talks[0].has_older
+    for i in 0..24 { same(a.s.talks[0].items[i].id, "m$i") }
+    a.show(mut w, said(40, 50), true)
+    assert a.s.talks[0].len() == 10 && a.s.talks[0].has_older && a.s.place().1
+    a.show(mut w, [])
+    assert a.s.talks[0].is_empty()
+}
+
+test "an answer stays while the engine takes it, and comes back with its words when it didn't get through" {
+    let (a, w) = staged([talk([asks("q1", ["Red"])])])
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Green" } } })
+    heard(mut a, mut w, .Reply)
+    a.show(mut w, [asks("q1", ["Red"])])
+    assert a.s.talks[0].waiting() is .None && a.outs.any({ o => o is .Answer { text, picked, secret: false, .. } && text == "Green" && picked.is_empty() })
+    a.s.answer_went(TALK, "q1", false)
+    a.frame(mut w)
+    assert a.s.talks[0].waiting() is .Some(_)
+    same(a.s.answer(), "Green")
+}
+
+test "a secret is gone once its form is out of sight, whichever way that comes, and other words stay" {
+    for secret in [true, false] {
+        for way in ["another chat", "the box", "the window"] {
+            let ask = Item { id: "k", state: .Waiting, body: .Question { text: "Which?", answer: "", choices: [], secret } }
+            let (a, w) = staged([talk([move ask]), Talk.new("other", "Other", "The agent", [])])
+            heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+            same(a.s.answer(), "made-up-key")
+            if way == "another chat" { a.s.open("other", "Other", "The agent") }
+            if way == "the box" { heard(mut a, mut w, .Aside { on: true }) }
+            if way == "the window" { let _ = a.s.leave() }
+            a.frame(mut w)
+            assert a.s.talks[0].own.value == if secret { "" } else { "made-up-key" }
+        }
+    }
+}
+
+test "a question that comes again word for word, but not as a secret any more, starts empty" {
+    for still in [true, false] {
+        let ask = Item { id: "k", state: .Waiting, body: .Question { text: "Which?", answer: "", choices: [], secret: true } }
+        let (a, w) = staged([talk([ask.clone()])])
+        heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+        if !still { ask.body = .Question { text: "Which?", answer: "", choices: [], secret: false } }
+        a.show(mut w, [move ask])
+        assert a.s.talks[0].own.value == if still { "made-up-key" } else { "" }
+    }
+}
+
+priv fn wants(id: str, secret: bool) -> Item { Item { id: id.clone(), state: .Waiting, body: .Question { text: "What about $id?", choices: [], answer: "", secret } } }
+
+test "what is typed on when another question comes, or another chat's, goes nowhere, and Return doesn't answer it" {
+    for (how, hides, next_hides) in [("the next one", true, false), ("the next one", false, false), ("another chat", true, false), ("another chat", false, true)] {
+        let (a, w) = staged([talk([wants("q1", hides)]), Talk.new("mate", "Mate", "The mate", [wants("q2", next_hides)])])
+        play(mut a, mut w, [.Focus { id: a.s.own_field() }, .Commit { text: "made-up" }])
+        std.test.assert_eq("$how: typed", a.s.talks[0].own.value, "made-up")
+        let was = a.s.own_key()
+        if how == "another chat" { a.s.open("mate", "Mate", "The mate") } else { a.s.talks[0].show([wants("q2", next_hides)], false) }
+        // Before the next frame, as when it was on its way, and after it.
+        ui.dispatch(mut w, mut a, .Own { of: was.clone(), what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "-key" } } })
+        ui.dispatch(mut w, mut a, .Own { of: was, what: .Submit })
+        a.frame(mut w)
+        play(mut a, mut w, [.Commit { text: "-key" }, .Key { key: .Enter }])
+        std.test.assert_eq("$how: the other's field", a.s.talks[a.s.now].own.value, "")
+        assert !read_out(w).contains("-key") && !a.outs.any({ o => o is .Answer { .. } })
+        // It takes an answer as ever once the user goes there.
+        play(mut a, mut w, [.Focus { id: a.s.own_field() }, .Commit { text: "Teal" }, .Key { key: .Enter }])
+        assert a.outs.any({ o => o is .Answer { item, text, secret, .. } && item == "q2" && text == "Teal" && secret == next_hides })
+    }
+}
+
+test "the answer to a secret is never shown, said or put back" {
+    let secret = Item { id: "k", state: .Waiting, body: .Question { text: "The key?", answer: "", choices: [], secret: true } }
+    let (a, w) = staged([talk([move secret])])
+    heard(mut a, mut w, .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } })
+    assert !read_out(w).contains("made-up-key")
+    heard(mut a, mut w, .Reply)
+    assert a.outs.any({ o => o is .Answer { text, secret: true, .. } && text == "made-up-key" })
+    assert !read_out(w).contains("made-up-key") && !a.reads().contains("made-up-key")
+    a.s.answer_went(TALK, "k", false)
+    a.frame(mut w)
+    same(a.s.answer(), "")
+    assert a.s.talks[0].waiting() is .Some(_) && !read_out(w).contains("made-up-key")
+}
+
+test "a message that surely wasn't sent is in the box again, also when an older one with the same words came in meanwhile" {
+    for went in ["not", "unsure", "taken"] {
+        // Nobody has seen a page of it yet, so nobody knows what is above.
+        let (a, w) = staged([talk([])])
+        a.s.talks[0].opening = true
+        paste(mut a, mut w, 1, "/tmp/plan.png")
+        let id = a.sends(mut w, "Go on")
+        a.show(mut w, [words("m0", .You, "Go on"), words("m1", .Agent, "Done.")])
+        a.ends(id, went)
+        a.frame(mut w)
+        std.test.assert_eq("$went: the box", a.s.talks[0].draft.markdown(), if went == "not" { "Go on" } else { "" })
+        std.test.assert_eq("$went: its picture", a.s.talks[0].draft.pictures.len(), if went == "not" { 1u64 } else { 0u64 })
+        std.test.assert_eq("$went: the chat", a.reads(), if went == "unsure" { "Go on|Done.|Go on" } else { "Go on|Done." })
+        assert a.s.talks[0].sent.is_empty() == (went != "unsure") && !a.s.talks[0].is_sending()
+    }
+}
+
+test "a question that was answered elsewhere meanwhile isn't asked again when the answer from here didn't get through" {
+    let (a, w) = staged([talk([asks("q1", ["Red"])])])
+    heard(mut a, mut w, .Pick { ix: 0 })
+    heard(mut a, mut w, .Reply)
+    let done = asks("q1", ["Red", "Blue"])
+    done.state = .Done
+    a.show(mut w, [done, words("m1", .Agent, "Blue it is.")])
+    a.s.answer_went(TALK, "q1", false)
+    a.frame(mut w)
+    assert a.s.talks[0].waiting() is .None && a.s.talks[0].len() == 2
+    // Nor when it isn't in the chat any more.
+    let (b, x) = staged([talk([asks("q1", ["Red"])])])
+    heard(mut b, mut x, .Pick { ix: 0 })
+    heard(mut b, mut x, .Reply)
+    b.show(mut x, said(40, 50), true)
+    b.s.answer_went(TALK, "q1", false)
+    b.frame(mut x)
+    assert b.s.talks[0].waiting() is .None && b.s.talks[0].len() == 10
+}
+
+priv fn both(form: str = "k") -> Item {
+    let parts: Vec<kit.Part> = [kit.Part { text: "Which wood?" }, kit.Part { text: "Which days?", many: true }]
+    Item { id: form.clone(), state: .Waiting, body: .Question { text: "1. Which wood?\n\n2. Which days?", answer: "", many: true, parts, choices: [Choice { label: c.clone() } for c in ["1. Oak", "1. Elm", "2. Monday", "2. Friday"]] } }
+}
+priv fn fills(mut a: Stage, mut w: ui.Scene<In>, of: u64, text: str) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Words { of, what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } }) }
+priv fn sends(mut a: Stage, mut w: ui.Scene<In>) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Send }) }
+priv fn picks(mut a: Stage, mut w: ui.Scene<In>, ix: u64) { heard(mut a, mut w, .Form { of: a.s.own_key(), what: .Pick { ix } }) }
+
+test "each of several questions has its own answer, and nothing goes until all of them have one" {
+    let (a, w) = staged([talk([both()])])
+    assert read_out(w).contains("Which wood?") && read_out(w).contains("Which days?") && a.s.own_fields().count({ at => kit.is_there(w, at) }) == 2
+    picks(mut a, mut w, 0)
+    sends(mut a, mut w)
+    heard(mut a, mut w, .Reply)
+    assert !a.outs.any({ o => o is .Answer { .. } }) && a.s.talks[0].waiting() is .Some(_)
+    // What is typed for one leaves the pick for the other, and may look like the other's number.
+    fills(mut a, mut w, 1, "2. Sunday")
+    picks(mut a, mut w, 3)
+    // What was on its way from another question's form is dropped.
+    heard(mut a, mut w, .Form { of: "own 0 other", what: .Send })
+    assert !a.outs.any({ o => o is .Answer { .. } })
+    sends(mut a, mut w)
+    assert a.outs.any({ o => o is .Answer { item, text, picked, each, .. } && item == "k" && picked == ["1. Oak", "2. Friday"] && each == ["", "2. Sunday"] && text == "1. Oak\n2. Friday, 2. Sunday" })
+    // It didn't get through, so all of it is there again.
+    a.outs.clear()
+    a.s.answer_went(TALK, "k", false)
+    a.frame(mut w)
+    assert a.s.talks[0].form.marks == [0, 3] && a.s.talks[0].form.rest[0].value == "2. Sunday"
+    // Where one answer is asked for, words and picks take each other's place.
+    fills(mut a, mut w, 0, "1. Ash")
+    assert a.s.talks[0].form.marks == [3]
+    picks(mut a, mut w, 1)
+    picks(mut a, mut w, 0)
+    assert a.s.talks[0].form.marks == [3, 0] && a.s.talks[0].form.words.value == ""
+    a.show(mut w, [both("next")])
+    assert a.s.talks[0].form.marks.is_empty() && a.s.talks[0].form.rest.is_empty()
+}
+
+test "a form with many questions scrolls, and leaves room for the chat" {
+    let parts = [kit.Part { text: "Number $n?" } for n in 0..4]
+    let choices = [Choice { label: "${n / 4 + 1}. Choice $n", says: "What it means" } for n in 0..16u64]
+    let (a, w) = staged([talk([Item { id: "k", state: .Waiting, body: .Question { text: "Many", answer: "", many: true, parts, choices } }])])
+    let at = w.rect_of(a.s.roll_id()) ?? ui.Rect.zero()
+    assert at.h > 200.0 && at.h <= 421.0 && a.s.talks[0].roll.can_move()
+    let before = a.s.talks[0].roll.offset()
+    play(mut a, mut w, [.Move { x: at.x + 20.0, y: at.y + 60.0 }, .Wheel { dy: 90.0, x: at.x + 20.0, y: at.y + 60.0 }])
+    assert a.s.talks[0].roll.offset() != before
+}

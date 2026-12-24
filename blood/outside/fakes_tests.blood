@@ -1,0 +1,136 @@
+/// One fake for the whole system: it answers from what the test gave it, and says what it was asked.
+namespace outside
+
+/// What the system answers, each list from its front. An empty one fails as `NotReady`.
+pub struct System {
+    pub web: Vec<Response> = []
+    pub ran: Vec<Ran> = []
+    /// What the sockets and the programs that go on say, line by line.
+    pub lines: Vec<str> = []
+    pub secrets: Map<str, str> = Map.new()
+    pub apps: Vec<str> = []
+    /// `Others`, by the path.
+    pub files: Map<str, Vec<u8>> = Map.new()
+    /// Paths that are links, which `part` refuses, and what `list` finds in a folder.
+    pub links: Vec<str> = [], pub folders: Map<str, Vec<Found>> = Map.new()
+    /// Where programs are, by their name.
+    pub tools: Map<str, str> = Map.new()
+    /// What it was asked, a line each, such as `run git status`. A secret never shows in one.
+    pub asked: Vec<str> = []
+}
+
+priv fn not_ready(what: str) -> Failed { Failed { fault: .NotReady, why: "The fake has no answer for $what." } }
+
+priv fn first<T>(mut from: Vec<T>, what: str) -> T fails { Failed } {
+    from.remove(0) ?? fail not_ready(what)
+}
+
+/// The test keeps `state`, made with `Shared.new_mutex<System>(…)`, and looks at it with `asked`.
+pub layer FakeSystem(state: Shared<std.sync.Mutex<System>>): Web, Sockets, Programs, Others, Secrets, Desktop, Accounts {
+    fn ask(request: Request) -> Response fails { Failed } {
+        Shared.with_mutex(state) { mut s =>
+            let guard: str = if request.guarded is .Some(kind) { " guarded $kind" } else { "" }
+            s.asked.push("${request.method} ${request.url}$guard")
+            first(mut s.web, request.url)?
+        }
+    }
+    fn open(url: str, headers: Vec<Header>) -> u64 fails { Failed } { note(state, "connect $url") }
+    fn send(socket: u64, text: str, reads: bool) fails { Failed } { let _ = note(state, "say $text") }
+    fn next(socket: u64, wait_ms: u64) -> Option<str> fails { Failed } { line(state) }
+    fn close(socket: u64) { let _ = note(state, "hang up") }
+    fn find(tool: str) -> Option<str> { Shared.with_mutex(state) { mut s => if s.tools.lookup(tool) is .Some(at) { .Some(at.clone()) } else { .None } } }
+    fn run(what: Run) -> Ran fails { Failed } {
+        Shared.with_mutex(state) { mut s =>
+            s.asked.push("run ${what.tool} ${std.text.join(what.args, " ")}")
+            first(mut s.ran, what.tool)?
+        }
+    }
+    fn follow(what: Run) -> u64 fails { Failed } { note(state, "follow ${what.tool} ${std.text.join(what.args, " ")}") }
+    fn next_line(program: u64, wait_ms: u64) -> Option<str> fails { Failed } { line(state) }
+    fn stop(program: u64) { let _ = note(state, "stop") }
+    fn get(name: str) -> Option<Secret> fails { Failed } {
+        Shared.with_mutex(state) { mut s => if s.secrets.lookup(name) is .Some(text) { .Some(Secret.new(text)) } else { .None } }
+    }
+    fn may_set() fails { Failed } {}
+    fn set(name: str, value: Option<Secret>) fails { Failed } {
+        Shared.with_mutex(state) { mut s =>
+            s.asked.push("keep $name")
+            if value is .Some(secret) { s.secrets.insert(name.clone(), secret.expose()) } else { let _ = s.secrets.remove(name) }
+        }
+    }
+    fn load(path: str) -> Option<Vec<u8>> fails { Failed } { file(state, path) }
+    /// Each `save` makes another `file` of it, as the real one does. A test that changes `files` itself makes the same one grow.
+    fn part(path: str, under: str, from: u64, most: u64) -> Option<Part> fails { Failed } {
+        is_open(state, path, under)?
+        let .Some(all) = file(state, path) else { return .None }
+        let start = std.num.min<u64>(from, all.len())
+        let saves = asked(state).filter({ line => line == "write $path" }).len()
+        .Some(Part { bytes: all[start..start + std.num.min<u64>(std.num.min(most, MOST_PART), all.len() - start)].to_vec(), file: "$saves", size: all.len(), modified_ns: all.len().to_i64() })
+    }
+    fn list(folder: str, under: str, most: u32, links: bool) -> Option<Vec<Found>> fails { Failed } {
+        if !links { is_open(state, "$folder/a", under)? } else if !is_below("$folder/a", under) { fail Failed { fault: .Refused, why: "That isn't a folder below $under." } }
+        let found: Option<Vec<Found>> = Shared.with_mutex(state) { mut s => if s.folders.lookup(folder) is .Some(all) { .Some([Found { leads_to: if links { .Some(f.leads_to.clone() ?? "$folder/${f.name}") } else { .None }, ..f.clone() } for f in all if links || f.leads_to.is_none()]) } else { .None } }
+        if found is .Some(all) { if all.len() > most.to_u64() { fail Failed { fault: .Refused, why: "That folder holds more than $most files and folders." } } }
+        found
+    }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { Failed } {
+        if file(state, path) != was { fail Failed { fault: .Refused, why: "The file has changed since it was read." } }
+        let _ = note(state, if now.is_some() { "write $path" } else { "delete $path" })
+        Shared.with_mutex(state) { mut s => if now is .Some(bytes) { s.files.insert(path.clone(), bytes.clone()) } else { let _ = s.files.remove(path) } }
+    }
+    fn save_unlinked(path: str, was: Option<Vec<u8>>, now: Vec<u8>) fails { Failed } {
+        is_open(state, path, "/${path.split("/")[1]}")?
+        if file(state, path) != was { fail Failed { fault: .Refused, why: "The file has changed since it was read." } }
+        let _ = note(state, "write $path")
+        Shared.with_mutex(state) { mut s => s.files.insert(path.clone(), now.clone()) }
+    }
+    fn make_folder(folder: str, under: str) fails { Failed } {
+        if !is_below(folder, under) { fail Failed { fault: .Refused, why: "That isn't a folder below $under." } }
+        let _ = note(state, "make $folder")
+    }
+    fn grant(wish: data.Wish) -> bool fails { Failed } {
+        let _ = note(state, "wish ${std.json.encode<data.Wish>(wish)}")
+        match wish {
+            .Show { app: .Some(app), .. } => Shared.with_mutex(state) { mut s => s.apps.contains(app) }
+            _ => true
+        }
+    }
+    fn whose(name: str, address: str, key: Secret) -> str fails { Failed } {
+        let _ = note(state, "try $name$address")
+        "Ada"
+    }
+    fn sign_in() -> SignedIn fails { Failed } {
+        let _ = note(state, "sign in")
+        SignedIn { keep: Secret.new("made-up"), name: "Ada" }
+    }
+    fn connect_t3() fails { Failed } { let _ = note(state, "connect T3") }
+    fn stands(service: data.Service) -> data.ServiceRow {
+        let _ = note(state, "look at ${std.json.encode(service)}")
+        data.ServiceRow { service, state: .Works }
+    }
+    fn needs() -> Needs { Needs { rex: data.ServiceRow { service: .Rex, state: .Works } } }
+    fn is_here(app: data.Runtime) -> bool { true }
+}
+
+priv fn note(state: Shared<std.sync.Mutex<System>>, text: str) -> u64 {
+    Shared.with_mutex(state) { mut s =>
+        s.asked.push(text.clone())
+        s.asked.len()
+    }
+}
+
+/// Below `under`, and no link on the way.
+priv fn is_open(state: Shared<std.sync.Mutex<System>>, path: str, under: str) fails { Failed } {
+    let links = Shared.with_mutex(state) { mut s => s.links.clone() }
+    if !is_below(path, under) || links.any({ l => l == path || l == under || is_below(l, under) && is_below(path, l) }) { fail Failed { fault: .Refused, why: "That isn't a file or folder below $under." } }
+}
+
+priv fn file(state: Shared<std.sync.Mutex<System>>, path: str) -> Option<Vec<u8>> {
+    Shared.with_mutex(state) { mut s => if s.files.lookup(path) is .Some(bytes) { .Some(bytes.clone()) } else { .None } }
+}
+
+priv fn line(state: Shared<std.sync.Mutex<System>>) -> Option<str> {
+    Shared.with_mutex(state) { mut s => try { .Some(s.lines.remove(0)?) } catch { std.NotFound { .. } => .None } }
+}
+
+pub fn asked(state: Shared<std.sync.Mutex<System>>) -> Vec<str> { Shared.with_mutex(state) { mut s => s.asked.clone() } }

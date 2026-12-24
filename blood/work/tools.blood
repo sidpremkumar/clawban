@@ -1,0 +1,83 @@
+/// The programs Clawban may start, where each is trusted to be, and what it finds in its environment.
+namespace work
+
+/// Where tools the user installs may be. `~` is the home folder.
+const USER_INSTALLED: str = "~/.local/bin:/opt/homebrew/bin:/usr/local/bin:~/.cargo/bin:/usr/bin"
+/// Rex's own copy, for when it isn't linked into a folder above.
+const REX_IN_APP: str = "~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"
+
+/// The same for Hex, whose program is in its app.
+const HEX_IN_APP: str = "/Applications/Hex.app/Contents/MacOS:~/Applications/Hex.app/Contents/MacOS"
+
+/// The folders a tool may be in, in the order they are tried. `.None` for one that Clawban doesn't start.
+fn folders(tool: str) -> Option<str> {
+    match tool {
+        "git" => .Some("/usr/bin:/opt/homebrew/bin:/usr/local/bin"),
+        // The GitHub CLI.
+        "gh" => .Some("/opt/homebrew/bin:/usr/local/bin:/usr/bin"),
+        "lsof" => .Some("/usr/sbin:/usr/bin"),
+        "du" => .Some("/usr/bin:/bin"),
+        // Gives out an app's preferences.
+        "defaults" => .Some("/usr/bin"),
+        // Reads Donzo's database. Only macOS's own.
+        "sqlite3" => .Some("/usr/bin"),
+        // For the user's own review commands, which are shell text.
+        "zsh" => .Some("/bin"),
+        "t3" => .Some("~/.t3/bin"),
+        "rex" => .Some("$USER_INSTALLED:$REX_IN_APP"),
+        "hex" => .Some("$USER_INSTALLED:$HEX_IN_APP"),
+        "clove" | "claude" | "codex" | "agy" => .Some(USER_INSTALLED),
+        _ => .None,
+    }
+}
+
+/// The variables a program may inherit. Everything else, tokens included, stays out.
+const INHERITED: str = "HOME LANG LC_ALL LOGNAME PATH SHELL SSH_AUTH_SOCK TMPDIR USER"
+/// Before the inherited `PATH`, which is minimal in an app opened from the Finder. A tool finds its own helpers this way, as
+/// `gh` does `git`; Clawban's own lookup never reads `PATH`.
+const PATH_FIRST: str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+/// How long a program has between being asked to end and being ended.
+const GRACE_MS: u64 = 2_000
+
+/// What programs start with on this Mac. The entry reads it once.
+pub struct Mac {
+    /// What a program finds in its environment.
+    priv env: Map<str, str>
+    priv user: u32
+    priv grace_ms: u64 = GRACE_MS
+    /// Of each of the two streams, and of a line of a program that is followed: a longer one is dropped whole.
+    priv most_bytes: u64 = 67_108_864
+    priv longest_line: u64 = 1_048_576
+}
+
+/// Reads what programs may inherit from this process's own environment.
+pub fn Mac.here() -> Mac needs { Sys, std.sys.Env } {
+    let env: Map<str, str> = Map.new()
+    for name in INHERITED.split(" ") { if std.sys.Env.var(name) is .Some(value) { env.insert(name.clone(), value.clone()) } }
+    env.insert("PATH", if env.lookup("PATH") is .Some(path) { "$PATH_FIRST:$path" } else { PATH_FIRST.clone() })
+    Mac { env, user: Sys.user() }
+}
+
+/// The path of the first copy that nobody but the user or root could have put there or changed.
+fn Mac.find(mac: Mac, tool: str, among: str) -> Option<str> needs { Sys } {
+    let home = mac.env.lookup("HOME") ?? ""
+    for folder in among.split(":") {
+        if folder.starts_with("~") && !home.starts_with("/") { continue }
+        if trusted("${folder.replace("~", home)}/$tool", mac.user) is .Some(path) { return .Some(path) }
+    }
+    .None
+}
+
+fn trusted(path: str, user: u32) -> Option<str> needs { Sys } {
+    let out: [u8; 1024] = [0; 1024]
+    let n = Sys.trusted(ended([path.clone()]), user, mut out).to_u64()
+    if n == 0 { .None } else { .Some(std.text.from_utf8_lossy(out[0..n])) }
+}
+
+/// Texts for C, a NUL after each.
+fn ended(texts: Vec<str>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for text in texts { out.push_str("$text\0") }
+    std.bytes.Bytes.into_vec(move out)
+}

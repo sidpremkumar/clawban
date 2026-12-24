@@ -1,0 +1,193 @@
+/// What is asked for and what was found, and the one place that changes it. It never draws or calls the system: where the user goes
+/// waits in `outs`. The engine's page comes in through `take`; which one it wants, `reads` says.
+namespace screens.search
+
+/// How many agents are listed, and how many more each "Show more" brings.
+priv const STEP: u64 = 60
+/// Cards without an agent, and boards, are only a few below the agents.
+priv const CARDS: u64 = 12
+priv const BOARDS: u64 = 6
+priv const THREADS: u64 = 12
+/// What a line may be high; the layout finds out how high it is.
+priv const GUESS: f32 = 40.0
+
+/// Where what was found is. The window goes there and closes the search.
+@derive(Eq) pub enum Place {
+    Board(base.Id<base.of.Board>)
+    /// On its board.
+    Card(base.Id<base.of.Card>)
+    /// The chat of the card's agent.
+    Chat(base.Id<base.of.Card>)
+    /// The app the card's agent runs in, T3 Code or Rex. `is_news`: its run is over and the user hasn't seen that.
+    App { card: base.Id<base.of.Card>, thread: Option<base.TextId<base.of.Thread>>, is_news: bool, is_rex: bool }
+    /// One that no card has, in the app it runs in: only that has its chat.
+    Thread { thread: base.TextId<base.of.Thread>, link: Option<str>, is_rex: bool }
+}
+
+pub enum Out { Show(Place), Close }
+
+/// Return, ⌘Return, and the button for the agent's own app.
+@derive(Copy, Eq) pub enum Way { Open, OnBoard, InApp }
+
+pub enum In {
+    Find { what: screens.pick.FindIn }
+    Go { way: Way }
+    More
+    Close
+}
+
+/// A board as the sidebar has it.
+pub struct Known { pub id: base.Id<base.of.Board>, pub name: str, pub icon: kit.BoardIcon }
+
+@derive(Eq) enum Hit { Agent(data.CardRow), Card(data.CardRow), Board(data.BoardRow), Thread(data.Thread) }
+/// A line of the list. `at` is the place in `hits`.
+@derive(Eq) enum Line { Heading { title: str }, Found { at: u64 }, More { hidden: u64 } }
+
+pub struct Search {
+    pub at: ui.Id
+    pub boards: Vec<Known> = []
+    /// The board on show: its cards without an agent come first.
+    pub on_show: Option<base.Id<base.of.Board>> = .None
+    pub now: base.Moment
+    pub outs: Vec<Out> = []
+    pub find: screens.pick.Finder
+    /// What `hits` were found for.
+    found_for: Option<str> = .None
+    page: data.SearchPage = data.SearchPage {}
+    /// The threads come by themselves, as T3 Code and Rex have to be asked: for these words, and why some may be missing.
+    asked_for: Option<str> = .None
+    threads: Vec<data.Thread> = []
+    trouble: str = ""
+    hits: Vec<Hit> = []
+    lines: Vec<Line> = []
+    limit: u64 = STEP
+    /// Asked for before what was typed last had been looked for. It is done with what that finds.
+    waits: Option<Way> = .None
+}
+
+/// `at` is where the window draws it. It opens with these words in its field.
+pub fn Search.new(at: ui.Id, words: str, now: base.Moment) -> Search {
+    let s = Search { at, now, find: screens.pick.Finder.new(kit.panel_id(at).child("body").child("all")) }
+    s.find.clears = true
+    s.find.field.set(words)
+    s.find.field.select_all()
+    s
+}
+
+/// The pages it needs now. The window reads them, and gives it each new one with `take` or `take_threads`.
+pub fn Search.reads(s: Search) -> Vec<data.Read> {
+    let words = s.find.field.value
+    if words.trim() == "" { [.Search(words.clone())] } else { [.Search(words.clone()), .SearchThreads(words.clone())] }
+}
+
+/// Takes the page for a query. One for words that have changed since is late, and nobody wants it.
+pub fn Search.take(mut s: Search, query: str, page: data.SearchPage) {
+    if query != s.find.field.value { return }
+    let is_new = s.found_for != .Some(query.clone())
+    s.found_for = .Some(query.clone())
+    s.page = page.clone()
+    s.fill(is_new)
+}
+
+/// The same for the threads that no card has, or why there are none.
+pub fn Search.take_threads(mut s: Search, query: str, came: Result<data.FoundThreads, str>) {
+    if query != s.find.field.value { return }
+    s.asked_for = .Some(query.clone())
+    s.threads = if came is .Ok(found) { found.threads.clone() } else { [] }
+    s.trouble = match came { .Ok(found) => found.trouble.clone() ?? "", .Err(why) => why.clone() }
+    if s.found_for == .Some(query.clone()) { s.fill(false) }
+}
+
+/// The threads for what is typed are still on their way.
+fn Search.awaits_threads(s: Search) -> bool { s.find.field.value.trim() != "" && s.asked_for != .Some(s.find.field.value.clone()) }
+
+priv fn Search.fill(mut s: Search, is_new: bool) {
+    let page = s.page.clone()
+    s.hits = [Hit.Agent(card.clone()) for card in page.cards]
+    let cards: Vec<Hit> = [.Card(card.clone()) for card in page.plain if s.on_show == .Some(card.board)]
+    for card in page.plain { if s.on_show != .Some(card.board) { cards.push(.Card(card.clone())) } }
+    for i in 0..std.num.min(cards.len(), CARDS) { s.hits.push(cards[i].clone()) }
+    for i in 0..std.num.min(page.boards.len(), BOARDS) { s.hits.push(.Board(page.boards[i].clone())) }
+    // Last, as they come last: nothing that is there already moves then.
+    if s.asked_for == s.found_for { for i in 0..std.num.min(s.threads.len(), THREADS) { s.hits.push(.Thread(s.threads[i].clone())) } }
+    let on = s.find.rows.on.clone()
+    if is_new {
+        s.limit = STEP
+        s.find.rows = screens.pick.Rows.new()
+    }
+    s.relist()
+    // Other words start at the top, with what was picked when they find it too.
+    if s.find.rows.on == "" && !s.find.rows.pick(on) && s.hits.len() > 0 { let _ = s.find.rows.pick(key_of(s.hits[0])) }
+    if std.mem.replace(mut s.waits, .None) is .Some(way) { s.go(way) }
+}
+
+priv fn Search.relist(mut s: Search) {
+    let agents = s.hits.count { hit => hit is .Agent(_) }
+    s.lines = []
+    for at in 0..s.hits.len() {
+        let title = title_of_part(s.hits[at])
+        // With agents alone a heading says nothing.
+        if agents < s.hits.len() && (at == 0 || title_of_part(s.hits[at - 1]) != title) { s.lines.push(.Heading { title }) }
+        if at < s.limit || at >= agents { s.lines.push(.Found { at }) }
+        if at + 1 == agents && agents > s.limit { s.lines.push(.More { hidden: agents - s.limit }) }
+    }
+    let keys: Vec<Option<str>> = [if line is .Found { at } { Option<str>.Some(key_of(s.hits[at])) } else { .None } for line in s.lines]
+    s.find.rows.lay(keys, GUESS)
+}
+
+priv fn title_of_part(hit: Hit) -> str { match hit { .Agent(_) => "Agents", .Card(_) => "Cards", .Board(_) => "Boards", .Thread(_) => "Threads" } }
+fn key_of(hit: Hit) -> str { match hit { .Agent(card) | .Card(card) => "found-${card.id.text()}", .Board(board) => "found-board-${board.id.text()}", .Thread(thread) => "found-thread-${thread.id.text}" } }
+
+/// The place in `hits` of the one Return opens.
+fn Search.current(s: Search) -> Option<u64> { s.hits.view_of().find_index({ hit => key_of(hit) == s.find.rows.on }) }
+
+/// Where that leads. `.None` when there is nothing: only an agent has an app it runs in, and a thread without a card no board.
+fn place_of(hit: Hit, way: Way) -> Option<Place> {
+    match hit {
+        .Board(board) => if way is .InApp { .None } else { .Some(.Board(board.id)) }
+        .Card(card) => if way is .InApp { .None } else { .Some(.Card(card.id)) }
+        .Thread(thread) => if way is .OnBoard { .None } else { .Some(.Thread { thread: thread.id.clone(), link: thread.link.clone(), is_rex: thread.runtime is .Rex }) }
+        .Agent(card) => match way {
+            .Open => .Some(if card.can_chat { .Chat(card.id) } else { .Card(card.id) })
+            .OnBoard => .Some(.Card(card.id))
+            .InApp => if card.has_app() && card.runtime is .Some(runtime) { .Some(.App { card: card.id, thread: card.thread.clone(), is_news: card.finished_at.is_some(), is_rex: runtime is .Rex }) } else { .None }
+        }
+    }
+}
+
+priv fn Search.go(mut s: Search, way: Way) {
+    if s.found_for != .Some(s.find.field.value.clone()) || s.hits.is_empty() && s.awaits_threads() {
+        s.waits = .Some(way)
+        return
+    }
+    if s.current() is .Some(at) && place_of(s.hits[at], way) is .Some(place) { s.outs.push(.Show(place)) }
+}
+
+/// Puts the keyboard in the field. The window calls it when it shows the search.
+pub fn Search.to_field(s: Search, mut cmds: ui.Cmds<In>) { s.find.to_field(mut cmds) }
+
+pub fn Search.on(mut s: Search, what: In, mut cmds: ui.Cmds<In>) {
+    match what {
+        .Find { what } => {
+            // Below the last agent that is listed comes the next one.
+            if what is .Step { by: .Down } && s.current() is .Some(at) && at + 1 == s.limit && at + 1 < s.hits.len() && s.hits[at + 1] is .Agent(_) {
+                s.limit += 1
+                s.relist()
+            }
+            match s.find.on(what, mut cmds, finds) {
+                .Typed => s.waits = .None
+                .Take => s.go(.Open)
+                _ => {}
+            }
+        }
+        .Go { way } => s.go(way)
+        .More => {
+            s.limit += STEP
+            s.relist()
+        }
+        .Close => s.outs.push(.Close)
+    }
+}
+
+/// After a layout. True when it has to be laid out again.
+pub fn Search.measured<Msg>(mut s: Search, w: ui.Scene<Msg>) -> bool { s.find.measured(w) }

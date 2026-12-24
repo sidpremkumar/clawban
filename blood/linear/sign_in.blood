@@ -1,0 +1,170 @@
+/// Signing in to Linear without an API key: OAuth 2.1 at Linear's MCP server, which lets any app register itself (RFC 7591) and
+/// sign in with PKCE through a redirect to this Mac. The hash is Apple's, and so is the connection.
+namespace linear
+
+const ISSUER: str = "https://mcp.linear.app"
+/// What the tokens are for.
+const RESOURCE: str = "https://mcp.linear.app/mcp"
+
+/// It can't be printed. The names are those of the Rust app's file.
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Tokens {
+    access_token: str
+    @std.Json(omit_empty: true) refresh_token: Option<str> = .None
+    @std.Json(omit_empty: true) expires_at: Option<str> = .None
+    /// The client registered for this sign-in: a refresh has to name the same one.
+    @std.Json(rename: "clientID") client_id: str
+}
+
+/// The sign-in in use, and the text it was saved as.
+/// `unkept`: a renewed one that couldn't be saved yet.
+struct SignedIn { saved: str = "", tokens: Option<Tokens> = .None, unkept: bool = false }
+
+/// Saves the renewed sign-in, but not over one that was taken away or made anew meanwhile. If it can't be saved, it goes on with this one, and the
+/// next use tries again: the one in the file is used up.
+priv fn SignedIn.keep(mut s: SignedIn, tokens: Tokens) needs { outside.Secrets } {
+    let text: str = std.json.encode<Tokens>(tokens)
+    s.unkept = (saved_sign_in() ?? "") != s.saved || (try outside.Secrets.set(outside.LINEAR_SIGN_IN, .Some(outside.Secret.new(text)))).is_err()
+    if !s.unkept { s.saved = text }
+}
+
+@derive(std.Json) struct Granted { access_token: str, refresh_token: Option<str> = .None, expires_in: Option<f64> = .None }
+@derive(std.Json) struct Client { client_id: str }
+@derive(std.Json) struct NoGrant { error: Option<str> = .None, error_description: Option<str> = .None }
+
+priv fn no_sign_in(words: str, secrets: Vec<str>) -> outside.Failed {
+    outside.Failed { fault: .Refused, why: "Linear sign-in failed.", quoted: without(words, secrets) }
+}
+priv fn expired() -> outside.Failed { failed(.NotReady, "Your Linear sign-in expired. Sign in again in Settings.") }
+
+/// Registers Clawban, shows Linear's page in the browser, waits up to five minutes for the user to agree, and trades the code for
+/// tokens. Gives what to keep under `linear-oauth`, and the user's name. It isn't kept here: the user may have called it off
+/// meanwhile, which `goes_on` tells while it waits. It takes its time, so never call it where something else waits.
+pub fn sign_in(goes_on: || -> bool) -> (outside.Secret, str)
+    needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, std.sys.Net, std.sys.Random, std.sys.Clock } fails { outside.Failed } {
+    // Secrets that can't be read couldn't take the sign-in, so that is said before the user goes through it.
+    let _ = outside.Secrets.get(outside.LINEAR_SIGN_IN)?
+    let (tokens, name): (Tokens, str) = agreed_to(goes_on)?
+    (outside.Secret.new(std.json.encode<Tokens>(tokens)), name)
+}
+
+priv fn agreed_to(goes_on: || -> bool) -> (Tokens, str)
+    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Net, std.sys.Random, std.sys.Clock } fails { outside.Failed } {
+    let listener: std.os.Fd = listen()?
+    let got: Result<(str, str, str, str), outside.Failed> = try code_by(listener, goes_on)
+    // Nothing gets in any more, however it went.
+    std.sys.Net.close_quiet(move listener)
+    let (code, redirect, client, verifier): (str, str, str, str) = got?
+    let tokens: Tokens = granted([("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect), ("client_id", client.clone()), ("code_verifier", verifier), ("resource", RESOURCE)], client)?
+    let name: str = name_in(answered(post_tool(tokens.access_token, tool_call("whoami", "{}"), true)?, tokens.access_token, "whoami")?)?
+    (tokens, name)
+}
+
+/// The code, and the redirect, client and verifier it goes with.
+priv fn code_by(listener: std.os.Fd, goes_on: || -> bool) -> (str, str, str, str)
+    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Net, std.sys.Random, std.sys.Clock } fails { outside.Failed } {
+    let redirect: str = redirect_to(listener)?
+    let (client, verifier, state): (str, str, str) = show_page(redirect)?
+    (caught(listener, state, goes_on)?.expose(), redirect, client, verifier)
+}
+
+/// The user's name by a key that was just typed, to try it before it is kept.
+pub fn try_key(key: outside.Secret) -> str needs { outside.Web, std.sys.Clock } fails { outside.Failed } { gql_who(key)? }
+
+/// The client, the verifier and the check value of the page that is now open.
+priv fn show_page(redirect: str) -> (str, str, str)
+    needs { outside.Web, outside.Desktop, outside.Hashes, std.sys.Random } fails { outside.Failed } {
+    let body: str = "{\"client_name\":\"Clawban\",\"redirect_uris\":[${quote(redirect)}],\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"token_endpoint_auth_method\":\"none\"}"
+    let answer: outside.Response = send(outside.Request { method: "POST", url: "$ISSUER/register", body: std.bytes.of_str(body), headers: [plain("Content-Type", "application/json")] })?
+    let client: str = (good<Client>(answer) ?? { fail not_granted(answer, []) }).client_id
+    let (verifier, state): (str, str) = (random(48)?, random(16)?)
+    let challenge: str = std.enc.base64_str(outside.Hashes.sha256(std.bytes.of_str(verifier)), .UrlNoPad)
+    let page: str = "$ISSUER/authorize?${form([("response_type", "code"), ("client_id", client.clone()), ("redirect_uri", redirect.clone()), ("code_challenge", challenge), ("code_challenge_method", "S256"), ("state", state.clone()), ("scope", "read write"), ("resource", RESOURCE)])}"
+    if !outside.Desktop.grant(.Show { what: page, app: .None })? { fail failed(.NotReady, "Clawban couldn't open your browser for the Linear sign-in.") }
+    (client, verifier, state)
+}
+
+priv fn random(count: u64) -> str needs { std.sys.Random } fails { outside.Failed } {
+    std.enc.base64_str(std.sys.Random.bytes(count) catch { _ => fail failed(.NotReady, "The system gave no random numbers.") }, .UrlNoPad)
+}
+
+priv fn form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for (name, value) in fields {
+        if !out.is_empty() { out.push("&") }
+        out.push("$name=")
+        std.enc.push_percent(mut out, value, .Form)
+    }
+    out
+}
+
+/// What a good answer says.
+priv fn good<T: std.Json>(answer: outside.Response) -> Option<T> {
+    if answer.status / 100 == 2 { try std.json.decode<T>(std.text.from_utf8_lossy(answer.body)) } else { .None }
+}
+
+priv fn not_granted(answer: outside.Response, secrets: Vec<str>) -> outside.Failed {
+    if answer.status >= 500 || answer.status == 429 { return failed(.Unreachable, "Linear's sign-in server returned HTTP ${answer.status}.") }
+    let said: NoGrant = std.json.decode<NoGrant>(std.text.from_utf8_lossy(answer.body)) ?? NoGrant {}
+    no_sign_in(said.error_description ?? said.error ?? "HTTP ${answer.status}", secrets)
+}
+
+/// Asks for tokens. A dry run holds it back: a refresh token works once, so this does change something at Linear.
+priv fn granted(fields: Vec<(str, str)>, client: str) -> Tokens needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let answer: outside.Response = send(outside.Request {
+        method: "POST", url: "$ISSUER/token", body: std.bytes.of_str(form(fields)), headers: [plain("Content-Type", "application/x-www-form-urlencoded"), plain("Accept", "application/json")]
+    })?
+    let got: Granted = good<Granted>(answer) ?? {
+        let secrets: Vec<str> = []
+        for (name, value) in fields {
+            // The server may repeat them as it got them, too.
+            if name == "code" || name == "code_verifier" || name == "refresh_token" { secrets.push(form([("", value.clone())])[1..].clone()); secrets.push(value.clone()) }
+        }
+        fail not_granted(answer, secrets)
+    }
+    let until: Option<str> = .None
+    if got.expires_in is .Some(s) {
+        let seconds: i64 = if s >= 0.0 && s < 4_294_967_295.0 { s.to_i64() } else if s > 0.0 { 4_294_967_295 } else { 0 }
+        let now: base.Moment = base.Moment.at(std.sys.Clock.wall())
+        // In whole seconds, as the apps before wrote it.
+        until = .Some(base.Moment { ms: (now.ms / 1000 + seconds) * 1000 }.text())
+    }
+    Tokens { access_token: got.access_token, refresh_token: got.refresh_token, expires_at: until, client_id: client.clone() }
+}
+
+/// A token for the next request. `rejected` is one that Linear just turned down, however long it had left.
+///
+/// The lock is held meanwhile: a refresh token works once, so all who ask share one refresh.
+priv fn access(state: Shared<std.sync.Mutex<SignedIn>>, rejected: str) -> str needs { outside.Web, outside.Secrets, std.sys.Clock } fails { outside.Failed } {
+    Shared.with_mutex(state) { mut s =>
+        let saved: str = saved_sign_in()?
+        if saved != s.saved || s.tokens.is_none() {
+            s.tokens = try std.json.decode<Tokens>(saved)
+            s.saved = saved.clone()
+            s.unkept = false
+        }
+        let .Some(tokens) = s.tokens.clone() else { fail not_connected() }
+        if s.unkept { s.keep(tokens) }
+        // A minute early, so that no token runs out on its way.
+        let soon: base.Moment = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.seconds(60))
+        let is_old: bool = if moment(tokens.expires_at) is .Some(until) { until.ms < soon.ms } else { false }
+        if !is_old && tokens.access_token != rejected { return tokens.access_token }
+        let .Some(old) = tokens.refresh_token.clone() else { fail expired() }
+        let new: Tokens = granted([("grant_type", "refresh_token"), ("refresh_token", old.clone()), ("client_id", tokens.client_id.clone()), ("resource", RESOURCE)], tokens.client_id) catch { why => match why.fault {
+            .Refused => fail expired()
+            .DryRun => fail failed(.DryRun, "The Linear sign-in has run out and isn't renewed now. ${why.why}")
+            // Not `TimedOut`: that would say that nobody knows about the change this token was for.
+            .TimedOut => fail failed(.Unreachable, "Linear's sign-in server took too long to answer.")
+            _ => fail why
+        } }
+        // It may keep the old one and not say so.
+        if new.refresh_token.is_none() { new.refresh_token = .Some(old) }
+        s.tokens = .Some(new.clone())
+        s.keep(new)
+        new.access_token
+    }
+}
+
+/// Empty when there is none.
+priv fn saved_sign_in() -> str needs { outside.Secrets } fails { outside.Failed } {
+    if outside.Secrets.get(outside.LINEAR_SIGN_IN)? is .Some(secret) { secret.expose().trim() } else { "" }
+}

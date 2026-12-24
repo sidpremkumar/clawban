@@ -1,0 +1,40 @@
+/// Back and Forward: the places the user was, as a browser keeps them. What a place is, is for whoever keeps the window.
+namespace sidebar
+
+priv const MOST_PLACES: u64 = 100
+
+pub struct History<P> { places: Vec<P> = [], at: u64 = 0 }
+
+pub fn History.new<P>() -> History<P> { History {} }
+
+/// Where the user is, or was last.
+pub fn History.here<P: std.Clone>(h: History<P>) -> Option<P> { h.places.get_cloned(h.at) }
+pub fn History.can_back<P>(h: History<P>) -> bool { h.at > 0 }
+pub fn History.can_forward<P>(h: History<P>) -> bool { h.at + 1 < h.places.len() }
+
+/// The user is at `place` now. Nothing changes if that is the current one, as after going back; any other drops what was ahead.
+pub fn History.visit<P: std.Eq>(mut h: History<P>, move place: P) {
+    if h.places.len() > 0 {
+        if h.places[h.at] == place { return }
+        h.places.truncate(h.at + 1)
+    }
+    h.places.push(move place)
+    if h.places.len() > MOST_PLACES { let _ = h.places.try_remove(0) }
+    h.at = h.places.len() - 1
+}
+
+/// Goes back, or forward, to the next place that is another than this one. `now` says what a place is by now, as a card on it may be
+/// gone, or nothing if it is gone itself. Without such a place the user stays.
+pub fn History.step<P: std.Eq + std.Clone>(mut h: History<P>, back: bool, now: |P| -> Option<P>) -> Option<P> {
+    let at = h.at
+    while (if back { at > 0 } else { at + 1 < h.places.len() }) {
+        at = if back { at - 1 } else { at + 1 }
+        if now(h.places[at]) is .Some(place) {
+            if place == h.places[h.at] { continue }
+            h.places[at] = place.clone()
+            h.at = at
+            return .Some(place)
+        }
+    }
+    .None
+}

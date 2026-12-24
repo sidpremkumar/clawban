@@ -1,0 +1,59 @@
+/// What is asked and answered where it stands: an agent's request, a mission's decision, an inbox item. The screen draws `look` as
+/// `kit.form` and gives `hears` what comes back. An answer goes out with the id of what was on screen, and never for anything else.
+namespace screens.sent
+
+/// `url` is one that may be opened, and there is none when the agent gave another.
+pub struct Ask {
+    pub id: str, pub who: str = "", pub choices: Vec<kit.Choice> = [], pub kind: data.RequestKind = .Question, pub many: bool = false, pub parts: Vec<kit.Part> = [], pub text: str = "", pub url: Option<str> = .None
+    /// What the empty field says, if not the usual.
+    pub hint: str = ""
+}
+
+/// What was picked, or else typed; with many choices maybe both. `each` has the words where there are several questions.
+@derive(Eq) pub struct Said { pub picked: Vec<str> = [], pub text: Option<str> = .None, pub each: Vec<str> = [] }
+
+pub const GONE: str = "That isn't asked any more, so nothing was sent."
+
+/// The thread as a draft has it, "" for nobody's.
+pub fn name_of(who: Option<base.TextId<base.of.Thread>>) -> str { if who is .Some(thread) { thread.text.clone() } else { "" } }
+
+/// Whether that draft was typed for this. Words for a secret are never an answer to anything else, whatever the request is called.
+pub fn Ask.is_for(it: Ask, t: Typed) -> bool { it.id == t.ask && it.who == t.who && (it.kind != .Question) == t.secret }
+
+/// The choices of a request as a form has them, and its questions where it asks several.
+pub fn choices_of(one: data.Request) -> (Vec<kit.Choice>, Vec<kit.Part>) {
+    let several = !one.asks.is_empty()
+    (one.choices.map({ c => if several { kit.choice_in(c.label, c.detail ?? "") } else { kit.Choice { text: c.label.clone(), title: c.label.clone(), detail: c.detail.clone() ?? "" } } }), one.asks.map({ q => kit.Part { text: q.text.clone(), many: q.many } }))
+}
+
+/// The first of what an agent waits with. None when it isn't known here: then it is answered in its app.
+pub fn ask_of(all: Vec<data.Request>, who: Option<base.TextId<base.of.Thread>>) -> Option<Ask> {
+    if all.is_empty() { return .None }
+    let one: data.Request = all[0].clone()
+    let (choices, parts) = choices_of(one)
+    .Some(Ask { id: one.id.clone(), who: name_of(who), choices, kind: one.kind, many: one.many && one.kind == .Question, parts, text: one.over(), url: one.url.clone().filter({ url => base.is_web(url) }) })
+}
+
+pub fn Sent.look(s: Sent, key: str, ask: Ask) -> kit.FormLook {
+    kit.FormLook {
+        choices: ask.choices.clone(), own: ask.kind is .Question | .Secret, secret: ask.kind == .Secret, many: ask.many, parts: ask.parts.clone(), busy: s.is_busy(key)
+        hint: if ask.kind == .Secret { "Only the agent that asked gets it" } else if ask.hint != "" { ask.hint.clone() } else if ask.choices.is_empty() { "Your answer…" } else { "Or reply in your own words…" }
+        picked: if s.draft(key, ask.id) is .Some(t) { t.marks } else { [] }
+        rest: if s.draft(key, ask.id) is .Some(t) { t.rest } else { [] }
+        trouble: if s.trouble_of(key) is .Some(it) { it.line() } else { "" }
+    }
+}
+
+/// Keeps what is typed and marked in the form of a row, and gives back what a press on an option or Send sends. The screen makes the
+/// command of it, and takes its number from `asks`.
+pub fn Sent.hears(mut s: Sent, key: str, ask: Ask, move what: kit.FormIn) -> Option<Said> {
+    let i = s.typing(key, ask.id, ask.kind != .Question, ask.who)
+    let (draft, look) = (s.typed[i].draft(), s.look(key, ask))
+    if what is .Words { what: .Change { change }, of } { draft.types(look, of, change) }
+    let out: Option<(Vec<str>, Option<str>)> = if what is .Words { .. } || ask.kind == .Link || s.is_busy(key) { .None } else { draft.sends(look, what) }
+    s.typed[i].words = draft.words.clone()
+    s.typed[i].marks = draft.marks.clone()
+    s.typed[i].rest = draft.rest.clone()
+    let (picked, text) = out?
+    .Some(Said { picked, text, each: draft.each(look) })
+}

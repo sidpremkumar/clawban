@@ -1,0 +1,300 @@
+/// Linear's GraphQL API, with the user's own key. All that every request can answer is in one record, and one shape reads an
+/// issue wherever it comes from. A field without a default has to be there: an answer that lacks one can't be read, and is never
+/// taken for an empty board.
+namespace linear
+
+const API: str = "https://api.linear.app/graphql"
+const ISSUE: str = "id identifier title description priority url createdAt updatedAt dueDate sortOrder archivedAt state { id } team { id } project { id } projectMilestone { id } labels { nodes { name } } parent { identifier } assignee { name isMe avatarUrl }"
+const COMMENTS: str = "comments(first: 50) { nodes { body createdAt user { name } } $PAGE }"
+const SAVED: str = "success issue { id identifier url updatedAt title description }"
+const MILESTONE: str = "success projectMilestone { id name description }"
+const PAGE: str = "pageInfo { hasNextPage endCursor }"
+/// Of a hundred each. A list that goes on after that is refused.
+const MOST_PAGES: u64 = 60
+const MOST_HITS: u64 = 25
+const INPUT: [str; 4] = ["teamId", "stateId", "projectId", "projectMilestoneId"]
+
+@derive(std.Json) struct Rows<T> { nodes: Vec<T> }
+@derive(std.Json) struct Ref { id: str }
+@derive(std.Json) struct NameRow { name: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct CommentRow { body: str, created_at: Option<str> = .None, user: Option<NameRow> = .None }
+@derive(std.Json) struct ParentRow { identifier: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Person { avatar_url: Option<str> = .None, is_me: Option<bool> = .None, name: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct IssueRow {
+    archived_at: Option<str> = .None, assignee: Option<Person> = .None, comments: Option<Page<CommentRow>> = .None, created_at: Option<str> = .None, description: Option<str> = .None, due_date: Option<str> = .None
+    id: str, identifier: str, labels: Option<Rows<NameRow>> = .None, parent: Option<ParentRow> = .None, priority: f64, project: Option<Ref> = .None
+    project_milestone: Option<Ref> = .None, sort_order: Option<f64> = .None, state: Ref, team: Ref, title: str, updated_at: str, url: str
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct PageInfo { end_cursor: Option<str> = .None, has_next_page: bool }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Page<T> { nodes: Vec<T>, page_info: PageInfo }
+/// A team, a project, a state or a milestone.
+@derive(std.Json) struct NamedRow {
+    color: Option<str> = .None, description: Option<str> = .None, id: str, key: Option<str> = .None, name: str, position: Option<f64> = .None
+    state: Option<str> = .None, teams: Option<Rows<NamedRow>> = .None, @std.Json(rename: "type") kind: Option<str> = .None, url: Option<str> = .None
+}
+@derive(std.Json) struct TeamRow { projects: Option<Rows<NamedRow>> = .None, states: Option<Rows<NamedRow>> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct ProjectRow { project_milestones: Page<NamedRow>, url: Option<str> = .None }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct SavedRow {
+    description: Option<str> = .None, id: str, identifier: str, title: Option<str> = .None, updated_at: Option<str> = .None, url: str
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Written {
+    issue: Option<SavedRow> = .None, project: Option<NamedRow> = .None, project_milestone: Option<NamedRow> = .None, success: bool
+}
+/// One field for each request, named as in Linear; `done` is what every change answers.
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Answered {
+    done: Option<Written> = .None, issue: Option<IssueRow> = .None, issues: Option<Page<IssueRow>> = .None, project: Option<ProjectRow> = .None
+    projects: Option<Page<NamedRow>> = .None, search_issues: Option<Rows<IssueRow>> = .None, team: Option<TeamRow> = .None, teams: Option<Rows<NamedRow>> = .None, viewer: Option<NameRow> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Extension { code: Option<str> = .None, user_presentable_message: Option<str> = .None }
+@derive(std.Json) struct Trouble { extensions: Option<Extension> = .None, message: str }
+@derive(std.Json) struct Envelope { data: Option<Answered> = .None, errors: Option<Vec<Trouble>> = .None }
+
+/// `reads`: it changes nothing. `variables` is a JSON object.
+priv fn ask(key: outside.Secret, query: str, variables: str, reads: bool) -> Answered needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let body: str = "{\"query\":${quote(query)},\"variables\":$variables}"
+    let answer: outside.Response = send(outside.Request {
+        method: "POST", url: API, reads, body: std.bytes.of_str(body), headers: [plain("Content-Type", "application/json"), outside.Header { name: "Authorization", value: outside.Secret.new(key.expose()) }]
+    })?
+    let got: Option<Envelope> = try std.json.decode<Envelope>(std.text.from_utf8_lossy(answer.body))
+    let (codes, said): (Vec<str>, Vec<str>) = ([], [])
+    if got is .Some(envelope) {
+        for trouble in envelope.errors.clone() ?? [] {
+            let more: Extension = trouble.extensions.clone() ?? Extension {}
+            codes.push(more.code.clone() ?? "")
+            said.push(more.user_presentable_message.clone() ?? trouble.message.clone())
+        }
+    }
+    // Most of these come with status 400.
+    if answer.status == 429 || codes.contains("RATELIMITED") { fail too_many(answer) }
+    if answer.status == 401 || codes.contains("AUTHENTICATION_ERROR") { fail failed(.NotReady, "Linear rejected the API key.") }
+    if answer.status >= 500 || codes.contains("INTERNAL_SERVER_ERROR") { fail unavailable(answer.status, !reads) }
+    // It was done all the same, and as a refusal it would undo what the user changed.
+    if !said.is_empty() && got is .Some(e) { if e.data is .Some(d) { if d.done is .Some(done) { if done.success { fail unreadable() } } } }
+    if !said.is_empty() { fail refused_with(std.text.join(said, "; "), [key.expose()]) }
+    let .Some(envelope) = got else { fail (if answer.status / 100 == 2 { unreadable() } else { unavailable(answer.status) }) }
+    envelope.data.clone() ?? { fail unreadable() }
+}
+
+/// Every page of a list, or a failure.
+priv fn issue_pages(key: outside.Secret, filter: str) -> Vec<data.Issue> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let (out, after): (Vec<data.Issue>, Option<str>) = ([], .None)
+    for _ in 0..MOST_PAGES {
+        let query: str = "query($$filter: IssueFilter, $$after: String) { issues(first: 100, after: $$after, filter: $$filter) { nodes { $ISSUE } $PAGE } }"
+        let page: Page<IssueRow> = ask(key, query, "{\"filter\":$filter,\"after\":${std.json.encode<Option<str>>(after)}}", true)?.issues ?? { fail unreadable() }
+        for row in page.nodes { out.push(issue_of(row)) }
+        if !page.page_info.has_next_page { return out }
+        after = .Some(page.page_info.end_cursor.clone() ?? { fail unreadable() })
+    }
+    fail too_long()
+}
+
+priv fn moment(text: Option<str>) -> Option<base.Moment> { if text is .Some(t) { base.Moment.parse(t) } else { .None } }
+
+/// Linear counts from 0, none, to 4, low. Anything else is none.
+priv fn priority_of(number: f64) -> u8 {
+    for p in 0..5 { if number == p.to_f64() { return p.to_u8() } }
+    0
+}
+
+priv fn issue_of(row: IssueRow) -> data.Issue {
+    let assignee: Option<data.Assignee> = .None
+    if row.assignee is .Some(who) {
+        if !who.name.is_empty() { assignee = .Some(data.Assignee { avatar_url: who.avatar_url.clone(), is_you: who.is_me ?? false, name: who.name.clone() }) }
+    }
+    data.Issue {
+        archived: row.archived_at.is_some(), created_at: moment(row.created_at), description: row.description.clone() ?? ""
+        due: row.due_date.clone().filter({ day => is_day(day) }), labels: if row.labels is .Some(l) { [n.name.clone() for n in l.nodes] } else { [] }
+        link: data.IssueLink {
+            assignee: assignee.clone().map({ move a => json.keep(a) }), identifier: row.identifier.clone(), issue_id: base.TextId<base.of.LinearIssue> { text: row.id.clone() }
+            milestone_id: row.project_milestone.clone().map({ move m => base.TextId<base.of.LinearMilestone> { text: m.id.clone() } }), remote_updated_at: moment(.Some(row.updated_at.clone())), url: row.url.clone()
+        }
+        assignee, parent: row.parent.clone().map({ move p => p.identifier.clone() }), priority: priority_of(row.priority)
+        project: row.project.clone().map({ move p => base.TextId<base.of.LinearProject> { text: p.id.clone() } }), sort_order: row.sort_order.map({ move v => json.Order { value: v } })
+        state: base.TextId<base.of.LinearState> { text: row.state.id.clone() }, team: base.TextId<base.of.LinearTeam> { text: row.team.id.clone() }, title: row.title.clone()
+    }
+}
+
+priv fn comment_of(row: CommentRow) -> data.IssueComment {
+    data.IssueComment { at: moment(row.created_at), by: row.user.clone().map({ move u => u.name }), text: comment_text(row.body) }
+}
+
+/// `more` is what is worth saying beside the name.
+priv fn named(row: NamedRow, more: str) -> data.Named {
+    data.Named { color: if row.color is .Some(color) { base.hex_color(color) } else { .None }, id: row.id.clone(), more: more.clone(), name: row.name.clone(), url: row.url.clone() }
+}
+
+priv fn gql_issues(key: outside.Secret, what: outside.IssueQuery) -> Vec<data.Issue> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    match what {
+        .Of { team, project } => {
+            let filter: Fields = Fields { text: "" }
+            filter.put("team", "{\"id\":{\"eq\":${quote(team)}}}")
+            if project is .Some(p) { filter.put("project", "{\"id\":{\"eq\":${quote(p)}}}") }
+            issue_pages(key, filter.object())?
+        }
+        .Due { day, overdue } => {
+            let compare: str = if overdue { "lte" } else { "eq" }
+            issue_pages(key, "{\"assignee\":{\"isMe\":{\"eq\":true}},\"dueDate\":{\"$compare\":${quote(day)}},\"state\":{\"type\":{\"nin\":[\"completed\",\"canceled\"]}}}")?
+        }
+        .One(name) => {
+            let got: Option<IssueRow> = ask(key, "query($$id: String!) { issue(id: $$id) { $ISSUE $COMMENTS } }", id_only(name), true)?.issue
+            let .Some(row) = got else { fail no_issue(name) }
+            let issue: data.Issue = issue_of(row)
+            if row.comments is .Some(said) {
+                for c in said.nodes { issue.comments.push(comment_of(c)) }
+                issue.more_comments = said.page_info.has_next_page
+            }
+            [issue]
+        }
+        .Words(term) => {
+            let query: str = "query($$term: String!, $$first: Int) { searchIssues(term: $$term, first: $$first) { nodes { $ISSUE } } }"
+            let rows: Rows<IssueRow> = ask(key, query, "{\"term\":${quote(term)},\"first\":$MOST_HITS}", true)?.search_issues ?? { fail unreadable() }
+            [issue_of(row) for row in rows.nodes]
+        }
+    }
+}
+
+priv fn gql_names(key: outside.Secret, what: data.Source) -> Vec<data.Named> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    match what {
+        .LinearTeams => {
+            let rows: Rows<NamedRow> = ask(key, "{ teams(first: 100) { nodes { id key name } } }", "{}", true)?.teams ?? { fail unreadable() }
+            let teams: Vec<data.Named> = [named(row, row.key.clone() ?? "") for row in rows.nodes]
+            teams.sort_by({ a, b => std.Ord.cmp(a.name, b.name) })
+            teams
+        }
+        .LinearProjects { team: .Some(team) } => {
+            let query: str = "query($$id: String!) { team(id: $$id) { projects(first: 100, orderBy: updatedAt) { nodes { id name state } } } }"
+            let row: TeamRow = ask(key, query, id_only(team), true)?.team ?? { fail unreadable() }
+            let rows: Rows<NamedRow> = row.projects.clone() ?? { fail unreadable() }
+            [named(row, row.state.clone() ?? "") for row in rows.nodes]
+        }
+        .LinearProjects { team: .None } => my_projects(key)?
+        .LinearStates { team } => {
+            let row: TeamRow = ask(key, "query($$id: String!) { team(id: $$id) { states(first: 100) { nodes { id name type position color } } } }", id_only(team), true)?.team ?? { fail unreadable() }
+            let rows: Vec<NamedRow> = (row.states.clone() ?? { fail unreadable() }).nodes
+            rows.sort_by({ a, b => std.Ord.cmp(a.position ?? 0.0, b.position ?? 0.0) })
+            [named(row, row.kind.clone() ?? "") for row in rows]
+        }
+        .LinearMilestones { project } => {
+            let query: str = "query($$id: String!, $$after: String) { project(id: $$id) { url projectMilestones(first: 100, after: $$after) { nodes { id name description } $PAGE } } }"
+            let (out, after): (Vec<data.Named>, Option<str>) = ([], .None)
+            // To the end or not at all: one that is missing counts as deleted.
+            for _ in 0..MOST_MILESTONE_PAGES {
+                let row: ProjectRow = ask(key, query, "{\"id\":${quote(project)},\"after\":${std.json.encode<Option<str>>(after)}}", true)?.project ?? { fail unreadable() }
+                // A milestone has no page of its own.
+                for m in row.project_milestones.nodes { out.push(data.Named { url: row.url.clone(), ..named(m, m.description.clone() ?? "") }) }
+                if !row.project_milestones.page_info.has_next_page { return out }
+                after = .Some(row.project_milestones.page_info.end_cursor.clone() ?? { fail unreadable() })
+            }
+            fail too_many_milestones()
+        }
+        _ => fail failed(.Refused, "Linear has no such list.")
+    }
+}
+
+fn in_teams(project: data.Named, teams: Vec<data.Named>) -> data.Named {
+    data.Named { more: if teams.is_empty() { "" } else { teams[0].more.clone() }, teams: [t.id.clone() for t in teams], ..project.clone() }
+}
+
+/// The user's projects that are still going on, newest first, with their teams. Five hundred are plenty.
+priv fn my_projects(key: outside.Secret) -> Vec<data.Named> needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let me: str = "{\"isMe\":{\"eq\":true}}"
+    let filter: str = "{\"or\":[{\"members\":{\"some\":$me}},{\"lead\":$me}],\"completedAt\":{\"null\":true},\"canceledAt\":{\"null\":true}}"
+    let query: str = "query($$filter: ProjectFilter, $$after: String) { projects(first: 100, after: $$after, filter: $$filter, orderBy: updatedAt) { nodes { id name url teams(first: 10) { nodes { id key name } } } $PAGE } }"
+    let (out, after): (Vec<data.Named>, Option<str>) = ([], .None)
+    for _ in 0..5 {
+        let page: Page<NamedRow> = ask(key, query, "{\"filter\":$filter,\"after\":${std.json.encode<Option<str>>(after)}}", true)?.projects ?? { fail unreadable() }
+        for row in page.nodes { out.push(in_teams(named(row, ""), if row.teams is .Some(teams) { [named(t, t.key.clone() ?? "") for t in teams.nodes] } else { [] })) }
+        if !page.page_info.has_next_page { break }
+        after = .Some(page.page_info.end_cursor.clone() ?? { fail unreadable() })
+    }
+    out
+}
+
+/// One change. `what` is for the user when Linear says it did nothing.
+priv fn change(key: outside.Secret, query: str, variables: str, what: str) -> Written needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let done: Written = ask(key, query, variables, false)?.done ?? { fail unreadable() }
+    if !done.success { fail failed(.Refused, "Linear did not $what.") }
+    done
+}
+
+priv fn saved_of(row: SavedRow) -> data.SavedIssue {
+    data.SavedIssue {
+        link: data.IssueLink { identifier: row.identifier.clone(), issue_id: base.TextId<base.of.LinearIssue> { text: row.id.clone() }, remote_updated_at: moment(row.updated_at), url: row.url.clone() }
+        text: if row.title.is_some() { .Some(row.description.clone() ?? "") } else { .None }, title: row.title.clone()
+    }
+}
+
+/// What a change says to Linear. A new issue leaves out what is empty; of another one, empty takes the thing away. `names` are what
+/// the team, the state, the project and the milestone are called there.
+priv fn input_of(change: data.IssueChange, is_new: bool, names: [str; 4], mut f: Fields) -> str {
+    f.say(names[0], change.team.clone().map({ move i => i.text }))
+    f.say("title", change.title)
+    if is_new { f.say_kept(is_new, "description", change.description) } else { f.say("description", change.description) }
+    if change.priority is .Some(p) { f.put("priority", "$p") }
+    f.say(names[1], change.state.clone().map({ move i => i.text }))
+    f.say_kept(is_new, "dueDate", change.due)
+    f.say_kept(is_new, names[2], change.project.clone().map({ move i => i.text }))
+    f.say_kept(is_new, names[3], change.milestone.clone().map({ move i => i.text }))
+    f.object()
+}
+
+priv fn gql_save(key: outside.Secret, issue: Option<str>, what: data.IssueChange) -> data.SavedIssue needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    if issue is .Some(id) {
+        let change_of: Fields = Fields { text: "" }
+        let query: str = "mutation($$id: String!, $$input: IssueUpdateInput!) { done: issueUpdate(id: $$id, input: $$input) { $SAVED } }"
+        let done: Written = change(key, query, "{\"id\":${quote(id)},\"input\":${input_of(what, false, INPUT, mut change_of)}}", "update the issue")?
+        return saved_of(done.issue ?? { fail unreadable() })
+    }
+    let input: Fields = Fields { text: "" }
+    // Ours, so that a second try finds it taken.
+    input.say("id", what.id.clone().map({ move i => i.text }))
+    let query: str = "mutation($$input: IssueCreateInput!) { done: issueCreate(input: $$input) { $SAVED } }"
+    let done: Written = change(key, query, "{\"input\":${input_of(what, true, INPUT, mut input)}}", "create the issue") catch { why => {
+        let .Some(id) = what.id.clone() else { fail why }
+        if why.fault != .Refused { fail why }
+        // Perhaps it was made by an earlier try whose answer got lost: then the id is taken, by this very issue.
+        let there: Vec<data.Issue> = gql_issues(key, .One(id.text)) catch { again => {
+            if again.fault == .Refused || again.fault == .NotFound { fail why.clone() }
+            // As when the answer to the first got lost, or it would be made once more under another id.
+            fail failed(.TimedOut, again.why)
+        } }
+        for first in there { return data.SavedIssue { link: first.link.clone(), text: .Some(first.description.clone()), title: .Some(first.title.clone()) } }
+        fail why
+    } }
+    saved_of(done.issue ?? { fail unreadable() })
+}
+
+/// The user can undo it in Linear.
+priv fn gql_archive(key: outside.Secret, issue: str) needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let _ = change(key, "mutation($$id: String!) { done: issueArchive(id: $$id) { success } }", id_only(issue), "archive the issue")?
+}
+
+/// Of one that is there already, an empty text takes its description away.
+priv fn gql_milestone(key: outside.Secret, project: str, milestone: Option<str>, name: str, text: str) -> data.Named needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let input: Fields = Fields { text: "" }
+    let done: Written = if milestone is .Some(id) {
+        input.say("name", .Some(name.clone()))
+        input.say("description", .Some(text.clone()))
+        change(key, "mutation($$id: String!, $$input: ProjectMilestoneUpdateInput!) { done: projectMilestoneUpdate(id: $$id, input: $$input) { $MILESTONE } }", "{\"id\":${quote(id)},\"input\":${input.object()}}", "update the milestone")?
+    } else {
+        input.say("projectId", .Some(project.clone()))
+        input.say("name", .Some(name.clone()))
+        if !text.is_empty() { input.say("description", .Some(text.clone())) }
+        change(key, "mutation($$input: ProjectMilestoneCreateInput!) { done: projectMilestoneCreate(input: $$input) { $MILESTONE } }", "{\"input\":${input.object()}}", "create the milestone")?
+    }
+    let row: NamedRow = done.project_milestone ?? { fail unreadable() }
+    named(row, row.description.clone() ?? "")
+}
+
+priv fn gql_project(key: outside.Secret, name: str, text: Option<str>, teams: Vec<str>) -> data.Named needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    let input: Fields = Fields { text: "" }
+    input.say("name", .Some(name.clone()))
+    input.put("teamIds", std.json.encode<Vec<str>>(teams))
+    input.say("description", text.clone().filter({ t => !t.is_empty() }))
+    let done: Written = change(key, "mutation($$input: ProjectCreateInput!) { done: projectCreate(input: $$input) { success project { id name url } } }", "{\"input\":${input.object()}}", "create the project")?
+    named(done.project ?? { fail unreadable() }, "")
+}
+
+priv fn gql_who(key: outside.Secret) -> str needs { outside.Web, std.sys.Clock } fails { outside.Failed } {
+    (ask(key, "{ viewer { name } }", "{}", true)?.viewer ?? { fail unreadable() }).name
+}

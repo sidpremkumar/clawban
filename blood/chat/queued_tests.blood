@@ -1,0 +1,113 @@
+/// A message that waits for the end of the turn, and what the user does with it.
+namespace chat
+
+priv fn queued(id: str, text: str, by: str = "") -> Item { Item { waits: true, by: by.clone(), ..words(id, .You, text) } }
+/// A chat at work, with one message of the user's that waits and one of Clawban's.
+priv fn waiting() -> (Stage, ui.Scene<In>) {
+    let (a, w) = staged([talk([])])
+    a.s.talks[0].running = true
+    a.s.talks[0].show([words("m0", .Agent, "On it"), queued("q1", "Light the lamp"), queued("q2", "A card moved", "Clawban")], false)
+    a.frame(mut w)
+    a.outs.clear()
+    (move a, move w)
+}
+priv fn Stage.asked(a: Stage) -> Vec<Queue> { [what for o in a.outs if o is .Queue { chat: "captain", item: "q1", what }] }
+priv fn Stage.words(a: Stage) -> str { std.text.join([i.source() for i in a.s.talks[0].items], "|") }
+
+test "Steer, Send now and Take back are reached with Tab, once each, and only for the user's own message" {
+    for what in [Queue.Steer, .Now, .TakeBack] {
+        let (a, w) = waiting()
+        assert a.s.talks[0].near.view_of().any({ n => n.presses.len() == 3 }) && !a.s.talks[0].near.view_of().any({ n => n.presses.len() > 0 && a.s.talks[0].item(n.row.seq).id == "q2" })
+        assert tab_to(mut a, mut w, what.label())
+        for _ in 0..2 { play(mut a, mut w, [.Key { key: .Enter, mods: ui.Mods {} }]) }
+        assert a.asked() == [what]
+        // It goes on being asked while pages come, and can be asked again once it failed.
+        a.s.talks[0].show([words("m0", .Agent, "On it"), queued("q1", "Light the lamp")], false)
+        heard(mut a, mut w, .Queue { item: "q1", what })
+        assert a.asked() == [what]
+        a.s.queue_went(TALK, "q1", .Not)
+        heard(mut a, mut w, .Queue { item: "q1", what })
+        assert a.asked() == [what, what] && a.words().contains("Light the lamp") && a.s.talks[0].draft.is_empty()
+    }
+}
+
+test "without a turn there is nothing to steer, and at the panel's narrowest no button leaves it" {
+    let (a, w) = waiting()
+    a.s.talks[0].running = false
+    a.w = 300.0
+    a.frame(mut w)
+    assert !read_out(w).contains("Steer") && read_out(w).contains("Start with this message now")
+    for n in a.s.talks[0].near { for p in n.presses { assert p.at.x >= 0.0 && p.at.x + p.at.w <= a.s.talks[0].laid_for.w && p.at.y + p.at.h <= n.h } }
+}
+
+test "a message that was taken back is in the box, before what was typed since, whether its page or the answer comes first" {
+    for page_first in [true, false] {
+        let (a, w) = waiting()
+        heard(mut a, mut w, .Queue { item: "q1", what: .TakeBack })
+        typed(mut a, mut w, "And more")
+        if page_first { a.s.talks[0].show([words("m0", .Agent, "On it")], false) }
+        // Until the answer is there, a crash keeps the words.
+        assert a.s.unsent()[0].sent.map({ m => m.text.clone() }) == ["Light the lamp"]
+        a.s.queue_went(TALK, "q1", .Did)
+        a.frame(mut w)
+        same(a.s.talks[0].draft.markdown(), "Light the lamp\n\nAnd more")
+        assert !a.words().contains("Light the lamp") && a.s.unsent()[0].sent.is_empty() && a.sent() == 0
+    }
+}
+
+test "Take back brings a message's pictures along, also when nobody knows how it went, and leaves one alone whose words aren't there yet" {
+    for went in [Went.Did, .Unsure] {
+        let (a, w) = waiting()
+        let shot: str = "/h/attachments/0a/image.png"
+        let own: Item = Item { waits: true, id: "q1", body: .Words { who: .You, text: "", pictures: [] } }
+        a.s.talks[0].show([own.clone()], false)
+        heard(mut a, mut w, .Queue { item: "q1", what: .TakeBack })
+        assert a.asked().is_empty()
+        own.body = .Words { who: .You, text: "Like this", pictures: [shot.clone()] }
+        a.s.talks[0].show([own], false)
+        heard(mut a, mut w, .Queue { item: "q1", what: .TakeBack })
+        assert a.asked() == [Queue.TakeBack] && a.s.unsent()[0].sent[0].pictures == [shot.clone()]
+        a.s.queue_went(TALK, "q1", went)
+        let left: Unsent = a.s.unsent()[0].clone()
+        assert if went is .Did { left.draft == "Like this" && left.pictures == [shot] && left.sent.is_empty() } else { left.draft.is_empty() && left.sent[0].text == "Like this" && left.sent[0].pictures == [shot] }
+    }
+}
+
+test "when nobody knows whether a message was taken back, it stays and says so until a page has it" {
+    for still_waits in [true, false] {
+        let (a, w) = waiting()
+        heard(mut a, mut w, .Queue { item: "q1", what: .TakeBack })
+        a.s.queue_went(TALK, "q1", .Unsure)
+        a.frame(mut w)
+        assert read_out(w).contains("may not have arrived") && a.words().contains("Light the lamp") && a.s.talks[0].draft.is_empty() && a.sent() == 0
+        let page: Vec<Item> = [words("m0", .Agent, "On it")]
+        if still_waits { page.push(queued("q1", "Light the lamp")) }
+        a.s.talks[0].show(page, false)
+        a.frame(mut w)
+        assert read_out(w).contains("may not have arrived") == !still_waits
+        same(a.words(), "On it|Light the lamp")
+    }
+}
+
+test "Take back gives the words as they were shown, and says when something that looked like a secret isn't among them" {
+    for (shown, back, says) in [
+        ("Light the lamp", "Light the lamp", ""), ("Use [REDACTED] for it", "Use [REDACTED] for it", LEFT_OUT), ("[REDACTED]", "", ONLY_SECRET)
+        (" [REDACTED PEM PRIVATE KEY]\n[REDACTED]", "", ONLY_SECRET)
+    ] {
+        for (went, typed_since) in [(Went.Did, ""), (.Did, "And more"), (.Unsure, ""), (.Unsure, "And more")] {
+            let (a, w) = waiting()
+            a.s.talks[0].show([words("m0", .Agent, "On it"), queued("q1", shown)], false)
+            heard(mut a, mut w, .Queue { item: "q1", what: .TakeBack })
+            typed(mut a, mut w, typed_since)
+            a.outs.clear()
+            a.s.queue_went(TALK, "q1", went)
+            // When nobody knows, the user takes the words back themselves.
+            if went is .Unsure { a.s.talks[0].show([words("m0", .Agent, "On it")], false); assert a.s.talks[0].trouble == ""; heard(mut a, mut w, .TakeBack) }
+            a.frame(mut w)
+            std.test.assert_eq("$shown: the box", a.s.talks[0].draft.markdown(), "$back${if back == "" || typed_since == "" { "" } else { "\n\n" }}$typed_since")
+            std.test.assert_eq("$shown: what is said", a.s.talks[0].trouble, says)
+            assert says == "" || read_out(w).contains(says) && a.outs.any({ o => o is .Say { text, .. } && text == says })
+            assert a.sent() == 0
+        }
+    }
+}

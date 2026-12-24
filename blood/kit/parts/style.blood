@@ -1,0 +1,112 @@
+/// How parts look, from one table: what fills them, their edge and their ink, at rest, under the pointer and pressed.
+namespace kit
+
+pub fn pt(n: f32) -> ui.Sizing { .Fixed { pt: n } }
+
+/// The height of a button or a field: as an icon button's, so that they line up.
+pub fn Theme.control(t: Theme) -> f32 { t.icon_button() }
+
+/// Text in a role and a tone.
+pub fn Theme.words<Msg>(t: Theme, mut v: ui.View<Msg>, role: TextRole, tone: Tone) -> ui.StyleId {
+    v.style(ui.Style { font: t.font(role), color: .Some(t.color(tone)) })
+}
+
+/// The same with the heavier face, for a title among text of its own size.
+pub fn Theme.strong<Msg>(t: Theme, mut v: ui.View<Msg>, role: TextRole, tone: Tone) -> ui.StyleId {
+    v.style(ui.Style { font: t.font_in(role, ui.FACE_SEMIBOLD), color: .Some(t.color(tone)) })
+}
+
+/// An SF Symbol by the name boards save it under. It says nothing to a screen reader: the text beside it does.
+pub fn symbol<Msg>(mut v: ui.View<Msg>, key: str, name: str, size: f32, color: ui.Color) {
+    v.system_symbol(key, name, size * 1.2, size, 1, .Color { color })
+}
+
+/// What a control is for.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// A hairline edge and a quiet fill.
+    Plain
+    /// Filled with the accent: the one thing a view is for.
+    Primary
+    /// Deletes or stops something.
+    Danger
+    /// Filled with red: deletes, and is the one thing a question is for.
+    PrimaryDanger
+    /// Nothing until the pointer is on it: icon buttons, and rows of a menu.
+    Bare
+}
+
+/// The spinner that matches the ink.
+fn Kind.busy_tone(kind: Kind) -> Tone { match kind { .Primary | .PrimaryDanger => .AccentForeground, .Danger => .RedText, _ => .TextDim } }
+
+/// One look of a control. A pressed or hovered edge is `hover_edge`.
+pub struct Paint {
+    pub fill: ui.Color
+    pub hover: ui.Color
+    pub press: ui.Color
+    pub edge: ui.Color
+    pub hover_edge: ui.Color
+    pub ink: ui.Color
+    pub hover_ink: ui.Color
+    /// The shortcut beside a label, fainter than it.
+    pub keys: ui.Color
+    pub radius: f32
+}
+
+/// The table. `tint` is a colour with a meaning, such as amber to warn; `on` is for one that stays on.
+pub fn Theme.paint(t: Theme, kind: Kind, tint: Option<Srgb>, on: bool) -> Paint {
+    let clear = ui.Color.clear()
+    let text = t.shade(.Text)
+    let picked = t.color(.SelectionFill)
+    let picked_edge = t.color(.SelectionBorder)
+    // A tint of its own, or the kind's.
+    let written = tint ?? t.shade(match kind { .Danger => .RedText, .PrimaryDanger => .Red, _ => .Text })
+    let tinted = kind is .Danger | .PrimaryDanger || tint is .Some(_)
+    //                                 fill, hover, press, edge, hover_edge, ink, hover_ink, radius
+    match kind {
+        .Primary | .PrimaryDanger => {
+            let fill = if tinted { written } else { t.shade(.Accent) }
+            let ink = if tinted { written.foreground() } else { t.shade(.AccentForeground) }
+            t.shades_of(t.laid(fill, 0.9), fill.color(), t.laid(fill, 0.78), clear, clear, ink, ink, RADIUS_MD)
+        }
+        .Plain | .Danger => if tinted {
+            let edge = t.laid(written, if on { 0.48 } else { 0.30 })
+            t.shades_of(t.laid(written, if on { 0.10 } else { 0.05 }), t.laid(written, 0.10), t.laid(written, 0.16), edge, t.laid(written, 0.48), written, written, RADIUS_MD)
+        } else if on {
+            t.shades_of(picked, picked, t.wash(0.12), picked_edge, picked_edge, text, text, RADIUS_MD)
+        } else {
+            t.shades_of(t.wash(0.03), t.wash(0.08), t.wash(0.12), t.color(.HairlineStrong), picked_edge, text, text, RADIUS_MD)
+        }
+        .Bare => {
+            let quiet = if tinted { written.faded(0.85) } else { t.shade(.TextDim) }
+            if on && tinted { t.shades_of(t.laid(written, 0.14), t.laid(written, 0.18), t.laid(written, 0.22), t.laid(written, 0.45), t.laid(written, 0.45), written, written, RADIUS_SM) }
+            else if on { t.shades_of(picked, picked, t.wash(0.16), picked_edge, picked_edge, text, text, RADIUS_SM) }
+            else if tinted { t.shades_of(clear, t.laid(written, 0.09), t.laid(written, 0.14), clear, clear, quiet, written, RADIUS_SM) }
+            else { t.shades_of(clear, t.wash(0.09), t.wash(0.14), clear, clear, quiet, written, RADIUS_SM) }
+        }
+    }
+}
+
+priv fn Theme.shades_of(t: Theme, fill: ui.Color, hover: ui.Color, press: ui.Color, edge: ui.Color, hover_edge: ui.Color, ink: Srgb, hover_ink: Srgb, radius: f32) -> Paint {
+    Paint { fill, hover, press, edge, hover_edge, ink: t.written(ink), hover_ink: t.written(hover_ink), keys: t.written(ink, 0.78), radius }
+}
+
+/// The style of a control with this look. Blood puts a label at the top of a control over 2.2 times its size, unless it is
+/// trimmed to its capitals: then it is always in the middle.
+pub fn Paint.style(p: Paint, font: ui.Font, pad: ui.Insets, opacity: f32 = 1.0) -> ui.Style {
+    ui.Style {
+        font, pad, opacity, radius: p.radius, border_w: 1.0, text_align: .Some(.Center), text_trim: .Cap
+        bg: .Some(p.fill), hover_bg: .Some(p.hover), pressed_bg: .Some(p.press)
+        border: .Some(p.edge), hover_border: .Some(p.hover_edge)
+        color: .Some(p.ink), hover_color: .Some(p.hover_ink)
+    }
+}
+
+/// A press area that draws nothing.
+fn unseen() -> ui.Style {
+    let clear = ui.Color.clear()
+    ui.Style { bg: .Some(clear), hover_bg: .Some(clear), pressed_bg: .Some(clear), color: .Some(clear), pad: ui.Insets.zero(), radius: RADIUS_MD }
+}
+
+/// "1 PR", "3 PRs": how every count is written and read out.
+pub fn counted(count: u64, noun: str) -> str { if count == 1 { "1 $noun" } else { "$count ${noun}s" } }

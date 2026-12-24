@@ -1,0 +1,174 @@
+/// The page Reviews: the bots whose open threads are flagged, and the user's own buttons for a pull request.
+namespace screens.settings
+
+priv const BOTS_A_LINE: u64 = 5
+
+/// The icons a button can have, and their names.
+const ICONS: [(str, str); 13] = [
+    ("terminal", "Terminal"), ("checkmark.circle", "Checkmark"), ("checkmark.seal.fill", "Seal"), ("paperplane.fill", "Paper plane"), ("play.fill", "Play")
+    ("arrow.triangle.merge", "Merge"), ("arrow.triangle.branch", "Branch"), ("arrow.clockwise", "Again"), ("sparkles", "Sparkles"), ("bolt.fill", "Bolt")
+    ("flag", "Flag"), ("star", "Star"), ("hammer", "Hammer")
+]
+
+/// What ends a word of a command, besides spaces.
+priv const ENDS: str = ";|&(){}`'\"$$"
+priv const SHELLS: [str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"]
+
+const ACTIONS: str = "review.actions"
+
+/// A button as it is typed. `kept` is what is saved of it, with what a newer version wrote there.
+struct Action { kept: json.Kept<data.ReviewAction>, title: ui.TextField, command: ui.TextField }
+
+priv fn Action.of(kept: json.Kept<data.ReviewAction>) -> Action {
+    let one = Action { kept: kept.clone(), title: ui.TextField {}, command: ui.TextField {} }
+    one.title.set(kept.value.title)
+    one.command.set(kept.value.command)
+    one
+}
+
+/// How much of it is typed: a button without a label or a command isn't one yet.
+priv fn Action.parts(a: Action) -> u32 { (if a.title.value.trim() == "" { 0u32 } else { 1 }) + (if a.command.value.trim() == "" { 0u32 } else { 1 }) }
+
+/// The buttons, those of a board while the settings have none. One that is half typed isn't lost to what comes in.
+fn Screen.fill_actions(mut s: Screen) {
+    if s.actions_changed || s.actions.view_of().any({ a => a.parts() < 2 }) { return }
+    let own = std.json.decode<Option<Vec<json.Kept<data.ReviewAction>>>>(s.value(ACTIONS)) ?? .None
+    let all = own ?? s.board_actions.clone()
+    let from = std.json.encode(all)
+    if from == s.actions_from { return }
+    s.actions_from = move from
+    s.actions = [Action.of(one) for one in all]
+}
+
+/// Saves those that are whole, if that is something new. One that is being written anew stays as it was saved until it is whole again.
+fn Screen.save_actions(mut s: Screen) {
+    if !std.mem.replace(mut s.actions_changed, false) { return }
+    let all: Vec<json.Kept<data.ReviewAction>> = []
+    for a in mut s.actions {
+        if a.parts() == 0 || a.parts() == 1 && (a.kept.value.title == "" || a.kept.value.command == "") { continue }
+        if a.parts() == 2 {
+            a.kept.value.title = a.title.value.trim().clone()
+            a.kept.value.command = a.command.value.trim().clone()
+        }
+        all.push(a.kept.clone())
+    }
+    let now = std.json.encode(all)
+    if now == s.actions_from { return }
+    s.actions_from = now.clone()
+    s.set(ACTIONS, now)
+}
+
+@derive(Copy, Eq, Show) pub enum ActionPart { Label, Command }
+
+pub enum ActionIn { Add, Remove { at: u64 }, Type { at: u64, part: ActionPart, what: kit.FieldIn } }
+
+fn Screen.act(mut s: Screen, move what: ActionIn, mut cmds: ui.Cmds<In>) {
+    match move what {
+        .Add => {
+            let n: u64 = 1
+            while s.actions.view_of().any({ a => a.kept.value.id == "action-$n" }) { n += 1 }
+            s.actions.push(Action.of(json.keep(data.ReviewAction { command: "", id: "action-$n", title: "" })))
+            cmds.focus(s.section_id("reviews").child(ACTIONS).child("action-$n").child("line").child("label").child("title").child("text"))
+        }
+        .Remove { at } => if at < s.actions.len() {
+            let _ = try s.actions.remove(at)
+            s.actions_changed = true
+            s.save()
+        }
+        .Type { at, part, what: .Change { change } } => if at < s.actions.len() {
+            let _ = if part is .Label { s.actions[at].title.apply_change(change) } else { s.actions[at].command.apply_change(change) }
+            s.actions_changed = true
+            s.typed_one(mut cmds)
+        }
+        .Type { .. } => s.save()
+    }
+}
+
+fn Screen.pick_icon(mut s: Screen, id: str, icon: str) {
+    for a in mut s.actions { if a.kept.value.id == id { a.kept.value.symbol = .Some(icon.clone()) } }
+    s.actions_changed = true
+    s.save()
+}
+
+fn Screen.flip_bot(mut s: Screen, login: str) {
+    s.set(data.BOTS_ON, std.json.encode(data.flip_bot(std.json.decode<Vec<str>>(s.value(data.BOTS_ON)) ?? [], login)))
+}
+
+/// Whether a command hands a value of the pull request to a second shell. The first gets it as a variable, which is only text
+/// to it; the second reads it as a command.
+fn feeds_a_shell(command: str) -> bool {
+    if !data.COMMAND_PLACES[..].any({ p => command.contains("{${p.0}}") || command.contains("$$${p.1}") || command.contains("$${${p.1}}") }) { return false }
+    let words: Vec<str> = []
+    let from: u64 = 0
+    while from < command.len() {
+        let end = command.skip_bytes(from, { b => b > ' ' && ENDS.skip_bytes(0, { x => x != b }) == ENDS.len() })
+        if end > from { words.push(command[from..end].clone()) }
+        from = end + 1
+    }
+    let i: u64 = 0
+    while i < words.len() {
+        let path = words[i].split("/")
+        let name = path[path.len() - 1].clone()
+        i += 1
+        if name == "eval" { return true }
+        if !SHELLS[..].any({ one => one == name }) { continue }
+        while i < words.len() && words[i].starts_with("-") {
+            if words[i] == "--command" || (!words[i].starts_with("--") && words[i].contains("c")) { return true }
+            i += 1
+        }
+    }
+    false
+}
+
+priv fn heading(mut v: ui.View<In>, key: str, words: str, t: kit.Theme) { v.text(key, words, t.strong(mut v, .Meta, .Text)) }
+
+fn draw_bots(mut v: ui.View<In>, s: Screen, title: str, t: kit.Theme) {
+    let on = std.json.decode<Vec<str>>(s.value(data.BOTS_ON)) ?? []
+    let all = data.bots_and(on)
+    v.describe(0, title)
+    heading(mut v, "name", title, t)
+    for line in 0..(all.len() + BOTS_A_LINE - 1) / BOTS_A_LINE {
+        v.row_ix(line, ui.Box { gap: 6.0 }) { mut v =>
+            for i in line * BOTS_A_LINE..std.num.min((line + 1) * BOTS_A_LINE, all.len()) {
+                let (login, name) = all[i].clone()
+                kit.button(mut v, login, name, kit.ButtonLook { on: .Some(on.view_of().any({ one => one == login })) }, t, .Bot { login: login.clone() })
+            }
+        }
+    }
+    v.text("note", "A count shows on each PR in the queue that has unresolved threads these bots opened.", t.words(mut v, .Meta, .TextFaint))
+}
+
+fn draw_actions(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    v.row("heading", ui.Box { align: .Center }) { mut v =>
+        heading(mut v, "name", "Review bar buttons", t)
+        v.space()
+        kit.button(mut v, "add", "Add", kit.ButtonLook { icon: "plus" }, t, .Act(.Add))
+    }
+    v.text("note", "A button runs a shell command for the open PR, in your login shell, and shows how it went. Shared by every PR board on this Mac. Fill-ins (quoted for you): {url} {number} {repo} {owner} {name} {head} {base} {title}, or $$PR_URL $$PR_NUMBER $$REPO $$OWNER $$REPO_NAME $$HEAD_BRANCH $$BASE_BRANCH $$PR_TITLE.", t.words(mut v, .Meta, .TextFaint))
+    for at in 0..s.actions.len() {
+        let a = s.actions[at]
+        let n = at + 1
+        v.col(a.kept.value.id, ui.Box { gap: 4.0 }) { mut v =>
+            v.row("line", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                let icon = a.kept.value.symbol ?? ICONS[0].0
+                kit.menu_button(mut v, "icon", "Icon of button $n", icon_name(icon), kit.pt(t.scaled(104.0)), s.layers, t, { what => In.Menu { key: "$ICON_OF${a.kept.value.id}", what } })
+                v.col("label", ui.Box { w: kit.pt(t.scaled(110.0)) }) { mut v =>
+                    kit.field(mut v, "title", "Label of button $n", a.title, kit.FieldLook { hint: "Label" }, t, { move what => In.Act(.Type { at, part: .Label, what: move what }) })
+                }
+                v.col("does", ui.Box { w: .Fill }) { mut v =>
+                    let look = kit.FieldLook { hint: "gh pr review {number} --repo {repo} --approve", role: .Mono }
+                    kit.field(mut v, "command", "Command of button $n", a.command, look, t, { move what => In.Act(.Type { at, part: .Command, what: move what }) })
+                }
+                kit.icon_button(mut v, "remove", "Remove button $n", "trash", kit.ButtonLook { tip: "Remove button" }, t, .Act(.Remove { at }))
+            }
+            if feeds_a_shell(a.command.value) {
+                draw_warning(mut v, "shell", r#"This command hands a value to another shell, which will read it as code. Inside that shell use the variable, as in sh -c 'echo "$CLAWBAN_PR_TITLE"'."#, t)
+            }
+        }
+    }
+}
+
+fn icon_name(icon: str) -> str {
+    for (id, name) in ICONS { if id == icon { return name.clone() } }
+    icon.clone()
+}

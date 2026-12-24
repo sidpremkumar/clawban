@@ -1,0 +1,139 @@
+/// What the user is told by a notification: the words, where a click on it leads, and when none is shown.
+namespace engine
+
+/// The most characters of a name in the line that says who asks.
+const NAME: u64 = 40
+/// The most of a title and of a text: agents write them.
+const TITLE: u64 = 100
+const TEXT: u64 = 400
+
+/// What the app is to show for a `Crew.NotifyUser`. `.None` when the user has that very place before them: whatever else the app shows, they
+/// are told. The words are only ever shown as text, and a click leads to a place in Clawban or nowhere. `looking` is `Read.Looking`, and there nothing is on show while the app isn't in front.
+/// Agents and services write names and words, so all of it goes through `redactor`, whole, and is cut after it. `id` is for one that is about
+/// no Inbox item.
+fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page, id: str, redactor: keys.Redactor) -> Option<data.Wish> {
+    let .NotifyUser { board, card, mission, title, text, kind, item, .. } = command else { return .None }
+    let at: Option<data.Place> = if item.is_some() && board is .Some(on) { .Some(.Inbox(on)) } else { leads_to(boards, board, card, mission, kind) }
+    if at is .Some(place) && is_before(boards, place, looking) { return .None }
+    let from: Option<str> = if at is .Some(place) { asks_from(boards, place, redactor) } else { .None }
+    let words: str = base.cut(base.seen(redactor.clean(text)).trim(), TEXT)
+    let on: Option<base.Id<base.of.Board>> = if at is .Some(place) { board_of(boards, place) } else { .None }
+    .Some(.Notify {
+        id: if item is .Some(one) { note_id(one) } else { id.clone() }, title: base.cut(redactor.line(title), TITLE)
+        text: if from is .Some(line) { "$line\n$words" } else { words }, at, board: on, sound: kind != .Update
+    })
+}
+
+/// Has the app show it. Without the app, or without macOS's permission, nobody is told, and what it is about still waits on the Bridge or in its chat.
+/// The same words about the same thing take the place of the ones before.
+fn notify(command: data.CrewCommand) -> Result<(), outside.Failed> needs { data.Engine, data.Boards, outside.Desktop, Passes } fails { data.Gone } {
+    let looking: data.Page = data.Engine.read(.Looking) catch { data.Refused { .. } => .Looking { at: .None, board: .None, chat: .None, since: .None }, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    let redactor: keys.Redactor = Passes.redactor()
+    let .Some(wish) = data.of_boards({ boards => notice(boards, command, looking, std.json.encode<data.CrewCommand>(command), redactor) })? ?? .None else { return .Ok(()) }
+    match (try outside.Desktop.grant(wish)) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) }
+}
+
+/// Has the app show what the boards say already, so nobody has to hear when it didn't.
+fn show(wish: data.Wish) needs { outside.Desktop } { let _ = (try outside.Desktop.grant(wish)).is_ok() }
+
+/// What the app was told of the Dock number: the number, and at which `Owner.revision` and in which minute it was counted.
+/// `has_met`: it was told what was settled before it came.
+@derive(Copy) struct Dock { number: u32 = 0, revision: u64 = 0, minute: i64 = 0, has_met: bool = false }
+
+/// Takes back the notifications of what was settled, and tells the app the Dock number when it is another one. It is counted after each
+/// change of what the Bridge is made of, and once a minute as time alone may change it. An app that comes shows none.
+fn Server.tell_app(mut s: Server) needs { Serves } {
+    if !s.has_app() { s.dock = Dock {} }
+    // It would miss what is said before it listens.
+    if !s.guests.values_view().any({ g => g.peer.program == .Some(.App) && g.waits_after.is_some() }) { return }
+    let ids: Vec<str> = std.mem.replace(mut s.owner.settled, [])
+    if !std.mem.replace(mut s.dock.has_met, true) { for id in settled_lately(s.owner.boards.value, today()) { if !ids.contains(id) { ids.push(id.clone()) } } }
+    if !ids.is_empty() { Outside.show(.Clear { ids }) }
+    let (revision, minute): (u64, i64) = (s.owner.revision, today().ms / 60_000)
+    if s.dock.revision == revision && s.dock.minute == minute { return }
+    let .Ok(.Bridge(rows)) = (try s.owner.read(.Bridge)) else { return }
+    let number: u32 = dock_number(s.owner.settings.value, rows, today())
+    if number != s.dock.number { Outside.show(.Badge(number)) }
+    s.dock = Dock { number, revision, minute, has_met: true }
+}
+
+/// Where a click on it leads, as `data.Telling` says it.
+priv fn leads_to(boards: data.Workspace, board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>>, kind: data.Telling) -> Option<data.Place> {
+    let about: Option<data.Place> = if card is .Some(id) { .Some(.Card(id)) } else { .None }
+    let chat: Option<data.Place> = if mission is .Some(id) { .Some(.Mission(id)) } else if board is .Some(id) { .Some(chat_of(boards, id)) } else { .None }
+    if kind is .Question | .ReplyToAgent { if chat.is_some() { chat } else { about } } else if about.is_some() { about } else { chat }
+}
+
+/// The captain's chat, or the board while it has no captain.
+priv fn chat_of(boards: data.Workspace, board: base.Id<base.of.Board>) -> data.Place {
+    if seated(boards, board, .Captain).0 is .Some(who) { .Thread(who.thread_id.clone()) } else { .Board(board) }
+}
+
+/// Whether the user looks at it: at the place itself, or at the chat of whoever it is about.
+priv fn is_before(boards: data.Workspace, place: data.Place, looking: data.Page) -> bool {
+    let .Looking { at, chat, .. } = looking else { return false }
+    if at is .Some(there) && there == place { return true }
+    let .Some(open) = chat else { return false }
+    match place {
+        .Thread(thread) => data.same_thread(thread, open)
+        .Card(id) => boards.cards.any({ c => c.value.id == id && c.value.agent is .Some(agent) && data.same_thread(agent.value.thread_id, open) })
+        .Mission(id) => if board_of(boards, place) is .Some(board) && seated(boards, board, .MissionMate(id)).0 is .Some(mate) { data.same_thread(mate.thread_id, open) } else { false }
+        .Board(_) | .Inbox(_) | .Canvas(_) => false
+    }
+}
+
+/// The board, then who on it is asking, such as "Garden › 🎯 Mission: Pond › 🤖 Agent · ABC-7": the user can tell the captain from a mission's
+/// mate or a card's agent before opening anything. `.None` when it is gone.
+priv fn asks_from(boards: data.Workspace, place: data.Place, redactor: keys.Redactor) -> Option<str> {
+    let on: base.Id<base.of.Board> = board_of(boards, place)?
+    let name: str = ""
+    for b in boards.boards { if b.value.id == on { name = redactor.line(b.value.name) } }
+    let who: str = match place {
+        .Board(_) | .Thread(_) => "⛵ Captain"
+        .Inbox(_) => "📥 Inbox"
+        .Mission(id) => mission_in_words(boards, on, id, redactor)
+        .Card(id) => {
+            let card: data.Card = boards.cards[boards.cards.find_index({ c => c.value.id == id })?].value.clone()
+            let called: str = if data.issue_of(card) is .Some(link) { short(link.value.identifier, redactor) } else { short(card.title, redactor) }
+            let own: str = if card.agent.is_some() { "🤖 Agent · $called" } else { called }
+            if card.mission_id is .Some(its) { "${mission_in_words(boards, on, its, redactor)} › $own" } else { own }
+        }
+        .Canvas(_) => return .Some(name)
+    }
+    .Some("$name › $who")
+}
+
+priv fn mission_in_words(boards: data.Workspace, board: base.Id<base.of.Board>, id: base.Id<base.of.Mission>, redactor: keys.Redactor) -> str {
+    for m in boards.missions.lookup(board.text()) ?? [] { if m.value.id == id { return "🎯 Mission: ${short(m.value.title, redactor)}" } }
+    "🎯 Mission"
+}
+
+priv fn short(name: str, redactor: keys.Redactor) -> str { base.cut(redactor.line(name), NAME) }
+
+priv fn note_id(item: base.TextId<base.of.InboxItem>) -> str { "inbox-${item.text}" }
+
+/// The notifications of Inbox items that somebody settled between `before` and `now`, or that are gone. They are taken back.
+fn done_with(before: data.Workspace, now: data.Workspace) -> Vec<str> {
+    let out: Vec<str> = []
+    for old in before.boards {
+        for item in old.value.inbox {
+            if item.value.notified_at.is_none() || item.value.resolved_at.is_some() { continue }
+            let is_open: bool = now.boards.any({ b => b.value.id == old.value.id && b.value.inbox.any({ i => i.value.id == item.value.id && i.value.resolved_at.is_none() }) })
+            if !is_open { out.push(note_id(item.value.id)) }
+        }
+    }
+    out
+}
+
+/// The notifications of what was settled in the last day. macOS keeps them while the app is closed.
+priv fn settled_lately(boards: data.Workspace, at: base.Moment) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in boards.boards { for item in b.value.inbox { if item.value.notified_at.is_some() && item.value.resolved_at is .Some(then) && then.ms > at.minus(base.Span.days(1)).ms { out.push(note_id(item.value.id)) } } }
+    out
+}
+
+/// The number on the Dock icon: what waits on the user on the Bridge now, or none while they don't want it there.
+fn dock_number(settings: data.Settings, bridge: Vec<data.BridgeRow>, at: base.Moment) -> u32 {
+    if !settings.app.value.dock_badge { return 0 }
+    data.count_waiting(bridge, at).to_u32()
+}

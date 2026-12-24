@@ -1,0 +1,46 @@
+# The iPhone app's Xcode project; build.sh makes build/ios/libphone.a first. Never signed here, and there is no team in it.
+name: ClawbanPhone
+options: { bundleIdPrefix: dev.clawban.blood, deploymentTarget: { iOS: "18.0" } }
+settings:
+  base:
+    ARCHS: arm64
+    CLANG_ENABLE_OBJC_ARC: YES
+    GCC_TREAT_WARNINGS_AS_ERRORS: YES
+    GCC_WARN_UNUSED_PARAMETER: YES
+    CODE_SIGNING_ALLOWED: NO
+    MARKETING_VERSION: 0.0.1
+    CURRENT_PROJECT_VERSION: 1
+    HEADER_SEARCH_PATHS: ["$(SRCROOT)/../../build/ios", "$(SRCROOT)/../../build/ios/blood-ui"]
+targets:
+  ClawbanPhone:
+    type: application
+    platform: iOS
+    sources: [main.m, PhoneView.m, PhoneView.h, PageView.m, PageView.h, PublicWaits.c, { path: PrivacyInfo.xcprivacy, buildPhase: resources }]
+    dependencies: [{ sdk: Metal.framework }, { sdk: QuartzCore.framework }, { sdk: CoreText.framework }, { sdk: CoreGraphics.framework }, { sdk: CoreVideo.framework }, { sdk: IOSurface.framework }, { sdk: ImageIO.framework }, { sdk: UniformTypeIdentifiers.framework }, { sdk: WebKit.framework }, { sdk: Network.framework }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.clawban.blood.phone
+        DEAD_CODE_STRIPPING: YES
+        ENABLE_DEBUG_DYLIB: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        OTHER_LDFLAGS: ["$(SRCROOT)/../../build/ios/libphone.a"]
+    info:
+      path: ../../build/ios/Info.plist
+      properties:
+        CFBundleDisplayName: Clawban
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CADisableMinimumFrameDurationOnPhone: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: { UIWindowSceneSessionRoleApplication: [{ UISceneConfigurationName: Main, UISceneDelegateClassName: SceneDelegate }] }
+  PhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhoneTests.swift]
+    dependencies: [{ target: ClawbanPhone }]
+    settings: { base: { SWIFT_VERSION: "6.0", GENERATE_INFOPLIST_FILE: YES, TEST_TARGET_NAME: ClawbanPhone, PRODUCT_BUNDLE_IDENTIFIER: dev.clawban.blood.phone.tests } }
+schemes:
+  ClawbanPhone: { build: { targets: { ClawbanPhone: all, PhoneUITests: [test] } }, test: { targets: [PhoneUITests] } }

@@ -1,0 +1,290 @@
+/// On the same sample settings as the Rust tests, in `samples/`; those in `samples/swift/` are as the installed app before wrote them.
+namespace rex
+
+const HOOK: str = "/Applications/My Clawban.app/Contents/MacOS/clawban-rex-hook"
+/// That of another copy, whose entries are in the samples.
+const OTHERS: str = "/Applications/Clawban.app/Contents/MacOS/clawban-rex-hook"
+const TOLD: str = "/Users/sam/Library/Application Support/Clawban-RuneDev/rex-state"
+const CONFIG: str = "/Users/sam/.codex/config.toml"
+
+fn ours() -> Setup { Setup { program: HOOK.clone(), states: TOLD.clone(), home: "/Users/sam" } }
+fn sample(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text("rex/samples/$name")? }
+fn samples() -> Vec<(data.RexCli, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    [(.Claude, sample("claude-settings.json")?), (.Codex, sample("codex-hooks.json")?), (.Agy, sample("agy-hooks.json")?)]
+}
+
+fn write(system: Shared<std.sync.Mutex<outside.System>>, path: str, text: str) { Shared.with_mutex(system) { mut s => s.files.insert(path.clone(), std.bytes.of_str(text)) } }
+fn read(system: Shared<std.sync.Mutex<outside.System>>, path: str) -> str { Shared.with_mutex(system) { mut s => std.text.from_utf8_lossy(s.files.lookup(path) ?? []) } }
+fn status(system: Shared<std.sync.Mutex<outside.System>>, setup: Setup, cli: data.RexCli) -> data.HookState needs { std.sys.Fs } fails { outside.Failed } {
+    provide { outside.FakeSystem(system) } { provide { Hooks(setup) } { outside.RexHooks.hook(cli)? } }
+}
+fn set(system: Shared<std.sync.Mutex<outside.System>>, setup: Setup, cli: data.RexCli, on: bool) needs { std.sys.Fs } fails { outside.Failed } {
+    provide { outside.FakeSystem(system) } { provide { Hooks(setup) } { outside.RexHooks.set_hook(cli, on)? } }
+}
+
+/// Codex's notes of trust in the hooks at these places: `group` for `Stop`, which has one hook more than the others in the samples.
+fn trust(group: u64) -> str {
+    let others = if group > 0 { group - 1 } else { 0 }
+    std.text.join([
+        "\n[hooks.state.\"/Users/sam/.codex/hooks.json:$event:${if event == "stop" { group } else { others }}:0\"]\ntrusted_hash = \"sha256:abc\" # codex\n"
+        for event in ["user_prompt_submit", "permission_request", "stop"]
+    ], "")
+}
+
+fn count(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+test "putting the hook in adds lines, and taking it out restores every byte" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { std.sys.Host } {
+        write(system, CONFIG, sample("codex-config.toml")?)
+        for (cli, before) in samples()? {
+            let path = ours().file(cli)
+            write(system, path, before)
+            assert status(system, ours(), cli)? == .Missing
+            set(system, ours(), cli, false)?
+            assert read(system, path) == before
+            set(system, ours(), cli, true)?
+            let after = read(system, path)
+            // The line before an addition may gain a comma, and nothing else.
+            let old = before.split("\n")
+            let at: u64 = 0
+            for line in after.split("\n") { if at < old.len() && (line == old[at] || line == "${old[at]},") { at += 1 } else { assert !line.contains(OTHERS) } }
+            assert at == old.len() && count(after, std.json.encode<str>(ours().command(cli))) == events(cli).len() && count(after, OTHERS) == events(cli).len()
+            assert status(system, ours(), cli)? == (if cli == .Codex { data.HookState.Untrusted } else { .Installed }) && read(system, "$path${outside.BACKUP}") == before
+            set(system, ours(), cli, true)?
+            assert read(system, path) == after && ours().without_hook(cli, path, after)? == before
+            set(system, ours(), cli, false)?
+            assert read(system, path) == before && read(system, "$path${outside.BACKUP}") == before && status(system, ours(), cli)? == .Missing
+        }
+        assert read(system, CONFIG) == sample("codex-config.toml")?
+    }
+}
+
+test "the command says where to write, and only the very program is ours" {
+    let quote = Setup { program: "/Apps/it's/clawban-rex-hook", states: "/tmp/a b", home: "/" }
+    assert [quote.command(cli) for cli in [data.RexCli.Claude, .Codex, .Agy]] == ["'/Apps/it'\\''s/clawban-rex-hook' --provider $name --state-dir '/tmp/a b'" for name in ["claude", "codex", "agy"]]
+    for (command, is_it) in [
+        ("'$HOOK'", true), ("'$HOOK' --provider codex --state-dir '/elsewhere'", true), ("'$OTHERS' --provider claude", false)
+        ("clawban-rex-hook --provider claude", false), ("/bin/wrap '$HOOK' --provider claude", false), ("'$OTHERS' --state-dir '$HOOK'", false)
+        ("'$HOOK'-old --provider claude", false), ("'$HOOK'\\''s' --provider claude", false), ("'${HOOK}2' --provider claude", false)
+    ] { std.test.assert_eq(command, ours().is_ours(command), is_it) }
+}
+
+test "a hook that isn't as it should be is outdated until it is put in again" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { std.sys.Host } {
+        write(system, CONFIG, "${trust(1)}${trust(2)}")
+        let told = " --state-dir '$TOLD'"
+        for (cli, before) in samples()? {
+            let path = ours().file(cli)
+            write(system, path, before)
+            set(system, ours(), cli, true)?
+            let good = read(system, path)
+            // Not told where to write, at all events or one; told another folder; told that it is another command line's.
+            let cut = good.find(told)?
+            for bad in [good.replace(told, ""), "${good[..cut]}${good[cut + told.len()..]}", good.replace(TOLD, "/elsewhere/rex-state"), good.replace("$HOOK' --provider ", "$HOOK' --provider x")] {
+                write(system, path, bad)
+                assert bad != good && status(system, ours(), cli)? == .Outdated
+                set(system, ours(), cli, true)?
+                assert read(system, path) == good && status(system, ours(), cli)? == .Installed
+            }
+            write(system, path, good.replace("\"Stop\"", "\"Other\""))
+            assert status(system, ours(), cli)? == .Outdated
+            set(system, ours(), cli, true)?
+            assert status(system, ours(), cli)? != .Outdated
+            // What the app before wrote, once this one is in its place.
+            let updated = Setup { program: OTHERS.clone(), ..ours() }
+            let swift = sample("swift/${match cli { .Claude => "claude-settings", .Codex => "codex-hooks", .Agy => "agy-hooks" }}.json")?
+            write(system, path, swift)
+            assert status(system, updated, cli)? == .Outdated
+            set(system, updated, cli, true)?
+            assert read(system, path) == swift.replace(std.json.encode<str>("'$OTHERS' --provider ${cli.word()}"), std.json.encode<str>(updated.command(cli)))
+            assert read(system, path) != swift && status(system, updated, cli)? != .Outdated
+        }
+    }
+}
+
+test "a hook that was there already and was only repaired doesn't come back when it is taken out" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { std.sys.Host } {
+        let updated = Setup { program: OTHERS.clone(), ..ours() }
+        for (cli, before) in samples()? {
+            let path = ours().file(cli)
+            let good = ours().with_hook(cli, path, before)?
+            // From an app before, or without the folder. No copy was made yet, so the first one has the old hook in it.
+            let swift = sample("swift/${match cli { .Claude => "claude-settings", .Codex => "codex-hooks", .Agy => "agy-hooks" }}.json")?
+            for (setup, old) in [(ours(), good.replace(TOLD, "/elsewhere/rex-state")), (updated.clone(), swift)] {
+                Shared.with_mutex(system) { mut s => { let _ = s.files.remove("$path${outside.BACKUP}") } }
+                write(system, path, old)
+                set(system, setup, cli, true)?
+                assert read(system, "$path${outside.BACKUP}") == old && status(system, setup, cli)? != .Outdated
+                set(system, setup, cli, false)?
+                assert status(system, setup, cli)? == .Missing && !read(system, path).contains(std.json.encode<str>(setup.command(cli)))
+            }
+        }
+    }
+}
+
+test "copies become one, and somebody else's hook beside ours stays" {
+    let hook = "{\"type\":\"command\",\"command\":\"'$HOOK' --provider claude\"}"
+    let other = "{\"type\":\"command\",\"command\":\"'$OTHERS' --provider claude\"}"
+    let one = ours().with_hook(.Claude, "f", "{\"hooks\":{\"Stop\":[{\"hooks\":[$hook,$other]},$hook]}}")?
+    assert count(one, HOOK) == 4 && one.contains("\"Stop\":[{\"hooks\":[$other]}, {")
+    assert ours().without_hook(.Claude, "f", one)? == "{\"hooks\":{\"Stop\":[{\"hooks\":[$other]}]}}"
+    // Another copy has the usual name of Antigravity's group.
+    let theirs = "{\"$AGY_GROUP\":{\"Stop\":[$other]}}"
+    let both = ours().with_hook(.Agy, "f", theirs)?
+    assert both.starts_with("{\"$AGY_GROUP\":{\"Stop\":[$other]}, \"$AGY_GROUP-2\": ") && ours().with_hook(.Agy, "f", both)? == both
+    assert ours().without_hook(.Agy, "f", both)? == theirs
+    let two = ours().with_hook(.Agy, "f", "{\"$AGY_GROUP\":{\"Stop\":[$hook,$other]},\"b\":{\"Stop\":[$hook]}}")?
+    assert count(two, HOOK) == 2 && ours().without_hook(.Agy, "f", two)? == theirs
+}
+
+test "Codex's hooks count once the user trusts them, and their notes go with them" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { std.sys.Host } {
+        write(system, ours().file(.Codex), sample("codex-hooks.json")?)
+        set(system, ours(), .Codex, true)?
+        // The other copy's hooks come before ours, and trust in them is no trust in ours.
+        let theirs = "${sample("codex-config.toml")?}${trust(1)}"
+        for (config, want) in [
+            (theirs.clone(), data.HookState.Untrusted), ("$theirs${trust(2)}", .Installed), ("$theirs${trust(2)}enabled = false\n", .Untrusted)
+            ("$theirs\na = \"\"\"\n${trust(2)}\"\"\"\n", .Untrusted), ("not toml", .Untrusted), ("$theirs${trust(2)}", .Installed)
+        ] {
+            write(system, CONFIG, config)
+            assert status(system, ours(), .Codex)? == want
+        }
+        set(system, ours(), .Codex, false)?
+        std.test.assert_eq("notes", read(system, CONFIG), theirs)
+        // Notes in the middle go, too, and the lines around them stay.
+        let middle = "# first\n${trust(1)}\n# last\n[z]\na = 1 # one\n"
+        assert trusted_in(middle).len() == 3 && without_trust(middle, trusted_in(middle)) == "# first\n\n# last\n[z]\na = 1 # one\n"
+        // One that goes over several lines stays whole, and with it the file.
+        for more in ["a = \"\"\"\n[b]\nc = 1\n\"\"\"\n", "a = [\n  [\"b\"],\n  [1]\n]\n", "a = [\n[1]]\n"] {
+            for text in ["${trust(1)}$more[z]\n", "${trust(1)}$more${trust(2)}"] { std.test.assert_eq(more, without_trust(text, trusted_in(middle)), text) }
+        }
+    }
+}
+
+test "a missing file is made, and a broken or a changed one is left alone" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { std.sys.Host } {
+        let (claude, agy) = (ours().file(.Claude), ours().file(.Agy))
+        set(system, ours(), .Agy, true)?
+        let new = read(system, agy)
+        assert new.starts_with("{\n  \"clawban-rune:rex\": {\n    \"PreInvocation\": [\n") && read(system, "$agy${outside.BACKUP}").is_empty()
+        write(system, agy, "\n")
+        for _ in 0..2 { set(system, ours(), .Agy, true)? }
+        // First the folder, then the copy, then the file; and nothing where the hook is in already.
+        assert read(system, agy) == new && outside.asked(system) == ["make /Users/sam/.gemini/config", "write $agy", "make /Users/sam/.gemini/config", "write $agy${outside.BACKUP}", "write $agy"]
+        for (text, fault) in [("{\"a\": 1,}", outside.Fault.Unreadable), ("[]", .Unreadable), ("{\"hooks\": []}", .Refused), ("{\"hooks\": {\"Stop\": 5}}", .Refused)] {
+            write(system, claude, text)
+            assert if (try set(system, ours(), .Claude, true)) is .Err(e) { e.fault == fault && read(system, claude) == text } else { false }
+        }
+        // A dry run writes nothing.
+        write(system, claude, "{}")
+        provide { outside.FakeSystem(system) } { provide { outside.DryRun(.Dry) } { provide { Hooks(ours()) } {
+            assert if (try outside.RexHooks.set_hook(.Claude, true)) is .Err(e) { e.fault == .DryRun } else { false }
+        } } }
+        assert read(system, claude) == "{}"
+        // One that somebody changed after it was read.
+        for (cli, _) in samples()? {
+            let path = ours().file(cli)
+            write(system, path, "{}")
+            provide { outside.FakeSystem(system) } { provide { Meanwhile(system, "{\"new\": 1}") } { provide { Hooks(ours()) } {
+                assert (try outside.RexHooks.set_hook(cli, true)).is_err()
+            } } }
+            assert read(system, path) == "{\"new\": 1}"
+        }
+    }
+}
+
+/// Somebody else saves `text` right after each look at a file.
+layer Meanwhile(system: Shared<std.sync.Mutex<outside.System>>, text: str): outside.Others needs { outside.Others } {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } {
+        let was = outside.Others.load(path)?
+        write(system, path, text)
+        was
+    }
+    ..
+}
+
+/// Real files, but only below `home`, a temporary folder.
+layer OnDisk(home: str): outside.Others needs { std.sys.Fs, std.sys.Random } {
+    fn load(path: str) -> Option<Vec<u8>> fails { outside.Failed } {
+        let (folder, name) = place(home, path)?
+        folder.load(name, 1_000_000) catch { e => fail outside.Failed { fault: .Unreadable, why: e.text() } }
+    }
+    fn part(_path: str, _under: str, _from: u64, _most: u64) -> Option<outside.Part> fails { outside.Failed } { .None }
+    fn list(_folder: str, _under: str, _most: u32, _links: bool) -> Option<Vec<outside.Found>> fails { outside.Failed } { .None }
+    fn save_unlinked(_path: str, _was: Option<Vec<u8>>, _now: Vec<u8>) fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "Not here." } }
+    fn make_folder(folder: str, _under: str) fails { outside.Failed } { let _ = place(home, "$folder/x")? }
+    fn save(path: str, was: Option<Vec<u8>>, now: Option<Vec<u8>>) fails { outside.Failed } {
+        let (folder, name) = place(home, path)?
+        try {
+            if folder.load(name, 1_000_000)? != was { fail files.Failed { doing: .Save, name: name.clone(), why: .NotAFile } }
+            if now is .Some(bytes) { folder.save(name, bytes)? } else { folder.remove(name)? }
+        } catch { e => fail outside.Failed { fault: .Refused, why: e.text() } }
+    }
+}
+
+fn place(home: str, path: str) -> (files.Folder, str) needs { std.sys.Fs } fails { outside.Failed } {
+    if !outside.is_below(path, home) { fail outside.Failed { fault: .Refused, why: "$path isn't the test's" } }
+    // A link is followed, as the real one does.
+    let file = std.sys.Fs.resolve(path) ?? path.clone()
+    let folder = files.Folder.open(std.path.parent(file) ?? "/") catch { e => fail outside.Failed { fault: .Unreadable, why: e.text() } }
+    (folder, last_part(file))
+}
+
+test "on a real disk, off gives the settings back byte for byte, and what can't be read is never written over" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("rex-hooks-")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home = std.sys.Fs.resolve(dir.path())?
+        let setup = Setup { home: home.clone(), ..ours() }
+        provide { OnDisk(home) } { provide { Hooks(setup) } {
+            std.sys.Fs.make_dir_all("$home/.codex")?
+            let mine = "\"Stop\": [{\"type\": \"command\", \"command\": \"/bin/mine\"}]"
+            for (cli, text) in samples()? {
+                let path = setup.file(cli)
+                let twice = "{\"${if cli == .Agy { AGY_GROUP } else { "hooks" }}\": {$mine, $mine}}"
+                std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+                for before in [text.clone(), text.replace("\n", "\r\n"), text.trim().clone(), "{\"hooks\": {$mine}, \"$AGY_GROUP\": {$mine}}", "{\"hooks\": {}}", "{ \"hooks\" : {\"Stop\":[ ]} , \"é\":1.0e3}\n\n", "{}", "\n", ""] {
+                    std.sys.write_text(path, before)?
+                    if std.sys.Fs.exists("$path${outside.BACKUP}")? { std.sys.Fs.remove("$path${outside.BACKUP}")? }
+                    std.sys.write_text("$home/.codex/config.toml", "${sample("codex-config.toml")?}${trust(1).replace("/Users/sam", home)}")?
+                    outside.RexHooks.set_hook(cli, true)?
+                    assert std.sys.Fs.read_text(path)?.contains(HOOK) && outside.RexHooks.hook(cli)? != .Missing
+                    outside.RexHooks.set_hook(cli, false)?
+                    std.test.assert_eq("${cli.word()}: $before", std.sys.Fs.read(path)?, std.bytes.of_str(before))
+                }
+                // Not JSON, not an object, a key twice on the way to our hooks, and not UTF-8.
+                for bad in [std.bytes.of_str("{\"hooks\": {\"Stop\": ["), std.bytes.of_str("[1]"), std.bytes.of_str("// mine\n{}"), std.bytes.of_str(twice), [123, 255, 125]] {
+                    std.sys.Fs.write(path, bad)?
+                    for on in [true, false] { assert if (try outside.RexHooks.set_hook(cli, on)) is .Err(e) { e.fault == .Unreadable } else { false } }
+                    assert std.sys.Fs.read(path)? == bad
+                }
+                std.sys.Fs.remove(path)?
+                std.sys.write_text("$home/good.json", text)?
+                std.sys.Fs.symlink("$home/good.json", path)?
+                // The link stays, and the file it leads to changes.
+                for on in [true, false] {
+                    outside.RexHooks.set_hook(cli, on)?
+                    assert (std.sys.Fs.read_text("$home/good.json")? == text) != on && std.sys.Fs.lstat(path)?.kind is .Symlink
+                }
+                // The same with the whole settings folder.
+                let (folder, moved) = (std.path.parent(path)?, "$home/dotfiles-${cli.word()}")
+                std.sys.Fs.remove(path)?
+                std.sys.Fs.rename(folder, moved)?
+                std.sys.Fs.symlink(moved, folder)?
+                outside.RexHooks.set_hook(cli, true)?
+                assert std.sys.Fs.read_text("$moved/${last_part(path)}")?.contains(HOOK) && std.sys.Fs.lstat(folder)?.kind is .Symlink
+            }
+        } }
+    }
+}

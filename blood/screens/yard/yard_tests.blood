@@ -1,0 +1,239 @@
+/// The yard's list worked with a pointer, a keyboard and a screen reader, without a window.
+namespace screens.yard
+
+struct Shown { s: Yard, t: kit.Theme }
+struct Rig { a: Shown, w: ui.Scene<In> }
+
+priv const NOW: i64 = 1_800_000_000_000
+priv const HOUR: i64 = 3_600_000
+
+fn draw_shown(a: Shown, mut v: ui.View<In>) { v.row("window", ui.Box.fill()) { mut v => draw(mut v, "yard", a.s, a.t) } }
+
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn ago(hours: i64) -> base.Moment { base.Moment { ms: NOW - hours * HOUR } }
+
+fn mission(n: u64, title: str, phase: data.Phase = .Build, asks: u64 = 0, hours: i64 = 0) -> data.MissionRow {
+    let questions: Vec<json.Kept<data.Question>> = []
+    for i in 0..asks { questions.push(json.keep(data.Question { id: id(900 + i), question: "Which?" })) }
+    data.MissionRow { done: 0, mission: data.Mission { goal: "", id: id(n), phase, questions, title: title.clone(), updated_at: ago(hours) } }
+}
+fn card(n: u64, title: str, agent: data.AgentStatus = .Running, needs: Option<data.Needs> = .None, of: Option<u64> = .None, hours: i64 = 0) -> data.CardRow {
+    let waiting_since: Option<base.Moment> = if needs.is_some() { .Some(ago(hours)) } else { .None }
+    let mission: Option<base.Id<base.of.Mission>> = if of is .Some(n) { .Some(id(n)) } else { .None }
+    data.CardRow { agent: .Some(agent), board: id(1), can_chat: true, column: id(50), id: id(n), mission, needs, order: json.Order { value: 1.0 }, title: title.clone(), waiting_since }
+}
+fn waits(what: data.Waits, board: u64 = 1) -> data.BridgeRow { data.BridgeRow { blocking: true, board: id(board), board_name: "Harbour", since: .Some(ago(1)), what: what.clone() } }
+fn asked(row: data.MissionRow) -> data.BridgeRow {
+    waits(.Question { mission: row.mission.id, title: row.mission.title.clone(), question: row.mission.questions[0].value.clone(), waiting: row.mission.questions.len().to_u32() })
+}
+fn inbox(n: u64) -> data.BridgeRow { waits(.Inbox(data.InboxItem { created_at: ago(1), detail: "", id: base.TextId { text: "ib-$n" }, kind: .Decision, summary: "Which rope?" })) }
+
+fn rig(missions: Vec<data.MissionRow>, cards: Vec<data.CardRow> = [], waiting: Vec<data.BridgeRow> = []) -> Rig {
+    let r = Rig { a: Shown { s: Yard.new(ui.key("window").child("yard")), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(8192, WIDTH, 1200.0) }
+    r.w.prefer(.Instant)
+    r.a.s.look(base.Moment { ms: NOW })
+    r.shows(1, missions, cards, waiting)
+    r
+}
+fn Rig.shows(mut r: Rig, board: u64, missions: Vec<data.MissionRow>, cards: Vec<data.CardRow> = [], waiting: Vec<data.BridgeRow> = []) {
+    let page = data.BoardPage { board: data.Board { created_at: ago(99), id: id(board), name: "Harbour", sort_order: json.Order { value: 1.0 } }, cards: cards.clone() }
+    r.a.s.show(page, data.MissionsPage { missions: missions.clone() }, waiting)
+    r.settle()
+}
+fn Rig.settle(mut r: Rig) { hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w) }) }
+fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(m, mut cmds)
+    hands.timers(mut cmds).1
+}
+fn Rig.input(mut r: Rig, one: ui.Input) { r.w.input_with(mut r.a, one, draw_shown, hear); r.settle() }
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for one in hands.press(r.w, name) { r.input(one) } }
+fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key, mods: ui.Mods { } }) }
+fn Rig.has(r: Rig, name: str) -> bool { !hands.find(r.w, name).is_none() }
+/// What it asked of the window since the last time.
+fn Rig.asked(mut r: Rig) -> str {
+    let out: Vec<str> = []
+    for one in r.a.s.outs {
+        out.push(match one {
+            .Show(chat) => "show ${chat_name(chat)}", .Inbox => "inbox", .Close => "close"
+            .MentionMission(at) => "mention mission ${at.uuid.lo & 0xffff}", .MentionCard(at) => "mention card ${at.uuid.lo & 0xffff}"
+        })
+    }
+    r.a.s.outs = []
+    std.text.join(out, ", ")
+}
+fn chat_name(chat: Chat) -> str { match chat { .Board => "board", .Crew => "crew", .Mission(at) => "mission ${at.uuid.lo & 0xffff}", .Agent(at) => "card ${at.uuid.lo & 0xffff}" } }
+/// The missions and agents listed, from top to bottom.
+fn Rig.titles(r: Rig) -> str {
+    let out: Vec<str> = []
+    for line in r.a.s.lines {
+        match line {
+            .Mission { at } | .Done { at } => out.push(r.a.s.missions[at].mission.title.clone())
+            .Agent { at, .. } => if r.a.s.board is .Some(page) { out.push(page.cards[at].title.clone()) }
+            _ => {}
+        }
+    }
+    std.text.join(out, ", ")
+}
+fn same(got: str, want: str) needs { std.test.Asserts } { std.test.assert_eq("it", got, want) }
+fn told(steps: Vec<Step>) -> str { std.text.join(["${s.action()}: ${s.subject()}" for s in steps], " / ") }
+
+test "questions come first, then plans, what is paused, the cards, and the Inbox" {
+    let all: Vec<data.MissionRow> = [mission(20, "Search"), mission(21, "Sharing", .Approve), mission(22, "Offline", .Planning, 2), mission(23, "Shipped", .Done)]
+    let done = card(4, "Fix the ferry", .Completed, .Some(.Look))
+    let rows: Vec<data.BridgeRow> = [
+        inbox(1), waits(.Card { row: done, requests: [] }), waits(.Continue { mission: id(20), title: "Search", wave: 2, stages: ["S2"] }), waits(.Continue { mission: id(21), title: "Places", wave: 3, stages: ["S3", "S4"] }), asked(all[2]), inbox(2)
+        waits(.Inbox(data.InboxItem { created_at: ago(1), detail: "", id: base.TextId { text: "ib-9" }, kind: .Decision, summary: "Another board's" }), 2)
+    ]
+    same(told(steps(id(1), all, rows, base.Moment { ms: NOW })), "Answer 2 questions: Offline / Approve the plan: Sharing / Continue S2: Search / Continue Wave 3: Places / Agent finished, your turn: Fix the ferry / Decide 2 inbox items: Open the Inbox")
+    assert steps(id(1), [all[0].clone(), all[3].clone()], [], base.Moment { ms: NOW }).is_empty()
+    same(told(steps(id(1), [], [asked(mission(5, "Pond", .Build, 1)), inbox(1)], base.Moment { ms: NOW })), "Answer 1 question: Pond / Decide 1 inbox item: Open the Inbox")
+}
+
+test "a card is a step once its coordinator has had it long enough, and says what its agent said" {
+    let held = data.CardRow { held_until: .Some(base.Moment { ms: NOW }), ..card(4, "Moor the ferry", .Failed, .Some(.Failed)) }
+    let says = data.CardRow { says: .Some("Which rope?"), ..card(5, "Rope", .Waiting, .Some(.Answer)) }
+    let closed = data.CardRow { can_chat: false, ..says.clone() }
+    let rows: Vec<data.BridgeRow> = [waits(.Card { row: held, requests: [] }), waits(.Card { row: says, requests: [] }), waits(.Card { row: closed, requests: [] })]
+    same(told(steps(id(1), [], rows, base.Moment { ms: NOW })), "Which rope?: Rope")
+    same(told(steps(id(1), [], rows, base.Moment { ms: NOW + 1 })), "Agent failed: Moor the ferry / Which rope?: Rope")
+}
+
+test "missions that wait on the user come first, in the board's order" {
+    let changed = mission(25, "F amended")
+    changed.mission.amendments = [json.keep(data.Amendment { reason: "It frays", seq: 1, summary: "More rope" })]
+    let all: Vec<data.MissionRow> = [mission(20, "A build"), mission(21, "B approve", .Approve), mission(22, "C checks", .Checks), mission(23, "D replan", .Build, 1), mission(24, "E proposed", .Proposed), changed, mission(26, "G card"), mission(27, "H cancelled", .Cancelled)]
+    let r = rig(all, [card(4, "Rope", .Completed, .Some(.Look), .Some(26))])
+    same(r.titles(), "B approve, D replan, F amended, G card, A build, C checks, Rope")
+    for row in ["B approve, Approve, approve", "D replan, Plan, asks", "G card, Build, 1 waiting", "A build, Build"] { std.test.assert_eq(row, r.has(row), true) }
+}
+
+test "what waits is open, what is in motion or finished is folded, and a press turns it" {
+    let all: Vec<data.MissionRow> = [mission(20, "Harbour wall"), mission(21, "Old", .Done, 0, 9), mission(22, "New", .Done, 0, 1)]
+    let cards: Vec<data.CardRow> = [card(4, "Runs"), card(5, "Broke", .Failed, .Some(.Failed)), card(6, "Asks", .Waiting, .Some(.Answer))]
+    let r = rig(all, cards)
+    same(r.titles(), "Harbour wall, Broke, Asks")
+    r.press("Failed")
+    same(r.titles(), "Harbour wall, Asks")
+    r.press("Failed")
+    r.press("Running")
+    r.press("Recently done")
+    same(r.titles(), "Harbour wall, Broke, Asks, Runs, New, Old")
+    // The chat on show is never hidden.
+    r.press("Running")
+    r.a.s.pick(.Agent(id(4)))
+    r.settle()
+    same(r.titles(), "Harbour wall, Broke, Asks, Runs, New, Old")
+    r.a.s.pick(.Board)
+    r.settle()
+    same(r.titles(), "Harbour wall, Broke, Asks, New, Old")
+    // Another board starts as each board does.
+    r.shows(2, all, cards)
+    same(r.titles(), "Harbour wall, Broke, Asks")
+}
+
+test "only the last five missions that were finished are listed" {
+    let all: Vec<data.MissionRow> = []
+    for n in 1..8 { all.push(mission(20 + n, "M$n", .Done, 0, n.to_i64())) }
+    let r = rig(all)
+    r.press("Recently done")
+    same(r.titles(), "M1, M2, M3, M4, M5")
+}
+
+test "on the user's turn, the cards of missions come first, then the longest wait" {
+    let look: Option<data.Needs> = .Some(.Look)
+    let cards: Vec<data.CardRow> = [card(4, "Late", .Completed, look, .None, 2), card(5, "Later", .Completed, look, .None, 30), card(6, "Second", .Completed, look, .Some(21), 1), card(7, "First", .Completed, look, .Some(20), 1)]
+    cards[3].says = .Some("Tar the rope")
+    let wall = mission(20, "Wall", .Proposed)
+    wall.stages = [data.StageRow { stage: data.Stage { brief: "", card_id: .Some(id(7)), id: id(60), title: "Tar" }, tag: "S1", unblocked: true }]
+    let r = rig([wall, mission(21, "Pier", .Proposed)], cards)
+    same(r.titles(), "First, Second, Later, Late")
+    // The stage, what the user is to do, and how long it has waited.
+    assert r.has("First, S1 · Tar the rope · 1h")
+}
+
+test "a row asks for its chat, and with ⌘ to be named in the chat" {
+    let r = rig([mission(20, "Harbour wall")], [card(5, "Broke", .Failed, .Some(.Failed))])
+    for (name, want) in [("Board chat", "show board"), ("Crew", "show crew"), ("Harbour wall", "show mission 20"), ("Broke", "show card 5")] {
+        r.press(name)
+        std.test.assert_eq(name, r.asked(), want)
+    }
+    let down = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: 40.0 }, mods: ui.Mods { }, time_ns: 0 }
+    for (chat, want) in [(Chat.Mission(id(20)), "mention mission 20"), (.Agent(id(5)), "mention card 5")] {
+        assert heard(chat, down) is .Pass
+        assert heard(chat, ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, mods: ui.Mods { cmd: true }, ..down }) is .Pass
+        if heard(chat, ui.InputEvent { mods: ui.Mods { cmd: true }, ..down.clone() }) is .Send(m) { r.a.s.on(m, mut ui.Cmds.new<In>()) }
+        same(r.asked(), want)
+    }
+    r.press("Show board")
+    same(r.asked(), "close")
+}
+
+test "up next opens where it is answered, and says when nothing waits" {
+    let ask = mission(20, "Offline mode", .Build, 1)
+    let r = rig([ask.clone()], [], [inbox(1), asked(ask)])
+    assert r.has("Up next: Answer 1 question, Offline mode")
+    r.press("Up next")
+    same(r.asked(), "show mission 20")
+    for (row, want) in [(inbox(1), "inbox"), (waits(.Card { row: card(4, "Rope", .Completed, .Some(.Look)), requests: [] }), "show card 4")] {
+        r.shows(1, [], [], [row.clone()])
+        r.press("Up next")
+        same(r.asked(), want)
+    }
+    r.shows(1, [])
+    let said = hands.says(r.w)
+    for words in ["Nothing waits on you", "Ask the captain for a mission to start one", "No open missions."] { std.test.assert_eq(words, said.contains(words), true) }
+    assert !r.has("Up next")
+}
+
+test "the list follows its page: a card that got an agent, another title, another board" {
+    let r = rig([mission(20, "Offline mode")], [data.CardRow { agent: .None, ..card(4, "Save trails") }])
+    assert !r.has("Save trails")
+    r.shows(1, [mission(20, "Offline mode")], [card(4, "Save trails", .Failed, .Some(.Failed))])
+    assert r.has("Save trails")
+    r.shows(1, [mission(20, "Offline mode")], [card(4, "Zeppelin", .Failed, .Some(.Failed))])
+    assert r.has("Zeppelin") && !r.has("Save trails")
+    r.shows(2, [])
+    assert !r.has("Offline mode") && !r.has("Zeppelin")
+}
+
+test "tab reaches every row, and Return presses it" {
+    let r = rig([mission(20, "Harbour wall")], [card(5, "Broke", .Failed, .Some(.Failed))])
+    let met: Vec<str> = []
+    let asked = ""
+    for _ in 0..12 {
+        r.key(.Tab)
+        let on = r.w.a11y.speak(r.w.focused())
+        if on.starts_with("Harbour wall") && asked == "" {
+            r.key(.Enter)
+            asked = r.asked()
+        }
+        met.push(on)
+    }
+    same(asked, "show mission 20")
+    let all = std.text.join(met, "\n")
+    for name in ["Board chat", "Crew", "Harbour wall", "Failed", "Broke", "Show board"] { std.test.assert_eq("$name in $all", all.contains(name), true) }
+}
+
+test "a finished mission's row says its goal while the pointer rests on it, and to a screen reader" {
+    let done = mission(21, "Old", .Done)
+    done.mission.goal = "Boats find the pier at night"
+    let r = rig([done])
+    r.press("Recently done")
+    let at = hands.rect(r.w, hands.find(r.w, "Old"))
+    r.input(.Move { x: at.x + 40.0, y: at.y + at.h / 2.0 })
+    let layers = kit.Layers.new()
+    let _ = layers.measured(r.w, 1)
+    assert layers.tip is .None
+    let _ = layers.measured(r.w, 600_000_001)
+    assert layers.tip is .Some(tip) && tip.text == "Boats find the pier at night"
+    assert hands.says(r.w).contains("Boats find the pier at night")
+    // Its chat is gone, so a press asks for nothing.
+    r.press("Old")
+    assert r.asked() == ""
+}
+
+test "the wheel over a chat that can be named moves the list" {
+    let r = rig([mission(n, "Mend pier $n") for n in 1..60u64])
+    r.input(hands.wheel(r.w, hands.find(r.w, "Mend pier 1"), 30.0))
+    std.test.assert_eq("moved", r.a.s.list.offset(), 30.0)
+}

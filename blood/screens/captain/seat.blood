@@ -1,0 +1,252 @@
+/// Who sits in the seats of the board, and what the user has done about it: a new captain in place of one whose chat is full or whose
+/// thread is gone, one that is let go, and messages that are sent again. Each is sent once: until a page shows what came of it, a
+/// second one would do it to whoever came by the first.
+namespace screens.captain
+
+/// From these on, in hundredths, a chat counts as filling up and as nearly full.
+priv const FILLING: u64 = 65
+priv const FULL: u64 = 80
+/// The most letters of a card's title in a menu, and of an inbox item in the list.
+priv const TITLE: u64 = 60
+priv const SUMMARY: u64 = 70
+
+/// What a command of the panel is for.
+@derive(Copy, Eq)
+pub enum Wish {
+    /// Somebody new, whether the seat is empty or not. A captain gets a minion once it is there, unless there is one.
+    Start
+    /// Somebody new, who goes on from the notes of the one that is there. Without fresh ones that one is asked for them first.
+    Replace
+    /// The same without notes, as nobody is there any more to write them.
+    ReplaceLost
+    /// A thread that is there takes the seat.
+    Take
+    Leave
+    SendAgain
+    SendInbox
+}
+
+/// What one of the panel's buttons opens under it.
+@derive(Copy, Eq)
+pub enum Under { Stuck, Full }
+
+/// A menu for the window to open, from `Panel.menu`.
+@derive(Copy, Eq)
+pub enum Listed { Options, Chats, Pulls }
+
+@derive(Copy, Eq)
+priv enum Level { Fine, Filling, Full }
+
+/// A command that no page shows the end of yet. The engine says that it is over before the page with what it did is here.
+struct Asked {
+    n: u64, board: base.Id<base.of.Board>, wish: Wish, seat: data.Seat
+    /// Who sat there then, and what was stuck.
+    was: Option<base.TextId<base.of.Thread>>, stuck: Vec<data.Stuck>, is_over: bool = false
+    /// A captain that is to have a minion, as the board has none.
+    is_alone: bool = false
+}
+
+/// The page shows what came of it, or somebody else did the same.
+fn Asked.shows(a: Asked, k: Known) -> bool {
+    match a.wish { .SendAgain | .SendInbox => k.stuck != a.stuck, _ => k.holder(a.seat) != a.was || k.is_new_coming(a.seat) }
+}
+
+fn Known.holder(k: Known, seat: data.Seat) -> Option<base.TextId<base.of.Thread>> {
+    match seat {
+        .Captain => if k.captain is .Some(who) { .Some(who.thread.clone()) } else { .None }
+        .Minion => if k.minion is .Some(who) { .Some(who.thread.clone()) } else { .None }
+        .MissionMate(id) => {
+            for (mission, thread) in k.mates { if mission == id { return .Some(thread.clone()) } }
+            .None
+        }
+    }
+}
+
+/// The engine is starting somebody for it, whoever asked.
+fn Known.is_new_coming(k: Known, seat: data.Seat) -> bool { k.seats.view_of().any({ row => row.seat == seat && row.starting }) }
+
+/// Somebody new is on the way to the seat, asked for here or by somebody else, or who sits there is being let go.
+fn Panel.is_changing(s: Panel, k: Known, seat: data.Seat) -> bool {
+    k.is_new_coming(seat) || s.asked.view_of().any({ one => one.board == k.id && one.seat == seat && !(one.wish is .SendAgain | .SendInbox) })
+}
+
+fn Panel.is_sending(s: Panel, wish: Wish) -> bool { s.known is .Some(k) && s.asked.view_of().any({ one => one.board == k.id && one.wish == wish }) }
+
+/// The seat whose chat is on show, or over the other tabs the captain's, and who has it.
+fn Panel.on_seat(s: Panel) -> Option<(data.Seat, Sitter)> {
+    let .Some(k) = s.known else { return .None }
+    if k.agent.is_some() { return .None }
+    let tab = s.tab()
+    if tab is .Minion && k.minion is .Some(who) { return .Some((.Minion, who.clone())) }
+    if tab is .Chat && s.left.mission is .Some(id) && k.holder(.MissionMate(id)) is .Some(thread) {
+        return .Some((.MissionMate(id), Sitter { thread, is: standing_in(k.seats, .MissionMate(id)), app: k.app() }))
+    }
+    if k.captain is .Some(who) { .Some((.Captain, who.clone())) } else { .None }
+}
+
+/// The card whose agent's chat is on show.
+fn Panel.row_on_show(s: Panel, k: Known) -> Option<data.CardRow> { if k.agent.is_some() { k.agents.find({ row => s.left.agent_card == .Some(row.id) }) } else { .None } }
+
+/// An agent is started for the card, or something the user asked for its agent is on the way.
+fn Panel.is_busy_with(s: Panel, k: Known, card: base.Id<base.of.Card>) -> bool { k.starting.contains(card) || s.doing is .Some((_, on)) && on == card }
+
+/// The app that the board's sessions run in.
+fn Known.app(k: Known) -> data.Runtime { if k.works is .Rex { .. } { .Rex } else { .T3 } }
+
+/// A press on something that was drawn while others sat there does nothing: it would hit whoever came since.
+fn Panel.run(mut s: Panel, k: Known, wish: Wish, seat: data.Seat, turn: u64) {
+    if turn != s.turn { return }
+    let board = k.id
+    match wish {
+        .Take => {}
+        .SendAgain => if !s.is_sending(wish) { s.asks(k, wish, .Captain, .SendAgain { board }) }
+        .SendInbox => if !s.is_sending(wish) { s.asks(k, wish, .Captain, .SendInbox { board }) }
+        _ if s.is_changing(k, seat) => {}
+        .Start => {
+            // Nobody is replaced whom the user didn't see there.
+            s.asks(k, wish, seat, .Start { board, seat, how: data.Start { replace: k.holder(seat).is_some() } })
+            if seat is .Captain { s.asked[s.asked.len() - 1].is_alone = k.minion.is_none() }
+        }
+        .Leave => s.asks(k, wish, seat, .Seat { board, seat, thread: .None })
+        .Replace => s.asks(k, wish, seat, .Replace { board, seat })
+        // It may have come back since, and then it has notes to give.
+        .ReplaceLost => if standing_in(k.seats, seat) is .Gone || k.holder(seat) is .Some(them) && s.lost.contains(them) { s.asks(k, wish, seat, .Replace { board, seat, without_handoff: true }) }
+    }
+}
+
+/// A captain is there. Its minion starts only now, or it would sit there alone after a captain that was refused. The board may no longer
+/// be on show.
+fn Panel.joined(mut s: Panel, board: base.Id<base.of.Board>) {
+    let has_one = s.known is .Some(k) && k.id == board && (k.minion.is_some() || k.is_new_coming(.Minion))
+    if has_one || s.asked.view_of().any({ one => one.board == board && one.seat is .Minion }) { return }
+    s.count += 1
+    s.asked.push(Asked { n: s.count, board, wish: .Start, seat: .Minion, was: .None, stuck: [] })
+    s.outs.push(.Do { n: s.count, command: .Crew(.Start { board, seat: .Minion, how: data.Start {} }) })
+}
+
+fn Panel.asks(mut s: Panel, k: Known, wish: Wish, seat: data.Seat, move command: data.CrewCommand) {
+    s.count += 1
+    s.trouble = .None
+    s.asked.push(Asked { n: s.count, board: k.id, wish, seat, was: k.holder(seat), stuck: k.stuck.clone() })
+    s.outs.push(.Do { n: s.count, command: .Crew(move command) })
+}
+
+// How full a chat is.
+
+priv fn level(f: data.Filled) -> Level {
+    let used = f.tokens.saturating_mul(100)
+    if used >= f.limit.saturating_mul(FULL) { .Full } else if used >= f.limit.saturating_mul(FILLING) { .Filling } else { .Fine }
+}
+
+/// "86%", or "~74%" where nobody counted.
+fn percent(f: data.Filled) -> str { "${if f.exact { "" } else { "~" }}${std.num.min((f.tokens.saturating_mul(100).saturating_add(f.limit / 2)) / std.num.max(f.limit, 1), 999)}%" }
+
+priv fn short(tokens: u64) -> str { if tokens >= 1_000_000 { "${tokens / 1_000_000}.${tokens % 1_000_000 / 100_000}M" } else if tokens >= 1000 { "${(tokens + 500) / 1000}k" } else { "$tokens" } }
+
+/// "~148k of 200k tokens, a guess from the text".
+fn ratio(f: data.Filled) -> str { if f.exact { "${short(f.tokens)} of ${short(f.limit)} tokens" } else { "~${short(f.tokens)} of ${short(f.limit)} tokens, a guess from the text" } }
+
+/// How full the chat of whoever is on show is, once that is worth a warning.
+fn Panel.warned(s: Panel) -> Option<data.Filled> {
+    let .Some((_, who)) = s.on_seat() else { return .None }
+    for (thread, f) in s.filled { if thread == who.thread && !(level(f) is .Fine) { return .Some(f) } }
+    .None
+}
+
+/// Which notes Clawban knows of for whoever takes the seat next. A file that nobody told it of counts too, but only once it is replaced.
+fn Panel.notes_words(s: Panel, k: Known, seat: data.Seat, who: Sitter) -> str {
+    for (of, left) in (if seat is .MissionMate(_) { s.mate_notes.view_of() } else { k.notes.view_of() }) {
+        if of != seat { continue }
+        let ago = s.now.since(left.written_at).ago()
+        return if left.session_id == who.thread { "It left notes $ago." } else { "The last notes are from another session, $ago." }
+    }
+    "Clawban knows of no notes from it yet."
+}
+
+fn is_nearly_full(f: data.Filled) -> bool { level(f) is .Full }
+
+// What got stuck.
+
+/// One line of the list: what never arrived, and why.
+struct StuckLine { is_letter: bool, title: str, detail: str }
+
+fn Panel.stuck_lines(s: Panel) -> Vec<StuckLine> {
+    let out: Vec<StuckLine> = []
+    let .Some(k) = s.known else { return out }
+    for one in k.stuck {
+        if !one.shows(s.now) { continue }
+        match one {
+            .Letter { seat, parts, tries, why, .. } => out.push(StuckLine {
+                is_letter: true, title: "${if parts == 1 { "A message" } else { "$parts messages" }} never reached the ${seat.name()}"
+                detail: "Given up after ${if tries == 1 { "one try" } else { "$tries tries" }}${if why == "" { "" } else { ": $why" }}"
+            })
+            .Item { summary, was_sent, since, .. } => {
+                let about = if summary == "" { "An inbox item" } else { "“${base.first_chars(summary, SUMMARY)}”" }
+                let ago = s.now.since(since).ago()
+                out.push(StuckLine { is_letter: false, title: "$about waits for the captain", detail: if was_sent { "Sent $ago, not looked at yet" } else { "Filed $ago, not sent yet" } })
+            }
+        }
+    }
+    out
+}
+
+// The menus.
+
+/// The cards whose agents are at work or wait, the most urgent first.
+fn Panel.chats(s: Panel) -> Vec<data.CardRow> {
+    let out: Vec<data.CardRow> = []
+    let .Some(k) = s.known else { return out }
+    for group in data.AGENT_GROUPS { for c in k.agents { if c.group(s.now) == .Some(group) { out.push(c.clone()) } } }
+    out
+}
+
+/// "Rotate the lamps — needs you".
+priv fn chat_words(k: Known, c: data.CardRow) -> str { "${base.first_chars(c.title, TITLE)} — ${standing(c.agent, c.needs is .Some(.Answer), k.starting.contains(c.id)).words()}" }
+
+/// What `Out.Menu` asks the window to open.
+pub fn Panel.menu<Msg>(s: Panel, which: Listed, send: |move In| -> Msg) -> shell.Menu<Msg> {
+    let m = shell.Menu.new<Msg>()
+    let .Some(k) = s.known else { return m }
+    let (chats, turn) = (s.chats(), s.turn)
+    if which is .Pulls {
+        if s.row_on_show(k) is .Some(row) { for pull in row.pulls { m.item("#${pull.number} ${base.first_chars(pull.title, TITLE)}", send(.Pull { url: pull.url.clone() })) } }
+        return m
+    }
+    if which is .Chats {
+        if k.captain.is_some() { m.choice("Captain", send(.Switch { card: .None }), k.agent.is_none()) }
+        for c in chats { m.choice(chat_words(k, c), send(.Switch { card: .Some(c.id) }), s.left.agent_card == .Some(c.id)) }
+        return m
+    }
+    // Over an agent's chat and in the yard the menu is about the board: what is done with whoever has the chat has buttons there.
+    if k.agent.is_some() || s.in_yard() {
+        m.item("Copy Board Link", send(.CopyLink))
+        m.item("Copy Debug Info", send(.CopyDebug))
+        return m
+    }
+    let .Some(captain) = k.captain else { return m }
+    if chats.len() > 0 {
+        m.begin("Switch to Agent Chat")
+        for c in chats { m.item(chat_words(k, c), send(.Switch { card: .Some(c.id) })) }
+        m.end()
+        m.line()
+    }
+    let (can_start, free) = (!(k.works is .Nowhere), !s.is_changing(k, .Captain))
+    // In Rex a new pane always takes the seat.
+    if k.works is .T3 { .. } { m.item_if(free, "Use Another Thread…", send(.PickThread)) }
+    m.item_if(can_start && free, "Start New Captain Session", send(.Run { wish: .Start, seat: .Captain, turn }))
+    m.item("Open Captain in ${short_name(captain.app)}", send(.OpenChat { seat: .Captain }))
+    m.line()
+    let still = !s.is_changing(k, .Minion)
+    if k.minion is .Some(minion) {
+        m.item("Open Minion in ${short_name(minion.app)}", send(.OpenChat { seat: .Minion }))
+        m.item_if(still, "Remove Minion", send(.Run { wish: .Leave, seat: .Minion, turn }))
+    } else { m.item_if(can_start && still, "Start Minion (runs the board for the captain)", send(.Run { wish: .Start, seat: .Minion, turn })) }
+    m.line()
+    m.item("Copy Board Link", send(.CopyLink))
+    m.item("Copy Debug Info", send(.CopyDebug))
+    m.line()
+    if free { m.danger("Remove Captain", send(.Run { wish: .Leave, seat: .Captain, turn })) }
+    m
+}
+
+fn short_name(app: data.Runtime) -> str { match app { .T3 => "T3", .Rex => "Rex" } }

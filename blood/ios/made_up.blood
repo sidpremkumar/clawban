@@ -1,0 +1,458 @@
+/// The boards, missions and chats the phone shows until it can reach a Mac: `data.Engine`, answered out of memory. No clock and no
+/// chance of its own: the time comes in with `pass`, and replies are given in turn.
+namespace ios.made_up
+
+/// The columns of every made-up board, left to right: what needs the user first, so that it shows without scrolling.
+priv const COLUMNS: [(str, str, data.ColumnRole); 5] = [
+    ("Needs you", "#FAB838", .Triage), ("Review", "#5C85FF", .Review), ("Working", "#A87BFF", .InProgress), ("Backlog", "#8C8C8E", .Backlog), ("Done", "#4DCC85", .Done)
+]
+const NEEDS_YOU: u64 = 0
+const REVIEW: u64 = 1
+const WORKING: u64 = 2
+const BACKLOG: u64 = 3
+const DONE: u64 = 4
+
+/// What an agent on a card answers, in turn, and what a captain or a mate does.
+priv const CARD_REPLIES: [str; 3] = ["Got it. I'll pick that up now.", "On it. I'll post here when the change is pushed.", "Makes sense. Updating the PR."]
+priv const REPLIES: [str; 3] = ["On it. I'll update the canvas with that in a minute.", "Good question. I'll check the card and get back to you here.", "Noted. I've added that to the explainer."]
+/// How long a reply takes.
+pub const REPLY_AFTER: base.Span = base.Span { ms: 1000 }
+/// When the made-up day begins, 2026-03-14 at noon.
+priv const NOON: base.Moment = base.Moment { ms: 1_773_489_600_000 }
+/// How long all that waits has done so when the day begins.
+priv const WAITS: i64 = 5 * 60_000
+priv const SINCE: Option<base.Moment> = .Some(base.Moment { ms: 1_773_489_600_000 - 5 * 60_000 })
+
+fn made<K>(kind: u64, n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0x4000 + kind, lo: 0x8000_0000_0000_0000 + n } } }
+fn board_id(n: u64) -> base.Id<base.of.Board> { made(1, n) }
+fn column_id(n: u64) -> base.Id<base.of.Column> { made(2, n) }
+/// By the number in its issue: 212 for CLW-212.
+fn card_id(n: u64) -> base.Id<base.of.Card> { made(3, n) }
+fn mission_id(n: u64) -> base.Id<base.of.Mission> { made(4, n) }
+fn canvas_id(name: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: name.clone() } }
+fn thread(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: name.clone() } }
+fn card_thread(issue: str) -> base.TextId<base.of.Thread> { thread("card-$issue") }
+
+/// One chat, by its thread.
+priv struct Talk { of: base.TextId<base.of.Thread>, by: data.Speaker, items: Vec<data.ChatItem> = [], requests: Vec<data.Request> = [] }
+priv struct Reply { at: base.Moment, to: u64, text: str }
+
+pub struct MadeUp {
+    pub boards: Vec<data.BoardPage> = []
+    pub missions: Vec<(base.Id<base.of.Board>, data.MissionRow)> = []
+    talks: Vec<Talk> = []
+    priv replies: Vec<Reply> = []
+    priv replied: u64 = 0
+    priv now: base.Moment = NOON
+    /// Since when all that waits does.
+    priv since: Option<base.Moment> = SINCE
+    priv events: Vec<data.Event> = []
+    /// The canvases with their pages, and what a mate asks the user in the Inbox of a board.
+    pub canvases: Vec<data.CanvasPage> = []
+    pub items: Vec<(base.Id<base.of.Board>, data.InboxItem)> = []
+    /// What stands on the message boards.
+    pub posts: Vec<(base.Id<base.of.Board>, data.CrewMessage)> = []
+    /// How many commands came, also those it refused.
+    came: u64 = 0
+}
+
+/// One card of the fixture: its number, title and column, what it says, where it runs, and what its agent said last.
+priv struct Item {
+    n: u64, title: str, col: u64, says: str, rex: bool = false, said: str = "", priority: u8 = 0
+    /// Its pull request's number and the lines it adds and removes.
+    pull: Option<(u64, u32, u32)> = .None
+    options: Vec<str> = []
+}
+
+priv fn items(board: u64) -> (str, Vec<Item>) {
+    match board {
+        0 => ("CLW", [
+            Item { n: 212, title: "Add review step to the ship flow", col: NEEDS_YOU, says: "Should the review step block merging, or only warn?", priority: 2, pull: .Some((170, 214, 38)), options: ["Block the merge until it's reviewed", "Only warn, and let me merge anyway"], said: "I added the review step after the PR opens. Before I wire the merge gate I need to know which behaviour you want." }
+            Item { n: 208, title: "Canvas links open in the wrong board", col: REVIEW, says: "PR is ready: fixes the board lookup when a canvas is linked twice.", rex: true, pull: .Some((168, 42, 11)), said: "PR is up. The lookup now prefers the board the canvas was opened from. Added a test for the double link." }
+            Item { n: 215, title: "Move cards to Review when a PR opens", col: REVIEW, says: "PR is ready: cards move to Review as soon as their PR opens.", pull: .Some((172, 64, 9)), said: "PR is up. Cards now move to Review when the agent opens a PR, and back to In Progress if it's closed." }
+            Item { n: 219, title: "Sparkle feed for the beta track", col: WORKING, says: "Writing the appcast generator.", rex: true, said: "Writing the appcast generator. Next I'll point the beta feed at it." }
+            Item { n: 221, title: "Show who reviewed on the card", col: BACKLOG, says: "" }
+            Item { n: 224, title: "Beta updates switch in Settings", col: BACKLOG, says: "", rex: true }
+            Item { n: 201, title: "Add a Review column to boards", col: DONE, says: "Merged.", pull: .Some((161, 88, 12)), said: "Merged. Boards now have a Review column between In Progress and Done." }
+        ])
+        1 => ("REX", [
+            Item { n: 31, title: "Stream tool output to the card", col: WORKING, says: "Wiring the event bus.", rex: true, said: "Wiring the event bus." }
+            Item { n: 34, title: "Sandbox the shell tool", col: WORKING, says: "Running the escape tests.", rex: true, said: "Running the escape tests." }
+            Item { n: 29, title: "Retry failed tool calls", col: DONE, says: "Merged.", rex: true }
+        ])
+        2 => ("OPS", [Item { n: 77, title: "Rotate the staging credentials", col: NEEDS_YOU, says: "Rotate now, or after tonight's deploy window?", options: ["Rotate now", "After the deploy window"], said: "New credentials are staged. Rotating now would restart the staging API." }])
+        3 => ("STU", [Item { n: 12, title: "Nightly digest workflow", col: WORKING, says: "Drafting the digest template.", said: "Drafting the digest template." }])
+        _ => ("", [])
+    }
+}
+
+/// The boards by name, and the section of each.
+priv const BOARDS: [(str, u64); 6] = [("Clawban", 0), ("Rex Runtime", 0), ("Field Ops", 1), ("Studio Workflows", 1), ("Personal", 2), ("House Projects", 2)]
+priv const SECTIONS: [str; 3] = ["Pinned", "Work", "Personal"]
+
+priv struct Plan {
+    title: str, goal: str, board: u64 = 0, phase: data.Phase = .Build, cards: Vec<u64> = [], to_end: bool = false, status: str
+    /// What was decided, and whether the user did.
+    decided: Vec<(str, bool)> = [], asks: Option<data.Question> = .None
+    canvas: str = ""
+}
+
+priv fn plans() -> Vec<Plan> {
+    [
+        Plan { title: "Review before merge", goal: "Every PR gets a human review step before it can merge.", cards: [201, 212, 215, 221], decided: [("Review happens after checks pass, not before.", true), ("A review nobody picks up nags after 2 days.", false)], status: "Stage 2 of 4. The agent on CLW-212 needs one answer from you; CLW-215 is ready to review." }
+        Plan { title: "Beta update track", goal: "Beta testers get every build; everyone else only gets releases.", cards: [219, 224], to_end: true, decided: [("Beta is opt-in from Settings, off by default.", true)], status: "Stage 1 of 2. Writing the appcast generator; nothing needs you." }
+        Plan {
+            title: "Canvases on the phone", goal: "Read and share any board or mission canvas from the iPhone app.", phase: .Planning, canvas: "phone-canvases", status: "Planning. One decision from you, then I'll write the stages."
+            asks: .Some(data.Question { id: made(5, 0), question: "When you open a canvas on the phone, should it take the whole screen or open as a sheet you can swipe away?", options: ["Whole screen", "A sheet I can swipe away"] })
+        }
+        Plan { title: "Live tool output", goal: "Stream every tool call's output to its card as it happens.", board: 1, cards: [29, 31, 34], to_end: true, decided: [("Keep the last 500 lines per card.", false)], status: "Stage 2 of 3. Two agents working; nothing needs you." }
+    ]
+}
+
+priv fn said(by: data.Speaker, n: u64, text: str) -> data.ChatItem { data.ChatItem { by, id: "$n", text: text.clone() } }
+
+priv fn item_row(board: u64, prefix: str, i: u64, it: Item) -> data.CardRow {
+    let pulls: Vec<data.Pull> = if it.pull is .Some((number, added, removed)) {
+        [data.Pull { added: .Some(added), removed: .Some(removed), checks: .Passing, number, review: .None, state: if it.col == DONE { .Merged } else { .Open }, title: it.title.clone(), url: "https://example.com/clawban/pull/$number" }]
+    } else { [] }
+    let issue = "$prefix-${it.n}"
+    data.CardRow {
+        agent: if it.col == BACKLOG { .None } else { .Some(match it.col { NEEDS_YOU => .Waiting, WORKING => .Running, _ => .Completed }) }
+        board: board_id(board), can_chat: true, column: column_id(it.col), id: card_id(it.n), issue: .Some(issue.clone()), needs: needs_in(it.col)
+        order: json.Order { value: i.to_f64() }, priority: it.priority, pulls, runtime: .Some(if it.rex { .Rex } else { .T3 })
+        says: if it.says == "" { .None } else { .Some(it.says.clone()) }, thread: .Some(card_thread(issue)), title: it.title.clone()
+    }
+}
+
+/// What a card wants of the user in that column.
+priv fn needs_in(col: u64) -> Option<data.Needs> { match col { NEEDS_YOU => .Some(.Answer), REVIEW => .Some(.Review), _ => .None } }
+
+pub fn MadeUp.new() -> MadeUp {
+    let m = MadeUp {}
+    for b in 0..BOARDS.len() {
+        let (name, section) = BOARDS[b]
+        let columns: Vec<json.Kept<data.Column>> = [json.keep(data.Column { id: column_id(c), name: COLUMNS[c].0.clone(), color_hex: .Some(COLUMNS[c].1.clone()), role: COLUMNS[c].2 }) for c in 0..COLUMNS.len()]
+        let captain = data.Coordinator { started_at: NOON, thread_id: thread("captain-$b") }
+        let (prefix, all) = items(b)
+        m.talks.push(Talk { of: captain.thread_id.clone(), by: .Captain, items: if b == 0 { opening() } else { [] } })
+        for it in all {
+            let of = card_thread("$prefix-${it.n}")
+            let choices: Vec<data.InboxOption> = [data.InboxOption { label: o.clone() } for o in it.options]
+            let requests: Vec<data.Request> = if choices.is_empty() { [] } else { [data.Request { choices, id: "q-${it.n}", kind: .Question, text: it.says.clone() }] }
+            m.talks.push(Talk { of, by: .Agent, items: if it.said == "" { [] } else { [said(.Agent, 0, it.said)] }, requests })
+        }
+        m.boards.push(data.BoardPage {
+            board: data.Board { id: board_id(b), name: name.clone(), columns, captain: .Some(json.keep(captain)), created_at: NOON, sort_order: json.Order { value: b.to_f64() }, section_id: .Some(made(6, section)) }
+            cards: [item_row(b, prefix, i, all[i]) for i in 0..all.len()]
+        })
+    }
+    m.boards[0].main_canvas = .Some(canvas_id("shipping"))
+    m.canvases = [
+        data.CanvasPage { canvas: data.Canvas { id: canvas_id("shipping"), title: "How a card gets shipped", summary: .Some("Built by the captain · explains CLW-212"), updated_at: NOON }, html: CANVAS }
+        data.CanvasPage { canvas: data.Canvas { id: canvas_id("phone-canvases"), title: "Canvases on the phone", updated_at: NOON }, html: PLAN }
+    ]
+    let options: Vec<json.Kept<data.InboxOption>> = [json.keep(data.InboxOption { label: "Send it like this" }), json.keep(data.InboxOption { label: "Leave out the quiet ones" })]
+    m.items = [(board_id(3), data.InboxItem { created_at: NOON, detail: "The first one would go out tomorrow at nine.", html: .Some(DRAWN), id: base.TextId<base.of.InboxItem> { text: "digest" }, kind: .Decision, options, summary: "Is the digest right like this?" })]
+    m.post(board_id(0), "mission mate: Canvases on the phone", "board captain", .Some(mission_id(2)), "The plan is drafted. One question is with the user.")
+    m.post(board_id(0), "board captain", "mission mate: Canvases on the phone", .Some(mission_id(2)), "Good. Hold the stages until it is answered.")
+    let plans = plans()
+    for i in 0..plans.len() {
+        let p = plans[i].clone()
+        let mate = data.Coordinator { started_at: NOON, thread_id: thread("mate-$i") }
+        m.talks.push(Talk { of: mate.thread_id.clone(), by: .MissionMate, items: [said(.Agent, 0, p.status)] })
+        let decisions = [json.keep(data.Decision { number: d.to_u32() + 1, question: "", answer: p.decided[d].0.clone(), answered_by: if p.decided[d].1 { .Some(.User) } else { .None } }) for d in 0..p.decided.len()]
+        let stages = [data.StageRow { tag: "S${s + 1}", unblocked: true, wave: s.to_u32() + 1, stage: data.Stage { id: made(7, p.cards[s]), title: "", brief: "", card_id: .Some(card_id(p.cards[s])) } } for s in 0..p.cards.len()]
+        let questions: Vec<json.Kept<data.Question>> = if p.asks is .Some(q) { [json.keep(q.clone())] } else { [] }
+        let mission = data.Mission { id: mission_id(i), title: p.title.clone(), goal: p.goal.clone(), phase: p.phase, autonomy: if p.to_end { .RunToEnd } else { .PauseEachStage }, decisions, questions, mate: .Some(json.keep(mate)) }
+        let unstarted = [card_id(n) for n in p.cards if m.find(card_id(n)) is .Some((b, at)) && m.boards[b].cards[at].column == column_id(BACKLOG)]
+        m.missions.push((board_id(p.board), data.MissionRow { next: [.Cancel(data.CancelPreview { unstarted })], done: 0, cards: p.cards.len().to_u32(), mission, stages }))
+        if p.canvas != "" { m.missions[i].1.mission.canvas_id = .Some(canvas_id(p.canvas)) }
+        for c in p.cards { if m.find(card_id(c)) is .Some((b, at)) { m.boards[b].cards[at].mission = .Some(mission_id(i)) } }
+    }
+    m
+}
+
+/// A link to one of the made-up cards or missions. The chat shows it as it stands now.
+priv fn link(place: kit.text.Place, id: std.Uuid) -> str { "\n\n${kit.text.AppLink.new(place, base.Id<base.of.Card> { uuid: id }.text()).url()}" }
+
+/// The captain's chat on the first board.
+priv fn opening() -> Vec<data.ChatItem> {
+    [
+        said(.User, 0, "Where are we?")
+        said(.Agent, 1, "Three missions on this board. Beta update track is running on its own; the other two need you.${link(.Mission, mission_id(0).uuid)}${link(.Mission, mission_id(1).uuid)}${link(.Mission, mission_id(2).uuid)}")
+        said(.Agent, 2, "First, the agent on CLW-212 is stuck until you pick one:${link(.Card, card_id(212).uuid)}")
+        said(.Agent, 3, "And before I write the stages for Canvases on the phone, one decision:${link(.Mission, mission_id(2).uuid)}")
+        said(.Agent, 4, "Two PRs are ready for you. Both have green checks; say \"approve both\" and I'll merge them.${link(.Card, card_id(215).uuid)}${link(.Card, card_id(208).uuid)}")
+    ]
+}
+
+/// Which board a card is on, and where in it.
+fn MadeUp.find(m: MadeUp, card: base.Id<base.of.Card>) -> Option<(u64, u64)> {
+    for b in 0..m.boards.len() { for i in 0..m.boards[b].cards.len() { if m.boards[b].cards[i].id == card { return .Some((b, i)) } } }
+    .None
+}
+
+priv fn MadeUp.talk(m: MadeUp, of: base.TextId<base.of.Thread>) -> Option<u64> {
+    for i in 0..m.talks.len() { if m.talks[i].of == of { return .Some(i) } }
+    .None
+}
+
+fn MadeUp.changed(mut m: MadeUp, topic: data.Topic) { m.events.push(.Changed(topic.clone())) }
+
+priv fn MadeUp.say(mut m: MadeUp, at: u64, by: data.Speaker, text: str) {
+    let n = m.talks[at].items.len()
+    m.talks[at].items.push(said(by, n, text))
+    m.changed(.Chat(m.talks[at].of.clone()))
+}
+
+/// Says it for the user, and has the answer come a little later.
+priv fn MadeUp.send(mut m: MadeUp, to: base.TextId<base.of.Thread>, text: str) fails { data.Refused } {
+    let .Some(at) = m.talk(to) else { fail data.Refused { why: "That chat is gone." } }
+    if text.trim_view().is_empty() { fail data.Refused { why: "There is nothing to send." } }
+    m.say(at, .User, text.trim())
+    let reply = if m.talks[at].by == .Agent { CARD_REPLIES[m.replied % CARD_REPLIES.len()] } else { REPLIES[m.replied % REPLIES.len()] }
+    m.replies.push(Reply { at: m.now.plus(REPLY_AFTER), to: at, text: reply.clone() })
+    m.replied += 1
+}
+
+priv fn MadeUp.post(mut m: MadeUp, board: base.Id<base.of.Board>, from: str, to: str, mission_id: Option<base.Id<base.of.Mission>>, text: str) {
+    m.posts.push((board, data.CrewMessage { created_at: m.now, from: from.clone(), id: made(9, m.posts.len()), mission_id, text: text.clone(), to: .Some(to.clone()) }))
+}
+
+/// The app shows it as if the day began now.
+pub fn MadeUp.begin(mut m: MadeUp, now: base.Moment) {
+    m.since = .Some(base.Moment { ms: now.ms - WAITS })
+    for one in mut m.items { one.1.created_at = base.Moment { ms: now.ms - WAITS } }
+    for one in mut m.posts { one.1.created_at = base.Moment { ms: now.ms - WAITS } }
+}
+
+/// It is `to` now: replies that are due come in.
+pub fn MadeUp.pass(mut m: MadeUp, to: base.Moment) {
+    m.now = to
+    while m.replies.len() > 0 && m.replies[0].at.ms <= to.ms {
+        let r = m.replies[0].clone()
+        m.replies.retain({ other => other.at != r.at || other.to != r.to })
+        m.say(r.to, .Agent, r.text)
+    }
+}
+
+/// Which column that is; the first for one that nobody knows.
+fn place_of(column: base.Id<base.of.Column>) -> u64 {
+    for c in 0..COLUMNS.len() { if column_id(c) == column { return c } }
+    NEEDS_YOU
+}
+
+/// Puts a card into a column, before another or last.
+priv fn MadeUp.move_card(mut m: MadeUp, card: base.Id<base.of.Card>, to: base.Id<base.of.Column>, before: Option<base.Id<base.of.Card>>) fails { data.Refused } {
+    let .Some((b, from)) = m.find(card) else { fail data.Refused { why: "That card is gone." } }
+    let col = place_of(to)
+    let row = m.boards[b].cards[from].clone()
+    let reviewed = row.column == column_id(REVIEW) && col == DONE
+    row.column = to
+    // Only a question that is still open is asked, and only where cards need the user.
+    let of = m.talk(row.thread ?? thread(""))
+    let asks = of is .Some(t) && m.talks[t].requests.len() > 0
+    row.needs = if col == NEEDS_YOU && !asks { .Some(.Look) } else { needs_in(col) }
+    if reviewed { row.says = .Some("Merged.") }
+    let rest = [m.boards[b].cards[i].clone() for i in 0..m.boards[b].cards.len() if i != from]
+    let at = rest.len()
+    if before is .Some(next) { for i in 0..rest.len() { if rest[i].id == next { at = i } } }
+    m.boards[b].cards = [if i < at { rest[i].clone() } else if i == at { row.clone() } else { rest[i - 1].clone() } for i in 0..rest.len() + 1]
+    if reviewed && of is .Some(t) { m.say(t, .Agent, "Approved. Merging now.") }
+    m.touched(b, card)
+}
+
+fn MadeUp.touched(mut m: MadeUp, b: u64, card: base.Id<base.of.Card>) {
+    let board = board_id(b)
+    for topic in [data.Topic.Boards, .Board(board), .Card(card), .Missions(board)] { m.changed(topic) }
+}
+
+/// The user's answer to what an agent asked: it goes back to work.
+priv fn MadeUp.answer(mut m: MadeUp, to: base.TextId<base.of.Thread>, request: str, words: str) fails { data.Refused } {
+    let .Some(at) = m.talk(to) else { fail data.Refused { why: "That chat is gone." } }
+    let .Some(asked) = m.talks[at].requests.find({ r => r.id == request }) else { fail data.Refused { why: "That question has its answer." } }
+    // A secret goes to the agent and stands nowhere.
+    let said: str = if asked.kind is .Secret { "what you gave me" } else { words.clone() }
+    m.send(to, said)?
+    m.talks[at].requests = []
+    for b in 0..m.boards.len() {
+        for i in 0..m.boards[b].cards.len() {
+            if m.boards[b].cards[i].thread != .Some(to.clone()) { continue }
+            m.boards[b].cards[i].column = column_id(WORKING)
+            m.boards[b].cards[i].needs = .None
+            m.boards[b].cards[i].agent = .Some(.Running)
+            m.boards[b].cards[i].says = .Some("Working on: $said")
+            m.touched(b, m.boards[b].cards[i].id)
+        }
+    }
+}
+
+/// The user's answer to what a mission asked: it is the next of its decisions.
+priv fn MadeUp.decide(mut m: MadeUp, mission: base.Id<base.of.Mission>, question: base.Id<base.of.Question>, words: str) fails { data.Refused } {
+    let i = 0u64
+    while i < m.missions.len() && m.missions[i].1.mission.id != mission { i += 1 }
+    if i == m.missions.len() { fail data.Refused { why: "That mission is gone." } }
+    let (board, row) = m.missions[i].clone()
+    if !row.mission.questions.any({ q => q.value.id == question }) { fail data.Refused { why: "That question has its answer." } }
+    row.mission.decisions.push(json.keep(data.Decision { number: row.mission.next_decision_number(), question: "", answer: words.clone(), answered_at: m.now, answered_by: .Some(.User) }))
+    row.mission.questions.retain({ q => q.value.id != question })
+    m.missions[i] = (board, row)
+    if m.talk(thread("mate-$i")) is .Some(at) {
+        m.say(at, .User, words)
+        m.say(at, .Agent, "Got it. Writing the stages now; you'll approve the plan before anything is built.")
+    }
+    m.changed(.Missions(board))
+}
+
+/// The user's answer to an item of the Inbox, or none when it is only put away.
+priv fn MadeUp.resolve(mut m: MadeUp, item: base.TextId<base.of.InboxItem>, words: str) fails { data.Refused } {
+    let .Some(i) = m.items.view_of().find_index({ one => one.1.id == item && one.1.resolved_at is .None }) else { fail data.Refused { why: "That was answered already." } }
+    m.items[i].1.resolved_at = .Some(m.now)
+    m.items[i].1.resolved_by = .Some(.User)
+    if words != "" { m.items[i].1.resolution = .Some(words.clone()) }
+    let board = m.items[i].0
+    m.changed(.Inbox(board))
+}
+
+fn MadeUp.act(mut m: MadeUp, command: data.Command) fails { data.Refused } {
+    m.came += 1
+    match command {
+        .Card(.Move { card, column, before }) => m.move_card(card, column, before)?
+        .Card(.Edit { card, edits }) => if m.find(card) is .Some((b, i)) {
+            for edit in edits { if edit is .Title(title) { m.boards[b].cards[i].title = title.clone() } }
+            m.touched(b, card)
+        }
+        .Card(.MarkRead { card: .Some(card) }) => if m.find(card) is .Some((b, i)) && m.boards[b].cards[i].finished_at.is_some() {
+            m.boards[b].cards[i].finished_at = .None
+            m.touched(b, card)
+        }
+        .Agent(.Send { thread, text, .. }) => m.send(thread, text)?
+        .Agent(.Answer { thread, request, picked, text, each }) => m.answer(thread, request, if text is .Some(words) { words.clone() } else { std.text.join([std.text.join(part, ", ") for part in [picked.clone(), each.filter({ one => one != "" })] if !part.is_empty()], ", ") })?
+        .Crew(.Tell { board, seat, text, .. }) => {
+            m.send(m.seat_thread(board, seat), text)?
+            let (to, about): (str, Option<base.Id<base.of.Mission>>) = ("board captain", .None)
+            if seat is .MissionMate(id) { for row in m.missions { if row.1.mission.id == id { to = "mission mate: ${row.1.mission.title}"; about = .Some(id) } } }
+            m.post(board, "user", to, about, text)
+            m.changed(.Missions(board))
+        }
+        .Inbox(.Answer { item, answer, .. }) => m.resolve(item, answer)?
+        .Inbox(.Dismiss { item, .. }) => m.resolve(item, "")?
+        .Mission(.Answer { mission, question, answer }) => m.decide(mission, question, answer)?
+        .Mission(.ShowLive { board, mission }) => for b in 0..m.boards.len() {
+            if m.boards[b].board.id == board { m.boards[b].board.live_mission_id = mission; m.changed(.Board(board)) }
+        }
+        .Mission(.Cancel { mission, .. }) => for i in 0..m.missions.len() {
+            if m.missions[i].1.mission.id == mission { m.missions[i].1.mission.phase = .Cancelled; m.changed(.Missions(m.missions[i].0)) }
+        }
+        _ => fail data.Refused { why: "These boards are made up, so that can't be done here." }
+    }
+}
+
+priv fn MadeUp.seat_thread(m: MadeUp, board: base.Id<base.of.Board>, seat: data.Seat) -> base.TextId<base.of.Thread> {
+    match seat {
+        .MissionMate(mission) => for i in 0..m.missions.len() { if m.missions[i].1.mission.id == mission { return thread("mate-$i") } }
+        _ => for b in 0..m.boards.len() { if m.boards[b].board.id == board { return thread("captain-$b") } }
+    }
+    thread("")
+}
+
+/// What waits for the user: first what holds up a mission or an agent, then finished work.
+priv fn MadeUp.waits(m: MadeUp) -> Vec<data.BridgeRow> {
+    let out: Vec<data.BridgeRow> = []
+    for (board, row) in m.missions {
+        let open = row.mission.questions
+        if open.len() > 0 && row.mission.phase.is_open() { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: open[0].value.clone(), waiting: open.len().to_u32() } }) }
+    }
+    for want in [data.Needs.Answer, .Review] {
+        for p in m.boards {
+            for row in p.cards {
+                if row.needs != .Some(want) { continue }
+                let requests: Vec<data.Request> = if want is .Answer && m.talk(row.thread ?? thread("")) is .Some(at) { m.talks[at].requests.clone() } else { [] }
+                out.push(data.BridgeRow { blocking: want is .Answer, board: p.board.id, board_name: p.board.name.clone(), since: m.since, what: .Card { row: row.clone(), requests } })
+            }
+        }
+    }
+    for (board, item) in m.items { if item.resolved_at is .None { out.push(data.BridgeRow { blocking: false, board, board_name: m.name_of(board), since: m.since, what: .Inbox(item.clone()) }) } }
+    out
+}
+
+priv fn MadeUp.name_of(m: MadeUp, board: base.Id<base.of.Board>) -> str {
+    for p in m.boards { if p.board.id == board { return p.board.name.clone() } }
+    ""
+}
+
+fn MadeUp.read(m: MadeUp, what: data.Read) -> data.Page fails { data.Refused } {
+    match what {
+        .Boards => .Boards(data.BoardsPage {
+            boards: [data.BoardRow {
+                at_work: p.cards.count({ c => c.column == column_id(WORKING) }).to_u32(), needs_user: p.cards.count({ c => c.needs.is_some() }).to_u32(), open: p.cards.count({ c => c.column != column_id(DONE) }).to_u32()
+                id: p.board.id, name: p.board.name.clone(), section: p.board.section_id, symbol: p.board.symbol.clone()
+            } for p in m.boards]
+            sections: [data.Section { id: made(6, i), name: SECTIONS[i].clone(), sort_order: json.Order { value: i.to_f64() } } for i in 0..SECTIONS.len()]
+        })
+        .Board(id) => {
+            for p in m.boards { if p.board.id == id { return .Board(p.clone()) } }
+            fail data.Refused { why: "That board is gone." }
+        }
+        .Card(id) => {
+            let .Some((b, i)) = m.find(id) else { fail data.Refused { why: "That card is gone." } }
+            let row = m.boards[b].cards[i].clone()
+            let requests: Vec<data.Request> = if m.talk(row.thread ?? thread("")) is .Some(at) && row.needs == .Some(.Answer) { m.talks[at].requests.clone() } else { [] }
+            let card = data.Card { board_id: row.board, column_id: row.column, created_at: NOON, id, priority: row.priority, sort_order: row.order, title: row.title.clone(), updated_at: NOON }
+            .Card(data.CardPage { card, requests, row })
+        }
+        .Missions(board) => .Missions(data.MissionsPage { missions: [m.missions[i].1.clone() for i in 0..m.missions.len() if m.missions[i].0 == board], crew: [one.1.clone() for one in m.posts if one.0 == board] })
+        .Inbox(of) => .Inbox([data.InboxRow { board: one.0, item: one.1.clone(), needs_user: one.1.resolved_at.is_none() } for one in m.items if of is .None || of == .Some(one.0)])
+        .Bridge => .Bridge(m.waits())
+        .Chat { thread: of, most, before } => {
+            let .Some(at) = m.talk(of) else { fail data.Refused { why: "That chat is gone." } }
+            let t = m.talks[at].clone()
+            let end = if before is .Some(id) { t.items.view_of().find_index({ i => i.id == id }) ?? 0 } else { t.items.len() }
+            let from = end - std.num.min(end, most.to_u64())
+            .Chat(data.ChatPage { items: t.items.slice(from, end), more: from > 0, requests: t.requests, thread: data.Thread { id: of.clone(), runtime: .T3, status: .Idle, title: "" } })
+        }
+        .Canvas { canvas, .. } => {
+            for page in m.canvases { if page.canvas.id == canvas { return .Canvas(page.clone()) } }
+            fail data.Refused { why: "That canvas is gone." }
+        }
+        _ => fail data.Refused { why: "These boards are made up and have no such page." }
+    }
+}
+
+/// Does what the user asked for on the made-up boards. True when something on screen changed.
+pub fn MadeUp.turn(mut m: MadeUp, mut p: ios.Phone) -> bool {
+    // Not a `Shared`: its lock brings Blood's threads along, which look Apple's unpublished waits up by name.
+    let now = m.now
+    let at = std.hot.box_new<MadeUp>(std.mem.replace(mut m, MadeUp {}))
+    let changed = provide { Here(at) } { p.turn(now) }
+    if std.hot.try_box_take<MadeUp>(at) is .Some(now) {
+        m = move now
+        std.hot.box_put<MadeUp>(at, MadeUp {})
+    }
+    let _ = std.hot.try_box_drop<MadeUp>(at)
+    changed
+}
+
+fn borrowed(at: u64) -> MadeUp fails { data.Gone } { std.hot.try_box_take<MadeUp>(at).ok_or(data.Gone { may_have_acted: false })? }
+
+/// The engine of a phone without a Mac.
+layer Here(at: u64): data.Engine {
+    fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
+        let m = borrowed(at)?
+        defer { std.hot.box_put<MadeUp>(at, move m) }
+        m.act(ask.command)?
+        data.Answer { made: [], notes: [] }
+    }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        let m = borrowed(at)?
+        defer { std.hot.box_put<MadeUp>(at, move m) }
+        m.read(what)?
+    }
+    fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        let _ = wait_ms
+        let m = borrowed(at)?
+        defer { std.hot.box_put<MadeUp>(at, move m) }
+        let last = m.events.len()
+        data.News { engine: "phone", last, missed: engine != "phone", events: m.events.slice(std.num.min(after, last), last) }
+    }
+}

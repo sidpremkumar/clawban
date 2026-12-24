@@ -1,0 +1,38 @@
+/// The themes on offer, in the menu bar and in Settings, and what is said about the one that is followed.
+namespace screens.theme
+
+/// Whose theme it is. The menu bar has a line after `Followed`, and leaves out `Made`.
+@derive(Copy, Eq, Show)
+pub enum Group { Followed, Clawban, T3, Made }
+
+@derive(Eq, Show)
+pub struct Offer {
+    /// What the settings hold when it is picked.
+    pub id: str
+    pub name: str
+    /// Under its tile in Settings, where there is less room.
+    pub short: str
+    pub group: Group
+    pub is_on: bool
+}
+
+/// Every theme, in the order it is shown. `picked` is `appearance.theme` in the settings; one that is gone has no tick.
+pub fn offers(picked: str, known: data.ThemePage) -> Vec<Offer> {
+    let out: Vec<Offer> = [offer(SYNC, "Sync with T3 Code", "Sync with T3", .Followed, picked), offer(CLASSIC, "Clawban Classic", "Classic", .Clawban, picked)]
+    for theme in kit.built_in_themes() { out.push(offer(theme.id, theme.name, theme.name, .T3, picked)) }
+    if known.t3 is .Some(t3) { for made in t3.made { out.push(offer(made.id, made.name, made.name, .Made, picked)) } }
+    out
+}
+
+priv fn offer(id: str, name: str, short: str, group: Group, picked: str) -> Offer {
+    Offer { id: id.clone(), name: name.clone(), short: short.clone(), group, is_on: id == picked }
+}
+
+/// What Settings says while T3 Code is followed. Nothing when it isn't.
+pub fn following(picked: str, known: data.ThemePage, system_dark: bool) -> Option<str> {
+    if picked != SYNC { return .None }
+    if known.is_missing { return .Some("T3 Code theme not detected — using Clawban Classic") }
+    let .Some(t3) = known.t3 else { return .Some("T3 Code theme not detected — using T3 Code's default theme") }
+    let (theme, look) = followed(t3, known, system_dark)
+    .Some("Following T3 Code: ${theme.name} (${if look is .Dark { "Dark" } else { "Light" }})")
+}

@@ -1,0 +1,209 @@
+/// Short messages at the top right of the window that leave by themselves. `Toasts` is the state; `toasts` draws it.
+namespace kit
+
+pub const TOASTS_MOST: u64 = 3
+/// How long a toast stays.
+pub const TOAST_MS: i64 = 5000
+
+@derive(Copy, Eq, Show)
+pub enum Mood { Info, Success, Warning, Error }
+
+@derive(Eq, Show)
+pub struct ToastAction { name: str, label: str, kind: Kind = .Plain, icon: str = "" }
+
+@derive(Eq, Show)
+pub struct Toast {
+    pub mood: Mood
+    pub title: str
+    pub detail: str = ""
+    /// The whole error, for the tooltip and the copy button, where `detail` shortens it.
+    pub raw: str = ""
+    /// In place of the mood's own.
+    pub icon: str = ""
+    pub actions: Vec<ToastAction> = []
+    /// A toast with the same key takes the place of the one on screen.
+    pub key: str = ""
+    /// Until someone dismisses it.
+    pub stays: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum ToastIn {
+    Dismiss { id: u64 }
+    Over { id: u64, on: bool }
+    Act { id: u64, ix: u64 }
+    Copy { id: u64 }
+    /// Timers, each with what `turn` was when it was set: a later turn makes it stale.
+    Due { id: u64, turn: u64 }
+    Copied { id: u64, turn: u64 }
+}
+
+/// What the app has to do for a toast.
+@derive(Eq, Show)
+pub enum ToastDo {
+    /// The toast is gone by then, so an action runs once.
+    Act { name: str }
+    Copy { text: str }
+}
+
+/// Something a screen reader has to say. What is urgent interrupts it.
+@derive(Eq, Show)
+pub struct Spoken { text: str, urgent: bool }
+
+priv struct Shown {
+    id: u64
+    toast: Toast
+    turn: u64 = 0
+    over: bool = false
+}
+
+/// The toasts on screen, oldest first.
+pub struct Toasts {
+    priv shown: Vec<Shown> = []
+    priv last: u64 = 0
+    priv copied: Copied<u64> = Copied.new<u64>()
+    priv spoken: Vec<Spoken> = []
+}
+
+pub fn Toasts.new() -> Toasts { Toasts {} }
+
+/// A toast as a screen reader says it.
+priv fn Toast.words(t: Toast) -> str { if t.detail == "" { t.title.clone() } else { "${t.title}. ${t.detail}" } }
+
+/// The error the copy button copies: a warning or an error that has one.
+pub fn Toast.to_copy(t: Toast) -> str {
+    if t.mood is .Info | .Success { return "" }
+    (if t.raw != "" { t.raw } else { t.detail }).trim().clone()
+}
+
+/// Gives a toast its whole time again, or none while it is held.
+priv fn Toasts.restart<Msg>(mut ts: Toasts, i: u64, mut cmds: ui.Cmds<Msg>, wrap: |ToastIn| -> Msg from {}) {
+    ts.shown[i].turn += 1
+    let s = ts.shown[i]
+    if s.toast.stays || s.over { return }
+    cmds.after(std.time.millis(TOAST_MS), wrap(.Due { id: s.id, turn: s.turn }))
+}
+
+priv fn Toasts.find(ts: Toasts, id: u64) -> Option<u64> { ts.shown.find_index({ s => s.id == id }) }
+
+/// Shows a toast. One with the same key is replaced where it stands and keeps its id. When there are too many, the oldest
+/// goes.
+pub fn Toasts.show<Msg>(mut ts: Toasts, move toast: Toast, mut cmds: ui.Cmds<Msg>, wrap: |ToastIn| -> Msg from {}) -> u64 {
+    let same: Option<u64> = if toast.key == "" { .None } else { ts.shown.find_index({ s => s.toast.key == toast.key }) }
+    ts.spoken.push(Spoken { text: toast.words(), urgent: toast.mood is .Error })
+    if same is .Some(i) {
+        // What was copied belongs to the message before.
+        ts.shown[i].toast = move toast
+        if ts.copied.is_on(ts.shown[i].id) { ts.copied = Copied.new<u64>() }
+        ts.restart(i, mut cmds, wrap)
+        return ts.shown[i].id
+    }
+    ts.last += 1
+    let id = ts.last
+    ts.shown.push(Shown { id, toast: move toast })
+    ts.restart(ts.shown.len() - 1, mut cmds, wrap)
+    if ts.shown.len() > TOASTS_MOST { let _ = ts.shown.try_remove(0) }
+    id
+}
+
+pub fn Toasts.dismiss(mut ts: Toasts, id: u64) { ts.shown.retain({ s => s.id != id }) }
+pub fn Toasts.is_empty(ts: Toasts) -> bool { ts.shown.len() == 0 }
+
+/// What to have a screen reader say since the last call. An app with toasts hands it on in its `shell.App.asks`, once for
+/// all its screens.
+pub fn Toasts.to_say(mut ts: Toasts) -> Vec<Spoken> { std.mem.replace(mut ts.spoken, []) }
+
+pub fn Toasts.on<Msg>(mut ts: Toasts, what: ToastIn, mut cmds: ui.Cmds<Msg>, wrap: |ToastIn| -> Msg from {}) -> Option<ToastDo> {
+    let id = match what { .Dismiss { id } | .Over { id, .. } | .Act { id, .. } | .Copy { id } | .Due { id, .. } | .Copied { id, .. } => id }
+    let .Some(i) = ts.find(id) else { return .None }
+    match what {
+        .Dismiss { .. } => ts.dismiss(id)
+        .Over { on, .. } => {
+            ts.shown[i].over = on
+            ts.restart(i, mut cmds, wrap)
+        }
+        .Act { ix, .. } => {
+            let name = ts.shown[i].toast.actions.get_cloned(ix)?.name
+            ts.dismiss(id)
+            return .Some(.Act { name })
+        }
+        .Copy { .. } => {
+            ts.copied.shows(id, mut cmds, { turn => wrap(.Copied { id, turn }) })
+            return .Some(.Copy { text: ts.shown[i].toast.to_copy() })
+        }
+        .Due { turn, .. } => if turn == ts.shown[i].turn { ts.dismiss(id) }
+        .Copied { turn, .. } => ts.copied.ends(turn)
+    }
+    .None
+}
+
+/// The stack of toasts. The screen draws it last, over everything but its own layers.
+pub fn toasts<Msg>(mut v: ui.View<Msg>, ts: Toasts, t: Theme, send: |ToastIn| -> Msg from {}) {
+    if ts.is_empty() { return }
+    let wide = std.num.min(std.num.max(t.scaled(340.0), 300.0), 460.0)
+    v.row("toasts", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(SPACE_LG), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("stack", ui.Box { w: pt(wide), gap: SPACE_MD }) { mut v =>
+            // What hears the pointer and Escape has to be the overlay: Blood gives neither to a box that one covers.
+            let own = v.style(ui.Style { overlay: true })
+            for s in ts.shown {
+                v.stack_ix(s.id, ui.Box { style: own }) { mut v =>
+                    // Holding it under the pointer makes a toast a stop for Tab, so there Escape dismisses it.
+                    v.on_key(.Escape, ui.Mods {}, send(.Dismiss { id: s.id }))
+                    raised(mut v, .Fill, RADIUS_LG, t) { mut v => card(mut v, s, ts.copied.is_on(s.id), t, send) }
+                }
+                v.on_input { move e => match e.kind {
+                    .Move => if s.over { .Pass } else { .Send(send(.Over { id: s.id, on: true })) }
+                    .Leave => .Send(send(.Over { id: s.id, on: false }))
+                    _ => .Pass
+                } }
+            }
+        }
+    }
+}
+
+priv fn card<Msg>(mut v: ui.View<Msg>, s: Shown, is_copied: bool, t: Theme, send: |ToastIn| -> Msg from {}) {
+    let toast = s.toast
+    let (icon, ink, edge) = match toast.mood {
+        .Info => ("info.circle.fill", t.color(.Blue), t.color(.HairlineStrong))
+        .Success => ("checkmark.circle.fill", t.color(.Green), t.color(.HairlineStrong))
+        .Warning => ("exclamationmark.triangle.fill", t.color(.AmberText), t.laid(t.shade(.Amber), 0.35))
+        .Error => ("xmark.octagon.fill", t.color(.RedText), t.laid(t.shade(.Red), 0.35))
+    }
+    let look = ui.Style { overlay: false, border: .Some(edge), ..floating(t, .Card, RADIUS_LG, ui.Insets.xy(SPACE_LG, 10.0)) }
+    v.col("card", ui.Box { gap: SPACE_MD, style: v.style(look) }) { mut v =>
+        v.describe(0, toast.words())
+        v.row("head", ui.Box { gap: SPACE_MD }) { mut v =>
+            symbol(mut v, "icon", if toast.icon != "" { toast.icon } else { icon }, t.icon(.Body), ink)
+            v.col("words", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.text("title", toast.title, t.strong(mut v, .Body, .Text))
+                if toast.detail != "" { v.text("detail", toast.detail, t.words(mut v, .Meta, .TextDim)) }
+            }
+            icon_button(mut v, "dismiss", "Dismiss notification", "xmark", ButtonLook { tip: "Dismiss" }, t, send(.Dismiss { id: s.id }))
+        }
+        let copy = toast.to_copy() != ""
+        if toast.actions.len() > 0 || copy {
+            v.row("foot", ui.Box { gap: SPACE_SM, align: .Center }) { mut v =>
+                for i in 0..toast.actions.len() { if !(toast.actions[i].kind is .Bare) { act(mut v, s, i, t, send(.Act { id: s.id, ix: i })) } }
+                v.space()
+                for i in 0..toast.actions.len() { if toast.actions[i].kind is .Bare { act(mut v, s, i, t, send(.Act { id: s.id, ix: i })) } }
+                if copy { copy_button(mut v, "Copy full error", is_copied, t, send(.Copy { id: s.id }), "doc.on.doc", "Copy full error", "Copied error details") }
+            }
+        }
+    }
+    tip(mut v, if toast.raw != "" { toast.raw } else { "" })
+}
+
+priv fn act<Msg>(mut v: ui.View<Msg>, s: Shown, i: u64, t: Theme, move msg: Msg) {
+    let a = s.toast.actions[i]
+    let look = ButtonLook { kind: a.kind, icon: a.icon.clone() }
+    if a.kind is .Bare { icon_button(mut v, a.name, a.label, a.icon, look, t, move msg) } else { button(mut v, a.name, a.label, look, t, move msg) }
+}
+
+/// What a development build says in place of doing something that can't be undone: what it would have done.
+pub fn dry_run(would_have: str) -> Toast {
+    let what = if would_have.ends_with(".") { would_have[0..would_have.len() - 1].clone() } else { would_have.clone() }
+    Toast {
+        mood: .Warning, title: "Dry run: nothing was sent", icon: "flask", key: "dry-run"
+        detail: "Would have: $what. This is a development build; run it with --live to act for real."
+    }
+}

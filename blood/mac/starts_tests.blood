@@ -1,0 +1,85 @@
+namespace mac
+
+test "an engine that dies at once is started five times in ten minutes, later each time, and then not until the user asks" {
+    let s = Starts {}
+    let waits: Vec<i64> = []
+    let now: i64 = 1_000
+    while s.next(now) is .Some(wait) {
+        waits.push(wait)
+        now += wait + 100
+    }
+    assert waits == [0, 250, 1_000, 3_000, 8_000] && s.next(now + WITHIN_MS / 2).is_none()
+    // One start ten minutes later is nothing out of the ordinary.
+    assert s.next(now + WITHIN_MS) == .Some(0)
+}
+
+test "after the third death in a row engines are quiet until the user ends that, whatever the app and the engine do meanwhile" {
+    provide { files.Fake, files.NoNotes } {
+        let folder = files.Folder.open("/data")?
+        let s = Starts.open(folder)
+        assert s.count == Count {} && s.why_quiet(.None) == ""
+        for n in 1..3u32 {
+            s.is_up(0)
+            s.died(1_000)
+            s.save(folder)
+            // The app may quit between two of them.
+            s = Starts.open(folder)
+            assert s.count == Count { deaths: n }
+        }
+        // Ten healthy minutes, and not a moment less.
+        s.is_up(0)
+        assert !s.heals(WELL_MS - 1) && s.count.deaths == 2 && s.heals(WELL_MS) && s.count.deaths == 0
+        for _ in 0..3 {
+            s.is_up(0)
+            // Of one that was well for long the deaths before it don't count.
+            s.died(WELL_MS)
+        }
+        assert s.count == Count { deaths: 1 }
+        for _ in 0..2 { s.died(0) }
+        assert s.count == Count { deaths: 3, calm: .Some(.Died) } && s.why_quiet(.None).contains("three times in a row")
+        s.save(folder)
+        s = Starts.open(folder)
+        s.is_up(0)
+        assert s.heals(WELL_MS) && s.count == Count { deaths: 0, calm: .Some(.Died) }
+        // The engine that is there knows best what it is.
+        assert s.why_quiet(.Some(true)) == s.why_quiet(.None) && s.why_quiet(.Some(false)) == ""
+        s.leaves_quiet(folder)
+        assert s.why_quiet(.None) == "" && s.why_quiet(.Some(true)).starts_with("Something was wrong")
+        assert s.count == Count {} && Starts.open(folder).count == Count {}
+    }
+}
+
+test "a count that can't be read or written makes the start quiet, and what the user reads of it names no folder" {
+    provide { files.Fake, files.NoNotes } {
+        for broken in ["", "{", "[]", r#"{"deaths":-1}"#, "x".repeat(2_000)] {
+            let folder = files.Folder.open("/data")?
+            folder.save(COUNT, broken)?
+            let s = Starts.open(folder)
+            assert s.count.calm == .Some(.Unread) && !s.why_quiet(.None).contains("/")
+            // Writing it anew doesn't end that.
+            s.save(folder)
+            assert Starts.open(folder).count.calm == .Some(.Unread)
+        }
+        let folder = files.Folder.open("/data")?
+        folder.save(COUNT, std.json.encode<Count>(Count { deaths: 1 }))?
+        // One that only iCloud has isn't waited for.
+        let is_away = Shared.new_mutex<bool>(true)
+        defer Shared.release_mutex<bool>(move is_away)
+        provide { files.InCloud(COUNT, is_away) } {
+            let s = Starts.open(folder)
+            assert s.count.calm == .Some(.Unread)
+            s.save(folder)
+            // Nor is it written over, until the user wants an ordinary start.
+            assert std.sys.Fs.read_text("/data/$COUNT")? == std.json.encode<Count>(Count { deaths: 1 })
+            s.leaves_quiet(folder)
+            assert s.count == Count {} && std.sys.Fs.read_text("/data/$COUNT")? == std.json.encode<Count>(Count {})
+        }
+        let s = Starts.open(folder)
+        std.sys.Fs.remove_tree("/data")?
+        s.save(folder)
+        assert s.count.calm == .Some(.Unsaved) && s.why_quiet(.None).contains("can't write") && !s.why_quiet(.None).contains("/")
+        // Nor does the button, as long as that can't be written either.
+        s.leaves_quiet(folder)
+        assert s.count.calm == .Some(.Unsaved)
+    }
+}

@@ -1,0 +1,239 @@
+/// A board that isn't there yet: what kind it is, what that asks for, and the one command that makes it.
+namespace screens.board_settings
+
+@derive(std.Json, Copy, Eq) pub enum Kind { Chores, Linear, Day }
+
+/// What is typed and picked in the form for a new board, for the app to keep through a fault. Where its agents work isn't in it.
+@derive(std.Json, Eq) pub struct Unsent {
+    kind: Kind, name: str, named: str, icon: IconKind, symbol: str, emoji: str, address: str, file: str
+    team: Option<data.Named> = .None
+    project: Option<data.Named> = .None
+    /// The suggested project it was opened for. A form that was only filled in for one is kept, too.
+    wanted: Option<data.Named> = .None
+    wanted_team: str = ""
+    /// Empty is today, whenever that is.
+    day: str
+    overdue: bool, is_review: bool, columns: Vec<data.ColumnDraft>, instructions: str
+    /// It was on its way to the engine, and nobody heard how that ended.
+    is_sent: bool = false
+}
+
+/// What a new board has beside a [[Draft]]. What Linear hasn't said yet is none.
+struct Fresh {
+    kind: Kind = .Chores
+    is_connected: bool = false
+    teams: Option<Vec<data.Named>> = .None
+    projects: Option<Vec<data.Named>> = .None
+    /// The columns of the chosen team.
+    states: Option<Vec<data.Named>> = .None
+    team: Option<data.Named> = .None
+    /// None is all of the team's issues.
+    project: Option<data.Named> = .None
+    /// What was asked of the engine and has no answer yet, and what got none, with why. That waits for the user to try again.
+    asked: Vec<data.Source> = []
+    failed: Vec<(data.Source, str)> = []
+    day: ui.TextField = ui.TextField {}
+    overdue: bool = false
+    /// The name that was filled in here. It follows the team or the day until the user writes another.
+    named: str = ""
+    /// How the form came, and whether a board was sent from it before a fault.
+    first: Option<Unsent> = .None
+    was_sent: bool = false
+    /// The project it was opened for, and its team. Chosen as soon as Linear has said its teams, and again whenever that team is.
+    wanted: Option<data.Named> = .None
+    wanted_team: str = ""
+}
+
+/// With the columns a board starts with.
+fn Draft.fresh() -> Draft {
+    let nowhere = base.Id<base.of.Board> { uuid: std.Uuid { hi: 0, lo: 0 } }
+    let d = Draft.of(data.Board { created_at: base.Moment { ms: 0 }, id: nowhere, name: "", symbol: SYMBOL, sort_order: json.Order { value: 0.0 } })
+    for (name, role) in data.FIRST_COLUMNS {
+        d.add(.None)
+        d.columns[d.columns.len() - 1].name.set(name)
+        d.columns[d.columns.len() - 1].role = role
+    }
+    d
+}
+
+fn Fresh.typed(f: Fresh, d: Draft, instructions: str) -> Unsent {
+    Unsent {
+        kind: f.kind, name: d.name.value.clone(), named: f.named.clone(), icon: d.icon, symbol: d.symbol.clone(), emoji: d.emoji.value.clone()
+        address: d.address.value.clone(), file: d.file.clone(), team: f.team.clone(), project: f.project.clone(), wanted: f.wanted.clone(), wanted_team: f.wanted_team.clone(), day: f.day.value.clone()
+        overdue: f.overdue, is_review: d.is_review, instructions: instructions.clone()
+        columns: [data.ColumnDraft { id: .None, name: c.name.value.clone(), role: c.role, color: c.colour.clone(), hidden: .Some(c.hidden) } for c in d.columns]
+    }
+}
+
+/// What to keep of the form for a new board, or `.None` while it is as it came.
+pub fn Screen.unsent(s: Screen) -> Option<Unsent> {
+    let f = s.fresh.clone()?
+    let first = f.first.clone()?
+    let now = f.typed(s.draft, s.text.text)
+    if now == first { return .None }
+    if now.day == first.day { now.day = "" }
+    now.is_sent = s.saving || f.was_sent
+    .Some(now)
+}
+
+/// The same after a fault. A new board has no id before it is made, so the user has to look whether it is there.
+pub fn Screen.bring_back(mut s: Screen, was: Unsent) {
+    let (.Some(f), d) = (s.fresh.clone(), s.draft.clone()) else { return }
+    f.kind = was.kind
+    f.named = was.named.clone()
+    f.team = was.team.clone()
+    f.project = was.project.clone()
+    f.wanted = was.wanted.clone()
+    f.wanted_team = was.wanted_team.clone()
+    f.overdue = was.overdue
+    f.was_sent = was.is_sent
+    if was.day != "" { f.day.set(was.day) }
+    d.name.set(was.name)
+    d.icon = was.icon
+    d.was.symbol = f.kind.symbol()
+    d.symbol = was.symbol.clone()
+    d.emoji.set(was.emoji)
+    d.address.set(was.address)
+    d.file = was.file.clone()
+    d.is_review = was.is_review
+    d.columns = []
+    for c in was.columns { d.add(.Some(data.Column { id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 0, lo: 0 } }, name: c.name.clone(), role: c.role, custom_color_hex: c.color.clone(), hidden: c.hidden ?? false })) }
+    for c in mut d.columns { c.was = .None }
+    f.suggest(mut d)
+    s.draft = move d
+    s.fresh = .Some(f)
+    s.text.set(was.instructions)
+    if was.is_sent { s.refused = MAYBE_THERE.clone() }
+    s.lay()
+    s.ask()
+    s.order()
+}
+
+/// Fills in the name that goes with the kind, unless the user wrote one. Another kind also has another symbol and icon to
+/// start with, unless the user picked one.
+fn Fresh.suggest(mut f: Fresh, mut d: Draft) {
+    let is_own = d.name.value.trim() != "" && d.name.value != f.named
+    let usual = f.kind.symbol()
+    if usual != d.was.symbol {
+        let is_picked = d.symbol != d.was.symbol
+        if f.kind is .Day && d.icon is .Symbol && !is_picked { d.icon = .Emoji; d.emoji.set(data.DAY_ICON) }
+        if !(f.kind is .Day) && d.icon is .Emoji && d.emoji.value == data.DAY_ICON { d.icon = .Symbol }
+        if !is_picked { d.symbol = usual.clone() }
+        d.was.symbol = usual.clone()
+    }
+    if is_own { return }
+    let name = match f.kind {
+        .Chores => ""
+        .Linear => if f.team is .Some(team) { team.name.clone() } else { "" }
+        .Day => if base.Moment.of_day(f.day.value.trim()) is .Some(day) { data.day_name(day) } else { f.named.clone() }
+    }
+    f.named = name.clone()
+    d.name.set(name)
+}
+
+const NOT_CONNECTED: str = "Connect Linear in Settings first."
+const NO_DAY: str = "Write the day as year-month-day, like 2026-12-31."
+const MAYBE_THERE: str = "Clawban stopped while it made this board. Look first whether it is there already."
+priv const SYMBOL: str = "checklist"
+priv fn Kind.symbol(k: Kind) -> str { if k is .Day { data.DAY_SYMBOL } else { SYMBOL } }
+
+/// Another team, whose projects and states aren't known yet.
+fn Fresh.pick_team(mut f: Fresh, mut d: Draft, team: data.Named) {
+    f.team = .Some(team.clone())
+    f.project = if team.id == f.wanted_team { f.wanted.clone() } else { .None }
+    f.projects = .None
+    f.states = .None
+    f.failed = []
+    f.suggest(mut d)
+}
+
+/// Why something of Linear's isn't there, or nothing.
+fn Fresh.trouble(f: Fresh) -> str { if f.failed.is_empty() { "" } else { f.failed[0].1.clone() } }
+
+/// An answer. One for a team that isn't the chosen one any more says nothing.
+fn Fresh.hear(mut f: Fresh, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    f.asked.retain({ one => one != what })
+    let team = if f.team is .Some(chosen) { chosen.id.clone() } else { "" }
+    if what is .LinearProjects { team: of } && of != .Some(team.clone()) || what is .LinearStates { team: of } && of != team { return }
+    f.failed.retain({ one => one.0 != what })
+    let .Ok(all) = came else {
+        if came is .Err(why) { f.failed.push((what.clone(), why.clone())) }
+        return
+    }
+    match what { .LinearTeams => f.teams = .Some(all.clone()), .LinearProjects { .. } => f.projects = .Some(f.with_wanted(all)), .LinearStates { .. } => f.states = .Some(all.clone()), _ => () }
+}
+
+/// The team it was opened for, once that is among the teams. Whether it was chosen now.
+fn Fresh.pick_wanted(mut f: Fresh, mut d: Draft) -> bool {
+    if f.team is .Some(_) || f.wanted is .None { return false }
+    let .Some(team) = (f.teams ?? []).find({ one => one.id == f.wanted_team }) else { return false }
+    f.pick_team(mut d, team.clone())
+    true
+}
+
+/// Linear lists only so many projects. The one it was opened for stays, also when it is past those.
+priv fn Fresh.with_wanted(f: Fresh, all: Vec<data.Named>) -> Vec<data.Named> {
+    let .Some(own) = f.wanted else { return all.clone() }
+    let is_there: bool = if f.team is .Some(team) { team.id != f.wanted_team || all.any({ one => one.id == own.id }) } else { true }
+    if is_there { return all.clone() }
+    let more: Vec<data.Named> = [own.clone()]
+    for one in all { more.push(one.clone()) }
+    more
+}
+
+/// What it still has to know of Linear, and nobody was asked for.
+fn Fresh.wants(f: Fresh) -> Vec<data.Source> {
+    if !(f.kind is .Linear) || !f.is_connected { return [] }
+    let all: Vec<data.Source> = []
+    if f.teams is .None { all.push(.LinearTeams) }
+    if f.team is .Some(team) {
+        if f.projects is .None { all.push(.LinearProjects { team: .Some(team.id.clone()) }) }
+        if f.states is .None { all.push(.LinearStates { team: team.id.clone() }) }
+    }
+    [one.clone() for one in all if !f.asked.contains(one) && !f.failed.any({ bad => bad.0 == one })]
+}
+
+/// Why it can't be made as it is, or nothing.
+fn Fresh.wrong(f: Fresh, d: Draft) -> str {
+    if !(f.kind is .Chores) && !f.is_connected { return NOT_CONNECTED }
+    if f.kind is .Linear && f.team is .None { return "Choose a team." }
+    if f.kind is .Linear && (f.states ?? []).is_empty() { return if f.trouble() == "" { "Asking Linear for the team's columns…" } else { f.trouble() } }
+    if f.kind is .Day && base.Moment.of_day(f.day.value.trim()) is .None { return NO_DAY }
+    // Such a board is made at once with its tickets, and a picture from the web would come too late.
+    if f.kind is .Day && d.icon is .Image && d.file == "" && d.address.value.trim() != "" { return "Press Show Picture first, or choose a file." }
+    d.wrong(!(f.kind is .Chores))
+}
+
+/// The one command that makes it. `instructions` are its captain's. For a day without any, those of the settings hold.
+fn Fresh.command(f: Fresh, d: Draft, instructions: str, settings: data.Settings) -> data.Command {
+    let name = d.name.value.trim().clone()
+    let edits: Vec<data.BoardEdit> = []
+    // A day's board has a symbol and an icon by itself, so only what the user has otherwise is said.
+    if !(f.kind is .Day) || d.symbol != d.was.symbol { edits.push(.Symbol(d.symbol.clone())) }
+    if d.icon_edit() is .Some(edit) { edits.push(edit) } else if f.kind is .Day { edits.push(.Icon(.None)) }
+    if d.is_review { edits.push(.Review(true)) }
+    for edit in d.agents.edits(d.was, settings) { edits.push(edit.clone()) }
+    if d.agents.on && !d.labels.is_empty() { edits.push(.PrLabels(d.labels.clone())) }
+    if instructions.trim() != "" { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
+    match f.kind {
+        .Chores => {
+            let columns = [data.ColumnDraft { id: .None, name: c.name.value.trim().clone(), role: c.role, color: c.colour.clone(), hidden: if c.hidden { .Some(true) } else { .None } } for c in d.columns]
+            .Board(.Create { name, columns, edits })
+        }
+        .Linear => {
+            if f.team is .Some(team) {
+                let link = data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: team.id.clone() }, team_key: team.more.clone(), team_name: team.name.clone() }
+                if f.project is .Some(project) {
+                    link.project_id = .Some(base.TextId<base.of.LinearProject> { text: project.id.clone() })
+                    link.project_name = .Some(project.name.clone())
+                }
+                edits.push(.Linear(.Some(link)))
+            }
+            .Board(.Create { name, columns: [data.ColumnDraft { id: .None, name: state.name.clone(), role: state.column_role() } for state in f.states ?? []], edits })
+        }
+        .Day => {
+            edits.push(.Name(name))
+            .Board(.DueToday { day: .Some(f.day.value.trim().clone()), include_overdue: .Some(f.overdue), issues: [], start_captain: true, edits })
+        }
+    }
+}

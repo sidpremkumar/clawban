@@ -1,0 +1,76 @@
+namespace https.http1
+
+/// What a parser with a limit of 20 bytes makes of `answer`, fed `step` bytes at a time.
+priv fn parsed(answer: str, step: u64, hangs_up: bool) -> str {
+    let parser = Parser.new(20)
+    let bytes: Vec<u8> = std.bytes.of_str(answer)
+    try {
+        let i: u64 = 0
+        while i < bytes.len() {
+            let end = std.num.min(i + step, bytes.len())
+            parser.feed(bytes[i..end])?
+            i = end
+        }
+        if hangs_up { parser.end()? }
+        if !parser.is_done() { return "waiting" }
+        let response = Parser.finish(move parser)
+        "${response.status} ${std.text.from_utf8_lossy(response.body)}"
+    } catch { e => "$e" }
+}
+
+test "answers with a length, in chunks and until the end, in any pieces" {
+    for step in [1u64, 2, 7, 1000] {
+        assert parsed("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", step, false) == "200 hello"
+        assert parsed("HTTP/1.1 200\r\nContent-Length: 0\r\n\r\n", step, false) == "200 "
+        assert parsed("HTTP/1.1 204 No\r\n\r\n", step, false) == "204 "
+        assert parsed("HTTP/1.1 100 Go\r\n\r\nHTTP/1.1 200 OK\r\ncontent-length:2\r\n\r\nhi", step, false) == "200 hi"
+        assert parsed("HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n3\r\nabc\r\nA;x=y\r\n0123456789\r\n0\r\nT: 1\r\n\r\n", step, false) == "200 abc0123456789"
+        assert parsed("HTTP/1.0 200 OK\r\n\r\nhello", step, true) == "200 hello"
+    }
+}
+
+test "answers cut short aren't answers" {
+    let lost = "the connection was lost"
+    for step in [1u64, 1000] {
+        assert parsed("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhell", step, true) == lost
+        assert parsed("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n", step, true) == lost
+        assert parsed("HTTP/1.1 200 OK\r\nContent-Le", step, true) == lost
+        assert parsed("", step, true) == lost
+    }
+}
+
+test "answers over the limit and answers that make no sense" {
+    let large = "the answer is over the limit"
+    let lost = "the connection was lost"
+    for step in [1u64, 1000] {
+        assert parsed("HTTP/1.1 200 OK\r\nContent-Length: 21\r\n\r\n", step, false) == large
+        assert parsed("HTTP/1.1 200 OK\r\n\r\n0123456789012345678901", step, false) == large
+        assert parsed("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n15\r\n012345678901234567890\r\n", step, false) == large
+        for bad in [
+            "SSH-2.0-x\r\n", "HTTP/1.1 2000 OK\r\n", "HTTP/1.1 abc OK\r\n", "HTTP/1.1 099 OK\r\n", "HTTP/1.1 200 OK\n",
+            "HTTP/1.1 200 OK\r\nNo colon\r\n", "HTTP/1.1 200 OK\r\nA b: c\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: +1\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nxyz\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffff\r\n",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nab\r\n",
+        ] {
+            assert "$bad${parsed(bad, step, false)}" == "$bad$lost"
+        }
+    }
+}
+
+priv fn written(host: str, target: str, accept: str) -> str {
+    try { request(host, target, accept)? } catch { e => "$e" }
+}
+
+test "a request is one line and five headers, whatever the address" {
+    assert written("a.example", "/b?c=%0D%0A", "image/*") == "GET /b?c=%0D%0A HTTP/1.1\r\nHost: a.example\r\nUser-Agent: http-client\r\nAccept: image/*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    for bad in ["\r\nX-Smuggled: b", "\r", "\n", "\0", "\t", " ", "\u{7f}"] {
+        assert written("a.example$bad", "/", "image/*") == "the address can't be requested"
+        assert written("a.example", "/$bad", "image/*") == "the address can't be requested"
+        assert written("a.example", "/", "image/*$bad") == "the address can't be requested"
+    }
+}

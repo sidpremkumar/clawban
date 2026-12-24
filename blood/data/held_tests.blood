@@ -1,0 +1,197 @@
+namespace data
+
+priv fn board() -> base.Id<base.of.Board> { base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 2 } } }
+priv fn row(name: str) -> Page { .Boards(BoardsPage { boards: [BoardRow { id: board(), name: name.clone(), symbol: "leaf" }] }) }
+priv fn heard(events: Vec<Event>) -> News { News { engine: "fake", last: 1, events: events.clone() } }
+priv fn asked(state: Shared<std.sync.Mutex<Pretend>>) -> u64 { Shared.with_mutex(state) { mut s => s.reads.len() } }
+
+test "a redraw with the same revision asks for nothing" {
+    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Boards, row("Garden"))] })
+    defer Shared.release_mutex<Pretend>(move state)
+    provide { FakeEngine(state) } {
+        let pages = Pages.new()
+        pages.refresh([.Boards])?
+        assert pages.find(.Boards) == .Some(0) && pages.held[0].revision == 1 && asked(state) == 1
+        let list: Made<u64> = Made<u64> { revision: 1, minute: 0, value: 1 }
+        for _ in 0..100u64 {
+            pages.refresh([.Boards])?
+            assert list.is_current(pages.held[0].revision, 0)
+        }
+        assert asked(state) == 1
+        // News of something else is none of its business; a list that depends on the clock is made again each minute.
+        pages.heard(heard([.Changed(.Board(board())), .Changed(.Health)]))
+        pages.refresh([.Boards])?
+        assert asked(state) == 1 && !list.is_current(1, 1)
+
+        // Read again, but it says the same: whoever made a list of it keeps the list.
+        pages.heard(heard([.Changed(.Boards), .Changed(.Boards)]))
+        pages.refresh([.Boards])?
+        assert asked(state) == 2 && list.is_current(pages.held[0].revision, 0)
+
+        Shared.with_mutex(state) { mut s => s.pages = [(.Boards, row("Orchard"))] }
+        pages.heard(News { engine: "a new one", last: 0, missed: true, events: [] })
+        assert asked(state) == 2
+        pages.refresh([.Boards])?
+        assert asked(state) == 3 && pages.held[0].revision == 2 && !list.is_current(2, 0) && pages.held[0].page == row("Orchard")
+        pages.refresh([])?
+        assert pages.held.is_empty() && asked(state) == 3
+    }
+}
+
+test "an open search is read again at news of a card, but once a second at most, and other words at once" {
+    let found: Page = .Search(SearchPage {})
+    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Boards, row("Garden")), (.Search("w"), found.clone()), (.Search("wa"), found.clone()), (.SearchThreads("w"), found)] })
+    defer Shared.release_mutex<Pretend>(move state)
+    provide { FakeEngine(state) } {
+        let (pages, news): (Pages, News) = (Pages.new(), heard([.Changed(.Card(base.Id<base.of.Card> { uuid: std.Uuid { hi: 3, lo: 4 } }))]))
+        let (shown, start): (Vec<Read>, u64) = ([.Search("w"), .Boards], 5 * REST)
+        pages.refresh(shown, .Some(start))?
+        assert asked(state) == 2 && pages.due(start) is .None
+        // A hundred changes within the second: it is read once, when that is over. The other page doesn't wait for it.
+        for i in 0..100u64 {
+            pages.heard(news)
+            pages.refresh(shown, .Some(start + i * (REST / 100)))?
+        }
+        assert asked(state) == 2 && pages.due(start + REST / 4) == .Some(REST - REST / 4)
+        pages.heard(heard([.Changed(.Boards)]))
+        pages.refresh(shown, .Some(start + REST - 1))?
+        assert asked(state) == 3
+        pages.refresh(shown, .Some(start + REST))?
+        assert asked(state) == 4 && pages.due(start + REST) is .None
+        // Other words, and what is asked for by itself, don't wait.
+        pages.again(.Search("w"))
+        pages.refresh([.Search("w"), .Search("wa")], .Some(start + REST + 1))?
+        assert asked(state) == 6
+        // The search in the threads rests, too, when news was missed.
+        let threads: Vec<Read> = [.SearchThreads("w")]
+        pages.refresh(threads, .Some(start))?
+        pages.heard(News { missed: true, ..heard([]) })
+        pages.refresh(threads, .Some(start + REST - 1))?
+        assert asked(state) == 7
+        pages.refresh(threads, .Some(start + REST))?
+        assert asked(state) == 8
+    }
+}
+
+test "a page that is refused holds up no other, and is asked for again only at news of it" {
+    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Board(board()), row("Garden")), (.Boards, row("Garden"))] })
+    defer Shared.release_mutex<Pretend>(move state)
+    provide { FakeEngine(state) } {
+        let (pages, gone): (Pages, Read) = (Pages.new(), .Board(board()))
+        pages.refresh([gone.clone(), .Boards])?
+        Shared.with_mutex(state) { mut s => s.pages = [(.Boards, row("Orchard"))] }
+        pages.heard(heard([.Changed(.Board(board())), .Changed(.Boards)]))
+        for _ in 0..2u64 { pages.refresh([gone.clone(), .Boards])? }
+        assert asked(state) == 4 && pages.held.len() == 2 && pages.held[1].page == row("Orchard")
+        assert pages.unread.len() == 1 && pages.unread[0].read == gone && pages.unread[0].why.why == "The fake has no such page."
+        // Of what kind the refusal is comes with it.
+        Shared.with_mutex(state) { mut s => s.unread = [(gone.clone(), Refused { why: "Nobody has that one.", kind: .Gone })] }
+        pages.heard(heard([.Changed(.Board(board()))]))
+        pages.refresh([gone.clone(), .Boards])?
+        assert pages.unread[0].why == (Refused { why: "Nobody has that one.", kind: .Gone })
+        Shared.with_mutex(state) { mut s => s.unread = [] }
+        // It is back, as after an undo.
+        Shared.with_mutex(state) { mut s => s.pages.push((gone.clone(), row("Garden"))) }
+        pages.heard(heard([.Changed(.Board(board()))]))
+        pages.refresh([gone.clone(), .Boards])?
+        assert asked(state) == 6 && pages.unread.is_empty()
+    }
+}
+
+test "a page that left the screen for a moment is read anew, and the others are kept" {
+    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Board(board()), row("Garden")), (.Boards, row("Garden"))] })
+    defer Shared.release_mutex<Pretend>(move state)
+    provide { FakeEngine(state) } {
+        let (pages, both): (Pages, Vec<Read>) = (Pages.new(), [.Board(board()), .Boards])
+        pages.refresh(both)?
+        pages.keep([.Boards])
+        assert pages.held.len() == 1 && pages.held[0].read == .Boards
+        pages.refresh(both)?
+        assert asked(state) == 3 && pages.held.len() == 2
+    }
+}
+
+test "only a folder without any sign of boards may start with an empty one" {
+    assert Opened.New.refusal("/boards").is_none()
+    let bad: Vec<Opened> = [.Missing, .OldSwift, .Unreadable { why: "line 3" }]
+    for found in bad { assert found.refusal("/boards") is .Some(_) }
+}
+
+test "a page is read again only for what it shows" {
+    let id: base.TextId<base.of.Canvas> = base.TextId<base.of.Canvas> { text: "c-1" }
+    let canvas: Read = .Canvas { canvas: id.clone(), minutes: 60 }
+    let other: Topic = .Canvas(base.TextId<base.of.Canvas> { text: "c-2" })
+    let card: base.Id<base.of.Card> = base.Id<base.of.Card> { uuid: std.Uuid { hi: 3, lo: 4 } }
+    // A page, a topic, and whether the one shows the other.
+    let cases: Vec<(Read, Topic, bool)> = [
+        // A card that moves asks Grafana nothing.
+        (canvas.clone(), .Card(card), false), (canvas.clone(), .Board(board()), false), (canvas.clone(), other, false), (canvas, .Canvas(id), true),
+        (.Canvases { board: board() }, .Board(board()), true), (.Canvases { board: board() }, .Missions(board()), true), (.Canvases { board: board() }, .Card(card), false),
+        (.Pull("a/7"), .Pull("a/7"), true), (.Pull("a/7"), .Pull("a/8"), false), (.Pull("a/7"), .Pulls(board()), false),
+        (.Pulls(board()), .Pulls(board()), true), (.Pulls(board()), .Pull("a/7"), false),
+        (.Bridge, .Boards, true), (.Bridge, .Card(card), true), (.Bridge, .Inbox(board()), true), (.Bridge, .Missions(board()), true),
+        (.Bridge, .Board(board()), false), (.Bridge, .Settings, false),
+        (.Connections, .Settings, true), (.Connections, .Health, true), (.Connections, .Boards, false),
+        // A card anywhere may be found by its new title.
+        (.Search("w"), .Card(card), true), (.Search("w"), .Board(board()), true), (.Search("w"), .Boards, true), (.Search("w"), .Inbox(board()), false), (.Search("w"), .Settings, false),
+        (.Sessions("w"), .Card(card), true), (.Sessions("w"), .Board(board()), true), (.Sessions("w"), .Boards, true), (.Sessions("w"), .Missions(board()), false),
+        (.SearchThreads("w"), .Card(card), false), (.SearchIssues("w"), .Card(card), false),
+    ]
+    for (what, topic, shows) in cases { assert what.shows(topic) == shows }
+}
+
+test "the Bridge lists a card only when no coordinator has it" {
+    let until: base.Moment = base.Moment { ms: 1000 }
+    let card: CardRow = CardRow {
+        board: board(), column: base.Id<base.of.Column> { uuid: std.Uuid { hi: 5, lo: 1 } }, id: base.Id<base.of.Card> { uuid: std.Uuid { hi: 3, lo: 4 } }
+        needs: .Some(.Look), order: json.Order {}, title: "Water"
+    }
+    // Up to when it is held, the time, and whether it waits on the user.
+    let cases: Vec<(Option<base.Moment>, i64, bool)> = [(.None, 0, true), (.Some(until), 999, false), (.Some(until), 1000, false), (.Some(until), 1001, true)]
+    for (held_until, ms, waits) in cases {
+        card.held_until = held_until
+        let row: BridgeRow = BridgeRow { blocking: false, board: board(), board_name: "Garden", what: .Card { row: card.clone(), requests: [] } }
+        assert row.waits(base.Moment { ms }) == waits
+    }
+    let mission: Waits = .Continue { mission: base.Id<base.of.Mission> { uuid: std.Uuid { hi: 3, lo: 4 } }, title: "Paths", wave: 2, stages: [] }
+    assert BridgeRow { blocking: true, board: board(), board_name: "Garden", what: mission }.waits(until)
+}
+
+test "an answer that is kept says no more than before unless there is more to say" {
+    let plain: str = "{\"made\":[],\"notes\":[\"n\"]}"
+    assert std.json.encode<Answer>(std.json.decode<Answer>(plain)?) == plain
+    let full: Answer = Answer { dry_run: .Some(true), drawn: .Some(Drawn { across: 2200, bytes: 9, down: 40, height: 20, path: "/p.png", width: 1100 }), made: [], notes: [], swept: .Some(Swept { gone: ["/w/1"], stayed: [Stayed { path: "/w/2", why: "Busy." }], unsure: .Some("/w/3") }) }
+    assert std.json.decode<Answer>(std.json.encode<Answer>(full))? == full
+}
+
+test "a list of the services has those in use, and Linear's row says how the boards sync" {
+    let rows: Vec<ServiceRow> = [ServiceRow { service, state: .Works, says: "Hi." } for service in [Service.T3, .Rex, .Linear, .Grafana]]
+    let all: Connections = Connections { rows: rows.clone() }
+    assert all.listed() == rows
+    all.only_rex = true
+    assert all.listed() == [rows[1].clone(), rows[2].clone(), rows[3].clone()]
+    all.only_rex = false
+    all.rows[1].state = .Off
+    assert all.listed() == [rows[0].clone(), rows[2].clone(), rows[3].clone()]
+    // What the key says stays in `rows`, by which an issue can be brought in from another project.
+    all.sync_failed = .Some("HTTP 500")
+    for (state, shown, says) in [(ServiceState.Works, ServiceState.Refused, "HTTP 500"), (.Unchecked, .Refused, "HTTP 500"), (.Refused, .Refused, "Hi."), (.Unreadable, .Unreadable, "Hi."), (.Off, .Off, "Hi.")] {
+        all.rows[2].state = state
+        let row: ServiceRow = all.listed()[1].clone()
+        assert row.state == shown && row.says == says && all.rows[2].state == state
+    }
+    all.needs_linear = true
+    assert all.listed()[1].state == .NeedsSetup && all.listed()[1].says == "Sign in to sync your Linear boards."
+}
+
+test "when Linear last synced is said only while nothing is wrong with it" {
+    let at: Option<base.Moment> = .Some(base.Moment { ms: 1_772_352_000_000 })
+    for state in [ServiceState.Works, .Unchecked, .NeedsSetup, .Refused, .Unreadable, .Off] {
+        for (needs_linear, sync_failed) in [(false, Option<str>.None), (true, .None), (true, .Some("HTTP 500"))] {
+            let all: Connections = Connections { rows: [ServiceRow { service: .Linear, state, says: "Your sign-in is over.", synced_at: at }], needs_linear, sync_failed: sync_failed.clone() }
+            let row: ServiceRow = all.listed()[0].clone()
+            assert row.synced_at == (if (state == .Works || state == .Unchecked) && sync_failed.is_none() { at } else { .None })
+            if state == .NeedsSetup || state == .Refused { assert row.says == "Your sign-in is over." && row.state == state }
+        }
+    }
+}

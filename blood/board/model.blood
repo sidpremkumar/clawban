@@ -1,0 +1,154 @@
+/// What the board shows, as plain values: whoever keeps the cards works these out. How they are stored is another matter,
+/// and nothing here knows of an engine.
+namespace board
+
+@derive(Copy, Eq, Show)
+pub enum Priority { None, Urgent, High, Medium, Low }
+
+pub struct Due { pub text: str, pub late: bool = false }
+
+/// How the subtasks of a card are getting on.
+@derive(Copy, Eq, Show)
+pub struct Subtasks { pub all: u64, pub done: u64, pub canceled: u64 = 0 }
+
+/// How a card stands with Linear, where its board syncs.
+@derive(Copy, Eq, Show)
+pub enum Cloud { InStep, Waiting, OnlyHere }
+
+@derive(Copy, Eq, Show)
+pub enum PullState { Open, Draft, Merged, Closed }
+
+/// The one thing about an open pull request worth saying after its number. `Queued` has its place, or 0 when nobody knows.
+@derive(Copy, Eq, Show)
+pub enum Signal { None, Changes, Queued { place: u64 }, Approved, AutoMerge }
+
+@derive(Eq, Show)
+pub struct Pull {
+    pub number: u64, pub state: PullState = .Open, pub failing: bool = false, pub signal: Signal = .None
+    /// "acme/harbor", or nothing when `url` is no pull request on GitHub.
+    pub repo: str = ""
+    /// Only the list of the board's pull requests shows these: without a title, its repository's name.
+    pub title: str = "", pub url: str = "", pub added: u32 = 0, pub removed: u32 = 0, pub labels: Vec<str> = []
+}
+
+/// What the agent on a card does, or wants.
+@derive(Eq, Show)
+pub enum Agent {
+    /// None yet. `can_start` offers one.
+    None { can_start: bool }
+    Starting
+    /// `help`, here and in `Holding`: why the card stays in its column, and where it goes next.
+    Working { since: str, help: str = "" }
+    /// Its run is over, but work it started goes on: which.
+    Holding { says: str, help: str = "" }
+    /// It waits for someone: for what, and more about it.
+    Waiting { asks: str, detail: str }
+    Failed { why: str, detail: str }
+    /// Anything else worth a line, such as "Agent finished 2 hours ago"; or nothing.
+    Quiet { says: str }
+}
+
+/// Whose an issue is.
+@derive(Eq, Show)
+pub struct Person { pub name: str, pub you: bool = false }
+
+pub struct Card {
+    pub id: str
+    pub title: str
+    pub issue: str = ""
+    /// Shown for a card with an issue; `.None` is nobody.
+    pub who: Option<Person> = .None
+    pub priority: Priority = .None
+    pub due: Option<Due> = .None
+    /// Two of them show.
+    pub labels: Vec<str> = []
+    /// The issue or the title of the card this one is part of.
+    pub parent: str = ""
+    pub subtasks: Option<Subtasks> = .None
+    pub agent: Agent = .None { can_start: false }
+    /// Its agent keeps failing the same way: the words of its badge, and what went wrong.
+    pub stuck: str = ""
+    pub stuck_by: str = ""
+    pub pulls: Vec<Pull> = []
+    /// Someone handles it without agents.
+    pub hands_off: bool = false
+    pub mission: str = ""
+    /// Whether its agent's thread is filed away, if it can be.
+    pub settled: Option<bool> = .None
+    /// Its thread is being settled, or brought back.
+    pub settling: bool = false
+    /// Its agent runs in Rex, and else in T3 Code.
+    pub in_rex: bool = false
+    /// Its agent's chat can be opened here.
+    pub chats: bool = true
+    /// More about what is asked of the user, for who rests the pointer on it.
+    pub help: str = ""
+    /// It is the user's turn, which they can put aside.
+    pub your_turn: bool = false
+    /// Its agents have somewhere to work, so their pull requests can have labels.
+    pub has_place: bool = false
+    /// The card it is part of, when that one is on this board.
+    pub parent_id: str = ""
+    /// It moves along with its agent; `.None` where nothing would move it.
+    pub moves: Option<bool> = .None
+    /// Why it doesn't, for who rests the pointer on the mark.
+    pub stays: str = ""
+    /// The column Linear has it in, when that is another one.
+    pub linear_column: str = ""
+    pub cloud: Cloud = .InStep
+    /// Its issue is archived when it is deleted.
+    pub archives: bool = false
+    /// It would be the user's turn, but they put that aside.
+    pub dismissed: bool = false
+}
+
+pub fn Card.app(c: Card) -> str { if c.in_rex { "Rex" } else { "T3" } }
+
+pub struct Column {
+    pub id: str
+    pub title: str
+    pub color: kit.Srgb
+    pub cards: Vec<Card> = []
+    /// What is in it is finished, so its titles are dim and nothing is late.
+    pub done: bool = false
+    /// It was given up, which isn't done.
+    pub canceled: bool = false
+    pub collapsed: bool = false
+}
+
+/// A place in a column. While a card is held, `ix` counts the others only, so it is also the index the card has once it lands.
+/// For a column, `col` is its place on the board and `ix` is 0.
+@derive(Copy, Eq, Show)
+pub struct Slot { pub col: u64, pub ix: u64 }
+
+/// Puts `x` before what is at `at`, or last.
+fn put<T>(mut v: Vec<T>, at: u64, move x: T) {
+    v.push(move x)
+    let ix = v.len() - 1
+    while ix > at {
+        v.swap(ix, ix - 1)
+        ix -= 1
+    }
+}
+
+/// Moves a card or, with `column`, a whole column. False, and nothing changes, when there is no such place.
+pub fn move_to(mut cols: Vec<Column>, column: bool, from: Slot, to: Slot) -> bool {
+    if from.col >= cols.len() || to.col >= cols.len() { return false }
+    if column {
+        let .Some(col) = cols.try_remove(from.col) else { return false }
+        put(mut cols, to.col, move col)
+        return true
+    }
+    let room = cols[to.col].cards.len() - (if from.col == to.col { 1 } else { 0 })
+    if from.ix >= cols[from.col].cards.len() || to.ix > room { return false }
+    let .Some(card) = cols[from.col].cards.try_remove(from.ix) else { return false }
+    put(mut cols[to.col].cards, to.ix, move card)
+    true
+}
+
+pub fn find_card(cols: [Column], id: str) -> Option<Slot> {
+    for col in 0..cols.len() {
+        for ix in 0..cols[col].cards.len() { if cols[col].cards[ix].id == id { return .Some(Slot { col, ix }) } }
+    }
+    .None
+}

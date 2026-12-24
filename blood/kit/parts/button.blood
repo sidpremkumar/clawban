@@ -1,0 +1,91 @@
+/// Buttons: with a label, or an icon alone.
+namespace kit
+
+pub struct ButtonLook {
+    pub kind: Kind = .Plain
+    /// An SF Symbol before the label.
+    pub icon: str = ""
+    /// A colour with a meaning in place of the theme's own.
+    pub tint: Option<Srgb> = .None
+    /// For one that stays on or off.
+    pub on: Option<bool> = .None
+    pub disabled: bool = false
+    /// Its work is running: a spinner in place of the icon, and no second press.
+    pub busy: bool = false
+    /// The keys that do the same, written after the label.
+    pub shortcut: str = ""
+    /// What the tooltip says; an icon button without one shows its name.
+    pub tip: str = ""
+    /// The room there is. A label that takes more goes over several lines; without this it is cut.
+    pub room: f32 = 0.0
+}
+
+/// The size of a label that is only for screen readers.
+priv const HIDDEN_PT: f32 = 0.0
+
+priv fn ButtonLook.usable(b: ButtonLook) -> bool { !b.disabled && !b.busy }
+
+/// Declares the part that is pressed. Blood itself keeps the pointer and Tab from one that is described as disabled.
+priv fn pressed<Msg>(mut v: ui.View<Msg>, label: str, w: ui.Sizing, h: ui.Sizing, style: ui.Style, b: ButtonLook, move msg: Msg) {
+    let id = v.scope_id().child("press")
+    v.button_box("press", label, w, h, v.style(style.with_focus_for(id)), move msg)
+    let flags = (if b.usable() { 0u8 } else { ui.DISABLED }) | (if b.on is .Some(true) { ui.CHECKED } else { 0u8 })
+    let says = if b.busy { "busy" } else { b.tip.clone() }
+    if flags != 0 || says != "" { v.describe(flags, says) }
+}
+
+pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, b: ButtonLook, t: Theme, move msg: Msg) {
+    let p = t.paint(b.kind, b.tint, b.on is .Some(true))
+    let side: f32 = if b.kind is .Primary | .PrimaryDanger { 10.0 } else { 9.0 }
+    let font = t.font_in(.Meta, ui.FACE_SEMIBOLD)
+    let size = t.icon(.Meta)
+    let lead = if b.icon != "" || b.busy { size * 1.2 + 5.0 } else { 0.0 }
+    let small = t.font(.Micro)
+    let trail = if b.shortcut != "" { v.measure_text(b.shortcut, small) + 6.0 } else { 0.0 }
+    let h = t.control()
+    let wide = v.measure_text(label, font) + 2.0 * side + lead + trail
+    if b.room > 0.0 && wide > b.room { v.stack(key, ui.Box { w: .Fill, min_h: h }) { mut v =>
+        let opacity: f32 = if b.usable() { 1.0 } else { 0.45 }
+        pressed(mut v, label, .Fill, .Fill, p.style(ui.Font.sized(HIDDEN_PT, 0), ui.Insets.zero(), opacity), b, move msg)
+        v.row("over", ui.Box { w: .Fill, align: .Center, gap: 5.0, pad: ui.Insets.xy(side, SPACE_SM), style: v.style(ui.Style { opacity }) }) { mut v =>
+            v.decorative()
+            if b.busy { spinner(mut v, "busy", b.kind.busy_tone(), size) } else if b.icon != "" { symbol(mut v, "icon", b.icon, size, p.ink) }
+            v.text_box("words", label, .Fill, .Hug, v.style(ui.Style { font, color: .Some(p.ink), text_align: .Some(.Center) }))
+        }
+        tip(mut v, b.tip)
+    }; return }
+    v.stack(key, ui.Box { w: .Hug, h: pt(h) }) { mut v =>
+        let pad = ui.Insets { left: side + lead, right: side + trail }
+        // A finger needs a least width; the text's own is what `.Hug` would take.
+        let w: ui.Sizing = if wide < t.touch() + 4.0 { pt(std.num.max(wide, t.touch())) } else { .Hug }
+        pressed(mut v, label, w, pt(h), p.style(font, pad, if b.busy { 0.75 } else if b.disabled { 0.45 } else { 1.0 }), b, move msg)
+        if lead + trail > 0.0 {
+            let dim = if b.usable() { 1.0 } else { 0.45 }
+            v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side }, style: v.style(ui.Style { opacity: dim }) }) { mut v =>
+                v.decorative()
+                if b.busy { spinner(mut v, "busy", b.kind.busy_tone(), size) } else if b.icon != "" { symbol(mut v, "icon", b.icon, size, p.ink) }
+                v.space()
+                if b.shortcut != "" { v.text("keys", b.shortcut, v.style(ui.Style { font: small, color: .Some(p.keys) })) }
+            }
+        }
+        tip(mut v, b.tip)
+    }
+}
+
+/// An icon alone. The name is what a screen reader says, and its tooltip.
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, name: str, icon: str, b: ButtonLook, t: Theme, move msg: Msg) {
+    let p = t.paint(if b.kind is .Plain { .Bare } else { b.kind }, b.tint, b.on is .Some(true))
+    let side = t.icon_button()
+    let size = t.icon(.Meta)
+    let opacity: f32 = if b.busy { 0.75 } else if b.disabled { 0.4 } else { 1.0 }
+    v.stack(key, ui.Box { w: pt(side), h: pt(side) }) { mut v =>
+        pressed(mut v, name, .Fill, pt(side), p.style(ui.Font.sized(HIDDEN_PT, 0), ui.Insets.zero(), opacity), b, move msg)
+        let ink = v.style(ui.Style { color: .Some(p.ink), hover_color: .Some(p.hover_ink), inherit_hover: true, opacity })
+        v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            if b.busy { spinner(mut v, "busy", b.kind.busy_tone(), size) }
+            else { v.system_symbol_styled("icon", icon, size * 1.2, size, 1, .StyleInk, ink) }
+        }
+        tip(mut v, if b.tip != "" { b.tip } else { name })
+    }
+}

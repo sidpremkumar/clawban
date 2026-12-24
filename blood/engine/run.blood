@@ -1,0 +1,46 @@
+/// How the engine's process begins and ends.
+namespace engine
+
+/// What macOS takes at most as the path of a socket.
+const MOST_PATH: u64 = 103
+/// As many as macOS lets a process have without more rights.
+const FILES: u64 = 10_240
+
+pub shareable extern service Limits {
+    fn more_files(wanted: u64) -> u64 = "engine_more_files";
+    fn only_ours(path: [u8]) -> i32 = "engine_only_ours";
+}
+
+/// Listens on `engine.sock` in the folder that `held` has. What an engine before this one left there goes: nobody listens on
+/// it, for this one has the folder's lock.
+pub fn listen(place: store.Place, folder: files.Folder) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix, std.sys.Net, Limits } fails { data.Refused } {
+    let path: str = std.path.join(place.path(), SOCKET)
+    if path.len() > MOST_PATH { fail data.Refused { why: "The path of Clawban's data folder is too long: macOS takes ${MOST_PATH - SOCKET.len() - 1} letters at most.", quoted: place.path() } }
+    let _ = Limits.more_files(FILES)
+    folder.remove(SOCKET) catch { e => fail data.Refused { why: "Clawban's engine can't start. ${e.text()}" } }
+    // On a full disk macOS makes no file at all, so a quiet engine can't start either.
+    let listener: std.os.Fd = std.sys.Unix.listen(path, 128) catch {
+        std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ENOSPC => fail data.Refused { why: "Clawban's engine can't start, because the disk is full. Make room and try again." }
+        e => fail data.Refused { why: "Clawban's engine can't start.", quoted: "$path: ${e.kind.message()}" }
+    }
+    if Limits.only_ours(std.bytes.of_str(path)) != 1 {
+        std.sys.Net.close_quiet(move listener)
+        fail data.Refused { why: "Clawban's engine can't keep its socket to the user alone.", quoted: path }
+    }
+    listener
+}
+
+/// Serves until the app quits or is gone too long, then ends the process at once: what runs beside it may wait for an answer from
+/// outside that never comes. By then all that was confirmed is on the disk. macOS lets go of the folder's lock with the process.
+pub fn Server.run(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves, outside.RexStirs, outside.Dictation, std.os.Libc } {
+    let is_good: bool = (try s.serve(mut hub, listener, desk)).is_ok()
+    desk.close()
+    // The program that tells of Rex's events would outlive this one until Rex has something to tell. Whoever listens hears that the desk is
+    // closed, so nobody starts it again.
+    outside.RexStirs.rest()
+    // Nobody is there who could stop the recording.
+    outside.Dictation.rest()
+    // While the lock is still held, so it is never the next engine's.
+    let _ = (try s.owner.folder.remove(SOCKET)).is_ok()
+    std.os.exit(if is_good { 0 } else { 1 })
+}

@@ -1,0 +1,84 @@
+namespace mcp.tools
+
+fn shown(row: data.MissionRow, cards: Vec<data.Card> = []) -> Did { Did { said: try { .Some(said("", mission_info(row, cards))?) } catch { data.Refused { .. } => .None } } }
+
+test "a mission that was only proposed says no more than there is" {
+    let did: Did = shown(row(data.Mission { phase: .Proposed, ..planned(1, "Beds") }))
+    assert did.at("decisions") == "[]" && did.at("agent_defaults") == "[]" && did.at("waiting_on_user") == "[]" && did.at("autonomy") == "pause_each_stage"
+    for key in [
+        "milestone", "base_branch", "notes", "canvas", "plan", "plan_revision", "stages", "replanning", "checks", "review", "scoping", "acceptance"
+        "original_plan_digest", "effective_plan_digest", "frozen_at", "amendments", "escapes"
+    ] { assert did.at(key) == "" }
+}
+
+test "a mission shows where its stages stand, and which proof is out of date" {
+    let (dig, fill): (data.Stage, data.Stage) = (data.Stage { brief: "b", id: n<base.of.Stage>(1), title: "Dig" }, data.Stage { brief: "b", id: n<base.of.Stage>(2), title: "Fill" })
+    dig.card_id = .Some(n<base.of.Card>(11))
+    dig.deps = .Some([])
+    dig.size = .Some(.Xs)
+    dig.write_scopes = .Some(["beds/**"])
+    dig.proof = .Some("Dug.")
+    dig.proof_source = .Some(.Pr)
+    dig.proof_head_sha = .Some("aaa1111")
+    dig.proof_pr_url = .Some("https://github.com/acme/garden/pull/7")
+    fill.deps = .Some([dig.id])
+    let m: data.Mission = planned(1, "Beds")
+    m.phase = .Build
+    m.questions = [a_waiting_question(5, "How deep?")]
+    m.acceptance = [
+        json.keep(data.Acceptance { id: "AC-1", proof_signal: "Seen", stage_tag: "s1", status: .Passing, text: "It holds", verified_at: .Some(NOW), evidence: .Some("e") })
+        json.keep(data.Acceptance { id: "AC-2", proof_signal: "Seen", stage_tag: "S2", text: "It grows" })
+    ]
+    let stale: Map<str, str> = Map.new()
+    stale.insert("AC-1", "aaa1111 → bbb2222")
+    let r: data.MissionRow = data.MissionRow { stale, stages: [
+        data.StageRow { head: .Some("bbb2222"), stage: dig, stale_proof: true, stands: .PrOpen, tag: "S1", unblocked: true }
+        data.StageRow { stage: fill, tag: "S2", unblocked: false, wave: 2 }
+    ], ..row(m) }
+    let w: World = world()
+    let agent: data.Agent = an_agent()
+    agent.pull_requests = [a_pull(6, .Some(.Open)), a_pull(7, .Some(.Open)), a_pull(8, .Some(.Closed))]
+    w.cards[0].agent = .Some(json.keep(agent))
+    let did: Did = shown(r, w.cards)
+    std.test.assert_eq("S1", did.at("stages.0"), "{\"id\":\"S1\",\"title\":\"Dig\",\"wave\":1,\"deps\":[],\"write_scopes\":[\"beds/**\"],\"size\":\"XS\",\"card\":\"${card_id(11)}\",\"status\":\"prOpen\",\"pr\":7,\"pr_url\":\"https://github.com/acme/garden/pull/7\",\"proof\":\"Dug.\",\"proof_source\":\"pr\",\"proof_head_sha\":\"aaa1111\",\"proof_pr_url\":\"https://github.com/acme/garden/pull/7\",\"proof_stale\":true,\"current_head_sha\":\"bbb2222\"}")
+    std.test.assert_eq("S2", did.at("stages.1"), r#"{"id":"S2","title":"Fill","wave":2,"deps":["S1"],"status":"notStarted","proof":"missing"}"#)
+    assert did.at("replanning") == "true" && did.at("waiting_on_user.0") == "How deep?" && did.at("checks") == ""
+    std.test.assert_eq("AC-1", did.at("acceptance.0"), "{\"id\":\"AC-1\",\"text\":\"It holds\",\"stage\":\"s1\",\"proof_signal\":\"Seen\",\"status\":\"passing\",\"evidence\":\"e\",\"verified_at\":\"${iso(NOW)}\",\"effective_status\":\"stale\",\"stale_diff\":\"aaa1111 → bbb2222\",\"proof_stale\":true,\"current_head_sha\":\"bbb2222\"}")
+    std.test.assert_eq("AC-2", did.at("acceptance.1"), r#"{"id":"AC-2","text":"It grows","stage":"S2","proof_signal":"Seen","status":"failing"}"#)
+
+    // Without one that is open it is the last. While it is planned nobody asks for proof.
+    w.cards[0].agent = .Some(json.keep(data.Agent { pull_requests: [a_pull(7, .Some(.Merged)), a_pull(8, .Some(.Closed))], ..an_agent() }))
+    r.mission.phase = .Planning
+    let early: Did = shown(r, w.cards)
+    assert early.at("stages.0.pr") == "8" && early.at("stages.0.proof") == "" && early.at("stages.0.proof_stale") == "" && early.at("stages.1.proof") == "" && early.at("replanning") == ""
+}
+
+test "a mission shows its record: decisions, review, checks, and what came up in the build" {
+    let m: data.Mission = planned(1, "Beds")
+    m.phase = .Checks
+    m.milestone = .Some("Spring")
+    m.base_branch = .Some("feat/beds")
+    m.canvas_id = .Some(base.TextId<base.of.Canvas> { text: "c-1" })
+    m.frozen_at = .Some(NOW)
+    m.plan_revision = .Some(2)
+    m.decisions = [a_decision(3, "Wood?", "Oak")]
+    m.checks = [json.keep(data.Check { by: .Some(.Minion), findings: ["f"], kind: .Bugs, state: .Failed, summary: "s" })]
+    m.review = .Some(json.keep(data.Review { by: .Mate, lenses: [json.keep(data.LensVerdict { lens: .Security, summary: "l", verdict: .Blocked })], plan_revision: .Some(2), summary: "r", verdict: .Pass }))
+    m.scoping = [json.keep(data.Scoping { lens: .ProductSurfaces, limit_reason: .Some("No time."), status: .NotSearched })]
+    m.amendments = [json.keep(data.Amendment {
+        affected_stages: ["S2"], approved_at: .Some(NOW), proposed_at: NOW, reason: "r", seq: 1, status: .Approved, summary: "s", updated_briefs: [json.keep(data.StageBrief { brief: "b", stage_tag: "S2" })]
+        supersedes: [json.keep(data.Supersession { id: "AC-1", proof_signal: "p", replacement_id: "AC-1b", replacement_text: "t", stage_tag: "S2" })]
+    })]
+    m.escapes = [json.keep(data.Escape { description: "d", id: n<base.of.Escape>(1), kind: .Design, recorded_at: NOW, stage_tag: "S1" })]
+    let did: Did = shown(data.MissionRow { verdict: .Some(.Blocked), ..row(m) })
+    for (way, says) in [
+        ("milestone", "Spring"), ("base_branch", "feat/beds"), ("canvas", "c-1"), ("frozen_at", iso(NOW)), ("plan_revision", "2"), ("decisions", r#"[{"id":"D3","question":"Wood?","answer":"Oak"}]"#)
+        ("checks", r#"[{"check":"bugs","name":"Bug sweep","state":"failed","summary":"s","findings":["f"],"by":"minion"}]"#)
+        ("review.verdict", "blocked"), ("review.raw_verdict", "pass"), ("review.by", "mate"), ("review.lenses.0.lens", "security"), ("review.lenses.0.verdict", "blocked")
+        ("scoping", r#"[{"lens":"product_surfaces","status":"not_searched","citations":[],"limit_reason":"No time."}]"#)
+        ("amendments.0", "{\"seq\":1,\"reason\":\"r\",\"affected_stages\":[\"S2\"],\"summary\":\"s\",\"status\":\"approved\",\"proposed_at\":\"${iso(NOW)}\",\"approved_at\":\"${iso(NOW)}\",\"supersedes_ac\":[{\"id\":\"AC-1\",\"replacement_id\":\"AC-1b\",\"replacement_text\":\"t\",\"stage_tag\":\"S2\",\"proof_signal\":\"p\"}],\"updated_briefs\":[{\"stage\":\"S2\",\"brief\":\"b\"}]}")
+        ("escapes", "[{\"stage\":\"S1\",\"kind\":\"design\",\"description\":\"d\",\"recorded_at\":\"${iso(NOW)}\"}]")
+    ] { std.test.assert_eq(way.clone(), did.at(way), says.clone()) }
+    m.checks = []
+    assert shown(row(m)).at("checks") == "[]"
+}
