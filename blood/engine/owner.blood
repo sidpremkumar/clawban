@@ -198,10 +198,10 @@ priv fn without_card(old: data.Workspace, new: data.Workspace) -> Vec<Errand> {
 }
 
 /// The files that belong to the change, then the boards. When one of them can't be saved, what was there before is there again.
-priv fn Owner.saves(mut o: Owner, moves: Moves, next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+priv fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
     if (try moves.save_pictures(o.home, next.value)) is .Err(why) { return .Some(why) }
     let was: Vec<(str, Option<Vec<u8>>)> = moves.save_pages(o.home, next.value) catch { why => return .Some(why) }
-    let failed: Option<data.Refused> = o.commit(next.clone(), at)
+    let failed: Option<data.Refused> = o.commit(next, at)
     if failed.is_some() { let _ = put_back(o.home, was) }
     failed
 }
