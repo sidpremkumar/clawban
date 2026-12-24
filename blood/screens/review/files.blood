@@ -136,13 +136,14 @@ pub fn PullScreen.on_board(mut s: PullScreen, viewed: Option<Vec<str>>) {
 
 /// The files at that place of the tree, and how many of them are viewed.
 fn PullScreen.under(s: PullScreen, path: str) -> (Vec<str>, u64) {
-    let all = if path.ends_with("/") { [one for one in s.paths() if one.starts_with(path)] } else { [path.clone()] }
+    let all: Vec<str> = if path.ends_with("/") { [one.clone() for one in s.paths() if one.starts_with(path)] } else { [path.clone()] }
     let viewed = s.viewed ?? []
-    let n = all.view_of().count({ one => viewed.contains(one) })
+    let n = [one.clone() for one in all if viewed.contains(one)].len()
     (all, n)
 }
 
-priv fn PullScreen.views(mut s: PullScreen, path: str) {
+/// Marks what is at that place of the tree, or takes it back once all of it is marked.
+fn PullScreen.views(mut s: PullScreen, path: str) {
     let .Some(viewed) = s.viewed else { return }
     let (all, n) = s.under(path)
     let files = [one.clone() for one in viewed if !all.contains(one)]

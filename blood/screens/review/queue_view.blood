@@ -93,42 +93,49 @@ fn Queue.spoken(s: Queue, p: data.Pull) -> str {
     std.text.join(all, ", ")
 }
 
+priv fn has_chips(p: data.Pull) -> bool { p.draft || screens.pulls.review_of(p).is_some() || p.reviewed || !p.labels.is_empty() }
+
+priv fn draw_facts(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, chosen: bool, t: kit.Theme) {
+    let (fresh, badge) = (s.flags(p), screens.pulls.review_of(p))
+    v.row("top", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        if fresh { kit.dot(mut v, "new", 6.0, t.color(.Accent)) }
+        kit.row_name(mut v, screens.pulls.title_of(p), 1.0, if fresh || chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
+    }
+    v.row("facts", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        let (icon, tone, _) = screens.pulls.state_of(p)
+        kit.symbol(mut v, "state", icon, t.icon(.Meta), t.color(tone))
+        v.text("number", "#${p.number}", t.strong(mut v, .Mono, .TextDim))
+        kit.one_line(mut v, "by", p.by.clone() ?? "", t.words(mut v, .Meta, .TextFaint))
+        if !(p.checks is .None) { kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0)) }
+        if s.flagged(p) > 0 { v.text("flagged", "✗${s.flagged(p)}", t.words(mut v, .Mono, .AmberText)) }
+        if p.comments > 0 {
+            kit.symbol(mut v, "comments", "text.bubble", t.icon(.Micro), t.color(.TextFaint))
+            v.text("said", "${p.comments}", t.words(mut v, .Mono, .TextFaint))
+        }
+        if p.updated_at is .Some(at) { v.text("updated", s.now.since(at).compact(), t.words(mut v, .Mono, .TextFaint)) }
+    }
+    if has_chips(p) { v.row("chips", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+        if p.draft { kit.badge(mut v, "draft", "Draft", kit.BadgeLook { as_: .Pill }, t) }
+        if badge is .Some((words, icon, tone)) { kit.badge(mut v, "review", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) } else if p.reviewed { kit.badge(mut v, "reviewed", "Reviewed", kit.BadgeLook { as_: .Pill, icon: "checkmark" }, t) }
+        screens.pulls.draw_labels(mut v, p.labels, 2, t)
+    } }
+}
+
 priv fn draw_queued(mut v: ui.View<QueueIn>, s: Queue, i: u64, p: data.Pull, t: kit.Theme) {
-    let (name, fresh) = (named_pull(p), s.flags(p))
+    kit.held(mut v, named_pull(p), s.find.rows.list, i, ui.Insets { bottom: 2.0 }) { mut v => draw_queue_row(mut v, s, p, t) }
+}
+
+priv fn draw_queue_row(mut v: ui.View<QueueIn>, s: Queue, p: data.Pull, t: kit.Theme) {
+    let name = named_pull(p)
     let chosen = name == s.on
-    let badge = screens.pulls.review_of(p)
-    let has_line = p.draft || badge.is_some() || p.reviewed || !p.labels.is_empty()
-    kit.held(mut v, name, s.find.rows.list, i, ui.Insets { bottom: 2.0 }) { mut v =>
-        v.stack("row", ui.Box { h: kit.pt(t.scaled(if has_line { 62.0 } else { 40.0 }) + 8.0) }) { mut v =>
-            let updated = if p.updated_at is .Some(at) { "\nLast updated ${long_ago(at, s.now)}" } else { "" }
-            kit.pressable(mut v, s.spoken(p), kit.RowLook { chosen, help: "${screens.pulls.about(p, s.now)}$updated" }, t, .Find { what: .Line { key: name.clone(), takes: true } })
-            for (key, by) in [(ui.KeyIn.Up, screens.pick.Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Find { what: .Step { by } }) }
-            v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { of: .Pull(name.clone()) }) } else { .Pass } }
-            v.col("over", ui.Box { h: .Fill, gap: 4.0, justify: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { opacity: if p.reviewed && !chosen { 0.62 } else { 1.0 }, clip_children: true }) }) { mut v =>
-                v.decorative()
-                v.row("top", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-                    if fresh { kit.dot(mut v, "new", 6.0, t.color(.Accent)) }
-                    kit.row_name(mut v, screens.pulls.title_of(p), 1.0, if fresh || chosen { t.strong(mut v, .Body, .Text) } else { t.words(mut v, .Body, .Text) })
-                }
-                v.row("facts", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
-                    let (icon, tone, _) = screens.pulls.state_of(p)
-                    kit.symbol(mut v, "state", icon, t.icon(.Meta), t.color(tone))
-                    v.text("number", "#${p.number}", t.strong(mut v, .Mono, .TextDim))
-                    kit.one_line(mut v, "by", p.by.clone() ?? "", t.words(mut v, .Meta, .TextFaint))
-                    if !(p.checks is .None) { kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0)) }
-                    if s.flagged(p) > 0 { v.text("flagged", "✗${s.flagged(p)}", t.words(mut v, .Mono, .AmberText)) }
-                    if p.comments > 0 {
-                        kit.symbol(mut v, "comments", "text.bubble", t.icon(.Micro), t.color(.TextFaint))
-                        v.text("said", "${p.comments}", t.words(mut v, .Mono, .TextFaint))
-                    }
-                    if p.updated_at is .Some(at) { v.text("updated", s.now.since(at).compact(), t.words(mut v, .Mono, .TextFaint)) }
-                }
-                if has_line { v.row("chips", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
-                    if p.draft { kit.badge(mut v, "draft", "Draft", kit.BadgeLook { as_: .Pill }, t) }
-                    if badge is .Some((words, icon, tone)) { kit.badge(mut v, "review", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) } else if p.reviewed { kit.badge(mut v, "reviewed", "Reviewed", kit.BadgeLook { as_: .Pill, icon: "checkmark" }, t) }
-                    screens.pulls.draw_labels(mut v, p.labels, 2, t)
-                } }
-            }
+    let updated = if p.updated_at is .Some(at) { "\nLast updated ${long_ago(at, s.now)}" } else { "" }
+    v.stack("row", ui.Box { h: kit.pt(t.scaled(if has_chips(p) { 62.0 } else { 40.0 }) + 8.0) }) { mut v =>
+        kit.pressable(mut v, s.spoken(p), kit.RowLook { chosen, help: "${screens.pulls.about(p, s.now)}$updated" }, t, .Find { what: .Line { key: name.clone(), takes: true } })
+        for (key, by) in [(ui.KeyIn.Up, screens.pick.Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Find { what: .Step { by } }) }
+        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { of: .Pull(name.clone()) }) } else { .Pass } }
+        v.col("over", ui.Box { h: .Fill, gap: 4.0, justify: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { opacity: if p.reviewed && !chosen { 0.62 } else { 1.0 }, clip_children: true }) }) { mut v =>
+            v.decorative()
+            draw_facts(mut v, s, p, chosen, t)
         }
     }
 }
@@ -139,7 +146,7 @@ pub fn draw_queue_over(mut v: ui.View<QueueIn>, key: str, s: Queue, t: kit.Theme
     kit.tooltip(mut v, s.layers, t)
     if s.has_form() && s.form is .Some((_, form)) { return match form { .Add(add) => draw_add(mut v, key, s, add, t), .Settings(it) => draw_searches(mut v, key, s, it, t) } }
     if s.asked is .Some(of) && s.layers.open.len() > 0 {
-        let items: Vec<kit.MenuItem> = [kit.MenuItem { label: words, group } for (words, group) in s.choices()]
+        let items: Vec<kit.MenuItem> = [kit.MenuItem { label: words.clone(), group } for (words, group) in s.choices()]
         kit.menu(mut v, key, match of { .Pull(name) => name.clone(), .Repo(repo) => repo.clone() }, s.layers.open[0], items, t.scaled(230.0), t, { what => QueueIn.Chosen { what } })
     }
 }
@@ -156,7 +163,7 @@ priv fn draw_add(mut v: ui.View<QueueIn>, key: str, s: Queue, add: Adding, t: ki
             if !all.is_empty() { kit.button(mut v, "cards", "Add the ${kit.counted(all.len(), "PR")} this board's cards opened", kit.ButtonLook {}, t, .Form { what: .FromCards }) }
         }
     }, { mut v =>
-        kit.foot(mut v, kit.Foot { words: if add.looks != "" { "Looking for it on GitHub…" } else { why }, wrong: why != "", go: "Add", can_go: add.can_go(), busy: add.looks != "", wide }, t, .Form { what: .Close }, .Form { what: .Go })
+        kit.foot(mut v, kit.Foot { words: if add.looks != "" { "Looking for it on GitHub…" } else { why.clone() }, wrong: why != "", go: "Add", can_go: add.can_go(), busy: add.looks != "", wide }, t, .Form { what: .Close }, .Form { what: .Go })
     })
 }
 

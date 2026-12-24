@@ -67,7 +67,7 @@ pub struct Queue {
 }
 
 pub fn Queue.new(at: ui.Id, above: ui.Id) -> Queue {
-    let find = screens.pick.Finder { clears: true, ..screens.pick.Finder.new(at.child("find")) }
+    let find = screens.pick.Finder { clears: true, escapes: true, ..screens.pick.Finder.new(at.child("find")) }
     find.rows = screens.pick.Rows.new(true)
     Queue { at, above, find: move find }
 }
@@ -121,7 +121,7 @@ pub fn Queue.show(mut s: Queue, page: data.BoardPage) {
         fresh.find.rows.bars = s.find.rows.bars
         fresh.outs = std.mem.replace(mut s.outs, [])
         s = move fresh
-    } else if s.picks.view_of().find_index({ one => one == picked }) is .Some(i) { s.picks = s.picks[i + 1..].clone() } else if s.picks.is_empty() { s.on = picked }
+    } else if s.picks.view_of().find_index({ one => one == picked }) is .Some(i) { s.picks = [one.clone() for one in s.picks[i + 1..]] } else if s.picks.is_empty() { s.on = picked }
     s.config = review.value.clone()
     s.cards = []
     for card in page.cards { for pull in card.pulls { if pr_of(pull.url) is .Some(pr) && !s.cards.contains(pr) { s.cards.push(pr) } } }
@@ -198,7 +198,7 @@ fn Queue.relist(mut s: Queue) {
         let some = [i for i in 0..rows.len() if rows[i].group == repo && fits(rows[i].pull, words)]
         if some.is_empty() { continue }
         let folded = words.is_empty() && s.config.collapsed_repos.contains(repo)
-        s.lines.push(.Repo { repo: repo.clone(), count: some.len(), fresh: some.view_of().count({ i => s.flags(rows[i].pull) }), folded })
+        s.lines.push(.Repo { repo: repo.clone(), count: some.len(), fresh: [i for i in some if s.flags(rows[i].pull)].len(), folded })
         keys.push(.None)
         if folded { continue }
         for at in some {
@@ -290,9 +290,11 @@ priv fn Queue.orders(mut s: Queue, all: Vec<str>) {
 /// Puts one repository right above another.
 priv fn Queue.moves(mut s: Queue, repo: str, above: str) {
     if repo == above { return }
-    let all = s.repos()
-    all.retain { one => one != repo }
-    all.insert(all.view_of().find_index({ one => one == above }) ?? all.len(), repo.clone())
+    let all: Vec<str> = []
+    for one in s.repos() {
+        if one == above { all.push(repo.clone()) }
+        if one != repo { all.push(one.clone()) }
+    }
     s.orders(all)
 }
 priv fn Queue.leaves_out(mut s: Queue, repo: str) {
@@ -377,7 +379,7 @@ pub fn Queue.on(mut s: Queue, move input: QueueIn, mut cmds: ui.Cmds<QueueIn>) {
             s.opens(key)
             cmds.focus(s.row_id(key))
         }
-        .Find { what } => match s.find.on(move what, mut cmds, { move what => QueueIn.Find { what: move what } }) {
+        .Find { what } => match s.find.on(what, mut cmds, { move what => QueueIn.Find { what: move what } }) {
             .Typed => s.relist()
             .Picked => {
                 let name = s.find.rows.on.clone()

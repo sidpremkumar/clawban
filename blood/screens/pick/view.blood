@@ -13,7 +13,7 @@ pub fn keys<Msg: std.Clone>(mut v: ui.View<Msg>, send: |move FindIn| -> Msg from
 /// The field. `label` is its name, `hint` what stands in it while it is empty, and `after` draws beside it.
 pub fn ask<Msg: std.Clone>(mut v: ui.View<Msg>, label: str, hint: str, f: Finder, t: kit.Theme, send: |move FindIn| -> Msg from {}, after: |mut ui.View<Msg>| -> ()) {
     v.row("ask", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-        kit.field(mut v, "field", label, f.field, kit.FieldLook { hint: hint.clone() }, t, { move what => send(.Field { what: move what }) })
+        kit.field(mut v, "field", label, f.field, kit.FieldLook { hint: hint.clone(), all_keys: f.escapes }, t, { move what => send(.Field { what: move what }) })
         if f.clears && f.field.value != "" { kit.icon_button(mut v, "clear", "Clear", "xmark.circle.fill", kit.ButtonLook { kind: .Bare }, t, send(.Clear)) }
         after(mut v)
     }
