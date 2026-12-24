@@ -150,8 +150,9 @@ test "a quote goes into the captain's box and sends nothing, and a page's link o
     r.presses(.Tab { tab: .Canvas, focus: .None })
     r.has_page("reef")
     r.hear(.Page { slot: CANVAS_SLOT, it: .Picked(kit.WebPart { at: "p", tag: "p", words: "High water" }) })
-    let text = r.a.window.chats.screen.talks[now].draft.markdown()
-    assert text.contains("id `quay`)\n\n> On the canvas \"Map reef\" (v1): \"High water\"") && r.commands().is_empty()
+    let chat_now = r.a.window.chats.screen.now
+    assert r.a.window.chats.screen.talks[chat_now].draft.markdown() == "> About the canvas \"Map quay\" (v1, id `quay`)\n\n> On the canvas \"Map reef\" (v1): \"High water\" (`p`)\n\n"
+    assert r.commands().is_empty()
     let _ = r.opened()
     r.presses(.Tab { tab: .Canvas, focus: .None })
     r.has_page("reef")
@@ -163,12 +164,12 @@ test "a quote goes into the captain's box and sends nothing, and a page's link o
     assert r.a.window.side.on == .Board(number(2)) && r.web() == ""
 }
 
-priv fn draw_yard(a: Mac, mut v: ui.View<Msg>) { v.col("yard", ui.Box.fill()) { mut v => draw_canvas_beside(a.window, a.theme, mut v) } }
+priv fn draw_yard(a: Mac, mut v: ui.View<Msg>) { v.col("yard", ui.Box.fill()) { mut v => draw_canvases(a.window, BESIDE, a.theme, mut v) } }
 
 test "a screen has a canvas beside it, with a page and a pick of its own, until it or the board goes" {
     let r = at_canvas()
     let room = ui.key("yard")
-    r.a.window.canvas_beside(.Some(.Yard), room)
+    r.a.window.canvas_beside(.Some((.Yard, room)))
     r.hear(.Front { is: true })
     // The panel has the same canvas, and both get it.
     r.has_page("reef")
@@ -179,14 +180,14 @@ test "a screen has a canvas beside it, with a page and a pick of its own, until 
     r.hear(.Canvases { at: BESIDE, what: .Go(cv("quay")) })
     r.has_page("quay")
     assert r.web() == "reef $CANVAS_SLOT, quay ${CANVAS_SLOT + 1}" && left_of(r, 1).canvas.is_none()
-    r.a.window.canvas_beside(.Some(.Mission(cv("reef"))), room)
+    r.a.window.canvas_beside(.Some((.Mission(cv("reef")), room)))
     r.hear(.Front { is: true })
     r.has_page("reef")
     assert r.web() == "reef $CANVAS_SLOT, reef ${CANVAS_SLOT + 1}"
-    r.a.window.canvas_beside(.None, room)
+    r.a.window.canvas_beside(.None)
     r.hear(.Front { is: true })
     assert r.web() == "reef $CANVAS_SLOT"
-    r.a.window.canvas_beside(.Some(.Yard), room)
+    r.a.window.canvas_beside(.Some((.Yard, room)))
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.shows(board_page(2, true))
     r.lists(2, ["reef"])

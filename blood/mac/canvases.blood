@@ -41,11 +41,11 @@ fn Canvases.new(room: ui.Id) -> Canvases {
     Canvases { spots: [CanvasSpot { screen: move panel }, CanvasSpot { screen: move beside }] }
 }
 
-/// For a screen that shows a canvas beside itself: which, and the id of the box that it calls `draw_canvas_beside` in. `.None` once it shows
-/// none any more. With another board there is none until its screen says so.
-fn Window.canvas_beside(mut w: Window, place: Option<screens.canvases.Place>, room: ui.Id) {
-    w.canvases.is_beside = place.is_some()
-    let .Some(is) = place else { return }
+/// For a screen that shows a canvas beside itself: which, and the id of the box that it calls `draw_canvases` in, with `BESIDE`. `.None` once
+/// it shows none any more. With another board there is none until its screen says so.
+fn Window.canvas_beside(mut w: Window, to: Option<(screens.canvases.Place, ui.Id)>) {
+    w.canvases.is_beside = to.is_some()
+    let .Some((is, room)) = to else { return }
     w.canvases.spots[BESIDE].screen.at = room.child("canvas-beside").child("all")
     if w.canvases.spots[BESIDE].screen.place == is { return }
     w.canvases.spots[BESIDE].screen.place = is.clone()
@@ -73,7 +73,6 @@ priv fn Window.has_canvas_tab(w: Window) -> bool { w.page.is_some() && w.panel.l
 
 /// After each message: whatever is on show has the board's pages, and what isn't any more lets go of its own.
 fn Window.show_canvases(mut w: Window) {
-    w.heed_canvases()
     for at in 0..w.canvases.spots.len() {
         if !w.shows_canvas(at) {
             if w.canvases.spots[at].news.is_some() { w.canvases.spots[at].leave() }
@@ -192,8 +191,8 @@ fn Mac.on_canvases(mut a: Mac, at: u64, move what: screens.canvases.In, mut cmds
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Canvases { at, what: move what } })) })
 }
 
-/// Does what they gave out, but for a menu, which waits for its place.
-priv fn Window.heed_canvases(mut w: Window) {
+/// Does what they gave out, but for a menu, which waits for its place. A link counts only before `Window.arrive`.
+fn Window.heed_canvases(mut w: Window) {
     for at in 0..w.canvases.spots.len() {
         for out in std.mem.replace(mut w.canvases.spots[at].screen.outs, []) {
             match out {
@@ -253,16 +252,12 @@ fn Canvases.next_due(c: Canvases) -> Option<u64> {
     due
 }
 
-priv fn draw_canvases(w: Window, at: u64, key: str, t: kit.Theme, mut v: ui.View<Msg>) {
+/// The one in that place. It fills the box that it is drawn in.
+fn draw_canvases(w: Window, at: u64, t: kit.Theme, mut v: ui.View<Msg>) {
+    let key = if at == BESIDE { "canvas-beside" } else { "canvases" }
     if w.canvases.spots[at].news.is_none() { return kit.empty_state(mut v, key, .Loading, "", "Loading the canvases", "", t) { _ => } }
     v.scope(key, { move what: screens.canvases.In => Msg.Canvases { at, what: move what } }) { mut v => screens.canvases.draw(mut v, "all", w.canvases.spots[at].screen, t) }
 }
-
-/// The panel's tab.
-fn draw_canvas_tab(w: Window, t: kit.Theme, mut v: ui.View<Msg>) { draw_canvases(w, IN_PANEL, "canvases", t, mut v) }
-
-/// The canvas that `Window.canvas_beside` asked for. It fills the box that it is drawn in.
-fn draw_canvas_beside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) { if w.canvases.is_beside { draw_canvases(w, BESIDE, "canvas-beside", t, mut v) } }
 
 /// The sheets and tooltips, which lie over the window.
 fn draw_canvases_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
