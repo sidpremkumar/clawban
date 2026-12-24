@@ -63,14 +63,14 @@ The last two columns are filled in as each step closes.
 | [2 Window](#2-window) | 15,093 | 12,929 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,695 | 6,227 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,627 | 5,093 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,627 | 5,121 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,549 | 31,758 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,089 | 4,937 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,681 | 24,693 | | |
 | [9 iPhone](#9-iphone) | 4,618 | 2,485 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,513 | 1,316 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **102,525** | **90,718** | | |
+| **Total** | **102,525** | **90,746** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -214,7 +214,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 7,627 lines, 5,093 of tests.*
+*Budget: 7,627 lines, 5,121 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
