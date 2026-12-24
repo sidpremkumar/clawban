@@ -93,6 +93,39 @@ test "Tab in the same turn as Focus goes on from the box" {
     }
 }
 
+/// One key's event.
+priv fn one_key(kind: u32, mods: u32, a: i32) -> Vec<ui.engine.HostEvent> { [ui.engine.HostEvent { kind, mods, a, b: 0, t_ns: 0 }] }
+
+test "Return and Space that are held down press a button once, and a field gets its spaces" {
+    provide { ui.WindowHost, Native, Composers, files.Fake } {
+        let l = desk()
+        l.panes[0].seen = false
+        // The button has the keyboard.
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        let again = ui.engine.MOD_REPEAT
+        // Held for a while, let go, and pressed once more.
+        let strokes: [(u32, u32); 6] = [(ui.engine.EV_KEY, 0), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY, again), (ui.engine.EV_KEY_UP, 0), (ui.engine.EV_KEY, 0)]
+        let keys: [i32; 2] = [ui.engine.HOST_KEY_ENTER, 32]
+        let presses: u64 = 0
+        for a in keys {
+            for (kind, mods) in strokes {
+                if kind == ui.engine.EV_KEY && mods == 0 { presses += 1 }
+                l.answer(0, [], one_key(kind, mods, a))
+                l.outline(0)
+                assert l.seat.app.sent_after.len() == presses
+            }
+        }
+        // Another key repeats as it did.
+        assert !is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 0 })
+        l.seat.app.has_field = true
+        l.outline(0)
+        l.hear_box(.Left, 1, .Focus)
+        l.outline(0)
+        for (a, is_kept) in [(ui.engine.HOST_KEY_ENTER, true), (32, false)] { assert is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a, b: 0, t_ns: 0 }) == is_kept }
+    }
+}
+
 test "the app hears a key once when no field has it, and always when it is let go" {
     provide { ui.WindowHost, Native, Composers, files.Fake } {
         let l = desk()
