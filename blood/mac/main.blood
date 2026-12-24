@@ -518,7 +518,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let (prefs, trouble): (Option<store.Prefs<Left>>, str) = try { (.Some(held.prefs<Left>("ui-state", base.Moment.at(std.sys.Clock.wall()))?), "") } catch { e => (.None, e.text()) }
     let own = Shared.new_mutex<Own>(Own {})
     defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
-    let starts = Shared.new_mutex<Starts>(Starts {})
+    let starts = Shared.new_mutex<Starts>(Starts.open(held.folder))
     defer Shared.release_mutex<Starts>(move starts)
     let (socket, folder) = ("${place.path()}/${engine.SOCKET}", std.path.parent(std.sys.Process.self_path() ?? "") ?? "")
     let link = Link.new()
@@ -532,7 +532,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     shell.Links.start()
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
-    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments)), OnMain } {
+    provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, held.folder.clone(), Waits {}), InFolder(try held.inner(.Attachments)), OnMain } {
         run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.came, link.tries, logs, times)
     }
 }

@@ -28,7 +28,7 @@ priv fn put_program(program: str, text: str, socket: str) needs { std.sys.Host }
 }
 
 /// What becomes of a start with `text` as the engine's program, or with none, and then of its end.
-priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket) = (dir.join("engine")?, dir.join(engine.SOCKET)?)
@@ -39,13 +39,13 @@ priv fn how_it_goes(text: str, hangs: Option<Waits> = .None) -> Vec<str> needs {
     let starts = Shared.new_mutex<Starts>(Starts { at_ms: [(std.sys.Clock.now() / MS).to_i64() for _ in 0..2] })
     defer Shared.release_mutex<Starts>(move starts)
     let waits = hangs ?? Waits {}
-    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, waits) } {
+    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, waits) } {
         let started: str = try { data.EngineHost.start()?; "up" } catch { data.Refused { why, .. } => why.clone() }
         let there = data.EngineHost.hello("7") ?? "nobody"
         // Another app has it end, which hasn't started it.
         let other = Shared.new_mutex<Own>(Own {})
         defer Shared.release_mutex_with<Own>(move other) { move o => o.release() }
-        let theirs = if hangs is .Some(_) { provide { Beside(socket, "7", program, [], other, starts, waits) } { how_it_ends() } } else { "" }
+        let theirs = if hangs is .Some(_) { provide { Beside(socket, "7", program, [], other, starts, files.Folder.open(dir.path())?, waits) } { how_it_ends() } } else { "" }
         [started, there, how_it_ends(), data.EngineHost.hello("7") ?? "nobody", theirs]
     }
 }
@@ -75,7 +75,7 @@ priv fn text_in(path: str) -> str needs { std.sys.Fs } {
 
 /// Quits the app while another thread starts the engine, which takes a second to come up. `before` starts were just now. It gives what the
 /// program wrote down, and whether that took less than ten seconds: one that hears nothing is ended by force after thirty.
-priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero } {
+priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
@@ -86,7 +86,7 @@ priv fn how_it_quits(before: u64) -> (str, bool) needs { std.sys.Host, engine.Co
     let starts = Shared.new_mutex<Starts>(Starts { at_ms: [(std.sys.Clock.now() / MS).to_i64() for _ in 0..before] })
     defer Shared.release_mutex<Starts>(move starts)
     let from: u64 = 0
-    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, Waits {}) } {
+    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
         scope {
             let starting = fork { let _ = (try data.EngineHost.start()).is_ok() }
             // Until the start is under way: in its pause, or with the program running.
@@ -110,5 +110,66 @@ test "an engine that only comes up when the app quits is told so, and in the pau
         assert how_it_quits(0)? == ("started, told to quit", true)
         // The fifth start waits eight seconds.
         assert how_it_quits(4)? == ("", true)
+    }
+}
+
+/// Notes at each start whether it is to be quiet, and the first ends as the test says.
+priv const ENDS: str = r#"#!/usr/bin/perl
+my $first = !-s 'NOTES'; open my $f, '>>', 'NOTES'; print $f ($ENV{CLAWBAN_QUIET} ? 'quiet ' : 'usual '); close $f; if ($first) { END }
+"#
+
+/// What becomes of an engine that ends with `end`, after `before` deaths in a row: how each start was, and the count afterwards. With `is_up` it
+/// ends only once it is up. `can_note`: whether the count can be written.
+priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool = true) -> (str, Count) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+    let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
+    let begins = ENDS.replace("NOTES", notes).replace("END", if is_up { "$$SIG{USR1} = 1" } else { end })
+    let text = "$begins${ANSWERS.replace("#!/usr/bin/perl\n", "")}"
+    if is_up { text = text.replace("    print $$s ($$call =~ /\"Hello\"/", "    if ($$first && $$call =~ /News/) { $end }\n    print $$s ($$call =~ /\"Hello\"/") }
+    put_program(program, text, socket)?
+    let folder = files.Folder.open(dir.join("count")?)?
+    if !can_note { std.sys.Fs.remove_tree(dir.join("count")?)? }
+    let own = Shared.new_mutex<Own>(Own {})
+    defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
+    let starts = Shared.new_mutex<Starts>(Starts { count: Count { deaths: before } })
+    defer Shared.release_mutex<Starts>(move starts)
+    provide { Beside(socket, "7", program, env_for(dir.path()), own, starts, folder, Waits {}) } {
+        let _ = (try data.EngineHost.start()).is_ok()
+        if is_up {
+            let _ = (try ForApp.listen("one", 0, 1_000)).is_ok()
+            let _ = (try data.EngineHost.start()).is_ok()
+        }
+        // One that the app ends itself counts for nothing, nor does the next start.
+        let _ = (try data.EngineHost.end()).is_ok()
+        let _ = (try data.EngineHost.start()).is_ok()
+        let _ = (try data.EngineHost.end()).is_ok()
+        let count = Shared.with_mutex(starts) { mut s => s.count }
+        if can_note { assert_same(count, Starts.open(folder).count) }
+        if count.calm.is_some() && can_note {
+            // The user's press, and nothing before it.
+            ForApp.leave_quiet()
+            let _ = (try data.EngineHost.start()).is_ok()
+            let _ = (try data.EngineHost.end()).is_ok()
+        }
+        (text_in(notes), count)
+    }
+}
+priv fn assert_same(one: Count, other: Count) { assert one == other }
+
+test "only an engine that ends by itself counts, the third in a row makes the next start quiet, and the user ends that" {
+    provide { std.sys.Host, engine.Codes } {
+        let quiet = Count { deaths: 3, calm: .Some(.Died) }
+        for end in ["kill 9, $$$$; sleep 9", "exit 3"] {
+            assert how_it_counts(end, 2)? == ("usual quiet quiet usual ", quiet)
+            assert how_it_counts(end, 2, is_up: true)? == ("usual quiet quiet usual ", quiet)
+            assert how_it_counts(end, 1)? == ("usual usual usual ", Count { deaths: 2 })
+        }
+        // It ended as it should, macOS ended it, or it said why it can't begin.
+        for end in ["exit 0", "kill 15, $$$$; sleep 9"] { assert how_it_counts(end, 2, is_up: true)? == ("usual usual usual ", Count { deaths: 2 }) }
+        let why = std.json.encode<data.Refused>(data.Refused { why: "The disk is full." })
+        assert how_it_counts("print '$why'; exit 1", 2)? == ("usual usual ", Count { deaths: 2 })
+        // Nobody knows how often it died when that can't be kept.
+        assert how_it_counts("exit 0", 0, can_note: false)?.0 == "quiet quiet quiet "
     }
 }

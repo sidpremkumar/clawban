@@ -1,0 +1,19 @@
+/// The quiet start, for after an engine that ended by itself again and again: boards and settings can be read, and nothing changes them. No
+/// message goes out, nobody is started, nothing is watched and no file is cleared away. Only the app starts an engine so, and only the user
+/// ends it: `mac/starts.blood`.
+namespace engine
+
+/// Set in the environment of an engine that is to be quiet.
+pub const QUIET: str = "CLAWBAN_QUIET"
+/// What is asked for is refused with this, and never kept for later.
+const IS_QUIET: str = "Clawban is quiet since something is wrong with its engine. Nothing was changed, sent or started, and nothing is kept for later. Only the user can end that, with Start Normally in Clawban's window."
+
+/// The one place that says why something can't be done now. `.None` in an ordinary engine.
+fn Owner.hushed(o: Owner) -> Option<data.Refused> { if o.is_quiet { .Some(data.Refused { why: IS_QUIET }) } else { .None } }
+
+/// What a command is answered then. One that was done before the trouble, and is asked for again since its answer got lost, hears that it was.
+fn Owner.answer_hushed(o: Owner, ask: data.Ask, why: data.Refused) -> data.Reply {
+    if ask.by == .Clawban || ask.change.is_empty() || !o.boards.value.changes.any({ c => c.value.id == ask.change }) { return .Refused(why.clone()) }
+    if ask.command.takes_long() { return not_known(ask.command) }
+    match (try first_answer(o.boards.value, ask.change, ask.hash())) { .Ok(.Some(answer)) => .Did(answer.clone()), .Ok(.None) => .Refused(why.clone()), .Err(other) => .Refused(other.clone()) }
+}
