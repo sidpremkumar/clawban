@@ -49,6 +49,8 @@ namespace data
     Before
     /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
+    /// What T3 Code shows itself in: `Own.Theme`. `picks` is whether the user has the page Appearance open. Only for the app.
+    Theme { picks: bool }
     /// All the boards. Only within the engine's process, for the watchers.
     Everything
     /// The cards of a board of which something is on its way to Linear and has no answer yet: a pass of the sync is over once there
@@ -104,7 +106,15 @@ namespace data
     IssueAt(IssueAt)
     Names(NamesPage)
     Sessions(SessionsPage)
+    Theme(ThemePage)
     Worktrees(Vec<WorktreeRow>)
+}
+
+/// As it was read last: names and colours, and nothing else of T3 Code's. Before the first look there is no theme, and nothing is missing.
+@derive(std.Json, Eq) pub struct ThemePage {
+    pub t3: Option<T3Theme> = .None
+    /// It was looked for, and there is no sign of T3 Code.
+    pub is_missing: bool = false
 }
 
 /// `trouble` names the apps that couldn't be read, so that nobody takes `threads` for all there are.

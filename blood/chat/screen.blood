@@ -128,6 +128,8 @@ pub struct Screen {
     pixels: Vec<Pixels> = []
     /// How many files were attached so far.
     files: u64 = 0
+    /// What other apps write now: each drop, and the file it stands as.
+    drops: Vec<(u64, u64)> = []
     /// What the last `Out.Drew` said.
     drawn: Vec<Drawing> = []
 }
@@ -145,7 +147,7 @@ const UNREAD: str = "The picture couldn't be read, so it doesn't go with the mes
 /// As many pictures and files as the engine takes with one message.
 const MOST_FILES: u64 = 10
 const TOO_MANY: str = "A message can have $MOST_FILES pictures and files, so not all of them are attached."
-const PROMISED: str = "The app this comes from hasn't saved it as a file yet. Save it first, then attach the file."
+const PROMISED: str = "The app this comes from didn't hand it over as a file. Save it first, then attach the file."
 
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
@@ -375,6 +377,8 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.writing(), "box")) }
             if heard is .PictureComing { s.talks[ix].trouble = "" }
             if heard is .Files { paths } && !s.talks[ix].draft.plain { return s.attach(s.talks[ix].key.clone(), paths) }
+            if heard is .Promised { drop } && !s.talks[ix].draft.plain { return s.promised(ix, drop) }
+            if heard is .Written { drop, paths } && s.written(drop, paths) { return }
             let sendable = s.talks[ix].sendable()
             match s.talks[ix].draft.hear(move heard, sendable) {
                 .Some(.Send) => s.send(ix, false)
@@ -382,7 +386,6 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 .Some(.List { key }) => if ix == now { let _ = s.offers.key(key, mut s.talks[now].draft) }
                 .Some(.Look) => if ix == now { s.offers.look(mut s.talks[s.now].draft) }
                 .Some(.NoPicture) => s.troubles(ix, UNREAD)
-                .Some(.NoFile) => s.troubles(ix, PROMISED)
                 .Some(.Picture) | .None => {}
             }
         }
@@ -517,12 +520,43 @@ pub fn Screen.attach(mut s: Screen, key: str, paths: [str]) {
     let .Some(ix) = s.talk_of(key) else { return }
     s.talks[ix].trouble = ""
     for path in paths {
-        let d = s.talks[ix].draft
-        if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES { return s.troubles(ix, TOO_MANY) }
-        s.files += 1
-        s.talks[ix].draft.copying.push(kit.composer.Copying { id: s.files, name: base.one_line(base.printable(kit.text.file_name(path).to_owned())) })
-        s.outs.push(.CopyFile { id: s.files, path: path.clone() })
+        let id = s.expect(ix, base.one_line(base.printable(kit.text.file_name(path).to_owned()))) ?? return
+        s.outs.push(.CopyFile { id, path: path.clone() })
     }
+}
+
+/// One more file is on its way to the message in conversation `ix`: its number, unless the message is full.
+priv fn Screen.expect(mut s: Screen, ix: u64, name: str) -> Option<u64> {
+    let d = s.talks[ix].draft
+    if d.pictures.len() + d.coming + d.copying.len() >= MOST_FILES {
+        s.troubles(ix, TOO_MANY)
+        return .None
+    }
+    s.files += 1
+    s.talks[ix].draft.copying.push(kit.composer.Copying { id: s.files, name: name.clone() })
+    .Some(s.files)
+}
+
+/// Another app writes what was dropped on conversation `ix` now. Until that is there, it stands as one file that is copied, so Return waits for
+/// it and the user can take it out.
+priv fn Screen.promised(mut s: Screen, ix: u64, drop: u64) {
+    s.talks[ix].trouble = ""
+    if s.expect(ix, "File from another app") is .Some(id) { s.drops.push((drop, id)) }
+}
+
+/// The files of a drop are there. False when nobody waits for them any more.
+priv fn Screen.written(mut s: Screen, drop: u64, paths: [str]) -> bool {
+    let of: Vec<u64> = [one.1 for one in s.drops if one.0 == drop]
+    s.drops.retain { one => one.0 != drop }
+    if of.is_empty() { return false }
+    let .Some(ix) = s.waits_for(of[0]) else { return false }
+    let left = [one.clone() for one in s.talks[ix].draft.copying if one.id != of[0]]
+    s.talks[ix].draft.copying = move left
+    s.attach(s.talks[ix].key.clone(), paths)
+    if paths.is_empty() { s.troubles(ix, PROMISED) }
+    // What Return asked for was with all of them.
+    if s.talks[ix].trouble != "" { s.talks[ix].draft.waiting = .None }
+    true
 }
 
 /// The conversation whose message file `id` is copied for.

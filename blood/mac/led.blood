@@ -1,0 +1,41 @@
+/// An agent has Clawban open a place. Nobody pressed anything here, so nothing of the user's is lost by it. That what they type in another
+/// app at that moment does nothing here is the shell's part (`shell.Ask.Lead`).
+namespace mac
+
+/// The name of the button of the toast.
+priv const GO: str = "led"
+
+struct Led {
+    /// Where an agent wanted to lead the user, while they were busy.
+    to: Option<data.Place> = .None
+    /// Whether the user was in a field for a secret since they last went elsewhere: going elsewhere would drop it.
+    has_secret: bool = false
+}
+
+/// The window comes to the front. While the user is in Clawban already, a sheet or Settings are open, a secret is typed or the pull request
+/// in sight has unsent words, it stays where it is and says that there is something to see.
+fn Mac.leads(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
+    let is_here: bool = a.window.is_front && a.open && a.window.is_seen || a.window.quick.on
+    if !is_here {
+        a.reopen()
+        a.asks.push(.Lead)
+    }
+    let writes: bool = a.window.side.on is .Pulls && a.window.pulls.has_draft()
+    if is_here || writes || a.window.led.has_secret || a.window.prefs.is_open() || a.window.making.is_open() || a.window.finds.is_open() || a.window.card.sheets.shown().is_some() {
+        a.window.led.to = .Some(at.clone())
+        a.show(kit.Toast { mood: .Info, title: "An agent wants to show you something.", actions: [kit.ToastAction { name: GO, label: "Show" }], key: GO, stays: true }, mut cmds)
+        return
+    }
+    a.window.go(Opens { at: .Some(at.clone()) })
+}
+
+/// The user pressed that button.
+fn Mac.on_toast(mut a: Mac, what: kit.ToastIn, mut cmds: ui.Cmds<Msg>) {
+    if a.toasts.on(what, mut cmds, { what => .Toasts { what } }) is .Some(.Act { id, name, .. }) && name == GO {
+        a.toasts.dismiss(id)
+        if std.mem.replace(mut a.window.led.to, .None) is .Some(at) {
+            a.leave_prefs(mut cmds)
+            a.window.go(Opens { at: .Some(at) })
+        }
+    }
+}

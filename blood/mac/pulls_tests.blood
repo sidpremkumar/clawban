@@ -100,6 +100,18 @@ test "a page with unsent words asks before another pull request takes its place"
     assert r.shows_page(8) && !r.a.window.pulls.has_draft() && r.commands().is_empty()
 }
 
+test "an agent leads nobody away from a page with unsent words, and a press keeps them" {
+    let r = on_seven()
+    r.hear(.Leads { at: .Board(number(2)) })
+    assert r.a.window.side.on == .Board(number(2))
+    r = on_seven()
+    r.comments("Half a thought")
+    r.hear(.Leads { at: .Board(number(2)) })
+    assert r.shows_page(7) && r.a.window.side.on is .Pulls && r.says("An agent wants to show you something.")
+    r.press("Show")
+    assert r.a.window.side.on == .Board(number(2)) && r.a.window.pulls.has_draft() && r.commands().is_empty()
+}
+
 test "a page with unsent words asks before the app quits, and they are there at the next start" {
     let r = on_seven()
     assert r.quits()

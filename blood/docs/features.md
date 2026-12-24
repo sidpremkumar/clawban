@@ -38,8 +38,13 @@ line here is open**, that is until every line says "merged".
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
-| Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
-| A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | Open | not begun | – |
+| The page of a canvas that an agent publishes is kept, or the change is refused | 7 | 6h | in PR #NNN | 40 / 45 |
+| A chat is read by the engine, for the app and for the agents' tools, and agents get only the chats that are theirs | 7 | 6h | in PR #NNN | 25 / 45 |
+| An agent opens Clawban at a board or card, without the user losing what they are writing | 7 | 6h | in PR #NNN | 75 / 105 |
+| Each pane in Rex has a token of its own for the MCP server | 7 | 6h | in PR #NNN | – |
+| The MCP server that ships has its 55 tools, each for whoever may use it, and refused ones are in the log | 7 | 6h | in PR #NNN | 90 / 390 |
+| A tool says so when nothing really happened because of a dry run: starting, messages, settling, and setting up a board | 7 | 6h | in PR #NNN | 20 / 65 |
+| A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | 6h | in PR #NNN | 20 / 25 |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
@@ -48,10 +53,11 @@ line here is open**, that is until every line says "merged".
 | Skills after a slash in a chat | 8 | 6e | merged | – |
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | merged | – |
 | Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | merged | 300 / 150 |
-| Files that another app only promises when they are dropped, such as a mail or a photo. Now the chat says to save them first | 8 | 6e | not begun | – |
-| Notes for a coordinator that go with a message | 8 | 6e | not begun | 100 / 60 |
+| Files that another app only promises when they are dropped, such as a mail or a photo | 8 | 6e | in review | – |
+| QA with real windows: a mail and a photo dropped on a chat from their own apps, and one that its app only writes after the two minutes | 12 | Open | not begun | – |
+| Notes for a coordinator that go with a message | 8 | 6e | in review | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
-| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | not begun | the reader is there: `themes` |
+| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | in review | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
@@ -61,7 +67,7 @@ line here is open**, that is until every line says "merged".
 | The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
-| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
+| The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | in review | – |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
