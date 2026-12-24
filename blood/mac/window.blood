@@ -77,6 +77,8 @@ pub struct Window {
     saved: u64 = 0
     is_due: bool = false
     quick: Quick = Quick {}
+    /// Cards that get a pull request's title.
+    namings: Vec<Naming> = []
     timings: Timings = Timings {}
 }
 
@@ -93,6 +95,7 @@ fn Window.count_waiting(mut w: Window) { w.side.waiting = data.count_waiting(w.b
 
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
     w.count += 1
+    if naming(w.count, command) is .Some(one) { w.namings.push(one) }
     w.orders.push(.Act { n: w.count, command: move command, hides })
 }
 
@@ -119,6 +122,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.looks.retain { one => one != n }
         return .None
     }
+    if w.names(what) { return .None }
     if what is .Ended { n, how } {
         let _ = w.chats.ended(n, how)
         w.chats.model_ended(n, how is .Did(_))
@@ -252,6 +256,7 @@ fn Window.read(mut w: Window) {
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.canvas_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.making.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.naming_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
     if reads != w.reads {
         w.reads = reads.clone()
