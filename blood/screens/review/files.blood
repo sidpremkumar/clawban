@@ -7,7 +7,7 @@ namespace screens.review
 struct Talk { id: str, file: u64, place: Option<(data.DiffSide, u32)>, line: str = "", resolved: bool = false, outdated: bool = false, said: Vec<u64> = [] }
 
 /// A row of the diffs. Files and lines are by their places.
-@derive(Copy, Eq) enum Spot { Head { file: u64 }, Nothing { file: u64 }, Line { file: u64, line: u64 }, Talk { talk: u64 } }
+@derive(Copy, Eq) enum Spot { Head { file: u64 }, Nothing { file: u64 }, Line { file: u64, line: u64 }, Talk { talk: u64 }, Pending { at: u64 }, Write }
 
 pub struct Files {
     tree: screens.pick.Finder
@@ -20,11 +20,12 @@ pub struct Files {
     lines: Vec<Vec<DiffLine>> = []
     talks: Vec<Talk> = []
     spots: Vec<Spot> = []
+    cursor: Option<Cursor> = .None
     list: kit.Scroll
 }
 
 /// About how high a line of a diff is.
-priv const LINE: f32 = 18.0
+priv const LINE_HIGH: f32 = 18.0
 const TREE_WIDE: f32 = 270.0
 const TREE_HIGH: f32 = 220.0
 /// The least width a diff can be read at beside the tree. With less, the tree goes above it.
@@ -38,6 +39,7 @@ fn Files.new(at: ui.Id) -> Files {
 
 /// The page's files, and the threads on them. Those on a file that isn't among them can't be shown.
 fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage) {
+    if s.acts.lines is .Some(on) && !page.files.any({ one => one.path == on.path }) { s.acts.lines = .None }
     s.files.lines = [lines_of(file.patch.clone() ?? "") for file in page.files]
     s.files.talks = []
     for c in page.comments {
@@ -77,22 +79,29 @@ fn PullScreen.respot(mut s: PullScreen) {
         let here: Vec<u64> = [k for k in 0..s.files.talks.len() if s.files.talks[k].file == file]
         // Those on lines that aren't in the diff any more come first.
         for k in here { if !s.files.lines[file].any({ line => line.place().is_some() && line.place() == s.files.talks[k].place }) { spots.push(.Talk { talk: k }) } }
+        let mine: Vec<(Lines, Spot)> = [(s.acts.pending[at].on.clone(), Spot.Pending { at }) for at in 0..s.acts.pending.len() if s.acts.pending[at].on.path == paths[file]]
+        if s.acts.lines is .Some(on) && on.path == paths[file] { mine.push((on.clone(), .Write)) }
+        for (on, spot) in mine { if !s.still_there(on) { spots.push(spot) } }
+        mine.retain({ one => s.still_there(one.0) })
         if s.files.lines[file].is_empty() { spots.push(.Nothing { file }) }
         for line in 0..s.files.lines[file].len() {
             spots.push(.Line { file, line })
-            if here.is_empty() { continue }
+            if here.is_empty() && mine.is_empty() { continue }
             let place = s.files.lines[file][line].place()
             for k in here { if place.is_some() && place == s.files.talks[k].place { spots.push(.Talk { talk: k }) } }
+            for (on, spot) in mine { if place == .Some((on.side, on.last)) { spots.push(spot) } }
         }
     }
     let to: u64 = 0
     if was is .Some(spot) {
-        let file = match spot { .Head { file } | .Nothing { file } | .Line { file, .. } => file, .Talk { talk } => if talk < s.files.talks.len() { s.files.talks[talk].file } else { 0 } }
+        let file = match spot { .Head { file } | .Nothing { file } | .Line { file, .. } => file, .Talk { talk } => if talk < s.files.talks.len() { s.files.talks[talk].file } else { 0 }, .Pending { .. } | .Write => 0 }
         to = spots.view_of().find_index({ one => one == spot }) ?? spots.view_of().find_index({ one => one == Spot.Head { file } }) ?? 0
     }
     s.files.spots = spots
-    let sizes: Vec<f32> = [LINE for _ in s.files.spots]
+    let sizes: Vec<f32> = [LINE_HIGH for _ in s.files.spots]
     s.files.list.refill(sizes, to)
+    let on = s.files.cursor
+    s.puts(on)
 }
 
 /// Opens a file's diff and goes to its top.
