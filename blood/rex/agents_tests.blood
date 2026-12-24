@@ -342,6 +342,9 @@ test "who is at work in Rex is all of it or a failure: one session, window or pa
                 w.answers(all)
                 assert outside.Agents.threads(.None, .None)?.any({ one => one.folder == .Some("/dev/web") })
             }
+            // Its server doesn't run.
+            w.answers([no("no server")])
+            assert if (try outside.Agents.at_work()) is .Err(e) { e.why == "Rex doesn't answer. Open Rex.app." } else { false }
             w.answers([ok(r#"{"sessions":[{"session_id":"session:b"},{"label":"a"}]}"#), session(["block:7"]), web])
             assert (try outside.Agents.at_work()).is_err()
         } }
