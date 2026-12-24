@@ -36,6 +36,7 @@ line here is open**, that is until every line says "merged".
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
+| An agent opens Clawban at a board or card, without the user losing what they are writing | 7 | 6h | in PR #NNN | 75 / 105 |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
