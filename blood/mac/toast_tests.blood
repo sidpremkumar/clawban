@@ -26,3 +26,9 @@ test "the toast lies inside the window, and the box to write in gets the focus b
     let (.Some(at), .Some(write)) = (r.w.rect_of(r.w.focused()), r.w.rect_of(r.a.window.panel.room_id().child("foot").child("chat").child("write"))) else { assert false; return }
     assert at.w > 0.0 && at.y >= write.y && at.y + at.h <= write.y + write.h
 }
+
+test "names that weren't saved when the app quit are said once the window is there" {
+    let r = rig()
+    r.a.restore(recover.Start { work: recover.Work { left: "Clawban closed before it heard whether this was saved: “Rooms”." } })
+    assert r.a.notice == "Clawban closed before it heard whether this was saved: “Rooms”." && r.a.work().left == ""
+}
