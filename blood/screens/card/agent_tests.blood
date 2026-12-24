@@ -44,7 +44,10 @@ test "the main button has the keyboard, and Return presses it" {
     r.has(["Waiting for your input in Rex"])
     r.key(.Enter)
     assert r.outs() == "rex"
+    // A card without an agent has it at Start, and at its menu while one is starting already.
     r = plain()
+    assert r.focus_says().contains("Start agent")
+    r = rig({ mut m => m.board.starting = [id(2)] })
     assert r.w.focused() == r.a.s.button(.More)
 }
 

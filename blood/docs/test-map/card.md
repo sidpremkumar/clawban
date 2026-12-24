@@ -9,7 +9,7 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/tests.rs` `an_answer_given_in_the_panel_reaches_the_agent_once_and_shows_in_the_bridge` | `screens/card/agent_tests.blood` "a request is answered on the page, once" |
 | `mac/src/screens/card/tests.rs` `a_dry_run_says_what_it_would_have_sent` | later: step 8: the app's window says what a dry run would have done |
 | `mac/src/screens/card/tests.rs` `a_dry_run_says_which_pane_it_would_have_let_go_of` | later: step 8: the app's window says what a dry run would have done |
-| `mac/src/screens/card/tests.rs` `what_is_typed_and_picked_under_start_options_starts_the_agent` | later: step 8: an agent started from the card's page |
+| `mac/src/screens/card/tests.rs` `what_is_typed_and_picked_under_start_options_starts_the_agent` | `screens/card/start_tests.blood` "what is typed and picked under the start options starts the agent" |
 | `mac/src/screens/card/tests.rs` `a_pane_whose_worktree_has_forks_is_settled_when_the_forks_may_stay` | later: step 8: settling a pane whose worktree has forks, once the engine can keep them |
 | `mac/src/screens/card/tests.rs` `an_agent_is_settled_or_detached_once` | `screens/card/card_tests.blood` "an agent is let go of once" |
 | `mac/src/screens/card/tests.rs` `the_menu_has_swifts_entries_in_its_order` | `screens/card/card_tests.blood` "the menu offers what fits the card" |
@@ -30,7 +30,7 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/tests.rs` `a_pane_waits_without_saying_for_what_and_a_thread_does_not` | `screens/card/agent_tests.blood` "one button is the main one", "the main button has the keyboard, and Return presses it" |
 | `mac/src/screens/card/tests.rs` `a_stuck_loop_is_reset_by_its_button_and_from_the_keyboard` | `screens/card/agent_tests.blood` "a stuck loop is reset by its button and from the keyboard, before the request under it" |
 | `mac/src/screens/card/tests.rs` `the_filled_button_has_the_keyboard_and_escape_closes_the_card` | `screens/card/agent_tests.blood` "the main button has the keyboard, and Return presses it", `screens/card/card_tests.blood` "a due date is set, picked and removed" |
-| `mac/src/screens/card/tests.rs` `a_card_for_rex_gets_a_repo_before_it_starts` | later: step 8: an agent started from the card's page |
+| `mac/src/screens/card/tests.rs` `a_card_for_rex_gets_a_repo_before_it_starts` | `screens/card/start_tests.blood` "a card goes to Rex or T3 as the user picks, and a folder becomes a repository first" |
 | `mac/src/screens/card/tests.rs` `everything_in_the_panel_is_reached_with_tab_and_has_a_name` | `screens/card/card_tests.blood` "everything on the page is reached with Tab and has a name". What later parts of the page add comes with them |
 
 ## Its main button and starting an agent
@@ -40,17 +40,17 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/cta.rs` `one_button_is_the_main_one` | `screens/card/agent_tests.blood` "one button is the main one" |
 | `mac/src/screens/card/cta.rs` `a_pane_that_is_gone_has_nothing_to_open` | `screens/card/agent_tests.blood` "one button is the main one", "a pane that failed is started again, and one that is gone is let go of" |
 | `mac/src/screens/card/cta.rs` `a_refusal_over_forks_is_told_from_others` | later: step 8: settling a pane whose worktree has forks, once the engine can keep them |
-| `mac/src/screens/card/start_tests.rs` `the_agent_starts_with_the_model_and_reasoning_that_are_picked` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `the_ticket_is_the_prompt_unless_the_user_says_otherwise` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `a_ticket_that_cannot_be_fetched_starts_nothing` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `a_ticket_is_no_prompt_without_linear` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `a_card_gets_a_t3_project_before_it_starts` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `a_card_goes_to_rex_or_t3_as_the_user_picks` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `a_mac_without_t3_says_so` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `every_choice_is_reached_with_tab_and_has_a_name` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `a_start_from_a_ticket_says_that_the_keys_cannot_be_read` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `a_folder_dialog_that_fails_says_so_only_on_the_card_that_asked` | later: step 8: an agent started from the card's page |
-| `mac/src/screens/card/start_tests.rs` `a_cards_words_are_a_draft_until_they_are_saved_or_its_agent_starts` | later: step 8: an agent started from the card's page |
+| `mac/src/screens/card/start_tests.rs` `the_agent_starts_with_the_model_and_reasoning_that_are_picked` | `screens/card/start_tests.blood` "an agent starts with the model and the thinking that are picked", `screens/pick/start_tests.blood` |
+| `mac/src/screens/card/start_tests.rs` `the_ticket_is_the_prompt_unless_the_user_says_otherwise` | `screens/card/start_tests.blood` "the ticket is the prompt unless the user says otherwise, and one that can't be read starts nothing". The engine reads the ticket: `engine/agents_tests.blood` |
+| `mac/src/screens/card/start_tests.rs` `a_ticket_that_cannot_be_fetched_starts_nothing` | `screens/card/start_tests.blood` "the ticket is the prompt unless the user says otherwise, and one that can't be read starts nothing" |
+| `mac/src/screens/card/start_tests.rs` `a_ticket_is_no_prompt_without_linear` | `screens/card/start_tests.blood` "the ticket is the prompt unless the user says otherwise, and one that can't be read starts nothing" |
+| `mac/src/screens/card/start_tests.rs` `a_card_gets_a_t3_project_before_it_starts` | `screens/card/start_tests.blood` "a card gets a project of T3's before its agent starts" |
+| `mac/src/screens/card/start_tests.rs` `a_card_goes_to_rex_or_t3_as_the_user_picks` | `screens/card/start_tests.blood` "a card goes to Rex or T3 as the user picks, and a folder becomes a repository first" |
+| `mac/src/screens/card/start_tests.rs` `a_mac_without_t3_says_so` | `screens/card/start_tests.blood` "a Mac without T3 says so, and one with only Rex starts in Rex" |
+| `mac/src/screens/card/start_tests.rs` `every_choice_is_reached_with_tab_and_has_a_name` | `screens/card/start_tests.blood` "every choice for a start is reached with Tab and has a name" |
+| `mac/src/screens/card/start_tests.rs` `a_start_from_a_ticket_says_that_the_keys_cannot_be_read` | `screens/card/start_tests.blood` "the ticket is the prompt unless the user says otherwise, and one that can't be read starts nothing" |
+| `mac/src/screens/card/start_tests.rs` `a_folder_dialog_that_fails_says_so_only_on_the_card_that_asked` | `screens/card/start_tests.blood` "a folder that comes to nothing says so only on the card that asked" |
+| `mac/src/screens/card/start_tests.rs` `a_cards_words_are_a_draft_until_they_are_saved_or_its_agent_starts` | `screens/card/start_tests.blood` "words for an agent are a draft until it starts", `screens/card/card_tests.blood` "the title and the notes are saved once the typing rests" |
 
 ## Its sheets
 

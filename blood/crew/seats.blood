@@ -74,5 +74,5 @@ priv fn role_of<T: std.Clone>(by: data.ByRole<T>, seat: data.Seat) -> Option<T> 
 priv fn t3_model(board: data.Board, settings: data.Settings, seat: data.Seat) -> Option<data.T3Model> {
     if board.models is .Some(by) { if role_of<data.T3Model>(by.value, seat) is .Some(own) { return .Some(own.clone()) } }
     if role_of<data.T3Model>(settings.t3.value.models.value, seat) is .Some(own) { return .Some(own.clone()) }
-    any_model(settings)
+    settings.any_model()
 }
