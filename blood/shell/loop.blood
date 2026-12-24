@@ -545,10 +545,12 @@ pub fn live_frame<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.
     let found = l.panes.view_of().find_index({ p => p.shell.host_handle() == host })
     if found is .Some(i) {
         l.route(i, ev)
-        // What only `turn` does, such as closing a window, shouldn't wait for the next event.
-        if l.seat.changed { Native.wake() }
+        let changed = l.seat.changed
         l.refresh()
         if l.panes[i].seen && !l.panes[i].gone { l.panes[i].frame(mut l.seat) }
+        // What only `turn` does, such as closing a window or loading a page that the new size brought into view, shouldn't wait for the
+        // next event.
+        if changed || l.seat.changed { Native.wake() }
     }
     std.hot.box_put<Loop<A, Win, Msg>>(place, move l)
     if found is .Some(_) { 1 } else { 0 }
