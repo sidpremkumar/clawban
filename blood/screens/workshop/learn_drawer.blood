@@ -1,26 +1,40 @@
-/// Learn Diff & Commit Time-Travel drawer in Workshop (S6):
-/// `+N routes, M personas, K failed`, expandable probe evidence, guarded Merge Proven button,
-/// commit snapshot picker with historical route lookup, file-drift Stale indicator, and Clean recipe export.
+/// Repo Learn review inside `Inspector.Learn`: plain-English summary, expandable route/sign-in evidence,
+/// guarded Merge Proven action, commit time-travel snapshots, file-drift indicator, and recipe export.
 namespace screens.workshop
 
-priv fn status_pill(st: data.LearnStatus, t: kit.Theme) -> (str, kit.Srgb) {
+priv fn status_tone(st: data.LearnStatus) -> (str, kit.Tone) {
     match st {
-        .Proven { .. } => ("Proven", t.shade(.Green)), .Failed { .. } => ("Failed", t.shade(.Red))
-        .Stale { .. } => ("Stale", t.shade(.Amber)), .NotTried => ("NotTried", t.shade(.TextDim))
+        .Proven { .. } => ("Proven", .Green)
+        .Failed { .. } => ("Failed", .RedText)
+        .Stale { .. } => ("Stale", .AmberText)
+        .NotTried => ("Not tried", .TextDim)
     }
 }
 
 priv fn status_detail(st: data.LearnStatus) -> str {
     match st {
-        .Proven { when, evidence } => "$evidence ($when)", .Failed { why } => why.clone()
-        .Stale { why } => why.clone(), .NotTried => "Pass 1 static discovery only (not yet probed)"
+        .Proven { when, evidence } => "$evidence ($when)"
+        .Failed { why } => why.clone()
+        .Stale { why } => why.clone()
+        .NotTried => "Discovered statically (not yet probed)"
     }
 }
 
-/// Renders the S6 Repo Learn diff drawer & commit time-travel bar when a Learn branch or snapshot exists.
-pub fn draw_learn_drawer(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+priv fn learn_headline(routes: u32, personas: u32, failed: u32) -> str {
+    let r_word = if routes == 1 { "1 route" } else { "$routes routes" }
+    let p_word = if personas == 1 { "1 sign-in" } else { "$personas sign-ins" }
+    let f_part = if failed == 1 { "One route failed." } else if failed > 1 { "$failed routes failed." } else { "All checked routes passed." }
+    "Found $r_word and $p_word. $f_part Review."
+}
+
+/// Renders the Repo Learn review inside the docked `Inspector.Learn` tab.
+pub fn draw_learn_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let l = s.learn
-    if l.branch.is_empty() && l.discovered.is_empty() && l.snapshots.is_empty() && l.error.is_empty() { return }
+    if l.branch.is_empty() && l.discovered.is_empty() && l.snapshots.is_empty() && l.error.is_empty() {
+        v.text("learn_empty", "Learn inspects your repository's routes and sign-ins safely before booting.", t.words(mut v, .Meta, .TextDim))
+        kit.button(mut v, "start_learn", "Learn this repository", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t, .StartLearn)
+        return
+    }
     let (routes, personas, proven, failed, stale, main_stale): (u32, u32, u32, u32, u32, u32) = (0, 0, 0, 0, 0, 0)
     for f in l.discovered {
         if f.kind == "route" { routes += 1 }
@@ -29,25 +43,24 @@ pub fn draw_learn_drawer(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     }
     for mf in l.merged_facts { if mf.status is .Stale { .. } { main_stale += 1 } }
     let total_stale = std.num.max(stale, main_stale)
-    let style = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
 
-    v.col("learn_drawer", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
-        v.row("learn_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-            kit.badge(mut v, "learn_branch", "Repo Learn · ${l.branch}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)), icon: "sparkles" }, t)
-            kit.badge(mut v, "learn_summary", "+$routes routes, $personas personas, $failed failed", kit.BadgeLook { as_: .Pill, tint: .Some(if failed > 0 { t.shade(.Amber) } else { t.shade(.Green) }) }, t)
-            kit.badge(mut v, "learn_spawns", "${l.pass1_spawns} Pass-1 spawns", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)), icon: "checkmark.shield" }, t)
-            if total_stale > 0 { kit.badge(mut v, "learn_stale", "$total_stale Stale (file drift)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle.fill" }, t) }
-            if !l.merged_facts.is_empty() { kit.badge(mut v, "learn_main", "main: ${l.merged_facts.len()} Proven", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)) }, t) }
-            v.space()
-            kit.button(mut v, "probe_learn", "Probe", kit.ButtonLook { kind: .Plain, icon: "bolt.circle" }, t, .ProbeLearn)
-            if proven > 0 { kit.button(mut v, "merge_proven", "Merge Proven ($proven)", kit.ButtonLook { kind: .Primary, icon: "arrow.triangle.merge" }, t, .MergeLearn) }
-            kit.button(mut v, "check_drift", "Check Drift", kit.ButtonLook { kind: .Plain, icon: "doc.badge.clock" }, t, .CheckLearnStaleness)
-            kit.button(mut v, "export_recipe", "Export Recipe", kit.ButtonLook { kind: .Plain, icon: "square.and.arrow.up" }, t, .ExportLearnRecipe)
+    v.col("learn_drawer", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
+        v.text("learn_summary", learn_headline(routes, personas, failed), t.strong(mut v, .Body, .Text))
+        v.row("learn_meta", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            if !l.branch.is_empty() { v.text("learn_branch", l.branch, t.words(mut v, .Mono, .TextDim)) }
+            if !l.merged_facts.is_empty() { v.text("learn_main", "${l.merged_facts.len()} in main", t.words(mut v, .Micro, .TextDim)) }
+            if total_stale > 0 { v.text("learn_stale", "$total_stale changed on disk", t.words(mut v, .Micro, .AmberText)) }
+        }
+        v.row("learn_actions", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+            if proven > 0 { kit.button(mut v, "merge_proven", "Merge ($proven)", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .MergeLearn) }
+            kit.button(mut v, "probe_learn", "Probe", kit.ButtonLook { kind: .Plain }, t, .ProbeLearn)
+            kit.button(mut v, "check_drift", "Check Drift", kit.ButtonLook { kind: .Plain }, t, .CheckLearnStaleness)
+            kit.button(mut v, "export_recipe", "Export", kit.ButtonLook { kind: .Plain }, t, .ExportLearnRecipe)
         }
         if !l.error.is_empty() { v.text("learn_err", l.error, t.words(mut v, .Meta, .RedText)) }
         if !l.discovered.is_empty() {
-            let list_box = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS), radius: kit.RADIUS_SM, border_w: 1.0, border: .Some(t.color(.Hairline)) })
-            v.col("learn_rows", ui.Box { w: .Fill, gap: 3.0, style: list_box }) { mut v =>
+            let list_box = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_SM), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
+            v.col("learn_rows", ui.Box { w: .Fill, gap: 6.0, style: list_box }) { mut v =>
                 let shown: u64 = 0
                 for i in 0..l.discovered.len() {
                     let f = l.discovered[i].clone()
@@ -55,42 +68,41 @@ pub fn draw_learn_drawer(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                     shown += 1
                     let merged_match = l.merged_facts.find({ m => m.key == f.key })
                     let eff = if merged_match is .Some(mf) && (mf.status is .Stale { .. }) { mf.status.clone() } else { f.status.clone() }
-                    let (st_label, st_tint) = status_pill(eff, t)
-                    let is_open = s.expanded_learn_key == f.key || (eff is .Failed { .. }) || f.route == "/api/health"
+                    let (st_label, st_tone) = status_tone(eff)
+                    let is_open = s.expanded_learn_key == f.key || (eff is .Failed { .. })
                     v.col("lrow_$i", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                        v.row("lrow_hdr_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-                            kit.badge(mut v, "lst_$i", st_label, kit.BadgeLook { as_: .Pill, tint: .Some(st_tint) }, t)
+                        v.row("lrow_hdr_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
+                            v.text("lst_$i", st_label, t.strong(mut v, .Micro, st_tone))
                             let label = if f.kind == "persona" { "${f.key} (${f.route})" } else { "${f.method} ${f.route}" }
-                            v.text("lpath_$i", label, t.strong(mut v, .Mono, if eff is .Failed { .. } { .RedText } else { .Text }))
-                            if !f.source_file.is_empty() { v.text("lsrc_$i", "${f.source_file} · ${base.first_chars(f.file_hash, 8)}", t.words(mut v, .Micro, .TextDim)) }
+                            v.text("lpath_$i", label, t.words(mut v, .Mono, if eff is .Failed { .. } { .RedText } else { .Text }))
                             v.space()
-                            if merged_match.is_some() { kit.badge(mut v, "linmain_$i", "in main", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)) }, t) }
-                            else if eff is .Failed { .. } { kit.badge(mut v, "lexcl_$i", "excluded from main", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Red)) }, t) }
-                            kit.button(mut v, "levbtn_$i", if is_open { "Hide" } else { "Evidence" }, kit.ButtonLook { kind: .Plain }, t, .ToggleLearnEvidence { key: f.key.clone() })
+                            kit.button(mut v, "levbtn_$i", if is_open { "Hide" } else { "Details" }, kit.ButtonLook { kind: .Bare }, t, .ToggleLearnEvidence { key: f.key.clone() })
                         }
                         if is_open {
                             let tone: kit.Tone = if eff is .Failed { .. } { .RedText } else if eff is .Stale { .. } { .AmberText } else { .TextDim }
-                            v.text("lev_$i", "  -> ${status_detail(eff)}", t.words(mut v, .Mono, tone))
+                            v.text("lev_$i", status_detail(eff), t.words(mut v, .Micro, tone))
+                            if merged_match.is_some() { v.text("linmain_$i", "Merged into main", t.words(mut v, .Micro, .Green)) }
+                            else if eff is .Failed { .. } { v.text("lexcl_$i", "Excluded from main", t.words(mut v, .Micro, .RedText)) }
                         }
                     }
                 }
             }
         }
-        if !l.snapshots.is_empty() || !l.exported_recipe.is_empty() {
-            v.row("learn_snaps", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-                v.text("snap_lbl", "Commit Time-Travel:", t.strong(mut v, .Meta, .TextDim))
-                for i in 0..l.snapshots.len() {
+        if !l.snapshots.is_empty() {
+            v.col("learn_snaps", ui.Box { w: .Fill, gap: kit.SPACE_XS }) { mut v =>
+                v.text("snap_lbl", "Commit snapshots", t.strong(mut v, .Micro, .TextDim))
+                for i in 0..std.num.min(l.snapshots.len(), 4u64) {
                     let sn = l.snapshots[i].clone()
                     let active = l.active_snapshot == sn.name
-                    kit.button(mut v, "snap_pick_$i", "${sn.name} (${sn.route_count} routes · ${sn.delta_bytes} B)", kit.ButtonLook { kind: .Plain, on: .Some(active), tint: if active { .Some(t.shade(.Blue)) } else { .None }, icon: "clock.arrow.circlepath" }, t, .QuerySnapshot { snapshot: sn.name.clone() })
+                    kit.button(mut v, "snap_pick_$i", "${sn.name} (${sn.route_count} routes)", kit.ButtonLook { kind: .Plain, on: .Some(active), tint: if active { .Some(t.shade(.Cyan)) } else { .None } }, t, .QuerySnapshot { snapshot: sn.name.clone() })
                 }
-                v.space()
-                if !l.exported_recipe.is_empty() { kit.badge(mut v, "recipe_exported", "Exported .clawban/workshop.json (Clean · 0 PII)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)), icon: "checkmark.circle" }, t) }
+                if !l.active_snapshot.is_empty() && !l.snapshot_routes.is_empty() {
+                    v.text("snap_routes", "${l.active_snapshot}: ${std.text.join(l.snapshot_routes, ", ")}", t.words(mut v, .Mono, .Cyan))
+                }
             }
         }
-        if !l.active_snapshot.is_empty() && !l.snapshot_routes.is_empty() {
-            v.text("snap_routes", "Snapshot ${l.active_snapshot} routes (${l.snapshot_routes.len()}): ${std.text.join(l.snapshot_routes, ", ")}", t.words(mut v, .Mono, .Blue))
+        if !l.exported_recipe.is_empty() {
+            v.text("recipe_exported", "Exported ${l.exported_recipe}", t.words(mut v, .Micro, .Green))
         }
     }
-    kit.rule(mut v, "learn_rule", t, .Hairline)
 }

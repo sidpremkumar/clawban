@@ -1,6 +1,5 @@
-/// Workshop S10 Semantic Multiverse UI: 2–3 desktop-scaled (`WKWebView.pageZoom`) branch World panes,
-/// unmistakable Master Driver border + badge (click-to-switch), Synced Hands toggle, Barrier status pills,
-/// inline HTTP + DOM divergence highlights, and explicit missing-target pause callout.
+/// Workshop Compare Worlds (Multiverse) UI: 2–3 desktop-scaled (`WKWebView.pageZoom`) branch panes,
+/// Master Driver framing, Synced Hands toggle, barrier status, divergence callouts, and missing-target pause notice.
 namespace screens.workshop
 
 priv fn fmt_zoom(z: f64) -> str {
@@ -10,75 +9,54 @@ priv fn fmt_zoom(z: f64) -> str {
     if frac < 10 { "${whole}.0${frac}" } else { "${whole}.${frac}" }
 }
 
-priv fn barrier_pill(b: workshop.BarrierStatus, t: kit.Theme) -> (str, kit.Srgb) {
+priv fn barrier_text(b: workshop.BarrierStatus) -> (str, kit.Tone) {
     match b {
-        .Idle => ("Barrier: Ready", t.shade(.Blue))
-        .Waiting { name, arrived, total } => ("Barrier: $name ($arrived/$total)", t.shade(.Blue))
-        .Aligned { name } => ("Barrier: $name (Aligned)", t.shade(.Green))
-        .PausedMissingTarget { branch, .. } => ("PAUSED ($branch)", t.shade(.Red))
-        .TimedOut { name, .. } => ("Barrier Timeout: $name", t.shade(.Amber))
+        .Idle => ("Ready", .TextDim)
+        .Waiting { name, arrived, total } => ("Waiting: $name ($arrived/$total)", .Cyan)
+        .Aligned { name } => ("Aligned: $name", .Green)
+        .PausedMissingTarget { branch, .. } => ("PAUSED ($branch)", .RedText)
+        .TimedOut { name, .. } => ("Timed out: $name", .AmberText)
     }
 }
 
-/// Renders the Multiverse control strip, BloodDB branch pill, divergence summary, and missing-target pause banner.
+/// Renders the compact Compare Worlds control strip (only active when `Layout == CompareWorlds`).
 pub fn draw_multiverse_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if !s.multiverse.active { return }
     let mv = s.multiverse
-    let bg = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
+    let bg = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_XS) })
     v.col("mv_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style: bg }) { mut v =>
         v.describe(0, "Multiverse")
         v.row("mv_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-            kit.badge(mut v, "mv_title", "Multiverse (${mv.worlds.len()} Worlds)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Purple)), icon: "rectangle.split.3x1" }, t)
-            kit.button(mut v, "mv_sync", if mv.synced_hands { "Synced Hands: On" } else { "Synced Hands: Off" }, kit.ButtonLook { kind: .Plain, on: .Some(mv.synced_hands), tint: if mv.synced_hands { .Some(t.shade(.Green)) } else { .None }, icon: "hand.tap.fill" }, t, .ToggleMultiverseSync)
+            v.text("mv_title", "Multiverse (${mv.worlds.len()} Worlds)", t.strong(mut v, .Meta, .Text))
+            kit.button(mut v, "mv_sync", if mv.synced_hands { "Synced Hands: On" } else { "Synced Hands: Off" }, kit.ButtonLook { kind: .Plain, on: .Some(mv.synced_hands), tint: if mv.synced_hands { .Some(t.shade(.Cyan)) } else { .None } }, t, .ToggleMultiverseSync)
             let z = if !mv.worlds.is_empty() { mv.worlds[0].page_zoom } else { 0.5 }
             let lw = mv.logical_width.to_u64()
-            kit.button(mut v, "mv_vp", "Desktop ${lw}px · pageZoom ${fmt_zoom(z)}", kit.ButtonLook { kind: .Plain, tint: .Some(t.shade(.Cyan)), icon: "macwindow", tip: "Cycle desktop logical viewport width (1024/1200/1280px) scaled via WKWebView.pageZoom" }, t, .CycleMultiverseViewport)
-            let (blbl, btint) = barrier_pill(mv.barrier, t)
-            kit.badge(mut v, "mv_barrier", blbl, kit.BadgeLook { as_: .Pill, tint: .Some(btint) }, t)
+            kit.button(mut v, "mv_vp", "Desktop ${lw}px · pageZoom ${fmt_zoom(z)}", kit.ButtonLook { kind: .Plain }, t, .CycleMultiverseViewport)
+            let (blbl, btone) = barrier_text(mv.barrier)
+            v.text("mv_barrier", blbl, t.words(mut v, .Micro, btone))
             v.space()
-            kit.button(mut v, "mv_order", "Click Place Order (Synced)", kit.ButtonLook { kind: .Primary, icon: "cursorarrow.click.2", tip: "Broadcast ranked semantic Place Order click across all panes" }, t, .MultiverseClickOrder)
-            kit.button(mut v, "mv_close", "Close Multiverse", kit.ButtonLook { kind: .Danger, icon: "xmark.circle", tip: "Close all Multiverse WebContent stages and child Worlds (0 orphans)" }, t, .CloseMultiverse)
+            kit.button(mut v, "mv_order", "Click Place Order", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)) }, t, .MultiverseClickOrder)
+            kit.button(mut v, "mv_close", "Close", kit.ButtonLook { kind: .Plain }, t, .CloseMultiverse)
         }
-        if !s.multiverse_obs.branches.is_empty() {
-            v.row("mv_sub", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-                kit.badge(mut v, "mv_bdb", "BloodDB: multiverse/${s.multiverse_obs.run_id}/* (${s.multiverse_obs.branches.len()} isolated)", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)) }, t)
-                v.text("mv_sched_txt", "Shared D4 Schedule: ${mv.shared_schedule.summary()}", t.words(mut v, .Micro, .TextDim))
-                v.space()
-            }
-        }
-        // Unmistakable red pause banner when a follower branch lacks the semantic anchor.
         if mv.barrier is .PausedMissingTarget { branch, anchor, .. } {
-            let pstyle = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.15)), border_w: 1.5, border: .Some(t.color(.RedText)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
+            let pstyle = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Red), 0.14)), border_w: 1.0, border: .Some(t.color(.RedText)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
             v.row("mv_pause", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM, style: pstyle }) { mut v =>
-                kit.symbol(mut v, "mv_p_ic", "pause.circle.fill", t.icon(.Body), t.color(.RedText))
-                kit.badge(mut v, "mv_p_badge", "PAUSED · Missing Target", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t)
-                v.text("mv_p_msg", "Branch '$branch' is missing semantic anchor $anchor — paused safely (0 blind coordinate clicks sent).", t.strong(mut v, .Meta, .RedText))
+                kit.symbol(mut v, "mv_p_ic", "pause.circle.fill", t.icon(.Meta), t.color(.RedText))
+                v.text("mv_p_msg", "PAUSED — Branch '$branch' is missing semantic anchor $anchor (0 blind coordinate clicks sent).", t.strong(mut v, .Meta, .RedText))
                 v.space()
                 kit.button(mut v, "mv_resume", "Resume", kit.ButtonLook { kind: .Plain }, t, .ResumeMultiverse)
             }
         }
-        // Inline visual + network divergence callouts (one compact line per diverged candidate World so width stays bounded).
-        if !mv.diffs.is_empty() {
-            let has_div = mv.diffs.any({ d => d.diverged || !d.layout_shift.is_empty() })
-            if has_div {
-                let dstyle = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.10)), border_w: 1.0, border: .Some(t.laid(t.shade(.Amber), 0.42)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
-                v.col("mv_diffs", ui.Box { w: .Fill, gap: 4.0, style: dstyle }) { mut v =>
-                    for i in 0..mv.diffs.len() {
-                        let d = mv.diffs[i]
-                        if !d.diverged && d.layout_shift.is_empty() { continue }
-                        v.row("mv_drow_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
-                            if i == 0 {
-                                kit.badge(mut v, "mv_div_tag", "Divergence", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)), icon: "arrow.triangle.branch" }, t)
-                            }
-                            if d.diverged {
-                                let dtint = if d.headline.contains("PAUSED") { t.shade(.Red) } else { t.shade(.Amber) }
-                                kit.badge(mut v, "mv_dh_$i", d.headline, kit.BadgeLook { as_: .Mono, tint: .Some(dtint) }, t)
-                            }
-                            if !d.layout_shift.is_empty() {
-                                kit.badge(mut v, "mv_ds_$i", "${d.branch}: ${d.layout_shift}", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)) }, t)
-                            }
-                            v.space()
-                        }
+        if !mv.diffs.is_empty() && mv.diffs.any({ d => d.diverged || !d.layout_shift.is_empty() }) {
+            let dstyle = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.10)), border_w: 1.0, border: .Some(t.laid(t.shade(.Amber), 0.35)), radius: kit.RADIUS_MD, pad: ui.Insets.xy(kit.SPACE_MD, kit.SPACE_XS) })
+            v.col("mv_diffs", ui.Box { w: .Fill, gap: 3.0, style: dstyle }) { mut v =>
+                for i in 0..mv.diffs.len() {
+                    let d = mv.diffs[i]
+                    if !d.diverged && d.layout_shift.is_empty() { continue }
+                    v.row("mv_drow_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+                        if i == 0 { v.text("mv_div_tag", "Divergence", t.strong(mut v, .Micro, .AmberText)) }
+                        if d.diverged { v.text("mv_dh_$i", d.headline, t.words(mut v, .Mono, if d.headline.contains("PAUSED") { .RedText } else { .AmberText })) }
+                        if !d.layout_shift.is_empty() { v.text("mv_ds_$i", "${d.branch}: ${d.layout_shift}", t.words(mut v, .Micro, .TextDim)) }
                     }
                 }
             }
@@ -87,7 +65,7 @@ pub fn draw_multiverse_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     kit.rule(mut v, "mv_rule", t, .Hairline)
 }
 
-/// Renders 2–3 side-by-side desktop-scaled (`WKWebView.pageZoom`) `ShellStage` panes with prominent Master Driver framing.
+/// Renders 2–3 side-by-side desktop-scaled `ShellStage` panes with clear Master Driver framing.
 pub fn draw_multiverse_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let mv = s.multiverse
     v.row("mv_stages", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: v.style(ui.Style { pad: ui.Insets.all(4.0) }) }) { mut v =>
@@ -95,43 +73,24 @@ pub fn draw_multiverse_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             let w = mv.worlds[i]
             let is_master = i == mv.master_index
             let is_missing = !w.missing_anchor.is_empty()
-            let border_color = if is_master { t.color(.Blue) } else if is_missing { t.color(.RedText) } else { t.color(.ToolbarBorder) }
-            let border_w: f32 = if is_master { 2.5 } else if is_missing { 2.0 } else { 1.0 }
+            let border_color = if is_master { t.color(.Cyan) } else if is_missing { t.color(.RedText) } else { t.color(.ToolbarBorder) }
+            let border_w: f32 = if is_master { 2.0 } else if is_missing { 2.0 } else { 1.0 }
             let pane_style = v.style(ui.Style { clip_children: true, radius: kit.RADIUS_MD, border_w, border: .Some(border_color), bg: .Some(t.color(.Column)) })
             v.col("mv_pane_$i", ui.Box { w: .Fill, h: .Fill, style: pane_style }) { mut v =>
-                let hdr_bg = if is_master { t.laid(t.shade(.Blue), 0.16) } else if is_missing { t.laid(t.shade(.Red), 0.14) } else { t.color(.Column) }
+                let hdr_bg = if is_master { t.laid(t.shade(.Cyan), 0.12) } else if is_missing { t.laid(t.shade(.Red), 0.12) } else { t.color(.Column) }
                 let hdr = v.style(ui.Style { bg: .Some(hdr_bg), pad: ui.Insets.xy(kit.SPACE_SM, kit.SPACE_XS) })
-                v.col("mv_phdr_$i", ui.Box { w: .Fill, gap: 3.0, style: hdr }) { mut v =>
-                    v.row("mv_ptop_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
-                        if is_master {
-                            kit.badge(mut v, "mv_master_$i", "MASTER DRIVER", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Blue)), icon: "star.fill" }, t)
-                        } else {
-                            kit.button(mut v, "mv_mk_master_$i", "Make Master", kit.ButtonLook { kind: .Plain, tip: "Switch active Master Driver to ${w.branch}" }, t, .SetMasterDriver { index: i })
-                        }
-                        kit.badge(mut v, "mv_br_$i", w.branch, kit.BadgeLook { as_: .Mono, tint: .Some(if is_missing { t.shade(.Red) } else if is_master { t.shade(.Cyan) } else { t.shade(.Purple) }) }, t)
-                        v.space()
-                        let vp_px = if w.dom.viewport_width > 0 { w.dom.viewport_width } else { workshop.effective_viewport_px(w.pane_width, w.page_zoom) }
-                        let vp_ok = !w.dom.mobile_collapsed && vp_px >= 1024
-                        kit.badge(mut v, "mv_z_$i", "zoom ${fmt_zoom(w.page_zoom)} · ${vp_px}px", kit.BadgeLook { as_: .Mono, tint: .Some(if vp_ok { t.shade(.Green) } else { t.shade(.Amber) }) }, t)
-                    }
-                    v.row("mv_pbot_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
-                        let posts = w.order_post_count()
-                        let orders = std.num.max(w.dom.order_count, posts)
-                        let ord_lbl = if orders == 1 { "1 order" } else { "$orders orders" }
-                        let ord_tint = if orders > 1 { t.shade(.Amber) } else if orders == 1 { t.shade(.Green) } else { t.shade(.TextDim) }
-                        kit.badge(mut v, "mv_ord_$i", "$posts POST /api/order · $ord_lbl", kit.BadgeLook { as_: .Mono, tint: .Some(ord_tint) }, t)
-                        if is_missing {
-                            kit.badge(mut v, "mv_miss_$i", "MISSING: ${w.missing_anchor}", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t)
-                        } else if w.last_replay is .Some(rep) && rep.found {
-                            kit.badge(mut v, "mv_hit_$i", "${rep.matched_by} (${rep.x},${rep.y})", kit.BadgeLook { as_: .Chip, tint: .Some(t.shade(.Green)) }, t)
-                        }
-                        v.space()
-                    }
+                v.row("mv_phdr_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS, style: hdr }) { mut v =>
+                    if is_master { v.text("mv_master_$i", "MASTER DRIVER", t.strong(mut v, .Micro, .Cyan)) }
+                    else { kit.button(mut v, "mv_mk_master_$i", "Make Master", kit.ButtonLook { kind: .Bare }, t, .SetMasterDriver { index: i }) }
+                    v.text("mv_br_$i", w.branch, t.strong(mut v, .Mono, if is_missing { .RedText } else { .Text }))
+                    v.space()
+                    let posts = w.order_post_count()
+                    let orders = std.num.max(w.dom.order_count, posts)
+                    v.text("mv_ord_$i", if orders == 1 { "1 order" } else { "$orders orders" }, t.words(mut v, .Mono, if orders > 1 { .AmberText } else { .TextDim }))
+                    if is_missing { v.text("mv_miss_$i", "MISSING: ${w.missing_anchor}", t.strong(mut v, .Micro, .RedText)) }
                 }
                 kit.rule(mut v, "mv_prule_$i", t, .Hairline)
-                v.col("mv_slot_wrap_$i", ui.Box.fill()) { mut v =>
-                    v.surface("mv_stage_$i", w.slot, .Fill, .Fill)
-                }
+                v.col("mv_slot_wrap_$i", ui.Box.fill()) { mut v => v.surface("mv_stage_$i", w.slot, .Fill, .Fill) }
             }
         }
     }
