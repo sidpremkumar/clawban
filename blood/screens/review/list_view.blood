@@ -76,7 +76,11 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
                 if screens.pulls.review_of(p) is .Some((words, icon, tone)) { kit.badge(mut v, "review", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) }
                 if screens.pulls.is_live(p) && !(p.checks is .None) { kit.dot(mut v, "checks", 7.0, t.color(screens.pulls.checks_of(p).0)) }
             }
-            if row.card is .Some(card) { kit.icon_button(mut v, "card", "Show the card of #${p.number}", "rectangle.on.rectangle", kit.ButtonLook {}, t, .Do(.Card(card))) }
+            if row.card is .Some(card) {
+                let tip = if row.card_title == "" { "Show its card" } else { "Show its card, ${row.card_title}" }
+                if s.width > 900.0 && row.card_title != "" { v.row("of", ui.Box { w: kit.pt(t.scaled(150.0)) }) { mut v => v.decorative(); kit.one_line(mut v, "card", row.card_title, t.words(mut v, .Micro, .TextFaint)) } }
+                kit.icon_button(mut v, "card", "Show the card of #${p.number}", "rectangle.on.rectangle", kit.ButtonLook { tip }, t, .Do(.Card(card)))
+            }
             draw_copy(mut v, "Copy the link of #${p.number}", s.copied.is_on(p.url), t, .Copy { url: p.url.clone() })
         }
     }

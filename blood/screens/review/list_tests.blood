@@ -91,6 +91,12 @@ test "the most urgent of a repository comes first, those of the boards before th
     for words in ["Pull request #36, Save a search and run it again, Open, Checks failing", "Pull request #43, Update the tiles, Draft, Checks pending", "Pull request #41, Write a trail as text, Merged", "Show the card of #36", "acme/garden", "acme/harbour"] { std.test.assert_eq(words, r.says(words), true) }
     let sizes: Vec<bool> = [r.w.rect_of(r.a.s.list_id().child("rows").child("strip").child(address(n)).child("row").child("over").child("face").child("size")).is_some() for n in [41u64, 38]]
     assert sizes == [true, false]
+    // The card's title stands beside its button where there is room.
+    let named = garden()
+    named[4].card_title = "Searches that stay"
+    let wide = rig(named, harbour())
+    let titled: Vec<bool> = [wide.w.rect_of(wide.a.s.list_id().child("rows").child("strip").child(address(n)).child("row").child("over").child("of")).is_some() for n in [36u64, 38]]
+    assert titled == [true, false]
     // A search shows only what it finds, by what is most urgent.
     let more = page([[], [row(a_pull(31, "Draw the chart"))]], [row(data.Pull { checks: .Failing, ..a_pull(90, "Light the pier") })])
     more.repos[1].is_cut = true

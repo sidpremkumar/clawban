@@ -136,7 +136,7 @@ line here is open**, that is until every line says "merged".
 | The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | merged | 25 / 45 |
 | Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | merged | 15 / 5 |
 | Pull requests: what a read of the pages found: titles in the notes to an agent are one line and cut, the line about threads opens the files, a check says why it waits, the header says what the reviews came to, a file's header names it in the chat, the arrows fold a folder, a copied link shows it, sizes and all labels in the lists, and a way to the board's settings | 8 | 6d | in the next PR of 6d | 60 / 60 |
-| B: a pull request in the list of all says which card it is of, and one can be right clicked where the user chooses which to review | 8 | 6d | not begun | 30 / 20 |
+| B: a pull request can be right clicked where the user chooses which to review | 8 | 6d | not begun | 20 / 10 |
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b, in the next PR | being built | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #727 | 85 / 170 |
