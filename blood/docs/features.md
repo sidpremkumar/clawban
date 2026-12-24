@@ -113,7 +113,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | in the PR for all pull requests |  |
 | Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | not begun | 540 / 450 |
 | Pull requests: the chat beside the page | 8 | 6d | in the PR for all pull requests | 365 / 480 |
-| Chats beside a pull request run in Rex too, with a token of their own that the engine knows by the board. Until then the window offers only T3 for them | 8 | Open | not begun | – |
+| The chat beside a pull request runs in T3 Code only, by design | 8 | 6a | merged | – |
 | Pull requests: the rest of the page of one | 8 | 6d | in the PR for all pull requests | 200 / – |
 | Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | in the PR for all pull requests | 40 / 30 |
 | Pull requests: pictures of the pages for the tests | 8 | 6d | in the PR for all pull requests | – / 100 |
