@@ -71,9 +71,10 @@ test "why an update was refused stays until somebody looks again" {
     assert u.says() == "Update refused: it isn't signed by the maker of this app" && u.look() == .Some(.Look)
 }
 
-/// Two small apps without a certificate, which can be told only by their code, for each kind of processor. `broken` is the first one, changed after it was signed.
-const MAKE: str = r#"cd "$1" && for app in good other; do
-    mkdir -p $app.app/Contents/MacOS && cp /usr/bin/true $app.app/Contents/MacOS/x && plutil -create xml1 $app.app/Contents/Info.plist &&
+const KINDS: str = "x86_64 arm64"
+/// Two small apps without a certificate, which can be told only by their code, for each of the kinds of processor in `$2`. `broken` is the first one, changed after it was signed.
+const MAKE: str = r#"cd "$1" && echo 'int main(void) { return 0; }' > x.c && clang $(printf -- '-arch %s ' $2) x.c -o x && for app in good other; do
+    mkdir -p $app.app/Contents/MacOS && cp x $app.app/Contents/MacOS/x && plutil -create xml1 $app.app/Contents/Info.plist &&
     for pair in CFBundleExecutable=x CFBundleIdentifier=dev.clawban.blood.$app CFBundleVersion=7; do plutil -insert ${pair%=*} -string ${pair#*=} $app.app/Contents/Info.plist || exit 1; done
     codesign --force --sign - $app.app || exit 1
     for arch in $(lipo -archs $app.app/Contents/MacOS/x); do codesign -dvvv --arch $arch $app.app 2>&1 | sed -n 's/^CDHash=//p'; done > $app.code
@@ -87,23 +88,31 @@ fn why_not(parts: Vec<str>) -> str needs { Sparkle } {
 
 test "only an app with the right signature, id and build is taken" {
     provide { std.sys.Host, Sparkle } {
-        let dir = std.r#test.TempDir.new_in("/tmp", "update")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let at = dir.path()
-        let _ = std.sys.Process.run(std.sys.Command { args: ["-c", MAKE.clone(), "make", at.clone()], ..std.sys.command("/bin/sh") })?
-        let codes = ["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")]
-        let wants = std.text.join(codes, " or ")
-        let (good, id) = ("$at/good.app", "dev.clawban.blood.good")
-        assert why_not([good.clone(), wants.clone(), id.clone(), "7"]) == ""
-        // Somebody else signed it, which Sparkle alone would take, or it was changed since.
-        for bad in ["other", "broken"] { assert why_not(["$at/$bad.app", wants.clone(), id.clone(), "7"]).contains("it isn't signed by the maker of this app") }
-        // What only one kind of processor would run is looked at too.
-        assert codes.len() == 2 && why_not([good.clone(), codes[0].clone(), id.clone(), "7"]).contains("it isn't signed by the maker of this app")
-        assert why_not(["$at/gone.app", wants.clone(), id.clone(), "7"]) != ""
-        assert why_not([good.clone(), wants.clone(), "dev.clawban.blood.another", "7"]) == "it is another app"
-        assert why_not([good.clone(), wants.clone(), id.clone(), "8"]) == "it isn't the build that was offered"
-        // A copy that doesn't say whom it trusts trusts nobody.
-        assert why_not([good.clone(), "", id.clone(), "7"]) == "this copy doesn't say who may sign its updates" && why_not([good, "no requirement", id, "7"]) != ""
+        // However many kinds of processor it is for.
+        for kinds in ["arm64", KINDS.clone(), "x86_64 arm64 arm64e"] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "update")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let at = dir.path()
+            assert std.sys.Process.run(std.sys.Command { args: ["-c", MAKE.clone(), "make", at.clone(), kinds.clone()], ..std.sys.command("/bin/sh") })?.status == .Code { code: 0 }
+            let codes = ["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")]
+            assert codes.len() == kinds.split(" ").len()
+            let wants = std.text.join(codes, " or ")
+            let (good, id) = ("$at/good.app", "dev.clawban.blood.good")
+            assert why_not([good.clone(), wants.clone(), id.clone(), "7"]) == ""
+            // Somebody else signed it, which Sparkle alone would take, or it was changed since.
+            for bad in ["other", "broken"] { assert why_not(["$at/$bad.app", wants.clone(), id.clone(), "7"]).contains("it isn't signed by the maker of this app") }
+            // What only one kind of processor would run is looked at too, whichever it is.
+            for wrong in codes {
+                let rest = [code.clone() for code in codes if code != wrong]
+                assert rest.len() == codes.len() - 1
+                if !rest.is_empty() { assert why_not([good.clone(), std.text.join(rest, " or "), id.clone(), "7"]).contains("it isn't signed by the maker of this app") }
+            }
+            assert why_not(["$at/gone.app", wants.clone(), id.clone(), "7"]) != ""
+            assert why_not([good.clone(), wants.clone(), "dev.clawban.blood.another", "7"]) == "it is another app"
+            assert why_not([good.clone(), wants.clone(), id.clone(), "8"]) == "it isn't the build that was offered"
+            // A copy that doesn't say whom it trusts trusts nobody.
+            assert why_not([good.clone(), "", id.clone(), "7"]) == "this copy doesn't say who may sign its updates" && why_not([good, "no requirement", id, "7"]) != ""
+        }
     }
 }
 
@@ -129,7 +138,7 @@ test "an update is looked at before it is unpacked" {
         let dir = std.r#test.TempDir.new_in("/tmp", "update")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let at = dir.path()
-        for how in [MAKE, PACK] { assert std.sys.Process.run(std.sys.Command { args: ["-c", how.clone(), "make", at.clone()], ..std.sys.command("/bin/sh") })?.status == .Code { code: 0 } }
+        for how in [MAKE, PACK] { assert std.sys.Process.run(std.sys.Command { args: ["-c", how.clone(), "make", at.clone(), KINDS.clone()], ..std.sys.command("/bin/sh") })?.status == .Code { code: 0 } }
         let wants = std.text.join(["cdhash H\"$code\"" for code in std.sys.Fs.read_text("$at/good.code")?.trim().split("\n")], " or ")
         let (id, look) = ("dev.clawban.blood.good", "$at/look/here")
         for (says, all) in [
@@ -149,7 +158,7 @@ test "an update is looked at before it is unpacked" {
         for (by, most, good) in [
             ("/usr/bin/sandbox-exec", "9000000", true), ("/usr/bin/sandbox-exec", "9000", false), ("$at/nothing", "9000000", false), ("/usr/bin/false", "9000000", false), ("$at/slow", "9000000", false)
         ] {
-            let seconds = if by.ends_with("slow") { "0.5" } else { "10" }
+            let seconds = if by.ends_with("slow") { "3" } else { "10" }
             let why = why_not(["$at/good", wants.clone(), id.clone(), "7", look.clone(), by.clone(), most.clone(), seconds])
             assert (if good { why == "" } else { why.contains("the download can't be unpacked") }) && !std.sys.Fs.exists(look)?
         }
