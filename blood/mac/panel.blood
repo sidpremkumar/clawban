@@ -19,20 +19,44 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
 /// After each message: the board's page in the panel, and the chat of whoever it shows then.
 fn Window.show_panel(mut w: Window) {
     let who: (Option<base.TextId<base.of.Thread>>, str, str) = (.None, "", "")
+    let at: Option<(Option<str>, data.Runtime)> = .None
     if w.page is .Some((page, revision)) {
         w.panel.show(page, revision)
         if w.panel.talk() is .Some(thread) {
             who = (.Some(thread.clone()), "Captain", "The captain")
-            if w.panel.tab() is .Minion { who = (.Some(thread.clone()), "Minion", "The minion") }
+            let (runs_in, is_card) = (runtime_of(page.board.captain), false)
+            if w.panel.tab() is .Minion {
+                who = (.Some(thread.clone()), "Minion", "The minion")
+                runs_in = runtime_of(page.board.minion)
+            }
             for (mission, mate) in w.panel.mates {
                 if mate != thread || w.panel.left.mission != .Some(mission) { continue }
-                let title = if w.missions.page is .Some(them) && them.missions.find({ row => row.mission.id == mission }) is .Some(row) { row.mission.title.clone() } else { "" }
+                let title = if w.missions.page is .Some(them) && them.missions.find({ row => row.mission.id == mission }) is .Some(row) {
+                    runs_in = runtime_of(row.mission.mate)
+                    row.mission.title.clone()
+                } else { "" }
                 who = (.Some(thread.clone()), title, "The mission's mate")
             }
-            for c in page.cards { if w.panel.left.agent_card == .Some(c.id) && c.thread == .Some(thread.clone()) { who = (.Some(thread.clone()), c.title.clone(), "The agent") } }
+            for c in page.cards { if w.panel.left.agent_card == .Some(c.id) && c.thread == .Some(thread.clone()) {
+                who = (.Some(thread.clone()), c.title.clone(), "The agent")
+                runs_in = c.runtime ?? .T3
+                is_card = true
+            } }
+            at = .Some((folder_of(page.board, runs_in, is_card), runs_in))
         }
     }
     w.chats.go(who.0, who.1, who.2)
+    w.chats.works(at)
+}
+
+priv fn runtime_of(who: Option<json.Kept<data.Coordinator>>) -> data.Runtime { if who is .Some(them) { them.value.runs_in() } else { .T3 } }
+
+/// The folder of the board's project, for skills that only this project has.
+priv fn folder_of(board: data.Board, runs_in: data.Runtime, is_card: bool) -> Option<str> {
+    let t3: Option<str> = if board.t3 is .Some(it) { .Some(it.value.workspace_root.clone()) } else { .None }
+    let rex: Option<str> = if board.rex is .Some(it) { .Some(it.value.repo_path.clone()) } else { .None }
+    // A card's agent works in the repository, also one in T3 Code.
+    if is_card || runs_in == .Rex { rex ?? t3 } else { t3 ?? rex }
 }
 
 /// How a command ended. True when it was the panel's and the panel says why.
