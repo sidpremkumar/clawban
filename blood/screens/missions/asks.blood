@@ -3,7 +3,15 @@ namespace screens.missions
 
 fn draw_asks(mut v: ui.View<In>, s: Screen, m: data.Mission, t: kit.Theme) {
     let own = s.on == .Some(m.id)
-    v.col("all", ui.Box { gap: 8.0 }) { mut v => for i in 0..(if own { m.questions.len() } else { 1 }) { draw_question(mut v, s, m, m.questions[i].value, own, t) } }
+    v.col("all", ui.Box { gap: 8.0 }) { mut v =>
+        if !s.is_at_bench { for i in 0..(if own { m.questions.len() } else { 1 }) { draw_question(mut v, s, m, m.questions[i].value, own, t) }; return }
+        // One at a time.
+        draw_queue(mut v, s, m, t)
+        let q: view data.Question = m.questions[s.first_of(m)].value
+        draw_question(mut v, s, m, q, own, t)
+        let n = std.num.min(q.options.len(), 9)
+        if n > 0 { small(mut v, "keys", "Press ${if n == 1 { "1" } else { "1–$n" }} to lock an option, or show the chat below to ask the mate first.", .TextFaint, t) }
+    }
 }
 
 priv fn draw_question(mut v: ui.View<In>, s: Screen, m: data.Mission, q: data.Question, own: bool, t: kit.Theme) {

@@ -3,7 +3,7 @@
 
 Every start gets an environment made from nothing, folders of its own that go afterwards, and a time limit. Only what was started here is
 ended here, by its pid. The refusal of the installed app's folder is tested in store, never with a program."""
-import json, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -65,7 +65,7 @@ class Trial:
                     return json.loads(s.makefile().readline())["reply"]["Hello"]
             except (FileNotFoundError, ConnectionError):
                 time.sleep(0.02)
-        raise AssertionError(f"no hello, exit {p.poll()}")
+        raise AssertionError(f"no hello, exit {p.poll()}: {p.stdout.readline() if p.poll() is not None and p.stdout else None}")
 
     def heard(self, p, begins, count=1):
         """The first so many lines on its standard error that begin like that, waited for."""
@@ -183,12 +183,176 @@ def a_trap_leaves_nobody_waiting(t):
     assert next_one.poll() is None
 
 
+def left_by_an_older_one(t):
+    """A folder as an older Clawban leaves it, without a word of this one's in it: name -> bytes."""
+    p = t.start()
+    t.hello(p)
+    board = t.act("pier", {"Board": {"0": {"Create": {"name": "Pier", "columns": [{"id": None, "name": "To Do", "role": "todo"}], "edits": []}}}})["Did"]["0"]["made"][0]["Board"]["0"]
+    cards = [{"title": f"card {n}", "column": None, "local_only": True, "edits": []} for n in range(300)]
+    assert "Did" in t.act("cards", {"Card": {"0": {"Add": {"board": board, "cards": cards}}}})
+    t.app("say", json.dumps("Quit"))
+    p.communicate(timeout=30)
+    out = {name: body for name, body in files(t.home).items() if name in ("workspace.json", "workspace.backup.json", "settings.json")}
+    assert b'"before"' not in out["workspace.json"]
+    return {**out, "ui-state.json": b"{}", "rex-state/pane.json": b"{}", "canvases/made-up.json": b"[1]", "secrets.json": b"{}", "logs/engine.log": b"old\n"}
+
+
+def lay_out(home, older):
+    """New files, so that no mark of this Clawban is on them."""
+    if home.exists():
+        shutil.rmtree(home)
+    for name, body in older.items():
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_bytes(body)
+
+
+def copies(home, older):
+    """How many copies there are. Each is whole, and no key is in one."""
+    all_of_them = list(home.glob("older-clawban-*"))
+    for copy in all_of_them:
+        there = files(copy)
+        listed = {one["name"] for one in json.loads(there.pop("copy.json"))["files"]}
+        assert there == {name: older[name] for name in listed} and listed == set(older) - {"secrets.json", "logs/engine.log"}, listed
+    return len(all_of_them)
+
+
+def the_first_start_cut_off(t, rounds=100):
+    """Killed anywhere in it, the older files are there or in a whole copy, and the next start is a first one until one was done."""
+    older = left_by_an_older_one(t)
+    lay_out(t.home, older)
+    began = time.monotonic()
+    t.hello(t.start())
+    takes, seen = time.monotonic() - began, {"before the copy": 0, "with half of it": 0, "with the copy only": 0, "after the save": 0}
+    t.started[-1].kill()
+    t.started[-1].wait(5)
+    for n in range(rounds):
+        lay_out(t.home, older)
+        p = t.start()
+        time.sleep(takes * n / rounds)
+        p.kill()
+        p.communicate()
+        count, is_saved = copies(t.home, older), (t.home / "workspace.json").read_bytes() != older["workspace.json"]
+        assert count == 1 or not is_saved, f"round {n}: changed without a copy"
+        seen["after the save" if is_saved else "with the copy only" if count else "with half of it" if list(t.home.glob(".older*")) else "before the copy"] += 1
+        for again in range(2):
+            p = t.start()
+            t.hello(p)
+            boards = json.loads((t.home / "workspace.json").read_text())
+            since = boards["before"]["since"] if again == 0 else since
+            assert boards["before"]["since"] == since and len(boards["cards"]) == 300 and copies(t.home, older) == 1, f"round {n}, start {again}"
+            p.kill()
+            p.communicate()
+    print(f"      {rounds} kills of a first start: {seen}")
+    assert seen["after the save"] and seen["before the copy"]
+
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+# What may be new or other after a day's work: the files in the copy, what is this Clawban's own, and what only says how it is reached.
+WRITTEN = r"(workspace|workspace\.backup|settings|session-restarts|outbox|mcp)\.json|(icons|canvases|rex-state|rex-prompts|logs|recovery)/.*|store\.lock|older-clawban-.*"
+
+
+def every_older_file(t):
+    """After a first start, ordinary work and another start each older file is as it was, or in the copy as it was; keys and tokens are as they were."""
+    older = left_by_an_older_one(t)
+    boards = json.loads(older["workspace.json"])
+    shed = json.loads(json.dumps(boards["boards"][0]))
+    shed.update(id="0B000000-0000-4000-8000-000000000002", name="Shed", icon={"image": {"fileName": "shed.png"}},
+                localCanvases=[{"id": "c1", "title": "Plan", "updatedAt": shed["createdAt"], "version": 1}], columns=[{**c, "id": "0C" + c["id"][2:]} for c in shed["columns"]])
+    boards["boards"].append(shed)
+    older = {
+        **older, "workspace.json": json.dumps(boards).encode(), "workspace.backup.json": older["workspace.json"], "settings.json": b'{"schema":1,"later":{"a":[1]}}',
+        "ui-state.json": b'{"later":1}', "session-restarts.json": b"{}", "outbox.json": b'{"messages":[]}', "store.json": b"{}", "t3-token": b"made up",
+        "secrets.json": b'{"linear":"made up","later":1}', "tokens/registry.json": b"[]", "tokens/cb_1.token": b"made up", "icons/shed.png": PNG, "canvases/c1.html": b"<p>Plan",
+        "rex-state/pane.json": b"{}", "rex-prompts/one.md": b"Hello", "digests/one.md": b"Done", "renders/canvas-c1.png": PNG, "attachments/" + "a" * 32 + "/image.png": PNG, "attachments/" + "a" * 32 + "/unsent": b"",
+        "logs/moves.log": b"old\n", "later.json": b"{}", "later/file": b"1",
+    }
+    lay_out(t.home, older)
+    # So old that whatever clears by age would take it.
+    for one in t.home.rglob("*"):
+        os.utime(one, (time.time() - 40 * 86400,) * 2)
+    (t.top / "icon.png").write_bytes(PNG)
+    pier = boards["boards"][0]["id"]
+    p = t.start()
+    t.hello(p)
+    for n, command in enumerate([
+        {"App": {"0": {"Set": {"key": "app.perfTimings", "value": "true"}}}},
+        {"Board": {"0": {"Edit": {"board": pier, "edits": [{"Name": {"0": "Quay"}}]}}}},
+        {"Board": {"0": {"Edit": {"board": pier, "edits": [{"IconFrom": {"path": str(t.top / "icon.png")}}]}}}},
+        {"Board": {"0": {"Delete": {"board": shed["id"]}}}},
+        {"Card": {"0": {"Delete": {"card": boards["cards"][0]["id"]}}}},
+        {"Crew": {"0": {"FromBefore": {"0": "Close"}}}},
+    ]):
+        said = t.act(f"work {n}", command)
+        assert "Did" in said, (command, said)
+    t.app("say", json.dumps("Quit"))
+    p.communicate(timeout=30)
+    t.hello(t.start())
+    t.app("say", json.dumps("Quit"))
+    t.started[-1].communicate(timeout=30)
+    there = files(t.home)
+    [copy] = t.home.glob("older-clawban-*")
+    kept = files(copy)
+    for name, body in older.items():
+        assert there.get(name) == body or kept.get(name) == body, f"{name} is lost"
+        assert there.get(name) == body or not re.match("secrets|tokens|t3-token", name), f"{name} was written"
+        assert not re.match("secrets|tokens|t3-token|mcp", name) or name not in kept, f"{name} is in the copy"
+    changed = {name for name in there if older.get(name) != there[name]} | {name for name in older if name not in there}
+    assert {"workspace.json", "settings.json", "icons/shed.png", "canvases/c1.html"} <= changed, changed
+    assert all(re.fullmatch(WRITTEN, name) for name in changed), f"a new kind of file, which has to be in the copy or left alone: {changed}"
+    assert json.loads(there["settings.json"])["later"] == {"a": [1]}
+
+
+def a_full_disk(t):
+    """No room for the copy: the reason is said and nothing changes. With room again the start goes on, and what is refused later for want of room is done once there is some."""
+    older = left_by_an_older_one(t)
+    image, disk = t.top / "disk.dmg", t.top / "disk"
+    run = lambda *args: subprocess.run(["hdiutil", *args], check=True, capture_output=True, timeout=60)
+    run("create", "-size", "8m", "-fs", "HFS+", "-volname", "made-up", image)
+    run("attach", image, "-nobrowse", "-mountpoint", disk)
+    try:
+        t.home = disk / "data"
+        lay_out(t.home, older)
+
+        def fill():
+            with open(disk / "filler", "ab", buffering=0) as f:
+                for size in 65536, 4096, 512:
+                    try:
+                        while f.write(bytes(size)):
+                            pass
+                    except OSError:
+                        pass
+
+        fill()
+        # The lock and its note need a little.
+        with open(disk / "filler", "r+b") as f:
+            f.truncate((disk / "filler").stat().st_size - 16384)
+        t.refusal("The disk is full: make room for", home=str(t.home), within=20)
+        assert {name: body for name, body in files(t.home).items() if name in older} == older and not list(t.home.glob("*older-clawban*"))
+        (disk / "filler").unlink()
+        p = t.start()
+        t.hello(p)
+        assert copies(t.home, older) == 1
+        fill()
+        was = (t.home / "workspace.json").read_bytes()
+        board = "last", {"Board": {"0": {"Create": {"name": "Last", "columns": [{"id": None, "name": "To Do", "role": "todo"}], "edits": []}}}}
+        assert "Refused" in t.act(*board) and (t.home / "workspace.json").read_bytes() == was
+        (disk / "filler").unlink()
+        assert "Did" in t.act(*board) and (t.home / "workspace.json").read_text().count('"Last"') == 1
+        p.kill()
+        p.communicate()
+    finally:
+        run("detach", disk, "-force")
+
+
 CASES = {
     "without a folder it can use it says so, and leaves it as it is": refused_folders,
     "settings of a newer Clawban stay as they are": settings_of_a_newer_one,
     "one that is led to another engine ends without a word": led_to_another_engine,
     "it quits at once, whoever doesn't answer it": quits_at_once,
     "only what the app itself asked for is the user's": only_the_app_is_the_user,
+    "a first start that is killed loses nothing, and stays a first start until it is done": the_first_start_cut_off,
+    "after a first start and a day's work every older file is as it was or in the copy": every_older_file,
+    "with a full disk nothing is changed, and with room it goes on": a_full_disk,
     "after a trap nobody waits, and nothing is done twice": a_trap_leaves_nobody_waiting,
 }
 

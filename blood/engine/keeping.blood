@@ -108,6 +108,7 @@ fn Owner.next_free(o: Owner, at: base.Moment) -> Option<base.Moment> {
 /// `NotFound` when the thread doesn't have the seat any more, and `Busy` while something else is done with it.
 priv fn Owner.lend(mut o: Owner, who: crew.Sitter, leaves: bool, at: base.Moment) -> data.Coordinator fails { outside.Failed } {
     let .Some(there) = sitter(o.boards.value, who) else { fail failed(.NotFound, "That thread doesn't have the seat any more.") }
+    if o.boards.value.holds_seat(who.thread) { fail failed(.NotReady, "That thread is from before, and the user hasn't written to it yet.") }
     let has_mail: bool = o.boards.value.outbox.any({ l => l.value.board == who.board && l.value.seat == who.seat && l.value.given_up.is_none() })
     if o.is_busy(who.thread, at) || waits(o.waiting, who.thread) || (leaves && has_mail) { fail failed(.Busy { until: .None }, "A message to that thread is on its way.") }
     o.hold(who.thread, at.plus(MOST_HELD))

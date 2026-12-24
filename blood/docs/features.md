@@ -20,12 +20,14 @@ line here is open**, that is until every line says "merged".
 | Missions move on after a merge, and what only the user sees is looked at only while the app is in front | 6 | 6d | merged | 60 / 45 |
 | A notification is taken back once it no longer holds | 6 | 6c | merged | – |
 | A message that is there while the agent's old turn couldn't be stopped counts as sent, and Send now on it only stops the turn | 6 | 6c | merged | – |
-| Pasted pictures in the chat of an agent in Rex, and not the lines with their paths or Clawban's notes | 6 | 6c | in review | – |
+| Pasted pictures in the chat of an agent in Rex, and not the lines with their paths or Clawban's notes | 6 | 6c | merged | – |
 | Who wrote a message in the chat of an agent in Rex, when it wasn't the user | 6 | 6c | not begun | – |
-| The first board's name, the line, name and size of a pasted picture, and whether a service needs the user: written down once, in `data` | 6 | 6c | in review | – |
+| The first board's name, the line, name and size of a pasted picture, and whether a service needs the user: written down once, in `data` | 6 | 6c | merged | – |
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
+| The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
+| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
@@ -55,8 +57,8 @@ line here is open**, that is until every line says "merged".
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
-| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
-| The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
+| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #724 | 452 / 313 |
+| The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
@@ -112,7 +114,7 @@ line here is open**, that is until every line says "merged".
 | The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | being built | 25 / 45 |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #726 | 85 / 170 |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #727 | 85 / 170 |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | not begun | 136 / – |
@@ -126,7 +128,7 @@ line here is open**, that is until every line says "merged".
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
 | Import: its window | 8 | 6f | merged | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
-| The search and the import window in the app's window | 8 | 6f | in PR #726 | 260 / 235 |
+| The search and the import window in the app's window | 8 | 6f | in PR #727 | 260 / 235 |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | not begun | – |
 | Getting Started and Diagnostics in the app's window, and the Bridge from the menu bar | 8 | 6f, after the search | in PR #727 | 140 / 150 |
 | macOS is asked to allow notifications, its settings are opened and a test is sent, each at a press in Settings or the tour | 8 | 6f | in PR #727 | 85 / 30 |
@@ -134,7 +136,8 @@ line here is open**, that is until every line says "merged".
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
-| Quick add and the missions: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
+| Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
+| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | in PR #724 | in the workbench's |
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
 | New Session: files and pictures that go with the prompt | 8 | 6a | not begun | – |
 | New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
@@ -150,7 +153,7 @@ line here is open**, that is until every line says "merged".
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
-| A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
+| A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |

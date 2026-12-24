@@ -1,0 +1,75 @@
+/// Whatever is done to the boards, the next engine finds it as it was left: with the real rules and the real files in a folder of its own.
+namespace engine
+
+/// Numbers that look random and are the same each time.
+@derive(Copy) struct Dice { at: u64 }
+fn Dice.roll(mut d: Dice, sides: u64) -> u64 {
+    d.at = d.at.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+    (d.at >> 33) % sides
+}
+
+const HARD: [str; 8] = ["Water", "", " \t", "👩🏽‍💻 e\u{301} ﷽", "\u{202e}rtl\u{202c} \u{feff}\u{2028}\u{fffd}", "\u{0}\u{1f}\u{7f}\u{85}", "\"quoted\" \\back\\ \\ud800 $$dollar", "line\r\nline\n"]
+
+/// One that may well be refused, such as for a card that is gone.
+priv fn any_command(mut d: Dice, w: data.Workspace) -> data.Command {
+    let text: str = "${HARD[d.roll(HARD.len())]}${if d.roll(3) == 0 { "" } else { "${d.roll(1_000)}" }}"
+    let on: bool = d.roll(2) == 0
+    let board: data.Board = if w.boards.is_empty() { data.Board { created_at: AT, id: HOME, name: "Gone", sort_order: json.Order {} } } else { w.boards[d.roll(w.boards.len())].value.clone() }
+    let column: base.Id<base.of.Column> = if board.columns.is_empty() { nth<base.of.Column>(3, 9) } else { board.columns[d.roll(board.columns.len())].value.id }
+    let card: base.Id<base.of.Card> = if w.cards.is_empty() { FIRST } else { w.cards[d.roll(w.cards.len())].value.id }
+    match d.roll(16) {
+        0 => .Board(.Create { name: text, columns: [data.ColumnDraft { id: .None, name: "To Do", role: .Todo }, data.ColumnDraft { id: .None, name: "Done", role: .Done }], edits: [] })
+        1 => .Board(.Edit { board: board.id, edits: [.Name(text), .NotifyCaptain(on)] })
+        2 => .Board(.Complete { board: board.id, done: on })
+        3 => if d.roll(4) == 0 { .Board(.Delete { board: board.id }) } else { .Board(.AddSection { name: text }) }
+        4 | 5 | 6 => .Card(.Add { board: board.id, cards: [data.CardDraft { title: text, column: .Some(column), local_only: true, edits: [.Notes("$text $text"), .Priority(d.roll(5).to_u8())] }] })
+        7 => .Card(.Delete { card })
+        8 | 9 => .Card(.Edit { card, edits: [.Title(text)] })
+        10 => .Card(.Edit { card, edits: [.Notes(text), .Labels([HARD[d.roll(HARD.len())].clone()]), .Due(if on { .Some(AT.plus(base.Span.minutes(d.roll(9_000).to_i64()))) } else { .None })] })
+        11 | 12 => .Card(.Move { card, column, before: .None })
+        13 => .Card(.SetHandsOff { card, on })
+        14 => .Inbox(.Add { board: board.id, item: data.InboxDraft { detail: text.clone(), id: base.TextId<base.of.InboxItem> { text: "ib-${d.roll(9)}" }, kind: .Decision, summary: text } })
+        _ => .Mission(.Propose { board: board.id, goal: text, title: .None, autonomy: .None, milestone: .None })
+    }
+}
+
+test "any list of commands is there for the next engine, one that was refused changed nothing, and one asked for again is not done twice" {
+    let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
+    defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
+    provide { std.sys.Host, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac } { provide { missions.Rules } {
+        let (done, refused): (u64, u64) = (0, 0)
+        for seed in 1..7u64 {
+            let d: Dice = Dice { at: seed }
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let place: store.Place = store.Place.new(dir.join("data")?)?
+            let (left, last): (str, Option<data.Ask>) = ("", .None)
+            for start in 0..5u64 {
+                let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
+                defer let_go(move held)
+                provide { InStore(place, held) } {
+                    let at: base.Moment = AT.plus(base.Span.minutes(start.to_i64()))
+                    let o: Owner = Owner.start("e$start", place, held, data.Seen { at, zone_minutes: 0 })?
+                    let found: str = std.json.encode<json.Kept<data.Workspace>>(o.boards)
+                    if start > 0 { assert found == left && o.older.is_none() }
+                    // As the app asks once more after a restart.
+                    if last is .Some(ask) {
+                        let again: Done = o.act_all([ask.clone()], at)
+                        for answer in move again.answers { assert (move answer) is .Ok(_) }
+                        assert std.json.encode<json.Kept<data.Workspace>>(o.boards) == found
+                    }
+                    for n in 0..12u64 {
+                        let was: json.Kept<data.Workspace> = o.boards.clone()
+                        let ask: data.Ask = data.Ask { change: "$start $n", by: .User, command: any_command(mut d, o.boards.value) }
+                        let went: Done = o.act_all([ask.clone()], at)
+                        for answer in move went.answers {
+                            if (move answer) is .Ok(_) { last = .Some(ask.clone()); done += 1 } else { refused += 1; assert o.boards == was }
+                        }
+                    }
+                    left = std.json.encode<json.Kept<data.Workspace>>(o.boards)
+                }
+            }
+        }
+        assert done > 100 && refused > 10
+    } }
+}

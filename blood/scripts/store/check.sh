@@ -67,6 +67,43 @@ hold() { # who, the other
     check "$2 once $1 let go" "$2" held open
 }
 hold blood rust; hold rust blood
+dies() { # who, the other, who's program
+    CLAWBAN_HOME="$TMP/held" "$3" hold <pipe >"dead-$1.txt" 2>&1 & local pid=$!; exec 3>pipe
+    until_says "dead-$1.txt" "held by" || bad "$1 didn't get the folder"
+    kill -9 $pid; wait $pid 2>/dev/null; exec 3>&-
+    check "$2 once $1 was killed with the folder in its hands" "$2" held open
+}
+dies blood rust "$BLOOD"; dies rust blood "$RUST"
+
+# The first start in a folder of the older Clawban, going back to it, and coming again.
+cp -Rp demo first; mkdir -p first/canvases; echo '[]' >first/canvases/made-up.json
+copies() { find first -maxdepth 1 -name 'older-clawban-*' | wc -l | tr -d ' '; }
+in_copy() { for one in workspace.json settings.json canvases/made-up.json; do cmp "$1/$one" "$(find first -maxdepth 1 -name 'older-clawban-*' | sort | tail -1)/$one" || return 1; done; }
+cp -Rp first first-was
+check "first: Blood starts there" blood first first
+check "first: the copy has the files as Rust left them" in_copy first-was
+check "first: a second start makes no other" test "$(blood first first >/dev/null; copies)" = 1
+check "first: Rust opens what Blood left" rust first open
+cp -p first/workspace.json blood.json
+check "first: and writes it" rust first grow 1
+python3 - blood.json first/workspace.json <<'P' && ok "first: Rust keeps all of it but: $(cat last.txt)" || bad "first: Rust loses more than it may: $(cat last.txt)"
+import json, re, sys
+def keys(x, at=""):
+    if isinstance(x, dict):
+        for k, v in x.items(): yield from keys(v, f"{at}.{'*' if re.fullmatch('[0-9A-Fa-f-]{36}', k) else k}")
+    elif isinstance(x, list):
+        for v in x: yield from keys(v, at)
+    else: yield at, json.dumps(x)
+was, now = (sorted(keys(json.load(open(p)))) for p in sys.argv[1:])
+lost = sorted({at for at, v in was if (at, v) not in set(now)})
+open("last.txt", "w").write(", ".join(lost) or "nothing")
+# Only what a message that waits says of itself.
+sys.exit(any(not at.startswith(".outbox.") for at in lost) or not any(at.startswith(".before.") for at, _ in now))
+P
+cp -Rp first first-was2
+check "first: after Rust wrote, Blood keeps another copy" blood first first
+check "first: beside the first one" test "$(copies)" = 2
+check "first: with what Rust wrote" in_copy first-was2
 
 cp -Rp salted killed
 rounds=40 lost=0 left=0 confirmed=0
