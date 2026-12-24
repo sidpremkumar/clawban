@@ -23,7 +23,7 @@ fn Panel.picks(mut s: Panel, k: Known, mut cmds: ui.Cmds<In>) {
     let .T3 { project, id } = k.works else { return }
     if s.is_changing(k, .Captain) { return }
     s.under = .None
-    s.picker = .Some(Picker { board: k.id, project: id.clone(), place: project.clone(), was: k.holder(.Captain), found: looking(), rows: screens.pick.Rows.new() })
+    s.picker = .Some(Picker { board: k.id, project: id.clone(), place: project.clone(), was: k.holder(.Captain), found: looking(), rows: screens.pick.Rows.new(true) })
     s.outs.push(.Threads { board: k.id, project: id.clone() })
     cmds.focus(s.sheet_id().child("foot").child("cancel").child("press"))
 }
@@ -98,13 +98,15 @@ fn draw_picker(mut v: ui.View<In>, p: Picker, now: base.Moment, t: kit.Theme) {
 
 priv fn draw_found(mut v: ui.View<In>, p: Picker, now: base.Moment, t: kit.Theme) {
     screens.pick.keys(mut v, finds, true)
-    screens.pick.results(mut v, "Threads", p.rows, p.found, t, finds) { mut v, i => draw_thread(mut v, p.threads[i], p.rows.on == p.threads[i].id.text, now, t) }
+    screens.pick.results(mut v, "Threads", p.rows, p.found, t, finds) { mut v, i => draw_thread(mut v, p, i, now, t) }
 }
 
-priv fn draw_thread(mut v: ui.View<In>, one: data.Thread, on: bool, now: base.Moment, t: kit.Theme) {
+priv fn draw_thread(mut v: ui.View<In>, p: Picker, i: u64, now: base.Moment, t: kit.Theme) {
+    let one = p.threads[i]
+    let on = p.rows.on == one.id.text
     let is = standing(.Some(one.status), false, false)
     let ago: str = if one.updated_at is .Some(at) { now.since(at).ago() } else { "" }
-    v.col(one.id.text, ui.Box { w: .Fill, pad: ui.Insets.xy(kit.SPACE_LG, 2.0) }) { mut v =>
+    kit.held(mut v, one.id.text, p.rows.list, i, ui.Insets.xy(kit.SPACE_LG, 2.0)) { mut v =>
         v.stack("row", ui.Box { w: .Fill }) { mut v =>
             let (fill, line) = (t.color(if on { .SelectionFill } else { .Card }), t.color(if on { .SelectionBorder } else { .Hairline }))
             let style = ui.Style {

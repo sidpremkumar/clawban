@@ -87,7 +87,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: text of a diff can be selected and copied | 8 | 6d | not begun | 40 / 15 |
 | Pull requests: what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,780 / 1,900 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | in PR #661 | – |
-| The same in the captain's panel and in the board's lists of cards and pull requests | 8 | 6f | not begun | – |
+| The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | in PR #NEXT | – |
 | The same in the pull requests, which 6d puts on the shared `Rows` | 8 | 6d | not begun | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |

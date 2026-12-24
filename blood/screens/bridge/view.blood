@@ -19,10 +19,8 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Bridge, t: kit.Theme) {
         v.row("body", ui.Box.fill()) { mut v =>
             if s.keys.is_empty() { return kit.empty_state(mut v, "empty", .Empty, "checkmark.circle", "Nothing needs you", "Decisions, questions and finished work from every board show up here.", t) { _ => } }
             let look = kit.ScrollLook { bars: s.bars }
-            if !s.is_wide() { return kit.scroll(mut v, "list", "Waiting on you", s.list.list, look, t, { what => finds(.List { what }) }) { mut v, i => draw_line(mut v, s, i, t) } }
-            v.col("side", ui.Box { w: kit.pt(s.side()), h: .Fill }) { mut v =>
-                draw_side(mut v, s, look, t)
-            }
+            v.col("side", ui.Box { w: if s.is_wide() { kit.pt(s.side()) } else { .Fill }, h: .Fill }) { mut v => draw_side(mut v, s, look, t) }
+            if !s.is_wide() { return }
             v.rect("line", ui.Box { w: kit.pt(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) })
             v.col("pane", ui.Box { style: v.style(ui.Style { bg: .Some(t.color(.Column)) }), ..ui.Box.fill() }) { mut v =>
                 kit.scroll(mut v, "item", "What waits on you", s.pane, look, t, { what => In.Pane { what } }) { mut v, _ =>
@@ -59,9 +57,10 @@ priv fn draw_header(mut v: ui.View<In>, s: Bridge, t: kit.Theme) {
     }
 }
 
-/// The list beside the picked item, and the keys that work in it.
+/// The list, and beside the picked item also the keys that work in it.
 priv fn draw_side(mut v: ui.View<In>, s: Bridge, look: kit.ScrollLook, t: kit.Theme) {
     kit.scroll(mut v, "list", "Waiting on you", s.list.list, look, t, { what => finds(.List { what }) }) { mut v, i => draw_line(mut v, s, i, t) }
+    if !s.is_wide() { return }
     kit.rule(mut v, "above", t)
     v.row("keys", ui.Box { pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", "↑↓ select · ⏎ focus form · ⌘⏎ submit", t.words(mut v, .Micro, .TextFaint)) }
 }

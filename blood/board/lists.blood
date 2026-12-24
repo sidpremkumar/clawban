@@ -143,7 +143,8 @@ priv fn List.focus_picked(mut l: List, mut cmds: ui.Cmds<ListIn>) {
     if l.picked >= l.stops.len() { return }
     let row = l.stops[l.picked]
     // With the first the title over it shows, too.
-    l.rows.reveal(if l.picked == 0 { 0 } else { row })
+    l.hold()
+    l.rows.go_to(if l.picked == 0 { 0 } else { row })
     cmds.focus(l.press_id(row))
 }
 
@@ -159,6 +160,7 @@ pub fn List.measured<Msg>(mut l: List, w: ui.Scene<Msg>) -> bool {
     if l.focus != w.focused() {
         l.focus = w.focused()
         for i in 0..l.stops.len() { if l.press_id(l.stops[i]) == l.focus && l.picked != i { l.picked = i; again = true } }
+        l.hold()
     }
     again
 }
@@ -237,7 +239,11 @@ priv fn List.fill(mut l: List, picked: str) {
     l.stops = [i for i in 0..lines.len() if lines[i].what is .Card { .. } | .Pull { .. }]
     l.lines = move lines
     l.picked = l.stops.view_of().find_index({ i => l.lines[i].key == picked }) ?? std.num.min(l.picked, std.num.max(l.stops.len(), 1) - 1)
+    l.hold()
 }
+
+/// The picked row keeps the keyboard when it is scrolled out of sight.
+priv fn List.hold(mut l: List) { l.rows.kept = if l.picked < l.stops.len() { .Some(l.stops[l.picked]) } else { .None } }
 
 /// The open ones first, then what was merged and closed.
 priv fn shown_pulls(card: Card) -> Vec<Pull> {
@@ -387,7 +393,7 @@ priv fn row_heard(row: u64, e: ui.InputEvent) -> ui.Reply<ListIn> {
 priv fn draw_line(mut v: ui.View<ListIn>, l: List, i: u64, t: kit.Theme) {
     let line = l.lines[i]
     let over: f32 = if i == 0 { 2.0 } else if line.what is .Column { .. } { 9.0 } else if line.what is .PullsOf { .. } { 10.0 } else { 0.0 }
-    v.col(line.key, ui.Box { pad: ui.Insets { left: 8.0, right: 8.0, top: over, bottom: 2.0 } }) { mut v =>
+    kit.held(mut v, line.key, l.rows, i, ui.Insets { left: 8.0, right: 8.0, top: over, bottom: 2.0 }) { mut v =>
         match line.what {
             .Column { col } => v.row("title", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 1.0 } }) { mut v =>
                 kit.dot(mut v, "dot", 8.0, l.cols[col].color.color())
