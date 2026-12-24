@@ -55,8 +55,8 @@ line here is open**, that is until every line says "merged".
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
-| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
-| The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
+| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #724 | 452 / 313 |
+| The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | not begun | after the canvases in the window |
@@ -132,7 +132,8 @@ line here is open**, that is until every line says "merged".
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
-| Quick add and the missions: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
+| Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
+| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | in PR #724 | in the workbench's |
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
 | New Session: files and pictures that go with the prompt | 8 | 6a | not begun | – |
 | New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
@@ -148,7 +149,7 @@ line here is open**, that is until every line says "merged".
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
-| A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
+| A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |

@@ -48,24 +48,24 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/tests.rs` `tab_reaches_the_message_board` | `screens/inbox/crew_tests.blood` "Tab reaches the message board, and its box and menu can be left by the keyboard" |
 | `mac/src/screens/missions/tests.rs` `tab_reaches_what_is_asked_first` | `screens/missions/missions_tests.blood` "a question is answered once, by a click, its number or own words, and a refusal is beside it" |
 | `mac/src/screens/missions/tests.rs` `a_popover_opens_and_closes_with_the_keyboard` | `screens/missions/missions_tests.blood` "every control is reached with Tab, has a name, and gets the focus back" |
-| `mac/src/screens/missions/workbench/bay.rs` `the_bay_says_what_the_mate_does_before_what_it_waits_for` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/blueprint.rs` `criteria_met_on_an_older_commit_are_counted_apart` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/claw.rs` `a_crate_says_the_answer_in_a_few_words` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/claw.rs` `it_leans_the_same_both_ways_and_never_far` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/claw.rs` `with_less_motion_or_nowhere_to_go_the_answer_is_there_at_once` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/claw.rs` `a_crate_is_carried_to_the_bay_and_the_note_goes_away` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/claw.rs` `a_second_answer_takes_the_claw_over` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/rail.rs` `the_open_chat_leaves_room_for_what_is_asked` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/tests.rs` `tab_reaches_every_control` | later: step 8: the workbench, with its strip and its rail |
+| `mac/src/screens/missions/workbench/bay.rs` `the_bay_says_what_the_mate_does_before_what_it_waits_for` | `screens/missions/bench_tests.blood` "how far a mission is and what its mate does are in a few words" |
+| `mac/src/screens/missions/workbench/blueprint.rs` `criteria_met_on_an_older_commit_are_counted_apart` | `screens/missions/bench_tests.blood` "how far a mission is and what its mate does are in a few words" |
+| `mac/src/screens/missions/workbench/claw.rs` `a_crate_says_the_answer_in_a_few_words` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/claw.rs` `it_leans_the_same_both_ways_and_never_far` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/claw.rs` `with_less_motion_or_nowhere_to_go_the_answer_is_there_at_once` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/claw.rs` `a_crate_is_carried_to_the_bay_and_the_note_goes_away` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/claw.rs` `a_second_answer_takes_the_claw_over` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/rail.rs` `the_open_chat_leaves_room_for_what_is_asked` | `screens/missions/bench_tests.blood` "the chat is folded while there is something to decide, until the user shows it or writes in it" |
+| `mac/src/screens/missions/workbench/tests.rs` `tab_reaches_every_control` | `screens/missions/bench_tests.blood` "Tab reaches all of the workbench" |
 | `mac/src/screens/missions/workbench/tests.rs` `an_agent_that_is_gone_leaves_the_workbench_as_it_was` | `mac/workbench_tests.blood` "the canvas goes with the chat it stands beside, and is back with it" |
-| `mac/src/screens/missions/workbench/tests.rs` `it_lays_out_with_its_blueprint_and_what_it_asks` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/tests.rs` `a_number_key_answers_and_the_next_question_is_asked` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/tests.rs` `a_question_further_back_can_go_first` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/tests.rs` `numbers_typed_in_the_chat_answer_nothing` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/tests.rs` `the_chat_is_folded_while_something_is_asked` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/tests.rs` `the_claw_takes_an_answer_to_the_mate` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/tests.rs` `an_approved_plan_is_carried_too` | later: step 8: the workbench, with its strip and its rail |
-| `mac/src/screens/missions/workbench/tests.rs` `another_mission_starts_afresh` | later: step 8: the workbench, with its strip and its rail |
+| `mac/src/screens/missions/workbench/tests.rs` `it_lays_out_with_its_blueprint_and_what_it_asks` | `screens/missions/bench_tests.blood` "the workbench has the plan at the left and the one thing it asks at the right", `mac/workbench_tests.blood` "a mission without a canvas has the workbench too, with its plan, and a canvas that comes takes its place" |
+| `mac/src/screens/missions/workbench/tests.rs` `a_number_key_answers_and_the_next_question_is_asked` | `screens/missions/bench_tests.blood` "a number answers the question that goes first, once, and the next one is asked" |
+| `mac/src/screens/missions/workbench/tests.rs` `a_question_further_back_can_go_first` | `screens/missions/bench_tests.blood` "a number answers the question that goes first, once, and the next one is asked" |
+| `mac/src/screens/missions/workbench/tests.rs` `numbers_typed_in_the_chat_answer_nothing` | `screens/missions/bench_tests.blood` "no number answers while the user types, holds a key, is asked over it or looks at another window" |
+| `mac/src/screens/missions/workbench/tests.rs` `the_chat_is_folded_while_something_is_asked` | `screens/missions/bench_tests.blood` "the chat is folded while there is something to decide, until the user shows it or writes in it" |
+| `mac/src/screens/missions/workbench/tests.rs` `the_claw_takes_an_answer_to_the_mate` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/tests.rs` `an_approved_plan_is_carried_too` | later: step 8: the claw that carries an answer |
+| `mac/src/screens/missions/workbench/tests.rs` `another_mission_starts_afresh` | `screens/missions/bench_tests.blood` "a number answers the question that goes first, once, and the next one is asked" |
 | `mac/src/screens/missions/workbench/tests.rs` `both_ways_back_to_the_board` | `mac/workbench_tests.blood` "Workbench opens the yard with the mission's canvas beside what it asks, and both ways lead back to the board" |
 | `mac/src/screens/missions/workbench/tests.rs` `the_right_side_stays_between_its_widths` | `mac/workbench_tests.blood` "the mission's column stays between its widths" |
 | `mac/src/screens/missions/goldens.rs` `the_boards_own_tab` | `screens/missions/missions_tests.blood` "a build shows its stages, what was proven, and all that a Continue starts", "Tab reaches all that a build, the checks, a folded mission and the board's own tab ask" |
@@ -81,9 +81,9 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/goldens.rs` `the_message_board` | `screens/inbox/crew_tests.blood` "the message board shows who told whom, about which mission, and says when there is nothing" |
 | `mac/src/screens/missions/goldens.rs` `an_empty_message_board` | `screens/inbox/crew_tests.blood` "the message board shows who told whom, about which mission, and says when there is nothing" |
 | `mac/src/screens/missions/goldens.rs` `approving_without_the_review` | `screens/missions/missions_tests.blood` "a plan is only approved without its review after asking" |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_canvas` | later: step 8: the workbench, a page of its own |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_decisions_in_a_queue` | later: step 8: the workbench, a page of its own |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_plan_to_approve` | later: step 8: the workbench, a page of its own |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_of_a_build` | later: step 8: the workbench, a page of its own |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_the_closing_checks` | later: step 8: the workbench, a page of its own |
-| `mac/src/screens/missions/goldens.rs` `the_workbench_with_nothing_to_decide` | later: step 8: the workbench, a page of its own |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_canvas` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_decisions_in_a_queue` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_a_plan_to_approve` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_of_a_build` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_the_closing_checks` | later: step 8: its picture, at the end of the step |
+| `mac/src/screens/missions/goldens.rs` `the_workbench_with_nothing_to_decide` | later: step 8: its picture, at the end of the step |
