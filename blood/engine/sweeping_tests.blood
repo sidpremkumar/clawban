@@ -80,9 +80,31 @@ test "a sweep takes what the user ticked, one after the other, and says why the 
     // An agent that came since the user looked.
     let (reply, removed) = swept(does_on(with_agent(true)?, [sweeping(picks.slice(0, 1))], trees([at(TREE)]))?)?
     assert removed.is_empty() && reply == did(data.Swept { stayed: [stayed(TREE, "An agent works or waits in it: Dig")] })
+    // The same when a folder above it is a link and the app has the path it leads to, and when it can't be followed.
+    let linked: outside.Known = trees([at("/real/water/src")])
+    linked.links = [(TREE.clone(), "/real/water", "/real")]
+    assert swept(does_on(with_agent(true)?, [sweeping(picks.slice(0, 1))], linked)?)? == (did(data.Swept { stayed: [stayed(TREE, "An agent works or waits in it: Dig")] }), [])
+    let lost: Seen = does_on(with_agent(true)?, [sweeping(picks.slice(0, 1))], outside.Known { fails: failing("repos.repo", .NotFound).fails, ..trees() })?
+    assert swept(lost)? == (did(data.Swept { stayed: [stayed(TREE, "Whether an agent works in it isn't known: Where its folder really is can't be told. It didn't work.")] }), [])
     // Nobody but the user, and not on another board's word.
     let others: Seen = does_on(with_agent(true)?, [sweeping(picks, false)], trees())?
     assert others.failed.len() == 1 && others.failed[0].1.fault == .Refused && others.asked.len() == 1 && swept(others)?.0 is .Refused(_)
+}
+
+test "a pane at work keeps its worktree when the boards have nothing but its bare id" {
+    let who: base.TextId<base.of.Thread> = base.TextId<base.of.Thread> { text: "01a2726e-b61e-7f43-9f7e-50d7a73c0b42" }
+    let at_first = base.Moment { ms: 0 }
+    for kind in ["handoff", "past thread", "watch", "asked"] {
+        let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+        match kind {
+            "handoff" => boards.boards[0].value.handoff_digest = .Some(json.keep(data.HandoffDigest { path_or_canvas: "/tmp/h.md", session_id: who.clone(), written_at: at_first }))
+            "past thread" => boards.cards[0].value.past_thread_ids = [who.clone()]
+            "watch" => boards.boards[0].value.watched_prs = [json.keep(data.PrWatch { number: 7, since: at_first, thread_id: who.clone(), url: "https://example.com/7" })]
+            _ => boards.asked = [json.keep(data.Asked { at: at_first, board: HOME, card: FIRST, seat: .Captain, thread: who.clone() })]
+        }
+        let (reply, removed) = swept(does_on(.Everything(boards), [sweeping([data.SweepPick { path: TREE.clone() }])], trees([at(TREE)]))?)?
+        std.test.assert_eq(kind, removed.is_empty() && reply == did(data.Swept { stayed: [stayed(TREE, "An agent works or waits in it: Dig")] }), true)
+    }
 }
 
 test "a sweep stops at the first answer that doesn't come in time, and in a dry run nothing goes" {

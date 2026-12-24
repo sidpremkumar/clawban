@@ -117,7 +117,7 @@ where its packages' rows add up to more.
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
-| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit`, `screens.bridge`, `screens.missions` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -245,6 +245,8 @@ where its packages' rows add up to more.
   `monitor.Carries`: the engine does the command as Clawban, and what is outside is done on the caller's thread. When the rules made
   something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds
   up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
+- **`Read.Sessions(words)` is what a new session's words are about**: cards with an agent, with why (`LikeWhy`), and in `ticket` an issue
+  they name that no card has, as `Page.Own(.Sessions)`. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -452,6 +454,10 @@ review board's for 45 seconds, both in memory: a screen may ask as often as it l
 says why. A page that an agent drew in its chat (`Drawn`) is read the same way: only an `<id>.html` right in T3 Code's folder of attachments,
 through no link, up to 2 MB, and only for the app.
 
+`Importable` is read that way too: what one board can take in from T3's threads, Rex's panes, or the issues of its day. The first two need no board. Only the app gets it. One
+app is asked, and what it fails with is the answer, never an empty list. Then `rules/importable.blood` says what is on a card already and what the
+user deleted from the day's board, and the commands that import go by the same.
+
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
 program's code, and compares that with the two in its own bundle, read at the start. Every signature has the hash, also the
@@ -626,7 +632,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Bridge | `Bridge` | `Boards`, any `Card`, `Inbox` or `Missions` |
 | Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
-| Search, quick task, import | `Search`, `Sources` | each time it opens |
+| Search, a new session | `Search`, `Sessions` | `Boards`, any `Board` or `Card`, once a second at most |
+| Quick task | `Sources` | each time it opens |
+| Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
@@ -635,7 +643,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   as long as its topic is on screen, and reads again at most once a frame.
 - **A keystroke or a redraw goes through no boards at all.** The app holds its pages in `data.Pages`: each is one value that
   nobody changes, with a `revision`. `heard(news)` notes what is old, `refresh(shown)` reads only that before a frame, and a
-  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What a screen makes of one (a sorted list) is a `data.Made`, good until the
+  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What goes through all cards, `Search` and `Sessions`, is read again a second after the last time at the earliest (`data.REST`), however much changes meanwhile; `due` says when. What a screen makes of one (a sorted list) is a `data.Made`, good until the
   revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
   stays in the screen until it is sent.
 - A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count, a name or an agent in the sidebar changed.
@@ -683,6 +691,16 @@ leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since t
 `ios` leaves out `shell` and `board`, which are for a Mac's window. The made-up engine is `ios/made_up.blood` and stays in that
 package, so that the Mac app never has it. Only `ios/host.blood` and the tests name it, which `scripts/facts.py deps`
 checks, so the real connection takes its place there. Until then no build of the phone app goes to users.
+
+Its Inbox is the Bridge and its Captain the Missions screen, each drawn by its own package; `ios` carries out what they ask for. What
+they show in a web page of the Mac's window (`Bridge.pages`) isn't shown on the phone yet.
+
+A field of Blood's has no UIKit field behind it, so `ios/app` keeps one that nobody sees and passes on what is typed there: marked
+words, words, an input method's words, Return and Backspace. It is emptied when the focus goes, a form closes or the app goes to the
+background. Marked words are finished where they were typed before a finger, VoiceOver or the background takes the focus away; when Blood
+itself moves it, they are dropped. `kit.types_secret(w)` says that the focused field takes a secret; UIKit's is then a secure one that
+learns nothing. Its type is that of a one-time code, which keeps iOS from offering saved passwords or to save this one; a code that has just
+come in Messages is all it may offer.
 
 Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
 Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.

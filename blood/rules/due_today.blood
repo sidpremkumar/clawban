@@ -28,14 +28,7 @@ priv fn due_today(
     if !chosen.is_empty() { due.retain({ issue => chosen.contains(issue.link.identifier) }) }
     if there.is_none() && due.is_empty() { fail no("No open tickets assigned to you are due today.") }
     let link: json.Kept<data.DueToday> = board.value.due_today.clone() ?? json.keep(data.DueToday { day: day.clone() })
-    let new: Vec<data.Issue> = []
-    for issue in due {
-        if having(boards, board.value.id, issue.link.issue_id, .None).is_some() { continue }
-        if chosen.is_empty() && link.value.dismissed_issues.contains(issue.link.issue_id) { continue }
-        new.push(issue.clone())
-    }
-    // The most urgent first; those without a priority last.
-    new.sort_by { x, y => if rank(x) == rank(y) { x.link.identifier.cmp(y.link.identifier) } else { rank(x).cmp(rank(y)) } }
+    let new: Vec<data.Issue> = [one.0.clone() for one in missing_from(boards, board.value, due) if !chosen.is_empty() || !one.1]
 
     let order: f64 = 0.0
     for card in boards.cards { if card.value.board_id == board.value.id { order = std.num.max(order, card.value.sort_order.value + 1.0) } }

@@ -14,6 +14,8 @@ pub enum Out {
     Answer { chat: str, item: str, text: str, picked: Vec<str>, secret: bool }
     /// The view is near the top: `Talk.older` takes what comes.
     Older { chat: str }
+    /// The menu of that `Setting`, at its button.
+    Set { chat: str, key: str }
     /// A web address, or a link of Clawban's own.
     Open { url: str }
     /// A picture or a video on this Mac, by its name only. `path` may start with `~/`. Open it only through the
@@ -79,6 +81,7 @@ pub enum In {
     /// The message that may not have arrived goes back into the box.
     TakeBack
     Queue { item: str, what: Queue }
+    Set { key: str }
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Seen { seen: bool }
     Drawn { item: str, what: kit.WebPress }
@@ -131,12 +134,16 @@ const UNREAD: str = "The picture couldn't be read, so it doesn't go with the mes
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
 
+/// Nobody is there who could take an answer: a secret that is half typed goes, in every chat. Other words stay.
+pub fn Screen.drop_secrets(mut s: Screen) { for c in mut s.talks { c.drop_secret() } }
+
 /// The window closes and the screen stays: its boxes go and what is written in them is kept, also the pictures. `draw` opens them
-/// again. What Return still waited to send isn't sent.
+/// again. What Return still waited to send isn't sent, and a secret that was typed is gone.
 pub fn Screen.leave(mut s: Screen) -> Vec<Out> {
     for c in mut s.talks {
         c.dressed = .None
         c.draft.leave()
+        c.drop_secret()
     }
     s.say_drawn([])
     s.take()
@@ -171,6 +178,15 @@ pub fn Screen.set_bars(mut s: Screen, bars: kit.Bars) {
 
 /// The skills and commands where the agent of the open chat works.
 pub fn Screen.take_skills(mut s: Screen, move skills: Vec<kit.composer.Offer>) { s.offers.take_skills(move skills, mut s.talks[s.now].draft) }
+
+/// What an "@" lists, and how many more there are.
+pub fn Screen.take_names(mut s: Screen, move names: Vec<kit.composer.Offer>, left_out: u32) { s.offers.take_names(move names, left_out, mut s.talks[s.now].draft) }
+
+/// Whether a "/" is being typed in the open conversation.
+pub fn Screen.wants_skills(s: Screen) -> bool { kit.composer.wants_skills(s.talks[s.now].draft) }
+
+/// Whether an "@" is being typed in the open conversation.
+pub fn Screen.wants_names(s: Screen) -> bool { kit.composer.wants_names(s.talks[s.now].draft) }
 
 /// What the names in messages link to. It changes what they say, so what is on screen is laid out again.
 pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
@@ -225,6 +241,9 @@ priv fn Screen.writing(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").chil
 
 /// After a layout; for true the loop lays out again.
 pub fn Screen.laid_out<Msg>(mut s: Screen, scene: ui.Scene<Msg>) -> bool {
+    // A secret whose field isn't in the window any more is gone, whatever took it away.
+    let seen = kit.is_there(scene, s.own_field())
+    for i in 0..s.talks.len() { if i != s.now || !seen { s.talks[i].drop_secret() } }
     let id = s.list_id()
     let listed = s.offers.measured(scene, s.writing().child("offers"))
     let .Some(node) = scene.slab.v.decl.find(id) else { return listed }
@@ -357,6 +376,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             .Escape | .Leave => {}
         }
         .Reply => s.reply()
+        .Set { key } => s.outs.push(.Set { chat: s.talks[s.now].key.clone(), key })
         .Aside { on } => s.talks[now].aside = on
         .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Queue { item, what } => s.queue(item, what)

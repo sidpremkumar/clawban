@@ -1,0 +1,74 @@
+/// What a board can take in from T3 Code, Rex or Linear. A worker reads it, and only the owner knows what is on a board by then.
+namespace engine
+
+/// Goes along with the day when the board has the overdue issues, too.
+priv const OVERDUE: str = "overdue"
+
+/// Why nothing is read for it. The window says it.
+fn Owner.why_not(o: Owner, from: data.Source, board: Option<base.Id<base.of.Board>>) -> Option<str> {
+    let has_day: bool = false
+    if board is .Some(id) {
+        let i: u64 = o.boards.value.boards.find_index({ b => b.value.id == id }) ?? return .Some("That board isn't there any more.")
+        has_day = o.boards.value.boards[i].value.due_today.is_some()
+    }
+    match from {
+        .Threads { .. } => .None
+        .Panes => if o.settings.value.rex.value.enabled { .None } else { .Some("Rex is turned off in Settings.") }
+        .DueIssues { .. } => if has_day { .None } else { .Some("This board isn't a Due Today board.") }
+        _ => .Some("Nothing can be imported from there.")
+    }
+}
+
+/// For issues the board's day.
+fn Owner.wants_importable(o: Owner, from: data.Source, board: Option<base.Id<base.of.Board>>) -> Option<Needed> {
+    if o.why_not(from, board).is_some() { return .None }
+    let out: Needed = Needed {}
+    if from is .DueIssues { .. } {
+        for b in o.boards.value.boards {
+            if board == .Some(b.value.id) && b.value.due_today is .Some(due) { out.from = if due.value.include_overdue { [due.value.day.clone(), OVERDUE.clone()] } else { [due.value.day.clone()] } }
+        }
+    }
+    .Some(out)
+}
+
+/// On a worker's thread. One app is asked, and what it fails with is the answer.
+fn read_importable(from: data.Source, wants: Needed) -> data.Page needs { outside.Agents, outside.Linear } fails { outside.Failed } {
+    let names: Map<str, str> = Map.new()
+    let threads: Vec<data.Thread> = match from {
+        .Threads { project } => {
+            for one in outside.Agents.names(.Projects)? { names.insert(one.id.clone(), one.name.clone()) }
+            outside.Agents.threads(project, .Some(.T3))?
+        }
+        .Panes => outside.Agents.threads(.None, .Some(.Rex))?
+        .DueIssues { .. } => {
+            let found: Vec<data.Issue> = outside.Linear.issues(.Due { day: wants.from[0].clone(), overdue: wants.from.len() > 1 })?
+            return .Own(.Importable([data.Importable { what: .Issue(issue.clone()) } for issue in found]))
+        }
+        _ => fail failed(.NotReady, NOT_YET)
+    }
+    .Own(.Importable([data.Importable { what: .Thread(thread.clone()), project: if thread.project is .Some(id) { names.lookup(id.text) ?? "" } else { "" } } for thread in threads]))
+}
+
+/// What came, as the rules see it with the boards of now.
+fn Owner.importable(o: Owner, what: data.Read, came: data.Page) -> data.Page needs { Rules } fails { data.Refused } {
+    let .Importable { from, board } = what else { return came.clone() }
+    if o.why_not(from, board) is .Some(why) { fail data.Refused { why } }
+    let .Own(.Importable(rows)) = came else { return came.clone() }
+    let (seen, due, names): (data.Seen, Vec<str>, Map<str, str>) = (data.Seen { at: o.seen.at, zone_minutes: o.seen.zone_minutes }, [], Map.new())
+    for row in rows {
+        match row.what {
+            .Thread(thread) => {
+                names.insert(thread.id.text.clone(), row.project.clone())
+                seen.threads.push(thread.clone())
+            }
+            .Issue(issue) => {
+                due.push(issue.link.identifier.clone())
+                seen.issues.push(issue.clone())
+            }
+        }
+    }
+    seen.due = .Some(due)
+    let page: data.Page = data.BoardRules.page(o.boards.value, o.settings.value, what, seen) ?? fail data.Refused { why: "That board isn't there any more." }
+    let .Own(.Importable(shown)) = page else { return page }
+    .Own(.Importable([data.Importable { project: if row.what is .Thread(thread) { names.lookup(thread.id.text) ?? "" } else { "" }, ..row.clone() } for row in shown]))
+}

@@ -242,3 +242,20 @@ test "syncing from the menu goes on in the yard" {
     let sent = r.commands()
     assert r.a.window.has_yard() && sent.len() == 1 && sent[0].1 == .Board(.Sync { board: number(1) })
 }
+
+test "a secret half typed in the captain's chat is gone when the yard shows another chat" {
+    for chat in [screens.yard.Chat.Agent(number(9)), .Crew] {
+        let r = in_yard()
+        r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
+        assert r.says("The key?")
+        r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
+        r.yards(chat)
+        r.yards(.Board)
+        assert r.chat_is("captain-1")
+        r.chat(1, [], [data.Request { id: "k", kind: .Secret, text: "The key?" }])
+        assert r.says("The key?")
+        let _ = r.commands()
+        r.hear(.Chat { it: .Reply })
+        assert r.commands().is_empty()
+    }
+}

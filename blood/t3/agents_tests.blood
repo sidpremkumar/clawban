@@ -39,7 +39,7 @@ test "the service reads and lists what T3 has with one database, and no secret i
             std.test.assert_eq("a card", agent.waiting_request ?? "", "Approve: rm -rf build/[REDACTED]")
             let page = outside.Agents.chat(thread("thread-cleanup"), 100, .None)?
             assert !std.json.encode<data.ChatPage>(page).contains("old-photos") && page.requests.len() == 1
-            assert outside.Agents.threads(.None)?.len() > 3 && outside.Agents.names(.Projects)?.len() > 1 && outside.Agents.names(.Models(.T3))?.len() == 4
+            assert outside.Agents.threads(.None, .None)?.len() > 3 && outside.Agents.names(.Projects)?.len() > 1 && outside.Agents.names(.Models(.T3))?.len() == 4
             // One model by another name, one that the user hid, one that two providers have, and one that nobody has.
             let models: Vec<(str, Option<str>, str)> = [
                 ("OPUS", .Some("claudeAgent"), "claudeAgent/opus-1"), ("old-1", .None, "claudeAgent/old-1"), ("codex/a/b", .None, "codex/a/b")

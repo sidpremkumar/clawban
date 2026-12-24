@@ -85,7 +85,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests.rs` `long_chats_keep_up_with_what_is_written` | `chat/chat_tests.blood` "a word costs the same at the end of a long answer as at its start" |
 | `mac/src/screens/captain/tests.rs` `a_message_says_that_it_was_not_sent` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `stopping_and_the_queue_say_that_nothing_happened` | not covered: no engine of ours only says what it would do. What the buttons do: `chat/queued_tests.blood` "Steer, Send now and Take back are reached with Tab, once each, and only for the user's own message" |
-| `mac/src/screens/captain/tests.rs` `a_model_that_was_not_changed_goes_back` | later: step 8: needs the engine and its threads |
+| `mac/src/screens/captain/tests.rs` `a_model_that_was_not_changed_goes_back` | `mac/models_tests.blood` "a picked model and level show at once, go to the engine once, and go back when T3 Code won't have them" |
 | `mac/src/screens/captain/tests.rs` `each_kind_of_request_is_answered_by_keyboard_and_not_sent` | `chat/chat_tests.blood` "a question is answered, or set aside, from the keyboard". That a dry run sends nothing, approvals and secrets are step 8's |
 | `mac/src/screens/captain/tests.rs` `a_captain_starts_a_minion_starts_and_a_lost_chat_starts_again_only_when_live` | later: step 8: needs the engine and its threads |
 | `mac/src/screens/captain/tests.rs` `a_captain_and_a_minion_are_removed_and_a_dry_run_says_the_pane_stays` | later: step 8: needs the engine and its threads |

@@ -26,12 +26,19 @@ namespace data
     Chat { thread: base.TextId<base.of.Thread>, most: u32, before: Option<str> }
     /// Boards and cards that fit the words, then the threads and Linear's issues.
     Search(str)
+    /// All that a message can name, for a chat of this board: `Own.Names`. Only for the app.
+    Names { board: base.Id<base.of.Board> }
     SearchThreads(str)
     SearchIssues(str)
     /// One of Linear's issues, by its name such as `ENG-7` or its address there.
     IssueAt(str)
+    /// What is there already for a new session with this prompt. The user's alone, for it goes through all boards.
+    Sessions(str)
     /// What can be put on a board: T3's threads, Rex's panes, Linear's issues.
     Sources(Source)
+    /// What this board can take in from one of `Threads`, `Panes` or `DueIssues`, which goes by the board's own day. The first two need no
+    /// board: somebody with Rex may have none yet. The user's alone.
+    Importable { from: Source, board: Option<base.Id<base.of.Board>> }
     Settings
     /// One of Grafana's sources, asked once.
     Query { query: CanvasQuery, minutes: u32 }
@@ -86,10 +93,13 @@ namespace data
 }
 
 @derive(std.Json, Eq) pub enum Own {
-    Worktrees(Vec<WorktreeRow>)
     /// The HTML of a page that an agent drew.
     Drawn(str)
+    Importable(Vec<Importable>)
     IssueAt(IssueAt)
+    Names(NamesPage)
+    Sessions(SessionsPage)
+    Worktrees(Vec<WorktreeRow>)
 }
 
 @derive(std.Json, Eq) pub struct IssueAt {
@@ -100,6 +110,19 @@ namespace data
     pub card: Option<base.Id<base.of.Card>> = .None, pub card_title: str = "", pub card_board: str = ""
     /// The name of its state, or nothing when Linear didn't say.
     pub state: str = ""
+}
+
+/// In the order to list them. `left_out` is how many more there are.
+@derive(std.Json, Eq) pub struct NamesPage { pub rows: Vec<NameRow> = [], pub left_out: u32 = 0 }
+
+@derive(std.Json, Copy, Eq) pub enum NameSort { Mission, Card, Board, Captain, Mate, Canvas }
+
+/// Something the user can name in a message. `id` is the card's, the mission's (also for its mate), the board's (also for its captain) or
+/// the canvas's.
+@derive(std.Json, Eq) pub struct NameRow {
+    pub sort: NameSort, pub id: str, pub title: str, pub board: base.Id<base.of.Board>, pub board_name: str
+    /// Only a card has an issue and a column. `also` is what else it is found by: "#12 fix-export", or a mission's goal.
+    @std.Json(omit_empty: true) pub issue: str = "", @std.Json(omit_empty: true) pub column: str = "", @std.Json(omit_empty: true) pub also: str = ""
 }
 
 /// A worktree of a board's repository. It may go when `why_not` is empty, and only by a `Sweep` that names its `ignored`.
@@ -116,6 +139,23 @@ namespace data
     pub made_again: Vec<MadeAgain> = []
 }
 @derive(std.Json, Eq) pub struct MadeAgain { pub path: str, pub bytes: Option<u64> = .None }
+
+/// The sessions that a prompt seems to be about, and the first issue of Linear's it names that no card has.
+@derive(std.Json, Eq) pub struct SessionsPage { pub like: Vec<Like> = [], pub ticket: Option<str> = .None }
+@derive(std.Json, Eq) pub struct Like { pub card: CardRow, pub why: LikeWhy }
+/// The prompt is a link to a pull request of its agent's, names its issue, or is close to its title.
+@derive(std.Json, Copy, Eq) @std.Json(rename_all: "camelCase") pub enum LikeWhy { PullRequest, Ticket, Similar }
+
+/// Something that can be put on a board. `on` is the card it is on already, of any board. An issue is only here while it isn't on the
+/// day's board, and `was_removed` says that the user deleted it there.
+@derive(std.Json, Eq) pub struct Importable {
+    pub what: Offer, pub on: Option<OnCard> = .None, pub was_removed: bool = false
+    /// The name of a thread's project in T3 Code, when it has one.
+    pub project: str = ""
+}
+@derive(std.Json, Eq) pub enum Offer { Thread(Thread), Issue(Issue) }
+/// `name` is the board's.
+@derive(std.Json, Eq) pub struct OnCard { pub card: base.Id<base.of.Card>, pub board: base.Id<base.of.Board>, pub name: str }
 
 /// What a board's pass still waits for, and what it came to so far: since Linear's issues were taken for it last.
 @derive(std.Json, Eq) pub struct Pushing {
@@ -292,6 +332,8 @@ pub fn Stuck.shows(stuck: Stuck, at: base.Moment) -> bool { if stuck is .Item { 
     pub main_canvas: Option<base.TextId<base.of.Canvas>> = .None
     /// The captain first, then the minion, then the mates in the order of their missions.
     pub seats: Vec<SeatRow> = []
+    /// The repositories its cards work in, by folder and name: that of the last thread first, then the latest.
+    pub repos: Vec<Named> = []
     /// Cards whose agent is being started.
     pub starting: Vec<base.Id<base.of.Card>> = []
     /// The messages first, each kind with the oldest first. Screens ask `Stuck.shows`.
@@ -446,7 +488,11 @@ pub fn Tidy.words(t: Tidy, fence: base.Fence, at: base.Moment) -> str {
     pub waiting: Vec<ChatItem> = []
 }
 
-@derive(std.Json, Eq) pub struct SearchPage { pub boards: Vec<BoardRow> = [], pub cards: Vec<CardRow> = [] }
+@derive(std.Json, Eq) pub struct SearchPage {
+    pub boards: Vec<BoardRow> = [], pub cards: Vec<CardRow> = []
+    /// Cards without an agent that fit, at most 12 a board; none without a query. `says` is the name of the card's column.
+    pub plain: Vec<CardRow> = []
+}
 
 /// `Outdated`: it isn't in every place, or would write to another folder; putting it in again mends it. `Untrusted`: Codex runs a
 /// hook only once the user has trusted it.

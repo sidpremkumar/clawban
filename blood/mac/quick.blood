@@ -61,13 +61,8 @@ fn Quick.came(mut q: Quick, what: Came) -> bool {
             let .Some(sent) = q.waits.clone() else { return false }
             if sent.0 != n { return false }
             q.waits = .None
-            let told: Option<kit.Toast> = match how {
-                .Did(_) => .None
-                .Refused(why) => .Some(refusal(why))
-                .Gone(gone) => .Some(no_answer(gone))
-            }
-            q.is_bad = told is .Some(_)
-            q.said = if told is .Some(toast) { "${toast.title} ${toast.detail}".trim() } else { "Added to ${sent.2}" }
+            q.is_bad = !(how is .Did(_))
+            q.said = if q.is_bad { how.why() } else { "Added to ${sent.2}" }
             // Who typed on meanwhile keeps that.
             if !q.is_bad && q.title.value == sent.1 { q.title.set("") }
             return q.on
