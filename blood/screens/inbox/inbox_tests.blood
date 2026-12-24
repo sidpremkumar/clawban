@@ -359,9 +359,11 @@ test "a message without a card has nothing before its Full message, in one row a
 
 test "the wheel over the field for an answer moves the inbox, in the tab and in the tray" {
     let r = rig([item(n, 3, "Which colour for $n?", .Decision, ["Teal", "Slate"]) for n in 1..20])
-    let fields: Vec<ui.Rect> = [r.w.rect_of(n.id) ?? ui.Rect.zero() for n in r.w.a11y.curr.nodes if r.w.a11y.speak(n.id).starts_with("Your answer")]
+    r.a.s.on(.Tray, mut ui.Cmds.new<In>())
+    r.settle()
+    let fields: Vec<ui.Rect> = [r.w.rect_of(n.id) ?? ui.Rect.zero() for n in r.w.a11y.curr.nodes if r.w.a11y.speak(n.id).starts_with("Reply to the minion")]
     // One of the tab, which is at the left, and one of the tray.
-    let (.Some(tab), .Some(tray)) = (fields.find({ q => q.w > 0.0 && q.x < 700.0 }), fields.find({ q => q.w > 0.0 && q.x > 800.0 })) else { assert false; return }
+    let (.Some(tab), .Some(tray)) = (fields.find({ q => q.w > 0.0 && q.x < 700.0 }), fields.find({ q => q.w > 0.0 && q.x > 700.0 })) else { assert false; return }
     r.input(.Wheel { x: tab.x + 20.0, y: tab.y + 10.0, dy: 30.0 })
     std.test.assert_eq("the tab", (r.a.s.tab.scroll.offset(), r.a.s.tray.scroll.offset()), (30.0, 0.0))
     r.input(.Wheel { x: tray.x + 20.0, y: tray.y + 10.0, dy: 20.0 })

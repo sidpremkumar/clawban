@@ -6,6 +6,7 @@ line here is open**, that is until every line says "merged".
 - **State** is one of: not begun, being built, in PR #n, merged. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
+- **A:** in front of a feature: somebody who uses the app daily would miss it or lose work, so it is built first. **B:** is the rest.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
 
@@ -65,6 +66,23 @@ line here is open**, that is until every line says "merged".
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #724 | 452 / 313 |
 | The claw that carries an answer to a mission's mate | 8 | 3c | merged | 250 / 60 |
+| A: What is half written to a captain, a minion or a mission's mate goes along to the new one when the seat changes | 8 | 3c | being built | 40 / 40 |
+| A: The chat of a card's agent whose thread is gone says so over its box: a new agent that gets what was typed, another thread, or Dismiss; and the same for a seat sends what was typed along | 8 | 3c | being built | 90 / 60 |
+| A: A chat that couldn't be read says why, with Try Again, and doesn't stay at "Opening the chat" | 8 | 3c | being built | 30 / 30 |
+| A: What an agent drew in a chat is shown in the window: its page or canvas as a card, taller or smaller, opened in the canvas tab, and what it says once the canvas is deleted | 8 | 3c | being built | 140 / 90 |
+| A: An agent that waits with a question that can't be answered here: its chat says so, with the button that opens its own app | 8 | 3c | being built | 30 / 25 |
+| A: Over the chat of a card's agent whose loop is paused: that it is stuck and why, with the button that lets it go on | 8 | 3c | being built | 35 / 30 |
+| A: The pull requests of a card's agent over its chat, one as a link and more of them as a menu | 8 | 3c | being built | 40 / 25 |
+| B: A run that failed says why in the chat, and not only that it failed | 8 | 3c | not begun | – |
+| B: While an agent works, how many messages wait for it, and what a message that waits is: by whom, and when it goes | 8 | 3c | not begun | – |
+| B: What the box of a chat hints at: that it waits for an answer, what Return and the other keys do, and that files go without words | 8 | 3c | not begun | – |
+| B: The card of a pull request while the pointer rests on its link in a chat | 8 | 3c | not begun | – |
+| B: A press with ⌘ on a link in a message names it in the box | 8 | 3c | not begun | – |
+| B: How full a chat is: the state of the handoff notes, which is when they were written, from which session, and when they were asked for | 8 | 3c | not begun | – |
+| B: The state of an agent in words over its chat | 8 | 3c | not begun | – |
+| B: "Copy debug info" in a chat | 8 | 3c | not begun | – |
+| B: What says that a new captain started and got the message | 8 | 3c | not begun | – |
+| B: What the Yard's bar says of its chat: its state, how full it is, and the button that opens it in its app | 8 | 6e | not begun | – |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
 | The Shipping Yard: the board's canvas beside the chats, and asking the captain for one | 8 | 6e | in review | – |
@@ -82,7 +100,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
 | Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | not begun | – |
-| Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | merged | |
+| Canvases: a page and a canvas in a chat, as the chat draws them; the window gives it their pages with the line under A above | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
 | The canvas beside a mission's decisions | 8 | 6h | merged | 150 / 50 |
@@ -111,6 +129,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | in the PR for all pull requests | 830 / 380, with the next one |
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | in the PR for all pull requests |  |
 | Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | merged | 540 / 450 |
+| B: The review bots whose open threads the queue counts can also be picked in the review board's own sheet, and the count calls them by their names, such as Bugbot | 8 | 3c | not begun | 25 / 15 |
 | Pull requests: the chat beside the page | 8 | 6d | in the PR for all pull requests | 365 / 480 |
 | Pull requests: the rest of the page of one | 8 | 6d | in the PR for all pull requests | 200 / – |
 | Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | in the PR for all pull requests | 40 / 30 |
