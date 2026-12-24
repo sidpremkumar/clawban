@@ -88,10 +88,7 @@ priv fn Own.asks(own: Own, path: str, body: Option<str>) -> std.json.Value needs
 }
 
 /// Grafana's words, short, and without the token should it have echoed that.
-priv fn Own.quotable(own: Own, words: str) -> str {
-    let clean = words.replace(own.token.expose(), "[redacted]")
-    "${clean[..clean.floor_char_boundary(std.num.min(clean.len(), GRAFANA_QUOTE))]}"
-}
+priv fn Own.quotable(own: Own, words: str) -> str { base.start_of(words.replace(own.token.expose(), "[redacted]"), GRAFANA_QUOTE) }
 
 /// Also those a canvas may not read; `more` is the kind of each.
 priv fn sources(own: Own) -> Vec<data.Named> needs { outside.Web } fails { outside.Failed } {

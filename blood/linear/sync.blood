@@ -249,6 +249,17 @@ priv fn side<T: Eq + std.Clone>(ours: T, theirs: T, last: Option<T>, is_dirty: b
     if if last is .Some(old) { old != theirs } else { is_newer } { .Issue } else { .Nobody }
 }
 
+/// What a text says, without its spaces, line ends and marks.
+priv fn letters(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
+    out
+}
+
+/// What the user's text is measured by. Linear tidies what it is sent, so a card can differ from the last agreement only in marks. That
+/// is no edit where somebody has written something else in Linear: their words come in.
+priv fn agreed_text(last: str, ours: str, theirs: str) -> str { if last != theirs && letters(last) == letters(ours) { ours.clone() } else { last.clone() } }
+
 /// Compares card `i` with its issue. The card takes over what it should, and `push.change` gets the rest.
 priv fn merge(mut boards: data.Workspace, i: u64, b: u64, issue: data.Issue, mut push: data.IssuePush, mut look: Look) {
     let card: data.Card = boards.cards[i].value.clone()
@@ -262,12 +273,12 @@ priv fn merge(mut boards: data.Workspace, i: u64, b: u64, issue: data.Issue, mut
     // What stays the same as it was agreed on, so that the next pass still sees which side changed.
     let next: data.AgreedIssue = theirs.clone()
     let take: data.IssueChange = data.IssueChange {}
-    match side<str>(ours.title, theirs.title, if last is .Some(l) { .Some(l.title.clone()) } else { .None }, card.dirty, is_newer) {
+    match side<str>(ours.title, theirs.title, if last is .Some(l) { .Some(agreed_text(l.title, ours.title, theirs.title)) } else { .None }, card.dirty, is_newer) {
         .Card => { push.change.title = .Some(ours.title.clone()); if last is .Some(l) { next.title = l.title.clone() } }
         .Issue => { take.title = .Some(theirs.title.clone()) }
         .Nobody => {}
     }
-    match side<str>(ours.description, theirs.description, if last is .Some(l) { .Some(l.description.clone()) } else { .None }, card.dirty, is_newer) {
+    match side<str>(ours.description, theirs.description, if last is .Some(l) { .Some(agreed_text(l.description, ours.description, theirs.description)) } else { .None }, card.dirty, is_newer) {
         .Card => { push.change.description = .Some(ours.description.clone()); if last is .Some(l) { next.description = l.description.clone() } }
         .Issue => { take.description = .Some(theirs.description.clone()) }
         .Nobody => {}
@@ -528,7 +539,7 @@ priv fn saved(mut boards: data.Workspace, i: u64, push: data.IssuePush, link: da
     }
 }
 
-/// Linear won't have it: the card goes back to what Linear has, and the user is told.
+/// Linear won't have it: the card goes back to what Linear has, but for what the user wrote, and the user is told.
 priv fn refused(mut boards: data.Workspace, i: u64, push: data.IssuePush, why: str, mut agreed: Map<str, json.Kept<data.AgreedIssue>>, now: data.Now) -> Option<str> {
     let card: data.Card = boards.cards[i].value.clone()
     let name: str = if card.linear is .Some(link) { link.value.identifier.clone() } else { "“${card.title}”" }
@@ -550,7 +561,7 @@ priv fn refused(mut boards: data.Workspace, i: u64, push: data.IssuePush, why: s
     // The newer change is sent next time; there is nothing to undo yet.
     if is_edited { return .None }
     card.dirty = false
-    let what: str = "so it was undone"
+    let (what, keeps): (str, bool) = ("so it was undone", false)
     let back: Option<data.Rehome> = if card.rehome is .Some(from) { if board_at(boards, from.value.from_board_id).is_some() { .Some(from.value) } else { .None } } else { .None }
     card.rehome = .None
     if back is .Some(from) {
@@ -572,14 +583,16 @@ priv fn refused(mut boards: data.Workspace, i: u64, push: data.IssuePush, why: s
     boards.cards[i].value = card
     if back.is_none() && push.theirs is .Some(theirs) && push.issue is .Some(issue) {
         let take: data.IssueChange = all_of(theirs)
-        if push.change.title.is_none() { take.title = .None }
-        if push.change.description.is_none() { take.description = .None }
+        take.title = .None
+        take.description = .None
+        if push.change.title.is_some() || push.change.description.is_some() { keeps = true }
         if push.change.priority.is_none() { take.priority = .None }
         if push.change.due.is_none() { take.due = .None }
         if push.change.state.is_none() { take.state = .None }
         take_over(mut boards, i, b, take, .None, now.seen)
         agree(mut agreed, issue.text, theirs)
     }
+    if keeps { return .Some("$name: Linear refused the change ($why). The card keeps your words, and anything else was undone. Change the words to try again.") }
     .Some("$name: Linear refused the change ($why), $what.")
 }
 

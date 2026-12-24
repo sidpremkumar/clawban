@@ -101,6 +101,8 @@ pub fn Holder.wants(mut h: Holder, key: str) {
     h.got = .None
     h.page = .None
     h.is_unset = false
+    // Whoever shows it no longer waits for these, so the next page asks anew.
+    h.waiting.clear()
     let now = h.now
     h.answers.retain { a => a.is_good(now) }
 }

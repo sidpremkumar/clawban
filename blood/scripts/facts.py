@@ -170,6 +170,24 @@ def unlisted_writers(texts):
     return bad
 
 
+# What cleans a text, and what shortens one.
+CLEANS = r"\b(?:redactor|secrets|Redactor\.new\(\))\.(?:clean|line)\(|\b(?:cleaned|masked|mask|shown)\("
+CUTS = re.compile(r"\bfirst_chars\(|\bbase\.cut\(|\bfirst_line\(|\bfloor_char_boundary\(|\bone_line\(.*, *\d+\)|\[\.\.")
+
+
+def cuts_first(text):
+    """Whether something is shortened before the secrets are taken out of it: a cut inside what is cleaned, or one of a service's words."""
+    for line in re.sub(r"(?<!:)//.*", "", text).split("\n"):
+        for start in re.finditer(rf"{CLEANS}|\bquoted: ", line):
+            end, depth = start.end(), 1
+            while end < len(line) and depth:
+                depth += {"(": 1, ")": -1}.get(line[end], 0)
+                end += 1
+            if CUTS.search(line, start.end(), end):
+                return True
+    return False
+
+
 def runs_as_press(text):
     """Whether native code runs a script in a page by itself. To WebKit that is a press of the user's, after which a page may copy."""
     rest = re.sub(r"^void shell_page_run\([^;{]*\{.*?^\}|^- \(void\)_evaluateJavaScript:[^;{]*;", "", text, flags=re.M | re.S)
@@ -203,6 +221,8 @@ def deps():
     bad += [f"{f}: draw what covers the window with kit.sheet or kit.plain_sheet, or kit.sheets misses it" for f in files()
             if f.startswith(own) and f.endswith(".blood") and not f.startswith("kit/") and not is_test(f) and unseen_sheet((ROOT / f).read_text())]
     bad += unlisted_writers({f: (ROOT / f).read_text() for f in files() if f.startswith(own) and f.endswith((".blood", ".c", ".m")) and not f.startswith("scripts/") and not is_test(f)})
+    bad += [f"{f}: take the secrets out before a text is shortened, with base.start_of or base.end_of" for f in files()
+            if f.startswith(own) and f.endswith(".blood") and not is_test(f) and cuts_first((ROOT / f).read_text())]
     bad += [f"{f}: run a script in a page with shell_page_run, or the page may copy without a press" for f in files()
             if f.startswith("shell/") and runs_as_press((ROOT / f).read_text(errors="replace"))]
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()

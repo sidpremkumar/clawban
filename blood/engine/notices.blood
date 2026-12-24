@@ -37,22 +37,24 @@ fn notify(command: data.CrewCommand) -> Result<(), outside.Failed> needs { data.
 fn show(wish: data.Wish) needs { outside.Desktop } { let _ = (try outside.Desktop.grant(wish)).is_ok() }
 
 /// What the app was told of the Dock number: the number, and at which `Owner.revision` and in which minute it was counted.
-@derive(Copy) struct Dock { number: u32 = 0, revision: u64 = 0, minute: i64 = 0 }
+/// `has_met`: it was told what was settled before it came.
+@derive(Copy) struct Dock { number: u32 = 0, revision: u64 = 0, minute: i64 = 0, has_met: bool = false }
 
 /// Takes back the notifications of what was settled, and tells the app the Dock number when it is another one. It is counted after each
 /// change of what the Bridge is made of, and once a minute as time alone may change it. An app that comes shows none.
 fn Server.tell_app(mut s: Server) needs { Serves } {
-    let ids: Vec<str> = std.mem.replace(mut s.owner.settled, [])
-    if !ids.is_empty() { Outside.show(.Clear { ids }) }
     if !s.has_app() { s.dock = Dock {} }
     // It would miss what is said before it listens.
     if !s.guests.values_view().any({ g => g.peer.program == .Some(.App) && g.waits_after.is_some() }) { return }
+    let ids: Vec<str> = std.mem.replace(mut s.owner.settled, [])
+    if !std.mem.replace(mut s.dock.has_met, true) { for id in settled_lately(s.owner.boards.value, today()) { if !ids.contains(id) { ids.push(id.clone()) } } }
+    if !ids.is_empty() { Outside.show(.Clear { ids }) }
     let (revision, minute): (u64, i64) = (s.owner.revision, today().ms / 60_000)
     if s.dock.revision == revision && s.dock.minute == minute { return }
     let .Ok(.Bridge(rows)) = (try s.owner.read(.Bridge)) else { return }
     let number: u32 = dock_number(s.owner.settings.value, rows, today())
     if number != s.dock.number { Outside.show(.Badge(number)) }
-    s.dock = Dock { number, revision, minute }
+    s.dock = Dock { number, revision, minute, has_met: true }
 }
 
 /// Where a click on it leads, as `data.Telling` says it.
@@ -120,6 +122,13 @@ fn done_with(before: data.Workspace, now: data.Workspace) -> Vec<str> {
             if !is_open { out.push(note_id(item.value.id)) }
         }
     }
+    out
+}
+
+/// The notifications of what was settled in the last day. macOS keeps them while the app is closed.
+priv fn settled_lately(boards: data.Workspace, at: base.Moment) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in boards.boards { for item in b.value.inbox { if item.value.notified_at.is_some() && item.value.resolved_at is .Some(then) && then.ms > at.minus(base.Span.days(1)).ms { out.push(note_id(item.value.id)) } } }
     out
 }
 

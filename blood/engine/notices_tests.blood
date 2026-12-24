@@ -174,3 +174,27 @@ test "the app hears the Dock number once it listens and when it changes, a new a
         assert to_show(state).is_empty()
     } }
 }
+
+test "an app that comes takes back what was settled in the last day while none was open, once" {
+    let state: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move state)
+    provide { std.sys.Host, Titles, Stranger, Shown(state), NoBearers } { provide { Boards(.Bridge([])) } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let s: Server = bench(at.dir.path(), at.listener)?.server
+        let now: base.Moment = today()
+        let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
+        let all: Vec<json.Kept<data.InboxItem>> = [json.keep(item.clone())]
+        for (id, ago) in [("i-2", 1i64), ("i-3", 30)] { all.push(json.keep(data.InboxItem { id: base.TextId<base.of.InboxItem> { text: id.clone() }, resolved_at: .Some(now.minus(base.Span.hours(ago))), ..item.clone() })) }
+        s.owner.boards.value.boards[0].value.inbox = all
+        let peer: Peer = Peer { program: .Some(.App), token: Token {} }
+        s.guests.insert(1, Guest { peer })
+        s.tell_app()
+        std.test.assert_eq("before it listens", to_show(state).len(), 0)
+        s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
+        s.tell_app()
+        assert to_show(state).contains(.Clear { ids: ["inbox-i-2"] })
+        s.tell_app()
+        assert to_show(state).is_empty()
+    } }
+}

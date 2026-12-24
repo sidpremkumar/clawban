@@ -377,6 +377,15 @@ class Writers(unittest.TestCase):
         self.assertEqual({f for f in facts.CLEANED | facts.OWN_WORDS if not (facts.ROOT / f).is_file()}, set())
 
 
+class Shortened(unittest.TestCase):
+    def test_what_is_shortened_before_it_is_cleaned_is_found(self):
+        for text, found in (("base.first_chars(redactor.line(words), 60)", False), ("redactor.line(base.first_chars(words, 60))", True), ("shown(secrets, one_line(input, 200))", True),
+                            ("one_line(shown(secrets, input), 200)", False), ("first_line(mask(what), 120)", False), ("mask(first_line(what, 120))", True),
+                            ("quoted: base.start_of(said, 300)", False), ("quoted: base.first_chars(said, 300)", True), ("mask(name) // first_line(what)", False)):
+            with self.subTest(text=text):
+                self.assertEqual(facts.cuts_first(text), found)
+
+
 class Sheets(unittest.TestCase):
     def test_what_covers_the_window_without_kit_is_found(self):
         for text, found in (("ui.Style { overlay: true, blocks_input: true }", True), ("v.describe_dialog()", True), ("ui.kit.dialog(mut v, key)", True),

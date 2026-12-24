@@ -51,6 +51,7 @@ test "what goes wrong is told apart, and only Linear's own no is a refusal" {
             (400u32, auth, "NotReady: Linear rejected the API key."), (401, "", "NotReady: Linear rejected the API key.")
             (400, r#"{"errors":[{"message":"x","extensions":{"code":"RATELIMITED"}}]}"#, "Busy: Linear is getting too many requests from you. Try again later.")
             (200, no, "Refused: Linear said no. | A duplicate needs the issue it duplicates.; And more.")
+            (200, "{\"errors\":[{\"message\":\"${"a ".repeat(142)}AKIA${"IOSFODNN7EXAMPLE"}\",\"extensions\":{\"code\":\"INPUT_ERROR\"}}]}", "Refused: Linear said no. | ${"a ".repeat(142)}[REDACTED]")
             (503, "<html>", "Unreachable: Linear returned HTTP 503."), (404, "<html>", "Unreachable: Linear returned HTTP 404.")
             (200, r#"{"errors":[{"message":"x","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}"#, "Unreachable: Linear returned HTTP 200.")
             (200, "<html>", "Unreadable: Linear's answer couldn't be read."), (200, r#"{"data":{"teams":null}}"#, "Unreadable: Linear's answer couldn't be read.")
