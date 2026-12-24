@@ -313,7 +313,12 @@ line here is open**, that is until every line says "merged" or "not built".
 | A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | merged | – |
 | A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | merged | – |
 | A chat that can't be read on the iPhone says why and has Try Again (A) | 9 | 6b | merged | 15 / 25 |
-| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | not begun | – |
+| The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | in PR #778 | – |
+| Without an answer from Clawban the iPhone says so, keeps what it had read, and asks again by itself; a board that is gone makes way for the first there is | 9 | 6b | in PR #778 | 70 / 75 |
+| In the largest text, and with long words, the iPhone's screens keep their bars, badges and text box whole | 9 | 6b | in PR #778 | 60 / 50 |
+| On the iPhone a page may copy only after the user's own press in it, and an open page follows the text size (A) | 9 | 6b | in PR #778 | 45 / 35 |
+| The iPhone's Settings have what can be set from the phone, in the place of the page that only says that the connection will be there | 9 | Open | not begun: A | – |
+| An item of the iPhone's Inbox says its question once | 9 | Open | not begun: B | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
 | New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |

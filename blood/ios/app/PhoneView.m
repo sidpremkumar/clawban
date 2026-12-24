@@ -401,6 +401,12 @@ static BOOL called(void (^call)(void)) {
     for (NSArray *one in missed) [self page:[one[0] unsignedIntValue] did:[one[1] intValue] text:one[2]];
 #if DEBUG
     if (asked(@"-fault")) [self ran:^(uint64_t h) { phone_typed(h, NULL, 1, 0); }];
+    if (asked(@"-resizes")) {
+        // Large text, and the normal size the next time.
+        static BOOL large;
+        large = !large;
+        self.traitOverrides.preferredContentSizeCategory = large ? UIContentSizeCategoryAccessibilityLarge : UIContentSizeCategoryLarge;
+    }
 #endif
 }
 
@@ -429,9 +435,11 @@ static BOOL called(void (^call)(void)) {
     if (_finger) return;
     _from = [touches.anyObject locationInView:self];
     if (_speed) {
-        // A tap on something that still moves stops it, and presses nothing.
+        // A tap on a list that still moves stops it, and presses nothing. Beside it every tap counts.
         _speed = 0;
-        return;
+        __block BOOL stops = YES;
+        [self ran:^(uint64_t h) { stops = phone_stops(h, (float)self->_from.x, (float)self->_from.y); }];
+        if (stops) return;
     }
     // What an input method has marked belongs to the field it was typed in, not to the one under the finger.
     if (_marked) [self unmark];

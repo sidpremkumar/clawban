@@ -1,5 +1,6 @@
 // Web pages on the phone, locked down as shell/native/page.m does it on the Mac.
 #import "PageView.h"
+#import "PhoneView.h"
 #import <Network/Network.h>
 #import <WebKit/WebKit.h>
 
@@ -9,7 +10,21 @@ enum { MostBytes = 4 << 20, MostASecond = 200 };
 // Tells of the user's taps, VoiceOver's too. A script's own events are never `isTrusted`. This runs before the page's first script, in a
 // world the page can't see. Frames open nothing.
 static NSString *const PRESS = @"addEventListener('click', e => { if (e.isTrusted) webkit.messageHandlers.ours.postMessage('press'); }, true)";
-static NSString *const HEIGHT = @"Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0)";
+
+// WebKit takes a script that the app runs in a page for the user's press, and after a press a page may copy. So the app runs none: these two
+// ask for what there is to do, and get it as the answer, which is no press. The first calls the page's own functions. The second, in our
+// world, sets how wide the page is laid out and says how high it is.
+static NSString *const HEARS = @"(async () => {"
+    "const ear = webkit.messageHandlers.clawbanTells, ask = ear.postMessage.bind(ear), parse = JSON.parse;"
+    "for (;;) {"
+    "let told; try { told = await ask(''); } catch { return; }"
+    "try { if (typeof window[told[0]] === 'function') window[told[0]](parse(told[1])); } catch (e) { console.error(e); }"
+    "} })()";
+static NSString *const FITS = @"(async () => { for (;;) {"
+    "let wide; try { wide = await webkit.messageHandlers.fits.postMessage(''); } catch { return; }"
+    "if (wide) document.querySelector('meta[name=viewport]')?.setAttribute('content', wide);"
+    "webkit.messageHandlers.ours.postMessage(Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0));"
+    "} })()";
 
 static WKContentWorld *ours(void) { return [WKContentWorld worldWithName:@"clawban"]; }
 static NSTimeInterval seconds(void) { return NSProcessInfo.processInfo.systemUptime; }
@@ -26,6 +41,42 @@ BOOL pageOpens(NSURL *url, NSTimeInterval since) {
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message { (void)controller; self.heard(message); }
 @end
 
+/// What the app has to say to a script that waits for it, one thing at a time.
+@interface Mouth : NSObject <WKScriptMessageHandlerWithReply>
+@end
+@implementation Mouth {
+    NSMutableArray *_queue;
+    void (^_waits)(id, NSString *);
+}
+- (instancetype)init { if ((self = [super init])) _queue = [NSMutableArray array]; return self; }
+- (void)say:(id)words {
+    [_queue addObject:words];
+    [self answer];
+}
+- (void)answer {
+    if (!_waits || !_queue.count) return;
+    void (^waits)(id, NSString *) = _waits;
+    id words = _queue.firstObject;
+    _waits = nil;
+    [_queue removeObjectAtIndex:0];
+    waits(words, nil);
+}
+/// Another page comes: nothing of this is for it.
+- (void)forget {
+    [_queue removeAllObjects];
+    if (_waits) _waits(nil, @"gone");
+    _waits = nil;
+}
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message replyHandler:(void (^)(id, NSString *))reply {
+    (void)controller;
+    if (!message.frameInfo.isMainFrame) { reply(nil, @"not for frames"); return; }
+    // Only the last that asks is answered, however often a page does.
+    if (_waits) _waits(nil, @"gone");
+    _waits = [reply copy];
+    [self answer];
+}
+@end
+
 @interface PageView () <WKNavigationDelegate>
 @end
 
@@ -36,8 +87,14 @@ BOOL pageOpens(NSURL *url, NSTimeInterval since) {
     WKNavigation *_load;
     int _loads, _posts;
     BOOL _loaded;
+    /// How many times its own size the page is.
+    CGFloat _zoom;
+    /// The app has set how wide this page is laid out. From then on it says so each time, at the page's own size too.
+    BOOL _fitted;
     /// What the app said before the page could hear it.
     NSMutableArray<NSArray<NSString *> *> *_told;
+    /// To the page's own functions, and to our script that fits it.
+    Mouth *_tells, *_fits;
     /// When the user last pressed something in it; 0 once that has opened something. And since when posts are counted.
     NSTimeInterval _pressed, _counted, _restarted;
     NSString *_html;
@@ -65,12 +122,27 @@ static WKWebViewConfiguration *lockedDown(void) {
     if (!(self = [super initWithFrame:CGRectMake(0, 0, 390, 60)])) return nil;
     self.clipsToBounds = YES;
     _scrolls = scrolls;
+    _zoom = 1;
     _did = did;
     WKWebViewConfiguration *config = lockedDown();
     __weak PageView *view = self;
     Ear *said = [Ear new], *press = [Ear new];
     said.heard = ^(WKScriptMessage *message) { [view said:message]; };
-    press.heard = ^(WKScriptMessage *message) { (void)message; PageView *page = view; if (page) page->_pressed = seconds(); };
+    press.heard = ^(WKScriptMessage *message) {
+        PageView *page = view;
+        if (!page) return;
+        if ([message.body isEqual:@"press"]) page->_pressed = seconds();
+        // In the page's own points, however large it shows. The page before this one says nothing any more.
+        else if (page->_loaded && [message.body isKindOfClass:NSNumber.class]) [page did:PageLoaded text:[message.body description]];
+    };
+    _tells = [Mouth new];
+    _fits = [Mouth new];
+    [config.userContentController addScriptMessageHandlerWithReply:_tells contentWorld:WKContentWorld.pageWorld name:@"clawbanTells"];
+    [config.userContentController addScriptMessageHandlerWithReply:_fits contentWorld:ours() name:@"fits"];
+    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:HEARS injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                                                    forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld]];
+    [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:FITS injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+                                                                    forMainFrameOnly:YES inContentWorld:ours()]];
     [config.userContentController addScriptMessageHandler:said name:@"clawban"];
     [config.userContentController addScriptMessageHandler:press contentWorld:ours() name:@"ours"];
     [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:PRESS injectionTime:WKUserScriptInjectionTimeAtDocumentStart
@@ -90,12 +162,28 @@ static WKWebViewConfiguration *lockedDown(void) {
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches, (void)event; }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches, (void)event; }
 
+#if DEBUG
+// For the UI tests: the page says whether the user pressed something and whether it may copy, as it is told of the board, right after
+// that, as it is turned, and at a press. It copies nothing. It also says how wide it is laid out, and its scale.
+static NSString *const ASKS = @"<script>{ const say = when => { const p = document.createElement('p'), it = navigator.userActivation;"
+    "p.textContent = when + [it.isActive, it.hasBeenActive, document.queryCommandEnabled('copy')].join(); document.body.prepend(p); };"
+    "window.__clawbanBoard = () => { say('told '); setTimeout(() => say('after ')); };"
+    "const wide = document.createElement('p'), lays = () => { wide.textContent = 'wide ' + [innerWidth, visualViewport.scale.toFixed(2)]; }; document.body.prepend(wide); lays();"
+    "visualViewport.addEventListener('resize', lays); addEventListener('resize', () => { lays(); setTimeout(() => say('turned '), 200); });"
+    "const press = document.createElement('button'); press.textContent = 'Press'; press.onclick = () => say('pressed '); document.body.prepend(press); }</script>";
+#endif
+
 - (void)show:(NSString *)html version:(uint64_t)version clear:(BOOL)clear {
+#if DEBUG
+    if (_scrolls && asked(@"-press")) html = [html stringByAppendingString:ASKS];
+#endif
     _version = version;
     _html = html;
     _clear = clear;
     _told = [NSMutableArray array];
-    _loaded = NO;
+    _loaded = _fitted = NO;
+    [_tells forget];
+    [_fits forget];
     _pressed = 0;
     _loads++;
     // Without it a page flashes white while it loads.
@@ -109,17 +197,22 @@ static WKWebViewConfiguration *lockedDown(void) {
     if (CGRectIsNull(shows)) shows = CGRectMake(rect.origin.x, rect.origin.y, rect.size.width, 0);
     CGRect page = CGRectOffset(rect, -shows.origin.x, -shows.origin.y);
     if (!CGRectEqualToRect(self.frame, shows)) self.frame = shows;
-    BOOL other = _web.frame.size.width != page.size.width || _web.pageZoom != zoom;
+    // On its side the phone leaves more room for each line, and with it the page has another height.
+    BOOL other = _web.frame.size.width != page.size.width || _zoom != zoom;
     if (!CGRectEqualToRect(_web.frame, page)) _web.frame = page;
-    if (_web.pageZoom != zoom) _web.pageZoom = zoom;
-    // On its side the phone leaves more room for each line. What scrolls by itself needs no room.
-    if (other && _loaded && !_scrolls) [self measure];
+    _zoom = zoom;
+    if (other && _loaded) [self fit];
+}
+
+/// Larger text gets shorter lines, not a page that is cut off at the right, as `pageZoom` would leave it.
+- (void)fit {
+    _fitted |= _zoom != 1;
+    [_fits say:!_fitted ? @"" : _zoom == 1 ? @"width=device-width, initial-scale=1" : [NSString stringWithFormat:@"width=%.0f, initial-scale=%.3f", floor(_web.frame.size.width / _zoom), _zoom]];
 }
 
 - (void)tell:(NSString *)name json:(NSString *)json {
     if (!_loaded) { [_told addObject:@[name, json]]; return; }
-    [_web callAsyncJavaScript:@"if (typeof window[name] === 'function') window[name](JSON.parse(json))" arguments:@{ @"name": name, @"json": json }
-                      inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+    [_tells say:@[name, json]];
 }
 
 - (void)asPDF:(void (^)(NSData *))done {
@@ -130,6 +223,8 @@ static WKWebViewConfiguration *lockedDown(void) {
     _did = nil;
     [_web stopLoading];
     _web.navigationDelegate = nil;
+    [_tells forget];
+    [_fits forget];
     [_web.configuration.userContentController removeAllScriptMessageHandlers];
     [self removeFromSuperview];
 }
@@ -158,17 +253,6 @@ static WKWebViewConfiguration *lockedDown(void) {
     decide(mine || empty ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 
-- (void)measure {
-    __weak PageView *view = self;
-    WKNavigation *load = _load;
-    [_web evaluateJavaScript:HEIGHT inFrame:nil inContentWorld:ours() completionHandler:^(id height, NSError *error) {
-        (void)error;
-        PageView *page = view;
-        // In the page's own points, whatever its zoom.
-        if (page && page->_load == load) [page did:PageLoaded text:[height description] ?: @"0"];
-    }];
-}
-
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
     (void)web;
     if (navigation != _load) return;
@@ -176,7 +260,7 @@ static WKWebViewConfiguration *lockedDown(void) {
     _loaded = YES;
     for (NSArray<NSString *> *one in _told) [self tell:one[0] json:one[1]];
     _told = nil;
-    [self measure];
+    [self fit];
 }
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     (void)web;
