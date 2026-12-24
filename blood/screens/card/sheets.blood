@@ -1,29 +1,33 @@
-/// The sheets for one card over the window: the labels of its pull requests, and another thread for it in T3 Code. The window opens one
+/// The sheets for one card over the window: the labels of its pull requests, another thread for it in T3 Code, and a ticket in Linear. The window opens one
 /// for the card on show or for any other, as from the board's menu. Like the page it calls nobody: what is to be done waits in `outs`.
 namespace screens.card
 
 priv const SHORT: u64 = 80
 
-/// `Thread` is for a card with an agent in T3 Code.
-@derive(Copy, Eq) pub enum SheetFor { Labels, Thread }
+/// `Thread` is for a card with an agent in T3 Code, and `Ticket` for one without a ticket.
+@derive(Copy, Eq) pub enum SheetFor { Labels, Thread, Ticket }
 
 pub enum SheetOut {
     /// For the engine. `went` hears how it went, by the same number.
     Do { n: u64, command: data.Command }
     /// Also for the engine. The answer to `.Labels` goes to `labels_came`, and that to `.Threads` to `threads_came`.
     Ask(data.Source)
+    /// Also for the engine. The answer to `.SearchIssues` goes to `issues_came`, and that to `.IssueAt` to `issue_came`.
+    Read(data.Read)
     /// For a screen reader: it stands in the sheet already.
     Say { text: str }
+    /// The card is on another board now, and the window goes along.
+    Moved { card: base.Id<base.of.Card>, board: base.Id<base.of.Board> }
     /// The sheet is gone, and the window gives the keyboard back to where it was.
     Closed
 }
 
-pub enum SheetIn { Close, Go, Find { what: screens.pick.FindIn }, Labels { what: screens.pick.LabelIn }, UseBoards }
+pub enum SheetIn { Close, Go, Find { what: screens.pick.FindIn }, Labels { what: screens.pick.LabelIn }, UseBoards, Ticket { what: TicketIn } }
 
 struct Labelling { folder: str, first: Vec<str>, labels: screens.pick.Labels }
 /// `taken`: whose threads can't be this card's, as far as its board knows. The engine knows of the others.
 struct Switching { finder: screens.pick.Finder, all: Option<Result<Vec<data.Thread>, str>> = .None, shown: Vec<data.Thread> = [], taken: Vec<base.TextId<base.of.Thread>> = [] }
-enum Kind { Labels(Labelling), Thread(Switching) }
+enum Kind { Labels(Labelling), Thread(Switching), Ticket(Linking) }
 
 /// `sent` is the number of the command that is under way.
 struct Opened { card: data.Card, board: data.Board, kind: Kind, sent: Option<u64> = .None, why: str = "" }
@@ -42,11 +46,14 @@ pub fn Sheets.new(at: ui.Id) -> Sheets { Sheets { at } }
 
 /// Which one is open, and for which card.
 pub fn Sheets.shown(s: Sheets) -> Option<(SheetFor, base.Id<base.of.Card>)> {
-    if s.open is .Some(o) { .Some((if o.kind is .Labels(_) { SheetFor.Labels } else { .Thread }, o.card.id)) } else { .None }
+    if s.open is .Some(o) { .Some((match o.kind { .Labels(_) => SheetFor.Labels, .Thread(_) => .Thread, .Ticket(_) => .Ticket }, o.card.id)) } else { .None }
 }
 
-/// Something was picked that isn't saved.
-pub fn Sheets.has_draft(s: Sheets) -> bool { s.open is .Some(o) && o.kind is .Labels(l) && !screens.pick.same_labels(l.labels.picked(), l.first) }
+/// Something was picked or typed that isn't saved.
+pub fn Sheets.has_draft(s: Sheets) -> bool {
+    let .Some(o) = s.open else { return false }
+    match o.kind { .Labels(l) => !screens.pick.same_labels(l.labels.picked(), l.first), .Thread(_) => false, .Ticket(l) => l.words() != "" }
+}
 
 pub fn Sheets.open(mut s: Sheets, which: SheetFor, page: data.CardPage, board: data.BoardPage, mut cmds: ui.Cmds<SheetIn>) {
     let (card, b, at) = (page.card.clone(), board.board.clone(), kit.panel_id(s.at).child("body").child("all"))
@@ -61,6 +68,11 @@ pub fn Sheets.open(mut s: Sheets, which: SheetFor, page: data.CardPage, board: d
     }
     let finder = screens.pick.Finder.new(at)
     finder.clears = true
+    if which is .Ticket {
+        finder.to_field(mut cmds)
+        s.open = .Some(Opened { card, board: b, kind: .Ticket(Linking { finder }) })
+        return
+    }
     s.outs.push(.Ask(.Threads { project: .None }))
     finder.to_field(mut cmds)
     s.open = .Some(Opened { kind: .Thread(Switching { finder, taken: taken_by(card, board) }), card, board: b })
@@ -131,6 +143,7 @@ pub fn Sheets.went(mut s: Sheets, n: u64, how: data.How) -> bool {
     }
     let (why, unsure) = match how {
         .Done => {
+            if o.kind is .Ticket(l) && l.moves_to(o.card, o.board) is .Some(board) { s.outs.push(.Moved { card: o.card.id, board }) }
             s.outs.push(.Closed)
             return false
         }
@@ -158,6 +171,7 @@ priv fn Opened.does(o: Opened) -> Option<data.Command> {
             if screens.pick.same_labels(picked, l.first) || own == kept_labels(o.card, o.board) { return .None }
             .Some(.Card(.Edit { card: o.card.id, edits: [.PrLabels(own)] }))
         }
+        .Ticket(l) => link_command(l, o.card, o.board)
         .Thread(w) => {
             let one = w.shown.find({ one => one.id.text == w.finder.rows.on })?
             .Some(.Agent(.Import { board: o.card.board_id, thread: one.id.clone(), card: .Some(o.card.id), column: .None, ticket: .None, hands_off: false }))
@@ -173,7 +187,22 @@ pub fn Sheets.on(mut s: Sheets, move input: SheetIn, mut cmds: ui.Cmds<SheetIn>)
             s.outs.push(.Closed)
             return
         }
-        .Go => goes = true
+        .Go => {
+            goes = true
+            if o.kind is .Ticket(l) {
+                let l = l.clone()
+                goes = l.go(mut s.outs)
+                o.why = if goes { o.why.clone() } else { "" }
+                o.kind = .Ticket(l)
+            }
+        }
+        .Ticket { what } => if o.kind is .Ticket(l) {
+            let l = l.clone()
+            let looked = l.looks.clone()
+            goes = l.on(move what, mut s.outs, mut cmds)
+            if l.looks != looked { o.why = "" }
+            o.kind = .Ticket(l)
+        }
         .UseBoards => if o.kind is .Labels(l) {
             let l = l.clone()
             l.labels.pick(o.board.pr_labels)
@@ -253,6 +282,11 @@ pub fn Sheets.measured<Msg>(mut s: Sheets, w: ui.Scene<Msg>) -> bool {
             again = one.finder.measured(w)
             o.kind = .Thread(one)
         }
+        .Ticket(l) => {
+            let l = l.clone()
+            again = l.finder.measured(w)
+            o.kind = .Ticket(l)
+        }
     }
     s.open = .Some(o)
     again
@@ -263,17 +297,19 @@ pub fn draw_sheet(mut v: ui.View<SheetIn>, key: str, s: Sheets, t: kit.Theme) {
     let .Some(o) = s.open else { return }
     let name = base.first_chars(o.card.title, SHORT)
     let (look, foot) = match o.kind {
+        .Ticket(l) => (kit.SheetLook { title: "Link Linear Ticket", icon: "link", subtitle: "Attach a Linear ticket to “$name”. Search by title, or paste the ticket's ID or link.", w: t.scaled(540.0), h: t.scaled(420.0) }, ticket_foot(o, l))
         .Labels(_) => (kit.SheetLook { title: "PR Labels", icon: "tag", subtitle: "GitHub labels to add to pull requests opened for “$name”.", w: t.scaled(500.0), h: t.scaled(420.0) },
             kit.Foot { go: "Save", key: "save", words: "Unlabelled open PRs get these on save; previously labelled PRs keep theirs.", can_go: o.does().is_some(), busy: o.sent.is_some() })
         .Thread(_) => (kit.SheetLook { title: "Switch Thread", icon: "arrow.triangle.2.circlepath", subtitle: "Pick which T3 thread “$name” follows. Use this when the work moved to a new thread.", w: t.scaled(560.0), h: t.scaled(420.0) },
             kit.Foot { go: "Switch", key: "switch", words: "Its current thread stays in T3 and can be switched back to.", can_go: o.does().is_some(), busy: o.sent.is_some() })
     }
+    let wide = look.wide(v.vp())
     kit.sheet(mut v, key, look, t, .Close, { mut _v => }, { mut v =>
         v.col("all", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_MD, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v =>
-            match o.kind { .Labels(l) => draw_labelling(mut v, o, l, t), .Thread(w) => draw_switching(mut v, w, s.now, t) }
+            match o.kind { .Labels(l) => draw_labelling(mut v, o, l, t), .Thread(w) => draw_switching(mut v, w, s.now, t), .Ticket(l) => draw_linking(mut v, o, l, t) }
             screens.pick.trouble(mut v, o.why, t)
         }
-    }, { mut v => kit.foot(mut v, foot, t, .Close, .Go) })
+    }, { mut v => kit.foot(mut v, kit.Foot { wide, ..foot }, t, .Close, .Go) })
 }
 
 priv fn draw_labelling(mut v: ui.View<SheetIn>, o: Opened, l: Labelling, t: kit.Theme) {

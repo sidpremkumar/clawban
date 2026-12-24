@@ -38,9 +38,11 @@ priv fn check_agent(boards: data.Workspace, command: data.Command, by: data.Call
             let there: view data.Card = boards.cards[card_at(boards, card)?].value
             check_start(.Some(there.to_owned()), boards.boards[board_at(boards, there.board_id)?].value, how)?
         }
-        .Agent(.QuickTask { board, how, .. }) => {
+        .Agent(.QuickTask { board, how, edits, .. }) => {
             let there: view data.Board = boards.boards[board_at(boards, board)?].value
-            check_start(.None, there, how)?
+            if edits.any({ edit => !edit.has_tool() }) { fail no(ONLY_THE_USER) }
+            check_spots(card_spots(edits), spots(there.t3, there.rex))?
+            check_start(.None, aimed(there, edits), how)?
         }
         .Agent(.ResetLoop { .. } | .Show { .. }) => fail no(ONLY_THE_USER)
         // Which kind it is only `t3` knows for sure, and it asks once more: of an approval, a sign-in or a secret it takes the user's word alone.
@@ -168,7 +170,7 @@ priv fn goes_to_rex(card: Option<data.Card>, board: data.Board, how: data.Start)
 /// engine refuses when it comes to the start.
 priv fn check_rex(boards: data.Workspace, command: data.Command) fails { data.Refused } {
     let in_rex: bool = match command {
-        .Agent(.QuickTask { board, how, .. }) => goes_to_rex(.None, boards.boards[board_at(boards, board)?].value, how)
+        .Agent(.QuickTask { board, how, edits, .. }) => goes_to_rex(.None, aimed(boards.boards[board_at(boards, board)?].value, edits), how)
         .Agent(.Start { card, how }) => {
             let there: view data.Card = boards.cards[card_at(boards, card)?].value
             goes_to_rex(.Some(there.to_owned()), boards.boards[board_at(boards, there.board_id)?].value, how)

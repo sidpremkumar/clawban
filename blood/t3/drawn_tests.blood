@@ -1,0 +1,39 @@
+/// The canvas that a call drew, which the chat shows under it.
+namespace t3
+
+const SAID: str = "Published canvas \\\"Plan\\\" (id plan-1, version 2) on \\\"Garden\\\". The user sees it in the captain panel's Canvas tab and inline in this chat. Canvas id: plan-1. It is the canvas of mission \\\"Pond\\\""
+
+priv fn canvas_of(status: str, fields: str) -> str needs { std.sys.Fs, std.sys.Env, Sqlite, Writer, std.test.Asserts } fails { outside.Failed, std.sys.IoError, std.Malformed } {
+    let item = page_of("t", rows_of([("dynamic_tool", status.clone(), "{$fields}")]))?.items[0].clone()
+    if item.body is .Call { drawn: .Some(.Canvas { canvas }), .. } { canvas.text.clone() } else { "" }
+}
+
+test "a canvas is shown under a call of our own server's two tools alone, and only when it went well" {
+    provide { std.sys.Host, Sqlite, Writer } {
+        let (words, source): (str, str) = ("\"output\":\"$SAID\"", "\"toolSource\":{\"key\":\"mcp:clawban\",\"name\":\"clawban\"}")
+        for (name, key, want) in [
+            // As the recorded calls have it: the server in the name and beside it.
+            ("mcp__clawban__clawban_canvas_publish", "mcp:clawban", "plan-1"), ("mcp__clawban__clawban_sketch", "mcp:clawban", "plan-1"), ("mcp__clawban__clawban_sketch", "", "plan-1")
+            // In two fields.
+            ("clawban_sketch", "mcp:clawban", "plan-1")
+            // Another server, one that nobody knows, two that differ, and another tool of ours with the same words.
+            ("mcp__clawban2__clawban_canvas_publish", "", ""), ("mcp__x__clawban_canvas_publish", "", ""), ("mcp__x__clawban__clawban_sketch", "", ""), ("clawban_canvas_publish", "", "")
+            ("clawban_sketch", "mcp:clawban2", ""), ("clawban_sketch", "clawban", ""), ("mcp__clawban__clawban_sketch", "mcp:x", ""), ("mcp__x__clawban_sketch", "mcp:clawban", "")
+            ("mcp__clawban__clawban_get_board", "mcp:clawban", ""), ("", "mcp:clawban", "")
+        ] {
+            let more: str = if key.is_empty() { "" } else { ",${source.replace("mcp:clawban", key)}" }
+            std.test.assert_eq("$name $key", canvas_of("completed", "\"toolName\":\"$name\"$more,$words")?, want.clone())
+        }
+        let ours: str = "\"toolName\":\"mcp__clawban__clawban_sketch\""
+        assert canvas_of("completed", "$ours,\"output\":[{\"type\":\"text\",\"text\":\"$SAID\"}]")? == "plan-1"
+        // The title of a call is no name.
+        assert canvas_of("completed", "\"title\":\"mcp__clawban__clawban_sketch\",$words")? == ""
+        for status in ["failed", "running", "cancelled"] { std.test.assert_eq(status, canvas_of(status, "$ours,$words")?, "") }
+        // A dash like this one doesn't belong to the id.
+        assert canvas_of("completed", "$ours,${words.replace("Canvas id: plan-1", "Canvas id: plan-1—")}")? == "plan-1"
+        // Anything but the words and the id that our server gives.
+        for (was, now) in [("Published", "I published"), ("Canvas id: plan-1", "Canvas id: other"), ("Canvas id: plan-1", "Canvas id: "), ("plan-1", "../plan"), ("plan-1", "a b"), ("(id plan-1, version 2) ", ""), ("Canvas id: plan-1", "It is plan-1")] {
+            std.test.assert_eq(now, canvas_of("completed", "$ours,${words.replace(was, now)}")?, "")
+        }
+    }
+}

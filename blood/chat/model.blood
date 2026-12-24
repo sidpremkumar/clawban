@@ -29,7 +29,7 @@ pub enum Body {
     /// `text` is Markdown. `pictures` are the paths of those sent along.
     Words { who: Who, text: str, pictures: Vec<str> }
     /// `summary` is a line of Markdown, such as "Ran `harbour check`".
-    Call { tool: Tool, summary: str, input: str, output: str }
+    Call { tool: Tool, summary: str, input: str, output: str, drew: Option<Drew> = .None }
     Thought { text: str }
     /// `answer` is what was picked or typed, once it was.
     /// What answers a `secret` one is never shown.
@@ -55,7 +55,7 @@ pub fn words(id: str, who: Who, text: str, at: str = "") -> Item {
 }
 
 /// Work rather than conversation: it folds with what is before and after it.
-fn Item.is_work(i: Item) -> bool { i.body is .Call { .. } | .Thought { .. } }
+fn Item.is_work(i: Item) -> bool { i.body is .Call { drew: .None, .. } | .Thought { .. } }
 
 fn Item.is_live(i: Item) -> bool { i.state is .Running | .Waiting }
 

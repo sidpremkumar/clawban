@@ -33,11 +33,11 @@ fn panes_on(boards: data.Workspace) -> Vec<(data.RexPane, str)> {
     out
 }
 
-/// Whether an agent of any card, or of any seat, is in that app. Also when the boards can't be read, as then nobody knows.
+/// Whether anybody the boards know is or was in that app. Somebody whose app isn't known counts, and so do boards that can't be read.
 fn is_used(app: data.Runtime) -> bool needs { data.Engine } {
     let page: Option<data.Page> = try data.Engine.read(.Everything)
     let .Some(.Everything(boards)) = page else { return true }
-    boards.cards.any({ c => if c.value.agent is .Some(agent) { agent.value.runs_in() == app } else { false } }) || boards.boards.any({ b => boards.seats_on(b.value.id).any({ one => one.1.runs_in() == app }) })
+    boards.everybody().any({ one => (one.1 ?? app) == app })
 }
 
 priv fn repository(rex: Option<json.Kept<data.RexWorkspace>>, t3: Option<json.Kept<data.T3Workspace>>) -> str {
