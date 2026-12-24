@@ -60,7 +60,7 @@ The last two columns are filled in as each step closes.
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,280 | | |
 | [2 Window](#2-window) | 14,640 | 12,199 | | |
-| [3 Board and chat](#3-board-and-chat) | 7,713 | 6,218 | | |
+| [3 Board and chat](#3-board-and-chat) | 7,713 | 6,215 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,437 | 4,710 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,308 | 30,774 | | |
@@ -69,7 +69,7 @@ The last two columns are filled in as each step closes.
 | [9 iPhone](#9-iphone) | 4,009 | 1,830 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,900 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **100,817** | **86,010** | | |
+| **Total** | **100,817** | **86,007** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -179,7 +179,7 @@ memory when hidden.
 
 ### 3 Board and chat
 
-*Budget: 7,713 lines, 6,218 of tests.*
+*Budget: 7,713 lines, 6,215 of tests.*
 
 The board and one chat screen on made-up data. Text in past messages can be selected across paragraphs, as in the Rust app.
 
