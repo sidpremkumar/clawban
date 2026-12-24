@@ -31,7 +31,7 @@ priv fn say(line: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
 priv fn run() -> u8 needs { Needs } {
     let args = std.os.args()
     let what = if args.is_empty() { "" } else { args[0].clone() }
-    if !["look", "fetch", "hold", "install"].contains(what) {
+    if !["look", "fetch", "hold", "install"].any({ one => one == what }) {
         say("opened")
         return 0
     }
