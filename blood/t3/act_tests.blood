@@ -190,6 +190,22 @@ test "a second try stops the turn and never sends the message again, and a turn 
         assert ended.failed.is_none() && ended.said.is_empty()
         let late = went(World { plays: [.Overtaken(set("r1", "completed"))] }, BUSY, "t", push)?
         assert late.failed.is_none() && kinds(late) == ["run.interrupt", "queued-run.start"]
+        // T3 starts it by itself between the look and the start, once the turn has ended or was stopped, or when none went on.
+        for before in [BUSY.clone(), "$BUSY${set("r1", "completed")};"] {
+            let plays: Vec<Play> = [.Overtaken(set("r2", "running"))]
+            if before == BUSY { plays = [.Overtaken(set("r1", "completed")), .Overtaken(set("r2", "running"))] }
+            let raced = went(World { plays }, before, "t", push)?
+            assert raced.failed.is_none() && kinds(raced)[kinds(raced).len() - 1] == "queued-run.start"
+        }
+        // The turn has stopped and the start fails: it counts as sent, and nobody says that a turn goes on. Another try starts it.
+        for what in [push.clone(), send("first", .Interrupt)] {
+            for play in [Play.Refuses("no"), .HangsUp, .Silent] {
+                let waits = went(World { plays: [.Does, play.clone()], pauses: [set("r1", "interrupted")], ..sent() }, BUSY, "t", what)?
+                assert kinds(waits) == ["run.interrupt", "queued-run.start"]
+                assert failure_of(waits).fault == .TurnGoesOn && failure_of(waits).why.starts_with("The agent's old turn has ended, but the message couldn't start. It waits first in T3's queue until somebody presses Send now.")
+            }
+        }
+        assert failure_of(went(World { plays: [.Refuses("no")] }, "$BUSY${set("r1", "completed")};", "t", push)?).fault == .Refused
         // One that was taken back isn't there, and nobody says it was sent.
         assert failure_of(went(World {}, "$BUSY${set("r2", "cancelled")};", "t", push)?).fault == .NotFound
     }

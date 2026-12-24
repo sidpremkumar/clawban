@@ -39,6 +39,8 @@ test "pasted pictures go as names of copies, which stay unless the message surel
             let (_, names, left) = sent(dir, [one.clone(), two], how)?
             assert names.len() == 2 && names[0] != names[1] && left == if stays { 2 } else { 0 }
             for name in names { let bytes: [u8] = name; assert bytes.len() == 32 && bytes.all({ b => b >= '0' && b <= '9' || b >= 'a' && b <= 'f' }) }
+            // Marked until the engine has taken the message, which here it only says.
+            for name in names { assert std.sys.Fs.exists(dir.join("attachments/$name/${engine.UNSENT}")?)? == stays }
             if stays { assert std.sys.Fs.read_text(dir.join("attachments/${names[1]}/image.png")?)? == "second" }
             assert std.sys.Fs.read_text(one)? == "first"
         }
