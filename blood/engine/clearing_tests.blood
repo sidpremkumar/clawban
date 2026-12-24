@@ -112,3 +112,27 @@ test "a copy that can't be removed stays, and the others go" {
         assert left(home)?.is_empty()
     }
 }
+
+test "an attached file that no message took for a week goes with its folder, and not one that a draft still names" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        // Goes; is named in a draft; was sent; is too young; has a second file; and a name that no copy has.
+        for (digit, file, days) in [("0", "The plan.pdf", 8i64), ("1", "plan.pdf", 8), ("2", "plan.pdf", 8), ("3", "plan.pdf", 6), ("4", "plan.pdf", 8), ("5", ".plan.pdf", 8)] {
+            attach(home, named(digit), file)?
+            aged("$home/attachments/${named(digit)}/$file", days)?
+            aged("$home/attachments/${named(digit)}/unsent", days)?
+        }
+        std.sys.Fs.remove("$home/attachments/${named("2")}/unsent")?
+        std.sys.write_text("$home/attachments/${named("4")}/more.txt", "x")?
+        aged("$home/attachments/${named("4")}/more.txt", 8)?
+        std.sys.write_text("$home/workspace.json", START)?
+        std.sys.Fs.make_dir_all("$home/recovery")?
+        std.sys.write_text("$home/recovery/work.json", "{\"chats\":\"${named("1")}/plan.pdf\"}")?
+        clears(home, true)
+        assert left(home)?.len() == 6
+        clears(home)
+        std.test.assert_eq("what stays", left(home)?, [named("1"), named("2"), named("3"), named("4"), named("5")])
+    }
+}

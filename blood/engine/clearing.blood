@@ -1,4 +1,4 @@
-/// Clears copies of pasted pictures that never went out, because the app ended before it sent them. This deletes the user's files, so whenever
+/// Clears copies of pasted pictures and attached files that never went out, because the app ended before it sent them. This deletes the user's files, so whenever
 /// anything is in doubt they stay.
 namespace engine
 
@@ -9,44 +9,48 @@ const MOST_NAMING: u64 = 1_073_741_824
 fn a_week_before(at: base.Moment) -> std.time.Timestamp { std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 } }
 
 /// Takes away each copy that has been marked [[UNSENT]] for a week and that nothing names. It runs beside the engine, which never waits for
-/// it: [[attached]] takes no picture that is as old. One that can't be removed stays, and nobody is told.
+/// it: [[attached]] takes none that is as old. One that can't be removed stays, and nobody is told.
 pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool) needs { Keeper, std.sys.Fs } {
     if is_dry_run { return }
     let .Ok(kept) = (try Keeper.folder(home, .Attachments)) else { return }
     let .Ok(all) = (try kept.unlinked()) else { return }
-    let old: Vec<str> = []
+    let old: Vec<(str, str)> = []
     for entry in std.sys.Fs.list(std.path.join(home, "attachments")) ?? [] {
-        if is_name(entry.name) && is_unsent(all, entry.name, a_week_before(at)) { old.push(entry.name.clone()) }
+        if is_name(entry.name) && unsent_in(all, entry.name, a_week_before(at)) is .Some(file) { old.push((entry.name.clone(), file)) }
     }
     if old.is_empty() { return }
     let .Some(texts) = naming(home) else { return }
-    for name in old { if !texts.any({ text => text.contains(name) }) { let _ = (try clear(all, name)).is_ok() } }
+    for (name, file) in old { if !texts.any({ text => text.contains(name) }) { let _ = (try clear(all, name, file)).is_ok() } }
 }
 
-/// Whether all that lies in it is what the app puts there, the mark too, and all of it from before `before`.
-priv fn is_unsent(all: files.Folder, name: str, before: std.time.Timestamp) -> bool needs { std.sys.Fs } {
-    let path: str = all.path_of(name) catch { files.Failed { .. } => return false }
-    if !((std.sys.Fs.lstat(path) ?? return false).kind is .Dir) { return false }
-    let is_marked: bool = false
-    for entry in std.sys.Fs.list(path) ?? return false {
-        let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? return false
-        let is_ours: bool = entry.name == data.PICTURE_FILE || entry.name == UNSENT || entry.name.starts_with(".") && entry.name.ends_with(LEFTOVER)
-        if !is_ours || !(stat.kind is .File) || stat.modified.ns >= before.ns { return false }
-        if entry.name == UNSENT { is_marked = true }
+/// What the copy in it is called, if all that lies in it is what the app puts there, the mark too, and all of it from before `before`. That is
+/// one plain file under a name that [[file_name]] gives. Empty when no copy is there any more.
+priv fn unsent_in(all: files.Folder, name: str, before: std.time.Timestamp) -> Option<str> needs { std.sys.Fs } {
+    let path: str = all.path_of(name) catch { files.Failed { .. } => return .None }
+    if !((std.sys.Fs.lstat(path) ?? return .None).kind is .Dir) { return .None }
+    let (is_marked, file): (bool, str) = (false, "")
+    let all_in: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) ?? return .None
+    for entry in all_in {
+        let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? return .None
+        if !(stat.kind is .File) || stat.modified.ns >= before.ns { return .None }
+        if entry.name == UNSENT { is_marked = true } else if !(entry.name.starts_with(".") && entry.name.ends_with(LEFTOVER)) {
+            if !file.is_empty() || file_name(entry.name) != entry.name { return .None }
+            file = entry.name.clone()
+        }
     }
-    is_marked
+    if is_marked { .Some(file) } else { .None }
 }
 
-priv fn clear(all: files.Folder, name: str) needs { std.sys.Fs } fails { files.Failed } {
+priv fn clear(all: files.Folder, name: str, file: str) needs { std.sys.Fs } fails { files.Failed } {
     let own: files.Folder = files.Folder.open(all.path_of(name)?)?.unlinked()?
     own.clear_leftovers()?
-    own.remove(data.PICTURE_FILE)?
+    if !file.is_empty() { own.remove(file)? }
     // The mark goes last, so that the next start goes on with what this one couldn't finish.
     own.remove(UNSENT)?
     all.remove(name)?
 }
 
-/// All that could name a picture: the boards with the messages that wait to go out, and what the user wrote in the chats and didn't send.
+/// All that could name a copy: the boards with the messages that wait to go out, and what the user wrote in the chats and didn't send.
 /// None when one of them can't be read whole.
 priv fn naming(home: str) -> Option<Vec<str>> needs { Keeper, std.sys.Fs } {
     let .Ok(top) = (try Keeper.folder(home, .Data)) else { return .None }
