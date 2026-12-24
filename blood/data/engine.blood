@@ -121,6 +121,10 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 @derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "", pub may_have_happened: bool = false }
 /// Why, and that it may be done, if so.
 pub fn Refused.words(no: Refused) -> str { if no.may_have_happened { "${no.why} It may have happened all the same." } else { no.why.clone() } }
+/// The same for an agent, which hears what to do about it, too.
+pub fn Refused.to_agent(no: Refused) -> str {
+    if no.may_have_happened && !no.why.contains("look before you try again") { "${no.why} It may have happened all the same, so look before you try again." } else { no.why.clone() }
+}
 
 /// No engine answered. With `may_have_acted` the caller asks again with the same `change`.
 @derive(std.Json, Copy, Eq, Show) pub struct Gone { pub may_have_acted: bool }

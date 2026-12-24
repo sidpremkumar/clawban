@@ -175,7 +175,7 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
 
 /// Why it was refused, "" when it wasn't, and whether it was a dry run.
 priv fn Call.tries(call: Call, word: str, command: data.Command) -> (str, bool) needs { data.Engine } fails { data.Gone } {
-    let answer: data.Answer = call.act(word, command) catch { data.Refused { why, may_have_happened, .. } => return (data.Refused { why, may_have_happened }.words(), false), data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    let answer: data.Answer = call.act(word, command) catch { data.Refused { why, may_have_happened, .. } => return (data.Refused { why, may_have_happened }.to_agent(), false), data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
     ("", is_dry(answer))
 }
 
@@ -229,6 +229,12 @@ priv fn update_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
     if call.flag("notify_mate")? is .Some(on) { edits.push(.NotifyCaptain(on)); changed.push("notify_mate") }
     if call.flag("auto_settle_on_done")? is .Some(on) { edits.push(.AutoSettleOnDone(on)); changed.push("auto_settle_on_done") }
     if changed.is_empty() { fail refused("No fields to update.") }
+    // Both go whole, so not over what the user set since it was read.
+    if edits.any({ edit => edit is .T3(_) | .Models(_) }) {
+        let whole: Vec<data.BoardEdit> = [.Still { t3: old, models: if board.models is .Some(kept) { .Some(kept.value.clone()) } else { .None } }]
+        for edit in edits { whole.push(edit.clone()) }
+        edits = whole
+    }
     if !edits.is_empty() { let _ = call.act("update", .Board(.Edit { board: board.id, edits }))? }
     let page: data.BoardPage = board_page(board.id)?
     said("Updated \"${page.board.name}\" (${listed(changed)}). ${open_in_clawban(board_link(board.id))}", board_info(page))?
