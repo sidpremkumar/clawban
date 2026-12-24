@@ -1,0 +1,27 @@
+namespace mac
+
+test "the demo has boards of its own, reads nothing of the user's and leaves nothing" {
+    provide { std.sys.Host, files.NoNotes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = base.Moment.at(std.sys.Clock.wall())
+        fill_demo(dir.path(), at)?
+        // As the engine opens it.
+        let held = store.Held.take(store.Place.new(dir.join("data")?)?, .Engine)?
+        defer held.release()
+        assert held.open() is .Boards(there) && there == demo_boards(at) && there.value.cards.len() == 16
+        for card in demo_boards(at).value.cards { assert demo_boards(at).value.boards.any({ b => b.value.id == card.value.board_id && b.value.columns.any({ c => c.value.id == card.value.column_id }) }) }
+        assert std.sys.Fs.exists(dir.join("data/canvases/$PLAN.html")?)?
+        for one in demo_env(dir.path()) { assert one.contains("=${dir.path()}/") || one == "PATH=/usr/bin:/bin" }
+    }
+}
+
+test "the installed app shows no demo, and any other ends with an empty hand once its window is gone" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        // `true` stands for the window: it ends at once.
+        assert show_demo("/usr/bin/true", dir.path()) == 0 && show_demo(dir.join("not-there")?, dir.path()) == 1
+        assert std.sys.Fs.list(dir.path())?.is_empty()
+    }
+}

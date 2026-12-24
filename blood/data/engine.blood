@@ -86,13 +86,17 @@ pub const BUILD: str = "dev"
 /// Whether only what runs in the engine's own process hears of it. Over the socket it isn't said.
 pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .LabelNow { .. } | .Changed(.Pushes(_) | .Looking | .LookAtPull(_) | .LookAtThread(_)) }
 
+/// The two apps that agents run in, by their bundle ids. T3 Code's shows the pages of its web app. No other app is ever opened.
+pub const T3_BUNDLE: str = "com.t3tools.t3code"
+pub const REX_BUNDLE: str = "com.superlogical.rex"
+
 /// What only a Mac app can do for the engine, which has no window.
 @derive(std.Json, Eq) pub enum Wish {
     /// Another one with the same `id` takes its place. A click opens `at`, which is on `board`.
     Notify { id: str, title: str, text: str, at: Option<Place>, board: Option<base.Id<base.of.Board>>, sound: bool }
     Clear { ids: Vec<str> }, Badge(u32), Play(Sound), ComeForward(Place), HasApp(str)
-    /// An address, or a file or folder by its path. `app` is a bundle id. An empty `what` brings only that app to the front, and is
-    /// refused without one.
+    /// A thread's page by `base.thread_page`, in the app `T3_BUNDLE` or, without one, in the browser. Or an empty `what`, which brings
+    /// `REX_BUNDLE` to the front. The app refuses anything else, and what its user didn't just press for. False: that app isn't there.
     Show { what: str, app: Option<str> }
     /// A canvas as a PNG in the file `path`, among Clawban's own, which `engine.draw` names and empties. `part` is a CSS
     /// selector, and the first thing it fits is drawn instead of the page. It is an agent's text, so it goes to the page as a value
@@ -154,8 +158,8 @@ pub shareable service Engine {
     pub agent: Option<base.TextId<base.of.Agent>> = .None, pub block: Option<base.TextId<base.of.RexBlock>> = .None
 }
 
-/// `Hello` has the engine's build, and `engine` as in `News`.
-@derive(std.Json, Eq) pub enum Reply { Hello { build: str, engine: str }, Did(Answer), Page(Page), News(News), Refused(Refused) }
+/// `Hello` has the engine's build, `engine` as in `News`, and whether it is a quiet one.
+@derive(std.Json, Eq) pub enum Reply { Hello { build: str, engine: str, is_quiet: bool = false }, Did(Answer), Page(Page), News(News), Refused(Refused) }
 
 /// Tells one command from another under the same `change`. It leaves out what may be a secret: from the hash of a short one it
 /// could be guessed, and the hash is in the file.

@@ -177,7 +177,7 @@ test "a development build, a bridge no file can name and a dry run change nothin
             for bridge in ["", "bridge", "/a\nb", "/a\0b"] { provide { Registered(here(bridge)) } { assert sets(cli, true).contains("can't be written") } }
             assert outside.asked(system).is_empty()
         }
-        provide { outside.DryRun } { provide { Registered(here(BRIDGE)) } {
+        provide { outside.DryRun(.Dry) } { provide { Registered(here(BRIDGE)) } {
             for cli in [data.RexCli.Claude, .Codex, .Agy] { assert sets(cli, true).contains("This is a dry run") && state(cli) == "missing" }
         } }
         Shared.with_mutex(desk) { mut d => d.has_none = true }

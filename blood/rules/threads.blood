@@ -8,7 +8,7 @@ const LEAVING: str = "That card is being deleted."
 
 priv fn agent_command(mut boards: data.Workspace, command: data.AgentCommand, by: data.Caller, now: data.Now) -> data.Outcome fails { data.Refused } {
     match command {
-        .QuickTask { board, column, ticket, hands_off, how, edits, card } => quick_task(mut boards, board, column, ticket, hands_off, how, edits, card, by, now)?
+        .QuickTask { board, column, ticket, hands_off, how, edits, card, .. } => quick_task(mut boards, board, column, ticket, hands_off, how, edits, card, by, now)?
         .Import { board, thread, card: .None, column, ticket, hands_off, title, cli } => {
             let b: u64 = board_at(boards, board)?
             check_free(boards, thread, .None, .None)?

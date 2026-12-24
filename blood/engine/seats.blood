@@ -44,7 +44,7 @@ fn Owner.holds_off(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat, ask
 /// under way already reads so in the answer.
 fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut answers: Vec<Result<data.Answer, data.Refused>>, at: base.Moment) -> Vec<Errand> {
     let (minions, out, asked): (Vec<Errand>, Vec<Errand>, Vec<(base.Id<base.of.Board>, data.Seat)>) = ([], [], [])
-    let cards: Vec<base.Id<base.of.Card>> = []
+    let (cards, chats): (Vec<base.Id<base.of.Card>>, Vec<(base.Id<base.of.Board>, str)>) = ([], [])
     for i in 0..asks.len() {
         let .Ok(answer) = answers[i].clone() else { continue }
         let late: Option<str> = .None
@@ -53,6 +53,9 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
         }
         if seat_for(asks[i].command) is .Some(one) {
             if o.is_starting(one.0, one.1) || asked.contains(one) { late = .Some("The ${seat_in_words(o.boards.value, one.0, one.1)}") } else { asked.push(one) }
+        }
+        if chat_for(asks[i].command) is .Some(one) {
+            if o.chats.contains(one) || chats.contains(one) { late = .Some("That chat") } else { chats.push(one) }
         }
         let .Some(who) = late else { continue }
         answer.notes.push("$who is being started already.")
@@ -79,6 +82,10 @@ fn Owner.begin(mut o: Owner, move errands: Vec<Errand>, asks: Vec<data.Ask>, mut
             o.starts.retain({ s => s.board != board || s.seat != seat })
             o.starts.push(Begun { board, seat, is_asked })
             o.tell([.Board(board), .Health])
+        }
+        if chat_for(errand.command) is .Some(one) {
+            if o.chats.contains(one) { continue }
+            o.chats.push(one)
         }
         if errand.command is .Agent(.Start { card, .. }) && !o.begin_card(card) { continue }
         // The minion first, so that a captain who starts along with it hears of it.
@@ -159,6 +166,8 @@ pub shareable service Chairs {
     fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed };
     /// It is over, also after a time limit: until then no other agent starts on the card.
     fn card_ended(card: base.Id<base.of.Card>);
+    /// For a `Crew.Review` that is under way: it is over, also after a time limit.
+    fn chat_ended(board: base.Id<base.of.Board>, chat: str);
     /// Clawban did something there, so whoever watches it looks now: `Topic.LookAtPull` or `.LookAtThread`.
     fn acted(on: data.Topic);
     /// The `Agent.Send` with that `Errand.turn` is over, however it went, so the next message can go to its thread.
@@ -176,6 +185,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
         match wished(desk, bell, .Card { card, how: how.clone(), by_user, ticket: ticket.clone() })? { .Ready(it) => it, .Not(why) => fail why, _ => fail gone_now() }
     }
     fn card_ended(card: base.Id<base.of.Card>) { let _ = (try wished(desk, bell, .CardEnded(card))).is_ok() }
+    fn chat_ended(board: base.Id<base.of.Board>, chat: str) { let _ = (try wished(desk, bell, .ChatEnded { board, chat: chat.clone() })).is_ok() }
     fn acted(on: data.Topic) { let _ = (try wished(desk, bell, .Acted(on.clone()))).is_ok() }
     fn sent(turn: u64) { let _ = (try wished(desk, bell, .SendEnded(turn))).is_ok() }
     fn left(why: str) { let _ = (try wished(desk, bell, .Failed(why.clone()))).is_ok() }
@@ -183,6 +193,7 @@ pub layer InChairs(desk: std.sync.Sink<Question>, bell: std.sys.Waker): Chairs {
 
 fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair needs { Rules, Saves } fails { data.Refused } {
     o.seen.at = at
+    if command is .Crew(.Review { board, with, text }) { return o.chat_chair(board, with, text)? }
     let .Some((board, seat)) = seat_for(command) else { fail data.Refused { why: "That starts nobody." } }
     let was: Option<data.Coordinator> = seated(o.boards.value, board, seat).0
     let has_minion: bool = seated(o.boards.value, board, .Minion).0.is_some()

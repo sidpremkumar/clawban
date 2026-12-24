@@ -107,7 +107,7 @@ priv fn listens<Msg>(mut v: ui.View<Msg>, label: str, s: Scroll, look: ScrollLoo
             .Some(by) => .Send(send(.Wheel { by, t_ns: e.time_ns, precise }))
             .None => if look.inside { .Send(send(.Past { dx, dy, t_ns: e.time_ns, precise })) } else { .Pass }
         }
-        .Down { button: .Left, .. } if look.presses_rows => .Send(send(.PressRow { y: e.y, more: e.mods.shift }))
+        .Down { button: .Left, .. } if look.presses_rows => .Send(send(.PressRow { y: e.y, more: e.mods.shift, names: e.mods.cmd }))
         .Move => if s.near || !s.can_move() { .Pass } else { .Send(send(.Near)) }
         .Down { button: .Left, .. } => if look.presses { .Send(send(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y, up: false })) } else { .Pass }
         .Up { button: .Left } => if look.presses { .Send(send(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y, up: true })) } else { .Pass }

@@ -1,0 +1,103 @@
+namespace engine.main
+
+/// The first of these panes is gone, the second is there and the third can't be read.
+layer Three: outside.Agents needs { outside.Agents } {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } {
+        let all: Vec<outside.Sight> = [.Gone, .Seen(agent("rex:block:2")), .Unread(down(.TimedOut)), .Gone]
+        [all[i].clone() for i in 0..threads.len()]
+    }
+    ..
+}
+
+test "the token of a pane that is gone ends, and one that can't be read, or is from before, keeps its own, and in a quiet engine each does" {
+    provide { std.sys.MemFs, files.NoNotes, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+        for (since, name, left) in [(Since { at: .None }, "usual", 2u64), (Since { at: .Some(base.Moment { ms: 1_000 }) }, "later", 3), (Since { at: .None, is_quiet: true }, "quiet", 3)] {
+            let folder: files.Folder = files.Folder.open("/boards/tokens-$name")?
+            let redactor: keys.Redactor = keys.Redactor.new()
+            let all: engine.Tokens = engine.Tokens.open(folder, mut redactor)
+            // The first was made at that very moment, the others after it.
+            for n in 1..4u64 {
+                let (agent, _) = all.issue(base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, .Seat(.Minion), base.Moment { ms: n.to_i64() * 1_000 }, mut redactor)?
+                all.activate(agent, base.TextId<base.of.RexBlock> { text: "block:$n" })?
+            }
+            let (tokens, secrets) = (Shared.new_mutex<engine.Tokens>(all), Shared.new_mutex<keys.Redactor>(redactor))
+            defer Shared.release_mutex<engine.Tokens>(move tokens)
+            defer Shared.release_mutex<keys.Redactor>(move secrets)
+            let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+            defer Shared.release_mutex<outside.Known>(move known)
+            provide { outside.FakeAgents(known) } { provide { Three } { provide { EndsTokens(tokens, secrets, since) } {
+                assert outside.Agents.look([id("rex:block:1"), id("rex:block:2"), id("rex:block:3"), id("t-1")])?.len() == 4
+            } } }
+            assert Shared.with_mutex(tokens) { mut t => t.blocks().len() } == left && std.sys.Fs.list("/boards/tokens-$name")?.len() == left + 1
+        }
+    }
+}
+
+test "what was said in Rex goes after a week, but not in a dry run nor from a quiet engine" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("tidy")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder: files.Folder = files.Folder.open(dir.join("data")?)?
+        folder.save("cb_1.block_1.json", "{}")?
+        let places: rex.Places = rex.Places { states: folder.clone(), prompts: folder.clone(), logs: folder.clone(), home: "/" }
+        let later: base.Moment = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.days(8))
+        for (is_dry_run, is_quiet) in [(true, false), (false, true), (false, false)] {
+            clear_rex(places, later, is_dry_run, Since { at: .None, is_quiet })
+            assert folder.load("cb_1.block_1.json", 9)?.is_some() == (is_dry_run || is_quiet)
+        }
+    }
+}
+
+/// Every pane that is asked for is gone.
+layer AllGone: outside.Agents needs { outside.Agents } {
+    fn look(threads: Vec<base.TextId<base.of.Thread>>) -> Vec<outside.Sight> fails { outside.Failed } { [.Gone for _ in threads] }
+    ..
+}
+
+test "after a start on an older Clawban's folder its tokens and what was said in Rex stay for good, and what came later goes" {
+    provide { std.sys.Host, engine.Limits, engine.Codes, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
+        for is_older in [true, false] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "tidy")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("data")?
+            let (said, before): (files.Folder, base.Moment) = (files.Folder.open(dir.join("said")?)?, today())
+            said.save("cb_1.block_1.json", "{}")?
+            said.save("cb_1.md", "x")?
+            if is_older {
+                std.sys.Fs.make_dir_all(home)?
+                std.sys.write_text("$home/workspace.json", std.json.encode(json.keep(data.Workspace {})))?
+            }
+            std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+            provide { Told(home, "/made/up"), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
+                let b: Begun = begun("7") catch { why => { std.test.fail_msg(why.why); return } }
+                // As `main` does it: there is no other way to one.
+                let start: Since = since(b.server.owner)
+                assert !start.is_quiet
+                b.server.owner.is_quiet = true
+                assert since(b.server.owner).is_quiet
+                b.release()
+                std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+                said.save("cb_2.block_2.json", "{}")?
+                let redactor: keys.Redactor = keys.Redactor.new()
+                let all: engine.Tokens = engine.Tokens.open(files.Folder.open(dir.join("tokens")?)?, mut redactor)
+                for (n, at) in [(1u64, before), (2, today())] {
+                    let (agent, _) = all.issue(base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: 1 } }, .Seat(.Minion), at, mut redactor)?
+                    all.activate(agent, base.TextId<base.of.RexBlock> { text: "block:$n" })?
+                }
+                let (tokens, secrets) = (Shared.new_mutex<engine.Tokens>(all), Shared.new_mutex<keys.Redactor>(redactor))
+                defer Shared.release_mutex<engine.Tokens>(move tokens)
+                defer Shared.release_mutex<keys.Redactor>(move secrets)
+                let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+                defer Shared.release_mutex<outside.Known>(move known)
+                provide { outside.FakeAgents(known) } { provide { AllGone } { provide { EndsTokens(tokens, secrets, start) } {
+                    let _ = outside.Agents.look([id("rex:block:1"), id("rex:block:2")])?
+                } } }
+                assert Shared.with_mutex(tokens) { mut t => t.blocks() } == (if is_older { [base.TextId<base.of.RexBlock> { text: "block:1" }] } else { [] })
+                let places: rex.Places = rex.Places { states: said.clone(), prompts: said.clone(), logs: said.clone(), home: "/" }
+                clear_rex(places, today().plus(base.Span.days(8)), false, start)
+                for name in ["cb_1.block_1.json", "cb_1.md"] { assert said.load(name, 9)?.is_some() == is_older }
+                assert said.load("cb_2.block_2.json", 9)?.is_none()
+            }
+        }
+    }
+}

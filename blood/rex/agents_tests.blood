@@ -281,6 +281,9 @@ test "showing a pane names it by position, and says when Rex doesn't let Clawban
             assert asked[1..3] == ["run rex --autostart=false -C client:01 do session.select session_id=$SESSION", "run rex --autostart=false block focus -s $SESSION $BLOCK"]
             assert asked[3].contains("com.superlogical.rex")
             w.answers([app.clone(), ok(""), ok("")])
+            assert if (try outside.Agents.act(thread(), .Show, true)) is .Err(e) { e.why.starts_with("Rex.app isn't on this Mac") } else { false }
+            Shared.with_mutex(w.system) { mut s => s.apps = [data.REX_BUNDLE] }
+            w.answers([app.clone(), ok(""), ok("")])
             outside.Agents.act(thread(), .Show, true)?
         } }
     }
@@ -366,7 +369,7 @@ test "a dry run opens, tells and closes nothing, and forgets nothing" {
     provide { std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
-        provide { outside.FakeSystem(w.system) } { provide { outside.DryRun } { provide { Rex(w.known, w.secrets, w.places) } {
+        provide { outside.FakeSystem(w.system) } { provide { outside.DryRun(.Dry) } { provide { Rex(w.known, w.secrets, w.places) } {
             w.answers([sessions_with("x"), runs(), session([BLOCK]), ok("{}")])
             assert if (try outside.Agents.start(launch())) is .Err(e) { e.fault == .DryRun } else { false }
             for what in [told("Go"), outside.AgentAct.Settle(true), .Show] { assert if (try outside.Agents.act(thread(), what, true)) is .Err(e) { e.fault == .DryRun } else { false } }

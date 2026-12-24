@@ -21,7 +21,7 @@ pub fn needs(home: str) -> Vec<data.NeedRow> needs { outside.Programs } {
 priv fn clove_row() -> data.NeedRow needs { outside.Programs } {
     let (state, says): (data.NeedState, str) = if outside.Programs.find("clove").is_none() { (.Optional, "Not installed (optional: Clawban makes git worktrees without it).") } else {
         match (try said(outside.Run { tool: "clove", args: ["--version"], timeout_ms: VERSION_MS })) {
-            .Ok(text) => clove_says(text), .Err(why) if why.fault == .DryRun => (.Optional, "Not looked at in a dry run."), .Err(why) => (.Warning, if why.fault == .TimedOut { "Clove didn't answer in time." } else if why.quoted == "" { why.why.clone() } else { "${why.why} (${why.quoted})" })
+            .Ok(text) => clove_says(text), .Err(why) if why.fault == .DryRun => (.Optional, why.why.clone()), .Err(why) => (.Warning, if why.fault == .TimedOut { "Clove didn't answer in time." } else if why.quoted == "" { why.why.clone() } else { "${why.why} (${why.quoted})" })
         }
     }
     data.NeedRow { name: "Clove", state, says }
