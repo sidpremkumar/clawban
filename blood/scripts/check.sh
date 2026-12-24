@@ -47,7 +47,8 @@ only_timed() {
 }
 step deps scripts/facts.py deps
 step lines scripts/facts.py lines
-step map scripts/facts.py map
+# On GitHub a change in rust/ that no row knows yet fails nobody's pull request. By hand it fails.
+step map scripts/facts.py map ${GITHUB_ACTIONS:+--notes}
 step guard scripts/facts_tests.py
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
@@ -71,6 +72,7 @@ for i in "${!names[@]}"; do
     name="${names[$i]}"
     if wait "${pids[$i]}"; then
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
+        [ "$name" != map ] || sed -n 's/^note /        note  /p' "$logs/$name.log"
         [ "$name" != lines ] || sed '$d; s/^/        /' "$logs/$name.log"
     else
         if only_timed "$logs/$name.log"; then again+=("$name"); else failed=1; fi
