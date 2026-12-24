@@ -10,7 +10,7 @@ final class PhoneTests: XCTestCase {
     func open(_ options: String...) {
         app.launchArguments = options
         app.launch()
-        XCTAssertTrue(app.buttons["Board"].waitForExistence(timeout: 20))
+        XCTAssertTrue(place("Board").waitForExistence(timeout: 20))
     }
 
     func keep(_ name: String) {
@@ -20,8 +20,10 @@ final class PhoneTests: XCTestCase {
         add(shot)
     }
 
+    /// The bar with the places comes first; the missions and the Inbox have a "Board" of their own.
+    func place(_ name: String) -> XCUIElement { app.buttons.matching(identifier: name).firstMatch }
     /// Where a place's button is, looked up once: a tap there waits for nothing.
-    func spot(_ name: String) -> XCUICoordinate { app.buttons[name].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
+    func spot(_ name: String) -> XCUICoordinate { place(name).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
     func card(_ words: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
 
     /// Right after coming back, iOS hands many taps to no app, and while it still zooms the app open a tap lands beside where the
@@ -33,18 +35,18 @@ final class PhoneTests: XCTestCase {
         spot("Captain").tap()
         var (came, beside, nowhere, late) = (0, 0, 0, 0)
         while came < 20 {
-            let name = app.buttons["Board"].isSelected ? "Captain" : "Board", before = fingers.identifier
+            let name = place("Board").isSelected ? "Captain" : "Board", before = fingers.identifier
             XCUIDevice.shared.press(.home)
             app.activate()
             let back = Date()
             Thread.sleep(forTimeInterval: Double((came + beside + nowhere) % 7) * 0.2)
             let over = Date().timeIntervalSince(back) >= 1
             spot(name).tap()
-            let pressed = app.buttons[name].wait(for: \.isSelected, toEqual: true, timeout: 2), after = fingers.identifier
+            let pressed = place(name).wait(for: \.isSelected, toEqual: true, timeout: 2), after = fingers.identifier
             // "Fingers", how many, and where the last one came down.
             let last = after.split(separator: " ").compactMap { Double($0) }
             if after == before { nowhere += 1 }
-            else if last.count == 3 && app.buttons[name].frame.contains(CGPoint(x: last[1], y: last[2])) { came += 1; XCTAssertTrue(pressed, "tap \(came), \(after)") }
+            else if last.count == 3 && place(name).frame.contains(CGPoint(x: last[1], y: last[2])) { came += 1; XCTAssertTrue(pressed, "tap \(came), \(after)") }
             else { beside += 1 }
             if over { late += 1; XCTAssertTrue(pressed, "a second after coming back, \(after) after \(before)") }
             XCTAssertLessThan(beside + nowhere, 40, "too few come down on the button for the test to say anything")
@@ -61,23 +63,23 @@ final class PhoneTests: XCTestCase {
         for round in 1...6 {
             let name = round % 2 == 1 ? "Board" : "Captain"
             spot(name).press(forDuration: round < 5 ? 0.2 : 0.8)
-            XCTAssertTrue(app.buttons[name].wait(for: \.isSelected, toEqual: true, timeout: 5), "tap \(round)")
+            XCTAssertTrue(place(name).wait(for: \.isSelected, toEqual: true, timeout: 5), "tap \(round)")
         }
     }
 
     /// The app goes to the background and returns while the first finger is down.
     func testAFingerThatIsDownAsTheAppGoesPressesNothing() {
         open("-sleeps")
-        XCTAssertFalse(app.buttons["Board"].isSelected)
+        XCTAssertFalse(place("Board").isSelected)
         spot("Board").press(forDuration: 0.2)
-        XCTAssertFalse(app.buttons["Board"].wait(for: \.isSelected, toEqual: true, timeout: 2))
+        XCTAssertFalse(place("Board").wait(for: \.isSelected, toEqual: true, timeout: 2))
         spot("Board").tap()
-        XCTAssertTrue(app.buttons["Board"].wait(for: \.isSelected, toEqual: true, timeout: 5), "the next one counts")
+        XCTAssertTrue(place("Board").wait(for: \.isSelected, toEqual: true, timeout: 5), "the next one counts")
     }
 
     func testACardMovesUnderAFingerAndTheBoardScrolls() {
         open()
-        app.buttons["Board"].tap()
+        place("Board").tap()
         let first = card("Add review step to the ship flow")
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         keep("board")
@@ -97,7 +99,7 @@ final class PhoneTests: XCTestCase {
 
     func testWordsAreTypedKeptAndSent() {
         open()
-        app.buttons["Board"].tap()
+        place("Board").tap()
         card("Add review step to the ship flow").tap()
         let box = app.textViews["Message the agent on CLW-212"]
         XCTAssertTrue(box.waitForExistence(timeout: 5))
@@ -120,9 +122,9 @@ final class PhoneTests: XCTestCase {
     func testAnAnswerIsTypedAsASecret() { answers("-secret") }
     func answers(_ option: String) {
         open(option)
-        let place = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Inbox'")).firstMatch
-        place.tap()
-        let waiting = place.label
+        let inbox = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Inbox'")).firstMatch
+        inbox.tap()
+        let waiting = inbox.label
         let field = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Your answer'")).firstMatch
         for _ in 0..<5 where !field.isHittable { app.swipeUp(velocity: .slow) }
         field.tap()
@@ -135,10 +137,10 @@ final class PhoneTests: XCTestCase {
         let typed = NSPredicate(format: "value ==[c] 'ok'")
         XCTAssertTrue(app.descendants(matching: .any).matching(typed).firstMatch.waitForExistence(timeout: 5))
         keep("answer \(option)")
-        XCTAssertEqual(place.label, waiting)
+        XCTAssertEqual(inbox.label, waiting)
         app.keyboards.buttons.matching(NSPredicate(format: "label ==[c] 'return' OR label ==[c] 'done'")).firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        XCTAssertNotEqual(place.label, waiting, "one less waits")
+        XCTAssertNotEqual(inbox.label, waiting, "one less waits")
         keep("answered \(option)")
     }
 
@@ -157,7 +159,7 @@ final class PhoneTests: XCTestCase {
         keep("stopped")
         again.tap()
         XCTAssertTrue(app.windows["Screen 4"].waitForExistence(timeout: 5))
-        app.buttons["Board"].tap()
-        XCTAssertTrue(app.buttons["Board"].wait(for: \.isSelected, toEqual: true, timeout: 5))
+        place("Board").tap()
+        XCTAssertTrue(place("Board").wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 }
