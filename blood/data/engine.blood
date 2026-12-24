@@ -115,6 +115,8 @@ pub fn Event.is_inside(event: Event) -> bool { event is .SyncNow { .. } | .Label
 /// `may_have_happened` nobody knows whether it was done outside, as no answer came in time: a screen says so and offers a look, and
 /// nothing asks for it again by itself.
 @derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "", pub may_have_happened: bool = false }
+/// Why, and that it may be done, if so.
+pub fn Refused.words(no: Refused) -> str { if no.may_have_happened { "${no.why} It may have happened all the same." } else { no.why.clone() } }
 
 /// No engine answered. With `may_have_acted` the caller asks again with the same `change`.
 @derive(std.Json, Copy, Eq, Show) pub struct Gone { pub may_have_acted: bool }
