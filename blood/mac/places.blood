@@ -78,7 +78,7 @@ fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<
     let all: Vec<data.CardRow> = if w.page is .Some((page, _)) { page.cards.clone() } else { [] }
     all.append_move(w.boards.agents.clone())
     // On the card's own page a press asks also for one that is missing: there is no other page to show, and the engine says what it lacks.
-    let row = all.find({ one => one.id == card && (sidebar.has_app(one) || w.card.on == .Some(card)) })?
+    let row = all.find({ one => one.id == card && (one.has_app() || w.card.on == .Some(card)) })?
     .Some((row.thread.clone()?, row.finished_at.is_some()))
 }
 

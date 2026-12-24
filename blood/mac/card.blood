@@ -262,7 +262,8 @@ fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         if a.window.cards.screen.on_show().is_none() { a.window.card.sheet = .None }
         else if a.window.card.page_of(card).is_some() {
             a.window.card.sheet = .None
-            a.open_sheet(which, card, mut cmds)
+            // Not over a sheet that opened while its card was read.
+            if !a.window.is_own() && !a.window.is_asked() { a.open_sheet(which, card, mut cmds) }
         }
     }
     a.window.card.screen.now = a.window.side.now

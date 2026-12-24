@@ -335,6 +335,9 @@ pub fn CardRow.has_group(row: CardRow) -> bool {
     status.is_active() || row.background || row.needs.is_some() || row.to_review || row.held_until.is_some() || row.finished_at.is_some()
 }
 
+/// Its thread or pane is still there.
+pub fn CardRow.has_app(row: CardRow) -> bool { row.runtime is .Some(_) && !(row.agent is .Some(.Missing)) }
+
 /// What completing a board settles now: its captain, its minion, so many missions' mates and so many cards' agents, `panes` of them all in Rex.
 /// `skipped` agents are left alone, as they aren't done.
 @derive(std.Json, Copy, Eq) pub struct Closing { pub agents: u32 = 0, pub captain: bool = false, pub mates: u32 = 0, pub minion: bool = false, pub panes: u32 = 0, pub skipped: u32 = 0 }

@@ -79,7 +79,7 @@ priv fn Window.found_pasted(mut w: Window, words: str, cards: [data.CardRow]) {
     }
     let one = has[0]
     let in_app = w.prefs.page is .Some((page, _)) && page.settings.links.value.sessions is .AgentApp
-    if in_app && sidebar.has_app(one) && one.thread is .Some(thread) { w.brings_app(one.id, thread, one.finished_at.is_some()) } else { w.goes_to(if one.can_chat && !in_app { .Chat(one.id) } else { .Card(one.id) }) }
+    if in_app && one.has_app() && one.thread is .Some(thread) { w.brings_app(one.id, thread, one.finished_at.is_some()) } else { w.goes_to(if one.can_chat && !in_app { .Chat(one.id) } else { .Card(one.id) }) }
 }
 
 /// Opens the import for the board on show, in place of the search, or says why it can't. New Session waits under it with every word,
