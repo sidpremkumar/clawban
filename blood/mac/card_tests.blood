@@ -90,24 +90,38 @@ test "what is typed for a card is saved when another one opens, before a command
 }
 
 test "a secret half typed on a card's page is gone with the page, the window and the engine, and is kept nowhere" {
-    for way in 0..5u64 {
+    let pier = page_of(21, "Paint the pier", asked(.Secret))
+    let folded = pier.clone()
+    if pier.card.agent is .Some(agent) {
+        let guard = data.LoopGuard { bounce_count: 3, kind: .CiLoop, paused_at: .Some(base.Moment { ms: 0 }) }
+        folded.card.agent = .Some(json.keep(data.Agent { loop_guard: .Some(json.keep(guard)), ..agent.value.clone() }))
+    }
+    for way in ["closed", "another card", "the panel", "its button", "another board", "the Bridge", "a link", "folded", "withdrawn", "another request", "no secret any more", "the window", "no engine"] {
         let r = with_card(asked(.Secret))
         r.answers_page("made-up-key")
-        assert r.says("The key?") && !r.leaks("made-up-key")
+        // News of the card leaves it alone.
+        r.card(pier.clone())
+        assert r.says("The key?") && !r.leaks("made-up-key") && r.a.window.card.screen.has_answer("made-up-key")
         match way {
-            0 => { r.does_page(.Close); r.opens_card(21); r.card(page_of(21, "Paint the pier", asked(.Secret))) }
-            1 => {
-                r.opens_card(9)
-                r.card(page_of(9, "Rotate the lamps"))
-                r.opens_card(21)
-                r.card(page_of(21, "Paint the pier", asked(.Secret)))
-            }
-            2 => { r.hear(.Captain); r.opens_card(21); r.card(page_of(21, "Paint the pier", asked(.Secret))) }
-            3 => r.loses(.Closed)
+            "closed" => r.does_page(.Close)
+            "another card" => { r.opens_card(9); r.card(page_of(9, "Rotate the lamps")) }
+            "the panel" => r.hear(.Captain)
+            "its button" => r.press("Close panel")
+            "another board" => { r.hear(.Side { what: .Go(.Board(number(2))) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.shows(harbour()) }
+            "the Bridge" => { r.hear(.Side { what: .Go(.Bridge) }); r.hear(.Side { what: .Go(.Board(number(1))) }); r.shows(harbour()) }
+            "a link" => { r.hear(.Link { url: at("card", 9) }); r.card(page_of(9, "Rotate the lamps")) }
+            "folded" => r.card(folded.clone())
+            "withdrawn" => r.card(page_of(21, "Paint the pier"))
+            "another request" => r.card(page_of(21, "Paint the pier", [data.Request { id: "other", kind: .Secret, text: "The other key?" }]))
+            "no secret any more" => r.card(page_of(21, "Paint the pier", asked(.Question)))
+            "the window" => r.loses(.Closed)
             _ => r.loses(.NoEngine)
         }
-        std.test.assert_eq("$way", r.says("The key?") && !r.leaks("made-up-key"), true)
+        std.test.assert_eq("$way: gone", r.a.window.card.screen.has_answer("made-up-key") || r.leaks("made-up-key"), false)
+        r.opens_card(21)
+        r.card(pier.clone())
         let _ = r.commands()
+        std.test.assert_eq("$way: asked for again", r.says("The key?") && !r.leaks("made-up-key"), true)
         r.answers_page("")
         assert r.commands().is_empty()
     }
@@ -147,7 +161,7 @@ test "a link opens its card, also one that is open, and a card that is gone or o
     assert !r.says("Card panel") && r.reads_card().is_empty()
 }
 
-test "a folder goes only to the card that asked for one, and a page opens only at a web address" {
+test "a folder goes once, only to the one that asked last, and a page opens only at a web address" {
     let r = with_card()
     let nowhere = harbour()
     nowhere.board.t3 = .None
@@ -156,8 +170,19 @@ test "a folder goes only to the card that asked for one, and a page opens only a
     r.hear(.Folder { path: "/made-up/boats" })
     assert r.commands().is_empty()
     r.page(.Settings(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } }))
-    for name in ["Rex", "Choose Rex repository", "Choose folder"] { r.press(name) }
-    assert shell.App.asks(mut r.a).any({ ask => ask is .PickFolder { .. } })
+    let asks = ["Rex", "Choose Rex repository", "Choose folder"]
+    // The user picks none for the card. The folder that somebody else asks for next isn't for it.
+    for whom in [FolderFor.Session, .NewBoard, .Settings] {
+        for name in asks { r.press(name) }
+        assert shell.App.asks(mut r.a).any({ ask => ask is .PickFolder { .. } })
+        r.a.window.asks_folder(whom)
+        assert shell.App.asks(mut r.a).any({ ask => ask is .PickFolder { .. } })
+        for _ in 0..2 { r.hear(.Folder { path: "/made-up/boats" }) }
+        assert r.commands().is_empty() && r.a.window.folder_for.is_none()
+    }
+    // Nor does one that somebody else asked for before keep it from the card.
+    r.a.window.asks_folder(.Session)
+    for name in asks { r.press(name) }
     for _ in 0..2 { r.hear(.Folder { path: "/made-up/boats" }) }
     assert [one.1.clone() for one in r.commands()] == [data.Command.App(.AddRepo { folder: "/made-up/boats" })]
     for url in ["file:///usr/bin/true", "clawban://board/1", "https://example.com/a"] { r.a.window.card.screen.outs.push(.Page { url: url.clone() }) }

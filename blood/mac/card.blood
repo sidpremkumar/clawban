@@ -28,8 +28,6 @@ struct CardHere {
     sheet_asked: Vec<(u64, u64)> = []
     /// What the page or a sheet wants to know. Each is read once.
     asks: Vec<data.Read> = []
-    /// The card that macOS's dialog for a folder is open for.
-    folder: Option<base.Id<base.of.Card>> = .None
     /// As the user dragged it.
     width: f32 = CARD_WIDTH
     edge: kit.Edge = kit.Edge { side: .Left }
@@ -128,8 +126,7 @@ fn Window.heed_page(mut w: Window, out: screens.card.Out) -> str {
         .Ask(source) => w.card.wants(.Sources(source.clone()))
         .Wish { card, wish } => match wish {
             .Folder => {
-                w.card.folder = .Some(card)
-                w.chats.asks.push(.PickFolder { win: .Main })
+                w.asks_folder(.Card(card))
             }
             .Look => return "Looking at an agent at once"
             .Labels | .LinkIssue => ()
@@ -191,9 +188,6 @@ fn Mac.on_card(mut a: Mac, what: CardIn, mut cmds: ui.Cmds<Msg>) {
         }
     }
 }
-
-/// The user picked a folder for the card whose menu asked for one.
-fn Window.took_folder(mut w: Window, path: str) { if std.mem.replace(mut w.card.folder, .None) is .Some(card) { w.card.screen.picked(card, path) } }
 
 /// What the engine's threads brought for the page and its sheets.
 fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {

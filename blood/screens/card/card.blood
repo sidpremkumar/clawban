@@ -8,6 +8,7 @@ priv const PAUSE_MS: i64 = 300
 priv const GUESS: f32 = 120.0
 /// The sections, from the top.
 const PARTS: [str; 5] = ["head", "agent", "facts", "pulls", "notes"]
+const AGENT: u64 = 1
 
 /// What only the window can do for the card.
 @derive(Copy, Eq, Show) pub enum Wish {
@@ -179,10 +180,12 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
     let (was, asks) = (s.known.clone(), s.asked.any({ one => one.card == page.card.id && one.about == .Starts }))
     s.asked.retain({ one => !one.is_over })
     let k = known_of(page, board)
+    let was_secret = s.asks_secret()
     s.known = .Some(k.clone())
     s.pulls.take(page.row.pulls)
     let ask = if k.requests.is_empty() { "" } else { k.requests[0].id.clone() }
-    if ask != s.ask {
+    // Words for a secret are never an answer to anything else, whatever the request is called.
+    if ask != s.ask || was_secret != s.asks_secret() {
         s.draft = kit.FormDraft {}
         if s.trouble is .Some(it) && it.about == .Answers { s.trouble = .None }
     }

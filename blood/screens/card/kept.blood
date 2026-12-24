@@ -14,10 +14,17 @@ struct Aside { board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, extra
 fn Screen.asks_secret(s: Screen) -> bool { s.known is .Some(k) && k.requests.len() > 0 && k.requests[0].kind == .Secret }
 
 /// After each layout: a secret whose field isn't in the window any more is gone, whatever took it away. It is asked for again, and typed again.
-fn Screen.drop_unseen<Msg>(mut s: Screen, w: ui.Scene<Msg>) { if s.asks_secret() && !kit.is_there(w, s.answer_field()) { s.draft = kit.FormDraft {} } }
+/// One that is scrolled away stays: until it is sent or dropped, its section is drawn out of sight too.
+fn Screen.drop_unseen<Msg>(mut s: Screen, w: ui.Scene<Msg>) {
+    if s.asks_secret() && !kit.is_there(w, s.answer_field()) { s.draft = kit.FormDraft {} }
+    s.list.kept = if s.asks_secret() && s.draft.words.value != "" { .Some(AGENT) } else { .None }
+}
 
 /// The window closed, or there is no engine that could take one.
 pub fn Screen.drop_secrets(mut s: Screen) { if s.asks_secret() { s.draft = kit.FormDraft {} } }
+
+/// For tests: whether that is typed as the answer.
+pub fn Screen.has_answer(s: Screen, words: str) -> bool { s.draft.words.value.contains(words) }
 
 /// What the card on show would lose with its page.
 priv fn Screen.beside(s: Screen) -> Option<Aside> {
