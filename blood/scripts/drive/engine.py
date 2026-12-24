@@ -38,6 +38,8 @@ for name, n in BOARDS:
 # A case with the line "engine full" has a board with cards and missions, any other an empty one.
 FULL = os.path.join(HOME, "missions.json")
 MISSIONS = json.load(open(FULL)) if os.path.exists(FULL) else {}
+# There while T3 Code doesn't run, in a case with the line "engine closed".
+CLOSED = os.path.join(HOME, "t3-closed")
 
 
 def moving(colours, side=16):
@@ -245,7 +247,7 @@ def page(read, more=()):
     if "Inbox" in read: return of("Inbox", INBOX if MISSIONS and read["Inbox"] in (None, board_id(1)) else [])
     if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {"missions": [{"done": 0, "mission": BEDS}]} if MISSIONS else {})
     if "Drawn" in read: return of("Own", of("Drawn", PLAN))
-    if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else []})
+    if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else [], "t3": "Closed" if os.path.exists(CLOSED) else "Fine"})
     if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else []})
     if read == "Before": return of("Own", of("Before", {}))
     if read == "Health": return of("Health", [])
@@ -279,6 +281,13 @@ def answer(call, gone):
         if change in seen: return DID
         seen.add(change)
         if "Reread" in command.get("App", {}): away[0] = not away[0]
+        if command.get("App", {}).get("T3", {}).get("opens") and os.path.exists(CLOSED):
+            # Nothing opens for real. It takes a moment, so that there is a picture of the wait.
+            time.sleep(1)
+            os.unlink(CLOSED)
+            with news:
+                events.append(of("Changed", "Connections"))
+                news.notify_all()
         on_pull = command.get("Pull", {}).get("Act", {}).get("act", {})
         if "Run" in on_pull: return of("Did", {"made": [], "notes": ["Staged at https://stage.example.com/37"]})
         # GitHub takes nothing here, so what a page says then can be seen.

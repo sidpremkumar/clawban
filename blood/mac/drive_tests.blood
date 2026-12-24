@@ -76,6 +76,13 @@ test "the engine that the window cases play with speaks the app's words" {
             for c in drawn.canvases { if data.Engine.read(.Canvas { canvas: c.canvas.id.clone(), minutes: 0 })? is .Canvas(it) { pages.push(it.html.clone()) } }
             assert pages.len() == 2 && pages[0] != pages[1]
             // The cases begin with the captain's chat of both boards open.
+            // T3 Code is closed until the app asks for it, as in a case with the line "engine closed".
+            assert data.Engine.read(.Connections)? is .Connections(runs) && runs.t3 is .Fine
+            std.sys.write_text(dir.join("t3-closed")?, "")?
+            for (opens, t3) in [(false, data.T3Stand.Closed), (true, .Fine)] {
+                let _ = data.Engine.act(data.Ask { change: "t3 $opens", by: .User, command: .App(.T3 { opens }) })?
+                assert data.Engine.read(.Connections)? is .Connections(now) && now.t3 == t3
+            }
             let left = std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?
             for b in page.boards { assert left.value.boards.value.captain_panels.get(b.id.text())?.value.open }
             let thread = chat_of("captain-1")

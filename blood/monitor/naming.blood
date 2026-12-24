@@ -8,10 +8,10 @@ const TITLE_WAIT: i64 = 240_000
 /// Whether T3 was asked, and how putting the mark on what it made up went.
 @derive(Copy) struct Naming { asked: bool = false, tries: Tries = Tries {} }
 
-fn Watcher.name_threads(mut w: Watcher, boards: data.Workspace, now: base.Moment) needs { Carries } {
+fn Watcher.name_threads(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspace, now: base.Moment) needs { Carries } {
     let left: Map<str, Naming> = Map.new()
-    for on in agents_on(boards) {
-        let (.Some(title), .Some((card, board))) = (on.agent.thread_title.clone(), placed(boards, on.card)) else { continue }
+    for on in agents {
+        let (.Some(title), .Some((card, board))) = (on.agent.thread_title.clone(), on.place) else { continue }
         let key: str = data.thread_key(on.agent.thread_id)
         let naming: Naming = w.naming.lookup(key) ?? Naming {}
         let is_new: bool = now.since(on.agent.started_at).ms < TITLE_WAIT && (boards.cards[card].value.title_follows_thread ?? false)

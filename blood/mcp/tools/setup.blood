@@ -175,7 +175,7 @@ priv fn create_board(call: Call) -> Said needs { data.Engine } fails { data.Refu
 
 /// Why it was refused, "" when it wasn't, and whether it was a dry run.
 priv fn Call.tries(call: Call, word: str, command: data.Command) -> (str, bool) needs { data.Engine } fails { data.Gone } {
-    let answer: data.Answer = call.act(word, command) catch { data.Refused { why, may_have_happened, .. } => return (data.Refused { why, may_have_happened }.to_agent(), false), data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
+    let answer: data.Answer = call.act(word, command) catch { data.Refused { why, quoted, may_have_happened } => return (call.in_words(data.Refused { why, quoted, may_have_happened }), false), data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
     ("", is_dry(answer))
 }
 

@@ -67,7 +67,7 @@ pub struct Upkeep {
 
 pub fn Upkeep.new(build: str) -> Upkeep { Upkeep { build: build.clone() } }
 
-pub bundle Tends = { data.Engine, outside.Agents, outside.Restarts, Keeps }
+pub bundle Tends = { data.Engine, data.Boards, outside.Agents, outside.Restarts, Keeps }
 
 /// Those of the boards that aren't completed, with the mates of their open missions.
 priv fn workers(boards: data.Workspace) -> Vec<Worker> {
@@ -339,20 +339,21 @@ fn Upkeep.say(mut u: Upkeep, move what: data.Noticed) -> bool needs { data.Engin
 /// Goes on until the engine is gone. The boards are read again only when something about them changed.
 pub fn Upkeep.run(mut u: Upkeep) needs { Tends, std.sys.Clock } fails { data.Gone } {
     let start: data.News = data.Engine.news("", 0, 0)?
-    let (engine, last): (str, u64) = (start.engine, start.last)
-    let boards: Option<data.Workspace> = .None
     while true {
-        if boards.is_none() {
-            let page: Option<data.Page> = try { .Some(data.Engine.read(.Everything)?) } catch { data.Refused { .. } => .None, _ => ? }
-            if page is .Some(.Everything(all)) { boards = .Some(all.clone()) }
+        let .Some(all) = move data.Boards.now()? else {
+            let _ = are_changed(mut start, .Some(moment().plus(EVERY)))?
+            continue
         }
-        let next: Option<base.Moment> = if boards is .Some(all) { u.round(all, moment())? } else { .Some(moment().plus(EVERY)) }
-        let wait: u64 = if next is .Some(at) { std.num.max<i64>(at.since(moment()).ms, 0).to_u64() } else { FOR_EVER_MS }
-        let news: data.News = data.Engine.news(engine, last, wait)?
-        engine = news.engine.clone()
-        last = news.last
-        if news.missed || (news.events.any { e => e is .Changed(.Boards | .Board(_) | .Missions(_)) }) { boards = .None }
+        defer Shared.release(move all)
+        Shared.with(all) { boards => try { while !are_changed(mut start, u.round(boards, moment())?)? {} } }?
     }
+}
+
+/// Sleeps until `next`, or until there are news after `last`, and says whether the boards are others since.
+priv fn are_changed(mut last: data.News, next: Option<base.Moment>) -> bool needs { data.Engine, std.sys.Clock } fails { data.Gone } {
+    let wait: u64 = if next is .Some(at) { std.num.max<i64>(at.since(moment()).ms, 0).to_u64() } else { FOR_EVER_MS }
+    last = data.Engine.news(last.engine, last.last, wait)?
+    last.missed || last.events.any({ e => e is .Changed(.Boards | .Board(_) | .Missions(_)) })
 }
 
 priv fn moment() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.Clock.wall()) }

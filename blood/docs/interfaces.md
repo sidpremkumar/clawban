@@ -200,7 +200,7 @@ where its packages' rows add up to more.
     is in `Outcome.log`.
 - What a rule leaves out because a card is hands-off, it says in `Outcome.log`, and the engine writes that to `moves.log`. A `Tell`
   names the `card` it is about, so the engine can drop and count what waits for a card that goes hands-off.
-- `monitor` is a caller like any other: it reads `Read.Everything`, looks outside, and says what it saw as
+- `monitor` is a caller like any other: it reads all boards (`data.Boards`), looks outside, and says what it saw as
   `Command.Noticed`. What that means for a card is a rule and not the watcher's to decide.
   - `Noticed.Watched` says which pull requests a seat may be told of now. When that is, is `monitor`'s to say: settled, and at a lull in
     the chat (`Run.is_quiet`). What is news, and to whom it isn't told, is the rules';
@@ -482,7 +482,9 @@ from a tool while the agent asks the user something. `CreateTicket` is done with
 card shows it.
 
 **From inside.** What runs beside the engine in its process, such as `monitor`, has `data.Engine` too: `engine.Inside`. It asks from
-its own thread and gets the answer without JSON. Only `by: .Clawban` comes this way. When the engine ends it hears `Gone`.
+its own thread and gets the answer without JSON. Only `by: .Clawban` comes this way. When the engine ends it hears `Gone`. Whoever
+wants all boards again and again takes them from `data.Boards` (`engine.InView`): one copy that nobody can change, shared by all that look,
+and as new as their question.
 
 **The end.** After `Quit` the engine finishes the save it is at, answers, takes its socket away and ends the process. It doesn't
 wait for anything beside it: a service that never answers can't hold it up.
