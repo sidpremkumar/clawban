@@ -262,6 +262,8 @@ int main(void) {
             { @"near", 50, 50, @"7 50x25" }, { @"round", 9, 9, @"7 -" }, { @"server/good", 9, 9, @"7 -" }, { @"SERVER/good", 9, 9, @"7 -" }, { @"link/good", 9, 9, @"7 -" },
         };
         for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+            // What scripts/not-on-27.txt has isn't run there, and is named.
+            if ([[@(getenv("LEFT_OUT") ?: "") componentsSeparatedByString:@"\n"] containsObject:cases[i].name]) { printf("left  %s: not run on macOS 27\n", cases[i].name.UTF8String); continue; }
             ask(7, [cases[i].name hasPrefix:@"/"] ? cases[i].name : at(cases[i].name), cases[i].w, cases[i].h);
             NSString *got = answer(5);
             // Each takes the place of the one before, and a failure leaves none.

@@ -54,6 +54,8 @@ fn test_only_the_release_workflow_can_publish_the_mac_app_and_only_from_main() {
         for target in [
             "scripts/rune/publish-update.sh",
             "scripts/rune/promote-release.sh",
+            "blood/pack/publish.sh",
+            "blood/pack/promote.sh",
         ] {
             let mut pos = 0;
             while let Some(rel) = commands[pos..].find(target) {
@@ -66,7 +68,7 @@ fn test_only_the_release_workflow_can_publish_the_mac_app_and_only_from_main() {
         }
         assert_eq!(
             publishes,
-            if name == "rune-release.yml" { 2 } else { 0 },
+            if name == "rune-release.yml" { 4 } else { 0 },
             "{name}"
         );
         if commands.contains("pull_request:") {
@@ -122,12 +124,14 @@ fn test_a_dry_run_has_no_token_to_write_with_and_uploads_nothing() {
     }
     assert_eq!(perm_blocks, vec!["      contents: read\n".to_owned()]);
     assert!(job.contains("scripts/rune/publish-update.sh --dry-run --out"));
+    assert!(job.contains("blood/pack/publish.sh --dry-run --out"));
     for word in [
         "GH_TOKEN",
         "github.token",
         "secrets.",
         "upload-artifact",
         "promote-release",
+        "pack/promote.sh",
     ] {
         assert!(!job.contains(word), "dry-run must not mention {word}");
     }

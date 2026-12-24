@@ -1,6 +1,6 @@
 #!/bin/bash
-# What a change under blood/ has to pass: always the facts, `blood check`, lint and, without --release, all tests, and the slow steps that the change
-# against the base needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
+# What a change under blood/ has to pass: always the facts, and of `blood check`, lint, the tests and the slow
+# steps those that the change against the base (origin/main) needs. It names what it left out, and what it can't tell, it runs. Usage: check.sh [--all | --release | --base REF]
 # --release is what the release job runs: all but the steps that are run by hand before (NOT_FOR_A_RELEASE in facts.py).
 # The slow steps run side by side, each with a database of its own, which stays for the next time.
 # It opens no window and takes no focus; scripts/drive/play.sh is for that.
@@ -20,14 +20,14 @@ fi
 shift
 if ! why="$(scripts/facts.py busy check)"; then echo "FAIL  busy: $why"; exit 1; fi
 beside="$(scripts/facts.py busy timed)"
-echo "ok    version: $have${beside:+, beside the Rust check}"
+echo "ok    version: $have, macOS $(sw_vers -productVersion | cut -d. -f1)${beside:+, beside the Rust check}"
 [ -z "$(git status --porcelain .)" ] || changes=", and what isn't committed"
 echo "      head $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')${changes:-}"
 chosen="$(scripts/facts.py chosen "$@")" || { echo "FAIL  chosen: scripts/facts.py can't say what to run"; exit 1; }
 grep -v '^run ' <<<"$chosen"
-# Whether the step NAME is to run, and with which packages.
+# Whether the step NAME is to run, and with which packages, none for all.
 runs() { grep -Eq "^run $1( |$)" <<<"$chosen"; }
-packages="$(sed -n 's/^run asan//p' <<<"$chosen")"
+packages() { sed -n "s/^run $1//p" <<<"$chosen"; }
 
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
@@ -56,15 +56,15 @@ step guard scripts/facts_tests.py
 hands() { scripts/measure/usage_tests.sh && scripts/measure/beside_tests.sh && scripts/drive/play_tests.sh && scripts/takeover/window_tests.sh && scripts/update/gate_tests.sh; }
 some hands hands
 publishing() { scripts/pack/workflow_tests.rb && scripts/pack/signing_tests.rb && scripts/pack/plan_tests.sh && scripts/pack/publish_tests.sh; }
-! runs pack || step publishing publishing
+some publishing publishing
 some bar scripts/bar_test.sh
 some drain scripts/drain_test.sh
 some frame scripts/frame_test.sh
 some drop scripts/drop_test.sh
-step check blood --db build/db/check check
-step lint lint
-# shellcheck disable=SC2086 # the packages are a list
-tests() { if [ "$1" = test ]; then blood --db build/db/test test; else blood --db "build/db/$1" test "--$1" $packages; fi; }
+some check blood --db build/db/check check
+some lint lint
+# shellcheck disable=SC2046 # the packages are a list
+tests() { scripts/facts.py tests "$1" $(packages "$1"); }
 some test tests test
 for kind in asan ubsan; do some $kind tests $kind; done
 some box scripts/drive/box_tests.sh
@@ -77,6 +77,7 @@ for i in "${!names[@]}"; do
         echo "ok    $name: $(tail -1 "$logs/$name.log")"
         [ "$name" != map ] || sed -n 's/^note /        note  /p' "$logs/$name.log"
         [ "$name" != lines ] || sed '$d; s/^/        /' "$logs/$name.log"
+        [ "$name${GITHUB_ACTIONS:+ there}" != "box there" ] || sed 's/^/        /' "$logs/$name.log"
     else
         if only_timed "$logs/$name.log"; then again+=("$name"); else failed=1; fi
         echo "FAIL  $name${beside:+, beside the Rust check}"
