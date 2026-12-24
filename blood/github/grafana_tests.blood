@@ -131,7 +131,7 @@ test "a token goes out only to the server it was entered for" {
                 let sent = s.sent()
                 std.test.assert_eq("$call to $address with $kept_for", !sent.is_empty(), goes)
                 assert sent.all({ one => one.redirects == 0 })
-                if !goes { assert why is .Some(no) && no.fault is .NotReady && no.why.starts_with("${data.GRAFANA_UNSET} Its token was entered for another address.") }
+                if !goes { assert why is .Some(no) && no.fault is .NotReady && no.why.starts_with("${data.GRAFANA_UNSET} ${if kept_for == "" { "The saved token is used once you confirm its address in" } else { "Its token was entered for another address." }}") }
             }
         }
     }

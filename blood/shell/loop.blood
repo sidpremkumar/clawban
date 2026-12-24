@@ -377,6 +377,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
             .PickPicture { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 2) } }
             // Any window will do for these.
+            .Paste { win } => if l.host_of(win) is .Some(host) && ui.engine.host_clipboard_read(host) is .Some(text) { l.hear(.Pasted { win, text }) }
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
             .Tell { win, slot, name, json } => if l.panes.view_of().find_index({ p => p.win == win }) is .Some(i) {

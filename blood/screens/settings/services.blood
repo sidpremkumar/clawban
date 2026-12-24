@@ -8,7 +8,7 @@ namespace screens.settings
 /// What a command makes the window wait for, if anything.
 pub fn Job.of(command: data.Command) -> Option<Job> {
     match command {
-        .App(.SetSecret { name, .. }) => .Some(.Key(name.clone())), .App(.SignIn) => .Some(.SignIn), .App(.Recheck) => .Some(.Look), .App(.ConnectT3) => .Some(.T3)
+        .App(.SetSecret { name, .. }) => .Some(.Key(name.clone())), .App(.SignIn) => .Some(.SignIn), .App(.Recheck { .. }) => .Some(.Look), .App(.ConnectT3) => .Some(.T3), .App(.ConfirmGrafana { .. }) => .Some(.Key(data.GRAFANA_TOKEN.clone()))
         .App(.Tools { cli, .. }) => .Some(.Tools(cli)), .App(.RexHook { cli, .. }) => .Some(.Hook(cli)), .App(.AddRepo { .. }) => .Some(.Repo), .App(.FindSetting { .. }) => .Some(.Find)
         _ => .None
     }
@@ -18,7 +18,7 @@ pub fn Job.of(command: data.Command) -> Option<Job> {
 @derive(Copy, Eq, Show) pub enum Entry { LinearKey, Address, Token, Arg }
 
 @derive(Copy, Eq) pub enum Press {
-    SignIn, SignOut, GiveUp, KeepKey, RemoveKey, KeepGrafana, RemoveToken, Look
+    SignIn, SignOut, GiveUp, KeepKey, RemoveKey, KeepGrafana, ConfirmToken, RemoveToken, Look
     ConnectT3, LeaveT3, Tools { cli: data.RexCli, on: bool }, Hook { cli: data.RexCli, on: bool }, AddRepo, RemoveRepo(u64), AddArg, RemoveArg(u64)
 }
 
@@ -39,6 +39,8 @@ struct Services {
     grafana: Option<Said> = .None
     rows: Vec<data.ServiceRow> = []
     ready: Map<str, bool> = Map.new()
+    /// The kept token is used once the user says that it belongs to the saved address.
+    confirms: bool = false
 }
 
 priv const ADDRESS: str = "grafana.url"
@@ -54,6 +56,7 @@ fn Screen.show_services(mut s: Screen, page: data.SettingsPage) {
     let had = s.has_secret(data.LINEAR_KEY)
     s.services.rows = page.services.clone()
     s.services.ready = page.ready.clone()
+    s.services.confirms = page.confirms_grafana
     if !had && s.has_secret(data.LINEAR_KEY) && !s.is_open(BY_KEY) { s.folds.push(BY_KEY.clone()) }
     s.fill_address()
 }
@@ -100,11 +103,15 @@ fn Screen.press(mut s: Screen, what: Press) {
         }
         .RemoveKey => s.start(.SetSecret { name: data.LINEAR_KEY.clone(), value: .None })
         .KeepGrafana => s.keep_grafana()
+        .ConfirmToken => if s.asks_for_token() && !s.grafana_busy() {
+            s.services.grafana = .None
+            s.start(.ConfirmGrafana { address: s.text(ADDRESS) })
+        }
         .RemoveToken => {
             s.services.token = ui.TextField {}
             s.start(.SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .None })
         }
-        .Look => if !s.is_busy(.Look) { s.start(.Recheck) }
+        .Look => if !s.is_busy(.Look) { s.start(.Recheck {}) }
         _ => s.press_agents(what)
     }
 }
@@ -114,6 +121,9 @@ priv fn Screen.grafana_busy(s: Screen) -> bool { s.services.tries.is_some() || s
 priv fn Screen.can_keep_grafana(s: Screen) -> bool {
     !s.grafana_busy() && base.web_address(s.services.address.value) is .Some(_) && (s.is_token_for(s.services.address.value) || s.services.token.value.trim() != "")
 }
+
+/// Whether the page asks if the kept token belongs to the saved address: not while the field holds another one.
+priv fn Screen.asks_for_token(s: Screen) -> bool { s.services.confirms && s.services.address.value.trim() == s.text(ADDRESS).trim() }
 
 /// Whether the token that is kept may go to this address: only to the one it was entered for, by scheme, host and port. The engine
 /// holds to the same, and says that there is none when the saved address is another one by now.
@@ -136,7 +146,7 @@ priv fn Screen.keep_grafana(mut s: Screen) {
 }
 
 priv fn Screen.try_grafana(mut s: Screen, token: str) {
-    s.start(if token == "" { .Recheck } else { .SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .Some(token.clone()) } })
+    s.start(if token == "" { .Recheck {} } else { .SetSecret { name: data.GRAFANA_TOKEN.clone(), value: .Some(token.clone()) } })
 }
 
 /// How the engine took the address.
@@ -272,11 +282,15 @@ fn draw_grafana(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     if s.is_unreadable(.Grafana) { return }
     let kept = s.has_secret(data.GRAFANA_TOKEN)
     let busy = s.grafana_busy()
+    if s.asks_for_token() {
+        v.text("confirm", "There is a saved token. It is used only once you confirm that it belongs to ${s.text(ADDRESS)}.", t.words(mut v, .Body, .Text))
+        buttons(mut v, "confirms") { mut v => kit.button(mut v, "yes", "Yes, Use It There", kit.ButtonLook { kind: .Primary, busy, disabled: busy }, t, .Press(.ConfirmToken)) }
+    }
     v.text("token-name", "Service-account token", t.words(mut v, .Body, .TextDim))
     draw_key(mut v, s, "grafana", t)
     buttons(mut v, "buttons") { mut v =>
         kit.button(mut v, "test", "Save & Test", kit.ButtonLook { busy, disabled: !busy && !s.can_keep_grafana() }, t, .Press(.KeepGrafana))
-        if kept { kit.button(mut v, "remove", "Remove Token", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.RemoveToken)) }
+        if kept || s.services.confirms { kit.button(mut v, "remove", "Remove Token", kit.ButtonLook { tint: .Some(t.shade(.RedText)), disabled: busy }, t, .Press(.RemoveToken)) }
     }
     if s.services.grafana is .Some(said) { draw_said(mut v, "said", said.words, said.bad, t) }
 }

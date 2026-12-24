@@ -1,0 +1,83 @@
+/// Getting Started in a sheet over the window. It opens by itself once, the first time the app has its settings, and from the menu bar and
+/// Settings. Its steps have the controls of Settings, and what the user does there goes the same way as from there.
+namespace mac
+
+pub struct Touring {
+    /// The tour while it is open: one, or none.
+    open: Vec<screens.tour.Tour> = []
+    /// It is to open.
+    to: bool = false
+    /// Whether it may open by itself still. Never in tests and trials: only the app that the user opens has it.
+    greets: bool = false
+    /// It was seen, and the engine has to hear of it once one is there.
+    owes: bool = false
+}
+
+fn Touring.is_open(t: Touring) -> bool { !t.open.is_empty() }
+
+priv fn tour_at() -> ui.Id { ui.key("mac").child("touring") }
+
+/// After each message: opens it the first time, once nothing else is open.
+fn Window.greet(mut w: Window) {
+    let .Some((page, _)) = w.prefs.page else { return }
+    if !w.tour.greets || !w.is_open || w.prefs.is_open() || w.board_prefs.is_open() || w.finds.is_open() || w.making.is_open() { return }
+    w.tour.greets = false
+    if screens.tour.greets(page.settings.app.value.tour_seen, false) { w.tour.to = true }
+}
+
+fn Mac.open_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    if !std.mem.replace(mut a.window.tour.to, false) || a.window.tour.is_open() { return }
+    a.window.tour.greets = false
+    let one = screens.tour.Tour.new(tour_at().child("tour").child("sheet"), a.new_setup(tour_at().child("setup")))
+    one.bars = a.system.bars
+    one.still = a.system.less_motion
+    cmds.focus(one.next_id())
+    a.window.tour.open.push(move one)
+}
+
+/// Lets it do something, and passes on what it wants of the keyboard and the clock.
+fn Mac.ask_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.tour.Tour, mut ui.Cmds<screens.tour.In>|) {
+    let asked = ui.Cmds.new<screens.tour.In>()
+    for one in mut a.window.tour.open { act(mut one, mut asked) }
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Tour { what: move what } })) })
+}
+
+/// Does what it gave out, once `heed_prefs` has what was set up in it.
+fn Mac.heed_tour(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let outs: Vec<screens.tour.Out> = []
+    for one in mut a.window.tour.open { outs = std.mem.replace(mut one.outs, []) }
+    for out in outs {
+        if out is .Seen {
+            a.window.tour.owes = true
+            continue
+        }
+        a.window.tour.open.clear()
+        match out {
+            .NewBoard => a.make(true, "", mut cmds)
+            .Settings { section } => a.window.prefs.to = .Some(section.clone())
+            .Close | .Seen => ()
+        }
+        if !(out is .NewBoard) {
+            a.window.making.comes_back()
+            a.to_finds(mut cmds)
+        }
+    }
+    a.window.tell_seen()
+}
+
+/// Without an engine it waits: else the tour would open again the next time.
+priv fn Window.tell_seen(mut w: Window) {
+    if !w.tour.owes || !(w.stand is .There) { return }
+    let .Some((page, _)) = w.prefs.page else { return }
+    w.tour.owes = false
+    if !page.settings.app.value.tour_seen { w.act(.App(.Set { key: "app.tourSeen", value: "true" })) }
+}
+
+fn draw_tour(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    if w.prefs.is_open() { return }
+    for one in w.tour.open {
+        v.stack("touring", ui.Box.fill()) { mut v =>
+            v.scope("tour", { move what: screens.tour.In => Msg.Tour { what: move what } }) { mut v => screens.tour.draw(mut v, "sheet", one, t) }
+        }
+    }
+}

@@ -23,6 +23,8 @@ pub enum Came {
     Missed
     /// The attached file `id` is copied, or why it isn't.
     Copied { id: u64, how: Result<Copied, str> }
+    /// The log of hangs, or why it can't be read.
+    Hangs { text: str, why: str }
     /// For `carry_out`, or for the window when it opens something: then it answers the wish by its number.
     Wished { number: u64, wish: data.Wish }
 }
@@ -115,7 +117,7 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) nee
     let ask = data.Ask { change, by: .User, command: command.clone() }
     let order = Order.Ask { n, ask, hides: hides || command is .App(.SetSecret { .. }) }
     let _ = if command is .Agent(.Send { .. } | .Unsend { .. } | .Push { .. } | .SetModel { .. } | .Rename { .. }) { l.said.send(move order) }
-        else if command is .Agent(.Stop { .. } | .Answer { .. } | .Show { .. }) { l.quick.send(move order) } else if command is .App(.SetSecret { .. } | .ConnectT3) { l.keys.send(move order) } else if command is .Pull(.Act { act, .. }) && !(act is .Run { .. }) { l.pulls.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
+        else if command is .Agent(.Stop { .. } | .Answer { .. } | .Show { .. }) { l.quick.send(move order) } else if command is .App(.SetSecret { .. } | .ConnectT3 | .ConfirmGrafana { .. }) { l.keys.send(move order) } else if command is .Pull(.Act { act, .. }) && !(act is .Run { .. }) { l.pulls.send(move order) } else if command.takes_long() { l.long.send(move order) } else { l.orders.send(move order) }
 }
 
 /// How the wish `number` went. Nothing else that is under way holds it up for long.
@@ -166,7 +168,7 @@ pub fn Link.release(move l: Link) {
 
 // The threads.
 
-priv fn tell(came: std.sync.Channel<Came>, move what: Came) needs { shell.Waker } {
+fn tell(came: std.sync.Channel<Came>, move what: Came) needs { shell.Waker } {
     let _ = came.send(move what)
     shell.Waker.wake()
 }
