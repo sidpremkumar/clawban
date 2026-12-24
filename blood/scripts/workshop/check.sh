@@ -103,23 +103,11 @@ board_reply="$(say_app '{"Act":{"0":{"change":"ws-board","by":"User","command":{
 board_id="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["Did"]["0"]["made"][0]["Board"]["0"])' "$board_reply" 2>/dev/null || true)"
 if [ -n "$board_id" ]; then ok "board created ($board_id)"; else no "could not create board: $board_reply"; fi
 
-# 4. Synthetic fixture repo inside a Clawban-scoped worktree root ($TMP/worlds/demo).
+# 4. Synthetic fixture repo inside a Clawban-scoped worktree root ($TMP/worlds/demo), copied from fixtures/workshop-demo/.
 WORK_ROOT="$TMP/worlds"
 WORK_DIR="$WORK_ROOT/demo"
 mkdir -p "$WORK_DIR"
-cat >"$WORK_DIR/server.py" <<'PY'
-import http.server, os, socketserver, sys
-port = int(os.environ.get("PORT", "0"))
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"ok-workshop-s3")
-    def log_message(self, *args): pass
-print(f"fixture starting on 127.0.0.1:{port} pid={os.getpid()}", flush=True)
-with socketserver.TCPServer(("127.0.0.1", port), H) as httpd:
-    httpd.serve_forever()
-PY
+cp fixtures/workshop-demo/server.py "$WORK_DIR/server.py"
 
 # 4a. Unapproved repo MUST refuse to boot and present pending_approval.
 boot_unapproved="$(python3 -c 'import json,sys; w,r=sys.argv[1],sys.argv[2]; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-check-1"},"repo":w,"worktree":w,"worktree_root":r,"steps":[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/","depends_on":[],"env":[]}],"approved":False}}}}))' "$WORK_DIR" "$WORK_ROOT")"
@@ -152,10 +140,10 @@ else
     no "slow build step did not stream BG_CHILD"
 fi
 
-# 4c. Approve + Boot real loopback fixture server and verify FD_CLOEXEC via lsof.
-live_steps='[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/","depends_on":[],"env":[]}]'
+# 4c. Approve + Boot real loopback fixture server behind authenticated reverse-proxy front door (AC-4) and verify FD_CLOEXEC via lsof.
+live_steps='[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/api/health","depends_on":[],"env":[]}]'
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$WORK_DIR" "$live_steps")" >/dev/null
-say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-live-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True}}}}))' "$WORK_DIR" "$WORK_ROOT" "$live_steps")" >/dev/null
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-live-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True,"branch":"feat/s4-check"}}}}))' "$WORK_DIR" "$WORK_ROOT" "$live_steps")" >/dev/null
 
 is_live() { say_app '{"Read":{"0":"Workshop"}}' | grep -q '"Live"'; }
 if until_so is_live; then
@@ -165,12 +153,50 @@ import json,sys
 d=json.loads(sys.argv[1])
 worlds=d["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]
 w=[x for x in worlds if x["id"]["id"]=="w-live-1"][0]
-print(w["pid"], w["port"], w["url"])' "$ws_live")"
-    read -r child_pid child_port child_url <<<"$child_info"
-    ok "fixture world reached Live at $child_url (pid=$child_pid)"
-    if [ "$child_port" = "47821" ]; then no "allocated reserved port 47821"; else ok "loopback port $child_port is Clawban-allocated (not 47821)"; fi
-    body="$(curl -sf --max-time 3 "$child_url/" 2>/dev/null || true)"
-    is "loopback fixture HTTP response" "$body" "ok-workshop-s3"
+print(w["pid"], w["port"], w["front_door_port"], w["url"], w["auth_token"])' "$ws_live")"
+    read -r child_pid child_port front_port front_url auth_token <<<"$child_info"
+    ok "fixture world reached Live at $front_url (front_door=$front_port -> app=$child_port pid=$child_pid)"
+    if [ "$child_port" = "47821" ] || [ "$front_port" = "47821" ]; then no "allocated reserved port 47821"; else ok "loopback ports $front_port / $child_port are Clawban-allocated (not 47821)"; fi
+
+    # AC-4 Security gate: missing token, foreign Origin, and DNS-rebinding Host MUST all return 403 and NEVER forward upstream.
+    c_no_tok="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$front_url/")"
+    is "front door rejects missing token with 403" "$c_no_tok" "403"
+    c_evil_origin="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H "X-Clawban-World-Token: $auth_token" -H "Origin: https://evil.example" "$front_url/")"
+    is "front door rejects foreign Origin with 403" "$c_evil_origin" "403"
+    c_bad_host="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H "Host: evil.example:$front_port" -H "X-Clawban-World-Token: $auth_token" "$front_url/")"
+    is "front door rejects DNS-rebinding Host with 403" "$c_bad_host" "403"
+
+    # AC-4 HttpOnly; SameSite=Strict cookie bootstrap + 5/5 fixture requests captured (HTML, JS, /api/pixel.gif, POST /api/order, POST /api/save).
+    cookie_jar="$TMP/cookies.txt"
+    hdr_out="$TMP/hdrs.txt"
+    c_html="$(curl -s -D "$hdr_out" -c "$cookie_jar" -o /dev/null -w '%{http_code}' --max-time 3 -H "X-Clawban-World-Token: $auth_token" "$front_url/")"
+    is "front door bootstraps GET / (HTML) with 200" "$c_html" "200"
+    if grep -qiE "Set-Cookie: __clawban_ws_${front_port}=.*HttpOnly; SameSite=Strict" "$hdr_out"; then
+        ok "front door issues HttpOnly; SameSite=Strict session cookie"
+    else
+        no "front door missing HttpOnly; SameSite=Strict Set-Cookie: $(cat "$hdr_out")"
+    fi
+    c_js="$(curl -s -b "$cookie_jar" -o /dev/null -w '%{http_code}' --max-time 3 "$front_url/app.js")"
+    c_gif="$(curl -s -b "$cookie_jar" -o /dev/null -w '%{http_code}' --max-time 3 "$front_url/api/pixel.gif")"
+    c_ord="$(curl -s -b "$cookie_jar" -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H 'Content-Type: application/json' -d '{"item":"Widget","note":"s4"}' "$front_url/api/order")"
+    c_sav="$(curl -s -b "$cookie_jar" -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H 'Content-Type: application/json' -d '{"note":"v2-fresh"}' "$front_url/api/save")"
+    is "5/5 fixture requests via HttpOnly cookie return 200" "$c_html/$c_js/$c_gif/$c_ord/$c_sav" "200/200/200/200/200"
+
+    has_5of5() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+worlds = d["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]
+w = [x for x in worlds if x["id"]["id"] == "w-live-1"][0]
+paths = {f["path"] for f in w.get("proxy_flows", [])}
+need = {"/", "/app.js", "/api/pixel.gif", "/api/order", "/api/save"}
+sys.exit(0 if need.issubset(paths) and w.get("proxy_rejected", 0) >= 3 else 1)'
+    }
+    if until_so has_5of5; then
+        ok "front door captured all 5/5 fixture requests (/, /app.js, /api/pixel.gif, /api/order, /api/save) + 403 rejections"
+    else
+        no "front door did not report all 5/5 proxy_flows: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
 
     # Mandatory AC-3 FD_CLOEXEC check via lsof: child dev server MUST inherit 0 engine.sock or data FDs.
     lsof_out="$(lsof -a -p "$child_pid" 2>/dev/null || true)"
@@ -179,6 +205,26 @@ print(w["pid"], w["port"], w["url"])' "$ws_live")"
         ok "lsof confirms 0 inherited engine.sock or data FDs in child dev server (pid=$child_pid)"
     else
         no "child dev server inherited forbidden FDs: $leaked"
+    fi
+
+    # AC-4 Clean StopWorld teardown: 0 leaked listening sockets on front_door_port in lsof!
+    say_app '{"Workshop":{"0":{"StopWorld":{"id":{"id":"w-live-1"}}}}}' >/dev/null
+    is_stopped() { say_app '{"Read":{"0":"Workshop"}}' | grep -q '"Stopped"'; }
+    if until_so is_stopped; then
+        leaked_sock="$(lsof -nP -iTCP:"$front_port" -sTCP:LISTEN 2>/dev/null || true)"
+        if [ -z "$leaked_sock" ]; then
+            ok "StopWorld closed front-door listener cleanly (lsof 0 sockets on 127.0.0.1:$front_port)"
+        else
+            no "front-door listener socket leaked after StopWorld: $leaked_sock"
+        fi
+    else
+        no "StopWorld did not transition w-live-1 to Stopped"
+    fi
+
+    # Re-boot w-live-1 briefly before Section 5 so SIGKILL recovery verifies Live -> Invalid reconciliation.
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-live-1"},"repo":sys.argv[1],"worktree":sys.argv[1],"worktree_root":sys.argv[2],"steps":json.loads(sys.argv[3]),"approved":True}}}}))' "$WORK_DIR" "$WORK_ROOT" "$live_steps")" >/dev/null
+    if until_so is_live; then
+        child_pid="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]; print([x for x in ws if x["id"]["id"]=="w-live-1"][0]["pid"])')"
     fi
 else
     no "fixture world did not reach Live: $(say_app '{"Read":{"0":"Workshop"}}')"

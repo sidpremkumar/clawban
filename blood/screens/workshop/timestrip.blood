@@ -2,8 +2,8 @@
 /// explicit `Uncovered` tagging (e.g. `/api/pixel.gif`), D5 `Foreign` write refusal notice, and browser chaos handles.
 namespace screens.workshop
 
-pub const FLOW_BAR_W: f32 = 148.0
-pub const FLOW_STEP_W: f32 = 154.0
+pub const FLOW_BAR_W: f32 = 138.0
+pub const FLOW_STEP_W: f32 = 144.0
 priv const MAX_STRIP_BARS: u64 = 7
 
 /// Selects up to `MAX_STRIP_BARS` flows for the thin bottom Time Strip, always keeping the first `Uncovered` entry visible
@@ -84,6 +84,8 @@ priv fn draw_strip_controls(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         let uncov = s.web.uncovered_count()
         if uncov > 0 {
             kit.badge(mut v, "uncov_count", "$uncov Uncovered", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)), icon: "exclamationmark.triangle" }, t)
+        } else if (s.web.tier is .Owned) && s.current_world() is .Some(w) && w.front_door_port > 0 {
+            kit.badge(mut v, "cov_count", "0 Uncovered · ${s.web.covered_count()} covered", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)), icon: "checkmark.shield" }, t)
         }
         v.space()
         // Rule actions on selected/latest covered flow.

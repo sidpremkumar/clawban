@@ -55,7 +55,23 @@ pub fn draw_crash_banner(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     kit.rule(mut v, "crash_rule", t, .Hairline)
 }
 
-/// Renders streaming cold-start build progress, world state badge, recent stdout/stderr lines, and working Cancel / Stop buttons.
+priv fn short_repo_name(repo: str) -> str {
+    let name = std.path.file_name(repo) ?? ""
+    if name.is_empty() { repo.clone() } else { name }
+}
+
+priv fn format_cold_start(ms: u64) -> str {
+    if ms >= 1_000 {
+        let secs = ms / 1_000
+        let tenths = (ms % 1_000) / 100
+        "Cold start ${secs}.${tenths}s"
+    } else {
+        "Cold start ${ms} ms"
+    }
+}
+
+/// Renders the World status header (Owned tier, branch, measured cold-start time, front-door proxy coverage,
+/// streaming cold-start build progress, and working Cancel / Stop buttons).
 pub fn draw_boot_progress(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let .Some(w) = s.current_world() else { return }
     if (w.state is .Cold) && w.logs.is_empty() && w.error.is_empty() { return }
@@ -64,13 +80,29 @@ pub fn draw_boot_progress(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let style = v.style(ui.Style { bg: .Some(t.color(.Column)), pad: ui.Insets.xy(kit.SPACE_LG, kit.SPACE_SM) })
     v.col("boot_panel", ui.Box { w: .Fill, gap: kit.SPACE_XS, style }) { mut v =>
         v.row("boot_hdr", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
+            if (w.state is .Live) && w.front_door_port > 0 {
+                kit.badge(mut v, "world_owned", "Owned", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Green)), icon: "checkmark.shield.fill" }, t)
+            }
             kit.badge(mut v, "world_state", w.state.label(), kit.BadgeLook { as_: .Pill, tint: .Some(tint), busy: if booting { .Some(.Blue) } else { .None } }, t)
-            v.text("world_repo", w.repo, t.strong(mut v, .Mono, .Text))
-            if !w.step.is_empty() {
+            if !w.branch.is_empty() {
+                kit.badge(mut v, "world_branch", w.branch, kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Purple)), icon: "arrow.triangle.branch" }, t)
+            }
+            v.text("world_repo", short_repo_name(w.repo), t.strong(mut v, .Mono, .Text))
+            if !w.step.is_empty() && booting {
                 let progress = if w.total_steps > 0 && w.progress > 0 { " (${w.progress}/${w.total_steps})" } else { "" }
                 v.text("world_step", "${w.step}$progress", t.words(mut v, .Meta, .TextDim))
             }
-            if w.port > 0 {
+            if (w.state is .Live) && w.front_door_port > 0 {
+                kit.badge(mut v, "world_cold_start", format_cold_start(w.cold_start_ms), kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Cyan)), icon: "bolt.fill" }, t)
+                kit.badge(mut v, "world_front_door", "127.0.0.1:${w.front_door_port}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)), icon: "lock.shield" }, t)
+                let uncov = s.web.uncovered_count()
+                let cov = std.num.max(s.web.covered_count(), w.proxy_requests)
+                let cov_label = if uncov == 0 { "Proxy 100% ($cov covered · 0 Uncovered)" } else { "$cov covered · $uncov Uncovered" }
+                kit.badge(mut v, "world_coverage", cov_label, kit.BadgeLook { as_: .Pill, tint: .Some(if uncov == 0 { t.shade(.Green) } else { t.shade(.Amber) }) }, t)
+                if w.proxy_rejected > 0 {
+                    kit.badge(mut v, "world_rejected", "${w.proxy_rejected} blocked (403)", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Amber)) }, t)
+                }
+            } else if w.port > 0 {
                 kit.badge(mut v, "world_port", "127.0.0.1:${w.port}", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Green)) }, t)
             }
             v.space()

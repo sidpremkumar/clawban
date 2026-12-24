@@ -60,6 +60,7 @@ priv fn card(page: data.BoardPage, row: data.CardRow, names: Map<str, str>, site
         agent: agent(page, row, closed, site.now), settled: if row.agent.is_some() && row.agent != .Some(.Missing) { .Some(row.settled) } else { .None }
         stuck: if row.stuck is .Some(guard) && !starts { guard.badge() } else { "" }, stuck_by: if row.stuck is .Some(guard) && !starts { guard.summary.clone() ?? "" } else { "" }, pulls: [pull(p) for p in row.pulls]
         mission: if row.mission is .Some(id) { id.text() } else { "" }
+        can_take_over: !closed && (has_workspace(page.board) || row.agent.is_some())
     }
 }
 

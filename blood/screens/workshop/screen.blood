@@ -40,6 +40,7 @@ pub enum In {
 @derive(Eq)
 pub enum Out {
     Open { url: str }
+    OpenOwned { url: str, token: str }
     OpenB { url: str }
     CloseStage
     CloseStageB
@@ -47,8 +48,9 @@ pub enum Out {
     SyncChaos
     PickRepo
     LoadRepoRecipe { repo: str }
-    BootWorld { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, approved: bool }
-    ApproveAndBoot { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep> }
+    TakeOverWorld { id: data.WorldId, repo: str, worktree: str, branch: str }
+    BootWorld { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, approved: bool, branch: str = "" }
+    ApproveAndBoot { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, branch: str = "" }
     CancelWorld { id: data.WorldId }
     StopWorld { id: data.WorldId }
 }
@@ -64,6 +66,7 @@ pub struct Screen {
     pub url_field_b: ui.TextField = ui.TextField {}
     pub url_error: str = ""
     pub selected_repo: str = ""
+    pub selected_branch: str = ""
     pub selected_flow: Option<u64> = .None
     pub drag_flow: Option<u64> = .None
     pub drag_origin_x: f32 = 0.0
@@ -126,13 +129,58 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     }
     if s.current_world() is .Some(w) {
         s.active_world = .Some(w.id.clone())
-        if (w.state is .Live) && !w.url.is_empty() && s.auto_opened_url != w.url {
-            s.auto_opened_url = w.url.clone()
+        if !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
+        if (w.state is .Live) && !w.url.is_empty() {
             if !s.web.policy.owned_hosts.contains("127.0.0.1") { s.web.policy.owned_hosts.push("127.0.0.1") }
-            s.url_field.set(w.url)
-            s.outs.push(.Open { url: w.url.clone() })
+            if !s.web_b.policy.owned_hosts.contains("127.0.0.1") { s.web_b.policy.owned_hosts.push("127.0.0.1") }
+            if s.auto_opened_url != w.url {
+                s.auto_opened_url = w.url.clone()
+                s.url_field.set(w.url)
+                if w.front_door_port > 0 && !w.auth_token.is_empty() {
+                    s.outs.push(.OpenOwned { url: w.url.clone(), token: w.auth_token.clone() })
+                } else {
+                    s.outs.push(.Open { url: w.url.clone() })
+                }
+            }
+            if w.front_door_port > 0 {
+                // Owned front-door proxy covers 100% of same-origin traffic (0 Uncovered badges).
+                let origin = "http://127.0.0.1:${w.front_door_port}"
+                s.web.flows.retain({ f => !(f.coverage is .Uncovered) || (!f.url.starts_with(origin) && !f.url.starts_with("/")) })
+                for pf in w.proxy_flows {
+                    let st: workshop.FlowState = match pf.state {
+                        "held" => .Held
+                        "delayed" => .Delayed
+                        "dropped" => .Dropped
+                        "refused" => .Refused
+                        _ => .Done
+                    }
+                    s.web.apply(.Flow(workshop.FlowUnit {
+                        id: 1_000_000 + pf.seq
+                        transport: pf.transport.clone()
+                        method: pf.method.clone()
+                        url: pf.path.clone()
+                        status: pf.status.to_u32()
+                        duration_ms: pf.duration_ms
+                        coverage: .Covered
+                        state: st
+                        detail: pf.detail.clone()
+                    }))
+                }
+            }
+        } else if w.state is .Suspended | .Invalid {
+            s.auto_opened_url = ""
         }
     }
+}
+
+/// Begins a Card "Take Over" flow: targets the card's branch/worktree World and queues boot in `Owned` tier.
+pub fn Screen.take_over(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str) {
+    s.url_error = ""
+    s.active_world = .Some(id.clone())
+    s.selected_repo = repo.clone()
+    s.selected_branch = branch.clone()
+    s.auto_opened_url = ""
+    s.outs.push(.TakeOverWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone() })
 }
 
 /// Opens the approval sheet directly for an unapproved repo with its exact commands & cwd.
@@ -416,7 +464,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
                 s.prompt_approval(id, repo.clone(), repo, root, steps)
             } else {
                 s.active_world = .Some(id.clone())
-                s.outs.push(.BootWorld { id, repo: repo.clone(), worktree: repo, worktree_root: root, steps, approved: true })
+                s.outs.push(.BootWorld { id, repo: repo.clone(), worktree: repo, worktree_root: root, steps, approved: true, branch: s.selected_branch.clone() })
             }
         }
         .ApproveBoot => {
@@ -425,7 +473,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
             let root = if s.pending_worktree_root.is_empty() { approval.cwd.clone() } else { s.pending_worktree_root.clone() }
             if !s.approved_repos.contains(approval.repo) { s.approved_repos.push(approval.repo.clone()) }
             s.last_boot_steps = approval.commands.clone()
-            s.outs.push(.ApproveAndBoot { id, repo: approval.repo, worktree: approval.cwd, worktree_root: root, steps: approval.commands })
+            s.outs.push(.ApproveAndBoot { id, repo: approval.repo, worktree: approval.cwd, worktree_root: root, steps: approval.commands, branch: s.selected_branch.clone() })
         }
         .DismissApproval => s.pending_approval = .None
         .CancelBoot { id } => s.outs.push(.CancelWorld { id })
@@ -435,7 +483,7 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
                 let steps = if s.last_boot_steps.is_empty() { default_repo_steps(w.repo) } else { s.last_boot_steps.clone() }
                 let root = if s.pending_worktree_root.is_empty() { w.worktree.clone() } else { s.pending_worktree_root.clone() }
                 s.auto_opened_url = ""
-                s.outs.push(.BootWorld { id: w.id, repo: w.repo, worktree: w.worktree, worktree_root: root, steps, approved: s.approved_repos.contains(w.repo) })
+                s.outs.push(.BootWorld { id: w.id, repo: w.repo, worktree: w.worktree, worktree_root: root, steps, approved: s.approved_repos.contains(w.repo), branch: w.branch.clone() })
             }
         }
         .DismissCrashBanner => {

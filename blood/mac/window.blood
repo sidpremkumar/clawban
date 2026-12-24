@@ -127,9 +127,12 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         }
         .Apart { why, gave_up } => w.stand = .Apart { why: why.clone(), gave_up }
         .Page { it } => match it.page {
-            .Card(page) => if w.goal == .Some(.Card(page.card.id)) {
-                w.goal = .Some(.Board(page.card.board_id))
-                w.cards.find = .Some(page.card.id)
+            .Card(page) => {
+                if w.goal == .Some(.Card(page.card.id)) {
+                    w.goal = .Some(.Board(page.card.board_id))
+                    w.cards.find = .Some(page.card.id)
+                }
+                w.finish_take_over(page)
             }
             .Boards(page) => {
                 w.boards = page.clone()
@@ -203,6 +206,7 @@ fn Window.read(mut w: Window) {
     if w.side.on is .Workshop && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
+    if w.workshop.taking_over is .Some(id) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     reads.append_move(w.chats.reads())
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }

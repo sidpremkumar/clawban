@@ -12,7 +12,9 @@ priv fn demo_steps() -> Vec<data.BootStep> {
 test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Suspended with faked outside.Worlds" {
     let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
     defer Shared.release_mutex<outside.WorldsState>(move ws)
-    provide { outside.FakeWorlds(ws) } {
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps) } {
         let m = Manager.new()
         let id = data.WorldId.new("w-boot-001")
         // Intentionally pass steps in reverse order to verify topological sort.
@@ -27,8 +29,8 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
             s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" })
         }
 
-        let first = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-boot-001", "/tmp/clawban-workshop/worlds", reversed)
-        assert first.state == .Prepared && first.step == "build" && first.progress == 1 && first.total_steps == 2 && first.port == 41_100
+        let first = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-boot-001", "/tmp/clawban-workshop/worlds", reversed, "feat/demo")
+        assert first.state == .Prepared && first.step == "build" && first.progress == 1 && first.total_steps == 2 && first.port == 41_100 && first.branch == "feat/demo"
 
         // Tick 1 finishes build (exit 0) and spawns serve -> Ready.
         assert m.tick(0)
@@ -38,22 +40,28 @@ test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Susp
         assert m.tick(0)
         assert m.summaries()[0].state == .Ready
 
-        // Tick 3 probes HTTP 200 + pid_alive -> Live!
+        // Tick 3 probes HTTP 200 + pid_alive -> Live behind authenticated front door!
         assert m.tick(0)
         let live = m.summaries()[0].clone()
-        assert live.state == .Live && live.url == "http://127.0.0.1:41100" && live.logs.any({ l => l.text.contains("compiled 42 modules") })
+        assert live.state == .Live && live.front_door_port == 42_100 && live.url == "http://127.0.0.1:42100" && live.auth_token.len() == 64 && live.logs.any({ l => l.text.contains("compiled 42 modules") })
 
-        // Stop tears down cleanly -> Suspended with 0 orphans.
+        // Schedule pushes through to the active front-door proxy.
+        assert m.set_schedule(id, "{\"tier\":\"Owned\",\"rules\":[]}")
+
+        // Stop tears down front-door proxy + child process group cleanly -> Suspended with 0 orphans.
         assert m.stop(id, 500) == 0
-        assert m.summaries()[0].state == .Suspended && m.summaries()[0].url.is_empty() && m.summaries()[0].pid == 0
+        assert m.summaries()[0].state == .Suspended && m.summaries()[0].url.is_empty() && m.summaries()[0].front_door_port == 0 && m.summaries()[0].auth_token.is_empty() && m.summaries()[0].pid == 0
     }
     assert Shared.with_mutex(ws) { mut s => s.spawned.len() == 2 && s.spawned[0].program == "/bin/sh" && s.spawned[1].program == "/usr/bin/python3" && s.stopped == [1, 2] }
+    assert Shared.with_mutex(ps) { mut s => s.started == [(1, 41_100, 42_100)] && s.schedules.len() == 1 && s.stopped == [1] }
 }
 
 test "unapproved repo refuses to boot and presents exact commands and cwd; modified commands require re-approval" {
     let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
     defer Shared.release_mutex<outside.WorldsState>(move ws)
-    provide { outside.FakeWorlds(ws) } {
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps) } {
         let m = Manager.new()
         let id = data.WorldId.new("w-unapproved")
         let steps = demo_steps()
@@ -74,7 +82,9 @@ test "unapproved repo refuses to boot and presents exact commands and cwd; modif
 test "cancelling mid-boot stops active process group with 0 orphans and detects dependency cycles" {
     let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
     defer Shared.release_mutex<outside.WorldsState>(move ws)
-    provide { outside.FakeWorlds(ws) } {
+    let ps = Shared.new_mutex<FakeProxyState>(FakeProxyState {})
+    defer Shared.release_mutex<FakeProxyState>(move ps)
+    provide { std.sys.Host, outside.FakeWorlds(ws), FakeProxy(ps) } {
         let m = Manager.new()
         let id = data.WorldId.new("w-cancel")
         let steps = demo_steps()

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Public-repo-safe synthetic local HTTP fixture for Clawban Workshop (S1 + S2).
+"""Public-repo-safe synthetic local HTTP + SSE + WebSocket fixture for Clawban Workshop (S1–S4).
 
 Made-up data only. Serves a self-contained demo app on 127.0.0.1 with:
   GET  /              Demo UI (Split persona cookie + localStorage badge, stale-refetch race card, chaos clock readout)
+  GET  /app.js        External JS bundle (captured as Covered by S4 front-door proxy)
   GET  /login?user=X  Sets per-persona session cookie (alice, bob, or guest)
   GET  /me            Current persona, order count, saved note, version, save_count
   POST /api/order     Increments persona order count and returns JSON
@@ -10,16 +11,22 @@ Made-up data only. Serves a self-contained demo app on 127.0.0.1 with:
   GET  /api/list      Lists synthetic orders + current note & version for the current persona
   GET  /api/health    Fast unrelated endpoint to prove held requests never stall unrelated traffic
   POST /api/reset     Resets persona note/version/save_count for deterministic 20/20 race reruns
-  GET  /api/events    Synthetic Server-Sent Events stream (EventSource interception check)
-  GET  /api/pixel.gif 1x1 transparent GIF subresource (flagged Uncovered by L0 Time Strip)
+  GET  /api/events    Synthetic Server-Sent Events stream (EventSource + front-door SSE check)
+  GET  /api/pixel.gif 1x1 transparent GIF subresource (Uncovered in L0; Covered by S4 front-door proxy)
+  GET  /ws            Synthetic RFC 6455 WebSocket echo endpoint
 """
 import argparse
 import base64
+import hashlib
 import http.cookies
 import http.server
 import json
+import os
 import signal
+import struct
 import urllib.parse
+
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 PIXEL_GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 
@@ -102,8 +109,12 @@ HTML_PAGE = """<!doctype html>
 
   <img id="pixel-probe" src="/api/pixel.gif" width="1" height="1" alt="">
 
-<script>
-(() => {
+<script src="/app.js" defer></script>
+</body>
+</html>
+"""
+
+APP_JS = """(() => {
   const countEl = document.getElementById('order-count');
   const metaEl = document.getElementById('order-meta');
   const listEl = document.getElementById('order-list');
@@ -255,9 +266,6 @@ HTML_PAGE = """<!doctype html>
     });
   });
 })();
-</script>
-</body>
-</html>
 """
 
 
@@ -307,11 +315,62 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
         except Exception:
             return {}
 
+    def _handle_ws(self):
+        key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+        if not key:
+            return self._send(400, "missing Sec-WebSocket-Key", "text/plain")
+        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode("ascii")).digest()).decode("ascii")
+        resp = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        )
+        self.connection.sendall(resp.encode("ascii"))
+        try:
+            while True:
+                hdr = self.rfile.read(2)
+                if len(hdr) < 2:
+                    break
+                opcode = hdr[0] & 0x0F
+                masked = (hdr[1] & 0x80) != 0
+                plen = hdr[1] & 0x7F
+                if plen == 126:
+                    ext = self.rfile.read(2)
+                    if len(ext) < 2:
+                        break
+                    plen = struct.unpack("!H", ext)[0]
+                elif plen == 127:
+                    ext = self.rfile.read(8)
+                    if len(ext) < 8:
+                        break
+                    plen = struct.unpack("!Q", ext)[0]
+                mask = self.rfile.read(4) if masked else b""
+                data = self.rfile.read(plen) if plen > 0 else b""
+                if masked and len(mask) == 4:
+                    data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+                if opcode == 8:
+                    break
+                if opcode in (1, 2):
+                    out = b"echo:" + data
+                    if len(out) < 126:
+                        frame = bytes([0x80 | opcode, len(out)]) + out
+                    else:
+                        frame = bytes([0x80 | opcode, 126]) + struct.pack("!H", len(out)) + out
+                    self.connection.sendall(frame)
+        except Exception:
+            pass
+        self.close_connection = True
+
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
+        if path == "/ws" and (self.headers.get("Upgrade") or "").lower() == "websocket":
+            return self._handle_ws()
         if path == "/":
             return self._send(200, HTML_PAGE, "text/html; charset=utf-8")
+        if path == "/app.js":
+            return self._send(200, APP_JS, "application/javascript; charset=utf-8")
         if path == "/login":
             params = urllib.parse.parse_qs(parsed.query)
             raw_user = (params.get("user") or ["guest"])[0]
@@ -375,7 +434,7 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description="Synthetic Workshop demo server (127.0.0.1 only)")
-    parser.add_argument("--port", type=int, default=0, help="Port on 127.0.0.1 (0 for ephemeral)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "0")), help="Port on 127.0.0.1 (0 for ephemeral)")
     args = parser.parse_args()
     server = DemoServer(("127.0.0.1", args.port))
     port = server.server_address[1]

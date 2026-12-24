@@ -14,11 +14,11 @@ const HEARTBEAT_EVERY: u64 = 10
 
 bundle Needs = {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc,
-    engine.Codes, outside.CommonCrypto, worlds.Native
+    engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative } {
         // MANDATORY: MUST be the VERY FIRST call before opening any file or socket.
         if !engine.begins_clean() { return said("it was started with a connection to the engine") }
         std.sys.Process.ignore_sigpipe()
@@ -49,7 +49,7 @@ priv fn run() needs { Needs } fails { Stop } {
     let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
     let is_dry_run = !is_installed_app(own)
 
-    provide { worlds.LiveWorlds(home) } {
+    provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
         if is_dry_run {
             provide { outside.DryRunWorlds } { serve_loop(socket, folder, is_dry_run)? }
         } else {
@@ -68,7 +68,7 @@ priv fn clear_ready(folder: files.Folder) needs { std.sys.Fs } {
 }
 
 /// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, and serves orders until the engine exits.
-priv fn serve_loop(socket: str, folder: files.Folder, is_dry_run: bool) needs { Needs, outside.Worlds } fails { Stop } {
+priv fn serve_loop(socket: str, folder: files.Folder, is_dry_run: bool) needs { Needs, outside.Worlds, worlds.ProxyService } fails { Stop } {
     let pid: u32 = std.os.current_pid()
     let engine_name: str = ""
 
