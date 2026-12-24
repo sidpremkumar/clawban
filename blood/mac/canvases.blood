@@ -236,7 +236,7 @@ priv fn Window.quote(mut w: Window, text: str) {
 fn Window.canvas_menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {
     for at in 0..w.canvases.spots.len() {
         for one in std.mem.replace(mut w.canvases.spots[at].screen.outs, []) {
-            if one is .Menu { of, x, y } { out.push(.Menu { win: .Main, x, y, menu: w.canvases.spots[at].screen.menu(of, { move what => Msg.Canvases { at, what: move what } }) }) } else { w.canvases.spots[at].screen.outs.push(one.clone()) }
+            if one is .Menu { of, x, y } { out.push(.Menu { win: .Main, x, y, menu: w.canvases.spots[at].screen.menu(of, { what => Msg.Canvases { at, what: what.clone() } }) }) } else { w.canvases.spots[at].screen.outs.push(one.clone()) }
         }
     }
 }

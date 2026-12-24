@@ -4,7 +4,11 @@ namespace mac
 priv fn cv(id: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: id.clone() } }
 priv fn tide() -> data.CanvasQuery { data.CanvasQuery { datasource: "tides", expr: .Some("tide_height") } }
 priv fn asks_tide() -> data.Read { .Query { query: tide(), minutes: 60 } }
-priv fn canvas(id: str, title: str) -> data.Canvas { data.Canvas { id: cv(id), title: title.clone(), updated_at: base.Moment { ms: 0 }, version: 1, queries: Map.from([("tide", json.keep(tide()))]) } }
+priv fn canvas(id: str, title: str) -> data.Canvas {
+    let queries: Map<str, json.Kept<data.CanvasQuery>> = Map.new()
+    let _ = queries.insert("tide", json.keep(tide()))
+    data.Canvas { id: cv(id), title: title.clone(), updated_at: base.Moment { ms: 0 }, queries }
+}
 priv fn canvas_read(id: str) -> data.Read { .Canvas { canvas: cv(id), minutes: 0 } }
 
 priv fn Rig.reads(mut r: Rig, move read: data.Read, move page: data.Page) {
@@ -26,7 +30,7 @@ priv fn at_canvas() -> Rig {
 priv fn Rig.does_there(mut r: Rig, move what: screens.canvases.In) { r.hear(.Canvases { at: IN_PANEL, what: move what }) }
 priv fn Rig.asks_grafana(mut r: Rig, id: u64) { r.hear(.Page { slot: CANVAS_SLOT, it: .Said { text: "{\"type\":\"query\",\"id\":$id,\"name\":\"tide\",\"range\":\"1h\"}" } }) }
 /// The pages in the window, by what they say.
-priv fn Rig.web(r: Rig) -> str { std.text.join([if shell.App.page_html(r.a, .Main, p.slot).contains("page quay") { "quay ${p.slot}" } else { "reef ${p.slot}" } for p in shell.App.pages(r.a, Win.Main)], ", ") }
+priv fn Rig.web(r: Rig) -> str { std.text.join([if shell.App.page_html(r.a, Win.Main, p.slot).contains("page quay") { "quay ${p.slot}" } else { "reef ${p.slot}" } for p in shell.App.pages(r.a, Win.Main)], ", ") }
 /// The questions that wait for the engine, which gets them now.
 priv fn Rig.questions(mut r: Rig) -> Vec<(u64, data.Read)> {
     let out: Vec<(u64, data.Read)> = []
@@ -73,14 +77,14 @@ test "a page that goes out of sight is gone from the window, says nothing more, 
     for (goes, comes) in away {
         let r = at_canvas()
         assert r.web() == "reef $CANVAS_SLOT"
-        r.hear(goes)
+        r.hear(goes.clone())
         let _ = r.questions()
         assert r.web() == "" && !r.a.window.reads.contains(canvas_read("reef"))
         // Neither its question nor its link goes anywhere.
         r.asks_grafana(1)
         r.hear(.Page { slot: CANVAS_SLOT, it: .Link { url: "https://example.com/late" } })
         assert r.questions().is_empty() && !r.a.window.reads.contains(asks_tide()) && r.opened().is_empty()
-        r.hear(comes)
+        r.hear(comes.clone())
         if r.a.window.page.is_none() { r.shows(board_page(1, true)) }
         assert r.questions().any({ q => q.1 == canvas_read("reef") }) && r.web() == ""
         r.has_page("reef")
