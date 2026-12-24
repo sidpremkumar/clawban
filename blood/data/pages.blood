@@ -474,9 +474,13 @@ pub const T3_APP: str = "t3"
 
 /// One that nobody asked yet counts as connected.
 pub fn ServiceRow.is_connected(row: ServiceRow) -> bool { !(row.state is .Off | .NeedsSetup) }
+/// It is used, and the user has to do something about it.
+pub fn ServiceRow.is_failing(row: ServiceRow) -> bool { row.state is .NeedsSetup | .Refused | .Unreadable }
 
 /// `offers_rex`: Rex is on this Mac and isn't used, and there is no T3 Code to run agents in.
 @derive(std.Json, Eq) pub struct Connections { pub rows: Vec<ServiceRow> = [], pub offers_rex: bool = false }
+
+pub fn Connections.row_of(all: Connections, service: Service) -> Option<ServiceRow> { all.rows.find({ r => r.service == service }) }
 
 @derive(std.Json, Eq) pub struct Trouble {
     /// Which setting mends it, by its key.
