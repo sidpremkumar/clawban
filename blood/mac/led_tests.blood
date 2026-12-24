@@ -1,7 +1,7 @@
 /// An agent has Clawban open a place, while the user does something else, there or in another app.
 namespace mac
 
-priv fn Rig.leads(mut r: Rig, n: u64) -> bool {
+priv fn Rig.is_led(mut r: Rig, n: u64) -> bool {
     r.hear(.Leads { at: .Board(number(n)) })
     let comes = false
     for ask in shell.App.asks(mut r.a) { if ask is .Lead { comes = true } }
@@ -12,12 +12,12 @@ test "an agent brings the window to the front at a board, also a closed one" {
     let r = rig()
     r.page(boards(3))
     r.hear(.Closed)
-    assert r.leads(2) && r.a.open && r.a.window.side.on == .Board(number(2)) && r.a.toasts.is_empty()
+    assert r.is_led(2) && r.a.open && r.a.window.side.on == .Board(number(2)) && r.a.toasts.is_empty()
     // What is written in a chat is there again when the user goes back.
     r.board(2)
     r.chat(2, [])
     r.writes("Half a message")
-    assert r.leads(1) && r.a.window.side.on == .Board(number(1)) && r.a.toasts.is_empty()
+    assert r.is_led(1) && r.a.window.side.on == .Board(number(1)) && r.a.toasts.is_empty()
     r.board(1)
     r.hear(.Side { what: .Go(.Board(number(2))) })
     r.board(2)
@@ -25,7 +25,7 @@ test "an agent brings the window to the front at a board, also a closed one" {
 }
 
 test "a sheet stays with what is in it, and so does a secret that is typed: the place waits for the user's press" {
-    for way in 0..4u64 {
+    for way in 0..5u64 {
         let r = rig()
         r.page(boards(2))
         r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
@@ -34,19 +34,19 @@ test "a sheet stays with what is in it, and so does a secret that is typed: the 
         if way == 0 {
             r.press("Your own answer")
             r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } })
-        } else if way == 3 { r.hear(.Do { it: .Settings }) } else {
+        } else if way >= 3 { r.hear(.Do { it: if way == 3 { .Settings } else { .FindAgent } }) } else {
             if way == 1 { r.a.window.making.card = .Some(number(77)) }
             r.hear(.Do { it: if way == 1 { .NewTask } else { .NewBoard } })
         }
         let _ = r.commands()
-        assert r.leads(2) && r.a.window.side.on == .Board(number(1)) && r.says("An agent wants to show you something.")
+        assert r.is_led(2) && r.a.window.side.on == .Board(number(1)) && r.says("An agent wants to show you something.")
         assert r.commands().is_empty()
         if way == 0 {
             // It is sent as if nobody had come.
             r.hear(.Chat { it: .Reply })
             let sent = r.commands()
             assert sent.len() == 1 && sent[0].1 is .Agent(.Answer { text, .. }) && text == .Some("made-up-key")
-        } else if way == 3 { assert r.a.window.prefs.is_open() } else { assert r.a.window.making.session.len() + r.a.window.making.form.len() == 1 }
+        } else if way == 3 { assert r.a.window.prefs.is_open() } else if way == 4 { assert r.a.window.finds.is_open() } else { assert r.a.window.making.session.len() + r.a.window.making.form.len() == 1 }
         r.press("Show")
         assert r.a.window.side.on == .Board(number(2)) && !r.a.window.prefs.is_open() && !r.says("An agent wants to show you something.")
     }
@@ -58,7 +58,7 @@ test "who is in Clawban already isn't led away, and gets there with a press" {
         r.page(boards(2))
         r.board(1)
         if is_quick { r.a.window.quick.open() } else { r.hear(.Front { is: true }) }
-        assert !r.leads(2) && r.a.window.side.on == .Board(number(1)) && r.says("An agent wants to show you something.")
+        assert !r.is_led(2) && r.a.window.side.on == .Board(number(1)) && r.says("An agent wants to show you something.")
         r.press("Show")
         assert r.a.window.side.on == .Board(number(2))
     }
@@ -68,6 +68,6 @@ test "who is in Clawban already isn't led away, and gets there with a press" {
         r.page(boards(2))
         r.hear(.Front { is: true })
         r.hear(hides.clone())
-        assert r.leads(2) && r.a.window.side.on == .Board(number(2))
+        assert r.is_led(2) && r.a.window.side.on == .Board(number(2))
     }
 }
