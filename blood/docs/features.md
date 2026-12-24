@@ -168,4 +168,4 @@ line here is open**, that is until every line says "merged".
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
-| Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |
+| Updates, signing, and the switch to the new app | 10 | 3b | being built | 2,000 / 440 |

@@ -30,6 +30,9 @@ version="${PACK_VERSION:-0.1.$(git -C "$root" rev-list --count HEAD)}" build="${
 programs=(Clawban:mac clawban-engine:engine.main clawban-mcp-server:mcp.server clawban-mcp:mcp.bridge clawban-rex-hook:rex.hook)
 
 if [ -z "$built" ]; then
+    blood="${BLOOD:-$HOME/.blood/bin/blood}" wanted="$(sed -n 's/^WANTED="\(.*\)"$/\1/p' "$root/scripts/check.sh")"
+    have="$("$blood" --version 2>/dev/null || true)"
+    [[ -n "$wanted" && "$have" == "$wanted"* ]] || die "wanted ${wanted% }, found ${have:-no blood}"
     # Always the same folder, or Blood would build everything anew.
     work="$root/build/pack" source="$root/build/pack/source" built="$root/build/pack/programs"
     mkdir -p "$built"
@@ -40,7 +43,7 @@ if [ -z "$built" ]; then
     [ "$(grep -cxF "$line" "$source/blood/data/engine.blood")" = 1 ] || die "data/engine.blood has no line for the build"
     sed -i '' "s/^$line\$/pub const BUILD: str = \"$version ($build)\"/" "$source/blood/data/engine.blood"
     for one in "${programs[@]}"; do
-        (cd "$source/blood" && nice "${BLOOD:-$HOME/.blood/bin/blood}" --db "$work/db" build "${one#*:}.main" -o "$built/${one%%:*}") || die "${one#*:} doesn't build"
+        (cd "$source/blood" && nice "$blood" --db "$work/db" build "${one#*:}.main" -o "$built/${one%%:*}") || die "${one#*:} doesn't build"
     done
 fi
 
