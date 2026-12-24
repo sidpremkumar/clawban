@@ -88,6 +88,15 @@ priv fn drop_gone(mut pictures: Vec<str>) -> u64 needs { std.sys.Fs } {
     before - pictures.len()
 }
 
+/// Puts a line about something into the box, with room for the question under it.
+fn Chats.quote(mut c: Chats, line: str) {
+    let now = c.screen.now
+    let (text, at) = (c.screen.talks[now].draft.markdown(), c.screen.talks[now].draft.caret())
+    c.screen.talks[now].draft.set_caret(at)
+    c.screen.talks[now].draft.insert("${if at == 0 || text[..at].ends_with("\n") { "" } else { "\n" }}$line\n\n")
+    c.screen.talks[now].draft.focus()
+}
+
 /// The pages it needs.
 fn Chats.reads(c: Chats) -> Vec<data.Read> {
     let .Some(thread) = c.thread else { return [] }
@@ -186,6 +195,8 @@ fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) 
 
 /// The window closes, or is there again. Its box and its pictures go with it; what is written stays, and the next window has all of it.
 fn Window.shows_chat(mut w: Window, is_open: bool) {
+    w.is_open = is_open
+    w.is_seen = is_open
     let outs: Vec<chat.Out> = if is_open { [] } else { w.chats.screen.leave() }
     w.chats.screen.update(.Seen { seen: is_open }, mut ui.Cmds.new<chat.In>())
     outs.append_move(w.chats.screen.take())
