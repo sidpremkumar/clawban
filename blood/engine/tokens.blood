@@ -57,9 +57,9 @@ priv fn token_file(agent: base.TextId<base.of.Agent>) -> str fails { data.Refuse
 
 priv fn listed(folder: files.Folder) -> Vec<json.Kept<PaneToken>> needs { std.sys.Fs, files.Notes } fails { data.Refused } {
     let bytes: Vec<u8> = (folder.load_here(LIST, MOST_BYTES) catch { e => fail token_unread(e) }) ?? return []
-    std.json.decode<Vec<json.Kept<PaneToken>>>(std.text.from_utf8_lossy(bytes)) catch {
-        _ => fail data.Refused { why: "The list of the agents' tokens can't be read, so agents in Rex can't use Clawban's tools." }
-    }
+    let unread: data.Refused = data.Refused { why: "The list of the agents' tokens can't be read, so agents in Rex can't use Clawban's tools." }
+    let text: str = std.text.from_utf8(bytes) catch { _ => fail unread }
+    std.json.decode<Vec<json.Kept<PaneToken>>>(text) catch { _ => fail unread }
 }
 
 /// Reads what is there and writes nothing: a token whose pane never started opens nothing anyway. A list that can't be read is left alone, and then no token works until

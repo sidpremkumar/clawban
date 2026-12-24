@@ -333,11 +333,12 @@ pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
     if next is .Some(at) && at.ms < o.not_before.ms { .Some(o.not_before) } else { next }
 }
 
-/// What the user has to know: messages that were given up.
-fn undelivered(boards: data.Workspace, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
+/// What the user has to know: messages that were given up. Those from an older Clawban wait on a page of their own, so the window leaves them out.
+fn undelivered(boards: data.Workspace, of: Option<base.Id<base.of.Board>> = .None, with_older: bool = true) -> Vec<data.Trouble> {
     let out: Vec<data.Trouble> = []
     for l in boards.outbox {
         let .Some(why) = l.value.given_up else { continue }
+        if !with_older && (boards.is_old(l.value.since) || why == FROM_BEFORE) { continue }
         if of.is_some() && of != .Some(l.value.board) { continue }
         out.push(data.Trouble { since: l.value.since, text: "A message didn't reach the ${seat_in_words(boards, l.value.board, l.value.seat)}: $why" })
     }

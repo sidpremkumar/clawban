@@ -82,3 +82,33 @@ test "a debug text has the coordinators, the inbox and what waits, and no secret
         assert o.read(.Debug(HOME))? == .Own(.Debug(text))
     }
 }
+
+test "a debug text says how each chat's run stands, how full it is, and what Rex has of it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+        let o: Owner = opened("one")?
+        seat_somebody(mut o)
+        o.redactor.register("made-up-secret-1234")
+        let pane: data.RexPane = data.RexPane {
+            agent_id: base.TextId<base.of.Agent> { text: "a-1" }, block_id: base.TextId<base.of.RexBlock> { text: "b-1" }, cli: .Codex, session_id: base.TextId<base.of.RexSession> { text: "s-1" }, window_id: base.TextId<base.of.RexWindow> { text: "w-1" }, worktree_kind: .Git
+        }
+        let its: base.Id<base.of.Mission> = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0005 } }
+        let mate: data.Coordinator = data.Coordinator { rex: .Some(json.keep(pane)), runtime: .Some(.Rex), started_at: AT, thread_id: text_id("mate-1") }
+        o.boards.value.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "", id: its, mate: .Some(json.keep(mate)), phase: .Build, title: "Beds made-up-secret-1234" })])
+        o.boards.value.cards[0].value.title = "Dig"
+        o.boards.value.cards[0].value.agent = .Some(json.keep(data.Agent { failure: .Some("No made-up-secret-1234 there"), started_at: AT, status: .Failed, thread_id: text_id("agent-1") }))
+        o.found = [
+            crew.Found { thread: text_id("captain"), filled: .Some(data.Filled { tokens: 90_000, limit: 200_000, exact: true }), status: .Some(.Running) }
+            crew.Found { thread: text_id("mate-1"), filled: .Some(data.Filled { tokens: 5_000, limit: 200_000, exact: false }) }
+        ]
+        let text: str = o.debug(HOME)?
+        for words in [" · running · 90000 of 200000 tokens\n", "mission mate of \"Beds ", "mate-1 · Rex", "not seen yet · 5000 of 200000 tokens, about · codex in pane b-1, window w-1, session s-1\n", "agents on cards (the last 1 of 1):\n- Dig: agent-1 · T3 Code", " · failed · No "] {
+            if !text.contains(words) { std.test.assert_eq(words, text, "") }
+        }
+        assert !text.contains("made-up-sec") && !text.contains("Rex's hooks")
+        o.settings.value.rex.value.enabled = true
+        assert o.debug(HOME)?.contains("Rex's hooks: nobody looked yet\n")
+        o.hooks = [data.HookRow { cli: .Claude, state: .Some(.Installed) }, data.HookRow { cli: .Codex, trouble: .Some("It holds made-up-secret-1234") }]
+        let hooks: str = o.debug(HOME)?
+        assert hooks.contains("Rex's hooks: claude installed, codex can't be read: It holds ") && !hooks.contains("made-up-sec")
+    }
+}

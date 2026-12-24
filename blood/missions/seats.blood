@@ -86,7 +86,7 @@ fn milestone_saved(mut m: data.Mission, board: data.Board, linear: data.MissionL
     // One that was just made is only noted, also while the user reads, or the mission would get a second one. It has the mission's own words.
     if is_known && m.linear is .Some(old) {
         let was: data.MissionLinear = old.value.clone()
-        let where: str = "${board.name}: Linear's own change to mission \"${base.noted(m.title)}\" gave way to the one made in Clawban"
+        let where: str = "${base.noted(board.name, base.LOGGED)}: Linear's own change to mission \"${base.noted(m.title, base.LOGGED)}\" gave way to the one made in Clawban"
         if m.title == was.pushed_name { m.title = linear.pushed_name.clone() }
         else if linear.pushed_name != was.pushed_name && linear.pushed_name != m.title { lost.push("$where. Its name there was: ${one_line(linear.pushed_name, LOST_MOST)}") }
         if m.goal == was.pushed_goal { m.goal = linear.pushed_goal.clone() }

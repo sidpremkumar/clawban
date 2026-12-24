@@ -9,6 +9,15 @@ priv const NOTHING: str = "Nothing on the message board yet. Each mission's mate
 fn Inbox.crew_room(s: Inbox) -> f32 { std.num.max(std.num.min(s.wide - 2.0 * PAD, WIDE), 0.0) }
 
 fn draw_crew(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
+    draw_lines(mut v, s, t)
+    kit.rule(mut v, "over", t)
+    v.row("foot", ui.Box { h: .Hug, justify: .Center, pad: ui.Insets.all(PAD) }) { mut v => draw_write(mut v, s, t) }
+}
+
+/// The messages alone. `key` is the last part of `s.at`, and `is_crew_alone` is set.
+pub fn draw_messages(mut v: ui.View<In>, key: str, s: Inbox, t: kit.Theme) { v.col(key, ui.Box.fill()) { mut v => draw_lines(mut v, s, t) } }
+
+priv fn draw_lines(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
     kit.scroll(mut v, "messages", "Message board", s.crew.scroll, kit.ScrollLook {}, t, { what => In.Crew { what: .List { what } } }) { mut v, i =>
         let one = s.crew.at_line(i)
         let key = if one is .Some(it) { message_key(it) } else { "head" }
@@ -19,8 +28,6 @@ fn draw_crew(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
             }
         }
     }
-    kit.rule(mut v, "over", t)
-    v.row("foot", ui.Box { h: .Hug, justify: .Center, pad: ui.Insets.all(PAD) }) { mut v => draw_write(mut v, s, t) }
 }
 
 /// One message: from whom to whom, the mission it is about, when, and its words.

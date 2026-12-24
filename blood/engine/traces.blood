@@ -73,11 +73,14 @@ fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
 
 priv fn Moves.label(m: Moves, card: data.Card) -> str {
     // Before it is cut: nobody knows half a secret for one.
-    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.redactor.clean(card.title), 60)}”" }
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.one_line(card.title), 60)}”" }
 }
 
+/// On one line, without hidden characters and without secrets: neither one that has a line break, nor one that was hidden by such a character.
+priv fn Moves.one_line(m: Moves, text: str) -> str { m.redactor.clean(base.in_a_line(m.redactor.clean(text))) }
+
 /// A line of the log; also what a rule left out, in its own words. Secrets go first, for some are longer than a line.
-fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${m.redactor.clean(line).replace("\n", " ").replace("\r", " ")}\n") }
+fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${m.one_line(line)}\n") }
 
 /// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
 /// a time for a file: this one's is the engine's own thread, which has the `Owner`.

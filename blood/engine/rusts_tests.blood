@@ -16,8 +16,8 @@ test "the Rust app's messages are taken over once, shown, and go out only when t
         let o: Owner = seated_owner("one")?
         o.take_rusts(AT)
         assert texts(o) == ["one", "two", "three"] && letters(o)[1].lines[1].value.card == .Some(FIRST)
-        let said: Vec<str> = troubles(o)?
-        assert said.len() == 2 && said[0] == "A message didn't reach the captain of Garden: $FROM_BEFORE"
+        let said: Vec<str> = [one.text.clone() for one in undelivered(o.boards.value)]
+        assert troubles(o)?.is_empty() && said.len() == 2 && said[0] == "A message didn't reach the captain of Garden: $FROM_BEFORE"
         assert o.due(later(99_999)).is_empty() && o.next_due().is_none()
         // What nobody can get any more is gone, but not without a word, and the word doesn't say what it was.
         let log: str = std.sys.Fs.read_text("/boards/logs/moves.log")?
