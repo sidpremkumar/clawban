@@ -942,6 +942,21 @@ test "VoiceOver gets the text of a chat, and all else on the screen that has a n
     assert covered.contains("Settings") && !covered.contains("Two PRs are ready for you.") && !covered.contains("Message the captain")
 }
 
+test "a message board too short to scroll is still a list to VoiceOver, with its messages in it" {
+    let r = rig(.Captain, 0, 393.0, 1700.0)
+    r.tap("Message board")
+    let all = ios.host.spoken(r.w)
+    // `PhoneView` says a group's name in the place of its texts, but not where a list is in it.
+    let inside: Vec<u64> = [n.id for n in all.nodes if n.role == ui.engine.Role.List.raw()]
+    let read: u64 = 0
+    for n in all.nodes {
+        if !inside.contains(n.parent) { continue }
+        inside.push(n.id)
+        if n.label_len > 0 || n.value_len > 0 { read += 1 }
+    }
+    assert r.p.wall.is_some() && read > 1
+}
+
 test "what is written to the captain is in view once it is sent, also for whoever has read further up" {
     let r = rig()
     r.input(.Wheel { x: 200.0, y: 640.0, dy: -4000.0, precise: true })
