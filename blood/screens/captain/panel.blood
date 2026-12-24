@@ -153,7 +153,8 @@ pub fn Panel.is_open(s: Panel) -> bool { s.left.open && !s.covered }
 /// How wide it is now: as the user wants it, as far as there is room.
 pub fn Panel.wide(s: Panel) -> f32 { if s.is_open() && s.known.is_some() { within(s.width, s.room) } else { 0.0 } }
 
-fn within(width: f32, room: f32) -> f32 {
+/// That width in a room so wide. A card's page, which stands in the panel's place, keeps to the same.
+pub fn within(width: f32, room: f32) -> f32 {
     let most = if room > 0.0 { std.num.max(std.f32.floor(room * MOST), LEAST) } else { std.f32.MAX }
     std.num.clamp(if width.is_finite() { width } else { WIDTH }, LEAST, most)
 }

@@ -4,10 +4,6 @@ namespace mac
 
 /// Those of its two boxes, for the notes and for an agent's extra instructions.
 const CARD_SLOT: u32 = 700_000
-priv const CARD_LEAST: f32 = 300.0
-const CARD_WIDTH: f32 = 380.0
-/// How much of the room it may take, so that the board keeps some.
-priv const CARD_MOST: f32 = 0.75
 
 pub enum CardIn { Page { what: screens.card.In }, Sheet { what: screens.card.SheetIn }, Edge { what: kit.EdgeIn } }
 
@@ -29,7 +25,7 @@ struct CardHere {
     /// What the page or a sheet wants to know. Each is read once.
     asks: Vec<data.Read> = []
     /// As the user dragged it.
-    width: f32 = CARD_WIDTH
+    width: f32 = screens.captain.WIDTH
     edge: kit.Edge = kit.Edge { side: .Left }
 }
 
@@ -39,13 +35,8 @@ fn CardHere.new(middle: ui.Id) -> CardHere {
     CardHere { screen: screens.card.Screen.new(page, ui.key("mac").child("card-over").child("all"), CARD_SLOT), sheets: screens.card.Sheets.new(ui.key("mac").child("card-sheet").child("all")) }
 }
 
-priv fn card_within(width: f32, room: f32) -> f32 {
-    let most = if room > 0.0 { std.num.max(std.f32.floor(room * CARD_MOST), CARD_LEAST) } else { std.f32.MAX }
-    std.num.clamp(if width.is_finite() { width } else { CARD_WIDTH }, CARD_LEAST, most)
-}
-
 /// How much of the room the board doesn't have.
-fn Window.beside_wide(w: Window) -> f32 { if w.card.on.is_some() { card_within(w.card.width, w.panel.room) } else { w.panel.wide() } }
+fn Window.beside_wide(w: Window) -> f32 { if w.card.on.is_some() { screens.captain.within(w.card.width, w.panel.room) } else { w.panel.wide() } }
 
 /// Puts the page of a card of the board on show there.
 fn Window.open_card(mut w: Window, card: base.Id<base.of.Card>) {
@@ -177,9 +168,9 @@ fn Mac.on_card(mut a: Mac, what: CardIn, mut cmds: ui.Cmds<Msg>) {
         .Edge { what: it } => {
             // It starts from what shows, which may be less than the user once wanted.
             let room = a.window.panel.room
-            let now = card_within(a.window.card.width, room)
+            let now = screens.captain.within(a.window.card.width, room)
             let to = now
-            let is_done = a.window.card.edge.on(it, mut to, { x => card_within(x, room) })
+            let is_done = a.window.card.edge.on(it, mut to, { x => screens.captain.within(x, room) })
             if to != now { a.window.card.width = to }
             if is_done {
                 a.window.left.value.panels.value.card = .Some(std.f64.round(a.window.card.width.to_f64()))

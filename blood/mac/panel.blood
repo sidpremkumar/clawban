@@ -91,7 +91,10 @@ fn Window.heed_panel(mut w: Window) -> str {
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .CopyLink(board) => w.chats.asks.push(.Copy { text: "clawban://board/${board.text()}" })
             .Settings(_) => later = "Board settings"
-            .ShowCard(card) => w.cards.find = .Some(card)
+            .ShowCard(card) => {
+                w.open_card(card)
+                w.cards.find = .Some(card)
+            }
             .OpenChat(_) | .OpenApp(_) => later = "Opening the agent's app"
         }
     }

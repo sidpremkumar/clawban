@@ -1,17 +1,17 @@
 /// A card's page in the window, on pages that the test brings.
 namespace mac
 
-priv fn page_of(n: u64, title: str, requests: Vec<data.Request> = [], notes: str = "") -> data.CardPage {
+fn page_of(n: u64, title: str, requests: Vec<data.Request> = [], notes: str = "") -> data.CardPage {
     let zero = base.Moment { ms: 0 }
     let card = data.Card { board_id: number(1), column_id: number(70), created_at: zero, id: number(n), notes: notes.clone(), sort_order: json.Order {}, title: title.clone(), updated_at: zero }
     if !requests.is_empty() { card.agent = .Some(json.keep(data.Agent { started_at: zero, status: .Waiting, thread_id: chat_of("agent"), waiting_request: .Some(requests[0].text.clone()) })) }
     data.CardPage { card, requests: requests.clone(), row: plain_row(n, title) }
 }
-priv fn Rig.gives(mut r: Rig, move read: data.Read, move page: data.Page) {
+fn Rig.gives(mut r: Rig, move read: data.Read, move page: data.Page) {
     r.revision += 1
     r.came(.Page { it: data.Held { read: move read, revision: r.revision, page: move page } })
 }
-priv fn Rig.card(mut r: Rig, move page: data.CardPage) { r.gives(.Card(page.card.id), .Card(page)) }
+fn Rig.card(mut r: Rig, move page: data.CardPage) { r.gives(.Card(page.card.id), .Card(page)) }
 /// The harbour's board with "Paint the pier" open.
 priv fn with_card(requests: Vec<data.Request> = []) -> Rig {
     let r = on_board()
@@ -21,7 +21,7 @@ priv fn with_card(requests: Vec<data.Request> = []) -> Rig {
     r
 }
 /// As by a click on it.
-priv fn Rig.opens_card(mut r: Rig, n: u64) {
+fn Rig.opens_card(mut r: Rig, n: u64) {
     r.a.window.cards.screen.outs.push(.Go(.Card(number(n))))
     r.hear(.Minute)
 }
@@ -52,6 +52,11 @@ test "a click opens a card in the panel's place, another takes it over, and a cl
     let .Some(all) = r.w.rect_of(r.a.window.cards.screen.board.at) else { assert false; return }
     r.click_at(all.x + 40.0, all.y + all.h - 3.0)
     assert !r.says("Card panel") && r.says("Captain panel") && r.a.window.chats.thread == thread && r.reads_card().is_empty()
+    // From an agent's chat in the panel, its card opens over that.
+    r.a.window.panel.outs.push(.ShowCard(number(21)))
+    r.hear(.Minute)
+    assert r.says("Card panel") && r.reads_card() == [data.Read.Card(number(21))]
+    r.press("Close panel")
     // The button for the panel shows it from under the page, and never hides it then.
     r.press("group, Paint the pier, To Do, 2 of 2")
     r.hear(.Captain)
@@ -222,10 +227,10 @@ test "a sheet opens for the card on show, gets the list it asked for once, and s
 test "the page is as wide as it was dragged, the next time too, and the panel keeps its own width" {
     let r = with_card()
     r.hear(.Card { what: .Edge { what: .Nudge { by: -60.0 } } })
-    assert r.a.window.beside_wide() == CARD_WIDTH + 60.0 && r.a.window.panel.width == screens.captain.WIDTH
+    assert r.a.window.beside_wide() == screens.captain.WIDTH + 60.0 && r.a.window.panel.width == screens.captain.WIDTH
     let next = Window.new()
     next.restore(r.a.window.left)
-    assert next.card.width == CARD_WIDTH + 60.0 && next.panel.width == screens.captain.WIDTH
+    assert next.card.width == screens.captain.WIDTH + 60.0 && next.panel.width == screens.captain.WIDTH
     // It never takes more than three quarters of the room.
     r.hear(.Card { what: .Edge { what: .Nudge { by: -5000.0 } } })
     assert r.a.window.beside_wide() <= r.a.window.panel.room * 0.75

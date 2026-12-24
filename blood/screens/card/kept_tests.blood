@@ -87,6 +87,16 @@ test "a secret half typed stays while its form is scrolled away, and goes there 
     assert r.a.s.draft.words.value == "" && r.a.s.list.kept.is_none()
 }
 
+test "words typed for a question aren't there once the same request is for a secret, and the other way round" {
+    for (was, now) in [(data.RequestKind.Question, data.RequestKind.Secret), (.Secret, .Question)] {
+        let r = asks(was)
+        r.answers("The coast")
+        r.page.requests[0].kind = now
+        r.news()
+        assert r.a.s.draft.words.value == "" && r.a.s.unsent().is_empty() && r.a.s.aside.is_empty()
+    }
+}
+
 test "words that couldn't be saved come back as not saved, and those that were saved after all say nothing" {
     let r = rig({ mut _m => })
     r.writes("Bring a rope.")
