@@ -1,25 +1,21 @@
-/// What the app knows of its updates, and when one goes in. Sparkle fetches and installs (native/sparkle.m), and an update waits here until the
-/// user asks for it. With `installs` it goes in by itself, once nobody has touched the Mac for a while.
+/// What the app knows of its updates. Sparkle fetches and installs (native/sparkle.m), and only when the user asked for that one: no setting,
+/// no stored value and no feed makes one go in by itself. That stays so until `scripts/update/check.sh` has run in full, the kill included.
 ///
-/// Sparkle installs whatever it has unpacked when the app ends. So without `installs` nothing is fetched before the user asks.
+/// Sparkle installs whatever it has unpacked when the app ends. So nothing is fetched before the user asks, and what nobody asked for is let go.
 namespace update
 
 pub shareable extern service Sparkle {
     fn start() -> u64 = "update_start";
     fn look() = "update_look";
     fn by_itself(on: u64) = "update_by_itself";
-    fn installs(on: u64) = "update_installs";
     fn follow(beta: u64) = "update_follow";
     fn fetch() = "update_fetch";
     fn install() = "update_install";
+    fn skip() = "update_skip";
     fn next() -> u64 = "update_next";
     fn take(mut text: [u8]) = "update_take";
-    fn idle() -> u64 = "update_idle";
     fn accepts(parts: [u8], mut why: [u8]) -> u64 = "update_accepts";
 }
-
-/// How long nobody may have touched the Mac before an update goes in by itself, in seconds.
-pub const IDLE: u64 = 600
 
 @derive(Eq) pub enum State {
     /// Nobody looked yet.
@@ -29,14 +25,13 @@ pub const IDLE: u64 = 600
     Found { version: str }
     Fetching { version: str, percent: u64 }
     Unpacking { version: str }
-    /// It was looked at, and may go in.
-    Ready { version: str }
+    /// It was looked at, and goes in.
     Installing { version: str }
     Refused { why: str }
 }
 
 /// What Sparkle is to do now.
-@derive(Copy, Eq) pub enum Do { Look, Fetch, Install, LookByItself(bool), InstallByItself(bool), Follow { beta: bool } }
+@derive(Copy, Eq) pub enum Do { Look, Fetch, Install, Skip, LookByItself(bool), Follow { beta: bool } }
 
 @derive(Eq) pub struct Updates {
     /// Whether this copy can update itself at all.
@@ -45,21 +40,19 @@ pub const IDLE: u64 = 600
     pub looks: bool = false
     pub beta: bool = false
     pub state: State = .Idle
-    /// Whether a new one goes in by itself.
-    pub installs: bool = false
-    /// The user asked to restart into one that isn't ready yet.
+    /// The user asked to restart into it. Nothing else sets this.
     pub is_asked: bool = false
 }
 
 pub fn State.version(s: State) -> Option<str> {
-    match s { .Found { version } | .Fetching { version, .. } | .Unpacking { version } | .Ready { version } | .Installing { version } => .Some(version.clone()), _ => .None }
+    match s { .Found { version } | .Fetching { version, .. } | .Unpacking { version } | .Installing { version } => .Some(version.clone()), _ => .None }
 }
 
 /// For Settings and the menu.
 pub fn Updates.says(u: Updates) -> str {
     let line = match u.state {
         .Idle => "Not checked yet", .Checking => "Checking for updates", .UpToDate => "Up to date", .Found { version } => "$version is there"
-        .Fetching { version, percent } => "Downloading $version: $percent%", .Unpacking { version } => "Checking $version", .Ready { version } => "Update ready: $version"
+        .Fetching { version, percent } => "Downloading $version: $percent%", .Unpacking { version } => "Checking $version"
         .Installing { version } => "Restarting into $version", .Refused { why } => "Update refused: $why"
     }
     if u.is_asked { "$line, then restarting" } else { line }
@@ -78,13 +71,19 @@ pub fn Updates.hear(mut u: Updates, line: str) -> Option<Do> {
         }
         "found" => {
             u.state = .Found { version: more }
-            if u.installs || u.is_asked { return .Some(.Fetch) }
+            if u.is_asked { return .Some(.Fetch) }
         }
         "downloading" => u.state = .Fetching { version, percent: std.num.parse_u64(more) ?? 0 }
         "unpacking" => u.state = .Unpacking { version }
         "ready" => {
-            u.state = .Ready { version }
-            if u.is_asked { return u.go() }
+            // It waits from before the app was started, and nobody asked this one for it.
+            if !u.is_asked {
+                u.state = .Idle
+                return .Some(.Skip)
+            }
+            u.is_asked = false
+            u.state = .Installing { version }
+            return .Some(.Install)
         }
         "refused" => {
             u.state = .Refused { why: more }
@@ -95,15 +94,8 @@ pub fn Updates.hear(mut u: Updates, line: str) -> Option<Do> {
     .None
 }
 
-priv fn Updates.go(mut u: Updates) -> Option<Do> {
-    u.is_asked = false
-    u.state = .Installing { version: u.state.version() ?? "" }
-    .Some(.Install)
-}
-
 /// "Restart to Update". One that isn't there yet is fetched first, and with none in sight it is looked for.
 pub fn Updates.ask(mut u: Updates) -> Option<Do> {
-    if u.state is .Ready { .. } { return u.go() }
     if u.state is .Installing { .. } { return .None }
     u.is_asked = true
     match u.state { .Found { .. } => .Some(.Fetch), .Idle | .UpToDate | .Refused { .. } => .Some(.Look), _ => .None }
@@ -112,30 +104,19 @@ pub fn Updates.ask(mut u: Updates) -> Option<Do> {
 /// The user looks for one. Nothing goes in by that.
 pub fn Updates.look(u: Updates) -> Option<Do> { match u.state { .Idle | .UpToDate | .Refused { .. } => .Some(.Look), _ => .None } }
 
-/// Whether a new one goes in by itself from now on.
-pub fn Updates.set_installs(mut u: Updates, on: bool) -> Option<Do> {
-    u.installs = on
-    if on && u.state is .Found { .. } { .Some(.Fetch) } else { .None }
-}
-
-/// Every minute: one that is ready goes in when nobody has touched the Mac for `idle` seconds, unless something that is open would be lost.
-pub fn Updates.is_time(mut u: Updates, idle: u64, has_draft: bool) -> Option<Do> {
-    if u.installs && u.state is .Ready { .. } && idle >= IDLE && !has_draft { u.go() } else { .None }
-}
-
-/// Another track. What the last one had to offer is forgotten.
+/// Another track. What the last one had to offer is forgotten. While something is on its way nothing changes, and it is asked again later: Sparkle
+/// can't be told to drop that, and it would go in with a wish that was meant for the other track.
 pub fn Updates.follow(mut u: Updates, beta: bool) -> Option<Do> {
-    if !u.is_on || beta == u.beta || u.state is .Installing { .. } { return .None }
+    if !u.is_on || beta == u.beta || u.is_asked || u.state is .Checking | .Fetching { .. } | .Unpacking { .. } | .Installing { .. } { return .None }
     u.beta = beta
     u.state = .Idle
-    u.is_asked = false
     .Some(.Follow { beta })
 }
 
 /// Starts Sparkle, if this copy has all it needs, with what the user chose the last time.
 pub fn started() -> Updates needs { Sparkle } {
     let has = Sparkle.start()
-    Updates { is_on: has & 1 != 0, looks: has & 2 != 0, installs: has & 4 != 0, beta: has & 8 != 0 }
+    Updates { is_on: has & 1 != 0, looks: has & 2 != 0, beta: has & 4 != 0 }
 }
 
 /// What Sparkle told since the last time, a line each.
@@ -148,7 +129,7 @@ pub fn next_line() -> Option<str> needs { Sparkle } {
 
 pub fn act(what: Do) needs { Sparkle } {
     match what {
-        .Look => Sparkle.look(), .Fetch => Sparkle.fetch(), .Install => Sparkle.install()
-        .LookByItself(on) => Sparkle.by_itself(if on { 1 } else { 0 }), .InstallByItself(on) => Sparkle.installs(if on { 1 } else { 0 }), .Follow { beta } => Sparkle.follow(if beta { 1 } else { 0 })
+        .Look => Sparkle.look(), .Fetch => Sparkle.fetch(), .Install => Sparkle.install(), .Skip => Sparkle.skip()
+        .LookByItself(on) => Sparkle.by_itself(if on { 1 } else { 0 }), .Follow { beta } => Sparkle.follow(if beta { 1 } else { 0 })
     }
 }

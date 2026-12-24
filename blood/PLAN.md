@@ -42,7 +42,8 @@ shipped app until the end.
 3. **A trap ends the whole app**, such as reading past the end of a list. Step 4 has to show how work is recovered.
 4. **Updates.** The Rust app has a setting, "Install updates automatically", that installs a waiting update after 10 idle minutes or on
    quitting. The packaging trial had only the version where the user clicks, because Sparkle's silent path skips our certificate check.
-   The plan is to keep the setting by starting the checked install ourselves. If that can't be made safe, the user is asked.
+   The plan is to keep the setting by starting the checked install ourselves. If that can't be made safe, the user is asked. Until the trial
+   of `scripts/update/check.sh` has run in full, automatic installs are off in the code, and Settings have no switch for them.
 5. **Text selection.** The Rust app can select text in past messages, across paragraphs, and copy it. Blood alone can't. The plan keeps
    it, with Apple's text view or a selection of our own over the lines we lay out. A Copy button would be a step back, so if neither
    works the user is asked.
@@ -67,9 +68,9 @@ The last two columns are filled in as each step closes.
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,080 | 4,920 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 28,720 | 21,540 | | |
 | [9 iPhone](#9-iphone) | 3,990 | 1,830 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 1,900 | 440 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 1,790 | 550 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **100,440** | **80,880** | | |
+| **Total** | **100,330** | **80,990** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -81,7 +82,7 @@ too low, and no feature was added for it. **Product code, counted without the pr
 the working limit, which the captain allowed, until one clean-up round over all the code, after the features are in and before step 11.** It is
 a loan until the clean-up round, after which it is below 101,000 again. Then
 the saving is measured, and the final number is settled with it, below 101,000. That round takes out what is written twice, and no feature,
-test or check is cut for it. The rows add up to 100,440. Below that, lines may move between steps when the pull request names it.
+test or check is cut for it. The rows add up to 100,330. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -248,7 +249,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 1,900 lines, 440 of tests.*
+*Budget: 1,790 lines, 550 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 

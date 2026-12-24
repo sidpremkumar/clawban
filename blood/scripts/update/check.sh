@@ -67,8 +67,8 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
 read -r secret public <"$T/keys" && echo "$secret" >"$T/key"
 /usr/bin/python3 -I -u -c 'import functools, http.server as h, sys
 class Quiet(h.SimpleHTTPRequestHandler):
-    def log_message(self, *_): pass
-s = h.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=sys.argv[1])); print(s.server_port, flush=True); s.serve_forever()' "$T/www" >"$T/port" &
+    def log_message(self, *_): print(self.path, file=sys.stderr, flush=True)
+s = h.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=sys.argv[1])); print(s.server_port, flush=True); s.serve_forever()' "$T/www" >"$T/port" 2>"$T/asked" &
 server=$!
 for _ in {1..50}; do [ -s "$T/port" ] && break; sleep 0.1; done
 at="http://127.0.0.1:$(cat "$T/port")"
@@ -107,6 +107,17 @@ what="a new build that the feed has is found"; old; "$T/run/It.app/Contents/MacO
 what="the same build again is none"; offer new 1; old; "$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 2 "^none"
 offer new 2; sed -i '' 's/0\.1\.2/0.1.9/' "$T/www/feed.xml"
 what="a feed that was changed after it was signed is refused"; old; "$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 2 "^refused"
+# The user's stored yes, a feed that asks for it, and Sparkle's own look. The archive isn't there, so that nothing could be unpacked even then.
+what="nothing is fetched by itself, though a stored yes and the feed ask for it"
+offer new 2; rm "$T/www/new.zip"
+sed -i '' 's|<enclosure |<sparkle:criticalUpdate/><sparkle:automaticUpdate>yes</sparkle:automaticUpdate>&|' "$T/www/feed.xml"
+"$sparkle/bin/sign_update" --ed-key-file "$T/key" "$T/www/feed.xml" >/dev/null || exit 1
+for key in SUAutomaticallyUpdate ClawbanInstallsUpdates; do defaults write "$id" $key -bool true; done
+defaults delete "$id" SULastCheckTime 2>/dev/null
+old; "$T/run/It.app/Contents/MacOS/it" wait >/dev/null; is $? 0 "^found 0.1.2"
+[ "$(grep -v "^ " "$T/run/log" | paste -sd ' ' -)" = "started found 0.1.2" ] && ! grep -q "zip" "$T/asked" || { failed=1; echo "FAIL  $what:"; cat "$T/run/log" "$T/asked"; }
+[ "$(defaults read "$id" SUAutomaticallyUpdate)" = 1 ] || { failed=1; echo "FAIL  $what: the stored yes wasn't there"; }
+defaults delete "$id" >/dev/null
 [ "${1:-}" != --reads ] || exit $failed
 
 # From here on Sparkle's installer runs. All of it ends when somebody touches the Mac, when macOS asks something, or when nothing moves any more.

@@ -3,7 +3,7 @@
 //
 // Sparkle looks at the feed's and the archive's signature, but installs an app that anyone signed. So before each install this looks at the
 // unpacked app itself, by macOS, against the requirement in the running app's own Info.plist. Sparkle's silent way skips its user driver, and
-// with that this check, so it stays off: an install that nobody pressed for takes the same steps as one that somebody did.
+// with that this check, so it stays off: nothing here turns it on, and a copy whose Info.plist doesn't forbid it has no updates at all.
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
 #include <stdint.h>
@@ -129,10 +129,10 @@ static NSString *text_of(const uint8_t *text, size_t n) { return [[NSString allo
 // The feeds are in the app itself, under the names that they have in every Clawban.
 static NSString *feed_key(bool beta) { return beta ? @"ClawbanBetaFeedURL" : @"SUFeedURL"; }
 
-// What the user chose, under the keys that a Clawban had before this one. Whether updates go in by themselves has a key of its own: with
-// Sparkle's own for it, Sparkle would install them without asking this driver.
-static NSString *const INSTALLS = @"ClawbanInstallsUpdates", *const SILENT = @"SUAutomaticallyUpdate", *const BETA = @"ClawbanBetaUpdates";
-enum { RUNS = 1, LOOKS = 2, INSTALLS_THEM = 4, IS_BETA = 8 };
+// What the user chose. A stored wish that updates go in by themselves is neither read nor changed, and Sparkle doesn't heed its own key for that
+// (SUAutomaticallyUpdate) where the Info.plist says no.
+static NSString *const BETA = @"ClawbanBetaUpdates";
+enum { RUNS = 1, LOOKS = 2, IS_BETA = 4 };
 
 // What of these is so. Without RUNS this copy can't update itself: one without Sparkle in it, without its feeds, without what it trusts, or
 // one whose Info.plist doesn't forbid Sparkle's silent way.
@@ -145,8 +145,6 @@ uint64_t update_start(void) {
     g_news = [NSMutableArray array];
     NSError *error = nil;
     if (![[NSBundle bundleWithURL:[app.privateFrameworksURL URLByAppendingPathComponent:@"Sparkle.framework"]] loadAndReturnError:&error]) return tell(@"refused", reason(error)), 0;
-    if (![chosen objectForKey:INSTALLS]) [chosen setBool:[chosen boolForKey:SILENT] forKey:INSTALLS];
-    [chosen removeObjectForKey:SILENT];
     [chosen registerDefaults:@{ @"SUEnableAutomaticChecks": @YES }];
     bool beta = [chosen boolForKey:BETA];
     g_driver = [ClawbanDriver new], g_driver.feed = [app objectForInfoDictionaryKey:feed_key(beta)];
@@ -154,30 +152,27 @@ uint64_t update_start(void) {
     if (!updater) return tell(@"refused", @"Sparkle has another shape than this app knows."), 0;
     if (![updater startUpdater:&error]) return tell(@"refused", reason(error)), 0;
     g_updater = updater;
-    return RUNS | (updater.automaticallyChecksForUpdates ? LOOKS : 0) | ([chosen boolForKey:INSTALLS] ? INSTALLS_THEM : 0) | (beta ? IS_BETA : 0);
+    return RUNS | (updater.automaticallyChecksForUpdates ? LOOKS : 0) | (beta ? IS_BETA : 0);
 }
-void update_installs(uint64_t on) { [NSUserDefaults.standardUserDefaults setBool:on != 0 forKey:INSTALLS]; }
 void update_look(void) { if (g_updater && !g_updater.sessionInProgress) [g_updater checkForUpdates]; }
 void update_by_itself(uint64_t on) { g_updater.automaticallyChecksForUpdates = on != 0; }
 // Another track. What was found on the one before is let go.
 void update_follow(uint64_t beta) {
     [NSUserDefaults.standardUserDefaults setBool:beta != 0 forKey:BETA];
     g_driver.feed = [NSBundle.mainBundle objectForInfoDictionaryKey:feed_key(beta)];
-    void (^fetch)(Choice) = g_driver.fetch, (^install)(Choice) = g_driver.install;
-    g_driver.fetch = g_driver.install = nil;
-    if (install) install(ChoiceSkip);
+    void (^fetch)(Choice) = g_driver.fetch;
+    g_driver.fetch = nil;
     if (fetch) fetch(ChoiceDismiss);
     [g_updater resetUpdateCycle];
 }
 void update_fetch(void) { void (^go)(Choice) = g_driver.fetch; g_driver.fetch = nil; if (go) go(ChoiceInstall); }
 // Ends the app, puts the new one in its place and opens that.
 void update_install(void) { void (^go)(Choice) = g_driver.install; g_driver.install = nil; if (go) go(ChoiceInstall); }
+// It is ready, but nobody asked for it.
+void update_skip(void) { void (^go)(Choice) = g_driver.install; g_driver.install = nil; if (go) go(ChoiceSkip); }
 
 uint64_t update_next(void) { return g_news.firstObject.length; }
 void update_take(uint8_t *text, size_t n) { [g_news.firstObject getBytes:text length:n]; if (g_news.count) [g_news removeObjectAtIndex:0]; }
-
-// How long nobody has touched the keyboard or the pointer, in seconds.
-uint64_t update_idle(void) { return (uint64_t)CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType); }
 
 // For tests: 1 when the app at this path may take the place of one with that requirement, id and build, and else 0 with the reason in `out`.
 uint64_t update_accepts(const uint8_t *parts, size_t n, uint8_t *out, size_t room) {

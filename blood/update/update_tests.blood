@@ -8,32 +8,22 @@ fn hears(mut u: Updates, lines: Vec<str>) -> Vec<Do> {
 }
 const COMES: [str; 5] = ["found 0.1.8", "downloading 0", "downloading 50", "unpacking ", "ready "]
 
-test "nothing is fetched or put in by itself unless the user wants that" {
+test "no line from Sparkle or the feed fetches one or puts one in that nobody asked for" {
     let u = Updates {}
     assert u.says() == "Not checked yet" && u.look() == .Some(.Look)
     assert hears(mut u, ["checking ", "found 0.1.8"]).is_empty() && u.says() == "0.1.8 is there"
-    assert u.is_time(IDLE * 9, false) is .None && u.state is .Found { .. }
-    // Turned on later, it is fetched.
-    assert u.set_installs(true) == .Some(.Fetch)
-    assert hears(mut u, ["downloading 0", "downloading 50"]).is_empty() && u.says() == "Downloading 0.1.8: 50%"
-    assert hears(mut u, ["unpacking ", "ready "]).is_empty() && u.says() == "Update ready: 0.1.8"
-}
-
-test "a waiting update goes in once the Mac is idle and nothing open would be lost" {
-    let u = Updates { installs: true }
-    assert hears(mut u, COMES.to_vec()) == [.Fetch]
-    assert u.is_time(IDLE - 1, false) is .None && u.is_time(IDLE * 9, true) is .None && u.state is .Ready { .. }
-    assert u.is_time(IDLE, false) == .Some(.Install) && u.says() == "Restarting into 0.1.8"
-    assert u.is_time(IDLE * 9, false) is .None && u.ask() is .None
-    // Sparkle couldn't, after all.
-    assert hears(mut u, ["refused the disk is full"]).is_empty() && u.says() == "Update refused: the disk is full"
+    // What a feed can write into a version changes nothing, and neither does one that Sparkle found ready.
+    for line in ["found 0.1.8 critical", "found install 0.1.8", "found 0.1.8 SUAutomaticallyUpdate=1", "install ", "automatic yes"] { assert hears(mut u, [line.clone()]).is_empty() && !u.is_asked }
+    assert hears(mut u, ["ready "]) == [.Skip] && u.state is .Idle
 }
 
 test "an update that is asked for is looked for, fetched and put in, however busy the Mac is" {
     let u = Updates {}
     assert u.ask() == .Some(.Look) && u.ask() == .Some(.Look)
     assert hears(mut u, ["checking "]).is_empty() && u.ask() is .None && u.says() == "Checking for updates, then restarting"
-    assert hears(mut u, COMES.to_vec()) == [.Fetch, .Install] && u.state is .Installing { .. }
+    assert hears(mut u, COMES.to_vec()) == [.Fetch, .Install] && u.says() == "Restarting into 0.1.8" && u.ask() is .None
+    // Sparkle couldn't, after all.
+    assert hears(mut u, ["refused the disk is full"]).is_empty() && u.says() == "Update refused: the disk is full"
     // One that was found already isn't looked for again.
     let found = Updates {}
     assert hears(mut found, ["found 0.1.8"]).is_empty() && found.ask() == .Some(.Fetch)
@@ -47,9 +37,9 @@ test "an update that is asked for is looked for, fetched and put in, however bus
 }
 
 test "why an update was refused stays until somebody looks again" {
-    let u = Updates { installs: true }
+    let u = Updates { is_asked: true }
     assert hears(mut u, ["found 0.1.8", "downloading 9", "refused it isn't signed by the maker of this app"]) == [.Fetch]
-    assert u.says() == "Update refused: it isn't signed by the maker of this app" && u.is_time(IDLE, false) is .None && u.look() == .Some(.Look)
+    assert u.says() == "Update refused: it isn't signed by the maker of this app" && u.look() == .Some(.Look)
 }
 
 /// Two small apps without a certificate, which can be told only by their code, for each kind of processor. `broken` is the first one, changed after it was signed.
@@ -89,9 +79,17 @@ test "only an app with the right signature, id and build is taken" {
 }
 
 test "another track forgets what the last one offered" {
-    let u = Updates { is_on: true, installs: true }
-    assert hears(mut u, COMES.to_vec()) == [.Fetch] && u.follow(false) is .None && u.state is .Ready { .. }
-    assert u.follow(true) == .Some(.Follow { beta: true }) && u.state is .Idle && u.is_time(IDLE, false) is .None
+    let u = Updates { is_on: true }
+    assert hears(mut u, ["found 0.1.8"]).is_empty() && u.follow(false) is .None && u.state is .Found { .. }
+    assert u.follow(true) == .Some(.Follow { beta: true }) && u.state is .Idle
+    // Not while one is on its way: it would go in on a wish for the other track.
+    let asked = Updates { is_on: true }
+    assert asked.ask() == .Some(.Look) && asked.follow(true) is .None
+    for (line, says) in [("checking ", "Checking for updates"), ("found 0.1.8", "0.1.8 is there"), ("downloading 50", "Downloading 0.1.8: 50%"), ("unpacking ", "Checking 0.1.8")] {
+        let _ = asked.hear(line)
+        assert asked.says() == "$says, then restarting" && asked.follow(true) is .None && !asked.beta
+    }
+    assert hears(mut asked, ["refused it is another app"]).is_empty() && asked.follow(true) == .Some(.Follow { beta: true })
     let none = Updates {}
     assert none.follow(true) is .None
 }
