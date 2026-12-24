@@ -120,7 +120,7 @@ line here is open**, that is until every line says "merged".
 | New Session: in the window, with the form for a board beside it | 8 | 6a | in PR #685 | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | in PR #703 | 80 / 50 |
 | Quick add and the missions: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
-| New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #NNN | 350 / 150 for this and the next line |
+| New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
 | New Session: files and pictures that go with the prompt | 8 | 6a | not begun | – |
 | New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
 | New Session: the form for a board | 8 | 6g | merged | |
