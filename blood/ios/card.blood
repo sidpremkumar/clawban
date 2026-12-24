@@ -35,13 +35,13 @@ fn Phone.measured_card(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
     p.asks.measured(w, asks_id(p.at)) || again
 }
 
-/// `bare`: the rail has Back and Approve. `cramped`: the keyboard leaves room for nothing but the chat.
-fn draw_card(mut v: ui.View<In>, p: Phone, page: data.CardPage, bare: bool, cramped: bool) {
+/// `cramped`: the keyboard leaves room for nothing but the chat.
+fn draw_card(mut v: ui.View<In>, p: Phone, page: data.CardPage, cramped: bool) {
     let t = p.t
     let parts = p.parts()
     // The chat stands where Captain's does, so it is the same one to the finger and to VoiceOver.
     v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v => v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if !bare && !cramped {
+        if p.room.right < RAIL && !cramped {
             v.row("bar", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(t.color(.Toolbar)), pad: ui.Insets.xy(12.0, 4.0) }) }) { mut v =>
                 kit.button(mut v, "back", "Back", kit.ButtonLook { icon: "chevron.left" }, t, .Back)
                 v.space()
