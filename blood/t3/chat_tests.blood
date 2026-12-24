@@ -149,7 +149,7 @@ test "what waits can be answered here, unless only T3 can take the answer" {
 
 test "a message says who it is from, and only what came through Clawban can be somebody else's" {
     for (text, by_agent, by, said) in [
-        ("[Minion] FYI: done.${HINTS[0]}", true, data.Speaker.Minion, "FYI: done."), ("[Captain] Start it.${HINTS[1]}", true, .Captain, "Start it."), (" [Mate]\tShip it", true, .MissionMate, "Ship it"),
+        ("[Minion] FYI: done.${data.HINT_FROM_MINION}", true, data.Speaker.Minion, "FYI: done."), ("[Captain] Start it.${data.HINT_REPORT}", true, .Captain, "Start it."), (" [Mate]\tShip it", true, .MissionMate, "Ship it"),
         ("[Clawban] PLA-1: agent finished.", true, .Clawban, "PLA-1: agent finished."), ("[Inbox] Which one?${data.INBOX_BROUGHT} …)", true, .Inbox, "Which one?"),
         ("You are the **minion** for the board", true, .Instructions, "You are the **minion** for the board"), ("Can you look at it?", true, .User, "Can you look at it?"),
         ("[Board captain] Go on\n(Reply to the board's captain with clawban_post_to_board; ask the user with clawban_mission_ask.)", true, .Captain, "Go on")
@@ -158,7 +158,7 @@ test "a message says who it is from, and only what came through Clawban can be s
         ("[Mission mate] Re: Which one? — The first", true, .MissionMate, "Re: Which one? — The first"), ("[Agent] Re: Which one? — The first", true, .Clawban, "[Agent] Re: Which one? — The first")
         ("[Minion] typed by hand", false, .User, "[Minion] typed by hand"), ("See [Captain]", true, .User, "See [Captain]"),
     ] {
-        let (who, words) = spoken(text, by_agent)
+        let (who, words) = data.spoken(text, by_agent)
         std.test.assert_eq(text, words, said.clone())
         assert who == by
     }

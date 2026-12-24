@@ -755,8 +755,9 @@ test "a repository's worktrees are listed in order with their size, and why each
             y.say("clove rm", "", 1, "Clone has forks; pass --keep-forks")
             assert failure(try outside.Repos.remove(clone, .Merged(merged.clone()), .None)).why == "The worktree stays, since other clones were made from it."
             y.say("clove rm", "{}")
+            outside.Repos.remove(clone, .GivenUpAlone, .None)?
             outside.Repos.remove(clone, .Merged(merged), .Some(y.app.clone()))?
-            assert y.changes() == ["clove -C ${y.app} rm --no-teardown -- $clone", "clove -C ${y.app} rm -- $clone"]
+            assert y.changes() == ["clove -C ${y.app} rm --no-teardown -- $clone", "clove -C ${y.app} rm --no-teardown --keep-forks -- $clone", "clove -C ${y.app} rm -- $clone"]
         }
     }
 }

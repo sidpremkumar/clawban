@@ -38,7 +38,7 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
     }
     // The question goes to whoever talks with the user, who passes the answer on.
     let talks: data.Seat = if hears == .Minion && boards.boards[b].value.captain.is_some() { .Captain } else { hears }
-    let lines: Vec<(data.Seat, str)> = []
+    let (lines, about): (Vec<(data.Seat, str)>, Vec<data.PullNews>) = ([], [])
     for one in what {
         if of_pull(one) is .Some(url) && watches(boards, board, hears, url) { continue }
         if one is .PullChanged { pull, .. } && data.pull_parts(pull) is .Some((_, number)) && agent.watches_pull(number) { continue }
@@ -50,11 +50,12 @@ priv fn tell_of(mut boards: data.Workspace, i: u64, what: Vec<data.Happening>, n
             if reply_of(agent, one, fence) is .Some(reply) { lines.push((who, card_line(card, reply))) }
         }
         lines.push((hears, card_line(card, text)))
+        if step_of(one) is .Some(news) { about.push(news.clone()) }
     }
     for seat in [hears, talks, asker ?? hears] {
         let mine: Vec<str> = [line.clone() for (to, line) in lines if to == seat]
         lines = lines.filter { one => one.0 != seat }
-        if !mine.is_empty() { out.next.push(.Crew(.Tell { board, seat, card: .Some(card.id), text: message_of(mine), notes: [] })) }
+        if !mine.is_empty() { out.next.push(.Crew(.Tell { board, seat, card: .Some(card.id), text: message_of(mine), notes: [], about: if seat == hears { std.mem.replace(mut about, []) } else { [] } })) }
     }
 }
 
@@ -148,6 +149,18 @@ priv fn reply_of(agent: data.Agent, what: data.Happening, fence: base.Fence) -> 
 /// The pull request that a coordinator hears of from its own watch, if it has one, and not twice.
 priv fn of_pull(what: data.Happening) -> Option<str> {
     match what { .PullMerged { pull } | .PullReady { pull, .. } | .ChecksFail { pull, .. } | .PullChanged { pull, .. } => .Some(pull.clone()), _ => .None }
+}
+
+priv fn step_of(what: data.Happening) -> Option<data.PullNews> {
+    let (pull, step): (str, data.PullStep) = match what {
+        .PullOpened { pull } => (pull.clone(), .Opened)
+        .PullMerged { pull } => (pull.clone(), .Merged)
+        .PullReady { pull, .. } => (pull.clone(), .Ready)
+        .ChecksFail { pull, .. } => (pull.clone(), .ChecksFail)
+        .PullChanged { pull, change, .. } => (pull.clone(), .Changed(change))
+        _ => return .None
+    }
+    .Some(data.PullNews { pull, what: step })
 }
 
 priv fn watches(boards: data.Workspace, board: base.Id<base.of.Board>, seat: data.Seat, url: str) -> bool {

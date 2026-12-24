@@ -129,6 +129,20 @@ test "a worktree stays while Rex doesn't run, and goes once the card is settled 
     assert again.failed.is_empty() && again.told.len() == 1 && again.asked.contains("repos.remove $TREE given up")
 }
 
+test "forks stay only at the user's own word, and nobody else's removal goes past them" {
+    let settle: data.Command = .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true, keep_forks: true })
+    let by_hand: Seen = does([Errand { command: settle.clone(), by_user: true }], true, outside.Known {})?
+    assert by_hand.failed.is_empty() && by_hand.asked.contains("repos.remove $TREE given up, forks stay")
+    let by_itself: Seen = does([Errand { command: settle.clone(), by_user: false }], true, outside.Known {})?
+    assert !by_itself.asked.any({ line => line.contains("forks stay") })
+}
+
+test "a fresh look at an agent does nothing to it, and whoever watches it looks at once" {
+    let came: Seen = does([Errand { command: .Agent(.LookAgain { thread: text_id("t") }), by_user: true }], false, outside.Known {})?
+    assert came.failed.is_empty() && came.told.is_empty() && !came.asked.any({ line => line.starts_with("agents.act") })
+    assert looked_at(.Agent(.LookAgain { thread: text_id("t") })) == .Some(.LookAtThread(text_id("t")))
+}
+
 test "a card without a worktree to remove is settled also while Rex doesn't run" {
     // Whether the agent is in Rex, whether Clawban made its worktree, and whether it was to go.
     let cases: Vec<(bool, data.WorktreeKind, bool, outside.Fault, bool)> = [

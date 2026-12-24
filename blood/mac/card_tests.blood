@@ -235,3 +235,9 @@ test "the page is as wide as it was dragged, the next time too, and the panel ke
     r.hear(.Card { what: .Edge { what: .Nudge { by: -5000.0 } } })
     assert r.a.window.beside_wide() <= r.a.window.panel.room * 0.75
 }
+
+test "a card's menu has its agent looked at now" {
+    let r = with_card(asked(.Question))
+    r.does_page(.Act { act: .Wish(.Look) })
+    assert [command.clone() for (_, command) in r.commands()] == [data.Command.Agent(.LookAgain { thread: chat_of("agent") })]
+}

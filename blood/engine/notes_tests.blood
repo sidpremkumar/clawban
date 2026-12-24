@@ -6,7 +6,7 @@ fn of_mission(note: data.MissionNote) -> data.Owed { .Mission { mission: MISSION
 fn who(thread: str) -> json.Kept<data.Coordinator> { json.keep(data.Coordinator { started_at: AT, thread_id: base.TextId<base.of.Thread> { text: thread.clone() } }) }
 
 /// Puts a message down as the engine does it.
-fn owe(mut o: Owner, id: str, text: str, notes: Vec<data.Owed>, seat: data.Seat = .Captain, at: base.Moment = AT) { put_down(mut o.boards.value.outbox, id.clone(), HOME, seat, .None, text, notes, at) }
+fn owe(mut o: Owner, id: str, text: str, notes: Vec<data.Owed>, seat: data.Seat = .Captain, at: base.Moment = AT) { let _ = put_down(mut o.boards.value.outbox, id.clone(), HOME, seat, .None, text, notes, at) }
 fn name(o: Owner) -> str { o.boards.value.boards[0].value.name.clone() }
 
 /// Tries a message until it is given up or somebody else's, and says when that was.
@@ -121,7 +121,7 @@ test "completing a board forgets its messages, and neither a send that ends late
             owe(mut o, "out", "y", [of_mission(.AllMerged)], .Captain, at)
             assert o.due(at).len() == 1
             owe(mut o, "waits", "z", [], .Captain, at)
-            put_down(mut o.boards.value.outbox, "other", base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }, .Captain, .None, "elsewhere", [], at)
+            let _ = put_down(mut o.boards.value.outbox, "other", base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }, .Captain, .None, "elsewhere", [], at)
             let _ = o.act(asking("a", "complete"), at)?
             assert texts(opened("two")?) == ["elsewhere"]
             assert o.sent("out", how, at).is_empty() && name(o) == "Garden"

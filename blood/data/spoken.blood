@@ -64,3 +64,28 @@ pub fn own_words(text: str) -> (str, Vec<ChatPicture>) {
     }
     if out.is_empty() { (text[..end].clone(), out) } else { (std.text.join(kept, "\n").trim().clone(), out) }
 }
+
+priv const OPENINGS: [(str, Speaker); 7] = [
+    (FROM_CAPTAIN, .Captain), (FROM_MATE, .MissionMate), (FROM_MINION, .Minion), (FROM_CLAWBAN, .Clawban), (FROM_INBOX, .Inbox),
+    (FROM_BOARD_CAPTAIN, .Captain), (FROM_MISSION_MATE, .MissionMate),
+]
+priv const STARTS: [str; 4] = [YOU_CAPTAIN, YOU_MATE, YOU_MINION, YOU_MISSION_MATE]
+priv const HINTS: [str; 4] = [HINT_FROM_MINION, HINT_REPORT, HINT_INBOX, HINT_TO_MATE]
+
+/// Who `text` is from, and it without its opening and the hint. The opening of an agent that no board knows stays. What didn't come
+/// through Clawban or an agent is the user's, however it begins, and so is what the user typed in Clawban.
+pub fn spoken(text: str, by_agent: bool) -> (Speaker, str) {
+    if !by_agent { return (.User, text.clone()) }
+    let body = text.trim()
+    for (opening, by) in OPENINGS {
+        if body.starts_with(opening) {
+            let said = body[opening.len()..].trim().clone()
+            for hint in HINTS { if said.ends_with(hint) { said = said[..said.len() - hint.len()].clone() } }
+            if by == .Inbox { said = said[..said.find(INBOX_BROUGHT) ?? said.len()].clone() }
+            return (by, said)
+        }
+    }
+    if body.starts_with(FROM_OTHER_AGENT) || body.starts_with(FROM_AGENT) { return (.Clawban, body.clone()) }
+    for start in STARTS { if body.starts_with(start) { return (.Instructions, body.clone()) } }
+    (.User, text.clone())
+}

@@ -23,7 +23,7 @@ fn item_of(mut shelf: Shelf, row: Row, mask: |str| -> str) -> Option<data.ChatIt
             let by_agent = json.text_in(payload, "createdBy") is .Some(by) && by != "user"
             let (text, pictures) = pictures_of(mut shelf, if by_agent { message_today(said) } else { said.clone() }, payload)
             // Only now: it could change a path, and a secret is whole only without what stood in it.
-            let (by, words) = spoken(mask(text), by_agent)
+            let (by, words) = data.spoken(mask(text), by_agent)
             item.by = by
             item.text = words
             item.pictures = [data.ChatPicture { name: mask(p.name), path: p.path.clone() } for p in pictures]

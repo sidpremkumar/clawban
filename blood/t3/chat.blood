@@ -59,7 +59,7 @@ pub fn Db.chat(mut db: Db, folder: str, thread: str, most: u32, before: Option<s
     for queued in db.queue(thread)?.waiting {
         // Taken back, these are the user's words again, so nothing that Clawban added is among them.
         let (words, pictures) = data.own_words(queued.text)
-        let (by, text) = spoken(mask(words), true)
+        let (by, text) = data.spoken(mask(words), true)
         page.waiting.push(data.ChatItem { by, id: queued.run.clone(), pictures: [data.ChatPicture { name: mask(p.name), path: p.path.clone() } for p in pictures], text })
     }
     page

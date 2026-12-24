@@ -1,30 +1,5 @@
-/// Who a message is from, and the pictures in it.
+/// The pictures in a message.
 namespace t3
-
-const OPENINGS: [(str, data.Speaker); 7] = [
-    (data.FROM_CAPTAIN, .Captain), (data.FROM_MATE, .MissionMate), (data.FROM_MINION, .Minion), (data.FROM_CLAWBAN, .Clawban), (data.FROM_INBOX, .Inbox),
-    (data.FROM_BOARD_CAPTAIN, .Captain), (data.FROM_MISSION_MATE, .MissionMate),
-]
-const STARTS: [str; 4] = [data.YOU_CAPTAIN, data.YOU_MATE, data.YOU_MINION, data.YOU_MISSION_MATE]
-const HINTS: [str; 4] = [data.HINT_FROM_MINION, data.HINT_REPORT, data.HINT_INBOX, data.HINT_TO_MATE]
-
-/// Who `text` is from, and it without its opening and the hint. The opening of an agent that no board knows stays. What didn't come
-/// through Clawban or an agent is the user's, however it begins, and so is what the user typed in Clawban.
-fn spoken(text: str, by_agent: bool) -> (data.Speaker, str) {
-    if !by_agent { return (.User, text.clone()) }
-    let body = text.trim()
-    for (opening, by) in OPENINGS {
-        if after(body, opening) is .Some(rest) {
-            let said = rest.trim().clone()
-            for hint in HINTS { if said.ends_with(hint) { said = said[..said.len() - hint.len()].clone() } }
-            if by == .Inbox { said = said[..said.find(data.INBOX_BROUGHT) ?? said.len()].clone() }
-            return (by, said)
-        }
-    }
-    if body.starts_with(data.FROM_OTHER_AGENT) || body.starts_with(data.FROM_AGENT) { return (.Clawban, body.clone()) }
-    for start in STARTS { if body.starts_with(start) { return (.Instructions, body.clone()) } }
-    (.User, text.clone())
-}
 
 const ATTACHMENTS: str = "userdata/attachments"
 /// T3 names an image in the text as `![name](t3-context://v1/image/<id>)`.

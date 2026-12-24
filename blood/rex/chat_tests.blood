@@ -186,3 +186,25 @@ test "the text in a pane is asked for every two seconds, and is only shown" {
         }
     }
 }
+
+test "a message in a pane says who sent it, when it wasn't the user" {
+    provide { std.sys.Host } {
+        let w = World.new([])?
+        defer World.close(move w)
+        let at = w.written()?
+        let said: Vec<(str, data.Speaker, str)> = [
+            ("Have a look", .User, "Have a look"), ("[Captain] Start it.${data.HINT_INBOX}", .Captain, "Start it."), ("[Mission mate] Ship it", .MissionMate, "Ship it")
+            ("[Clawban] PLA-1: agent finished.", .Clawban, "PLA-1: agent finished."), ("You are the **minion** for the board", .Instructions, "You are the **minion** for the board")
+            ("${LONG_PROMPT}/made-up/prompt.md", .Instructions, "${LONG_PROMPT}/made-up/prompt.md"), ("See [Captain]", .User, "See [Captain]")
+        ]
+        let text = ""
+        for i in 0..said.len() { text.push(line("u$i", "user", if i % 2 == 0 { std.json.encode(said[i].0) } else { "[{\"type\":\"text\",\"text\":${std.json.encode(said[i].0)}}]" })) }
+        // The agent's own words stay its own, however they begin.
+        text.push(line("a", "assistant", "\"[Captain] I am not\""))
+        w.keeps(at.file, text)?
+        let items = w.reads()?.items
+        assert items.len() == said.len() + 1
+        for i in 0..said.len() { assert items[i].by == said[i].1 && items[i].text == said[i].2 }
+        assert items[said.len()].by == .Agent && items[said.len()].text == "[Captain] I am not"
+    }
+}
