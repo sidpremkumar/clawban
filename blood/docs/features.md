@@ -148,7 +148,6 @@ line here is open**, that is until every line says "merged".
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
 | The search and the import window in the app's window | 8 | 6f | in PR #727 | 260 / 235 |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | merged | – |
-| A: a picture in a pull request's text that is written as `<img>`, as GitHub writes uploads, is a button to it and not its raw mark | 8 | 6d | not begun | 25 / 20 |
 | A: the line about a pull request's review threads opens its files | 8 | 6d | not begun | 5 / 5 |
 | B: a pull request's page shows a check's note in its row, and marks approved or changes in its header | 8 | 6d | not begun | 15 / 10 |
 | B: a file of a pull request has a button that mentions it in the chat, Left and Right fold a folder, and the filter can be cleared | 8 | 6d | not begun | 30 / 20 |
