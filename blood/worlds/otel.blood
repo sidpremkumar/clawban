@@ -23,8 +23,7 @@ pub fn validate_otel_request(req: FrontDoorCheck) -> Result<(), (u16, str)> {
     if req.host.trim() != want { return .Err((403, "Forbidden: invalid Host header")) }
     if !orig.is_empty() && !std.text.eq_ignore_ascii_case(orig, "http://$want") { return .Err((403, "Forbidden: cross-origin request rejected")) }
     if std.text.eq_ignore_ascii_case(req.sec_fetch_site.trim(), "cross-site") { return .Err((403, "Forbidden: cross-site request rejected")) }
-    let auth = req.auth_header.trim()
-    let bearer_ok = auth.len() > 7 && std.text.eq_ignore_ascii_case(auth[..7], "Bearer ") && constant_time_eq(auth[7..].trim(), req.expected_token)
+    let bearer_ok = bearer_token_matches(req.auth_header, req.expected_token)
     if req.expected_token.len() < 32 || (!constant_time_eq(req.token_header.trim(), req.expected_token) && !bearer_ok) { return .Err((401, "Unauthorized: missing or invalid OTLP bearer token")) }
     .Ok(())
 }
@@ -128,11 +127,18 @@ pub layer LiveOtel: OtelService needs { OtelNative, std.sys.Random } {
     }
     fn poll(handle: u64) -> OtelPollOut {
         let payloads: Vec<str> = []; let (received, rejected): (u64, u64) = (0, 0)
+        let buf: [u8; 65536] = [0u8; 65536]
         for _ in 0..16u64 {
-            let buf: [u8; 65536] = [0u8; 65536]; let len: u64 = 0
+            let len: u64 = 0
             OtelNative.poll(handle, mut buf, mut len, mut received, mut rejected)
             if len == 0 { break }
-            payloads.push(std.text.from_utf8_lossy(buf[0..len]))
+            if len <= 65536 {
+                payloads.push(std.text.from_utf8_lossy(buf[0..len]))
+            } else if len <= 4_194_304 {
+                let big = Vec.zeroed_u8(len); let got: u64 = 0
+                OtelNative.poll(handle, mut big[..], mut got, mut received, mut rejected)
+                if got > 0 && got <= big.len() { payloads.push(std.text.from_utf8_lossy(big[0..got])) } else { break }
+            } else { break }
         }
         OtelPollOut { payloads, received, rejected }
     }

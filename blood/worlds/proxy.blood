@@ -89,13 +89,26 @@ pub fn validate_front_door_request(req: FrontDoorCheck) -> Result<(), str> {
     let cookie_name = front_door_cookie_name(req.front_door_port)
     let cookie_ok = cookie_contains_token(req.cookie_header, cookie_name, req.expected_token)
     let hdr_ok = constant_time_eq(req.token_header.trim(), req.expected_token)
-    let bearer_ok = req.auth_header.trim().len() > 7
-        && std.text.eq_ignore_ascii_case(req.auth_header.trim()[..7], "Bearer ")
-        && constant_time_eq(req.auth_header.trim()[7..].trim(), req.expected_token)
+    let bearer_ok = bearer_token_matches(req.auth_header, req.expected_token)
     if !cookie_ok && !hdr_ok && !bearer_ok {
         return .Err("Forbidden: missing or invalid Clawban Workshop token")
     }
     .Ok(())
+}
+
+/// Byte-safe, UTF-8-safe case-insensitive `"Bearer <token>"` matcher (never slices `str` mid-codepoint).
+priv fn bearer_token_matches(auth_header: str, expected: str) -> bool {
+    let b = std.bytes.of_str(auth_header.trim()); let exp = std.bytes.of_str(expected)
+    if b.len() <= 7 || exp.is_empty() { return false }
+    let p: [u8; 7] = [98, 101, 97, 114, 101, 114, 32]
+    for i in 0..7u64 { if (if b[i] >= 65 && b[i] <= 90 { b[i] + 32 } else { b[i] }) != p[i] { return false } }
+    let (s, e): (u64, u64) = (7, b.len())
+    while s < e && (b[s] == 32 || b[s] == 9) { s += 1 }
+    while e > s && (b[e - 1] == 32 || b[e - 1] == 9) { e -= 1 }
+    if e - s != exp.len() { return false }
+    let diff: u8 = 0
+    for i in 0..exp.len() { diff = diff | (b[s + i] ^ exp[i]) }
+    diff == 0
 }
 
 priv fn constant_time_eq(a: str, b: str) -> bool {
