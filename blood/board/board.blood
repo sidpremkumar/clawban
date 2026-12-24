@@ -24,6 +24,8 @@ pub enum Out {
     Collapsed { column: str, is: bool }
     /// Issues from Linear are to come into this column.
     Imports { column: str }
+    /// A click beside the columns, while something is open that it closes: see `Board.closes`.
+    Beside
 }
 
 /// What only the main loop can do: open a menu at a point of the window, or have VoiceOver say something.
@@ -97,6 +99,10 @@ pub struct Board {
     /// Washes columns and cards in the column's colour.
     pub tint: bool = false
     pub bars: kit.Bars = .WhenScrolling
+    /// A click beside the columns closes something of the window's.
+    pub closes: bool = false
+    /// Where the pointer went down beside the columns.
+    beside: Option<Pt> = .None
     pub asks: Vec<Ask> = []
     pub outs: Vec<Out> = []
     /// The columns, and after the last a row of no use but to hold the gap.
@@ -732,6 +738,12 @@ pub fn Board.on(mut b: Board, move input: In, mut cmds: ui.Cmds<In>) {
         .Cards { column, what } => if column_at(b.cols, column) is .Some(col) {
             if what is .Past { dx, dy, t_ns, precise } { b.wheel(col, dx, dy, t_ns, precise, mut cmds) }
             else { b.lanes[col].list.on(what, mut cmds, { in_ => .Cards { column: column.clone(), what: in_ } }) }
+        }
+        .Across { what: .Press { x, y, up } } => {
+            if !up { b.beside = .Some(Pt { x, y }); return }
+            let .Some(from) = std.mem.replace(mut b.beside, .None) else { return }
+            // One that went elsewhere meanwhile is no click.
+            if b.is_free() && (x - from.x).abs() < SLOP && (y - from.y).abs() < SLOP { b.outs.push(.Beside) }
         }
         .Across { what } => b.across.on(what, mut cmds, { in_ => .Across { what: in_ } })
         .Landed { attempt } => if b.drag is .Landing { attempt: current, .. } && current == attempt { b.settle() }

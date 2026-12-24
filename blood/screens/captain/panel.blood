@@ -128,6 +128,8 @@ pub struct Panel {
     /// How full the chats are that the window has read, from `ChatPage.filled`.
     pub filled: Vec<(base.TextId<base.of.Thread>, data.Filled)> = []
     pub outs: Vec<Out> = []
+    /// Something else stands in its place: until that is gone the panel is as if it were closed, and `left` stays as it is.
+    pub covered: bool = false
     known: Option<Known> = .None
     /// The page `known` is from, and for which card.
     seen: Option<(u64, Option<base.Id<base.of.Card>>)> = .None
@@ -146,7 +148,10 @@ pub struct Panel {
 pub fn Panel.new(at: ui.Id, over: ui.Id) -> Panel { Panel { at, over, spots: (ui.Rect.zero(), ui.Rect.zero()) } }
 
 /// How wide it is now: as the user wants it, as far as there is room.
-pub fn Panel.wide(s: Panel) -> f32 { if s.left.open && s.known.is_some() { within(s.width, s.room) } else { 0.0 } }
+/// Whether it is on show.
+pub fn Panel.is_open(s: Panel) -> bool { s.left.open && !s.covered }
+
+pub fn Panel.wide(s: Panel) -> f32 { if s.is_open() && s.known.is_some() { within(s.width, s.room) } else { 0.0 } }
 
 fn within(width: f32, room: f32) -> f32 {
     let most = if room > 0.0 { std.num.max(std.f32.floor(room * MOST), LEAST) } else { std.f32.MAX }
@@ -228,15 +233,18 @@ pub fn Panel.inside(s: Panel) -> Inside {
 }
 
 /// The thread whose chat is on show, if one is.
-pub fn Panel.talk(s: Panel) -> Option<base.TextId<base.of.Thread>> { if s.left.open && s.inside() is .Talk(thread) { .Some(thread.clone()) } else { .None } }
+pub fn Panel.talk(s: Panel) -> Option<base.TextId<base.of.Thread>> { if s.is_open() && s.inside() is .Talk(thread) { .Some(thread.clone()) } else { .None } }
 
 /// The Captain button: shows the panel as it was left, or hides it.
 pub fn Panel.toggle(mut s: Panel) {
     let tab = s.left.tab
+    // From under what covers it, it comes out as it was.
+    if std.mem.replace(mut s.covered, false) && s.left.open { return }
     if s.left.open { s.close() } else { s.open(tab) }
 }
 
 pub fn Panel.open(mut s: Panel, tab: Tab) {
+    s.covered = false
     s.left.open = true
     s.left.tab = tab
     s.left.agent_card = .None
@@ -245,6 +253,7 @@ pub fn Panel.open(mut s: Panel, tab: Tab) {
 
 /// Shows the chat of a card's agent, once `show` was called again.
 pub fn Panel.open_agent(mut s: Panel, card: base.Id<base.of.Card>) {
+    s.covered = false
     s.left.open = true
     s.left.agent_card = .Some(card)
     s.outs.push(.Keep)
@@ -284,7 +293,7 @@ pub fn Panel.went(mut s: Panel, n: u64, how: data.How) -> bool {
         return false
     }
     let _ = s.asked.try_remove(i)
-    let on_show = s.left.open && s.known is .Some(k) && k.id == board
+    let on_show = s.is_open() && s.known is .Some(k) && k.id == board
     let app: data.Runtime = if s.known is .Some(k) && k.works is .Rex { .. } { .Rex } else { .T3 }
     let (why, quoted, unsure) = match how {
         .Done => return false

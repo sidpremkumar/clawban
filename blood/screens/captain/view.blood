@@ -9,7 +9,7 @@ priv const DOT: f32 = 6.0
 /// `Panel.inside` says: a chat with what stands above it, the inbox or a canvas. It is called only if there is any.
 pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |move In| -> Msg, room: |mut ui.View<Msg>|) {
     let .Some(k) = s.known else { return }
-    if !s.left.open { return }
+    if !s.is_open() { return }
     v.stack(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)), clip_children: true }) }) { mut v =>
         v.describe(0, "Captain panel")
         v.col("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: RULE } }) { mut v =>

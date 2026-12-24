@@ -22,7 +22,7 @@ fn Window.is_with_captain(w: Window) -> bool {
     w.panel.tab() is .Chat && page.board.captain is .Some(it) && w.panel.talk() == .Some(it.value.thread_id.clone())
 }
 
-priv fn Window.has_inbox_tab(w: Window) -> bool { w.page.is_some() && w.panel.left.open && w.panel.inside() is .Inbox }
+priv fn Window.has_inbox_tab(w: Window) -> bool { w.page.is_some() && w.panel.is_open() && w.panel.inside() is .Inbox }
 
 /// After each message. Once neither is on show, what was typed for a secret is gone.
 fn Window.show_inbox(mut w: Window) { if !w.has_inbox_tab() && !w.is_with_captain() { w.inbox.screen.show(.None) } else { w.inbox.screen.show(w.on) } }

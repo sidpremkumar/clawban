@@ -18,6 +18,8 @@ pub struct ScrollLook {
     pub takes_keys: bool = false
     /// Another list is around this one: send `Past` for it.
     pub inside: bool = false
+    /// A click beside the rows is for something: send `Press` for it.
+    pub presses: bool = false
 }
 
 /// A scrolling list. `label` is what a screen reader calls it. `row` draws one row of the list, as one node with a key of
@@ -81,7 +83,7 @@ fn around<Msg>(mut v: ui.View<Msg>, over: bool, label: str, s: Scroll, look: Scr
 /// the box begins to listen, and a field in a list that grows past its view would lose the focus.
 priv fn listens<Msg>(mut v: ui.View<Msg>, label: str, s: Scroll, look: ScrollLook, send: |ScrollIn| -> Msg) {
     // Nothing gives a list a name for a screen reader, so a box gets one as its value.
-    if !s.can_move() && !look.inside { v.describe(0, label); return }
+    if !s.can_move() && !look.inside && !look.presses { v.describe(0, label); return }
     v.spacer(LISTENS, .Fill, .Fill)
     v.describe(0, label)
     v.on_input { move e => match e.kind {
@@ -90,6 +92,8 @@ priv fn listens<Msg>(mut v: ui.View<Msg>, label: str, s: Scroll, look: ScrollLoo
             .None => if look.inside { .Send(send(.Past { dx, dy, t_ns: e.time_ns, precise })) } else { .Pass }
         }
         .Move => if s.near || !s.can_move() { .Pass } else { .Send(send(.Near)) }
+        .Down { button: .Left, .. } => if look.presses { .Send(send(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y, up: false })) } else { .Pass }
+        .Up { button: .Left } => if look.presses { .Send(send(.Press { x: e.rect.x + e.x, y: e.rect.y + e.y, up: true })) } else { .Pass }
         // Listening makes this box a stop for Tab. There the keys scroll it, whichever list has the window's.
         .Key { key, .. } => if s.key(key, e.mods) is .Some(what) { .Send(send(what)) } else { .Pass }
         _ => .Pass

@@ -104,7 +104,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     }
     let mission: Option<data.MissionRow> = .None
     if w.panel.left.filter_mission is .Some(id) && w.missions.page is .Some(them) { mission = them.missions.find({ one => one.mission.id == id }) }
-    let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.left.open, can_sync: w.side.can_sync, runtime: w.cards.runtime, themed: w.cards.themed, mission, look: w.cards.look.clone() }
+    let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.is_open(), can_sync: w.side.can_sync, runtime: w.cards.runtime, themed: w.cards.themed, mission, look: w.cards.look.clone() }
     let is_other = w.cards.given != .Some(given.clone())
     if is_other {
         w.cards.screen.site.now = screens.board.Now { at: given.at, zone: given.zone }
@@ -115,6 +115,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.can_sync = given.can_sync
         w.cards.screen.runtime = given.runtime
     }
+    w.cards.screen.board.closes = w.card.on.is_some()
     w.cards.screen.show(page, revision, mut asked)
     // What the user just did stays: the page after it brings the rest.
     if is_other && !w.cards.screen.is_ahead() {
@@ -136,6 +137,9 @@ fn Mac.heed_cards(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
 priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
     match out {
         .Do { n, command } => {
+            // The engine has what was typed on the card's page before anything that is done with the card.
+            w.card.screen.save()
+            for one in std.mem.replace(mut w.card.screen.outs, []) { let _ = w.heed_page(one) }
             w.act(command.clone())
             w.cards.asked.push((w.count, n))
         }
@@ -159,7 +163,8 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
             w.missions.screen.filter = .None
             w.keep_panel()
         }
-        .Card(_) => return "A card's page"
+        .Card(card) => w.open_card(card)
+        .NoCard => w.close_card()
         .App(_) => return "Opening the agent's app"
         .Import(_) => return "Importing a session"
         .ImportIssue(_) => return "Importing an issue"
@@ -179,7 +184,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
 
 /// When a screen has something to show by itself.
 fn Window.next_due(w: Window) -> Option<u64> {
-    sooner(w.inbox.screen.next_due(), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) { w.cards.screen.board.next_due() } else { .None }))
+    sooner(sooner(w.inbox.screen.next_due(), if w.card.on.is_some() { w.card.screen.next_due() } else { .None }), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) { w.cards.screen.board.next_due() } else { .None }))
 }
 
 /// The first to come of two times.

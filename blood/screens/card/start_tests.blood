@@ -202,6 +202,31 @@ test "a card goes to Rex or T3 as the user picks, and a folder becomes a reposit
     assert r.outs() == started(data.Start {})
 }
 
+test "a folder in a new repository inside a known one ends in the closer one, also when the settings learn of it last" {
+    let near = data.LocalRepo { path: "/made-up/tap/sink", title: "Sink", default_branch: "trunk" }
+    for changed in [false, true] {
+        let r = homeless(true)
+        r.a.s.knows(settings(true, both(), [tap()]))
+        r.settle()
+        r.press("Rex")
+        r.press("Choose Rex repository")
+        r.press("Choose folder")
+        r.a.s.picked(id(2), "/made-up/tap/sink/src")
+        let _ = r.outs()
+        assert !r.went(.Done) && r.outs().contains("\"/made-up/tap\"")
+        // The user picks another place meanwhile, or doesn't.
+        let at = data.RexWorkspace { repo_path: if changed { "/made-up/other" } else { "/made-up/tap" }, repo_title: "Tap", base_branch: "trunk", use_clove: false }
+        r.page.card.rex = .Some(json.keep(at.clone()))
+        r.news()
+        let _ = r.outs()
+        r.a.s.knows(settings(true, both(), [tap(), near.clone()]))
+        std.test.assert_eq("$changed", r.outs().contains("/made-up/tap/sink"), !changed)
+        // Once is enough.
+        r.a.s.knows(settings(true, both(), [tap(), near.clone()]))
+        assert r.outs() == ""
+    }
+}
+
 test "a folder that comes to nothing says so only on the card that asked" {
     let r = homeless(true)
     r.press("Rex")
@@ -260,7 +285,12 @@ test "words for an agent are a draft until it starts" {
     // Another card has none of them.
     r = ticketed()
     r.instructs("For this one")
+    let was = r.page.clone()
     r.page = data.CardPage { card: data.Card { id: id(4), title: "Weather", notes: "", ..r.page.card.clone() }, row: r.board.cards[2].clone() }
     r.news()
-    assert !r.a.s.has_draft()
+    assert r.a.s.extra.text == "" && !r.says().contains("For this one")
+    // They wait for theirs.
+    r.page = was
+    r.news()
+    assert r.a.s.extra.text == "For this one" && r.a.s.has_draft()
 }
