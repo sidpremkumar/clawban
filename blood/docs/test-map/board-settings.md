@@ -14,7 +14,7 @@ The sheet is `screens.board_settings`; what it asks for is done by `rules` and `
 | `mac/src/screens/board_settings/tests.rs` `every_control_has_a_name_and_is_reached_with_tab` | `screens/board_settings/sheet_tests.blood` "every control has a name and is reached with Tab" |
 | `mac/src/screens/board_settings/tests.rs` `a_picked_picture_becomes_the_icon_and_other_files_are_refused` | `screens/board_settings/sheet_tests.blood` "the icon is a symbol, the emoji typed last, or a picture that is read when it is saved". The engine reads the file and refuses others |
 | `mac/src/screens/board_settings/tests.rs` `an_answer_for_an_earlier_opening_is_dropped` | not covered: the sheet asks for nothing in the background; a new one is a new `Screen` |
-| `mac/src/screens/board_settings/tests.rs` `a_dialog_that_fails_says_so_only_in_the_sheet_that_asked` | later: step 8: `mac`: choosing a picture for the sheet |
+| `mac/src/screens/board_settings/tests.rs` `a_dialog_that_fails_says_so_only_in_the_sheet_that_asked` | `mac/icons_tests.blood` "a picture is chosen for the sheet that asked, shows in it, and is read when it is saved", `mac/board_settings_tests.blood` "a folder that is picked goes to the sheet that asked, once" |
 | `mac/src/screens/board_settings/tests.rs` `how_each_state_looks` | not covered: the scene `board-settings` shows it, and another toolkit draws it |
 | `mac/src/screens/board_settings/tests.rs` `the_sheet_opens_within_its_budget` | later: step 11: the measuring at the end |
 | `mac/src/screens/board_settings/tests.rs` `a_picture_is_downloaded_only_by_a_live_app` | `engine/first_tests.blood` "an icon from the web goes into a board's settings before any of them is saved, or none is" |

@@ -1,0 +1,100 @@
+/// Where a link may open: the addresses in the apps that Clawban knows, and the user's own one for pull requests. The engine makes
+/// them by the settings, and the window looks at each once more before macOS gets it.
+namespace data
+
+/// What the settings say about one link.
+@derive(std.Json, Eq) pub struct Opening {
+    /// Addresses in apps, the first that an app takes is the one. With none of them the link opens in the browser.
+    pub apps: Vec<str> = []
+    /// The user's own address for a pull request, which may be of any app. It counts only when `by` is "Custom".
+    @std.Json(omit_empty: true) pub own: Option<str> = .None
+    @std.Json(omit_empty: true) pub by: Option<PrTarget> = .None
+}
+
+/// The addresses of these that may go to macOS for the link that the user pressed. Whatever else is among them is left out.
+pub fn Opening.checked(o: Opening, url: str) -> Vec<str> {
+    if !base.is_web(url) { return [] }
+    if o.own is .Some(own) { return if o.by == .Some(.Custom) && pull_parts(url).is_some() && may_be_own(own) { [own.clone()] } else { [] } }
+    o.apps.filter({ app => is_known(app, url) })
+}
+
+/// Whether `app` is what one of the known apps gets for this very link.
+priv fn is_known(app: str, url: str) -> bool {
+    if linear_app(url) == .Some(app.clone()) { return true }
+    if pull_parts(url) is .Some((repo, number)) { return app == donzo_code(repo, number) || linear_app(in_linear(repo, number)) == .Some(app.clone()) }
+    // Which task it is only Donzo knows, but it is nothing more than a task.
+    if issue_named(url).is_none() || !app.starts_with(TASK) || app.len() == TASK.len() { return false }
+    std.bytes.of_str(app[TASK.len()..]).all({ b => std.text.is_ascii_alnum(b) || std.bytes.of_str("-_.~:%").contains(b) })
+}
+
+const TASK: str = "donzo://task/"
+/// Donzo leaves the colon in its tasks' names bare.
+pub fn donzo_task(task: str) -> str { "$TASK${escaped(task, "-_.~:")}" }
+pub fn donzo_code(repo: str, number: u64) -> str { "donzo-code://pr/$repo/$number" }
+/// Linear's page for a pull request.
+pub fn in_linear(repo: str, number: u64) -> str { "https://linear.review/$repo/pull/$number" }
+
+/// The address that opens the same page in Linear's app. `.None` for one it can't show, such as the page of a sign-in, which Linear
+/// itself sends to the browser.
+pub fn linear_app(url: str) -> Option<str> {
+    if !base.is_web(url) { return .None }
+    let at: std.url.Url = std.url.parse(url) ?? return .None
+    // From the path on, as it was written.
+    let start: u64 = (url.find("://") ?? 0) + 3
+    let from: u64 = authority_end(url, start)
+    if url[start..from].contains("@") { return .None }
+    let rest: str = if from == url.len() || url.byte(from) != '/' { "/${url[from..]}" } else { url[from..].clone() }
+    let parts: Vec<str> = address_parts(at.path)
+    match at.host {
+        "linear.app" | "www.linear.app" => if parts == ["oauth", "authorize"] { .None } else { .Some("linear://linear.app$rest") }
+        "linear.review" | "www.linear.review" => if parts.len() >= 4 && parts[2] == "pull" && !parts[3].is_empty() && std.bytes.of_str(parts[3]).all({ b => std.text.is_ascii_digit(b) }) { .Some("linear://linear.app/review$rest") } else { .None }
+        _ => .None
+    }
+}
+
+/// The user's own address for a pull request, by the text in their settings. `{owner}`, `{repo}`, `{number}` and `{url}` are filled in
+/// from the checked parts of the link and never as the link has them, with all escaped that could begin a new part. The scheme and the
+/// host stand in the text as the user typed them. `.None` for a text that makes no address, and for one that `may_be_own` refuses.
+pub fn own_address(template: str, url: str) -> Option<str> {
+    let (repo, number): (str, u64) = pull_parts(url)?
+    let text: str = template.trim().clone()
+    let colon: u64 = text.find(":") ?? return .None
+    let start: u64 = if text[colon..].starts_with("://") { colon + 3 } else { colon + 1 }
+    let fixed: str = text[..(if start == colon + 3 { authority_end(text, start) } else { colon })].clone()
+    if ["{", "}", "%"].any({ mark => fixed.contains(mark) }) { return .None }
+    let parts: Vec<str> = repo.split("/")
+    let at: str = text.replace("{owner}", escaped(parts[0], "-_.~")).replace("{repo}", escaped(parts[1], "-_.~")).replace("{number}", "$number")
+        .replace("{url}", escaped("https://github.com/$repo/pull/$number", ""))
+    if may_be_own(at) { .Some(at) } else { .None }
+}
+
+/// Where the host of an address ends that begins at `start`.
+priv fn authority_end(url: str, start: u64) -> u64 {
+    let at: u64 = start
+    while at < url.len() && url.byte(at) != '/' && url.byte(at) != '?' && url.byte(at) != '#' { at += 1 }
+    at
+}
+
+/// Whether the user's own address may go to an app: a whole address, and of no scheme that is refused. All of Clawban's own are.
+pub fn may_be_own(address: str) -> bool {
+    for b in std.bytes.of_str(address) { if b <= ' ' || b == 127 || b == '\\' { return false } }
+    let colon: u64 = address.find(":") ?? return false
+    let start: str = address[..colon].clone()
+    let scheme: str = std.text.lower(start)
+    if start.is_empty() || !std.text.is_ascii_alpha(start.byte(0)) || !std.bytes.of_str(start).all({ b => std.text.is_ascii_alnum(b) || b == '-' || b == '.' || b == '+' }) { return false }
+    if scheme.starts_with("clawban") || scheme.starts_with("x-apple") || address.len() == colon + 1 { return false }
+    // They lead to a file, a program, a script, another computer or macOS's own settings.
+    if scheme is "file" | "javascript" | "data" | "about" | "blob" | "vbscript" | "applescript" | "smb" | "afp" | "nfs" | "cifs" | "vnc" | "ftp" | "sftp" | "ssh" | "telnet" | "x-man-page" | "shortcuts" { return false }
+    if scheme is "http" | "https" { return base.is_web(address) }
+    true
+}
+
+/// With everything but letters, digits and those in `bare` escaped.
+priv fn escaped(text: str, bare: str) -> str {
+    let out: str = ""
+    for b in std.bytes.of_str(text) {
+        if std.text.is_ascii_alnum(b) || std.bytes.of_str(bare).contains(b) { out.push(std.text.from_utf8_lossy([b])) } else { out.push("%${HEX[(b / 16).to_u64()]}${HEX[(b % 16).to_u64()]}") }
+    }
+    out
+}
+const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]

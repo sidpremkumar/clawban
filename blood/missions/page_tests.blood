@@ -5,6 +5,14 @@ priv fn World.page(w: World, at: base.Moment) -> data.MissionsPage {
     let seen: data.Seen = data.Seen { at, ..w.seen() }
     provide { Folded, Rules } { if data.MissionRules.page(w.boards, w.settings, .Missions(board_id()), seen) is .Some(.Missions(page)) { page.clone() } else { data.MissionsPage {} } }
 }
+test "the engine says which board a mission is on, and nothing for one that is gone" {
+    let w: World = World.building(diamond(), .PauseEachStage, [])?
+    provide { Folded, Rules } {
+        assert data.MissionRules.page(w.boards, w.settings, .Mission(w.m().id), w.seen()) == .Some(.Own(.MissionOn(board_id())))
+        assert data.MissionRules.page(w.boards, w.settings, .Mission(base.Id<base.of.Mission> { uuid: std.Uuid { hi: 9, lo: 9 } }), w.seen()) is .None
+    }
+}
+
 /// The missions on the Bridge.
 priv fn World.bridge(w: World) -> str {
     provide { Folded, Rules } {

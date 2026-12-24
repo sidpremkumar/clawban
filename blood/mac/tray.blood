@@ -49,7 +49,10 @@ fn Mac.on_tray(mut a: Mac, what: TrayIn, mut cmds: ui.Cmds<Msg>) {
     // An agent's own app opens without the window, which comes only when that fails.
     if !(what is .Agent { card, what: .OpenApp } && a.window.app_of(card).is_some()) {
         a.come()
-        if what is .Agent { .. } { a.leave_prefs(mut cmds) }
+        if what is .Agent { .. } {
+            a.leave_prefs(mut cmds)
+            a.window.board_prefs.give_way()
+        }
     }
     match what {
         .Agent { card, what: does } => a.on_side(.Agent { card, what: does.clone() }, mut cmds)

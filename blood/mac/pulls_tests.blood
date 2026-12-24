@@ -199,7 +199,8 @@ test "a link goes to the browser, a card to its board, and Open All opens browse
     r.on_page(.Do(.Web("https://example.com/guide")))
     r.on_page(.Do(.Linear(url(7))))
     let opened = [link.clone() for one in shell.App.asks(mut r.a) if one is .OpenWeb { url: link }]
-    assert opened == ["https://example.com/guide", "https://linear.review/acme/garden/pull/7"]
+    // The page in Linear waits for what the settings say.
+    assert opened == ["https://example.com/guide"] && r.questions().any({ one => one.1 == .Sources(.Opens { url: "https://linear.review/acme/garden/pull/7" }) })
 }
 
 test "in a narrow window the page has all of it, and the list is there again once the page is closed" {

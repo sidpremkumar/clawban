@@ -41,6 +41,7 @@ fn seat_of(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> Optio
 
 /// At the start, before anything is sent. What fails is told in `Health` and tried again at the next start.
 pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
+    if o.is_quiet { return }
     let came: Result<(), data.Refused> = try {
         // First what an engine before this one didn't finish with.
         o.take(at, true)?

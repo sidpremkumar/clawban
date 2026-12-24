@@ -320,8 +320,9 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     for i in 0..outs.len() {
         match outs[i] {
             .Pull(url) => a.open_pull(url, mut cmds)
-            .Web(url) => a.window.open_web(url)
-            .Linear(url) => if data.pull_parts(url) is .Some(parts) { a.window.open_web("https://linear.review/${parts.0}/pull/${parts.1}") }
+            .Web(url) => a.window.in_browser(url)
+            .Link(url) => a.window.press_link(url)
+            .Linear(url) => a.window.in_linear(url)
             .Copy(text) => a.window.chats.asks.push(.Copy { text: text.clone() })
             .Card(id) => a.window.heads(.Some(.Card(id)))
             .Do { n, command } => {

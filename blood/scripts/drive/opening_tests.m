@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 
 void shell_open_media(const uint8_t *, size_t), shell_open_web(const uint8_t *, size_t);
+uint64_t shell_open_app(const uint8_t *, size_t);
 
 static NSString *g_did;
 static int g_failed;
@@ -42,12 +43,23 @@ int main(void) { @autoreleasepool {
         (void)space;
         return [NSURL fileURLWithPath:[type conformsToType:UTTypeMovie] ? @"/Player.app" : [type conformsToType:UTTypeImage] ? @"/Viewer.app" : @"/Wrong.app"];
     });
-    play(@selector(openURL:), ^BOOL(id space, NSURL *url) { (void)space, (void)url; g_did = @"opened as it is"; return YES; });
-    for (NSString *url in @[@"https://example.com/a", @"HTTP://example.com", @"clawban://board/x", @"file:///usr/bin/true", @"javascript:1", @"https:a", @"x-man-page://ls", @""]) {
+    __block bool fails = false;
+    play(@selector(openURL:), ^BOOL(id space, NSURL *url) { (void)space, (void)url; g_did = @"opened as it is"; return !fails; });
+    play(@selector(URLForApplicationToOpenURL:), ^NSURL *(id space, NSURL *url) { (void)space; return [@[@"linear", @"https", @"file"] containsObject:url.scheme] ? [NSURL fileURLWithPath:@"/Taker.app"] : nil; });
+    for (NSString *url in @[@"https://example.com/a", @"HTTP://example.com", @"https://app.t3.codes/pair?code=1", @"clawban://board/x", @"file:///usr/bin/true", @"javascript:1", @"https:a", @"x-man-page://ls", @""]) {
         g_did = nil, shell_open_web((const uint8_t *)url.UTF8String, strlen(url.UTF8String));
         bool ok = [g_did isEqual:[url.lowercaseString hasPrefix:@"http"] && [url containsString:@"//"] ? @"opened as it is" : @"a beep"];
         g_failed += !ok, printf("%s the address %s\n", ok ? "ok  " : "FAIL", url.UTF8String);
     }
+
+    // An address in an app: opened only if one takes it, and never a file. It makes no sound, as the next one is tried then.
+    for (int failing = 0; failing < 2; failing++) for (NSString *url in @[@"linear://linear.app/a", @"https://example.com/a", @"donzo://task/a", @"file:///usr/bin/true", @"FILE:///usr/bin/true", @"no address", @"/usr/bin/true", @""]) {
+        g_did = nil, fails = failing;
+        uint64_t came = shell_open_app((const uint8_t *)url.UTF8String, strlen(url.UTF8String));
+        bool wanted = [url hasPrefix:@"linear:"] || [url hasPrefix:@"https:"], ok = came == (wanted ? 1u + (unsigned)failing : 0u) && (wanted ? [g_did isEqual:@"opened as it is"] : !g_did);
+        g_failed += !ok, printf("%s in an app%s: %s\n", ok ? "ok  " : "FAIL", failing ? " that fails" : "", url.UTF8String);
+    }
+    fails = false;
 
     NSFileManager *files = NSFileManager.defaultManager;
     NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];

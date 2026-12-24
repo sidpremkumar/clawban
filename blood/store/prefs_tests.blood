@@ -89,6 +89,12 @@ test "what the Rust app writes is read: null is unset" {
 
 test "a value that doesn't read falls back alone, and a copy stays" {
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
+        // Where links open, when a newer Clawban knows more places.
+        let places = r#"{"schema":1,"links":{"linear":"aNewApp","pullRequests":"donzoCode","sessions":"elsewhere"}}"#
+        let links = round(.Some(places))?.0.links.value.clone()
+        assert links == data.SettingsLinks { pull_requests: .Some(.DonzoCode) }
+    }
+    provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
         let broken = r#"{"schema":1,"app":{"betaUpdates":"maybe","tourSeen":true,"later":1},"grafana":{"url":"https://example.com"},"links":7,"rex":{"enabled":true,"localRepos":[{"title":"a"}]}}"#
         let (found, copies, kept) = round(.Some(broken))?
         assert !found.app.value.beta_updates && found.app.value.tour_seen && found.grafana.value.url == "https://example.com"

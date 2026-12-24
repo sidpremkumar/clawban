@@ -64,6 +64,13 @@ test "who calls is known by its token, else by a pane or a thread that is on a b
         leaving.cards[1].value.pending_archive = true
         gone.cards.retain({ c => c.value.id != SECOND })
         for boards in [leaving, gone] { assert known(boards, .Some("h"), .None, .None) == .Nobody }
+        // A settled agent of a card or a mission's mate in Rex is nobody by its pane, unless somebody at work has the pane by now.
+        let over: data.Workspace = staffed()?
+        if over.cards[1].value.agent.clone() is .Some(agent) { agent.value.settled = .Some(true); over.cards[1].value.agent = .Some(agent) }
+        over.missions.insert(HOME.text(), [json.keep(data.Mission { goal: "Grow", id: MISSION, mate: .Some(json.keep(sits_at("rex:mate", "b-mate"))), phase: .Done, title: "Grow" })])
+        for name in ["b-2", "b-mate"] { assert known(over, .None, .Some(block(name)), .Some(thread_id("t-cap"))) == .Nobody }
+        over.boards[0].value.captain = .Some(json.keep(sits_at("rex:next", "b-2")))
+        assert seen_as(known(over, .None, .Some(block("b-2")), .None)) == "captain cb_b-2 b-2 confined"
         // Only an agent in T3 Code that Clawban started is held to its card. An older file says so by the title.
         for (launched, titled, is_held) in [(Option.Some(false), Option.Some(true), false), (.None, .Some(false), true), (.None, .None, false)] {
             let boards: data.Workspace = staffed()?

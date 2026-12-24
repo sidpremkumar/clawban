@@ -107,7 +107,7 @@ fn Rig.outs(mut r: Rig) -> str {
             .AddRepo { folder } => out.push("add $folder ")
             .Delete { .. } => out.push("delete ")
             .Settings => out.push("settings ")
-            .Worktrees { board } => out.push(if board == id(1) { "worktrees " } else { "another board's worktrees " })
+            .Worktrees { board, .. } => out.push(if board == id(1) { "worktrees " } else { "another board's worktrees " })
             .Close => out.push("close ")
             .Box { .. } => ()
         }
@@ -410,6 +410,13 @@ test "the icon is a symbol, the emoji typed last, or a picture that is read when
     other.settle()
     assert other.says().contains("ship.png")
     assert other.a.s.draft.changes("", data.Settings {}) == [.Edit { board: id(1), edits: [.IconFrom { path: "/pictures/ship.png" }] }]
+    assert other.a.s.picture() == .Some(.Chosen { path: "/pictures/ship.png" })
+    // A saved name stays one, whatever it says, in the settings and in the form.
+    for is_new in [false, true] {
+        let named = if is_new { rig_new(data.Settings {}) } else { rig(chores()) }
+        named.a.s.draft.was.icon = .Some(json.keep(data.BoardIcon { image: .Some(json.keep(data.IconImage { file_name: "/pictures/ship.png" })) }))
+        assert named.a.s.picture() == .Some(.Saved { name: "/pictures/ship.png" })
+    }
     // An address takes the file's place.
     other.types("Image address", "https://example.com/a.png")
     assert other.saves() == [.Edit { board: id(1), edits: [.IconFrom { path: "https://example.com/a.png" }] }]

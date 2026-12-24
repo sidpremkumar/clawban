@@ -26,9 +26,10 @@ line here is open**, that is until every line says "merged".
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
-| The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
-| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | not begun | – |
-| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
+| The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
+| An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
+| The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
+| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | in PR #NUM | – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
@@ -102,7 +103,7 @@ line here is open**, that is until every line says "merged".
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | merged | 45 / 20 |
-| Board settings | 8 | 6g | being built | 1,900 / 600 |
+| Board settings | 8 | 6g | in PR #NUM | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | merged | – |
 | A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | merged | 510 / 510 |
@@ -119,6 +120,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | in the PR for all pull requests |  |
 | Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | not begun | 540 / 450 |
 | Pull requests: the chat beside the page | 8 | 6d | in the PR for all pull requests | 365 / 480 |
+| The chat beside a pull request runs in T3 Code only, by design | 8 | 6a | merged | – |
 | Pull requests: the rest of the page of one | 8 | 6d | in the PR for all pull requests | 200 / – |
 | Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | in the PR for all pull requests | 40 / 30 |
 | Pull requests: pictures of the pages for the tests | 8 | 6d | in the PR for all pull requests | – / 100 |
@@ -135,8 +137,8 @@ line here is open**, that is until every line says "merged".
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | in PR #NNN | 136 / – |
 | The first board of a new user, with its two hints | 6 | 6a | in PR #NNN | – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
-| The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | in PR #719 | 75 / 30 |
-| Where a link opens, as the settings `links` say: Linear's tickets, pull requests and agents, in the browser or in an app | 8 | 6g | not begun | – |
+| The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | merged | 75 / 30 |
+| Where a link opens, as the settings `links` say: Linear's pages and pull requests, in the browser, in an app or at the user's own address | 8 | 6g | in PR #NUM | – |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Threads that no card has, found by their titles: the engine's part | 8 | 6h | merged | – |
@@ -156,12 +158,15 @@ line here is open**, that is until every line says "merged".
 | An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | in PR #NNN | – |
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun | – |
 | New Session: files and pictures that go with the prompt | 8 | 6a | in PR #NNN | – |
-| New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
+| A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | in PR #NUM | – |
+| A board's icon that is an animated GIF moves | 8 | 6g | in PR #NUM | – |
+| New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
+| A `clawban://` link to a mission opens it on its board | 8 | 6g | in PR #NUM | – |
 | The length and the still picture of a video in a chat | 8 | 3b | being built | 80 / 25 |
 | A: Files dropped anywhere on a chat go with the message, not only on its box, and the whole chat says so while they are over it | 8 | 3b | being built | 60 / 40 |
 | A: The mouse's own back and forward buttons do what Back and Forward do | 8 | 3b | being built | 25 / 15 |

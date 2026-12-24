@@ -111,9 +111,14 @@ pub fn Screen.labelling(mut s: Screen, why: str) {
     }
 }
 
-/// `Event.PullsLabelled` of this board: how it went. One that wasn't asked for here says nothing.
-pub fn Screen.labelled(mut s: Screen, went: data.LabelsWent) {
+/// `Event.PullsLabelled` of this board: how it went, or `.None` when nobody will hear that any more. One that wasn't asked for here says nothing.
+pub fn Screen.labelled(mut s: Screen, went: Option<data.LabelsWent>) {
     if s.tags.does != .Asked { return }
     s.tags.does = .No
-    s.tags.report = went.why.clone() ?? (if went.labelled == 0 && went.failed == 0 { "No open PRs." } else { "Labelled ${kit.counted(went.labelled.to_u64(), "PR")}${if went.failed > 0 { ", ${went.failed} failed" } else { "" }}." })
+    if went is .Some(_) { s.tags.report = labels_words(went) } else { s.tags.refused = labels_words(went) }
+}
+
+pub fn labels_words(went: Option<data.LabelsWent>) -> str {
+    let .Some(went) = went else { return "Clawban's engine stopped meanwhile, so nobody knows whether they were labelled. Look at them on GitHub." }
+    went.why.clone() ?? (if went.labelled == 0 && went.failed == 0 { "No open PRs." } else { "Labelled ${kit.counted(went.labelled.to_u64(), "PR")}${if went.failed > 0 { ", ${went.failed} failed" } else { "" }}." })
 }

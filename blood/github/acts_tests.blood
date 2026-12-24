@@ -41,7 +41,7 @@ test "each act is sent once with its words as input, and in a dry run not at all
         let d = Desk.new(if looks { [ok("$HEAD\n"), ok("$HEAD\n"), ok("{}")] } else { [ok(r#"{"data":{}}"#)] })
         defer Desk.close(move d)
         provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
-            provide { outside.DryRun } { provide { Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, act)).fault is .DryRun && d.runs().len() == (if looks { 1 } else { 0 }) } }
+            provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, act)).fault is .DryRun && d.runs().len() == (if looks { 1 } else { 0 }) } }
             provide { Gh(d.held) } { outside.GitHub.act(PULL, act)? }
         } }
         let runs = d.runs()
@@ -189,7 +189,7 @@ test "a command of the user's gets the values as variables, and says how it went
         }
         d.says([facts.clone()])
         let before = d.runs().len()
-        provide { outside.DryRun } { provide { Gh(d.held) } { assert failure(try outside.GitHub.run(PULL, "x")).fault is .DryRun && d.runs().len() == before + 1 } }
+        provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } { assert failure(try outside.GitHub.run(PULL, "x")).fault is .DryRun && d.runs().len() == before + 1 } }
     } }
 }
 
@@ -262,7 +262,7 @@ test "a picture that isn't stored is linked to nowhere, and each failure says at
             d.says([ok("")])
             let _ = outside.GitHub.picture(PULL, a_picture(MOST_PNG), false)?
         }
-        provide { outside.DryRun } { provide { Gh(d.held) } {
+        provide { outside.DryRun(.Dry) } { provide { Gh(d.held) } {
             for says in [[bad(NO_BRANCH)], [ok("")]] {
                 let before = d.runs().len()
                 d.says(says.to_vec())

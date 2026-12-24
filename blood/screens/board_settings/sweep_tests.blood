@@ -229,3 +229,18 @@ test "every worktree of a long list is reached with Tab, and Space ticks it" {
 test "sizes read as the Finder says them" {
     for (bytes, words) in [(12u64, "12 bytes"), (4_200, "4 KB"), (999_499, "999 KB"), (999_500, "1 MB"), (1_249_999, "1.2 MB"), (88_000_000, "88 MB"), (999_950_000, "1 GB"), (1_250_000_000, "1.25 GB"), (1_050_000_000, "1.05 GB"), (2_500_000_000, "2.5 GB")] { std.test.assert_eq(words, size(bytes), words) }
 }
+
+test "a long path of a file that goes stands on as many lines as it needs, and no line is wider than the sheet" {
+    let row = tree("hedge")
+    let long = "tools/${std.text.join(["folder-$n" for n in 0..30], "/")}/notes.txt"
+    row.ignored = ["notes.txt", long.clone()]
+    let r = sweep_rig([row.clone()])
+    let boxes: Vec<ui.Rect> = []
+    for name in row.ignored {
+        for n in r.w.a11y.curr.nodes { if r.w.a11y.speak(n.id).starts_with(name) && r.w.rect_of(n.id) is .Some(at) { boxes.push(at) } }
+    }
+    assert boxes.len() == 2
+    // The words are cut nowhere: the box is as high as all of its lines.
+    assert boxes[1].h >= boxes[0].h * 3.0 && boxes[1].w <= boxes[0].w + 1.0 && boxes[1].x == boxes[0].x
+    assert boxes[1].x + boxes[1].w <= 760.0 && boxes[1].y >= boxes[0].y + boxes[0].h
+}

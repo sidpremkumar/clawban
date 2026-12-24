@@ -101,10 +101,10 @@ test "an agent opens in its own app from wherever it is named, without the windo
     }
 }
 
-priv const T3_PAGES: str = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555"
+const T3_PAGES: str = "https://app.t3.codes/threads/11111111-2222-4333-8444-555555555555"
 
 /// What the shell was asked to open, and how the wishes were answered.
-priv fn Rig.opening(mut r: Rig) -> (Vec<(shell.AgentApp, str)>, Vec<str>, Vec<(u64, bool)>) {
+fn Rig.opening(mut r: Rig) -> (Vec<(shell.AgentApp, str)>, Vec<str>, Vec<(u64, bool)>) {
     let (apps, pages): (Vec<(shell.AgentApp, str)>, Vec<str>) = ([], [])
     for ask in shell.App.asks(mut r.a) {
         if ask is .OpenIn { app, page, .. } { apps.push((app, page.clone())) }
@@ -113,7 +113,7 @@ priv fn Rig.opening(mut r: Rig) -> (Vec<(shell.AgentApp, str)>, Vec<str>, Vec<(u
     let told = [(number, granted) for one in std.mem.replace(mut r.a.window.orders, []) if one is .Answer { number, granted, .. }]
     (apps, pages, told)
 }
-priv fn thread(text: str) -> base.TextId<base.of.Thread> { base.TextId { text: text.clone() } }
+fn thread(text: str) -> base.TextId<base.of.Thread> { base.TextId { text: text.clone() } }
 
 test "the window opens only what the user pressed, in T3 Code, the browser or Rex, whatever the engine wishes" {
     let page = "$T3_PAGES/mcp%3At-1"
@@ -146,8 +146,8 @@ test "the window opens only what the user pressed, in T3 Code, the browser or Re
     // T3 Code isn't there, so the engine wishes for the browser.
     r.hear(.Opened { number: 3, is: false })
     r.came(.Wished { number: 4, wish: web.clone() })
-    let (_, pages, answers) = r.opening()
-    assert pages == [page.clone()] && answers == [(3, false), (4, true)]
+    let (again, pages, answers) = r.opening()
+    assert again.is_empty() && pages == [page.clone()] && answers == [(3, false), (4, true)]
     // Once it is over, the same wish is refused again.
     r.came(.Ended { n: sent[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
     r.came(.Wished { number: 5, wish: t3.clone() })

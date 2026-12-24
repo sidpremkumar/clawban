@@ -17,7 +17,7 @@ priv fn let_it_go(other: Shared<std.sync.Mutex<Option<store.Held>>>) needs { std
 }
 
 test "a folder that another engine is leaving is waited for five seconds, and then refused without its path" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         for (at, gets_it) in [(3_000 * MS, true), (0, false)] {
             let dir = std.r#test.TempDir.with_prefix("order")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -134,7 +134,7 @@ test "the first board is made once, only in a folder that was read to its end an
             Left { name: "workspace.json", text: "{ not json", refusal: half.clone() }, Left { name: "workspace.json", refusal: half.clone() }
             Left { name: "workspace.json", text: none.clone(), is_shut: true, refusal: half.clone() }
             Left { name: "workspace.json", text: "{\"schema\":999,\"boards\":[],\"cards\":[]}", refusal: half.clone() }
-            Left { name: ".workspace.json.icloud", text: "x", refusal: half.clone() }
+            Left { name: ".workspace.json.icloud", text: "x", refusal: "iCloud hasn't brought all of Clawban's files" }
             // Only a copy, or what else says that there were boards.
             Left { name: "workspace.backup.json", text: none.clone(), refusal: gone.clone() }, Left { name: "workspace.unreadable-1.json", text: "{", refusal: gone.clone() }
             Left { name: "settings.json", text: "{}", refusal: gone.clone() }, Left { name: "canvases/plan.html", text: "x", refusal: gone.clone() }
@@ -189,7 +189,7 @@ test "Grafana's address is noted before anybody is served, and without room for 
         let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
         defer Shared.release_mutex<outside.System>(move system)
         // Without what this gives, `run` serves nobody.
-        let first: Opened = provide { outside.FakeSystem(system) } { if is_dry_run { provide { outside.DryRun } { open_up("https://grafana.example") } } else { open_up("https://grafana.example") } }
+        let first: Opened = provide { outside.FakeSystem(system) } { if is_dry_run { provide { outside.DryRun(.Dry) } { open_up("https://grafana.example") } } else { open_up("https://grafana.example") } }
         assert first.is_done && outside.asked(system) == (if is_dry_run { [] } else { ["keep ${data.GRAFANA_ADDRESS}"] })
     }
 }
