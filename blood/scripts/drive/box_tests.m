@@ -5,13 +5,13 @@
 #import "../../shell/native/shell.h"
 #import <objc/runtime.h>
 
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT, FILES, PROMISED, OVER, AWAY };
 void shell_start(void), shell_watch(uint64_t), shell_lights(uint64_t, float, float), shell_listen(void);
 void shell_composer_open(uint64_t, uint32_t), shell_composer_close(uint64_t, uint32_t), shell_composer_focus(uint64_t, uint32_t), shell_composer_list(uint64_t, uint32_t, uint64_t);
 void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, uint64_t, uint64_t);
 void shell_composer_look(uint64_t, uint32_t, float, const float *, size_t), shell_composer_looks(uint64_t, uint32_t, const uint32_t *, size_t);
 uint64_t shell_composer_heard(uint64_t, uint32_t), shell_composer_selected(uint64_t, uint32_t);
-uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_pasted(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_picture(uint64_t, uint32_t, uint8_t *, size_t);
+uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_pasted(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_picture(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_files(uint64_t, uint32_t, uint8_t *, size_t);
 float shell_composer_height(uint64_t, uint32_t);
 
 static NSWindow *g_win;
@@ -41,6 +41,27 @@ static void check(const char *name, NSString *have, NSString *want) {
     bool ok = [have isEqual:want];
     g_failed += !ok;
     printf("%s %s%s\n", ok ? "ok  " : "FAIL", name, ok ? "" : [NSString stringWithFormat:@": %@, wanted %@", have.debugDescription, want.debugDescription].UTF8String);
+}
+
+// What AppKit says of something that is dragged over the box, from the private pasteboard. The box asks for nothing else.
+@interface Dragged : NSObject
+@property id draggingSource; // where it began, if that is in this program
+@end
+@implementation Dragged
+- (NSPasteboard *)draggingPasteboard { return g_board; }
+// And what macOS wants of an app that only promises a file.
+- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)one fileNameForType:(NSString *)type { (void)one, (void)type; return @"pier.jpg"; }
+- (void)filePromiseProvider:(NSFilePromiseProvider *)one writePromiseToURL:(NSURL *)to completionHandler:(void (^)(NSError *))done { (void)one, (void)to, done(nil); }
+@end
+
+// All that the box in slot 1 heard, by its numbers, and the paths of files with a "|" behind each.
+static NSString *heard_all(void) {
+    NSMutableString *all = [NSMutableString new];
+    for (uint64_t what; (what = shell_composer_heard(1, 1));) {
+        if (what != TEXT) [all appendFormat:@"%llu ", what];
+        if (what == FILES) [all appendString:[told(shell_composer_files) stringByReplacingOccurrencesOfString:@"\0" withString:@"|"]];
+    }
+    return all;
 }
 
 // MARK: Keys
@@ -223,6 +244,40 @@ int main(void) {
             shell_composer_close(1, 2);
             check(closes ? "a box that takes the slot of a closed one doesn't get its picture" : "a picture comes to the box it was pasted into", [NSString stringWithFormat:@"%d %d", own, other], closes ? @"0 0" : @"1 0");
         }
+
+        // Files as the Finder has them on a pasteboard: with their names as text. None of it may get into the message as text.
+        NSArray<NSURL *> *files = @[[NSURL fileURLWithPath:@"/tmp/The plan.pdf" isDirectory:NO], [NSURL fileURLWithPath:@"/tmp/pier\n2.txt" isDirectory:NO]];
+        id<NSDraggingInfo> drag = (id)[Dragged new];
+        NSMenuItem *paste = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+        g_box.string = @"", heard_all();
+        [g_board clearContents], [g_board writeObjects:files], [g_board addTypes:@[NSPasteboardTypeString] owner:nil], [g_board setString:@"The plan.pdf" forType:NSPasteboardTypeString];
+        bool may = [g_box validateUserInterfaceItem:paste];
+        [g_box paste:nil];
+        NSString *want = [NSString stringWithFormat:@"%d /tmp/The plan.pdf|/tmp/pier\n2.txt|", FILES];
+        check("files that are pasted come as paths, and not as text", [NSString stringWithFormat:@"%d %@%@", may, heard_all(), g_box.string], [@"1 " stringByAppendingString:want]);
+        NSDragOperation over = [g_box draggingEntered:drag];
+        [g_box draggingUpdated:drag], [g_box draggingExited:drag];
+        check("files over the box are told once, and that they left", [NSString stringWithFormat:@"%lu %@", over, heard_all()], [NSString stringWithFormat:@"%lu %d %d ", NSDragOperationCopy, OVER, AWAY]);
+        bool took = [g_box draggingEntered:drag] && [g_box prepareForDragOperation:drag] && [g_box performDragOperation:drag];
+        [g_box concludeDragOperation:drag];
+        check("files that are dropped come as paths, and not as text", [NSString stringWithFormat:@"%d %@%@", took, heard_all(), g_box.string], [NSString stringWithFormat:@"1 %d %d %@", OVER, AWAY, want]);
+        check("the box lists files among what can be dropped on it", [g_box.acceptableDragTypes containsObject:NSPasteboardTypeFileURL] ? @"yes" : @"no", @"yes");
+        // The same files from a page inside the app, which an agent may have written, and one that such a page only promises.
+        ((Dragged *)drag).draggingSource = g_win;
+        for (int promised = 0; promised < 2; promised++) {
+            if (promised) [g_board clearContents], [g_board writeObjects:@[[[NSFilePromiseProvider alloc] initWithFileType:@"public.jpeg" delegate:(id)drag]]];
+            over = [g_box draggingEntered:drag] | [g_box draggingUpdated:drag];
+            took = [g_box prepareForDragOperation:drag] || [g_box performDragOperation:drag];
+            check("a file that is dragged from inside the app isn't taken, nor told", [NSString stringWithFormat:@"%lu %d %@%@", over, took, heard_all(), g_box.string], @"0 0 ");
+        }
+        ((Dragged *)drag).draggingSource = nil;
+        // A mail or a photo, which its app writes once it is told where.
+        [g_board clearContents], [g_board writeObjects:@[[[NSFilePromiseProvider alloc] initWithFileType:@"public.jpeg" delegate:(id)drag]]];
+        took = [g_box draggingEntered:drag] && [g_box performDragOperation:drag];
+        check("a file that is only promised isn't taken, and is told", [NSString stringWithFormat:@"%d %@%@", took, heard_all(), g_box.string], [NSString stringWithFormat:@"0 %d %d %d ", OVER, AWAY, PROMISED]);
+        // A link to a page is text, as before.
+        [g_board clearContents], [g_board writeObjects:@[[NSURL URLWithString:@"https://example.com/a"]]];
+        check("a web address isn't a file", [NSString stringWithFormat:@"%d", [g_box validateUserInterfaceItem:paste]], @"0");
 
         [g_board clearContents], [g_board setString:@"one\x1etwo\x1fthree\ufffc" forType:NSPasteboardTypeString];
         g_box.string = @"";

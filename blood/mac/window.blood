@@ -19,6 +19,7 @@ enum ToLink {
     /// The board's page once more, for its screen's own question `n`.
     Fresh { n: u64, read: data.Read }
     Again
+    File(FileNeed)
 }
 
 pub struct Window {
@@ -141,6 +142,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         }
     }
     match what {
+        .Copied { id, how } => w.copied(id, how)
         .Wished { .. } | .Fresh { .. } => ()
         .Joined => {
             w.stand = .There
@@ -343,6 +345,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
             .Act { n, command, hides } => link.act(n, command, hides)
             .Fresh { n, read } => link.fresh(n, read)
             .Again => link.again()
+            .File(need) => link.file(need.clone())
         }
     }
 }

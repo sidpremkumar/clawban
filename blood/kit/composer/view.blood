@@ -47,12 +47,13 @@ pub fn Draft.draw<Msg>(d: Draft, key: str, dress: Dress, t: kit.Theme, mut v: ui
         v.decorative()
         v.row("tools", ui.Box { gap: 4.0, align: .Center, pad: ui.Insets.xy(BLOCK_ROOM, 0.0) }) { mut v =>
             v.row("left", ui.Box { gap: 4.0, align: .Center }) { mut v => tools(mut v) }
-            if d.coming > 0 {
-                let says = if d.waiting.is_some() { "Sends once the picture is ready…" } else { "Adding the picture…" }
+            if !d.is_ready() {
+                let what = if d.copying.is_empty() { "picture" } else if d.copying.len() == 1 { "file" } else { "files" }
+                let says = if d.waiting.is_some() { "Sends once the $what ${if what == "files" { "are" } else { "is" }} ready…" } else { "Adding the $what…" }
                 v.text("coming", says, v.style(ui.Style { font: t.font(.Meta), color: .Some(t.color(.TextDim)) }))
             }
-            // Return waits for the pictures by itself.
-            draw_send(dress, d.coming == 0, t, mut v, on)
+            // Return waits for them by itself.
+            draw_send(dress, d.is_ready(), t, mut v, on)
         }
     }
 }
