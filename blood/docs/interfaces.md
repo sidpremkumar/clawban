@@ -115,9 +115,10 @@ where its packages' rows add up to more.
 | `screens.inbox` | The inbox and its tray | the same | 8 | 700 | 202 |
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
+| `screens.talk` | A thread's page as the chat's entries, for the Mac and the phone | `chat`, `data` | 8 | in `screens.captain` | |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
-| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit`, `screens.bridge`, `screens.missions` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `chat`, `data`, `kit`, `screens.bridge`, `screens.missions`, `screens.talk` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -696,7 +697,10 @@ leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since t
 package, so that the Mac app never has it. Only `ios/host.blood` and the tests name it, which `scripts/facts.py deps`
 checks, so the real connection takes its place there. Until then no build of the phone app goes to users.
 
-Its Inbox is the Bridge and its Captain the Missions screen, each drawn by its own package; `ios` carries out what they ask for. What
+Its Inbox is the Bridge and its Captain the Missions screen over the chat, each drawn by its own package; `ios` carries out what they
+ask for. `screens.talk` turns a `ChatPage` into the chat's entries, for the Mac and for the phone. The phone draws the chat without its
+box, whose place UIKit's text view has, and with `draw_foot` what the agent asks. A picture in it has only its name there: its file is on
+the Mac. What
 they show in a web page of the Mac's window (`Bridge.pages`) isn't shown on the phone yet.
 
 A field of Blood's has no UIKit field behind it, so `ios/app` keeps one that nobody sees and passes on what is typed there: marked

@@ -9,16 +9,16 @@ right after the app comes back, that a card is dragged and columns scroll, that 
 | --- | --- |
 | `ios/src/tests.rs` `the_app_opens_at_the_captain` | `ios/phone_tests.blood` "it opens at the captain, and the places are a tap away" |
 | `ios/src/tests.rs` `a_wide_window_has_the_canvas_beside_the_captain` | later: step 9: the canvas |
-| `ios/src/tests.rs` `a_mission_chip_opens_its_chat_and_the_plan_unfolds` | later: step 9: Captain's screen with the missions |
-| `ios/src/tests.rs` `a_message_is_headed_by_who_it_is_from` | later: step 9: Captain's screen, whose chat it is in |
+| `ios/src/tests.rs` `a_mission_chip_opens_its_chat_and_the_plan_unfolds` | `ios/phone_tests.blood` "Captain shows the chat of who it says, and what is written there is in it", `screens/missions/missions_tests.blood` "on a phone nothing of a mission sticks out at the side, at the usual size and the largest" |
+| `ios/src/tests.rs` `a_message_is_headed_by_who_it_is_from` | `ios/phone_tests.blood` "Captain shows the chat of who it says, and what is written there is in it" |
 | `ios/src/tests.rs` `text_follows_dynamic_type` | `ios/phone_tests.blood` "all that can be pressed is wide enough for a finger, says what it is, and stays on the screen at every text size" |
 | `ios/src/tests.rs` `nothing_is_cut_off_at_the_largest_text` | later: step 9: the sheet with the boards; the card's part is in the test of all that can be pressed |
 | `ios/src/tests.rs` `two_buttons_go_one_under_the_other_where_they_dont_fit` | later: step 9: Captain's screen, what waits in the chat |
 | `ios/src/tests.rs` `an_unfolded_plan_stays_inside_its_pane_at_every_text_size` | `screens/missions/missions_tests.blood` "on a phone nothing of a mission sticks out at the side, at the usual size and the largest", `ios/phone_tests.blood` "all that can be pressed is wide enough for a finger, says what it is, and stays on the screen at every text size" |
-| `ios/src/tests.rs` `an_unfolded_plan_in_landscape_leaves_the_chat_and_the_message_box` | later: step 9: Captain's screen with the missions |
-| `ios/src/tests.rs` `a_message_is_typed_over_the_keyboard_and_sent` | later: step 9: Captain's screen |
-| `ios/src/tests.rs` `in_landscape_the_keyboard_covers_nothing_of_what_you_type` | later: step 9: Captain's screen |
-| `ios/src/tests.rs` `a_board_nobody_has_written_on_says_so_until_you_write` | later: step 9: Captain's screen |
+| `ios/src/tests.rs` `an_unfolded_plan_in_landscape_leaves_the_chat_and_the_message_box` | `ios/phone_tests.blood` "the missions leave room for the chat and the box, in landscape and over the keyboard too" |
+| `ios/src/tests.rs` `a_message_is_typed_over_the_keyboard_and_sent` | `ios/phone_tests.blood` "Captain shows the chat of who it says, and what is written there is in it", `ios/phone_tests.blood` "the missions leave room for the chat and the box, in landscape and over the keyboard too" |
+| `ios/src/tests.rs` `in_landscape_the_keyboard_covers_nothing_of_what_you_type` | `ios/phone_tests.blood` "the missions leave room for the chat and the box, in landscape and over the keyboard too" |
+| `ios/src/tests.rs` `a_board_nobody_has_written_on_says_so_until_you_write` | `ios/phone_tests.blood` "Captain shows the chat of who it says, and what is written there is in it" |
 | `ios/src/tests.rs` `a_question_is_answered_from_the_inbox` | `ios/phone_tests.blood` "an answer typed in the Inbox goes out once, also words that an input method finishes later" |
 | `ios/src/tests.rs` `a_card_opens_over_the_board_and_back_closes_it` | `ios/phone_tests.blood` "only a card in review can be approved, and Back leads to where it was opened" |
 | `ios/src/tests.rs` `a_tap_opens_a_card_of_the_board_and_a_swipe_does_not` | `ios/phone_tests.blood` "fingers scroll the column they are on, or the columns, and open nothing", `ios/phone_tests.blood` "only a card in review can be approved, and Back leads to where it was opened" |

@@ -24,6 +24,9 @@ pub fn Screen.draw_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) { v.col("ch
 /// Whether the box is there, and not a question in its place.
 pub fn Screen.has_box(s: Screen) -> bool { s.talks[s.now].has_box() }
 
+/// Whether a question waits and the box is there all the same, as the user wanted. `In.Aside` leads back to it.
+pub fn Screen.is_aside(s: Screen) -> bool { s.talks[s.now].aside && s.talks[s.now].waiting().is_some() }
+
 priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.View<In>, str|) {
     let c = s.talks[s.now]
     if s.has_bar { s.draw_header(t, mut v) }

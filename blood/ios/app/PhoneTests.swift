@@ -116,6 +116,27 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(box.value as? String, "")
     }
 
+    /// The chat is a list under the finger, also where the finger comes down on its text, and what is written gets to it.
+    func testTheCaptainsChatScrollsAndHearsWhatIsWritten() {
+        open()
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Where are we?'")).firstMatch
+        let last = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Two PRs are ready for you.'")).firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        keep("captain")
+        let at = last.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+        for _ in 0..<5 where !first.exists { at.press(forDuration: 0.05, thenDragTo: at.withOffset(CGVector(dx: 0, dy: 160))) }
+        XCTAssertTrue(first.waitForExistence(timeout: 5), "the list goes with the finger")
+        keep("scrolled")
+        let box = app.textViews["Message the captain"]
+        box.tap()
+        box.typeText("Approve both")
+        keep("written")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Approve both'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(box.value as? String, "")
+        keep("sent")
+    }
+
     /// The keyboard comes with the focus of a field that Blood draws, each key counts once, and Return sends the answer and puts it away.
     func testAnAnswerIsTypedInTheInbox() { answers("-plain") }
     /// UIKit's field for a secret keeps nothing either, which the app itself checks after each key.

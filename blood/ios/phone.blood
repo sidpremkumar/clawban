@@ -18,6 +18,8 @@ pub enum In {
     Send
     /// The Inbox is the Mac's Bridge, and over the captain's chat stand the board's missions.
     Bridge { what: screens.bridge.In }, Missions { what: screens.missions.In }
+    /// The chat under them, and a question of its agent that is higher than its room.
+    Talk { it: chat.In }, Asks { what: kit.ScrollIn }
     Across { what: kit.ScrollIn }, Lane { col: u64, what: kit.ScrollIn }, Body { what: kit.ScrollIn }
     /// Time for replies to come in. The host asks the engine for news at every event.
     Look
@@ -30,7 +32,7 @@ pub enum In {
 pub struct Draft { pub of: base.TextId<base.of.Thread>, pub text: str }
 
 /// Who hears how a command ended.
-pub enum Asker { Phone, Message { it: Draft }, Bridge { n: u64, secret: bool }, Mission { of: Option<base.Id<base.of.Mission>> } }
+pub enum Asker { Phone, Message { it: Draft }, Bridge { n: u64, secret: bool }, Mission { of: Option<base.Id<base.of.Mission>> }, Talk { key: str, item: str, secret: bool } }
 
 pub struct Phone {
     pub at: ui.Id
@@ -44,6 +46,13 @@ pub struct Phone {
     pub bridge: screens.bridge.Bridge
     /// Those of the board on screen. The one that is open says whose chat Captain shows: its mate's, or without one the captain's.
     pub crew: screens.missions.Screen
+    /// The chats that Captain showed. The page that the one on screen has, and the entry above which older ones are read.
+    pub talk: chat.Screen
+    page: Option<data.ChatPage> = .None
+    before: Option<str> = .None
+    asks: kit.Scroll
+    /// How high the screen is without the keyboard.
+    high: f32 = 0.0
     /// The mission to open once its board is there.
     priv goal: Option<base.Id<base.of.Mission>> = .None
     /// Goes up with each new page of the board or its missions.
@@ -56,6 +65,8 @@ pub struct Phone {
     pub todo: Vec<(data.Command, Asker)> = []
     /// For the phone to do: web pages to open, and sentences for VoiceOver.
     pub links: Vec<str> = [], pub says: Vec<str> = []
+    /// For the clipboard.
+    pub copies: Vec<str> = []
     /// Why the engine did something not, in its words.
     pub trouble: str = ""
     /// The wall clock at the last turn: whether a coordinator still has a card goes by it.
@@ -67,7 +78,7 @@ pub struct Phone {
     pub draft_h: f32 = 0.0
     pub held: Option<Held> = .None
     /// The field of Blood's that had the focus at the last `types`.
-    priv field: ui.Id = ui.Id.none()
+    field: ui.Id = ui.Id.none()
 
     pub pages: data.Pages
     priv heard: u64 = 0
@@ -89,9 +100,9 @@ pub struct Phone {
 
 /// `at` is where it is drawn: the id of the root.
 pub fn Phone.new(at: ui.Id) -> Phone {
-    let main = at.child("page").child("main")
+    let main = main_id(at)
     let (bridge, crew) = (screens.bridge.Bridge.new(main.child("inbox").child("all"), PAGE_SLOT), screens.missions.Screen.new(main.child("missions").child("all"), at.child("asks").child("over")))
-    Phone { at, t: theme(1.0), bridge, crew, pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
+    Phone { at, t: theme(1.0), bridge, crew, talk: talk_of(at), asks: kit.Scroll.new([GUESS]), pages: data.Pages.new(), across: kit.Scroll.new([], .Across), body: kit.Scroll.new([]) }
 }
 
 /// The app's own dark, a little lighter than on the Mac, and red and faint text that reads on it.
@@ -119,7 +130,10 @@ pub fn Phone.shown(p: Phone) -> Vec<data.Read> {
     let all: Vec<data.Read> = [.Boards, .Bridge]
     if p.on is .Some(board) { all.push(.Board(board)); all.push(.Missions(board)) }
     if p.card is .Some(card) { all.push(.Card(card)) }
-    if p.thread() is .Some(thread) { all.push(.Chat { thread, most: 200, before: .None }) }
+    if p.thread() is .Some(thread) {
+        all.push(.Chat { thread: thread.clone(), most: MOST, before: .None })
+        if p.card.is_none() && p.before is .Some(id) { all.push(.Chat { thread, most: MOST, before: .Some(id.clone()) }) }
+    }
     if p.card.is_none() && p.place is .Inbox { for one in p.bridge.reads() { if !all.contains(one) { all.push(one.clone()) } } }
     all
 }
@@ -158,6 +172,7 @@ priv fn Phone.went(mut p: Phone, by: Asker, how: data.How) {
         .Phone => p.trouble = why
         .Message { it } => if why == "" { p.arrived(it) } else { p.trouble = why }
         .Bridge { n, .. } => if !p.bridge.went(n, how) { p.trouble = why }
+        .Talk { key, item, .. } => { p.talk.answer_went(key, item, why == ""); p.trouble = why }
         .Mission { of } => if of is .Some(mission) { p.crew.answered(mission, why) } else { p.trouble = why }
     }
 }
@@ -176,7 +191,7 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
             .Done
         } catch {
             // What is quoted of a secret may be the secret.
-            data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if one.1 is .Bridge { secret: true, .. } { "" } else { quoted }, may_have_happened })
+            data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if one.1 is .Bridge { secret: true, .. } | .Talk { secret: true, .. } { "" } else { quoted }, may_have_happened })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
         }
         p.went(one.1, how)
@@ -230,13 +245,22 @@ priv fn Phone.take(mut p: Phone) -> bool {
             .Board(page) => board = .Some(page.clone())
             .Missions(page) => missions = page.missions.clone()
             .Card(page) => open = .Some(page.clone())
-            .Chat(page) => chat = page.items.clone()
+            .Chat(page) => if held.read is .Chat { before: .None, .. } { chat = page.items.clone() }
             _ => {}
         }
     }
     if first != p.on { p.on = first; return true }
+    if p.card is .Some(card) {
+        // A link knows the card and not its board, and may be to one that is gone.
+        if open is .Some(page) && p.on != .Some(page.row.board) { p.on = .Some(page.row.board); p.filter = .None; return true }
+        if p.pages.unread.find({ u => u.read == .Card(card) }) is .Some(gone) { p.card = .None; p.moved(); p.trouble = gone.why.why.clone(); return true }
+    }
+    let talked = p.show_talk()
+    if p.card.is_none() && p.thread() is .Some(of) {
+        for held in p.pages.held.clone() { if held.page is .Chat(page) && held.read is .Chat { thread, before, .. } && thread == of && p.take_talk(page, before) { talked = true } }
+    }
     let same_board = board == p.board
-    if same_board && missions == p.missions && open == p.open && chat == p.chat { return false }
+    if same_board && missions == p.missions && open == p.open && chat == p.chat { return talked }
     let more = chat.len() > p.chat.len() && p.chat.len() > 0 && chat[0] == p.chat[0]
     p.board = move board
     p.missions = move missions
@@ -308,7 +332,7 @@ priv fn Phone.moved(mut p: Phone) {
 }
 
 /// To a card, a board or a mission, also of another board.
-priv fn Phone.go(mut p: Phone, place: Place, board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>> = .None) {
+fn Phone.go(mut p: Phone, place: Place, board: Option<base.Id<base.of.Board>>, card: Option<base.Id<base.of.Card>>, mission: Option<base.Id<base.of.Mission>> = .None) {
     p.place = place
     p.card = card
     // A mission that never came isn't opened once the user has gone somewhere else.
@@ -362,7 +386,7 @@ priv fn Phone.heed(mut p: Phone) {
 }
 
 /// An agent may have written it, so nothing but a web address counts.
-priv fn Phone.link(mut p: Phone, url: str) { if base.is_web(url) { p.links.push(url.clone()) } }
+fn Phone.link(mut p: Phone, url: str) { if base.is_web(url) { p.links.push(url.clone()) } }
 
 pub fn Phone.wants(mut p: Phone, command: data.Command) { p.todo.push((command.clone(), .Phone)) }
 
@@ -387,6 +411,14 @@ priv fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             asked.drain({ move effect => cmds.push((move effect).map({ move what => In.Bridge { what: move what } })) })
         }
         .Missions { what } => p.in_missions(move what, mut cmds)
+        .Talk { it } => {
+            let asked = ui.Cmds.new<chat.In>()
+            p.talk.update(move it, mut asked)
+            asked.drain({ move effect => cmds.push((move effect).map({ move it => In.Talk { it: move it } })) })
+            p.heed_talk()
+            if p.todo.any({ one => one.1 is .Talk { .. } }) { p.wait(mut cmds) }
+        }
+        .Asks { what } => p.asks.on(what, mut cmds, { w => In.Asks { what: w } })
         .Go { place } => p.go(place, .None, .None)
         .Open { card } => {
             let place = p.place
@@ -464,16 +496,21 @@ pub fn Phone.types(mut p: Phone, w: ui.Scene<In>) -> Typing {
 
 /// Takes the sizes the layout found. The host calls it after each, and for true lays out again.
 pub fn Phone.measured(mut p: Phone, w: ui.Scene<In>) -> bool {
-    let main = w.rect_of(p.at.child("page").child("main")) ?? ui.Rect.zero()
+    let main = w.rect_of(main_id(p.at)) ?? ui.Rect.zero()
     let other = p.card.is_none() && p.place is .Inbox && p.bridge.width != main.w
     if other { p.bridge.width = main.w }
     // Also when it isn't on screen: it then forgets a secret that was half typed there.
     let listed = p.bridge.measured(w) || other
+    let talked = p.talk.laid_out(w)
+    p.heed_talk()
+    // Older entries are to be read.
+    if p.before.is_some() { talked = true }
     if p.card.is_some() { return p.body.measured(w, body_id(p.at)) }
     match p.place {
         .Captain => {
             p.crew.room = main.h
-            return p.crew.measured(w, w.now_ns)
+            let placed = p.measured_talk(w, main)
+            return p.crew.measured(w, w.now_ns) || placed || talked
         }
         .Inbox => return listed
         .Board => {}

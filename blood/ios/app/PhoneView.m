@@ -84,6 +84,18 @@ uint64_t blood_ui_font_metrics(uint64_t host, float size, uint64_t face, float *
     return view && out && room >= 4 && face <= UINT32_MAX && ui_metal_font_metrics(view.metal, size, (uint32_t)face, out) ? 4 : 0;
 }
 
+/// Where in a text each of `bytes` stands, so that a finger finds the link under it.
+uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t length, float size, uint64_t face, const uint64_t *bytes, uint64_t count, float *out, uint64_t room) {
+    PhoneView *view = viewOf(host);
+    return view ? ui_metal_field_offsets(view.metal, text, length, size, face, bytes, count, out, room) : 0;
+}
+
+uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t length) {
+    NSString *copied = viewOf(host) ? words(text, length, 0, length) : nil;
+    if (copied) UIPasteboard.generalPasteboard.string = copied;
+    return copied != nil;
+}
+
 uint64_t blood_ui_toggle_fullscreen(uint64_t host) { (void)host; return 0; }
 
 uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t quadCount, const TriInst *tris, uint64_t triCount,

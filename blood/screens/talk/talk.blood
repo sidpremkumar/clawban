@@ -1,0 +1,59 @@
+/// A thread's page as the entries of a `chat.Screen`, for every app that shows chats.
+namespace screens.talk
+
+/// Shows that page, which has the newest entries.
+pub fn show(mut c: chat.Talk, page: data.ChatPage) {
+    let items = items_of(page)
+    for r in page.requests { if !page.items.any({ i => i.id == r.id }) { items.push(asking(r)) } }
+    for i in page.waiting { items.push(chat.Item { waits: true, ..item_of(i) }) }
+    c.show(items, page.more)
+    c.running = page.thread.status.is_active()
+    c.note = match page.thread.status { .Interrupted => "Interrupted", .Failed => "Failed", .Missing => "This chat is gone.", _ => "" }
+}
+
+/// How a question that waits may be answered is with the request.
+pub fn items_of(page: data.ChatPage) -> Vec<chat.Item> { [if asked_in(page, i.id) is .Some(r) { asking(r) } else { item_of(i) } for i in page.items] }
+
+priv fn name_of(by: data.Speaker) -> str {
+    match by { .User => "You", .Agent => "Agent", .Captain => "Captain", .MissionMate => "Mission mate", .Minion => "Minion", .Clawban => "Clawban", .Inbox => "Inbox", .Instructions => "Instructions" }
+}
+
+/// One entry as the screen shows it. What Clawban or another agent wrote stands where the user's messages do, under its own name.
+priv fn item_of(i: data.ChatItem) -> chat.Item {
+    let state: chat.State = match i.state { .Done => .Done, .Running => .Running, .Waiting => .Waiting, .Failed => .Failed, .Stopped => .Stopped }
+    let body: chat.Body = match i.body {
+        .Words => .Words { who: if i.by == .Agent { .Agent } else { .You }, text: i.text.clone(), pictures: [p.path.clone() for p in i.pictures] }
+        .Call { tool, input, output, .. } => .Call { tool: tool_of(tool), summary: i.text.clone(), input: input.clone(), output: output.clone() }
+        .Thought => .Thought { text: i.text.clone() }
+        .Question { kind, choices, answer } => return question(i.id, kind, i.text, choices, answer, state)
+        .Notice { error } => .Notice { text: i.text.clone(), error }
+    }
+    chat.Item { id: i.id.clone(), body, state, by: if i.by is .User | .Agent { "" } else { name_of(i.by) } }
+}
+
+priv fn asked_in(page: data.ChatPage, id: str) -> Option<data.Request> {
+    for r in page.requests { if r.id == id { return .Some(r.clone()) } }
+    .None
+}
+
+/// A page to sign in on is only named, with its link: what is done there answers it.
+priv fn asking(r: data.Request) -> chat.Item {
+    // An agent named it, so nothing but a web address gets a button.
+    let page = r.url.clone().filter({ url => base.is_web(url) }) ?? ""
+    if r.kind == .Link && r.choices.is_empty() { return question(r.id, r.kind, if page.is_empty() { r.text.clone() } else { "${r.text}\n$page" }, [], "", .Waiting) }
+    let item = question(r.id, r.kind, r.text, r.choices, "", .Waiting)
+    if move std.mem.replace(mut item.body, .Thought { text: "" }) is .Question { text, choices, answer, secret, .. } { item.body = .Question { text, choices, many: r.many, url: page, answer, secret } }
+    item
+}
+
+priv fn question(id: str, kind: data.RequestKind, text: str, choices: [data.InboxOption], answer: str, state: chat.State) -> chat.Item {
+    if kind == .Link && choices.is_empty() { return chat.Item { id: id.clone(), body: .Notice { text: text.clone(), error: false }, state: .Done } }
+    let picks = [chat.Choice { label: c.label.clone(), says: if c.detail is .Some(says) { says.clone() } else { "" } } for c in choices]
+    // No engine gives the answer to a secret. If one did, it would stop here.
+    let said = if kind == .Secret && !answer.is_empty() { "Not shown" } else { answer.clone() }
+    chat.Item { id: id.clone(), state, body: .Question { text: text.clone(), choices: picks, answer: move said, secret: kind == .Secret } }
+}
+
+priv fn tool_of(tool: data.ChatTool) -> chat.Tool {
+    match tool { .Edit => .Edit, .Command => .Command, .Search => .Search, .Web => .Web, .Subagent => .Subagent, .Mcp => .Mcp, .Other => .Other }
+}

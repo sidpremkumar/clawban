@@ -18,7 +18,11 @@ pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made:
 priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     h.last_ns = t_ns
     h.made.pass(base.Moment.at(std.sys.Clock.wall()))
+    // A finger may have pressed a link in a text, which only shows once that is laid out.
+    h.lay_text(handle)
     if h.made.turn(mut h.phone) { h.surface.window.invalidate() }
+    h.lay_text(handle)
+    for text in std.mem.take(mut h.phone.copies) { let _ = ui.engine.host_clipboard_write(handle, text) }
     h.surface.frame_with(h.phone, handle, ios.draw)
     // The next frame has the sizes this one found.
     if h.phone.measured(h.surface.window) { h.surface.window.invalidate() }
@@ -26,6 +30,15 @@ priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowH
     let types = h.phone.types(h.surface.window)
     h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() { HOLDS } else { 0 }) | (if h.phone.links.len() > 0 { LINK } else { 0 })
         | (if types.on { TYPES } else { 0 }) | (if types.secret { SECRET } else { 0 }) | (if types.other { OTHER } else { 0 })
+}
+
+priv fn Host.lay_text(mut h: Host, handle: u64) needs { ui.WindowHost } {
+    let wide = h.surface.window.vp().w
+    h.phone.prepare(wide, { text, f => ui.WindowHost.measure_text(handle, std.bytes.of_str(text), f.effective_pt(), f.face.to_u64(), []) }, { text, f, at =>
+        let out: Vec<f32> = []
+        let _ = ui.host_field_offsets(handle, std.bytes.of_str(text), f.effective_pt(), f.face.to_u64(), at, mut out)
+        out
+    })
 }
 
 /// What the phone's keyboard does to the field that has the focus: 0 `text` isn't finished and stands there marked, 1 it is, 2 it was
