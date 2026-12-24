@@ -23,12 +23,14 @@ priv fn draw_both(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
     }
     v.rect("between", ui.Box { w: if s.is_stacked() { .Fill } else { kit.pt(1.0) }, h: if s.is_stacked() { kit.pt(1.0) } else { .Fill }, style: v.style(ui.Style { bg: .Some(t.color(.Hairline)) }) })
     v.col("diffs", ui.Box.fill()) { mut v =>
-        kit.scroll(mut v, "list", "Changes", s.files.list, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => PageIn.Diffs { what } }) { mut v, i =>
+        kit.scroll(mut v, "list", "Changes", s.files.list, kit.ScrollLook { bars: s.bars, takes_keys: true, presses_rows: true }, t, { what => PageIn.Diffs { what } }) { mut v, i =>
             match s.files.spots[i] {
                 .Head { file } => draw_file(mut v, s, file, page, t)
                 .Nothing { file } => draw_nothing(mut v, s, file, page.files[file], t)
-                .Line { file, line } => draw_diff_line(mut v, "line-$file-$line", s.files.lines[file][line], t)
+                .Line { file, line } => kit.held(mut v, s.line_key(file, line), s.files.list, i, ui.Insets.zero()) { mut v => draw_diff_line(mut v, s, file, line, t) }
                 .Talk { talk } => draw_talk(mut v, s, talk, page, t)
+                .Pending { at } => draw_pending(mut v, s, at, false, t)
+                .Write => draw_write(mut v, s, .Line, t)
             }
         }
     }
@@ -60,6 +62,7 @@ priv fn draw_file(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
     v.stack("head-$i", ui.Box { h: kit.pt(t.scaled(20.0) + 14.0), style: v.style(ui.Style { bg: .Some(t.color(.Column)) }) }) { mut v =>
         kit.pressable(mut v, "Diff of ${file.path}, ${change_of(file.change).2}$old, ${file.added} added, ${file.removed} removed", kit.RowLook { help: file.path.clone() }, t, .File { file: i })
         v.describe(if is_open { ui.EXPANDED } else { 0u8 }, "")
+        v.on_key(.Down, ui.Mods {}, .Enter { file: i })
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
             kit.row_face(mut v, 10.0, 7.0) { mut v =>
                 kit.symbol(mut v, "fold", if is_open { "chevron.down" } else { "chevron.right" }, t.icon(.Micro), t.color(.TextFaint))
@@ -72,10 +75,10 @@ priv fn draw_file(mut v: ui.View<PageIn>, s: PullScreen, i: u64, page: data.Pull
     }
 }
 
-/// GitHub gives no lines for some files, and for a picture it counts none either. Only of a file that was just renamed is it sure that nothing changed.
+/// GitHub gives no lines for some files, and for a picture it counts none either, changed or not.
 priv fn draw_nothing(mut v: ui.View<PageIn>, s: PullScreen, i: u64, file: data.PullFile, t: kit.Theme) {
     v.row("nothing-$i", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
-        v.text_box("words", if file.change is .Renamed && file.added + file.removed == 0 { "Renamed, without changes to its content." } else { "GitHub shows no lines for this file (binary, too large, empty, or only its mode changed)." }, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+        v.text_box("words", if file.change is .Renamed && file.added + file.removed == 0 { "Renamed. GitHub shows no changed lines." } else { "GitHub shows no lines for this file (binary, too large, empty, or only its mode changed)." }, .Fill, .Hug, t.words(mut v, .Body, .TextDim))
         // Made from the repository and the number, as the button in the header.
         if data.pull_parts(s.url) is .Some(parts) { kit.button(mut v, "github", "Open its files on GitHub", kit.ButtonLook { icon: "arrow.up.right.square" }, t, .Do(.Web("https://github.com/${parts.0}/pull/${parts.1}/files"))) }
     }
@@ -86,20 +89,29 @@ fn spoken_line(line: DiffLine) -> str {
     match line.kind { .Added { new } => "added line $new: ${line.text}", .Removed { old } => "removed line $old: ${line.text}", .Same { new, .. } => "line $new: ${line.text}", .Part | .Note => line.text.clone() }
 }
 
-priv fn draw_diff_line(mut v: ui.View<PageIn>, key: str, line: DiffLine, t: kit.Theme) {
+/// The one that the keyboard is on is pressed for a comment. The others are only words: whatever takes a press is a stop for Tab.
+priv fn draw_diff_line(mut v: ui.View<PageIn>, s: PullScreen, file: u64, at: u64, t: kit.Theme) {
+    let line: view DiffLine = s.files.lines[file][at]
+    let (is_on, is_lit) = if s.files.cursor is .Some(c) && c.file == file { (c.at == at, at >= std.num.min(c.from, c.at) && at <= std.num.max(c.from, c.at)) } else { (false, false) }
     let (sign, tone, fill): (str, kit.Tone, Option<ui.Color>) = match line.kind {
         .Added { .. } => ("+", .Green, .Some(t.laid(t.shade(.Green), 0.14))), .Removed { .. } => ("−", .Red, .Some(t.laid(t.shade(.Red), 0.14)))
         .Part => ("", .Blue, .Some(t.laid(t.shade(.Blue), 0.1))), .Same { .. } | .Note => ("", .TextFaint, .None)
     }
     let (old, new): (Option<u32>, Option<u32>) = match line.kind { .Same { old, new } => (.Some(old), .Some(new)), .Added { new } => (.None, .Some(new)), .Removed { old } => (.Some(old), .None), .Part | .Note => (.None, .None) }
-    v.row(key, ui.Box { pad: ui.Insets { right: 12.0, top: 1.0, bottom: 1.0 }, style: v.style(ui.Style { bg: fill }) }) { mut v =>
-        v.describe(ui.READ_ONLY, spoken_line(line))
-        v.row("over", ui.Box {}) { mut v =>
+    if is_lit { fill = .Some(t.laid(t.shade(.Accent), 0.2)) }
+    v.stack("line", ui.Box { style: v.style(ui.Style { bg: fill }) }) { mut v =>
+        if is_on {
+            kit.pressable(mut v, spoken_line(line), kit.RowLook {}, t, .OnLines)
+            v.describe(0, "Return comments on it")
+            for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { for more in [false, true] { v.on_key(key, ui.Mods { shift: more }, .Step { by, more }) } }
+            v.on_key(.Escape, ui.Mods {}, .LetGo)
+        } else { v.describe(ui.READ_ONLY, spoken_line(line)) }
+        v.row("over", ui.Box { pad: ui.Insets { right: 12.0, top: 1.0, bottom: 1.0 } }) { mut v =>
             v.decorative()
             for (name, number) in [("old", old), ("new", new)] {
                 v.row(name, ui.Box { w: kit.pt(t.scaled(NUMBER)), justify: .End }) { mut v => v.text("n", if number is .Some(n) { "$n" } else { "" }, t.words(mut v, .Mono, .TextFaint)) }
             }
-            v.row("sign", ui.Box { w: kit.pt(t.scaled(20.0)), justify: .Center }) { mut v => v.text("s", sign, t.words(mut v, .Mono, tone)) }
+            v.row("sign", ui.Box { w: kit.pt(t.scaled(20.0)), justify: .Center }) { mut v => if is_on { kit.symbol(mut v, "write", "plus.bubble", t.icon(.Micro), t.color(.Accent)) } else { v.text("s", sign, t.words(mut v, .Mono, tone)) } }
             v.text_box("text", line.text.replace("\t", "    "), .Fill, .Hug, t.words(mut v, .Mono, match line.kind { .Part => .Blue, .Note => .TextFaint, _ => .Text }))
         }
     }

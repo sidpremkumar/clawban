@@ -102,6 +102,8 @@ priv fn take(all: files.Folder, name: str, path: str, at: base.Moment) needs { s
     // It may have had the mark before this, and then the file goes, or is gone.
     let is_cleared: bool = std.sys.Fs.exists(std.path.join(all.path_of(name)?, CLEARING)) ?? true
     if is_cleared || !(std.sys.Fs.exists(path) ?? false) { fail files.Failed { doing: .Remove, name: UNSENT, why: .Gone } }
+    // Or it had it and gave it back in between, because it was young.
+    own.remove(UNSENT)?
     // After a power cut the mark could be back though the message went out, and the picture would go a week later. So the drive has to have
     // it first, also when the mark was gone already: then an earlier try may have failed right here.
     try {

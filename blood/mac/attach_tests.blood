@@ -21,9 +21,9 @@ priv fn tries(dir: str, path: str, free: u64 = ROOMY, wanted: bool = true) -> Re
     let all = copies_at(dir)?
     let asks = std.sync.Channel.unbounded<FileNeed>()
     defer asks.release()
-    if !wanted { let _ = asks.send(.Stop { id: 1 }) }
-    let waits: Vec<(u64, str)> = []
-    try { .Ok(copy_file(.Some(all), 1, path, { _ => free }, asks, mut waits)?) } catch { data.Refused { why, quoted, .. } => .Err("$why$quoted") }
+    let going = Shared.new_mutex<UnderWay>(UnderWay { stopped: if wanted { [] } else { [1] } })
+    defer Shared.release_mutex<UnderWay>(move going)
+    try { .Ok(copy_file(.Some(all), 1, path, { _ => free }, asks, going)?) } catch { data.Refused { why, quoted, .. } => .Err("$why$quoted") }
 }
 priv fn refusal_of(came: Result<Copied, str>) -> str { match came { .Ok(_) => "", .Err(why) => why.clone() } }
 

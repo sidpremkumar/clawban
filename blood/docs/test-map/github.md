@@ -2,8 +2,8 @@
 
 The 107 tests of `rust/crates/clawban-integrations/src/github`, the 12 of `grafana`, and the 13 that say which part of a description is its proof.
 
-A merge names the commit the user saw, and GitHub refuses it when there are newer ones. An approval, and a review with comments on
-lines, is refused without the whole name of the commit that was read. A check is only run again when its address names the pull
+A merge names the commit the user saw, and GitHub refuses it when there are newer ones. Every review names the commit that was read,
+and is refused here without its whole name, as GitHub would take the newest one. A check is only run again when its address names the pull
 request's own repository, since whatever service is behind a check wrote that address.
 
 | Rust test | Blood |

@@ -216,6 +216,11 @@ test "of hundreds only those near the view are drawn, and what is read again kee
     r.a.s.list.to(0.0)
     r.settle()
     assert r.says("Pull request #399, Another name")
+    // From out of sight the keyboard brings it back.
+    r.a.s.list.to(4000.0)
+    r.settle()
+    r.key(.Home)
+    assert r.a.s.list.first() < place && r.w.focused() == r.a.s.row_id(address(399)) && r.says("Pull request #399, Another name")
 }
 
 test "it says that it reads, why it can't, and that there are none, and keeps what it knew" {

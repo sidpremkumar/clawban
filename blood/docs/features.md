@@ -37,6 +37,7 @@ line here is open**, that is until every line says "merged".
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | not begun | – |
 | Each pane in Rex has a token of its own for the MCP server | 7 | 6h | being built | – |
+| A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | Open | not begun | – |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
@@ -44,10 +45,11 @@ line here is open**, that is until every line says "merged".
 | The captain's chat: its model | 8 | 3c | merged | – |
 | Skills after a slash in a chat | 8 | 6e | merged | – |
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | merged | – |
-| Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | in PR #712 | 300 / 150 |
+| Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | merged | 300 / 150 |
 | Files that another app only promises when they are dropped, such as a mail or a photo. Now the chat says to save them first | 8 | 6e | not begun | – |
 | Notes for a coordinator that go with a message | 8 | 6e | not begun | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
+| The look of T3 Code's theme, in the window and to pick under Appearance | 8 | 6e | not begun | the reader is there: `themes` |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
@@ -96,12 +98,18 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
 | Pull requests: text of a diff can be selected and copied | 8 | 6d | not begun | 40 / 15 |
-| Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | being built | 200 / 140 |
-| Pull requests: the rest of what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,600 / 1,730 |
-| Pull requests: once the page is in the window, unsent words are asked about before the page or the app goes, and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | not begun | 30 / 30 |
+| Pull requests: the user comments, replies to a thread, and resolves or reopens it | 8 | 6d | merged | 200 / 140 |
+| Pull requests: the user comments on lines, and sends a review of the commit that was on show | 8 | 6d | being built | 280 / 240 |
+| Pull requests: the user merges, also as an admin with a press of its own, asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | not begun | 830 / 380 |
+| Pull requests: a review board's queue with its settings, and what was viewed | 8 | 6d | not begun | 540 / 450 |
+| Pull requests: the chat beside the page | 8 | 6d | not begun | 365 / 480 |
+| Pull requests: the rest of the page of one | 8 | 6d | not begun | 200 / – |
+| Pull requests: Try Again where a page or a list couldn't be read | 8 | 6d | not begun | 40 / 30 |
+| Pull requests: pictures of the pages for the tests | 8 | 6d | not begun | – / 100 |
+| Pull requests: once the page is in the window, unsent words (`PullScreen.has_draft`) are asked about before the page closes, before the app quits and before another pull request takes its place, with a test for each; and they are in the unsent work that is kept after a fault, as the inbox's are | 8 | 6d, with the page in the window | not begun | 30 / 30 |
 | In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | merged | – |
 | The same in the sheet for a captain's thread and in the board's lists of cards and pull requests; and the Bridge's picked row keeps the keyboard when the window gets narrow or wide | 8 | 6f | merged | – |
-| The same in the pull requests, which 6d puts on the shared `Rows` | 8 | 6d | not begun | – |
+| The same in the lists of pull requests, and on a line of a diff, where the keyboard also stays while the page is read again | 8 | 6d | being built | 25 / 45 |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #723 | 85 / 170 |
@@ -125,7 +133,8 @@ line here is open**, that is until every line says "merged".
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
 | Quick add and the missions: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
-| New Session: skills after a slash, files, similar sessions and a pasted pull request | 8 | 6a, with 6e's lists | not begun | 350 / 150 for this and the line above |
+| New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
+| New Session: files and pictures that go with the prompt | 8 | 6a | not begun | – |
 | New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
