@@ -737,3 +737,16 @@ test "the wheel over a board's name that is being changed moves the boards" {
     r.input(.Wheel { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0, dy: 30.0 })
     assert r.a.s.upper.offset() == 30.0 && r.a.s.renaming is .Some(_)
 }
+
+test "the wheel over a completed board moves the list it is in, and leaves the one above" {
+    let p = page()
+    for n in 0..60 { p.boards.push(data.BoardRow { completed: n >= 30, ..board(100 + n, "Extra $n") }) }
+    let r = rig(move p)
+    r.click(r.a.s.press_id("fold-completed"))
+    let at = r.middle(r.board(5))
+    r.input(.Wheel { x: at.x, y: at.y, dy: 30.0 })
+    assert r.a.s.lower.offset() == 30.0 && r.a.s.upper.offset() == 0.0
+    let over = r.middle(r.board(1))
+    r.input(.Wheel { x: over.x, y: over.y, dy: 20.0 })
+    assert r.a.s.lower.offset() == 30.0 && r.a.s.upper.offset() == 20.0
+}

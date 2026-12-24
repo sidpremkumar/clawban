@@ -507,11 +507,11 @@ test "code is copied, and says so for a moment" {
     let seq = a.s.talks[0].first
     heard(mut a, mut w, .Did { seq, part: 0, bit: 0, act: .CopyCode { pane: 1 } })
     same(a.copied(), "harbour check")
-    assert a.s.copied.pane == 1
+    assert a.s.copied.now() is .Some(_)
     wait(mut a, mut w, 1000)
-    assert a.s.copied.pane == 1
+    assert a.s.copied.now() is .Some(_)
     wait(mut a, mut w, 700)
-    assert a.s.copied.pane == 0
+    assert a.s.copied.now().is_none()
 }
 
 test "a question is answered with a choice, with words of one's own, or set aside" {

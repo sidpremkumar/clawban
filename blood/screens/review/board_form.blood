@@ -43,7 +43,7 @@ fn is_linear_review(text: str) -> bool {
 fn Adding.can_go(add: Adding) -> bool { add.looks == "" && (pr_of(add.link.value).is_some() || is_linear_review(add.link.value)) }
 
 /// Those of the board's cards that nobody added yet.
-fn Queue.from_cards(s: Queue) -> Vec<data.ReviewPr> { [pr.clone() for pr in s.cards if !s.config.pinned.any({ one => one.value == pr })] }
+fn Queue.from_cards(s: Queue) -> Vec<data.ReviewPr> { [pr.clone() for pr in s.cards if !s.config.pinned.any({ one => is_one(one.value, pr) })] }
 
 fn Queue.form_now(s: Queue) -> Form {
     let queries: Vec<ui.TextField> = [ui.TextField { value: query.clone() } for query in s.config.queries]
