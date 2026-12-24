@@ -1,88 +1,68 @@
-# The checks every PR has to pass: rust/scripts/check.sh (formatting, lints, tests, layout, the release scripts) and
-# blood/scripts/check.sh, one after the other in one job, because main requires the job by its name.
-# It publishes nothing and has a token that can only read. A push to main is rune-release.yml's: it runs one of them,
-# then publishes the Mac app. The iPhone app is ios.yml's.
-#
-# Everything runs on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
-# PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
-# The Mac needs rustup installed once (https://rustup.rs); rust/rust-toolchain.toml picks the toolchain. Blood isn't installed: each
-# run fetches its own (blood/pack/toolchain.sh) and removes it.
+# For one start by hand on this branch: removes the two folders that the branch's own check left in the runner's checkout.
+# No checkout and no checks. The commit after it brings ci.yml back.
 name: CI
 
 on:
-  pull_request:
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
-# A new push to a PR cancels the old run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-tidy
+  cancel-in-progress: false
 
 jobs:
-  build-and-test:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+  tidy:
+    if: github.ref == 'refs/heads/clawban/blood-ci-checks'
     runs-on: [self-hosted, clawban-build-mac]
-    # More than its steps may take together, so that the last one still removes Blood's folder.
-    timeout-minutes: 170
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # The PR merged into its base, and the base: blood/scripts/check.sh looks at what differs.
-          fetch-depth: 2
-          # Keep rust/target and blood/build between runs (incremental builds).
-          clean: false
-
-      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
-      - name: Find rustup
+      - name: Remove this branch's two build folders
+        shell: bash
         run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          PATH="$HOME/.cargo/bin:$PATH"
-          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
-
-      # Keep one Cargo target dir per base branch so alternating between main and integration branches doesn't bust incremental builds.
-      - name: Per-base Cargo target dir
-        env:
-          BASE_REF: ${{ github.base_ref || github.ref_name }}
-        run: |
-          slug=$(printf '%s' "$BASE_REF" | tr '/ ' '--' | tr -cd 'A-Za-z0-9._-')
-          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/rust/target/ci-${slug:-default}" >> "$GITHUB_ENV"
-
-      - name: Install the pinned toolchain
-        working-directory: rust
-        run: rustup toolchain install
-
-      - name: Check
-        timeout-minutes: 25
-        run: rust/scripts/check.sh
-
-      # From here on also when the Rust check failed: a PR hears of both at once, and the job fails all the same.
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
-      - name: Blood
-        id: blood
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: |
-          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
-          echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
-
-      # Always the facts, lint and all tests, and of the slow steps those that the PR needs. By hand: all of them.
-      - name: Check Blood
-        if: ${{ !cancelled() && steps.blood.outcome == 'success' }}
-        timeout-minutes: 120
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then blood/scripts/check.sh --base HEAD^1; else blood/scripts/check.sh --all; fi
-
-      - name: Clean up
-        if: always() && steps.blood.outputs.folder != ''
-        timeout-minutes: 5
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
-        run: |
-          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
-          chmod -R u+w "$FOLDER" || true
-          rm -rf "$FOLDER"
+          set -euo pipefail
+          no() { echo "::error::$1"; exit 1; }
+          # Two runners have this label, each with a checkout of its own. The folders are in the first one's.
+          [ "${RUNNER_NAME:-}" = clawban-build-mac ] || no "This is another runner, so nothing is removed"
+          [ -n "${GITHUB_WORKSPACE:-}" ] || no "There is no workspace"
+          [ -d "$GITHUB_WORKSPACE" ] || no "The workspace isn't a folder"
+          cd -P "$GITHUB_WORKSPACE"
+          root=$(pwd -P)
+          [ "$root" != / ] || no "The workspace is the whole disk"
+          sizes() {
+            df -h .
+            for folder in rust/target/*/ blood/build/; do [ ! -d "$folder" ] || du -sh "${folder%/}"; done
+          }
+          # Says whether the folder is there; ends the step if it, or a folder on the way to it, isn't a real folder in the checkout.
+          real() {
+            way=
+            for part in ${1//\// }; do
+              way="${way:+$way/}$part"
+              [ ! -L "$way" ] || no "$way is a link"
+              [ -e "$way" ] || return 1
+              [ -d "$way" ] || no "$way isn't a folder"
+            done
+            [ "$(cd -P "$1" && pwd -P)" = "$root/$1" ] || no "$1 isn't in the checkout"
+          }
+          first=no second=no
+          if real rust/target/ci-clawban-blood-ci-checks; then first=yes; fi
+          if real blood/build; then second=yes; fi
+          [ ! -e blood/build/keep ] || no "Something is kept in blood/build"
+          # What failed in one test, which only this file says: without the home folder and the user's name, and cut.
+          box=blood/build/check/box.log
+          if [ "$second" = yes ] && real blood/build/check && [ -f "$box" ] && [ ! -L "$box" ]; then
+            H="$HOME" U="$(id -un)" perl -ne '
+              BEGIN { $n = 0 }
+              next if /^\s*ok/ || !/\S/;
+              last if ++$n > 20;
+              chomp; s/\Q$ENV{H}\E/~/gi if length $ENV{H}; s/\Q$ENV{U}\E/(user)/gi if length $ENV{U};
+              s/[^\x20-\x7e]/?/g;
+              print "box: ", substr($_, 0, 200), "\n"' "$box"
+          else
+            echo "box.log isn't there"
+          fi
+          echo "macOS $(sw_vers -productVersion | cut -d. -f1)"
+          echo "Before"; sizes
+          if [ "$first" = yes ]; then rm -rf "$root/rust/target/ci-clawban-blood-ci-checks"; else echo "The first isn't there"; fi
+          if [ "$second" = yes ]; then rm -rf "$root/blood/build"; else echo "The second isn't there"; fi
+          echo "After"; sizes
