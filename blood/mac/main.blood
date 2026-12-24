@@ -560,14 +560,14 @@ priv struct Saving { kept: recover.Keep, seen: u64 = 0, saved: bool = true, told
 bundle Screen = { ui.WindowHost, shell.Native, shell.Composers, std.sys.Fs, std.sys.Random, files.Notes }
 
 /// What the user would miss after a fault is saved, before anything goes out.
-priv fn Saving.keeps(mut s: Saving, a: Mac) needs { std.sys.Fs, std.sys.Random } {
+priv fn Saving.keeps(mut s: Saving, a: Mac) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     if a.changes == s.seen { return }
     s.seen = a.changes
     s.saved = s.kept.save(a.work())
 }
 
 /// What the window asked for goes to the engine.
-fn Mac.passes_on(mut a: Mac, mut s: Saving, link: Link) needs { std.sys.Fs, std.sys.Random } {
+fn Mac.passes_on(mut a: Mac, mut s: Saving, link: Link) needs { std.sys.Fs, std.sys.Random, files.Notes } {
     s.keeps(a)
     a.window.hand_over(link)
 }

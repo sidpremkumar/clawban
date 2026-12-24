@@ -239,7 +239,10 @@ test "what an app asks for while it is told something is taken out at once, with
             // The box has an order of its own from the start.
             let _ = l.seat.app.draft.take_orders()
             let (taken, times): (u64, u64) = (0, 0)
-            l.tell([]) { mut a => times += 1 }
+            l.tell([]) { mut a =>
+                times += 1
+                taken += App.asks(mut a).len()
+            }
             // Each of the two asks for two things, and all four are out in one go.
             l.tell([.Open, .Open]) { mut a =>
                 times += 1

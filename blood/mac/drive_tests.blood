@@ -172,7 +172,7 @@ test "each item, button and word that a window case asks for is there with the m
             defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
             let starts = Shared.new_mutex<Starts>(Starts {})
             defer Shared.release_mutex<Starts>(move starts)
-            provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, Waits {}) } {
+            provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
                 data.EngineHost.start()?
                 let (r, n) = (rig(), 0u64)
                 r.a.window.restore(std.json.decode<json.Kept<Left>>(std.sys.Fs.read_text("scripts/drive/cases/mac/left.json")?)?)
