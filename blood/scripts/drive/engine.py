@@ -115,7 +115,8 @@ def page(read):
     if "Inbox" in read: return of("Inbox", [])
     if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {})
     if read == "Connections": return of("Connections", {"rows": []})
-    if read == "Settings": return of("Settings", {"settings": {}})
+    # The menu has Dark and Light only for a theme with both.
+    if read == "Settings": return of("Settings", {"settings": {"appearance": {"theme": "t3-default", "mode": "system"}}})
     return of("Bridge", []) if read == "Bridge" else None
 
 
