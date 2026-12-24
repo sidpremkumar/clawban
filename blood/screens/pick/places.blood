@@ -25,6 +25,18 @@ pub fn Place.name(p: Place) -> str {
     }
 }
 
+pub fn Place.is_project(p: Place, id: str) -> bool { match p { .Project { id: own, .. } => own.text == id, .Repo { .. } => false } }
+
+/// The repository that a folder on this Mac is in. One may be in another, so the innermost counts. When none has the folder in its path, as with
+/// one that is reached by a link, it is the one that came since `had`: the paths there were before the folder was added.
+pub fn repo_of(all: Vec<data.LocalRepo>, folder: str, had: Vec<str>) -> Option<data.LocalRepo> {
+    let found: Option<data.LocalRepo> = .None
+    for repo in all {
+        if (repo.path == folder || folder.starts_with("${repo.path}/")) && repo.path.len() > (if found is .Some(best) { best.path.len() } else { 0 }) { found = .Some(repo.clone()) }
+    }
+    if found.is_some() { found } else { all.find({ repo => !had.contains(repo.path) }) }
+}
+
 fn Place.row_id(p: Place) -> str { match p { .Project { id, .. } => "project ${id.text}", .Repo { path } => "repo $path" } }
 
 /// The one that is chosen comes first when it isn't in the list, as a folder the user chose or a project that is gone.
