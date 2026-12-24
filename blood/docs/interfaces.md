@@ -238,6 +238,10 @@ where its packages' rows add up to more.
   starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
 - **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
   ticket it starts only when the issue that was read is still the card's.
+- **An engine that keeps dying starts quiet.** The app counts the deaths nobody planned in `engine-starts.json`: after the third in a row the next engine gets
+  `CLAWBAN_QUIET`, and also when the count can't be read or written. Ten minutes of healthy running set it back. A quiet engine changes and
+  sends nothing and refuses every command in plain words, never keeping one for later; a change that was done before is still said to be
+  done. Pages are read as always. It ends only with the user's Start Normally. After five deaths within ten minutes no engine is started until the user asks.
 - **What the engine gives out is done by `engine.work_off`**, twelve things at once, until its process ends. What is for the same thread, card, board
   or pull request goes in its order, and so does all that goes to Linear; nothing else waits for it. How long a call may take is for the live
   services to say: nobody can call one off, and one without an answer keeps its worker. Whoever carries out errands never lets an
