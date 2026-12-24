@@ -3,6 +3,11 @@
 namespace engine
 
 /// In-memory Workshop state owned by `engine.Owner`. Never persisted into `workspace.json`.
+pub const MAX_WORKSHOP_OPS: u64 = 256
+pub const MAX_WORKSHOP_EVIDENCE: u64 = 512
+pub const MAX_WORKSHOP_CAPSULES: u64 = 256
+pub const MAX_MCP_L2_TRACES: u64 = 128
+
 pub struct WorkshopState {
     pub health: data.WorkshopHealth = .Starting
     pub worlds: Vec<data.WorldSummary> = []
@@ -20,6 +25,7 @@ pub struct WorkshopState {
     priv approved_prints: Map<str, str> = Map.new()
     priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
     priv world_boards: Map<str, base.Id<base.of.Board>> = Map.new()
+    pub multiverse_board: Option<base.Id<base.of.Board>> = .None
     priv pending_orders: Vec<data.WorkshopOrder> = []
     priv worker_pid: u32 = 0
     pub restarts: u32 = 0
@@ -28,6 +34,27 @@ pub struct WorkshopState {
 pub fn WorkshopState.is_agent_read_enabled(w: WorkshopState, repo: str) -> bool { !repo.is_empty() && w.agent_read_repos.contains(repo) }
 
 pub fn WorkshopState.queue_order(mut w: WorkshopState, order: data.WorkshopOrder) { w.pending_orders.push(order.clone()) }
+
+pub fn WorkshopState.has_unapplied_ops(w: WorkshopState) -> bool {
+    w.ops.any({ o => !o.applied && o.status == .Completed && o.mission_id.is_some() && o.verdict.is_some() })
+}
+
+pub fn WorkshopState.push_op(mut w: WorkshopState, rec: data.WorkshopOpRecord, preserve_applied: bool = false) {
+    if w.ops.find_index({ o => o.op_id == rec.op_id }) is .Some(i) {
+        let merged = rec.clone()
+        if preserve_applied { merged.applied = w.ops[i].applied }
+        w.ops[i] = merged
+    } else {
+        w.ops.push(rec.clone())
+        while w.ops.len() > MAX_WORKSHOP_OPS { let _ = w.ops.try_remove(0) }
+    }
+}
+
+priv fn trim_l2_traces(mut traces: Vec<data.L2TraceInfo>) {
+    if traces.len() > MAX_MCP_L2_TRACES {
+        traces = traces.slice(traces.len() - MAX_MCP_L2_TRACES, traces.len())
+    }
+}
 
 pub fn WorkshopState.page(w: WorkshopState) -> data.WorkshopPage {
     data.WorkshopPage {
@@ -81,14 +108,7 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
                 }
             }
             w.health = .Running { pid, restarts: w.restarts }
-            for incoming in ops {
-                if w.ops.find_index({ o => o.op_id == incoming.op_id }) is .Some(i) {
-                    let was_applied = w.ops[i].applied
-                    let merged = incoming.clone()
-                    merged.applied = was_applied
-                    w.ops[i] = merged
-                } else { w.ops.push(incoming.clone()) }
-            }
+            for incoming in ops { w.push_op(incoming.clone(), true) }
             if graph.ready || !graph.recovery.is_empty() || !graph.error.is_empty() {
                 w.graph = graph.clone()
             }
@@ -99,9 +119,12 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
                 w.capsule = capsule.clone()
             }
             if !mcp.servers.is_empty() || !mcp.bindings.is_empty() || !mcp.l2_traces.is_empty() || !mcp.error.is_empty() {
-                w.mcp = mcp.clone()
+                let next_mcp = mcp.clone()
+                trim_l2_traces(mut next_mcp.l2_traces)
+                w.mcp = next_mcp
             }
             if !multiverse.run_id.is_empty() || !multiverse.branches.is_empty() || !multiverse.error.is_empty() || !w.multiverse.run_id.is_empty() {
+                if multiverse.run_id.is_empty() && multiverse.branches.is_empty() { w.multiverse_board = .None }
                 w.multiverse = multiverse.clone()
             }
             if http.active || !http.url.is_empty() || !http.refusal.is_empty() || !http.error.is_empty() || !http.gauntlet.is_empty() {
@@ -131,11 +154,17 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             (.Ok, true)
         }
         .Auth(.BindEvidence { record }) => {
-            if w.evidence.find_index({ e => e.id == record.id }) is .Some(i) { w.evidence[i] = record.clone() } else { w.evidence.push(record.clone()) }
+            if w.evidence.find_index({ e => e.id == record.id }) is .Some(i) { w.evidence[i] = record.clone() } else {
+                w.evidence.push(record.clone())
+                while w.evidence.len() > MAX_WORKSHOP_EVIDENCE { let _ = w.evidence.try_remove(0) }
+            }
             (.Ok, false)
         }
         .Auth(.BindCapsule { record }) => {
-            if w.capsules.find_index({ c => c.id == record.id }) is .Some(i) { w.capsules[i] = record.clone() } else { w.capsules.push(record.clone()) }
+            if w.capsules.find_index({ c => c.id == record.id }) is .Some(i) { w.capsules[i] = record.clone() } else {
+                w.capsules.push(record.clone())
+                while w.capsules.len() > MAX_WORKSHOP_CAPSULES { let _ = w.capsules.try_remove(0) }
+            }
             (.Ok, false)
         }
         .ApproveRepo { repo, commands } => {
@@ -239,9 +268,24 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
         .ProbeMcpBinding { op, trace_id, route, fake_trace_id } => { w.pending_orders.push(.ProbeMcpBinding { op: op.clone(), trace_id: trace_id.clone(), route: route.clone(), fake_trace_id: fake_trace_id.clone() }); (.Ok, true) }
         .QueryMcpL2 { op, trace_id, route } => { w.pending_orders.push(.QueryMcpL2 { op: op.clone(), trace_id: trace_id.clone(), route: route.clone() }); (.Ok, true) }
         .CheckMcpDrift { server } => { w.pending_orders.push(.CheckMcpDrift { server: server.clone() }); (.Ok, true) }
-        .StartMultiverse { run_id, snapshot, worlds } => { w.pending_orders.push(.StartMultiverse { run_id: run_id.clone(), snapshot: snapshot.clone(), worlds: worlds.clone() }); (.Ok, true) }
+        .StartMultiverse { run_id, snapshot, worlds } => {
+            let inferred: Option<base.Id<base.of.Board>> = .None
+            let conflict = false
+            for wname in worlds {
+                for ws in w.worlds {
+                    if ws.branch == wname || ws.id.text() == wname || ws.id.text().ends_with("-$wname") {
+                        if ws.board_id is .Some(bid) {
+                            if inferred is .Some(prev) && prev != bid { conflict = true } else { inferred = .Some(bid) }
+                        }
+                    }
+                }
+            }
+            w.multiverse_board = if conflict { .None } else { inferred }
+            w.pending_orders.push(.StartMultiverse { run_id: run_id.clone(), snapshot: snapshot.clone(), worlds: worlds.clone() })
+            (.Ok, true)
+        }
         .RecordMultiverseObs { run_id, world, route, method, status, order_count, timing_ms, missing_anchor } => { w.pending_orders.push(.RecordMultiverseObs { run_id: run_id.clone(), world: world.clone(), route: route.clone(), method: method.clone(), status, order_count, timing_ms, missing_anchor: missing_anchor.clone() }); (.Ok, true) }
-        .StopMultiverse { run_id, world_ids } => { w.pending_orders.push(.StopMultiverse { run_id: run_id.clone(), world_ids: world_ids.clone() }); (.Ok, true) }
+        .StopMultiverse { run_id, world_ids } => { w.multiverse_board = .None; w.pending_orders.push(.StopMultiverse { run_id: run_id.clone(), world_ids: world_ids.clone() }); (.Ok, true) }
         .Http(hcall) => { w.pending_orders.push(.Http(hcall.clone())); (.Ok, true) }
     }
 }

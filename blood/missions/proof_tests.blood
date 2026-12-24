@@ -205,3 +205,41 @@ test "Capsule-backed AC refuses agent prose, flips Passing only on Clawban 3x re
     assert w.m().stages[0].value.capsule_verdict.is_none()
     assert (w.m().effective_plan_digest ?? "") != orig_digest
 }
+
+test "Stage Capsule staleness checks capsule_verdict.head_sha so agent prose and PR ## Proof cannot clear Stale" {
+    let w: World = three()?
+    let m = w.m()
+    m.stages[0].value.capsule_id = .Some("cap-stage-1")
+    m.stages[0].value.capsule_check_digest = .Some(CAP_DIGEST_1)
+    w.set(m)
+
+    // Clawban records a passing Stage-level Capsule verdict pinned to SHA1.
+    let v1 = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: SHA1, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
+    assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .None, capsule_id: "cap-stage-1", check_digest: CAP_DIGEST_1, verdict: v1 }) == ""
+    w.read_pr(0, "## Proof\nInitial proof.", .Some(SHA1))
+    w.pr(0, .Open)
+    let _ = w.looks()
+    assert w.stale().is_none()
+
+    // PR advances to SHA2 -> Stage Capsule is immediately Stale.
+    w.read_pr(0, "## Proof\nUpdated PR prose claiming fixed at SHA2.", .Some(SHA2))
+    let _ = w.looks()
+    assert w.stale() == .Some("Proof (abc1234 → def5678)")
+    assert w.sha(0) == SHA1
+
+    // Agent calls clawban_stage_proof with SHA2 -> MUST NOT clear Stage Capsule's Stale badge!
+    assert w.does(mate(), proving("S1", "Agent prose claiming verified at SHA2", .Some(SHA2), [])) == ""
+    assert w.stale() == .Some("Proof (abc1234 → def5678)")
+    assert w.sha(0) == SHA1
+
+    // Even if stage.proof_head_sha were somehow set to SHA2, moved_past inspects capsule_verdict.head_sha (SHA1) -> STILL Stale!
+    let tampered = w.m()
+    tampered.stages[0].value.proof_head_sha = .Some(SHA2)
+    w.set(tampered)
+    assert w.stale() == .Some("Proof (abc1234 → def5678)")
+
+    // Only a fresh Clawban Capsule verdict at SHA2 clears Stale!
+    let v2 = data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: SHA2, check_digest: CAP_DIGEST_1, base_red: 3, head_green: 3, flaky: false, detail: "3/3 red -> 3/3 green" }
+    assert w.does(.Clawban, .RecordCapsuleVerdict { mission: mission_id(), stage: "S1", ac_id: .None, capsule_id: "cap-stage-1", check_digest: CAP_DIGEST_1, verdict: v2 }) == ""
+    assert w.stale().is_none()
+}

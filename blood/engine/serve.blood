@@ -224,9 +224,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
         .Workshop(what) => {
+            let is_hb = what is .Heartbeat { .. }
             let (reply, changed) = s.owner.workshop.on_call(what)
             if changed { s.owner.tell([.Workshop]) }
-            s.owner.reconcile_capsule_ops(s.now())
+            if is_hb && s.owner.workshop.has_unapplied_ops() { s.owner.reconcile_capsule_ops(s.now()) }
             say(mut hub, id, .Workshop(reply), false)
         }
     }

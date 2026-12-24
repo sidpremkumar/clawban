@@ -254,9 +254,15 @@ else
     no "clawban-workshop did not recover after SIGKILL: $(say_app '{"Read":{"0":"Workshop"}}')"
 fi
 
-# Stop any fixture child left from before SIGKILL (since SIGKILL bypasses defer, clean up test fixture pid if still alive).
-if [ -n "${child_pid:-}" ] && kill -0 "$child_pid" 2>/dev/null; then
-    kill -9 "$child_pid" 2>/dev/null || true
+# Verify startup PGID reaping automatically killed the pre-SIGKILL fixture child without manual cleanup!
+if [ -n "${child_pid:-}" ]; then
+    child_reaped() { ! kill -0 "$child_pid" 2>/dev/null; }
+    if until_so child_reaped; then
+        ok "restarted clawban-workshop automatically reaped orphaned pre-SIGKILL dev-server PGID ($child_pid)"
+    else
+        no "restarted clawban-workshop left orphaned pre-SIGKILL dev-server PID $child_pid alive"
+        kill -9 "$child_pid" 2>/dev/null || true
+    fi
 fi
 
 # 6. AC-5: Pre-write Clean redactor + BloodDB World Graph (0 sentinel bytes, ERR_TORN_TAIL repair, delete+rebuild parity).
@@ -689,7 +695,11 @@ import json,sys
 s=[x for x in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]["servers"] if x["name"]=="obs-http"]
 sys.exit(0 if s and s[0]["state"]=="Connected" and len(s[0].get("tools",[]))==3 else 1)'
 }
-if until_so s9_http_ok; then ok "AC-9 Streamable HTTP SSE MCP server connected and paginated 3 tools"; else no "AC-9 obs-http did not connect"; fi
+if until_so s9_http_ok; then
+    s9_ws_json="$(say_app '{"Read":{"0":"Workshop"}}')"
+    s9_secret_clean="$(python3 -c 'import json,sys; raw=sys.argv[1]; m=json.loads(raw)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["mcp"]; s=[x for x in m["servers"] if x["name"]=="obs-http"][0]; print("OK" if s.get("auth_configured") is True and "s9-synthetic-tok" not in raw and "s9-must-not-leak" not in raw else "LEAK")' "$s9_ws_json")"
+    is "AC-9 Streamable HTTP SSE MCP server connected (3 tools, auth_configured=true, 0 plaintext tokens over engine.sock)" "$s9_secret_clean" "OK"
+else no "AC-9 obs-http did not connect"; fi
 
 say_app '{"Workshop":{"0":{"ApproveMcpServer":{"name":"obs-redir"}}}}' >/dev/null
 s9_redir_blk() {
@@ -939,7 +949,8 @@ else
     no "AC-11 direct edit on frozen mission was not refused: $s11_tamper_ac"
 fi
 
-# Trigger durable `workshop_run` (op-s11-live) -> clawban-workshop runs real 3x red->green -> engine reconciles as Clawban -> AC-1 flips Passing!
+# Trigger durable `workshop_run` (op-s11-live) -> clawban-workshop runs real 3x red->green -> engine reconciles as Clawban -> AC-1 flips Passing @ resolved 40-char SHA!
+s11_fix_sha="$(git -C "$CAP_REPO" rev-parse --verify fix^{commit} 2>/dev/null || true)"
 s11_run="$(say_app "$(python3 -c 'import json,sys; b,m=sys.argv[1],sys.argv[2]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":b}},"is_confined":True,"board":b,"action":{"Run":{"op_id":"op-s11-live","capsule_id":"cap-s7-live","base_ref":"base","head_ref":"fix","mission_id":m,"stage":"S1","ac_id":"AC-1"}}}}}}}))' "$board_id" "$s11_mid")")"
 s11_ac_passed() {
     say_app "$(python3 -c 'import json,sys; print(json.dumps({"Read":{"0":{"Missions":{"0":sys.argv[1]}}}}))' "$board_id")" | python3 -c '
@@ -948,12 +959,30 @@ ms=json.load(sys.stdin)["Page"]["0"]["Missions"]["0"]["missions"]
 m=[x["mission"] for x in ms if x["mission"]["id"]==sys.argv[1]][0]
 ac=m["acceptance"][0]
 v=ac.get("capsuleVerdict") or {}
-sys.exit(0 if ac["status"]=="passing" and v.get("verdict")=="passed" and v.get("baseRed")==3 and v.get("headGreen")==3 and ac.get("proofHeadSHA")=="fix" else 1)' "$s11_mid"
+want_sha=sys.argv[2]
+sys.exit(0 if ac["status"]=="passing" and v.get("verdict")=="passed" and v.get("baseRed")==3 and v.get("headGreen")==3 and len(want_sha)==40 and v.get("headSha")==want_sha and ac.get("proofHeadSHA")==want_sha else 1)' "$s11_mid" "$s11_fix_sha"
 }
 if until_so s11_ac_passed; then
-    ok "AC-11 durable workshop_run (op-s11-live) executed 3x base red -> 3x fix green and flipped AC-1 to Passing @ fix (0 auto-merge)"
+    ok "AC-11 durable workshop_run (op-s11-live) executed 3x base red -> 3x fix green and flipped AC-1 to Passing @ resolved 40-char SHA (${s11_fix_sha:0:7}, 0 auto-merge)"
 else
-    no "AC-11 workshop_run did not flip AC-1 to Passing: run=$s11_run mission=$(say_app "$(python3 -c 'import json,sys; print(json.dumps({"Read":{"0":{"Missions":{"0":sys.argv[1]}}}}))' "$board_id")")"
+    no "AC-11 workshop_run did not flip AC-1 to Passing @ $s11_fix_sha: run=$s11_run mission=$(say_app "$(python3 -c 'import json,sys; print(json.dumps({"Read":{"0":{"Missions":{"0":sys.argv[1]}}}}))' "$board_id")")"
+fi
+
+# F4 Live Auth Regressions: scoped workshop_compare, scoped workshop_map, and CardAgent stage isolation on workshop_run.
+s11_map_a="$(say_app "$(python3 -c 'import json,sys; b=sys.argv[1]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":b}},"is_confined":True,"board":b,"action":{"Map":{"route":"","snapshot":""}}}}}}}))' "$board_id")")"
+s11_map_b="$(say_app "$(python3 -c 'import json,sys; b=sys.argv[1]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":b}},"is_confined":True,"board":b,"action":{"Map":{"route":"","snapshot":""}}}}}}}))' "$board_b_id")")"
+s11_map_clean="$(python3 -c 'import json,sys; a=json.loads(sys.argv[1])["Page"]["0"]["Own"]["0"]["WorkshopResult"]["0"]["data_json"]; b=json.loads(sys.argv[2])["Page"]["0"]["Own"]["0"]["WorkshopResult"]["0"]["data_json"]; da,db=json.loads(a),json.loads(b); print("OK" if "commit-s6-v1" not in b and db["snapshots"]==[] and db["facts"]<=2 and da["facts"]<=5 else f"LEAK:a={da},b={db}")' "$s11_map_a" "$s11_map_b" 2>/dev/null || echo "PARSE_ERR")"
+is "F4 workshop_map enforces board scope (0 leaked global snapshots or graph counts)" "$s11_map_clean" "OK"
+
+s11_cmp_a="$(say_app "$(python3 -c 'import json,sys; b=sys.argv[1]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":b}},"is_confined":True,"board":b,"action":{"Compare":{"run_id":"","worlds":[]}}}}}}}))' "$board_id")")"
+s11_cmp_clean="$(python3 -c 'import json,sys; r=json.loads(sys.argv[1])["Page"]["0"]["Own"]["0"]["WorkshopResult"]["0"]; print("OK" if r["data_json"]=="[]" and "0 diffs" in r["summary"] else r)' "$s11_cmp_a" 2>/dev/null || echo "PARSE_ERR")"
+is "F4 workshop_compare returns empty on unowned global multiverse (0 cross-board leaks)" "$s11_cmp_clean" "OK"
+
+s11_card_deny="$(say_app "$(python3 -c 'import json,sys; b,m=sys.argv[1],sys.argv[2]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"CardAgent":{"board":b,"card":"00000000-0000-4000-8000-0000000000f9"}},"is_confined":True,"board":b,"action":{"Run":{"op_id":"op-f4-card-deny","capsule_id":"cap-s7-live","base_ref":"base","head_ref":"fix","mission_id":m,"stage":"S1","ac_id":"AC-1"}}}}}}}))' "$board_id" "$s11_mid")")"
+if echo "$s11_card_deny" | grep -q 'CardAgent'; then
+    ok "F4 workshop_run blocked CardAgent from overwriting another stage's Capsule verdict"
+else
+    no "F4 CardAgent stage isolation failed: $s11_card_deny"
 fi
 
 # Human Amendment alters frozen check_digest -> supersedes AC-1, resets AC-1b to Failing, updates effectivePlanDigest!
@@ -1060,6 +1089,20 @@ found = [p for p in sys.argv[1:] if b"Synthetic PII Sentinel 5510" in pathlib.Pa
 print(",".join(found))' "$TMP/app.home/workshop-graph/world-graph.bdb" "$TMP/app.home/workshop-graph/world-graph.jsonl")"
     is "AC-12 0 planted api-demo SQL PII sentinel bytes in .bdb and world-graph.jsonl" "$s12_pii" ""
 
+    # F4 Live Timeout Regression: HoldUntil schedule must time out cleanly via SO_RCVTIMEO (5s) without deadlocking serve_loop!
+    hold_sched='{"tier":"Owned","caps":{"maxBytes":4194304,"maxMessages":128,"maxDurationMs":15000},"rules":[{"id":1,"matchOp":{"transport":"","method":"POST","pathContains":"/webhooks/stalled","occurrence":1},"action":"holdUntil","releaseAfter":{"method":"GET","pathContains":"/never-arrives"},"delayMs":0,"duplicateCount":0,"enabled":true}]}'
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"SetSchedule":{"id":{"id":"w-s12-api-demo"},"schedule_json":sys.argv[1]}}}}))' "$hold_sched")" >/dev/null
+    sleep 0.2
+    say_app '{"Workshop":{"0":{"Http":{"0":{"Send":{"world_id":{"id":"w-s12-api-demo"},"method":"POST","path":"/webhooks/stalled","body":"{\"event_id\":\"evt_hold\"}","duplicate":0}}}}}}' >/dev/null
+    s12_http_timed_out() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; h=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"].get("http",{}); sys.exit(0 if h.get("path")=="/webhooks/stalled" and "ERR_TIMEOUT" in h.get("error","") else 1)'
+    }
+    if until_so s12_http_timed_out; then
+        ok "F4 front_door_http_call timed out cleanly on HoldUntil (SO_RCVTIMEO 5s) without deadlocking serve_loop"
+    else
+        no "F4 front_door_http_call did not report ERR_TIMEOUT on stalled HoldUntil: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
+
     # Stop all 3 gauntlet HTTP worlds and verify 0 orphan PIDs & 0 leaked sockets!
     for nm in spa-demo ssr-demo api-demo; do
         say_app "{\"Workshop\":{\"0\":{\"StopWorld\":{\"id\":{\"id\":\"w-s12-$nm\"}}}}}" >/dev/null
@@ -1117,6 +1160,74 @@ fi
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi
 if has_file app; then no "workshop.json was left behind"; else ok "workshop.json removed cleanly"; fi
+
+# 14. F4 P1 Live Regression: measure real idle dial rate of `clawban-workshop` over 3.2s after settling idle (must be <= 4 dials, not 11 Hz / ~35 dials!).
+idle_dials="$(python3 -c '
+import json, os, re, socket, subprocess, sys, time
+tmp, ws_bin, eng_blood = sys.argv[1], sys.argv[2], sys.argv[3]
+m = re.search(r"pub const BUILD:\s*str\s*=\s*\"([^\"]+)\"", open(eng_blood).read())
+build = m.group(1) if m else "dev"
+home = os.path.join(tmp, "idle.home")
+os.makedirs(home, exist_ok=True)
+sock_path = os.path.join(home, "engine.sock")
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(sock_path)
+srv.listen(16)
+srv.settimeout(0.2)
+env = dict(os.environ, CLAWBAN_HOME=home, HOME=os.path.join(tmp, "none"))
+proc = subprocess.Popen([ws_bin], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+hello = (json.dumps({"v": 1, "reply": {"Hello": {"build": build, "engine": "idle-probe"}}}) + "\n").encode()
+ok_rep = (json.dumps({"v": 1, "reply": {"Workshop": {"0": "Ok"}}}) + "\n").encode()
+ord_rep = (json.dumps({"v": 1, "reply": {"Workshop": {"0": {"Orders": {"0": []}}}}}) + "\n").encode()
+t_start = time.monotonic()
+warmup_end = t_start + 1.5
+measure_end = warmup_end + 3.2
+idle_count = 0
+total_count = 0
+try:
+    while time.monotonic() < measure_end:
+        try:
+            c, _ = srv.accept()
+        except socket.timeout:
+            continue
+        now = time.monotonic()
+        total_count += 1
+        if now >= warmup_end:
+            idle_count += 1
+        try:
+            c.settimeout(1.0)
+            c.sendall(hello)
+            f = c.makefile("rb")
+            _ = f.readline()
+            c.sendall(hello)
+            line = f.readline()
+            if b"PollOrders" in line:
+                c.sendall(ord_rep)
+            else:
+                c.sendall(ok_rep)
+            f.close()
+        except Exception:
+            pass
+        finally:
+            c.close()
+finally:
+    srv.close()
+    try:
+        os.unlink(sock_path)
+    except Exception:
+        pass
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        proc.kill()
+        proc.wait(timeout=2)
+print(f"{idle_count}:{total_count}")' "$TMP" "$W" "data/engine.blood" 2>/dev/null || echo "999:0")"
+idle_cnt="${idle_dials%%:*}"
+if [ "$idle_cnt" -ge 1 ] && [ "$idle_cnt" -le 4 ]; then
+    ok "F4 P1 idle clawban-workshop dial rate backed off cleanly ($idle_cnt dials in 3.2s vs ~35 at 11 Hz; total=${idle_dials#*:})"
+else
+    no "F4 P1 idle clawban-workshop dial rate out of bounds: $idle_dials (expected 1..4 dials in 3.2s)"
+fi
 
 wait "$strange" || failed=1
 wait "$lied" || failed=1

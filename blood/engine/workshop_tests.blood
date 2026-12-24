@@ -71,3 +71,91 @@ test "engine server lets Program.Workshop send Heartbeat/PollOrders and Read.Wor
         assert titles(b.server.owner) == ["Water", "Weed"]
     }
 }
+
+test "WorkshopState enforces FIFO capacity bounds on ops, evidence, capsules, and mcp.l2_traces and skips idle reconcile" {
+    let ws = WorkshopState {}
+    let bid = base.Id<base.of.Board> { uuid: std.Uuid { hi: 99, lo: 1 } }
+    assert !ws.has_unapplied_ops()
+
+    // Bounded ops (FIFO eviction at MAX_WORKSHOP_OPS).
+    let batch: Vec<data.WorkshopOpRecord> = []
+    for i in 0..(MAX_WORKSHOP_OPS + 12) {
+        batch.push(data.WorkshopOpRecord { op_id: "op-$i", board_id: bid, repo: "/work/a", capsule_id: "cap-1", status: .Queued })
+    }
+    let _ = ws.on_call(.Heartbeat { pid: 9001, worlds: [], ops: batch })
+    assert ws.ops.len() == MAX_WORKSHOP_OPS
+    assert ws.ops[0].op_id == "op-12" && ws.ops[ws.ops.len() - 1].op_id == "op-${MAX_WORKSHOP_OPS + 11}"
+    assert !ws.has_unapplied_ops()
+
+    // Completed mission op flips has_unapplied_ops() to true until applied.
+    let done = data.WorkshopOpRecord {
+        op_id: "op-mission", board_id: bid, repo: "/work/a", capsule_id: "cap-1", status: .Completed
+        mission_id: .Some(base.Id<base.of.Mission> { uuid: std.Uuid { hi: 99, lo: 2 } }), stage: "S1"
+        verdict: .Some(data.CapsuleVerdict { verdict: .Passed, base_sha: "aaaa1111", head_sha: "bbbb2222", check_digest: "1111111111111111111111111111111111111111111111111111111111111111", base_red: 3, head_green: 3 })
+    }
+    let _ = ws.on_call(.Heartbeat { pid: 9001, worlds: [], ops: [done] })
+    assert ws.ops.len() == MAX_WORKSHOP_OPS && ws.has_unapplied_ops()
+    ws.ops[ws.ops.len() - 1].applied = true
+    assert !ws.has_unapplied_ops()
+
+    // Bounded evidence (FIFO eviction at MAX_WORKSHOP_EVIDENCE).
+    for i in 0..(MAX_WORKSHOP_EVIDENCE + 8) {
+        let _ = ws.on_call(.Auth(.BindEvidence { record: data.WorkshopEvidenceRecord { id: "ev-$i", board_id: bid, repo: "/work/a" } }))
+    }
+    assert ws.evidence.len() == MAX_WORKSHOP_EVIDENCE
+    assert ws.evidence[0].id == "ev-8" && ws.evidence[ws.evidence.len() - 1].id == "ev-${MAX_WORKSHOP_EVIDENCE + 7}"
+
+    // Bounded capsules (FIFO eviction at MAX_WORKSHOP_CAPSULES).
+    for i in 0..(MAX_WORKSHOP_CAPSULES + 6) {
+        let _ = ws.on_call(.Auth(.BindCapsule { record: data.WorkshopCapsuleRecord { id: "cap-$i", board_id: bid, repo: "/work/a" } }))
+    }
+    assert ws.capsules.len() == MAX_WORKSHOP_CAPSULES
+    assert ws.capsules[0].id == "cap-6" && ws.capsules[ws.capsules.len() - 1].id == "cap-${MAX_WORKSHOP_CAPSULES + 5}"
+
+    // Bounded mcp.l2_traces (FIFO eviction at MAX_MCP_L2_TRACES).
+    let traces: Vec<data.L2TraceInfo> = [data.L2TraceInfo { trace_id: "t-$i", server: "obs" } for i in 0..(MAX_MCP_L2_TRACES + 10)]
+    let _ = ws.on_call(.Heartbeat { pid: 9001, worlds: [], mcp: data.McpState { l2_traces: traces } })
+    assert ws.mcp.l2_traces.len() == MAX_MCP_L2_TRACES
+    assert ws.mcp.l2_traces[0].trace_id == "t-10" && ws.mcp.l2_traces[ws.mcp.l2_traces.len() - 1].trace_id == "t-${MAX_MCP_L2_TRACES + 9}"
+}
+
+test "caller.c caches verified CDHash per live (pid, start_time, audit_token) and socket_timeout unblocks stalled recv" {
+    provide { std.sys.Host, Codes } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let own = Own.at("/usr/bin/nc", "/bin/cat")
+        let cmd = std.sys.command("/bin/sh")
+        cmd.cwd = at.dir.path()
+        cmd.args = ["-c", "sleep 10 | /usr/bin/nc -U engine.sock >/dev/null 2>&1"]
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+        defer std.sys.IoChild.abort(move child)
+        let peer_fd: std.os.Fd = loop {
+            if move (try std.sys.Unix.accept(at.listener)) is .Ok(fd) { break move fd }
+            std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+        }
+        defer std.sys.Net.close_quiet(move peer_fd)
+        provide { Callers(own) } {
+            let p1 = Who.is_there(peer_fd.borrow())
+            let hits_before = Codes.caller_cache_hits()
+            let p2 = Who.is_there(peer_fd.borrow())
+            let hits_after = Codes.caller_cache_hits()
+            assert p1 is .Some(a) && a.program == .Some(.App)
+            assert p2 == p1 && hits_after > hits_before
+        }
+
+        // Verify engine_socket_timeout unblocks recv on a stalled loopback socket cleanly.
+        let srv = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move srv)
+        let port = std.sys.Net.local_port(srv)?
+        let cli = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 2, nsec: 0 }))?
+        defer std.sys.Net.close_quiet(move cli)
+        let srv_conn = std.sys.Net.accept(srv)?
+        defer std.sys.Net.close_quiet(move srv_conn)
+        assert Codes.socket_timeout(cli.borrow().raw_fd(), 120) == 1
+        let t0 = std.sys.Clock.now()
+        let buf = std.bytes.Bytes.new()
+        let r = try std.sys.Net.recv_upto(cli, mut buf, 64)
+        let elapsed_ms = (std.sys.Clock.now() - t0) / 1_000_000
+        assert r.is_err() && elapsed_ms >= 80 && elapsed_ms < 2_000
+    }
+}

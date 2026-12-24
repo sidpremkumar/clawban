@@ -97,3 +97,96 @@ test "durable workshop_run op_id reconciles across worker heartbeat and isolates
         assert res.op is .Some(op) && op.status == .Completed && op.verdict is .Some(v) && v.verdict == .Passed
     }
 }
+
+test "workshop_compare, workshop_map, multi-repo opt-in, and CardAgent workshop_run enforce strict board & stage isolation" {
+    provide { std.sys.Host, Titles, Quiet } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "eng-f4-auth")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let o = two_board_owner(dir.path())?
+        let b1 = o.boards.value.boards[0].value.id
+        let b2 = o.boards.value.boards[1].value.id
+        let b3 = base.Id<base.of.Board> { uuid: std.Uuid { hi: 11, lo: 3 } }
+        o.boards.value.boards.push(json.keep(data.Board { created_at: AT, id: b3, name: "NoRepo", sort_order: json.Order { value: 3.0 } }))
+        let cap_a: data.Caller = .Captain { board: b1 }
+        let cap_b: data.Caller = .Captain { board: b2 }
+        let cap_c: data.Caller = .Captain { board: b3 }
+
+        // Enable agent read for /work/alpha and /work/beta, leaving /work/alpha-secret DISABLED on Board A.
+        let _ = o.workshop.on_call(.Auth(.SetAgentRead { repo: "/work/alpha", enabled: true }))
+        let _ = o.workshop.on_call(.Auth(.SetAgentRead { repo: "/work/beta", enabled: true }))
+        let _ = o.workshop.on_call(.Auth(.BindCapsule { record: data.WorkshopCapsuleRecord { id: "cap-pub", board_id: b1, repo: "/work/alpha", check_digest: "1111111111111111111111111111111111111111111111111111111111111111" } }))
+        let _ = o.workshop.on_call(.Auth(.BindCapsule { record: data.WorkshopCapsuleRecord { id: "cap-priv", board_id: b1, repo: "/work/alpha-secret", check_digest: "2222222222222222222222222222222222222222222222222222222222222222" } }))
+
+        // Seed Board B global multiverse, Board B learn state, and global graph counts (999 facts / 888 edges).
+        o.workshop.graph = data.GraphStatus { ready: true, facts: 999, edges: 888 }
+        o.workshop.learn = data.LearnState {
+            repo: "/work/beta"
+            merged_facts: [data.LearnFact { key: "k1", kind: "route", method: "GET", route: "/api/beta-secret" }]
+            snapshots: [data.LearnSnapshotInfo { name: "snap-beta-only" }]
+        }
+        o.workshop.multiverse_board = .Some(b2)
+        o.workshop.multiverse = data.MultiverseState {
+            run_id: "mv-board-b", branch_diffs: 3
+            branches: [data.MultiverseBranchInfo { world: "base", obs_branch: "multiverse/mv-board-b/base", orders: 2 }]
+        }
+
+        // 1. Board A workshop_compare MUST NOT leak Board B multiverse state; explicit run_id refuses cross-board.
+        let cmp_a = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Compare {} })?
+        assert cmp_a.data_json == "[]" && !cmp_a.summary.contains("mv-board-b") && cmp_a.summary.contains("0 diffs")
+        let cmp_a_guess = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Compare { run_id: "mv-board-b" } })
+        assert cmp_a_guess is .Err(why) && why.why.contains("cross-board")
+        // Board B sees its own multiverse.
+        let cmp_b = o.workshop_scoped(data.WorkshopQuery { by: cap_b, board: b2, action: .Compare {} })?
+        assert cmp_b.data_json.contains("multiverse/mv-board-b/base") && cmp_b.summary.contains("3 diffs")
+
+        // 2. Board A workshop_map MUST NOT leak Board B snapshots, routes, or global graph counts (999/888).
+        let map_a = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Map {} })?
+        assert !map_a.data_json.contains("snap-beta-only") && !map_a.data_json.contains("/api/beta-secret")
+        assert !map_a.data_json.contains("\"facts\":999") && !map_a.data_json.contains("\"edges\":888")
+        // Board B sees its own snapshot & route.
+        let map_b = o.workshop_scoped(data.WorkshopQuery { by: cap_b, board: b2, action: .Map {} })?
+        assert map_b.data_json.contains("snap-beta-only") && map_b.data_json.contains("/api/beta-secret")
+
+        // 3. Multi-repo Board A: disabled repo /work/alpha-secret MUST NOT leak via .Map or .Capsule even though /work/alpha is enabled!
+        o.workshop.learn = data.LearnState {
+            repo: "/work/alpha-secret"
+            merged_facts: [data.LearnFact { key: "ks", kind: "route", method: "POST", route: "/api/alpha-hidden" }]
+            snapshots: [data.LearnSnapshotInfo { name: "snap-alpha-hidden" }]
+        }
+        let map_a_multi = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Map {} })?
+        assert !map_a_multi.data_json.contains("/api/alpha-hidden") && !map_a_multi.data_json.contains("snap-alpha-hidden")
+        let caps_a = o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Capsule {} })?
+        assert caps_a.data_json.contains("cap-pub") && !caps_a.data_json.contains("cap-priv")
+        let cap_priv_direct = try o.workshop_scoped(data.WorkshopQuery { by: cap_a, board: b1, action: .Capsule { capsule_id: "cap-priv" } })
+        assert cap_priv_direct is .Err(why) && why.why.contains("workshop_agent_read is disabled")
+
+        // 4. workshop_run MUST NEVER fall back to unscoped global capsule.repo.
+        o.workshop.capsule = data.CapsuleState { id: "global-cap", repo: "/work/beta" }
+        let no_repo_run = try o.workshop_scoped(data.WorkshopQuery { by: cap_c, board: b3, action: .Run { op_id: "op-norepo", capsule_id: "cap-c" } })
+        assert no_repo_run is .Err(why) && why.why.contains("no repository is bound")
+
+        // 5. CardAgent CANNOT target or overwrite another stage's Capsule verdict on the same board/mission.
+        let card1 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 11, lo: 51 } }
+        let card2 = base.Id<base.of.Card> { uuid: std.Uuid { hi: 11, lo: 52 } }
+        let mid = base.Id<base.of.Mission> { uuid: std.Uuid { hi: 11, lo: 61 } }
+        let m = data.Mission {
+            id: mid, title: "ScopedMission", goal: "Isolate card agents", phase: .Build
+            stages: [
+                json.keep(data.Stage { id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 11, lo: 71 } }, title: "Stage 1", brief: "S1", card_id: .Some(card1), capsule_id: .Some("cap-pub") })
+                json.keep(data.Stage { id: base.Id<base.of.Stage> { uuid: std.Uuid { hi: 11, lo: 72 } }, title: "Stage 2", brief: "S2", card_id: .Some(card2), capsule_id: .Some("cap-pub") })
+            ]
+            acceptance: [
+                json.keep(data.Acceptance { id: "AC-1", text: "S1 check", stage_tag: "S1", proof_signal: "Capsule", capsule_id: .Some("cap-pub") })
+                json.keep(data.Acceptance { id: "AC-2", text: "S2 check", stage_tag: "S2", proof_signal: "Capsule", capsule_id: .Some("cap-pub") })
+            ]
+        }
+        o.boards.value.missions.insert(b1.text(), [json.keep(m)])
+        let agent1: data.Caller = .CardAgent { board: b1, card: card1 }
+        let bad_stage = try o.workshop_scoped(data.WorkshopQuery { by: agent1, board: b1, action: .Run { op_id: "op-ca-bad1", capsule_id: "cap-pub", mission_id: .Some(mid), stage: "S2", ac_id: "AC-2" } })
+        assert bad_stage is .Err(why) && why.why.contains("CardAgent")
+        let bad_ac = try o.workshop_scoped(data.WorkshopQuery { by: agent1, board: b1, action: .Run { op_id: "op-ca-bad2", capsule_id: "cap-pub", mission_id: .Some(mid), stage: "S1", ac_id: "AC-2" } })
+        assert bad_ac is .Err(why) && why.why.contains("CardAgent")
+        let own_stage = o.workshop_scoped(data.WorkshopQuery { by: agent1, board: b1, action: .Run { op_id: "op-ca-ok", capsule_id: "cap-pub", mission_id: .Some(mid), stage: "S1", ac_id: "AC-1" } })?
+        assert own_stage.op is .Some(op) && op.stage == "S1" && op.ac_id == "AC-1"
+    }
+}

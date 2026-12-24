@@ -9,6 +9,8 @@ struct ReadyFile { pid: u32, dry_run: bool, engine: str }
 
 const READY_FILE: str = "workshop.json"
 const POLL_MS: u64 = 100
+const IDLE_POLL_MS: u64 = 1_500
+const ACTIVE_HOLD_TICKS: u64 = 10
 const CALL_MS: u64 = 5_000
 const HEARTBEAT_EVERY: u64 = 10
 
@@ -44,10 +46,13 @@ priv fn run() needs { Needs } fails { Stop } {
         fail Stop { why: "The engine has to say which folder is its own, and which the user's." }
     }
     let own = engine.own_program() ?? ""
-    let place: store.Place = store.Place.for_program(own, .Some(told), home) catch { e => fail Stop { why: e.text() } }
+    let place: store.Place = store.Place.for_program(own, .Some(told.clone()), home) catch { e => fail Stop { why: e.text() } }
     let socket: str = std.path.join(place.path(), engine.SOCKET)
     let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
     let is_dry_run = !is_installed_app(own)
+    // Reap any orphaned child dev-server process groups persisted before a prior SIGKILL/trap before entering serve_loop.
+    let _ = worlds.reap_orphaned_pgids(place.path(), 200)
+    if place.path() != told { let _ = worlds.reap_orphaned_pgids("", 200) }
 
     provide { worlds.LiveWorlds(home), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, work.LiveChannels(home), web.Native.Live } {
         provide { web.Names.Live } {
@@ -74,7 +79,7 @@ priv fn clear_ready(folder: files.Folder) needs { std.sys.Fs } {
 /// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, owns the sole `.bdb` World Graph,
 /// and serves world + graph orders until the engine exits.
 priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool)
-    needs { Needs, outside.Worlds, outside.Channels, outside.Web, outside.Hashes, worlds.ProxyService, worlds.OtelService } fails { Stop } {
+    needs { Needs, outside.Worlds, outside.Channels, outside.Hashes, worlds.ProxyService, worlds.OtelService, web.Native } fails { Stop } {
     let pid: u32 = std.os.current_pid()
     let graph_owner = GraphOwner.open(place_path, folder, is_dry_run)?
     defer GraphOwner.close(move graph_owner)
@@ -106,6 +111,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
     }
 
     let ticks: u64 = 0
+    let active_hold: u64 = ACTIVE_HOLD_TICKS
     loop {
         let polled: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .PollOrders, CALL_MS)
         let .Some((now_engine, reply)) = polled else { break }
@@ -113,7 +119,9 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
         if now_engine != engine_name { break }
 
         let dirty = false
+        let had_orders = false
         if reply is .Orders(orders) {
+            had_orders = !orders.is_empty()
             for order in orders {
                 if graph_owner.apply_order(order, mut manager) { dirty = true }
                 else if manager.apply_order(order) { dirty = true }
@@ -123,6 +131,8 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
         let summaries = manager.summaries()
         if graph_owner.ingest_world_flows(summaries) { dirty = true }
         if graph_owner.ingest_world_spans(summaries) { dirty = true }
+        let is_active = dirty || had_orders || summaries.any({ w => w.state is .Prepared | .Ready | .Live }) || graph_owner.has_active_work()
+        if is_active { active_hold = ACTIVE_HOLD_TICKS } else if active_hold > 0 { active_hold -= 1 }
         ticks += 1
 
         if dirty || ticks % HEARTBEAT_EVERY == 0 {
@@ -131,7 +141,8 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
             if hb_engine != engine_name { break }
         }
         if !dirty {
-            std.sys.Clock.sleep(std.time.Duration { ns: (POLL_MS * 1_000_000).to_i64() })
+            let sleep_ms = if active_hold > 0 { POLL_MS } else { IDLE_POLL_MS }
+            std.sys.Clock.sleep(std.time.Duration { ns: (sleep_ms * 1_000_000).to_i64() })
         }
     }
 }
