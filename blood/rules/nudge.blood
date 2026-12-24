@@ -72,7 +72,7 @@ priv fn remind(mut boards: data.Workspace, b: u64, i: u64, hours: i64, at: base.
     let .Some(next) = next_time(kept.value.reminder, since, at, REMIND_AGAIN) else { return }
     reminded(mut boards, i, at)
     let waited: str = at.since(since).compact()
-    let text: str = cap(one_line(card.title), 60)
-    if ask_about(board, card.id) is .Some(item) { text.push(" — ${cap(one_line(item.summary), 90)}") }
+    let text: str = base.noted(card.title, 60)
+    if ask_about(board, card.id) is .Some(item) { text.push(" — ${base.noted(item.summary, 90)}") }
     out.next.push(.Crew(.NotifyUser { board: .Some(card.board_id), card: .Some(card.id), mission: .None, title: if next.count > 1 { "Still waiting on you ($waited)" } else { "Waiting on you for $waited" }, text, action: .None }))
 }

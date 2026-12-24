@@ -9,12 +9,12 @@ const WATCHED_FOR: base.Span = base.Span { ms: 1_209_600_000 }
 /// else wrote.
 priv fn watched_line(watch: data.PrWatch, title: str, news: Vec<str>, now: data.PrSeen, fence: base.Fence) -> str {
     let out: str = "PR #${watch.number}"
-    if !title.trim().is_empty() { out.push(" ${fence.inline(cap(one_line(title), TITLE_LIMIT))}") }
+    if !title.trim().is_empty() { out.push(" ${fence.inline(base.noted(title, TITLE_LIMIT))}") }
     if data.pull_parts(watch.url) is .Some((repo, _)) { out.push(" ($repo)") }
     out.push(": ${std.text.join(news, ", ")}")
     if now.state == .Open { out.push(". Now: ${now.summary()}") }
     out.push(". ${watch.url}")
-    let why: str = cap(one_line(watch.why ?? ""), REASON_LIMIT)
+    let why: str = base.noted(watch.why ?? "", REASON_LIMIT)
     if !why.is_empty() { out.push(" (you're watching it to: ${fence.inline(why)})") }
     out
 }

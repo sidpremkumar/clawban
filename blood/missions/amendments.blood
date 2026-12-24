@@ -149,11 +149,11 @@ fn escaped(mut m: data.Mission, given: Vec<data.EscapeDraft>, now: data.Now) fai
 
 /// The user decided on an amendment.
 fn resolved(m: data.Mission, a: data.Amendment) -> str {
-    let about: str = "Amendment #${a.seq} on mission \"${m.title}\" (stages: ${std.text.join(a.affected_stages, ", ")}): ${a.summary}."
+    let about: str = "Amendment #${a.seq} on mission \"${base.noted(m.title)}\" (stages: ${noted_all(a.affected_stages, ", ")}): ${base.noted(a.summary, SAID_MOST)}."
     if a.status != .Approved { return "[Clawban] The user rejected $about Keep the frozen plan as-is or propose a revised amendment if needed." }
     let s: str = "[Clawban] The user approved $about"
     if m.effective_plan_digest is .Some(now) { s.push(" Effective plan digest is now ${short_digest(now)}.") }
-    if !a.supersedes.is_empty() { s.push(" Superseded ACs: ${std.text.join(a.supersedes.map { r => "${r.value.id} → ${r.value.replacement_id}" }, ", ")}.") }
+    if !a.supersedes.is_empty() { s.push(" Superseded ACs: ${std.text.join(a.supersedes.map { r => "${base.noted(r.value.id, 40)} → ${base.noted(r.value.replacement_id, 40)}" }, ", ")}.") }
     if !a.updated_briefs.is_empty() { s.push(" Updated frozen stage brief(s) and card notes for: ${std.text.join(a.updated_briefs.map { b => b.value.stage_tag.clone() }, ", ")}.") }
     s
 }
