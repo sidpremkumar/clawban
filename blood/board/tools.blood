@@ -20,6 +20,8 @@ pub struct PullCount { pub open: u64 = 0, pub failing: u64 = 0 }
 pub struct Tools {
     /// A board that reviews pull requests, which has another screen for them.
     pub review: bool = false
+    /// That one is on show now. It leads to the cards itself, and there are none to filter.
+    pub queue: bool = false
     /// `.None` for a board without agents or a repository.
     pub pulls: Option<PullCount> = .None
     pub captain: CaptainIs = .Quiet
@@ -137,7 +139,7 @@ priv fn worded(mut v: ui.View<ToolIn>, key: str, label: str, roomy: bool, look: 
 priv fn draw_tools(mut v: ui.View<ToolIn>, b: Toolbar, tools: Tools, roomy: bool, t: kit.Theme) {
     let tip = "Board options: Done column, Linear, canvases and settings"
     kit.icon_button(mut v, "options", "Board Options", "ellipsis", kit.ButtonLook { tip }, t, .Press { what: .Options })
-    if tools.review {
+    if tools.review && !tools.queue {
         // The other one is this board, so only it says anything.
         kit.segmented(mut v, "review", "View", ["Review", "Cards"], 1, t, { _ => ToolIn.Press { what: .Review } })
     }
@@ -158,6 +160,7 @@ priv fn draw_tools(mut v: ui.View<ToolIn>, b: Toolbar, tools: Tools, roomy: bool
     }
     worded(mut v, "captain", if needs { "Captain needs you" } else { "Captain" }, roomy, captain, t, .Captain)
     draw_yard(mut v, tools, roomy, t)
+    if tools.queue { return }
     v.row("filter", ui.Box { w: kit.pt(t.scaled(if roomy { FIELD } else { FIELD_LEAST })) }) { mut v =>
         kit.field(mut v, "field", "Filter", b.filter, kit.FieldLook { hint: "Filter", all_keys: true }, t, { move what => ToolIn.Filter { what: move what } })
     }

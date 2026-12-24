@@ -26,6 +26,8 @@ pub enum Msg {
     Canvases { at: u64, what: screens.canvases.In }
     Yard { what: screens.yard.In }
     Pulls { what: PullsIn }
+    /// The queue of a review board.
+    Queue { what: screens.review.QueueIn }
     /// The line between a mission's canvas and its column.
     Bench { what: kit.EdgeIn }
     /// New Session, or the form for a new board.
@@ -260,6 +262,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.inbox.screen.bars = is.bars
                 a.window.making.set_bars(is.bars)
                 a.window.pulls.set_bars(is.bars)
+                a.window.queue.screen.set_bars(is.bars)
                 a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
@@ -270,7 +273,7 @@ impl shell.App<Win, Msg> for Mac {
             .Files { .. } | .Chat { it: .Typed { heard: .Files { .. }, .. } } if a.window.prefs.is_open() => ()
             .Chat { it } => {
                 if it is .Seen { seen } { a.window.is_seen = seen }
-                if a.window.chats.is_left_by(it) { if a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
+                if a.window.chats.is_left_by(it) { if a.window.pull_talk().is_some() || a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 let asked = ui.Cmds.new<chat.In>()
                 a.window.chats.screen.update(it.clone(), mut asked)
                 asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
@@ -297,6 +300,7 @@ impl shell.App<Win, Msg> for Mac {
             .Canvases { at, what } => a.on_canvases(at, what.clone(), mut cmds)
             .Yard { what } => a.on_yard(what.clone(), mut cmds)
             .Pulls { what } => a.on_pulls(what.clone(), mut cmds)
+            .Queue { what } => a.on_queue(what.clone(), mut cmds)
             .Bench { what } => a.window.drag_bench(what)
             .Making { what } => a.on_making(what.clone(), mut cmds)
             .MissionKey { key, mods, down } => a.window.missions.screen.key(key, mods, down)
@@ -333,6 +337,8 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
                 a.window.pulls.look(at, zone)
+                a.window.queue.screen.now = at
+                a.window.queue.screen.zone_minutes = zone.ms / 60_000
             }
             // It only wakes the loop: `main` reads the clock.
             .Minute => cmds.after(std.time.millis(60_000), .Minute)
@@ -382,6 +388,8 @@ impl shell.App<Win, Msg> for Mac {
         if undone != "" { a.not_yet(undone, mut cmds) }
         // New Session, which may have the keyboard again.
         a.heed_making(mut cmds)
+        a.heed_queue(mut cmds)
+        let _ = a.fill_queue()
         a.heed_pulls(mut cmds)
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
@@ -440,7 +448,7 @@ impl shell.App<Win, Msg> for Mac {
         // Those that can have a secret in a field hear of a window without them, too.
         if a.window.bridge.measured(scene) { moved = true }
         if a.window.has_yard() && a.window.yard.measured(scene) { moved = true }
-        if a.window.page is .Some(_) && !a.window.has_yard() && a.window.cards.screen.measured(scene, now_ns) { moved = true }
+        if a.window.page is .Some(_) && !a.window.has_yard() && !a.window.on_queue() && a.window.cards.screen.measured(scene, now_ns) { moved = true }
         if a.window.card.screen.measured(scene, now_ns) { moved = true }
         if a.window.card.sheets.measured(scene) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
@@ -450,8 +458,11 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
         if !a.window.prefs.is_open() && a.window.making.measured(scene, now_ns) { moved = true }
-        if a.window.side.on is .Pulls && a.window.pulls.measured(scene, now_ns) { moved = true }
+        if a.window.shows_pulls() && a.window.pulls.measured(scene, now_ns) { moved = true }
+        if a.window.page is .Some(_) && a.window.queue.screen.measured(scene, now_ns) { moved = true }
         for s in mut a.window.prefs.open { if s.measured(scene, now_ns) { moved = true } }
+        // There may be room for the page now, or none any more.
+        if a.fill_queue() { moved = true }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
         a.window.heed_chat(a.window.chats.screen.take())

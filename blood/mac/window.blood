@@ -45,6 +45,7 @@ pub struct Window {
     crane: Crane = Crane {}
     making: Making = Making {}
     pulls: Pulls = Pulls.new()
+    queue: QueueHere = QueueHere.new()
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
     /// How the services stand.
@@ -140,6 +141,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.inbox_takes(it)
         w.making.takes(it, w.boards.boards.clone())
         w.pulls.takes(it)
+        w.queue.screen.take(it.read, it.page)
     }
     if w.canvases_take(what) { return .None }
     if what is .Unread { it } {
@@ -181,6 +183,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             }
             .Board(page) => if w.side.on == .Board(page.board.id) {
                 w.page = .Some((page.clone(), it.revision))
+                w.queue.screen.show(page)
                 w.chats.link_to(page.cards)
                 w.missions.news += 1
             }
@@ -200,6 +203,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             .Settings(page) => {
                 w.timings.on = page.settings.app.value.perf_timings
                 w.cards.settle(page.settings)
+                w.queue.screen.bots = page.settings.review.value.bots.clone()
                 w.takes_settings(page, it.revision)
             }
             _ => ()
@@ -224,13 +228,16 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 return .None
             }
             // The page or the sheet that asked says it.
-            if w.card.asks.contains(it.read) || w.pulls.misses(it) { return .None }
+            if w.card.asks.contains(it.read) || (w.on_queue() && w.queue.screen.refused(it.read, in_one(refusal(it.why)))) || w.pulls.misses(it) { return .None }
             if it.read is .Card(id) && w.goal == .Some(.Card(id)) { w.goal = .None }
             // Whatever shows one says it in its place, and nobody waits any more for one that comes late.
             if it.read is .Canvas { .. } | .Query { .. } { return .None }
             return .Some(refusal(it.why))
         }
-        .Fresh { n, it } => w.pulls.is_fresh(n, it)
+        .Fresh { n, it } => {
+            if it is .Ok(held) { w.queue.screen.take(held.read, held.page) }
+            if w.pulls.is_fresh(n, it) is .Some(read) && it is .Err(why) { let _ = w.queue.screen.refused(read, in_one(refusal(why))) }
+        }
         .Ended { how: .Did(answer), .. } => {
             for at in answer.made { if at is .Board(id) { w.made = .Some(id) } }
             w.go_to_made()
@@ -274,6 +281,7 @@ fn Window.read(mut w: Window) {
     for one in w.card_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.canvas_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.queue_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.pull_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.making.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
@@ -423,7 +431,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
                 if w.side.on is .Pulls { return draw_pulls(w, t, mut v) }
-                if !w.has_yard() {
+                if w.on_queue() { draw_pulls(w, t, mut v) } else if !w.has_yard() {
                     v.col("board", ui.Box.fill()) { mut v =>
                         draw_banners(w, t, mut v)
                         draw_middle(w, t, mut v)
@@ -442,6 +450,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_page_over(w, t, mut v)
     draw_canvases_over(w, t, mut v)
     draw_pulls_over(w, t, mut v)
+    draw_queue_over(w, mut v, t)
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
     draw_making(w, t, mut v)
     draw_prefs(w, t, mut v)

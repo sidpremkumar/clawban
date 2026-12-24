@@ -56,5 +56,6 @@ test "a crate is carried to the mate, whose badge says so for a while, and a sec
         if landed == 0 && c.says == "Sent D6 to mate" { landed = now }
     }
     let took = (landed - SECOND * 2).to_f32() / 1.0e9
-    std.test.assert_eq("how it went", (took > 1.0, took < 4.0, now - landed, c.says, c.trip.is_none()), (true, true, SAYS_NS, "", true))
+    assert took > 1.0 && took < 4.0 && c.says == "" && c.trip.is_none()
+    std.test.assert_eq("how long the badge says so", now - landed, SAYS_NS)
 }

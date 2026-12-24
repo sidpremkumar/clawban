@@ -121,7 +121,7 @@ pub fn Scenes.on(mut s: Scenes, move it: SceneIn, mut cmds: ui.Cmds<SceneIn>) {
         .Note { what } => match move what {
             .Change { change } => { let _ = s.note.apply_change(change) }
             .Submit => s.said = "Sent: ${s.note.value}"
-            .Escape | .Leave => ()
+            .Escape | .Leave | .Past { .. } => ()
         }
         .Secret { what } => if move what is .Change { change } { let _ = s.secret.apply_change(change) }
         .Rename => {

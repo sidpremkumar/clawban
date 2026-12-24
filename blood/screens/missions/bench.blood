@@ -87,7 +87,8 @@ pub fn Screen.ends<Msg>(s: Screen, w: ui.Scene<Msg>) -> (Option<ui.Rect>, Option
     // As much of it as the list shows.
     let (top, end) = (std.num.max(card.y, view.y), std.num.min(card.y + card.h, view.y + view.h))
     let header = s.at.child("header")
-    (if end > top { .Some(ui.Rect { x: card.x, y: top, w: card.w, h: end - top }) } else { .None }, w.rect_of(header.child("parts").child("mate")) ?? w.rect_of(header))
+    let mate: Option<ui.Rect> = if w.rect_of(header.child("parts").child("mate")) is .Some(badge) { .Some(badge) } else { w.rect_of(header) }
+    (if end > top { .Some(ui.Rect { x: card.x, y: top, w: card.w, h: end - top }) } else { .None }, mate)
 }
 
 /// Which of its questions goes first: the one the user took, while it is asked.
