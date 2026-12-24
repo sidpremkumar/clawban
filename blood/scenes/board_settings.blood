@@ -8,7 +8,7 @@ fn made_up_sheet(t: kit.Theme) -> screens.board_settings.Screen {
     screens.board_settings.Screen.new(ui.key("window").child("scene").child("all").child("sheet"), SETTINGS_SLOT, page, 1, data.Settings {}, t)
 }
 
-/// Linear answers it at once, with two teams.
+/// Linear and T3 Code answer it at once, with two teams and two projects.
 fn made_up_form(t: kit.Theme) -> screens.board_settings.Screen {
     let s = screens.board_settings.Screen.new_board(ui.key("window").child("scene").child("all").child("form"), SETTINGS_SLOT, data.Settings {}, "2026-03-14", t)
     s.linear(true)
@@ -31,6 +31,9 @@ fn sheet_outs(mut s: screens.board_settings.Screen, mut asks: Vec<shell.Ask<Win,
         match one {
             .Box { slot, order } => asks.push(.Box { win: .Main, slot, order: order.clone() })
             .Ask(what) => s.heard(what, .Ok(match what {
+                .Projects => [data.Named { id: "p1", name: "Harbour", more: "/made-up/harbour" }, data.Named { id: "p2", name: "Lighthouse", more: "/made-up/lighthouse" }]
+                .Branches { .. } => [data.Named { id: "main", more: "default", name: "main" }, data.Named { id: "next", name: "next" }]
+                .Models(_) => [data.Named { id: "claude/opus", more: "Claude", name: "Opus" }, data.Named { id: "codex/gpt", more: "Codex", name: "GPT" }]
                 .LinearTeams => [data.Named { id: "t1", more: "BOA", name: "Boats" }, data.Named { id: "t2", more: "DOC", name: "Docks" }]
                 .LinearProjects { .. } => [data.Named { id: "p1", name: "Spring refit" }]
                 _ => [data.Named { id: "s1", more: "unstarted", name: "To Do" }, data.Named { id: "s2", more: "started", name: "Under way" }, data.Named { id: "s3", more: "completed", name: "Ashore" }]
