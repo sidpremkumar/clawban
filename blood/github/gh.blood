@@ -42,8 +42,9 @@ fn run_gh(held: Shared<std.sync.Mutex<Held>>, move what: outside.Run) -> outside
 
 /// What `gh` printed, or why it failed.
 fn printed(held: Shared<std.sync.Mutex<Held>>, move what: outside.Run) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
+    let changes = !what.reads
     let ran = run_gh(held, move what)?
-    if ran.status != 0 { fail refusal(held, ran) }
+    if ran.status != 0 { fail refusal(held, ran, changes) }
     works(held)
     ran.output
 }
@@ -61,7 +62,7 @@ fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>, 
     let errors = json.objects_in(answer, "errors") ?? []
     // What isn't there says the least of all that went wrong.
     let first = errors.find({ e => json.text_in(e, "type") != .Some("NOT_FOUND") }) ?? if errors.is_empty() { std.json.Value.Null } else { errors[0].clone() }
-    let refused: Option<outside.Failed> = if errors.is_empty() { .None } else { .Some(meant(held, first)) }
+    let refused: Option<outside.Failed> = if errors.is_empty() { .None } else { .Some(meant(held, first, !reads)) }
     if answer.get_view("data") is .Some(data) {
         if data.is_object() {
             works(held)
@@ -70,7 +71,7 @@ fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>, 
         }
     }
     if refused is .Some(why) { fail why }
-    if ran.status != 0 { fail refusal(held, ran) }
+    if ran.status != 0 { fail refusal(held, ran, !reads) }
     fail unreadable()
 }
 
@@ -92,15 +93,15 @@ priv fn note_budget(held: Shared<std.sync.Mutex<Held>>, data: std.json.Value) ne
     if left < LOW { hold(held, until, used_up(until)) }
 }
 
-priv fn meant(held: Shared<std.sync.Mutex<Held>>, error: std.json.Value) -> outside.Failed needs { std.sys.Clock } {
+priv fn meant(held: Shared<std.sync.Mutex<Held>>, error: std.json.Value, changes: bool) -> outside.Failed needs { std.sys.Clock } {
     let (kind, said) = (json.text_in(error, "type") ?? "", json.text_in(error, "message") ?? "")
     if kind == "NOT_FOUND" { return not_there() }
     if kind == "RATE_LIMITED" || kind == "RATE_LIMIT" || says_used_up(said) { return hold_for_limit(held) }
-    failed(said)
+    failed(said, changes)
 }
 
 /// What a `gh` that failed meant. Only what it says of itself counts: what it prints can hold the words of a pull request.
-fn refusal(held: Shared<std.sync.Mutex<Held>>, ran: outside.Ran) -> outside.Failed needs { std.sys.Clock } {
+fn refusal(held: Shared<std.sync.Mutex<Held>>, ran: outside.Ran, changes: bool) -> outside.Failed needs { std.sys.Clock } {
     let said = ran.errors.trim()
     if says_used_up(said) { return hold_for_limit(held) }
     // It exits with 4 for "sign in first".
@@ -110,7 +111,7 @@ fn refusal(held: Shared<std.sync.Mutex<Held>>, ran: outside.Ran) -> outside.Fail
         return why
     }
     if said.contains("HTTP 404") || said.contains("Could not resolve to a") { return not_there() }
-    failed(if said.is_empty() { "gh ended with status ${ran.status}." } else { said })
+    failed(if said.is_empty() { "gh ended with status ${ran.status}." } else { said }, changes)
 }
 
 priv fn hold_for_limit(held: Shared<std.sync.Mutex<Held>>) -> outside.Failed needs { std.sys.Clock } {
@@ -131,10 +132,21 @@ fn not_there() -> outside.Failed { outside.Failed { fault: .NotFound, why: "GitH
 fn unreadable() -> outside.Failed { outside.Failed { fault: .Unreadable, why: "GitHub's answer can't be read." } }
 fn refused(why: str) -> outside.Failed { outside.Failed { fault: .Refused, why: why.clone() } }
 
-/// What was said, cut to what fits in a message.
-fn failed(said: str) -> outside.Failed {
+/// What `gh` says when it never got to ask, and when it asked and the answer was lost. The first go first: a dial can time out too.
+const NEVER_SENT: [str; 6] = ["error connecting to", "dial tcp", "no such host", "connection refused", "tls handshake", "x509"]
+const ANSWER_LOST: [str; 10] = ["http 5", "eof", "connection reset", "broken pipe", "timeout", "goaway", "stream error", "deadline exceeded", "server closed", "something went wrong"]
+
+/// What was said, cut to what fits in a message. A change whose answer was lost may be there all the same.
+fn failed(said: str, changes: bool) -> outside.Failed {
     let end = said.floor_char_boundary(std.num.min(said.len(), QUOTE))
-    outside.Failed { fault: .Refused, why: "GitHub refused that.", quoted: "${said[..end]}" }
+    // An address in quotes can have any word in it.
+    let words = said.split("\"")
+    let small = std.text.ascii_lower_str(std.text.join([words[i].clone() for i in 0..words.len() if i % 2 == 0], ""))
+    let (fault, why): (outside.Fault, str) = if !changes { (.Refused, "GitHub refused that.") }
+        else if NEVER_SENT[..].any({ w => small.contains(w) }) { (.Unreachable, "GitHub can't be reached, so nothing was sent.") }
+        else if ANSWER_LOST[..].any({ w => small.contains(w) }) { (.TimedOut, "GitHub's answer was lost, so nobody knows whether it was done.") }
+        else { (.Refused, "GitHub refused that.") }
+    outside.Failed { fault, why, quoted: "${said[..end]}" }
 }
 
 fn gh(args: Vec<str>, reads: bool, timeout_ms: u64, input: str = "", folder: Option<str> = .None) -> outside.Run {

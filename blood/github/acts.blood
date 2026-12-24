@@ -107,7 +107,7 @@ priv fn label(held: Shared<std.sync.Mutex<Held>>, id: PullId, add: Vec<str>, rem
     let unquoted = std.text.join([words[i].clone() for i in 0..words.len() if i % 2 == 0], "")
     if !missing.is_empty() && !says_used_up(unquoted) { fail outside.Failed { fault: .NotFound, why: "GitHub has no such label.", quoted: std.text.join(missing, "\n") } }
     // The rest of what `gh` prints is advice.
-    fail refusal(held, outside.Ran { errors: ran.errors.trim().split("\n")[0].clone(), ..ran })
+    fail refusal(held, outside.Ran { errors: ran.errors.trim().split("\n")[0].clone(), ..ran }, true)
 }
 
 /// The labels `gh` couldn't find. `gh pr edit` stops at the first, `could not add label: 'foo' not found`; other commands name them

@@ -176,6 +176,8 @@ static uint32_t reason(NSError *error) {
         case NSURLErrorCannotFindHost:
         case NSURLErrorDNSLookupFailed: return WEB_E_NOT_FOUND;
         case NSURLErrorCannotConnectToHost:
+        case NSURLErrorInternationalRoamingOff:
+        case NSURLErrorDataNotAllowed:
         case NSURLErrorNotConnectedToInternet: return WEB_E_UNREACHABLE;
         case NSURLErrorServerCertificateHasBadDate:
         case NSURLErrorServerCertificateNotYetValid: return WEB_E_EXPIRED;
