@@ -173,6 +173,13 @@ priv fn read_agent(call: Call) -> Said needs { data.Engine } fails { data.Refuse
     said("Agent on \"${card.title}\": ${call.state_of(now)}$note, ${messages.len()} message(s).$asks ${open_in_clawban(card_link(card.id))}", info)?
 }
 
+/// "Yes" of "2. Yes", and all of a text without a number.
+priv fn after_number(text: str) -> str {
+    let .Ok(parts) = (try text.split_once(". ")) else { return text.clone() }
+    let number: Option<u64> = try std.text.parse_u64(parts.before)
+    if number.is_some() { parts.after.trim().clone() } else { text.clone() }
+}
+
 priv fn answer_agent(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
     let (card, agent) = call.card_agent()?
     if agent.runs_in() == .Rex { fail refused("Rex agents are answered directly in Rex, not through clawban_answer_agent.") }
@@ -197,7 +204,19 @@ priv fn answer_agent(call: Call) -> Said needs { data.Engine } fails { data.Refu
     let answers: Vec<str> = [one.trim().clone() for one in given.texts(ids[0])? ?? [] if !one.trim().is_empty()]
     if answers.is_empty() { fail refused("No answer for ${ids[0]} (\"${call.fence.inline(asked.text)}\"). Ask the user, then send what they picked or typed.") }
     let (picked, typed): (Vec<str>, Vec<str>) = ([], [])
-    for one in answers { if asked.choices.find({ c => is_same(c.label, one) }) is .Some(choice) { picked.push(choice.label) } else { typed.push(one.clone()) } }
+    // T3 Code gives a request with several questions as one, each choice with its question's number before it.
+    let several: bool = asked.many && asked.text.starts_with("1. ") && asked.text.contains("\n\n2. ")
+    for one in answers {
+        let fits: Vec<str> = [c.label.clone() for c in asked.choices if is_same(c.label, one) || several && is_same(after_number(c.label), one)]
+        if fits.len() == 1 || !several && !fits.is_empty() { picked.push(fits[0].clone()) } else if several && after_number(one) == one {
+            fail refused("${ids[0]} asks several things at once: ${call.fence.inline(asked.text)}. \"${call.fence.inline(one)}\" doesn't say which of them it answers. Begin each answer with its question's number, such as \"2. …\". Nothing was sent.")
+        } else { typed.push(one.clone()) }
+    }
+    // Where only one can be picked, a pick with more words is an answer in the user's own words, or T3 Code would leave them out.
+    if !asked.many && answers.len() > 1 {
+        picked = []
+        typed = answers.clone()
+    }
     let text: Option<str> = if typed.is_empty() { .None } else { .Some(listed(typed)) }
     let answer: data.Answer = call.act("answer", .Agent(.Answer { thread: agent.thread_id.clone(), request: asked.id.clone(), picked, text }))?
     let summary: str = call.fence.inline("${asked.text} → ${listed(answers)}")

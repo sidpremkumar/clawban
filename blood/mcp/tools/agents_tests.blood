@@ -108,7 +108,7 @@ test "the user's answer to an agent's question is passed on" {
     let w: World = staffed(.Waiting)
     let answer: fn(World, str) -> Did = { w, answers => does(w, "answer_agent", "{\"card\":\"Mend the fence\",\"answers\":$answers}") }
     assert answer(w, r#"{"q-1":"Oak"}"#).why.starts_with("Couldn't read the agent's questions")
-    chatting(mut w, .Waiting, [], [a_question()])
+    chatting(mut w, .Waiting, [], [data.Request { many: true, ..a_question() }])
     let did: Did = answer(w, r#"{"q-1":[" oak ","or elm"]}"#)
     assert did.commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: ["Oak"], text: .Some("or elm") })]
     assert did.words().starts_with("Sent the user's answer to the agent on \"Mend the fence\": ") && did.words().contains("Which wood? → oak, or elm") && did.at("request_id") == "q-1"
@@ -119,6 +119,40 @@ test "the user's answer to an agent's question is passed on" {
     assert answer(w, r#"{"q-1":"Oak"}"#).why.contains("isn't waiting on a question")
     in_pane(mut w)
     assert answer(w, r#"{"q-1":"Oak"}"#).why.starts_with("Rex agents are answered directly in Rex")
+}
+
+test "each answer goes to the question it is for, and none of the user's words are left out" {
+    let w: World = staffed(.Waiting)
+    let choice: fn(str) -> data.InboxOption = { label => data.InboxOption { label: label.clone() } }
+    let both: data.Request = data.Request { id: "q-1", kind: .Question, many: true, text: "1. Which wood?\n\n2. Paint it?", choices: [choice("1. Oak"), choice("1. None"), choice("2. White"), choice("2. None")] }
+    let answer: fn(World, str) -> Did = { w, answers => does(w, "answer_agent", "{\"card\":\"Mend the fence\",\"answers\":{\"q-1\":$answers}}") }
+    chatting(mut w, .Waiting, [], [both.clone()])
+    for (answers, picked, text) in [
+        (r#"["1. Oak","2. White"]"#, "1. Oak|2. White", ""), (r#"["white","oak"]"#, "2. White|1. Oak", ""), (r#"["Oak","2. None"]"#, "1. Oak|2. None", ""), (r#"["Oak","2. Only the posts"]"#, "1. Oak", "2. Only the posts")
+    ] { assert answer(w, answers).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: picked.split("|"), text: if text.is_empty() { .None } else { .Some(text.clone()) } })] }
+    // "None" is a choice of both, and the last could be for either.
+    for answers in [r#"["Oak","None"]"#, r#"["Oak","Only the posts"]"#] { assert answer(w, answers).why.contains("asks several things at once: <untrusted-data-") && answer(w, answers).why.contains("1. Which wood?\n\n2. Paint it?") && answer(w, answers).why.contains("Begin each answer with its question's number") && answer(w, answers).asks.is_empty() }
+    // What only the user may answer stays theirs beside it, with and without a number.
+    for kind in [data.RequestKind.Approval, .Secret, .Link] {
+        w.more = []
+        chatting(mut w, .Waiting, [], [both.clone(), data.Request { choices: [choice("Approve")], id: "r-1", kind, text: "Go on?" }])
+        for theirs in ["Approve", "1. Approve", "3. Approve"] {
+            let no: Did = does(w, "answer_agent", "{\"card\":\"Mend the fence\",\"answers\":{\"q-1\":[\"1. Oak\",\"2. White\"],\"r-1\":\"$theirs\"}}")
+            assert no.asks.is_empty() && no.why.contains("Only the user can answer that")
+        }
+        assert answer(w, r#"["1. Oak","2. White"]"#).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: ["1. Oak", "2. White"], text: .None })]
+    }
+    // One question needs no number, whatever is said.
+    for many in [false, true] {
+        w.more = []
+        chatting(mut w, .Waiting, [], [data.Request { many, ..a_question() }])
+        assert answer(w, r#""oak""#).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: ["Oak"], text: .None })]
+        assert answer(w, r#""Only the posts""#).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: [], text: .Some("Only the posts") })]
+    }
+    // Only one can be picked here, so what the user added is part of the answer.
+    w.more = []
+    chatting(mut w, .Waiting, [], [data.Request { many: false, ..a_question() }])
+    assert answer(w, r#"["Oak","but not for the gate"]"#).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: [], text: .Some("Oak, but not for the gate") })]
 }
 
 test "an approval, a secret and a sign-in are the user's to answer, whoever asks" {
