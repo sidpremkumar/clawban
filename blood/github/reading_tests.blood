@@ -328,7 +328,7 @@ test "of a long conversation the newest is read, and a page says what it lacks" 
     for part in [" comments(last:100){", "\nreviews(last:100){", "\nreviewThreads(last:100){", "contexts(first:100){totalCount ", "reviewRequests(first:100){totalCount ", "latestReviews(first:100){totalCount ", "comments(first:50){totalCount "] { std.test.assert_eq(part, PAGE.contains(part), true) }
     let long = DETAIL.replace("\"comments\":{\"totalCount\":1,", "\"comments\":{\"totalCount\":140,").replace("\"contexts\":{", "\"contexts\":{\"totalCount\":150,").replace("\"diffSide\":\"LEFT\",\"comments\":{", "\"diffSide\":\"LEFT\",\"comments\":{\"totalCount\":60,").replace("\"latestReviews\":{", "\"latestReviews\":{\"totalCount\":120,")
     // What GitHub refuses it says in words of others.
-    let no = ",\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"repository\",\"pullRequest\",\"commits\",\"nodes\",0,\"commit\",\"statusCheckRollup\"],\"message\":\"No\\n\\u202e access. ${"x".repeat(400)}\"}]}"
+    let no = ",\"errors\":[{\"type\":\"FORBIDDEN\",\"path\":[\"repository\",\"pullRequest\",\"commits\",\"nodes\",0,\"commit\",\"statusCheckRollup\"],\"message\":\"No\\n\\u202e access. ${"x ".repeat(200)}\"}]}"
     let hidden = "${DETAIL[..DETAIL.find("\"statusCheckRollup\"")?].clone()}\"statusCheckRollup\":null}}]}}}}$no"
     let nobody = ",\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\",\"reviewRequests\"],\"message\":\"No team\"}]}"
     let d = Desk.new([ok(long), ok(FILES_OF_IT), bad("gh: No access.", hidden), ok(FILES_OF_IT), bad("gh: No team", "${DETAIL[..DETAIL.len() - 1].clone()}$nobody"), ok(FILES_OF_IT)])
@@ -338,7 +338,7 @@ test "of a long conversation the newest is read, and a page says what it lacks" 
         std.test.assert_eq("long", page.lacks, ["Only the newest 1 of 140 comments are here.", "Only the first 2 of 120 reviewers are here.", "a/b.swift: Only the first 1 of 60 comments are here.", "Only the first 5 of 150 checks are here."])
         assert page.checks_cut && page.pull.checks is .Failing
         let kept = outside.GitHub.open("o/r#9")?
-        assert kept.lacks.len() == 1 && kept.lacks[0].starts_with("GitHub kept something back: No access. xxx") && kept.lacks[0].ends_with("x…") && kept.lacks[0].len() < 240
+        assert kept.lacks.len() == 1 && kept.lacks[0].starts_with("GitHub kept something back: No access. x x x") && kept.lacks[0].ends_with("x…") && kept.lacks[0].len() < 240
         assert kept.checks_cut && kept.checks.is_empty() && kept.pull.checks is .Unknown
         let whole = outside.GitHub.open("o/r#9")?
         assert whole.lacks.is_empty() && !whole.checks_cut && whole.pull.checks is .Failing
