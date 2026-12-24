@@ -345,8 +345,7 @@ pub fn Upkeep.run(mut u: Upkeep) needs { Tends, std.sys.Clock } fails { data.Gon
             continue
         }
         defer Shared.release(move all)
-        let came: Result<(), data.Gone> = Shared.with(all) { boards => try { while !are_changed(mut start, u.round(boards, moment())?)? {} } }
-        came?
+        Shared.with(all) { boards => try { while !are_changed(mut start, u.round(boards, moment())?)? {} } }?
     }
 }
 

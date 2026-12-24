@@ -93,9 +93,10 @@ fn Watcher.settle_done(mut w: Watcher, agents: Vec<OnCard>, boards: data.Workspa
             // Looking took a while, and so does settling. The user may have done something since, so it is read again before each.
             let .Some(all) = move data.Boards.now()? else { return next }
             defer Shared.release(move all)
-            let (now_is, now_loses): (Verdict, bool) = Shared.with(all) { there => (judge(there, there.live_coordinators(), placed(there, on.card)), loses_worktree(there, on.card)) }
-            what = now_is
-            loses = now_loses
+            loses = Shared.with(all) { there =>
+                what = judge(there, there.live_coordinators(), placed(there, on.card))
+                loses_worktree(there, on.card)
+            }
         }
         match what {
             .Leave => {}
