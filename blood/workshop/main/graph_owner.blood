@@ -28,6 +28,7 @@ pub linear struct GraphOwner {
     priv learn_seq: u64
     priv learn_state: data.LearnState
     priv active_capsule: Option<capsules.Capsule>
+    priv approved_recipes: Map<str, Vec<data.BootStep>>
     priv capsule_state: data.CapsuleState
     priv ops: Vec<data.WorkshopOpRecord>
     priv mcp_state: data.McpState
@@ -75,6 +76,7 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
         learn_seq: 0
         learn_state: data.LearnState {}
         active_capsule: .None
+        approved_recipes: Map.new()
         capsule_state: data.CapsuleState {}
         ops: []
         mcp_state: data.McpState {}
@@ -196,6 +198,11 @@ priv fn GraphOwner.write_l2_clean(g: GraphOwner, l2: data.L2TraceInfo, raw_body:
 pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut manager: worlds.Manager) -> bool
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, engine.Codes, outside.Hashes, outside.Channels, outside.Worlds, worlds.ProxyService, worlds.OtelService, web.Native } {
     match order {
+        .ApproveRepo { repo, commands } => {
+            g.approved_recipes.insert(repo.clone(), commands.clone())
+            manager.approve_repo(repo, commands)
+            true
+        }
         .RecordGraphSample { id, target_id, route, method, status, timing_ms, sql, raw_body, snapshot } => {
             g.order_seq += 1
             let fact = redact.clean(redact.RawEvent {
@@ -352,11 +359,39 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             true
         }
         .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => {
-            let (clean_route, clean_anchor) = (redact.normalize_route(start_route, g.redactor), redact.strip_secrets_and_pii(anchor, g.redactor))
+            let clean_anchor = redact.strip_secrets_and_pii(anchor, g.redactor)
             let is_wh = start_route.starts_with("/webhooks") || assertion_name == "webhook_idempotent_single_insert"
-            let recipe = if is_wh { "http-webhook" } else { "workshop-demo" }
-            let akind: capsules.AssertionKind = if is_wh { .CountEquals } else { .NoteSynced }
-            let cap = capsules.Capsule { id: id.clone(), commit: commit.clone(), world_recipe: recipe, persona: persona.clone(), start_route: clean_route.clone(), seed: 1, steps: [capsules.CapsuleStep { kind: if is_wh { "http_duplicate" } else { "click" }, anchor: clean_anchor.clone() }], schedule_json: redact.strip_secrets_and_pii(schedule_json, g.redactor), assertion: capsules.CapsuleAssertion { name: assertion_name.clone(), kind: akind, anchor: clean_anchor.clone(), expected: expected.clone() } }.freeze()
+            let akind: capsules.AssertionKind = if is_wh { .CountEquals }
+                else if clean_anchor.starts_with("json:") { .JsonFieldEquals }
+                else if clean_anchor.starts_with("status:") { .HttpStatus }
+                else if clean_anchor.starts_with("header:") { .HeaderEquals }
+                else if clean_anchor.starts_with("body:not_contains") { .BodyNotContains }
+                else if clean_anchor.starts_with("body:contains") { .BodyContains }
+                else { .NoteSynced }
+            let steps: Vec<capsules.CapsuleStep> = []
+            let clean_route = "/"
+            if is_wh {
+                clean_route = redact.normalize_route(start_route, g.redactor)
+                steps.push(capsules.CapsuleStep { kind: "http_duplicate", anchor: clean_route.clone() })
+            } else if !(akind is .NoteSynced) {
+                for seg in start_route.split("->") {
+                    let s = seg.trim()
+                    if s.is_empty() { continue }
+                    let (kind, raw_r) = if s.starts_with("POST ") { ("http_post", s[5..].trim()) }
+                        else if s.starts_with("PUT ") { ("http_put", s[4..].trim()) }
+                        else if s.starts_with("DELETE ") { ("http_delete", s[7..].trim()) }
+                        else if s.starts_with("GET ") { ("http_get", s[4..].trim()) }
+                        else { ("http_get", s) }
+                    let nr = redact.normalize_route(raw_r, g.redactor)
+                    if steps.is_empty() { clean_route = nr.clone() }
+                    steps.push(capsules.CapsuleStep { kind, anchor: nr })
+                }
+            } else {
+                clean_route = redact.normalize_route(start_route, g.redactor)
+                steps.push(capsules.CapsuleStep { kind: "click", anchor: clean_anchor.clone() })
+            }
+            let recipe = if is_wh { "http-webhook" } else if !(akind is .NoteSynced) { "http-world" } else { "workshop-demo" }
+            let cap = capsules.Capsule { id: id.clone(), commit: commit.clone(), world_recipe: recipe, persona: persona.clone(), start_route: clean_route.clone(), seed: 1, steps, schedule_json: redact.strip_secrets_and_pii(schedule_json, g.redactor), assertion: capsules.CapsuleAssertion { name: assertion_name.clone(), kind: akind, anchor: clean_anchor.clone(), expected: expected.clone() } }.freeze()
             g.order_seq += 1
             let fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "capsule.frozen", raw_id: cap.id.clone(), id_prefix: "f", route: clean_route.clone(), method: "POST", status_code: 200, action_order: g.order_seq }, g.scrambler, g.redactor)
             Shared.with_mutex(g.store) { mut o => if take_store(mut o) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut o, move st) } }
@@ -366,10 +401,14 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
         .RunCapsule { repo, base_ref, head_ref, tamper_check } => {
             let .Some(cap) = g.active_capsule.clone() else { g.capsule_state.error = "ERR_NO_CAPSULE: Freeze a Capsule before running."; return true }
             if !tamper_check.is_empty() { cap.assertion.expected = tamper_check.clone() }
-            let result = provide { capsules.LiveFixtureExecutor(if !repo.is_empty() { repo.clone() } else { g.capsule_state.repo.clone() }) } { capsules.run_red_to_green(cap, base_ref, head_ref) }
+            let target_repo = if !repo.is_empty() { repo.clone() } else { g.capsule_state.repo.clone() }
+            let approved_steps = g.approved_recipes.lookup(target_repo) ?? []
+            let base_sha = capsules.resolve_commit_sha(target_repo, base_ref).ok() ?? base_ref.clone()
+            let head_sha = capsules.resolve_commit_sha(target_repo, head_ref).ok() ?? head_ref.clone()
+            let result = provide { LiveWorldRuntime } { provide { capsules.WorldCapsuleExecutor(target_repo, approved_steps) } { capsules.run_red_to_green(cap, base_sha, head_sha) } }
             let runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in result.base_runs]
             for r in result.head_runs { runs.push(to_run_info(r)) }
-            g.capsule_state.commit = base_ref.clone(); g.capsule_state.head_ref = head_ref.clone(); g.capsule_state.verdict = result.verdict.label()
+            g.capsule_state.commit = base_sha; g.capsule_state.head_ref = head_sha; g.capsule_state.verdict = result.verdict.label()
             g.capsule_state.flaky = result.flaky; g.capsule_state.failing_assertion = result.failing_assertion; g.capsule_state.reason = result.reason.clone(); g.capsule_state.runs = runs; g.capsule_state.error = ""
             let gate = if result.reason.contains("ERR_CHECK_TAMPERED") { "Tamper: Blocked (ERR_CHECK_TAMPERED)" } else if result.reason.contains("crash does not count") { "Crash: Blocked (not red)" } else if result.flaky { "2/3 Flaky: Inconclusive" } else { "" }
             if !gate.is_empty() && !g.capsule_state.gates.contains(gate) { g.capsule_state.gates.push(gate) }
@@ -633,14 +672,15 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             }
             let expected_digest = if !check_digest.is_empty() { check_digest.clone() } else { cap.check_digest.clone() }
             let target_repo = repo.clone()
-            let base_sha = resolve_git_sha(target_repo, base_ref)
-            let head_sha = resolve_git_sha(target_repo, head_ref)
+            let base_sha = capsules.resolve_commit_sha(target_repo, base_ref).ok() ?? base_ref.clone()
+            let head_sha = capsules.resolve_commit_sha(target_repo, head_ref).ok() ?? head_ref.clone()
+            let approved_steps = g.approved_recipes.lookup(target_repo) ?? []
             let (verdict_kind, base_red, head_green, flaky, detail, runs): (data.CapsuleVerdictKind, u8, u8, bool, str, Vec<data.CapsuleRunInfo>) = if target_repo.is_empty() {
                 (.Blocked, 0, 0, false, "ERR_NO_REPO: no authorized repository bound for this Capsule run", [])
             } else if !check_digest.is_empty() && cap.check_digest != check_digest {
                 (.Blocked, 0, 0, false, "ERR_CHECK_TAMPERED: frozen check_digest mismatch", [])
             } else {
-                let res = provide { capsules.LiveFixtureExecutor(target_repo.clone()) } { capsules.run_red_to_green(cap.clone(), base_sha, head_sha) }
+                let res = provide { LiveWorldRuntime } { provide { capsules.WorldCapsuleExecutor(target_repo.clone(), approved_steps) } { capsules.run_red_to_green(cap.clone(), base_sha, head_sha) } }
                 let all_runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in res.base_runs]
                 let (br, hg): (u8, u8) = (0, 0)
                 for r in res.base_runs { if r.outcome is .AssertionFailed { .. } { br += 1 } }
@@ -660,27 +700,6 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
         }
         _ => false
     }
-}
-
-priv fn is_hex_sha(s: str) -> bool {
-    if s.len() != 40 { return false }
-    std.bytes.of_str(s).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') })
-}
-
-priv fn is_safe_ref(r: str) -> bool {
-    if r.is_empty() || r.len() > 64 || r.starts_with("-") || r.contains("..") { return false }
-    std.bytes.of_str(r).all({ ch => std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == '~' || ch == '^' })
-}
-
-priv fn resolve_git_sha(repo: str, git_ref: str) -> str needs { std.sys.Process } {
-    if repo.is_empty() || !is_safe_ref(git_ref) { return git_ref.clone() }
-    if is_hex_sha(git_ref) { return std.text.lower(git_ref) }
-    let cmd = std.sys.command("/usr/bin/git")
-    cmd.args = ["-C", repo.clone(), "rev-parse", "--verify", "${git_ref}^{commit}"]
-    let .Ok(ran) = (try std.sys.Process.run_status(cmd)) else { return git_ref.clone() }
-    if !(ran.status is .Code { code: 0 }) { return git_ref.clone() }
-    let sha = std.text.from_utf8_lossy(ran.stdout).trim().clone()
-    if is_hex_sha(sha) { std.text.lower(sha) } else { git_ref.clone() }
 }
 
 priv fn to_run_info(r: capsules.SingleRun) -> data.CapsuleRunInfo {
@@ -772,40 +791,11 @@ pub fn GraphOwner.ops_status(g: GraphOwner) -> Vec<data.WorkshopOpRecord> { g.op
 
 priv struct FrontDoorHttpReq { port: u16, token: str, method: str, path: str, body: str }
 
-priv fn front_door_http_call(r: FrontDoorHttpReq) -> (u16, str, str, str) needs { std.sys.Net, std.sys.Clock, engine.Codes } {
-    if !outside.is_allocated_loopback_port(r.port, true) { return (0, "", "", "invalid loopback port") }
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(r.port), .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { e => return (0, "", "", e.kind.message()) }
-    defer std.sys.Net.close_quiet(move fd)
-    let _ = engine.Codes.socket_timeout(fd.borrow().raw_fd(), FRONT_DOOR_TIMEOUT_MS)
-    let deadline = std.sys.Clock.now() + FRONT_DOOR_TIMEOUT_MS * 1_000_000
-    let req = std.bytes.Bytes.new()
-    req.push_str("${r.method} ${r.path} HTTP/1.1\r\nHost: 127.0.0.1:${r.port}\r\nX-Clawban-World-Token: ${r.token}\r\n")
-    if !r.body.is_empty() { req.push_str("Content-Type: application/json\r\nContent-Length: ${r.body.len()}\r\n") }
-    req.push_str("Connection: close\r\n\r\n")
-    if !r.body.is_empty() { req.push_str(r.body) }
-    if (try std.sys.Net.send(fd, req.view_of())).is_err() { return (0, "", "", "send timed out or failed") }
-    let buf = std.bytes.Bytes.new()
-    while buf.len() < 16_384 {
-        if std.sys.Clock.now() >= deadline { return (0, "", "", "ERR_TIMEOUT: front-door HTTP request timed out") }
-        match (try std.sys.Net.recv_upto(fd, mut buf, 4096)) {
-            .Ok(n) if n > 0 => ()
-            .Ok(_) => break
-            .Err(e) => return (0, "", "", "ERR_TIMEOUT: ${e.kind.message()}")
-        }
-    }
-    let text = std.text.from_utf8_lossy(buf)
-    let sep = (try text.find("\r\n\r\n")).ok() ?? text.len()
-    let hdrs = text[..sep].clone()
-    let resp_body = if sep + 4 <= text.len() { text[sep + 4..].trim().clone() } else { "" }
-    let parts = hdrs.split("\n")[0].split(" ")
-    let status: u16 = if parts.len() >= 2 { (try std.text.parse_u64(parts[1].trim())).ok().map({ move v => v.to_u16() }) ?? 0 } else { 0 }
-    let tp = ""
-    for line in hdrs.lines() {
-        if std.text.lower(line).starts_with("traceparent:") {
-            if (try line.find(":")).ok() is .Some(c) { tp = line[c + 1..].trim().clone() }
-        }
-    }
-    (status, tp, resp_body, "")
+priv fn front_door_http_call(r: FrontDoorHttpReq) -> (u16, str, str, str) needs { outside.Worlds, std.sys.Net, std.sys.Clock, engine.Codes } {
+    let res = front_door_exchange(capsules.BootedWorld { front_door_port: r.port, auth_token: r.token.clone() }, capsules.HttpExchangeReq { method: r.method.clone(), path: r.path.clone(), body: r.body.clone() }, "", FRONT_DOOR_TIMEOUT_MS)
+    if !res.error.is_empty() { return (0, "", "", res.error) }
+    let tp = res.headers.find({ h => std.text.eq_ignore_ascii_case(h.0, "traceparent") }).map({ move h => h.1 }) ?? ""
+    (res.status, tp, res.body.trim().clone(), "")
 }
 
 /// Returns the cached `data.GraphStatus` summary included in `clawban-workshop`'s `Heartbeat` (0 disk/CRC scans per Heartbeat).

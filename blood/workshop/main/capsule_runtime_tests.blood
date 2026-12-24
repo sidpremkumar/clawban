@@ -1,0 +1,148 @@
+/// End-to-end live integration tests of universal `capsules.WorldCapsuleExecutor` + `LiveWorldRuntime`
+/// backed by real `worlds.LiveWorlds` (FD_CLOEXEC + PGID reaping), real `worlds.LiveProxy` (S4 authenticated
+/// reverse-proxy front door + S2 Schedule), and real detached git worktrees across 2+ unlike multi-file repos.
+namespace workshop.main
+
+priv fn fixture_script(rel: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let cwd = std.sys.Env.var("PWD") ?? "."
+    for prefix in ["fixtures", "blood/fixtures", "../fixtures", "../../fixtures"] {
+        let p = std.path.join(std.path.join(cwd, prefix), rel)
+        if (try std.sys.Fs.exists(p)) == .Ok(true) { return p }
+    }
+    std.path.join(std.path.join(cwd, "fixtures"), rel)
+}
+
+priv fn worktree_count(repo: str) -> u64 needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/git")
+    cmd.args = ["-C", repo.clone(), "worktree", "list", "--porcelain"]
+    let .Ok(ran) = (try std.sys.Process.run_status(cmd)) else { return 999 }
+    let n: u64 = 0
+    for line in std.text.from_utf8_lossy(ran.stdout).lines() { if line.starts_with("worktree ") { n += 1 } }
+    n
+}
+
+priv fn init_py_repo(script_rel: str, dest: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/python3")
+    cmd.args = [fixture_script(script_rel), dest.clone()]
+    let ran = std.sys.Process.run_status(cmd) catch { e => return .Err(e.kind.message()) }
+    if ran.status is .Code { code: 0 } { .Ok(()) } else { .Err("init script failed") }
+}
+
+priv fn rm_rf(path: str) needs { std.sys.Process } {
+    let rm = std.sys.command("/bin/rm"); rm.args = ["-rf", path.clone()]
+    let _ = (try std.sys.Process.run_status(rm)).is_ok()
+}
+
+test "WorldCapsuleExecutor live multi-file repo (clawban-workshop.json 2-step build->serve + S4 front door + S2 duplicate schedule)" {
+    provide { std.sys.Host, engine.Codes, outside.CommonCrypto, outside.AppleHashes, worlds.Native, worlds.ProxyNative } {
+        let home = std.sys.Env.var("HOME") ?? "/tmp"
+        let dir = "/tmp/clawban-o4-mf-${std.sys.Process.pid()}"
+        assert init_py_repo("workshop-gauntlet/multifile-demo/init_multifile_commits.py", dir).is_ok()
+        defer rm_rf(dir)
+
+        let .Ok(.Some(approved)) = capsules.load_repo_boot_recipe(dir) else { assert false; return }
+        let dup_sched = "{\"tier\":\"Owned\",\"caps\":{\"maxBytes\":4194304,\"maxMessages\":128,\"maxDurationMs\":15000},\"rules\":[{\"id\":1,\"matchOp\":{\"transport\":\"http\",\"method\":\"POST\",\"pathContains\":\"/api/checkout\",\"occurrence\":1},\"action\":\"duplicate\",\"delayMs\":0,\"duplicateCount\":1,\"enabled\":true}]}"
+        let cap = capsules.Capsule {
+            id: "cap-o4-multifile", commit: "base", world_recipe: "multifile-demo", persona: "alice", start_route: "/api/orders"
+            steps: [
+                capsules.CapsuleStep { kind: "http_post", anchor: "/api/checkout", value: "{\"idempotency_key\":\"idem-{{run}}\",\"sku\":\"widget-01\",\"run\":{{run}}}" }
+                capsules.CapsuleStep { kind: "http_get", anchor: "/api/orders" }
+            ]
+            schedule_json: dup_sched
+            assertion: capsules.CapsuleAssertion { name: "checkout_idempotent_single_order", kind: .JsonFieldEquals, anchor: "json:$.orders_count", expected: "1" }
+        }.freeze()
+
+        provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
+            provide { outside.DryRunWorlds } {
+                provide { LiveWorldRuntime } {
+                    // 1. Unapproved repo fails closed (Blocked, 0 leaked worktrees).
+                    let unapp = provide { capsules.WorldCapsuleExecutor(dir, []) } { capsules.run_red_to_green(cap, "base", "fix") }
+                    assert unapp.verdict == .Blocked && unapp.reason.contains("unapproved or missing boot recipe")
+                    assert worktree_count(dir) == 1
+
+                    // 2. Approved 2-step multi-file recipe: 3/3 base red -> 3/3 fix green!
+                    provide { capsules.WorldCapsuleExecutor(dir, approved) } {
+                        let pass = capsules.run_red_to_green(cap, "base", "fix")
+                        assert pass.verdict == .Passed && !pass.flaky
+                        assert pass.failing_assertion == "checkout_idempotent_single_order"
+                        assert pass.base_runs.len() == 3 && pass.head_runs.len() == 3
+                        assert worktree_count(dir) == 1
+
+                        // 3. HeaderEquals + HttpStatus assertions on live response.
+                        let hdr_cap = capsules.Capsule {
+                            id: "cap-o4-hdr", commit: "base", world_recipe: "multifile-demo", persona: "alice", start_route: "/api/orders"
+                            steps: [capsules.CapsuleStep { kind: "http_get", anchor: "/api/orders" }]
+                            assertion: capsules.CapsuleAssertion { name: "strict_guard_header", kind: .HeaderEquals, anchor: "header:X-Inventory-Guard", expected: "strict" }
+                        }.freeze()
+                        let hdr_res = capsules.run_red_to_green(hdr_cap, "base", "fix")
+                        assert hdr_res.verdict == .Passed && worktree_count(dir) == 1
+
+                        // 4. Crash != red -> Blocked, 2/3 flaky -> Inconclusive, tampered-recipe -> Blocked.
+                        let crash = capsules.run_red_to_green(cap, "crash", "fix")
+                        assert crash.verdict == .Blocked && crash.reason.contains("crash does not count as valid red")
+                        let flaky = capsules.run_red_to_green(cap, "base", "flaky")
+                        assert flaky.verdict == .Inconclusive && flaky.flaky
+                        let tampered = capsules.run_red_to_green(cap, "base", "tampered-recipe")
+                        assert tampered.verdict == .Blocked && tampered.reason.contains("unapproved or missing boot recipe")
+                        assert worktree_count(dir) == 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "WorldCapsuleExecutor live api-demo (2nd unlike repo) and workshop-demo + hung-timeout / heavy-stderr safety" {
+    provide { std.sys.Host, engine.Codes, outside.CommonCrypto, outside.AppleHashes, worlds.Native, worlds.ProxyNative } {
+        let home = std.sys.Env.var("HOME") ?? "/tmp"
+        // Repo #2: api-demo (webhook idempotency with clawban-workshop.json + go.mod + server.py)
+        let api_dir = "/tmp/clawban-o4-api-${std.sys.Process.pid()}"
+        assert init_py_repo("workshop-gauntlet/api-demo/init_api_commits.py", api_dir).is_ok()
+        defer rm_rf(api_dir)
+        let .Ok(.Some(api_steps)) = capsules.load_repo_boot_recipe(api_dir) else { assert false; return }
+        let api_cap = capsules.Capsule {
+            id: "cap-o4-api", commit: "base", world_recipe: "http-webhook", persona: "http", start_route: "/webhooks/invoice"
+            steps: [capsules.CapsuleStep { kind: "http_duplicate", anchor: "/webhooks/invoice" }]
+            assertion: capsules.CapsuleAssertion { name: "webhook_idempotent_single_insert", kind: .CountEquals, anchor: "json:$.orders_count", expected: "1" }
+        }.freeze()
+
+        // Repo #3: hung boot + 256 KiB heavy stderr server
+        let safe_dir = "/tmp/clawban-o4-safe-${std.sys.Process.pid()}"
+        let setup = "import os,subprocess,sys\nd=sys.argv[1]\nos.makedirs(d,exist_ok=True)\nfor c in (['git','init','-q'], ['git','config','user.email','t@example.com'], ['git','config','user.name','T']): subprocess.run(c,cwd=d,check=True)\nopen(os.path.join(d,'app.py'),'w').write('import time; time.sleep(60)\\n')\nsubprocess.run(['git','add','app.py'],cwd=d,check=True); subprocess.run(['git','commit','-q','-m','hang'],cwd=d,check=True); subprocess.run(['git','branch','-f','hang'],cwd=d,check=True)\nnoisy='import http.server,json,os,sys\\nsys.stderr.write(\"E\"*262144+chr(10)); sys.stderr.flush()\\nclass H(http.server.BaseHTTPRequestHandler):\\n def log_message(self,*a): pass\\n def do_GET(self):\\n  if self.path==\"/check\": sys.stderr.write(\"F\"*262144+chr(10)); sys.stderr.flush()\\n  b=json.dumps({\"ok\":True,\"val\":\"clean\"}).encode()\\n  self.send_response(200); self.send_header(\"Content-Type\",\"application/json\"); self.send_header(\"Content-Length\",str(len(b))); self.end_headers(); self.wfile.write(b)\\ns=http.server.HTTPServer((\"127.0.0.1\",int(os.environ.get(\"PORT\",\"0\"))),H); s.serve_forever()\\n'\nopen(os.path.join(d,'app.py'),'w').write(noisy)\nsubprocess.run(['git','add','app.py'],cwd=d,check=True); subprocess.run(['git','commit','-q','-m','noisy'],cwd=d,check=True); subprocess.run(['git','branch','-f','noisy'],cwd=d,check=True)"
+        let scmd = std.sys.command("/usr/bin/python3"); scmd.args = ["-c", setup, safe_dir.clone()]
+        assert (std.sys.Process.run_status(scmd) catch { _ => { assert false; return } }).status == .Code { code: 0 }
+        defer rm_rf(safe_dir)
+        let safe_steps: Vec<data.BootStep> = [data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["app.py"], ready_path: "/health" }]
+        let safe_cap = capsules.Capsule {
+            id: "cap-o4-safe", commit: "hang", world_recipe: "safe", persona: "http", start_route: "/check"
+            steps: [capsules.CapsuleStep { kind: "http_get", anchor: "/check" }]
+            assertion: capsules.CapsuleAssertion { name: "val_clean", kind: .JsonFieldEquals, anchor: "json:$.val", expected: "clean" }
+        }.freeze()
+
+        provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
+            provide { outside.DryRunWorlds } {
+                provide { LiveWorldRuntime } {
+                    provide { capsules.WorldCapsuleExecutor(api_dir, api_steps) } {
+                        let pass = capsules.run_red_to_green(api_cap, "base", "fix")
+                        assert pass.verdict == .Passed && !pass.flaky && pass.failing_assertion == "webhook_idempotent_single_insert"
+                        let crash = capsules.run_red_to_green(api_cap, "crash", "fix")
+                        assert crash.verdict == .Blocked && crash.reason.contains("crash does not count as valid red")
+                        let flaky = capsules.run_red_to_green(api_cap, "base", "flaky")
+                        assert flaky.verdict == .Inconclusive && flaky.flaky
+                        assert worktree_count(api_dir) == 1
+                    }
+                    provide { capsules.WorldCapsuleExecutor(safe_dir, safe_steps) } {
+                        let t0 = std.sys.Clock.now()
+                        let hung = capsules.CapsuleExecutor.run_once(safe_cap, "hang", "base", 1)
+                        let dt_ms = (std.sys.Clock.now() - t0).to_f64() / 1_000_000.0
+                        assert hung.outcome is .Crashed { .. } && dt_ms < 10_000.0
+                        if hung.outcome is .Crashed { why } { assert why.contains("timed out") }
+                        let noisy = capsules.CapsuleExecutor.run_once(safe_cap, "noisy", "head", 1)
+                        assert noisy.outcome == .Passed
+                        assert worktree_count(safe_dir) == 1
+                    }
+                }
+            }
+        }
+    }
+}

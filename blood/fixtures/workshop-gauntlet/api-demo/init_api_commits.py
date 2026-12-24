@@ -9,13 +9,17 @@ def git(cwd, *args):
 
 def init_api_fixture(dest_dir: str):
     dest = pathlib.Path(dest_dir); dest.mkdir(parents=True, exist_ok=True)
-    src = (pathlib.Path(__file__).resolve().parent / "server.py").read_text(encoding="utf-8")
+    here = pathlib.Path(__file__).resolve().parent
+    src = (here / "server.py").read_text(encoding="utf-8")
     srv = dest / "server.py"
     git(dest, "init", "-b", "base")
     git(dest, "config", "user.name", "Workshop Gauntlet")
     git(dest, "config", "user.email", "gauntlet@workshop.example")
+    for extra in ("clawban-workshop.json", "go.mod"):
+        if (here / extra).is_file():
+            (dest / extra).write_text((here / extra).read_text(encoding="utf-8"), encoding="utf-8")
     srv.write_text(src, encoding="utf-8")
-    git(dest, "add", "server.py")
+    git(dest, "add", ".")
     git(dest, "commit", "-m", "base: duplicate webhook double-inserts invoice")
     git(dest, "checkout", "-b", "fix")
     srv.write_text(src.replace("\nIDEMPOTENCY_GUARD = False\n", "\nIDEMPOTENCY_GUARD = True\n", 1), encoding="utf-8")

@@ -456,7 +456,7 @@ else
     no "AC-6 world w-learn-1 did not reach Live"
 fi
 
-# 8. AC-7: Isolated Pin Mode Capsule Freeze + Clawban 3x Base Red -> 3x Head Green + Tamper/Crash/Flaky gates.
+# 8. AC-7: Isolated Pin Mode Capsule Freeze + Clawban 3x Base Red -> 3x Head Green + Unapproved/Tamper/Crash/Flaky gates.
 CAP_REPO="$TMP/cap-repo"
 python3 fixtures/workshop-demo/init_two_commits.py "$CAP_REPO" || no "failed to init two-commit S7 fixture"
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-s7-live","repo":sys.argv[1],"commit":"base","persona":"alice","start_route":"/","anchor":"testId=rendered-note","schedule_json":"{\"rules\":[{\"action\":\"holdUntil\",\"matchOp\":{\"method\":\"POST\",\"pathContains\":\"/api/save\"},\"releaseAfter\":{\"method\":\"GET\",\"pathContains\":\"/api/list\"}}]}","assertion_name":"stale_refetch_synced","expected":"synced"}}}}))' "$CAP_REPO")" >/dev/null
@@ -465,6 +465,17 @@ cap_frozen() {
 }
 if until_so cap_frozen; then
     ok "AC-7 Capsule frozen in clawban-workshop with 64-hex SHA-256 check_digest"
+    # 8.0 Unapproved repo MUST fail closed BEFORE approving boot recipe!
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"base","head_ref":"fix","tamper_check":""}}}}))' "$CAP_REPO")" >/dev/null
+    cap_unapproved() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("verdict")=="Blocked" and "unapproved or missing boot recipe" in c.get("reason","") else 1)'
+    }
+    if until_so cap_unapproved; then ok "O4 unapproved repo failed closed on RunCapsule (Blocked · unapproved or missing boot recipe)"; else no "O4 unapproved repo did not fail closed: $(say_app '{"Read":{"0":"Workshop"}}')"; fi
+
+    # Approve CAP_REPO's real boot recipe so WorldCapsuleExecutor boots detached worktrees behind S4 front door.
+    cap_steps='[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/api/health","depends_on":[],"env":[]}]'
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$CAP_REPO" "$cap_steps")" >/dev/null
+
     # 8a. Tamper refusal (mutating expected check after freezing check_digest MUST fail closed -> Blocked).
     say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"base","head_ref":"fix","tamper_check":"softened"}}}}))' "$CAP_REPO")" >/dev/null
     cap_tampered() {
@@ -497,7 +508,12 @@ b_fail=sum(1 for r in runs if r["phase"]=="base" and r["status"]=="FAIL")
 h_pass=sum(1 for r in runs if r["phase"]=="head" and r["status"]=="PASS")
 sys.exit(0 if c.get("verdict")=="Passed" and not c.get("flaky") and b_fail==3 and h_pass==3 and c.get("failing_assertion")=="stale_refetch_synced" else 1)'
     }
-    if until_so cap_passed; then ok "AC-7 live two-commit Capsule passed: 3/3 base red (stale_refetch_synced) -> 3/3 fix green"; else no "AC-7 live 3x red -> 3x green did not pass: $(say_app '{"Read":{"0":"Workshop"}}')"; fi
+    if until_so cap_passed; then
+        cap_wts="$(git -C "$CAP_REPO" worktree list --porcelain | grep -c '^worktree ' || true)"
+        is "AC-7 live two-commit Capsule passed via WorldCapsuleExecutor (3/3 base red -> 3/3 fix green, 0 leaked worktrees)" "$cap_wts" "1"
+    else
+        no "AC-7 live 3x red -> 3x green did not pass: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
 else
     no "AC-7 Capsule did not freeze: $(say_app '{"Read":{"0":"Workshop"}}')"
 fi
@@ -1131,9 +1147,10 @@ fi
 wrk_out="$(python3 "$S12_ROOT/worker-demo/worker.py" --once 2>/dev/null || true)"
 if echo "$wrk_out" | grep -q '"http_routes": 0'; then ok "AC-12 worker-demo ran cleanly with 0 HTTP routes (Capability Gap confirmed)"; else no "AC-12 worker-demo failed: $wrk_out"; fi
 
-# 13e. HTTP Duplicate-Webhook Capsule (0 WebViews): 3/3 base red (double insert) -> 3/3 fix green (idempotent)!
+# 13e. HTTP Duplicate-Webhook Capsule (0 WebViews) on api-demo via detached worktree + approved clawban-workshop.json!
 S12_API_REPO="$TMP/s12-api-repo"
 python3 fixtures/workshop-gauntlet/api-demo/init_api_commits.py "$S12_API_REPO" || no "AC-12 failed to init 2-commit api-demo repo"
+say_app "$(python3 -c 'import json,pathlib,sys; rec=json.loads(pathlib.Path(sys.argv[1],"clawban-workshop.json").read_text()); print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":rec["steps"]}}}}))' "$S12_API_REPO")" >/dev/null
 say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-s12-http-wh","repo":sys.argv[1],"commit":"base","persona":"http","start_route":"/webhooks/invoice","anchor":"json:$.orders_count","schedule_json":"","assertion_name":"webhook_idempotent_single_insert","expected":"1"}}}}))' "$S12_API_REPO")" >/dev/null
 s12_cap_frozen() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("id")=="cap-s12-http-wh" and len(c.get("check_digest",""))==64 else 1)'; }
 if until_so s12_cap_frozen; then
@@ -1145,15 +1162,50 @@ c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]
 runs=c.get("runs",[])
 b_fail=sum(1 for r in runs if r["phase"]=="base" and r["status"]=="FAIL")
 h_pass=sum(1 for r in runs if r["phase"]=="head" and r["status"]=="PASS")
-sys.exit(0 if c.get("verdict")=="Passed" and not c.get("flaky") and b_fail==3 and h_pass==3 and c.get("failing_assertion")=="webhook_idempotent_single_insert" else 1)'
+sys.exit(0 if c.get("verdict")=="Passed" and not c.get("flaky") and b_fail==3 and h_pass==3 and c.get("failing_assertion")=="webhook_idempotent_single_insert" and len(c.get("commit",""))==40 and len(c.get("head_ref",""))==40 else 1)'
     }
     if until_so s12_cap_passed; then
-        ok "AC-12 HTTP duplicate-webhook Capsule passed (0 WebViews): 3/3 base red (double-insert) -> 3/3 fix green"
+        s12_wts="$(git -C "$S12_API_REPO" worktree list --porcelain | grep -c '^worktree ' || true)"
+        is "AC-12 HTTP duplicate-webhook Capsule passed via WorldCapsuleExecutor (3/3 red -> 3/3 green, 0 leaked worktrees)" "$s12_wts" "1"
     else
         no "AC-12 HTTP duplicate-webhook Capsule did not pass: $(say_app '{"Read":{"0":"Workshop"}}')"
     fi
 else
     no "AC-12 HTTP Capsule did not freeze"
+fi
+
+# 13f. O4 Universal Multi-File Repo Capsule (clawban-workshop.json 2-step prepare->serve + S4 front door + S2 duplicate schedule + JsonFieldEquals + 0 leaked worktrees/PIDs).
+O4_MF_REPO="$TMP/o4-multifile-repo"
+python3 fixtures/workshop-gauntlet/multifile-demo/init_multifile_commits.py "$O4_MF_REPO" || no "O4 failed to init multifile-demo repo"
+say_app "$(python3 -c 'import json,pathlib,sys; rec=json.loads(pathlib.Path(sys.argv[1],"clawban-workshop.json").read_text()); print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":rec["steps"]}}}}))' "$O4_MF_REPO")" >/dev/null
+o4_sched='{"tier":"Owned","caps":{"maxBytes":4194304,"maxMessages":128,"maxDurationMs":15000},"rules":[{"id":1,"matchOp":{"transport":"http","method":"POST","pathContains":"/api/checkout","occurrence":1},"action":"duplicate","delayMs":0,"duplicateCount":1,"enabled":true}]}'
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-o4-multifile","repo":sys.argv[1],"commit":"base","persona":"alice","start_route":"POST /api/checkout -> GET /api/orders","anchor":"json:$.orders_count","schedule_json":sys.argv[2],"assertion_name":"checkout_idempotent_single_order","expected":"1"}}}}))' "$O4_MF_REPO" "$o4_sched")" >/dev/null
+o4_cap_frozen() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("id")=="cap-o4-multifile" and len(c.get("check_digest",""))==64 else 1)'; }
+if until_so o4_cap_frozen; then
+    # Tampered clawban-workshop.json on head branch MUST fail closed!
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"base","head_ref":"tampered-recipe","tamper_check":""}}}}))' "$O4_MF_REPO")" >/dev/null
+    o4_tampered_wt() { say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("verdict")=="Blocked" and "unapproved or missing boot recipe" in c.get("reason","") else 1)'; }
+    if until_so o4_tampered_wt; then ok "O4 multifile-demo tampered worktree clawban-workshop.json failed closed (Blocked)"; else no "O4 tampered worktree recipe not blocked: $(say_app '{"Read":{"0":"Workshop"}}')"; fi
+
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"base","head_ref":"fix","tamper_check":""}}}}))' "$O4_MF_REPO")" >/dev/null
+    o4_cap_passed() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]
+runs=c.get("runs",[])
+b_fail=sum(1 for r in runs if r["phase"]=="base" and r["status"]=="FAIL")
+h_pass=sum(1 for r in runs if r["phase"]=="head" and r["status"]=="PASS")
+sys.exit(0 if c.get("verdict")=="Passed" and not c.get("flaky") and b_fail==3 and h_pass==3 and c.get("failing_assertion")=="checkout_idempotent_single_order" and len(c.get("commit",""))==40 and len(c.get("head_ref",""))==40 else 1)'
+    }
+    if until_so o4_cap_passed; then
+        o4_wts="$(git -C "$O4_MF_REPO" worktree list --porcelain | grep -c '^worktree ' || true)"
+        o4_orph="$(ps -axo pid=,command= | grep -c '[c]md/gateway/main.py' | tr -d ' ' || true)"
+        is "O4 multifile-demo (2-step build->serve + S4 front door + S2 duplicate schedule) passed 3/3 red -> 3/3 green with 0 leaked worktrees & 0 orphan PIDs" "$o4_wts:$o4_orph" "1:0"
+    else
+        no "O4 multifile-demo Capsule did not pass: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
+else
+    no "O4 multifile-demo Capsule did not freeze"
 fi
 
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
