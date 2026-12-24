@@ -68,3 +68,15 @@ test "a model that can't be changed here is only shown, and a long name leaves t
     r.uses("", [], .Some(pane))
     assert r.says("deep-2") && r.opens("Codex · deep-2") == "no menu" && !r.a.window.reads.contains(MODELS)
 }
+
+test "Settings that open beside a chat have the models that it read, and hear why there are none" {
+    for (why, says) in [("", "T3 Code has no models."), ("T3 Code doesn't answer.", "T3 Code doesn't answer. What is chosen here stays.")] {
+        let r = chatting()
+        r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+        if why == "" { r.came(.Page { it: data.Held { read: MODELS, revision: 2, page: .Named([]) } }) } else { r.came(.Unread { it: data.Unread { read: MODELS, why: data.Refused { why: why.clone() } } }) }
+        r.hear(.Do { it: .Settings })
+        r.hear(.Prefs { what: .Page { id: "t3" } })
+        r.hear(.Prefs { what: .Jump { section: "models" } })
+        assert r.a.window.reads.contains(MODELS) && r.says(says)
+    }
+}

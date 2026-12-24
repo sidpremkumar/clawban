@@ -2,8 +2,12 @@
 /// theme that is picked there is the window's, and the menu bar offers the same ones.
 namespace mac
 
-/// The slots of its boxes, between the chats' and the inbox's. The chats' begin at 1, and there are never that many.
+/// The slots of its boxes, and how many it may have. The chats' begin at 1, and there are never that many.
 const PREFS_SLOT: u32 = 1_000
+const PREFS_SLOTS: u32 = 100
+
+/// Which of its boxes that slot is, if it is one of them.
+fn prefs_box(slot: u32) -> Option<u64> { if slot >= PREFS_SLOT && slot < PREFS_SLOT + PREFS_SLOTS { .Some((slot - PREFS_SLOT).to_u64()) } else { .None } }
 priv const LINEAR_KEYS: str = "https://linear.app/settings/account/security"
 priv const WIDE: f32 = 760.0
 priv const HIGH: f32 = 620.0
@@ -40,6 +44,7 @@ fn Mac.open_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         s.around.version = data.BUILD.clone()
         s.show(page, revision)
         s.themes(a.window.prefs.known.clone(), a.system.dark)
+        a.window.chats.models.tell(mut s)
         cmds.focus(s.search_id())
         a.window.prefs.open.push(move s)
         a.window.prefs.turn += 1
@@ -52,6 +57,17 @@ fn Mac.ask_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>, act: |mut screens.settings.
     let asked = ui.Cmds.new<screens.settings.In>()
     for s in mut a.window.prefs.open { act(mut s, mut asked) }
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Prefs { what: move what } })) })
+}
+
+/// Settings make way for whatever comes instead of them. What is typed there is saved, and a key in its field is gone.
+fn Mac.leave_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) { a.ask_prefs(mut cmds) { mut s, mut _asked => s.close() } }
+
+/// Whether Settings stay when that is picked in the menu bar: it can be seen beside them, or they are what it opens.
+fn Command.keeps_prefs(it: Command) -> bool {
+    match it {
+        .Settings | .TextBigger | .TextSmaller | .TextActual | .Theme { .. } | .Look { .. } | .ToggleSidebar | .SyncLinear | .CheckForUpdates | .InstallUpdate | .SwitchUpdateTrack => true
+        .NewBoard | .NewTask | .ImportSession | .NewCard | .ImportLinearIssue | .Back | .Forward | .ToggleBridge | .ToggleShippingYard | .FindAgent | .BoardSettings | .GettingStarted | .Diagnostics => false
+    }
 }
 
 /// The theme that is picked, also in an open screen.
@@ -106,7 +122,7 @@ fn Window.heed_prefs(mut w: Window) -> str {
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
             .Close => w.prefs.open.clear()
             .Wish(.PickRepo) => w.ask_folder(.Settings)
-            .Wish(.LinearKeys) => w.chats.asks.push(.OpenWeb { url: LINEAR_KEYS.clone() })
+            .Wish(.LinearKeys) => w.open_web(LINEAR_KEYS)
             .Wish(.AskAlerts | .OpenAlerts | .TestAlert) => later = "Setting up notifications"
             .Wish(.CheckUpdates | .Restart | .LookByItself(_) | .InstallByItself(_)) => later = "Updating"
             .Wish(.Tour) => later = "Getting Started"

@@ -133,6 +133,7 @@ fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
+    if !it.keeps_prefs() { a.leave_prefs(mut cmds) }
     match it {
         .TextBigger => a.menu.zoom = a.menu.zoom.larger()
         .TextSmaller => a.menu.zoom = a.menu.zoom.smaller()
@@ -188,7 +189,7 @@ impl shell.App<Win, Msg> for Mac {
         if win is .Quick { return }
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.bridge.width = a.window.panel.room
-        a.window.bridge.pages.dress(kit.Palette.plain(a.theme.look), a.theme.scaled(1.0))
+        a.window.bridge.pages.dress(screens.theme.palette(a.window.cards.look.theme, a.window.cards.look.mode, a.window.prefs.known, a.system.dark), a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
         if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure)
@@ -206,7 +207,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn page_html(a: Self, _win: Win, slot: u32) -> str { a.window.bridge.pages.web_html(slot) }
 
-    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot >= PREFS_SLOT { .Prefs { what: .Typed { at: (slot - PREFS_SLOT).to_u64(), heard: move heard } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if prefs_box(slot) is .Some(at) { .Prefs { what: .Typed { at, heard: move heard } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
@@ -288,7 +289,7 @@ impl shell.App<Win, Msg> for Mac {
             // The app stays in the menu bar.
             .Closed => {
                 a.open = false
-                a.ask_prefs(mut cmds) { mut s, mut _asked => s.close() }
+                a.leave_prefs(mut cmds)
                 a.window.shows_chat(false)
                 a.window.inbox.screen.leave()
                 a.window.drop_secrets()
@@ -296,16 +297,16 @@ impl shell.App<Win, Msg> for Mac {
             .Reopened => a.reopen()
             .Link { url } => {
                 a.come()
-                a.ask_prefs(mut cmds) { mut s, mut _asked => s.close() }
+                a.leave_prefs(mut cmds)
                 if !a.window.follow(url) { a.show(kit.Toast { mood: .Info, title: "That link opens nothing in Clawban.", key: "link" }, mut cmds) }
             }
             .Clicked { at } => {
                 a.come()
-                a.ask_prefs(mut cmds) { mut s, mut _asked => s.close() }
+                a.leave_prefs(mut cmds)
                 a.window.go(at)
             }
             .Quit => {
-                a.ask_prefs(mut cmds) { mut s, mut _asked => s.close() }
+                a.leave_prefs(mut cmds)
                 a.window.is_due = true
                 cmds.quit()
             }

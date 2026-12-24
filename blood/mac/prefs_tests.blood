@@ -120,6 +120,44 @@ test "what is typed is saved when Settings close, also by a link or as the app q
     }
 }
 
+test "one sheet at a time: what the menu bar opens instead of Settings saves what is typed there, and no key stays" {
+    for it in [Command.NewTask, .NewBoard, .NewCard, .BoardSettings, .Back, .ToggleBridge] {
+        let r = at_key(.LinearKey)
+        if shell.App.typed(r.a, Win.Main, PREFS_SLOT, .Text { edit: 100_000, text: "Sail at dawn", links: [], from: 0, to: 0, height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) }
+        // What can be seen beside them leaves them open.
+        for stays in [Command.TextBigger, .TextActual, .ToggleSidebar, .Settings] { r.hear(.Do { it: stays }) }
+        assert r.a.window.prefs.is_open() && r.commands().is_empty()
+        r.hear(.Do { it })
+        assert !r.a.window.prefs.is_open() && !r.says("Close Settings")
+        assert [one.1.clone() for one in r.commands()] == [data.Command.App(.Set { key: "captain.instructions", value: "\"Sail at dawn\"" })] && !r.leaks("made-up-key")
+        r.hear(.Do { it: .Settings })
+        r.sets(.Jump { section: "linear" })
+        r.sets(.Press(.KeepKey))
+        assert r.a.window.prefs.is_open() && r.commands().is_empty()
+    }
+}
+
+test "what is typed in a box of another screen never reaches Settings" {
+    let r = rig()
+    r.page(boards(2))
+    r.gets(settings_page("clawban-classic"))
+    let _ = shell.App.asks(mut r.a)
+    r.hear(.Do { it: .Settings })
+    r.sets(.Jump { section: "captain" })
+    let _ = r.commands()
+    // Their own boxes are all in their range.
+    let own = [slot for ask in shell.App.asks(mut r.a) if ask is .Box { slot, .. }]
+    assert !own.is_empty() && own.view_of().all({ slot => prefs_box(slot) is .Some(_) })
+    // The chats', the first after those of Settings, and those of New Session, a new board, board settings and canvases.
+    for slot in [1u32, PREFS_SLOT - 1, PREFS_SLOT + PREFS_SLOTS, 700_000, 800_000, 900_000, 900_001, 900_002, 1_100_000, 1_200_000] {
+        let from_box = shell.App.typed(r.a, Win.Main, slot, .Text { edit: 100_000, text: "Sail at dawn", links: [], from: 0, to: 0, height: 20.0 })
+        assert !(from_box is .Some(.Prefs { .. }))
+        if from_box is .Some(msg) { r.hear(msg.clone()) }
+    }
+    r.sets(.Close)
+    assert r.commands().is_empty()
+}
+
 /// The lines of the menu bar that have a tick.
 priv fn Rig.ticks(r: Rig) -> Vec<str> { [row.clone() for row in shell.App.menus(r.a).lines().split("\n") if row.contains("\tec\t")] }
 
