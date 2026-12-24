@@ -65,12 +65,12 @@ The last two columns are filled in as each step closes.
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,576 | 4,827 | | |
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,507 | 31,563 | | |
-| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,089 | 4,932 | | |
+| [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,089 | 4,937 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,635 | 24,481 | | |
 | [9 iPhone](#9-iphone) | 4,410 | 2,291 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 1,493 | 1,259 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **101,859** | **89,490** | | |
+| **Total** | **101,859** | **89,495** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
@@ -235,7 +235,7 @@ measured again, against the whole Rust app.
 
 ### 7 MCP, bridge and hook
 
-*Budget: 6,089 lines, 4,932 of tests.*
+*Budget: 6,089 lines, 4,937 of tests.*
 
 The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust call by call.
 
