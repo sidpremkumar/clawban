@@ -84,3 +84,25 @@ test "from the Bridge the user comes to a board, a card's chat and the inbox, an
     r.does(.Show(.App { card: number(4), is_rex: false }))
     assert r.says("Opening the agent's app isn't in this version yet.")
 }
+
+/// The web addresses that leave for the browser.
+priv fn Rig.opened(mut r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in shell.App.asks(mut r.a) { if one is .OpenWeb { url } { out.push(url.clone()) } }
+    out
+}
+
+test "the page of an item is in the window only while the Bridge shows, and its links open like every other" {
+    let r = at_bridge()
+    let item = data.InboxItem { created_at: base.Moment { ms: 0 }, detail: "", html: .Some("<p>Topo</p>"), id: base.TextId { text: "ib-1" }, kind: .Decision, summary: "Which map?" }
+    r.page(.Bridge([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Inbox(item) }]))
+    let pages = shell.App.pages(r.a, Win.Main)
+    assert pages.len() == 1 && pages[0].slot == BRIDGE_SLOT && shell.App.page_html(r.a, Win.Main, BRIDGE_SLOT).ends_with("<p>Topo</p>") && shell.App.pages(r.a, Win.Quick).is_empty()
+    let _ = r.opened()
+    for (url, opens) in [("https://example.com/map", true), ("javascript:alert(1)", false), ("file:///etc/hosts", false)] {
+        r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: url.clone() } })
+        assert r.opened() == (if opens { [url.clone()] } else { [] })
+    }
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "clawban://board/${number<base.of.Board>(2).text()}" } })
+    assert r.a.window.side.on == .Board(number(2)) && shell.App.pages(r.a, Win.Main).is_empty()
+}
