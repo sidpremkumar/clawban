@@ -279,6 +279,24 @@ test "a secret answer whose end nobody knows goes out once, and nothing that is 
     assert kept.contains("It didn't work.") && kept.contains("\"late\"") && kept.contains("hands-off ON") && !kept.contains(secret) && !std.json.encode(boards).contains(secret)
 }
 
+test "words for one of several questions whose end nobody knows goes out once, and nothing that is kept, logged or said about it holds what was typed" {
+    let secret: str = "made-up-secret"
+    let known: outside.Known = outside.Known {}
+    let asks: Vec<data.Ask> = []
+    // The agent's app quotes what it was given. The one that nobody knows of is asked for once more by the same name.
+    for (name, fault) in [("no", outside.Fault.Refused), ("late", .TimedOut), ("late", .TimedOut), ("cut", .TimedOut)] {
+        let thread: base.TextId<base.of.Thread> = thread_id(name)
+        known.fails.push(("agents.act $name ", outside.Failed { fault, why: "It didn't work.", quoted: "bad answer: $secret" }))
+        asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(.Answer { thread, request: "r", picked: [], text: .None, each: [secret.clone(), "b"] }) })
+    }
+    // Something that the log does tell of, so that there is one.
+    asks.push(data.Ask { change: "held", by: .User, command: .Card(.SetHandsOff { card: FIRST, on: true }) })
+    let (said, asked, boards, kept) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[3], asks, { mut _ => })? }
+    assert said == ["no: It didn't work.", "may be: It didn't work.", "may be: It didn't work.", "may be: It didn't work.", "done"]
+    for name in ["no", "late", "cut"] { assert asked.filter({ a => a.starts_with("agents.act $name ") }).len() == 1 }
+    assert kept.contains("It didn't work.") && kept.contains("\"late\"") && kept.contains("hands-off ON") && !kept.contains(secret) && !std.json.encode(boards).contains(secret)
+}
+
 test "when the time for it runs out, whoever waits hears so, and nothing else is held up by it" {
     let known: outside.Known = failing("agents.act late", .TimedOut)
     for line in ["linear.issues", "agents.start"] { known.fails.push((line.clone(), outside.Failed { fault: .TimedOut, why: "It didn't work." })) }

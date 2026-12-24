@@ -54,7 +54,7 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         let more: data.Answer = data.Answer { made: [], notes: [] }
         let came: Result<(), outside.Failed> = done(errand, mut more)?
         // What was typed can be a secret, and whoever failed may have quoted it.
-        if errand.command is .Agent(.Answer { text: .Some(_), .. }) && came is .Err(why) { came = .Err(outside.Failed { fault: why.fault, why: why.why.clone(), quoted: "" }) }
+        if errand.command is .Agent(.Answer { text, each, .. }) && (text.is_some() || !each.is_empty()) && came is .Err(why) { came = .Err(outside.Failed { fault: why.fault, why: why.why.clone(), quoted: "" }) }
         let no_t3: bool = if came is .Err(why) { settles && why.fault == .NotReady } else { false }
         is_apart = is_apart || no_t3
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
