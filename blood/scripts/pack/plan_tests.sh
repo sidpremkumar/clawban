@@ -23,20 +23,25 @@ is() { if [ "$2" = "$3" ]; then echo "ok    $1: $2"; else echo "FAIL  $1: $2 ins
 # Each alone would take long, so the script's own two patterns are asked, as it asks them.
 patterns="$(sed -n '/^if .*blood\/pack\/switch/,/^fi/p' scripts/ci-release-plan.sh | sed '1d;$d')" && [ -n "$patterns" ] || exit 1
 counts() { (eval "$patterns"; /usr/bin/grep -E "$APP" | /usr/bin/grep -Ev "$NOT_APP"); }
-/usr/bin/python3 -I - blood/scripts >"$T/built" <<'END' || exit 1
-import sys
-sys.path.insert(0, sys.argv[1])
-import facts
-have, used, more = facts.packages(), set(), ["mac", "engine.main", "mcp.server", "mcp.bridge", "rex.hook"]
-while more:
-    one = more.pop()
-    if one in have and one not in used:
-        used.add(one)
-        more += have[one][2]
-for f in ["workspace.blood", "package.lock", *facts.files()]:
-    if (facts.owner(f, have) in used and not f.endswith("_tests.blood") and "/samples/" not in f) or f in ("workspace.blood", "package.lock"): print("blood/" + f)
-END
-sort -u "$T/built" -o "$T/built"
+# From an entry's package.blood to those it names, and so on, but not those that are only for its tests. A file belongs to the package in the
+# deepest folder above it.
+cd blood || exit 1
+packages=(mac engine/main mcp/server mcp/bridge rex/hook)
+for ((i = 0; i < ${#packages[@]}; i++)); do
+    [ -f "${packages[$i]}/package.blood" ] || { echo "FAIL  there is no package ${packages[$i]}"; exit 1; }
+    while IFS= read -r one; do
+        one="$(cd "${packages[$i]}/$one" && pwd)" && one="${one#"$PWD"/}" || exit 1
+        case " ${packages[*]} " in *" $one "*) ;; *) packages+=("$one") ;; esac
+    done < <(sed -e 's#//.*##' -e '/test_deps:.*\]$/d' -e '/test_deps:/,/^ *\]/d' "${packages[$i]}/package.blood" | sed -n 's/.*path: "\([^"]*\)".*/\1/p')
+done
+sed -n '/members:/,/\]/s/.*"\(.*\)".*/\1/p' workspace.blood >"$T/members"
+{
+    printf '%s\n' workspace.blood package.lock
+    command git ls-files -co --exclude-standard | grep -Ev '_tests\.blood$|/samples/' |
+        awk -v built="${packages[*]}" 'BEGIN { n = split(built, all, " "); for (i = 1; i <= n; i++) is[all[i]] = 1 } NR == FNR { member[$0] = 1; next }
+            { at = $0; while (sub("/[^/]*$", "", at)) if (at in member) { if (at in is) print; break } }' "$T/members" -
+} | sed 's#^#blood/#' | sort -u >"$T/built"
+cd .. || exit 1
 counts <"$T/built" | sort >"$T/counted"
 missing="$(comm -23 "$T/built" "$T/counted")"
 is "of $(wc -l <"$T/built" | tr -d ' ') files that the five programs are built from, those that wouldn't count" "${missing:-none}" none

@@ -12,7 +12,7 @@ trap 'rm -rf "$T"' EXIT
 # At most this many seconds: a codesign that waits for an answer to a question of macOS's is ended, and with it the question.
 within() { perl -e 'alarm shift; exec @ARGV or die' "$@"; }
 sign() { within 30 codesign --force --timestamp=none --options runtime --sign "$KEY" "$@" || { echo "STOP: codesign ended with $? at ${*: -1}"; exit 1; }; }
-entitlements() { /usr/bin/python3 -I "$SRC/entitlements.py" "$1"; }
+entitlements() { "$SRC/entitlements.sh" "$1"; }
 
 # 1. Sparkle and the program.
 sparkle="$("$SRC/../../pack/sparkle.sh")"

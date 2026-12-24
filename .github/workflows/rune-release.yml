@@ -34,7 +34,8 @@ jobs:
       github.event_name == 'push' && github.ref == 'refs/heads/main'
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, clawban-build-mac]
-    timeout-minutes: 60
+    # More than Blood's steps may take together, so that the last one still removes their folder.
+    timeout-minutes: 90
     permissions:
       contents: read
       # ci-promote-plan.sh looks for merged PRs labelled "release".
@@ -89,6 +90,7 @@ jobs:
 
       - name: Check Blood
         if: steps.app.outputs.app == 'blood'
+        timeout-minutes: 60
         run: blood/scripts/check.sh --all
 
       - name: Plan
@@ -106,6 +108,7 @@ jobs:
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
@@ -120,7 +123,8 @@ jobs:
       github.event_name == 'push' && github.ref == 'refs/heads/main'
       && (needs.check.outputs.plan == 'release' || needs.check.outputs.promote == 'promote')
     runs-on: [self-hosted, clawban-build-mac]
-    timeout-minutes: 60
+    # More than Blood's steps may take together, so that the last one still removes their folder.
+    timeout-minutes: 85
     # One run at a time writes to the releases.
     concurrency:
       group: clawban-release
@@ -159,6 +163,7 @@ jobs:
 
       - name: Publish Blood's beta
         if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'blood'
+        timeout-minutes: 45
         run: |
           BLOOD="$(command -v blood)" blood/pack/publish.sh
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
@@ -179,12 +184,14 @@ jobs:
 
       - name: Release Blood to everyone
         if: needs.check.outputs.promote == 'promote' && needs.check.outputs.app == 'blood'
+        timeout-minutes: 10
         run: |
           blood/pack/promote.sh
           gh release view --json tagName,url --jq '"Released [\(.tagName)](\(.url)) to everyone"' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
@@ -196,7 +203,8 @@ jobs:
   dry-run:
     if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, clawban-build-mac]
-    timeout-minutes: 60
+    # More than Blood's steps may take together, so that the last one still removes their folder.
+    timeout-minutes: 100
     permissions:
       contents: read
     steps:
@@ -323,6 +331,7 @@ jobs:
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
+        timeout-minutes: 5
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
         run: |

@@ -203,6 +203,16 @@ at_once do
   ok("the dry run may only read", FLOW["permissions"] == { "contents" => "read" } && dry["permissions"] == { "contents" => "read" } && !dry.key?("env"), dry["permissions"])
   uses = dry["steps"].map { |one| one["uses"] }.compact
   ok("it leaves no token in its checkout", uses == ["actions/checkout@v4"] && dry["steps"][0]["with"]["persist-credentials"] == false, dry["steps"][0])
+  FLOW["jobs"].each do |name, job|
+    blood = job["steps"].reject { |one| one["if"].to_s.include?("== 'rust'") }
+    ours = blood.select { |one| one["if"].to_s.match?(/'blood'|steps\.blood/) }
+    sum = blood.sum { |one| one["timeout-minutes"].to_i }
+    ok("#{name}: each of Blood's steps has a limit, and the job's is at least 10 minutes more than their sum", ours.size > 2 && ours.all? { |one| one["timeout-minutes"] } && job["timeout-minutes"] >= sum + 10,
+       "sum #{sum}, job #{job["timeout-minutes"]}", ours.reject { |one| one["timeout-minutes"] })
+  end
+  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/* blood/proofs/signtrial/**/* .github/workflows/rune-release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
+  python = runs.select { |one| File.file?(one) && File.binread(one).match?(/python|\.py\b/in) }
+  ok("nothing that it runs needs Python, but for blood/scripts/check.sh", runs.size > 10 && python.empty?, python)
   ok("only the release job may write", FLOW["jobs"].select { |_, job| job["permissions"].to_h.value?("write") }.keys == ["release"])
 end
 [["push", "refs/heads/other"], ["pull_request", "refs/heads/main"], ["schedule", "refs/heads/main"]].each { |event, ref| case_of("#{event} on #{ref} would run no job", [], jobs: [], event: event, ref: ref) }

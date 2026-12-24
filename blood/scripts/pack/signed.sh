@@ -3,13 +3,13 @@
 # Without a certificate all of it is signed ad hoc, and the engine follows its rule for development. With the SHA-1 of one, and its team, the
 # engine is signed as for a release: it takes what that certificate signed, and nobody else's. Neither is ever printed.
 # The engine is that of trial/, with nothing outside, in a folder made for it. No bundle is made and no window opened.
-# The folder is made in SIGNED_IN, /tmp without it, and goes at the end.
+# The folder is made in SIGNED_IN, /tmp without it, and goes at the end. Its two programs are built in there; with --built, which is for
+# scripts/engine/check.sh, they are those in build/, which that has just built or found to be of the code that is here.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
-built=""
-if [ "${1:-}" = --built ]; then built=--built; shift; fi
-scripts/facts.py build $built engine.rounds:engine-rounds engine.trial:engine-trial || exit 1
+from=""
+if [ "${1:-}" = --built ]; then from=build; shift; fi
 cert="${1:--}" team="${2:-ABCDE12345}" failed=0 engine="" n=0
 [ $# = 0 ] || [[ $# = 2 && "$cert" =~ ^[0-9A-F]{40}$ && "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "FAIL  a certificate's SHA-1 and its team, or neither"; exit 1; }
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
@@ -17,6 +17,10 @@ T="$(mktemp -d "${SIGNED_IN:-/tmp}/signed.XXXXXX")" && [ -n "$T" ] || exit 1
 [ ${#T} -le 80 ] || { rm -rf "$T"; echo "STOP  the path of the folder is too long for a socket in it"; exit 1; }
 stop() { [ -z "$engine" ] || { kill "$engine"; wait "$engine"; } 2>/dev/null; engine=""; }
 trap 'stop; rm -rf "$T"' EXIT
+if [ -z "$from" ]; then
+    from="$T" && mkdir -p build/db
+    for one in rounds trial; do nice blood --db build/db/build build "engine.$one.main" -o "$T/engine-$one" </dev/null || { echo "STOP  engine.$one doesn't build"; exit 1; }; done
+fi
 # At most half a minute: a codesign that waits for an answer to a question of macOS's is ended, and with it the question.
 sign() { perl -e 'alarm 30; exec @ARGV' codesign --force --timestamp=none "$@" 2>/dev/null || { echo "STOP  codesign doesn't sign, or macOS asks something"; exit 1; }; }
 right() { echo "<plist version=\"1.0\"><dict><key>com.apple.security.$1</key><true/></dict></plist>" >"$T/right"; }
@@ -36,8 +40,8 @@ tries() {
     [ "$cert" = - ] || wants="$3"
     # An engine doesn't begin where boards were taken away, so each gets a folder nobody had.
     rm -rf "$T/app"; mkdir "$T/app"; data="$T/data$((n += 1))"
-    cp build/engine-trial "$T/app/clawban-engine"; sign --options runtime --identifier trial.engine --sign "$cert" "$T/app/clawban-engine"
-    if [ "$5" = nc ]; then by=theirs; ln -s /usr/bin/nc "$T/app/$name"; else cp build/engine-rounds "$T/app/$name"; sign --identifier "trial.$name" "${@:5}" "$T/app/$name"; fi
+    cp "$from/engine-trial" "$T/app/clawban-engine"; sign --options runtime --identifier trial.engine --sign "$cert" "$T/app/clawban-engine"
+    if [ "$5" = nc ]; then by=theirs; ln -s /usr/bin/nc "$T/app/$name"; else cp "$from/engine-rounds" "$T/app/$name"; sign --identifier "trial.$name" "${@:5}" "$T/app/$name"; fi
     env -i HOME="$T" CLAWBAN_HOME="$data" "$T/app/clawban-engine" >/dev/null 2>&1 & engine=$!
     for _ in {1..500}; do [ -S "$data/engine.sock" ] && break; sleep 0.02; done
     [ -S "$data/engine.sock" ] || { echo "STOP  the engine doesn't begin"; exit 1; }
