@@ -1,16 +1,19 @@
 namespace ios
 
-/// Presses what is named so in the tray.
-priv fn Rig.press_there(mut r: Rig, name: str) -> bool {
-    for id in r.w.slab.v.decl.id {
-        if !is_in(r.w, id, tray_id(r.p.at)) || !r.w.a11y.speak(id).contains(name) || !(r.w.a11y.node(id) is .Some(sem) && sem.role is .Button) { continue }
-        let at = r.w.rect_of(id) ?? ui.Rect.zero()
-        let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
-        r.input(.Down { x, y })
-        r.input(.Up { x, y })
-        return true
-    }
-    false
+/// The button that is named so in the tray.
+priv fn Rig.button_there(r: Rig, name: str) -> Option<ui.Rect> {
+    for id in r.w.slab.v.decl.id { if is_in(r.w, id, tray_id(r.p.at)) && r.w.a11y.speak(id).contains(name) && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { return r.w.rect_of(id) } }
+    .None
+}
+
+/// A tap in one go: the engine has its turn only after it, or after the second.
+priv fn Rig.press_there(mut r: Rig, name: str, times: u64 = 1) -> bool {
+    let .Some(at) = r.button_there(name) else { return false }
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    for _ in 0..times { for ev in [ui.Input.Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.p, ev, draw, hear) } }
+    assert r.p.todo.len() <= 1
+    r.settle()
+    true
 }
 
 /// Goes into the tray's first field.
@@ -80,4 +83,47 @@ test "what is typed in the tray stands over the keyboard, is kept, and a secret 
         next.bring_back(r.p.unsent())
         assert next.unsent() == r.p.unsent()
     }
+}
+
+/// How often the user said that to the agent of a card.
+priv fn Rig.heard(r: Rig, words: str) -> u64 { let n: u64 = 0; for t in r.made.talks { n += t.items.count({ i => i.by == .User && i.text == words }) }; n }
+
+test "a double tap in the tray answers once, and what was answered elsewhere meanwhile is said and not sent again" {
+    let first = "Only warn, and let me merge anyway"
+    let r = rig(.Captain, 0, 393.0, 1600.0)
+    assert r.press_there("Inbox: 1 agent waiting") && r.press_there(first, 2)
+    assert r.heard(first) == 1 && r.p.trouble == ""
+    // Once elsewhere right before the tap, and once so late that only the engine knows.
+    for told in [true, false] {
+        let q = rig(.Inbox, 0, 393.0, 3000.0)
+        q.tap("Open Inbox")
+        q.made.items[0].1.resolved_at = .Some(q.now)
+        q.made.items[0].1.resolution = .Some("Not yet")
+        if told { q.made.changed(.Inbox(ios.made_up.board_id(3))) }
+        assert q.press_there("Send it like this")
+        assert q.made.items[0].1.resolution == .Some("Not yet") && q.says("That was answered already")
+        // What shows of the answer is what the engine says.
+        q.made.changed(.Inbox(ios.made_up.board_id(3)))
+        q.settle()
+        assert !q.says("Send it like this")
+        assert q.says("Hide resolved") && q.says("Not yet")
+    }
+}
+
+test "a secret typed in the tray goes to its agent and is in no words, kept text, page or announcement" {
+    let r = rig()
+    for i in 0..r.made.talks.len() { if r.made.talks[i].by == .Agent && r.made.talks[i].requests.len() > 0 { r.made.talks[i].requests = [data.Request { id: "key", kind: .Secret, text: "The key?" }] } }
+    r.made.touched(0, ios.made_up.card_id(212))
+    r.settle()
+    assert r.press_there("Inbox: 1 agent waiting") && r.goes_in() == r.w.focused()
+    let typing = r.p.types(r.w)
+    assert typing.on && typing.secret
+    r.input(.Commit { text: "hunter2" })
+    let says = r.p.says.clone()
+    r.input(.Key { key: .Enter })
+    assert r.row(212).column == ios.made_up.column_id(ios.made_up.WORKING) && says.is_empty()
+    r.p.on(.Open { card: ios.made_up.card_id(212) }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert !r.says("hunter2") && !r.p.unsent().contains("hunter2") && !r.p.says.any({ one => one.contains("hunter2") }) && !r.p.trouble.contains("hunter2")
+    assert !r.made.talks.any({ t => t.items.any({ i => i.text.contains("hunter2") }) })
 }

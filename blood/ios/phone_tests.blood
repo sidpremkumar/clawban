@@ -320,7 +320,7 @@ test "all that can be pressed is wide enough for a finger, says what it is, and 
                 let .Some(at) = r.w.rect_of(id) else { continue }
                 let name = r.w.a11y.speak(id)
                 // A link in the text of a chat is as high as its line, as everywhere on an iPhone.
-                if place is .Captain && r.p.chat.any({ i => i.text.contains("[${name.replace("button, ", "")}](") }) { continue }
+                if is_in(r.w, id, captain_id(r.p.at).child("talk").child("chat")) && name.ends_with("Open card") { continue }
                 assert "$name $text ${at.w >= 44.0 && at.h >= 44.0}" == "$name $text true" && name != ""
                 if card > 0 { assert "$name ${at.x >= 0.0 && at.x + at.w <= 375.5} $text" == "$name true $text" }
             }
@@ -549,6 +549,7 @@ fn Rig.part(r: Rig, path: [str]) -> ui.Rect {
 
 /// Presses Send at the foot. A question of a mission's has a Send of its own.
 fn Rig.send(mut r: Rig) {
+    r.settle()
     let at = r.part(["foot", "composer", "send"])
     let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
     r.input(.Down { x, y })

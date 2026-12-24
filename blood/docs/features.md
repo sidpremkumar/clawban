@@ -165,6 +165,7 @@ line here is open**, that is until every line says "merged".
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | being built | – |
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | being built | – |
 | On the iPhone what a board's Inbox and its agents ask is answered in the tray over the captain's chat | 9 | 6b | being built | – |
+| The iPhone has the message board of a board's Inbox, with a text box of UIKit's | 9 | 6b | not begun | – |
 | The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | being built | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | being built | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |

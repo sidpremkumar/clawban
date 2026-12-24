@@ -206,6 +206,21 @@ pub fn Phone.thread(p: Phone) -> Option<base.TextId<base.of.Thread>> {
     if board.board.captain is .Some(captain) { .Some(captain.value.thread_id.clone()) } else { .None }
 }
 
+priv const ANSWERED: str = "That was answered already, so nothing was sent."
+
+/// Whether the pages say that nobody asks that any more. Where they don't say, the engine knows.
+priv fn Phone.is_answered(p: Phone, command: data.Command) -> bool {
+    for held in p.pages.held {
+        match command {
+            .Inbox(.Answer { board, item, .. }) | .Inbox(.Dismiss { board, item, .. }) | .Inbox(.Discuss { board, item, .. }) =>
+                if held.read == .Inbox(.Some(board.clone())) && held.page is .Inbox(rows) { return !rows.any({ row => row.item.id == item && row.item.resolved_at.is_none() }) }
+            .Agent(.Answer { thread, request, .. }) => if held.page is .Card(page) && page.row.thread == .Some(thread.clone()) { return !page.requests.any({ r => r.id == request }) }
+            _ => return false
+        }
+    }
+    false
+}
+
 /// Why something wasn't done, and whether it may have been all the same: then the user looks before they do it again.
 priv fn failed(why: str, unsure: bool, was_message: bool) -> str {
     if !unsure { why.clone() } else if was_message { "$why Your message may have arrived all the same." } else { "$why It may have been done all the same." }
@@ -237,36 +252,48 @@ pub fn Phone.turn(mut p: Phone, now: base.Moment) -> bool needs { data.Engine } 
     p.tray.look(now)
     p.show_tray()
     let asked = std.mem.take(mut p.todo)
+    // What waits may have been answered elsewhere. Then nothing is sent, and the user hears so also once it is off the screen.
+    let answers: Vec<data.Command> = [one.0.clone() for one in asked if one.1 is .Tray { .. } | .Bridge { .. }]
+    if answers.len() > 0 { let _ = p.hear() }
+    let refused = false
     for one in asked {
         p.asked += 1
         p.trouble = ""
-        let how: data.How = try {
+        let how: data.How = if (one.1 is .Tray { .. } | .Bridge { .. }) && p.is_answered(one.0) { .Refused(data.Refused { why: ANSWERED }) } else { try {
             let _ = data.Engine.act(data.Ask { change: "phone-${p.asked}", by: .User, command: one.0.clone() })?
             .Done
         } catch {
             // What is quoted of a secret may be the secret.
             data.Refused { why, quoted, may_have_happened } => .Refused(data.Refused { why, quoted: if one.1 is .Bridge { secret: true, .. } | .Tray { secret: true, .. } | .Talk { secret: true, .. } { "" } else { quoted }, may_have_happened })
             data.Gone { may_have_acted } => .Gone(data.Gone { may_have_acted })
-        }
+        } }
+        if how is .Refused(_) { refused = true }
         p.went(one.1, how)
     }
     p.heed()
     let changed = asked.len() > 0 || p.trouble != was || p.waiting() != waited
     // The boards say which one is first, and that one's page whose chat is next: each round reads what the one before found.
     for _ in 0..3 {
-        try {
-            let news = data.Engine.news(p.engine, p.heard, 0)?
-            p.pages.heard(news)
-            p.engine = news.engine.clone()
-            p.heard = news.last
-            p.pages.refresh(p.shown())?
-        } catch { data.Gone { .. } => return changed }
+        if !p.hear() { return changed }
         let fed = p.feed()
         let (took, drawn) = (p.take(), p.take_canvas())
         p.heed_pages()
         if took || fed || drawn { changed = true } else { break }
     }
+    if refused && answers.any({ one => p.is_answered(one) }) { p.trouble = ANSWERED }
     changed
+}
+
+/// Takes the news, and reads what it changed. False when nobody answers.
+priv fn Phone.hear(mut p: Phone) -> bool needs { data.Engine } {
+    try {
+        let news = data.Engine.news(p.engine, p.heard, 0)?
+        p.pages.heard(news)
+        p.engine = news.engine.clone()
+        p.heard = news.last
+        p.pages.refresh(p.shown())?
+        true
+    } catch { data.Gone { .. } => false }
 }
 
 /// Gives the Inbox and its tray the pages they need, each once, and again when they come back to one.
@@ -487,7 +514,10 @@ priv fn Phone.hears(mut p: Phone, move input: In, mut cmds: ui.Cmds<In>) {
             asked.drain({ move effect => cmds.push((move effect).map({ move what => In.Bridge { what: move what } })) })
         }
         .Tray { what } => {
+            let answers = what is .Form { .. }
             p.in_tray(move what, mut cmds)
+            // The question went as the finger came down.
+            if answers { for out in p.tray.outs { if out is .Say { text } { p.trouble = text.clone() } } }
             p.heed_tray()
             if p.todo.any({ one => one.1 is .Tray { .. } }) { p.wait(mut cmds) }
         }

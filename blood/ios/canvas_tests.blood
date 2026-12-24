@@ -138,8 +138,9 @@ test "a board is found by its name and picked, and a search that finds none says
     r.tap("Switch board, current board Clawban")
     assert r.says("Switch board") && r.says("PINNED") && r.says("Rex Runtime, 2 working") && r.p.is_covered(r.w)
     let field = ui.Id.none()
-    for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains("Search boards") && r.w.field_route(id).is_some() { field = id } }
+    for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains("Search boards, text field") { field = id } }
     r.input(.Focus { id: field })
+    assert r.w.focused() == field && !field.is_none()
     r.input(.Commit { text: "OPS" })
     assert [f.1.len() for f in r.p.found_boards()] == [1] && r.says("Field Ops") && r.spot("Rex Runtime") is .None
     r.input(.Commit { text: "x" })
