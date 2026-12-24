@@ -26,47 +26,68 @@ pub fn Redactor.forget(mut r: Redactor, secret: str) {
 /// `secret`, and the tokens in it if it is a sign-in.
 priv fn parts(secret: str) -> Vec<str> {
     let all: Vec<str> = [secret.trim().clone()]
-    let inside = std.json.Doc.parse(secret) catch { std.json.Bad { .. } => return all }
-    let fields = inside.root().fields()
-    while fields.next(inside.root()) is .Some(field) {
-        if std.text.lower(field.key_str()).contains("token") && field.value.as_str() is .Some(token) { all.push(token.trim().clone()) }
+    if (try std.json.Doc.parse(secret)) is .Ok(inside) {
+        let fields = inside.root().fields()
+        while fields.next(inside.root()) is .Some(field) {
+            if std.text.lower(field.key_str()).contains("token") && field.value.as_str() is .Some(token) { all.push(token.trim().clone()) }
+        }
     }
+    // Also as they stand in a text that was put on one line.
+    for i in 0..all.len() { for other in [base.seen(all[i]), base.in_a_line(all[i])] { if !all.contains(other) { all.push(other.clone()) } } }
     all
 }
 
-/// `text` with a placeholder for each secret, and without terminal codes.
+/// `text` with a placeholder for each secret, and without terminal codes. A secret is found also when characters that nobody sees stand in
+/// it, and all the rest is as it was: emoji, flags and line ends too. So it is for what people read; a log, a notification or a debug text
+/// takes [[Redactor.line]], or [[base.seen]] of this.
 pub fn Redactor.clean(r: Redactor, text: str) -> str {
-    let out = without_codes(text)
-    for secret in r.known { out = out.replace(secret, GONE) }
-    out = rewrite(out) { t, at => private_key(t, at) }
-    out = rewrite(out) { t, at => login(t, at) }
-    out = rewrite(out) { t, at => aws_secret(t, at) }
-    out = rewrite(out) { t, at => token(t, at) }
-    rewrite(out) { t, at => bearer(t, at) }
+    let out = r.hide(base.without_codes(text), false)
+    let read = base.seen(out)
+    if read == out || r.hide(read, false) == read { out } else { r.hide(out, true) }
 }
 
-/// `text` without colours, cursor movements and window titles, which could split a secret in two.
-pub fn without_codes(text: str) -> str { rewrite(rewrite(text) { t, at => control(t, at) }) { t, at => command(t, at) } }
+/// The same on one line without characters that nobody sees, for a log, a notification and a debug text. Give it the whole text, and cut
+/// what comes back.
+pub fn Redactor.line(r: Redactor, text: str) -> str { r.clean(base.in_a_line(r.clean(base.seen(r.clean(text))))) }
+
+/// `through`: also what characters that nobody sees stand in.
+priv fn Redactor.hide(r: Redactor, text: str, through: bool) -> str {
+    let out = text.clone()
+    for secret in r.known { out = if through { rewrite(out, true) { t, at => if stands(t, at, secret) { .Some(Found { end: at + secret.len(), keep: at }) } else { .None } } } else { out.replace(secret, GONE) } }
+    out = rewrite(out, through) { t, at => private_key(t, at) }
+    out = rewrite(out, through) { t, at => login(t, at) }
+    out = rewrite(out, through) { t, at => aws_secret(t, at) }
+    out = rewrite(out, through) { t, at => token(t, at) }
+    rewrite(out, through) { t, at => bearer(t, at) }
+}
 
 /// Something found at a position: the text up to `keep` stays, and `with` stands for the rest up to `end`.
 struct Found { end: u64, keep: u64, with: str = GONE }
 
-/// Asks `rule` at each byte. All that the rules look for starts and ends with ASCII, so no character is cut.
-priv fn rewrite(text: str, rule: |str, u64| -> Option<Found>) -> str {
-    let b: [u8] = text
-    let out = std.bytes.Bytes.with_capacity(b.len())
-    let at: u64 = 0
-    while at < b.len() {
-        if rule(text, at) is .Some(found) {
-            out.push_bytes(b[at..found.keep])
-            out.push_str(found.with)
-            at = found.end
-        } else {
-            out.push_byte(b[at])
-            at += 1
+/// Asks `rule` at each byte. All that the rules look for starts and ends with whole characters, so none is cut. With `through` the rule
+/// reads the text as it is seen, and what it finds is taken out of `text` itself.
+priv fn rewrite(text: str, through: bool, rule: |str, u64| -> Option<Found>) -> str {
+    // Where in `text` each byte of `read` stands.
+    let (read, places): (str, Vec<u64>) = (if through { base.seen(text) } else { text.clone() }, [])
+    if through {
+        let at: u64 = 0
+        for c in text.chars() {
+            let next = at + std.text.decode_char(text, at).len
+            if !base.is_unseen(c) { for i in at..next { places.push(i) } }
+            at = next
         }
     }
-    std.text.from_utf8_lossy(out)
+    let (out, at, kept): (str, u64, u64) = ("", 0, 0)
+    while at < read.len() {
+        if rule(read, at) is .Some(found) {
+            out.push(text[kept..if !through { found.keep } else if found.keep < places.len() { places[found.keep] } else { text.len() }])
+            out.push(found.with)
+            at = found.end
+            kept = if through { places[found.end - 1] + 1 } else { found.end }
+        } else { at += 1 }
+    }
+    out.push(text[kept..])
+    out
 }
 
 priv fn stands(text: str, at: u64, what: str) -> bool {
@@ -93,22 +114,6 @@ priv fn word(text: str, at: u64, also: [u8]) -> u64 { text.skip_bytes(at) { c =>
 priv fn starts_word(text: str, at: u64) -> bool {
     let b: [u8] = text
     at == 0 || !(std.text.is_ascii_alnum(b[at - 1]) || b[at - 1] == '_')
-}
-
-/// `ESC [`, parameters, then the letter that says what it does.
-priv fn control(text: str, at: u64) -> Option<Found> {
-    if !stands(text, at, "\u{1b}[") { return .None }
-    let b: [u8] = text
-    let last = text.skip_bytes(text.skip_bytes(at + 2) { c => c >= '0' && c <= '?' }) { c => c >= ' ' && c <= '/' }
-    if last < b.len() && b[last] >= '@' && b[last] <= '~' { .Some(Found { end: last + 1, keep: at, with: "" }) } else { .None }
-}
-
-/// `ESC ]`, text, then a bell or `ESC \`.
-priv fn command(text: str, at: u64) -> Option<Found> {
-    if !stands(text, at, "\u{1b}]") { return .None }
-    let end = text.skip_bytes(at + 2) { c => c != 7 && c != 27 }
-    let closing: u64 = if stands(text, end, "\u{7}") { 1 } else if stands(text, end, "\u{1b}\\") { 2 } else { return .None }
-    .Some(Found { end: end + closing, keep: at, with: "" })
 }
 
 /// A private key in PEM form. One whose end is missing goes up to the end of the text.

@@ -1,0 +1,17 @@
+namespace base
+
+test "a terminal's code goes whole, also with characters in it that nobody sees" {
+    for (text, wanted) in [
+        ("a\u{1b}[31mb\u{1b}[0m c", "ab c"), ("a\u{1b}\u{200B}[3\u{200B}1mb", "ab"), ("a\u{1b}]0;title\u{7}b\u{1b}]8;;x\u{1b}\\c", "abc"), ("a\u{1b}]x\u{1b}\u{200B}\\b", "ab")
+        ("a\u{1b}[", "a\u{1b}["), ("a\u{1b}[31", "a\u{1b}[31"), ("a\u{1b}]open", "a\u{1b}]open"), ("é\u{1b}", "é\u{1b}"), ("", "")
+    ] {
+        std.test.assert_eq("codes in $text", without_codes(text) == wanted, true)
+        assert in_a_line(text) == one_line(printable(wanted))
+    }
+}
+
+test "words keep their joined emoji and line ends, and what is written down loses what nobody sees" {
+    let words = "one\n\ttwo é 👩\u{200D}🚀 ❤\u{FE0F}"
+    assert printable(words) == words && printable("a\u{202E}b\u{200E}c\u{7}\u{1b}") == "abc" && seen(words) == "one\n\ttwo é 👩🚀 ❤"
+    for c in ["\u{AD}", "\u{34F}", "\u{180E}", "\u{200B}", "\u{200D}", "\u{2060}", "\u{206A}", "\u{206F}", "\u{FE00}", "\u{FE0F}", "\u{FEFF}", "\u{E0041}", "\u{E0FFF}", "\u{202E}", "\u{1b}"] { std.test.assert_eq(c, seen("a${c}b") == "ab", true) }
+}

@@ -44,7 +44,7 @@ priv fn Owner.went(o: Owner, one: ToldOfPull) -> str {
 
 priv fn ago(now: base.Moment, then: Option<base.Moment>) -> str { if then is .Some(at) { now.since(at).ago() } else { "never" } }
 
-priv fn Owner.short(o: Owner, text: str, most: u64) -> str { base.first_chars(clean_line(o.redactor, text), most) }
+priv fn Owner.short(o: Owner, text: str, most: u64) -> str { base.first_chars(o.redactor.line(text), most) }
 
 /// How a chat's run stands, by the boards or as its app showed it last, and how full the chat is, when that is known.
 priv fn Owner.run_of(o: Owner, thread: base.TextId<base.of.Thread>, kept: Option<data.AgentStatus>) -> str {
@@ -121,5 +121,5 @@ fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused
         out.push("- ${o.short(one.pull, 140)} ${one.what} → ${one.seat.name()} · ${ago(now, .Some(one.at))} · ${if one.by_card { "card" } else { "watch" }} · ${o.went(one)}")
     }
     // Once more as a whole, for what stands beside each other only here.
-    o.redactor.clean(std.text.join(out, "\n"))
+    base.seen(o.redactor.clean(std.text.join(out, "\n")))
 }

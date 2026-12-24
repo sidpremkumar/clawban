@@ -32,7 +32,7 @@ pub fn said(states: files.Folder, secrets: Shared<std.sync.Mutex<keys.Redactor>>
     let state = std.json.decode<base.HookState>(std.json.encode<str>(std.text.lower(json.text_in(file, "state")?))) ?? return .None
     .Some(Said {
         state, at: time_in(file) ?? changed(states, name) ?? return .None, message: cleaned(secrets, json.text_in(file, "message"))
-        tool: json.text_in(file, "tool_name"), transcript: json.text_in(file, "transcript_path"),
+        tool: cleaned(secrets, json.text_in(file, "tool_name")), transcript: json.text_in(file, "transcript_path"),
     })
 }
 

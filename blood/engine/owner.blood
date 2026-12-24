@@ -396,7 +396,10 @@ priv fn without_secrets(command: data.Command, redactor: keys.Redactor) -> data.
 
 /// A rule may have cut a secret short, which nobody knows for one any more: so a long word that is cut goes too.
 priv fn hidden_in(words: str, redactor: keys.Redactor) -> str {
-    let parts: Vec<str> = redactor.clean(words).split("…")
+    let clean: str = redactor.clean(words)
+    if !clean.contains("…") { return clean }
+    // As it is read, or what nobody sees would end the word too early.
+    let parts: Vec<str> = base.seen(clean).split("…")
     for i in 1..parts.len() {
         let b: [u8] = parts[i - 1]
         let from: u64 = b.len()
