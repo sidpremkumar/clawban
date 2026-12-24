@@ -174,6 +174,13 @@ test "a right click offers what can be done with one, and an address that isn't 
     r.key(.Enter)
     std.test.assert_eq("wishes", r.outs(), "web ${address(42)}")
     assert r.a.s.over is .Nothing && r.w.focused() == r.a.s.row_id(address(42))
+    // The number is copied too, but only the link has a button that says so.
+    for (at, copied) in [(4u64, "#42"), (3, address(42))] {
+        r.a.s.on(.Menu { url: address(42) }, mut ui.Cmds.new<ListIn>())
+        r.a.s.on(.Chosen { what: .Pick { ix: at } }, mut ui.Cmds.new<ListIn>())
+        std.test.assert_eq("wishes", r.outs(), "copy $copied")
+        std.test.assert_eq("its button", r.a.s.copied.is_on(address(42)), at == 3)
+    }
 }
 
 test "review opens the only one, or lets the user choose among those that are open" {
@@ -196,6 +203,32 @@ test "review opens the only one, or lets the user choose among those that are op
     assert r.a.s.found.len() == 7
     r.key(.Escape)
     assert r.a.s.over is .Nothing && r.outs() == "" && r.w.focused() == r.a.s.review_id()
+}
+
+test "a right click on one that is offered for a review has the same menu, and the choice stays under it" {
+    let r = open()
+    r.press("Review")
+    r.type_in("trip")
+    let row = r.a.s.opener(address(38))
+    r.input(.Focus { id: row })
+    r.input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    // A screen reader hears what lies on top alone.
+    assert r.outs() == "" && r.says("Open in Linear") && !r.says("Review which PR?") && r.w.rect_of(r.a.s.panel_id()).is_some() && r.a.s.over == .Menu(address(38)) && r.a.s.picked != address(38)
+    // Escape closes the menu alone, and what was searched for stays.
+    r.key(.Escape)
+    assert !r.says("Open in Linear") && r.a.s.over is .Review && r.a.s.found.len() == 2 && r.w.focused() == row
+    for (at, wish, stays) in [(3u64, "copy ${address(38)}", true), (5, "", true), (0, "pull ${address(38)}", false)] {
+        r.a.s.on(.Menu { url: address(38) }, mut ui.Cmds.new<ListIn>())
+        r.a.s.on(.Chosen { what: .Pick { ix: at } }, mut ui.Cmds.new<ListIn>())
+        r.settle()
+        std.test.assert_eq("wishes", r.outs(), wish)
+        if at == 5 {
+            assert r.a.s.over == .Labels(address(38)) && r.says("Labels of #38")
+            r.key(.Escape)
+        }
+        std.test.assert_eq("the choice is there", r.says("Review which PR?") && r.a.s.over is .Review, stays)
+    }
+    assert r.a.s.layers.open.is_empty() && r.a.s.find.value == ""
 }
 
 test "one the pointer rests on says all there is to say" {
@@ -345,4 +378,10 @@ test "why the labels can't be read stands where they would be" {
     r.a.s.labels_came(address(42), .Ok([]))
     r.settle()
     assert r.says("No labels in this repository")
+}
+
+test "a repository that is spelled in two ways is one group" {
+    let r = rig([row(a_pull(31, "Draw the chart")), row(data.Pull { url: "https://github.com/Acme/Garden/pull/32", ..a_pull(32, "Paint the gate") })], [])
+    // Its name and both rows.
+    assert r.a.s.lines.len() == 3
 }

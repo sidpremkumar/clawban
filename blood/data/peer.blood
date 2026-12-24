@@ -90,6 +90,7 @@ priv fn BoardEdit.has_tool(edit: BoardEdit, is_new: bool) -> bool {
         .Name(_) | .Icon(_) | .IconFrom { .. } | .Models(_) | .CaptainInstructions(_) => true
         .NotifyCaptain(_) | .AutoSettleOnDone(_) | .PrLabels(_) => true
         .T3(to) => to.is_some()
+        .Still { .. } => !is_new
         .Linear(to) => is_new && to.is_some()
         .Rex(.Some(to)) => is_new && to.approve_clove_steps != .Some(true) && to.auto_remove_clean_worktree != .Some(true)
         _ => false

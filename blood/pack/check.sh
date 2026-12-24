@@ -42,7 +42,8 @@ listed() { while IFS= read -r -d '' one; do printf '%q\n' "$one"; done <"$1" | s
 
 info="$app/Contents/Info.plist"
 # $1 of Info.plist, which has to be a $2, or "".
-value() { plutil -extract "$1" raw -expect "$2" -n -o - "$info" 2>/dev/null; }
+# A line break at the end of a text, which $(..) would drop, stays in sight as "\n".
+value() { plutil -extract "$1" raw -expect "$2" -n -o - "$info" 2>/dev/null | perl -0777 -pe 's/\n/\\n/g'; }
 look_at_info() {
     local raw after key="<key>CFBundleIdentifier</key>" one has=0
     [ "$(head -c 5 "$info")" = "<?xml" ] && [ "$(tr -d '\0' <"$info" | wc -c)" = "$(wc -c <"$info")" ] || wrong "Info.plist isn't text, so its own programs can't read it"
@@ -50,7 +51,7 @@ look_at_info() {
     raw="$(tr -d '\0' <"$info")" after="${raw#*"$key"}"
     after="${after#"${after%%[![:space:]]*}"}"
     [[ "$raw" == *"$key"* && "$after" != *"$key"* && "$after" == "<string>$id</string>"* ]] || wrong "Info.plist doesn't say $id once in the way its own programs read it"
-    plutil -lint -s "$info" >/dev/null 2>&1 || { wrong "Info.plist can't be read"; return; }
+    xmllint --nonet --noout "$info" 2>/dev/null && plutil -lint -s "$info" >/dev/null 2>&1 || { wrong "Info.plist can't be read"; return; }
     same "the program that starts" "$(value CFBundleExecutable string)" clawban
     same "its name" "$(value CFBundleDisplayName string)" "$name"
     same "how many kinds of links it takes" "$(value CFBundleURLTypes array) $(value CFBundleURLTypes.0.CFBundleURLSchemes array)" "1 1"

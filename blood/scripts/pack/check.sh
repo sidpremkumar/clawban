@@ -87,8 +87,14 @@ finds "the lowest macOS is 26.0" says LSMinimumSystemVersion -string 26.0
 finds "SUEnableAutomaticChecks is true" says SUEnableAutomaticChecks -bool true
 finds "SUVerifyUpdateBeforeExtraction is false" says SUVerifyUpdateBeforeExtraction -bool false
 finds "CFBundleShortVersionString is 0.1.8" says CFBundleShortVersionString -string 0.1.8
+finds 'CFBundleShortVersionString is 0.1.7\\n instead' says CFBundleShortVersionString -string $'0.1.7\n'
+finds 'CFBundleVersion is 202612230000\\n instead' says CFBundleVersion -string $'202612230000\n'
+finds 'the lowest macOS is 15.0\\n instead' says LSMinimumSystemVersion -string $'15.0\n'
 finds "SUFeedURL has no text" says SUFeedURL -string ""
 finds "Info.plist can't be read" sed -i '' '/^<.dict>/d' Info.plist
+# What macOS reads, though it isn't strict XML: words after the end, an attribute without quotes, two dashes in a comment.
+loose() { sed -i '' "$1" Info.plist && plutil -lint -s Info.plist && seal; }
+for one in 's#^</plist>#&more#' 's#^<dict>#<dict a=b>#' 's#^<dict>#<!-- a -- b -->&#'; do finds "Info.plist can't be read" loose "$one"; done
 finds "clawban-mcp can't be read" chmod 000 MacOS/clawban-mcp
 finds "its name is Clawban instead of Clawban Blood" says CFBundleDisplayName -string Clawban
 finds "the links it takes is clawban instead of clawban-pack" says CFBundleURLTypes.0.CFBundleURLSchemes.0 -string clawban

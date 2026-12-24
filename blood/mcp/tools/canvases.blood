@@ -145,7 +145,7 @@ fn canvas_delete(call: Call) -> Said needs { data.Engine } fails { data.Refused,
     for id in ids {
         let .Some(canvas) = canvas_of(board, id) else { kept.push("${id.text}: no such canvas"); continue }
         let why: Option<data.Refused> = try { let _ = call.act("delete-${id.text}", .Canvas(.Delete { board: board.id, canvas: id.clone(), with_favorite }))?; .None } catch {
-            data.Refused { why, quoted } => .Some(data.Refused { why, quoted }), data.Gone { may_have_acted } => fail data.Gone { may_have_acted: may_have_acted || !gone.is_empty() }
+            data.Refused { why, quoted, may_have_happened } => .Some(data.Refused { why, quoted, may_have_happened }), data.Gone { may_have_acted } => fail data.Gone { may_have_acted: may_have_acted || !gone.is_empty() }
         }
         if why is .Some(no) { kept.push("\"${canvas.title}\" (${id.text}): ${call.in_words(no)}") } else { gone.push(id.text.clone()); titles.push(canvas.title.clone()) }
     }
@@ -158,7 +158,7 @@ fn canvas_delete(call: Call) -> Said needs { data.Engine } fails { data.Refused,
 }
 
 /// Why something was refused, where that is only a part of the answer.
-fn Call.in_words(call: Call, no: data.Refused) -> str { if no.quoted.is_empty() { no.why.clone() } else { "${no.why} ${call.fence.inline(no.quoted)}" } }
+fn Call.in_words(call: Call, no: data.Refused) -> str { if no.quoted.is_empty() { no.to_agent() } else { "${no.to_agent()} ${call.fence.inline(no.quoted)}" } }
 
 @derive(std.Json) struct LinksInfo { board: str, canvases: Vec<LinkedInfo>, how_to_use: str }
 

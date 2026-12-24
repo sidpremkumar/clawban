@@ -356,6 +356,40 @@ final class PhoneTests: XCTestCase {
         XCTAssertTrue(end.waitForExistence(timeout: 5) && end.isHittable, "it is where it was left")
     }
 
+    /// The app tells the page what is on the board, sets how wide it is and asks how high. The page may copy only after a real press.
+    func testWhatTheAppDoesInAPageIsNoPress() {
+        // In large text the app sets the width too.
+        open("-press", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL")
+        app.buttons["Canvas"].tap()
+        func said(_ when: String) -> [String] { app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", when)).allElementsBoundByIndex.map(\.label) }
+        func waits(_ when: String) { XCTAssertTrue(app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", when)).firstMatch.waitForExistence(timeout: 10), when) }
+        waits("after ")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        waits("turned ")
+        for when in ["told ", "after ", "turned "] { XCTAssertEqual(Set(said(when)), [when + "false,false,false"]) }
+        app.webViews.buttons["Press"].tap()
+        waits("pressed ")
+        XCTAssertEqual(said("pressed "), ["pressed true,true,true"])
+    }
+
+    /// Twice the user leaves for a moment, and comes back with large text and then with the normal size again.
+    func testAnOpenPageFollowsTheTextSizeAndBack() {
+        open("-press", "-resizes")
+        app.buttons["Canvas"].tap()
+        let wide = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'wide '")).firstMatch
+        XCTAssertTrue(wide.waitForExistence(timeout: 10))
+        let began = wide.label
+        XCTAssertEqual(began, "wide \(Int(app.webViews.firstMatch.frame.width)),1.00")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        let larger = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", began), object: wide)
+        XCTAssertEqual(XCTWaiter.wait(for: [larger], timeout: 10), .completed, "in large text it is laid out narrower")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(wide.wait(for: \.label, toEqual: began, timeout: 10), wide.label)
+    }
+
     /// On its side the phone shows it beside the chat.
     func testOnItsSideTheCanvasIsBesideTheChat() {
         open()
