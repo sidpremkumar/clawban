@@ -185,7 +185,7 @@ priv fn followed(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole,
     let (name, is_there, is_last): (str, bool, bool) = ("An issue", false, false)
     if boards_now()? is .Some(boards) {
         for c in boards.cards {
-            let .Some(from) = c.value.imported_from.clone() else { continue }
+            let .Some(from) = data.issue_of(c.value) else { continue }
             if from.value.issue_id != issue { continue }
             name = from.value.identifier.clone()
             is_there = true
@@ -194,7 +194,7 @@ priv fn followed(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole,
             if c.value.last_move is .Some(last) && last.value.to == column { is_last = true }
         }
     }
-    // The card went on meanwhile, and the move after this one says where to.
+    // The card went on meanwhile, and the move after this one says where to. One that was deleted since was moved all the same.
     if is_there && !is_last { return .Ok("") }
     let (now, to): (base.TextId<base.of.LinearState>, data.Named) = match (try states_of(issue, role, column)) {
         .Ok(both) => both.clone()
