@@ -140,8 +140,7 @@ test "the app hears the Dock number once it listens and when it changes, a new a
         }
         s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
         s.tell_app()
-        s.owner.settings.value.app.value.dock_badge = false
-        s.owner.tell([.Settings])
+        assert (try s.owner.act(data.Ask { change: "off", by: .User, command: .App(.Set { key: "app.dockBadge", value: "false" }) }, AT)).is_ok()
         s.tell_app()
         assert to_show(state) == [.Badge(1), .Badge(0)]
         let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }

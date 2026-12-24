@@ -43,6 +43,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
+| With many cards the engine copies, reads and draws only what changed, and a start of it saves nothing without a reason | 6 | 6a | in PR #760 | 88 / 285 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | merged | – |
 | The page of a canvas that an agent publishes is kept, or the change is refused | 7 | 6h | merged | 40 / 45 |
 | A chat is read by the engine, for the app and for the agents' tools, and agents get only the chats that are theirs | 7 | 6h | merged | 25 / 45 |
@@ -60,8 +61,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | A: a board's name that is half typed in the sidebar is saved before the app quits | 8 | 6h | in PR #756 | 2 / 4 |
 | A: whoever leaves the Shipping Yard or a pull request while an agent's place waits isn't taken away from there: it is seen in where the window stands, not said at each way there | 8 | 6h | in PR #756 | 15 / 12 |
 | While the display is off nobody sees the window, so it asks for nothing: one place says so for the whole app | 2 | 6h | in PR #756 | 10 / 5 |
-| A: a card that was made from an issue, on a board that doesn't sync with Linear, takes its issue along when it moves to another column: to the state with the column's name, else to the one for its role | 6 | 6g | in PR #NEXT | 75 / 125 |
-| B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | 6g | in PR #NEXT | 45 / 55 |
+| A: a card that was made from an issue, on a board that doesn't sync with Linear, takes its issue along when it moves to another column: to the state with the column's name, else to the one for its role | 6 | 6g | in PR #763 | 75 / 125 |
+| B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | 6g | in PR #763 | 45 / 55 |
 | B: the board list of Quick add shows each board's icon | 8 | 6h | in PR #756 | 10 / 5 |
 | B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | in PR #756 | 10 / 5 |
 | B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | in PR #756 | 40 / 25 |
@@ -275,9 +276,9 @@ line here is open**, that is until every line says "merged" or "not built".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | merged | 50 / 30 |
-| The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | in PR #NEXT | 90 / 90 |
-| What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | in PR #NEXT | 20 / 10 |
-| **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | in PR #NEXT | 15 / 40 |
+| The window says what is wrong with the engine itself: boards or settings that can't be saved, messages that were given up, starts that failed, a disk that takes no notes. The engine lists it already | 8 | 6c | in PR #763 | 90 / 90 |
+| What macOS draws in the window, such as menus and dialogs, is light or dark as the theme is | 8 | 6c | in PR #763 | 20 / 10 |
+| **Needed before real data:** of the agents' files in `rex-state` and `rex-prompts` only our own are ever cleared, and a file with a byte that is no text counts as unread, both where it names pictures and in the list of the agents' tokens | 6 | 6c | in PR #763 | 15 / 40 |
 | Boards of the earlier Clawban (`store.json`) are not taken over, neither from the folder nor from a copy that the user picks at the first start: this app imports nothing from there. Such a folder never counts as a new user's; the window says which version to open first | 10 | – | not built, for that reason | – |
 | The iPhone app | 9 | 6b | in PR #759 | 4,413 / 2,291 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
@@ -310,3 +311,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | being built | in the row above |
 | How long the app takes until it is up after a takeover, measured in its real window on a busy Mac, and its limit of two minutes set well above that. **Has to be measured before the first start on real data** | 10 | 6d, in a lab round with a window | not begun | – |
 | Clawban stays in the background after an update that went in by itself, instead of coming to the front | 10 | 6d | not begun | – |
+
+## Known limits
+
+- A move of an issue that Linear didn't answer in time, and carries out later, can land after a newer one of the same issue.

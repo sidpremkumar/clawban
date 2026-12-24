@@ -36,11 +36,12 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   The script is `scripts/engine/measure.py` on the branch of 6c. First numbers, on a busy Mac with 50 boards of 100 cards (8.6 MB), the least of
   five or seven times: one command 188 ms, of which the save is 104, a copy of all boards 1.8, comparing them 5.1, `Owner.refuses` 6.5,
   `is_heard` for a thread nobody has 2.3, the list of boards 57. With 10 boards of 30 cards: one command 20, the save 17, all others under 1.5.
-  The copies are left as they are: beside the save they don't show.
+  Since then a turn of the engine copies no boards unless a letter is due, a start has one save less, and the list of boards is made once
+  for a change of what it shows and not at all for any other. The copy that each command works on stays, so that a refusal leaves nothing half done.
 - **6c, the list of secrets:** `Server.now` copies the whole redactor for every turn of the engine. See what that takes with many keys and tokens,
   and under many small changes; 6c's script can take it.
-- **6c, the number on the Dock:** `Server.tell_app` reads the whole Bridge after each change and once a minute. That is 29 ms with 50 boards
-  of 100 cards and 0.8 with 10 of 30, on a busy Mac. Left as it is; 6c's script can take its CPU over an hour.
+- **6c, the number on the Dock:** `Server.tell_app` makes the whole Bridge after each change of what is in it and once a minute. That is 29 ms with 50 boards
+  of 100 cards and 0.8 with 10 of 30, on a busy Mac. 6c's script can take its CPU over an hour.
 - **6h, waiting for a program** (`work`): each wait opens a poller and copies a descriptor. One poller kept for all programs would save
   both. Whether it is worth it shows with the event streams of a dozen agents at once.
 - **6a, the pages with 5,000 cards:** `Read.Boards` and `Read.Board` with 5,000 cards on 50 boards, and a search at each key press.
