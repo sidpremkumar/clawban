@@ -23,14 +23,14 @@ fn World.keeps(w: World, path: str, text: str) needs { std.sys.Fs, std.sys.Rando
 
 fn line(id: str, role: str, content: str) -> str { "{\"uuid\":\"$id\",\"type\":\"$role\",\"message\":{\"role\":\"$role\",\"content\":$content}}\n" }
 
-fn World.reads(w: World, most: u32 = 300, before: Option<str> = .None) -> data.ChatPage needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { outside.Failed } {
+fn World.reads(w: World, most: u32 = 300, before: Option<str> = .None) -> data.ChatPage needs { std.sys.Clock, std.sys.Fs, std.sys.Random, files.Notes } fails { outside.Failed } {
     provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } { outside.Agents.chat(thread(), most, before)? } }
 }
 
 fn texts(page: data.ChatPage) -> Vec<str> { [item.text.clone() for item in page.items] }
 
 test "only a transcript of the agent's own folder is read" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let at = w.written()?
@@ -55,7 +55,7 @@ test "only a transcript of the agent's own folder is read" {
 }
 
 test "a transcript is read as it grows, without secrets, and afresh when it was written anew" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let at = w.written()?
@@ -84,7 +84,7 @@ test "a transcript is read as it grows, without secrets, and afresh when it was 
 }
 
 test "a line that is too long is left out, and of a long transcript the end is read" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let at = w.written()?
@@ -166,7 +166,7 @@ test "pictures sent as paths are shown for the user's messages alone, and one wi
 }
 
 test "the text in a pane is asked for every two seconds, and is only shown" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let pane = pane()
@@ -188,7 +188,7 @@ test "the text in a pane is asked for every two seconds, and is only shown" {
 }
 
 test "a message in a pane says who sent it, when it wasn't the user" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         let at = w.written()?

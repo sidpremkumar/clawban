@@ -57,7 +57,7 @@ priv fn seconds(ms: u64) -> str { "${ms / 1_000}.${ms / 100 % 10} s" }
 
 /// Writes both until `times` closes, and nothing after that: while the app quits its thread waits for the engine. Without a folder it
 /// closes `times` itself, so that nothing piles up in there.
-fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<ForLogs>, came: std.sync.Channel<Came>) needs { Watched, shell.Waker, std.sys.Clock, std.sys.Fs } {
+fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<ForLogs>, came: std.sync.Channel<Came>) needs { Watched, shell.Waker, std.sys.Clock, std.sys.Fs, files.Notes } {
     let .Some(folder) = logs else { times.close(); return }
     let (secrets, w) = (keys.Redactor.new(), Watching {})
     loop {
@@ -85,9 +85,9 @@ fn keep_logs(logs: Option<files.Folder>, build: str, times: std.sync.Channel<For
 }
 
 /// One that isn't there yet is empty.
-priv fn read_hangs(folder: files.Folder) -> Came needs { std.sys.Fs } {
-    try { .Hangs { text: std.text.from_utf8_lossy(folder.load(HANGS, 2 * MOST_IN_A_LOG)? ?? []), why: "" } } catch { why => .Hangs { text: "", why: why.text() } }
+priv fn read_hangs(folder: files.Folder) -> Came needs { std.sys.Fs, files.Notes } {
+    try { .Hangs { text: std.text.from_utf8_lossy(folder.load_here(HANGS, 2 * MOST_IN_A_LOG)? ?? []), why: "" } } catch { why => .Hangs { text: "", why: why.text() } }
 }
 
 /// A log that can't be written is no reason to disturb anybody.
-priv fn add(folder: files.Folder, name: str, secrets: keys.Redactor, entry: str) needs { std.sys.Fs } { let _ = (try folder.append(name, base.seen(secrets.clean(entry)), MOST_IN_A_LOG)).is_ok() }
+priv fn add(folder: files.Folder, name: str, secrets: keys.Redactor, entry: str) needs { std.sys.Fs, files.Notes } { let _ = (try folder.append(name, base.seen(secrets.clean(entry)), MOST_IN_A_LOG)).is_ok() }

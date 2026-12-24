@@ -1,7 +1,7 @@
 namespace rex
 
 test "an entry is one line in the Rust app's words, without secrets, and a full log moves aside" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         Shared.with_mutex(w.secrets) { mut redactor => redactor.register("a-registered-secret") }
@@ -26,7 +26,7 @@ test "an entry is one line in the Rust app's words, without secrets, and a full 
 }
 
 test "a refusal says who, as far as it is known, and what a caller put into it is cleaned and cut" {
-    provide { std.sys.Host } {
+    provide { files.NoNotes, std.sys.Host } {
         let w = World.new([])?
         defer World.close(move w)
         Shared.with_mutex(w.secrets) { mut redactor => redactor.register("a-registered-secret") }
@@ -53,11 +53,11 @@ layer Slow: std.sys.Fs needs { std.sys.Fs, std.sys.Clock } {
     ..
 }
 
-fn note_many(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock } {
+fn note_many(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock, files.Notes } {
     for _ in 0..20 { Entry.of("send", pane()).note(known, secrets, logs) }
 }
 
-fn two_at_once(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+fn two_at_once(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, files.Notes } {
     scope {
         let other = fork { note_many(known, secrets, logs) }
         note_many(known, secrets, logs)
@@ -66,7 +66,7 @@ fn two_at_once(known: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mu
 }
 
 test "two that write at the same time lose no line" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { files.NoNotes, std.sys.Host, std.tasks.PoolTasks } {
         let w = World.new([])?
         defer World.close(move w)
         provide { Slow } { two_at_once(w.known, w.secrets, w.places.logs) }
