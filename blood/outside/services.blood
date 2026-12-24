@@ -98,7 +98,9 @@ pub shareable service Agents {
     /// Only the user answers approvals.
     fn act(thread: base.TextId<base.of.Thread>, what: AgentAct, by_user: bool) fails { Failed };
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { Failed };
-    fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { Failed };
+    /// With a `runtime` only that app is asked, and what it fails with is the answer. Without one it is both apps, but for one that isn't
+    /// ready.
+    fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { Failed };
     /// Everybody who works somewhere, or waits there for the user: archived threads and subagents too, and every pane whose program goes
     /// on. Never a part of it: it fails when any of it can't be read. An app that isn't on this Mac has nobody.
     fn at_work() -> Vec<AtWork> fails { Failed };

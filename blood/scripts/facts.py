@@ -256,11 +256,19 @@ def lines():
         if row.startswith("accepted "):
             _, step, product, tests, why = row.split(maxsplit=4)
             accepted[step] = (int(product), int(tests), why)
+        elif row.startswith(" "):
+            path = row.strip()
+            if path in paths:
+                bad.append(f"scripts/budget.txt has {path} twice")
+            elif path < last:
+                bad.append(f"scripts/budget.txt has {path} after {last}: sort the paths of a step")
+            paths[path], last = step, path
         elif row and not row.startswith("#"):
             step, product, tests, *own = row.split()
             steps.append((step, int(product), int(tests)))
-            count[step] = [0, 0]
-            paths |= {p: step for p in own}
+            count[step], last = [0, 0], ""
+            if own:
+                bad.append(f"scripts/budget.txt has paths in the row of step {step}: each goes on a line of its own below it")
     for f in files():
         path = pathlib.PurePath(f)
         n = len((ROOT / f).read_text().splitlines()) if path.suffix in CODE or path.suffix == ".lock" else 0
