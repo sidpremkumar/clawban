@@ -37,7 +37,7 @@ priv fn draw_next(mut v: ui.View<In>, s: Yard, t: kit.Theme) {
     v.stack("up", ui.Box { style: v.style(look) }) { mut v =>
         if is_free {
             let count = s.lines.count { line => line is .Mission { .. } }
-            return draw_words(mut v, "checkmark.circle.fill", .Green, "Nothing waits on you", if count == 0 { "Ask the captain for a mission to start one" } else if count == 1 { "1 mission shipping" } else { "$count missions shipping" }, t)
+            return draw_words(mut v, "checkmark.circle.fill", .Green, "Nothing waits on you", if count == 0 { "Ask the captain for a mission to start one" } else { "${kit.counted(count, "mission")} shipping" }, t)
         }
         let step = s.steps[0].clone()
         let (action, subject) = (step.action(), step.subject())
