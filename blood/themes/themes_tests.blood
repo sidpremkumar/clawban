@@ -251,7 +251,9 @@ test "a table is read once, and what went with a table that is gone isn't shown 
     // It stands for the file: another one in its place, as after the app was installed again, is read.
     let other = Shared.new_mutex<outside.System>(disk([(old.0.clone(), table([(THEME, 1, "midnight")], false))]))
     defer Shared.release_mutex<outside.System>(move other)
-    let _ = provide { outside.FakeSystem(other) } { stored(DB, ORIGIN, THEME, mut tables) }
+    let before = Shared.new_mutex<outside.System>(disk([old.clone()]))
+    defer Shared.release_mutex<outside.System>(move before)
+    let _ = provide { outside.FakeSystem(before) } { stored(DB, ORIGIN, THEME, mut tables) }
     assert (provide { outside.FakeSystem(other) } { stored(DB, ORIGIN, THEME, mut tables) } ?? Map.new()).lookup(THEME) == .Some("midnight") && tables.len() == 1
 }
 
