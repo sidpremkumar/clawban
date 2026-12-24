@@ -49,7 +49,7 @@ layer Offers(state: Shared<std.sync.Mutex<outside.Known>>, offer: Chair): Chairs
         offer.clone()
     }
     fn ended(board: base.Id<base.of.Board>, seat: data.Seat, trouble: Option<str>) { let _ = (try outside.told(state, "chairs.ended ${trouble ?? "well"}")).is_ok() }
-    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } { fail failed(.NotFound, "No card.") }
+    fn card(card: base.Id<base.of.Card>, how: data.Start, by_user: bool, ticket: Option<data.Issue>) -> Ready fails { outside.Failed } { let _ = outside.told(state, "chairs.card")?; fail failed(.NotFound, "No card.") }
     fn card_ended(card: base.Id<base.of.Card>) {}
     fn acted(on: data.Topic) { let _ = (try outside.told(state, "chairs.acted ${std.json.encode<data.Topic>(on)}")).is_ok() }
     fn sent(turn: u64) { let _ = (try outside.told(state, "chairs.sent $turn")).is_ok() }
@@ -199,6 +199,38 @@ test "a card that is settled, by hand or by itself, leaves its worktree to anybo
 test "the project's own folder and T3 Code's worktrees stay" {
     assert does_on(with_agent(true, .None)?, [settling(true)], outside.Known {})?.asked.len() == 2
     assert does([settling(true)], false, outside.Known {})?.asked.len() == 1
+}
+
+test "whatever the user asks for that ends as a dry run is refused, unless the board has changed" {
+    let dry: outside.Known = trees()
+    for line in ["agents.act", "chairs.card", "chairs.chair", "drawer.draw", "github.act", "hooks.set", "linear.new_project", "repos.clove", "repos.remove"] {
+        dry.fails.push((line.clone(), outside.Failed { fault: .DryRun, why: "It didn't work." }))
+    }
+    let all: Vec<data.Command> = one_of_each()
+    all.push(.Board(for_project([team()])))
+    let refused: u64 = 0
+    for in_rex in [true, false] {
+        for one in all {
+            // Of the settings `set_up` answers, a quick task comes as the start of its card, and an icon is only read.
+            if !one.takes_long() || (one is .App(what) && is_set_up(what)) || one is .Agent(.QuickTask { .. }) || one is .Board(.Edit { .. }) { continue }
+            // Nothing in T3 Code has to be done for this one, so it isn't held back.
+            let leaves: bool = !in_rex && one is .Agent(.Detach { .. })
+            let command: data.Command = if one is .Board(.Sweep { .. }) { .Board(.Sweep { board: HOME, picks: [data.SweepPick { path: TREE.clone() }] }) } else { one.clone() }
+            let came: Seen = does([Errand { command, by_user: true, change: "c" }], in_rex, dry.clone())?
+            let .Some(last) = came.asked.view_of().find_index({ a => a.starts_with("lates.over c ") }) else { assert false; return }
+            let reply: data.Reply = std.json.decode<data.Reply>(came.asked[last].replace("lates.over c ", ""))?
+            if leaves {
+                assert reply is .Did(_) && came.told.len() == 1 && came.told[0] is .Detached { .. }
+            } else {
+                refused += 1
+                assert reply is .Refused(why) && why.why.starts_with("This is a dry run, so no") && !why.may_have_happened
+                // Of an agent that didn't start there is a word in the inbox besides.
+                assert came.told.len() == (if one is .Agent(.Start { .. }) { 1 } else { 0 })
+            }
+            assert leaves == came.failed.is_empty()
+        }
+    }
+    std.test.assert_eq("refused", refused, 37)
 }
 
 test "taking the agent off a card lets go of a pane and leaves a thread be" {
@@ -465,7 +497,7 @@ test "a board waits for its project in Linear or its icon from the web, and whoe
     let icon: data.Command = .Board(.Edit { board: HOME, edits: [.IconFrom { path: SITE }] })
     let got: Seen = does([Errand { command: icon, by_user: true, change: "c" }], false, outside.Known {})?
     assert got.failed.len() == 1 && got.asked == ["lates.over c {\"Refused\":{\"0\":{\"why\":\"No web here.\",\"quoted\":\"\",\"may_have_happened\":false}}}"]
-    for (fault, start) in [(Option<outside.Fault>.None, "{\"Did\""), (.Some(.TimedOut), "{\"Refused\""), (.Some(.DryRun), "{\"Did\"")] {
+    for (fault, start) in [(Option<outside.Fault>.None, "{\"Did\""), (.Some(.TimedOut), "{\"Refused\""), (.Some(.DryRun), "{\"Refused\"")] {
         let came: Seen = does([Errand { command: .Board(for_project([team()])), by_user: true, change: "c" }], false, if fault is .Some(why) { failing("linear.new_project", why) } else { outside.Known {} })?
         assert came.asked.len() == 2 && came.asked[0].starts_with("linear.new_project Beds") && came.asked[1].starts_with("lates.over c $start") && came.asked[1].contains("\"may_have_happened\":true") == (fault == .Some(.TimedOut))
     }

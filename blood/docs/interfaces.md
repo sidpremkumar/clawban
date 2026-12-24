@@ -419,7 +419,8 @@ What a command starts outside, such as an agent or an issue in Linear, comes aft
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
 What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands:
 what T3 Code, Rex or GitHub is asked to do for the user or an agent, such as a start, a message, an answer or a stop, and a board that needs
-something from outside. Whatever fails after its answer is told in Health. A message says in `notes` what became of the turn that ran, and isn't taken
+something from outside. In a dry run the user is refused, as nothing comes of it that a screen could wait for.
+An agent sees `dry_run` in the answer. Whatever fails after its answer is told in Health. A message says in `notes` what became of the turn that ran, and isn't taken
 from a tool while the agent asks the user something. `CreateTicket` is done with its save: the sync with Linear makes the ticket, and the
 card shows it.
 

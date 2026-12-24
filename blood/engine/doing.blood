@@ -59,12 +59,7 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         is_apart = is_apart || no_t3
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
-            // That it is a dry run is in the answer already. Some do nothing but what is outside, so to the user those are refused.
-            let dry: str = match errands[i].command {
-                .Pull(_) => "This is a dry run, so nothing was sent to GitHub."
-                .Agent(.Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. }) if errands[i].by_user => "This is a dry run, so nothing was sent to the agent."
-                _ => ""
-            }
+            let dry: str = in_a_dry_run(errands[i])
             let reply: data.Reply = match came {
                 .Err(why) if why.fault == .DryRun && dry != "" => .Refused(data.Refused { why: dry })
                 .Err(why) if why.fault != .DryRun => .Refused(refusal(why))
@@ -75,6 +70,19 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         if came is .Err(why) { if !(no_t3 && is_said) { failed.push((i, why.clone())) } }
     }
     failed
+}
+
+/// What whoever asked is refused with, "" when they hear `Did`. An agent sees in the answer that it is a dry run. The user's screen waits for
+/// what the act changes, which never comes.
+priv fn in_a_dry_run(errand: Errand) -> str {
+    match errand.command {
+        .Pull(_) => "This is a dry run, so nothing was sent to GitHub."
+        _ if !errand.by_user => ""
+        .Agent(.Start { .. }) | .Crew(_) => "This is a dry run, so nobody was started."
+        .Agent(_) => "This is a dry run, so nothing was sent to the agent."
+        .Board(.Sweep { .. }) => "This is a dry run, so nothing was removed."
+        _ => "This is a dry run, so nothing was done."
+    }
 }
 
 /// Of a board that is completed. One that takes a worktree away is the user's word for that card alone.

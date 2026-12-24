@@ -137,9 +137,10 @@ priv fn heard_in(command: data.Command) -> str {
     }
 }
 
-test "whatever is done outside is answered once that is over, or its failing is told somewhere else" {
+/// One of each that does something outside or could be thought to, all about the agent `t` of the first card.
+fn one_of_each() -> Vec<data.Command> {
     let (thread, how): (base.TextId<base.of.Thread>, data.Start) = (thread_id("t"), data.Start {})
-    let all: Vec<data.Command> = [
+    [
         .Agent(.Start { card: FIRST, how: how.clone() }), .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: how.clone() }), .Agent(.Send { thread: thread.clone(), text: "t", deliver: .Steer })
         .Agent(.Unsend { thread: thread.clone(), message: "m" }), .Agent(.Push { thread: thread.clone(), message: "m", deliver: .Steer }), .Agent(.Answer { thread: thread.clone(), request: "r", picked: [], text: .None }), .Agent(.Stop { thread: thread.clone() }), .Agent(.Show { thread: thread.clone() })
         .Agent(.SetModel { thread: thread.clone(), model: data.T3Model { model: "m", provider: "p" } }), .Agent(.Rename { thread: thread.clone(), title: .None }), .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true }), .Agent(.Detach { card: FIRST })
@@ -152,6 +153,10 @@ test "whatever is done outside is answered once that is over, or its failing is 
         .Card(.Delete { card: FIRST }), .Card(.CreateTicket { card: FIRST }), .Board(.Sweep { board: HOME, picks: [] }), .Board(.Sync { board: HOME }), .Board(.LabelPulls { board: HOME }), .Board(.Complete { board: HOME, done: true })
         .Board(.Edit { board: HOME, edits: [.IconFrom { path: "https://example.com/a.png" }] }), .Board(.Edit { board: HOME, edits: [.Name("n")] })
     ]
+}
+
+test "whatever is done outside is answered once that is over, or its failing is told somewhere else" {
+    let all: Vec<data.Command> = one_of_each()
     for one in all {
         assert one.takes_long() == (heard_in(one) == "")
         if is_outside(one) { assert heard_in(one) != BOARDS }
