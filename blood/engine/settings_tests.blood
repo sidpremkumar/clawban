@@ -150,6 +150,33 @@ test "T3 Code counts as closed at the first look or after two in a row, and only
     }
 }
 
+priv fn Owner.finds_t3(mut o: Owner, is_closed: bool) needs { data.BoardRules, Keeper } fails { data.Refused } {
+    o.has_set_up(SetUp { answer: data.Answer { made: [], notes: [] }, services: [data.ServiceRow { service: .T3, state: .Refused, is_closed }] }, AT)?
+}
+
+test "that T3 Code is closed counts as soon as agents run in it again, and nobody looks for it before" {
+    provide { files.Fake, Titles } {
+        let o: Owner = opened("one")?
+        let in_rex: json.Kept<data.RexWorkspace> = json.keep(data.RexWorkspace { repo_path: "/w/a", repo_title: "a" })
+        for b in mut o.boards.value.boards { b.value.rex = .Some(in_rex.clone()) }
+        let _ = o.act_all([setting("rex.enabled", "true")], AT)
+        // Who only uses Rex hears nothing of it, neither that a look missed it, which would bring the next one soon, nor that it is closed.
+        for is_closed in [false, true, true] {
+            o.finds_t3(is_closed)?
+            assert o.connections().t3 is .Fine
+        }
+        let _ = o.act_all([setting("rex.enabled", "false")], AT)
+        assert o.connections().t3 is .Closed
+        // The same with a board that goes over to T3 Code, which the next look tells, once.
+        let _ = o.act_all([setting("rex.enabled", "true")], AT)
+        o.finds_t3(true)?
+        o.boards.value.boards[0].value.rex = .None
+        let before: u64 = o.last()
+        for _ in 0..2 { o.finds_t3(true)? }
+        assert o.connections().t3 is .Closed && o.last() == before + 1
+    }
+}
+
 test "what a service said stands until another setting of it, and is told once" {
     provide { files.Fake, Titles } {
         let o: Owner = opened("one")?
