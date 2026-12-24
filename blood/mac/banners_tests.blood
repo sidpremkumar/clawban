@@ -49,3 +49,24 @@ test "Rex is offered on the first board alone, until the user waves it away for 
     next.restore(r.a.window.left)
     assert !r.says("Rex detected on this Mac") && next.left.value.dismissed.value.rex_banner
 }
+
+fn older_page(n: u64, page: data.BeforePage) -> Came { .Page { it: data.Held { read: .Before, revision: n, page: .Own(.Before(page.clone())) } } }
+
+test "one line says what waits from the older Clawban, wherever the window is, and closing it only closes it" {
+    let r = rig()
+    let mission: base.Id<base.of.Mission> = base.Id.parse<base.of.Mission>("00000000-0000-4000-8000-000000000007") ?? return
+    let rows: Vec<data.BeforeRow> = [.Letter { id: "l1", to: "the captain", text: "Paint it", since: base.Moment { ms: 0 } }, .Mission { mission, title: "Dredge", board: "Pier" }, .Linear { cards: 2 }]
+    r.came(older_page(1, data.BeforePage { rows: rows.clone() }))
+    let words = "From the older Clawban 1 message, 1 mission, 2 changes for Linear wait for you in Settings"
+    assert r.a.window.reads.contains(.Before) && r.says(words)
+    r.hear(.Side { what: .Go(.Bridge) })
+    assert r.says(words)
+    r.hear(.Banner { does: .CloseOlder })
+    let asked: Vec<data.Command> = [command.clone() for one in r.a.window.orders if one is .Act { command, .. }]
+    assert asked.contains(.Crew(.FromBefore(.Close)))
+    for page in [data.BeforePage { rows: rows.clone(), is_closed: true }, data.BeforePage {}] {
+        r.came(older_page(r.a.window.count + 2, page))
+        assert !r.says("From the older Clawban")
+    }
+    assert older_line(data.BeforePage { rows: [rows[0].clone()] }) is .Some(b) && b.says.contains("1 message waits for you")
+}

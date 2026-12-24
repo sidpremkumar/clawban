@@ -43,7 +43,7 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         .Crew(what) => match what {
             .Start { .. } | .Replace { .. } => true
-            .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
+            .Seat { .. } | .Tell { .. } | .Settle { .. } | .SendAgain { .. } | .FromBefore(_) | .SendInbox { .. } | .Post { .. } | .NotifyUser { .. } => false
         }
         .Canvas(what) => match what {
             .Draw { .. } => true
@@ -284,6 +284,8 @@ pub const INSTRUCTIONS: u32 = 28
     Settle { board: base.Id<base.of.Board>, seat: Seat, settled: bool }
     /// Sends the messages of this board again that were given up. The engine does it itself, without the rules.
     SendAgain { board: base.Id<base.of.Board> }
+    /// What the user says of something from before the first start. The engine does it itself, too.
+    FromBefore(BeforeAct)
     /// Sends the captain what it hasn't finished reviewing in the Inbox, now, though its chat may be busy.
     SendInbox { board: base.Id<base.of.Board> }
     /// Leaves a line on the board where the crew writes to each other.

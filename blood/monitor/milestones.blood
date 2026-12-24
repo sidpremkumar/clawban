@@ -87,12 +87,14 @@ pub fn sync_missions(boards: data.Workspace, board: base.Id<base.of.Board>) -> M
             if m.is_being_read() { continue }
             let c: Compared = compare(m, to, there)
             if c.is_torn { trouble.push("Mission “${m.title}”: its goal was changed here and in Linear, so neither was changed. Make them the same to sync it again.") }
+            if c.write.is_some() && boards.keeps_milestone(m.updated_at) { continue }
             if c.write.clone() is .Some((name, goal)) {
                 let _ = outside.Linear.save_milestone(project.text, .Some(there.id.clone()), name, goal) catch { why => { not_saved(m, why, mut trouble); continue } }
             }
             if c.now != to { done.said.push(.MilestoneSaved { linear: c.now.clone(), mission: m.id }) }
             continue
         }
+        if boards.keeps_milestone(m.updated_at) { continue }
         // One just like it that no mission has was made by an earlier try whose answer got lost.
         let made: data.Named = if listed.find({ l => l.name == m.title && even(l.more) == even(m.goal) && !taken.contains(l.id) }) is .Some(own) { own } else {
             outside.Linear.save_milestone(project.text, .None, m.title, m.goal) catch { why => { not_saved(m, why, mut trouble); continue } }

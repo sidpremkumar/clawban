@@ -8,30 +8,30 @@ const MOST_NAMING: u64 = 1_073_741_824
 
 fn a_week_before(at: base.Moment) -> std.time.Timestamp { std.time.Timestamp { ns: at.minus(base.Span.days(7)).ms * 1_000_000 } }
 
-/// Takes away each copy that has been marked [[UNSENT]] for a week and that nothing names. It runs beside the engine, which never waits for
+/// Takes away each copy that has been marked [[UNSENT]] for a week, that nothing names and that is from after `since`. It runs beside the engine, which never waits for
 /// it: [[attached]] takes no picture that is as old. One that can't be removed stays, and nobody is told.
-pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool) needs { Keeper, std.sys.Fs } {
+pub fn clear_unsent(home: str, at: base.Moment, is_dry_run: bool, since: Option<base.Moment> = .None) needs { Keeper, std.sys.Fs } {
     if is_dry_run { return }
     let .Ok(kept) = (try Keeper.folder(home, .Attachments)) else { return }
     let .Ok(all) = (try kept.unlinked()) else { return }
     let old: Vec<str> = []
     for entry in std.sys.Fs.list(std.path.join(home, "attachments")) ?? [] {
-        if is_name(entry.name) && is_unsent(all, entry.name, a_week_before(at)) { old.push(entry.name.clone()) }
+        if is_name(entry.name) && is_unsent(all, entry.name, a_week_before(at), if since is .Some(t) { t.ms * 1_000_000 } else { std.i64.MIN }) { old.push(entry.name.clone()) }
     }
     if old.is_empty() { return }
     let .Some(texts) = naming(home) else { return }
     for name in old { if !texts.any({ text => text.contains(name) }) { let _ = (try clear(all, name)).is_ok() } }
 }
 
-/// Whether all that lies in it is what the app puts there, the mark too, and all of it from before `before`.
-priv fn is_unsent(all: files.Folder, name: str, before: std.time.Timestamp) -> bool needs { std.sys.Fs } {
+/// Whether all that lies in it is what the app puts there, the mark too, and all of it from after `since` and before `before`.
+priv fn is_unsent(all: files.Folder, name: str, before: std.time.Timestamp, since: i64) -> bool needs { std.sys.Fs } {
     let path: str = all.path_of(name) catch { files.Failed { .. } => return false }
     if !((std.sys.Fs.lstat(path) ?? return false).kind is .Dir) { return false }
     let is_marked: bool = false
     for entry in std.sys.Fs.list(path) ?? return false {
         let stat: std.sys.Stat = std.sys.Fs.lstat(std.path.join(path, entry.name)) ?? return false
         let is_ours: bool = entry.name == data.PICTURE_FILE || entry.name == UNSENT || entry.name.starts_with(".") && entry.name.ends_with(LEFTOVER)
-        if !is_ours || !(stat.kind is .File) || stat.modified.ns >= before.ns { return false }
+        if !is_ours || !(stat.kind is .File) || stat.modified.ns >= before.ns || stat.modified.ns <= since { return false }
         if entry.name == UNSENT { is_marked = true }
     }
     is_marked

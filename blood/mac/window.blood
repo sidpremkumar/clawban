@@ -40,8 +40,10 @@ pub struct Window {
     picking: Option<data.Read> = .None
     /// How the services stand.
     services: data.Connections = data.Connections {}
+    /// What waits from an older Clawban.
+    before: data.BeforePage = data.BeforePage {}
     /// The pages on screen, as they were asked for last.
-    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings]
+    reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before]
     stand: Stand = .Starting
     orders: Vec<ToLink> = []
     /// How many frames gave orders.
@@ -76,7 +78,7 @@ fn Window.new() -> Window {
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings])] }
+    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings, .Before])] }
 }
 
 /// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock.
@@ -162,6 +164,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.panel.filled.retain { one => one.0 != page.thread.id }
                 if page.filled is .Some(how) { w.panel.filled.push((page.thread.id.clone(), how)) }
             }
+            .Own(.Before(page)) => w.before = page.clone()
             .Settings(page) => {
                 w.timings.on = page.settings.app.value.perf_timings
                 w.cards.settle(page.settings)
@@ -211,7 +214,7 @@ fn Window.drop_secrets(mut w: Window) {
 
 /// After each message and each frame: the engine's pages for what is on screen now.
 fn Window.read(mut w: Window) {
-    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings]
+    let reads: Vec<data.Read> = [.Boards, .Bridge, .Connections, .Settings, .Before]
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     w.panel_comes(on)
     w.show_missions()
@@ -267,7 +270,7 @@ fn Window.to_save(mut w: Window) -> Option<json.Kept<Left>> {
 }
 
 /// Saves it if it is time, and gives why it couldn't. Then the next change or the quit saves it, and nothing tries before.
-fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str needs { std.sys.Fs, std.sys.Random } {
+fn Window.save(mut w: Window, held: store.Held, prefs: store.Prefs<Left>) -> str needs { std.sys.Fs, std.sys.Random, files.Notes } {
     let .Some(left) = w.to_save() else { return "" }
     let now = prefs.clone()
     now.file = left.clone()
@@ -349,6 +352,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
         v.col("rest", ui.Box.fill()) { mut v =>
             draw_bar(w, t, mut v)
             draw_line(w, t, mut v)
+            if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
                 v.col("board", ui.Box.fill()) { mut v =>
