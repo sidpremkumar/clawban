@@ -37,14 +37,20 @@ test "each act is sent once with its words as input, and in a dry run not at all
     let mac = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move mac)
     for (act, line, input) in every_act() {
-        let d = Desk.new([ok(r#"{"data":{}}"#)])
+        // A review of a commit looks first whether that is still the one.
+        let looks = act is .Review { head, .. } && head != ""
+        let d = Desk.new(if looks { [ok("$HEAD\n"), ok("{}")] } else { [ok(r#"{"data":{}}"#)] })
         defer Desk.close(move d)
         provide { Desks, outside.FakeSystem(mac) } { provide { Hub(d.wire) } {
             provide { outside.DryRun } { provide { Gh(d.held) } { assert failure(try outside.GitHub.act(PULL, act)).fault is .DryRun && d.runs().is_empty() } }
             provide { Gh(d.held) } { outside.GitHub.act(PULL, act)? }
         } }
         let runs = d.runs()
-        assert steps(d) == [line.clone()] && runs[0].tool == "gh" && !runs[0].reads && runs[0].env.contains(("GH_PROMPT_DISABLED", "1")) && runs[0].timeout_ms == (if act is .Labels { .. } { 30_000 } else { 90_000 })
+        if looks {
+            assert line_of_run(runs[0]) == "api repos/acme/trailhead/pulls/4 --jq .head.sha" && runs[0].reads && runs.len() == 2
+            let _ = runs.try_remove(0)
+        }
+        assert [line_of_run(r) for r in runs] == [line.clone()] && runs[0].tool == "gh" && !runs[0].reads && runs[0].env.contains(("GH_PROMPT_DISABLED", "1")) && runs[0].timeout_ms == (if act is .Labels { .. } { 30_000 } else { 90_000 })
         if input.is_empty() { assert runs[0].input.is_empty() } else { assert std.json.encode<std.json.Value>(json.parsed(runs[0].input)) == std.json.encode<std.json.Value>(json.parsed(input)) }
     }
 }
@@ -66,6 +72,19 @@ test "what names nobody, no commit or nothing of GitHub's sends nothing" {
         assert failure(try outside.GitHub.act(PULL, .Run { action: "x" })).fault is .Refused && failure(try outside.GitHub.act("nope", .Comment { text: "x" })).fault is .Refused
     }
     assert d.runs().is_empty()
+}
+
+test "a review isn't sent when the pull request has other commits by now, or when nobody can tell" {
+    for ran in [ok("${"b".repeat(40)}\n"), ok(""), bad("HTTP 502")] {
+        for verdict in [data.PullVerdict.Approve, .RequestChanges, .Comment] {
+            let d = Desk.new([ran.clone()])
+            defer Desk.close(move d)
+            provide { Desks, Hub(d.wire), Gh(d.held) } {
+                let said = failure(try outside.GitHub.act(PULL, .Review { head: HEAD, verdict, text: "x", comments: [on(3, 3)] }))
+                assert said.fault is .Refused && (ran.status != 0 || said.why.contains("other commits than the ones you looked at")) && d.runs().len() == 1
+            }
+        }
+    }
 }
 
 test "what GitHub refuses comes back in its words, and nothing is sent a second time" {

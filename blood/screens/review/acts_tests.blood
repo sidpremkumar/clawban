@@ -2,20 +2,20 @@
 namespace screens.review
 
 /// What the page asked the window to do on GitHub since the last time.
-priv fn asked(mut d: Desk) -> Vec<(u64, data.PullAct)> {
+fn asked(mut d: Desk) -> Vec<(u64, data.PullAct)> {
     let out: Vec<(u64, data.PullAct)> = []
     for one in std.mem.replace(mut d.a.s.outs, []) { if one is .Do { n, command } && command is .Pull(.Act { pull, act }) && pull == address(37) { out.push((n, act.clone())) } }
     out
 }
-priv fn tell(mut d: Desk, move m: PageIn) {
+fn tell(mut d: Desk, move m: PageIn) {
     let cmds = ui.Cmds.new<PageIn>()
     d.a.s.on(move m, mut cmds)
     d.settle()
 }
-priv fn types(mut d: Desk, field: Field, move heard: kit.composer.Heard) { tell(mut d, .Typed { field, heard }) }
-priv fn write(mut d: Desk, field: Field, text: str) { types(mut d, field, .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) }
-priv fn no(unsure: bool) -> data.How { .Refused(data.Refused { why: "GitHub didn't take it.", may_have_happened: unsure }) }
-priv fn ends(mut d: Desk, n: u64, how: data.How) -> bool { let was = d.a.s.went(n, how); d.settle(); was }
+fn types(mut d: Desk, field: Field, move heard: kit.composer.Heard) { tell(mut d, .Typed { field, heard }) }
+fn write(mut d: Desk, field: Field, text: str) { types(mut d, field, .Text { edit: 99, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 }) }
+fn no(unsure: bool) -> data.How { .Refused(data.Refused { why: "GitHub didn't take it.", may_have_happened: unsure }) }
+fn ends(mut d: Desk, n: u64, how: data.How) -> bool { let was = d.a.s.went(n, how); d.settle(); was }
 priv fn send(mut d: Desk, by_key: bool) needs { std.test.Asserts } { if by_key { types(mut d, .Comment, .Submit) } else { d.press("Post Comment") } }
 
 test "a comment goes out once, by its button or ⌘Return, and its words stay until GitHub has them" {
@@ -32,7 +32,7 @@ test "a comment goes out once, by its button or ⌘Return, and its words stay un
         send(mut d, by_key)
         types(mut d, .Comment, .Submit)
         assert asked(mut d) == [(1, .Comment { text: "Nice\nwork" })]
-        assert ends(mut d, 1, no(false)) && d.says("GitHub didn't take it.") && !d.says("may have been done") && d.a.s.acts.comment.text == "Nice\nwork " && d.a.s.has_draft()
+        assert ends(mut d, 1, no(false)) && d.says("GitHub didn't take it.") && !d.says("may have been done") && d.a.s.acts.boxes[0].text == "Nice\nwork " && d.a.s.has_draft()
         // Nobody knows whether it is there. The words stay, and nothing goes by itself, nor with a page that comes.
         send(mut d, by_key)
         assert asked(mut d).len() == 1 && ends(mut d, 2, no(true))
@@ -40,7 +40,7 @@ test "a comment goes out once, by its button or ⌘Return, and its words stay un
         d.settle()
         assert d.says("It may have been done all the same. Look on GitHub before you try again.") && d.a.s.has_draft() && asked(mut d).is_empty()
         send(mut d, by_key)
-        assert asked(mut d).len() == 1 && ends(mut d, 3, .Done) && d.says("Comment posted.") && d.a.s.acts.comment.text == "" && !d.a.s.has_draft()
+        assert asked(mut d).len() == 1 && ends(mut d, 3, .Done) && d.says("Comment posted.") && d.a.s.acts.boxes[0].text == "" && !d.a.s.has_draft()
         // Another command's end isn't its own.
         assert !ends(mut d, 3, no(false)) && !ends(mut d, 8, .Done)
     }
@@ -57,7 +57,7 @@ test "words typed while a comment is on its way stay, and so do those of a page 
     types(mut d, .Comment, .Submit)
     write(mut d, .Comment, "Nice, but")
     assert asked(mut d).len() == 1 && ends(mut d, 1, .Done)
-    assert d.a.s.acts.comment.text == "Nice, but" && d.a.s.has_draft()
+    assert d.a.s.acts.boxes[0].text == "Nice, but" && d.a.s.has_draft()
     d.a.s.close()
     assert d.a.s.outs.any({ one => one is .Box { slot: 7, .. } }) && d.a.s.has_draft()
     // The engine is gone, and it had the comment.
@@ -72,19 +72,19 @@ test "a reply goes to its own thread, and what was begun for another one waits t
     tell(mut d, .Reply { thread: "t1" })
     write(mut d, .Reply, "Yes")
     tell(mut d, .Reply { thread: "t2" })
-    assert d.a.s.acts.reply.text == ""
+    assert d.a.s.acts.boxes[1].text == ""
     write(mut d, .Reply, "No")
     // Put away and taken out again.
     d.press("Cancel")
     assert asked(mut d).is_empty() && d.a.s.acts.to == "" && d.a.s.has_draft()
     tell(mut d, .Reply { thread: "t1" })
-    assert d.a.s.acts.reply.text == "Yes"
+    assert d.a.s.acts.boxes[1].text == "Yes"
     d.press("Post Reply")
     types(mut d, .Reply, .Submit)
     assert asked(mut d) == [(1, .Reply { thread: "t1", text: "Yes" })]
     // The box is under the other one when it ends, and stays there with its words.
     tell(mut d, .Reply { thread: "t2" })
-    assert ends(mut d, 1, .Done) && d.a.s.acts.to == "t2" && d.a.s.acts.reply.text == "No" && d.says("Reply posted.")
+    assert ends(mut d, 1, .Done) && d.a.s.acts.to == "t2" && d.a.s.acts.boxes[1].text == "No" && d.says("Reply posted.")
     types(mut d, .Reply, .Submit)
     assert asked(mut d) == [(2, .Reply { thread: "t2", text: "No" })] && ends(mut d, 2, .Done) && d.a.s.acts.to == "" && !d.a.s.has_draft()
 }
@@ -98,7 +98,7 @@ test "a thread is resolved and opened again as it is on show, once, and a reply 
     let went = asked(mut d)
     assert went == [(1, .Resolve { thread: "t1", resolved: true })]
     assert ends(mut d, 1, no(true)) && d.says("GitHub didn't take it. It may have been done all the same. Look on GitHub")
-    assert d.a.s.has_draft() && d.a.s.acts.reply.text == "Wait"
+    assert d.a.s.has_draft() && d.a.s.acts.boxes[1].text == "Wait"
     // It was resolved after all, and is folded now.
     let page = with_files()
     for i in 0..page.comments.len() { if page.comments[i].thread == .Some("t1") { page.comments[i].resolved = true } }

@@ -26,6 +26,18 @@ pub enum PageIn {
     Send { field: Field }
     /// The box for a reply goes under that thread, or away.
     Reply { thread: str }
+    /// The keyboard on a line of a diff: from its file's header, along the lines with Shift for more of them, and away.
+    Enter { file: u64 }
+    Step { by: Step, more: bool }
+    LetGo
+    /// The box for the lines that are picked, away with it, and what is in it for the review.
+    OnLines
+    OffLines
+    Later
+    Unpend { at: u64 }
+    /// The form of the review.
+    Review { on: bool }
+    Verdict { ix: u64, focus: Option<ui.Id> }
     /// As the thread was on show: what it was then, it isn't after this.
     End { thread: str, resolved: bool }
 }
@@ -48,7 +60,7 @@ const INSIDE: f32 = 12.0
 pub struct PullScreen {
     /// The id of its view, which `draw_pull` gets the last part of as its key.
     pub at: ui.Id
-    /// The native box of the comment. The next one is that of a reply.
+    /// The native box of the comment. The three after it are the page's too.
     pub slot: u32
     pub url: str
     pub now: base.Moment = base.Moment { ms: 0 }
@@ -170,6 +182,7 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
             if focus is .Some(id) { cmds.focus(id) }
         }
         .Tree { what } => match s.files.tree.on(what, mut cmds, { move what => PageIn.Tree { what } }) { .Typed => s.releaf(), .Take => s.take_leaf(), _ => {} }
+        .Diffs { what: .Press { y, more } } => if s.files.list.row_at(y) is .Some(row) && s.files.spots[row] is .Line { file, line } { s.picks(file, line, more, mut cmds) }
         .Diffs { what } => s.files.list.on(what, mut cmds, { what => PageIn.Diffs { what } })
         .File { file } => if s.known is .Some(page) && file < page.files.len() {
             let path = page.files[file].path.clone()
@@ -186,13 +199,33 @@ pub fn PullScreen.on(mut s: PullScreen, move input: PageIn, mut cmds: ui.Cmds<Pa
         }
         .Typed { field, heard } => s.hears(field, move heard, mut cmds)
         .Focus { field } => {
-            match field { .Comment => s.acts.comment.focus(), .Reply => s.acts.reply.focus() }
+            s.acts.boxes[field.ix()].focus()
             s.order()
         }
         .Send { field } => s.sends(field)
         .Reply { thread } => {
             if thread == "" { cmds.focus(s.talk_id(s.acts.to).child("foot").child("reply").child("press")) }
             s.replies(thread)
+        }
+        .Enter { file } => s.enters(file, mut cmds)
+        .Step { by, more } => s.steps(by, more, mut cmds)
+        .LetGo => s.lets_go(mut cmds)
+        .OnLines => s.writes()
+        .OffLines => s.stops_writing(mut cmds)
+        .Later => s.waits(mut cmds)
+        // What is on its way can't be taken out any more.
+        .Unpend { at } => if at < s.acts.pending.len() && !s.acts.sent.is_busy(REVIEW) {
+            let _ = s.acts.pending.try_remove(at)
+            s.respot()
+        }
+        .Review { on } => {
+            s.acts.is_open = on
+            if on && s.known is .Some(page) { s.acts.seen = page.pull.head.clone() ?? "" }
+            if on { s.acts.boxes[Field.Summary.ix()].focus(); s.write() } else { cmds.focus(s.review_id()) }
+        }
+        .Verdict { ix, focus } => {
+            if ix < s.verdicts().len() { s.acts.verdict = s.verdicts()[ix].0 }
+            if focus is .Some(id) { cmds.focus(id) }
         }
         .End { thread, resolved } => s.ends(thread, resolved)
     }
