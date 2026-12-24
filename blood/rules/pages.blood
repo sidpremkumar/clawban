@@ -62,9 +62,13 @@ priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage 
     sections.sort_by { a, b => a.value.sort_order.value.cmp(b.value.sort_order.value) }
     let page: data.BoardsPage = data.BoardsPage { sections: [section.value.clone() for section in sections] }
     let (cards, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (cards_by_board(boards), known_pulls(seen))
+    let crew: Vec<(str, data.Coordinator)> = coordinators(boards)
     for board in sorted {
-        let turns: Vec<(u64, Turn)> = turns_on(boards, board.value, cards.lookup(board.value.id.text()) ?? [])
-        page.boards.push(board_row(boards, board.value, turns))
+        let there: Vec<u64> = cards.lookup(board.value.id.text()) ?? []
+        let turns: Vec<(u64, Turn)> = turns_on(boards, board.value, there)
+        let row: data.BoardRow = board_row(boards, board.value, turns)
+        if !row.completed { row.closing = closing_of(boards, crew, board.value.id, there) }
+        page.boards.push(row)
         for row in agents_on(boards, board.value, turns, known) { page.agents.push(row.clone()) }
     }
     page

@@ -25,6 +25,7 @@ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (view) [g_win.contentView addSubview:view]; }
 
 void shell_slots_raise(NSWindow *window) { (void)window; }
+bool shell_slot_typed(NSWindow *window) { (void)window; return false; }
 
 static NSString *told(uint64_t (*ask)(uint64_t, uint32_t, uint8_t *, size_t)) {
     uint8_t out[4096];
