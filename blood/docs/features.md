@@ -309,14 +309,14 @@ line here is open**, that is until every line says "merged" or "not built".
 | The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | not begun | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun: A | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun: A | – |
-| New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | in PR #769 | – |
+| New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | merged | – |
 | Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,493 / 1,258 |
 | Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | merged | in the row above |
 | How long the app takes until it is up after a takeover, measured in its real window on a busy Mac, and its limit of two minutes set well above that. **Has to be measured before the first start on real data.** The script for it is there, `scripts/takeover/window.sh`, and wasn't run yet | 10 | 6d, in a lab round with a window | being built | – |
 | Clawban stays in the background after an update that went in by itself, instead of coming to the front. **It does nothing until updates go in by themselves**, and none does without the user's press today | 10 | 6d | in review | in the row above |
 | Whether macOS really leaves it in the back then. Sparkle's own helper opens the new app, and may bring it to the front whatever the app does. To be seen with a window before automatic installs are turned on | 12 | 6d | not begun: B | – |
-| Updates: the app looks for a new version, says so, and gets it when the user presses for it, after our own look at who signed it. No setting, stored value or feed puts one in without that press | 10 | 3b | in PR #769 | – |
-| Updates: a feed that isn't signed with our key is never taken, however long that lasts. So if the key is ever lost, every copy has to be replaced by hand | 10 | 3b | in PR #769 | – |
+| Updates: the app looks for a new version, says so, and gets it when the user presses for it, after our own look at who signed it. No setting, stored value or feed puts one in without that press | 10 | 3b | merged | – |
+| Updates: a feed that isn't signed with our key is never taken, however long that lasts. So if the key is ever lost, every copy has to be replaced by hand | 10 | 3b | merged | – |
 | The engine of a release takes its own app and MCP server and nobody else's: `scripts/pack/signed.sh` has passed with programs signed ad hoc, and has to pass with the real certificate | 10 | Open | not begun: A | – |
 | Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included, a build that is taken back while it waits for the app to quit, and a press while Sparkle is busy that leads all the way to the new version. It needs an unlocked Mac that nobody touches. Automatic installs stay off until it has passed | 10 | Open | not begun: A | – |
 | No Blood release build, and no update offered to anybody, before the full run has passed: an install that the user presses for takes the same path | 10 | Open | not begun: A | – |
