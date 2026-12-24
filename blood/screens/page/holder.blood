@@ -46,6 +46,8 @@ pub fn Source.of_drawn(html: str, title: str) -> Source { Source { html: html.cl
     Ask { query: data.CanvasQuery, minutes: u32 }
     /// The user wants a page that couldn't be read once more: give `show` another one.
     Again
+    /// The user wants the settings of Grafana.
+    Settings
 }
 
 pub enum In {
@@ -53,6 +55,8 @@ pub enum In {
     Retry
     /// Has the page ask Grafana again.
     Refresh
+    /// To the settings of Grafana, where the user sets it up.
+    Settings
 }
 
 @derive(Eq) priv enum Load { Loading, Ready, Failed { why: str } }
@@ -80,6 +84,8 @@ pub struct Holder {
     loads: u64 = 0
     answers: Vec<Answer> = []
     waiting: Vec<Waiting> = []
+    /// Grafana isn't set up, by the last answer.
+    is_unset: bool = false
     look: kit.Palette = kit.Palette.plain(.Dark)
     zoom: f32 = 1.0
     board: Option<data.BoardPage> = .None
@@ -94,6 +100,7 @@ pub fn Holder.wants(mut h: Holder, key: str) {
     h.key = key.clone()
     h.got = .None
     h.page = .None
+    h.is_unset = false
     let now = h.now
     h.answers.retain { a => a.is_good(now) }
 }
@@ -180,6 +187,7 @@ pub fn Holder.trouble(h: Holder) -> Option<str> {
 pub fn Holder.on(mut h: Holder, what: In) {
     match what {
         .Refresh => h.refresh()
+        .Settings => h.outs.push(.Settings)
         // Reads the page again, or loads the one that is there.
         .Retry => {
             if h.got is .Some(.Failed { .. }) {
@@ -211,7 +219,8 @@ pub fn draw(mut v: ui.View<In>, key: str, h: Holder, name: str, t: kit.Theme) {
 priv fn draw_refresh(mut v: ui.View<In>, h: Holder, t: kit.Theme) {
     v.row("over", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.all(8.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         let plate = ui.Style { overlay: true, bg: .Some(t.color(.Card)), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.HairlineStrong)) }
-        v.stack("plate", ui.Box { style: v.style(plate) }) { mut v =>
+        v.row("plate", ui.Box { align: .Center, style: v.style(plate) }) { mut v =>
+            if h.is_unset { kit.button(mut v, "settings", "Grafana Settings…", kit.ButtonLook {}, t, .Settings) }
             let busy = h.is_asking()
             kit.icon_button(mut v, "refresh", if busy { "Loading Grafana data…" } else { "Refresh the Grafana data on this canvas" }, "arrow.clockwise", kit.ButtonLook { busy }, t, .Refresh)
         }
