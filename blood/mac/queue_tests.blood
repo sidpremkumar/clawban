@@ -75,12 +75,14 @@ test "a review board shows its queue, and beside it the page of the one that is 
 
 test "the page that a queue opens by itself is no way of the user's, so an agent's place still opens, and leaving the board is one" {
     for goes in [false, true] {
-        let r = on_gates(gates(known()))
+        let r = rig()
+        r.lists_boards([1, GATES])
+        r.hear(.Side { what: .Go(.Board(number(GATES))) })
         r.hear(.Chat { it: .Seen { seen: false } })
         r.hear(.Front { is: false })
         r.hear(.Leads { at: .Board(number(1)) })
         assert r.a.window.pulls.page.is_empty() && r.a.window.led.next is .Some(_)
-        r.queues()
+        r.shows(gates(known()))
         assert r.has_gate(7)
         if goes { r.hear(.Do { it: .PullRequests }) }
         r.hear(.Chat { it: .Seen { seen: true } })

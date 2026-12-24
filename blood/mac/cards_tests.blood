@@ -59,6 +59,20 @@ test "a card that is moved stays there past an older page, until the board is re
     assert r.lane_of(21) == "Doing" && r.says("Linear said no.")
 }
 
+test "a label that GitHub refuses can be chosen again, and the user hears why" {
+    let r = on_board()
+    let url = "https://github.com/acme/harbour/pull/12"
+    let press: fn(mut Rig, str) = { mut r, url => r.hear(.Cards { what: .List(.Do { out: .Label { url: url.clone(), name: "docs", on: true } }) }) }
+    for why in ["You can't change labels in that repository.", "That repository has no label docs."] {
+        press(mut r, url)
+        press(mut r, url)
+        let sent = r.commands()
+        assert sent.len() == 1 && sent[0].1 == .Pull(.Act { pull: url.clone(), act: .Labels { add: ["docs"], remove: [] } }) && !r.says(why)
+        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: why.clone() }) })
+        assert r.says(why) && r.a.window.cards.screen.list.labelling.is_empty() && r.commands().is_empty()
+    }
+}
+
 test "a board isn't stuck when its page can't be read again" {
     let r = on_board()
     r.moves(21, 71)

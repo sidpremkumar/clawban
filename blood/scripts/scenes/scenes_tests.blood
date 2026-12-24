@@ -267,6 +267,9 @@ test "each scene is drawn, and says what it shows" {
         let a = Seat { s: Scenes.new(.Some(SCENES[i].0), few_columns(), true) }
         let scene = ui.Scene.open<Msg>(8192, WIDTH, HEIGHT)
         let settled = settle(mut a, mut scene, mut sh)
+        // Some get what an engine would answer only as the shell takes their orders.
+        let _ = shell.App.asks(mut a.s)
+        settled = settle(mut a, mut scene, mut sh) && settled
         let says = std.text.join([scene.a11y.speak(n.id) for n in scene.a11y.curr.nodes], "\n")
         if !settled || !says.contains(words[i]) { missing.push(SCENES[i].1.clone()) }
     }
