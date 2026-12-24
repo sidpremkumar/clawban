@@ -8,7 +8,7 @@ if [ "${1:-}" = --built ]; then shift; else
     nice "${BLOOD:-$HOME/.blood/bin/blood}" --db build/db/build build takeover.trial.main -o build/takeover-trial || exit 1
 fi
 kills="${1:-60}"
-T="$(cd "$(mktemp -d /tmp/clawban-takeover.XXXXXX)" && pwd -P)" && [ -n "$T" ] || exit 1
+T="$(cd "$(mktemp -d "${LAB_ON:-/tmp}/clawban-takeover.XXXXXX")" && pwd -P)" && [ -n "$T" ] || exit 1
 sleepers=()
 trap 'for one in "${sleepers[@]:-}"; do [ -z "$one" ] || kill "$one" 2>/dev/null; done; rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir "$HOME" "$T/programs" || exit 1
