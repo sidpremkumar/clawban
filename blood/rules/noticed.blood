@@ -7,8 +7,8 @@ priv fn noticed(mut boards: data.Workspace, settings: data.Settings, what: data.
     match what {
         .Agent { card, agent, happened } => agent_seen(mut boards, card_at(boards, card)?, agent, happened, now, mut out)?
         .Pulls { pulls: all, happened } => {
-            // One that merged since is news all the same.
-            let pulls: Vec<data.Pull> = [pull.clone() for pull in all if !boards.first_read(pull.url) || (pull.merged_at is .Some(at) && !boards.is_old(at))]
+            // One that was opened or merged since is news all the same.
+            let pulls: Vec<data.Pull> = [pull.clone() for pull in all if !boards.first_read(pull.url) || [pull.created_at, pull.merged_at].any({ since => since is .Some(at) && !boards.is_old(at) })]
             for pull in all { if !pulls.contains(pull) { taken_in(mut boards, pull) } }
             let news: Vec<(u64, Vec<data.Happening>)> = new_of_pulls(boards, happened)
             pulls_read(mut boards, pulls, now, mut out)?
@@ -228,6 +228,15 @@ priv fn agent_seen(mut boards: data.Workspace, i: u64, seen: Option<data.Agent>,
     if seen is .Some(there) { if !data.same_thread(there.thread_id, old.thread_id) { return } }
     let b: u64 = board_at(boards, boards.cards[i].value.board_id)?
     let is_first: bool = boards.first_look(boards.cards[i].value.id)
+    // What it had already isn't new because it is only found now.
+    if seen is .Some(there) {
+        for pull in there.pull_requests {
+            let is_late: bool = is_first || happened.any({ one => one is .PullWasThere { pull: late } && late == pull.value.url })
+            if !is_late || old.pull_requests.any({ had => data.pull_key(had.value.url) == data.pull_key(pull.value.url) }) { continue }
+            boards.hold_pull(pull.value.url)
+            old.pull_requests.push(pull.clone())
+        }
+    }
     let .Some(new) = after_look(old, seen, at) else {
         boards.cards[i].value.agent = .None
         return

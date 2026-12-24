@@ -8,7 +8,7 @@ priv fn hold_back(mut boards: json.Kept<data.Workspace>, at: base.Moment) {
     let old: data.Before = data.Before { since: at }
     let pulls: Set<str> = Set.new()
     for card in boards.value.cards {
-        if card.value.is_unsent() { old.unsent.push(card.value.id) }
+        if boards.value.is_owed_to_linear(card.value) { old.unsent.push(card.value.id) }
         let .Some(agent) = card.value.agent else { continue }
         old.cards.push(card.value.id)
         for pull in agent.value.pull_requests { if pulls.insert(data.pull_key(pull.value.url)) { old.pulls.push(data.pull_key(pull.value.url)) } }
@@ -43,14 +43,15 @@ priv fn waiting(boards: data.Workspace) -> Vec<data.BeforeRow> {
     let rows: Vec<data.BeforeRow> = []
     let .Some(old) = boards.before else { return rows }
     for l in boards.outbox {
-        if l.value.given_up.is_none() || !boards.is_old(l.value.since) { continue }
+        // One from the older Clawban's own file was taken over later, and that doesn't always say since when it waits.
+        if l.value.given_up.is_none() || !(boards.is_old(l.value.since) || l.value.given_up == .Some(FROM_BEFORE)) { continue }
         rows.push(.Letter { id: l.value.id.clone(), to: seat_in_words(boards, l.value.board, l.value.seat), text: std.text.join(l.value.lines.map({ line => line.value.text.clone() }), "\n\n"), since: l.value.since })
     }
     for board in boards.boards {
         if board.value.completed_at.is_some() { continue }
         for m in boards.missions.lookup(board.value.id.text()) ?? [] { if old.value.missions.contains(m.value.id) { rows.push(.Mission { mission: m.value.id, title: m.value.title.clone(), board: board.value.name.clone() }) } }
     }
-    let cards: u64 = [card.value.id for card in boards.cards if card.value.is_unsent() && old.value.unsent.contains(card.value.id) && boards.boards.any({ b => b.value.id == card.value.board_id && b.value.linear.is_some() })].len()
+    let cards: u64 = [card.value.id for card in boards.cards if boards.is_owed_to_linear(card.value) && old.value.unsent.contains(card.value.id) && boards.boards.any({ b => b.value.id == card.value.board_id && b.value.linear.is_some() })].len()
     let missions: u32 = 0
     for board in boards.boards {
         let .Some(link) = board.value.linear else { continue }

@@ -20,11 +20,8 @@ const SAVED: str = "workspace.saved"
 @derive(std.Json) struct Listed { name: str, bytes: u64, hash: str }
 @derive(std.Json) struct List { at: base.Moment, files: Vec<Listed> }
 
-/// A copy: its folder, and how many bytes its files have.
-@derive(Eq) pub struct Copy { pub path: str, pub bytes: u64, pub at: base.Moment }
-
 /// `is_first`: this Clawban didn't write the boards that are there. `copy` is the newest one.
-pub struct Older { pub is_first: bool, pub copy: Option<Copy> = .None }
+pub struct Older { pub is_first: bool, pub copy: Option<data.OlderCopy> = .None }
 
 /// There is no copy, and nothing was changed.
 pub struct NoCopy { priv why: files.Failed, priv bytes: u64 }
@@ -78,10 +75,10 @@ priv fn Held.newest(h: Held) -> Option<(str, List)> needs { std.sys.Fs } {
     best
 }
 
-priv fn copy_of(path: str, list: List) -> Copy {
+priv fn copy_of(path: str, list: List) -> data.OlderCopy {
     let bytes: u64 = 0
     for one in list.files { bytes += one.bytes }
-    Copy { path: path.clone(), bytes, at: list.at }
+    data.OlderCopy { path: path.clone(), bytes, at: list.at }
 }
 
 /// Whether nothing is lost with the file `name` as it is now: it isn't there, this Clawban wrote it, or the last copy has it.
@@ -149,7 +146,7 @@ pub fn Held.is_without_notes(h: Held) -> bool { h.has_notes == .Some(false) }
 priv fn tells_of(name: str) -> bool { !OLDER_IN.any({ one => !one.1 && name.starts_with("${one.0}/") }) }
 
 /// Under a name that is no copy's, and under its own only once the drive has all of it.
-priv fn Held.copied(h: Held, names: Vec<str>, now: base.Moment) -> Copy needs { std.sys.Fs, files.Notes } fails { files.Failed } {
+priv fn Held.copied(h: Held, names: Vec<str>, now: base.Moment) -> data.OlderCopy needs { std.sys.Fs, files.Notes } fails { files.Failed } {
     let half = "${h.place.path()}/$HALF"
     h.filled(half, names, now) catch {
         std.sys.IoError { kind, .. } => fail files.Failed { doing: .Save, name: "The copy", why: if kind is .Other { code } && code == std.os.ENOSPC { .DiskFull } else { .Other { code: 0 } } }
@@ -157,7 +154,7 @@ priv fn Held.copied(h: Held, names: Vec<str>, now: base.Moment) -> Copy needs { 
     }
 }
 
-priv fn Held.filled(h: Held, half: str, names: Vec<str>, now: base.Moment) -> Copy needs { std.sys.Fs, files.Notes } fails { std.sys.IoError, files.Failed } {
+priv fn Held.filled(h: Held, half: str, names: Vec<str>, now: base.Moment) -> data.OlderCopy needs { std.sys.Fs, files.Notes } fails { std.sys.IoError, files.Failed } {
     // One that was cut off.
     if std.sys.Fs.exists(half)? { std.sys.Fs.remove_tree(half)? }
     std.sys.Fs.create_dir_mode(half, 448)?

@@ -11,6 +11,7 @@ priv fn still_new(old: data.Agent, new: data.Agent, happened: Vec<data.Happening
         .Stopped => !ended_badly(old.status) && ended_badly(new.status)
         .Failed => old.failed_anew(new)
         .PullMerged { pull } => state_on(old, pull) != .Some(.Merged) && state_on(new, pull) == .Some(.Merged)
+        .PullWasThere { .. } => false
         _ => true
     }]
 }

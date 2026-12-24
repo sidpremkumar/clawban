@@ -43,10 +43,10 @@ pub fn Workspace.keeps_unsent(w: Workspace, card: base.Id<base.of.Card>) -> bool
 /// The same of a mission that changed last at that time.
 pub fn Workspace.keeps_milestone(w: Workspace, changed: base.Moment) -> bool { w.is_old(changed) && w.before is .Some(b) && !b.value.is_sent_to_linear }
 
-/// When that card changed last.
-priv fn changed_at(cards: [json.Kept<Card>], id: base.Id<base.of.Card>) -> Option<base.Moment> {
+/// When that card changed last, and its mission, which changes without that.
+priv fn changed_at(cards: [json.Kept<Card>], id: base.Id<base.of.Card>) -> Option<(base.Moment, Option<base.Id<base.of.Mission>>)> {
     let at: u64 = cards.find_index({ card => card.value.id == id }) ?? { return .None }
-    .Some(cards[at].value.updated_at)
+    .Some((cards[at].value.updated_at, cards[at].value.mission_id))
 }
 
 /// The user changed cards since they were as in `was`, so theirs goes to Linear.
@@ -69,6 +69,10 @@ pub fn Workspace.first_look(mut w: Workspace, card: base.Id<base.of.Card>) -> bo
     if w.before.clone() is .Some(b) { b.value.cards.retain({ one => one != card }); w.before = .Some(b) }
     true
 }
+/// A pull request that a look found late: its first read is taken in without a word.
+pub fn Workspace.hold_pull(mut w: Workspace, url: str) {
+    if w.before.clone() is .Some(b) && !b.value.pulls.contains(pull_key(url)) { b.value.pulls.push(pull_key(url)); w.before = .Some(b) }
+}
 pub fn Workspace.first_read(mut w: Workspace, url: str) -> bool {
     let key: str = pull_key(url)
     if !(w.before is .Some(b) && b.value.pulls.contains(key)) { return false }
@@ -85,6 +89,21 @@ pub fn Workspace.go_on(mut w: Workspace, mission: base.Id<base.of.Mission>) {
 }
 pub fn Workspace.wrote_to(mut w: Workspace, thread: base.TextId<base.of.Thread>) {
     if w.before.clone() is .Some(b) { b.value.seats.retain({ one => !same_thread(one, thread) }); w.before = .Some(b) }
+}
+
+/// Whether Linear lacks something of the card, or of where its mission puts it.
+pub fn Workspace.is_owed_to_linear(w: Workspace, card: Card) -> bool { card.is_unsent() || w.has_other_milestone(card) }
+
+/// Whether its issue isn't in the milestone of its mission, or still in that of one it left.
+pub fn Workspace.has_other_milestone(w: Workspace, card: Card) -> bool {
+    let .Some(link) = card.linear else { return false }
+    for m in w.missions.lookup(card.board_id.text()) ?? [] {
+        let .Some(to) = m.value.linear else { continue }
+        let is_in: bool = card.mission_id == .Some(m.value.id)
+        let is_there: bool = if link.value.milestone_id is .Some(milestone) { milestone.text == to.value.milestone_id.text } else { false }
+        if m.value.is_synced() && is_in != is_there { return true }
+    }
+    false
 }
 
 /// Whether it has something that Linear hasn't.

@@ -22,7 +22,7 @@ fn older_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 const COPIED: [str; 11] = ["canvases/B.html", "canvases/a.html", "icons/a.png", "outbox.json", "rex-prompts/cb_1.prompt.txt", "rex-state/cb_1.b.json", "session-restarts.json", "settings.json", "ui-state.json", "workspace.backup.json", "workspace.json"]
 
 /// As the engine begins: what `keep_older` says, and how many copies there are after it.
-fn begins(place: Place, at: base.Moment, unneeded: str = "") -> (bool, Option<Copy>, u64) needs { std.sys.Fs, files.Notes } fails { NotHeld, NoCopy } {
+fn begins(place: Place, at: base.Moment, unneeded: str = "") -> (bool, Option<data.OlderCopy>, u64) needs { std.sys.Fs, files.Notes } fails { NotHeld, NoCopy } {
     let held = Held.take(place, .Engine)?
     defer held.release()
     let _ = held.open()

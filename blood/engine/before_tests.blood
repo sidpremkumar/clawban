@@ -85,6 +85,7 @@ priv fn older() -> (data.Workspace, outside.Known) fails { std.json.Bad } {
     board.t3 = .Some(json.keep(data.T3Workspace { move_to_review_on_finish: .Some(true), project_id: base.TextId<base.of.Project> { text: "garden" }, project_title: "garden", workspace_root: "/code/garden" }))
     board.linear = .Some(json.keep(data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "p" }), team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "GAR", team_name: "Garden" }))
     board.inbox = [json.keep(data.InboxItem { created_at: before(3), detail: "Which?", id: base.TextId<base.of.InboxItem> { text: "ib-1" }, kind: .Decision, summary: "Which seeds?" })]
+    board.pr_labels = ["seeds"]
     board.watched_prs = [json.keep(data.PrWatch { number: 9, since: before(20), thread_id: text_id("captain"), url: pull_url(9) })]
     w.boards = [json.keep(board.clone())]
     // By the card: its column, its agent in the file, and its agent now.
@@ -99,7 +100,7 @@ priv fn older() -> (data.Workspace, outside.Known) fails { std.json.Bad } {
         (3, ended(agent("rests", .Running)), ended(agent("rests", .Running)))
         (2, with_pulls(agent("stage", .Completed), [(8, .Open)]), with_pulls(agent("stage", .Completed), [(8, .Merged)]))
     ]
-    let known: outside.Known = outside.Known { pulls: [at_github(7, .Merged, .Passing, .Some(before(6))), at_github(8, .Merged, .Passing), at_github(9, .Open, .Failing)] }
+    let known: outside.Known = outside.Known { pulls: [at_github(7, .Merged, .Passing, .Some(before(6))), at_github(8, .Merged, .Passing), at_github(9, .Open, .Failing), at_github(10, .Open, .Passing)] }
     w.cards = []
     for i in 0..cards.len() {
         let (column, was, now) = cards[i].clone()
@@ -110,6 +111,10 @@ priv fn older() -> (data.Workspace, outside.Known) fails { std.json.Bad } {
     }
     // Whoever sits somewhere is there, under a name that Clawban would change.
     for thread in ["captain", "minion", "mate", "over", "plans"] { known.agents.push(data.Agent { thread_title: .Some("Somebody"), ..ended(agent(thread, .Running)) }) }
+    // T3 has a pull request of this one that the older Clawban never saw.
+    let hides: data.Agent = ended(agent("hides", .Running))
+    w.cards.push(json.keep(data.Card { agent: .Some(json.keep(hides.clone())), board_id: HOME, column_id: nth<base.of.Column>(3, 3), created_at: before(50), id: nth<base.of.Card>(1, 21), local_only: .Some(true), sort_order: json.Order {}, title: "Card hides", updated_at: before(5) }))
+    known.agents.push(with_pulls(hides, [(10, .Open)]))
     // Where nobody sits, the user themselves is reminded.
     let shed: data.Board = data.Board { columns: board.columns.clone(), created_at: before(50), id: nth<base.of.Board>(2, 2), name: "Shed", sort_order: json.Order {} }
     w.boards.push(json.keep(shed.clone()))
@@ -175,9 +180,9 @@ priv fn outside_of(day: Shared<std.sync.Mutex<Day>>, known: Shared<std.sync.Mute
 }
 
 /// What every kind of old thing would do, by words that its message or command has.
-const KINDS: [str; 18] = [
+const KINDS: [str; 19] = [
     "Card ends", "Card fails", "Card rests", "Card waits", "Which seeds?", "Pull 9", "Old words.", "\"Dig\" is merged", "let go over", "renamed captain", "restarted captain", "instructed minion"
-    "\"Settle\"", "\"archive\":true", "\"archive\":false", "save_milestone", "moved Card ends", "moved Card merges"
+    "\"Settle\"", "\"archive\":true", "\"archive\":false", "save_milestone", "moved Card ends", "moved Card merges", "\"Labels\""
 ]
 
 test "nothing from before goes out by itself, neither at the first start nor after a quit at the second nor with the backup put back, and it would have without the hold" {
@@ -213,7 +218,7 @@ test "nothing from before goes out by itself, neither at the first start nor aft
                         Day.lives(day, 90)?
                         let out: Vec<str> = outside_of(day, known)
                         for card in all_of(day).cards { for was in boards.cards { if was.value.id == card.value.id && was.value.column_id != card.value.column_id { out.push("moved ${card.value.title}") } } }
-                        if is_held { std.test.assert_eq("start $start", std.text.join(out, "\n"), "") } else {
+                        if is_held { if !out.is_empty() { std.test.fail_msg("start $start:\n${std.text.join(out, "\n")}") } } else {
                             for kind in KINDS { if !out.any({ line => line.contains(kind) }) { std.test.fail_msg("without the hold no $kind in\n${std.text.join(out, "\n")}") } }
                             break
                         }
@@ -224,6 +229,8 @@ test "nothing from before goes out by itself, neither at the first start nor aft
         }
     }
 }
+
+fn o_put(place: store.Place, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.write_text("${place.path()}/outbox.json", text)? }
 
 /// Whether it was done.
 priv fn is_done(mut o: Owner, by: data.Caller, command: data.Command, at: base.Moment) -> bool needs { Rules, Saves } {
@@ -243,7 +250,13 @@ test "what waits from before goes out at the user's own word, one by one, and cl
         let held: Shared<std.sync.Mutex<store.Held>> = hold(place)?
         defer let_go(move held)
         provide { InStore(place, held) } {
+            // The older Clawban's own list, with one that doesn't say since when it waits.
+            o_put(place, r#"{"version":2,"pending":{"captain":[{"text":"Never sent."}]},"batches":[]}"#)?
             let o: Owner = Owner.start("e", place, held, data.Seen { at: AT, zone_minutes: 0 })?
+            o.take_rusts(AT.plus(base.Span.minutes(1)))
+            assert std.text.join(o.before_page().rows.map({ row => if row is .Letter { text, .. } { text.clone() } else { "" } }), " ").contains("Never sent.")
+            let found: Vec<str> = [l.value.id.clone() for l in o.boards.value.outbox if l.value.id != "l-1"]
+            assert found.len() == 1 && is_done(mut o, .User, .Crew(.FromBefore(.Drop(found[0].clone()))), AT.plus(base.Span.minutes(2)))
             let at: base.Moment = AT.plus(base.Span.minutes(5))
             let page: data.BeforePage = o.before_page()
             let kinds: Vec<str> = page.rows.map({ row => match row { .Letter { id, to, text, .. } => "$id to $to: $text", .Mission { title, board, .. } => "$title on $board", .Linear { cards, missions } => "$cards cards, $missions missions for Linear" } })

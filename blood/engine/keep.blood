@@ -70,6 +70,6 @@ pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<st
     o.settings = settings.file
     let is_unmarked: bool = Shared.with_mutex(held) { mut h => h.is_without_notes() }
     if is_unmarked { o.without_notes = .Some(o.seen.at) }
-    o.older = older.copy.map({ move c => data.OlderCopy { path: c.path, bytes: c.bytes, at: c.at } })
+    o.older = older.copy.clone()
     o
 }

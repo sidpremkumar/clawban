@@ -45,6 +45,47 @@ test "an agent that failed and failed again between two looks is told of once mo
     } } }
 }
 
+test "a pull request from before the first start that is found late gets no label, is told to nobody and moves no card, and one from since does" {
+    // Whether the agent is in Rex, when its pull request was opened and merged, and whether anything is said or done about it. In Rex the first
+    // question to GitHub fails, so the pull request is found at a later look.
+    for (in_a_pane, opened, merged, is_news) in [(false, 50i64, 0i64, false), (true, 50, 0, false), (false, 150, 0, true), (true, 150, 0, true), (true, 50, 60, false), (true, 50, 150, true)] {
+        let who: data.Agent = if in_a_pane { data.Agent { branch: .Some("sow"), ..in_rex(an_agent("r-1", .Running)) } } else { an_agent("t-1", .Completed) }
+        let older: data.Workspace = boards([who.clone()])
+        older.boards[0].value.captain = a_seat("t-cap")
+        older.boards[0].value.pr_labels = ["seeds"]
+        older.boards[0].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/repo", repo_title: "repo" }))
+        let roles: Vec<data.ColumnRole> = [.InProgress, .Review, .Done]
+        older.boards[0].value.columns = [json.keep(data.Column { id: n<base.of.Column>(i + 1), name: "C$i", role: roles[i] }) for i in 0..3u64]
+        older.before = .Some(json.keep(data.Before { since: at(100), cards: [n<base.of.Card>(1)] }))
+        let there: Shared<std.sync.Mutex<Ruled>> = Shared.new_mutex<Ruled>(Ruled { boards: older.clone() })
+        defer Shared.release_mutex<Ruled>(move there)
+        let page: data.PullPage = a_pull(7, if merged > 0 { .Merged } else { .Open }, .Passing)
+        page.pull.branch = .Some("sow")
+        page.pull.created_at = .Some(at(opened))
+        if merged > 0 { page.pull.merged_at = .Some(at(merged)) }
+        let seen: data.Agent = if in_a_pane { who.clone() } else { with_pull(who, 7, .Open) }
+        let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [seen], pulls: [page], fails: [("github.find", outside.Failed { fault: .Unreachable, why: "No network." })] })
+        defer Shared.release_mutex<outside.Known>(move known)
+        let night: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: boards([]), ends_s: 0 })
+        defer Shared.release_mutex<Night>(move night)
+        provide { std.sys.Clock.Test, rules.Rules, NoHashes } { provide { missions.Rules } { provide { Rules(there), FakeCarries(night), outside.FakeAgents(known), outside.FakeGitHub(known) } {
+            let (agents, github): (Watcher, Watcher) = (Watcher.new(true, [if in_a_pane { .Rex } else { .T3 }]), Watcher.new(true, [.GitHub]))
+            github.start_from(older)
+            for minute in 0..30i64 {
+                let _ = agents.round(everything()? ?? older.clone(), at(200 + minute * 60))?
+                let _ = github.round(everything()? ?? older.clone(), at(201 + minute * 60))?
+                Shared.with_mutex(known) { mut k => k.fails = [] }
+            }
+            let after: Ruled = Shared.with_mutex(there) { mut r => r.clone() }
+            let labels: u64 = Shared.with_mutex(night) { mut n => n.carried.len() }
+            let card: data.Card = after.boards.cards[0].value.clone()
+            assert card.agent is .Some(agent) && agent.value.pull_requests.len() == 1
+            let is_quiet: bool = after.told.is_empty() && labels == 0 && card.column_id == n<base.of.Column>(1)
+            std.test.assert_eq("pane $in_a_pane opened $opened merged $merged: ${std.text.join(after.told, " | ")}, $labels labels", !is_quiet, is_news)
+        } } }
+    }
+}
+
 layer NoHashes: outside.Hashes { fn sha256(bytes: Vec<u8>) -> Vec<u8> { [] } }
 
 /// A mission on the board, whose second stage builds on the first. That one has pull request #7 up.
