@@ -239,7 +239,7 @@ test "the backup holds the boards from before the first save, and stays for a da
         let place = Place.new(dir.join("data")?)?
         edit(place) { mut w => w.minor = 1 }?
         // A new user had nothing to keep.
-        //  is a disk that takes none, so the hash lies beside the boards.
+        // `NoNotes` is a disk that takes none, so the hash lies beside the boards.
         assert left_in(place.path())? == ["store.lock", "workspace.json", "workspace.saved"]
         assert std.sys.Fs.exists("${place.path()}.had-boards")?
         let first = std.sys.Fs.read_text("${place.path()}/workspace.json")?

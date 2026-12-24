@@ -59,26 +59,27 @@ The last two columns are filled in as each step closes.
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
 | [1 Measuring](#1-measuring) | 0 | 1,300 | | |
-| [2 Window](#2-window) | 13,180 | 9,000 | | |
+| [2 Window](#2-window) | 13,330 | 9,400 | | |
 | [3 Board and chat](#3-board-and-chat) | 8,590 | 4,400 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
-| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 6,990 | 4,160 | | |
-| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,200 | 28,100 | | |
+| [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,190 | 4,500 | | |
+| [6 Data, rules and engine](#6-data-rules-and-engine) | 27,600 | 29,100 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,150 | 4,500 | | |
-| [8 Other Mac screens](#8-other-mac-screens) | 21,540 | 13,500 | | |
+| [8 Other Mac screens](#8-other-mac-screens) | 28,480 | 18,000 | | |
 | [9 iPhone](#9-iphone) | 3,000 | 1,000 | | |
 | [10 Updates and signing](#10-updates-and-signing) | 2,000 | 440 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
-| **Total** | **89,310** | **65,030** | | |
+| **Total** | **97,000** | **72,640** | | |
 
 Step 1's 1,000 lines moved from product code to tests because `check.sh` counts scripts as tests, plus 50 more; the aim of about 95,000
 and 40,000 stands. Another 250 came from step 8's tests: 125 for measuring only when nobody is at the Mac, and 125 for memory
 on a busy Mac, the pictures an app holds and the verdict on memory. That is step 1's last increase. The verdict's lines aren't used yet: its
 script is written when the figures are taken. What serves only the verdict goes out again after it, and its lines go back to step 8.
 
-The captain has set every row anew since, and those of steps 6 and 8 once more: the review pages and the other screens were estimated too
-low, and no feature was added for it. **Product code stays under 88,000 lines in all, counted without the proofs.** The rows together allow
-a little more than that, so not every step can fill its own. Below 88,000, lines may move between steps when the pull request names it.
+The captain has set every row anew since, and those of steps 2, 5, 6 and 8 once more: the review pages and the other screens were estimated
+too low, and no feature was added for it. **Product code, counted without the proofs, stays within 97,000 lines while we build, and is at most
+94,000 when step 12 closes.** What is over 94,000 by then goes in a round that takes out what is written twice, and no feature, test or check
+is cut for it. The rows add up to the 97,000. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
@@ -96,7 +97,8 @@ engine's side of the settings, `engine/settings.blood` and `engine/checking.bloo
   counts as a test too: `scripts/`, `tests/`, `proof.*`, `drive.*` and `check-*`. Code that is part of a proof's app, or that the real app will
   take over, is product.
 - `blood/scripts/store/check.sh` and its Rust program use the crates in `rust/`, so step 12 removes that part with `rust/`.
-- Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it.
+- Step 12 removes `blood/proofs/`, so `blood/scripts/facts.py lines` also prints the total without it. Beside the lines of product it prints
+  their characters. Those have no limit: they show whether code got shorter or only denser.
 - A step that goes over its share goes to the captain with the reason before it continues. If they accept it, its budget and the total stay as
   they are, the table shows its true count beside the budget, and `blood/scripts/budget.txt` gets a line with the highest numbers allowed.
 - Lines are saved by design: not by dense code, dropped features, or less safety and error handling.
@@ -148,7 +150,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 13,180 lines, 9,000 of tests.*
+*Budget: 13,330 lines, 9,400 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -195,7 +197,7 @@ the user's.
 
 ### 5 Interfaces and shared layers
 
-*Budget: 6,990 lines, 4,160 of tests.*
+*Budget: 7,190 lines, 4,500 of tests.*
 
 The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: storage, HTTP, JSON, secrets.
 
@@ -205,7 +207,7 @@ The interfaces between steps 6 to 10, fixed first by PR, and the shared layers: 
 
 ### 6 Data, rules and engine
 
-*Budget: 27,200 lines, 28,100 of tests.*
+*Budget: 27,600 lines, 29,100 of tests.*
 
 Records, the domain with its missions, monitor, notify, sync, T3, Rex, Linear, GitHub, Grafana, worktrees. When it joins, the app is
 measured again, against the whole Rust app.
@@ -226,7 +228,7 @@ The MCP server, its 55 tools, the bridge and the Rex hook, compared with Rust ca
 
 ### 8 Other Mac screens
 
-*Budget: 21,540 lines, 13,500 of tests.*
+*Budget: 28,480 lines, 18,000 of tests.*
 
 Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, import, tour.
 

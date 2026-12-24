@@ -38,7 +38,7 @@ branch, run `blood/scripts/check.sh` on the result, and say in the PR text that 
 | `files` | nothing | no | Small private files, each replaced whole or not at all: `files.Folder` |
 | `kit` | `base`, `hands`, `ui`, `ui.tokens` | no | The parts screens are made of, and `kit/theme`. `hands` only for its tests |
 | `shell` | `base`, `files`, `kit`, `ui`, `ui.app`, `ui.authority`, `ui.doc`, `ui.tokens` | yes | The main loop and all Objective-C (card 2b makes it) |
-| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.captain`, `screens.inbox`, `screens.missions`, `screens.pick`, `screens.session`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
+| `mac` | `base`, `chat`, `data`, `engine`, `files`, `hands`, `json`, `keys`, `kit`, `outside`, `recover`, `screens.board`, `screens.board_settings`, `screens.bridge`, `screens.canvases`, `screens.captain`, `screens.inbox`, `screens.missions`, `screens.page`, `screens.pick`, `screens.session`, `screens.tour`, `screens.yard`, `shell`, `sidebar`, `store`, `ui`, `ui.app`, `ui.tokens` | no | The Mac app's entry. `hands` only for its tests |
 | `recover` | `base`, `files`, `store` | yes | The Mac app after a fault: the guard, the report, what was typed |
 | `board` | `hands`, `kit`, `shell`, `ui` | no | The board screen: plain values in, plain messages out. `hands` only for its tests |
 | `chat` | `base`, `kit`, `ui` | no | The chat screen: a conversation as plain values, its rows, selecting over messages, and the box. `take_skills` gives the open one what a `/` lists |
@@ -183,6 +183,7 @@ of the app's own process should.
 `scripts/budget.txt` has the most lines for each step of the plan, native code included; `check.sh` fails over it. Its
 comment says what counts as a test. Generated code goes in a folder named `generated` and isn't counted. Stay inside by design,
 not by dense code or less error handling. If you will go over, say why before you write it.
+Nobody joins lines to fit a row: `facts.py lines` counts both the lines and the characters of product code.
 **Only the captain lets a step go over.** After their yes, and not before, it gets an `accepted` line in `budget.txt`, and the
 PR text says that they agreed. `check.sh` prints it every time. It is no room for more code: the plan's total stays.
 
