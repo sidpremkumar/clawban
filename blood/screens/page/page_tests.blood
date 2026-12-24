@@ -214,7 +214,7 @@ test "while Grafana isn't set up the page says so itself, and beside it a button
     r.press("Grafana Settings…")
     assert r.outs() == "settings\n"
     // By its kind, and not by its words.
-    for (n, why, kind) in [(2, data.GRAFANA_UNSET, data.RefusedKind.Other), (3, "No Grafana here.", .GrafanaUnset), (4, "Grafana said no.", .Other)] {
+    for (n, why, kind) in [(2u64, data.GRAFANA_UNSET, data.RefusedKind.Other), (3, "No Grafana here.", .GrafanaUnset), (4, "Grafana said no.", .Other)] {
         let _ = r.asks(n, "latency")
         r.a.h.answered(a_query("p95"), 60, .Err(data.Refused { why: why.clone(), kind }))
         r.settle()

@@ -127,12 +127,13 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 @derive(Copy, Eq, Show) pub enum RefusedKind { Other, Gone, HasForks, GrafanaUnset, NoGh, GhSignedOut, Held, Away }
 pub const KINDS: [RefusedKind; 8] = [.Other, .Gone, .HasForks, .GrafanaUnset, .NoGh, .GhSignedOut, .Held, .Away]
 impl std.Json for RefusedKind {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, x.show()) }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, "$x") }
     fn from_json(bytes: [u8], mut at: u64) -> RefusedKind fails { std.json.Bad } {
         let start: u64 = at
         std.json.skip_value(bytes, mut at)?
         let said = std.text.from_utf8_lossy(bytes[start..at]).trim()
-        KINDS.view_of().find({ kind => said == "\"${kind.show()}\"" }) ?? .Other
+        for kind in KINDS { if said == "\"$kind\"" { return kind } }
+        .Other
     }
     fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> RefusedKind fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
     fn absent() -> RefusedKind fails { std.json.Bad } { .Other }
