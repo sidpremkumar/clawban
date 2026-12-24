@@ -49,6 +49,27 @@ test "the menu bar asks for an update too, and a copy that can't update itself d
     assert r.todo().is_empty() && !r.a.window.updating.its.is_asked && r.says("This is a local build")
 }
 
+test "each of the menu bar's update items shows Settings at the updates, also when the window was closed" {
+    for it in [Command.CheckForUpdates, .InstallUpdate, .SwitchUpdateTrack] {
+        for closed in [false, true] {
+            let r = on_board()
+            r.brings(.Settings, updates_page())
+            r.hear(.Update { it: .Began(update.Updates { is_on: true, looks: true }) })
+            if closed { r.hear(.Closed) }
+            assert r.a.open != closed && !r.a.window.prefs.is_open()
+            r.hear(.Do { it })
+            assert r.a.open && shell.App.asks(mut r.a).any({ ask => ask is .ToFront })
+            assert r.a.window.prefs.is_open() && r.a.window.sheets == 1 && r.says("Not checked yet") && r.says("Check for updates automatically")
+            assert r.todo() == (if it is .SwitchUpdateTrack { [] } else { [update.Do.Look] })
+        }
+    }
+    // Getting Started has that switch, so it stays.
+    let r = with_updates()
+    r.hear(.Do { it: .GettingStarted })
+    r.hear(.Do { it: .SwitchUpdateTrack })
+    assert r.a.window.tour.is_open() && !r.a.window.prefs.is_open()
+}
+
 test "the updater follows the track that the settings have, but not while one is on its way" {
     let r = with_updates()
     r.press("Check for updates automatically")

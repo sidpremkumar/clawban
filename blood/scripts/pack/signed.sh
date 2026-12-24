@@ -6,9 +6,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
-if [ "${1:-}" = --built ]; then shift; else
-    for what in rounds trial; do nice blood --db build/db/build build "engine.$what.main" -o "build/engine-$what" || exit 1; done
-fi
+built=""
+if [ "${1:-}" = --built ]; then built=--built; shift; fi
+scripts/facts.py build $built engine.rounds:engine-rounds engine.trial:engine-trial || exit 1
 cert="${1:--}" team="${2:-ABCDE12345}" failed=0 engine="" n=0
 [ $# = 0 ] || [[ $# = 2 && "$cert" =~ ^[0-9A-F]{40}$ && "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "FAIL  a certificate's SHA-1 and its team, or neither"; exit 1; }
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
