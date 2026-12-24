@@ -126,6 +126,14 @@ pub fn AppLink.url(l: AppLink) -> str {
     }
 }
 
+/// A link for a message. `label` can be a title that anybody wrote, so what would end or break the link goes: it is on one line, with no
+/// bracket, no backtick, and no backslash at its end.
+pub fn link_to(label: str, url: str) -> str {
+    let text = base.one_line(base.printable(label)).replace("[", "(").replace("]", ")").replace("`", "'")
+    while text.ends_with("\\") { text = text[..text.len() - 1].trim_end_view().to_owned() }
+    "[$text]($url)"
+}
+
 /// What a bare link to it reads as in a chat.
 pub fn Place.label(p: Place) -> str {
     match p {

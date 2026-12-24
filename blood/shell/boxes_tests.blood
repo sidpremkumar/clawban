@@ -145,6 +145,10 @@ test "Return and Space that are held down press a button once, and a field gets 
                 assert l.seat.app.sent_after.len() == presses
             }
         }
+        // Nor does ⌘Return, which sends a review or a comment: held down it goes no further than the first time.
+        let cmd: u32 = 1
+        assert ui.engine.mac_mods(cmd | again) == ui.Mods { cmd: true }
+        for (mods, is_kept) in [(cmd | again, true), (cmd, false)] { assert is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: ui.engine.HOST_KEY_ENTER, b: 0, t_ns: 0 }) == is_kept }
         // Another key repeats as it did.
         assert !is_held_press(l.panes[0].scene, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: again, a: ui.engine.HOST_KEY_TAB, b: 0, t_ns: 0 })
         l.seat.app.has_field = true

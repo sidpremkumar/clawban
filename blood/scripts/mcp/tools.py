@@ -257,13 +257,12 @@ def knows_a_pane_by_its_token(c):
         assert is_error and "does not match this token's bound block" in text, (who, text)
         c.noted.append((role, "rex_block_mismatch", "clawban_get_board"))
     # A pane whose token is no good never gets the rights of the user's own agents instead.
-    for name, held in ("empty", ""), ("wrong", "made-up"), ("missing", None):
+    for name, held, why in ("empty", "", "is empty"), ("wrong", "made-up", "was rejected"), ("missing", None, "missing"):
         file = c.top / f"user/{name}.token"
         if held is not None:
             file.write_text(held)
-            file.chmod(0o600)
         text, is_error = c.in_pane("block-captain", file, "clawban_list_boards")
-        assert is_error and "House" not in text, (name, text)
+        assert is_error and why in text and "refusing fallback" in text, (name, text)
 
 
 def gives_each_role_its_tools(c):
