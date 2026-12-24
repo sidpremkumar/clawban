@@ -136,6 +136,23 @@ static bool is_not_meant(NSEvent *e) {
     }
 }
 
+// The mouse's own back and forward buttons, in the order they were pressed. Nothing else in the app hears of them.
+static NSMutableArray<NSNumber *> *g_sides;
+static bool take_side(NSEvent *e) {
+    enum { BACK = 3, FORWARD = 4 };
+    bool down = e.type == NSEventTypeOtherMouseDown;
+    if ((!down && e.type != NSEventTypeOtherMouseUp) || (e.buttonNumber != BACK && e.buttonNumber != FORWARD)) return false;
+    if (!g_sides) g_sides = [NSMutableArray new];
+    if (down) [g_sides addObject:@(e.buttonNumber == BACK ? 1 : 2)];
+    return true;
+}
+// 1 for back, 2 for forward, 0 when there is none left.
+uint64_t shell_side_next(void) {
+    uint64_t first = g_sides.firstObject.unsignedLongLongValue;
+    if (first) [g_sides removeObjectAtIndex:0];
+    return first;
+}
+
 // Every event leaves the queue here. A monitor would be too late: Blood drops a right click over a popover before that.
 @interface ShellApplication : NSApplication
 @end
@@ -148,6 +165,7 @@ static bool is_not_meant(NSEvent *e) {
     do e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue]; while (dequeue && e && is_not_meant(e));
     // A key that waited while its window closed was for no other window.
     if (ours && (e.type == NSEventTypeKeyDown || e.type == NSEventTypeKeyUp) && e.windowNumber > 0 && !e.window) return nothing();
+    if (ours && take_side(e)) return nothing();
     if (ours && shell_host(e.window) && needs_answer(e)) shell_hold();
     if (ours) shell_slots_raise(e.window);
     bool right = e.type == NSEventTypeRightMouseDown || e.type == NSEventTypeRightMouseUp
@@ -197,6 +215,11 @@ static void keep_keys(void) {
 void shell_secret(uint64_t host, uint64_t is) {
     for (int i = 0; i < MAX_WINDOWS; i++) if (host && g_windows[i].host == host) g_windows[i].secret = is;
     keep_keys();
+}
+
+void shell_dress(uint64_t host, uint64_t dark) {
+    // Not NSApp's: `read_system` asks that one what the user has chosen in System Settings.
+    shell_window(host).appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
 }
 
 @interface ShellWatcher : NSObject

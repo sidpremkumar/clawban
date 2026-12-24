@@ -131,6 +131,12 @@ test "an id that leads out of the folder is no agent's, and a list that can't be
         assert (try broken.issue(HOME, .Seat(.Minion), AT, mut redactor)) is .Err(no) && no.why.starts_with("The list of the agents' tokens")
         broken.revoke([base.TextId<base.of.Agent> { text: "cb_9" }], mut redactor)
         assert broken.troubles().len() == 1 && broken.blocks().is_empty() && list_of(folder)? == "{oops" && std.sys.Fs.list("/boards/tokens")?.len() == 1
+        // So does a good list with one byte that is no text: it is somebody's name, and nobody can say whose.
+        let bytes: Vec<u8> = [if b == '#' { 255u8 } else { b } for b in std.bytes.of_str(SWIFTS.replace("cb_captain", "cb_#"))]
+        assert SWIFTS.contains("cb_captain")
+        folder.save(LIST, bytes.clone())?
+        let damaged: Tokens = Tokens.open(folder, mut redactor)
+        assert (try damaged.issue(HOME, .Seat(.Minion), AT, mut redactor)).is_err() && damaged.troubles().len() == 1 && damaged.blocks().is_empty() && folder.load(LIST, MOST_BYTES)? == .Some(bytes)
     }
 }
 

@@ -40,6 +40,11 @@ pub struct Chats {
     priv last: Vec<str> = []
     asks: Vec<shell.Ask<Win, Msg>> = []
     models: Models = Models {}
+    pages: ChatPages = ChatPages {}
+    /// The threads that couldn't take a message as what they work in is gone.
+    lost: Vec<base.TextId<base.of.Thread>> = []
+    /// The command that starts a new agent, the chat whose words went along with it, and those words.
+    given: Option<(u64, str, str)> = .None
 }
 
 /// `room` is what it is drawn in, as "talk" and "foot". Until a chat is opened the screen has one that nobody sees.
@@ -51,9 +56,50 @@ fn Chats.new(room: ui.Id) -> Chats {
     Chats { screen }
 }
 
-/// Shows that thread's chat, with what was written in it before.
-fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str, who: str) {
+/// Shows that thread's chat, with what was written in it before. `place` is the seat or the card that it has: what was written there to
+/// whoever had it before goes along.
+fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str, who: str, place: str) {
+    c.turns_to(thread, name, who)
+    let now = c.screen.now
+    c.screen.talks[now].place = if thread.is_some() { place.clone() } else { "" }
+    if thread.is_none() || place == "" { return }
+    for at in 0..c.screen.talks.len() {
+        if at == now || c.screen.talks[at].place != place || c.screen.talks[at].draft.markdown().trim_view().is_empty() && c.screen.talks[at].draft.pictures.is_empty() { continue }
+        let sent: str = if c.given is .Some(one) && one.1 == c.screen.talks[at].key { one.2.clone() } else { "" }
+        if sent != "" { c.given = .None }
+        c.carries(at, now, sent)
+    }
+}
+
+/// How command `n` starts somebody for the card, in the place of the one whose chat is on show: they hear what is in its box. What is written
+/// in any other chat stays there, and so does all of it when they already have something to hear.
+fn Chats.gives(mut c: Chats, n: u64, card: base.Id<base.of.Card>, how: data.Start) -> data.Start {
+    let words = c.words().trim().clone()
+    if words == "" || how.prompt.is_some() || c.screen.talks[c.screen.now].place != "card ${card.text()}" { return how.clone() }
+    c.given = .Some((n, c.screen.talks[c.screen.now].key.clone(), words.clone()))
+    data.Start { prompt: .Some(words), ..how.clone() }
+}
+
+/// Command `n` ended. When it brought the words to somebody, they go from the box they were written in, and what was written since stays.
+/// Else they are still to be said.
+fn Chats.gave(mut c: Chats, n: u64, did: bool) {
+    let .Some((of, key, sent)) = c.given.clone() else { return }
+    if of != n { return }
+    c.given = .None
+    if !did { return }
+    let .Some(at) = c.screen.talk_of(key) else { return }
+    if sent != "" { c.screen.talks[at].draft.set(unsent_of(c.screen.talks[at].draft.markdown(), sent)) }
+}
+
+/// What `words` has besides `sent`, which it begins with unless the user changed that.
+priv fn unsent_of(words: str, sent: str) -> str {
+    let rest = words.trim_view().strip_prefix(sent.trim_view()) ?? return words.clone()
+    if rest.is_empty() || rest.starts_with(" ") || rest.starts_with("\n") { rest.trim().clone() } else { words.clone() }
+}
+
+priv fn Chats.turns_to(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str, who: str) {
     if c.thread == thread { return }
+    c.pages.leave()
     c.thread = thread.clone()
     c.before = .None
     c.last = []
@@ -105,14 +151,18 @@ fn Chats.words(c: Chats) -> str { if c.thread.is_some() { c.screen.talks[c.scree
 /// The chat `from` goes on in the chat `to`: what its box has goes along, but for the words that `to` had as its first message.
 fn Chats.moves(mut c: Chats, from: str, to: str, sent: str) {
     let (.Some(a), .Some(b)) = (c.screen.talk_of(from), c.screen.talk_of(to)) else { return }
-    let words: str = c.screen.talks[a].draft.markdown()
+    c.carries(a, b, sent)
+    c.screen.talks[b].draft.focus()
+}
+
+priv fn Chats.carries(mut c: Chats, a: u64, b: u64, sent: str) {
+    let words: str = if sent == "" { c.screen.talks[a].draft.markdown() } else { unsent_of(c.screen.talks[a].draft.markdown(), sent) }
     let pictures = c.screen.talks[a].draft.pictures.clone()
     c.screen.talks[a].draft.set("")
     c.screen.talks[a].draft.pictures = []
     let _ = c.screen.talks[a].draft.take_orders()
-    if words.trim() != sent.trim() { c.screen.talks[b].draft.insert(words) }
+    if words.trim() != "" { c.screen.talks[b].draft.insert(words) }
     c.screen.talks[b].draft.pictures.append_move(move pictures)
-    c.screen.talks[b].draft.focus()
 }
 
 /// Whether code such as `app/gate.txt:7` is a link in the chat on show: only where its files are beside it.
@@ -132,6 +182,24 @@ fn Chats.quote(mut c: Chats, line: str) {
     c.screen.talks[now].draft.focus()
 }
 
+priv fn newest(thread: base.TextId<base.of.Thread>) -> data.Read { .Chat { thread: thread.clone(), most: MOST, before: .None } }
+
+/// A chat couldn't be read. True when it says so itself: with nothing else to show, there is a button to try it again.
+fn Chats.misses(mut c: Chats, read: data.Read, why: str) -> bool {
+    let .Chat { thread, before: .None, .. } = read else { return false }
+    let .Some(at) = c.screen.talk_of(thread.text) else { return false }
+    if !c.screen.talks[at].is_empty() { return false }
+    c.screen.talks[at].opening = false
+    c.screen.talks[at].unread = why.clone()
+    true
+}
+
+/// Words of T3's for a thread whose worktree is gone and can't be made again.
+priv fn says_lost(why: data.Refused) -> bool {
+    let said = std.text.lower("${why.why} ${why.quoted}")
+    said.contains("missing workspace") || said.contains("worktree") && ["missing", "does not exist", "no longer exists", "recreate"].any({ word => said.contains(word) })
+}
+
 /// The last entries of the open chat as the engine gave them, so without secrets, each cut short: the end of a debug text.
 fn Chats.last_said(c: Chats) -> str { "\n\nlast of the open chat:\n${if c.last.is_empty() { "- nothing" } else { std.text.join(c.last, "\n") }}" }
 
@@ -149,7 +217,8 @@ priv fn in_short(i: data.ChatItem) -> str {
 /// The pages it needs.
 fn Chats.reads(c: Chats) -> Vec<data.Read> {
     let .Some(thread) = c.thread else { return [] }
-    let out: Vec<data.Read> = [.Chat { thread: thread.clone(), most: MOST, before: .None }]
+    let out: Vec<data.Read> = [newest(thread)]
+    for read in c.pages.reads() { if !out.contains(read) { out.push(read.clone()) } }
     if c.models.reads(thread) { out.push(MODELS.clone()) }
     if !c.has_skills && c.skills is .Some(read) { out.push(read.clone()) }
     if !c.has_names && c.names is .Some(read) { out.push(read.clone()) }
@@ -163,14 +232,15 @@ fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
     if before is .Some(_) {
         if c.thread == .Some(thread.clone()) && c.before == before {
             c.before = .None
-            c.screen.talks[at].older(screens.talk.items_of(page), page.more)
+            c.screen.talks[at].older(screens.talk.items_of(page, true), page.more)
         }
         return
     }
     if c.thread == .Some(thread.clone()) { c.last = [in_short(i) for i in page.items.slice(page.items.len().saturating_sub(LAST), page.items.len())] }
     c.models.has(page)
     c.dress(at)
-    screens.talk.show(mut c.screen.talks[at], page)
+    screens.talk.show(mut c.screen.talks[at], page, true)
+    c.screen.talks[at].steers = page.thread.runtime is .T3 && page.thread.status.is_active()
 }
 
 /// What the box of the chat on show has: its words, and how many files.
@@ -192,15 +262,19 @@ fn Chats.ended(mut c: Chats, n: u64, how: Ended) -> bool {
         .Answered => c.screen.answer_went(key, id, went is .Did)
         .Queued => c.screen.queue_went(key, id, went)
         .Stopped => c.screen.stop_went(key)
-        .Sent => match went { .Did => { c.screen.taken(key, id); c.screen.received(pictures) }, .Unsure => c.screen.unsure(key, id), .Not => c.screen.not_sent(key, id) }
+        .Sent => {
+            c.lost.retain { one => one.text != key }
+            if how is .Refused(why) && says_lost(why) { c.lost.push(thread_of(key)) }
+            match went { .Did => { c.screen.taken(key, id); c.screen.received(pictures) }, .Unsure => c.screen.unsure(key, id), .Not => c.screen.not_sent(key, id) }
+        }
     }
     true
 }
 
 /// What the chat hears of picture `id`. Without an image its name stays there. `.None` for one that it has let go of.
-fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) -> Option<Msg> {
+fn Chats.pictured(c: Chats, id: u64, image: Option<ui.ImageId>, w: u32, h: u32, ms: u64) -> Option<Msg> {
     let at = c.pictures.view_of().find_index({ p => p.0 == id })?
-    .Some(.Chat { it: .Picture { path: c.pictures[at].1.clone(), image, w: w.to_f32(), h: h.to_f32() } })
+    .Some(.Chat { it: .Picture { path: c.pictures[at].1.clone(), image, w: w.to_f32(), h: h.to_f32(), ms } })
 }
 
 /// File `id` is copied, or why it isn't. What is too large with the others goes again.
@@ -246,8 +320,9 @@ fn Window.shows_chat(mut w: Window, is_open: bool) {
 fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
     for out in move outs {
         match move out {
-            // `screens.talk` leaves out what a call drew until this window has cards for it.
-            .Drew { .. } | .Pressed { .. } => ()
+            .Drew { chat: key, all } => if w.chats.thread == .Some(thread_of(key)) { w.chats.pages.shows(all) }
+            .Pressed { item, what, .. } => w.press_drawn(item, what)
+            .Again { chat: key } => w.pulls.fresh.push(newest(thread_of(key)))
             .Send { chat: key, id, text, pictures, steer } => {
                 // `with_copies` puts names in the place of these paths.
                 w.act(.Agent(.Send { thread: thread_of(key), text, deliver: if steer { .Steer } else { .AfterTurn }, pictures: pictures.clone() }))

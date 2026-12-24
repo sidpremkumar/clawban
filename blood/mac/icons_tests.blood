@@ -17,7 +17,7 @@ priv fn Rig.wishes(mut r: Rig, mut reads: Map<str, u64>) -> Vec<str> {
     out
 }
 priv fn Rig.shell_says(mut r: Rig, it: shell.Event<Win>) { if move shell.App.hear(r.a, it) is .Some(msg) { r.hear(move msg) } }
-priv fn Rig.read_as(mut r: Rig, id: u64, raw: u32) { r.shell_says(.Picture { win: .Main, id, image: ui.ImageId { raw }, w: 40, h: 20 }) }
+priv fn Rig.read_as(mut r: Rig, id: u64, raw: u32) { r.shell_says(.Picture { win: .Main, id, image: ui.ImageId { raw }, w: 40, h: 20, ms: 0 }) }
 priv fn Rig.icon(r: Rig, at: u64) -> str {
     match r.a.window.side.icon_of(r.a.window.boards.boards[at]) { .Picture { image, w, h } => "${image.raw} $w $h", .Symbol { name } => name.clone(), .Emoji { text } => text.clone() }
 }

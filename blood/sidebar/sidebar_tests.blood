@@ -722,3 +722,13 @@ test "a press with Command names a board only while a chat wants it, and else go
     r.pick(.NameBoard(id(2)))
     assert r.outs() == [Out.Name(id(2))]
 }
+
+test "the wheel over a board's name that is being changed moves the boards" {
+    let p = page()
+    for n in 0..60 { p.boards.push(board(100 + n, "Extra $n")) }
+    let r = rig(move p)
+    r.pick(.Rename(id(2)))
+    let q = r.rect(r.a.s.name_id(id(2)))
+    r.input(.Wheel { x: q.x + q.w / 2.0, y: q.y + q.h / 2.0, dy: 30.0 })
+    assert r.a.s.upper.offset() == 30.0 && r.a.s.renaming is .Some(_)
+}

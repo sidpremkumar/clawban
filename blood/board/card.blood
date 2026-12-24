@@ -41,12 +41,38 @@ fn draw_carried(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Col
     }
 }
 
+/// How wide the two buttons in a card's corner are, about.
+const TOOLS: f32 = 56.0
+
+/// Next to nothing: Tab passes by what can't be seen at all.
+priv const UNSEEN: f32 = 0.0003
+
+/// The card's column and its name, each a button. They are in its corner while the pointer is on the card or the keyboard on one of them.
+fn draw_corner(mut v: ui.View<In>, at: Slot, column: Column, here: bool, t: kit.Theme) {
+    let look = ui.Style { opacity: if here { 1.0 } else { UNSEEN }, hover_opacity: .Some(1.0), inherit_hover: true }
+    v.row("tools", ui.Box { w: .Fill, justify: .End, pad: ui.Insets { top: 5.0, right: 7.0 }, style: v.style(look) }) { mut v =>
+        let edge = ui.Style { bg: .Some(t.color(.CardHover)), border: .Some(t.color(.HairlineStrong)), border_w: 1.0, radius: kit.RADIUS_MD }
+        v.row("both", ui.Box { w: .Hug, align: .Center, style: v.style(edge) }) { mut v =>
+            v.stack("move", ui.Box { w: .Hug, h: kit.pt(t.icon_button()) }) { mut v =>
+                hidden(mut v, "Change column", false, t, .Moves { at })
+                v.row("face", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    v.decorative()
+                    kit.dot(mut v, "dot", 7.0, column.color.color())
+                    kit.symbol(mut v, "more", "chevron.up.chevron.down", t.icon(.Micro), t.color(.TextDim))
+                }
+                kit.tip(mut v, "Change column")
+            }
+            kit.icon_button(mut v, "rename", "Rename card", "pencil", kit.ButtonLook {}, t, .Rename { on: .Card { at } })
+        }
+    }
+}
+
 /// The face of a card, as wide as the box it is in. `name` is the field its title is edited in, while it is.
 fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column, look: FaceLook, name: Option<ui.TextField>, t: kit.Theme) {
     let banded = has_band(card)
     v.col("face", ui.Box { style: v.style(face_style(card, id, column, look, t)) }) { mut v =>
         v.col("body", ui.Box { gap: 5.0, pad: ui.Insets { left: 11.0, right: 11.0, top: 9.0, bottom: if banded { 8.0 } else { 9.0 } } }) { mut v =>
-            draw_meta(mut v, card, column.done, t)
+            draw_meta(mut v, card, at, column.done, t)
             if name is .Some(f) {
                 kit.field(mut v, "name", "Card title", f, kit.FieldLook { all_keys: true }, t, { move what => In.Field { what: move what } })
             } else {
@@ -55,7 +81,7 @@ fn draw_face(mut v: ui.View<In>, card: Card, at: Slot, id: ui.Id, column: Column
                     v.text_box("words", card.title, .Fill, .Hug, t.strong(mut v, .Body, if column.done { .TextDim } else { .Text }))
                 }
             }
-            draw_family(mut v, card, t)
+            draw_family(mut v, card, at, t)
             draw_status(mut v, card, at, t)
             if !banded { draw_actions(mut v, card, at, column.done, t) }
         }
@@ -80,13 +106,15 @@ priv fn draw_due(mut v: ui.View<In>, due: Due, done: bool, t: kit.Theme) {
 }
 
 /// The small line over the title: issue, priority, due date and labels.
-priv fn draw_meta(mut v: ui.View<In>, card: Card, done: bool, t: kit.Theme) {
+priv fn draw_meta(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: kit.Theme) {
     // The due date stands by the Start button when there is one.
     let due_here = card.due is .Some(_) && !(card.agent is .None { can_start: true })
     let labels = if card.labels.len() > 1 { "${card.labels[0]} · ${card.labels[1]}" } else if card.labels.len() == 1 { card.labels[0].clone() } else { "" }
-    if card.issue == "" && card.priority is .None && !due_here && labels == "" && !card.hands_off { return }
+    if card.issue == "" && card.priority is .None && !due_here && labels == "" && !card.hands_off && card.stays == "" && card.linear_column == "" && card.cloud is .InStep { return }
     v.row("meta", ui.Box { h: kit.pt(t.scaled(16.0)), gap: 5.0, align: .Center }) { mut v =>
-        if card.issue != "" { v.text("issue", card.issue, t.words(mut v, .Mono, .TextFaint)) }
+        if card.issue != "" {
+            pressed_words(mut v, "issue", "Open ${card.issue} in Linear", t, .Pressed { at, what: .Issue }) { mut v => v.text("words", card.issue, t.words(mut v, .Mono, .TextFaint)) }
+        }
         if !(card.priority is .None) {
             let ink: kit.Tone = match card.priority { .Urgent => .RedText, .High => .AmberText, _ => .TextFaint }
             v.system_symbol("priority", if card.priority is .Urgent { "exclamationmark.square.fill" } else { "cellularbars" }, t.icon(.Micro) * 1.2, t.icon(.Micro), 1, .Color { color: t.color(ink) })
@@ -97,11 +125,35 @@ priv fn draw_meta(mut v: ui.View<In>, card: Card, done: bool, t: kit.Theme) {
         v.row("labels", ui.Box { w: .Fill, h: kit.pt(t.scaled(14.0)), align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if labels != "" { v.text("words", labels, v.style(ui.Style { font: t.font_in(.Micro, ui.FACE_MEDIUM), color: .Some(t.color(.TextFaint)) })) }
         }
-        if card.hands_off {
-            kit.symbol(mut v, "hands-off", "hand.raised", t.icon(.Micro), t.color(.TextDim))
-            v.describe(0, "Hands-off: you handle this card")
+        if card.hands_off { mark(mut v, "hands-off", "hand.raised", "Hands-off: you handle this card", .TextDim, t) }
+        if card.stays != "" { mark(mut v, "stays", "pin.fill", card.stays, .TextFaint, t) }
+        if card.linear_column != "" {
+            kit.badge(mut v, "linear", card.linear_column, kit.BadgeLook { icon: "pin", tip: "Auto-move is off, so Clawban kept this card here. Linear has it in ${card.linear_column}. Move the card to set Linear, or turn auto-move back on to follow Linear." }, t)
+        }
+        match card.cloud {
+            .InStep => {}
+            .Waiting => mark(mut v, "cloud", "icloud.and.arrow.up", "Not yet in Linear", .TextFaint, t)
+            .OnlyHere => mark(mut v, "cloud", "icloud.slash", "Not synced to Linear", .TextFaint, t)
         }
         if card.issue != "" { draw_who(mut v, card.who, t) }
+    }
+}
+
+priv fn mark(mut v: ui.View<In>, key: str, icon: str, says: str, ink: kit.Tone, t: kit.Theme) {
+    v.stack(key, ui.Box.hug()) { mut v =>
+        // Of the box: nobody hears a symbol by itself.
+        v.describe(0, says)
+        kit.symbol(mut v, "icon", icon, t.icon(.Micro), t.color(ink))
+        kit.tip(mut v, says)
+    }
+}
+
+/// Words that are pressed without looking like a button. `says` is what a press does.
+fn pressed_words(mut v: ui.View<In>, key: str, says: str, t: kit.Theme, move msg: In, words: |mut ui.View<In>|) {
+    v.stack(key, ui.Box.hug()) { mut v =>
+        v.stack("face", ui.Box.hug()) { mut v => v.decorative(); words(mut v) }
+        kit.tip(mut v, says)
+        hidden(mut v, says, false, t, move msg)
     }
 }
 
@@ -122,10 +174,14 @@ priv fn draw_who(mut v: ui.View<In>, who: Option<Person>, t: kit.Theme) {
 }
 
 /// The card it is part of, and its own subtasks.
-priv fn draw_family(mut v: ui.View<In>, card: Card, t: kit.Theme) {
+priv fn draw_family(mut v: ui.View<In>, card: Card, at: Slot, t: kit.Theme) {
     if card.parent == "" && card.subtasks is .None { return }
     v.row("family", ui.Box { gap: 5.0, align: .Center, style: v.style(ui.Style { clip_children: true, pad: ui.Insets { bottom: 0.5 } }) }) { mut v =>
-        if card.parent != "" { kit.badge(mut v, "parent", "↳ ${card.parent}", kit.BadgeLook { as_: .Mono }, t) }
+        if card.parent != "" {
+            let name: fn(mut ui.View<In>, str, kit.Theme) = { mut v, words, t => kit.badge(mut v, "words", "↳ $words", kit.BadgeLook { as_: .Mono }, t) }
+            if card.parent_id == "" { v.stack("parent", ui.Box.hug()) { mut v => name(mut v, card.parent, t); kit.tip(mut v, "Subtask of ${card.parent}, which isn't on this board") } }
+            else { pressed_words(mut v, "parent", "Part of ${card.parent}. Shows that card", t, .Pressed { at, what: .Parent }) { mut v => name(mut v, card.parent, t) } }
+        }
         if card.subtasks is .Some(s) {
             let done = s.all > 0 && s.done == s.all
             kit.badge(mut v, "subtasks", s.words(), kit.BadgeLook { icon: "checklist", tint: if done { .Some(t.shade(.Green)) } else { .None } }, t)
@@ -144,8 +200,8 @@ priv fn draw_status(mut v: ui.View<In>, card: Card, at: Slot, t: kit.Theme) {
         .Starting => at_work(mut v, at, "Starting agent…", "", "", t)
         .Working { since, help } => at_work(mut v, at, "Agent working", since, help, t)
         .Holding { says, help } => at_rest(mut v, at, says, help, t)
-        .Waiting { asks, detail } => wants(mut v, card, asks, detail, .Text, t)
-        .Failed { why, detail } => wants(mut v, card, why, detail, .RedText, t)
+        .Waiting { asks, detail } => wants(mut v, card, at, asks, detail, .Text, t)
+        .Failed { why, detail } => wants(mut v, card, at, why, detail, .RedText, t)
         .Quiet { says } => if says != "" { v.text_box("quiet", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
     }
 }
@@ -180,10 +236,14 @@ priv fn at_rest(mut v: ui.View<In>, at: Slot, words: str, help: str, t: kit.Them
     }
 }
 
-priv fn wants(mut v: ui.View<In>, card: Card, what: str, detail: str, tone: kit.Tone, t: kit.Theme) {
+priv fn wants(mut v: ui.View<In>, card: Card, at: Slot, what: str, detail: str, tone: kit.Tone, t: kit.Theme) {
     // A stuck loop's own headline isn't said twice.
     if what == card.stuck { return }
-    v.text_box("wants", what, .Fill, .Hug, t.strong(mut v, .Meta, tone))
+    v.stack("wants", ui.Box { w: .Fill }) { mut v =>
+        v.text_box("words", what, .Fill, .Hug, t.strong(mut v, .Meta, tone))
+        rests_on(mut v, at, card.help)
+        kit.tip(mut v, card.help)
+    }
     if detail != "" {
         v.col("detail", ui.Box { max_h: t.scaled(28.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             v.text_box("words", detail, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
@@ -198,7 +258,7 @@ priv fn draw_actions(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: ki
         v.row("actions", ui.Box { align: .Center, gap: kit.SPACE_SM }) { mut v =>
             if card.due is .Some(due) { draw_due(mut v, due, done, t) }
             v.space()
-            kit.button(mut v, "start", "Start", kit.ButtonLook { tip: "Start an agent on this card" }, t, .Pressed { at, what: .Start })
+            kit.button(mut v, "start", "Start", kit.ButtonLook { tip: "Start an agent on this card in ${card.app()}" }, t, .Pressed { at, what: .Start })
         }
         return
     }
@@ -213,8 +273,8 @@ priv fn draw_actions(mut v: ui.View<In>, card: Card, at: Slot, done: bool, t: ki
         }
         v.space()
         if card.agent.is_there() {
-            kit.icon_button(mut v, "chat", "Open the agent's chat here", "bubble.left", kit.ButtonLook {}, t, .Pressed { at, what: .Chat })
-            kit.icon_button(mut v, "app", "Open in T3", "arrow.up.forward.square", kit.ButtonLook {}, t, .Pressed { at, what: .OpenApp })
+            if card.chats { kit.icon_button(mut v, "chat", "Open the agent's chat here", "bubble.left", kit.ButtonLook {}, t, .Pressed { at, what: .Chat }) }
+            kit.icon_button(mut v, "app", "Open in ${card.app()}", "arrow.up.forward.square", kit.ButtonLook {}, t, .Pressed { at, what: .OpenApp })
         }
     }
 }

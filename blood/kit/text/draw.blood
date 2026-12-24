@@ -92,13 +92,10 @@ priv fn Laid.draw_link_voices<Msg>(l: Laid, line: Line, mut v: ui.View<Msg>, act
         let p = l.pieces[j]
         // One for each link, however many pieces and lines it takes.
         if p.marks.link == 0 || (j > 0 && l.pieces[j - 1].marks.link == p.marks.link) { continue }
-        let title = ""
-        let k = j
-        while k < l.pieces.len() && l.pieces[k].marks.link == p.marks.link { title.push(l.text[l.pieces[k].from.to_u64()..l.pieces[k].to.to_u64()]); k += 1 }
         v.col_at("link", j, ui.Box { pad: at(line.x + p.x - l.shift(line.pane), line.y) }) { mut v =>
             v.rect("open", ui.Box { w: pt(p.w), h: pt(line.h) })
             v.on_click(act(.Open { link: p.marks.link }))
-            v.describe(0, title)
+            v.describe(0, l.link_words(p.marks.link))
         }
     }
 }

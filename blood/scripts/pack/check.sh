@@ -9,7 +9,7 @@ ok() { echo "ok    $1"; }
 no() { echo "FAIL  $1"; failed=1; }
 mkdir "$T/programs"
 echo 'int main(void) { return 0; }' >"$T/one.c"
-for name in Clawban clawban-engine clawban-mcp-server clawban-mcp clawban-rex-hook; do clang -arch arm64 -mmacosx-version-min=15.0 "$T/one.c" -o "$T/programs/$name" || exit 1; done
+for name in clawban clawban-engine clawban-mcp-server clawban-mcp clawban-rex-hook; do clang -arch arm64 -mmacosx-version-min=15.0 "$T/one.c" -o "$T/programs/$name" || exit 1; done
 export PACK_VERSION=0.1.7 PACK_BUILD=202612230000
 if pack/pack.sh "$T/good.app" --built "$T/programs" >"$T/said" 2>&1; then ok "an app is packed: $(tail -1 "$T/said" | sed "s#$T/##")"; else no "the app isn't packed: $(cat "$T/said")"; exit 1; fi
 
@@ -18,14 +18,24 @@ finds() {
     local words="$1"; shift
     rm -rf "$T/bad.app"; ditto "$T/good.app" "$T/bad.app"
     (cd "$T/bad.app/Contents" && "$@") >/dev/null 2>&1 || { no "$words: the app can't be broken so"; return; }
-    if pack/check.py "$T/bad.app" --id "$id" --version 0.1.7 --build 202612230000 >"$T/found"; then no "nobody saw: $words"
+    if pack/check.py "$T/bad.app" --id "$id" --version 0.1.7 --build 202612230000 --team none >"$T/found"; then no "nobody saw: $words"
     elif grep -q "WRONG .*$words" "$T/found"; then ok "found: $words"; else no "$words isn't among: $(cat "$T/found")"; fi
 }
 seal() { codesign --force --options runtime --identifier "$id" --sign - "$@" .. ; }
 gives() { echo "<plist version=\"1.0\"><dict><key>com.apple.security.$1</key><true/></dict></plist>" >"$T/right"; seal --entitlements "$T/right"; }
 engine_gives() { echo '<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' >"$T/right"; codesign --force --options runtime --identifier "$id.clawban-engine" --entitlements "$T/right" --sign - MacOS/clawban-engine && seal; }
-for right in get-task-allow cs.disable-library-validation cs.allow-dyld-environment-variables; do finds "Clawban has the entitlement com.apple.security.$right" gives "$right"; done
-finds "clawban-engine has the entitlement" engine_gives
+for right in get-task-allow cs.allow-dyld-environment-variables; do finds "clawban has the entitlement com.apple.security.$right" gives "$right"; done
+finds "clawban-engine has the entitlement com.apple.security.get-task-allow" engine_gives
+loads() { echo '<plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' >"$T/right"; codesign --force --options runtime --identifier "$id.$1" --entitlements "$T/right" --sign - "MacOS/$1" && seal; }
+for name in clawban-engine clawban-mcp-server; do finds "$name has the entitlement com.apple.security.cs.disable-library-validation" loads "$name"; done
+silent() { plutil -replace SUAllowsAutomaticUpdates -bool true Info.plist && seal; }
+finds "SUAllowsAutomaticUpdates is True" silent
+unsigned_feed() { plutil -remove SURequireSignedFeed Info.plist && seal; }
+finds "SURequireSignedFeed is None" unsigned_feed
+half() { plutil -insert SUFeedURL -string https://example.com/feed Info.plist && seal; }
+finds "it has only some of SUFeedURL" half
+stranger() { cp MacOS/clawban-mcp Frameworks/Sparkle.framework/Versions/B/Helper && codesign --force --options runtime --sign - Frameworks/Sparkle.framework && seal; }
+finds "the programs outside Contents/MacOS" stranger
 soft() { codesign --force --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
 finds "clawban-mcp has no hardened runtime" soft
 other_name() { codesign --force --options runtime --identifier "$id.other" --sign - MacOS/clawban-mcp && seal; }
@@ -52,11 +62,31 @@ finds "clawban-mcp needs @rpath/two.dylib" library
 where() { echo "const char *at = \"$HOME/made-up\"; int main(void) { return !at; }" >"$T/four.c"; clang -arch arm64 -mmacosx-version-min=15.0 "$T/four.c" -o MacOS/clawban-mcp && codesign --force --options runtime --identifier "$id.clawban-mcp" --sign - MacOS/clawban-mcp && seal; }
 finds "has the path of a home folder" where
 
+# Only an app for development is let off: the same app under another id isn't.
+if pack/check.py "$T/good.app" --id com.example.app --team none >"$T/found"; then no "another id was let off"
+elif grep -q "WRONG clawban has the entitlement com.apple.security.cs.disable-library-validation" "$T/found"; then ok "found: that entitlement under another id"; else no "$(cat "$T/found")"; fi
+if pack/check.py "$T/good.app" --id "$id" --team ABCDE12345 >"$T/found"; then no "an app without a certificate passed for one of a team"
+elif grep -q "WRONG who signed its programs is \['none'\] instead of \['ABCDE12345'\]" "$T/found"; then ok "found: an app without a certificate where a team is wanted"; else no "$(cat "$T/found")"; fi
+
+# A compiler that has everything built already, for what isn't done with --built.
+made="$(sed -n 's/^WANTED="\(.*\)"$/\1/p' scripts/check.sh)"
+cat >"$T/blood" <<END
+#!/bin/bash
+case "\$1" in
+    --version) echo "$made" ;;
+    --db) out="\${!#}"; cp "$T/programs/\$(basename "\$out")" "\$out" ;;
+esac
+END
+chmod +x "$T/blood"
+feeds=(PACK_FEED=https://example.com/a PACK_BETA_FEED=https://example.com/b PACK_KEY=made-up PACK_REQUIREMENT="identifier $id")
+if env BLOOD="$T/blood" "${feeds[@]}" pack/pack.sh "$T/fed.app" >"$T/said" 2>&1; then ok "an app that looks for updates is packed"; else no "$(cat "$T/said")"; fi
+
 # refuses WORDS COMMAND..: the script makes nothing, and says why.
 refuses() { local words="$1"; shift; if env "$@" >"$T/said" 2>&1; then no "it didn't refuse: $words"; elif grep -q -- "$words" "$T/said"; then ok "refused: $words"; else no "$words isn't in: $(cat "$T/said")"; fi; }
 refuses "isn't one for development" PACK_ID=com.sidpremkumar.clawban pack/pack.sh "$T/real.app" --built "$T/programs"
 refuses "isn't one for development" PACK_ID=dev.clawban.blood pack/pack.sh "$T/real.app" --built "$T/programs"
 refuses "not into a folder of installed apps" pack/pack.sh /Applications/Never.app --built "$T/programs"
+refuses "PACK_BETA_FEED" PACK_FEED=https://example.com/a pack/pack.sh "$T/other.app" --built "$T/programs"
 ln -s /Applications "$T/apps"
 refuses "not into a folder of installed apps" pack/pack.sh "$T/apps/Never.app" --built "$T/programs"
 refuses "found no blood" BLOOD=/usr/bin/false pack/pack.sh "$T/other.app"
@@ -67,7 +97,17 @@ refuses "not into a folder of installed apps" pack/pack.sh "$T/a/Applications/b/
 mkdir "$T/APPLICATIONS" && ln -s "$T/APPLICATIONS" "$T/hidden"
 refuses "not into a folder of installed apps" pack/pack.sh "$T/hidden/new/Never.app" --built "$T/programs"
 [ ! -e "$T/a" ] && [ -z "$(ls -A "$T/APPLICATIONS")" ] && ok "and no folder was made for it" || no "a refused place was written to"
-refuses "codesign refused .*no identity found" PACK_SIGN="Nobody's made-up certificate" pack/pack.sh "$T/other.app" --built "$T/programs"
+refuses "codesign refused .*no identity found" BLOOD="$T/blood" PACK_SIGN="Nobody's made-up certificate" PACK_TEAM=ABCDE12345 pack/pack.sh "$T/other.app"
+refuses "which team is the certificate of" BLOOD="$T/blood" PACK_SIGN="Nobody's made-up certificate" pack/pack.sh "$T/other.app"
+refuses "none is no team" BLOOD="$T/blood" PACK_SIGN="Nobody's made-up certificate" PACK_TEAM=none pack/pack.sh "$T/other.app"
+refuses "built is for tests" PACK_SIGN="Nobody's made-up certificate" PACK_TEAM=ABCDE12345 pack/pack.sh "$T/other.app" --built "$T/programs"
+refuses "built is for tests" "${feeds[@]}" pack/pack.sh "$T/other.app" --built "$T/programs"
+# A wrong app never gets to the place of a good one, and nothing is left of it.
+cp -R "$T/programs" "$T/newer" && clang -arch arm64 -mmacosx-version-min=26.0 "$T/one.c" -o "$T/newer/clawban-mcp"
+was="$(codesign -dvvv "$T/good.app" 2>&1 | grep ^CDHash=)"
+refuses "clawban-mcp doesn't run on macOS" PACK_BUILD=202612230001 pack/pack.sh "$T/good.app" --built "$T/newer"
+refuses "the app isn't right" pack/pack.sh "$T/other.app" --built "$T/newer"
+[ "$was" = "$(codesign -dvvv "$T/good.app" 2>&1 | grep ^CDHash=)" ] && [ ! -e "$T/other.app" ] && [ -z "$(find "$T" -maxdepth 1 -name '.pack.*')" ] && ok "the good app is still there, and nothing beside it" || no "a wrong app was left, or a good one is gone"
 mkdir -p "$T/theirs.app/Contents"
 refuses "isn't one of these" pack/pack.sh "$T/theirs.app" --built "$T/programs"
 [ -d "$T/theirs.app/Contents" ] && [ ! -e "$T/real.app" ] && ok "and nothing of it was touched" || no "something was made or taken away"

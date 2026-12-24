@@ -15,6 +15,7 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     w.missions.page = .None
     w.picking = .None
     w.panel.left = if on is .Some(id) { w.panel_left(id).value } else { screens.captain.Left {} }
+    w.panel.width = (w.panel.left.width ?? w.left.value.panels.value.captain ?? screens.captain.WIDTH.to_f64()).to_f32()
     if yard { w.panel.left.shipping_yard = true }
     w.panel.inbox = 0
     w.canvas_beside(.None)
@@ -25,14 +26,17 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
 /// After each message: the board's page in the panel, and the chat of whoever it shows then.
 fn Window.show_panel(mut w: Window) {
     let who: (Option<base.TextId<base.of.Thread>>, str, str) = (.None, "", "")
-    let at: Option<(Option<str>, data.Runtime)> = .None
+    let (at, place): (Option<(Option<str>, data.Runtime)>, str) = (.None, "")
+    w.panel.lost = w.chats.lost.clone()
     if w.page is .Some((page, revision)) {
         w.panel.show(page, revision)
         if w.panel.talk() is .Some(thread) {
             who = (.Some(thread.clone()), "Captain", "The captain")
             let (runs_in, is_card) = (runtime_of(page.board.captain), false)
+            place = "captain ${page.board.id.text()}"
             if w.panel.tab() is .Minion {
                 who = (.Some(thread.clone()), "Minion", "The minion")
+                place = "minion ${page.board.id.text()}"
                 runs_in = runtime_of(page.board.minion)
             }
             for (mission, mate) in w.panel.mates {
@@ -42,9 +46,11 @@ fn Window.show_panel(mut w: Window) {
                     row.mission.title.clone()
                 } else { "" }
                 who = (.Some(thread.clone()), title, "The mission's mate")
+                place = "mission ${mission.text()}"
             }
             for c in page.cards { if w.panel.left.agent_card == .Some(c.id) && c.thread == .Some(thread.clone()) {
                 who = (.Some(thread.clone()), c.title.clone(), "The agent")
+                place = "card ${c.id.text()}"
                 runs_in = c.runtime ?? .T3
                 is_card = true
             } }
@@ -56,21 +62,38 @@ fn Window.show_panel(mut w: Window) {
     if w.pull_talk() is .Some(them) {
         who = (.Some(them.0.clone()), them.1.clone(), them.2.clone())
         at = .Some((w.pulls.beside.folder(), .T3))
+        place = ""
     }
     w.chats.link_places(w.pull_talk().is_some())
-    w.chats.go(who.0, who.1, who.2)
+    w.chats.go(who.0, who.1, who.2, place)
+    w.panel.is_answered_here = w.chats.screen.talks[w.chats.screen.now].is_answered_here()
     w.chats.works(at)
     w.chats.slash_on()
     w.chats.names_on(if w.pull_talk().is_some() { w.pulls.beside.board_id() } else { w.on })
+}
+
+/// Before words go into a message: the panel shows a chat.
+fn Window.needs_chat(mut w: Window) {
+    if w.panel.talk().is_none() { w.panel.open(.Chat) }
+    w.show_panel()
 }
 
 /// What the chat is drawn in: the captain's panel, or beside a pull request.
 fn Window.chat_room(w: Window) -> ui.Id { if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
 fn Window.chat_width(w: Window) -> f32 { if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
 
+/// What the user is told once command `n` did what it was for: somebody new is there. Empty for any other.
+fn Window.started(w: Window, n: u64) -> str {
+    let .Some(one) = w.panel_asked.find({ one => one.0 == n }) else { return "" }
+    let who = w.panel.brings(one.1)
+    if who == "" { return "" }
+    "Started a new $who${if w.chats.given is .Some(given) && given.0 == n { " with your message" } else { "" }}"
+}
+
 /// How a command ended. True when it was the panel's and the panel says why.
 fn Window.panel_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some(own) = take_own(mut w.panel_asked, n) else { return false }
+    w.chats.gave(n, how is .Did(_))
     w.panel.went(own, how.plain())
 }
 
@@ -96,7 +119,8 @@ fn Window.heed_panel(mut w: Window) -> str {
     for out in std.mem.replace(mut w.panel.outs, []) {
         match out {
             .Do { n, command } => {
-                w.act(command.clone())
+                // Whoever comes in the place of a lost agent hears what was written to that one.
+                w.act(if command is .Agent(.Start { card, how }) { .Agent(.Start { card, how: w.chats.gives(w.count + 1, card, how) }) } else { command.clone() })
                 w.panel_asked.push((w.count, n))
             }
             .Keep => w.keep_panel()
@@ -104,30 +128,48 @@ fn Window.heed_panel(mut w: Window) -> str {
             .Menu { which, x, y } => w.chats.asks.push(.Menu { win: .Main, x, y, menu: w.panel.menu(which, { move what => Msg.Panel { what: move what } }) })
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .CopyLink(board) => w.chats.asks.push(.Copy { text: "clawban://board/${board.text()}" })
+            .Pull { url } => w.press_link(url)
             .Settings(board) => w.board_prefs.to = .Some(board)
             .CopyDebug(board) => w.debug = .Some(board)
+            // The user sees now what it finished with.
+            .Opened(card) => if w.page is .Some((page, _)) && page.cards.any({ c => c.id == card && c.finished_at.is_some() }) { w.act(.Card(.MarkRead { card: .Some(card) })) }
             .ShowCard(card) => {
                 w.open_card(card)
                 w.cards.find = .Some(card)
             }
             .OpenChat(thread) => w.show_thread(thread)
-            .OpenApp(runtime) => {
-                let app: shell.AgentApp = if runtime is .Rex { .Rex } else { .T3 }
-                w.chats.asks.push(.OpenIn { app, page: "", opened: .AppCame { app, is: true }, missing: .AppCame { app, is: false } })
-            }
+            .OpenApp(runtime) => w.brings_up(if runtime is .Rex { .Rex } else { .T3 })
         }
     }
     later
 }
+
+/// Brings the app itself to the front, or says that it isn't there. Only for a press of the user's.
+fn Window.brings_up(mut w: Window, app: shell.AgentApp) { w.chats.asks.push(.OpenIn { app, page: "", opened: .AppCame { app, is: true }, missing: .AppCame { app, is: false } }) }
 
 /// What the file has of the board besides, stays there.
 fn Window.keep_panel(mut w: Window) {
     let .Some(id) = w.on else { return }
     let kept = w.panel_left(id)
     kept.value = w.panel.left.clone()
-    let _ = w.left.value.boards.value.captain_panels.insert(id.text(), kept)
-    w.left.value.panels.value.captain = .Some(std.f64.round(w.panel.width.to_f64()))
+    w.keep_left(id.text(), move kept)
+}
+
+/// Of a panel that is as on a new board nothing is kept.
+fn Window.keep_left(mut w: Window, board: str, move kept: json.Kept<screens.captain.Left>) {
+    if kept == json.keep(screens.captain.Left {}) { let _ = w.left.value.boards.value.captain_panels.remove(board) } else { let _ = w.left.value.boards.value.captain_panels.insert(board.clone(), move kept) }
     w.rests += 1
+}
+
+/// Nor of boards that are gone since the page before. A page without any forgets none: their folder may only be another one, or away.
+fn Window.forget_boards(mut w: Window, now: [data.BoardRow]) {
+    if now.is_empty() { return }
+    for was in w.boards.boards {
+        if now.any({ b => b.id == was.id }) { continue }
+        let key = was.id.text()
+        let had = w.left.value.boards.value.captain_panels.remove(key).is_some()
+        if w.left.value.boards.value.scroll_x.remove(key).is_some() || had { w.rests += 1 }
+    }
 }
 
 /// What is under the panel's bar.
@@ -137,7 +179,7 @@ fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_missions(w, t, mut v, false)
             // The workbench folds the chat away while there is something to decide.
             if w.missions.screen.hides_chat() { return draw_inbox_tray(w, t, mut v) }
-            v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_talk(t, mut v, { mut _v, _item => }) }
+            v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_talk(t, mut v, { mut v, item => draw_drawn(w, item, t, mut v) }) }
             draw_inbox_tray(w, t, mut v)
             v.scope("foot", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_foot(t, mut v) }
         }

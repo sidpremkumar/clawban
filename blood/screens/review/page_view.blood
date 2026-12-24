@@ -1,6 +1,11 @@
 /// Draws one pull request: what it is, its checks and reviewers when asked for, and what was said about it.
 namespace screens.review
 
+fn tabs_of(page: data.PullPage) -> [str; 2] { ["Conversation", "Files ${page.files.len()}"] }
+
+/// Puts the keyboard on the page, once it is there.
+pub fn PullScreen.to_page<Msg>(s: PullScreen, mut cmds: ui.Cmds<Msg>) { if s.known is .Some(page) { cmds.focus(s.at.child("head").child("tabs").child(tabs_of(page)[if s.tab is .Talk { 0u64 } else { 1 }])) } }
+
 /// `key` is the last part of `s.at`.
 pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) {
     v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
@@ -37,6 +42,11 @@ pub fn draw_pull(mut v: ui.View<PageIn>, key: str, s: PullScreen, t: kit.Theme) 
     }
 }
 
+/// Copies a link, and shows for a moment that it did.
+fn draw_copy<Msg: std.Clone>(mut v: ui.View<Msg>, name: str, is_done: bool, t: kit.Theme, does: Msg) {
+    kit.icon_button(mut v, "copy", name, if is_done { "checkmark" } else { "link" }, kit.ButtonLook { tint: if is_done { .Some(t.shade(.Green)) } else { .None }, tip: if is_done { "Copied the link" } else { "" } }, t, does.clone())
+}
+
 priv fn draw_github(mut v: ui.View<PageIn>, s: PullScreen, t: kit.Theme) {
     if on_github(s.url) is .Some(wish) { kit.button(mut v, "github", "Open on GitHub", kit.ButtonLook { icon: "arrow.up.right.square" }, t, .Do(wish)) }
 }
@@ -50,7 +60,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             v.text_box("words", screens.pulls.title_of(p), .Fill, .Hug, t.words(mut v, .Title, .Text))
             v.text("number", "#${p.number}", t.words(mut v, .Mono, .TextFaint))
             kit.icon_button(mut v, "again", "Read it again", "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Again)
-            kit.icon_button(mut v, "copy", "Copy the link", "link", kit.ButtonLook {}, t, .Do(.Copy(p.url.clone())))
+            draw_copy(mut v, "Copy the link", s.copied.is_on(p.url), t, PageIn.CopyLink)
             draw_github(mut v, s, t)
         }
         v.row("about", ui.Box { align: .Center, gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -58,6 +68,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
             if p.branch.clone() is .Some(branch) { kit.badge(mut v, "branch", if page.base == "" { cut(branch) } else { "${cut(branch)} → ${cut(page.base)}" }, kit.BadgeLook { as_: .Mono, tip: if page.base == "" { branch.clone() } else { "$branch → ${page.base}" } }, t) }
             if screens.pulls.size_of(p) != "" { v.text("size", "${screens.pulls.size_of(p)} in ${kit.counted(page.changed.to_u64(), "file")}", t.words(mut v, .Mono, .TextDim)) }
             if screens.pulls.is_live(p) && p.conflicts == .Some(true) { kit.badge(mut v, "conflicts", "Conflicts", kit.BadgeLook { as_: .Pill, tint: .Some(t.shade(.Red)) }, t) }
+            if p.review is .Approved | .ChangesRequested && screens.pulls.review_of(p) is .Some((words, icon, tone)) { kit.badge(mut v, "verdict", words, kit.BadgeLook { as_: .Pill, icon, tint: .Some(t.shade(tone)) }, t) }
             if screens.pulls.queue_of(p) != "" { v.text("queue", screens.pulls.queue_of(p), t.words(mut v, .Meta, .TextDim)) }
             if p.updated_at is .Some(at) { v.text("updated", "updated ${long_ago(at, s.now)}", t.words(mut v, .Meta, .TextFaint)) }
         }
@@ -76,7 +87,7 @@ priv fn draw_head(mut v: ui.View<PageIn>, s: PullScreen, page: data.PullPage, t:
         draw_own(mut v, s, t)
         // What came of a form that isn't on show any more.
         for (key, is_shown) in [(REVIEW, s.acts.is_open), (LINE, s.acts.lines.is_some()), (MERGE, s.acts.merging.is_some())] { if !is_shown && s.acts.note(key).0 != "" { v.row("came-$key", ui.Box {}) { mut v => draw_came(mut v, s.acts.note(key), t) } } }
-        let tabs = ["Conversation", "Files ${page.files.len()}"]
+        let tabs = tabs_of(page)
         kit.segmented(mut v, "tabs", "What to show", tabs, if s.tab is .Talk { 0 } else { 1 }, t, { pick => PageIn.Tab { ix: pick.ix, focus: pick.focus } }, std.num.max(s.width - 2.0 * AROUND, 200.0))
         if s.why != "" { v.text_box("why", s.why, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
     }
@@ -139,11 +150,12 @@ priv fn draw_check(mut v: ui.View<PageIn>, s: PullScreen, i: u64, c: data.PullCh
         // Whoever set the check up chose where its details are.
         if c.url is .Some(url) && web(url) is .Some(wish) { kit.pressable(mut v, label, kit.RowLook { help: "Open its page" }, t, .Do(wish)) } else { v.text_box("press", "", .Fill, .Fill, v.style(ui.Style {})); v.describe(ui.READ_ONLY, label) }
         let named = of_check(c)
-        v.on_input { move e => mentions(e, named, false) }
+        v.on_input { move e => mentions(e, named) }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
             kit.row_face(mut v, 8.0, 7.0) { mut v =>
                 kit.symbol(mut v, "icon", icon, t.icon(.Meta), t.color(tone))
                 kit.row_name(mut v, c.name, 1.0, t.words(mut v, .Meta, .Text))
+                if note != "" { kit.one_line(mut v, "note", note, t.words(mut v, .Meta, .TextFaint)) }
                 if c.required { v.text("required", "required", t.words(mut v, .Micro, .TextFaint)) }
                 if c.took_ms is .Some(ms) { v.text("took", took(ms), t.words(mut v, .Mono, .TextFaint)) }
             }
@@ -160,7 +172,7 @@ priv fn draw_said(mut v: ui.View<PageIn>, s: PullScreen, row: u64, at: u64, page
         let top = s.list.offset() - s.list.top(row) - 400.0
         draw_card(mut v, "card", s, at, top, top + s.list.view() + 800.0, t)
         let (all, open) = s.threads()
-        if at == 0 && all > 0 { v.text("threads", "${kit.counted(all, "review thread")}, $open unresolved", t.words(mut v, .Meta, .TextDim)) }
+        if at == 0 && all > 0 { v.row("threads", ui.Box {}) { mut v => kit.button(mut v, "go", "${kit.counted(all, "review thread")}, $open unresolved", kit.ButtonLook { kind: .Bare, tip: "Show them in the files" }, t, .Tab { ix: 1, focus: .None }) } }
     }
 }
 
@@ -178,7 +190,7 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
             if web(one.url) is .Some(wish) { kit.icon_button(mut v, "open", "Open this comment on GitHub", "arrow.up.right.square", kit.ButtonLook {}, t, .Do(wish)) }
         }
         let named = s.said_named(at)
-        v.on_input { move e => mentions(e, named, s.tab is .Files) }
+        v.on_input { move e => mentions(e, named) }
         if one.text == "" { if at == 0 { v.text("none", "No description provided.", t.words(mut v, .Body, .TextFaint)) }; return }
         one.laid.draw(kit.text.Paint { bands: [], top, bottom }, t, if at < s.talked { talk } else { beside }, mut v, { act => match act { .Open { link } => PageIn.Link { at, link }, .CopyCode { pane } => .Code { at, pane } } }, { move e => hears(one.laid, at, s.tab is .Files, named, e) })
     }
@@ -186,7 +198,7 @@ fn draw_card(mut v: ui.View<PageIn>, key: str, s: PullScreen, at: u64, top: f32,
 
 /// A press on a link opens it. A wheel that moves code sideways moves it, and else the page.
 fn hears(l: kit.text.Laid, at: u64, in_files: bool, named: str, e: ui.InputEvent) -> ui.Reply<PageIn> {
-    if e.mods.cmd && e.kind is .Down { .. } { return mentions(e, named, in_files) }
+    if e.mods.cmd && e.kind is .Down { .. } { return mentions(e, named) }
     match e.kind {
         .Down { button: .Left, .. } => { let link = l.link_under(e.x, e.y); if link > 0 { .Send(.Link { at, link }) } else { .Pass } }
         .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(.Slide { at, x: e.x, y: e.y, by: dx }) } else {

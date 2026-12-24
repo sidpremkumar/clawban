@@ -16,7 +16,7 @@ pub fn draw_beside<Msg: std.Clone>(mut v: ui.View<Msg>, key: str, s: Beside, t: 
             }
             if on is .Some(b) && s.page is .Some(page) && has_talk { draw_bring(mut v, b, page.pull, t, send) }
             if s.is_lost() { draw_lost(mut v, s, t, send) }
-            if has_talk { v.col("room", ui.Box.fill()) { mut v => talk(mut v) } } else { draw_choose(mut v, s, t, send) }
+            if has_talk { v.col("room", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { top: kit.SPACE_SM } }) { mut v => talk(mut v) } } else { draw_choose(mut v, s, t, send) }
         }
     }
 }
@@ -48,7 +48,9 @@ priv fn draw_choose<Msg: std.Clone>(mut v: ui.View<Msg>, s: Beside, t: kit.Theme
     v.col("choose", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         if s.trouble() != "" {
             v.text("name", "No chat here yet", t.strong(mut v, .Title, .Text))
-            return v.text_box("why", s.trouble(), .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+            v.text_box("why", s.trouble(), .Fill, .Hug, t.words(mut v, .Body, .TextDim))
+            if s.board.is_some() { v.row("settings", ui.Box {}) { mut v => kit.button(mut v, "open", "Board Settings…", kit.ButtonLook {}, t, send(.Do(.Settings))) } }
+            return
         }
         v.text("name", "Who do you want to talk to?", t.strong(mut v, .Title, .Text))
         let all = s.buddies()

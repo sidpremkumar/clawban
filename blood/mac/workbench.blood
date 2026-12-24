@@ -40,13 +40,14 @@ priv fn Window.bench_room(w: Window) -> f32 { if w.bench.has_list { w.panel.room
 priv fn Window.mate(w: Window) -> screens.missions.Mate {
     if w.chats.thread.is_none() { return screens.missions.Mate {} }
     let talk: view chat.Talk = w.chats.screen.talks[w.chats.screen.now]
-    screens.missions.Mate { sends: talk.is_sending(), works: talk.running, waits: talk.waits_for_user(), is_written: talk.is_written(), latest: talk.latest() }
+    screens.missions.Mate { sends: talk.is_sending(), works: talk.running, waits: talk.waits_for_user(), is_written: talk.is_written(), latest: talk.latest(), gets: w.crane.says.clone() }
 }
 
 /// After each message and before each layout: the workbench is there or not, and each side has its width.
 fn Window.show_bench(mut w: Window) {
     let is_on = w.has_yard() && w.has_missions() && w.missions.screen.has_bench()
     let mate = if is_on { w.mate() } else { screens.missions.Mate {} }
+    if !is_on || w.crane.of != w.missions.screen.on { w.crane = Crane { of: w.missions.screen.on, is_still: w.crane.is_still } }
     w.missions.screen.stands_at_bench(is_on, w.panel.at.child("yard").child("canvas").child("blueprint").child("all"), move mate)
     w.panel.yard = screens.yard.WIDTH
     let drawn = w.panel.at.child("yard").child("canvas").child("drawn")

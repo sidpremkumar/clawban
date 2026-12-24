@@ -25,7 +25,8 @@ struct Led {
 @derive(Eq) struct Spot { on: sidebar.On = .Nothing, card: Option<base.Id<base.of.Card>> = .None, pull: str = "", covered: bool = false, yard: Option<bool> = .None }
 
 fn Window.spot(w: Window) -> Spot {
-    let pull = if w.pulls.page.is_empty() { "" } else { w.pulls.page[0].url.clone() }
+    // Only there does the user open it. Beside a board's queue it comes and goes by itself.
+    let pull = if w.side.on is .Pulls && !w.pulls.page.is_empty() { w.pulls.page[0].url.clone() } else { "" }
     Spot { on: w.side.on, card: w.card.on, pull, covered: w.panel.covered, yard: if w.stands() is .Some(it) { .Some(it.yard) } else { .None } }
 }
 
@@ -64,7 +65,7 @@ fn Mac.led(mut a: Mac, was_laid: bool, mut cmds: ui.Cmds<Msg>) {
     a.window.led.next = .None
     let went = a.window.went_on()
     if went && a.window.is_at(at) { return }
-    let writes: bool = a.window.side.on is .Pulls && a.window.pulls.has_draft()
+    let writes: bool = a.window.shows_pulls() && a.window.pulls.has_draft()
     if went || writes || a.window.led.has_secret || a.window.sheets > 0 { a.waits_for_press(at, mut cmds) } else { a.window.go(Opens { at: .Some(at.clone()) }) }
 }
 
