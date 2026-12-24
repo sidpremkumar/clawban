@@ -35,7 +35,7 @@ jobs:
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, clawban-build-mac]
     # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 90
+    timeout-minutes: 95
     permissions:
       contents: read
       # ci-promote-plan.sh looks for merged PRs labelled "release".
@@ -58,6 +58,17 @@ jobs:
           app=rust
           if [ "$(cat blood/pack/switch 2>/dev/null)" = on ]; then app=blood; fi
           echo "app=$app" >> "$GITHUB_OUTPUT"
+
+      # Before the long check, and only when Blood is to be released. Nothing is cleared away for it.
+      - name: Room for Blood's release
+        if: steps.app.outputs.app == 'blood'
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          plan=$(scripts/ci-release-plan.sh)
+          if [ "$plan" = release ]; then blood/scripts/pack/space.sh; fi
 
       # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
       - name: Find rustup
@@ -124,7 +135,7 @@ jobs:
       && (needs.check.outputs.plan == 'release' || needs.check.outputs.promote == 'promote')
     runs-on: [self-hosted, clawban-build-mac]
     # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 100
+    timeout-minutes: 105
     # One run at a time writes to the releases.
     concurrency:
       group: clawban-release
@@ -139,6 +150,12 @@ jobs:
         with:
           fetch-depth: 0
           clean: false
+
+      # Once more, for the check and whatever else ran since have taken some.
+      - name: Room for Blood's release
+        if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'blood'
+        timeout-minutes: 5
+        run: blood/scripts/pack/space.sh
 
       - name: Find rustup
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"

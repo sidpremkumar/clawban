@@ -9,6 +9,7 @@ FLOW = YAML.load(TEXT)
 SHA1 = "0123456789ABCDEF0123456789ABCDEF01234567"
 NAME = "Apple Development: Mara Muster (ABCDE12345)"
 TEAM = "ZZZZZ99999"
+NEEDS = File.read("#{ROOT}/blood/scripts/pack/space.sh")[/^NEEDS_GB=(\d+)$/, 1].to_i * 1_048_576
 $failed = 0
 # What `at_once` is given runs four at a time, and says in this order what came of it.
 $all = []
@@ -39,9 +40,9 @@ end
 
 class World
   attr_reader :calls, :envs, :log, :jobs, :left, :notes, :signs, :temp, :builds
-  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil)
+  def initialize(switch: nil, files: ["rust/crates/a.rs"], message: "Change", newest: "Built from `BASE`", labelled: false, event: "push", ref: "refs/heads/main", fails: "", letters: nil, room: [NEEDS])
     # In /tmp, for the workflow takes no long path. The folder of a dry run has 13 letters more than this one of all runs.
-    Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails) }
+    Dir.mktmpdir("flow", "/private/tmp") { |at| @temp = letters ? "#{at}/#{"x" * (letters - 14 - at.size)}" : "#{at}/temp"; run(File.realpath(at), switch, files, message, newest, labelled, event, ref, fails, room) }
   end
 
   def git(*args)
@@ -49,7 +50,7 @@ class World
   end
 
 
-  def run(at, switch, files, message, newest, labelled, event, ref, fails)
+  def run(at, switch, files, message, newest, labelled, event, ref, fails, room)
     @at, @repo = at, "#{at}/repo"
     FileUtils.mkdir_p(%W[#{@repo}/scripts #{@repo}/blood/pack #{at}/bin #{at}/home/.cargo/bin #{@temp}])
     %w[ci-release-plan.sh ci-promote-plan.sh].each { |one| FileUtils.cp("#{ROOT}/scripts/#{one}", "#{@repo}/scripts/") }
@@ -65,6 +66,9 @@ class World
     stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed", 'echo "note  an engine signed for team $2, by $1"')
     stand_in("#{at}/bin/rustup", "rustup", '[ "$1 $2" != "toolchain list" ] || case " $FAIL " in *" no-rust "*) echo stable-aarch64 ;; *) echo 1.99.0-aarch64-apple-darwin ;; esac')
+    FileUtils.mkdir_p("#{@repo}/blood/scripts/pack"); FileUtils.cp("#{ROOT}/blood/scripts/pack/space.sh", "#{@repo}/blood/scripts/pack/")
+    # What is free, first and once Blood was checked.
+    stand_in("#{at}/bin/df", "df", "free='#{room[0]}'; ! grep -q ^blood-check \"$CALLS\" || free='#{room[-1]}'; printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/disk1 9 9 %s 9%% /\\n' \"$free\"")
     stand_in("#{at}/bin/cargo", "cargo")
     stand_in("#{at}/bin/gh", "gh", <<~'SH')
       jq="" from=""
@@ -84,7 +88,7 @@ class World
     %w[pack/programs sparkle].each { |one| FileUtils.mkdir_p("#{@repo}/blood/build/#{one}"); File.write("#{@repo}/blood/build/#{one}/old", "") }
     calls = "#{at}/calls"
     FileUtils.touch([calls, "#{calls}.env", "#{calls}.sign"])
-    release = ->(body) { { tag_name: "v0.1.2", draft: false, html_url: "u", body: body.gsub("BASE", base) } }
+    release = ->(body) { { tag_name: "v0.1.2", draft: false, html_url: "u", body: body.gsub("BASE", base).gsub("HEAD", @head) } }
     File.write("#{calls}.latest", JSON.dump(release["Promoted at `#{base}`"]))
     File.write("#{calls}.releases", JSON.dump([release[newest]]))
     File.write("#{calls}.view", JSON.dump(tagName: "v0.1.2", url: "u"))
@@ -94,7 +98,7 @@ class World
                "GITHUB_WORKSPACE" => @repo, "GITHUB_REPOSITORY" => "o/r", "GITHUB_SHA" => @head, "GITHUB_STEP_SUMMARY" => "#{at}/summary" }
     @log, @jobs, @ended = +"", [], {}
     FLOW["jobs"].each { |name, job| run_job(name, job) }
-    @calls = File.readlines(calls, chomp: true).reject { |one| one.start_with?("gh ", "rustup ") }.map(&:strip)
+    @calls = File.readlines(calls, chomp: true).reject { |one| one.start_with?("gh ", "rustup ", "df ") }.map(&:strip)
     @notes = File.readlines(calls, chomp: true)
     @envs = File.readlines("#{calls}.env", chomp: true).map { |one| one.split("|", -1) }
     @signs = File.read("#{calls}.sign").strip
@@ -187,6 +191,22 @@ case_of("  words that only look like it don't stop it", %w[rust-check rust-promo
 { "toolchain" => 1, "blood-check" => 2, "certificate" => 4, "signed" => 5, "blood-publish" => 6 }.each do |one, runs|
   case_of("on, #{one} fails: nothing after it, no upload and no release", BLOOD[0, runs], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, fails: one, good: false)
 end
+
+# The room on the disk. What is needed is enough.
+case_of("on, and room enough: it is looked at before the check and before the beta", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"], room: [NEEDS]) do |w|
+  seen = w.notes.map { |one| one.split.first } & %w[df toolchain]
+  ok("  and before anything else is made", seen == %w[df toolchain] && w.notes.grep(/^df /).size == 2, w.notes)
+end
+{ "too little" => [NEEDS - 1], "none" => [0], "a word" => ["-"], "nothing" => [""] }.each do |what, room|
+  case_of("on, df says #{what}: no check, no build, no upload", [], jobs: ["check"], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, room: room, good: false) do |w|
+    says = room[0].is_a?(Integer) ? "Only #{room[0] / 1_048_576} GB are free on this Mac, and a release needs #{NEEDS / 1_048_576} GB. This run ends here" : "can't be read. This run ends here"
+    ok("  and it says so", w.log.include?(says), w.log)
+  end
+end
+case_of("on, df fails: the same", [], jobs: ["check"], switch: "on\n", files: ["blood/mac/main.blood"], fails: "df", good: false)
+case_of("on, too little only after the check: no build and no upload", BLOOD[0, 2], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, room: [NEEDS, NEEDS - 1], good: false)
+case_of("on, nothing to release: too little stops nothing", BLOOD[0, 2], switch: "on\n", files: ["README.md"], newest: "Built from `HEAD`", room: [0])
+case_of("off: too little stops nothing, and nobody looks", RUST + %w[rust-promote], switch: "off\n", labelled: true, room: [0]) { |w| ok("  nobody", w.notes.grep(/^df /).empty?, w.notes) }
 
 # "Run workflow".
 DRY = %w[toolchain cargo certificate trial signed blood-publish]

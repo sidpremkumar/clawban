@@ -108,6 +108,8 @@ publishes a beta at once; another turns it off. The tracks, the label, the two p
 
 - **Check**: `blood/scripts/check.sh --all`, with a Blood that the run fetches into a folder of its own and removes again.
 - **What counts as a change of the app**: what is built from in `blood/`, the switch itself, and another version of Blood (`blood/pack/toolchain.sh`).
+- **Room**: before the check, and again before the beta, `blood/scripts/pack/space.sh` looks at how much of the disk is free. With less than a release
+  needs, the run ends there and says so. It clears nothing away.
 - **Before the beta** the job starts an engine signed as for a release, with the certificate that the beta gets, and tries it with `blood/scripts/pack/signed.sh`.
   Unless it takes its own app and MCP server and refuses all others, nothing is uploaded.
 - **Publish beta**: the job empties `blood/build/pack`. Then `blood/pack/publish.sh` packs and signs the app from the commit, zips it, unpacks that and checks it again, and uploads last of all.
