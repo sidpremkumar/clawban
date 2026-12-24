@@ -113,8 +113,8 @@ line here is open**, that is until every line says "merged".
 | Threads that no card has, found by their titles: the engine's part | 8 | 6h | merged | – |
 | Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
-| Import: its window | 8 | 6f | in PR #713 | 532 / 282 |
-| The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | being built | – |
+| Import: its window | 8 | 6f | merged | 532 / 282 |
+| The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | in PR #716 | – |
 | The search and the import window in the app's window | 8 | 6f, after #700 and #701 | not begun | – |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | not begun | – |
 | Getting Started and Diagnostics in the app's window | 8 | 6f, after the search | not begun | – |
