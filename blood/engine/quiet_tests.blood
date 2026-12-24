@@ -30,6 +30,7 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
     let marks: Shared<std.sync.Mutex<Map<str, Vec<u8>>>> = Shared.new_mutex<Map<str, Vec<u8>>>(Map.new())
     defer Shared.release_mutex<Map<str, Vec<u8>>>(move marks)
     provide { std.sys.Host, NoHashes, InMind(marks), rules.Rules, linear.Sync, OnThisMac } { provide { missions.Rules } {
+        let did: u64 = 0
         for seed in 1..5u64 {
             let d: Dice = Dice { at: seed }
             let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
@@ -81,13 +82,16 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
                     }
                     assert o.boards == boards && all_in(place.path())? == before && o.grant(.Canvas { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "c1" } }, AT) is .Not(_)
                     assert o.read(.Boards)? is .Boards(_) && o.read(.Health)? is .Health(rows) && rows.any({ t => t.text == IS_QUIET })
-                    // What was done before the trouble is said to be done, also now.
-                    if last is .Some(ask) { dbg((seed, ask.change.clone(), o.boards.value.changes.len(), std.json.encode(o.answer_hushed(ask, data.Refused { why: IS_QUIET })))) } else { dbg(seed) }
-                    assert last is .Some(ask) && o.answer_hushed(ask, data.Refused { why: IS_QUIET }) is .Did(_)
+                    // What was done before the trouble is said to be done, also now. Not every seed has such a command.
+                    if last is .Some(ask) {
+                        assert o.answer_hushed(ask, data.Refused { why: IS_QUIET }) is .Did(_)
+                        did += 1
+                    }
                 }
             }
             assert was != ""
         }
+        assert did > 0
     } }
 }
 
