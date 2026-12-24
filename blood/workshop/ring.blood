@@ -74,6 +74,14 @@ pub fn RequestRing.for_each(r: RequestRing, visit: |RequestRecord|) {
     for i in 0..r.entries.len() { visit(r.entries[i]) }
 }
 
+/// The newest `limit` records, newest first. Copies only what it returns, never the full ring.
+pub fn RequestRing.recent(r: RequestRing, limit: u64) -> Vec<RequestRecord> {
+    let n = r.entries.len()
+    let out: Vec<RequestRecord> = []
+    for step in 0..std.num.min(n, limit) { out.push(r.entries[n - 1 - step].clone()) }
+    out
+}
+
 pub fn RequestRing.latest(r: RequestRing) -> Option<RequestRecord> {
     if r.entries.is_empty() { .None } else { .Some(r.entries[r.entries.len() - 1].clone()) }
 }

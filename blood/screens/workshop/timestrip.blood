@@ -324,15 +324,13 @@ priv fn draw_waterfall_bar(mut v: ui.View<In>, key: str, label: str, dur_ms: f64
 }
 
 priv fn draw_recent_requests_picker(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
-    let all = s.web.ring.all()
-    if all.is_empty() { return }
+    let recent = s.web.ring.recent(5)
+    if recent.is_empty() { return }
     let card = v.style(ui.Style { bg: .Some(t.color(.Canvas)), pad: ui.Insets.all(kit.SPACE_SM), radius: kit.RADIUS_MD, border_w: 1.0, border: .Some(t.color(.Hairline)) })
     v.col("recent_reqs", ui.Box { w: .Fill, gap: 4.0, style: card }) { mut v =>
         v.text("rr_hdr", "Recent requests", t.strong(mut v, .Micro, .TextDim))
-        let n = all.len()
-        let show = std.num.min(n, 5u64)
-        for step in 0..show {
-            let r = all[n - 1 - step].clone()
+        for step in 0..recent.len() {
+            let r = recent[step].clone()
             kit.button(mut v, "rr_$step", r.summary(), kit.ButtonLook { kind: .Bare }, t, .InspectRequest { id: r.id })
         }
     }

@@ -597,3 +597,153 @@ test "O3 Mac sync_workshop feeds real panel.room canvas width (minus docked Insp
         shell.Stages.close_all()
     }
 }
+
+priv const WORLD_TOK: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+/// A live World behind its own front door on `port`.
+priv fn live_world(id: str, repo: str, branch: str, port: u16) -> data.WorldSummary {
+    data.WorldSummary { id: data.WorldId.new(id), repo: repo.clone(), worktree: repo.clone(), branch: branch.clone(), state: .Live, url: "http://127.0.0.1:$port", front_door_port: port, auth_token: WORLD_TOK }
+}
+fn Rig.worlds(mut r: Rig, revision: u64, move worlds: Vec<data.WorldSummary>) {
+    r.came(.Page { it: data.Held { read: .Workshop, revision, page: .Own(.Workshop(data.WorkshopPage { health: .Running { pid: 5000, restarts: 0 }, worlds })) } })
+}
+
+test "Reload keeps a World's cookie store, and closing Compare puts the World back on the canvas" {
+    let host: u64 = 121
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, [live_world("w-fix", "/work/demo", "fix", 45202), live_world("w-main", "/work/demo", "main", 45201)])
+        assert r.a.sync_workshop(.Some(host))
+        let before = shell.Stages.store_id(host, WORKSHOP_SLOT)
+        assert before != 0
+        r.hear(.Workshop { what: .Reload })
+        assert r.a.sync_workshop(.Some(host))
+        std.test.assert_eq("store after Reload", shell.Stages.store_id(host, WORKSHOP_SLOT), before)
+
+        r.hear(.Workshop { what: .ToggleMultiverse })
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.multiverse.active && shell.Stages.store_id(host, WORKSHOP_SLOT_B) != 0
+        r.hear(.Workshop { what: .CloseMultiverse })
+        assert r.a.sync_workshop(.Some(host))
+        assert shell.Stages.store_id(host, WORKSHOP_SLOT) != 0 && shell.Stages.store_id(host, WORKSHOP_SLOT_B) == 0
+        assert r.a.window.workshop.screen.web.status is .Loading && r.a.window.workshop.screen.web.url == "http://127.0.0.1:45201"
+        shell.Stages.close_all()
+    }
+}
+
+test "a World page that navigates itself elsewhere loses its tier and its traffic rules at once" {
+    let host: u64 = 122
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, [live_world("w-main", "/work/demo", "main", 45301)])
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.workshop.screen.web.tier is .Owned
+        let rule = workshop.Rule { id: 0, match_op: workshop.OpMatcher { method: "POST" }, action: .Duplicate { count: 1 } }
+        assert r.a.window.workshop.screen.web.schedule.add_rule(.Owned, rule) is .Ok(_)
+
+        // Another page of the same World changes nothing.
+        r.a.window.workshop.apply_stage_event(host, WORKSHOP_SLOT, .Loaded { url: "http://127.0.0.1:45301/orders" }, 1)
+        assert r.a.window.workshop.screen.web.tier is .Owned && !r.a.window.workshop.screen.web.schedule.is_empty()
+
+        r.a.window.workshop.apply_stage_event(host, WORKSHOP_SLOT, .Loaded { url: "https://example.com/" }, 2)
+        assert r.a.window.workshop.screen.web.tier is .Foreign && r.a.window.workshop.screen.web.schedule.is_empty()
+        // The World's own proxy drops them too.
+        r.a.window.orders.clear()
+        assert r.a.sync_workshop(.Some(host))
+        assert r.a.window.orders.any({ o => o is .Workshop(.SetSchedule { schedule_json, .. }) && schedule_json.contains("\"rules\":[]") })
+        shell.Stages.close_all()
+    }
+}
+
+test "the stage itself refuses duplicate, delay and hold rules on a page no World owns" {
+    let host: u64 = 123
+    // (page, the World's front door owns it)
+    let cases: Vec<(str, bool)> = [("https://example.com/", false), ("http://127.0.0.1:45401", true)]
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        for (url, owned) in cases {
+            let r = rig()
+            r.hear(.Side { what: .Go(.Workshop) })
+            r.worlds(2, [live_world("w-main", "/work/demo", "main", 45401)])
+            r.a.window.workshop.screen.outs.clear()
+            r.hear(.Workshop { what: .OpenTarget { target: url.clone() } })
+            assert r.a.sync_workshop(.Some(host))
+            // Even when the screen wrongly believes the page is Owned.
+            r.a.window.workshop.screen.web.tier = .Owned
+            let actions: Vec<workshop.RuleAction> = [.Duplicate { count: 1 }, .Delay { ms: 50 }, .HoldUntil, .Drop]
+            for action in actions {
+                assert r.a.window.workshop.screen.web.schedule.add_rule(.Owned, workshop.Rule { id: 0, match_op: workshop.OpMatcher { method: "POST" }, action }) is .Ok(_)
+            }
+            r.a.window.workshop.screen.outs.push(.SyncSchedule)
+            assert r.a.sync_workshop(.Some(host))
+            let kept = r.a.window.workshop.screen.web.schedule.rules.len()
+            assert kept == (if owned { 4 } else { 1 })
+            assert r.a.window.workshop.screen.web.last_refusal.is_some() == !owned
+            if !owned { assert r.a.window.workshop.screen.web.schedule.rules[0].action is .Drop }
+            shell.Stages.close_all()
+        }
+    }
+}
+
+test "Take Over without a worktree boots the repository only when it is on the card's branch" {
+    let host: u64 = 124
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-branch")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("app")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".git"))?
+        std.sys.Fs.make_dir_all(std.path.join(repo, "web"))?
+        let recipe = "{\"steps\":[{\"name\":\"app\",\"command\":\"/bin/echo\",\"args\":[\"ready\"],\"cwd\":\"\",\"ready_path\":\"/\"}]}"
+        std.sys.write_text(std.path.join(repo, "clawban-workshop.json"), recipe)?
+        std.sys.write_text(std.path.join(std.path.join(repo, "web"), "clawban-workshop.json"), recipe)?
+        // (HEAD, folder taken over, why it is refused)
+        let sub = std.path.join(repo, "web")
+        let cases: Vec<(str, str, str)> = [
+            ("ref: refs/heads/feat/pr", repo.clone(), "")
+            ("ref: refs/heads/feat/pr", sub.clone(), "")
+            ("ref: refs/heads/main", repo.clone(), "Cannot boot 'feat/pr': checkout at $repo is on 'main'. Start the card's worktree first.")
+            ("ref: refs/heads/main", sub.clone(), "Cannot boot 'feat/pr': checkout at $sub is on 'main'. Start the card's worktree first.")
+            ("0123456789abcdef0123456789abcdef01234567", repo.clone(), "Cannot boot 'feat/pr': checkout at $repo is on '0123456789ab'. Start the card's worktree first.")
+            ("", repo.clone(), "Cannot boot 'feat/pr': the branch checked out at $repo can't be read. Start the card's worktree first.")
+        ]
+        for (head, at, why) in cases {
+            std.sys.write_text(std.path.join(std.path.join(repo, ".git"), "HEAD"), head)?
+            let r = rig()
+            r.hear(.Side { what: .Go(.Workshop) })
+            r.worlds(2, [live_world("w-main", "/work/demo", "main", 45501)])
+            r.a.window.workshop.screen.take_over(data.WorldId.new("w-card-1"), at, at, "feat/pr", "PR card")
+            assert r.a.sync_workshop(.Some(host))
+            std.test.assert_eq("why", r.a.window.workshop.screen.url_error, why)
+            assert r.a.window.workshop.screen.pending_approval.is_some() == why.is_empty()
+            // Turned down, the World that was open is still the current one.
+            let now = if why.is_empty() { "w-card-1" } else { "w-main" }
+            assert r.a.window.workshop.screen.active_world == .Some(data.WorldId.new(now))
+        }
+        shell.Stages.close_all()
+    }
+}
+
+test "Compare with base pairs Worlds of one repository and says what is missing" {
+    let mine = live_world("w-mine", "/work/demo", "fix", 45601)
+    let elsewhere = live_world("w-else", "/work/other", "main", 45602)
+    let base_world = live_world("w-base", "/work/demo", "main", 45603)
+    // (live Worlds, what the status says; empty when Compare opens)
+    let cases: Vec<(Vec<data.WorldSummary>, str)> = [
+        ([elsewhere.clone(), mine.clone()], "Compare needs 'main' of demo live too.")
+        ([elsewhere.clone(), base_world.clone()], "Compare needs 'fix' of demo live first.")
+        ([elsewhere, base_world, mine], "")
+    ]
+    for (worlds, why) in cases {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, worlds.clone())
+        r.a.window.workshop.pending_base_branch = "main"
+        let toast = r.a.window.launch_resolved_take_over(TakeOverTarget { id: data.WorldId.new("w-card-1"), repo: "/work/demo", worktree: "/work/demo", branch: "fix", title: "Fix", compare_base: true })
+        assert toast.is_some() == !why.is_empty()
+        assert r.a.window.workshop.screen.url_error.starts_with(why)
+        let mv = r.a.window.workshop.screen.multiverse
+        assert mv.active == why.is_empty()
+        assert !mv.worlds.any({ w => w.id == "w-else" })
+    }
+}

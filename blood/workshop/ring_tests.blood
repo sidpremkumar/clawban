@@ -1,0 +1,31 @@
+/// `RequestRing.recent` copies only the records it returns, so drawing a picker never copies a full ring.
+namespace workshop
+
+test "recent returns at most the newest records, newest first" {
+    // (records pushed, limit, ids returned)
+    let cases: Vec<(u64, u64, Vec<u64>)> = [
+        (0, 5, []),
+        (3, 5, [3, 2, 1]),
+        (5, 5, [5, 4, 3, 2, 1]),
+        (8, 5, [8, 7, 6, 5, 4]),
+        (8, 0, []),
+    ]
+    for (pushed, limit, want) in cases {
+        let ring = RequestRing.new()
+        for id in 0..pushed { ring.push(RequestRecord { id: id + 1, url: "/api/orders" }) }
+        let got: Vec<u64> = []
+        for r in ring.recent(limit) { got.push(r.id) }
+        assert got == want
+        assert ring.len() == pushed
+    }
+}
+
+test "recent follows the ring after old records are evicted" {
+    let one = record_bytes(RequestRecord { id: 1, url: "/api/orders", body_bytes: 1000 })
+    let ring = RequestRing.new(one * 6)
+    for id in 0..20u64 { ring.push(RequestRecord { id: id + 1, url: "/api/orders", body_bytes: 1000 }) }
+    let got: Vec<u64> = []
+    for r in ring.recent(5) { got.push(r.id) }
+    assert got == [20, 19, 18, 17, 16]
+    assert ring.dropped == 14
+}

@@ -142,6 +142,33 @@ pub fn world_token_for_url(url: str, world: Option<data.WorldSummary>) -> str {
     } else { "" }
 }
 
+/// Applies one page event. A page that left its World loses that World's traffic rules, and so does the World's proxy.
+/// A rule the stage itself refused leaves the schedule too, so the screen never shows a rule that isn't running.
+fn WorkshopHere.apply_stage_event(mut ws: WorkshopHere, host: u64, slot: u32, move ev: workshop.SurfaceEvent, now_ms: u64) -> bool needs { shell.Stages } {
+    if ws.screen.on_multiverse_event(slot, ev.clone(), now_ms) { return true }
+    let refused = if ev is .TrustRefused(why) && why.method.is_empty() { why.rule_id } else { 0 }
+    if slot == WORKSHOP_SLOT {
+        let was_owned = ws.screen.web.tier is .Owned
+        ws.screen.apply_web_event(move ev)
+        if refused > 0 { ws.screen.web.schedule.rules.retain({ rule => rule.id != refused }); ws.screen.outs.push(.SyncSchedule) }
+        if was_owned && !(ws.screen.web.tier is .Owned) {
+            ws.screen.web.schedule.clear()
+            provide { WkStage(host, slot, "") } { ws.screen.web.sync_schedule_live() }
+            ws.screen.outs.push(.SyncSchedule)
+        }
+        return true
+    }
+    if slot != WORKSHOP_SLOT_B { return false }
+    let was_owned = ws.screen.web_b.tier is .Owned
+    ws.screen.web_b.apply(move ev)
+    if refused > 0 { ws.screen.web_b.schedule.rules.retain({ rule => rule.id != refused }) }
+    if was_owned && !(ws.screen.web_b.tier is .Owned) {
+        ws.screen.web_b.schedule.clear()
+        provide { WkStage(host, slot, "") } { ws.screen.web_b.sync_schedule_live() }
+    }
+    true
+}
+
 priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool needs { shell.Stages, std.sys.Random, outside.Hashes } {
     let any = false
     while shell.next_stage_event() is .Some(ev) {
@@ -165,20 +192,7 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool 
                 }
                 any = true
             }
-            other => {
-                if ws.screen.on_multiverse_event(slot, other.clone(), now_ms) { any = true }
-                else if slot == WORKSHOP_SLOT {
-                    let prev_tier = ws.screen.web.tier
-                    ws.screen.apply_web_event(move other)
-                    if (prev_tier is .Owned) && !(ws.screen.web.tier is .Owned) { provide { WkStage(host, WORKSHOP_SLOT, "") } { ws.screen.web.sync_schedule_live() } }
-                    any = true
-                } else if slot == WORKSHOP_SLOT_B {
-                    let prev_tier = ws.screen.web_b.tier
-                    ws.screen.web_b.apply(move other)
-                    if (prev_tier is .Owned) && !(ws.screen.web_b.tier is .Owned) { provide { WkStage(host, WORKSHOP_SLOT_B, "") } { ws.screen.web_b.sync_schedule_live() } }
-                    any = true
-                }
-            }
+            other => if ws.apply_stage_event(host, slot, move other, now_ms) { any = true }
         }
     }
     any
@@ -381,6 +395,20 @@ priv fn read_worktree_head_ref(worktree: str) -> str needs { std.sys.Fs } {
     ""
 }
 
+/// Why booting `at` as `branch` would run other code: its checkout is on something else. `at` may be a folder inside the checkout.
+priv fn wrong_checkout(at: str, branch: str) -> Option<str> needs { std.sys.Fs } {
+    if branch.is_empty() { return .None }
+    let actual = read_worktree_head_ref(at)
+    let dir = (try std.path.parent(at)).ok()
+    while actual.is_empty() && dir is .Some(up) && !up.is_empty() && up != "/" {
+        actual = read_worktree_head_ref(up)
+        dir = (try std.path.parent(up)).ok()
+    }
+    if actual == branch { return .None }
+    let found = if actual.is_empty() { "the branch checked out at $at can't be read" } else { "checkout at $at is on '$actual'" }
+    .Some("Cannot boot '$branch': $found. Start the card's worktree first.")
+}
+
 priv fn WorkshopHere.find_live_world(ws: WorkshopHere, repo: str, worktree: str, branch: str) -> Option<data.WorldSummary> {
     for w in ws.screen.worlds {
         if !(w.state is .Live) { continue }
@@ -391,7 +419,10 @@ priv fn WorkshopHere.find_live_world(ws: WorkshopHere, repo: str, worktree: str,
     .None
 }
 
-priv fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) {
+/// Takes over a card whose branch is known. Returns what to tell the user when Compare can't open yet.
+fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) -> Option<kit.Toast> {
+    let missing = ""
+    let name = screens.workshop.short_repo_name(t.repo)
     if w.workshop.return_ctx.origin is .Card { board_id, board_name, card_id, .. } {
         let bn = board_name.clone()
         w.workshop.return_ctx.origin = .Card { board_id, board_name: bn, card_id, title: t.title.clone(), branch: t.branch.clone() }
@@ -400,16 +431,22 @@ priv fn Window.launch_resolved_take_over(mut w: Window, t: TakeOverTarget) {
         w.workshop.screen.reuse_live_world(existing, t.title)
         if t.compare_base {
             let base_br = w.workshop.pending_base_branch.clone()
-            let base_w: Option<data.WorldSummary> = w.workshop.screen.worlds.find({ lw => (lw.state is .Live) && lw.id != existing.id && (!base_br.is_empty() && lw.branch == base_br || lw.branch == "main" || lw.branch == "base") })
+            let base_w: Option<data.WorldSummary> = w.workshop.screen.worlds.find({ lw => (lw.state is .Live) && lw.id != existing.id && lw.repo == existing.repo && (!base_br.is_empty() && lw.branch == base_br || lw.branch == "main" || lw.branch == "base") })
             if base_w is .Some(bw) && !bw.url.is_empty() && !existing.url.is_empty() {
                 let cmds = ui.Cmds.new<screens.workshop.In>()
                 w.workshop.screen.on(.OpenMultiverse { worlds: [(bw.id.text(), bw.branch.clone(), bw.url.clone(), bw.auth_token.clone()), (existing.id.text(), existing.branch.clone(), existing.url.clone(), existing.auth_token.clone())] }, mut cmds)
+            } else {
+                missing = "Compare needs '${if base_br.is_empty() { "main" } else { base_br }}' of $name live too. Boot it from Open repository, then compare again."
             }
         }
     } else {
         w.workshop.screen.take_over(t.id, t.repo, t.worktree, t.branch, t.title)
+        if t.compare_base { missing = "Compare needs '${t.branch}' of $name live first. Boot it here, then compare again." }
     }
     w.asked += 1
+    if missing.is_empty() { return .None }
+    w.workshop.screen.url_error = missing.clone()
+    .Some(kit.Toast { mood: .Info, title: "Compare isn't ready yet", detail: missing })
 }
 
 /// Resolves a card's `(repo, worktree, branch)` using captured board-level repo fallback + STRICT explicit branch/PR ref.
@@ -455,7 +492,6 @@ fn Window.finish_take_over(mut w: Window, page: data.CardPage) -> Option<kit.Toa
         return .Some(kit.Toast { mood: .Warning, title: "Card has no branch yet", detail: msg })
     }
     w.launch_resolved_take_over(TakeOverTarget { id, repo, worktree, branch, title: page.card.title.clone(), compare_base })
-    .None
 }
 
 /// Opens Workshop focused directly on a Mission stage or acceptance criterion's Capsule proof, preserving full ReturnContext.
@@ -746,7 +782,7 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
         if br.is_empty() {
             a.window.workshop.screen.url_error = "Cannot Take Over \"${probe.title}\": this card has no branch or PR head ref yet. Start an agent or open a branch from Jump (⌘K)."
         } else {
-            a.window.launch_resolved_take_over(TakeOverTarget { id: probe.id, repo: probe.repo, worktree: probe.worktree, branch: br, title: probe.title, compare_base: probe.compare_base })
+            let _ = a.window.launch_resolved_take_over(TakeOverTarget { id: probe.id, repo: probe.repo, worktree: probe.worktree, branch: br, title: probe.title, compare_base: probe.compare_base })
         }
         changed = true
     }
@@ -832,13 +868,13 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     match load_repo_steps(repo) {
                         .Ok(.Some(steps)) => {
                             let root = std.path.parent(repo) ?? repo.clone()
-                            let id = data.WorldId.new("w-local-1")
+                            let (id, branch) = a.window.workshop.screen.boot_target(repo)
+                            a.window.workshop.screen.ask_for(id, repo, branch)
                             a.window.workshop.screen.missing_recipe_repo = ""
                             if a.window.workshop.screen.approved_repos.contains(repo) {
-                                a.window.workshop.screen.active_world = .Some(id.clone())
                                 a.window.workshop.screen.pending_worktree_root = root.clone()
                                 a.window.workshop.screen.last_boot_steps = steps.clone()
-                                a.window.orders.push(.Workshop(.BootWorld { id, repo: repo.clone(), worktree: repo.clone(), worktree_root: root, steps, approved: true }))
+                                a.window.orders.push(.Workshop(.BootWorld { id, repo: repo.clone(), worktree: repo.clone(), worktree_root: root, steps, approved: true, branch }))
                             } else {
                                 a.window.workshop.screen.prompt_approval(id, repo, repo, root, steps)
                             }
@@ -855,11 +891,16 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     changed = true
                 }
                 .TakeOverWorld { id, repo, worktree, branch } => {
+                    if worktree == repo && wrong_checkout(repo, branch) is .Some(why) {
+                        a.window.workshop.screen.give_up_asked()
+                        a.window.workshop.screen.url_error = why
+                        changed = true
+                        continue
+                    }
                     match load_repo_steps(repo, worktree) {
                         .Ok(.Some(steps)) => {
                             let root = std.path.parent(worktree) ?? worktree.clone()
                             a.window.workshop.screen.missing_recipe_repo = ""
-                            a.window.workshop.screen.active_world = .Some(id.clone())
                             a.window.workshop.screen.pending_worktree_root = root.clone()
                             a.window.workshop.screen.last_boot_steps = steps.clone()
                             if a.window.workshop.screen.approved_repos.contains(repo) {
@@ -869,10 +910,12 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                             }
                         }
                         .Ok(.None) => {
+                            a.window.workshop.screen.give_up_asked()
                             a.window.workshop.screen.missing_recipe_repo = repo.clone()
                             a.window.workshop.screen.url_error = "No boot recipe found in $repo. Add clawban-workshop.json or .clawban/workshop.json, or paste a running URL."
                         }
                         .Err(why) => {
+                            a.window.workshop.screen.give_up_asked()
                             a.window.workshop.screen.missing_recipe_repo = repo.clone()
                             a.window.workshop.screen.url_error = "No boot recipe found: $why"
                         }
