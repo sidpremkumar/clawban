@@ -28,6 +28,8 @@ pub enum Msg {
     Bench { what: kit.EdgeIn }
     /// New Session, or the form for a new board.
     Making { what: MakingIn }
+    /// The user picked these for the chat that asked.
+    Files { paths: Vec<str> }
     /// A number key, which answers the question on show.
     MissionKey { key: ui.KeyIn, mods: ui.Mods, down: bool }
     /// A line of the item in the menu bar.
@@ -252,6 +254,10 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.heed_chat(a.window.chats.screen.take())
             }
             .Model { it } => a.window.choose(it)
+            .Files { paths } => {
+                a.window.chats.screen.attach(a.window.chats.picks_for, paths)
+                a.window.heed_chat(a.window.chats.screen.take())
+            }
             .Side { what } => a.on_side(what.clone(), mut cmds)
             .Panel { what } => a.on_panel(what, mut cmds)
             .Captain => a.window.panel.toggle()
@@ -363,6 +369,7 @@ impl shell.App<Win, Msg> for Mac {
             // A key that is let go counts wherever it went down.
             .Key { win: .Main, key, mods, down } => if kit.digit(key, ui.Mods {}).is_some() && (!down || a.window.has_missions()) { .Some(.MissionKey { key, mods, down }) } else { .None }
             .Key { .. } => .None
+            .Files { paths, .. } => .Some(.Files { paths: paths.clone() })
             .Folder { path, .. } => .Some(.Folder { path: path.clone() })
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
@@ -467,26 +474,31 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     }
 }
 
+/// Once all is saved: ends the engine and then the program, and waits for no thread. One could still ask for an engine, or stand at a file that
+/// iCloud or a slow drive doesn't bring. What it copied so far keeps its mark then, as after a crash.
+fn end_all(link: Link, times: std.sync.Channel<(Timing, u64)>) needs { data.EngineHost, ForApp, std.sys.Process } {
+    link.close()
+    times.close()
+    ForApp.quit()
+    // One that doesn't end hangs, and is alone once this program is gone.
+    let _ = (try data.EngineHost.end()).is_ok()
+    std.sys.Process.exit(0)
+}
+
 /// The window, and the engine's threads beside it. Quitting ends the engine, and then the program.
 fn run_beside(
     build: str, mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held: store.Held, prefs: Option<store.Prefs<Left>>, trouble: str
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, quick: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, pulls: std.sync.Channel<Order>, long: std.sync.Channel<Order>, copies: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
     logs: Option<files.Folder>, times: std.sync.Channel<(Timing, u64)>
 ) needs { Screen, shell.Links, shell.Notices, shell.Watch, Watched, std.sys.Clock, std.sys.Env, std.sys.Process, Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, came, tries) }
+        let threads = fork { run_link(build, wants, orders, said, quick, keys, pulls, long, copies, came, tries) }
         shell.Watch.begin()
         let watching = fork { keep_logs(logs, build, times) }
         run_window(mut l, mut s, link, held, prefs, times, trouble)
         // From here on nobody opens the app again.
         s.kept.end()
-        link.close()
-        times.close()
-        ForApp.quit()
-        // One that doesn't end hangs, and is alone once this program is gone.
-        let _ = (try data.EngineHost.end()).is_ok()
-        // All is saved. What a thread still asks would wait ten seconds for an engine to come back, and the app with it.
-        std.sys.Process.exit(0)
+        end_all(link, times)
         std.tasks.Task.join_ok(move threads)
         std.tasks.Task.join_ok(move watching)
     }
@@ -494,7 +506,7 @@ fn run_beside(
 
 /// The app: takes the data folder and opens the window with the engine beside it. Without the folder the window says why, and nothing is
 /// started. A second copy shows the first and is over, before it writes anything down about how it ran.
-priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Waker, shell.Watch } {
+priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, std.tasks.Tasks, engine.Codes, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch } {
     let place = store.Place.for_program(std.sys.Process.self_path() ?? "", std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "") catch {
         e => return say_why(word, data.Refused { why: "Clawban can't use its data folder.", quoted: e.text() })
     }
@@ -521,7 +533,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())
     provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "$folder/$PROGRAM", env_for(place.path()), own, starts, Waits {}), InFolder(try held.inner(.Attachments)), OnMain } {
-        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.came, link.tries, logs, times)
+        run_beside(data.BUILD, mut l, mut s, link, held, prefs, trouble, link.wants, link.orders, link.said, link.quick, link.keys, link.pulls, link.long, link.copies, link.came, link.tries, logs, times)
     }
 }
 
@@ -549,7 +561,7 @@ priv fn began(word: str) -> (Mac, Saving) needs { recover.Native, std.sys.Host }
 
 /// "guard" and "stopped" are for the app itself, see `recover/guard.blood`.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
+    provide { std.sys.Host, ui.WindowHost, shell.Native, shell.Links, shell.Notices, shell.Room, shell.Waker, shell.Watch, shell.Composers, recover.Native, engine.Codes, std.tasks.PoolTasks, Live } {
         // Before anything is opened. Else somebody could speak to the engine in our name.
         if !engine.begins_clean() { return 1 }
         let word = std.sys.Env.arg(0) ?? ""
