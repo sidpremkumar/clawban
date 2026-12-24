@@ -40,6 +40,7 @@ BOOL asked(NSString *option) {
 - (uint64_t)painted:(uint64_t (^)(UiMetal *metal))paint;
 - (BOOL)act:(uint32_t)what on:(uint64_t)node;
 - (NSArray<NSString *> *)movesOf:(uint64_t)node;
+- (NSString *)wordsFor:(BOOL)hint;
 - (BOOL)move:(uint64_t)node to:(NSString *)column;
 @end
 
@@ -77,6 +78,13 @@ BOOL asked(NSString *option) {
 - (UIEditingInteractionConfiguration)editingInteractionConfiguration { return UIEditingInteractionConfigurationNone; }
 // Blood has the caret and what is marked, so there is nothing to copy or to look up here.
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender { return action == @selector(paste:) && [super canPerformAction:action withSender:sender]; }
+@end
+
+/// The text box. What it is for can change under what is typed in it, so it is asked for when it is read.
+@interface Box : UITextView
+@end
+@implementation Box
+- (NSString *)accessibilityLabel { return [(PhoneView *)self.superview wordsFor:YES]; }
 @end
 
 // MARK: What Blood calls while it draws. Only the view whose call is running answers.
@@ -203,7 +211,7 @@ static BOOL called(void (^call)(void)) {
     _pages = [NSMutableDictionary dictionary];
     _missed = [NSMutableArray array];
 
-    _text = [UITextView new];
+    _text = [Box new];
     _text.delegate = self;
     _text.hidden = YES;
     _text.backgroundColor = UIColor.clearColor;
@@ -290,7 +298,8 @@ static BOOL called(void (^call)(void)) {
     if (![self ran:^(uint64_t h) { refills = phone_field(h, (float *)&field, sizeof field / sizeof(float)); }]) return;
     _holds = (wants & Holds) != 0;
     [UIView performWithoutAnimation:^{ [self place:field refills:refills]; }];
-    [self type:(wants & Types) != 0 secret:(wants & Secret) != 0 other:(wants & Other) != 0];
+    // The keyboard waits for the finger: it may only scroll.
+    if (!_finger || _keys.isFirstResponder) [self type:(wants & Types) != 0 secret:(wants & Secret) != 0 other:(wants & Other) != 0];
     if (![self placePages]) return;
     if (wants & Link) [self openLinks];
     if (wants & Tells) [self tellPages];
@@ -524,7 +533,6 @@ static BOOL called(void (^call)(void)) {
     _text.scrollEnabled = field.h >= field.high;
     if (refills == _refills) return;
     _text.text = [self wordsFor:NO];
-    _text.accessibilityLabel = [self wordsFor:YES];
     _refills = refills;
     if (_text.text.length) [self textViewDidChange:_text];
 }

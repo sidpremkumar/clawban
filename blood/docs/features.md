@@ -5,6 +5,7 @@ line here is open**, that is until every line says "merged".
 
 - **State** is one of: not begun, being built, in PR #n, merged. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
+- **A** or **B** beside the state of an open line: somebody using the app daily would miss it or lose work, or the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
@@ -165,8 +166,11 @@ line here is open**, that is until every line says "merged".
 | What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | being built | – |
 | What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | being built | – |
 | On the iPhone what a board's Inbox and its agents ask is answered in the tray over the captain's chat | 9 | 6b | being built | – |
-| The iPhone has the message board of a board's Inbox, with a text box of UIKit's | 9 | 6b | not begun | – |
+| The iPhone has the message board of a board's Inbox, with a text box of UIKit's | 9 | 6b | not begun, B | – |
 | The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | being built | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | being built | – |
+| What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there | 9 | 6b | not begun, B | – |
+| A sheet on the iPhone goes away when it is pulled down | 9 | 6b | not begun, B | – |
+| The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |

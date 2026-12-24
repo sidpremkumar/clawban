@@ -336,7 +336,8 @@ priv fn Phone.take(mut p: Phone) -> bool {
             }
             .Board(page) => board = .Some(page.clone())
             .Missions(page) => missions = page.missions.clone()
-            .Card(page) => open = .Some(page.clone())
+            // The Inbox and its tray read the cards of other agents too.
+            .Card(page) => if p.card == .Some(page.row.id) { open = .Some(page.clone()) }
             .Chat(page) => if held.read is .Chat { before: .None, .. } { chat = page.items.clone() }
             _ => {}
         }

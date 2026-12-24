@@ -19,7 +19,8 @@ priv const REPLIES: [str; 3] = ["On it. I'll update the canvas with that in a mi
 pub const REPLY_AFTER: base.Span = base.Span { ms: 1000 }
 /// When the made-up day begins, 2026-03-14 at noon.
 priv const NOON: base.Moment = base.Moment { ms: 1_773_489_600_000 }
-/// Since when all that waits does.
+/// How long all that waits has done so when the day begins.
+priv const WAITS: i64 = 5 * 60_000
 priv const SINCE: Option<base.Moment> = .Some(base.Moment { ms: 1_773_489_600_000 - 5 * 60_000 })
 
 fn made<K>(kind: u64, n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0x4000 + kind, lo: 0x8000_0000_0000_0000 + n } } }
@@ -43,6 +44,8 @@ pub struct MadeUp {
     priv replies: Vec<Reply> = []
     priv replied: u64 = 0
     priv now: base.Moment = NOON
+    /// Since when all that waits does.
+    priv since: Option<base.Moment> = SINCE
     priv events: Vec<data.Event> = []
     /// The canvases with their pages, and what a mate asks the user in the Inbox of a board.
     pub canvases: Vec<data.CanvasPage> = []
@@ -206,6 +209,12 @@ priv fn MadeUp.send(mut m: MadeUp, to: base.TextId<base.of.Thread>, text: str) f
     m.replied += 1
 }
 
+/// The app shows it as if the day began now.
+pub fn MadeUp.begin(mut m: MadeUp, now: base.Moment) {
+    m.since = .Some(base.Moment { ms: now.ms - WAITS })
+    for i in 0..m.items.len() { m.items[i].1.created_at = base.Moment { ms: now.ms - WAITS } }
+}
+
 /// It is `to` now: replies that are due come in.
 pub fn MadeUp.pass(mut m: MadeUp, to: base.Moment) {
     m.now = to
@@ -334,18 +343,18 @@ priv fn MadeUp.waits(m: MadeUp) -> Vec<data.BridgeRow> {
     let out: Vec<data.BridgeRow> = []
     for (board, row) in m.missions {
         let open = row.mission.questions
-        if open.len() > 0 && row.mission.phase.is_open() { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: SINCE, what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: open[0].value.clone(), waiting: open.len().to_u32() } }) }
+        if open.len() > 0 && row.mission.phase.is_open() { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: open[0].value.clone(), waiting: open.len().to_u32() } }) }
     }
     for want in [data.Needs.Answer, .Review] {
         for p in m.boards {
             for row in p.cards {
                 if row.needs != .Some(want) { continue }
                 let requests: Vec<data.Request> = if want is .Answer && m.talk(row.thread ?? thread("")) is .Some(at) { m.talks[at].requests.clone() } else { [] }
-                out.push(data.BridgeRow { blocking: want is .Answer, board: p.board.id, board_name: p.board.name.clone(), since: SINCE, what: .Card { row: row.clone(), requests } })
+                out.push(data.BridgeRow { blocking: want is .Answer, board: p.board.id, board_name: p.board.name.clone(), since: m.since, what: .Card { row: row.clone(), requests } })
             }
         }
     }
-    for (board, item) in m.items { if item.resolved_at is .None { out.push(data.BridgeRow { blocking: false, board, board_name: m.name_of(board), since: SINCE, what: .Inbox(item.clone()) }) } }
+    for (board, item) in m.items { if item.resolved_at is .None { out.push(data.BridgeRow { blocking: false, board, board_name: m.name_of(board), since: m.since, what: .Inbox(item.clone()) }) } }
     out
 }
 

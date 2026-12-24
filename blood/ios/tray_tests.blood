@@ -127,3 +127,12 @@ test "a secret typed in the tray goes to its agent and is in no words, kept text
     assert !r.says("hunter2") && !r.p.unsent().contains("hunter2") && !r.p.says.any({ one => one.contains("hunter2") }) && !r.p.trouble.contains("hunter2")
     assert !r.made.talks.any({ t => t.items.any({ i => i.text.contains("hunter2") }) })
 }
+
+test "the captain's box says whose it is while the tray reads the cards of agents, and a card's box never names another card" {
+    let r = rig()
+    assert r.p.trayed.any({ one => one.0 == .Card(ios.made_up.card_id(212)) }) && r.p.hint() == "Message the captain" && r.p.open is .None
+    r.p.on(.Open { card: ios.made_up.card_id(208) }, mut ui.Cmds.new<In>())
+    assert r.p.hint() == "Message the agent"
+    r.settle()
+    assert r.p.hint() == "Message the agent on CLW-208"
+}

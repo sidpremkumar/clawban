@@ -5,6 +5,8 @@ pub struct Host { phone: ios.Phone, made: ios.made_up.MadeUp, surface: ui.ios.Su
     keep: Keep = Keep {}
     /// When to look at the clock again though nothing happens.
     due: Option<base.Moment> = .None
+    /// What had the focus as the finger came down.
+    was_in: Option<ui.Id> = .None
     /// The screen that VoiceOver knows.
     screen: str = ""
 }
@@ -26,8 +28,9 @@ pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made:
 
 /// Everything after something happened: the engine's news, the frame, and what the layout says of it.
 fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
-    h.last_ns = t_ns
     let now = base.Moment.at(std.sys.Clock.wall())
+    if h.last_ns == 0 { h.made.begin(now) }
+    h.last_ns = t_ns
     h.made.pass(now)
     if h.due is .Some(at) && at.ms <= now.ms { h.surface.window.invalidate() }
     // A finger may have pressed a link in a text, which only shows once that is laid out.
@@ -80,8 +83,12 @@ pub fn Host.keyed(mut h: Host, handle: u64, step: u32, text: str, t_ns: u64) -> 
 pub fn Host.event(mut h: Host, handle: u64, ev: ui.engine.HostEvent, reduced: bool) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     h.surface.window.prefer(if reduced { .Reduced } else { .Full })
     let size = h.surface.window.vp()
+    if ev.kind == ui.engine.EV_DOWN { h.was_in = .Some(h.surface.window.focused()) }
     if ev.kind == ui.engine.EV_RESIZE && size.w == ev.a.to_f32() / 16.0 && size.h == ev.b.to_f32() / 16.0 { h.surface.window.invalidate() }
     else { ui.ios.route_with(mut h.surface.window, mut h.phone, ev, ios.draw, hear) }
+    // A finger that went on to scroll pressed nothing, so the field it came down on hasn't got the focus either.
+    if ev.kind == ui.engine.EV_BLUR && h.was_in is .Some(id) && h.surface.window.focused() != id { h.surface.window.input_with(mut h.phone, .Focus { id }, ios.draw, hear) }
+    if ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_UP { h.was_in = .None }
     h.turn(handle, ev.t_ns)
 }
 
@@ -142,8 +149,10 @@ pub fn Host.pages(h: Host, mut out: [f32]) -> u32 {
         if w.surface(page.slot) is .Some(p) {
             out[at + 5] = if p.visible && !covered { 1.0 } else { 0.0 }
             let (r, all) = (p.rect, w.vp())
-            let (x, y) = (std.num.max(p.clip.x, 0.0), std.num.max(p.clip.y, 0.0))
-            let c = ui.Rect { x, y, w: std.num.min(p.clip.x + p.clip.w, all.w) - x, h: std.num.min(p.clip.y + p.clip.h, all.h) - y }
+            // One that nothing cuts off has an empty one.
+            let cut = if ui.engine.is_no_clip(p.clip) { ui.Rect { x: 0.0, y: 0.0, w: all.w, h: all.h } } else { p.clip }
+            let (x, y) = (std.num.max(cut.x, 0.0), std.num.max(cut.y, 0.0))
+            let c = ui.Rect { x, y, w: std.num.min(cut.x + cut.w, all.w) - x, h: std.num.min(cut.y + cut.h, all.h) - y }
             let numbers: [f32; 8] = [r.x, r.y, r.w, r.h, c.x, c.y, c.w, c.h]
             for i in 0..8u64 { out[at + 6 + i] = numbers[i] }
         }
