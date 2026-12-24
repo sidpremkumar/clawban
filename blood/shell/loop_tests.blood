@@ -197,7 +197,8 @@ test "a page that only a layout brings into view is loaded in the next turn, whi
             Pane.frame<Pair, Two, Told>(mut l.panes[0], mut l.seat)
             assert l.seat.changed == more
         }
-        assert !l.panes[0].scene.wants_frame_now() && wait_ms(l.panes[0].misses, false, .None, 0) >= 1_000
+        // Frames that miss the display aside, which a window without a host always does, nothing ends the wait early.
+        assert !l.panes[0].scene.wants_frame_now() && l.panes[0].scene.next_deadline_ns().is_none() && wait_ms(0, false, .None, 0) == LONG_MS
         Native.page_keep(0, [])
     }
 }
