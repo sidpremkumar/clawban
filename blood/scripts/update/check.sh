@@ -170,6 +170,15 @@ sleep 5; what="and doesn't go in when the app has ended"; build_is 1
 offer new 2
 what="the right one is put in, and opened"; go install; until_ "$what" said "^opened"; is 0 0 "^ready"
 what="it takes the old one's place"; build_is 2
+# All the way from a press while Sparkle is busy by itself: "Checking for updates" doesn't stay.
+what="a press while Sparkle is busy leads to the new one, too"; defaults delete "$id" >/dev/null 2>&1; touch "$T/www/slow"
+go press; until_ "$what" said "^opened"; is 0 0 "^busy"; build_is 2; rm "$T/www/slow"
+# The user pressed, stayed when the app was to quit, and went to the other track: Sparkle's installer has to let go of what it was told to put in.
+what="one that is taken back while it waits for the app to quit"; go back; is $how 0 "^quits"
+[ "$(grep -cE "^(ready|asked to quit|quits)" "$T/run/log")" = 3 ] || { failed=1; echo "FAIL  $what: it wasn't ready, asked and let go, each once"; }
+sleep 10; calm; what="and doesn't go in when the app has ended"; build_is 1
+! said "^opened" && [ -z "$(helpers)" ] || { failed=1; echo "FAIL  $what: a new app was opened, or this is left: $(helpers)"; }
+defaults delete "$id" >/dev/null 2>&1
 # Whoever kills the app between Sparkle's unpacking and our look at the new one: what happens then is only told, not judged.
 what="the kill"; offer other 2; calm; old; "$T/run/It.app/Contents/MacOS/it" hold >/dev/null & run=$!
 until_ "$what" said "^unpacking"
