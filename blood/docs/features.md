@@ -115,9 +115,9 @@ line here is open**, that is until every line says "merged".
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
 | Import: its window | 8 | 6f | in PR #713 | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | being built | – |
-| The search and the import window in the app's window | 8 | 3b | not begun | – |
+| The search and the import window in the app's window | 8 | 6f, after #700 and #701 | not begun | – |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | not begun | – |
-| Getting Started and Diagnostics in the app's window | 8 | Open | not begun | – |
+| Getting Started and Diagnostics in the app's window | 8 | 6f, after the search | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | not begun | 80 / 50 |
