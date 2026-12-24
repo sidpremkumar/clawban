@@ -658,8 +658,9 @@ pub fn Connections.listed(all: Connections) -> Vec<ServiceRow> {
         } else if r.service == .Linear && (r.state == .Works || r.state == .Unchecked) && all.sync_failed is .Some(why) {
             row.state = .Refused
             row.says = why.clone()
-            row.synced_at = .None
         }
+        // When it last synced stands in place of `says`, which has to be read when something is wrong.
+        if !(row.state is .Works | .Unchecked) { row.synced_at = .None }
         out.push(row)
     }
     out

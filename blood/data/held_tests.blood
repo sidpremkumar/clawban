@@ -177,3 +177,15 @@ test "a list of the services has those in use, and Linear's row says how the boa
     all.needs_linear = true
     assert all.listed()[1].state == .NeedsSetup && all.listed()[1].says == "Sign in to sync your Linear boards."
 }
+
+test "when Linear last synced is said only while nothing is wrong with it" {
+    let at: Option<base.Moment> = .Some(base.Moment { ms: 1_772_352_000_000 })
+    for state in [ServiceState.Works, .Unchecked, .NeedsSetup, .Refused, .Unreadable, .Off] {
+        for (needs_linear, sync_failed) in [(false, Option<str>.None), (true, .None), (true, .Some("HTTP 500"))] {
+            let all: Connections = Connections { rows: [ServiceRow { service: .Linear, state, says: "Your sign-in is over.", synced_at: at }], needs_linear, sync_failed: sync_failed.clone() }
+            let row: ServiceRow = all.listed()[0].clone()
+            assert row.synced_at == (if (state == .Works || state == .Unchecked) && sync_failed.is_none() { at } else { .None })
+            if state == .NeedsSetup || state == .Refused { assert row.says == "Your sign-in is over." && row.state == state }
+        }
+    }
+}
