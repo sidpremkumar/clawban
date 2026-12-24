@@ -31,6 +31,7 @@ may() { local why; why="$("$usage" may)" || { echo "window: refused: ${why:-usag
 may
 # So that no window gets past the rule on a test's word.
 [ -z "${MEASURE_FAKE:-}" ] || { echo "window: made-up facts are for window_tests.sh, not for an app" >&2; exit 2; }
+why="$(python3 scripts/facts.py busy measurement)" || { echo "window: refused: ${why:-facts.py busy failed}" >&2; exit 3; }
 
 T="$(cd "$(mktemp -d /tmp/clawban-window.XXXXXX)" && pwd -P)" && [ -n "$T" ] || exit 1
 loads=()
