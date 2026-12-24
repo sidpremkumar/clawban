@@ -48,8 +48,7 @@ pub fn scroll<Msg: std.Clone>(
 /// There neither the eye nor the pointer finds it.
 pub fn held<Msg>(mut v: ui.View<Msg>, key: str, s: Scroll, i: u64, pad: ui.Insets, body: |mut ui.View<Msg>| -> ()) {
     let away = s.stray() == .Some(i)
-    let style = v.style(ui.Style { clip_children: away })
-    v.stack(key, ui.Box { h: if away { pt(1.0) } else { .Hug }, style, pad: if away { ui.Insets.zero() } else { pad } }) { mut v => body(mut v) }
+    v.stack(key, ui.Box { h: if away { pt(1.0) } else { .Hug }, style: v.style(ui.Style { clip_children: away }), pad: if away { ui.Insets.zero() } else { pad } }) { mut v => body(mut v) }
 }
 
 /// Blood's list only goes down. Across, the rows on screen stand in a strip as wide as they are, held by its right end
@@ -186,7 +185,7 @@ pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool 
         changed = true
     }
     if s.going is .Some(row) && changed {
-        s.reveal(row)
+        s.go_to(row)
         return true
     }
     if s.follow_focus(w, node.to_u64()) { changed = true }

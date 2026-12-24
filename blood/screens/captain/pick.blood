@@ -40,7 +40,7 @@ pub fn Panel.found(mut s: Panel, board: base.Id<base.of.Board>, came: Result<Vec
                 p.threads = [one.clone() for one in threads if !one.settled && !(one.status is .Missing) && !k.has_seat(one.id)]
                 std.slice.sort_by(mut p.threads, { a, b => std.Ord.cmp(moment_of(b), moment_of(a)) })
                 p.rows.lay([.Some(one.id.text.clone()) for one in p.threads], TALL)
-                if p.rows.line(p.rows.on) is .Some(at) { p.rows.list.reveal(at) } else { let _ = p.rows.step(.First) }
+                if p.rows.line(p.rows.on) is .Some(at) { p.rows.list.go_to(at) } else { let _ = p.rows.step(.First) }
                 p.found = if p.threads.len() > 0 { .Here } else { .Nothing { icon: "bubble.left", title: "No other threads in this project", why: "Start one in T3 Code first." } }
             }
         }

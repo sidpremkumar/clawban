@@ -134,10 +134,17 @@ pub fn Scroll.to_end(mut s: Scroll) {
     s.holds_end = true
 }
 
-/// Scrolls just far enough to show a row, however high it turns out to be.
+/// Scrolls just far enough to show a row.
 pub fn Scroll.reveal(mut s: Scroll, row: u64) {
     if row >= s.len() { return }
+    s.going = .None
     s.reveal_part(s.top(row), s.top(row + 1))
+}
+
+/// The same for the row that gets the keyboard, however high it turns out to be.
+pub fn Scroll.go_to(mut s: Scroll, row: u64) {
+    if row >= s.len() { return }
+    s.reveal(row)
     s.going = .Some(row)
 }
 

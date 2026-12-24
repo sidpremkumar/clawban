@@ -73,6 +73,8 @@ pub struct Bridge {
     lines: Vec<Line> = []
     /// The items in the order of `lines`, by their keys.
     keys: Vec<str> = []
+    /// What the list was measured for: its items are far higher in a narrow window.
+    was_wide: bool = true
     /// The lines on screen. The picked item's row has the keyboard.
     list: screens.pick.Rows
     /// What all is shown of: what is picked in `list`.
@@ -175,6 +177,7 @@ priv fn Bridge.order(s: Bridge) -> Vec<u64> {
 }
 
 priv fn Bridge.relist(mut s: Bridge) {
+    s.was_wide = s.is_wide()
     s.keys = []
     s.lines = []
     let heading: u64 = 0
@@ -225,7 +228,7 @@ fn Bridge.main_id(s: Bridge, key: str) -> ui.Id { s.whole_id(key).child("form").
 /// Puts the keyboard on the picked item's row. The window calls it when it shows the Bridge.
 pub fn Bridge.to_list(mut s: Bridge, mut cmds: ui.Cmds<In>) {
     if s.list.line(s.picked) is .Some(line) {
-        s.list.list.reveal(line)
+        s.list.list.go_to(line)
         cmds.focus(s.row_id(s.picked))
     }
 }
@@ -291,6 +294,11 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
 
 /// After a layout. True when it has to be laid out again.
 pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
+    if s.is_wide() != s.was_wide {
+        s.relist()
+        if s.list.line(s.picked) is .Some(line) { s.list.list.go_to(line) }
+        return true
+    }
     let decl: view ui.engine.Decl = w.slab.v.decl
     s.has_keys = if decl.find(s.at) is .Some(all) && decl.find(w.focused()) is .Some(at) { at.to_u64() > all.to_u64() && at.to_u64() < decl.end[all.to_u64()].to_u64() } else { false }
     let again = s.list.list.measured(w, s.list_id())
