@@ -188,7 +188,8 @@ test "a new buddy needs a face and a name, is told that it reviews nothing yet, 
     k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>())
     assert k.starts().is_empty()
     k.input(.Commit { text: "Owl" })
-    k.press("🦉")
+    // All emoji sound the same here, so it can't be pressed by its name.
+    k.a.s.on(.Face { ix: 2 }, mut ui.Cmds.new<BesideIn>())
     k.takes(review_board(data.ReviewConfig {}, 2))
     assert !k.a.s.has_sheet()
     k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>())
