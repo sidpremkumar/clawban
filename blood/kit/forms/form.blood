@@ -51,6 +51,9 @@ pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn }, Send }
 /// The field of the form with that id, to give it the focus.
 pub fn form_field(form: ui.Id) -> ui.Id { form.child("own").child("words").child("field").child("text") }
 
+/// Whether that view is in the window as it was laid out last. One that is scrolled away and still has the keyboard is.
+pub fn is_there<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> bool { w.slab.v.decl.find(at).is_some() }
+
 /// Which option a key is for, from 0. One with a modifier is for none, and those after the fourth have no key. It can't see that a key
 /// is held: the screen has to take it once, or it would answer the next question as well.
 pub fn digit(key: ui.KeyIn, mods: ui.Mods) -> Option<u64> {
