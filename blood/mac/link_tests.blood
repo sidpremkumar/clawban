@@ -7,6 +7,8 @@ priv struct Far {
     events: Vec<data.Event> = [], name: str = "Garden", asks: Vec<data.Command> = [], answered: Vec<(u64, bool)> = []
     /// A picture to draw and a sign-in wait for this.
     may_go_on: bool = false
+    /// How many searches in the threads began. Each waits for `may_go_on` too, and fails when it is for "no".
+    far: u64 = 0
 }
 
 priv fn key(value: Option<str>) -> data.Command { .App(.SetSecret { name: "linear", value: value.clone() }) }
@@ -25,6 +27,12 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         data.Answer { made: [], notes: [] }
     }
     fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
+        if what is .SearchThreads(words) {
+            Shared.with_mutex(state) { mut f => f.far += 1 }
+            while !(Shared.with_mutex(state) { mut f => f.may_go_on }) { moment() }
+            if words == "no" { fail data.Refused { why: "T3 Code didn't answer." } }
+            return .Own(.SearchThreads(data.FoundThreads {}))
+        }
         if !(what is .Boards | .Search(_)) { fail data.Refused { why: "That board is gone." } }
         Shared.with_mutex(state) { mut f =>
             if !f.is_up { fail data.Gone { may_have_acted: false } }
@@ -180,6 +188,74 @@ test "however much changes, an open search is read again a second later, and the
             let count = Shared.with_mutex(state) { mut f => f.searches }
             let rests = (std.sys.Clock.now() - first) / data.REST
             ok.push(count >= 2 && count <= rests + 2)
+            ok
+        }
+        assert !held.contains(false)
+    }
+}
+
+/// Waits until so many searches in the threads began.
+priv fn begins(state: Shared<std.sync.Mutex<Far>>, count: u64) needs { std.sys.Clock } {
+    for _ in 0..10_000 {
+        let far = Shared.with_mutex(state) { mut f => f.far }
+        if far >= count { return }
+        moment()
+    }
+}
+/// The boards changed. Whether their page comes, and before everything else.
+priv fn updates(l: Link, state: Shared<std.sync.Mutex<Far>>, name: str) -> bool {
+    set(state) { mut f =>
+        f.name = name.clone()
+        f.events.push(.Changed(.Boards))
+    }
+    boards_of(next(l)) == name
+}
+/// The boards are on screen with the first news of the engine, and nothing else is on its way.
+priv fn settles(l: Link, reads: Vec<data.Read>) {
+    l.show(reads)
+    let (joined, there) = (false, false)
+    while !joined || !there {
+        let it = next(l)
+        if it is .None { return }
+        joined = joined || it is .Some(.Joined)
+        there = there || boards_of(it) == "Garden"
+    }
+}
+
+test "a slow look outside holds up no other page, and neither does one that fails" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        for words in ["pier", "no"] {
+            let held = with_link(Far {}) { l, state =>
+                let ok: Vec<bool> = []
+                let threads = data.Read.SearchThreads(words)
+                settles(l, [threads.clone(), .Boards])
+                begins(state, 1)
+                ok.push(updates(l, state, "Orchard") && updates(l, state, "Grove"))
+                set(state) { mut f => f.may_go_on = true }
+                let it = next(l)
+                ok.push(if words == "no" { it is .Some(.Unread { it: no }) && no.read == threads } else { it is .Some(.Page { it: page }) && page.read == threads })
+                ok.push(updates(l, state, "Garden"))
+                ok
+            }
+            assert !held.contains(false)
+        }
+    }
+}
+
+test "what a slow look outside finds isn't told once its page is closed, and one that is open again is read anew" {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+        let held = with_link(Far {}) { l, state =>
+            let ok: Vec<bool> = []
+            settles(l, [.SearchThreads("pier"), .Boards])
+            begins(state, 1)
+            l.show([.Boards])
+            // By the time this is there, the other thread has heard of the page that closed.
+            ok.push(updates(l, state, "Orchard"))
+            set(state) { mut f => f.may_go_on = true }
+            ok.push(l.came.recv_timeout(50_000_000) is .Err(_) && updates(l, state, "Grove"))
+            l.show([.SearchThreads("pier"), .Boards])
+            ok.push(next(l) is .Some(.Page { it }) && it.read == .SearchThreads("pier"))
+            set(state) { mut f => ok.push(f.far >= 2) }
             ok
         }
         assert !held.contains(false)
