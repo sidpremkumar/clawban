@@ -156,6 +156,11 @@ test "a saved token is used at the saved address with one press, which sends the
     assert r.outs() == ""
     r.told(.Key(data.GRAFANA_TOKEN.clone()), "Another address is saved for Grafana by now. Look at it again.", true)
     assert r.says().contains("Another address is saved") && r.says().contains("Yes, Use It There")
+    // Nothing is asked while the field holds an address that isn't saved.
+    r.press("Grafana address")
+    r.types("/other")
+    r.a.s.press(.ConfirmToken)
+    assert !r.says().contains("Yes, Use It There") && !r.says().contains("There is a saved token") && r.outs() == ""
     r.press("Remove Token")
     assert r.outs() == "{\"SetSecret\":{\"name\":\"grafana-api-key\",\"value\":null}} "
     page.confirms_grafana = false
