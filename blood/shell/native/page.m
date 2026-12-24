@@ -23,10 +23,16 @@ static NSString *const BLANK = @"about:blank";
 @property bool up, down;
 // When PRESS last told of one, as systemUptime; 0 once that has opened something.
 @property NSTimeInterval pressed;
+// What is to be shown once `g_ahead` is there.
+@property NSString *waits;
+- (void)add:(int)kind text:(NSString *)text;
+- (void)begin:(NSString *)html;
 @end
 
 static NSMutableDictionary<NSString *, ShellPage *> *g_pages;
 static NSMutableArray<NSArray *> *g_events;
+// Refuses what WebKit asks the network for ahead of a click. Each page has it before it loads anything.
+static WKContentRuleList *g_ahead;
 
 // Tells where there is something left to scroll to under the pointer. It runs beside the page, which can't see it or post
 // in its name. What scrolls by itself inside the page keeps the wheel while it can use it.
@@ -85,13 +91,36 @@ static bool set_unpublished(id object, NSString *key, bool value) {
 @end
 
 // No connection to where a link leads ahead of a click on it, and no question for its address. A macOS that names its features in another
-// way keeps the page as it is, and doesn't end the app.
+// way keeps the page as it is, and doesn't end the app. The rule refuses both as well, whatever switches there are.
 static void no_connection_ahead(WKPreferences *preferences) {
     if (![WKPreferences respondsToSelector:@selector(_features)] || ![preferences respondsToSelector:@selector(_setEnabled:forFeature:)]) return;
     @try {
         for (id feature in [WKPreferences _features])
             if ([@[@"LinkPreconnect", @"LinkDNSPrefetchEnabled"] containsObject:[feature valueForKey:@"key"]]) [preferences _setEnabled:NO forFeature:feature];
     } @catch (NSException *e) { (void)e; }
+}
+
+// Makes `g_ahead` and then loads what waits for it. Without it nothing is shown. The next page tries it again.
+static void refuse_ahead(void) {
+    static bool asked;
+    if (asked) return;
+    asked = true;
+    // A folder of its own: where two programs make it in one, it fails now and then. WebKit keeps the file open, so the folder can go.
+    NSURL *folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
+    [[WKContentRuleListStore storeWithURL:folder] compileContentRuleListForIdentifier:@"ahead"
+        encodedContentRuleList:@"[{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"ping\"]},\"action\":{\"type\":\"block\"}}]"
+        completionHandler:^(WKContentRuleList *list, NSError *error) {
+            [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
+            asked = false, g_ahead = list;
+            for (ShellPage *page in g_pages.allValues) {
+                NSString *html = page.waits;
+                page.waits = nil;
+                // Each page there is, also one that failed before, as it may show something later.
+                if (list) [page.configuration.userContentController addContentRuleList:list];
+                if (html && list) [page begin:html];
+                else if (html) [page add:FAILED text:error.localizedDescription ?: @"no rules"];
+            }
+        }];
 }
 
 void shell_page_run(WKWebView *page, WKContentWorld *world, NSString *function, NSArray *values, void (^then)(id)) {
@@ -155,6 +184,12 @@ uint64_t shell_page_opens(const uint8_t *url, size_t len, double since) {
     self.told = [NSMutableArray new];
     self.loaded = false;
     self.up = self.down = true, self.pressed = 0;
+    if (g_ahead) return [self begin:html];
+    self.waits = html;
+    refuse_ahead();
+}
+
+- (void)begin:(NSString *)html {
     self.loads++;
     self.load = [self loadHTMLString:html baseURL:nil];
 }
@@ -281,6 +316,7 @@ uint64_t shell_page_show(uint64_t host, uint32_t slot, const uint8_t *html, size
         page.host = host, page.slot = slot;
         page.navigationDelegate = page;
         page.allowsLinkPreview = NO; // A hard press on a link would load what it leads to.
+        if (g_ahead) [config.userContentController addContentRuleList:g_ahead];
         [config.userContentController addScriptMessageHandler:page name:@"clawban"];
         [config.userContentController addScriptMessageHandler:page contentWorld:ours() name:@"ours"];
         [config.userContentController addUserScript:[[WKUserScript alloc] initWithSource:PRESS
