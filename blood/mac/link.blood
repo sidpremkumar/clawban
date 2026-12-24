@@ -136,6 +136,15 @@ priv fn tell(came: std.sync.Channel<Came>, move what: Came) needs { shell.Waker 
     shell.Waker.wake()
 }
 
+/// `pass_on` for two at once. In `run_link` no build takes a second fork in a loop, though `blood check` does.
+priv fn pass_on_both(one: std.sync.Channel<Order>, other: std.sync.Channel<Order>, came: std.sync.Channel<Came>) needs { Threads, std.tasks.Tasks } {
+    scope {
+        let beside = fork { pass_on(one, came) }
+        pass_on(other, came)
+        std.tasks.Task.join_ok(move beside)
+    }
+}
+
 /// All of them, each with the channels of a `Link` that it needs, until `Link.close`. Blood lets a thread borrow a channel, but nothing
 /// that has one in it. The window forks this and goes on beside it.
 fn run_link(
@@ -149,10 +158,7 @@ fn run_link(
         all.push(fork { pass_on(said, came) })
         all.push(fork { pass_on(keys, came) })
         all.push(fork { pass_on(pulls, came) })
-        for _ in 0..LONG {
-            all.push(fork { pass_on(quick, came) })
-            all.push(fork { pass_on(long, came) })
-        }
+        for _ in 0..LONG { all.push(fork { pass_on_both(quick, long, came) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
     }
 }

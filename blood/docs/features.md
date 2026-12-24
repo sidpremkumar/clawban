@@ -114,7 +114,7 @@ line here is open**, that is until every line says "merged".
 | Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
 | Import: its window | 8 | 6f | merged | 532 / 282 |
-| The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | in PR #716 | – |
+| The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | in PR #717 | – |
 | The search and the import window in the app's window | 8 | 6f, after #700 and #701 | not begun | – |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | not begun | – |
 | Getting Started and Diagnostics in the app's window | 8 | 6f, after the search | not begun | – |
@@ -143,7 +143,7 @@ line here is open**, that is until every line says "merged".
 | The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | merged | – |
 | The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | merged | – |
 | The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | merged | – |
-| In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | not begun | – |
+| In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | merged | 35 / 105 |
 | The pages of an item in the Inbox, such as its canvas or web page, are shown on the iPhone | 9 | 6b | not begun | – |
 | The times on the iPhone go on while nothing else changes | 9 | 6b | not begun | – |
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | merged | 40 / 50 |
