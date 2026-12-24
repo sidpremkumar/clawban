@@ -116,7 +116,7 @@ where its packages' rows add up to more.
 | `screens.pick` | The menu of models, and a field with a list under it, for the other screens | `base`, `data`, `kit`, `ui` | 8 | with those | – |
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
-| `screens.yard` | The Shipping Yard's list | `data`, `kit`, `sidebar` | 8 | 620 | 200 |
+| `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
 | `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
