@@ -272,3 +272,79 @@ print("ZERO_SOCKETS_OK")
         }
     }
 }
+
+/// Answers with the head of the request that it got, as its body.
+const ECHO_SERVER: str = r#"
+import http.server, os
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        b = str(self.headers).encode("latin1")
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+http.server.HTTPServer(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
+"#
+
+const ASK_AS: str = r#"
+import socket, sys
+fp, tok, cname = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+def ask(*lines):
+    with socket.create_connection(("127.0.0.1", fp), timeout=5) as s:
+        s.sendall("\r\n".join(["GET /me HTTP/1.1", f"Host: 127.0.0.1:{fp}", *lines, "Connection: close", "", ""]).encode("latin1"))
+        got = b""
+        while True:
+            b = s.recv(65536)
+            if not b: break
+            got += b
+    head, _, body = got.decode("latin1").partition("\r\n\r\n")
+    return int(head.split(" ", 2)[1]), body
+def auth(body): return [l.split(":", 1)[1].strip() for l in body.splitlines() if l.lower().startswith("authorization:")]
+cookie = f"Cookie: {cname}={tok}; app=1"
+jwt = "Bearer eyJhbGciOiJSUzI1NiJ9." + "A1b2" * 1500 + ".sig"
+
+# The app's own sign-in arrives whole, however long and of whatever kind.
+for own in (jwt, "Basic YWxpY2U6c2VjcmV0", "bearer short", "Token abc"):
+    code, body = ask(cookie, f"Authorization: {own}")
+    assert code == 200 and auth(body) == [own], (code, own[:20], len(body))
+    assert tok not in body and "__clawban_ws_" not in body and "app=1" in body
+code, body = ask(f"X-Clawban-World-Token: {tok}", f"Authorization: {jwt}")
+assert code == 200 and auth(body) == [jwt] and tok not in body and "world-token" not in body.lower()
+
+# The World's own secret never does, in any spelling, alone or beside the app's.
+for spelt in (f"Authorization: Bearer {tok}", f"authorization:bearer   {tok}  ", f"Authorization: Bearer\t{tok}"):
+    for more in ([], [cookie]):
+        code, body = ask(spelt, *more)
+        assert code == 200 and auth(body) == [] and tok not in body, (code, spelt[:22])
+for pair in ([f"Authorization: Bearer {tok}", f"Authorization: {jwt}"], [f"Authorization: {jwt}", f"Authorization: Bearer {tok}"]):
+    code, body = ask(*pair)
+    assert code == 200 and auth(body) == [jwt] and tok not in body
+
+# An app's sign-in opens no front door.
+assert ask(f"Authorization: {jwt}")[0] == 403
+assert ask(f"Authorization: Bearer {tok}x")[0] == 403
+print("AUTH_OK")
+"#
+
+test "front door hands the app its own Authorization whole, and never the World's secret" {
+    provide { std.sys.Host, Native, ProxyNative } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-proxy-auth")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        provide { LiveWorlds(dir.path()), LiveProxy } {
+            let port = outside.Worlds.allocate_port()?
+            let proc = outside.Worlds.spawn(outside.WorldSpawn {
+                world_id: data.WorldId.new("w-proxy-auth"), repo: dir.path(), cwd: dir.path(), worktree_root: dir.path(), clawban_worktree: true
+                program: "/usr/bin/python3", args: ["-c", ECHO_SERVER.clone()], host: "127.0.0.1", port, port_allocated: true, approved: true
+            })?
+            defer { let _ = (try outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })).is_ok() }
+            let ready = false
+            for _ in 0..100u64 {
+                if (try outside.Worlds.step(.Probe { host: "127.0.0.1", port, port_allocated: true, path: "/", pid: proc.pid, timeout_ms: 250 })) is .Ok(.Probed(res)) && res.ready { ready = true; break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            }
+            assert ready
+            let door = ProxyService.start(port)?
+            defer ProxyService.stop(door.handle)
+            let (ok, out, err) = run_py(ASK_AS, ["${door.front_door_port}", door.token.clone(), front_door_cookie_name(door.front_door_port)])
+            assert err == "" && out == "AUTH_OK" && ok
+        }
+    }
+}

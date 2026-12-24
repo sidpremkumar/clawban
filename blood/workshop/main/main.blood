@@ -16,11 +16,11 @@ const HEARTBEAT_EVERY: u64 = 10
 
 bundle Needs = {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc,
-    engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys
+    engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys, std.tasks.Tasks
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys } {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native, worlds.ProxyNative, worlds.OtelNative, work.ChanSys, web.Sys, std.tasks.PoolTasks } {
         // MANDATORY: MUST be the VERY FIRST call before opening any file or socket.
         if !engine.begins_clean() { return said("it was started with a connection to the engine") }
         std.sys.Process.ignore_sigpipe()
@@ -54,13 +54,16 @@ priv fn run() needs { Needs } fails { Stop } {
     let _ = worlds.reap_orphaned_pgids(place.path(), 200)
     if place.path() != told { let _ = worlds.reap_orphaned_pgids("", 200) }
 
+    // Their dev servers are gone now, so the checkouts of a killed worker's Capsules can go as well.
+    let _ = capsules.reap_stale_worktrees()
+
     provide { worlds.LiveWorlds(home), worlds.LiveProxy, worlds.LiveOtel, outside.AppleHashes, work.LiveChannels(home), web.Native.Live } {
         provide { web.Names.Live } {
             provide { web.Apple } {
                 if is_dry_run {
-                    provide { outside.DryRunWorlds, outside.DryRunChannels } { serve_loop(socket, place.path(), folder, is_dry_run)? }
+                    provide { outside.DryRunWorlds, outside.DryRunChannels } { serve_all(socket, place.path(), folder, is_dry_run)? }
                 } else {
-                    serve_loop(socket, place.path(), folder, is_dry_run)?
+                    serve_all(socket, place.path(), folder, is_dry_run)?
                 }
             }
         }
@@ -76,9 +79,26 @@ priv fn clear_ready(folder: files.Folder) needs { std.sys.Fs } {
     let _ = (try folder.remove(READY_FILE)).is_ok()
 }
 
+/// The loop, and beside it the thread that runs Capsules. When the loop ends, the run that goes on is given up and its worktree and
+/// dev server go before the program does.
+priv fn serve_all(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool)
+    needs { Needs, outside.Worlds, outside.Channels, outside.Hashes, worlds.ProxyService, worlds.OtelService, web.Native } fails { Stop } {
+    // One Capsule at a time: `GraphOwner` hands over the next when it has the result of the last.
+    let (jobs, told): (std.sync.Channel<CapsuleJob>, std.sync.Channel<CapsuleDone>) = (std.sync.Channel.new<CapsuleJob>(1), std.sync.Channel.new<CapsuleDone>(1))
+    defer { std.sync.Channel.release(move jobs); std.sync.Channel.release(move told) }
+    let served: Result<(), Stop> = scope {
+        let worker = fork { run_capsules(jobs, told) }
+        let served: Result<(), Stop> = try serve_loop(socket, place_path, folder, is_dry_run, jobs, told)
+        jobs.close()
+        std.tasks.Task.join_ok(move worker)
+        served
+    }
+    served?
+}
+
 /// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, owns the sole `.bdb` World Graph,
 /// and serves world + graph orders until the engine exits.
-priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool)
+priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool, jobs: std.sync.Channel<CapsuleJob>, told: std.sync.Channel<CapsuleDone>)
     needs { Needs, outside.Worlds, outside.Channels, outside.Hashes, worlds.ProxyService, worlds.OtelService, web.Native } fails { Stop } {
     let pid: u32 = std.os.current_pid()
     let graph_owner = GraphOwner.open(place_path, folder, is_dry_run)?
@@ -127,6 +147,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
                 else if manager.apply_order(order) { dirty = true }
             }
         }
+        if graph_owner.pass_capsules(jobs, told) { dirty = true }
         if manager.tick(POLL_MS) { dirty = true }
         let summaries = manager.summaries()
         if graph_owner.ingest_world_flows(summaries) { dirty = true }
