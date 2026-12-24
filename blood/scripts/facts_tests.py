@@ -336,6 +336,22 @@ class Map(unittest.TestCase):
                     self.assertNotIn("note ", self.said)
 
 
+class Shows(unittest.TestCase):
+    def test_a_step_that_failed_shows_first_what_failed_further_up_and_then_its_end(self):
+        shows = next(line for line in (facts.ROOT / "scripts/check.sh").read_text().splitlines() if line.startswith("shows() "))
+        end = [f"ok    {n}" for n in range(39)]
+        for above, first in (
+            (["ok    a", "FAIL  the box", "  fail cases=1: b", "ok    failure is told", "failures are fine"], ["FAIL  the box", "  fail cases=1: b"]),
+            ([f"FAIL  {n}" for n in range(30)], [f"FAIL  {n}" for n in range(20)]),
+            ([], []),
+        ):
+            with self.subTest(above=above), tempfile.NamedTemporaryFile("w+") as log:
+                log.write("\n".join([*above, "FAIL  at the end", *end]) + "\n")
+                log.flush()
+                said = subprocess.run(["/bin/bash", "-c", shows + '; shows "$1"', "-", log.name], check=True, capture_output=True, text=True).stdout
+                self.assertEqual(said.splitlines(), ["        " + line for line in [*first, "FAIL  at the end", *end]])
+
+
 class Alone(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

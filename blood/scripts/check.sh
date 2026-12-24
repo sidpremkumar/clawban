@@ -32,6 +32,8 @@ packages="$(sed -n 's/^run asan//p' <<<"$chosen")"
 logs=build/check
 rm -rf "$logs"; mkdir -p "$logs" build/db
 lint() { blood --db build/db/lint --json lint 2>/dev/null | scripts/facts.py lint; }
+# What a step that failed said: its last 40 lines, and before them the first 20 further up that say what failed.
+shows() { { tail -r "$1" | sed 1,40d | tail -r | grep -iE '^[[:space:]]*fail(ed)?[^[:alpha:]]' | head -20; tail -40 "$1"; } | sed 's/^/        /'; }
 names=() pids=()
 # step NAME COMMAND.. starts one; the results are read below, in this order.
 # Runs what it is given without the lock that `facts.py alone` left open: a test looks at what the programs it starts were given.
@@ -78,7 +80,7 @@ for i in "${!names[@]}"; do
     else
         if only_timed "$logs/$name.log"; then again+=("$name"); else failed=1; fi
         echo "FAIL  $name${beside:+, beside the Rust check}"
-        tail -40 "$logs/$name.log" | sed 's/^/        /'
+        shows "$logs/$name.log"
     fi
 done
 
@@ -92,7 +94,7 @@ for name in ${again[@]+"${again[@]}"}; do
     elif own tests "$name" >"$logs/$name-again.log" 2>&1; then
         echo "ok    $name, alone: $(tail -1 "$logs/$name-again.log")"
     else
-        failed=1; echo "FAIL  $name, alone"; tail -40 "$logs/$name-again.log" | sed 's/^/        /'
+        failed=1; echo "FAIL  $name, alone"; shows "$logs/$name-again.log"
     fi
 done
 
@@ -100,7 +102,7 @@ done
 for name in engine mcp pack takeover; do
     runs $name || continue
     if own "scripts/$name/check.sh" >"$logs/$name.log" 2>&1; then echo "ok    $name: $(tail -1 "$logs/$name.log")"; else
-        failed=1; echo "FAIL  $name"; tail -40 "$logs/$name.log" | sed 's/^/        /'
+        failed=1; echo "FAIL  $name"; shows "$logs/$name.log"
     fi
 done
 echo "      exit $failed"
