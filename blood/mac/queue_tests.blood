@@ -4,8 +4,7 @@ namespace mac
 priv const GATES: u64 = 6
 priv fn gate(n: u64) -> data.Pull { data.Pull { url: gate_url(n), number: n, title: "Oil gate $n", state: .Open, checks: .None, review: .None, by: .Some("ada") } }
 priv fn gate_url(n: u64) -> str { "https://github.com/acme/garden/pull/$n" }
-priv fn gate_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .Clean, text: "Gate $n squeaks.", pull: gate(n), files: [data.PullFile { path: "gate.txt", patch: .Some("@@ -1 +1 @@\n-old\n+new"), added: 1, removed: 1 }], changed: 1 } }
-priv fn gates(config: data.ReviewConfig, crewed: bool = false) -> data.BoardPage {
+priv fn gate_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .Clean, text: "Gate $n squeaks.", pull: gate(n), files: [data.PullFile { path: "gate.txt", patch: .Some("priv fn gates(config: data.ReviewConfig, crewed: bool = false) -> data.BoardPage {
     let page = board_page(GATES, crewed)
     page.board.review = .Some(json.keep(config.clone()))
     page
@@ -16,10 +15,14 @@ priv fn known(cards: bool = false) -> data.ReviewConfig {
     for n in [7u64, 8, 9] { let _ = config.seen.insert("acme/garden#$n", base.Moment { ms: 1 }) }
     config
 }
+/// These boards are there, and no other.
+priv fn Rig.lists_boards(mut r: Rig, all: [u64]) {
+    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n), name: "Board $n", symbol: "tray", review: if n == GATES { .Some(.Mine) } else { .None } } for n in all] }))
+}
 /// The window on that board, without the pages of its pull requests.
 priv fn on_gates(page: data.BoardPage) -> Rig {
     let r = rig()
-    r.page(.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Board 1", symbol: "tray" }, data.BoardRow { id: number(GATES), name: "Gates", symbol: "tray", review: .Some(.Mine) }] }))
+    r.lists_boards([1, GATES])
     r.hear(.Side { what: .Go(.Board(number(GATES))) })
     r.shows(page.clone())
     r
@@ -39,6 +42,9 @@ priv fn at_seven() -> Rig {
 }
 priv fn Rig.has_gate(r: Rig, n: u64) -> bool { r.a.window.pulls.is_on(gate_url(n)) }
 priv fn Rig.types_words(mut r: Rig) { if shell.App.typed(r.a, Win.Main, PULL_SLOT, .Text { edit: 100_000, text: "Half a thought", links: [], from: 14, to: 14, height: 20.0 }) is .Some(msg) { r.hear(msg.clone()) } }
+priv fn Rig.has_no_queue(r: Rig) -> bool {
+    !r.a.window.queue.screen.has_draft() && !r.a.window.queue.screen.has_form() && r.a.window.queue.screen.of_board() is .None && !r.a.window.reads.contains(.Pulls(number(GATES))) && !r.says("Oil gate 8")
+}
 /// What the board is told, and nothing else may be sent.
 priv fn Rig.board_hears(mut r: Rig) -> Vec<data.ReviewEdit> needs { std.test.Asserts } {
     let out: Vec<data.ReviewEdit> = []
@@ -87,6 +93,39 @@ test "unsent words keep their page until the user says so, also on a review boar
     // A press on the picked row is a wish for its page.
     r.hear(.Queue { what: .Find { what: .Line { key: "acme/garden#7", takes: false } } })
     assert r.a.window.pulls.asking == .Some(.To(gate_url(7)))
+}
+
+test "unsent words outlive another board, one that goes, a queue without their pull request and their own board" {
+    let r = at_seven()
+    r.types_words()
+    r.heard_of(.Pulls(number(GATES)), .Pulls(data.PullsPage {}))
+    assert r.has_gate(7) && r.a.window.pulls.has_draft() && r.a.window.pulls.asking is .None
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    assert r.a.window.pulls.has_draft()
+    r.lists_boards([GATES])
+    assert r.has_gate(7) && r.a.window.pulls.has_draft() && r.a.work().pulls.contains("Half a thought")
+    // They belong to the pull request, and the list over all boards still leads there.
+    r.lists_boards([1])
+    assert r.a.window.pulls.has_draft() && r.a.work().pulls.contains("Half a thought")
+    r.hear(.Do { it: .PullRequests })
+    assert r.has_gate(7) && r.says("Gate 7 squeaks.") && r.a.window.pulls.asking is .None
+}
+
+test "a board that is deleted takes its queue and its sheet with it, and a queue that comes late brings nothing back" {
+    let r = at_seven()
+    r.hear(.Queue { what: .Add })
+    r.hear(.Queue { what: .Form { what: .Link { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "acme/garden#41" } } } } })
+    assert r.a.window.queue.screen.has_draft()
+    r.lists_boards([1])
+@@.window.queue.screen.has_draft() && !r.a.window.queue.screen.has_form() && r.a.window.queue.screen.of_board() is .None && !r.a.window.reads.contains(.Pulls(number(GATES))) && !r.says("Oil gate 8") }
+    assert r.has_no_queue() && r.a.window.side.on == .Board(number(1))
+    r.queues()
+    assert r.has_no_queue()
+    // Brought back, it reads its queue anew.
+    r.lists_boards([1, GATES])
+    r.hear(.Side { what: .Go(.Board(number(GATES))) })
+    r.shows(gates(known()))
+    assert r.says("Reading the pull requests") && !r.a.window.queue.screen.has_form()
 }
 
 test "the page and the captain's panel share the one chat, and where there is too little room the queue or the page has it" {

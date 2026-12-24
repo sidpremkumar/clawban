@@ -171,6 +171,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.go_to_made()
                 if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
+                w.queue.screen.has_boards(page.boards)
                 w.bridge.icons = [(b.id, w.side.icon_of(b)) for b in page.boards]
             }
             .Connections(known) => {
@@ -178,7 +179,6 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.side.services = known.rows.clone()
                 w.side.offers_rex = known.offers_rex
                 w.side.can_sync = if known.row_of(.Linear) is .Some(r) { r.is_connected() } else { false }
-                for f in mut w.making.form { f.linear(w.side.can_sync) }
                 for f in mut w.making.form { f.linear(w.side.can_sync) }
             }
             .Board(page) => if w.side.on == .Board(page.board.id) {

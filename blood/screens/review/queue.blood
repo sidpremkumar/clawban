@@ -130,6 +130,15 @@ pub fn Queue.show(mut s: Queue, page: data.BoardPage) {
     s.settles()
 }
 
+/// These are all the boards there are. One that is gone takes its queue and its open form with it, so it begins anew when it is brought back.
+pub fn Queue.has_boards(mut s: Queue, rows: [data.BoardRow]) {
+    if s.form is .Some((board, _)) && !rows.any({ row => row.id == board }) { s.form = .None }
+    let .Some(board) = s.board else { return }
+    if rows.any({ row => row.id == board }) { return }
+    s.board = .None
+    s.page = .None
+}
+
 /// Takes the page that a read gave.
 pub fn Queue.take(mut s: Queue, what: data.Read, page: data.Page) {
     if page is .Pull(found) { return s.found(what, found) }
