@@ -237,9 +237,8 @@ CASES = {
 
 def main():
     was_there = BUILD.exists()
-    if "--built" not in sys.argv:
-        for what in "trial", "rounds":
-            subprocess.run(["nice", "blood", "--db", "build/db/build", "build", f"engine.{what}.main", "-o", f"build/engine-{what}"], cwd=ROOT, check=True, stdin=subprocess.DEVNULL)
+    if subprocess.run([ROOT / "scripts/facts.py", "build", *sys.argv[1:], "engine.trial:engine-trial", "engine.rounds:engine-rounds"]).returncode:
+        sys.exit(1)
     failed = 0
     try:
         if not OLDER.exists():

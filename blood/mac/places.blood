@@ -69,12 +69,18 @@ fn Window.lead_late(mut w: Window, n: u64) {
     w.chats.asks.push(.OpenWeb { url: take_own(mut w.leads, n) ?? return })
 }
 
-/// The thread of a card's agent whose app can be opened, and whether its finished run is news to the user.
-fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<base.of.Thread>, bool)> {
+/// The card's rows, on the board on show and among the agents of every board.
+fn Window.rows_of(w: Window, card: base.Id<base.of.Card>) -> Vec<data.CardRow> {
     let all: Vec<data.CardRow> = if w.page is .Some((page, _)) { page.cards.clone() } else { [] }
     all.append_move(w.boards.agents.clone())
+    all.retain({ one => one.id == card })
+    all
+}
+
+/// The thread of a card's agent whose app can be opened, and whether its finished run is news to the user.
+fn Window.app_of(w: Window, card: base.Id<base.of.Card>) -> Option<(base.TextId<base.of.Thread>, bool)> {
     // On the card's own page a press asks also for one that is missing: there is no other page to show, and the engine says what it lacks.
-    let row = all.find({ one => one.id == card && (sidebar.has_app(one) || w.card.on == .Some(card)) })?
+    let row = w.rows_of(card).find({ one => sidebar.has_app(one) || w.card.on == .Some(card) })?
     .Some((row.thread.clone()?, row.finished_at.is_some()))
 }
 
