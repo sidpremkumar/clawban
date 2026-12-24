@@ -106,7 +106,12 @@ pub enum In {
     Seen { seen: bool }
     ReadAgain
     Drawn { item: str, what: kit.WebPress }
+    /// Something was done in what stands live under a message: to which item, and what that asked. Whoever draws it takes it before the
+    /// chat does.
+    Live { key: str, ask: str, what: LiveIn }
 }
+
+pub enum LiveIn { Form { what: kit.FormIn }, More, Go, Dismiss }
 
 pub struct Screen {
     pub talks: Vec<Talk>
@@ -130,9 +135,8 @@ pub struct Screen {
     outs: Vec<Out> = []
     /// Where the list is in the window.
     view: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
-    /// The code copied last: its row and text, its pane, and how many there were before.
-    copied: Copied = Copied {}
-    copies: u64 = 0
+    /// The code copied last: its row, text and pane.
+    copied: kit.Copied<Code> = kit.Copied.new<Code>()
     /// What is told of a pull request while the pointer rests on a link to it, by [[pull_key]].
     pub about: Map<str, str> = Map.new()
     /// The link under the pointer, and how many there were.
@@ -155,9 +159,9 @@ struct Resting { url: str, at: ui.Rect, over: Option<ui.Id> = .None, shows: bool
 /// "acme/web#12" for any address that leads to that pull request, and "" for others.
 pub fn pull_key(url: str) -> str { if kit.text.pull_request(url) is .Some(at) { std.text.lower("${at.repository}#${at.number}") } else { "" } }
 
-/// The code that was copied last.
-@derive(Copy)
-struct Copied { row: u64 = 0, bit: u32 = 0, pane: u32 = 0 }
+/// Code in a message.
+@derive(Copy, Eq)
+struct Code { row: u64, bit: u32, pane: u32 }
 
 /// A picture near the view, and its pixels and size once the app has them.
 struct Pixels { path: str, image: Option<ui.ImageId> = .None, w: f32 = 0.0, h: f32 = 0.0, ms: u64 = 0 }
@@ -236,6 +240,13 @@ pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
     s.index = move index
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
+}
+
+/// Where what `card` draws for that entry stands, while its row is near the view.
+pub fn Screen.room_of(s: Screen, item: str) -> Option<ui.Id> {
+    let c = s.talks[s.now]
+    for n in c.near { if n.drawn is .Some(_) && c.item(n.row.seq).id == item { return .Some(s.list_id().child("rows").child("strip").index(n.row.key()).child("drawn").child("room")) } }
+    .None
 }
 
 pub fn Screen.list_id(s: Screen) -> ui.Id { s.id.child("chat").child("body").child("messages") }
@@ -380,13 +391,11 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 .CopyCode { pane } => {
                     let .Some(r) = l.panes[pane.to_u64() - 1].code else { return }
                     s.outs.push(.Copy { text: l.text[r.from..r.to].clone() })
-                    s.copied = Copied { row: s.talks[now].rows[ix].key(), bit, pane }
-                    s.copies += 1
-                    cmds.after(std.time.millis(1500), .CopiedOver { count: s.copies })
+                    s.copied.shows(Code { row: s.talks[now].rows[ix].key(), bit, pane }, mut cmds, { count => In.CopiedOver { count } })
                 }
             }
         }
-        .CopiedOver { count } => if count == s.copies { s.copied = Copied {} }
+        .CopiedOver { count } => s.copied.ends(count)
         .Latest => s.talks[now].scroll.to_end()
         .Show { pick } => {
             s.show(pick.ix)
@@ -465,6 +474,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             }
         }
         .Drawn { item, what } => s.outs.push(.Pressed { chat: s.talks[now].key.clone(), item, what })
+        .Live { .. } => {}
         .ReadAgain => {
             s.talks[now].opening = true
             s.outs.push(.Again { chat: s.talks[now].key.clone() })

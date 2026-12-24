@@ -76,9 +76,6 @@ pub fn Import.new(at: ui.Id, from: From, board: Option<data.BoardPage>, column: 
     s
 }
 
-/// Something is typed to look for.
-pub fn Import.has_draft(s: Import) -> bool { s.find.field.value.trim() != "" }
-
 /// Takes its board as it is now. Any other changes nothing.
 pub fn Import.knows(mut s: Import, page: data.BoardPage) {
     let id: Option<base.Id<base.of.Board>> = if s.board is .Some(had) { .Some(had.board.id) } else { .None }
@@ -148,28 +145,16 @@ priv fn fields_of(one: data.Importable) -> Vec<str> {
     let .Thread(thread) = one.what else { return [] }
     let out: Vec<str> = [thread.title.clone(), one.project.clone(), status_of(thread), thread.id.text.clone(), thread.folder.clone() ?? ""]
     if thread.pane is .Some(pane) {
-        out.push(cli_name(pane.cli))
+        out.push(pane.cli.title())
         out.push(pane.session_id.text.clone())
     }
     out
 }
 
-fn cli_name(cli: data.RexCli) -> str { match cli { .Claude => "Claude Code", .Codex => "Codex", .Agy => "Antigravity" } }
-
 /// What a thread is doing, or how it ended.
 fn status_of(thread: data.Thread) -> str {
     if thread.status is .Waiting { return "Needs input" }
-    if thread.status.is_active() { return "Running" }
-    let open = thread.pulls.count { pull => pull.state is .Some(.Open) }
-    if open == 0 && thread.pulls.any({ pull => pull.state is .Some(.Merged) }) { return "PR merged" }
-    if open > 0 { return if open == 1 { "PR open" } else { "$open PRs open" } }
-    match thread.status {
-        .Completed | .Idle => "Finished"
-        .Failed => "Failed"
-        .Interrupted | .Cancelled | .RolledBack => "Stopped"
-        .Missing => if thread.runtime is .Rex { "Pane missing" } else { "Thread missing" }
-        _ => "Unknown"
-    }
+    thread.status.words([pull.state for pull in thread.pulls], thread.runtime is .Rex)
 }
 
 priv fn Import.relist(mut s: Import) {

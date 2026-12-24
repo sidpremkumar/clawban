@@ -181,14 +181,16 @@ pub struct LinkIndex {
 /// Only an app's own screen follows it, and never macOS.
 pub const PLACE: str = "place:"
 
-/// Whether it names a file and a line of it, or some.
-fn is_place(text: str) -> bool {
+/// The file and the line that "app/gate.txt:7" stands for, or the first of the lines in "app/gate.txt:7-9".
+pub fn place_in(text: str) -> Option<(str, u32)> {
     let found: Option<u64> = try text.rfind(":")
-    let .Some(at) = found else { return false }
+    let at = found?
     let (path, lines): (view str, view str) = (text[..at], text[at + 1..])
     let end = lines.skip_bytes(0, std.text.is_ascii_digit)
     let is_range = end < lines.len() && lines.byte(end) == '-' && end + 1 < lines.len() && lines.skip_bytes(end + 1, std.text.is_ascii_digit) == lines.len()
-    end > 0 && end < 8 && (end == lines.len() || is_range) && (path.contains("/") || path.contains(".")) && !path.contains(" ") && !path.contains(":")
+    if end == 0 || end > 7 || !(end == lines.len() || is_range) || !(path.contains("/") || path.contains(".")) || path.contains(" ") || path.contains(":") { return .None }
+    let line: Option<u64> = try std.text.parse_u64(lines[..end])
+    .Some((path.to_owned(), line?.to_u32()))
 }
 
 priv fn note(mut names: Map<str, str>, name: str, value: str) {

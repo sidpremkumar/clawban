@@ -35,10 +35,10 @@ fn act_on(held: Shared<std.sync.Mutex<Held>>, pull: str, what: data.PullAct) nee
         }
         .Labels { add, remove } => label(held, id, add, remove)?
         .RerunFailed { check } => {
-            let (repo, run) = run_of(check) ?? fail refused("Only a check of GitHub's own Actions can be run again from here.")
+            let (repo, run) = data.actions_run(check) ?? fail refused("Only a check of GitHub's own Actions can be run again from here.")
             // The address is whatever the service behind the check wrote.
-            if !std.text.eq_ignore_ascii_case(repo.text(), id.repo.text()) { fail refused("That check belongs to another repository.") }
-            let _ = printed(held, gh(["run", "rerun", "$run", "--failed", "--repo", repo.text()], false, REVIEWING_MS))?
+            if !std.text.eq_ignore_ascii_case(repo, id.repo.text()) { fail refused("That check belongs to another repository.") }
+            let _ = printed(held, gh(["run", "rerun", "$run", "--failed", "--repo", repo.clone()], false, REVIEWING_MS))?
         }
         .Merge { head, method, as_admin } => merge(held, id, head, method, as_admin)?
         .Run { .. } => fail refused("A command of the user's own is looked up first.")
@@ -71,13 +71,6 @@ priv fn on_line(c: data.PullComment) -> str fails { outside.Failed } {
         }
     }
     object(parts)
-}
-
-/// The run of a workflow that a check's address belongs to: `https://github.com/o/r/actions/runs/123/job/456`.
-fn run_of(check: str) -> Option<(Repo, u64)> {
-    let parts = path_on(check, ["github.com"])?
-    if parts.len() < 5 || parts[2] != "actions" || parts[3] != "runs" { return .None }
-    .Some((Repo.of(parts[0], parts[1])?, std.num.parse_u64(parts[4]) ?? return .None))
 }
 
 /// Its whole name, never the beginning of one.

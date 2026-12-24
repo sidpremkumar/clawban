@@ -176,13 +176,12 @@ priv fn open_asks(mut board: data.Board, card: base.Id<base.of.Card>, at: base.M
         let item: data.InboxItem = board.inbox[i].value.clone()
         if !is_ask(item) || card_of(item) != .Some(card) { continue }
         board.inbox[i].value.user_spoke_at = .Some(at)
-        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${kind_name(item.kind)}] ${fence.inline(base.noted(data.without_tag(item.summary), 140))}") }
+        if asks.len() < MOST_ITEMS { asks.push("${item.id.text} [${item.kind.name()}] ${fence.inline(base.noted(data.without_tag(item.summary), 140))}") }
     }
     if asks.is_empty() { return "" }
     ". Still open in the Inbox about this card: ${std.text.join(asks, "; ")}. If what the user just said answers or overtakes one, clear it now with clawban_inbox_resolve {item, answer} (the board's minion: that withdraws its own item, `answer` is why; a captain: `answer` is the user's answer, in their words), so they aren't asked again. If it doesn't, leave it"
 }
 
-priv fn kind_name(kind: data.InboxKind) -> str { match kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" } }
 
 priv fn user_said(agent: data.Agent, what: data.Happening) -> Option<(str, str)> {
     match what {

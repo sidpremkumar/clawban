@@ -32,6 +32,7 @@ priv fn Owner.set(mut o: Owner, key: str, value: str, at: base.Moment) needs { d
         fail why
     }
     o.settings = next
+    o.revision += 1
     // What a service said was about the settings before.
     if key.starts_with("grafana.") { o.stood.retain({ row => row.service != .Grafana }) }
     if key == "hex.enabled" { o.stood.retain({ row => row.service != .Hex }) }
@@ -157,7 +158,25 @@ fn Owner.services(o: Owner) -> Vec<data.ServiceRow> {
 }
 
 /// What the foot of the sidebar shows. Of Hex nothing, unless the user turned it on.
-fn Owner.connections(o: Owner) -> data.Connections { data.Connections { rows: [row.clone() for row in o.services() if row.service != .Hex || !(row.state is .Off)], offers_rex: o.only_rex && !o.settings.value.rex.value.enabled } }
+fn Owner.connections(o: Owner) -> data.Connections {
+    let (uses_rex, has_t3): (bool, bool) = (o.settings.value.rex.value.enabled, o.ready.get_cloned_str(data.T3_APP) ?? true)
+    let (needs_linear, sync_failed, synced_at): (bool, Option<str>, Option<base.Moment>) = last_sync(o.boards.value)
+    let rows: Vec<data.ServiceRow> = [if row.service == .Linear { data.ServiceRow { synced_at, ..row.clone() } } else { row.clone() } for row in o.services() if row.service != .Hex || !(row.state is .Off)]
+    data.Connections { rows, offers_rex: o.only_rex && !uses_rex, only_rex: uses_rex && !has_t3, needs_linear, sync_failed }
+}
+
+/// Whether a board syncs with Linear, why the last sync of one failed, and when the newest that didn't ended. A completed board syncs no more.
+fn last_sync(boards: data.Workspace) -> (bool, Option<str>, Option<base.Moment>) {
+    let (needs, failed, newest): (bool, Option<str>, Option<base.Moment>) = (false, .None, .None)
+    for b in boards.boards {
+        let .Some(link) = b.value.linear else { continue }
+        if b.value.completed_at.is_some() { continue }
+        needs = true
+        if failed.is_none() { failed = link.value.last_sync_error.clone() }
+        if link.value.last_synced_at is .Some(at) { if newest.is_none() || newest is .Some(old) && at.ms > old.ms { newest = .Some(at) } }
+    }
+    (needs, failed, newest)
+}
 
 /// Takes what `set_up` found out, before the answer goes out. It fails when a new repository can't be saved.
 fn Owner.has_set_up(mut o: Owner, came: SetUp, at: base.Moment) needs { data.BoardRules, Keeper } fails { data.Refused } {
@@ -200,6 +219,6 @@ fn app_done(what: data.AppCommand) needs { outside.RexHooks, outside.Repos } fai
     match what {
         .RexHook { cli, on } => outside.RexHooks.set_hook(cli, on)?
         .Clove { folder, on } => outside.Repos.set_clove(folder, on)?
-        _ => fail outside.Failed { fault: .NotReady, why: NOT_YET }
+        .Set { .. } | .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .Look { .. } | .Open { .. } | .Reread { .. } | .Tools { .. } | .SaveAgain | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Dictate { .. } => fail outside.Failed { fault: .NotReady, why: NOT_YET }
     }
 }

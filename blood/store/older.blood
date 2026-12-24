@@ -114,9 +114,10 @@ priv fn copy_of(path: str, list: List) -> data.OlderCopy {
     data.OlderCopy { path: path.clone(), bytes, at: list.at }
 }
 
-/// Whether nothing is lost with the file `name` as it is now: it isn't there, this Clawban wrote it, or the last copy has it.
+/// Whether nothing is lost with the file `name` as it is now: it isn't there, this Clawban wrote it, or the last copy has it. Of one that
+/// only iCloud has nobody knows, so it isn't kept.
 fn Held.is_kept(h: Held, name: str) -> bool needs { std.sys.Fs, files.Notes } {
-    let bytes: Option<Vec<u8>> = h.folder.load(name, MOST) catch { files.Failed { .. } => return false }
+    let bytes: Option<Vec<u8>> = h.folder.load_here(name, MOST) catch { files.Failed { .. } => return false }
     let hash = files.Notes.hash(bytes ?? return true)
     if h.folder.has_note(name, hash) { return true }
     let .Some((_, list)) = h.newest() else { return false }

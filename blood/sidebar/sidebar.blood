@@ -61,8 +61,6 @@ pub enum In {
     Move { x: f32, y: f32 }
     Up
     Lost
-    /// A wheel over a row, which Blood gives to nobody else.
-    Wheel { dx: f32, dy: f32, t_ns: u64, precise: bool }
     /// A right click, or without a point a key or a button.
     Menu { of: Of, at: Option<Pt> }
     Go(On)
@@ -110,7 +108,7 @@ pub struct Sidebar {
     /// How much waits on the user, over all boards.
     pub waiting: u64 = 0
     /// What counts as waiting now: a card that a coordinator has doesn't until its time is over. Whoever owns the window sets it
-    /// when `next_look` says so; the sidebar reads no clock.
+    /// each minute and when something happened; the sidebar reads no clock.
     pub now: base.Moment = base.Moment { ms: 0 }
     /// A chat is on show in which a press with ⌘ names a board.
     pub names: bool = false
@@ -448,7 +446,6 @@ pub fn Sidebar.on(mut s: Sidebar, move input: In, mut cmds: ui.Cmds<In>) {
         .Move { x, y } => s.moved(Pt { x, y })
         .Up => s.let_go()
         .Lost => s.hold = .Free
-        .Wheel { dx, dy, t_ns, precise } => s.upper.on(.Past { dx, dy, t_ns, precise }, mut cmds, { what => .Upper { what } })
         .Menu { of, at } => {
             s.hold = .Free
             // Without a point, `measured` finds one.

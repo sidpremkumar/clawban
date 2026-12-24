@@ -22,7 +22,7 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
         let on_it: Vec<u64> = cards.lookup(board.id.text()) ?? []
         let named_so: Option<i64> = if by_words { score(wanted, base.bare(board.name)) } else { .None }
         if named_so is .Some(points) { names.push((points, board_row(boards, board, turns_on(boards, board, on_it)))) }
-        let family: Family = family_of(boards, board)
+        let family: Family = family_of(boards, board, on_it)
         let bare: Vec<(i64, data.CardRow)> = []
         for i in on_it {
             let card: view data.Card = boards.cards[i].value
@@ -43,8 +43,8 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
                 bare.push((best, row))
                 continue
             }
-            let place: u8 = match row.needs { .Some(.Failed) => 0, .Some(.Answer) => 1, .Some(_) => 2, .None => if agent.value.is_working() { 3 } else { 4 } }
-            found.push((best, place, (agent.value.updated_at ?? agent.value.started_at).ms, row))
+            let (place, latest): (u8, i64) = standing(row.needs, agent.value)
+            found.push((best, place, latest, row))
         }
         bare.sort_by { a, b => b.0.cmp(a.0) }
         for n in 0..std.num.min(bare.len(), PLAIN) { plain.push(bare[n].clone()) }
@@ -53,6 +53,11 @@ priv fn search_page(boards: data.Workspace, text: str, seen: data.Seen) -> data.
     plain.sort_by { a, b => b.0.cmp(a.0) }
     found.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else { b.2.cmp(a.2) } }
     data.SearchPage { boards: [one.1.clone() for one in names], cards: [one.3.clone() for one in found], plain: [one.1.clone() for one in plain] }
+}
+
+/// Where an agent stands among all of them, and when it changed last.
+priv fn standing(needs: Option<data.Needs>, agent: data.Agent) -> (u8, i64) {
+    (match needs { .Some(.Failed) => 0, .Some(.Answer) => 1, .Some(_) => 2, .None => if agent.is_working() { 3 } else { 4 } }, (agent.updated_at ?? agent.started_at).ms)
 }
 
 /// A search gives no more threads than these.
@@ -180,18 +185,21 @@ priv fn pull_rows(boards: data.Workspace, board: data.Board, seen: data.Seen) ->
     rows
 }
 
+/// GitHub tells no two repositories apart by capitals, and a board's config has them as somebody typed them.
+priv fn same(repo: str, other: str) -> bool { std.text.eq_ignore_ascii_case(repo, other) }
+
 priv fn review_rows(config: data.ReviewConfig, pulls: Vec<data.Pull>) -> Vec<data.PullRow> {
     let rows: Vec<(u64, str, u8, i64, data.PullRow)> = []
     for pull in pulls {
         if pull.state != .Open { continue }
         let (repo, _) = data.pull_parts(pull.url) ?? { continue }
         // The user's own only when they want them, or pinned one.
-        if pull.mine && config.shows_own != .Some(true) && !config.pinned.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
-        if config.hidden_repos.contains(repo) || config.hidden.any({ one => one.value.repo == repo && one.value.number == pull.number }) { continue }
+        if pull.mine && config.shows_own != .Some(true) && !config.pinned.any({ one => same(one.value.repo, repo) && one.value.number == pull.number }) { continue }
+        if config.hidden_repos.any({ one => same(one, repo) }) || config.hidden.any({ one => same(one.value.repo, repo) && one.value.number == pull.number }) { continue }
         // What the user reviewed already comes last.
         let rank: u8 = (if pull.reviewed { 4u8 } else { 0 }) + (if pull.draft { 3u8 } else { match pull.review { .ChangesRequested => 1, .Approved => 2, _ => 0 } })
         let at: i64 = if pull.updated_at is .Some(at) { at.ms } else { 0 }
-        rows.push((config.repo_order.find_index({ one => one == repo }) ?? config.repo_order.len(), std.text.lower(repo), rank, -at, data.PullRow { group: repo, pull: pull.clone() }))
+        rows.push((config.repo_order.find_index({ one => same(one, repo) }) ?? config.repo_order.len(), std.text.lower(repo), rank, -at, data.PullRow { group: repo, pull: pull.clone() }))
     }
     rows.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else if a.2 != b.2 { a.2.cmp(b.2) } else { a.3.cmp(b.3) } }
     [row.4.clone() for row in rows]

@@ -127,6 +127,10 @@ test "the keys go through the rows, copy and open one, and Escape gives the keyb
     assert r.a.l.outs == [ListOut.CopyCard { card: "b" }, .Card { card: "b" }] && !r.a.l.is_open()
     r.opens(.None, .None)
     r.input(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    // Its button says so for a moment, for this one alone.
+    assert r.a.l.copied.is_on("u/32") && !r.a.l.copied.is_on("u/31")
+    r.a.l.on(.Copied { turn: 1 }, mut ui.Cmds.new<ListIn>())
+    assert r.a.l.copied.now().is_none()
     r.input(.Key { key: .Enter })
     assert r.a.l.outs[2] == .Copy { text: "u/32" } && r.a.l.outs[3] == .Pull { url: "u/32", on: .Chosen } && r.a.l.is_open()
     r.input(.Key { key: .Escape })
@@ -175,7 +179,7 @@ test "a right click on a pull request offers its repository's labels, once they 
     let r = lister()
     let url = "https://github.com/acme/harbor/pull/40"
     let cols = listed_columns()
-    cols[1].cards[0].pulls = [Pull { number: 40, title: "Winch", url: url.clone(), labels: ["Bug"] }]
+    cols[1].cards[0].pulls = [Pull { number: 40, title: "Winch", url: url.clone(), repo: "acme/harbor", labels: ["Bug"] }]
     cols[1].cards[1].pulls = []
     r.opens(.None, .None)
     r.shows(cols)
@@ -184,7 +188,7 @@ test "a right click on a pull request offers its repository's labels, once they 
     assert r.a.l.outs == [ListOut.Labels { url: url.clone() }, .Menu { row: 1, x: 0.0, y: 0.0 }]
     // Another pull request of the repository has the same.
     for (came, says) in [(Result<Vec<str>, str>.Err("GitHub is away."), "1|||Couldn't read the labels: GitHub is away.\n"), (.Ok([]), "1|||No labels in this repository\n"), (.Ok(["bug", "docs"]), "1|ec||bug\n1|e||docs\n")] {
-        r.a.l.labels_came("https://github.com/acme/harbor/pull/7", came)
+        r.a.l.labels_came("acme/harbor", came)
         assert labels_menu(r.a.l).contains(says)
     }
     let all = r.a.l.menu(1, { what => what.clone() })

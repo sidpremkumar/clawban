@@ -46,6 +46,7 @@ pub struct Window {
     missions: Missions
     inbox: InboxHere
     canvases: Canvases
+    drawings: Drawings = Drawings {}
     yard: screens.yard.Yard
     bench: Bench = Bench {}
     crane: Crane = Crane {}
@@ -125,6 +126,7 @@ pub struct Window {
     namings: Vec<Naming> = []
     timings: Timings = Timings {}
     prefs: Prefs = Prefs {}
+    updating: Updating = Updating {}
     tour: Touring = Touring {}
     diagnosing: Diagnosing = Diagnosing {}
 }
@@ -196,7 +198,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.opens(number, page, app)
         return .None
     }
-    if w.quick.came(what) { return .None }
+    if w.quick.came(what) || w.drawings_take(what) { return .None }
     if what is .Page { it } {
         w.inbox_takes(it)
         w.making.takes(it, w.boards.boards.clone())
@@ -246,7 +248,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             .Connections(known) => {
                 w.asking.sees(w.services, known)
                 w.services = known.clone()
-                w.side.services = known.rows.clone()
+                w.side.services = known.listed()
                 w.side.offers_rex = known.offers_rex
                 w.side.can_sync = if known.row_of(.Linear) is .Some(r) { r.is_connected() } else { false }
                 for f in mut w.making.form { f.linear(w.side.can_sync) }
@@ -391,6 +393,7 @@ fn Window.read(mut w: Window) {
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.board_prefs.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.canvas_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.drawings.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.queue_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.pull_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     w.tell_finds()
@@ -406,6 +409,7 @@ fn Window.read(mut w: Window) {
         w.orders.push(.Show(move reads))
     }
     w.ask_canvases()
+    w.ask_drawings()
     w.ask_pulls()
 }
 

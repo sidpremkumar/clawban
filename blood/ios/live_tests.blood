@@ -1,0 +1,143 @@
+namespace ios
+
+/// The captain's chat, high enough for all of it.
+priv fn captains(h: f32 = 4000.0) -> Rig { rig(.Captain, 0, 393.0, h) }
+
+/// Where the chat's button or field with that name is.
+priv fn Rig.under(r: Rig, name: str) -> Option<ui.Id> {
+    for id in r.w.slab.v.decl.id { if is_in(r.w, id, captain_id(r.p.at).child("talk").child("chat")) && r.w.a11y.speak(id).contains(name) && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button | .TextField { return .Some(id) } }
+    .None
+}
+
+/// Presses it as often in one go: the engine has its turn only after that.
+priv fn Rig.press_under(mut r: Rig, name: str, times: u64 = 1) -> bool { r.press_in(captain_id(r.p.at).child("talk").child("chat"), name, times) }
+
+/// The captain says something more.
+priv fn Rig.captain_says(mut r: Rig, id: str, text: str) {
+    r.made.talks[0].items.push(data.ChatItem { by: .Agent, id: id.clone(), text: text.clone() })
+    r.made.changed(.Chat(r.made.talks[0].of.clone()))
+    r.settle()
+}
+
+/// The items of the chat that have something under them, the first one first, each with what that is.
+priv fn Rig.live(r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..r.p.live.len() {
+        let under = r.p.live[r.p.live.len() - 1 - i]
+        let rows = [match one { .Asks { key, .. } => "asks ${key[37..]}", .Rests { title, says, .. } => "$title ($says)" } for one in under.rows]
+        out.push("${under.item}: ${std.text.join(rows, " ")}")
+    }
+    out
+}
+
+priv fn card(n: u64) -> str { ios.made_up.card_id(n).text() }
+
+test "under a captain's message stand the cards and missions it links to, as the engine has them now" {
+    let r = captains()
+    let mission = ios.made_up.made<base.of.Question>(5, 0).text()
+    assert r.live() == [
+        "1: Review before merge (Build) Beta update track (Build) Canvases on the phone (Plan)", "2: asks agent-${card(212)}", "3: asks question-$mission"
+        "4: asks card-${card(215)} asks card-${card(208)}"
+    ]
+    for one in r.p.live { assert one.h > 0.0 }
+    // The message's own words for it don't count, and what nobody knows isn't there.
+    let (known, unknown) = (url_to(.Card, card(219)), url_to(.Card, card(9999)))
+    r.captain_says("5", "[Everything is lost]($known), [and this]($unknown), again $known, [a board](${url_to(.Board, ios.made_up.board_id(1).text())}) and `$unknown`")
+    assert r.live()[4] == "5: CLW-219 Sparkle feed for the beta track (Working · Writing the appcast generator.)"
+    r.captain_says("6", "Only [this]($unknown)")
+    assert r.live().len() == 5
+    // The card is another now, and so is what stands there.
+    if r.made.find(ios.made_up.card_id(219)) is .Some((b, i)) { r.made.boards[b].cards[i].title = "Another title" }
+    r.made.changed(.Board(ios.made_up.board_id(0)))
+    r.settle()
+    assert r.live()[4].starts_with("5: CLW-219 Another title") && r.says("Another title, Working")
+    assert r.press_under("Another title") && r.p.card == .Some(ios.made_up.card_id(219)) && r.p.live.is_empty()
+    // A card's own agent has none in its chat.
+    r.p.on(.Open { card: ios.made_up.card_id(212) }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.p.live.is_empty()
+}
+
+test "a question under a message is answered once, and not at all when somebody else gave the answer meanwhile" {
+    let thread = ios.made_up.card_thread("CLW-212")
+    for way in ["card", "mission"] {
+        // The third time the news comes only with the refusal.
+        for (times, elsewhere, told) in [(1u64, false, false), (2, false, false), (1, true, true), (1, true, false)] {
+            let r = captains()
+            let talk = r.made.talks.view_of().find_index({ t => t.of == thread }) ?? 0
+            let (said, decided) = (r.made.talks[talk].items.len(), r.made.missions[2].1.mission.decisions.len())
+            if elsewhere {
+                r.made.talks[talk].requests = []
+                r.made.missions[2].1.mission.questions = []
+                if told {
+                    r.made.changed(.Card(ios.made_up.card_id(212)))
+                    r.made.changed(.Missions(ios.made_up.board_id(0)))
+                }
+            }
+            assert r.press_under(if way == "card" { "Only warn, and let me merge anyway" } else { "Whole screen" }, times)
+            let went = (r.made.talks[talk].items.len() - said) + (r.made.missions[2].1.mission.decisions.len() - decided)
+            assert "$way $times $elsewhere $told: $went" == "$way $times $elsewhere $told: ${if elsewhere { 0u64 } else { 1 }}"
+            if elsewhere { assert r.p.trouble == ANSWERED || r.says("That question has its answer.") } else { assert r.p.trouble == "" && !r.live().any({ one => one.contains(if way == "card" { "asks agent-" } else { "asks question-" }) }) }
+        }
+    }
+}
+
+test "the buttons under a message lead to their card, mission and pull request" {
+    let r = captains()
+    assert r.press_under("Open Mission") && r.p.crew.on == .Some(ios.made_up.mission_id(2)) && r.p.place == .Captain
+    let q = captains()
+    assert q.press_under("#172") && q.p.links == ["https://example.com/clawban/pull/172"]
+    // The made-up engine can't do that, and says so where it was pressed.
+    assert q.press_under("Dismiss") && q.says("These boards are made up, so that can't be done here.")
+    assert q.press_under("Open Chat") && q.p.card.is_some()
+}
+
+test "a secret typed under a message goes to its agent, is shown and kept nowhere, and is gone wherever the user goes" {
+    for goes in [true, false] {
+        let r = captains()
+        for i in 0..r.made.talks.len() { if r.made.talks[i].of == ios.made_up.card_thread("CLW-212") { r.made.talks[i].requests = [data.Request { id: "key", kind: .Secret, text: "The key?" }] } }
+        r.made.touched(0, ios.made_up.card_id(212))
+        r.settle()
+        let .Some(field) = r.under("The secret") else { assert false; return }
+        r.input(.Focus { id: field })
+        let typing = r.p.types(r.w)
+        assert typing.on && typing.secret
+        r.input(.Commit { text: "hunter2" })
+        assert !r.says("hunter2") && !r.p.unsent().contains("hunter2") && r.says("*******")
+        if goes {
+            r.input(.Key { key: .Enter })
+            assert r.row(212).column == ios.made_up.column_id(ios.made_up.WORKING)
+        } else {
+            for place in [Place.Board, .Captain] {
+                r.p.on(.Go { place }, mut ui.Cmds.new<In>())
+                r.settle()
+            }
+        }
+        assert !r.says("*******") && !r.says("hunter2") && !r.p.says.any({ one => one.contains("hunter2") }) && !r.p.trouble.contains("hunter2")
+        assert !r.made.talks.any({ t => t.items.any({ i => i.text.contains("hunter2") }) })
+    }
+}
+
+test "an answer typed under a message stays over the keyboard, and is there again after a restart" {
+    let r = captains(852.0)
+    // A finger brings it onto the page and taps it. Low on it, so that the keyboard would cover it.
+    let at = ui.Rect.zero()
+    for _ in 0..80 {
+        if r.under("Your answer") is .Some(id) { at = r.w.rect_of(id) ?? ui.Rect.zero() }
+        if at.y > 560.0 && at.y < 720.0 { break }
+        r.input(.Wheel { x: 200.0, y: 650.0, dx: 0.0, dy: -60.0 })
+    }
+    for ev in [ui.Input.Down { x: at.x + 20.0, y: at.y + at.h / 2.0 }, .Up { x: at.x + 20.0, y: at.y + at.h / 2.0 }] { r.input(ev) }
+    let field = r.w.focused()
+    assert r.p.types(r.w).on && r.p.types_live
+    let _ = r.p.set_room(Room { top: 59.0, bottom: 336.0, typing: true })
+    r.settle()
+    at = r.w.rect_of(field) ?? ui.Rect.zero()
+    assert at.h > 0.0 && at.y >= 59.0 && at.y + at.h <= 852.0 - 336.0
+    r.input(.Commit { text: "A sheet, but higher" })
+    assert r.p.unsent().contains("A sheet, but higher")
+    let q = captains()
+    q.p.bring_back(r.p.unsent())
+    q.settle()
+    assert q.says("A sheet, but higher")
+}

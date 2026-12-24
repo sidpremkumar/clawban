@@ -437,10 +437,8 @@ def run(case):
 
 
 def main():
-    if "--built" not in sys.argv:
-        (ROOT / "build/db").mkdir(parents=True, exist_ok=True)
-        for what, to in ("engine.trial.main", "engine-trial"), ("engine.rounds.main", "engine-rounds"):
-            subprocess.run(["nice", "blood", "--db", "build/db/build", "build", what, "-o", f"build/{to}"], cwd=ROOT, check=True, stdin=subprocess.DEVNULL)
+    if subprocess.run([ROOT / "scripts/facts.py", "build", *sys.argv[1:], "engine.trial:engine-trial", "engine.rounds:engine-rounds"]).returncode:
+        sys.exit(1)
     failed = 0
     with ThreadPoolExecutor() as pool:
         for name, done in [(name, pool.submit(run, case)) for name, case in CASES.items()]:

@@ -71,8 +71,6 @@ fn Step.mate_failed(mut step: Step, m: data.Mission, why: str) {
     if !is_known && is_fresh(m) { step.tell_captain(planning_started(m)) }
 }
 
-const LOST_MOST: u64 = 4000
-
 /// The milestone in Linear as it was last written or read. A name or a description that changed there is taken over, unless
 /// the mission changed it too. Then the mission's goes to Linear, and what it replaces there comes back as lines for the log.
 fn milestone_saved(mut m: data.Mission, board: data.Board, linear: data.MissionLinear) -> Vec<str> {
@@ -86,11 +84,11 @@ fn milestone_saved(mut m: data.Mission, board: data.Board, linear: data.MissionL
     // One that was just made is only noted, also while the user reads, or the mission would get a second one. It has the mission's own words.
     if is_known && m.linear is .Some(old) {
         let was: data.MissionLinear = old.value.clone()
-        let where: str = "${base.noted(board.name, base.LOGGED)}: Linear's own change to mission \"${base.noted(m.title, base.LOGGED)}\" gave way to the one made in Clawban"
+        let where: str = "${board.name}: Linear's own change to mission \"${m.title}\" gave way to the one made in Clawban"
         if m.title == was.pushed_name { m.title = linear.pushed_name.clone() }
-        else if linear.pushed_name != was.pushed_name && linear.pushed_name != m.title { lost.push("$where. Its name there was: ${one_line(linear.pushed_name, LOST_MOST)}") }
+        else if linear.pushed_name != was.pushed_name && linear.pushed_name != m.title { lost.push("$where. Its name there was: ${linear.pushed_name}") }
         if m.goal == was.pushed_goal { m.goal = linear.pushed_goal.clone() }
-        else if linear.pushed_goal != was.pushed_goal && linear.pushed_goal != m.goal { lost.push("$where. The goal there was: ${one_line(linear.pushed_goal, LOST_MOST)}") }
+        else if linear.pushed_goal != was.pushed_goal && linear.pushed_goal != m.goal { lost.push("$where. The goal there was: ${linear.pushed_goal}") }
     }
     m.linear = .Some(json.Kept<data.MissionLinear> { value: linear.clone(), extras })
     lost

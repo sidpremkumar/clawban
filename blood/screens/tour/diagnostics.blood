@@ -35,7 +35,7 @@ priv fn first_line(line: str) -> Option<Hang> {
 
 /// What the page says of this copy of the app, a name and a value each, top to bottom.
 pub fn facts(around: screens.settings.Around, bundle: str, beta: bool, timings: bool) -> Vec<(str, str)> {
-    let (track, says) = if around.updates is .Some(u) { (if beta { "beta" } else { "release" }, if u.ready is .Some(version) { "$version is ready" } else { u.says.clone() }) } else { ("none", "This build doesn't update itself.") }
+    let (track, says) = if around.updates is .Some(u) { (if beta { "beta" } else { "release" }, if u.waits is .Some(version) { "$version is there" } else { u.says.clone() }) } else { ("none", "This build doesn't update itself.") }
     [
         ("Version", if around.version == "" { "Unknown" } else { around.version.clone() }), ("Channel", track.clone()), ("Bundle id", bundle.clone()), ("Updates", says)
         ("Timings", if timings { "On, in logs/perf.log" } else { "Off" })

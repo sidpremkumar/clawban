@@ -1,0 +1,188 @@
+/// Under a message of the captain's or of a mission's mate: how the cards and missions that it links to stand now, not when it was
+/// written. What waits for the user is the Bridge's own item, with its form and its drafts. Everything here comes from the engine's pages:
+/// of the message only the ids in its links count, since an agent wrote it.
+namespace ios
+
+/// An item of the Bridge by its key, or a card or mission that waits for nothing: what it is, how it stands and its link.
+@derive(Eq) enum Live { Asks { key: str, elsewhere: bool }, Rests { title: str, says: str, url: str } }
+
+/// What stands under one message, and how high it was at the last layout.
+@derive(Eq) struct Under { item: str, rows: Vec<Live>, h: f32 = 0.0 }
+
+/// The cards and missions that a message links to, each once.
+fn links_in(said: str) -> Vec<kit.text.AppLink> {
+    let out: Vec<kit.text.AppLink> = []
+    for block in kit.text.parse_blocks(said) {
+        let parts: Vec<str> = match block {
+            .Heading { text, .. } | .Paragraph { text } | .Quote { text } => [text.clone()]
+            .List { items } => [i.text.clone() for i in items]
+            .Rows { table } => {
+                let cells: Vec<str> = []
+                for row in table.rows { for cell in row { cells.push(cell.clone()) } }
+                cells
+            }
+            _ => []
+        }
+        for part in parts {
+            for url in kit.text.Inline.parse(part).links {
+                let .Some(link) = kit.text.AppLink.parse(url) else { continue }
+                let place = if link.place is .AgentChat { kit.text.Place.Card } else { link.place }
+                let one = kit.text.AppLink { place, id: link.id.clone() }
+                if place is .Card | .Mission && !out.contains(one) { out.push(one) }
+            }
+        }
+    }
+    out
+}
+
+/// The card or mission that an item of the Bridge is about.
+priv fn is_about(row: data.BridgeRow, link: kit.text.AppLink) -> bool {
+    match row.what {
+        .Card { row: card, .. } => link.place is .Card && base.Id.parse<base.of.Card>(link.id) == .Some(card.id)
+        _ => link.place is .Mission && mission_in(row).is_some() && mission_in(row) == base.Id.parse<base.of.Mission>(link.id)
+    }
+}
+fn mission_in(row: data.BridgeRow) -> Option<base.Id<base.of.Mission>> {
+    match row.what { .Question { mission, .. } => .Some(mission), .Continue { mission, .. } => .Some(mission), _ => .None }
+}
+
+/// What the engine's pages have of it, or nothing when they don't know it. `taken` has the items that stand under a later message.
+priv fn Phone.stands(p: Phone, link: kit.text.AppLink, mut taken: Vec<str>) -> Vec<Live> {
+    let out: Vec<Live> = []
+    let (card, mission) = (base.Id.parse<base.of.Card>(link.id), base.Id.parse<base.of.Mission>(link.id))
+    for row in p.bridge.rows {
+        if !row.waits(p.now) || !is_about(row, link) { continue }
+        let key = screens.bridge.key_of(row)
+        // A form stands once, under the last message that links to it.
+        if taken.contains(key) { continue }
+        taken.push(key.clone())
+        out.push(.Asks { key, elsewhere: p.on != .Some(row.board) })
+    }
+    if !out.is_empty() { return out }
+    if link.place is .Card {
+        let .Some(board) = p.board else { return out }
+        for row in board.cards {
+            if card != .Some(row.id) { continue }
+            let column = if p.column_of(row) is .Some(c) { c.name } else { "" }
+            out.push(.Rests { title: "${if row.issue is .Some(issue) { "$issue " } else { "" }}${row.title}", says: if row.says is .Some(says) { "$column · $says" } else { column }, url: link.url() })
+        }
+    } else { for one in p.missions { if mission == .Some(one.mission.id) { out.push(.Rests { title: one.mission.title.clone(), says: one.mission.phase.label(), url: link.url() }) } } }
+    out
+}
+
+/// Looks at the messages and the pages anew. True when something else stands there.
+fn Phone.hang(mut p: Phone) -> bool {
+    let (was, now) = (std.mem.replace(mut p.live, []), p.talk.now)
+    if p.card.is_none() && p.place is .Captain && p.wall.is_none() && p.thread() is .Some(of) && p.talk.talks[now].key == of.text {
+        let taken: Vec<str> = []
+        let said = p.talk.talks[now].linking()
+        for i in 0..said.len() {
+            let (item, text) = said[said.len() - 1 - i].clone()
+            let rows: Vec<Live> = []
+            for link in links_in(text) { for one in p.stands(link, mut taken) { rows.push(one.clone()) } }
+            if rows.is_empty() { continue }
+            let h = if was.find({ one => one.item == item }) is .Some(old) { old.h } else { 0.0 }
+            p.live.push(Under { item, rows, h })
+        }
+        p.talk.talks[now].hang([one.item.clone() for one in p.live])
+    }
+    p.live != was
+}
+
+/// What the Bridge's items among them need beside its own page.
+fn Phone.live_reads(p: Phone) -> Vec<data.Read> {
+    let out: Vec<data.Read> = []
+    for under in p.live {
+        for one in under.rows {
+            let .Asks { key, .. } = one else { continue }
+            let .Some(row) = p.bridge.rows.find({ r => screens.bridge.key_of(r) == key }) else { continue }
+            let read: data.Read = if row.what is .Card { row: card, .. } { .Card(card.id) } else { .Missions(row.board) }
+            if !out.contains(read) { out.push(read) }
+        }
+    }
+    out
+}
+
+/// What was done in such an item, for the Bridge. The chat's messages carry it there.
+priv fn carried(move what: screens.bridge.In) -> chat.In {
+    match move what {
+        .Form { key, ask, what: it } => .Live { key, ask, what: .Form { what: move it } }
+        .More { key, ask } => .Live { key, ask, what: .More }
+        .Go { key } => .Live { key, ask: "", what: .Go }
+        .Dismiss { key, card } => .Live { key, ask: card.text(), what: .Dismiss }
+        .Show(place) => .Open { url: url_of(place) }
+        // Nothing in one item does more.
+        _ => .Open { url: "" }
+    }
+}
+
+priv fn url_of(place: screens.bridge.Place) -> str {
+    let (to, id): (kit.text.Place, str) = match place {
+        .Page { url } | .Pull { url } => return if base.is_web(url) { url.clone() } else { "" }
+        .Board(id) => (.Board, id.text())
+        .Card(id) => (.Card, id.text())
+        .Chat(id) | .App { card: id, .. } => (.AgentChat, id.text())
+        .Mission { mission, .. } => (.Mission, mission.text())
+        .Inbox { board, .. } => (.Inbox, board.text())
+    }
+    kit.text.AppLink.new(to, id).url()
+}
+
+/// The other way. The Bridge looks whether that item still asks this.
+fn Phone.in_live(mut p: Phone, move key: str, move ask: str, move what: chat.LiveIn, mut cmds: ui.Cmds<In>) {
+    let it: screens.bridge.In = match move what {
+        .Form { what: form } => .Form { key, ask, what: move form }
+        .More => .More { key, ask }
+        .Go => .Go { key }
+        .Dismiss => if base.Id.parse<base.of.Card>(ask) is .Some(card) { .Dismiss { key, card } } else { return }
+    }
+    p.hears(.Bridge { what: move it }, mut cmds)
+    // The question went as the finger came down.
+    for out in p.bridge.outs { if out is .Say { text } { p.trouble = text.clone() } }
+    p.heed()
+    if p.todo.any({ one => one.1 is .Bridge { .. } }) { p.wait(mut cmds) }
+}
+
+fn Phone.draw_live(p: Phone, item: str, mut v: ui.View<chat.In>) {
+    let .Some(under) = p.live.find({ one => one.item == item }) else { return }
+    let t = p.t
+    v.col("live", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        for one in under.rows {
+            match one {
+                .Asks { key, elsewhere } => v.scope(key, { move what: screens.bridge.In => carried(move what) }) { mut v => screens.bridge.draw_live(mut v, p.bridge, key, elsewhere, t) }
+                .Rests { title, says, url } => {
+                    let look = ui.Style { bg: .Some(t.color(.Card)), border_w: 1.0, border: .Some(t.color(.Hairline)), radius: kit.RADIUS_LG }
+                    tap(mut v, url, "$title, $says", .Fill, ui.Box { min_h: t.touch(), gap: 2.0, justify: .Center, style: v.style(look), pad: ui.Insets.xy(12.0, 8.0) }, t, .Open { url: url.clone() }) { mut v => v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text_box("title", title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+                        v.text_box("says", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+                    } }
+                }
+            }
+        }
+    }
+}
+
+/// After a layout: how high they are, and where the forms stand, so that a secret is forgotten once its field is gone. For true it is
+/// laid out again.
+fn Phone.measured_live(mut p: Phone, w: ui.Scene<In>) -> bool {
+    let (again, now) = (false, p.talk.now)
+    let places: Vec<(str, ui.Id)> = []
+    for i in 0..p.live.len() {
+        let .Some(room) = p.talk.room_of(p.live[i].item) else { continue }
+        let .Some(at) = w.rect_of(room.child("live")) else { continue }
+        if at.h != p.live[i].h {
+            p.live[i].h = at.h
+            p.talk.talks[now].size_drawn(p.live[i].item, at.h)
+            again = true
+        }
+        for one in p.live[i].rows { if one is .Asks { key, .. } { places.push((key.clone(), room.child("live").child(key).child("whole"))) } }
+        // The Bridge's items are drawn for its own list, which has a margin.
+        let wide = std.num.min(at.w + 16.0, screens.bridge.TWO_PANES - 1.0)
+        if p.bridge.width != wide {
+            p.bridge.width = wide
+            again = true
+        }
+    }
+    p.bridge.live = places
+    again
+}

@@ -18,12 +18,13 @@ pub enum CrewIn {
 }
 
 /// Someone to write to: the captain, or the mate of a mission.
-@derive(Eq) struct Reader { mission: Option<base.Id<base.of.Mission>> = .None, title: str = "" }
+@derive(Eq) pub struct Reader { pub mission: Option<base.Id<base.of.Mission>> = .None, pub title: str = "" }
 
 /// Whom a draft is for goes with it, so its words never reach somebody else.
-fn Reader.key(r: Reader) -> str { if r.mission is .Some(id) { id.text() } else { "captain" } }
+pub fn Reader.key(r: Reader) -> str { if r.mission is .Some(id) { id.text() } else { "captain" } }
 
-fn Reader.name(r: Reader) -> str { if r.mission.is_none() { "Board captain" } else { "Mission: ${r.title}" } }
+pub fn Reader.name(r: Reader) -> str { if r.mission.is_none() { "Board captain" } else { "Mission: ${r.title}" } }
+pub fn Reader.seat(r: Reader) -> data.Seat { if r.mission is .Some(id) { .MissionMate(id) } else { .Captain } }
 
 struct Crew {
     messages: Vec<data.CrewMessage> = []
@@ -58,12 +59,24 @@ fn Crew.readers(c: Crew) -> Vec<Reader> {
     out
 }
 
-/// Who was picked, or else the first there is, but none while words wait for somebody who isn't there now.
-fn Crew.reader(c: Crew) -> Option<Reader> {
-    let all = c.readers()
-    if all.find({ one => one.key() == c.to }) is .Some(one) { return .Some(one) }
-    if c.draft.is_empty() && !all.is_empty() { .Some(all[0].clone()) } else { .None }
+/// Everybody who can be written to on the board that shows, for an app with a box of its own.
+pub fn Inbox.readers(s: Inbox) -> Vec<Reader> { s.crew.readers() }
+/// Who was picked by that key, or else the first there is, but none while words wait for somebody who isn't there now.
+pub fn Inbox.reader(s: Inbox, to: str, is_empty: bool) -> Option<Reader> {
+    let all = s.readers()
+    if all.find({ one => one.key() == to }) is .Some(one) { return .Some(one) }
+    if is_empty && !all.is_empty() { .Some(all[0].clone()) } else { .None }
 }
+/// What an empty box says, with `end` after it where there is somebody to write to.
+pub fn Inbox.crew_hint(s: Inbox, reader: Option<Reader>, end: str = "") -> str {
+    match reader {
+        .None => if s.readers().is_empty() { "No one to write to" } else { "Pick who it is for" }
+        .Some(one) => if one.mission.is_none() { "Write to the board's captain$end" } else { "Write to the mate of \"${one.title}\"$end" }
+    }
+}
+fn Inbox.crew_reader(s: Inbox) -> Option<Reader> { s.reader(s.crew.to, s.crew.draft.is_empty()) }
+/// The newest message comes into view, and the next one with it.
+pub fn Inbox.to_latest(mut s: Inbox) { s.crew.scroll.to_end() }
 
 /// Other messages, or more of them. What the user reads stays where it is, and at the end the newest shows.
 priv fn Crew.fill(mut c: Crew, move messages: Vec<data.CrewMessage>, more: u64) {
@@ -130,10 +143,7 @@ pub fn Inbox.drop_secrets(mut s: Inbox) { s.sent.leave() }
 
 /// What the box has to be told, and first what it says while it is empty.
 fn Inbox.crew_orders(mut s: Inbox) {
-    let hint: str = match s.crew.reader() {
-        .None => if s.crew.readers().is_empty() { "No one to write to" } else { "Pick who it is for" }
-        .Some(one) => if one.mission.is_none() { "Write to the board's captain…" } else { "Write to the mate of \"${one.title}\"…" }
-    }
+    let hint = s.crew_hint(s.crew_reader(), "…")
     if s.crew.theme is .Some(t) && s.crew.hint != hint {
         s.crew.draft.dress(hint, t)
         s.crew.hint = hint
@@ -149,14 +159,13 @@ priv fn Inbox.crew_keeps(mut s: Inbox) {
     if words != "" { s.sent.write(key, to, words) }
 }
 
-fn Inbox.can_write(s: Inbox) -> bool { s.crew.reader().is_some() && !s.crew.draft.is_empty() && !s.sent.is_busy(s.crew_key()) }
+fn Inbox.can_write(s: Inbox) -> bool { s.crew_reader().is_some() && !s.crew.draft.is_empty() && !s.sent.is_busy(s.crew_key()) }
 
 priv fn Inbox.crew_sends(mut s: Inbox) {
     if !s.can_write() { return }
-    let (.Some(board), .Some(one)) = (s.board, s.crew.reader()) else { return }
-    let seat: data.Seat = if one.mission is .Some(id) { .MissionMate(id) } else { .Captain }
+    let (.Some(board), .Some(one)) = (s.board, s.crew_reader()) else { return }
     s.crew_keeps()
-    s.asks_for(s.crew_key(), .Crew(.Tell { board, seat, card: .None, text: s.crew.draft.markdown(), notes: [] }), one.key())
+    s.asks_for(s.crew_key(), .Crew(.Tell { board, seat: one.seat(), card: .None, text: s.crew.draft.markdown(), notes: [] }), one.key())
 }
 
 /// A message arrived: the box is empty again, unless more was typed since.
@@ -172,7 +181,7 @@ fn Inbox.on_crew(mut s: Inbox, what: CrewIn, mut cmds: ui.Cmds<In>) {
         .Typed { heard } => {
             let was = s.crew.draft.text.clone()
             // The first letter is already for whoever the empty box names.
-            if s.crew.reader() is .Some(one) { s.crew.to = one.key() }
+            if s.crew_reader() is .Some(one) { s.crew.to = one.key() }
             // Tab goes on from there when it leaves the box.
             if heard is .Focus { cmds.focus(kit.composer.stop_id(foot, "box")) }
             if heard is .Escape { cmds.focus(foot.child("tools").child("whom").child("to").child("press")) }
