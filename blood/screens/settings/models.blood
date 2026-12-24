@@ -67,6 +67,9 @@ fn Screen.model_answered(mut s: Screen, key: str, why: str) {
     s.go_on_picking()
 }
 
+/// Whether a default model is still on its way into the settings, a step after an answer.
+pub fn Screen.is_picking(s: Screen) -> bool { s.models.picks.is_some() }
+
 /// What the menu says is chosen, also while it is being saved.
 priv fn Screen.shown_for(s: Screen, kind: str) -> Option<data.T3Model> { if kind == DEFAULT && s.models.picks is .Some(m) { .Some(m.clone()) } else { s.model_for(kind) } }
 

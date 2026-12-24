@@ -459,8 +459,14 @@ test "what an agent or Linear changes meanwhile isn't undone by saving" {
     r.news()
     let names = [c.name.value.clone() for c in r.a.s.draft.columns]
     assert names == ["Finished", "At work", "New"]
-    let kept: Vec<data.ColumnDraft> = [data.ColumnDraft { id: .Some(id(12)), name: "Finished", role: .Done }, data.ColumnDraft { id: .Some(id(11)), name: "At work", role: .InProgress }, data.ColumnDraft { id: .Some(id(13)), name: "New", role: .Review }]
+    let kept: Vec<data.ColumnDraft> = [data.ColumnDraft { id: .Some(id(12)), name: "Finished", role: .Done }, data.ColumnDraft { id: .Some(id(11)), name: "At work", role: .Todo }, data.ColumnDraft { id: .Some(id(13)), name: "New", role: .Review }]
     assert r.saves() == [.SetColumns { board: id(1), columns: kept }]
+    // Of a column that the user changed only that stays: its new name isn't taken back with its color.
+    let part = rig(chores())
+    part.a.s.draft.columns[1].colour = .Some("#112233")
+    part.page.board.columns[1] = column(11, "At work", .Review)
+    part.news()
+    assert part.saves() == [.EditColumn { board: id(1), column: id(11), edit: .Color(.Some("#112233")) }]
     // An order the user made stays, with the new one at its end. A menu of a column that is gone closes.
     let other = rig(from_linear())
     other.a.s.draft.move_column(2, true)

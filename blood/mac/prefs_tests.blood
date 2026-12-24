@@ -190,6 +190,34 @@ test "a setting goes to the engine once, and why it wasn't taken is said there, 
     assert again.len() == 1 && !r.a.toasts.is_empty()
 }
 
+test "a default model is saved whole when Settings close right after it is picked, also with Settings open again, and not after a refusal" {
+    let all = data.Settings {}
+    all.t3.value.provider = .Some("one")
+    all.t3.value.model = .Some("large")
+    for (opens, stops) in [(false, 3u64), (true, 3), (false, 1)] {
+        let r = at_settings()
+        r.gets(data.SettingsPage { settings: all.clone() })
+        r.sets(.Page { id: "t3" })
+        for s in mut r.a.window.prefs.open { s.show_models([data.Named { id: "two/small", name: "Small", more: "Two" }]) }
+        r.press("Default model")
+        r.press("Small")
+        r.sets(.Close)
+        if opens { r.hear(.Do { it: .Settings }) }
+        let went: Vec<str> = []
+        for at in 0u64..4 {
+            for (n, command) in r.commands() {
+                if command is .App(.Set { key, value }) { went.push("$key=$value") }
+                r.came(.Ended { n, how: if at == stops { .Refused(data.Refused { why: "The disk is full." }) } else { .Did(data.Answer { made: [], notes: [] }) } })
+            }
+        }
+        let way: Vec<str> = ["t3.provider=null", "t3.model=\"small\"", "t3.provider=\"two\""]
+        if stops == 1 { way.truncate(2) }
+        assert went == way
+        assert r.a.toasts.is_empty() == (stops == 3)
+        assert r.a.window.prefs.leaving.is_empty() && r.a.window.prefs.is_open() == opens
+    }
+}
+
 test "Settings show all that is wrong, and what is with Clawban's files is saved once more at a press" {
     let r = at_settings()
     r.sets(.Page { id: "system" })

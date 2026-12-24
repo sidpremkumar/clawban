@@ -320,13 +320,8 @@ fn draw_page_over(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.card.on.is_some() && w.card.screen.card() == w.card.on { v.scope("card-over", { move what: screens.card.In => Msg.Card { what: .Page { what: move what } } }) { mut v => screens.card.draw_over(mut v, "all", w.card.screen, t) } }
     if w.card.sheets.shown().is_some() { v.scope("card-sheet", { move what: screens.card.SheetIn => Msg.Card { what: .Sheet { what: move what } } }) { mut v => screens.card.draw_sheet(mut v, "all", w.card.sheets, t) } }
     let .Some(it) = w.card.deleting else { return }
-    let look = kit.SheetLook { title: "Delete this card?", w: t.scaled(440.0), h: t.scaled(if it.works { 220.0 } else { 190.0 }) }
-    let wide = look.wide(v.vp())
     v.stack("card-gone", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
-        kit.sheet(mut v, "question", look, t, Msg.Card { what: .Delete { yes: false } }, { mut _v => }, { mut v =>
-            v.col("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(kit.SPACE_XL) }) { mut v => v.text_box("text", it.words(), .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
-        }, { mut v =>
-            kit.foot(mut v, kit.Foot { wide, go: if it.issue.is_some() { "Delete and Archive" } else { "Delete Card" }, danger: true }, t, .Card { what: .Delete { yes: false } }, .Card { what: .Delete { yes: true } })
-        })
+        let f = kit.Foot { go: if it.issue.is_some() { "Delete and Archive" } else { "Delete Card" }, danger: true }
+        kit.question(mut v, "Delete this card?", it.words(), f, t, Msg.Card { what: .Delete { yes: false } }, .Card { what: .Delete { yes: true } })
     }
 }

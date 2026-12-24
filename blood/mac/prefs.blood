@@ -21,6 +21,8 @@ struct Prefs {
     open: Vec<screens.settings.Screen> = []
     /// How often it was opened. An answer for an earlier time is said over the window.
     turn: u64 = 0
+    /// Closed with a default model on its way, by turn: each goes once the last step is answered.
+    leaving: Vec<(u64, screens.settings.Screen)> = []
     asked: Vec<(u64, (u64, PrefFor))> = []
     /// As the engine has them. Before that there is nothing to open.
     page: Option<(data.SettingsPage, u64)> = .None
@@ -114,10 +116,30 @@ fn Window.takes_settings(mut w: Window, page: data.SettingsPage, revision: u64) 
     w.show_updates()
 }
 
+/// Settings are gone from the window.
+priv fn Prefs.leave(mut p: Prefs) { for s in std.mem.replace(mut p.open, []) { if s.is_picking() { p.leaving.push((p.turn, s.clone())) } } }
+
+/// Settings that were closed as a default model was on its way hear how a step of it went, and give out the next.
+priv fn Window.goes_on_picking(mut w: Window, turn: u64, key: str, why: str) {
+    let outs: Vec<screens.settings.Out> = []
+    for one in mut w.prefs.leaving {
+        if one.0 == turn {
+            one.1.answered(key, why)
+            outs.append_move(std.mem.replace(mut one.1.outs, []))
+        }
+    }
+    w.prefs.leaving.retain({ one => one.1.is_picking() })
+    for out in outs { if out is .Do(.App(.Set { key: next, value })) {
+        w.act(.App(.Set { key: next.clone(), value: value.clone() }))
+        w.prefs.asked.push((w.count, (turn, .Setting(next.clone()))))
+    } }
+}
+
 /// How a command ended. True when nobody else says anything about it.
 fn Window.prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some((turn, what)) = take_own(mut w.prefs.asked, n) else { return false }
     let is_done = how is .Did(_)
+    if what is .Setting(key) { w.goes_on_picking(turn, key, how.why()) }
     // What Claude found is no sentence.
     if turn != w.prefs.turn || !w.has_setup() { return what is .Job(.Find) && is_done }
     w.each_setup({ mut s =>
@@ -149,7 +171,7 @@ fn Window.heed_prefs(mut w: Window) {
             .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
             .Close => {
-                w.prefs.open.clear()
+                w.prefs.leave()
                 // The search and the import get the keyboard back from the app.
                 if !w.finds.is_open() && !w.tour.is_open() { w.making.comes_back() }
             }
@@ -164,7 +186,7 @@ fn Window.heed_prefs(mut w: Window) {
             .Wish(.Tour) => {
                 w.tour.to = true
                 w.each_setup({ mut s => s.close() })
-                w.prefs.open.clear()
+                w.prefs.leave()
             }
             // What is wrong stays there until it is mended, and why it still is comes over the window.
             .Wish(.CheckFiles) => w.act(.App(.SaveAgain))

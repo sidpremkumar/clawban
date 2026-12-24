@@ -223,6 +223,32 @@ test "a review button is saved once it has a label and a command, and what a new
     assert !left.contains("Approve") && left.contains("Land")
 }
 
+test "a button whose label is being written anew is still there if Settings close meanwhile, and only Remove takes it away" {
+    let r = rig(1200.0)
+    let all = data.Settings {}
+    all.review.value.actions = .Some([button("a", "Approve", "gh pr review"), button("b", "Land", "land")])
+    r.news(all)
+    r.go("reviews")
+    r.press("Label of button 1")
+    for _ in 0..10 { r.input(.Key { key: .Backspace }) }
+    r.waits()
+    r.press("Command of button 2")
+    r.types(" now")
+    r.waits()
+    let saved = r.outs()
+    assert saved.contains("Approve") && saved.contains("gh pr review") && saved.contains("land now")
+    // What stays is what was saved last, not what the page came with.
+    for _ in 0..10 { r.input(.Key { key: .Backspace }) }
+    r.press("Label of button 1")
+    r.types("Yes")
+    r.a.s.close()
+    let last = r.outs()
+    assert last.contains("Yes") && !last.contains("Approve") && last.contains("land now")
+    r.press("Remove button 2")
+    let left = r.outs()
+    assert left.contains("Yes") && !left.contains("Land")
+}
+
 test "a board's buttons show while the settings have none, and are saved with the first change" {
     let r = rig(1200.0)
     let page = kept([])
