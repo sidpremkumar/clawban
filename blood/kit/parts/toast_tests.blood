@@ -29,13 +29,6 @@ priv fn Center.wait(mut c: Center) {
     for what in due { let _ = c.on(what) }
 }
 
-/// An action ends; `run` is what `Act` came with.
-priv fn Center.finish(mut c: Center, id: u64, run: u64, dismiss: bool) {
-    let cmds = ui.Cmds.new<ToastIn>()
-    c.ts.finish(id, run, dismiss, mut cmds, { what => what })
-    c.keep(mut cmds)
-}
-
 priv fn info(title: str, key: str = "") -> Toast { Toast { mood: .Info, title: title.clone(), key: key.clone() } }
 
 priv fn retry(title: str) -> Toast { Toast { actions: [ToastAction { name: "retry", label: "Try again" }], ..info(title) } }
@@ -49,11 +42,11 @@ priv fn Center.titles(c: Center) -> str {
 test "a toast leaves after its time, and one that stays only when it is told to" {
     let c = Center.new()
     let _ = c.show(info("a"))
-    let _ = c.show(Toast { stays: true, ..info("b", "k") })
+    let id = c.show(Toast { stays: true, ..info("b", "k") })
     assert c.due.len() == 1
     c.wait()
     assert c.titles() == "b "
-    c.ts.dismiss_key("k")
+    let _ = c.on(.Dismiss { id })
     assert c.ts.is_empty()
 }
 
@@ -69,12 +62,11 @@ test "the same key updates in place and has its whole time again" {
     assert c.ts.is_empty()
 }
 
-test "a fourth toast pushes out the oldest idle one" {
+test "a fourth toast pushes out the oldest, also one with a button that stays" {
     let c = Center.new()
-    let busy = c.show(retry("busy"))
-    let _ = c.on(.Act { id: busy, ix: 0 })
+    let _ = c.show(Toast { stays: true, ..retry("a") })
     for title in ["b", "c", "d"] { let _ = c.show(info(title)) }
-    assert c.titles() == "busy c d "
+    assert c.titles() == "b c d "
 }
 
 test "the pointer holds a toast, and leaving starts its time again" {
@@ -89,17 +81,12 @@ test "the pointer holds a toast, and leaving starts its time again" {
     assert c.ts.is_empty()
 }
 
-test "one action runs at a time and can keep the toast" {
+test "an action runs once and takes its toast along" {
     let c = Center.new()
     let id = c.show(retry("a"))
-    assert c.on(.Act { id, ix: 0 }) == .Some(.Act { id, run: 1, name: "retry" })
-    assert c.on(.Act { id, ix: 0 }) is .None
-    c.wait()
-    assert c.titles() == "a "
-    c.finish(id, 1, false)
-    assert c.due.len() == 1 && c.on(.Act { id, ix: 0 }) == .Some(.Act { id, run: 2, name: "retry" })
-    c.finish(id, 2, true)
-    assert c.ts.is_empty() && c.on(.Copy { id }) is .None
+    assert c.on(.Act { id, ix: 1 }) is .None && c.titles() == "a "
+    assert c.on(.Act { id, ix: 0 }) == .Some(.Act { name: "retry" })
+    assert c.ts.is_empty() && c.on(.Act { id, ix: 0 }) is .None && c.on(.Copy { id }) is .None
 }
 
 test "only problems offer their error to copy, and say for a moment that they did" {
@@ -127,33 +114,14 @@ test "a dry run says what would have happened, once" {
     assert c.ts.shown.len() == 1
 }
 
-test "a new toast stays though every other one has an action running" {
-    let c = Center.new()
-    let ids = [c.show(retry(name)) for name in ["a", "b", "c"]]
-    for id in ids { let _ = c.on(.Act { id, ix: 0 }) }
-    let _ = c.show(info("new"))
-    assert c.titles() == "a b c new "
-    // With a fifth it is the oldest idle one, and leaves.
-    let _ = c.show(info("newer"))
-    assert c.titles() == "a b c newer "
-}
-
-test "a new message under the same key starts afresh, and the old one's action can't end it" {
+test "a new message under the same key starts afresh" {
     let c = Center.new()
     let first = Toast { mood: .Error, key: "merge", stays: true, detail: "why", ..retry("first") }
     let id = c.show(move first)
     let _ = c.on(.Copy { id })
-    assert c.on(.Act { id, ix: 0 }) == .Some(.Act { id, run: 1, name: "retry" })
     assert c.show(Toast { key: "merge", stays: true, ..retry("second") }) == id
-    assert !c.ts.copied.is_on(c.ts.shown[0].id) && c.ts.shown[0].running is .None
-    for dismiss in [true, false] { c.finish(id, 1, dismiss) }
-    assert c.titles() == "second "
-    let .Some(.Act { run, .. }) = c.on(.Act { id, ix: 0 }) else { assert false; return }
-    // Late once more, with the new one's running.
-    c.finish(id, 1, true)
-    assert c.titles() == "second " && c.ts.shown[0].running is .Some(_)
-    c.finish(id, run, true)
-    assert c.ts.is_empty()
+    assert !c.ts.copied.is_on(c.ts.shown[0].id) && c.titles() == "second "
+    assert c.on(.Act { id, ix: 0 }) == .Some(.Act { name: "retry" }) && c.ts.is_empty()
 }
 
 test "each toast is handed over once to be said, and only an error interrupts" {

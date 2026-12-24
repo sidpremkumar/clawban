@@ -268,3 +268,16 @@ test "in the app's real loop a place opens while nothing on screen changes, and 
         }
     }
 }
+
+test "the button of a refusal copies the whole of it" {
+    let r = rig()
+    r.page(boards(1))
+    r.a.toasts = kit.Toasts.new()
+    let cmds = ui.Cmds.new<Msg>()
+    r.a.show(refusal(data.Refused { why: "The disk is full.", quoted: "No space left on the device" }), mut cmds)
+    r.hear(.Led)
+    r.press("Copy full error,")
+    let copied: Vec<str> = []
+    for ask in shell.App.asks(mut r.a) { if ask is .Copy { text } { copied.push(text.clone()) } }
+    assert copied == ["No space left on the device"]
+}
