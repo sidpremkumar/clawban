@@ -71,6 +71,8 @@ pub struct Bridge {
     pub outs: Vec<Out> = []
     /// What waits, also what a coordinator still has. The window counts these for the sidebar, so that it has no copy of its own.
     pub rows: Vec<data.BridgeRow> = []
+    /// Whether they are here yet. Until then nobody knows what isn't asked any more.
+    has_rows: bool = false
     lines: Vec<Line> = []
     /// The items in the order of `lines`, by their keys.
     keys: Vec<str> = []
@@ -165,6 +167,7 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
             // One that was drawn anew is another page.
             let old = std.mem.replace(mut s.rows, rows.clone())
             s.pages.keep { key => drawn_for(old, key) == drawn_for(rows, key) }
+            s.has_rows = true
             s.sent.news()
             let was = s.picked.clone()
             s.relist()
@@ -182,6 +185,15 @@ pub fn Bridge.take(mut s: Bridge, page: data.Page, mut cmds: ui.Cmds<In>) {
     }
     s.forget()
 }
+
+/// The window closes, or nobody is there who could take an answer: a secret that is half typed goes. Other words stay.
+pub fn Bridge.leave(mut s: Bridge) { s.sent.leave() }
+
+/// What is typed and not sent, for the next time the app opens. No secret is in it. Empty when there is nothing.
+pub fn Bridge.unsent(s: Bridge) -> str { s.sent.written() }
+
+/// The same, before its first page.
+pub fn Bridge.bring_back(mut s: Bridge, unsent: str) { s.sent.read_back(unsent) }
 
 /// The time now. A card that a coordinator has had long enough is then the user's.
 pub fn Bridge.look(mut s: Bridge, now: base.Moment) {
@@ -328,13 +340,17 @@ pub fn Bridge.on(mut s: Bridge, move what: In, mut cmds: ui.Cmds<In>) {
     }
 }
 
-/// After a layout. True when it has to be laid out again.
+/// After a layout, also of a window without it. True when it has to be laid out again.
 pub fn Bridge.measured<Msg>(mut s: Bridge, w: ui.Scene<Msg>) -> bool {
     if s.is_wide() != s.was_wide {
         s.relist()
         if s.list.line(s.picked) is .Some(line) { s.list.list.go_to(line) }
         return true
     }
+    // Only for a list that was made for this width.
+    let at = if s.is_wide() { s.pane_id() } else { s.list_id() }
+    s.sent.drop_unseen(w, { key, ask => [at.child("rows").child("strip").child(key).child("whole").child("form").child("ask-$ask")] })
+    if !kit.is_there(w, s.at) { return false }
     s.has_keys = kit.has_focus_in(w, s.at)
     let again = s.list.list.measured(w, s.list_id())
     if s.is_wide() && s.pane.measured(w, s.pane_id()) { again = true }
