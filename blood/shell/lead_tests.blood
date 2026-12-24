@@ -15,6 +15,9 @@ priv bundle Queue = { Native, Objects, RunLoop, Leads }
 const RETURN: u16 = 36
 const SPACE: u16 = 49
 const V: u16 = 9
+priv const ONE: u16 = 18
+priv const TAB: u16 = 48
+priv const ARROW: u16 = 125
 priv const DOWN: u64 = 10
 priv const UP: u64 = 11
 
@@ -128,17 +131,57 @@ test "text and Return leave the chat box as it is, and Return and Space answer n
     }
 }
 
-test "once what the user types in is gone no key counts until they pause, or press somewhere" {
-    provide { Native, Objects, RunLoop, Leads } {
-        for presses in [false, true] {
+/// Presses a key and lets it go. Whether the app heard of it, as it would for one that answers a question.
+priv fn Loop.hears(mut l: Loop<Desk, Side, Wrote>, code: u16, at: f64, flags: u64 = 0) -> bool needs { Queue, ui.WindowHost, Composers, std.sys.Fs, std.test.Asserts } {
+    let before = l.seat.app.keys.len()
+    if passed(key(DOWN, code, at, 0, flags)) != 0 { l.answer(0, [], one_key(ui.engine.EV_KEY, 0, 49)) }
+    let _ = passed(key(UP, code, at + 0.01, 0, flags))
+    l.outline(0)
+    l.seat.app.keys.len() > before
+}
+
+test "words, their field goes, and after a second a 1: it answers nothing, and does after a click, Tab, an arrow or a long pause" {
+    provide { ui.WindowHost, Native, Composers, files.Fake, Objects, RunLoop, Leads } {
+        for way in ["a click", "Tab", "an arrow", "a pause"] {
+            let l = desk()
+            l.seat.app.has_field = true
+            l.panes[0].scene.invalidate()
+            l.outline(0)
+            l.panes[0].scene.input(mut l.seat, .Focus { id: ui.key("page").child("field") })
+            l.show(0)
             // The window came long ago.
             let gone = came() + 20.0
-            for (kind, before) in [(DOWN, 0.2f64), (UP, 0.1)] { assert passed(key(kind, V, gone - before)) != 0 }
+            assert !l.hears(ONE, gone - 0.2)
+            l.seat.app.has_field = false
+            l.panes[0].scene.invalidate()
+            l.show(0)
+            assert l.panes[0].lost
+            // The window of a test never has the keyboard, so it says here what `typing_gone` would.
             Leads.rest(gone)
-            for after in [0.1f64, 0.4, 0.8, 1.2, 1.6] { for code in [V, RETURN] { for kind in [DOWN, UP] { assert passed(key(kind, code, gone + after)) == 0 } } }
-            if presses { for kind in [1u64, 2] { assert passed(mouse(kind, gone + 1.7)) != 0 } }
-            let then = gone + if presses { 1.75 } else { 2.2 }
-            for kind in [DOWN, UP] { assert passed(key(kind, V, then)) != 0 }
+            assert !l.hears(V, gone + 0.1) && !l.hears(ONE, gone + 1.1)
+            // Each key starts the pause anew, and Return is no better.
+            assert !l.hears(RETURN, gone + 3.0) && !l.hears(ONE, gone + 4.9) && !l.hears(RETURN, gone + 6.0, COMMAND)
+            let then = gone + 7.0
+            match way {
+                "a click" => for kind in [1u64, 2] { assert passed(mouse(kind, then)) != 0 }
+                "Tab" => for kind in [DOWN, UP] { assert passed(key(kind, TAB, then)) != 0 }
+                "an arrow" => for kind in [DOWN, UP] { assert passed(key(kind, ARROW, then)) != 0 }
+                _ => then = gone + 8.0
+            }
+            assert l.hears(ONE, then + 0.1)
         }
+        Native.listen()
+    }
+}
+
+test "once what the user types in is gone a shortcut waits for the short pause only, and a held arrow ends none" {
+    provide { Native, Objects, RunLoop, Leads } {
+        let gone = came() + 20.0
+        Leads.rest(gone)
+        assert passed(key(DOWN, ARROW, gone + 0.1, 1)) == 0 && passed(key(DOWN, V, gone + 0.3, 0, COMMAND)) == 0
+        for (flags, counts) in [(COMMAND, true), (0u64, false)] { assert (passed(key(DOWN, V, gone + 0.9, 0, flags)) != 0) == counts }
+        // A window that comes by itself keeps its own time.
+        let front = came()
+        assert passed(key(DOWN, V, front + 1.4)) == 0 && passed(key(DOWN, V, front + 1.95)) != 0
     }
 }
