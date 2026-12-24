@@ -25,6 +25,7 @@ pub enum Msg {
     /// `at` is which of the two places.
     Canvases { at: u64, what: screens.canvases.In }
     Yard { what: screens.yard.In }
+    Pulls { what: PullsIn }
     /// The line between a mission's canvas and its column.
     Bench { what: kit.EdgeIn }
     /// New Session, or the form for a new board.
@@ -87,7 +88,7 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), cards: a.window.unsent_cards(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent(), card: a.window.card.unsent(), missions: a.window.missions.screen.unsent(), making: a.window.unsent_making(), pulls: a.window.pulls.unsent() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.chats.bring_back(back.work.chats)
@@ -97,7 +98,7 @@ fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.card.bring_back(back.work.card)
     a.window.missions.screen.bring_back(back.work.missions)
     a.window.making.bring_back(back.work.making)
-    a.notice = back.notice.clone()
+    a.notice = "${back.notice} ${a.window.pulls.bring_back(back.work.pulls)}".trim().clone()
 }
 
 /// Before the window opens.
@@ -119,6 +120,7 @@ fn Mac.set_theme(mut a: Mac) {
         a.window.inbox.screen.dress(a.theme)
         if a.window.card.screen.card().is_some() { a.window.card.screen.dress(a.theme) }
         a.window.making.dress(a.theme)
+        a.window.pulls.dress(a.theme)
     }
     a.dress_prefs()
 }
@@ -131,6 +133,7 @@ fn Mac.reopen(mut a: Mac) {
         a.window.shows_chat(true)
         a.window.inbox.screen.dress(a.theme)
         a.window.making.dress(a.theme)
+        a.window.pulls.dress(a.theme)
     }
     a.open = true
 }
@@ -178,6 +181,7 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .Back => return a.on_side(.Back, mut cmds)
         .Forward => return a.on_side(.Forward, mut cmds)
         .NewCard => return a.new_card(mut cmds)
+        .PullRequests => return a.show_pulls(mut cmds)
         .ToggleShippingYard => return a.window.turn_yard()
         .SyncLinear => return a.sync(mut cmds)
         .NewTask => return a.make(false, "", mut cmds)
@@ -228,9 +232,10 @@ impl shell.App<Win, Msg> for Mac {
         a.window.show_bench()
         a.window.bridge.pages.dress(screens.theme.palette(a.window.cards.look.theme, a.window.cards.look.mode, a.window.prefs.known, a.system.dark), a.theme.scaled(1.0))
         a.window.missions.screen.room = size.h - kit.TOP_BAR
-        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.panel.room_width(), a.theme, measure, stops) }
+        if a.window.chats.thread is .Some(_) { a.window.chats.screen.prepare(a.window.chat_width(), a.theme, measure, stops) }
         a.window.lay_inbox(a.theme, measure)
         a.window.canvases.dress(a.system.bars, a.theme)
+        a.window.lay_pulls(a.theme, measure)
     }
 
     fn draw(a: Self, win: Win, mut v: ui.View<Msg>) {
@@ -245,7 +250,7 @@ impl shell.App<Win, Msg> for Mac {
 
     fn page_html(a: Self, _win: Win, slot: u32) -> str { if slot < CANVAS_SLOT { a.window.bridge.pages.web_html(slot) } else { a.window.canvases.web_html(slot) } }
 
-    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot >= CARD_SLOT && slot < CARD_SLOT + 2 { .Card { what: .Page { what: .Typed { at: (slot - CARD_SLOT).to_u64(), heard: move heard } } } } else if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot == SESSION_SLOT { .Making { what: .Session { what: .Typed { heard: move heard } } } } else if slot == BOARD_SLOT { .Making { what: .Board { what: .Typed { heard: move heard } } } } else if prefs_box(slot) is .Some(at) { .Prefs { what: .Typed { at, heard: move heard } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
+    fn typed(_a: Self, _win: Win, slot: u32, move heard: kit.composer.Heard) -> Option<Msg> { .Some(if slot >= CARD_SLOT && slot < CARD_SLOT + 2 { .Card { what: .Page { what: .Typed { at: (slot - CARD_SLOT).to_u64(), heard: move heard } } } } else if slot == SLOT { .Inbox { what: .Crew { what: .Typed { heard: move heard } } } } else if slot == SESSION_SLOT { .Making { what: .Session { what: .Typed { heard: move heard } } } } else if slot == BOARD_SLOT { .Making { what: .Board { what: .Typed { heard: move heard } } } } else if slot >= PULL_SLOT && slot < PULL_SLOT + 4 { .Pulls { what: .Page { what: screens.review.typed_in((slot - PULL_SLOT).to_u64(), move heard) } } } else if prefs_box(slot) is .Some(at) { .Prefs { what: .Typed { at, heard: move heard } } } else { .Chat { it: .Typed { slot, heard: move heard } } }) }
 
     fn update(mut a: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         a.changes += 1
@@ -262,6 +267,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.card.screen.bars = is.bars
                 a.window.inbox.screen.bars = is.bars
                 a.window.making.set_bars(is.bars)
+                a.window.pulls.set_bars(is.bars)
                 a.window.chats.screen.set_bars(is.bars)
                 a.set_theme()
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
@@ -271,7 +277,7 @@ impl shell.App<Win, Msg> for Mac {
             .Files { .. } | .Chat { it: .Typed { heard: .Files { .. }, .. } } if a.window.prefs.is_open() => ()
             .Chat { it } => {
                 if it is .Seen { seen } { a.window.is_seen = seen }
-                if a.window.chats.is_left_by(it) { a.on_panel(.Close, mut cmds) }
+                if a.window.chats.is_left_by(it) { if a.window.side.on is .Pulls { a.leaves_beside(mut cmds) } else { a.on_panel(.Close, mut cmds) } }
                 let asked = ui.Cmds.new<chat.In>()
                 a.window.chats.screen.update(it.clone(), mut asked)
                 asked.drain({ move effect => cmds.push((move effect).map({ move it => Msg.Chat { it: move it } })) })
@@ -297,6 +303,7 @@ impl shell.App<Win, Msg> for Mac {
             .Prefs { what } => a.ask_prefs(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Canvases { at, what } => a.on_canvases(at, what.clone(), mut cmds)
             .Yard { what } => a.on_yard(what.clone(), mut cmds)
+            .Pulls { what } => a.on_pulls(what.clone(), mut cmds)
             .Bench { what } => a.window.drag_bench(what)
             .Making { what } => a.on_making(what.clone(), mut cmds)
             .Finds { what } => a.on_finds(what, mut cmds)
@@ -334,6 +341,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.inbox.screen.look(at)
                 a.window.bridge.look(at)
                 a.window.canvases.look(at, zone)
+                a.window.pulls.look(at, zone)
             }
             // It only wakes the loop: `main` reads the clock.
             .Minute => cmds.after(std.time.millis(60_000), .Minute)
@@ -349,6 +357,7 @@ impl shell.App<Win, Msg> for Mac {
                 a.window.inbox.screen.leave()
                 a.window.leaves_card()
                 a.window.making.leave()
+                a.window.pulls.leave()
                 a.window.drop_secrets()
             }
             .Reopened => a.reopen()
@@ -365,9 +374,7 @@ impl shell.App<Win, Msg> for Mac {
             .Leads { at } => a.leads(at, mut cmds)
             .Quit => {
                 a.leave_prefs(mut cmds)
-                a.window.is_due = true
-                a.window.card.screen.save()
-                cmds.quit()
+                if a.window.pulls.has_draft() { a.asks_leave(.Quit, mut cmds) } else { a.quits(mut cmds) }
             }
         }
         let unmade = a.window.heed_bridge()
@@ -387,6 +394,7 @@ impl shell.App<Win, Msg> for Mac {
         if undone != "" { a.not_yet(undone, mut cmds) }
         // New Session, which may have the keyboard again.
         a.heed_making(mut cmds)
+        a.heed_pulls(mut cmds)
         if had_prefs && !a.window.prefs.is_open() { a.to_finds(mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
@@ -452,10 +460,11 @@ impl shell.App<Win, Msg> for Mac {
         if a.window.card.sheets.measured(scene) { moved = true }
         if a.window.has_missions() && a.window.missions.screen.measured(scene, now_ns) { moved = true }
         if a.window.chats.screen.laid_out(scene) { moved = true }
-        a.window.chats.models.measured(scene, a.window.panel.room_id().child("foot"))
+        a.window.chats.models.measured(scene, a.window.chat_room().child("foot"))
         if a.window.inbox.screen.measured(scene, now_ns) { moved = true }
         if a.window.canvases.measured(scene, now_ns) { moved = true }
         if !a.window.prefs.is_open() && (if a.window.finds.is_open() { a.window.finds.measured(scene) } else { a.window.making.measured(scene, now_ns) }) { moved = true }
+        if a.window.side.on is .Pulls && a.window.pulls.measured(scene, now_ns) { moved = true }
         for s in mut a.window.prefs.open { if s.measured(scene, now_ns) { moved = true } }
         // The view came to where older entries are to be read.
         let had = a.window.orders.len()
