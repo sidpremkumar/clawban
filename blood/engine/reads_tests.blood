@@ -103,16 +103,20 @@ test "Refresh has the lists read anew at the next look, asks nothing more while 
             let listener: std.os.Fd = std.sys.Unix.listen(dir.join(SOCKET)?, 8)?
             defer std.sys.Net.close_quiet(move listener)
             let b: Bench = bench(dir.path(), listener)?
+            b.server.owner.list(.AllPulls, b.server.owner.wants(.AllPulls, today()) ?? Needed {}, list.clone(), today())
+            assert b.server.owner.wants(.AllPulls, today()).is_none()
+            for by in [data.Caller.User, .Agent, .Captain { board: HOME }] {
+                if program == .App && by == .User { continue }
+                // Each on a connection of its own, for the engine may hang up on one it refuses.
+                let other: std.os.Fd = b.joined(listener, .Some(program))?
+                defer std.sys.Net.close_quiet(move other)
+                let _ = b.ask(listener, other, .Hello { build: "7" })?
+                assert b.ask(listener, other, rereads(by))? is .Refused(_) && b.server.owner.wants(.AllPulls, today()).is_none()
+            }
+            if program == .Server { continue }
             let fd: std.os.Fd = b.joined(listener, .Some(program))?
             defer std.sys.Net.close_quiet(move fd)
             let _ = b.ask(listener, fd, .Hello { build: "7" })?
-            b.server.owner.list(.AllPulls, b.server.owner.wants(.AllPulls, today()) ?? Needed {}, list.clone(), today())
-            assert b.server.owner.wants(.AllPulls, today()).is_none()
-            if program == .Server {
-                for by in [data.Caller.User, .Agent, .Captain { board: HOME }] { assert b.ask(listener, fd, rereads(by))? is .Refused(_) && b.server.owner.wants(.AllPulls, today()).is_none() }
-                continue
-            }
-            assert b.ask(listener, fd, rereads(.Agent))? is .Refused(_) && b.server.owner.wants(.AllPulls, today()).is_none()
             assert b.ask(listener, fd, rereads(.User))? is .Did(_)
             // What it said last is still there to be shown.
             assert b.server.owner.wants(.AllPulls, today()).is_some() && b.server.owner.lists.len() == 1
