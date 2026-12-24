@@ -79,6 +79,8 @@ pub struct Beside {
     /// T3 Code says that the thread on show is gone.
     lost: Option<base.TextId<base.of.Thread>> = .None
     new: Option<NewBuddy> = .None
+    /// For the next first message, from the window: nothing here can make up a mark.
+    pub fence: Option<base.Fence> = .None
     /// Where the button for the menu is.
     options: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
 }
@@ -187,6 +189,12 @@ priv fn Beside.begins(mut s: Beside, row: str, ask: str, with: data.ReviewChat, 
     s.starts.push(Starts { n, row: if was.is_some() { s.who() } else { row.clone() }, was: was.clone(), sent: sent.clone() })
     s.outs.push(.Do { n, command: .Crew(.Review { board, with: with.clone(), text: text.clone() }) })
 }
+/// The same for a chat that hears of a pull request first. Each message takes a new fence, and without one nobody is asked.
+priv fn Beside.opens(mut s: Beside, row: str, ask: str, with: data.ReviewChat, page: data.PullPage, question: str, was: Option<base.TextId<base.of.Thread>> = .None, sent: str = "") {
+    if s.sent.is_busy(row) { return }
+    if std.mem.replace(mut s.fence, .None) is .Some(fence) { return s.begins(row, ask, with, opening(page, question, fence), was, sent) }
+    if s.sent.asks(row, ask) is .Some(n) { let _ = s.sent.went(n, .Refused(data.Refused { why: "macOS gave no random number, so nobody was asked." })) }
+}
 priv fn Beside.edits(mut s: Beside, edit: data.ReviewEdit) { if s.board_id() is .Some(board) { s.outs.push(.Do { n: 0, command: .Board(.Review { board, edit: edit.clone() }) }) } }
 
 /// Why no chat can begin here, or "".
@@ -201,7 +209,7 @@ priv fn Beside.asks(mut s: Beside, question: str, ask: str) {
     let text: str = question.trim().clone()
     let .Some(page) = s.page.clone() else { return }
     if text == "" || !s.can_ask() || s.talk().is_some() { return }
-    s.begins(s.pull_row(), ask, .Pull { pull: s.url.clone(), title: page.pull.title.clone() }, opening(page, text))
+    s.opens(s.pull_row(), ask, .Pull { pull: s.url.clone(), title: page.pull.title.clone() }, page, text)
 }
 
 /// The buddy that the sheet describes. It is told who it is, and reviews nothing.
@@ -228,7 +236,7 @@ pub fn Beside.starts_again(mut s: Beside, message: str) {
     if s.buddy() is .Some(b) { return s.begins(row, "", .Buddy(b.id), buddy_opening(b.name, s.repo()), .Some(old)) }
     let .Some(page) = s.page.clone() else { return }
     let question: str = if message.trim() == "" { "Let's continue reviewing this PR." } else { message.trim().clone() }
-    s.begins(row, "", s.with(), opening(page, question), .Some(old), message.trim())
+    s.opens(row, "", s.with(), page, question, .Some(old), message.trim())
 }
 
 /// How a command ended. False when it isn't one of these.
