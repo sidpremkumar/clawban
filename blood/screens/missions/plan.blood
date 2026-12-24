@@ -281,6 +281,17 @@ fn draw_chain(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
                     if !s.is_tight(t) { small(mut v, "words", one.text, said, t) }
                 }
                 if s.is_tight(t) { small(mut v, "words", one.text, said, t) }
+                if one.capsule_id.is_some() || one.capsule_check_digest.is_some() || one.capsule_verdict.is_some() {
+                    let (cap_lbl, cap_tone): (str, kit.Tone) = match one.capsule_verdict {
+                        .Some(ver) => if old is .Some(diff) { ("Capsule · Stale · $diff", .Amber) } else if ver.flaky || ver.verdict == .Inconclusive { ("Capsule · Flaky", .Amber) } else if ver.verdict == .Passed { ("Capsule · ${ver.base_red}x red -> ${ver.head_green}x green", .Green) } else { ("Capsule · ${ver.verdict.label()}", .Red) }
+                        .None => ("Capsule · awaiting 3x red -> 3x green", .Purple)
+                    }
+                    v.row("capsule", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                        tag(mut v, "cap-verdict", cap_lbl, cap_tone, t)
+                        if one.capsule_check_digest is .Some(d) { code(mut v, "cap-digest", "sha256:${base.first_chars(d, 8)}", "Frozen Capsule check_digest (human Amendment required to edit)", t) }
+                        if one.capsule_verdict is .Some(ver) && !ver.head_sha.is_empty() { code(mut v, "cap-sha", "@${base.first_chars(ver.head_sha, 7)}", "Verified head commit SHA", t) }
+                    }
+                }
                 if old is .Some(diff) { small(mut v, "old", "Stale · $diff. The PR moved on since, so ${one.id} has to be shown again.", .AmberText, t) }
                 match one.status {
                     .Failing => small(mut v, "proof", "Proof: ${one.proof_signal}", .TextFaint, t)

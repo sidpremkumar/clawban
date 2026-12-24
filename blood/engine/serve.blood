@@ -201,6 +201,10 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
         .Read(what) => {
+            if what is .WorkshopScoped(q) {
+                let reply: data.Reply = match (try s.owner.workshop_scoped(q)) { .Ok(res) => .Page(.Own(.WorkshopResult(res))), .Err(why) => .Refused(why) }
+                return say(mut hub, id, reply, false)
+            }
             if s.reads(mut hub, id, what) { return }
             let page: data.Reply = try {
                 let known: data.Page = with_html(s.owner.home, s.owner.read(what)?)?
@@ -222,6 +226,7 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
         .Workshop(what) => {
             let (reply, changed) = s.owner.workshop.on_call(what)
             if changed { s.owner.tell([.Workshop]) }
+            s.owner.reconcile_capsule_ops(s.now())
             say(mut hub, id, .Workshop(reply), false)
         }
     }

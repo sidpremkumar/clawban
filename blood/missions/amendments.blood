@@ -71,7 +71,8 @@ priv fn checked_supersedes(m: data.Mission, given: Vec<data.Supersession>) -> Ve
         let at_stage: str = stage_tag(one.stage_tag, .Some(m.stages.len()))?
         let signal: str = first(trimmed(one.proof_signal), CRITERION_MOST)
         if signal.is_empty() { fail no("A `supersedes_ac` entry needs non-empty `proof_signal`.", id) }
-        out.push(json.keep(data.Supersession { id, proof_signal: signal, replacement_id: new, replacement_text: text, stage_tag: at_stage }))
+        let cdig = checked_capsule_digest(one.capsule_check_digest)?
+        out.push(json.keep(data.Supersession { id, proof_signal: signal, replacement_id: new, replacement_text: text, stage_tag: at_stage, capsule_id: filled(one.capsule_id), capsule_check_digest: cdig }))
     }
     out
 }
@@ -107,6 +108,7 @@ fn resolve(mut m: data.Mission, seq: u32, approved: bool, now: base.Moment) -> (
         let brief: Option<str> = .None
         for a in applied { for b in a.updated_briefs { if same(b.value.stage_tag, tag(i)) { brief = .Some(b.value.brief.clone()) } } }
         if brief is .Some(text) { m.stages[i].value.brief = text.clone(); changed.push(i) }
+        if m.amendments[at].value.supersedes.any({ s => same(s.value.stage_tag, tag(i)) && (s.value.capsule_id.is_some() || s.value.capsule_check_digest.is_some()) }) { m.stages[i].value.capsule_verdict = .None }
     }
     m.effective_plan_digest = .Some(digest(m, true))
     (at, changed)
@@ -127,6 +129,7 @@ priv fn replace_criteria(mut m: data.Mission, applied: Vec<data.Amendment>) {
         if known.find_index({ c => same(c.value.id, s.replacement_id) }) is .Some(i) { items.push(known[i].clone()); continue }
         items.push(json.keep(data.Acceptance {
             id: s.replacement_id.clone(), proof_signal: s.proof_signal.clone(), stage_tag: std.text.upper(s.stage_tag), text: s.replacement_text.clone()
+            capsule_id: s.capsule_id.clone(), capsule_check_digest: s.capsule_check_digest.clone()
         }))
     }
     m.acceptance = items

@@ -187,9 +187,11 @@ fn checked_stages(given: Vec<data.StageDraft>, files: Vec<str>) -> Vec<json.Kept
                 issues.push("PKT-SCOPE-001: Stage ${tag(i)} declares conflicting new: paths \"${mine[a].text()}\" and \"${mine[b].text()}\".")
             }
         }
+        let cdig = checked_capsule_digest(given[i].capsule_check_digest)?
         out.push(json.keep(data.Stage {
             brief: trimmed(given[i].brief), deps: if has_order { .Some(before[i].map { k => given[k].id }) } else { .None }, id: given[i].id
             size: given[i].size, title: trimmed(given[i].title), write_scopes: if mine.is_empty() { .None } else { .Some(mine.map { s => s.text() }) }
+            capsule_id: filled(given[i].capsule_id), capsule_check_digest: cdig
         }))
         scopes.push(mine)
     }

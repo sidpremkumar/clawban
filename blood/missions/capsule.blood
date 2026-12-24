@@ -1,0 +1,66 @@
+/// Mission Capsule proof rules (L4/S11): frozen check_digest validation, agent-prose refusal, and Clawban-only 3x red->green verdict recording.
+namespace missions
+
+fn is_capsule_ac(c: data.Acceptance) -> bool { filled(c.capsule_id).is_some() || filled(c.capsule_check_digest).is_some() }
+
+fn capsule_prose_refusal(c: data.Acceptance) -> data.Refused {
+    let cid = filled(c.capsule_id) ?? "capsule"
+    no("Acceptance criterion ${c.id} is Capsule-backed ($cid): agent prose cannot mark it Passing. Run clawban_workshop_run so Clawban executes 3x base red -> 3x head green.", c.id)
+}
+
+/// Validates an optional 64-hex SHA-256 `capsule_check_digest` (accepting optional `sha256:` prefix).
+fn checked_capsule_digest(raw: Option<str>) -> Option<str> fails { data.Refused } {
+    let .Some(text) = filled(raw) else { return .None }
+    let hex = std.text.lower(text.strip_prefix("sha256:") ?? text)
+    if hex.len() != 64 || !std.bytes.of_str(hex).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') }) {
+        fail no("Invalid `capsule_check_digest` (expected 64-hex SHA-256 digest).", text)
+    }
+    .Some(hex)
+}
+
+/// Records Clawban's 3x base-red -> 3x head-green Capsule verdict on a stage/AC.
+/// Enforces: Build phase, frozen check_digest match (changes require human Amendment), 3x red + 3x green + non-flaky for Passing, and zero auto-merge.
+fn record_capsule_verdict(mut m: data.Mission, stage: str, ac_id: Option<str>, capsule_id: str, check_digest: str, verdict: data.CapsuleVerdict, now: base.Moment) -> str fails { data.Refused } {
+    if m.phase != .Build { fail no("This mission is in the ${m.phase.label()} phase; Capsule verdicts apply only in Build.", m.title) }
+    let at = stage_at(stage, m.stages.len())?
+    let cid = filled(.Some(capsule_id.clone())) ?? { fail no("Missing `capsule_id`.", "") }
+    let digest = checked_capsule_digest(.Some(check_digest.clone()))? ?? { fail no("Missing `check_digest`.", "") }
+    let v_digest = checked_capsule_digest(.Some(verdict.check_digest.clone()))? ?? ""
+    if v_digest != digest { fail no("ERR_CHECK_DIGEST_MISMATCH: verdict check_digest does not match frozen check_digest; altering checks requires a human Amendment.", digest) }
+    let base_sha = sha_of(.Some(verdict.base_sha.clone())) ?? { fail no("Capsule verdict requires non-empty `base_sha`.", "") }
+    let head_sha = sha_of(.Some(verdict.head_sha.clone())) ?? { fail no("Capsule verdict requires non-empty `head_sha`.", "") }
+    if filled(m.stages[at].value.capsule_check_digest) is .Some(frozen) {
+        if !same(frozen, digest) { fail no("ERR_CHECK_DIGEST_MISMATCH: stage ${tag(at)} check_digest is frozen (${first(frozen, 12)}); altering checks requires a human-approved Amendment.", digest) }
+    }
+    let passes = verdict.verdict == .Passed && !verdict.flaky && verdict.base_red >= 3 && verdict.head_green >= 3
+    let summary = "Clawban Capsule $cid: ${verdict.base_red}x base red (${first(base_sha, 7)}) -> ${verdict.head_green}x head green (${first(head_sha, 7)}) · sha256:${first(digest, 12)}"
+    let flipped: Vec<str> = []
+    if filled(ac_id) is .Some(target_ac) {
+        let .Some(i) = open_criterion(m, at, target_ac) else { fail no("No open acceptance criterion `$target_ac` on stage ${tag(at)}.", target_ac) }
+        let c: data.Acceptance = m.acceptance[i].value.clone()
+        if filled(c.capsule_check_digest) is .Some(frozen) {
+            if !same(frozen, digest) { fail no("ERR_CHECK_DIGEST_MISMATCH: ${c.id} check_digest is frozen (${first(frozen, 12)}); altering checks requires a human-approved Amendment.", digest) }
+        }
+        if filled(c.capsule_id) is .Some(want_id) {
+            if !same(want_id, cid) { fail no("ERR_CAPSULE_MISMATCH: ${c.id} is pinned to capsule `$want_id`, not `$cid`.", cid) }
+        }
+        m.acceptance[i].value.capsule_verdict = .Some(verdict.clone())
+        if passes {
+            m.acceptance[i].value.status = .Passing
+            m.acceptance[i].value.evidence = .Some(summary.clone())
+            m.acceptance[i].value.proof_head_sha = .Some(head_sha.clone())
+            m.acceptance[i].value.verified_at = .Some(now)
+            flipped.push(c.id.clone())
+        } else {
+            m.acceptance[i].value.status = .Failing
+        }
+    }
+    m.stages[at].value.capsule_verdict = .Some(verdict.clone())
+    if passes {
+        m.stages[at].value.proof_head_sha = .Some(head_sha.clone())
+        m.stages[at].value.proved_at = .Some(now)
+    }
+    m.updated_at = now
+    let ac_note = if flipped.is_empty() { "" } else { " Flipped ${std.text.join(flipped, ", ")} to Passing." }
+    "Recorded Capsule verdict (${verdict.verdict.label()}) for ${tag(at)} ($summary).$ac_note Merging remains user-only."
+}

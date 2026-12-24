@@ -1,0 +1,47 @@
+/// MCP tool handlers for `tables.workshop_tools()` (`Family.Workshop`): all calls go through the authenticated caller-scoped engine path.
+namespace mcp.tools
+
+priv fn query_workshop(call: Call, board: base.Id<base.of.Board>, action: data.WorkshopAction) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page = data.Engine.read(.WorkshopScoped(data.WorkshopQuery { by: call.by, is_confined: call.is_confined, board, action: action.clone() }))?
+    let .Own(.WorkshopResult(res)) = page else { fail unexpected() }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(res.data_json)
+    Said { words: res.summary, data: parsed }
+}
+
+fn workshop_map(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page = call.board_or_own()?
+    query_workshop(call, page.board.id, .Map { route: call.words("route")? ?? "", snapshot: call.words("snapshot")? ?? "" })?
+}
+
+fn workshop_evidence(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page = call.board_or_own()?
+    let lim_i = call.number("limit")? ?? 20
+    if lim_i < 1 || lim_i > 50 { fail call.wrong("limit", "a whole number between 1 and 50") }
+    query_workshop(call, page.board.id, .Evidence { id: call.words("id")? ?? "", trace_id: call.words("trace_id")? ?? "", limit: lim_i.to_u32() })?
+}
+
+fn workshop_capsule(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page = call.board_or_own()?
+    query_workshop(call, page.board.id, .Capsule { capsule_id: call.words("capsule_id")? ?? "", mission: call.words("mission")? ?? "" })?
+}
+
+fn workshop_compare(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page = call.board_or_own()?
+    query_workshop(call, page.board.id, .Compare { run_id: call.words("run_id")? ?? "", worlds: call.texts("worlds")? ?? [] })?
+}
+
+fn workshop_run(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page = call.board_or_own()?
+    let capsule_id = call.needed("capsule_id")?
+    let op_id = call.words("op_id")? ?? "op-${call.made_id("ws-run").text()}"
+    let mission_id: Option<base.Id<base.of.Mission>> = if call.words("mission")? is .Some(m) { .Some(call.mission(.Some(m), page.board)?.id) } else { .None }
+    query_workshop(call, page.board.id, .Run {
+        op_id, capsule_id, base_ref: call.words("base_ref")? ?? "base", head_ref: call.words("head_ref")? ?? "head"
+        mission_id, stage: call.words("stage")? ?? "", ac_id: call.words("ac_id")? ?? ""
+    })?
+}
+
+fn workshop_result(call: Call) -> Said needs { data.Engine } fails { data.Refused, data.Gone } {
+    let page = call.board_or_own()?
+    query_workshop(call, page.board.id, .Result { op_id: call.needed("op_id")? })?
+}

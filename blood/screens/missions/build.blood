@@ -94,6 +94,17 @@ priv fn draw_built(mut v: ui.View<In>, s: Screen, row: data.MissionRow, one: dat
                 }
             }
         }
+        if one.stage.capsule_id.is_some() || one.stage.capsule_verdict.is_some() {
+            let diff = proof_diff(one)
+            let (clbl, ctone): (str, kit.Tone) = match one.stage.capsule_verdict {
+                .Some(ver) => if diff != "" { ("Capsule · Stale · $diff", .Amber) } else if ver.flaky || ver.verdict == .Inconclusive { ("Capsule · Flaky", .Amber) } else if ver.verdict == .Passed { ("${ver.base_red}x red -> ${ver.head_green}x green", .Green) } else { ("Capsule · ${ver.verdict.label()}", .Red) }
+                .None => ("Capsule · pending 3x red -> 3x green", .Purple)
+            }
+            v.row("stage-capsule", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+                tag(mut v, "cap-pill", clbl, ctone, t)
+                if one.stage.capsule_check_digest is .Some(d) { code(mut v, "cap-dig", "sha256:${base.first_chars(d, 8)}", "Frozen check_digest", t) }
+            }
+        }
         draw_needs(mut v, row, one, s.inside(), t)
     }
 }

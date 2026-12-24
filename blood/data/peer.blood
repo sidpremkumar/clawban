@@ -33,7 +33,7 @@ fn Read.has_tool(what: Read) -> bool {
         .Chat { .. } | .Search(_) | .Settings | .Query { .. } | .Health | .Connections | .Looking => true
         .Sources(.Projects | .Repos | .Branches { .. } | .Models(_) | .Model { .. } | .Labels { .. } | .Reviewers { .. } | .Panes | .DueIssues { .. }) => true
         .Sources(.LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } | .GrafanaSources) => true
-        _ => false
+        .WorkshopScoped(q) => q.by != .User && q.by != .Clawban, _ => false
     }
 }
 

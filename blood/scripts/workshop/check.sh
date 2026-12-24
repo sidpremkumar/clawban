@@ -873,6 +873,105 @@ else
     no "AC-10 3 Multiverse Worlds did not reach Live: $(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]; print([(w["id"]["id"],w["state"],w.get("error",""),w.get("step",""),w.get("front_door_port",0)) for w in ws if w["id"]["id"].startswith("w-s10-")])' 2>&1)"
 fi
 
+# 12. AC-11: Mission Capsule Proofs (L4), separate `tables.workshop_tools()` (55-tool parity),
+#     engine-enforced board-scoping + default-off `workshop_agent_read` opt-in, durable `op_id` reconciliation,
+#     prose refusal, Clawban 3x red->green AC flip, human Amendment check hash update, and 0 auto-merge paths.
+board_b_reply="$(say_app '{"Act":{"0":{"change":"s11-board-b","by":"User","command":{"Board":{"0":{"Create":{"name":"OtherBoardB","columns":[{"id":null,"name":"To Do","role":"todo"}],"edits":[]}}}}}}}')"
+board_b_id="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["Did"]["0"]["made"][0]["Board"]["0"])' "$board_b_reply" 2>/dev/null || true)"
+s11_digest="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]["check_digest"])')"
+
+# Bind board-scoped scrubbed evidence + frozen capsule on Board A and Board B.
+say_app "$(python3 -c 'import json,sys; b,r=sys.argv[1],sys.argv[2]; print(json.dumps({"Workshop":{"0":{"Auth":{"0":{"BindEvidence":{"record":{"id":"ev-s11-a","board_id":b,"repo":r,"kind":"http","trace_id":"t-a","route":"/api/order","summary":"POST /api/order 200 (Board A)"}}}}}}}))' "$board_id" "$CAP_REPO")" >/dev/null
+say_app "$(python3 -c 'import json,sys; b,r=sys.argv[1],sys.argv[2]; print(json.dumps({"Workshop":{"0":{"Auth":{"0":{"BindEvidence":{"record":{"id":"ev-s11-b","board_id":b,"repo":r,"kind":"http","trace_id":"t-b","route":"/api/secret","summary":"POST /api/secret 200 (Board B)"}}}}}}}))' "$board_b_id" "$TMP/repo-b")" >/dev/null
+say_app "$(python3 -c 'import json,sys; b,r,d=sys.argv[1],sys.argv[2],sys.argv[3]; print(json.dumps({"Workshop":{"0":{"Auth":{"0":{"BindCapsule":{"record":{"id":"cap-s7-live","board_id":b,"repo":r,"check_digest":d,"stage":"S1","ac_id":"AC-1"}}}}}}}))' "$board_id" "$CAP_REPO" "$s11_digest")" >/dev/null
+
+# 12a. Default-off `workshop_agent_read` (false): Board A agent read MUST be rejected!
+s11_def_off="$(say_app "$(python3 -c 'import json,sys; b=sys.argv[1]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":b}},"is_confined":True,"board":b,"action":{"Evidence":{"id":"","trace_id":"","limit":20}}}}}}}))' "$board_id")")"
+if echo "$s11_def_off" | grep -q 'workshop_agent_read is disabled'; then
+    ok "AC-11 default-off workshop_agent_read=false rejected Board A agent workshop_evidence read"
+else
+    no "AC-11 default-off workshop_agent_read was not rejected: $s11_def_off"
+fi
+
+# 12b. Enable opt-in on both repos -> Board A agent reads ONLY Board A evidence; cross-board & guessed Board B ID are rejected!
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"Auth":{"0":{"SetAgentRead":{"repo":sys.argv[1],"enabled":True}}}}}}))' "$CAP_REPO")" >/dev/null
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"Auth":{"0":{"SetAgentRead":{"repo":sys.argv[1],"enabled":True}}}}}}))' "$TMP/repo-b")" >/dev/null
+s11_allow_a="$(say_app "$(python3 -c 'import json,sys; b=sys.argv[1]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":b}},"is_confined":True,"board":b,"action":{"Evidence":{"id":"","trace_id":"","limit":20}}}}}}}))' "$board_id")")"
+if echo "$s11_allow_a" | grep -q 'ev-s11-a' && ! echo "$s11_allow_a" | grep -q 'ev-s11-b'; then
+    ok "AC-11 opt-in workshop_agent_read=true allowed Board A agent to read Board A evidence only (0 Board B leaks)"
+else
+    no "AC-11 opt-in Board A read failed or leaked Board B: $s11_allow_a"
+fi
+s11_xboard="$(say_app "$(python3 -c 'import json,sys; ba,bb=sys.argv[1],sys.argv[2]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":ba}},"is_confined":True,"board":bb,"action":{"Evidence":{"id":"","trace_id":"","limit":20}}}}}}}))' "$board_id" "$board_b_id")")"
+s11_guessed="$(say_app "$(python3 -c 'import json,sys; ba=sys.argv[1]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":ba}},"is_confined":True,"board":ba,"action":{"Evidence":{"id":"ev-s11-b","trace_id":"","limit":20}}}}}}}))' "$board_id")")"
+if echo "$s11_xboard" | grep -q 'cross-board' && echo "$s11_guessed" | grep -q 'cross-board'; then
+    ok "AC-11 engine rejected both cross-board query and guessed Board B evidence ID (ev-s11-b)"
+else
+    no "AC-11 cross-board denial failed: xboard=$s11_xboard guessed=$s11_guessed"
+fi
+
+# 12c. Create Mission on Board A with Capsule-backed Stage 1 (AC-1 pinned to frozen check_digest), prove prose refused -> workshop_run flips AC-1 Passing -> Amendment updates check hash!
+m_prop="$(say_app "$(python3 -c 'import json,sys; b=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-m-prop","by":"User","command":{"Mission":{"0":{"Propose":{"board":b,"goal":"Prove S11 Capsule AC lifecycle","title":"S11 Capsule Proof","autonomy":"pause_each_stage","milestone":None}}}}}}}))' "$board_id")")"
+s11_mid="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["Did"]["0"]["made"][0]["Mission"]["0"])' "$m_prop" 2>/dev/null || true)"
+say_app "$(python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-m-plan","by":"User","command":{"Mission":{"0":{"Plan":{"mission":m,"autonomy":"pause_each_stage"}}}}}}}))' "$s11_mid")" >/dev/null
+s11_brief=$'**Goal** Fix the stale refetch race on POST /api/save so rendered note always reflects the server committed value.\n**Context** Mission S11 live Capsule proof verification with frozen SHA-256 check_digest and Clawban 3x red->green gate.\n**Steps** 1. Serialize GET /api/list refetch after POST /api/save completes in fixtures/workshop-demo/server.py.\n2. Attach frozen Capsule cap-s7-live to Stage 1 AC-1.\n**Done when**\n- [ ] AC-1 passes Clawban 3x base red -> 3x head green Capsule.\n**Verify** Run clawban_workshop_run for cap-s7-live.\n**Out of scope** Auto-merging PRs.\n**Proof** Run Capsule cap-s7-live in Clawban Workshop across base and fix commits and verify 3x base red -> 3x head green.'
+s11_sub_out="$(say_app "$(python3 -c 'import json,sys; m,b,d=sys.argv[1],sys.argv[2],sys.argv[3]; print(json.dumps({"Act":{"0":{"change":"s11-m-sub","by":"User","command":{"Mission":{"0":{"Submit":{"mission":m,"plan":"Stage 1 fixes stale refetch race verified by Capsule.","stages":[{"id":"00000000-0000-4000-8000-0000000000e1","title":"Fix stale refetch race","brief":b,"deps":None,"size":"S","write_scopes":None,"capsule_id":"cap-s7-live","capsule_check_digest":d}],"edits":[{"Acceptance":{"0":[{"id":"AC-1","text":"Stale refetch race fixed","stage_tag":"S1","proof_signal":"3x red -> 3x green Capsule","capsule_id":"cap-s7-live","capsule_check_digest":d}]}}]}}}}}}}))' "$s11_mid" "$s11_brief" "$s11_digest")")"
+s11_app_out="$(say_app "$(python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-m-app","by":"User","command":{"Mission":{"0":{"Approve":{"mission":m,"plan_revision":1,"skip_review":True}}}}}}}))' "$s11_mid")")"
+if echo "$s11_sub_out" | grep -q '"Did"' && echo "$s11_app_out" | grep -q '"Did"'; then
+    ok "AC-11 mission submitted and frozen into Build with Capsule-backed Stage 1 (AC-1)"
+else
+    no "AC-11 submit/approve failed: sub=$s11_sub_out app=$s11_app_out"
+fi
+
+# Agent prose attempt on Capsule AC-1 MUST be refused!
+s11_prose="$(say_app "$(python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-prose-fail","by":"User","command":{"Mission":{"0":{"Prove":{"mission":m,"stage":"S1","card":None,"proof":"- [x] AC-1: Agent prose claim","head":"abc1234567890","meets":[{"id":"AC-1","evidence":"Looks good in prose","head":"abc1234567890"}]}}}}}}}))' "$s11_mid")")"
+if echo "$s11_prose" | grep -q 'Capsule-backed'; then
+    ok "AC-11 agent prose (clawban_stage_proof) refused from flipping Capsule AC-1 to Passing"
+else
+    no "AC-11 prose attempt was not refused: $s11_prose"
+fi
+
+# Direct acceptance edit after freeze MUST be refused without human Amendment!
+s11_tamper_ac="$(say_app "$(python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-tamper-ac","by":"User","command":{"Mission":{"0":{"Edit":{"mission":m,"edits":[{"Acceptance":{"0":[{"id":"AC-1","text":"Softened","stage_tag":"S1","proof_signal":"Softened","capsule_id":"cap-s7-live","capsule_check_digest":"2222222222222222222222222222222222222222222222222222222222222222"}]}}]}}}}}}}))' "$s11_mid")")"
+if echo "$s11_tamper_ac" | grep -q 'frozen'; then
+    ok "AC-11 direct Capsule check_digest edit refused on frozen mission (requires human Amendment)"
+else
+    no "AC-11 direct edit on frozen mission was not refused: $s11_tamper_ac"
+fi
+
+# Trigger durable `workshop_run` (op-s11-live) -> clawban-workshop runs real 3x red->green -> engine reconciles as Clawban -> AC-1 flips Passing!
+s11_run="$(say_app "$(python3 -c 'import json,sys; b,m=sys.argv[1],sys.argv[2]; print(json.dumps({"Read":{"0":{"WorkshopScoped":{"0":{"by":{"Captain":{"board":b}},"is_confined":True,"board":b,"action":{"Run":{"op_id":"op-s11-live","capsule_id":"cap-s7-live","base_ref":"base","head_ref":"fix","mission_id":m,"stage":"S1","ac_id":"AC-1"}}}}}}}))' "$board_id" "$s11_mid")")"
+s11_ac_passed() {
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Read":{"0":{"Missions":{"0":sys.argv[1]}}}}))' "$board_id")" | python3 -c '
+import json,sys
+ms=json.load(sys.stdin)["Page"]["0"]["Missions"]["0"]["missions"]
+m=[x["mission"] for x in ms if x["mission"]["id"]==sys.argv[1]][0]
+ac=m["acceptance"][0]
+v=ac.get("capsuleVerdict") or {}
+sys.exit(0 if ac["status"]=="passing" and v.get("verdict")=="passed" and v.get("baseRed")==3 and v.get("headGreen")==3 and ac.get("proofHeadSHA")=="fix" else 1)' "$s11_mid"
+}
+if until_so s11_ac_passed; then
+    ok "AC-11 durable workshop_run (op-s11-live) executed 3x base red -> 3x fix green and flipped AC-1 to Passing @ fix (0 auto-merge)"
+else
+    no "AC-11 workshop_run did not flip AC-1 to Passing: run=$s11_run mission=$(say_app "$(python3 -c 'import json,sys; print(json.dumps({"Read":{"0":{"Missions":{"0":sys.argv[1]}}}}))' "$board_id")")"
+fi
+
+# Human Amendment alters frozen check_digest -> supersedes AC-1, resets AC-1b to Failing, updates effectivePlanDigest!
+say_app "$(python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-amend","by":"User","command":{"Mission":{"0":{"Amend":{"mission":m,"amendment":{"reason":"Tighten check","summary":"Update Capsule check hash","affected_stages":["S1"],"supersedes":[{"id":"AC-1","replacementID":"AC-1b","replacementText":"Stricter check","stageTag":"S1","proofSignal":"Capsule v2","capsuleId":"cap-s7-live","capsuleCheckDigest":"2222222222222222222222222222222222222222222222222222222222222222"}],"updated_briefs":[]}}}}}}}}))' "$s11_mid")" >/dev/null
+say_app "$(python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"Act":{"0":{"change":"s11-amend-ok","by":"User","command":{"Mission":{"0":{"ResolveAmendment":{"mission":m,"seq":1,"approved":True}}}}}}}))' "$s11_mid")" >/dev/null
+s11_amended="$(say_app "$(python3 -c 'import json,sys; print(json.dumps({"Read":{"0":{"Missions":{"0":sys.argv[1]}}}}))' "$board_id")" | python3 -c '
+import json,sys
+ms=json.load(sys.stdin)["Page"]["0"]["Missions"]["0"]["missions"]
+m=[x["mission"] for x in ms if x["mission"]["id"]==sys.argv[1]][0]
+acs={a["id"]:a for a in m["acceptance"]}
+ok=acs["AC-1"]["status"]=="superseded" and acs["AC-1b"]["status"]=="failing" and acs["AC-1b"].get("capsuleCheckDigest")=="2222222222222222222222222222222222222222222222222222222222222222" and m["effectivePlanDigest"]!=m["originalPlanDigest"]
+print("OK" if ok else "BAD")' "$s11_mid")"
+is "AC-11 human Amendment updated frozen Capsule check_digest, reset AC-1b to Failing, and updated effectivePlanDigest" "$s11_amended" "OK"
+
+# 0 auto-merge paths in S11 Capsule / Workshop code (ignoring doc comments).
+s11_merges="$(grep -rn '\.Merge\b' missions/capsule.blood engine/workshop_auth.blood mcp/tools/workshop.blood 2>/dev/null | grep -v '///' || true)"
+is "AC-11 zero auto-merge paths in Mission Capsule & Workshop handlers" "${#s11_merges}" "0"
+
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi

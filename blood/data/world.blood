@@ -105,6 +105,7 @@ pub struct WorldSummary {
     pub pending_approval: Option<WorldApproval> = .None
     pub proxy_requests: u64 = 0, pub proxy_rejected: u64 = 0, pub proxy_flows: Vec<ProxyFlow> = []
     pub otel_port: u16 = 0, pub otel_rejected: u64 = 0, pub otel_spans: Vec<TraceSpan> = []
+    @std.Json(omit_empty: true) pub board_id: Option<base.Id<base.of.Board>> = .None
 }
 
 /// Supervision health of the 4th program `clawban-workshop`.
@@ -221,12 +222,67 @@ pub struct CapsuleState {
     pub branch_diffs: u64 = 0, pub paused_reason: str = "", pub error: str = ""
 }
 
+/// Verdict of Clawban's 3x base-red -> 3x head-green Mission Capsule execution (L4/S11).
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "lowercase") pub enum CapsuleVerdictKind { Passed, Failed, Blocked, Inconclusive }
+pub fn CapsuleVerdictKind.label(kind: CapsuleVerdictKind) -> str { match kind { .Passed => "Passed", .Failed => "Failed", .Blocked => "Blocked", .Inconclusive => "Inconclusive" } }
+
+/// Structured verdict written ONLY by Clawban (`Caller.Clawban`) after running 3x base red -> 3x head green.
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct CapsuleVerdict {
+    pub verdict: CapsuleVerdictKind, pub base_sha: str, pub head_sha: str, pub check_digest: str
+    pub runs: Vec<CapsuleRunInfo> = [], pub base_red: u8 = 0, pub head_green: u8 = 0, pub flaky: bool = false, pub detail: str = ""
+}
+
+/// Compact Capsule proof summary surfaced on `CardPage` (S11).
+@derive(std.Json, Eq) pub struct CardCapsuleSummary {
+    pub capsule_id: str, pub check_digest: str = "", pub verdict: Option<CapsuleVerdict> = .None
+    pub ac_id: str = "", pub stale_diff: str = ""
+}
+
+/// Durable operation-ID status for `workshop_run` <-> `clawban-workshop` reconciliation (S11).
+@derive(std.Json, Copy, Eq, Show) @std.Json(rename_all: "lowercase") pub enum WorkshopOpStatus { Queued, Running, Completed, Failed }
+@derive(std.Json, Eq) pub struct WorkshopOpRecord {
+    pub op_id: str, pub board_id: base.Id<base.of.Board>, pub repo: str, pub capsule_id: str
+    pub base_ref: str = "base", pub head_ref: str = "head", pub check_digest: str = ""
+    @std.Json(omit_empty: true) pub mission_id: Option<base.Id<base.of.Mission>> = .None
+    pub stage: str = "", pub ac_id: str = "", pub status: WorkshopOpStatus = .Queued
+    @std.Json(omit_empty: true) pub verdict: Option<CapsuleVerdict> = .None
+    pub error: str = "", pub applied: bool = false
+}
+
+/// Board-scoped scrubbed evidence or capsule binding owned by `clawban-engine` for cross-board isolation (S11).
+@derive(std.Json, Eq) pub struct WorkshopEvidenceRecord {
+    pub id: str, pub board_id: base.Id<base.of.Board>, pub repo: str, pub kind: str = "http"
+    pub trace_id: str = "", pub route: str = "", pub summary: str = ""
+}
+@derive(std.Json, Eq) pub struct WorkshopCapsuleRecord {
+    pub id: str, pub board_id: base.Id<base.of.Board>, pub repo: str, pub check_digest: str = ""
+    @std.Json(omit_empty: true) pub mission_id: Option<base.Id<base.of.Mission>> = .None
+    pub stage: str = "", pub ac_id: str = ""
+}
+
+/// Caller-scoped Workshop query enforced inside `clawban-engine` (board ownership + per-repo `workshop_agent_read` opt-in).
+@derive(std.Json, Eq) pub enum WorkshopAction {
+    Map { route: str = "", snapshot: str = "" }
+    Evidence { id: str = "", trace_id: str = "", limit: u32 = 20 }
+    Capsule { capsule_id: str = "", mission: str = "" }
+    Compare { run_id: str = "", worlds: Vec<str> = [] }
+    Run { op_id: str, capsule_id: str, base_ref: str = "base", head_ref: str = "head", @std.Json(omit_empty: true) mission_id: Option<base.Id<base.of.Mission>> = .None, stage: str = "", ac_id: str = "" }
+    Result { op_id: str }
+}
+@derive(std.Json, Eq) pub struct WorkshopQuery { pub by: Caller, pub is_confined: bool = true, pub board: base.Id<base.of.Board>, pub action: WorkshopAction }
+@derive(std.Json, Eq) pub struct WorkshopQueryResult {
+    pub board_id: base.Id<base.of.Board>, pub repo: str = "", pub summary: str = "", pub data_json: str = "{}"
+    @std.Json(omit_empty: true) pub op: Option<WorkshopOpRecord> = .None
+}
+
 /// The `Read.Workshop` page served by `clawban-engine` (memory-only; never written into `workspace.json`).
 @derive(std.Json, Eq)
 pub struct WorkshopPage {
     pub health: WorkshopHealth = .Starting
     pub worlds: Vec<WorldSummary> = []
     pub approved_repos: Vec<str> = []
+    pub agent_read_repos: Vec<str> = []
+    pub ops: Vec<WorkshopOpRecord> = []
     pub graph: GraphStatus = GraphStatus {}
     pub learn: LearnState = LearnState {}
     pub capsule: CapsuleState = CapsuleState {}
@@ -261,19 +317,24 @@ pub enum WorkshopOrder {
     StartMultiverse { run_id: str, snapshot: str, worlds: Vec<str> }
     RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
     StopMultiverse { run_id: str, world_ids: Vec<WorldId> }
+    RunCapsuleOp { op_id: str, board_id: base.Id<base.of.Board>, repo: str, capsule_id: str, base_ref: str, head_ref: str, check_digest: str = "", @std.Json(omit_empty: true) mission_id: Option<base.Id<base.of.Mission>> = .None, stage: str = "", ac_id: str = "" }
 }
+
+@derive(std.Json, Eq) pub enum WorkshopAuthCall { SetAgentRead { repo: str, enabled: bool }, BindEvidence { record: WorkshopEvidenceRecord }, BindCapsule { record: WorkshopCapsuleRecord } }
 
 /// Wire calls scoped to Workshop supervision and world lifecycle.
 @derive(std.Json, Eq)
 pub enum WorkshopCall {
-    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph + Learn + Capsule + MCP + Multiverse state.
-    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {}, learn: LearnState = LearnState {}, capsule: CapsuleState = CapsuleState {}, mcp: McpState = McpState {}, multiverse: MultiverseState = MultiverseState {} }
+    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph + Learn + Capsule + MCP + Multiverse + Op state.
+    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {}, learn: LearnState = LearnState {}, capsule: CapsuleState = CapsuleState {}, mcp: McpState = McpState {}, multiverse: MultiverseState = MultiverseState {}, ops: Vec<WorkshopOpRecord> = [] }
     /// Sent ONLY by `Program.Workshop` to claim queued lifecycle orders.
     PollOrders
     /// Sent ONLY by `Program.App` to request booting a repository world.
-    BootWorld { id: WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<BootStep>, approved: bool, branch: str = "" }
+    BootWorld { id: WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<BootStep>, approved: bool, branch: str = "", @std.Json(omit_empty: true) board_id: Option<base.Id<base.of.Board>> = .None }
     /// Sent ONLY by `Program.App` after the user confirms the exact boot commands in the approval sheet.
     ApproveRepo { repo: str, commands: Vec<BootStep> }
+    /// Sent ONLY by `Program.App` for per-repo `workshop_agent_read` opt-in & board-scoped evidence/capsule bindings.
+    Auth(WorkshopAuthCall)
     /// Sent ONLY by `Program.App` to push an S2 event-order schedule to a world's front-door reverse proxy.
     SetSchedule { id: WorldId, schedule_json: str }
     /// Sent ONLY by `Program.App` to cancel an in-flight cold start and tear down its process group.
@@ -328,7 +389,7 @@ pub fn Call.may_come_from_workshop(call: Call) -> bool {
 pub fn WorkshopCall.may_come_from(call: WorkshopCall, program: Program) -> bool {
     match program {
         .Workshop => call is .Heartbeat { .. } | .PollOrders | .Status
-        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .FreezeCapsule { .. } | .RunCapsule { .. } | .DiscoverMcp { .. } | .ApproveMcpServer { .. } | .ApproveMcpTool { .. } | .ProbeMcpBinding { .. } | .QueryMcpL2 { .. } | .CheckMcpDrift { .. } | .StartMultiverse { .. } | .RecordMultiverseObs { .. } | .StopMultiverse { .. } | .Status
+        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .Auth(_) | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .FreezeCapsule { .. } | .RunCapsule { .. } | .DiscoverMcp { .. } | .ApproveMcpServer { .. } | .ApproveMcpTool { .. } | .ProbeMcpBinding { .. } | .QueryMcpL2 { .. } | .CheckMcpDrift { .. } | .StartMultiverse { .. } | .RecordMultiverseObs { .. } | .StopMultiverse { .. } | .Status
         .Server => false
     }
 }

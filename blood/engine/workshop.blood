@@ -7,6 +7,10 @@ pub struct WorkshopState {
     pub health: data.WorkshopHealth = .Starting
     pub worlds: Vec<data.WorldSummary> = []
     pub approved_repos: Vec<str> = []
+    pub agent_read_repos: Vec<str> = []
+    pub ops: Vec<data.WorkshopOpRecord> = []
+    pub evidence: Vec<data.WorkshopEvidenceRecord> = []
+    pub capsules: Vec<data.WorkshopCapsuleRecord> = []
     pub graph: data.GraphStatus = data.GraphStatus {}
     pub learn: data.LearnState = data.LearnState {}
     pub capsule: data.CapsuleState = data.CapsuleState {}
@@ -14,16 +18,23 @@ pub struct WorkshopState {
     pub multiverse: data.MultiverseState = data.MultiverseState {}
     priv approved_prints: Map<str, str> = Map.new()
     priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
+    priv world_boards: Map<str, base.Id<base.of.Board>> = Map.new()
     priv pending_orders: Vec<data.WorkshopOrder> = []
     priv worker_pid: u32 = 0
     pub restarts: u32 = 0
 }
+
+pub fn WorkshopState.is_agent_read_enabled(w: WorkshopState, repo: str) -> bool { !repo.is_empty() && w.agent_read_repos.contains(repo) }
+
+pub fn WorkshopState.queue_order(mut w: WorkshopState, order: data.WorkshopOrder) { w.pending_orders.push(order.clone()) }
 
 pub fn WorkshopState.page(w: WorkshopState) -> data.WorkshopPage {
     data.WorkshopPage {
         health: w.health.clone()
         worlds: w.worlds.clone()
         approved_repos: w.approved_repos.clone()
+        agent_read_repos: w.agent_read_repos.clone()
+        ops: w.ops.clone()
         graph: w.graph.clone()
         learn: w.learn.clone()
         capsule: w.capsule.clone()
@@ -47,7 +58,7 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             let orders = std.mem.replace(mut w.pending_orders, [])
             (.Orders(orders), false)
         }
-        .Heartbeat { pid, worlds, graph, learn, capsule, mcp, multiverse } => {
+        .Heartbeat { pid, worlds, graph, learn, capsule, mcp, multiverse, ops } => {
             let before = w.page()
             let is_new_worker = pid != 0 && pid != w.worker_pid
             if is_new_worker {
@@ -59,8 +70,23 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
                         if !w.pending_orders.contains(order) { w.pending_orders.push(order) }
                     }
                 }
+                // Replay queued capsule ops so durable operation-IDs survive worker restarts.
+                for op in w.ops {
+                    if op.status is .Queued | .Running {
+                        let order = data.WorkshopOrder.RunCapsuleOp { op_id: op.op_id.clone(), board_id: op.board_id, repo: op.repo.clone(), capsule_id: op.capsule_id.clone(), base_ref: op.base_ref.clone(), head_ref: op.head_ref.clone(), check_digest: op.check_digest.clone(), mission_id: op.mission_id, stage: op.stage.clone(), ac_id: op.ac_id.clone() }
+                        if !w.pending_orders.contains(order) { w.pending_orders.push(order) }
+                    }
+                }
             }
             w.health = .Running { pid, restarts: w.restarts }
+            for incoming in ops {
+                if w.ops.find_index({ o => o.op_id == incoming.op_id }) is .Some(i) {
+                    let was_applied = w.ops[i].applied
+                    let merged = incoming.clone()
+                    merged.applied = was_applied
+                    w.ops[i] = merged
+                } else { w.ops.push(incoming.clone()) }
+            }
             if graph.ready || !graph.recovery.is_empty() || !graph.error.is_empty() {
                 w.graph = graph.clone()
             }
@@ -79,6 +105,7 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             // Keep crash-invalidated worlds visible across idle heartbeats until replaced by a fresh boot.
             if !worlds.is_empty() {
                 let merged = worlds.clone()
+                for item in mut merged { if item.board_id.is_none() { item.board_id = w.world_boards.lookup(item.id.text()) } }
                 for old in w.worlds {
                     if (old.state is .Invalid) && !merged.any({ n => n.id == old.id }) {
                         merged.push(old.clone())
@@ -89,6 +116,22 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
                 w.worlds = []
             }
             (.Ok, w.page() != before)
+        }
+        .Auth(.SetAgentRead { repo, enabled }) => {
+            let clean = repo.trim()
+            if !clean.is_empty() {
+                if enabled { if !w.agent_read_repos.contains(clean) { w.agent_read_repos.push(clean) } }
+                else { w.agent_read_repos.retain({ r => r != clean }) }
+            }
+            (.Ok, true)
+        }
+        .Auth(.BindEvidence { record }) => {
+            if w.evidence.find_index({ e => e.id == record.id }) is .Some(i) { w.evidence[i] = record.clone() } else { w.evidence.push(record.clone()) }
+            (.Ok, false)
+        }
+        .Auth(.BindCapsule { record }) => {
+            if w.capsules.find_index({ c => c.id == record.id }) is .Some(i) { w.capsules[i] = record.clone() } else { w.capsules.push(record.clone()) }
+            (.Ok, false)
         }
         .ApproveRepo { repo, commands } => {
             w.approved_prints.insert(repo.clone(), steps_fingerprint(commands))
@@ -104,17 +147,18 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             w.pending_orders.push(.ApproveRepo { repo: repo.clone(), commands: commands.clone() })
             (.Ok, true)
         }
-        .BootWorld { id, repo, worktree, worktree_root, steps, approved, branch } => {
+        .BootWorld { id, repo, worktree, worktree_root, steps, approved, branch, board_id } => {
+            if board_id is .Some(bid) { w.world_boards.insert(id.text(), bid) }
             let is_ok = w.is_repo_approved(repo, steps)
             let summary = if is_ok {
                 data.WorldSummary {
                     id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone()
-                    state: .Prepared, step: "Starting…", total_steps: steps.len().to_u32()
+                    state: .Prepared, step: "Starting…", total_steps: steps.len().to_u32(), board_id
                 }
             } else {
                 data.WorldSummary {
                     id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone()
-                    state: .Cold, total_steps: steps.len().to_u32()
+                    state: .Cold, total_steps: steps.len().to_u32(), board_id
                     pending_approval: .Some(data.WorldApproval {
                         repo: repo.clone(), cwd: worktree.clone(), commands: steps.clone()
                         approved: false, reason: "Review and approve these exact boot commands before Workshop runs them."

@@ -1,0 +1,76 @@
+/// Separate Workshop MCP tool table (`Family.Workshop`) keeping `tables.tools()`'s 55-tool Blood port invariant untouched (S11).
+namespace tables
+
+const WS_BOARD: str = "Optional board id (UUID) or name. Defaults to caller's authorized board; cross-board access is rejected by the engine."
+
+/// The 6 Workshop MCP tools exposed via a separate table so `tables.tools()` stays at 55 tools and exact per-role counts.
+pub fn workshop_tools() -> Vec<Tool> {
+    [
+        Tool {
+            name: "workshop_map", family: .Workshop, who: EVERYBODY
+            about: "Read the board's scrubbed Workshop World Graph routes, facts, and commit snapshots. Requires per-repo workshop_agent_read opt-in (default false)."
+            args: [
+                Arg { name: "board", kind: .Text, about: WS_BOARD }
+                Arg { name: "route", kind: .Text, about: "Optional route substring filter (e.g. /api/order)." }
+                Arg { name: "snapshot", kind: .Text, about: "Optional pinned commit snapshot name." }
+            ]
+        }
+        Tool {
+            name: "workshop_evidence", family: .Workshop, who: EVERYBODY
+            about: "Read scrubbed Workshop evidence (HTTP flows, local OTel spans, L2 traces, spatial pins) belonging to caller's board. Rejected by default until user enables per-repo workshop_agent_read."
+            args: [
+                Arg { name: "board", kind: .Text, about: WS_BOARD }
+                Arg { name: "id", kind: .Text, about: "Optional specific evidence id scoped to caller's board." }
+                Arg { name: "trace_id", kind: .Text, about: "Optional W3C trace id filter." }
+                Arg { name: "limit", kind: .Count { min: .Some(1), max: .Some(50) }, about: "Maximum items to return (default 20)." }
+            ]
+        }
+        Tool {
+            name: "workshop_capsule", family: .Workshop, who: EVERYBODY
+            about: "Inspect a frozen Workshop Capsule, its SHA-256 check_digest, and latest Clawban 3x base-red -> 3x head-green verdict scoped to caller's board. Requires per-repo workshop_agent_read."
+            args: [
+                Arg { name: "board", kind: .Text, about: WS_BOARD }
+                Arg { name: "capsule_id", kind: .Text, about: "Optional Capsule id scoped to caller's board." }
+                Arg { name: "mission", kind: .Text, about: "Optional mission id or title." }
+            ]
+        }
+        Tool {
+            name: "workshop_compare", family: .Workshop, who: CREW
+            about: "Compare scrubbed Multiverse observation branches (multiverse/<run>/<world>) scoped to caller's board. Requires per-repo workshop_agent_read."
+            args: [
+                Arg { name: "board", kind: .Text, about: WS_BOARD }
+                Arg { name: "run_id", kind: .Text, about: "Optional Multiverse run id." }
+                Arg { name: "worlds", kind: .ListOf(Box.new(Kind.Text)), about: "Optional world branch names to compare." }
+            ]
+        }
+        Tool {
+            name: "workshop_run", family: .Workshop, who: EVERYBODY
+            about: "Trigger Clawban's 3x base-red -> 3x head-green Capsule verification in clawban-workshop and return a durable operation id (op_id) for reconciliation. Never auto-merges."
+            args: [
+                Arg { name: "board", kind: .Text, about: WS_BOARD }
+                Arg { name: "capsule_id", kind: .Text, about: "Frozen Capsule id to run.", needed: true }
+                Arg { name: "base_ref", kind: .Text, about: "Base git ref/SHA (default base)." }
+                Arg { name: "head_ref", kind: .Text, about: "Head git ref/SHA (default head)." }
+                Arg { name: "mission", kind: .Text, about: "Optional mission id or title to attach verdict to." }
+                Arg { name: "stage", kind: .Text, about: "Optional mission stage tag (e.g. S1)." }
+                Arg { name: "ac_id", kind: .Text, about: "Optional Capsule-backed acceptance criterion id (e.g. AC-1)." }
+                Arg { name: "op_id", kind: .Text, about: "Optional caller idempotency key for durable operation reconciliation." }
+            ]
+        }
+        Tool {
+            name: "workshop_result", family: .Workshop, who: EVERYBODY
+            about: "Read the reconciled execution state and Clawban verdict of a workshop_run operation id (op_id) scoped to caller's board."
+            args: [
+                Arg { name: "board", kind: .Text, about: WS_BOARD }
+                Arg { name: "op_id", kind: .Text, about: "Durable operation id returned by clawban_workshop_run.", needed: true }
+            ]
+        }
+    ]
+}
+
+/// All MCP tools served to agents: the unmodified 55 Blood port tools plus the 6 Workshop tools.
+pub fn all_tools() -> Vec<Tool> {
+    let out = tools()
+    for t in move workshop_tools() { out.push(move t) }
+    out
+}

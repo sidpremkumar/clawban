@@ -379,7 +379,7 @@ pub const INSTRUCTIONS: u32 = 28
     /// Puts cards of its board into the mission, and takes others out.
     Cards { mission: base.Id<base.of.Mission>, add: Vec<base.Id<base.of.Card>>, remove: Vec<base.Id<base.of.Card>> }
     /// One tool call that does several things: all of them, in this order, or none. None of them is a `Together`.
-    Together(Vec<MissionCommand>)
+    Together(Vec<MissionCommand>), RecordCapsuleVerdict { mission: base.Id<base.of.Mission>, stage: str, ac_id: Option<str>, capsule_id: str, check_digest: str, verdict: CapsuleVerdict }
 }
 
 /// The mission it is about. One that isn't there yet has no id, and `Together` may be about several.
@@ -391,14 +391,14 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
         .Cancel { mission, .. } | .SyncToLinear { mission, .. } | .Edit { mission, .. } | .Ask { mission, .. } => .Some(mission)
         .Submit { mission, .. } | .RequestReview { mission } | .Review { mission, .. } | .Prove { mission, .. } => .Some(mission)
         .Amend { mission, .. } | .Escaped { mission, .. } | .RequestChecks { mission, .. } | .Check { mission, .. } => .Some(mission)
-        .Cards { mission, .. } => .Some(mission)
+        .Cards { mission, .. } | .RecordCapsuleVerdict { mission, .. } => .Some(mission)
     }
 }
 
 /// A stage as a plan may bring it. Its card, proof, times and Continue are the rules' to set, so there is no room for them.
 @derive(std.Json, Eq) pub struct StageDraft {
     pub id: base.Id<base.of.Stage>, pub title: str, pub brief: str, pub deps: Option<Vec<base.Id<base.of.Stage>>> = .None
-    pub size: Option<StageSize> = .None, pub write_scopes: Option<Vec<str>> = .None
+    pub size: Option<StageSize> = .None, pub write_scopes: Option<Vec<str>> = .None, pub capsule_id: Option<str> = .None, pub capsule_check_digest: Option<str> = .None
 }
 
 /// A change to an approved plan as a coordinator proposes it. Its number, times and state are the rules' to set.
@@ -407,7 +407,7 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
 }
 
 /// A criterion as a plan may bring it. It starts out failing: its state and evidence come from a proof, by the rules.
-@derive(std.Json, Eq) pub struct AcceptanceDraft { pub id: str, pub text: str, pub stage_tag: str, pub proof_signal: str }
+@derive(std.Json, Eq) pub struct AcceptanceDraft { pub id: str, pub text: str, pub stage_tag: str, pub proof_signal: str, pub capsule_id: Option<str> = .None, pub capsule_check_digest: Option<str> = .None }
 
 /// A criterion that a proof shows met. Without evidence of its own, the proof's line about it says it.
 @derive(std.Json, Eq) pub struct PassingDraft { pub id: str, pub evidence: Option<str> = .None, pub head: Option<str> = .None }
