@@ -99,6 +99,14 @@ int disks(struct statfs **all, int flags) {
     strlcpy((*all)[n].f_mntonname, [@"/private" stringByAppendingString:at(@"server")].UTF8String, sizeof (*all)->f_mntonname);
     return n + 1;
 }
+// Called as a file was opened and is looked at. With `g_next`, that lies in the file's place from then on.
+static NSString *g_next, *g_place;
+#undef fstatfs
+int fstatfs(int, struct statfs *) __DARWIN_INODE64(fstatfs);
+int looked(int file, struct statfs *is) {
+    if (g_next) rename(g_next.UTF8String, g_place.UTF8String), g_next = nil;
+    return fstatfs(file, is);
+}
 static uint64_t g_ms;
 // The next answer within 5 seconds, as "number width x height", with "-" for a picture that can't be shown.
 static NSString *answer(double seconds) {
@@ -145,6 +153,49 @@ static void film(NSString *path, int w, int h, int seconds, bool turned) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [to finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+}
+
+static NSData *box(const char *kind, NSData *in) {
+    uint32_t n = htonl((uint32_t)in.length + 8);
+    NSMutableData *out = [NSMutableData dataWithBytes:&n length:4];
+    [out appendBytes:kind length:4], [out appendData:in];
+    return out;
+}
+static NSData *address(const char *before, size_t n, NSString *url) {
+    NSMutableData *out = [NSMutableData dataWithBytes:before length:n];
+    [out appendData:[url dataUsingEncoding:NSUTF8StringEncoding]], [out increaseLengthBy:1];
+    return out;
+}
+// A video without any media: it only says where another one is.
+static NSData *pointer(NSString *url) {
+    char before[12] = "\0\0\0\0url ";
+    uint32_t n = htonl((uint32_t)url.length + 1);
+    memcpy(before + 8, &n, 4);
+    return box("moov", box("rmra", box("rmda", box("rdrf", address(before, 12, url)))));
+}
+// The boxes of a video, with an address in place of the word that its media lies in the file itself.
+static NSData *elsewhere(NSData *in, NSString *url) {
+    NSMutableData *out = [NSMutableData new];
+    const uint8_t *all = in.bytes;
+    for (size_t i = 0, n; i + 8 <= in.length; i += n) {
+        const char *kind = (const char *)all + i + 4;
+        n = ntohl(*(const uint32_t *)(all + i));
+        if (n < 8 || i + n > in.length) { [out appendBytes:all + i length:in.length - i]; break; }
+        NSData *inner = [in subdataWithRange:NSMakeRange(i + 8, n - 8)];
+        if (!memcmp(kind, "url ", 4) || !memcmp(kind, "alis", 4)) inner = address("\0\0\0\0", 4, url), kind = "url ";
+        else if (!memcmp(kind, "dref", 4)) { NSMutableData *list = [[inner subdataWithRange:NSMakeRange(0, 8)] mutableCopy]; [list appendData:elsewhere([inner subdataWithRange:NSMakeRange(8, inner.length - 8)], url)], inner = list; }
+        else for (int k = 0; k < 5; k++) if (!memcmp(kind, (const char *[]){ "moov", "trak", "mdia", "minf", "dinf" }[k], 4)) inner = elsewhere(inner, url);
+        [out appendData:box((char[]){ kind[0], kind[1], kind[2], kind[3], 0 }, inner)];
+    }
+    return out;
+}
+
+// How many asked the server since the last time, after a moment.
+static int asked_of(int web) {
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    int n = 0;
+    for (int one; (one = accept(web, NULL, NULL)) >= 0; close(one)) n++;
+    return n;
 }
 
 // What the process has in memory, as Activity Monitor counts it.
@@ -286,7 +337,43 @@ int main(void) {
         }
         ask(6, at(@"tide.mov"), 100, 100), answer(25);
         check("a video's still isn't its black start", [NSString stringWithFormat:@"%d", g_pixel[1] > 150], @"1");
-        shell_picture_drop(1, 6);
+        // The file that was looked at is the one that is shown, whatever takes its place then.
+        film(at(@"other.mov"), 100, 100, 1, false), [NSFileManager.defaultManager copyItemAtPath:at(@"tide.mov") toPath:at(@"swapped.mov") error:NULL];
+        g_next = at(@"other.mov"), g_place = at(@"swapped.mov"), ask(6, g_place, 100, 100);
+        check("a video whose file is replaced after the look", [NSString stringWithFormat:@"%@, %llu, %d", answer(25), g_ms, g_next == nil], @"6 100x50, 4000, 1");
+
+        // None gets macOS to ask a server, whether it is a web playlist by another name or a video whose media lies there.
+        web = socket(AF_INET, SOCK_STREAM, 0), here.sin_port = 0, size = sizeof here;
+        bind(web, (struct sockaddr *)&here, size), listen(web, 99), getsockname(web, (struct sockaddr *)&here, &size), fcntl(web, F_SETFL, O_NONBLOCK);
+        NSString *server = [NSString stringWithFormat:@"http://127.0.0.1:%d", ntohs(here.sin_port)], *beside = [NSURL fileURLWithPath:at(@"tide.mov")].absoluteString;
+        NSString *list = [NSString stringWithFormat:@"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:4.0,\n%@/a.ts\n#EXT-X-ENDLIST\n", server];
+        NSString *lists = [NSString stringWithFormat:@"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=99999,RESOLUTION=320x160\n%@/a.m3u8\n", server];
+        NSData *tide = [NSData dataWithContentsOfFile:at(@"tide.mov")];
+        NSDictionary<NSString *, NSData *> *outside = @{ @"list": [list dataUsingEncoding:NSUTF8StringEncoding], @"list of lists": [lists dataUsingEncoding:NSUTF8StringEncoding],
+            @"marked list": [[@"\ufeff" stringByAppendingString:list] dataUsingEncoding:NSUTF8StringEncoding], @"media there": elsewhere(tide, [server stringByAppendingString:@"/tide.mov"]),
+            @"pointer there": pointer([server stringByAppendingString:@"/tide.mov"]), @"media beside it": elsewhere(tide, beside), @"pointer beside it": pointer(beside) };
+        for (NSString *name in [outside.allKeys sortedArrayUsingSelector:@selector(compare:)]) for (NSString *end in @[@"mov", @"mp4", @"m4v"]) {
+            NSString *path = at([name stringByAppendingPathExtension:end]);
+            [outside[name] writeToFile:path atomically:NO], ask(6, path, 100, 100);
+            NSString *got = answer(25);
+            check([@"video: " stringByAppendingString:path.lastPathComponent].UTF8String, [NSString stringWithFormat:@"%@, %d asked", got, asked_of(web)], @"6 -, 0 asked");
+        }
+        // The two prove something: macOS asks that server when it is given the address itself, and it follows both kinds of video when nothing forbids it.
+        [[AVURLAsset URLAssetWithURL:[NSURL URLWithString:[server stringByAppendingString:@"/tide.mov"]] options:nil] loadValuesAsynchronouslyForKeys:@[@"playable"] completionHandler:^{}];
+        int heard = 0;
+        for (int i = 0; i < 25 && !heard; i++) heard = asked_of(web);
+        check("  the server hears macOS", heard ? @"yes" : @"no", @"yes");
+        for (NSString *name in @[@"media beside it.mov", @"pointer beside it.mov"]) {
+            dispatch_semaphore_t drawn = dispatch_semaphore_create(0);
+            __block bool follows = false;
+            AVURLAsset *free = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:at(name)] options:nil];
+            [[AVAssetImageGenerator assetImageGeneratorWithAsset:free] generateCGImageAsynchronouslyForTime:kCMTimeZero completionHandler:^(CGImageRef image, CMTime when, NSError *why) {
+                (void)when, (void)why, follows = image != NULL, dispatch_semaphore_signal(drawn);
+            }];
+            dispatch_semaphore_wait(drawn, DISPATCH_TIME_FOREVER);
+            check([NSString stringWithFormat:@"  macOS alone follows %@", name].UTF8String, follows ? @"yes" : @"no", @"yes");
+        }
+        close(web), shell_picture_drop(1, 6);
 
         // A file that gets shorter and longer all the while.
         __block atomic_bool stop = false;

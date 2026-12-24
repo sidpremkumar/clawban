@@ -6,6 +6,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <fcntl.h>
+#include <objc/runtime.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/resource.h>
@@ -154,18 +155,23 @@ static NSImage *drawing(NSData *file) {
 // Whether macOS answered in time, by `done`.
 static bool in_time(dispatch_semaphore_t done) { return !dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, FILM_WAIT)); }
 
-// A picture from near the start of a video, which the caller releases, and its length. NULL when this Mac can't play it. A video is read
-// by its path, so that is the one whose file was looked at; what it refers to outside itself isn't followed.
+// A picture from near the start of a video, which the caller releases, and its length. NULL when this Mac can't play it. macOS gets the open
+// file that was looked at, and not its path, where another may lie by now. What it refers to outside itself isn't followed.
 static CGImageRef film(ShellPicture *p, NSString *path, double most_w, double most_h) {
     struct stat is;
     NSString *real = place(path);
     int file = opened(real, &is);
     if (file < 0) return NULL;
-    close(file);
+    NSFileHandle *open = [[NSFileHandle alloc] initWithFileDescriptor:file closeOnDealloc:YES];
     // It is only in the cloud, and stays there.
     if (is.st_flags & SF_DATALESS) return NULL;
-    NSDictionary *own = @{ AVURLAssetReferenceRestrictionsKey: @(AVAssetReferenceRestrictionForbidAll) };
-    AVURLAsset *video = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:real] options:own];
+    // Without a name, macOS has to hear which kind it is.
+    NSString *kind = [UTType typeWithFilenameExtension:path.pathExtension].preferredMIMEType ?: @"video/quicktime";
+    NSDictionary *own = @{ AVURLAssetReferenceRestrictionsKey: @(AVAssetReferenceRestrictionForbidAll), AVURLAssetOverrideMIMETypeKey: kind };
+    AVURLAsset *video = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:[NSString stringWithFormat:@"/dev/fd/%d", file]] options:own];
+    // It stays open as long as macOS has the video, also after a wait that ran out: its number must not become another file's meanwhile.
+    static char FILE_OF;
+    objc_setAssociatedObject(video, &FILE_OF, open, OBJC_ASSOCIATION_RETAIN);
     dispatch_semaphore_t known = dispatch_semaphore_create(0), drawn = dispatch_semaphore_create(0);
     [video loadValuesAsynchronouslyForKeys:@[@"playable", @"duration"] completionHandler:^{ dispatch_semaphore_signal(known); }];
     if (!in_time(known)) { [video cancelLoading]; return NULL; }
