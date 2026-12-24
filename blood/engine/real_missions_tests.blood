@@ -116,8 +116,11 @@ test "what goes along with the user's words is told apart from them, holds no se
             for by in [data.Caller.Agent, .Minion { board: HOME }] {
                 let did: Done = o.act_all([data.Ask { change: "$seat ${std.json.encode<data.Caller>(by)}", by, command: .Agent(.Send { thread: base.TextId<base.of.Thread> { text: seat.clone() }, text: "Hi", deliver: .AfterTurn }) }], AT)
                 std.test.assert_eq("$seat by ${std.json.encode<data.Caller>(by)}", why(did.answers[0]), "")
-                assert did.after.len() == 1 && did.after[0].command is .Agent(.Send { text: "Hi", .. })
+                assert did.after.is_empty()
             }
+            // They wait in the outbox, each as it was written.
+            let waiting: Vec<str> = texts(o)
+            assert waiting.len() == 2 && waiting.all({ one => one.contains("Hi") && !one.contains("ib-") && !one.contains("Q1") })
         }
     }
 }
