@@ -319,3 +319,16 @@ test "the labels go to the board first, and the pull requests get them also when
         assert r.says("Labels on Board 1") && r.says("Labelled 1 PR.")
     }
 }
+
+test "a captain who has no place to work leads to the settings of the board on show" {
+    let r = rig()
+    r.page(boards(2))
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    let page = board_page(1, false)
+    page.board.t3 = .None
+    r.shows(page)
+    r.hear(.Captain)
+    assert r.says("No captain for this board") && r.a.window.board_prefs.open.is_empty()
+    r.presses(.Settings)
+    assert r.shows_own(1) && !r.says("isn't in this version yet") && r.commands().is_empty()
+}

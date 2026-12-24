@@ -98,7 +98,7 @@ line here is open**, that is until every line says "merged".
 | The rows to pick labels from | 8 | 3c | merged | 45 / 20 |
 | Board settings | 8 | 6g | in PR #NUM | 1,900 / 600 |
 | "Color columns by status" in Settings colors the columns and cards of the board | 8 | 6g | not begun: A | 5 / 15 |
-| The captain's panel opens the board's settings for the captain's instructions | 8 | 6g | not begun: A | 5 / 10 |
+| A captain who has no place to work leads to the board's settings, from its panel | 8 | 6g | not begun: A | 5 / 10 |
 | Clove for a board in T3 Code: the switch in its settings, and why there is none: Clove isn't installed, or the repository's `t3.json` has a command of its own or can't be read | 8 | 6g | not begun: B | 90 / 70 |
 | Board settings say when a project's folder is no git repository, so that its agents work in the folder itself | 8 | 6g | not begun: B | 15 / 15 |
 | The settings for links say which of the apps aren't on this Mac | 8 | 6g | not begun: B | 40 / 25 |
