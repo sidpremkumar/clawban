@@ -1,5 +1,8 @@
 // Clawban for iPhone. When Blood fails, the app goes on with a fresh screen, and after the third time within a minute only when asked to.
 #import "PhoneView.h"
+#if DEBUG
+#import <mach/mach.h>
+#endif
 
 static UIWindow *window;
 
@@ -17,6 +20,13 @@ static UIWindow *window;
     }
     [super sendEvent:event];
 }
+/// How much memory the app has now, in KB, as iOS counts it: for the test that measures what a restart leaves.
+- (NSString *)accessibilityValue {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return nil;
+    return [NSString stringWithFormat:@"%llu", info.phys_footprint / 1024];
+}
 #endif
 @end
 
@@ -32,8 +42,10 @@ static UIWindow *window;
 }
 @end
 
+static NSMutableArray<NSDate *> *times;
+uint32_t phoneFaults(void) { return (uint32_t)times.count; }
+
 void phoneFailed(PhoneView *view) {
-    static NSMutableArray<NSDate *> *times;
     // An older screen may fail once more on its way out.
     if (view != window.rootViewController.viewIfLoaded) return;
     times = times ?: [NSMutableArray array];
