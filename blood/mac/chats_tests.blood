@@ -203,33 +203,3 @@ test "a page that an agent names has a button in the chat only at a web address"
         assert r.says("Sign in?") && r.says("Open the page") == (url == "https://example.com/in")
     }
 }
-
-test "a / lists what the agent of the open chat has where it works, read once for each place" {
-    let r = rig()
-    r.page(boards(2))
-    r.board(1)
-    let read: data.Read = .Sources(.Skills { folder: .None, runtime: .T3 })
-    assert r.a.window.reads.contains(read)
-    let rows: Vec<data.Named> = [data.Named { id: "tides", name: "tides", more: "Reads the tide table", skill: .Some(data.SkillOf { from: .Project, is_command: false }) }, data.Named { id: "x", name: "No skill" }]
-    // One for another place comes late, and isn't this chat's.
-    r.came(.Page { it: data.Held { read: .Sources(.Skills { folder: .Some("/tmp/other"), runtime: .T3 }), revision: 1, page: .Named(rows.clone()) } })
-    assert r.a.window.reads.contains(read)
-    r.came(.Page { it: data.Held { read: read.clone(), revision: 1, page: .Named(rows.clone()) } })
-    assert !r.a.window.reads.contains(read)
-    r.writes("/")
-    assert r.says("/tides Reads the tide table") && !r.says("No skill")
-    r.box(.Return)
-    assert r.draft() == "/tides " && r.commands().is_empty()
-    // Another board's agents are in Rex, in a repository of their own.
-    r.hear(.Side { what: .Go(.Board(number(2))) })
-    let board = data.Board { created_at: base.Moment { ms: 0 }, id: number(2), name: "Board 2", sort_order: json.Order {}, captain: .Some(json.keep(data.Coordinator { runtime: .Some(.Rex), started_at: base.Moment { ms: 0 }, thread_id: chat_of("captain-2") })), rex: .Some(json.keep(data.RexWorkspace { repo_path: "/tmp/garden", repo_title: "garden" })) }
-    r.came(.Page { it: data.Held { read: .Board(number(2)), revision: 2, page: .Board(data.BoardPage { board }) } })
-    if !r.a.window.panel.left.open { r.hear(.Captain) }
-    let there: data.Read = .Sources(.Skills { folder: .Some("/tmp/garden"), runtime: .Rex })
-    assert r.a.window.reads.contains(there)
-    r.writes("/")
-    assert !r.says("/tides")
-    // Nothing is said when they can't be read. What is typed goes out all the same.
-    r.came(.Unread { it: data.Unread { read: there.clone(), why: data.Refused { why: "Not now." } } })
-    assert !r.a.window.reads.contains(there) && !r.says("Not now.")
-}

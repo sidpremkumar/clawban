@@ -118,7 +118,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/panels.rs` `pressing_a_video_opens_its_file_or_its_page` | `chat/chat_tests.blood` "a picture or a video opens with a press" |
 | `mac/src/screens/captain/tests/panels.rs` `in_the_shipping_yard_the_chat_leaves_its_bar_to_the_yard` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/tests/panels.rs` `whatever_unfolds_does_from_the_keyboard` | `chat/chat_tests.blood` "what folds does so from the keyboard" |
-| `mac/src/screens/captain/tests/panels.rs` `a_chat_offers_the_skills_and_the_threads_that_t3_has` | `mac/chats_tests.blood` "a / lists what the agent of the open chat has where it works, read once for each place". later: step 8: a thread to pick |
+| `mac/src/screens/captain/tests/panels.rs` `a_chat_offers_the_skills_and_the_threads_that_t3_has` | `mac/offers_tests.blood` "a / lists what the agent of the open chat has where it works, read once for each place". later: step 8: a thread to pick |
 | `mac/src/screens/captain/header.rs` `the_status_line_shows_only_when_there_is_more_than_a_healthy_captain` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" for the minion. How full the chat is comes with the rest of step 8 |
 | `mac/src/screens/captain/header.rs` `the_inbox_tab_counts_what_waits` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" |
 | `mac/src/screens/captain/composer.rs` `a_long_form_and_an_open_inbox_fit_in_the_panel` | later: step 8: the panel round the chat isn't in this screen |
