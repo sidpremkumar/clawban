@@ -184,7 +184,7 @@ test "every start is quiet as long as nobody could know how often one died" {
 
 /// Starts `text` as the engine when `calm` is what the app has noted, asks why it is quiet, and then starts one as if nobody had answered. It gives that,
 /// what the app would say without an engine, how often one was started, and the deaths counted.
-priv fn how_it_stays(text: str, is_quiet: bool, calm: Option<Calm>) -> (str, str, u64, u32) needs { std.sys.Host, engine.Codes, files.Notes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn how_it_stays(text: str, is_quiet: bool, calm: Option<Calm>) -> (str, str, u64, u32) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
@@ -216,7 +216,7 @@ test "an engine that was only slow stays, and one that hangs is ended and counts
 
 /// Has an engine that hangs asked once more, and `quits` while it is. The next one takes a second to come up. It gives what the two wrote down,
 /// whether one was up in the end, and how many starts and deaths were counted.
-priv fn how_it_asks(quits: bool) -> (str, bool, u64, u32) needs { std.sys.Host, engine.Codes, files.Notes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn how_it_asks(quits: bool) -> (str, bool, u64, u32) needs { std.sys.Host, engine.Codes, std.tasks.Tasks } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
