@@ -34,8 +34,11 @@ struct Agents {
     /// Those two of the runtime that isn't on show.
     other_base: str = "main"
     is_other_own: bool = false
-    /// A folder that was just added, until the settings have its repository.
+    /// A folder that was just added, until the settings have its repository, and the paths of those they had before. `is_taken` once the engine
+    /// said that it is one.
     added: str = ""
+    had: Vec<str> = []
+    is_taken: bool = false
     projects: Option<Vec<data.Named>> = .None
     branches: Option<Vec<data.Named>> = .None
     all_models: Option<Vec<data.Named>> = .None
@@ -122,6 +125,7 @@ priv fn is_same(one: screens.pick.Place, other: screens.pick.Place) -> bool {
 /// Another place, whose branches aren't known yet. The user's yes to a repository's own commands was for that one alone. The same place again
 /// changes nothing.
 fn Agents.work_in(mut a: Agents, place: Option<screens.pick.Place>) {
+    a.added = ""
     let is_same: bool = if place is .Some(to) && a.place() is .Some(old) { is_same(old, to) } else { false }
     if a.runtime is .Rex { a.repo = place.clone() } else { a.project = place.clone() }
     if is_same { return }
@@ -134,6 +138,7 @@ fn Agents.work_in(mut a: Agents, place: Option<screens.pick.Place>) {
 fn Agents.go_over(mut a: Agents, to: data.Runtime) {
     a.asks = .None
     if a.runtime == to { return }
+    a.added = ""
     a.runtime = to
     let (text, is_own) = (a.other_base.clone(), a.is_other_own)
     a.other_base = a.base.value.clone()
@@ -148,17 +153,26 @@ priv fn Agents.anew(mut a: Agents) {
     a.failed.retain({ bad => !(bad.0 is .Branches { .. }) })
 }
 
-/// The repository of the folder the user added is in the settings, or still isn't.
-fn Agents.look_for_added(mut a: Agents, settings: data.Settings) {
-    if a.added == "" { return }
-    for repo in settings.rex.value.local_repos {
-        let path = repo.value.path.clone()
-        if a.added == path || a.added.starts_with("$path/") {
-            a.added = ""
-            a.go_over(.Rex)
-            return a.work_in_repo(repo.value)
-        }
+/// The repository that a folder on this Mac is in. One may be in another, so the innermost counts. When none has the folder in its path, as with
+/// one that is reached by a link, it is the one that came since `had`: the paths there were before the folder was added.
+fn repo_of(all: Vec<data.LocalRepo>, folder: str, had: Vec<str>) -> Option<data.LocalRepo> {
+    let found: Option<data.LocalRepo> = .None
+    for repo in all {
+        if (repo.path == folder || folder.starts_with("${repo.path}/")) && repo.path.len() > (if found is .Some(best) { best.path.len() } else { 0 }) { found = .Some(repo.clone()) }
     }
+    if found.is_some() { found } else { all.find({ repo => !had.contains(repo.path) }) }
+}
+
+/// Works in the repository of the folder the user added, once the engine took it. When that is one there was before, a newer one inside it may
+/// still come with the settings, so the folder is kept until then, or until the user picks something else.
+fn Agents.look_for_added(mut a: Agents, settings: data.Settings) {
+    if a.added == "" || !a.is_taken { return }
+    let (folder, had) = (a.added.clone(), a.had.clone())
+    let repo = repo_of([repo.value.clone() for repo in settings.rex.value.local_repos], folder, had) ?? return
+    if a.runtime is .Rex && a.folder() == repo.path { return }
+    a.go_over(.Rex)
+    a.work_in_repo(repo)
+    if had.contains(repo.path) { a.added = folder }
 }
 
 /// A repository of the settings, which say how it is used.
@@ -282,9 +296,6 @@ fn Agents.edits(a: Agents, was: data.Board, settings: data.Settings) -> Vec<data
     if a.settles != (was.auto_settle_on_done ?? true) { edits.push(.AutoSettleOnDone(a.settles)) }
     edits
 }
-
-const CLIS: [data.RexCli; 3] = [.Claude, .Codex, .Agy]
-fn cli_name(cli: data.RexCli) -> str { match cli { .Claude => "Claude Code", .Codex => "Codex", .Agy => "Antigravity (agy)" } }
 
 /// The board's agents work elsewhere now, by another hand. What the user changed here stays.
 fn Draft.follow_agents(mut d: Draft, now: data.Board, settings: data.Settings) {

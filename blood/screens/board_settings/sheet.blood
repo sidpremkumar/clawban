@@ -183,6 +183,8 @@ pub fn Screen.know(mut s: Screen, settings: data.Settings) {
 pub fn Screen.chose_folder(mut s: Screen, path: str) {
     s.no_repo = ""
     s.draft.agents.added = path.clone()
+    s.draft.agents.had = [repo.value.path.clone() for repo in s.settings.rex.value.local_repos]
+    s.draft.agents.is_taken = false
     s.outs.push(.AddRepo { folder: path.clone() })
 }
 
@@ -190,6 +192,9 @@ pub fn Screen.chose_folder(mut s: Screen, path: str) {
 pub fn Screen.added(mut s: Screen, why: str) {
     s.no_repo = why.clone()
     if why != "" { s.draft.agents.added = "" }
+    s.draft.agents.is_taken = why == ""
+    s.draft.agents.look_for_added(s.settings.clone())
+    s.ask()
 }
 
 /// What the app sends once the new board is there. A captain starts only when the user said so here; the one of a day's board is up to
@@ -414,8 +419,8 @@ fn Screen.rows(s: Screen, menu: Menu) -> Vec<screens.pick.Row> {
             let kept = s.settings.rex.value.default_cli.value
             let usual = match role { .Captain => kept.captain, .Minion => kept.minion, .Card => kept.card }
             let now = a.in_rex(role).cli
-            let out: Vec<screens.pick.Row> = [screens.pick.Row { id: "", words: "Use Settings (${cli_name(usual)})", chosen: now is .None }]
-            for cli in CLIS { out.push(screens.pick.Row { id: cli_name(cli), words: cli_name(cli), chosen: now == .Some(cli) }) }
+            let out: Vec<screens.pick.Row> = [screens.pick.Row { id: "", words: "Use Settings (${usual.title()})", chosen: now is .None }]
+            for cli in data.CLIS { out.push(screens.pick.Row { id: cli.title(), words: cli.title(), chosen: now == .Some(cli) }) }
             out
         }
         _ => []
@@ -445,7 +450,7 @@ priv fn Screen.pick(mut s: Screen, ix: u64, mut cmds: ui.Cmds<In>) {
         .Cli { role } => {
             let one = s.draft.agents.in_rex(role)
             one.cli = .None
-            for cli in CLIS { if cli_name(cli) == id { one.cli = .Some(cli) } }
+            for cli in data.CLIS { if cli.title() == id { one.cli = .Some(cli) } }
             s.draft.agents.set_rex(role, one)
         }
         _ => ()

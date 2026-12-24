@@ -227,6 +227,38 @@ test "a folder the user chooses is a board's once its repository is in the setti
     r.a.s.know(settings)
     r.settle()
     assert !r.says().contains("in no repository") && r.a.s.draft.agents.folder() == "/made-up/teapot" && r.a.s.draft.agents.clove
+
+    // A repository inside another one counts, also when the settings have it only later. It isn't taken for the outer one.
+    r.press("Repository")
+    r.press("Choose folder")
+    r.a.s.chose_folder("/made-up/teapot/lib/spout/src")
+    r.a.s.added("")
+    assert r.a.s.draft.agents.folder() == "/made-up/teapot"
+    settings.rex.value.local_repos.push(json.keep(data.LocalRepo { default_branch: "main", path: "/made-up/teapot/lib/spout", title: "Spout" }))
+    r.a.s.know(settings)
+    assert r.a.s.draft.agents.folder() == "/made-up/teapot/lib/spout" && !r.a.s.draft.agents.clove
+    // What the user picks meanwhile stays, whatever comes later.
+    r.a.s.chose_folder("/made-up/teapot/lib/lid")
+    r.a.s.added("")
+    r.settle()
+    r.press("Repository")
+    r.press("kettle")
+    settings.rex.value.local_repos.push(json.keep(data.LocalRepo { default_branch: "main", path: "/made-up/teapot/lib/lid", title: "Lid" }))
+    r.a.s.know(settings)
+    assert r.a.s.draft.agents.folder() == "/made-up/kettle"
+}
+
+test "a folder is in the innermost repository around it, else in the one that is new" {
+    let at: fn(str) -> data.LocalRepo = { path => data.LocalRepo { path: path.clone(), title: "", default_branch: "main" } }
+    let all: Vec<data.LocalRepo> = [at("/work/boats"), at("/work/boats/lib/oars"), at("/work/boat")]
+    let had: Vec<str> = [repo.path.clone() for repo in all]
+    for (folder, path) in [("/work/boats", "/work/boats"), ("/work/boats/src", "/work/boats"), ("/work/boats/lib/oars", "/work/boats/lib/oars"), ("/work/boats/lib/oars/src", "/work/boats/lib/oars"), ("/work/boats/lib/oarsman", "/work/boats"), ("/work/boatshed", ""), ("/link", "")] {
+        for repos in [all.clone(), [all[2].clone(), all[1].clone(), all[0].clone()]] { std.test.assert_eq(folder, if repo_of(repos, folder, had) is .Some(repo) { repo.path.clone() } else { "" }, path) }
+    }
+    // `/link` leads into the one that was just added.
+    all.push(at("/real/sails"))
+    assert repo_of(all, "/link", had) is .Some(repo) && repo.path == "/real/sails"
+    assert repo_of(all, "/work/boats/src", had) is .Some(repo) && repo.path == "/work/boats"
 }
 
 test "where agents work follows the board until the user changes something of it" {

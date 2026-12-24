@@ -163,7 +163,7 @@ test "only the user's own words reach an agent that waits" {
                 know(w.known, pane, "")
                 if says.is_empty() { w.states.remove(base.state_file(AGENT, BLOCK))? } else { w.states.save(base.state_file(AGENT, BLOCK), state(says))? }
                 for by_user in [false, true] {
-                    w.answers([ok("{\"foreground\":{\"name\":\"${tool_of(cli)}\"}}"), ok("")])
+                    w.answers([ok("{\"foreground\":{\"name\":\"${cli.word()}\"}}"), ok("")])
                     let sent = try outside.Agents.act(thread(), told("Go on"), by_user)
                     std.test.assert_eq("$says $by_user", sent.is_ok(), goes || by_user)
                     assert if sent is .Err(e) { e.fault == .Busy { until: .None } && outside.asked(w.system).is_empty() } else { true }
