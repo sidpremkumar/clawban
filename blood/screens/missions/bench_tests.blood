@@ -203,12 +203,13 @@ test "neither side of the workbench sticks out, in a narrow window and in large 
             r.w.prefer(.Instant)
             r.a.t = kit.Theme.new(.Dark, .Mac, kit.Zoom.nearest(zoom.to_f64()))
             r.settle()
-            let middle = wide - 400.0
+            let (middle, out) = (wide - 400.0, "")
             // The strip scrolls sideways.
             for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) && at.w > 0.0 && at.y > r.a.t.scaled(36.0) {
                 let end = if at.x >= middle { wide } else { middle }
-                if at.x + at.w > end + 0.5 && at.w < wide - 1.0 { std.test.assert_eq("$wide $zoom $second $asks", r.w.a11y.speak(node.id), "") }
+                if at.x + at.w > end + 0.5 && at.w < wide - 1.0 { out.push(r.w.a11y.speak(node.id)) }
             } }
+            std.test.assert_eq("$wide $zoom $second $asks", out, "")
         }
     }
 }

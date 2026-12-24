@@ -53,7 +53,7 @@ line here is open**, that is until every line says "merged".
 | Settings: what Rex still needs, line by line | 8 | 6e | merged | 112 / 94 |
 | Settings: asking Claude, the last part | 8 | 6e | merged | – |
 | Missions, with their questions | 8 | 6b | merged | 1,609 / 644 |
-| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #PRNUM | FIGURES |
+| A mission's workbench: its blueprint, and the rail with what it asks | 8 | 3c | in PR #724 | 452 / 313 |
 | The claw that carries an answer to a mission's mate | 8 | 3c | not begun | 250 / 60 |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
@@ -125,7 +125,7 @@ line here is open**, that is until every line says "merged".
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
 | Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
-| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | in PR #PRNUM | in the workbench's |
+| The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | in PR #724 | in the workbench's |
 | New Session: skills after a slash, files, similar sessions and a pasted pull request | 8 | 6a, with 6e's lists | not begun | 350 / 150 for this and the line above |
 | New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
 | New Session: the form for a board | 8 | 6g | merged | |
