@@ -13,30 +13,84 @@ pub struct Finds {
     import: Vec<screens.imports.Import> = []
     /// The list that the import waits for. It is read once: read again, it would tick again what the user has unticked.
     look: Option<data.Read> = .None
-    /// By the number of a command, the import's own number for it.
+    /// By the number of a command, the import's own number for it, and 0 once that import is gone. Kept until the command has ended: a board
+    /// that it makes on the way doesn't take the user there.
     asked: Vec<(u64, u64)> = []
+    /// The link of a pull request or an issue that was pasted, until the engine has said who has it. Then the search opens with it, unless
+    /// that is one card alone.
+    pasted: Option<str> = .None
+    opens: Option<str> = .None
 }
 
 fn Finds.is_open(f: Finds) -> bool { !f.search.is_empty() || !f.import.is_empty() }
 
+/// Closes both. What is under way stays known.
+fn Finds.close(mut f: Finds) {
+    let asked: Vec<(u64, u64)> = [(one.0, 0) for one in f.asked]
+    f = Finds { asked }
+}
+fn Finds.set_bars(mut f: Finds, bars: kit.Bars) {
+    for s in mut f.search { s.find.rows.bars = bars }
+    for s in mut f.import { s.find.rows.bars = bars }
+}
+
 priv fn finds_at() -> ui.Id { ui.key("mac").child("finds") }
 
-/// Opens the search, or closes the one that is open. Under another sheet it does nothing.
-fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+/// Opens the search, or closes the one that is open. Under another sheet it does nothing. Settings, a board's settings
+/// and Getting Started were told to close by now, and are gone at the end of this message.
+fn Mac.find_agent(mut a: Mac, mut cmds: ui.Cmds<Msg>, words: str = "") {
     if !a.window.finds.search.is_empty() { return a.window.ends_finds() }
-    if a.window.finds.is_open() || a.window.making.is_open() { return }
-    a.window.finds.search.push(screens.search.Search.new(finds_at().child("search").child("sheet"), "", a.window.side.now))
+    if a.window.making.is_open() || a.window.finds.is_open() || a.window.is_asked() { return }
+    a.window.finds.search.push(screens.search.Search.new(finds_at().child("search").child("sheet"), words, a.window.side.now))
     a.to_finds(mut cmds)
 }
 
-/// Opens the import for the board on show, in place of the search, or says why it can't. New Session waits under it with every word.
+/// Whether a sheet of the window's own is open. They make way for each other.
+fn Window.is_own(w: Window) -> bool { w.has_setup() || w.board_prefs.is_open() || w.making.is_open() || w.finds.is_open() }
+/// How many of them are drawn. Settings show alone, and a board's settings lie under the others, with its worktrees over them.
+fn Window.own_sheets(w: Window) -> u64 {
+    if w.prefs.is_open() { return 1 }
+    let above: u64 = if w.tour.is_open() || w.finds.is_open() || w.making.is_open() { 1 } else { 0 }
+    if !w.board_prefs.is_open() { return above }
+    above + (if w.board_prefs.shows_sweep() { 2 } else { 1 })
+}
+/// Whether a screen's own sheet lay over the window, whichever that is: it stands alone. Settings close before a command from the menu bar, so
+/// they are left out as they were in that layout.
+fn Window.is_asked(w: Window) -> bool { w.sheets > w.own }
+
+/// What was pasted where nothing takes it. Only the whole of a pull request's link, or an issue's link or name, is looked for.
+fn Window.pastes(mut w: Window, text: str) {
+    let words: str = text.trim().clone()
+    if w.is_own() || w.is_asked() || words.len() > 300 || words.contains(" ") || words.contains("\n") { return }
+    if data.pull_parts(words) is .Some(_) || data.issue_named(words) is .Some(_) { w.finds.pasted = .Some(words) }
+}
+
+/// Whether its agent opened that pull request, or it is the issue's card.
+priv fn has_link(card: data.CardRow, link: str) -> bool {
+    if data.pull_parts(link) is .Some(_) { return card.pulls.any({ pull => data.pull_key(pull.url) == data.pull_key(link) }) }
+    card.issue.is_some() && card.issue == data.issue_named(link)
+}
+
+/// Goes to the one card with an agent that has what was pasted, or opens the search with it. Not under or over a sheet that opened meanwhile.
+priv fn Window.found_pasted(mut w: Window, words: str, cards: [data.CardRow]) {
+    if w.finds.pasted != .Some(words.clone()) { return }
+    w.finds.pasted = .None
+    if w.is_own() || w.is_asked() { return }
+    let has: Vec<data.CardRow> = [card.clone() for card in cards if has_link(card, words)]
+    if has.len() == 1 { w.goes_to(if has[0].can_chat { .Chat(has[0].id) } else { .Card(has[0].id) }) } else { w.finds.opens = .Some(words.clone()) }
+}
+
+/// Opens the import for the board on show, in place of the search, or says why it can't. New Session waits under it with every word,
+/// and under any other sheet it does nothing.
 fn Mac.import_from(mut a: Mac, from: screens.imports.From, column: Option<base.Id<base.of.Column>>, mut cmds: ui.Cmds<Msg>) {
+    if a.window.is_asked() { return }
     let on: Option<data.BoardPage> = if a.window.page is .Some((page, _)) { .Some(page.clone()) } else { .None }
     // Only Rex's panes have a board of their own to go to.
     let why = if on.is_some() { "" } else if a.window.side.on is .Board(_) { "The board is still opening." } else if from == .Rex { "" } else { "Open a board first." }
     if why != "" { return a.show(kit.Toast { mood: .Info, title: why, key: "later" }, mut cmds) }
     let one = screens.imports.Import.new(finds_at().child("import").child("sheet"), from, on, column, a.window.cards.runtime == .Rex, a.window.side.now)
-    a.window.finds = Finds { import: [move one] }
+    a.window.finds.close()
+    a.window.finds.import.push(move one)
     a.window.tell_finds()
     a.to_finds(mut cmds)
 }
@@ -100,6 +154,7 @@ fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     }
     if later != "" { a.not_yet(later, mut cmds) }
     if ends { a.window.ends_finds() }
+    if std.mem.replace(mut a.window.finds.opens, .None) is .Some(words) { a.find_agent(mut cmds, words) }
 }
 
 priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {
@@ -113,7 +168,7 @@ priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {
 
 /// How a command that is still on its way ends, the user hears like of any other then. New Session is there again if it was open.
 priv fn Window.ends_finds(mut w: Window) {
-    w.finds = Finds {}
+    w.finds.close()
     w.making.comes_back()
 }
 
@@ -123,6 +178,7 @@ fn Finds.reads(f: Finds) -> Vec<data.Read> {
     for s in f.search { out.append_move(s.reads()) }
     for s in f.import { if s.board is .Some(page) { out.push(.Board(page.board.id)) } }
     if f.look is .Some(read) { out.push(read.clone()) }
+    if f.pasted is .Some(words) { out.push(.Search(words.clone())) }
     out
 }
 
@@ -148,7 +204,10 @@ fn Window.finds_take(mut w: Window, what: Came) -> bool {
     match what {
         .Page { it } => {
             match it.page {
-                .Search(page) => if it.read is .Search(words) { for s in mut w.finds.search { s.take(words, page) } }
+                .Search(page) => if it.read is .Search(words) {
+                    for s in mut w.finds.search { s.take(words, page) }
+                    w.found_pasted(words, page.cards)
+                }
                 .Own(.FoundThreads(page)) => if it.read is .SearchThreads(words) { for s in mut w.finds.search { s.take_threads(words, .Ok(page.clone())) } }
                 // The board that it was opened for may not be the one on show any more.
                 .Board(page) => for s in mut w.finds.import { s.knows(page) }
@@ -161,6 +220,8 @@ fn Window.finds_take(mut w: Window, what: Came) -> bool {
             let why = in_one(refusal(it.why))
             if it.read is .SearchThreads(words) { for s in mut w.finds.search { s.take_threads(words, .Err(why.clone())) } }
             w.finds.brings(it.read, .Err(why))
+            // The search says it then.
+            if it.read is .Search(words) { w.found_pasted(words, []) }
             // One for words or a sheet that are gone comes too late to matter.
             it.read is .SearchThreads(_) | .SearchIssues(_) | .Importable { .. }
         }
@@ -177,6 +238,7 @@ priv fn Finds.brings(mut f: Finds, read: data.Read, came: Result<data.Page, str>
 /// How a command ended. True when the sheet says why.
 fn Window.finds_went(mut w: Window, n: u64, how: Ended) -> bool {
     let .Some(own) = take_own(mut w.finds.asked, n) else { return false }
+    if own == 0 { return false }
     let came: Result<data.Answer, data.Refused> = match how {
         .Did(answer) => .Ok(answer.clone())
         .Refused(why) => .Err(why.clone())
@@ -195,7 +257,7 @@ fn Finds.measured(mut f: Finds, scene: ui.Scene<Msg>) -> bool {
 
 /// Settings show alone.
 fn draw_finds(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
-    if w.prefs.is_open() || !w.finds.is_open() { return }
+    if w.has_setup() || !w.finds.is_open() { return }
     v.stack("finds", ui.Box.fill()) { mut v =>
         for s in w.finds.search { v.scope("search", { move what: screens.search.In => Msg.Finds { what: .Search { what: move what } } }) { mut v => screens.search.draw(mut v, "sheet", s, t) } }
         for s in w.finds.import { v.scope("import", { move what: screens.imports.In => Msg.Finds { what: .Import { what: move what } } }) { mut v => screens.imports.draw(mut v, "sheet", s, t) } }
