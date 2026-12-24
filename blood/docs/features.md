@@ -86,7 +86,8 @@ line here is open**, that is until every line says "merged".
 | The rows to pick labels from | 8 | 3c | in PR #672 | 45 / 20 |
 | Board settings | 8 | 6g | being built | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
-| The other screens in the app's window: the Bridge, Missions, Settings and a card's page | 8 | 3b | being built: the Bridge and Missions are merged | – |
+| The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged | – |
+| A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | in PR #701 | 510 / 510 |
 | Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
 | On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
@@ -131,6 +132,8 @@ line here is open**, that is until every line says "merged".
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6c | not begun | 60 / 20 |
 | The Getting Started tour, and Diagnostics | 8 | 6e | merged | 748 / 165 |
 | Hangs of the window and slow frames are written to `logs/hangs.log` and `logs/perf.log` | 8 | 6e | merged | 277 / 162 |
+| No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | in PR #717 | 55 / 100 |
+| macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | Open | not begun | – |
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |

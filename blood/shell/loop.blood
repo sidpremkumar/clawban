@@ -25,6 +25,8 @@ priv struct Pane<Win, Msg> {
     wanted: bool = false
     shown: bool = false
     seen: bool = false
+    /// Whether its keyboard is in a field for a secret, as `Native` was told.
+    secret: bool = false
     /// The app no longer lists it. It isn't drawn any more, and `close_gone` closes it.
     gone: bool = false
     /// The size the app last got `prepare` for, while nothing in it changed since.
@@ -169,6 +171,7 @@ fn Loop.close_gone<A, Win, Msg>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost,
             Native.page_keep(old.shell.host_handle(), [])
             Native.pictures_drop(old.shell.host_handle())
             Native.left_tray(old.shell.host_handle())
+            old.keep_keys(false)
             old.scene.close()
             old.shell.close()
         }
@@ -397,6 +400,18 @@ fn Pane.lay_text<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mu
     })
 }
 
+/// Said again with every frame while it is so, as a native view may have taken the keyboard since.
+priv fn Pane.keep_keys<Win, Msg>(mut p: Pane<Win, Msg>, secret: bool) needs { Native } {
+    if secret || p.secret { Native.secret(p.shell.host_handle(), if secret { 1 } else { 0 }) }
+    p.secret = secret
+}
+
+/// Whether the app is to end. What it still does then, such as stopping its engine, may take a while, and no key is kept for that.
+fn Loop.ends<A, Win, Msg>(mut l: Loop<A, Win, Msg>) -> bool needs { Native } {
+    if l.quit { for p in mut l.panes { p.keep_keys(false) } }
+    l.quit || l.panes.len() == 0
+}
+
 /// Lays out what changed, puts the native views where the new frame has their slots, and then shows both at once.
 fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut seat: Seat<A, Win>) needs { ui.WindowHost, Native } {
     let kind: ui.engine.FrameKind = .Idle
@@ -422,6 +437,7 @@ fn Pane.frame<A: App<Win, Msg>, Win: std.Copy, Msg>(mut p: Pane<Win, Msg>, mut s
         p.ticking = moving
         if p.misses == 0 && !(kind is .Idle) { App.shown(mut seat.app, p.win, ui.WindowHost.now_ns()) }
     }
+    p.keep_keys(kit.types_secret(p.scene))
     if p.wanted && !p.shown {
         if p.under_tray { Native.under_tray(p.shell.host_handle()) }
         p.shell.set_visible(true)
@@ -473,7 +489,7 @@ pub fn Loop.turn<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.S
 /// before any press is answered, and again when all is. What `keep` takes out of the app then draws nothing anew.
 pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq + std.Storable, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, keep: |mut A|) -> bool needs { ui.WindowHost, Native, Composers, std.sys.Fs, std.sys.Random } {
     l.refresh()
-    if l.quit || l.panes.len() == 0 { return false }
+    if l.ends() { return false }
     l.look_around()
     let now = ui.WindowHost.now_ns()
     l.run_timers(now)
@@ -526,7 +542,7 @@ pub fn Loop.turn_keeping<A: App<Win, Msg> + std.Storable, Win: std.Copy + std.Eq
     }
     l.hear_pages()
     keep(mut l.seat.app)
-    !l.quit
+    !l.ends()
 }
 
 /// Waits for a window's events. While someone drags the window's edge or has a menu open, AppKit doesn't come back from
@@ -575,7 +591,7 @@ priv fn Loop.route<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + st
 }
 
 /// Whether a key goes to no text field, and to nothing that lies over the whole window.
-priv fn is_free<Msg>(w: ui.Scene<Msg>) -> bool {
+pub fn is_free<Msg>(w: ui.Scene<Msg>) -> bool {
     let all = w.vp()
     w.field_route(w.focused()).is_none() && !w.slab.out.hits.view_of().any({ h => h.blocks && h.at.w >= all.w && h.at.h >= all.h })
 }
