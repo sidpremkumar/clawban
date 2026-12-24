@@ -197,11 +197,11 @@ pub fn Folder.clear_leftovers(f: Folder, since: Option<std.time.Timestamp> = .No
 
 /// Deletes the files whose names end with `ending`, such as ".png", and that were last written before `before`. Only ordinary
 /// files right in this folder: no links, nothing hidden and nothing in a folder inside it. With `start` only those whose names
-/// begin so, and with `since` none from before that. Says how many went.
-pub fn Folder.remove_older(f: Folder, ending: str, before: std.time.Timestamp, start: str = "", since: Option<std.time.Timestamp> = .None) -> u64 needs { std.sys.Fs } fails { Failed } {
+/// begin so, with `since` none from before that, and never one of `but`. Says how many went.
+pub fn Folder.remove_older(f: Folder, ending: str, before: std.time.Timestamp, start: str = "", since: Option<std.time.Timestamp> = .None, but: Vec<str> = []) -> u64 needs { std.sys.Fs } fails { Failed } {
     // Without one it would be every file.
     if ending.len() < 2 || !ending.starts_with(".") || ending.contains("/") { fail Failed { doing: .Clear, name: ending.clone(), why: .BadName } }
-    f.clear({ name, stat => stat.kind is .File && !name.starts_with(".") && name.starts_with(start) && name.ends_with(ending) && stat.modified.ns < before.ns && is_after(stat, since) })?
+    f.clear({ name, stat => stat.kind is .File && !name.starts_with(".") && name.starts_with(start) && name.ends_with(ending) && stat.modified.ns < before.ns && is_after(stat, since) && !but.contains(name) })?
 }
 
 priv fn is_after(stat: std.sys.Stat, since: Option<std.time.Timestamp>) -> bool { if since is .Some(at) { stat.modified.ns >= at.ns } else { true } }
