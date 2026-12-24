@@ -161,9 +161,13 @@ test "what Claude Code says when it fails is passed on, and after a time limit i
     defer Shared.release_mutex<Desk>(move desk)
     provide { outside.FakeSystem(system) } { provide { Plays(desk), Registered(here(BRIDGE)) } {
         assert sets(.Claude, true) == "Claude Code's own settings: Claude Code didn't change them. | no room"
-        Shared.with_mutex(desk) { mut d => d.answers = [outside.Ran { status: 1, output: "b".repeat(900), errors: "a\n\u{1b}[31mb\n" }] }
+        Shared.with_mutex(desk) { mut d => d.answers = [outside.Ran { status: 1, output: "b ".repeat(450), errors: "a\n\u{1b}[31mb\n" }] }
         let said: str = sets(.Claude, true, .Hex)
-        assert said.contains("| a [31mb bbb") && said.ends_with("b…") && said.char_count() < 380 && !said.contains("\n")
+        assert said.contains("| a b b b") && said.ends_with(" b") && said.char_count() > 300 && said.char_count() < 380 && !said.contains("\n")
+        // Nothing of a token stays where the words end, however little of it there would be room for.
+        Shared.with_mutex(desk) { mut d => d.answers = [outside.Ran { status: 1, output: "", errors: "${"b ".repeat(145)}ghp_${"a".repeat(36)}" }] }
+        let cut_there: str = sets(.Claude, true, .Hex)
+        assert cut_there.contains("| b b b") && !cut_there.contains("ghp_")
         Shared.with_mutex(desk) { mut d => { d.fault = .Some(.TimedOut); d.runs = [] } }
         assert sets(.Claude, true).ends_with("didn't answer in time. It may have changed them all the same.")
         assert Shared.with_mutex(desk) { mut d => d.runs.len() } == 1
