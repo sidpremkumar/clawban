@@ -411,6 +411,23 @@ test "after a start that was refused the words are still there, and a second try
     }
 }
 
+test "the way back from an agent's chat leads to the captain, whichever tab was open, and the yard leaves the tab as it was" {
+    for tab in [screens.captain.Tab.Minion, .Inbox, .Canvas] {
+        for back in [screens.captain.In.Back, .Switch { card: .None }] {
+            for in_yard in [false, true] {
+                let r = crewed()
+                r.presses(.Tab { tab, focus: .None })
+                if in_yard { r.a.window.panel.toggle_yard() }
+                r.presses(.Switch { card: .Some(number(9)) })
+                r.presses(back.clone())
+                let left = left_of(r, 1)
+                assert left.agent_card is .None && left.tab == (if in_yard { tab } else { .Chat }) && left.shipping_yard == in_yard
+                if !in_yard { assert r.a.window.chats.thread == .Some(chat_of("captain-1")) }
+            }
+        }
+    }
+}
+
 test "over an agent's chat stands that it is stuck, and the user's button lets it go on" {
     let r = at_agent({ mut c => c.stuck = .Some(data.LoopGuard { kind: .CiLoop, bounce_count: 4, paused_at: .Some(base.Moment { ms: 0 }), summary: .Some("The lint check fails.") }) })
     assert r.says("Loop paused") && r.says("The lint check fails.")
