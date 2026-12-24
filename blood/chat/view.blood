@@ -236,9 +236,8 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
             if s.listed.len() > 0 { s.draw_names(t, mut v) }
             if c.waiting() is .Some(_) { kit.button(mut v, "back", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Aside { on: false }) }
             if c.draft.pictures.len() > 0 {
-                v.row("attached", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    for i in 0..c.draft.pictures.len() { kit.button(mut v, "picture$i", "Picture ${i + 1}", kit.ButtonLook { icon: "photo", tip: "Take it out again" }, t, .Detach { ix: i }) }
-                }
+                let widths: Vec<f32> = [kit.button_width(mut v, "Picture ${i + 1}", t, true) for i in 0..c.draft.pictures.len()]
+                kit.flow(mut v, "attached", c.laid_for.w, 6.0, widths) { mut v, i => kit.button(mut v, "picture$i", "Picture ${i + 1}", kit.ButtonLook { icon: "photo", tip: "Take it out again" }, t, .Detach { ix: i }) }
             }
             if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }
             if c.unread { v.text("unread", UNREAD, t.words(mut v, .Meta, .AmberText)) }
@@ -280,6 +279,7 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let .Some(ix) = c.waiting() else { return }
     let .Question { text, choices, many, url, secret, .. } = c.items[ix].body else { return }
     let fill = v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.06)) })
+    let room = c.laid_for.w
     v.rect("edge", ui.Box { w: .Fill, h: kit.pt(1.0), style: v.style(ui.Style { bg: .Some(t.laid(t.shade(.Amber), 0.5)) }) })
     v.decorative()
     v.row("form", ui.Box { w: .Fill, justify: .Center, style: fill, pad: ui.Insets.xy(EDGE, 12.0) }) { mut v =>
@@ -310,11 +310,11 @@ priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
                 }
             }
             kit.field(mut v, "own", "Your own answer", c.own, kit.FieldLook { hint: if choices.is_empty() { "Type your answer" } else { "Or type your own answer" }, secret }, t, { move what => .Own { what: move what } })
-            v.row("acts", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare }, t, .Aside { on: true })
-                v.space()
-                kit.button(mut v, "reply", "Send answer", kit.ButtonLook { kind: .Primary, disabled: s.answer().is_empty() }, t, .Reply)
-            }
+            let widths = [kit.button_width(mut v, "Write a message instead", t), kit.button_width(mut v, "Send answer", t)]
+            kit.flow(mut v, "acts", room, 8.0, widths, { mut v, i =>
+                if i == 0 { kit.button(mut v, "aside", "Write a message instead", kit.ButtonLook { kind: .Bare, room }, t, .Aside { on: true }) }
+                else { kit.button(mut v, "reply", "Send answer", kit.ButtonLook { kind: .Primary, disabled: s.answer().is_empty(), room }, t, .Reply) }
+            }, .Apart)
         }
     }
 }

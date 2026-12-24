@@ -273,3 +273,23 @@ test "how much waits and the order share the bar at the usual size, and in large
         if under { assert order.y >= waits.y + waits.h } else { assert order.x >= waits.x + waits.w && order.x + order.w == width - kit.SPACE_LG && all.h == (if device is .IPhone { 52.0 } else { 36.0 }) }
     }
 }
+
+test "all of an item stays in a narrow window at the largest text, and Return still finds its main button" {
+    for (width, device, text) in [(1000.0f32, kit.Device.Mac, 1.0f32), (375.0f32, .IPhone, 1.0f32), (375.0f32, .IPhone, 3.1f32)] {
+        for n in 0..6u64 {
+            let rows: Vec<data.BridgeRow> = [one_of_each()[n].clone()]
+            let pulls: Vec<data.Pull> = [data.Pull { checks: .None, number: 1041 + i, review: .None, state: .Open, title: "", url: "https://github.com/acme/garden/pull/${1041 + i}" } for i in 0..8u64]
+            let what = rows[0].what.clone()
+            if move what is .Card { row: card, requests } { rows[0].what = .Card { row: data.CardRow { pulls, ..card }, requests } }
+            let r = rig(move rows, width)
+            r.a.t = kit.Theme.new(.Dark, device, kit.Zoom.of_phone(text))
+            r.w.input_with(mut r.a, .Resize { width, height: 4000.0 }, draw_shown, hear)
+            r.settle()
+            for node in r.w.a11y.curr.nodes { if r.w.rect_of(node.id) is .Some(at) { assert at.x >= 0.0 && at.x + at.w <= width } }
+            let (main, wide) = (r.w.rect_of(r.button("main")) ?? ui.Rect.zero(), text == 1.0)
+            assert main.h > 0.0 && r.w.rect_of(r.a.s.main_id(r.a.s.picked)) == .Some(main)
+            // Beside each other at the usual size, each under the last at the largest.
+            if r.w.rect_of(r.button("card")) is .Some(at) { assert if wide { at.y == main.y } else { at.y >= main.y + main.h && at.x == main.x } }
+        }
+    }
+}

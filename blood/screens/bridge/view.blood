@@ -200,15 +200,21 @@ priv fn draw_card(mut v: ui.View<In>, s: Bridge, key: str, card: data.CardRow, t
         }
         if !card.pulls.is_empty() {
             v.text("pulls", "PULL REQUESTS", t.words(mut v, .Micro, .TextFaint))
+            // Six a line, or as many as there is room for.
             for line in 0..(card.pulls.len() + 5) / 6 {
-                v.row_at("line", line, ui.Box { gap: 6.0 }) { mut v => for i in line * 6..std.num.min(line * 6 + 6, card.pulls.len()) { draw_pull(mut v, card.pulls[i], t) } }
+                let widths: Vec<f32> = [kit.button_width(mut v, "#${card.pulls[i].number}", t, true) for i in line * 6..std.num.min(line * 6 + 6, card.pulls.len())]
+                kit.flow(mut v, "line-$line", s.inside(), 6.0, widths) { mut v, i => draw_pull(mut v, card.pulls[line * 6 + i], t) }
             }
         }
-        v.row("buttons", ui.Box { gap: SIDE }) { mut v =>
-            kit.button(mut v, "main", if card.can_chat { "Open Chat" } else { "Open Card" }, kit.ButtonLook { kind: .Primary }, t, .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) }))
-            if card.can_chat { kit.button(mut v, "card", "Open Card", kit.ButtonLook {}, t, .Show(.Card(card.id))) }
-            if !failed { kit.button(mut v, "dismiss", "Dismiss", kit.ButtonLook { busy: s.sent.is_busy(key), tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
-        }
+        let names: Vec<str> = if card.can_chat { ["Open Chat", "Open Card"] } else { ["Open Card"] }
+        if !failed { names.push("Dismiss") }
+        let widths: Vec<f32> = [kit.button_width(mut v, name, t) for name in names]
+        let room = s.inside()
+        kit.flow(mut v, "buttons", room, SIDE, widths, { mut v, i =>
+            if i == 0 { kit.button(mut v, "main", names[0], kit.ButtonLook { kind: .Primary, room }, t, .Show(if card.can_chat { .Chat(card.id) } else { .Card(card.id) })) }
+            else if names[i] != "Dismiss" { kit.button(mut v, "card", names[i], kit.ButtonLook { room }, t, .Show(.Card(card.id))) }
+            else { kit.button(mut v, "dismiss", names[i], kit.ButtonLook { busy: s.sent.is_busy(key), room, tip: "Hide “Your Turn” for this card until its agent runs again or needs input" }, t, .Dismiss { key: key.clone(), card: card.id }) }
+        }, .Whole)
         if s.sent.trouble_of(key) is .Some(it) {
             v.text("trouble", it.why, t.words(mut v, .Meta, .RedText))
             if it.quoted != "" { v.text("quoted", it.quoted, t.words(mut v, .Meta, .TextDim)) }
