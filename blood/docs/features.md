@@ -122,11 +122,11 @@ line here is open**, that is until every line says "merged".
 | The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
-| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | in PR #NNN | – |
-| A finger that is taken away as the iPhone app goes to the background lets go of what it pressed | 9 | 6b | in PR #NNN | – |
-| The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | in PR #NNN | – |
-| The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | in PR #NNN | – |
-| The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | in PR #NNN | – |
+| The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | in PR #691 | – |
+| A finger that is taken away as the iPhone app goes to the background lets go of what it pressed | 9 | 6b | in PR #691 | – |
+| The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | in PR #691 | – |
+| The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | in PR #691 | – |
+| The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | in PR #691 | – |
 | The pages of an item in the Inbox, such as its canvas or web page, are shown on the iPhone | 9 | 6b | not begun | – |
 | The times on the iPhone go on while nothing else changes | 9 | 6b | not begun | – |
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | in PR #678 | 40 / 50 |
