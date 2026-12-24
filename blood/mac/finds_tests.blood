@@ -315,7 +315,7 @@ test "what is pasted opens the one agent in its own app when Settings say so, an
         let has = row.clone()
         has.pulls = [data.Pull { checks: .None, number: 12, review: .None, state: .Open, title: "", url: link.clone() }]
         r.hear(.Pasted { text: link.clone() })
-        r.brings(.Search(link.clone()), .Search(data.SearchPage { cards: [has.clone()] }))
+        r.brings(.Search(link.clone()), .Search(data.SearchPage { cards: [has] }))
         assert [one.1.clone() for one in r.commands()] == sent && !r.a.window.finds.is_open()
         assert r.a.window.goal == (if sent.is_empty() { Option<Goal>.Some(.Card(number(9))) } else { .None }) && r.a.window.part is .None
     }
