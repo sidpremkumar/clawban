@@ -224,6 +224,81 @@ test "a new board is one command, and what was typed is still there when it is r
     assert r.outs() == "close "
 }
 
+test "the form for a suggested project is filled in, takes its team and project once Linear says them, and starts a captain" {
+    let team = data.Named { id: "t2", more: "DOC", name: "Docks" }
+    let own = data.Named { id: "p7", more: "DOC", name: "Ferries", teams: ["t2"] }
+    let t3 = data.T3Workspace { base_branch: "trunk", project_id: base.TextId { text: "docks" }, project_title: "Docks", workspace_root: "/made-up/docks" }
+    let rex = data.RexWorkspace { repo_path: "/made-up/slips", repo_title: "slips" }
+    // Where agents work: in T3 Code, in Rex, and nowhere yet.
+    for (in_t3, in_rex) in [(true, false), (false, true), (false, false)] {
+        let page = data.BoardsPage { suggested: [own.clone()], starts: [data.BoardStart { project: "p7", rex: if in_rex { .Some(rex.clone()) } else { .None }, t3: if in_t3 { .Some(t3.clone()) } else { .None }, team: "t2" }] }
+        let r = rig_new(data.Settings {})
+        r.a.s.fill("gone", page)
+        assert r.a.s.draft.name.value == "" && r.a.s.fresh is .Some(f) && f.kind is .Chores
+        r.a.s.fill("p7", page)
+        r.settle()
+        assert r.a.s.draft.name.value == "Ferries" && r.a.s.wrong() == "Connect Linear in Settings first."
+        let _ = r.outs()
+        r.a.s.linear(true)
+        assert r.outs().contains(std.json.encode<data.Source>(.LinearTeams)) && r.a.s.wrong() == "Choose a team."
+        r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t1", more: "BOA", name: "Boats" }, team.clone()]))
+        let asks: Vec<data.Source> = [.LinearProjects { team: .Some("t2") }, .LinearStates { team: "t2" }]
+        assert r.outs() == "${std.json.encode(asks[0])} ${std.json.encode(asks[1])} "
+        // It stays when Linear's list ends before it.
+        r.a.s.heard(asks[0], .Ok([data.Named { id: "p1", name: "Buoys" }]))
+        r.a.s.heard(asks[1], .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+        r.settle()
+        assert r.a.s.wrong() == "" && r.says().contains("Ferries") && r.a.s.fresh is .Some(now) && (now.projects ?? []).len() == 2
+        assert r.a.s.crew(id(5)).len() == (if in_t3 || in_rex { 2 } else { 0 })
+        r.a.s.save()
+        let sent = r.outs()
+        assert sent.contains("Ferries") && sent.contains("p7") && sent.contains("t2") && sent.contains("Mooring")
+        assert sent.contains("/made-up/docks") == in_t3 && sent.contains("trunk") == in_t3 && sent.contains("/made-up/slips") == in_rex
+    }
+}
+
+test "the yes to a repository's own commands isn't taken over by a new board, also when the page has it" {
+    let rex = data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: "/made-up/slips", repo_title: "slips" }
+    let page = data.BoardsPage { suggested: [data.Named { id: "p7", name: "Ferries", teams: ["t2"] }], starts: [data.BoardStart { project: "p7", rex: .Some(rex), team: "t2" }] }
+    let r = rig_new(data.Settings {})
+    r.a.s.fill("p7", page)
+    assert !r.a.s.draft.agents.steps && r.a.s.draft.agents.folder() == "/made-up/slips"
+    r.a.s.linear(true)
+    r.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t2", more: "DOC", name: "Docks" }]))
+    r.a.s.heard(.LinearStates { team: "t2" }, .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    let _ = r.outs()
+    r.a.s.save()
+    let sent = r.outs()
+    assert sent.contains("/made-up/slips") && !sent.contains("\"approveCloveSteps\":true")
+    // The user's own yes on the form holds.
+    let own = rig_new(data.Settings {})
+    own.a.s.fill("p7", page)
+    own.a.s.draft.agents.steps = true
+    own.a.s.linear(true)
+    own.a.s.heard(.LinearTeams, .Ok([data.Named { id: "t2", more: "DOC", name: "Docks" }]))
+    own.a.s.heard(.LinearStates { team: "t2" }, .Ok([data.Named { id: "s1", more: "started", name: "Mooring" }]))
+    let _ = own.outs()
+    own.a.s.save()
+    assert own.outs().contains("\"approveCloveSteps\":true")
+}
+
+test "another team than the suggested project's has no project of it, and going back brings it back" {
+    let (f, d) = (Fresh { kind: .Linear, is_connected: true, wanted: .Some(data.Named { id: "p7", name: "Ferries" }), wanted_team: "t2" }, Draft.fresh())
+    d.name.set("Ferries")
+    let (boats, docks) = (data.Named { id: "t1", name: "Boats" }, data.Named { id: "t2", name: "Docks" })
+    f.hear(.LinearTeams, .Ok([boats.clone()]))
+    // Its team isn't there, so the user chooses.
+    assert !f.pick_wanted(mut d) && f.team is .None
+    f.hear(.LinearTeams, .Ok([boats.clone(), docks.clone()]))
+    assert f.pick_wanted(mut d) && !f.pick_wanted(mut d) && f.project is .Some(first) && first.id == "p7"
+    f.pick_team(mut d, boats)
+    f.hear(.LinearProjects { team: .Some("t1") }, .Ok([]))
+    assert f.project is .None && (f.projects ?? []).is_empty()
+    f.pick_team(mut d, docks)
+    f.hear(.LinearProjects { team: .Some("t2") }, .Ok([data.Named { id: "p7", name: "Ferries" }]))
+    assert f.project is .Some(again) && again.id == "p7" && (f.projects ?? []).len() == 1 && d.name.value == "Ferries"
+}
+
 test "a team's board asks Linear once it is connected, and shows what there is to choose" {
     let r = rig_new(data.Settings {})
     r.press("Linear")

@@ -417,8 +417,10 @@ A `workspace.json` of an older schema than 3 is refused in the same way.
 
 What a command starts outside, such as an agent or an issue in Linear, comes after the save. How that ended is a command of
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
-What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands, such as a
-start, a message and a board that needs something from outside. A message says in `notes` what became of the turn that ran, and isn't taken
+What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands:
+what T3 Code, Rex or GitHub is asked to do for the user or an agent, such as a start, a message, an answer or a stop, and a board that needs
+something from outside. In a dry run the user is refused, as nothing comes of it that a screen could wait for.
+An agent sees `dry_run` in the answer. Whatever fails after its answer is told in Health. A message says in `notes` what became of the turn that ran, and isn't taken
 from a tool while the agent asks the user something. `CreateTicket` is done with its save: the sync with Linear makes the ticket, and the
 card shows it.
 
@@ -670,6 +672,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   row out of view has no page, and one `Cards` has at most six at once (`MOST`), as each costs a web process.
   An entry's `ChatDrawn` is a page of the agent's own (`Read.Drawn`) or a canvas of ours, by the id in the answer of our own server's two tools
   that draw one (`data.canvas_drawn`). An id that the store doesn't have leaves the plain row, too.
+- **A canvas beside a screen** (the Shipping Yard, a mission's workbench) is the window's, not the screen's. `mac` calls
+  `Window.canvas_beside(.Some((place, room)))` after each message, with the id of the box it draws `draw_canvases(w, BESIDE, …)` in, and with
+  `.None` once that isn't on screen. It has a slot and a pick of its own. A canvas out of sight has no page, asks nothing, and is read again when it comes back; in a
+  window that is only covered it stays loaded, asks nothing and takes no click.
 - **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
   ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
   the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is
