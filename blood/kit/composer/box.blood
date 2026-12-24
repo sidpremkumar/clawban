@@ -11,6 +11,8 @@ pub enum Heard {
     /// The box as it is now, after edit number `edit`. `links` are its pills' Markdown in order, and `height` that of the text.
     Text { edit: u64, text: str, links: Vec<str>, from: u64, to: u64, height: f32 }
     Return
+    /// ⌘Return, once however long it is held. In a `plain` box it is the only way to send.
+    Submit
     Steer
     NewLine
     Paste { text: str }
@@ -66,7 +68,7 @@ pub enum Want {
 pub struct Draft {
     /// What a screen reader calls the box.
     pub name: str = "Message"
-    /// Only text: Return starts a line, nothing becomes a pill, and no picture is taken. For instructions and other long settings.
+    /// Only text: Return starts a line, ⌘Return sends where that means something, nothing becomes a pill, and no picture is taken. For instructions and other long settings.
     pub plain: bool = false
     /// The box's own text, with `PILL` for each of `links`.
     pub text: str = ""
@@ -294,11 +296,12 @@ pub fn Draft.hear(mut d: Draft, move heard: Heard, sendable: bool) -> Option<Wan
             if changed { d.look() }
             .Some(.Look)
         }
+        .Submit if d.plain => d.go(.Send, sendable)
         .Return if d.plain => {
             d.new_line()
             .Some(.Look)
         }
-        .Return => if d.list_open { .Some(.List { key: .Submit }) } else { d.go(.Send, sendable) }
+        .Return | .Submit => if d.list_open { .Some(.List { key: .Submit }) } else { d.go(.Send, sendable) }
         .Steer => d.go(.Steer, sendable)
         .PictureComing => {
             // Its file is thrown away when it comes, as there is none to wait for.

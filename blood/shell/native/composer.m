@@ -4,7 +4,7 @@
 #import "shell.h"
 
 // What happened in a box, numbered as composer.blood reads it, and the looks of kit/composer.
-enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE };
+enum { TEXT = 1, RETURN, STEER, LINE, PASTE, UP, DOWN, TAB, ESCAPE, FOCUS, BLUR, COMING, PICTURE, SUBMIT };
 enum { MARKER, CODE, BLOCK, FENCE, BOX };
 // Room round a code block's own box, which the view has more than the text on both sides: `BLOCK_ROOM` in kit/composer.
 static CGFloat const ROOM = 6;
@@ -115,6 +115,7 @@ bool shell_keys_to_blood(NSWindow *window) {
         case RETURN_KEY: case ENTER_KEY:
             if (command && shift && !option) [self tell:STEER];
             else if (shift || option) [self tell:LINE];
+            else if (command) { if (!e.isARepeat) [self tell:SUBMIT]; }
             else [self tell:RETURN];
             return true;
         case TAB_KEY:

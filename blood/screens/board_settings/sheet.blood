@@ -21,6 +21,8 @@ const SYMBOLS: [str; 22] = [
     /// The app asks the user first, as for a board in the sidebar. The sheet is closed.
     Delete { board: base.Id<base.of.Board> }
     Settings
+    /// The app shows a `Sweep` of that board over this sheet.
+    Worktrees { board: base.Id<base.of.Board> }
     Box { slot: u32, order: kit.composer.Order }
     Close
 }
@@ -63,13 +65,14 @@ pub enum In {
     Shut
     Scroll { what: kit.ScrollIn }
     Settings
+    Worktrees
     Delete
     Save
     Close
 }
 
 /// The groups of the page, from the top.
-@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Columns, Shared, Delete }
+@derive(Copy, Eq) enum Part { Kind, Day, General, Linear, Agents, Review, Captain, Columns, Shared, Worktrees, Delete }
 
 pub struct Screen {
     /// The id of its view, which `draw` gets the last part of as its key.
@@ -216,7 +219,7 @@ pub fn Screen.dress(mut s: Screen, t: kit.Theme) {
 
 fn Screen.parts(s: Screen) -> Vec<Part> {
     if s.fresh is .Some(f) { return match f.kind { .Chores => [.Kind, .General, .Columns, .Agents, .Captain, .Review], .Linear => [.Kind, .Linear, .General, .Agents, .Captain, .Review], .Day => [.Kind, .Day, .General, .Agents, .Captain, .Review] } }
-    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Captain, .Columns, .Shared, .Delete] } else { [.General, .Agents, .Review, .Captain, .Columns, .Shared, .Delete] }
+    if s.draft.is_linear() { [.General, .Linear, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] } else { [.General, .Agents, .Review, .Captain, .Columns, .Shared, .Worktrees, .Delete] }
 }
 
 /// Takes the page. What the user typed stays, and what they didn't touch isn't sent. While it is saved nothing is taken, as the board
@@ -309,7 +312,9 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
 pub fn Screen.next_due(s: Screen) -> Option<u64> { s.layers.next_due() }
 
 fn Screen.body_id(s: Screen) -> ui.Id { if s.fresh is .Some(_) { s.at } else { s.sheet_id() } }
-priv fn Screen.sheet_id(s: Screen) -> ui.Id { s.at.child("place").child("raised").child("panel").child("body") }
+priv fn Screen.sheet_id(s: Screen) -> ui.Id { in_sheet(s.at) }
+/// Where a `kit.sheet` with that id draws what is in it.
+fn in_sheet(at: ui.Id) -> ui.Id { at.child("place").child("raised").child("panel").child("body") }
 
 /// `t` is what it is drawn in, for the colours a column has by itself.
 pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<In>) {
@@ -364,6 +369,7 @@ pub fn Screen.on(mut s: Screen, move input: In, t: kit.Theme, mut cmds: ui.Cmds<
         .Shut => s.shut(mut cmds)
         .Scroll { what } => s.list.on(what, mut cmds, { what => .Scroll { what } })
         .Settings => s.outs.push(.Settings)
+        .Worktrees => s.outs.push(.Worktrees { board: s.draft.was.id })
         .Delete => {
             s.close()
             s.outs.push(.Delete { board: s.draft.was.id })

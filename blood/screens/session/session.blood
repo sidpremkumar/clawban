@@ -367,7 +367,7 @@ fn Session.issue(s: Session) -> Option<str> {
     if ![data.LINEAR_KEY, data.LINEAR_SIGN_IN][..].any({ key => s.page.ready.get_cloned_str(key) == .Some(true) }) { return .None }
     let taken = s.taken.clone()
     for card in s.board.cards { if card.issue is .Some(id) { taken.push(id.clone()) } }
-    named(s.draft.markdown()).find({ id => !taken.contains(id) })
+    data.issues_in(s.draft.markdown()).find({ id => !taken.contains(id) })
 }
 /// The one the card gets.
 fn Session.link(s: Session) -> Option<str> { if s.links { s.issue() } else { .None } }

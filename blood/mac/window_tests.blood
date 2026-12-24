@@ -48,6 +48,34 @@ fn Rig.commands(mut r: Rig) -> Vec<(u64, data.Command)> {
     out
 }
 
+/// How a window loses a secret that is half typed.
+@derive(Copy) enum Loses { Closed, NoEngine }
+/// The window closes and is there again, or the engine goes and the next one is there.
+fn Rig.loses(mut r: Rig, how: Loses) {
+    match how {
+        .Closed => { r.hear(.Closed); r.hear(.Reopened) }
+        .NoEngine => { r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false }); r.came(.Joined) }
+    }
+}
+/// Whether these words are anywhere but in the field they were typed into: on screen, in a file that the app saves, in its log, in what
+/// goes to the engine or in what macOS is asked for.
+fn Rig.leaks(mut r: Rig, secret: str) -> bool needs { std.test.Asserts } {
+    let out: Vec<str> = [std.json.encode(r.a.work()), std.json.encode(r.a.window.left)]
+    for one in r.a.window.orders { if one is .Act { command, .. } { out.push(std.json.encode(command)) } }
+    // What the log gets: how long it took until the sidebar was gone.
+    r.a.window.timings.on = true
+    let had = r.a.window.timings.done.len()
+    for n in 1..3u64 {
+        shell.App.shown(mut r.a, Win.Main, n)
+        r.hear(.Side { what: .Toggle })
+    }
+    shell.App.shown(mut r.a, Win.Main, 3)
+    assert r.a.window.timings.done.len() > had
+    for one in r.a.window.timings.done { out.push(one.text(base.Moment { ms: 0 })) }
+    for ask in shell.App.asks(mut r.a) { match ask { .Say { text, .. } => out.push(text.clone()), .Copy { text } => out.push(text.clone()), _ => () } }
+    r.says(secret) || out.view_of().any({ text => text.contains(secret) })
+}
+
 test "a command goes to the engine once, and nothing sends it again when the answer is lost or no" {
     let r = rig()
     r.page(boards(2))

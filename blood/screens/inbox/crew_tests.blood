@@ -71,7 +71,8 @@ test "a message goes once to the captain or to a mission's mate, and only to one
     r.does(.Send)
     assert r.sent().is_empty()
     r.writes("Which lamp?")
-    r.does(.Typed { heard: .Return })
+    // ⌘Return sends too.
+    r.does(.Typed { heard: .Submit })
     r.does(.Typed { heard: .Return })
     r.press("Send")
     assert r.sent() == tells(.Captain, "Which lamp?") && r.box() == "Which lamp?"
