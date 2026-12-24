@@ -183,7 +183,7 @@ priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>,
     let all = files.Folder.open("$dir/attachments")?
     let state = Shared.new_mutex<Far>(Far { held: 1 })
     defer Shared.release_mutex<Far>(move state)
-    let times = std.sync.Channel.unbounded<(Timing, u64)>()
+    let times = std.sync.Channel.unbounded<ForLogs>()
     defer times.release()
     let (is_over, left): (bool, Vec<str>) = (false, [])
     scope {

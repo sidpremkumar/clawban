@@ -74,3 +74,16 @@ test "a canvas in the chat asks Grafana through the engine, and hears the answer
     r.came(.Fresh { n: asked[0], it: .Err(data.Refused { why: "Grafana is away." }) })
     assert shell.App.asks(mut r.a).any({ one => one is .Tell { slot, json: said, .. } && slot == DRAWN_SLOT && said.contains("Grafana is away.") }) && r.a.toasts.is_empty()
 }
+
+test "a canvas in the chat leads to the settings of Grafana while that isn't set up" {
+    let r = drew_one([call("a", .Canvas { canvas: cv("reef") })])
+    r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    r.has_page("reef")
+    r.hear(.Page { slot: DRAWN_SLOT, it: .Loaded { height: 300.0 } })
+    r.hear(.Page { slot: DRAWN_SLOT, it: .Said { text: "{\"type\":\"query\",\"id\":1,\"name\":\"tide\",\"range\":\"1h\"}" } })
+    let asked = [n for one in r.a.window.orders if one is .Fresh { n, read } && read is .Query { .. }]
+    r.came(.Fresh { n: asked[asked.len() - 1], it: .Err(data.Refused { why: data.GRAFANA_UNSET }) })
+    assert !r.a.window.prefs.is_open()
+    r.press("Grafana Settings…")
+    assert r.says("Close Settings") && r.a.window.prefs.open[0].page == "integrations" && r.says("Grafana address")
+}

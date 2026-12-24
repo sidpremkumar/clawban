@@ -75,11 +75,11 @@ test "Grafana's token goes to the saved address and only if it was entered for t
     let settings: data.Settings = data.Settings {}
     settings.grafana.value.url = new.clone()
     // Whether the new address is saved, for which one the token was entered, and which one is asked, if any.
-    for (is_saved, noted, asks) in [(false, old.clone(), old.clone()), (false, new.clone(), ""), (true, old.clone(), ""), (true, new.clone(), new.clone())] {
+    for (is_saved, noted, asks) in [(false, old.clone(), old.clone()), (false, new.clone(), ""), (true, old.clone(), ""), (true, new.clone(), new.clone()), (true, "", ""), (false, "", "")] {
         let grafana: Shared<std.sync.Mutex<str>> = Shared.new_mutex<str>(old.clone())
         defer Shared.release_mutex<str>(move grafana)
         let secrets: Map<str, str> = Map.new()
-        for (name, text) in [(outside.GRAFANA_TOKEN, "made-up-token"), (outside.GRAFANA_ADDRESS, noted.clone())] { secrets.insert(name.clone(), text.clone()) }
+        for (name, text) in [(outside.GRAFANA_TOKEN, "made-up-token"), (outside.GRAFANA_ADDRESS, noted.clone())] { if text != "" { secrets.insert(name.clone(), text.clone()) } }
         let page: outside.Response = outside.Response { status: 200, headers: Map.new(), body: std.bytes.of_str("[]") }
         let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { web: [page], secrets })
         defer Shared.release_mutex<outside.System>(move system)
@@ -92,8 +92,8 @@ test "Grafana's token goes to the saved address and only if it was entered for t
     }
 }
 
-test "a quiet engine of the installed app notes no address, renews no sign-in and leaves the file with the keys as it is" {
-    // As `serve` puts them, with a made-up web below. The ordinary one shows that both would happen.
+test "no start writes into the file of keys, and a quiet engine of the installed app renews no sign-in either" {
+    // As `serve` puts them, with a made-up web below. The ordinary one shows that it would be renewed.
     let text: str = r#"{"GRAFANA":"made-up-token","later":"1","linear-oauth":"{\"accessToken\":\"made-up-old\",\"refreshToken\":\"made-up-once\",\"expiresAt\":\"1970-01-01T00:00:01Z\",\"clientID\":\"made-up\"}"}"#.replace("GRAFANA", data.GRAFANA_TOKEN)
     assert outside.LINEAR_SIGN_IN == "linear-oauth"
     provide { std.sys.MemFs, files.NoNotes, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto } { provide { outside.AppleHashes } {
@@ -109,7 +109,7 @@ test "a quiet engine of the installed app notes no address, renews no sign-in an
             } }
             let now: str = std.text.from_utf8_lossy(folder.load("secrets.json", 10_000)? ?? [])
             if is_real && !is_quiet {
-                assert now.contains(data.GRAFANA_ADDRESS) && outside.asked(system).len() == 1 && outside.asked(system)[0].contains("/token")
+                assert now == text && outside.asked(system).len() == 1 && outside.asked(system)[0].contains("/token")
                 continue
             }
             assert now == text && outside.asked(system).is_empty()
@@ -118,8 +118,19 @@ test "a quiet engine of the installed app notes no address, renews no sign-in an
         }
     } }
 }
+
+test "a first start makes no file of keys" {
+    provide { std.sys.MemFs, files.NoNotes, std.sys.Random.Live } {
+        let folder: files.Folder = files.Folder.open("/data")?
+        let redactor: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
+        defer Shared.release_mutex<keys.Redactor>(move redactor)
+        let first: Opened = provide { keys.Stored(folder, redactor) } { open_up() }
+        assert first.is_done && folder.load("secrets.json", 10)? is .None
+    }
+}
+
 priv fn opened_and_read() -> str needs { System, std.sys.Clock } {
-    let _ = open_up("https://grafana.example")
+    let _ = open_up()
     provide { linear.Live } { match (try outside.Linear.who()) { .Ok(who) => who, .Err(why) => why.why } }
 }
 

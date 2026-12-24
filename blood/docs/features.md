@@ -50,11 +50,15 @@ line here is open**, that is until every line says "merged".
 | A tool that takes long tells the agent so before the agent's own program gives up waiting | 7 | 6h | merged | 20 / 25 |
 | Whatever sheet the user has open, an agent that opens a place leaves it there: every sheet counts by itself, also one that is built later. **Has to be in before anyone uses this on real data** | 7 | 6h | in PR #735 | 70 / 140 |
 | `clawban_notify_user` says in a dry run that nobody was notified. **Has to be in before anyone uses this on real data** | 7 | 6h | in PR #735 | 1 / 3 |
-| A: how T3 Code, Rex, Linear and Grafana are doing is asked by itself: at the start, every five minutes while the app is seen, and when the list in the sidebar opens. Now only a button in Settings asks, so the sidebar, the lines over a board and the offer of Rex know nothing until then | 8 | 6h | being built | 50 / 125 |
+| Whoever turns the Shipping Yard or opens a pull request while an agent's place waits isn't taken away from there. **Has to be in before anyone uses this on real data** | 8 | 6h | in PR #742 | 2 / 5 |
+| A name of a card or a column that is half typed is saved before the app quits. **Has to be in before anyone uses this on real data** | 8 | 6h | in PR #742 | 1 / 10 |
+| The saved Grafana token is used once you confirm its address. **Has to be in before anyone uses this on real data** | 8 | 6h | in PR #742 | 40 / 110 |
+| A: how T3 Code, Rex, Linear and Grafana are doing is asked by itself: at the start, every five minutes while the app is seen, and when the list in the sidebar opens. Now only a button in Settings asks, so the sidebar, the lines over a board and the offer of Rex know nothing until then | 8 | 6h | in PR #742 | 75 / 270 |
 | B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | Open | not begun | 25 / 20 |
 | B: the board list of Quick add shows each board's icon | 8 | 6h | not begun | 10 / 5 |
 | B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | not begun | 10 / 5 |
 | B: a right click on a pull request in the board's list offers its labels, as in the list of all pull requests | 8 | 6h | not begun | 40 / 25 |
+| B: the settings of a board say whether the GitHub CLI is there and signed in, and that pull requests aren't labelled until it is | 8 | 6h | not begun | 25 / 15 |
 | The chat | 8 | 3b | merged | – |
 | The captain's panel: starting, replacing and picking a captain, and how full its chat is | 8 | 3c | merged | – |
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
@@ -154,7 +158,7 @@ line here is open**, that is until every line says "merged".
 | Refresh in the board's list of pull requests asks GitHub again | 8 | 6d | in the PR for all pull requests | 15 / 5 |
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b, in the next PR | being built | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #727 | 85 / 170 |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
 | Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | in PR #NNN | 136 / – |
@@ -169,9 +173,24 @@ line here is open**, that is until every line says "merged".
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
 | Import: its window | 8 | 6f | merged | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
-| The search and the import window in the app's window | 8 | 6f | in PR #727 | 260 / 235 |
+| The search and the import window in the app's window | 8 | 6f | merged | 260 / 235 |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | in the PR for all pull requests | – |
-| Getting Started and Diagnostics in the app's window | 8 | 6f, after the search | not begun | – |
+| Getting Started and Diagnostics in the app's window, and the Bridge from the menu bar | 8 | 6f, after the search | in PR #743 | 140 / 150 |
+| macOS is asked to allow notifications at a press in Settings or the tour, or else when the first one comes; its settings are opened and a test is sent at a press | 8 | 6f | in PR #743 | 85 / 30 |
+| Mended from the review of #727: only the board its own command made leads there, the search and the import open over no other sheet, and the lists of all sheets have the system's scroll bars | 8 | 6f | open until PR #743 is merged | 50 / 110 |
+| Find Agent's keys open nothing over a sheet; only Settings, a board's settings and Getting Started make way for it. **Has to be in before anyone uses this on real data** | 8 | 6f | in PR #743 | 10 / 20 |
+| ⌘V outside a field: a pull request's or issue's link goes to the one agent that has it, or into the search | 8 | 6f | in PR #743 | 45 / 35 |
+| A: the mouse's own Back and Forward buttons go back and forward, as the tips of the two buttons say already | 8 | 3b | being built | – |
+| A: a click on a notification about a card whose agent waits for the user, or is done and waits, opens the agent's chat; about any other card, its page | 8 | 6f | being built | 15 / 30 |
+| A: a link to a mission opens the mission on its board | 8 | 6g | being built | – |
+| A: a click on a notification about a mission opens the mission's chat, or its plan before it has started | 8 | 6f | being built | 5 / 15 |
+| A: after a click on a notification, a bar over the board says what it was and who asked, until it is dismissed or the board is left, and the board scrolls to the card it is about and points at it | 8 | 6f | being built | 50 / 50 |
+| B: opening what a notification is about takes the others that lead to the same place out of Notification Center | 8 | 6f | not begun | 20 / 25 |
+| B: macOS is asked to allow notifications at the first start, so that the first one isn't lost to the question; now it is asked when the first one comes, or at a press | 8 | 6f | not begun | 5 / 10 |
+| B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | not begun | – |
+| B: Choose Image… in a board's settings opens the dialog for its icon; until then a word says that it can't yet | 8 | 6g | not begun | – |
+| B: Check Again in the settings has Clawban look at its own files once more; until then a word says that it can't yet | 8 | 6g | not begun | – |
+| B: where there are no boards yet, a copy of the boards of a Clawban from before can be chosen and imported, and the reason is said when it can't | 8 | Open | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
@@ -180,6 +199,7 @@ line here is open**, that is until every line says "merged".
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
 | An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | in PR #NNN | – |
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun | – |
+| Linear's answer to a renewal of the sign-in gets lost on the way: what the user sees then, and whether signing in again mends it | 12 | Open | not begun | – |
 | New Session: files and pictures that go with the prompt | 8 | 6a | in PR #NNN | – |
 | A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | in PR #NUM | – |
 | A board's icon that is an animated GIF moves | 8 | 6g | in PR #NUM | – |
