@@ -217,6 +217,74 @@ test "a secret is typed in full and never drawn or said" {
     assert !all.contains("made") && all.contains("***********")
 }
 
+test "words an input method hasn't finished stand in place of the hint, and a secret's stay unseen" {
+    // The field, whether its words may be seen, and what a screen reader hears of it all along.
+    for (key, seen, name) in [("note", true, "Note, text field"), ("secret", false, "API key, text field")] {
+        let r = rig()
+        r.s.parts.reveal(2)
+        r.settle()
+        let id = scene_id("parts").child("rows").child("strip").index(2).child("demo").child(key).child("text")
+        r.click(id)
+        assert r.says(id) == name
+        r.input(.Preedit { text: "ni", cursor_start: 2, cursor_end: 2 })
+        let .Some(at) = r.w.slab.v.decl.find(id) else { assert false; return }
+        let shown: view ui.engine.Shown = r.w.slab.shown
+        assert shown.field_preedit_node == at && shown.field_text.len() == 2
+        let ink = shown.style[at.to_u64()].color ?? ui.Color.clear()
+        assert (ink.a > 0.0) == seen
+        // Nothing else is written over them.
+        assert r.w.slab.v.decl.find(scene_id("parts").child("rows").child("strip").index(2).child("demo").child(key).child("over")).is_some() != seen
+        assert r.says(id) == name
+        r.input(.Commit { text: "ni", composed: true })
+        assert (if seen { r.s.note.value } else { r.s.secret.value }) == "ni"
+    }
+}
+
+/// What an input method has so far, and the frame a window shows of it.
+priv fn Rig.marks(mut r: Rig, text: str, from: u32, to: u32) {
+    r.input(.Preedit { text: text.clone(), cursor_start: from, cursor_end: to })
+    hide_marked(mut r.w)
+    r.settle()
+}
+
+test "words an input method hasn't finished in a secret are stars too, with the caret among them, and are committed as they are" {
+    // What is there before, what is marked, with the caret or what is picked in it, and what is drawn.
+    for (had, text, from, to, stars, first, last) in [("ab", "ni", 2u32, 2u32, "****", 2u32, 2u32), ("ab", "´", 0, 2, "***", 0, 1), ("", "é日本", 2, 5, "***", 1, 2), ("ab", "*", 1, 1, "***", 1, 1)] {
+        let r = rig()
+        r.s.parts.reveal(2)
+        r.settle()
+        let id = scene_id("parts").child("rows").child("strip").index(2).child("demo").child("secret").child("text")
+        r.click(id)
+        if had != "" { r.typed(had) }
+        let heard = r.all_says()
+        // Given up: nothing stays of it.
+        r.marks("shi", 3, 3)
+        r.marks("", 0, 0)
+        assert r.w.eph.preedit is .None && r.w.slab.shown.field_text.is_empty() && r.s.secret.value == had
+        // It grows letter by letter, and each stands for the ones before.
+        r.marks("x", 1, 1)
+        r.marks(text, from, to)
+        assert std.text.from_utf8_lossy(r.w.slab.shown.field_text.view_of()) == stars && std.text.from_utf8_lossy(r.w.eph.preedit_text()) == stars[had.len()..]
+        let .Some(mark) = r.w.eph.preedit else { assert false; return }
+        assert mark.cursor_start == first && mark.cursor_end == last
+        // Neither a screen reader nor the app, which keeps what is typed, knows of it.
+        assert r.all_says() == heard && r.s.secret.value == had
+        // The input method's own window goes to the caret, which is where it is once the same letters are typed.
+        r.marks(text, text.len().to_u32(), text.len().to_u32())
+        let at: ui.ImeCursor = r.w.slab.shown.ime_cursor
+        r.input(.Commit { text: text.clone(), composed: true })
+        assert r.s.secret.value == "$had$text" && r.w.eph.preedit is .None
+        assert at.active == 1 && at.x > 0.0 && at.x == r.w.slab.shown.ime_cursor.x && at.y == r.w.slab.shown.ime_cursor.y
+    }
+    // Any other field shows what is written.
+    let r = rig()
+    r.s.parts.reveal(2)
+    r.settle()
+    r.click(scene_id("parts").child("rows").child("strip").index(2).child("demo").child("note").child("text"))
+    r.marks("ni", 2, 2)
+    assert std.text.from_utf8_lossy(r.w.slab.shown.field_text.view_of()) == "ni"
+}
+
 test "the caret of a secret goes by letters, however many bytes they have" {
     // What is typed, the keys after it, then an X, and what the secret is.
     let cases: [(str, Vec<ui.KeyIn>, str); 6] = [
