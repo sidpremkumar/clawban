@@ -248,7 +248,7 @@ line here is open**, that is until every line says "merged".
 | The iPhone has the message board of a board's Inbox, with a text box of UIKit's (B) | 9 | 6b | being built | – |
 | The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | being built | – |
 | VoiceOver reads the iPhone app and works its controls | 9 | 6b | being built | – |
-| What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there (B) | 9 | 6b | not begun | – |
+| What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there (B) | 9 | 6b | being built | – |
 | Each answer given on the iPhone looks first whether it is still asked, says so if not, and goes once: in the tray, the Inbox, a card and a mission (A) | 9 | 6b | being built | – |
 | A card's chat on the iPhone has Markdown, links and older entries as the captain's has (A) | 9 | 6b | being built | – |
 | A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | being built | – |

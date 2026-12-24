@@ -96,7 +96,12 @@ pub enum In {
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32, ms: u64 = 0 }
     Seen { seen: bool }
     Drawn { item: str, what: kit.WebPress }
+    /// Something was done in what stands live under a message: to which item, and what that asked. Whoever draws it takes it before the
+    /// chat does.
+    Live { key: str, ask: str, what: LiveIn }
 }
+
+pub enum LiveIn { Form { what: kit.FormIn }, More, Go, Dismiss }
 
 pub struct Screen {
     pub talks: Vec<Talk>
@@ -219,6 +224,13 @@ pub fn Screen.set_index(mut s: Screen, move index: kit.text.LinkIndex) {
     s.index = move index
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
+}
+
+/// Where what `card` draws for that entry stands, while its row is near the view.
+pub fn Screen.room_of(s: Screen, item: str) -> Option<ui.Id> {
+    let c = s.talks[s.now]
+    for n in c.near { if n.drawn is .Some(_) && c.item(n.row.seq).id == item { return .Some(s.list_id().child("rows").child("strip").index(n.row.key()).child("drawn").child("room")) } }
+    .None
 }
 
 pub fn Screen.list_id(s: Screen) -> ui.Id { s.id.child("chat").child("body").child("messages") }
@@ -426,6 +438,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             }
         }
         .Drawn { item, what } => s.outs.push(.Pressed { chat: s.talks[now].key.clone(), item, what })
+        .Live { .. } => {}
         .Seen { seen } => {
             s.hidden = !seen
             // Nobody sees it: only the words themselves stay in memory.

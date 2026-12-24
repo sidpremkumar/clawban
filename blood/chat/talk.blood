@@ -39,6 +39,8 @@ pub struct Talk {
     pictures: Map<str, (f32, f32)> = Map.new()
     /// How high what an entry drew is, by its id, as `size_drawn` said.
     drawn: Map<str, f32> = Map.new()
+    /// The messages that `hang` said have something under them.
+    live: Vec<str> = []
     /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
     draft: kit.composer.Draft
     dressed: Option<u64> = .None
@@ -122,7 +124,7 @@ fn Talk.guess(c: Talk, r: Row) -> f32 {
         .Question { text, .. } | .Notice { text, .. } => text.len()
         _ => 0
     }
-    (bytes.to_f32() * 6.8 / w).ceil() * 20.0 + BETWEEN + (if c.item(r.seq).body is .Words { who: .You, .. } | .Question { .. } { 18.0 } else { 0.0 }) + (c.room_for(r.seq) ?? 0.0)
+    (bytes.to_f32() * 6.8 / w).ceil() * 20.0 + BETWEEN + (if c.item(r.seq).body is .Words { who: .You, .. } | .Question { .. } { 18.0 } else { 0.0 }) + (c.room_under(r) ?? 0.0)
 }
 
 /// Whether an item goes into the run of work the last row is.

@@ -622,7 +622,7 @@ fn Rig.asks(mut r: Rig, request: data.Request) {
 }
 
 test "Captain shows the chat of who it says, and what is written there is in it" {
-    let r = rig(.Captain, 0, 393.0, 1200.0)
+    let r = rig(.Captain, 0, 393.0, 3000.0)
     assert r.says("Chat with the captain") && r.says("Where are we?") && r.says("Two PRs are ready for you.")
     r.p.typed("Ship it")
     r.send()
@@ -785,7 +785,7 @@ test "a card's chat has Markdown, links and older entries, and a secret its agen
     assert r.made.talks[at].items[150].text == "what you gave me"
 }
 
-priv fn url_to(place: kit.text.Place, id: str) -> str { kit.text.AppLink.new(place, id).url() }
+fn url_to(place: kit.text.Place, id: str) -> str { kit.text.AppLink.new(place, id).url() }
 
 /// Presses a link in the captain's chat.
 fn Rig.follow(mut r: Rig, url: str) {
@@ -877,7 +877,7 @@ test "what an input method hasn't finished in a secret is neither drawn nor spok
 }
 
 test "VoiceOver gets the text of a chat, and all else on the screen that has a name or a description" {
-    let r = rig()
+    let r = rig(.Captain, 0, 393.0, 1700.0)
     let all = ios.host.spoken(r.w)
     let is_said = false
     for n in all.nodes {

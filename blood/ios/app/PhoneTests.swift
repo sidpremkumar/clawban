@@ -123,6 +123,11 @@ final class PhoneTests: XCTestCase {
         place("Board").tap()
         card("Add review step to the ship flow").tap()
         let box = app.textViews["Message the agent on CLW-212"]
+        // Its agent asks something, which stands in the place of the box.
+        let instead = app.buttons["Write a message instead"]
+        XCTAssertTrue(instead.waitForExistence(timeout: 5))
+        keep("asked")
+        instead.tap()
         XCTAssertTrue(box.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Send"].isEnabled)
         keep("card")
@@ -157,6 +162,49 @@ final class PhoneTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Approve both'")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(box.value as? String, "")
         keep("sent")
+    }
+
+    /// What a message is about stands under it, and its question is answered there: with the keyboard, which leaves the field in view.
+    func testAQuestionUnderAMessageIsAnsweredThere() {
+        open()
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Your answer'")).firstMatch
+        XCTAssertTrue(app.buttons["Open Chat"].firstMatch.waitForExistence(timeout: 5))
+        keep("live")
+        for _ in 0..<12 where !field.isHittable { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))) }
+        XCTAssertTrue(field.isHittable)
+        keep("live question")
+        still(field)
+        field.tap()
+        keyboard()
+        XCTAssertLessThan(field.frame.maxY, app.keyboards.firstMatch.frame.minY, "it stays over the keyboard")
+        let one = app.keys.matching(NSPredicate(format: "label ==[c] 'k'")).firstMatch
+        one.tap()
+        keep("live typed")
+        app.keyboards.buttons.matching(NSPredicate(format: "label ==[c] 'return' OR label ==[c] 'done'")).firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "it was asked once")
+        keep("live answered")
+    }
+
+    func testTheMessageBoardIsWrittenToAndASheetIsPulledDown() {
+        open()
+        app.buttons["Message board"].tap()
+        XCTAssertTrue(app.staticTexts["Message board"].waitForExistence(timeout: 5))
+        keep("wall")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'To '")).firstMatch.tap()
+        let sheet = app.buttons["Close"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        keep("readers")
+        let title = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: sheet.frame.midY))
+        title.press(forDuration: 0.05, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 200)))
+        let box = app.textViews["Write to the board's captain"]
+        XCTAssertTrue(box.waitForExistence(timeout: 5), "the sheet is gone, and the message board isn't")
+        box.tap()
+        box.typeText("Hold it")
+        send()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Hold it'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(box.value as? String, "")
+        keep("wall sent")
     }
 
     /// The keyboard comes with the focus of a field that Blood draws, each key counts once, and Return sends the answer and puts it away.

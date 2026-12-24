@@ -1,13 +1,15 @@
 /// What an agent drew: the room for it in the conversation, and which of it is in view.
 namespace chat
 
-/// What a call drew, which stands under it. The chat only makes room for it: whoever draws the chat draws it.
+/// What stands under an entry. The chat only makes room for it: whoever draws the chat draws it.
 @derive(Eq, Show)
 pub enum Drew {
     /// A page of the agent's own. `height` is what the agent said it has, or 0.
     Page { path: str, title: str, height: f32 }
     /// A canvas of the board. Only the last call that drew it shows it.
     Canvas { id: str }
+    /// How the cards and missions that a message of the agent's links to stand now. Only the phone has them, by `Talk.hang`.
+    Live
 }
 
 /// `item` is the entry it stands in.
@@ -18,6 +20,7 @@ fn Item.drew(i: Item) -> Option<Drew> { if i.body is .Call { drew, .. } { drew.c
 
 /// What a page gets until its height is known.
 priv const DRAWN: f32 = 380.0
+priv const LIVE: f32 = 160.0
 
 /// How high what the entry `item` drew is with its frame, now that this is known. With 0 there is nothing to show, and the entry is a call
 /// like any other.
@@ -30,7 +33,8 @@ pub fn Talk.size_drawn(mut c: Talk, item: str, height: f32) {
 /// The room for what an entry drew, if it shows that.
 fn Talk.room_for(c: Talk, seq: u64) -> Option<f32> {
     let item = c.item(seq)
-    let guess = match item.drew()? {
+    let guess = match c.drew(item)? {
+        .Live => LIVE
         .Page { height, .. } => if height > 0.0 { std.num.min(height, DRAWN) } else { DRAWN }
         .Canvas { .. } => {
             for later in c.items[seq - c.first + 1..] { if later.drew() == item.drew() { return .None } }
@@ -39,6 +43,30 @@ fn Talk.room_for(c: Talk, seq: u64) -> Option<f32> {
     }
     let h = c.drawn.get_cloned(item.id) ?? guess
     if h > 0.0 { .Some(h) } else { .None }
+}
+
+/// The same under a row: a message in parts has it under its last one.
+fn Talk.room_under(c: Talk, r: Row) -> Option<f32> { if c.item(r.seq).body is .Words { text, .. } && r.to.to_u64() < text.len() { .None } else { c.room_for(r.seq) } }
+
+fn Talk.drew(c: Talk, i: Item) -> Option<Drew> { if i.body is .Words { .. } && c.live.contains(i.id) { .Some(.Live) } else { i.drew() } }
+
+/// The agent's messages that name a place in Clawban, by their entries, once they are written to their end.
+pub fn Talk.linking(c: Talk) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in c.items { if !i.is_live() && i.body is .Words { who: .Agent, text, .. } && text.contains("clawban://") { out.push((i.id.clone(), text.clone())) } }
+    out
+}
+
+/// Makes room under these messages, and under no others.
+pub fn Talk.hang(mut c: Talk, live: Vec<str>) {
+    if live == c.live { return }
+    let was = std.mem.replace(mut c.live, live.clone())
+    for i in 0..c.items.len() {
+        let id = c.items[i].id.clone()
+        if was.contains(id) == live.contains(id) { continue }
+        let _ = c.drawn.remove(id)
+        c.touch(i)
+    }
 }
 
 /// Room `h` for what was drawn, under what is there.
@@ -61,7 +89,7 @@ fn Talk.drawings(c: Talk) -> Vec<Drawing> {
         let .Some(at) = n.drawn else { continue }
         let top = c.scroll.top(c.row_of(n.row.seq)) + at.y - c.scroll.offset()
         let item = c.item(n.row.seq)
-        if top < c.scroll.view() && top + at.h > 0.0 && item.drew() is .Some(what) { out.push(Drawing { item: item.id.clone(), what }) }
+        if top < c.scroll.view() && top + at.h > 0.0 && c.drew(item) is .Some(what) { out.push(Drawing { item: item.id.clone(), what }) }
     }
     out
 }

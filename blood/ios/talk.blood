@@ -120,7 +120,8 @@ fn Phone.follow(mut p: Phone, url: str) {
             p.go(place, .None, .Some(card))
         }
         .Mission => if base.Id.parse<base.of.Mission>(link.id) is .Some(id) {
-            if p.missions.any({ m => m.mission.id == id }) { p.go(.Captain, .None, .None, .Some(id)) } else { p.trouble = "That mission isn't on this board." }
+            if p.missions.any({ m => m.mission.id == id }) { p.go(.Captain, .None, .None, .Some(id)) }
+            else if p.bridge.rows.find({ r => mission_in(r) == .Some(id) }) is .Some(row) { p.go(.Captain, .Some(row.board), .None, .Some(id)) } else { p.trouble = "That mission isn't on this board." }
         }
     }
 }
@@ -129,11 +130,11 @@ fn Phone.follow(mut p: Phone, url: str) {
 fn draw_captain(mut v: ui.View<In>, p: Phone, cramped: bool) {
     // What is typed in the tray has all of the room over the keyboard.
     if p.types_there && p.room.typing { return draw_tray(mut v, p, true) }
-    let in_missions = p.field != ui.Id.none() && p.field != answer_id(p.at) && !p.types_there
-    if !cramped || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) } }
+    let in_missions = !p.types_live && p.field != ui.Id.none() && p.field != answer_id(p.at) && !p.types_there
+    if (!cramped && !(p.types_live && p.room.typing)) || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) } }
     draw_chat(mut v, p, p.hint())
     if cramped && in_missions { return }
-    if !cramped { draw_tray(mut v, p, false) }
+    if !cramped && !p.types_live { draw_tray(mut v, p, false) }
     draw_foot(mut v, p)
 }
 
@@ -142,7 +143,7 @@ fn draw_chat(mut v: ui.View<In>, p: Phone, none: str) {
     let t = p.t
     if p.thread().is_none() {
         v.col("nobody", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "chat", .Empty, "bubble.left", none, "", t) { mut _ => {} } }
-    } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut _v, _item => }) } }
+    } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut v, item => p.draw_live(item, mut v) }) } }
 }
 
 /// What the chat's agent asks, or the box to write to it.
