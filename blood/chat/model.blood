@@ -1,4 +1,4 @@
-/// A conversation as plain values: what the engine will hand over in step 8, and what `made_up.blood` writes itself.
+/// A conversation as plain values: what the engine will hand over in step 8, and what `scripts/samples` writes itself.
 namespace chat
 
 @derive(Copy, Eq, Show)
@@ -66,26 +66,6 @@ fn Item.source(i: Item) -> str {
         .Question { text, answer, .. } => if answer.is_empty() { text.clone() } else { "$text\n\n$answer" }
         .Call { summary, .. } => summary.clone()
     }
-}
-
-/// `chat.json` as scripts/measure/data.py writes it.
-@derive(std.Json)
-pub struct Line { pub id: str, pub who: str, pub text: str, pub output: Option<str> }
-
-@derive(std.Json)
-pub struct Lines { pub messages: Vec<Line> = [] }
-
-/// Takes the lines' text over, so that 2,000 messages are in memory once.
-pub fn Lines.items(move l: Lines) -> Vec<Item> {
-    let out: Vec<Item> = []
-    out.reserve(l.messages.len())
-    for line in move l.messages {
-        let Line { id, who, text, output } = move line
-        let body: Body = if who == "tool" { .Call { tool: .Command, summary: "Ran `$text`", input: "", output: output ?? "" } }
-        else { .Words { who: if who == "you" { .You } else { .Agent }, text: move text, pictures: [] } }
-        out.push(Item { id: move id, body: move body })
-    }
-    out
 }
 
 /// "Edited 2 files, ran 1 command", or "Thought" without tool calls. A step that runs is said instead.

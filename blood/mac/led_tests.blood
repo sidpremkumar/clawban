@@ -67,7 +67,7 @@ priv fn Rig.opens_sheet(mut r: Rig, which: str) {
             r.hear(.Canvases { at: IN_PANEL, what: .Delete(cv("reef")) })
         }
         "pick a captain" => r.presses(.PickThread)
-        "cancel a mission" => r.hear(.Missions { what: .Ask { mission: screens.missions.made_up_missions().missions[1].mission.id, act: .Cancel, from: ui.Id.none() } })
+        "cancel a mission" => r.hear(.Missions { what: .Ask { mission: samples.missions().missions[1].mission.id, act: .Cancel, from: ui.Id.none() } })
         "name a section" => r.hear(.Side { what: .Ask(.Section(.None)) })
         "delete a board" => r.hear(.Side { what: .Ask(.Delete(number(1))) })
         "a card's ticket" => {
@@ -83,7 +83,7 @@ priv fn Rig.opens_sheet(mut r: Rig, which: str) {
 test "every other sheet in the window stays too, and what lies over it without being one is in nobody's way" {
     for which in ["link a canvas", "delete a canvas", "pick a captain", "cancel a mission", "name a section", "delete a board", "a card's ticket", ""] {
         let r = crewed()
-        r.missions(1, screens.missions.made_up_missions())
+        r.missions(1, samples.missions())
         assert r.a.window.sheets == 0
         r.opens_sheet(which)
         assert r.a.window.sheets == (if which == "" { 0 } else { 1 })
@@ -95,8 +95,8 @@ test "every other sheet in the window stays too, and what lies over it without b
     }
     // A menu is none.
     let r = crewed()
-    r.missions(1, screens.missions.made_up_missions())
-    r.hear(.Missions { what: .Menu { mission: screens.missions.made_up_missions().missions[1].mission.id, from: ui.Id.none() } })
+    r.missions(1, samples.missions())
+    r.hear(.Missions { what: .Menu { mission: samples.missions().missions[1].mission.id, from: ui.Id.none() } })
     assert r.a.window.sheets == 0
 }
 
