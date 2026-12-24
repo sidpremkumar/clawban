@@ -218,6 +218,13 @@ test "one issue comes with the name of its state, the card that syncs with it an
         let at: data.IssueAt = on_boards(data.Workspace { boards: boards.clone() }, found)
         assert at.board_name == (if wanted is .Some(n) { "B$n" } else { "" }) && at.board == (if wanted is .Some(n) { .Some(base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: n } }) } else { .None })
     }
+    // One without a project, or of one that no board is for, goes to the team's board, and one of another team to none.
+    for (team, project, wanted) in [("t", "", "B1"), ("t", "mole", "B1"), ("sea", "pond", "")] {
+        let one: data.IssueAt = found.clone()
+        one.issue.team = base.TextId<base.of.LinearTeam> { text: team.clone() }
+        one.issue.project = if project == "" { .None } else { .Some(base.TextId<base.of.LinearProject> { text: project.clone() }) }
+        assert on_boards(data.Workspace { boards: [of_team(2, .Some("hill")), of_team(3, .Some("pond")), of_team(1, .None)] }, one).board_name == wanted
+    }
     // A card that was only copied from it doesn't count.
     let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
     boards.cards[0].value.linear = .None

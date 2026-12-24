@@ -215,9 +215,9 @@ fn Mac.on_making(mut a: Mac, move it: MakingIn, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-/// Does what the two gave out. Whatever the app can't do yet is named. Once the one on show is done, the sheet is gone.
+/// Does what the two gave out. Once the one on show is done, the sheet is gone.
 fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let (later, ends, turns) = ("", false, false)
+    let (ends, turns) = (false, false)
     let on_form = a.window.making.shows_form()
     let (of_session, of_form): (Vec<screens.session.Out>, Vec<screens.board_settings.Out>) = ([], [])
     for s in mut a.window.making.session { of_session = std.mem.replace(mut s.outs, []) }
@@ -254,17 +254,17 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.making.adds = .Some(a.window.count)
             }
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
-            .ChooseImage => later = "Choosing a picture"
+            .ChooseImage => a.window.ask_folder(.NewIcon)
             .Settings => a.window.prefs.to = .Some("linear")
             // Only a board that is there can be deleted, has worktrees, or pull requests to label.
             .Delete { .. } | .Worktrees { .. } | .Label(_) => ()
             .Close => {
                 a.window.making.form = []
+                a.window.left_dialog(true)
                 ends = ends || on_form
             }
         }
     }
-    if later != "" { a.not_yet(later, mut cmds) }
     if turns { a.make(true, "", mut cmds) }
     if ends { a.end_making() }
 }

@@ -147,7 +147,7 @@ test "an engine that dies is started again, and what is on screen is read anew" 
 }
 
 test "how labelling pull requests went comes to the window, and that nobody will hear it from another engine" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
         let held = with_link(Far {}) { l, state =>
             let (ok, garden): (Vec<bool>, base.Id<base.of.Board>) = ([], base.Id { uuid: std.Uuid { hi: 1, lo: 1 } })
             ok.push(hears(l) is .Some(.Joined) && hears(l) is .Some(.Missed))

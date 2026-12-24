@@ -349,6 +349,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
+            .PickPicture { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 2) } }
             // Any window will do for these.
             .Copy { text } => if l.panes.len() > 0 { let _ = l.panes[0].shell.clipboard_write(text) }
             .Say { text, urgent } => if l.panes.len() > 0 { let _ = l.panes[0].shell.a11y_announce(text, !urgent) }
@@ -374,7 +375,7 @@ fn Loop.hear_picked<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storab
     let bytes = Vec.zeroed_u8(is[1])
     Native.picked_take(mut bytes)
     let paths = paths_in(std.text.from_utf8_lossy(bytes))
-    if l.win_of(is[0]) is .Some(win) && !paths.is_empty() { l.hear(if is[2] == 1 { .Files { win, paths } } else { .Folder { win, path: paths[0].clone() } }) }
+    if l.win_of(is[0]) is .Some(win) && !paths.is_empty() { l.hear(match is[2] { 1 => .Files { win, paths }, 2 => .PictureFile { win, path: paths[0].clone() }, _ => .Folder { win, path: paths[0].clone() } }) }
 }
 
 /// Reads what `shell_picture_next` in `native/picture.m` says.

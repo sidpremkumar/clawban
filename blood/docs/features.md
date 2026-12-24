@@ -26,7 +26,7 @@ line here is open**, that is until every line says "merged".
 | A fresh look at a card's agent when the user asks for one | 6 | 6c | not begun | – |
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
-| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
+| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | in PR #NUM | – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
@@ -87,7 +87,7 @@ line here is open**, that is until every line says "merged".
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | merged | 45 / 20 |
-| Board settings | 8 | 6g | being built | 1,900 / 600 |
+| Board settings | 8 | 6g | in PR #NUM | 1,900 / 600 |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
 | The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged, Settings is in PR #700 | – |
 | A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | in PR #701 | 510 / 510 |
@@ -135,7 +135,9 @@ line here is open**, that is until every line says "merged".
 | Quick add and the missions: what is typed is there again after a fault, as in the chats | 8 | 6a | not begun | – |
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
 | New Session: files and pictures that go with the prompt | 8 | 6a | not begun | – |
-| New Session: the form for a board filled in for a suggested project, and a picture as its icon | 8 | 6g | being built | – |
+| A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | in PR #NUM | – |
+| A board's icon that is an animated GIF moves | 8 | 6g | not begun | – |
+| New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |

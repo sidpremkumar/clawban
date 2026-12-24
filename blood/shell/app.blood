@@ -45,6 +45,8 @@ pub enum Event<Win> {
     Folder { win: Win, path: str }
     /// The same after `PickFiles`. They are what the user named, not surely plain files.
     Files { win: Win, paths: Vec<str> }
+    /// The same after `PickPicture`: one file that is a picture by its name, not surely by what is in it.
+    PictureFile { win: Win, path: str }
 }
 
 /// What the user set for the whole Mac.
@@ -90,6 +92,8 @@ pub enum Ask<Win, Msg> {
     PickFolder { win: Win }
     /// The same for one or more files.
     PickFiles { win: Win }
+    /// The same for one PNG, JPEG, GIF or WebP.
+    PickPicture { win: Win }
     /// Gives a picture's memory back. A window that closes drops its own.
     DropPicture { win: Win, id: u64 }
 }

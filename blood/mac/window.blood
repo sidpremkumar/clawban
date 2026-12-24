@@ -37,6 +37,7 @@ pub struct Window {
     cards: Cards
     card: CardHere
     folder_for: Option<FolderFor> = .None
+    icons: Icons = Icons {}
     missions: Missions
     inbox: InboxHere
     canvases: Canvases
@@ -169,7 +170,6 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.go_to_made()
                 if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
-                w.bridge.icons = [(b.id, w.side.icon_of(b)) for b in page.boards]
             }
             .Connections(known) => {
                 w.services = known.clone()

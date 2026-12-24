@@ -60,6 +60,7 @@ impl App<Two, Told> for Pair {
             .CloseAsked { .. } => .Some(.Close)
             .Folder { win: .Second, path: "/work/Gärten" } => .Some(.Open)
             .Files { win: .Second, paths } if paths == ["/work/a b.pdf", "/work/Gärten.txt"] => .Some(.Open)
+            .PictureFile { win: .Second, path: "/work/mole.png" } => .Some(.Open)
             .Front { is: false } => .Some(.Open)
             _ => .None
         }
@@ -117,9 +118,9 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
 
 priv extern service Picking { fn keep(host: u64, files: u64, paths: [u8]) = "shell_picked_keep"; }
 
-test "a folder or files the user picked are told once, to the window that is still there" {
+test "a folder, files or a picture the user picked are told once, to the window that is still there" {
     provide { ui.WindowHost, Native, Picking } {
-        for (files, paths) in [(0u64, "/work/Gärten"), (1, "/work/a b.pdf\0/work/Gärten.txt\0")] {
+        for (files, paths) in [(0u64, "/work/Gärten"), (1, "/work/a b.pdf\0/work/Gärten.txt\0"), (2, "/work/mole.png\0")] {
             let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: [.First], draft: kit.composer.Draft.new("") }
             let bar = App.menus(app)
             let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: move bar, seat: Seat { app: move app, win: .None } }

@@ -17,6 +17,10 @@ pub enum Msg {
     Card { what: CardIn }
     /// The folder that the user picked in macOS's dialog.
     Folder { path: str }
+    /// The same for a picture as a board's icon.
+    PictureFile { path: str }
+    /// A board's icon was read, or can't be shown.
+    Icon { name: str, is: Option<kit.BoardIcon> }
     /// What a web page in the window says.
     Page { slot: u32, it: kit.WebEvent }
     Missions { what: screens.missions.In }
@@ -79,6 +83,8 @@ pub struct Mac {
     toasts: kit.Toasts = kit.Toasts.new()
     /// Counts messages: while it stands still, there is nothing new to save.
     changes: u64 = 0
+    /// How many there were when the icons on show were looked at.
+    icons_at: u64 = 0
     /// What to say about the last time, once there is a window.
     notice: str = ""
 }
@@ -225,6 +231,10 @@ impl shell.App<Win, Msg> for Mac {
 
     fn prepare(mut a: Self, win: Win, size: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
         if win is .Quick { return }
+        if a.icons_at != a.changes {
+            a.icons_at = a.changes
+            a.window.show_icons()
+        }
         a.window.panel.room = size.w - a.window.side.wide()
         a.window.bridge.width = a.window.panel.room
         a.window.show_bench()
@@ -293,6 +303,8 @@ impl shell.App<Win, Msg> for Mac {
             .Bridge { what } => a.ask_bridge(mut cmds) { mut s, mut asked => s.on(what.clone(), mut asked) }
             .Card { what } => a.on_card(what, mut cmds)
             .Folder { path } => a.window.took_folder(path)
+            .PictureFile { path } => a.window.took_picture(path)
+            .Icon { name, is } => a.window.took_icon(name, is.clone())
             .Cards { what } => a.on_cards(what.clone(), mut cmds)
             .Page { slot, it } => a.window.page_heard(slot, it)
             .Missions { what } => a.on_missions(what.clone(), mut cmds)
@@ -421,10 +433,11 @@ impl shell.App<Win, Msg> for Mac {
             .Key { .. } => .None
             .Files { paths, .. } => .Some(.Files { paths: paths.clone() })
             .Folder { path, .. } => .Some(.Folder { path: path.clone() })
+            .PictureFile { path, .. } => .Some(.PictureFile { path: path.clone() })
             .Seen { win: .Quick, seen } => if seen { .Some(.Quick { it: .Seen }) } else { .None }
             .Seen { seen, .. } => .Some(.Chat { it: .Seen { seen } })
-            .Picture { id, image, w, h, .. } => a.window.chats.pictured(id, .Some(image), w, h)
-            .NoPicture { id, .. } => a.window.chats.pictured(id, .None, 0, 0)
+            .Picture { id, image, w, h, .. } => { if a.window.icons.hears(id, .Some(image), w, h) is .Some(msg) { return .Some(msg) }; a.window.chats.pictured(id, .Some(image), w, h) }
+            .NoPicture { id, .. } => { if a.window.icons.hears(id, .None, 0, 0) is .Some(msg) { return .Some(msg) }; a.window.chats.pictured(id, .None, 0, 0) }
         }
     }
 
@@ -581,6 +594,7 @@ priv fn open_app(word: str) needs { Screen, Live, recover.Native, std.sys.Host, 
     let (a, s) = began(word)
     a.has_tray = !is_played()
     if prefs is .Some(p) { a.restore_left(p.file) }
+    if (try held.inner(.Icons)) is .Ok(_) { a.window.icons.folder = "${place.path()}/icons" }
     shell.Links.start()
     shell.Notices.start()
     let l = shell.Loop.open<Mac, Win, Msg>(move a, Live.frame())

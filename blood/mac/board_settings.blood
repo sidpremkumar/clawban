@@ -195,7 +195,7 @@ fn Mac.on_sweep(mut a: Mac, what: screens.board_settings.SweepIn, mut cmds: ui.C
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Sweep { what: move what } })) })
 }
 
-/// Does what the two sheets gave out. Whatever the app can't do yet is named.
+/// Does what the two sheets gave out.
 fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let (outs, swept): (Vec<screens.board_settings.Out>, Vec<screens.board_settings.SweepOut>) = ([], [])
     for s in mut a.window.board_prefs.open { outs = std.mem.replace(mut s.outs, []) }
@@ -222,7 +222,7 @@ fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .ChooseFolder => a.window.ask_folder(.Board)
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
-            .ChooseImage => a.not_yet("Choosing a picture", mut cmds)
+            .ChooseImage => a.window.ask_folder(.BoardIcon)
             .Settings => a.window.prefs.to = .Some("")
             .Delete { board } => a.on_side(.Ask(.Delete(board)), mut cmds)
             .Worktrees { board, from } => {
@@ -231,6 +231,7 @@ fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Close => {
                 a.window.board_prefs.open = []
+                a.window.left_dialog(false)
                 a.window.board_prefs.hide_sweep()
                 a.window.board_prefs.lists.retain { what => what is .Worktrees { .. } }
             }

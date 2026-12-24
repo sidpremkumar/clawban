@@ -1,0 +1,86 @@
+/// The boards' icons that are pictures: those that are saved, from the data folder, and one that was just chosen in a sheet. The shell reads
+/// them small, and each stays as long as something in the window shows it.
+namespace mac
+
+/// Far from the chat's own numbers for its pictures.
+priv const FIRST_ICON: u64 = 4_294_967_296
+/// A window can hold 256 pictures, and the chat needs some. The boards after these show their symbol.
+priv const MOST_ICONS: u64 = 100
+/// Enough for the largest place, on a sharp screen with the largest text.
+priv const ICON_SIDE: u32 = 192
+
+struct Icons {
+    /// Where the engine keeps the saved ones.
+    folder: str = ""
+    /// What the shell was asked for: its number, and the name of the saved file or the path of the chosen one.
+    priv asked: Vec<(u64, str)> = []
+    priv last: u64 = FIRST_ICON
+    shown: Map<str, kit.BoardIcon> = Map.new()
+}
+
+/// The name comes from a file that others write too, so it has to be one in that folder.
+priv fn Icons.path(i: Icons, name: str) -> Option<str> {
+    if name.starts_with("/") { return .Some(name.clone()) }
+    if i.folder == "" || name == "" || name.starts_with(".") || name.contains("/") || name.contains("\0") { .None } else { .Some("${i.folder}/$name") }
+}
+
+priv fn Icons.drop(mut i: Icons, name: str, id: u64, mut asks: Vec<shell.Ask<Win, Msg>>) {
+    let _ = i.shown.remove(name)
+    asks.push(.DropPicture { win: .Main, id })
+}
+
+/// It is read again when it is wanted next.
+fn Icons.forget(mut i: Icons, name: str, mut asks: Vec<shell.Ask<Win, Msg>>) {
+    let had = std.mem.replace(mut i.asked, [])
+    for (id, is) in had { if is == name { i.drop(name, id, mut asks) } else { i.asked.push((id, is.clone())) } }
+}
+
+/// From now on these are to show, and no others.
+priv fn Icons.want(mut i: Icons, names: Vec<str>, mut asks: Vec<shell.Ask<Win, Msg>>) {
+    let had = std.mem.replace(mut i.asked, [])
+    for (id, is) in had { if names.contains(is) { i.asked.push((id, is.clone())) } else { i.drop(is, id, mut asks) } }
+    for name in names {
+        if i.asked.len() >= MOST_ICONS || i.asked.view_of().any({ one => one.1 == name }) { continue }
+        let .Some(path) = i.path(name) else { continue }
+        i.last += 1
+        i.asked.push((i.last, name.clone()))
+        asks.push(.Picture { win: .Main, id: i.last, path, most_w: ICON_SIDE, most_h: ICON_SIDE })
+    }
+}
+
+/// What the window hears of picture `id`, if that is an icon's.
+fn Icons.hears(i: Icons, id: u64, image: Option<ui.ImageId>, w: u32, h: u32) -> Option<Msg> {
+    let at = i.asked.view_of().find_index({ one => one.0 == id })?
+    .Some(.Icon { name: i.asked[at].1.clone(), is: if image is .Some(image) { .Some(.Picture { image, w: w.to_f32(), h: h.to_f32() }) } else { .None } })
+}
+
+/// The picture is there, or can't be shown.
+fn Window.took_icon(mut w: Window, name: str, is: Option<kit.BoardIcon>) {
+    if !w.icons.asked.view_of().any({ one => one.1 == name }) { return }
+    if is is .Some(it) { let _ = w.icons.shown.insert(name.clone(), it.clone()) } else {
+        let _ = w.icons.shown.remove(name)
+        for s in mut w.board_prefs.open { s.unshown = name.clone() }
+        for f in mut w.making.form { f.unshown = name.clone() }
+    }
+    w.give_icons()
+}
+
+/// Asks for what is on show now. A window that closes loses all of its pictures, and the next one asks again.
+fn Window.show_icons(mut w: Window) {
+    let names: Vec<str> = []
+    if w.is_open {
+        // The sheets come first, so that a full window still shows what the user chose.
+        for s in w.board_prefs.open { if s.picture() is .Some(name) { names.push(name) } }
+        for f in w.making.form { if f.picture() is .Some(name) { names.push(name) } }
+        for b in w.boards.boards { if !b.completed && b.icon is .Some(icon) && icon.emoji is .None && icon.image is .Some(image) { names.push(image.value.file_name.clone()) } }
+    }
+    w.icons.want(names, mut w.chats.asks)
+    w.give_icons()
+}
+
+priv fn Window.give_icons(mut w: Window) {
+    w.side.pictures = w.icons.shown.clone()
+    for s in mut w.board_prefs.open { s.pictures = w.icons.shown.clone() }
+    for f in mut w.making.form { f.pictures = w.icons.shown.clone() }
+    w.bridge.icons = [(b.id, w.side.icon_of(b)) for b in w.boards.boards]
+}

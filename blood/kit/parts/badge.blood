@@ -48,14 +48,18 @@ pub fn dot<Msg>(mut v: ui.View<Msg>, key: str, size: f32, color: ui.Color) {
 }
 
 /// A board's icon: its emoji, its picture, or else an SF Symbol by the name boards save.
-pub enum BoardIcon { Emoji { text: str }, Picture { image: ui.ImageId }, Symbol { name: str } }
+pub enum BoardIcon { Emoji { text: str }, Picture { image: ui.ImageId, w: f32, h: f32 }, Symbol { name: str } }
 
 pub fn board_icon<Msg>(mut v: ui.View<Msg>, key: str, what: BoardIcon, size: f32, color: ui.Color) {
     v.row(key, ui.Box { w: pt(size), h: pt(size), align: .Center, justify: .Center }) { mut v =>
         v.decorative()
         match what {
             .Emoji { text } => v.icon("emoji", text, ui.Size { w: size, h: size }, ui.IconSpec { kind: .Emoji, pt_size: size * 0.8 })
-            .Picture { image } => v.image("picture", ui.Size { w: size, h: size }, image)
+            // All of it, as wide and as high as it is.
+            .Picture { image, w, h } => {
+                let by = size / std.f32.max(1.0, std.f32.max(w, h))
+                v.image("picture", ui.Size { w: w * by, h: h * by }, image)
+            }
             .Symbol { name } => v.system_symbol("symbol", name, size, size, 1, .Color { color })
         }
     }

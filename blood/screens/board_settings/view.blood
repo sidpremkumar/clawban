@@ -134,19 +134,23 @@ priv fn draw_general(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                 if d.file != "" { draw_note(mut v, "is", parts[parts.len() - 1], t, .TextDim) }
             }
             kit.field(mut v, "address", "Image address", d.address, kit.FieldLook { hint: "https://…", role: .Mono, invalid: d.address.value.trim() != "" && !data.is_web(d.address.value.trim()) }, t, { move what => In.Address { what: move what } })
-            draw_note(mut v, "note", "PNG, JPEG, GIF or WebP up to 5 MB. GIFs animate. An address is fetched when you save.", t)
+            draw_note(mut v, "note", "PNG, JPEG, GIF or WebP up to 5 MB. An address is fetched when you save.", t)
+            if d.file != "" && s.unshown == d.file { draw_note(mut v, "wrong", "Clawban can't show this file as a picture.", t, .RedText) }
         }
     }
 }
 
+/// The picture that is its icon: the path of the chosen one, or the name of the saved one's file.
+pub fn Screen.picture(s: Screen) -> Option<str> {
+    if s.draft.file != "" { return .Some(s.draft.file.clone()) }
+    if s.draft.was.icon is .Some(icon) && icon.value.image is .Some(image) { .Some(image.value.file_name.clone()) } else { .None }
+}
 /// The icon as it will be, as far as its picture is there.
 fn Screen.icon(s: Screen) -> kit.BoardIcon {
     let d = s.draft
     if d.icon is .Emoji && last_emoji(d.emoji.value) is .Some(text) { return .Emoji { text } }
     if d.icon is .Image {
-        let name = d.file.clone()
-        if name == "" && d.was.icon is .Some(icon) && icon.value.image is .Some(image) { name = image.value.file_name.clone() }
-        if s.pictures.get_cloned_str(name) is .Some(image) { return .Picture { image } }
+        if s.pictures.get_cloned_str(s.picture() ?? "") is .Some(it) { return it.clone() }
     }
     .Symbol { name: d.symbol.clone() }
 }
