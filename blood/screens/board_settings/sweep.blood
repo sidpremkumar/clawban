@@ -91,7 +91,7 @@ pub fn Sweep.answered(mut s: Sweep, came: Result<data.Answer, data.Refused>) {
     match came {
         .Err(why) => s.failed = if why.may_have_happened { "${why.why} Some may be gone all the same: look again." } else { why.why.clone() }
         .Ok(answer) => {
-            s.failed = if answer.dry_run == .Some(true) { "This Clawban only shows what it would do, so nothing was removed." } else { "" }
+            s.failed = ""
             let swept = answer.swept.clone() ?? data.Swept {}
             let bytes: u64 = 0
             for row in s.rows ?? [] {

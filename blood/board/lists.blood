@@ -472,7 +472,7 @@ priv fn draw_pulls_of(mut v: ui.View<ListIn>, card: Card, t: kit.Theme) {
         }
         if card.settled is .Some(is) {
             let tip = if is { "Bring the T3 thread back into the active list" } else { "Mark the T3 thread done (settle it)" }
-            kit.button(mut v, "settle", if is { "Unsettle" } else { "Settle" }, kit.ButtonLook { tip, disabled: !is && card.agent.works() }, t, .Do { out: .Settle { card: card.id.clone(), is: !is } })
+            kit.button(mut v, "settle", if is { "Unsettle" } else { "Settle" }, kit.ButtonLook { tip, busy: card.settling, disabled: !is && card.agent.works() }, t, .Do { out: .Settle { card: card.id.clone(), is: !is } })
         }
     }
 }
