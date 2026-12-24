@@ -145,21 +145,22 @@ class Deps(unittest.TestCase):
 
 class Chosen(unittest.TestCase):
     # `a` is what the engine's program is built from, `b` what the server's and the app are, and `shell` has native code, as has `a.c`.
-    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"]), "mac": ("mac", False, ["b", "shell"])}
-    ALL = {"asan", "ubsan", "build", "engine", "mcp", *facts.ABOUT}
+    HAVE = {"a": ("a", False, []), "a.c": ("a/c", True, ["a"]), "b": ("b", False, ["a"]), "shell": ("shell", True, []), "engine.rounds": ("scripts/engine", True, ["a"]), "mcp.server": ("mcp/server", False, ["b"]), "workshop.main": ("workshop/main", False, ["b"]), "mac": ("mac", False, ["b", "shell"])}
+    ALL = {"asan", "ubsan", "build", "engine", "mcp", "workshop", *facts.ABOUT}
 
     def test_a_change_runs_what_it_can_have_broken(self):
         native = {"asan", "ubsan"}
         for files, steps, names in (
             (["docs/a.md"], set(), []),
-            (["b/b.blood"], {"build", "mcp"}, []),
-            (["a/x.blood"], {"build", "engine", "mcp"}, []),
+            (["b/b.blood"], {"build", "mcp", "workshop"}, []),
+            (["a/x.blood"], {"build", "engine", "mcp", "workshop"}, []),
             (["a/c/x.blood"], native, ["a.c"]),
-            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box", "build", "mcp"}, ["a.c", "shell"]),
+            (["b/b.blood", "a/c/native/x.c", "shell/native/menu.m"], native | {"bar", "drain", "frame", "box", "build", "mcp", "workshop"}, ["a.c", "shell"]),
             (["scripts/drive/box_tests.m"], {"hands", "box"}, []),
             (["scripts/bar_test.sh"], {"bar"}, []),
-            (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
+            (["scripts/engine/check.sh"], native | {"engine", "mcp", "workshop"}, ["engine.rounds"]),
             (["scripts/mcp/check.sh"], {"mcp"}, []),
+            (["scripts/workshop/check.sh"], {"workshop"}, []),
             (None, self.ALL, []),
         ):
             with self.subTest(files=files):

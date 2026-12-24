@@ -22,6 +22,8 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
     v.col(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Canvas)) }) }) { mut v =>
         v.describe(0, "Workshop")
         draw_url_bar(mut v, s, t)
+        draw_crash_banner(mut v, s, t)
+        draw_boot_progress(mut v, s, t)
         if !s.url_error.is_empty() { draw_error(mut v, s.url_error, t) }
         if s.stage_visible() || !s.web.url.is_empty() { draw_tier_banner(mut v, s, t) }
         draw_stage_body(mut v, s, t)
@@ -86,6 +88,9 @@ priv fn draw_stage_body(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             kit.empty_state(mut v, "empty", .Empty, "wrench.and.screwdriver", "Open a live app in Workshop", repo_note, t) { mut v =>
                 kit.button(mut v, "paste", "Paste URL", kit.ButtonLook { kind: .Primary, icon: "link" }, t, .FocusUrl)
                 kit.button(mut v, "repo", "Select Repo", kit.ButtonLook { icon: "folder" }, t, .PickRepo)
+                if !s.selected_repo.is_empty() {
+                    kit.button(mut v, "boot_repo", "Boot Repo", kit.ButtonLook { kind: .Plain, icon: "play.circle" }, t, .RequestBoot)
+                }
             }
         }
         .Failed { why } => {

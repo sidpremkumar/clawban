@@ -71,6 +71,8 @@ pub struct Owner {
     settled: Vec<str> = []
     /// What the sidebar showed after the last change, to tell whether it shows something else now.
     sidebar: Option<data.Page> = .None
+    /// In-memory Workshop supervision and world state (never saved to `workspace.json`).
+    pub workshop: WorkshopState = WorkshopState {}
     priv events: Vec<data.Event> = []
     /// How many events went before those in `events`.
     priv gone: u64 = 0
@@ -524,6 +526,7 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .AllPulls | .Pulls(_) => if o.listed(what) is .Some(page) { return page }
         .Settings => return .Settings(o.settings_page())
         .Connections => return .Connections(o.connections())
+        .Workshop => return .Own(.Workshop(o.workshop.page()))
         .Health => {
             let troubles: Vec<data.Trouble> = []
             for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }

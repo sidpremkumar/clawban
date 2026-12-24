@@ -77,9 +77,23 @@ fn Mac.toggle_workshop(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+/// Optional repo boot recipe file (`clawban-workshop.json`) read when booting a local worktree.
+@derive(std.Json, Eq)
+priv struct RepoRecipe { steps: Vec<data.BootStep> = [] }
+
+priv fn load_repo_steps(repo: str) -> Vec<data.BootStep> needs { std.sys.Fs } {
+    let raw: Option<str> = try std.sys.Fs.read_text(std.path.join(repo, "clawban-workshop.json"))
+    if raw is .Some(text) {
+        if (try std.json.decode<RepoRecipe>(text)) is .Ok(recipe) && !recipe.steps.is_empty() {
+            return recipe.steps
+        }
+    }
+    [data.BootStep { name: "dev-server", command: "/usr/bin/python3", args: ["server.py"], cwd: "", ready_path: "/" }]
+}
+
 /// Synchronizes pending Workshop screen commands and live `ShellStage` events with `shell.Stages`.
 /// Returns `true` when stage state changed and the window needs a fresh frame.
-fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages } {
+fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, std.sys.Fs } {
     let changed = false
     let active = a.open && a.window.side.on is .Workshop
     if active {
@@ -139,6 +153,37 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     changed = true
                 }
                 .PickRepo => a.asks.push(.PickFolder { win: .Main })
+                .LoadRepoRecipe { repo } => {
+                    let steps = load_repo_steps(repo)
+                    let root = std.path.parent(repo) ?? repo.clone()
+                    let id = data.WorldId.new("w-local-1")
+                    if a.window.workshop.screen.approved_repos.contains(repo) {
+                        a.window.workshop.screen.active_world = .Some(id.clone())
+                        a.window.workshop.screen.pending_worktree_root = root.clone()
+                        a.window.workshop.screen.last_boot_steps = steps.clone()
+                        a.window.orders.push(.Workshop(.BootWorld { id, repo: repo.clone(), worktree: repo.clone(), worktree_root: root, steps, approved: true }))
+                    } else {
+                        a.window.workshop.screen.prompt_approval(id, repo, repo, root, steps)
+                    }
+                    changed = true
+                }
+                .BootWorld { id, repo, worktree, worktree_root, steps, approved } => {
+                    a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved }))
+                    changed = true
+                }
+                .ApproveAndBoot { id, repo, worktree, worktree_root, steps } => {
+                    a.window.orders.push(.Workshop(.ApproveRepo { repo: repo.clone(), commands: steps.clone() }))
+                    a.window.orders.push(.Workshop(.BootWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), worktree_root: worktree_root.clone(), steps: steps.clone(), approved: true }))
+                    changed = true
+                }
+                .CancelWorld { id } => {
+                    a.window.orders.push(.Workshop(.CancelWorld { id: id.clone() }))
+                    changed = true
+                }
+                .StopWorld { id } => {
+                    a.window.orders.push(.Workshop(.StopWorld { id: id.clone() }))
+                    changed = true
+                }
             }
         }
         if drain_both_stages(h, mut a.window.workshop.screen) { changed = true }

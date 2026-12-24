@@ -1,0 +1,383 @@
+/// World lifecycle state machine (`Cold -> Prepared -> Ready -> Live -> Suspended | Invalid`),
+/// dependency-ordered boot planning, per-repo boot command approval verification, streaming progress logs,
+/// Cancel teardown (0 orphans), and crash/restart reconciliation. Pure logic over `outside.Worlds`.
+namespace worlds
+
+const MAX_LOG_LINES: u64 = 120
+
+/// Canonical fingerprint of a repository's exact boot commands + args + cwd + dependencies.
+/// Changing any command invalidates prior approval and forces re-approval.
+pub fn boot_fingerprint(steps: Vec<data.BootStep>) -> str {
+    std.json.encode<Vec<data.BootStep>>(steps)
+}
+
+/// Topological sort of `steps` respecting `depends_on`. Returns an error on unknown deps or cycles.
+pub fn resolve_boot_order(steps: Vec<data.BootStep>) -> Result<Vec<data.BootStep>, str> {
+    if steps.is_empty() { return .Err("Repository has no boot steps configured.") }
+    let names: Vec<str> = []
+    for s in steps {
+        if s.name.trim().is_empty() { return .Err("Boot step is missing a name.") }
+        if names.contains(s.name) { return .Err("Duplicate boot step name: ${s.name}") }
+        names.push(s.name.clone())
+    }
+    for s in steps {
+        for dep in s.depends_on {
+            if !names.contains(dep) { return .Err("Boot step '${s.name}' depends on unknown step '$dep'.") }
+        }
+    }
+    let ordered: Vec<data.BootStep> = []
+    let done: Vec<str> = []
+    while ordered.len() < steps.len() {
+        let progressed = false
+        for s in steps {
+            if done.contains(s.name) { continue }
+            let ready = s.depends_on.all({ d => done.contains(d) })
+            if ready {
+                ordered.push(s.clone())
+                done.push(s.name.clone())
+                progressed = true
+            }
+        }
+        if !progressed { return .Err("Cyclic dependency detected in boot steps.") }
+    }
+    .Ok(ordered)
+}
+
+/// Reconciles previously reported worlds after `clawban-workshop` crashes or restarts:
+/// any previously `Prepared`, `Ready`, or `Live` world becomes `Invalid` so the UI never trusts stale ports/PIDs.
+pub fn reconcile_after_crash(previous: Vec<data.WorldSummary>, reason: str) -> Vec<data.WorldSummary> {
+    let out: Vec<data.WorldSummary> = []
+    for w in previous {
+        let next = w.clone()
+        if next.state is .Prepared | .Ready | .Live {
+            next.state = .Invalid
+            next.pid = 0
+            next.url = ""
+            next.error = reason.clone()
+            next.step = "Interrupted by worker restart"
+        }
+        out.push(next)
+    }
+    out
+}
+
+priv struct WorldEntry {
+    summary: data.WorldSummary
+    worktree_root: str
+    ordered_steps: Vec<data.BootStep> = []
+    step_index: u64 = 0
+    active_handle: Option<u64> = .None
+    active_pid: u32 = 0
+    port_allocated: bool = false
+    ready_path: str = "/"
+}
+
+/// Manages all Workshop worlds inside `clawban-workshop`.
+pub struct Manager {
+    priv entries: Vec<WorldEntry> = []
+    priv approved_prints: Map<str, str> = Map.new()
+    pub approved_repos: Vec<str> = []
+    priv log_seq: u64 = 1
+}
+
+pub fn Manager.new() -> Manager { Manager {} }
+
+pub fn Manager.approve_repo(mut m: Manager, repo: str, steps: Vec<data.BootStep>) {
+    m.approved_prints.insert(repo.clone(), boot_fingerprint(steps))
+    if !m.approved_repos.contains(repo) { m.approved_repos.push(repo.clone()) }
+    for entry in mut m.entries {
+        if entry.summary.repo == repo && entry.summary.pending_approval is .Some(a) {
+            let updated = a.clone()
+            updated.approved = true
+            entry.summary.pending_approval = .Some(updated)
+        }
+    }
+}
+
+pub fn Manager.is_approved(m: Manager, repo: str, steps: Vec<data.BootStep>) -> bool {
+    m.approved_prints.lookup(repo) == .Some(boot_fingerprint(steps))
+}
+
+priv fn Manager.push_log(mut m: Manager, mut w: data.WorldSummary, stream: str, text: str) {
+    let seq = m.log_seq
+    m.log_seq += 1
+    w.logs.push(data.WorldLogLine { seq, stream: stream.clone(), text: text.clone() })
+    if w.logs.len() > MAX_LOG_LINES {
+        w.logs = w.logs.slice(w.logs.len() - MAX_LOG_LINES, w.logs.len())
+    }
+}
+
+priv fn Manager.find_index(m: Manager, id: data.WorldId) -> Option<u64> {
+    m.entries.find_index({ e => e.summary.id == id })
+}
+
+priv fn step_cwd(step: data.BootStep, worktree: str) -> str {
+    if step.cwd.is_empty() { worktree.clone() }
+    else if step.cwd.starts_with("/") { step.cwd.clone() }
+    else { std.path.join(worktree, step.cwd) }
+}
+
+priv fn step_is_server(steps: Vec<data.BootStep>, idx: u64) -> bool {
+    if idx >= steps.len() { return false }
+    !steps[idx].ready_path.is_empty() || idx + 1 == steps.len()
+}
+
+priv fn Manager.spawn_current_step(mut m: Manager, idx: u64) needs { outside.Worlds } {
+    if idx >= m.entries.len() { return }
+    let entry = m.entries[idx].clone()
+    if entry.step_index >= entry.ordered_steps.len() { return }
+    let step = entry.ordered_steps[entry.step_index].clone()
+    let cwd = step_cwd(step, entry.summary.worktree)
+    let spec = outside.WorldSpawn {
+        world_id: entry.summary.id.clone()
+        repo: entry.summary.repo.clone()
+        cwd
+        worktree_root: entry.worktree_root.clone()
+        clawban_worktree: true
+        program: step.command.clone()
+        args: step.args.clone()
+        env: [(e.key.clone(), e.value.clone()) for e in step.env]
+        host: "127.0.0.1"
+        port: entry.summary.port
+        port_allocated: entry.port_allocated
+        approved: true
+    }
+    match (try outside.Worlds.spawn(spec)) {
+        .Ok(proc) => {
+            entry.active_handle = .Some(proc.handle)
+            entry.active_pid = proc.pid
+            entry.summary.pid = proc.pid
+            entry.summary.step = step.name.clone()
+            entry.summary.progress = (entry.step_index + 1).to_u32()
+            entry.summary.error = ""
+            if step_is_server(entry.ordered_steps, entry.step_index) {
+                entry.ready_path = if step.ready_path.is_empty() { "/" } else { step.ready_path.clone() }
+                entry.summary.state = .Ready
+            } else {
+                entry.summary.state = .Prepared
+            }
+            m.push_log(mut entry.summary, "system", "Starting step ${entry.summary.progress}/${entry.summary.total_steps}: ${step.name}")
+            m.entries[idx] = entry
+        }
+        .Err(why) => {
+            entry.active_handle = .None
+            entry.active_pid = 0
+            entry.summary.pid = 0
+            entry.summary.state = .Invalid
+            entry.summary.error = if why.quoted.is_empty() { why.why.clone() } else { "${why.why} (${why.quoted})" }
+            m.push_log(mut entry.summary, "stderr", entry.summary.error)
+            m.entries[idx] = entry
+        }
+    }
+}
+
+/// Requests booting a world. Refuses and populates `pending_approval` when the repo's exact boot commands are not approved.
+pub fn Manager.request_boot(mut m: Manager, id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>) -> data.WorldSummary needs { outside.Worlds } {
+    // Stop any previous process for this WorldId before replacing it.
+    if m.find_index(id) is .Some(prev) {
+        if m.entries[prev].active_handle is .Some(h) {
+            let _ = (try outside.Worlds.step(.Stop { handle: h, grace_ms: 500 })).is_ok()
+        }
+        let _ = m.entries.try_remove(prev)
+    }
+
+    let summary = data.WorldSummary {
+        id: id.clone()
+        repo: repo.clone()
+        worktree: worktree.clone()
+        state: .Cold
+        total_steps: steps.len().to_u32()
+    }
+
+    // D5 gate: unapproved repo MUST refuse to execute boot commands and present exact commands & cwd.
+    if !m.is_approved(repo, steps) {
+        summary.pending_approval = .Some(data.WorldApproval {
+            repo: repo.clone()
+            cwd: worktree.clone()
+            commands: steps.clone()
+            approved: false
+            reason: "Review and approve these exact boot commands before Workshop runs them."
+        })
+        m.push_log(mut summary, "system", "Boot blocked: repository commands require approval.")
+        m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() })
+        return summary
+    }
+
+    let ordered = match resolve_boot_order(steps) {
+        .Ok(list) => list
+        .Err(why) => {
+            summary.state = .Invalid
+            summary.error = why.clone()
+            m.push_log(mut summary, "stderr", why)
+            m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() })
+            return summary
+        }
+    }
+
+    let port = match (try outside.Worlds.allocate_port()) {
+        .Ok(p) => p
+        .Err(why) => {
+            summary.state = .Invalid
+            summary.error = why.why.clone()
+            m.push_log(mut summary, "stderr", why.why)
+            m.entries.push(WorldEntry { summary: summary.clone(), worktree_root: worktree_root.clone() })
+            return summary
+        }
+    }
+
+    summary.state = .Prepared
+    summary.port = port
+    summary.total_steps = ordered.len().to_u32()
+    m.push_log(mut summary, "system", "Allocated loopback port 127.0.0.1:$port")
+    let idx = m.entries.len()
+    m.entries.push(WorldEntry {
+        summary
+        worktree_root: worktree_root.clone()
+        ordered_steps: ordered
+        step_index: 0
+        port_allocated: true
+    })
+    m.spawn_current_step(idx)
+    m.entries[idx].summary.clone()
+}
+
+/// Polls active worlds for streaming logs, advances dependency-ordered steps, and runs HTTP+PID readiness probes.
+/// Returns `true` when any world's summary changed.
+pub fn Manager.tick(mut m: Manager, wait_ms: u64 = 20) -> bool needs { outside.Worlds } {
+    let changed = false
+    for idx in 0..m.entries.len() {
+        let entry = m.entries[idx].clone()
+        let .Some(handle) = entry.active_handle else { continue }
+        let before = entry.summary.clone()
+
+        if (try outside.Worlds.step(.Poll { handle, wait_ms })) is .Ok(.Polled(polled)) {
+            for (stream, line) in polled.lines {
+                m.push_log(mut entry.summary, stream, line)
+            }
+            if polled.exited is .Some(code) {
+                let _ = (try outside.Worlds.step(.Stop { handle, grace_ms: 100 })).is_ok()
+                entry.active_handle = .None
+                entry.active_pid = 0
+                entry.summary.pid = 0
+                let is_srv = step_is_server(entry.ordered_steps, entry.step_index)
+                if !is_srv && code == 0 && entry.step_index + 1 < entry.ordered_steps.len() {
+                    m.push_log(mut entry.summary, "system", "Completed step ${entry.summary.step} (exit 0)")
+                    entry.step_index += 1
+                    m.entries[idx] = entry
+                    m.spawn_current_step(idx)
+                    changed = true
+                    continue
+                } else {
+                    entry.summary.state = .Invalid
+                    entry.summary.url = ""
+                    entry.summary.error = "Step '${entry.summary.step}' exited with status $code."
+                    m.push_log(mut entry.summary, "stderr", entry.summary.error)
+                }
+            }
+        }
+
+        if entry.summary.state is .Ready && entry.active_handle.is_some() {
+            let probe_op = outside.WorldStep.Probe {
+                host: "127.0.0.1"
+                port: entry.summary.port
+                port_allocated: entry.port_allocated
+                path: entry.ready_path.clone()
+                pid: entry.active_pid
+                timeout_ms: 250
+            }
+            if (try outside.Worlds.step(probe_op)) is .Ok(.Probed(res)) {
+                if res.ready && res.pid_alive {
+                    entry.summary.state = .Live
+                    entry.summary.url = "http://127.0.0.1:${entry.summary.port}"
+                    m.push_log(mut entry.summary, "system", "Ready (${res.detail}) at ${entry.summary.url}")
+                } else if !res.pid_alive {
+                    let _ = (try outside.Worlds.step(.Stop { handle, grace_ms: 100 })).is_ok()
+                    entry.active_handle = .None
+                    entry.active_pid = 0
+                    entry.summary.pid = 0
+                    entry.summary.state = .Invalid
+                    entry.summary.error = "World process exited before becoming ready."
+                    m.push_log(mut entry.summary, "stderr", entry.summary.error)
+                }
+            }
+        }
+
+        if entry.summary != before { changed = true }
+        m.entries[idx] = entry
+    }
+    changed
+}
+
+/// Cancels an in-flight boot (or stops a live world), tearing down the entire process group with 0 orphan PIDs.
+pub fn Manager.cancel(mut m: Manager, id: data.WorldId, grace_ms: u64 = 500) -> u32 needs { outside.Worlds } {
+    let .Some(idx) = m.find_index(id) else { return 0 }
+    let entry = m.entries[idx].clone()
+    let orphans: u32 = 0
+    if entry.active_handle is .Some(handle) {
+        if (try outside.Worlds.step(.Stop { handle, grace_ms })) is .Ok(.Stopped { orphans: left }) {
+            orphans = left
+        }
+        entry.active_handle = .None
+    }
+    entry.active_pid = 0
+    entry.summary.pid = 0
+    entry.summary.url = ""
+    entry.summary.state = .Suspended
+    entry.summary.step = "Cancelled"
+    entry.summary.error = ""
+    m.push_log(mut entry.summary, "system", "Boot cancelled ($orphans orphan PIDs).")
+    m.entries[idx] = entry
+    orphans
+}
+
+/// Cleanly stops a live or running world and tears down its process group.
+pub fn Manager.stop(mut m: Manager, id: data.WorldId, grace_ms: u64 = 1_000) -> u32 needs { outside.Worlds } {
+    let .Some(idx) = m.find_index(id) else { return 0 }
+    let entry = m.entries[idx].clone()
+    let orphans: u32 = 0
+    if entry.active_handle is .Some(handle) {
+        if (try outside.Worlds.step(.Stop { handle, grace_ms })) is .Ok(.Stopped { orphans: left }) {
+            orphans = left
+        }
+        entry.active_handle = .None
+    }
+    entry.active_pid = 0
+    entry.summary.pid = 0
+    entry.summary.url = ""
+    entry.summary.state = .Suspended
+    entry.summary.step = "Stopped"
+    m.push_log(mut entry.summary, "system", "World stopped ($orphans orphan PIDs).")
+    m.entries[idx] = entry
+    orphans
+}
+
+/// Stops all active worlds before `clawban-workshop` exits.
+pub fn Manager.stop_all(mut m: Manager, grace_ms: u64 = 500) needs { outside.Worlds } {
+    let ids: Vec<data.WorldId> = [e.summary.id.clone() for e in m.entries if e.active_handle.is_some()]
+    for id in ids { let _ = m.stop(id, grace_ms) }
+}
+
+pub fn Manager.summaries(m: Manager) -> Vec<data.WorldSummary> {
+    [e.summary.clone() for e in m.entries]
+}
+
+pub fn Manager.apply_order(mut m: Manager, order: data.WorkshopOrder) -> bool needs { outside.Worlds } {
+    match order {
+        .ApproveRepo { repo, commands } => {
+            m.approve_repo(repo, commands)
+            true
+        }
+        .Boot { id, repo, worktree, worktree_root, steps, .. } => {
+            let _ = m.request_boot(id, repo, worktree, worktree_root, steps)
+            true
+        }
+        .Cancel { id } => {
+            let _ = m.cancel(id, 500)
+            true
+        }
+        .Stop { id } => {
+            let _ = m.stop(id, 1_000)
+            true
+        }
+    }
+}

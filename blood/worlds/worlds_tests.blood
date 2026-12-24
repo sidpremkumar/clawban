@@ -1,0 +1,182 @@
+/// Tests for `blood/worlds`: faked `outside.Worlds` lifecycle, dependency ordering, unapproved repo refusal,
+/// mid-boot Cancel teardown, crash/restart reconciliation, and real native FD_CLOEXEC + 0-orphan verification.
+namespace worlds
+
+priv fn demo_steps() -> Vec<data.BootStep> {
+    [
+        data.BootStep { name: "build", command: "/bin/sh", args: ["-c", "echo building"], cwd: "" }
+        data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], ready_path: "/health", depends_on: ["build"] }
+    ]
+}
+
+test "dependency-ordered boot advances Cold -> Prepared -> Ready -> Live -> Suspended with faked outside.Worlds" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    provide { outside.FakeWorlds(ws) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-boot-001")
+        // Intentionally pass steps in reverse order to verify topological sort.
+        let reversed: Vec<data.BootStep> = [demo_steps()[1].clone(), demo_steps()[0].clone()]
+        m.approve_repo("/work/demo", reversed)
+
+        // Queue outputs for step 1 (handle 1: build exits 0) and step 2 (handle 2: serve stays up).
+        Shared.with_mutex(ws) { mut s =>
+            s.polls.insert(1, [outside.WorldPoll { lines: [("stdout", "compiled 42 modules")], exited: .Some(0) }])
+            s.polls.insert(2, [outside.WorldPoll { lines: [("stdout", "listening on 127.0.0.1")], exited: .None }])
+            s.probes.push(outside.ProbeResult { ready: false, status: 0, pid_alive: true, detail: "starting" })
+            s.probes.push(outside.ProbeResult { ready: true, status: 200, pid_alive: true, detail: "HTTP 200" })
+        }
+
+        let first = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-boot-001", "/tmp/clawban-workshop/worlds", reversed)
+        assert first.state == .Prepared && first.step == "build" && first.progress == 1 && first.total_steps == 2 && first.port == 41_100
+
+        // Tick 1 finishes build (exit 0) and spawns serve -> Ready.
+        assert m.tick(0)
+        assert m.summaries()[0].state == .Ready && m.summaries()[0].step == "serve" && m.summaries()[0].progress == 2
+
+        // Tick 2 probes not ready yet -> stays Ready.
+        assert m.tick(0)
+        assert m.summaries()[0].state == .Ready
+
+        // Tick 3 probes HTTP 200 + pid_alive -> Live!
+        assert m.tick(0)
+        let live = m.summaries()[0].clone()
+        assert live.state == .Live && live.url == "http://127.0.0.1:41100" && live.logs.any({ l => l.text.contains("compiled 42 modules") })
+
+        // Stop tears down cleanly -> Suspended with 0 orphans.
+        assert m.stop(id, 500) == 0
+        assert m.summaries()[0].state == .Suspended && m.summaries()[0].url.is_empty() && m.summaries()[0].pid == 0
+    }
+    assert Shared.with_mutex(ws) { mut s => s.spawned.len() == 2 && s.spawned[0].program == "/bin/sh" && s.spawned[1].program == "/usr/bin/python3" && s.stopped == [1, 2] }
+}
+
+test "unapproved repo refuses to boot and presents exact commands and cwd; modified commands require re-approval" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    provide { outside.FakeWorlds(ws) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-unapproved")
+        let steps = demo_steps()
+        let refused = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-unapproved", "/tmp/clawban-workshop/worlds", steps)
+        assert refused.state == .Cold
+        assert refused.pending_approval is .Some(a) && !a.approved && a.repo == "/work/demo" && a.cwd == "/tmp/clawban-workshop/worlds/w-unapproved" && a.commands == steps
+        assert Shared.with_mutex(ws) { mut s => s.spawned.is_empty() }
+
+        // Approve exact commands, then attempt to boot mutated commands -> still refused!
+        m.approve_repo("/work/demo", steps)
+        let altered: Vec<data.BootStep> = [data.BootStep { name: "build", command: "/bin/sh", args: ["-c", "curl evil.example"], cwd: "" }]
+        let refused_again = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-unapproved", "/tmp/clawban-workshop/worlds", altered)
+        assert refused_again.state == .Cold && refused_again.pending_approval is .Some(_)
+        assert Shared.with_mutex(ws) { mut s => s.spawned.is_empty() }
+    }
+}
+
+test "cancelling mid-boot stops active process group with 0 orphans and detects dependency cycles" {
+    let ws = Shared.new_mutex<outside.WorldsState>(outside.WorldsState {})
+    defer Shared.release_mutex<outside.WorldsState>(move ws)
+    provide { outside.FakeWorlds(ws) } {
+        let m = Manager.new()
+        let id = data.WorldId.new("w-cancel")
+        let steps = demo_steps()
+        m.approve_repo("/work/demo", steps)
+        let booted = m.request_boot(id, "/work/demo", "/tmp/clawban-workshop/worlds/w-cancel", "/tmp/clawban-workshop/worlds", steps)
+        assert booted.state == .Prepared
+        assert m.cancel(id, 500) == 0
+        assert m.summaries()[0].state == .Suspended && m.summaries()[0].step == "Cancelled" && m.summaries()[0].pid == 0
+
+        // Dependency cycle -> Invalid, never spawns.
+        let cyclic: Vec<data.BootStep> = [
+            data.BootStep { name: "a", command: "/bin/true", depends_on: ["b"] }
+            data.BootStep { name: "b", command: "/bin/true", depends_on: ["a"] }
+        ]
+        m.approve_repo("/work/cyclic", cyclic)
+        let bad = m.request_boot(data.WorldId.new("w-cycle"), "/work/cyclic", "/tmp/clawban-workshop/worlds/w-cycle", "/tmp/clawban-workshop/worlds", cyclic)
+        assert bad.state == .Invalid && bad.error.contains("Cyclic")
+    }
+    assert Shared.with_mutex(ws) { mut s => s.stopped == [1] && s.spawned.len() == 1 }
+}
+
+test "crash/restart reconciliation marks previously Prepared, Ready, and Live worlds Invalid while preserving Cold and Suspended" {
+    let before: Vec<data.WorldSummary> = [
+        data.WorldSummary { id: data.WorldId.new("w-1"), repo: "/r", worktree: "/w", state: .Live, url: "http://127.0.0.1:41100", pid: 500 }
+        data.WorldSummary { id: data.WorldId.new("w-2"), repo: "/r", worktree: "/w", state: .Prepared, pid: 501 }
+        data.WorldSummary { id: data.WorldId.new("w-3"), repo: "/r", worktree: "/w", state: .Suspended }
+        data.WorldSummary { id: data.WorldId.new("w-4"), repo: "/r", worktree: "/w", state: .Cold }
+    ]
+    let after = reconcile_after_crash(before, "clawban-workshop crashed")
+    assert after[0].state == .Invalid && after[0].pid == 0 && after[0].url.is_empty() && after[0].error == "clawban-workshop crashed"
+    assert after[1].state == .Invalid && after[1].pid == 0
+    assert after[2].state == .Suspended
+    assert after[3].state == .Cold
+}
+
+test "LiveWorlds enforces FD_CLOEXEC / close-above-2 and tears down child process groups with 0 orphans" {
+    provide { std.sys.Host, Native } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "clawban-workshop")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let work_dir = dir.join("worlds")?
+        std.sys.Fs.make_dir_all(work_dir)?
+        // Open an extra UNIX socket in this parent process (simulating engine.sock) while spawning a child.
+        let sock_path = dir.join("engine.sock")?
+        let listener = std.sys.Unix.listen(sock_path, 4)?
+        defer std.sys.Net.close_quiet(move listener)
+        let leaked_fd = listener.borrow().raw_fd()
+
+        provide { LiveWorlds(dir.path()) } {
+            let port = outside.Worlds.allocate_port()?
+            assert port >= 1024 && port != outside.RESERVED_MCP_PORT
+
+            // Child inspects /dev/fd and prints any open FD > 2; also verifies CLAWBAN_HOME is stripped.
+            let check_spec = outside.WorldSpawn {
+                world_id: data.WorldId.new("w-fdcheck")
+                repo: dir.path()
+                cwd: work_dir.clone()
+                worktree_root: work_dir.clone()
+                clawban_worktree: true
+                program: "/bin/sh"
+                args: ["-c", "if [ -e /dev/fd/$leaked_fd ]; then echo LEAKED; else echo CLEAN; fi; echo HOME_SET=$${CLAWBAN_HOME:-none}"]
+                host: "127.0.0.1"
+                port
+                port_allocated: true
+                approved: true
+            }
+            let proc = outside.Worlds.spawn(check_spec)?
+            let lines: Vec<str> = []
+            for _ in 0..40u64 {
+                if outside.Worlds.step(.Poll { handle: proc.handle, wait_ms: 50 })? is .Polled(polled) {
+                    for (_, line) in polled.lines { lines.push(line.clone()) }
+                    if polled.exited.is_some() { break }
+                }
+            }
+            assert outside.Worlds.step(.Stop { handle: proc.handle, grace_ms: 200 })? == .Stopped { orphans: 0 }
+            assert lines.contains("CLEAN") && !lines.contains("LEAKED") && lines.contains("HOME_SET=none")
+
+            // Spawn a parent shell that forks a background sleep child, then cancel -> 0 orphans!
+            let bg_spec = outside.WorldSpawn {
+                world_id: data.WorldId.new("w-orphans")
+                repo: dir.path()
+                cwd: work_dir.clone()
+                worktree_root: work_dir.clone()
+                clawban_worktree: true
+                program: "/bin/sh"
+                args: ["-c", "sleep 60 & echo CHILD=$!; wait"]
+                host: "127.0.0.1"
+                port
+                port_allocated: true
+                approved: true
+            }
+            let bg = outside.Worlds.spawn(bg_spec)?
+            let child_pid_text = ""
+            for _ in 0..40u64 {
+                if outside.Worlds.step(.Poll { handle: bg.handle, wait_ms: 50 })? is .Polled(polled) {
+                    for (_, line) in polled.lines {
+                        if line.starts_with("CHILD=") { child_pid_text = line[6..].clone() }
+                    }
+                    if !child_pid_text.is_empty() { break }
+                }
+            }
+            assert !child_pid_text.is_empty()
+            assert outside.Worlds.step(.Stop { handle: bg.handle, grace_ms: 100 })? == .Stopped { orphans: 0 }
+        }
+    }
+}

@@ -28,9 +28,16 @@ pub enum In {
     CycleTimezone
     CycleNetwork
     CycleRole
+    RequestBoot
+    ApproveBoot
+    DismissApproval
+    CancelBoot { id: data.WorldId }
+    StopWorld { id: data.WorldId }
+    RebootWorld
+    DismissCrashBanner
 }
 
-@derive(Eq, Show)
+@derive(Eq)
 pub enum Out {
     Open { url: str }
     OpenB { url: str }
@@ -39,6 +46,11 @@ pub enum Out {
     SyncSchedule
     SyncChaos
     PickRepo
+    LoadRepoRecipe { repo: str }
+    BootWorld { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, approved: bool }
+    ApproveAndBoot { id: data.WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep> }
+    CancelWorld { id: data.WorldId }
+    StopWorld { id: data.WorldId }
 }
 
 pub struct Screen {
@@ -56,6 +68,15 @@ pub struct Screen {
     pub drag_flow: Option<u64> = .None
     pub drag_origin_x: f32 = 0.0
     pub drag_x: f32 = 0.0
+    pub health: data.WorkshopHealth = .Starting
+    pub worlds: Vec<data.WorldSummary> = []
+    pub approved_repos: Vec<str> = []
+    pub active_world: Option<data.WorldId> = .None
+    pub pending_approval: Option<data.WorldApproval> = .None
+    pub pending_worktree_root: str = ""
+    pub last_boot_steps: Vec<data.BootStep> = []
+    pub dismissed_restart: u32 = 0
+    pub auto_opened_url: str = ""
     pub outs: Vec<Out> = []
 }
 
@@ -78,6 +99,61 @@ pub fn Screen.stage_b_visible(s: Screen) -> bool { s.split && (s.web_b.status is
 
 pub fn Screen.supports_chaos(s: Screen) -> bool { s.stage_visible() }
 
+pub fn Screen.current_world(s: Screen) -> Option<data.WorldSummary> {
+    if s.active_world is .Some(id) {
+        for w in s.worlds { if w.id == id { return .Some(w.clone()) } }
+    }
+    if !s.worlds.is_empty() { return .Some(s.worlds[s.worlds.len() - 1].clone()) }
+    .None
+}
+
+/// Applies a fresh `Read.Workshop` page from `clawban-engine` (worker health, worlds, approvals, streaming logs).
+pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
+    s.health = page.health.clone()
+    s.worlds = page.worlds.clone()
+    s.approved_repos = page.approved_repos.clone()
+    let found_approval: Option<data.WorldApproval> = .None
+    for w in s.worlds {
+        if w.pending_approval is .Some(a) && !a.approved {
+            found_approval = .Some(a.clone())
+            s.active_world = .Some(w.id.clone())
+        }
+    }
+    if found_approval.is_some() {
+        s.pending_approval = found_approval
+    } else if s.pending_approval is .Some(a) && s.approved_repos.contains(a.repo) {
+        s.pending_approval = .None
+    }
+    if s.current_world() is .Some(w) {
+        s.active_world = .Some(w.id.clone())
+        if (w.state is .Live) && !w.url.is_empty() && s.auto_opened_url != w.url {
+            s.auto_opened_url = w.url.clone()
+            if !s.web.policy.owned_hosts.contains("127.0.0.1") { s.web.policy.owned_hosts.push("127.0.0.1") }
+            s.url_field.set(w.url)
+            s.outs.push(.Open { url: w.url.clone() })
+        }
+    }
+}
+
+/// Opens the approval sheet directly for an unapproved repo with its exact commands & cwd.
+pub fn Screen.prompt_approval(mut s: Screen, id: data.WorldId, repo: str, cwd: str, worktree_root: str, steps: Vec<data.BootStep>) {
+    s.active_world = .Some(id.clone())
+    s.selected_repo = repo.clone()
+    s.pending_worktree_root = worktree_root.clone()
+    s.last_boot_steps = steps.clone()
+    s.pending_approval = .Some(data.WorldApproval {
+        repo: repo.clone()
+        cwd: cwd.clone()
+        commands: steps.clone()
+        approved: false
+        reason: "Review and approve these exact boot commands before Workshop runs them."
+    })
+}
+
+priv fn default_repo_steps(repo: str) -> Vec<data.BootStep> {
+    [data.BootStep { name: "dev-server", command: "/usr/bin/python3", args: ["server.py"], cwd: repo.clone(), ready_path: "/" }]
+}
+
 pub fn Screen.draft_url(s: Screen) -> str {
     let typed = s.url_field.value.trim()
     if !typed.is_empty() { typed.clone() } else { s.web.url.clone() }
@@ -97,6 +173,14 @@ priv fn paired_persona_b_url(alice_url: str) -> str {
 }
 
 priv fn Screen.submit_url(mut s: Screen, mut cmds: ui.Cmds<In>) {
+    let raw = s.url_field.value.trim()
+    if raw.starts_with("/") && !raw.contains("..") && !raw.contains("\0") && raw.len() > 1 {
+        s.url_error = ""
+        s.selected_repo = raw.clone()
+        s.url_field.set(raw)
+        s.outs.push(.LoadRepoRecipe { repo: raw.clone() })
+        return
+    }
     let .Some(clean) = workshop.normalize_url(s.url_field.value) else {
         s.url_error = "Enter a full http:// or https:// URL."
         cmds.focus(s.url_field_id())
@@ -318,6 +402,47 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
                 _ => ""
             }
             s.sync_chaos_out()
+        }
+        .RequestBoot => {
+            if s.selected_repo.is_empty() {
+                s.outs.push(.PickRepo)
+                return
+            }
+            let repo = s.selected_repo.clone()
+            let id = s.active_world.clone() ?? data.WorldId.new("w-local-1")
+            let steps = if s.last_boot_steps.is_empty() { default_repo_steps(repo) } else { s.last_boot_steps.clone() }
+            let root = if s.pending_worktree_root.is_empty() { repo.clone() } else { s.pending_worktree_root.clone() }
+            if !s.approved_repos.contains(repo) {
+                s.prompt_approval(id, repo.clone(), repo, root, steps)
+            } else {
+                s.active_world = .Some(id.clone())
+                s.outs.push(.BootWorld { id, repo: repo.clone(), worktree: repo, worktree_root: root, steps, approved: true })
+            }
+        }
+        .ApproveBoot => {
+            let .Some(approval) = s.pending_approval.take() else { return }
+            let id = s.active_world.clone() ?? data.WorldId.new("w-local-1")
+            let root = if s.pending_worktree_root.is_empty() { approval.cwd.clone() } else { s.pending_worktree_root.clone() }
+            if !s.approved_repos.contains(approval.repo) { s.approved_repos.push(approval.repo.clone()) }
+            s.last_boot_steps = approval.commands.clone()
+            s.outs.push(.ApproveAndBoot { id, repo: approval.repo, worktree: approval.cwd, worktree_root: root, steps: approval.commands })
+        }
+        .DismissApproval => s.pending_approval = .None
+        .CancelBoot { id } => s.outs.push(.CancelWorld { id })
+        .StopWorld { id } => s.outs.push(.StopWorld { id })
+        .RebootWorld => {
+            if s.current_world() is .Some(w) {
+                let steps = if s.last_boot_steps.is_empty() { default_repo_steps(w.repo) } else { s.last_boot_steps.clone() }
+                let root = if s.pending_worktree_root.is_empty() { w.worktree.clone() } else { s.pending_worktree_root.clone() }
+                s.auto_opened_url = ""
+                s.outs.push(.BootWorld { id: w.id, repo: w.repo, worktree: w.worktree, worktree_root: root, steps, approved: s.approved_repos.contains(w.repo) })
+            }
+        }
+        .DismissCrashBanner => {
+            match s.health {
+                .Running { restarts, .. } | .Crashed { restarts, .. } | .Restarting { restarts, .. } => s.dismissed_restart = restarts
+                .Starting => ()
+            }
         }
     }
 }

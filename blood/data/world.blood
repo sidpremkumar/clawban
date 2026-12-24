@@ -1,0 +1,149 @@
+/// Workshop world lifecycle records and wire messages between `Clawban`, `clawban-engine`, and `clawban-workshop`.
+namespace data
+
+/// Typed identifier for a Workshop world.
+@derive(std.Json, Eq, Ord, Hash)
+pub struct WorldId { pub id: base.TextId<base.of.World> }
+
+pub fn WorldId.new(text: str) -> WorldId { WorldId { id: base.TextId<base.of.World> { text: text.clone() } } }
+pub fn WorldId.text(w: WorldId) -> str { w.id.text.clone() }
+
+/// Lifecycle state of a Workshop world managed by `clawban-workshop`.
+@derive(std.Json, Copy, Eq, Show)
+pub enum WorldState { Cold, Prepared, Ready, Live, Suspended, Invalid }
+
+pub fn WorldState.label(state: WorldState) -> str {
+    match state {
+        .Cold => "Cold"
+        .Prepared => "Prepared"
+        .Ready => "Ready"
+        .Live => "Live"
+        .Suspended => "Suspended"
+        .Invalid => "Invalid"
+    }
+}
+
+/// One key/value environment entry for a boot step.
+@derive(std.Json, Eq, Show)
+pub struct EnvVar { pub key: str, pub value: str }
+
+/// One boot or dev-server step in a repository's world recipe.
+@derive(std.Json, Eq, Show)
+pub struct BootStep {
+    pub name: str
+    pub command: str
+    pub args: Vec<str> = []
+    pub cwd: str = ""
+    /// HTTP path probed on `127.0.0.1:<port>` for the server step; empty for finite build steps.
+    pub ready_path: str = ""
+    /// Names of earlier steps that must exit 0 before this step runs.
+    pub depends_on: Vec<str> = []
+    pub env: Vec<EnvVar> = []
+}
+
+/// Exact boot commands shown in the per-repo approval sheet before Workshop executes anything.
+@derive(std.Json, Eq)
+pub struct WorldApproval {
+    pub repo: str
+    pub cwd: str
+    pub commands: Vec<BootStep> = []
+    pub approved: bool = false
+    pub reason: str = ""
+}
+
+/// One streaming cold-start or runtime log line from a world step.
+@derive(std.Json, Eq)
+pub struct WorldLogLine {
+    pub seq: u64
+    pub stream: str
+    pub text: str
+}
+
+/// Snapshot of a single world reported by `clawban-workshop` to `clawban-engine` and read by the Mac UI.
+@derive(std.Json, Eq)
+pub struct WorldSummary {
+    pub id: WorldId
+    pub repo: str
+    pub worktree: str
+    pub state: WorldState
+    pub url: str = ""
+    pub port: u16 = 0
+    pub pid: u32 = 0
+    pub step: str = ""
+    pub progress: u32 = 0
+    pub total_steps: u32 = 0
+    pub error: str = ""
+    pub logs: Vec<WorldLogLine> = []
+    pub pending_approval: Option<WorldApproval> = .None
+}
+
+/// Supervision health of the 4th program `clawban-workshop`.
+@derive(std.Json, Eq)
+pub enum WorkshopHealth {
+    Starting
+    Running { pid: u32, restarts: u32 }
+    Crashed { restarts: u32, reason: str }
+    Restarting { restarts: u32, reason: str }
+}
+
+/// The `Read.Workshop` page served by `clawban-engine` (memory-only; never written into `workspace.json`).
+@derive(std.Json, Eq)
+pub struct WorkshopPage {
+    pub health: WorkshopHealth = .Starting
+    pub worlds: Vec<WorldSummary> = []
+    pub approved_repos: Vec<str> = []
+}
+
+/// Lifecycle orders queued by `Program.App` in `clawban-engine` and polled by `Program.Workshop`.
+@derive(std.Json, Eq)
+pub enum WorkshopOrder {
+    Boot { id: WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<BootStep>, approved: bool }
+    ApproveRepo { repo: str, commands: Vec<BootStep> }
+    Cancel { id: WorldId }
+    Stop { id: WorldId }
+}
+
+/// Wire calls scoped to Workshop supervision and world lifecycle.
+@derive(std.Json, Eq)
+pub enum WorkshopCall {
+    /// Sent ONLY by `Program.Workshop` to report its PID and reconciled world states.
+    Heartbeat { pid: u32, worlds: Vec<WorldSummary> }
+    /// Sent ONLY by `Program.Workshop` to claim queued lifecycle orders.
+    PollOrders
+    /// Sent ONLY by `Program.App` to request booting a repository world.
+    BootWorld { id: WorldId, repo: str, worktree: str, worktree_root: str, steps: Vec<BootStep>, approved: bool }
+    /// Sent ONLY by `Program.App` after the user confirms the exact boot commands in the approval sheet.
+    ApproveRepo { repo: str, commands: Vec<BootStep> }
+    /// Sent ONLY by `Program.App` to cancel an in-flight cold start and tear down its process group.
+    CancelWorld { id: WorldId }
+    /// Sent ONLY by `Program.App` to stop a live world cleanly.
+    StopWorld { id: WorldId }
+    /// Sent by `Program.App` or `Program.Workshop` to read current Workshop status.
+    Status
+}
+
+@derive(std.Json, Eq)
+pub enum WorkshopReply {
+    Ok
+    Page(WorkshopPage)
+    Orders(Vec<WorkshopOrder>)
+}
+
+/// Strict authorization for `Program.Workshop`: ONLY handshake, news watch, Workshop read, and Workshop status/order polling.
+/// Never board mutations (`Call.Act`), never `Quit`/`Granted`/`Denied`, never reads of boards, cards, settings, or secrets.
+pub fn Call.may_come_from_workshop(call: Call) -> bool {
+    match call {
+        .Hello { .. } | .News { .. } | .Read(.Workshop) => true
+        .Workshop(.Heartbeat { .. } | .PollOrders | .Status) => true
+        _ => false
+    }
+}
+
+/// Authorization for `Call.Workshop` by authenticated program identity.
+pub fn WorkshopCall.may_come_from(call: WorkshopCall, program: Program) -> bool {
+    match program {
+        .Workshop => call is .Heartbeat { .. } | .PollOrders | .Status
+        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .CancelWorld { .. } | .StopWorld { .. } | .Status
+        .Server => false
+    }
+}

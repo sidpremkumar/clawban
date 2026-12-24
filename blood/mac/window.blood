@@ -19,6 +19,7 @@ enum ToLink {
     /// The board's page once more, for its screen's own question `n`.
     Fresh { n: u64, read: data.Read }
     Again
+    Workshop(data.WorkshopCall)
 }
 
 pub struct Window {
@@ -161,6 +162,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.timings.on = page.settings.app.value.perf_timings
                 w.cards.settle(page.settings)
             }
+            .Own(.Workshop(page)) => { w.workshop.screen.apply_page(page); if !w.workshop.screen.outs.is_empty() { w.asked += 1 } }
             _ => ()
         }
         .Unread { it } => {
@@ -198,6 +200,7 @@ fn Window.read(mut w: Window) {
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
     if on is .Some(board) && (w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
+    if w.side.on is .Workshop && !reads.contains(.Workshop) { reads.push(.Workshop) }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     reads.append_move(w.chats.reads())
@@ -280,6 +283,7 @@ fn Window.hand_over(mut w: Window, link: Link) needs { std.sys.Random } {
             .Act { n, command, hides } => link.act(n, command, hides)
             .Fresh { n, read } => link.fresh(n, read)
             .Again => link.again()
+            .Workshop(call) => link.workshop(call)
         }
     }
 }
@@ -342,6 +346,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_missions(w, t, mut v, true)
     if w.page is .Some(_) { v.scope("lists", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_over(mut v, "all", w.cards.screen, t) } }
     draw_inbox_over(w, t, mut v)
+    if w.side.on is .Workshop { v.scope("workshop_over", { move what: screens.workshop.In => Msg.Workshop { what: move what } }) { mut v => screens.workshop.draw_over(mut v, "sheet", w.workshop.screen, t) } }
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
 }
 

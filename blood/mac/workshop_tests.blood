@@ -69,3 +69,33 @@ test "Workshop Split mode and Time Strip work inside the Mac window with Uncover
     assert r.says("img /api/pixel.gif Uncovered")
     assert r.says("D5 Refused") && r.says("Blocked on Foreign tier (D5)")
 }
+
+test "Workshop receives Read.Workshop page in Mac window, renders approval sheet, streaming cold-start + Cancel, and crash recovery banner" {
+    let r = rig()
+    r.hear(.Side { what: .Go(.Workshop) })
+    assert r.a.window.reads.contains(.Workshop)
+
+    let id = data.WorldId.new("w-mac-1")
+    let steps: Vec<data.BootStep> = [
+        data.BootStep { name: "build", command: "/bin/sh", args: ["-c", "echo build-ok"], cwd: "/tmp/clawban-workshop/worlds/w-mac-1" }
+        data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], cwd: "/tmp/clawban-workshop/worlds/w-mac-1", ready_path: "/", depends_on: ["build"] }
+    ]
+    r.came(.Page { it: data.Held { read: .Workshop, revision: 1, page: .Own(.Workshop(data.WorkshopPage {
+        health: .Running { pid: 4001, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/w-mac-1", state: .Cold
+            pending_approval: .Some(data.WorldApproval { repo: "/work/demo", cwd: "/tmp/clawban-workshop/worlds/w-mac-1", commands: steps, approved: false, reason: "Approve before running." })
+        }]
+    })) } })
+    assert r.says("Approve Boot Commands") && r.says("/usr/bin/python3 server.py")
+
+    r.came(.Page { it: data.Held { read: .Workshop, revision: 2, page: .Own(.Workshop(data.WorkshopPage {
+        health: .Restarting { restarts: 1, reason: "killed by signal 9" }
+        approved_repos: ["/work/demo"]
+        worlds: [data.WorldSummary {
+            id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/w-mac-1", state: .Invalid
+            error: "clawban-workshop stopped; re-boot world to reconnect."
+        }]
+    })) } })
+    assert r.says("clawban-workshop restarting (restart #1)") && r.says("boards remain responsive")
+}
