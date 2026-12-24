@@ -576,6 +576,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - `PullAct.Run` names one of the user's own commands. Only the engine knows their settings, so it looks the text up and calls
   `GitHub.run`; `GitHub.act` refuses it. No text of a program ever comes in over the socket. What `run` gives may hold a secret:
   it is shown, never logged.
+- `SearchThreads` finds threads that no card has, by their titles: at most 50, the best first. It asks T3 Code and Rex each by itself, once in
+  half a minute whatever the words are. An app that isn't on this Mac has none, and Rex isn't asked while it is off in the settings.
+  `FoundThreads.trouble` names an app that couldn't be read: show it with what the other one gave.
 - `GitHub.look` and `find` leave out what changes with every word somebody writes, such as `Pull.updated_at`; `search` and `open`
   have it. `PullPage.text` holds addresses that open its pictures without a sign-in, so it is neither saved nor logged. Nor are
   people's names.
@@ -633,6 +636,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
 | Search, a new session | `Search`, `Sessions` | `Boards`, any `Board` or `Card`, once a second at most |
+| The threads in the search | `SearchThreads` | when the words change |
 | Quick task | `Sources` | each time it opens |
 | Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
