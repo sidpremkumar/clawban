@@ -141,6 +141,8 @@ test "by the tools: what goes wrong is told apart, and nothing is sent twice" {
             set(state, status, body)
             assert told_who() == wanted && Shared.with_mutex(state) { mut s => s.bodies.len() } == 1
         }
+        set(state, 502, "")
+        assert told_failure((try outside.Linear.save(.None, data.IssueChange { title: .Some("New") })).error()?) == "TimedOut: Linear returned HTTP 502, so nobody knows whether it was done."
     } }
 }
 
@@ -207,4 +209,35 @@ test "by the tools: milestones and new projects, bare or wrapped, and looked up 
         says(state, "save_project", r#"{"project":{"uuid":"u7","name":"Billing","url":"w"}}"#)
         assert outside.Linear.new_project("Billing", .Some("Why"), ["t"])?.id == "u7" && asked_of(state, "save_project").contains(r#""description":"Why""#)
     } }
+}
+
+/// Everything that changes something in Linear.
+priv fn every_change() -> Vec<outside.Failed> needs { outside.Linear } {
+    let out: Vec<outside.Failed> = []
+    let new: data.IssueChange = data.IssueChange { title: .Some("New") }
+    if (try outside.Linear.save(.None, new)) is .Err(why) { out.push(why) }
+    if (try outside.Linear.save(.Some(issue_id("ENG-1")), new)) is .Err(why) { out.push(why) }
+    if (try outside.Linear.archive(issue_id("ENG-1"))) is .Err(why) { out.push(why) }
+    if (try outside.Linear.save_milestone("p", .None, "M", "")) is .Err(why) { out.push(why) }
+    if (try outside.Linear.save_milestone("p", .Some("m"), "M", "")) is .Err(why) { out.push(why) }
+    if (try outside.Linear.new_project("P", .None, ["t"])) is .Err(why) { out.push(why) }
+    out
+}
+
+test "after any change whose answer was lost nobody knows, and one that never got out wasn't sent" {
+    for by_key in [true, false] {
+        let state: Shared<std.sync.Mutex<Server>> = Shared.new_mutex<Server>(if by_key { a_server() } else { a_mcp() })
+        defer Shared.release_mutex<Server>(move state)
+        provide { Made(state), std.sys.Clock.Test } { provide { Live } {
+            for fault in [outside.Fault.TimedOut, .Unreachable] {
+                Shared.with_mutex(state) { mut s => s.fault = .Some(failed(fault, "The connection was lost.")) }
+                assert [why.fault == fault for why in every_change()] == [true; 6].to_vec()
+            }
+            Shared.with_mutex(state) { mut s => s.fault = .None }
+            set(state, 502, "")
+            Shared.with_mutex(state) { mut s => s.tools = Map.new() }
+            // By a tool, archiving looks for the state first, and that failed here.
+            assert [why.fault == .TimedOut for why in every_change()] == [true, true, by_key, true, true, true].to_vec()
+        } }
+    }
 }

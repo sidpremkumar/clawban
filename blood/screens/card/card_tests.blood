@@ -446,11 +446,11 @@ test "words for a card that is gone hold up nothing" {
             r.news()
         }
         if way == "off the board" {
-            assert !r.went(.Refused(data.Refused { why: "The disk is full." })) && r.a.s.has_draft()
+            assert !r.went(.Refused(data.Refused { why: data.CARD_GONE })) && r.a.s.has_draft()
             let all = std.mem.replace(mut r.board.cards, [r.board.cards[0].clone(), r.board.cards[2].clone()])
             r.news()
             r.board.cards = all
-        } else { assert !r.went(.Refused(data.Refused { why: data.CARD_GONE })) }
+        } else { assert !r.went(.Refused(data.Refused { why: "Nobody has that one.", kind: .Gone })) }
         std.test.assert_eq(way, r.a.s.has_draft(), false)
         r.a.s.close(true)
         let _ = r.outs()

@@ -236,9 +236,9 @@ fn Mac.card_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
             a.window.card.known.push((one.clone(), it.revision))
             if a.window.card.on == .Some(one.card.id) { a.window.card.page = .Some((one.clone(), it.revision)) }
         }
-    } else {
+    } else if came is .Unread { it } {
         if a.window.card.sheet is .Some((_, card)) && read == .Card(card) { a.window.card.sheet = .None }
-        if a.window.card.on is .Some(card) && read == .Card(card) && why == data.CARD_GONE { a.window.close_card(true) }
+        if a.window.card.on is .Some(card) && read == .Card(card) && it.why.kind == .Gone { a.window.close_card(true) }
     }
     if !a.window.card.asks.contains(read) { return }
     a.window.card.asks.retain { one => one != read }

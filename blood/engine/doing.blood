@@ -106,7 +106,7 @@ pub fn in_words(why: outside.Failed) -> str { if why.fault == .TimedOut { "${why
 fn safely(why: outside.Failed) -> str needs { Passes } { Passes.clean(in_words(why)) }
 
 /// The same for whoever asked for it.
-fn refusal(why: outside.Failed) -> data.Refused needs { Passes } { data.Refused { why: Passes.clean(why.why), quoted: Passes.clean(why.quoted), may_have_happened: may_have_happened(why) } }
+fn refusal(why: outside.Failed) -> data.Refused needs { Passes } { data.Refused { why: Passes.clean(why.why), quoted: Passes.clean(why.quoted), may_have_happened: may_have_happened(why), kind: why.kind } }
 
 /// The rules may refuse to hear it, as when the card is gone by now. That changes nothing about what was done.
 fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {

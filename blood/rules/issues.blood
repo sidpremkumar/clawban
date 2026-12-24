@@ -119,7 +119,7 @@ priv fn import_issue(
 priv fn link_issue(mut boards: data.Workspace, id: base.Id<base.of.Card>, asked: str, onto: Option<base.Id<base.of.Board>>, take_title: bool, now: data.Now) fails { data.Refused } {
     let i: u64 = card_at(boards, id)?
     let card: data.Card = boards.cards[i].value.clone()
-    if card.pending_archive { fail no(data.CARD_GONE) }
+    if card.pending_archive { fail data.card_gone() }
     let target: base.Id<base.of.Board> = onto ?? card.board_id
     let b: u64 = board_at(boards, target)?
     let is_linear: bool = boards.boards[b].value.linear.is_some()

@@ -237,7 +237,7 @@ test "a list or a token that iCloud hasn't brought can't be read, no token is ma
             let redactor: keys.Redactor = keys.Redactor.new()
             provide { files.InCloud("/tokens/$LIST", is_away) } {
                 let t: Tokens = Tokens.open(folder, mut redactor)
-                assert t.troubles().len() == 1 && t.troubles()[0].why.contains("registry.json can't be read: iCloud hasn't brought it to this Mac yet.")
+                assert t.troubles().len() == 1 && t.troubles()[0].why.contains("registry.json can't be read: iCloud hasn't brought it to this Mac yet.") && t.troubles()[0].kind == .Away
                 assert (try t.issue(HOME, .Seat(.Minion), AT, mut redactor)) is .Err(no) && no.why.starts_with("The agent wasn't started") && no.why.contains(files.AWAY)
                 t.revoke([base.TextId<base.of.Agent> { text: "cb_card" }], mut redactor)
                 assert [e.name.clone() for e in std.sys.Fs.list("/boards/tokens")?] == [name.clone()] && std.sys.Fs.read_text("/boards/tokens/$name")? == SWIFTS
@@ -254,7 +254,7 @@ test "a list or a token that iCloud hasn't brought can't be read, no token is ma
             std.sys.write_text("/boards/tokens/$file", "sample-card")?
             provide { files.InCloud("/cb_card.token", is_away) } {
                 let t: Tokens = Tokens.open(folder, mut redactor)
-                assert t.troubles().len() == 1 && t.troubles()[0].why.contains("cb_card.token can't be read: iCloud") && !t.blocks().is_empty()
+                assert t.troubles().len() == 1 && t.troubles()[0].why.contains("cb_card.token can't be read: iCloud") && t.troubles()[0].kind == .Away && !t.blocks().is_empty()
                 let (agent, _) = t.issue(HOME, .Seat(.Minion), AT, mut redactor)?
                 assert agent.text != "cb_card" && std.sys.Fs.read_text("/boards/tokens/$file")? == "sample-card" && redactor.clean("sample-card") == "sample-card"
                 // From when it is there it is a secret too.

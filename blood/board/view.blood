@@ -134,7 +134,8 @@ priv fn draw_header(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit
             // It stands over the column's list, and not in it.
             kit.lets_by(mut v, { what => In.Cards { column: b.cols[col].id.clone(), what } }) { mut v => kit.field(mut v, "name", "Column name", b.name.text, kit.FieldLook { all_keys: true }, t, { move what => In.Field { what: move what } }) }
         } else {
-            v.row("title", ui.Box { w: .Hug, max_w: t.scaled(170.0), style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("words", c.title, t.strong(mut v, .Body, .Text)) }
+            let wide = std.num.min(std.f32.ceil(v.measure_text(c.title, t.font_in(.Body, ui.FACE_SEMIBOLD))) + 1.0, t.scaled(170.0))
+            v.row("title", ui.Box { w: kit.pt(wide) }) { mut v => kit.one_line(mut v, "name", c.title, t.strong(mut v, .Body, .Text)) }
             v.text("count", "${c.cards.len()}", t.words(mut v, .Mono, .TextFaint))
             v.space()
             kit.icon_button(mut v, "add", "Add to ${c.title}", "plus", kit.ButtonLook {}, t, .Add { col })

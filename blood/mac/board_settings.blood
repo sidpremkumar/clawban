@@ -86,7 +86,7 @@ priv fn BoardPrefs.stops(mut p: BoardPrefs, what: data.Source) -> bool {
     waits
 }
 priv fn is_of(what: data.Source, id: base.Id<base.of.Board>) -> bool { if what is .Worktrees { board } { board == id } else { false } }
-priv fn BoardPrefs.hears(mut p: BoardPrefs, what: data.Source, came: Result<Vec<data.Named>, str>) { if p.stops(what) { for s in mut p.open { s.heard(what, came) } } }
+priv fn BoardPrefs.hears(mut p: BoardPrefs, what: data.Source, came: Result<Vec<data.Named>, str>, kind: data.RefusedKind = .Other) { if p.stops(what) { for s in mut p.open { s.heard(what, came, kind) } } }
 
 /// True for a page that only the sheets asked for: they say themselves why it can't be read.
 fn BoardPrefs.misses(mut p: BoardPrefs, it: data.Unread) -> bool {
@@ -97,7 +97,7 @@ fn BoardPrefs.misses(mut p: BoardPrefs, it: data.Unread) -> bool {
     if what is .Worktrees { .. } {
         let _ = p.stops(what)
         for s in mut p.sweep { s.heard(.Err(why.clone())) }
-    } else { p.hears(what, .Err(why)) }
+    } else { p.hears(what, .Err(why), it.why.kind) }
     true
 }
 

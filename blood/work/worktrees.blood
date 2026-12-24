@@ -365,7 +365,7 @@ fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { 
     let ran = outside.Programs.run(run) catch { no => fail if no.fault == .TimedOut { outside.Failed { why: "${no.why} Its folder may be half deleted: ${at.path}", ..no } } else { no } }
     if ran.status == 0 { return }
     if at.kind is .Clove && !(why is .GivenUpAlone) && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
-        fail outside.Failed { fault: .Refused, why: data.HAS_FORKS, quoted: ran.errors.trim() }
+        fail outside.Failed { fault: .Refused, why: data.HAS_FORKS, quoted: ran.errors.trim(), kind: .HasForks }
     }
     fail unhappy(run.tool, ran)
 }

@@ -23,7 +23,7 @@ pub layer Apple: outside.Web needs { Native, Names, std.sys.Poll, std.sys.Clock 
         Native.close(id)
         match got {
             .Ok(response) => response,
-            .Err(trouble) => fail trouble.failed(),
+            .Err(trouble) => fail if post && !request.reads { trouble.of_change() } else { trouble.failed() },
         }
     }
 }

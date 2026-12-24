@@ -56,9 +56,9 @@ fn Screen.follow_labels(mut s: Screen, now: data.Board) {
     s.tags.rows.pick(now.pr_labels)
 }
 
-fn Screen.labels_came(mut s: Screen, folder: str, came: Result<Vec<data.Named>, str>) {
+fn Screen.labels_came(mut s: Screen, folder: str, came: Result<Vec<data.Named>, str>, kind: data.RefusedKind) {
     if folder != s.tags.folder { return }
-    s.tags.rows.came(came)
+    s.tags.rows.came(came, kind)
     if s.tags.rows.is_typed() { s.tags.from = .None }
 }
 

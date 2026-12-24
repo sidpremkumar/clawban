@@ -82,7 +82,7 @@ test "a canvas in the chat leads to the settings of Grafana while that isn't set
     r.hear(.Page { slot: DRAWN_SLOT, it: .Loaded { height: 300.0 } })
     r.hear(.Page { slot: DRAWN_SLOT, it: .Said { text: "{\"type\":\"query\",\"id\":1,\"name\":\"tide\",\"range\":\"1h\"}" } })
     let asked = [n for one in r.a.window.orders if one is .Fresh { n, read } && read is .Query { .. }]
-    r.came(.Fresh { n: asked[asked.len() - 1], it: .Err(data.Refused { why: data.GRAFANA_UNSET }) })
+    r.came(.Fresh { n: asked[asked.len() - 1], it: .Err(data.Refused { why: data.GRAFANA_UNSET, kind: .GrafanaUnset }) })
     assert !r.a.window.prefs.is_open()
     r.press("Grafana Settings…")
     assert r.says("Close Settings") && r.a.window.prefs.open[0].page == "integrations" && r.says("Grafana address")

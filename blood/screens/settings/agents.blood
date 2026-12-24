@@ -237,11 +237,11 @@ priv fn draw_repos(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         v.row("repo-$i", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.col("what", ui.Box { w: .Fill, gap: 2.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 v.row("line", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                    v.text("title", repo.title, t.words(mut v, .Body, .Text))
+                    kit.short_line(mut v, "title", repo.title, t.words(mut v, .Body, .Text), t.font(.Body))
                     if repo.uses_clove { kit.badge(mut v, "clove", "clove", kit.BadgeLook { as_: .Mono, tint: .Some(t.shade(.Accent)) }, t) }
                     kit.badge(mut v, "branch", repo.default_branch, kit.BadgeLook { as_: .Mono }, t)
                 }
-                v.text("path", repo.path, t.words(mut v, .Mono, .TextDim))
+                kit.one_line(mut v, "path", repo.path, t.words(mut v, .Mono, .TextDim))
             }
             kit.icon_button(mut v, "remove", "Remove repository ${repo.title}", "trash", kit.ButtonLook { tint: .Some(t.shade(.RedText)) }, t, .Press(.RemoveRepo(i)))
         }

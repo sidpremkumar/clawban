@@ -21,7 +21,7 @@ layer OwnAccounts(home: str, secrets: Shared<std.sync.Mutex<keys.Redactor>>, sig
     fn stands(service: data.Service) -> data.ServiceRow {
         let is_closed: bool = false
         let (state, says): (data.ServiceState, str) = match service {
-            .T3 => if !is_found(.T3) { (.NeedsSetup, "T3 Code's command wasn't found (~/.t3/bin/t3).") } else {
+            .T3 => if !is_found(.T3) { (.NeedsSetup, "T3 Code's command wasn't found (~/.t3/bin/t3).") } else if without([data.T3_TOKEN]) is .Some(off) && off.0 is .Unreadable { off } else {
                 let link: t3.Link = t3.link("$home/.t3")
                 is_closed = link is .NotRunning || link is .NotConnected && !t3.answers("$home/.t3")
                 match link {

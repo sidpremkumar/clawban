@@ -63,7 +63,7 @@ fn CanvasesScene.asks(mut a: CanvasesScene) -> Vec<shell.Ask<Win, Msg>> {
     for one in std.mem.replace(mut a.s.page.outs, []) {
         match one {
             .Again => a.had = .None
-            .Ask { query, minutes } => a.s.page.answered(query, minutes, .Err(data.Refused { why: data.GRAFANA_UNSET }))
+            .Ask { query, minutes } => a.s.page.answered(query, minutes, .Err(data.Refused { why: data.GRAFANA_UNSET, kind: .GrafanaUnset }))
             .Tell { slot, name, json } => out.push(.Tell { win: .Main, slot, name: name.clone(), json: json.clone() })
             _ => ()
         }
