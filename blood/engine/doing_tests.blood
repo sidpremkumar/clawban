@@ -86,6 +86,10 @@ struct Seen { asked: Vec<str>, told: Vec<data.Noticed>, failed: Vec<(u64, outsid
 fn does(errands: Vec<Errand>, in_rex: bool, move known: outside.Known) -> Seen fails { std.json.Bad, data.Gone } { does_on(with_agent(in_rex)?, errands, known)? }
 
 fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, offer: Chair = .NotNeeded, lasts: Option<u64> = .None) -> Seen fails { data.Gone } {
+    // A worktree is where its path says, unless the test has a link there.
+    let places: Vec<str> = [one.path.clone() for one in known.worktrees]
+    places.push(TREE.clone())
+    for path in places { if !known.links.any({ link => link.0 == path }) { known.links.push((path.clone(), path.clone(), "/work/garden")) } }
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
     let engine: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, page.clone())], lasts })
@@ -105,9 +109,9 @@ fn does_on(page: data.Page, errands: Vec<Errand>, move known: outside.Known, off
 fn settling(by_user: bool) -> Errand { Errand { command: .Agent(.Settle { card: FIRST, settled: true, remove_worktree: true }), by_user } }
 
 test "a worktree goes after its agent, nothing is closed when it can't go, and it stays when its agent does" {
-    let steps: Vec<str> = ["repos.can_remove $TREE given up", "agents.act t {\"Settle\":{\"0\":true}} by the user", "passes.revoke cb_1", "agents.at_work", "repos.remove $TREE given up"]
+    let steps: Vec<str> = ["repos.can_remove $TREE given up", "agents.act t {\"Settle\":{\"0\":true}} by the user", "passes.revoke cb_1", "agents.at_work", "repos.repo $TREE", "repos.remove $TREE given up"]
     // What fails, how far it came, and whether the card says that its agent is settled.
-    let cases: Vec<(str, u64, bool)> = [("", 5, true), ("repos.can_remove", 1, false), ("agents.act", 2, false), ("agents.at_work", 4, true), ("repos.remove", 5, true)]
+    let cases: Vec<(str, u64, bool)> = [("", 6, true), ("repos.can_remove", 1, false), ("agents.act", 2, false), ("agents.at_work", 4, true), ("repos.repo", 5, true), ("repos.remove", 6, true)]
     for (fails, asked, is_settled) in cases {
         let came: Seen = does([settling(true)], true, if fails.is_empty() { outside.Known {} } else { failing(fails, .TimedOut) })?
         assert std.text.join(came.asked, "|") == std.text.join(steps.slice(0, asked), "|")
@@ -146,12 +150,12 @@ test "only the user's own hand gives the work in a worktree up, and lets the rep
     // Approved, not approved, and never asked.
     for steps in [Option<bool>.Some(true), .Some(false), .None] {
         let by_hand: Seen = does_on(with_agent(true, .Git, steps)?, [settling(true)], outside.Known {})?
-        assert by_hand.asked == ["repos.can_remove $TREE given up", "$act by the user", "passes.revoke cb_1", "agents.at_work", "repos.remove $TREE given up${if steps == .Some(true) { " with steps" } else { "" }}"]
+        assert by_hand.asked == ["repos.can_remove $TREE given up", "$act by the user", "passes.revoke cb_1", "agents.at_work", "repos.repo $TREE", "repos.remove $TREE given up${if steps == .Some(true) { " with steps" } else { "" }}"]
         // Through MCP, by a mate or by a rule: its pull request has to be merged, and Git looks whether it is.
         let pull: data.PullPage = data.PullPage { pull: data.Pull { branch: .Some("water"), checks: .Passing, number: 7, review: .None, state: .Merged, title: "Water", url: "u/7" } }
         let by_itself: Seen = does_on(with_agent(true, .Git, steps)?, [settling(false)], outside.Known { pulls: [pull] })?
-        assert by_itself.asked.len() == 6 && by_itself.asked[0].starts_with("github.find $TREE")
-        assert by_itself.asked.slice(1, 6) == ["repos.can_remove $TREE merged u/7", act.clone(), "passes.revoke cb_1", "agents.at_work", "repos.remove $TREE merged u/7"]
+        assert by_itself.asked.len() == 7 && by_itself.asked[0].starts_with("github.find $TREE")
+        assert by_itself.asked.slice(1, 7) == ["repos.can_remove $TREE merged u/7", act.clone(), "passes.revoke cb_1", "agents.at_work", "repos.repo $TREE", "repos.remove $TREE merged u/7"]
     }
     // Without GitHub nobody can say so, and nothing is closed.
     let unknown: Seen = does([settling(false)], true, failing("github.find", .Unreachable))?
@@ -174,6 +178,9 @@ test "a card that is settled, by hand or by itself, leaves its worktree to anybo
         // On no card, in a seat, or its own thread that goes on: that is what the app says.
         (alone.clone(), outside.Known { at_work: [outside.AtWork { folder: "$TREE/src", title: "Dig" }] }, "An agent works or waits in it: Dig")
         (alone.clone(), outside.Known { at_work: [outside.AtWork { folder: "", title: "Dig" }] }, "Whether an agent works in it isn't known: Where \"Dig\" works can't be told.")
+        // A folder above the worktree is a link, and the app has the path it leads to. One that can't be followed keeps it, too.
+        (alone.clone(), outside.Known { at_work: [outside.AtWork { folder: "/real/water/src", title: "Dig" }], links: [(TREE.clone(), "/real/water", "/real")] }, "An agent works or waits in it: Dig")
+        (alone.clone(), failing("repos.repo", .NotFound), "Whether an agent works in it isn't known: Where its folder really is can't be told. It didn't work.")
         (alone.clone(), failing("agents.at_work", .TimedOut), "Whether an agent works in it isn't known: It didn't work."), (alone, failing("agents.at_work", .Unreadable), "Whether an agent works in it isn't known: It didn't work.")
     ]
     for by_user in [true, false] {
