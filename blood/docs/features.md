@@ -108,6 +108,7 @@ line here is open**, that is until every line says "merged".
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | not begun | 75 / 30 |
 | Pull requests: their pages and lists | 8 | 6d | being built | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
+| Threads that no card has, found by their titles: the engine's part | 8 | 6h | in PR #692 | – |
 | Search, and what a new session's words are about already | 8 | 6f | merged | 966 / 191, with the next line |
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | in PR #694 | |
 | Import: its window | 8 | 6f | being built | |
