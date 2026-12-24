@@ -416,7 +416,7 @@ test "an agent has only the chats of coordinators and of agents on cards that ar
                 // What was read reaches whoever asked, and nobody waits any more.
                 let page: data.ChatPage = data.ChatPage { items: [data.ChatItem { body: .Words, by: .Agent, id: "m", text: "Dug" }], thread: data.Thread { id: text_id(thread), runtime: .T3, status: .Idle, title: "Beds" } }
                 let .Read(read) = what else { assert false; return }
-                b.server.has_read(mut b.hub, read, Needed {}, .Ok(.Chat(page.clone())))
+                b.has_chat(read, page)
                 let filled: Option<data.Filled> = if thread == "captain" { .Some(data.Filled { tokens: 90, limit: 100, exact: true }) } else { .None }
                 assert std.json.decode<Says>(heard_now(guest))?.reply == .Page(.Chat(data.ChatPage { filled, ..page })) && b.server.reading.is_empty()
             }

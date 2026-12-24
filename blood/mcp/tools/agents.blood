@@ -115,7 +115,7 @@ priv fn settle_thread(call: Call) -> Said needs { data.Engine } fails { data.Ref
     let answer: data.Answer = call.act("settle", .Agent(.Settle { card: card.id, settled, remove_worktree: false }))?
     let whose: str = "the ${if in_rex { "Rex pane" } else { "T3 thread" }} for \"${card.title}\""
     let words: str = if is_dry(answer) { dry("$whose would have been ${if settled { "settled" } else { "unsettled" }}") } else { "${if settled { "Settled" } else { "Unsettled" }} $whose." }
-    said("${with_notes(words, answer)} ${open_in_clawban(card_link(card.id))}", SettledInfo { card: card.id.text(), thread_id: agent.thread_id.text.clone(), settled: if is_dry(answer) { agent.settled } else { settled } })?
+    said("${with_notes(words, answer)} ${open_in_clawban(card_link(card.id))}", SettledInfo { card: card.id.text(), thread_id: agent.thread_id.text.clone(), settled: if is_dry(answer) { agent.settled ?? false } else { settled } })?
 }
 
 fn chat(thread: base.TextId<base.of.Thread>, most: u32) -> data.ChatPage needs { data.Engine } fails { data.Refused, data.Gone } {
