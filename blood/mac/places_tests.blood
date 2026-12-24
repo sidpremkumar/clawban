@@ -34,7 +34,7 @@ test "a link goes to its board, brings the window back, and waits for the first 
     // One in a chat goes the same way. To the board alone, its panel stays as it was.
     r.hear(.Chat { it: .Open { url: at("board", 2) } })
     assert r.is_on(2) && !r.a.window.panel.left.open
-    for (url, says) in [(at("board", 9), "That is gone."), (at("mission", 4), "Opening a mission isn't in this version yet."), ("clawban://settings/1", "That link opens nothing in Clawban.")] {
+    for (url, says) in [(at("board", 9), "That is gone."), ("clawban://settings/1", "That link opens nothing in Clawban.")] {
         r.hear(.Link { url: url.clone() })
         assert r.is_on(2) && r.says(says)
     }
@@ -69,6 +69,52 @@ test "a link to a card asks the engine for its board, and the user's own step co
     assert r.is_on(2) && !r.asks() && r.says("That isn't there any more.")
 }
 
+/// The engine's word on which board a mission is on, or that there is none.
+priv fn Rig.mission_on(mut r: Rig, id: base.Id<base.of.Mission>, board: Option<u64>) {
+    r.revision += 1
+    r.came(if board is .Some(n) { .Page { it: data.Held { read: .Mission(id), revision: r.revision, page: .Own(.MissionOn(number(n))) } } } else { .Unread { it: data.Unread { read: .Mission(id), why: data.Refused { why: "That isn't there any more." } } } })
+}
+
+test "a link to a mission opens it on its board, also before the first page, and one that is gone says so" {
+    let page = screens.missions.made_up_missions()
+    // The second is only proposed, so it is on the board's own tab.
+    let begun = [row.mission.id for row in page.missions if row.mission.phase != .Proposed][0]
+    let proposed = [row.mission.id for row in page.missions if row.mission.phase == .Proposed][0]
+    for (id, is_early, opens) in [(begun, true, Option<base.Id<base.of.Mission>>.Some(begun)), (begun, false, .Some(begun)), (proposed, false, .None)] {
+        let r = rig()
+        if !is_early { r.page(boards(3)) }
+        r.hear(.Link { url: "clawban://mission/${id.text()}" })
+        assert r.a.window.reads.contains(.Mission(id))
+        r.mission_on(id, .Some(2))
+        // Before the boards are here nobody knows whether that one is.
+        assert r.is_on(2) == !is_early
+        if is_early { r.page(boards(3)) }
+        assert r.is_on(2) && r.a.window.goal is .None && !r.a.window.reads.contains(.Mission(id)) && r.a.window.panel.left.open && r.a.window.panel.left.tab is .Chat
+        r.board(2)
+        r.missions(2, page)
+        assert r.a.window.has_missions() && r.a.window.missions.screen.on == opens
+    }
+    // On the board on show, from a chat, with another mission open.
+    let r = rig()
+    r.page(boards(3))
+    r.board(1)
+    r.missions(1, page)
+    assert r.a.window.missions.screen.on is .None
+    r.hear(.Chat { it: .Open { url: "clawban://mission/${begun.text()}" } })
+    r.mission_on(begun, .Some(1))
+    assert r.is_on(1) && r.a.window.missions.screen.on == .Some(begun)
+    // The user's own step comes before it, whatever the engine says then.
+    for board in [Option<u64>.Some(3), .None] {
+        r.hear(.Link { url: "clawban://mission/${begun.text()}" })
+        r.hear(.Side { what: .Go(.Board(number(2))) })
+        r.mission_on(begun, board)
+        assert r.is_on(2) && !r.a.window.reads.contains(.Mission(begun)) && !r.says("That is gone.") && !r.says("That isn't there any more.")
+    }
+    r.hear(.Link { url: "clawban://mission/${begun.text()}" })
+    r.mission_on(begun, .None)
+    assert r.is_on(2) && r.a.window.goal is .None && r.says("That is gone.") && !r.says("That isn't there any more.")
+}
+
 test "Back and Forward go through where the user was, by a link too, and past a board that is gone" {
     let r = rig()
     r.page(boards(3))
@@ -91,6 +137,167 @@ test "Back and Forward go through where the user was, by a link too, and past a 
 test "a web address that is pressed leaves for the browser, and one that macOS hands over doesn't" {
     let r = rig()
     r.page(boards(1))
-    for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Browse { url: "http://example.com/b" } }, .Link { url: "https://example.com/c" }, .Side { what: .Browse { url: "file:///usr/bin/true" } }] { r.hear(msg.clone()) }
-    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "http://example.com/b"]
+    for msg in [Msg.Chat { it: .Open { url: "https://example.com/a" } }, .Side { what: .Browse { url: "http://example.com/b" } }, .Chat { it: .Open { url: "https://linear.app/oauth/authorize?x=1" } }, .Link { url: "https://example.com/c" }, .Side { what: .Browse { url: "file:///usr/bin/true" } }] { r.hear(msg.clone()) }
+    assert [url.clone() for ask in shell.App.asks(mut r.a) if ask is .OpenWeb { url }] == ["https://example.com/a", "http://example.com/b", "https://linear.app/oauth/authorize?x=1"]
+}
+
+/// Where a web address is to open, as the window tells the shell: the apps to try, and the address.
+priv fn Rig.leaves(mut r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for ask in shell.App.asks(mut r.a) {
+        if ask is .OpenFirst { apps, url } { out.push("${std.text.join(apps, " ")} $url") }
+        if ask is .OpenWeb { url } { out.push(url.clone()) }
+    }
+    out
+}
+
+test "a page of Linear and a pull request open where the engine says, wherever they are pressed, and once for two presses" {
+    let r = rig()
+    r.page(boards(1))
+    let _ = r.questions()
+    let (ticket, pull) = ("https://linear.app/v/issue/PLA-1", "https://github.com/acme/pond/pull/7")
+    let cases: Vec<(Msg, str, Vec<str>, str)> = [
+        (Msg.Chat { it: .Open { url: ticket.clone() } }, ticket.clone(), ["donzo://task/t", "linear://linear.app/v/issue/PLA-1"], "donzo://task/t linear://linear.app/v/issue/PLA-1 $ticket")
+        (.Side { what: .Browse { url: ticket.clone() } }, ticket.clone(), [], ticket.clone()), (.Chat { it: .Open { url: pull.clone() } }, pull.clone(), ["donzo-code://pr/acme/pond/7"], "donzo-code://pr/acme/pond/7 $pull")
+        // What is none of the known apps' for this link never gets to macOS.
+        (.Chat { it: .Open { url: pull.clone() } }, pull.clone(), ["file:///usr/bin/true", "review://open/7", "donzo-code://pr/acme/pond/8"], pull.clone())
+        (.Chat { it: .Open { url: "https://linear.review/acme/pond/pull/7" } }, "https://linear.review/acme/pond/pull/7", [], "https://linear.review/acme/pond/pull/7")
+    ]
+    for (msg, url, apps, left) in cases {
+        r.hear(msg.clone())
+        r.hear(msg.clone())
+        let asked = r.questions()
+        assert asked.len() == 1 && asked[0].1 == .Sources(.Opens { url: url.clone() }) && r.leaves().is_empty()
+        r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: asked[0].1.clone(), revision: 1, page: .Own(.Opens(data.Opening { apps: apps.clone() })) }) })
+        assert r.leaves() == [left.clone()]
+        // An answer counts once.
+        r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: asked[0].1.clone(), revision: 1, page: .Own(.Opens(data.Opening { apps: apps.clone() })) }) })
+        assert r.leaves().is_empty()
+    }
+}
+
+test "a thread's page that is pressed opens in T3 Code, or in the browser without it; other pages there and what the engine wants in the browser open there" {
+    let page = "$T3_PAGES/mcp%3At-1"
+    let r = rig()
+    r.page(boards(1))
+    r.hear(.Chat { it: .Open { url: page.clone() } })
+    let (apps, pages, _) = r.opening()
+    assert apps == [(shell.AgentApp.T3, page.clone())] && pages.is_empty()
+    r.hear(.PageIn { url: page.clone(), is: true })
+    assert r.opening().1.is_empty()
+    r.hear(.PageIn { url: page.clone(), is: false })
+    assert r.opening().1 == [page.clone()]
+    for other in ["https://app.t3.codes/pair?code=made-up", "https://app.t3.codes/threads", "https://app.t3.codes", "$page?a=b", "$page/more", "$T3_PAGES/mcp:t-1", "http${page[5..]}", "https://t3.codes/threads/a/b"] {
+        r.hear(.Chat { it: .Open { url: other.clone() } })
+        let (none, web, _) = r.opening()
+        std.test.assert_eq(other, none.is_empty() && web == [other.clone()], true)
+    }
+    // The user pressed the agent, and the engine says the browser at once.
+    r.a.window.show_thread(thread("mcp:t-1"))
+    let _ = r.commands()
+    r.came(.Wished { number: 5, wish: .Show { what: page.clone(), app: .None } })
+    let (none, web, told) = r.opening()
+    assert none.is_empty() && web == [page.clone()] && told == [(5, true)]
+}
+
+test "what says GitHub opens in the browser whatever the settings say, and what says Linear or neither goes by them" {
+    let pull = "https://github.com/acme/pond/pull/7"
+    let ways: Vec<(Msg, str)> = [
+        (Msg.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .GitHub } }) }, ""), (.Side { what: .Agent { card: number(1), what: .Review { url: pull.clone(), on_github: true } } }, "")
+        (.Pulls { what: .List { what: .Do(.Web(pull.clone())) } }, "")
+        (.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .Linear } }) }, "https://linear.review/acme/pond/pull/7"), (.Pulls { what: .List { what: .Do(.Linear(pull.clone())) } }, "https://linear.review/acme/pond/pull/7")
+        (.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .Chosen } }) }, pull.clone()), (.Side { what: .Agent { card: number(1), what: .Review { url: pull.clone(), on_github: false } } }, pull.clone())
+        (.Pulls { what: .List { what: .Do(.Link(pull.clone())) } }, pull.clone())
+    ]
+    for i in 0..ways.len() {
+        let (msg, asks) = ways[i].clone()
+        // The board's own screen hears nothing before its page is there.
+        let r = on_board()
+        let _ = r.questions()
+        r.hear(msg.clone())
+        let asked = [one.1.clone() for one in r.questions() if one.1 is .Sources(.Opens { .. })]
+        std.test.assert_eq("way $i", (asked, r.leaves()), if asks == "" { ([], [pull.clone()]) } else { ([data.Read.Sources(.Opens { url: asks.clone() })], []) })
+    }
+}
+
+test "the user's own address for pull requests opens for a pull request alone, and only while the setting says so" {
+    let r = rig()
+    r.page(boards(1))
+    let _ = r.questions()
+    let (pull, ticket) = ("https://github.com/acme/pond/pull/7", "https://linear.app/v/issue/PLA-1")
+    for (url, by, own, left) in [
+        (pull.clone(), Option<data.PrTarget>.Some(.Custom), "review://open/7", "review://open/7 $pull"), (pull.clone(), .Some(.DonzoCode), "review://open/7", pull.clone()), (pull.clone(), .None, "review://open/7", pull.clone())
+        (pull.clone(), .Some(.Custom), "clawban://board/x", pull.clone()), (ticket.clone(), .Some(.Custom), "review://open/7", ticket.clone())
+    ] {
+        r.hear(.Chat { it: .Open { url: url.clone() } })
+        let asked = r.questions()
+        r.came(.Fresh { n: asked[0].0, it: .Ok(data.Held { read: asked[0].1.clone(), revision: 1, page: .Own(.Opens(data.Opening { own: .Some(own.clone()), by })) }) })
+        assert r.leaves() == [left.clone()]
+    }
+}
+
+test "a link that the engine says nothing about opens in the browser, and one that nobody pressed asks nothing" {
+    let r = rig()
+    r.page(boards(1))
+    let _ = r.questions()
+    let ticket = "https://linear.app/v/issue/PLA-1"
+    for gone in [false, true] {
+        r.hear(.Chat { it: .Open { url: ticket.clone() } })
+        let n = r.questions()[0].0
+        r.came(if gone { .Apart { why: data.Refused { why: "Gone." }, gave_up: false } } else { .Fresh { n, it: .Err(data.Refused { why: "No." }) } })
+        assert r.leaves() == [ticket.clone()]
+        r.came(.Fresh { n, it: .Err(data.Refused { why: "No." }) })
+        assert r.leaves().is_empty()
+    }
+    // One that macOS hands over, and addresses in apps.
+    for msg in [Msg.Link { url: ticket.clone() }, .Chat { it: .Open { url: "linear://linear.app/v/issue/PLA-1" } }, .Side { what: .Browse { url: "donzo://task/t" } }, .Side { what: .Browse { url: "file:///linear.app/v" } }] { r.hear(msg.clone()) }
+    assert r.questions().is_empty() && r.leaves().is_empty()
+}
+
+/// The user presses this link. The links that got a time by that: their numbers.
+priv fn Rig.goes_to(mut r: Rig, url: str) -> Vec<u64> {
+    let (cmds, out): (ui.Cmds<Msg>, Vec<u64>) = (ui.Cmds.new<Msg>(), [])
+    shell.App.update(mut r.a, Msg.Chat { it: .Open { url: url.clone() } }, mut cmds)
+    while cmds.pop() is .Some(effect) { if move effect is .After { msg: .Late { n }, .. } { out.push(n) } }
+    out
+}
+priv fn word_on(ticket: str, n: u64) -> Came { .Fresh { n, it: .Ok(data.Held { read: .Sources(.Opens { url: ticket.clone() }), revision: 1, page: .Own(.Opens(data.Opening { apps: ["linear://linear.app/v/issue/PLA-1"] })) }) } }
+
+test "a link that the engine takes too long over opens in the browser, and a late word opens nothing" {
+    let r = rig()
+    r.page(boards(1))
+    let _ = r.questions()
+    let (ticket, pull) = ("https://linear.app/v/issue/PLA-1", "https://github.com/acme/pond/pull/7")
+    let in_app = "linear://linear.app/v/issue/PLA-1 $ticket"
+    // In time: the end of the time does nothing more.
+    let first = r.goes_to(ticket)
+    assert first.len() == 1 && first[0] == r.questions()[0].0
+    r.came(word_on(ticket, first[0]))
+    assert r.leaves() == [in_app.clone()]
+    r.hear(.Late { n: first[0] })
+    assert r.leaves().is_empty()
+    // A second press meanwhile neither asks again nor gives it more time, and other links have their own.
+    let slow = r.goes_to(ticket)
+    assert r.goes_to(ticket).is_empty() && r.questions().len() == 1
+    let other = r.goes_to(pull)
+    assert other.len() == 1 && other[0] != slow[0] && r.leaves().is_empty()
+    r.hear(.Late { n: slow[0] })
+    assert r.leaves() == [ticket.clone()]
+    r.came(word_on(ticket, slow[0]))
+    assert r.leaves().is_empty()
+    r.hear(.Late { n: other[0] })
+    assert r.leaves() == [pull.clone()]
+    // A press after that is a new one, which the late word of the last one says nothing about.
+    let again = r.goes_to(ticket)
+    r.came(word_on(ticket, slow[0]))
+    r.hear(.Late { n: slow[0] })
+    assert again.len() == 1 && again[0] != slow[0] && r.leaves().is_empty()
+    r.came(word_on(ticket, again[0]))
+    assert r.leaves() == [in_app.clone()]
+    // The time goes with the window, so the link opens as it closes.
+    let last = r.goes_to(ticket)
+    r.hear(.Closed)
+    assert r.leaves() == [ticket.clone()]
+    r.came(word_on(ticket, last[0]))
+    assert r.leaves().is_empty()
 }

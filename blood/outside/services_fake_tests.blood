@@ -108,6 +108,7 @@ pub layer FakeLinear(state: Shared<std.sync.Mutex<Known>>): Linear {
         data.Named { id: milestone.clone() ?? "m-new", more: text.clone(), name: name.clone() }
     }
     fn who() -> str fails { Failed } { if told(state, "linear.who")?.asked.is_empty() { "" } else { "Ada" } }
+    fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening { data.Opening { apps: ["app:$home:${std.json.encode<data.SettingsLinks>(links)}:$url"] } }
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { Failed } {
         let _ = told(state, "linear.new_project $name in ${std.text.join(teams, " ")}: ${text ?? "-"}")?
         data.Named { id: "p-new", name: name.clone() }
@@ -163,7 +164,7 @@ pub layer FakeGrafana(state: Shared<std.sync.Mutex<Known>>): Grafana {
     }
 }
 
-priv fn going(why: Going) -> str { match why { .GivenUp => "given up", .Merged(pulls) => "merged ${std.text.join([p.url.clone() for p in pulls], " ")}", .Swept { merged, ignored, made_again } => "swept ${std.text.join([p.url.clone() for p in merged], " ")} with ${std.text.join(ignored, " ")} and ${std.text.join(made_again, " ")}" } }
+priv fn going(why: Going) -> str { match why { .GivenUp => "given up", .GivenUpAlone => "given up, forks stay", .Merged(pulls) => "merged ${std.text.join([p.url.clone() for p in pulls], " ")}", .Swept { merged, ignored, made_again } => "swept ${std.text.join([p.url.clone() for p in merged], " ")} with ${std.text.join(ignored, " ")} and ${std.text.join(made_again, " ")}" } }
 
 pub layer FakeRepos(state: Shared<std.sync.Mutex<Known>>): Repos {
     fn names(what: data.Source) -> Vec<data.Named> fails { Failed } { named(state, "repos", what)? }

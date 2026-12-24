@@ -91,7 +91,7 @@ Linear before the next pass, it isn't recognized as the card's: it gets a card o
 | `clawban-integrations/src/linear/mcp_tests.rs` `milestone_arguments` | `linear/mcp_tests.blood` "by the tools: a change says only what changes, and is read back when the answer leaves something out" |
 | `clawban-integrations/src/linear/mcp_tests.rs` `an_assignee_is_a_name_or_an_object` | `linear/mcp_tests.blood` "by the tools: who has an issue and its milestone are read in every way they come" |
 | `clawban-integrations/src/linear/dates.rs` `a_day_is_the_users_in_any_zone` | `linear/sync_tests.blood` "a day is the one on this Mac, and taking it away is sent too" |
-| `clawban-integrations/src/linear/dates.rs` `noon_uses_the_offset_of_that_noon` | not covered: `data.Seen` has one offset, that of now, for both ways. When the clocks change in between, noon is an hour off and still the same day |
+| `clawban-integrations/src/linear/dates.rs` `noon_uses_the_offset_of_that_noon` | `linear/sync_tests.blood` "a due day stays that day when the clocks change before it": `data.Seen` has one offset, that of now, for both ways, so noon is an hour off then and still the same day |
 | `clawban-integrations/src/linear/dates.rs` `only_real_days_are_read` | `linear/gql_tests.blood` "issues are read page by page, all of them or none" |
 
 ## The sign-in
@@ -173,9 +173,9 @@ A plan waits in `Approve`, and while an amendment is pending. Each point has its
 | --- | --- |
 | `clawban-integrations/src/linear/urls.rs` `identifier_from_issue_url` | `linear/links_tests.blood` "an issue is known by its address, and Linear's app opens what it can show" |
 | `clawban-integrations/src/linear/urls.rs` `app_url_mapping` | `linear/links_tests.blood` "an issue is known by its address, and Linear's app opens what it can show" |
-| `clawban-integrations/src/linear/urls.rs` `donzo_target_opens_the_task` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
-| `clawban-integrations/src/linear/urls.rs` `linear_app_target_and_fallbacks` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
-| `clawban-integrations/src/linear/urls.rs` `default_target_prefers_installed_app` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
+| `clawban-integrations/src/linear/urls.rs` `donzo_target_opens_the_task` | `linear/links_tests.blood` "a link opens in the apps that the settings name, the best one first" |
+| `clawban-integrations/src/linear/urls.rs` `linear_app_target_and_fallbacks` | `linear/links_tests.blood` "a link opens in the apps that the settings name, the best one first" |
+| `clawban-integrations/src/linear/urls.rs` `default_target_prefers_installed_app` | `linear/links_tests.blood` "a link opens in the apps that the settings name, the best one first" |
 | `clawban-integrations/src/linear/donzo.rs` `a_ticket_is_looked_up_in_donzos_database` | `linear/links_tests.blood` "Donzo's task is looked up without changing anything, and no answer is none". Donzo's database is read with macOS's `sqlite3 -readonly`; a missing file or a table it doesn't know ends that with an error, as a locked one does |
 | `clawban-integrations/src/linear/donzo.rs` `a_database_donzo_is_writing_to_has_no_answer` | `linear/links_tests.blood` "Donzo's task is looked up without changing anything, and no answer is none" |
 | `clawban-integrations/src/linear/status.rs` `linear` | later: step 8: `screens.settings`: what the Settings window says of Linear |

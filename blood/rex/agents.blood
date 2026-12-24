@@ -12,6 +12,8 @@ pub struct Places {
 }
 
 const PROMPT: str = ".md"
+/// What an agent is told in the place of a prompt that is too long for a command.
+const LONG_PROMPT: str = "Read and execute the task instructions in "
 /// How often, and how long after each other, it looks whether a closed pane is gone.
 const LOOKS: u32 = 8
 const AGAIN: std.time.Duration = std.time.Duration { ns: 50_000_000 }
@@ -69,7 +71,7 @@ fn start(state: Shared<std.sync.Mutex<Known>>, secrets: Shared<std.sync.Mutex<ke
     let prompt = if launch.prompt.len() <= LONGEST_PROMPT { launch.prompt.clone() } else {
         try {
             places.prompts.unlinked()?.save("$agent$PROMPT", launch.prompt)?
-            "Read and execute the task instructions in ${places.prompts.path_of("$agent$PROMPT")?}"
+            "$LONG_PROMPT${places.prompts.path_of("$agent$PROMPT")?}"
         } catch { e => fail refused(e.text()) }
     }
     take_turn(state)?

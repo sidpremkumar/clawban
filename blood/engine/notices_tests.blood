@@ -94,7 +94,7 @@ test "a dry run shows no notification and sets no Dock number" {
     let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, with_agent(false)?)] })
     defer Shared.release_mutex<data.Pretend>(move boards)
     provide { data.FakeEngine(boards), outside.FakeSystem(system) } {
-        provide { outside.DryRun } {
+        provide { outside.DryRun(.Dry) } {
             assert notify(telling(.None, .Some(FIRST), .Notice))? is .Err(why) && why.fault == .DryRun
             show(.Badge(2))
         }
@@ -111,7 +111,7 @@ layer Shown(state: Shared<std.sync.Mutex<Vec<data.Wish>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) { Shared.with_mutex(state) { mut all => all.push(wish.clone()) } }
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
     fn read(what: data.Read, wants: Needed) {}
 }
 

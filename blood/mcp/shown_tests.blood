@@ -6,15 +6,17 @@ test "a page is for the user alone, and those older than a day go with the next 
         defer std.r#test.TempDir.close_quiet(move dir)
         let (old, young): (str, str) = (write_page(dir.path(), "<p>old")?, write_page(dir.path(), "<p>young")?)
         let now: i64 = std.sys.Clock.wall().ns
-        for (path, age) in [(old.clone(), A_DAY_NS + 60_000_000_000), (young.clone(), A_DAY_NS - 60_000_000_000)] {
+        let other: str = "${dir.path()}/pages/other.html"
+        std.sys.write_text(other, "of somebody else")?
+        for (path, age) in [(old.clone(), A_DAY_NS + 60_000_000_000), (other.clone(), A_DAY_NS * 9), (young.clone(), A_DAY_NS - 60_000_000_000)] {
             let at: std.sys.FileTime = .At { value: std.time.Timestamp { ns: now - age } }
             std.sys.Fs.set_times(path, at, at)?
         }
         // Another file there isn't a page.
         std.sys.write_text("${dir.path()}/mcp.json", "{}")?
         let next: str = write_page(dir.path(), "<p>next é")?
-        let left: Vec<bool> = [std.sys.Fs.exists(path)? for path in [old.clone(), young.clone(), next.clone(), "${dir.path()}/mcp.json"]]
-        assert left == [false, true, true, true] && next != young && next.starts_with("${dir.path()}/pages/") && next.ends_with(".html")
+        let left: Vec<bool> = [std.sys.Fs.exists(path)? for path in [old.clone(), young.clone(), next.clone(), "${dir.path()}/mcp.json", other.clone()]]
+        assert left == [false, true, true, true, true] && next != young && next.starts_with("${dir.path()}/pages/") && next.ends_with(".html")
         assert std.sys.Fs.read_text(next)? == "<p>next é"
         assert std.sys.Fs.stat(next)?.mode & 511 == 384 && std.sys.Fs.stat("${dir.path()}/pages")?.mode & 511 == 448
     }

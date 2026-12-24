@@ -1,0 +1,94 @@
+/// What the engine knows of a board, as text that the user copies into a bug report. No secret is in it: all of it goes through the redactor
+/// before anything is cut, for nobody knows half a secret for one.
+namespace engine
+
+/// How many of the inbox's last items, and of the last events, are in it.
+const MOST_SHOWN: u64 = 15
+/// How many events are kept, the newest.
+const MOST_TOLD: u64 = 300
+
+/// Something that a coordinator is told of a pull request: a line of the letter with that id. `what` is one of our own words, never somebody
+/// else's. `by_card`: of a card's agent, else of its own watch.
+struct ToldOfPull { letter: str, line: str, at: base.Moment, board: base.Id<base.of.Board>, seat: data.Seat, pull: str, what: str, by_card: bool, has_arrived: bool = false }
+
+struct PullLog { told: Vec<ToldOfPull> = [] }
+
+fn PullLog.add(mut log: PullLog, more: Vec<ToldOfPull>) {
+    for one in more { log.told.push(one.clone()) }
+    if log.told.len() > MOST_TOLD { log.told = log.told.slice(log.told.len() - MOST_TOLD, log.told.len()) }
+}
+
+fn PullLog.arrived(mut log: PullLog, l: data.Letter) { for one in mut log.told { if one.is_in(l) { one.has_arrived = true } } }
+
+/// A line that was taken back is in it no more.
+priv fn ToldOfPull.is_in(one: ToldOfPull, l: data.Letter) -> bool { one.letter == l.id && l.lines.any({ line => line.value.text == one.line }) }
+
+/// What a text that was put into a letter says of pull requests.
+fn news_in(letter: str, board: base.Id<base.of.Board>, seat: data.Seat, line: str, notes: Vec<data.Owed>, about: Vec<data.PullNews>, at: base.Moment) -> Vec<ToldOfPull> {
+    let news: Vec<(str, str, bool)> = [(one.pull.clone(), in_a_word(one.what), true) for one in about]
+    for note in notes { if note is .Pull { url, seen } { news.push((url.clone(), seen.summary(), false)) } }
+    [ToldOfPull { letter: letter.clone(), line: line.clone(), at, board, seat, pull: pull.clone(), what: what.clone(), by_card } for (pull, what, by_card) in news]
+}
+
+priv fn in_a_word(what: data.PullStep) -> str {
+    match what {
+        .Opened => "opened", .Merged => "merged", .Ready => "green, ready for review", .ChecksFail => "checks failing"
+        .Changed(change) => match change { .Approved => "approved", .ChangesRequested => "changes requested", .Queued => "entered the merge queue", .ReadyToMerge => "ready to merge", .Closed => "closed without merging" }
+    }
+}
+
+priv fn Owner.went(o: Owner, one: ToldOfPull) -> str {
+    if o.boards.value.outbox.find({ l => one.is_in(l.value) }) is .Some(l) { return if l.value.given_up.is_some() { "failed" } else if o.on_way.contains_str(one.letter) { "sending" } else { "waits" } }
+    if one.has_arrived { "arrived" } else { "dropped" }
+}
+
+priv fn ago(now: base.Moment, then: Option<base.Moment>) -> str { if then is .Some(at) { now.since(at).ago() } else { "never" } }
+
+priv fn Owner.short(o: Owner, text: str, most: u64) -> str { base.first_chars(base.one_line(o.redactor.clean(text)), most) }
+
+/// The text for one board.
+fn Owner.debug(o: Owner, id: base.Id<base.of.Board>) -> str fails { data.Refused } {
+    let kept: json.Kept<data.Board> = o.boards.value.boards.find({ b => b.value.id == id }) ?? fail data.Refused { why: "That isn't there any more." }
+    let (board, now): (data.Board, base.Moment) = (kept.value, o.seen.at)
+    let out: Vec<str> = ["Clawban debug · board \"${o.short(board.name, 60)}\" · ${now.text()}", "instructions: v${data.INSTRUCTIONS}"]
+    for (seat, who) in o.boards.value.seats_on(id) {
+        let version: str = if who.instructions_version is .Some(v) { "v$v" } else { "none" }
+        let app: str = if who.runs_in() == .Rex { "Rex" } else { "T3 Code" }
+        out.push("${seat.name()}: ${who.thread_id.text} · $app · instructions $version · since ${ago(now, .Some(who.started_at))}")
+    }
+    if board.captain.is_none() { out.push("captain: none") }
+    if board.minion.is_none() { out.push("minion: none") }
+    out.push(if board.handoff_digest is .Some(left) { "handoff: from ${left.value.session_id.text}, written ${ago(now, .Some(left.value.written_at))}" } else { "handoff: none" })
+    for row in o.services() { out.push("${std.json.encode(row.service).replace("\"", "")}: ${std.json.encode(row.state).replace("\"", "")}${if row.says.is_empty() { "" } else { " · ${o.short(row.says, 140)}" }}") }
+    for trouble in o.troubles(.Some(id)) { out.push("trouble since ${ago(now, .Some(trouble.since))}: ${o.short(trouble.text, 220)}") }
+
+    let open: u64 = board.inbox.filter({ item => item.value.resolved_at.is_none() }).len()
+    out.push("\ninbox ($open open, ${board.inbox.len() - open} settled):")
+    let items: Vec<json.Kept<data.InboxItem>> = board.inbox.clone()
+    items.sort_by_key({ item => item.value.created_at.ms })
+    for kept in items.slice(items.len().saturating_sub(MOST_SHOWN), items.len()) {
+        let item: view data.InboxItem = kept.value
+        let state: str = if item.resolved_at.is_some() { "settled" } else if item.digested_at.is_none() { "open, the captain wasn't told" } else if item.reviewed_at.is_none() { "open, the captain didn't review it" } else { "open" }
+        out.push("- ${item.id.text} [${std.json.encode(item.kind).replace("\"", "")}] ${o.short(item.summary, 90)} · $state")
+        out.push("    made ${ago(now, .Some(item.created_at))} · told ${ago(now, item.digested_at)} · reviewed ${ago(now, item.reviewed_at)} · notified ${ago(now, item.notified_at)}")
+    }
+
+    let letters: Vec<json.Kept<data.Letter>> = o.boards.value.outbox.filter({ l => l.value.board == id })
+    out.push("\nmessages that aren't there yet (${letters.len()}):")
+    for l in letters.slice(letters.len().saturating_sub(MOST_SHOWN), letters.len()) {
+        let state: str = if l.value.given_up is .Some(why) { "given up: ${o.short(why, 140)}" } else if o.on_way.contains_str(l.value.id) { "being sent" } else { "waits" }
+        // What the user wrote stays theirs until it is sent: it may be an answer.
+        let text: str = std.text.join(l.value.lines.map({ line => if line.value.by_user == .Some(true) { "(the user's own words)" } else { line.value.text.clone() } }), " ")
+        out.push("- to the ${l.value.seat.name()} · since ${ago(now, .Some(l.value.since))} · ${l.value.tries} tries · $state · ${o.short(text, 140)}")
+    }
+
+    out.push("\npull request events (newest first, since this engine started):")
+    let told: Vec<ToldOfPull> = o.pull_log.told.filter({ one => one.board == id })
+    if told.is_empty() { out.push("- none") }
+    for i in 0..std.num.min(told.len(), MOST_SHOWN) {
+        let one: view ToldOfPull = told[told.len() - 1 - i]
+        out.push("- ${o.short(one.pull, 140)} ${one.what} → ${one.seat.name()} · ${ago(now, .Some(one.at))} · ${if one.by_card { "card" } else { "watch" }} · ${o.went(one)}")
+    }
+    // Once more as a whole, for what stands beside each other only here.
+    o.redactor.clean(std.text.join(out, "\n"))
+}

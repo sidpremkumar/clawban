@@ -144,6 +144,8 @@ test "the agent gets its answer whatever becomes of the server, and nothing is d
         ("opens the app", ["t"], [.Says(200, FINE), .Says(200, SAID)], "", .None, true, HI, "/health new, /call new", 1)
         ("a pane", ["t"], [.Says(200, FINE), .Says(200, SAID)], "a", .Some("p\n"), false, HI, "/health p, /call p", 0)
         ("a pane that starts", ["t"], [.Says(503, "{}"), .Says(200, FINE), .Says(503, "{}"), .Says(200, SAID)], "a", .Some("p"), false, HI, "/health p, /health p, /call p, /call p", 0)
+        // One that no board names is told so once it has asked often enough.
+        ("a pane that nobody seats", ["t"], [.Says(503, "{}") for _ in 0..=SOON.tokens], "a", .Some("p"), true, PENDING, std.text.join(["/health p" for _ in 0..=SOON.tokens], ", "), 0)
         ("a pane's token is no good", ["t"], [.Says(401, "{}")], "a", .Some("p"), true, "refusing fallback", "/health p", 0)
         // Nobody but the server that wrote the file gets a token, neither the user's nor a pane's.
         ("a stranger", ["t"], [.Stranger(.Nothing)], "a", .None, false, "Clawban isn't running", "", 0), ("a pane and a stranger", ["t"], [.Stranger(.OtherPort)], "a", .Some("p"), false, "Clawban isn't running", "", 0)

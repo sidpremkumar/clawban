@@ -118,3 +118,21 @@ test "beside the widest panel the board scrolls until its last column is whole" 
     let .Some(last) = r.w.rect_of(strip.child(number<base.of.Column>(75).text()).child("column")) else { assert false; return }
     assert edge.w > 700.0 && last.w > 200.0 && last.x + last.w <= edge.x
 }
+
+test "the board's debug text is read once, copied with the end of the open chat, and one that can't be read is said" {
+    let r = crewed()
+    let read = data.Read.Debug(number(1))
+    let thread = data.Thread { id: chat_of("captain-1"), runtime: .T3, status: .Completed, title: "Captain" }
+    r.gives(.Chat { thread: thread.id.clone(), most: 100, before: .None }, .Chat(data.ChatPage { items: [data.ChatItem { by: .Minion, id: "m", text: "The pier is painted." }], thread }))
+    let _ = shell.App.asks(mut r.a)
+    r.presses(.CopyDebug)
+    assert r.a.window.reads.contains(read)
+    r.gives(read.clone(), .Own(.Debug("Clawban debug")))
+    let copied: Vec<str> = []
+    for one in shell.App.asks(mut r.a) { if one is .Copy { text } { copied.push(text.clone()) } }
+    assert r.says("Copied debug info") && r.says("It has words from the board and the chat, so read it before you share it.") && !r.a.window.reads.contains(read)
+    assert copied == ["Clawban debug\n\n\nlast of the open chat:\n- minion: The pier is painted."]
+    r.presses(.CopyDebug)
+    r.came(.Unread { it: data.Unread { read: read.clone(), why: data.Refused { why: "That isn't there any more." } } })
+    assert !r.a.window.reads.contains(read) && r.says("That isn't there any more.")
+}

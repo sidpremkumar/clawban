@@ -12,6 +12,8 @@ struct Town {
     secrets: Map<str, str> = Map.new(), has_rex: bool = true, has_t3: bool = true, slow: bool = false, locked: bool = false, gives_up: bool = false
     /// Method, address, authorization and how many redirects.
     sent: Vec<str> = [], ran: Vec<str> = [], now: u64 = 0
+    /// The secrets that were written or taken away.
+    wrote: Vec<str> = []
 }
 
 priv fn all_well() -> Vec<(str, u32, str)> {
@@ -40,7 +42,7 @@ layer Outdoors(town: Shared<std.sync.Mutex<Town>>, signing_in: Shared<std.sync.M
     }
     fn sha256(bytes: Vec<u8>) -> Vec<u8> { Vec.from_fn(32, { _ => 7 }) }
     fn may_set() fails { outside.Failed } {}
-    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {}
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { Shared.with_mutex(town) { mut t => t.wrote.push("$name ${value.is_some()}") } }
     fn find(tool: str) -> Option<str> { Shared.with_mutex(town) { mut t => if if tool == "rex" { t.has_rex } else { t.has_t3 } { .Some("/bin/$tool") } else { .None } } }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         Shared.with_mutex(town) { mut t =>
@@ -76,7 +78,7 @@ priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, To
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files: runtime() })
     defer Shared.release_mutex<outside.System>(move system)
     let said: Vec<str> = provide { outside.FakeSystem(system) } { provide { Outdoors(kept, signing_in) } {
-        if is_dry { provide { outside.DryRun } { answers(step, secrets, signing_in) } } else { answers(step, secrets, signing_in) }
+        if is_dry { provide { outside.DryRun(.Dry) } { answers(step, secrets, signing_in) } } else { answers(step, secrets, signing_in) }
     } }
     // Whatever was typed is taken out of everything from then on.
     if step is .Whose(_, _) && !Shared.with_mutex(secrets, { mut r => r.clean("a $KEY b") }).contains("[REDACTED]") { said.push("the key isn't hidden") }
@@ -151,6 +153,13 @@ test "each service says how it stands, and what is missing" {
         let three: (Vec<str>, Town) = came(town.clone(), .Look)
         assert three.0[0] == "\"refused\" Not reachable. Is T3 Code running?" && three.0[2].starts_with("\"refused\" ") && three.0[3].starts_with("\"needsSetup\" ")
         assert !three.1.sent.any({ line => line.contains("g.example.com") })
+        // Neither the address nor the token is in what a service says about itself, also when its answer has them.
+        town.secrets.insert(data.GRAFANA_ADDRESS.clone(), "https://g.example.com")
+        for status in [302u32, 400, 401, 429, 500] {
+            town.says = [("https://g.example.com/api/org", status, "{\"message\":\"no $KEY at https://g.example.com\"}")]
+            let row: str = came(town.clone(), .Look).0[3].clone()
+            assert !row.starts_with("\"works\"") && !row.contains("example.com") && !row.contains(KEY)
+        }
         town.locked = true
         let four: (Vec<str>, Town) = came(town.clone(), .Look)
         assert four.0[2] == "\"unreadable\" The saved keys can't be read." && four.0[3] == four.0[2]
@@ -165,6 +174,19 @@ test "when every service answers in the last moment, one look at all of them sti
         // Linear's sign-in is renewed twice, which is the most there is.
         assert one.1.sent.filter({ line => line.contains("linear") }).len() == 4 && one.1.ran.len() == 1
         assert one.1.now / 1_000_000 > 180_000 && one.1.now / 1_000_000 < engine.Patience {}.long_ms - 60_000
+    }
+}
+
+test "a look that fails or finds nobody asks each service once, and signs nobody out" {
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let token: str = "https://mcp.linear.app/token"
+        for says in [Vec<(str, u32, str)>.new(), [(token.clone(), 503u32, "")], [(token.clone(), 400, "{\"error\":\"invalid_grant\"}")]] {
+            let town: Town = Town { says: says.clone() }
+            for (name, key) in [(data.LINEAR_SIGN_IN, EXPIRED), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
+            let (rows, after): (Vec<str>, Town) = came(move town, .Look)
+            assert rows.all({ row => !row.starts_with("\"works\"") && !row.starts_with("\"off\"") }) && after.wrote.is_empty()
+            for at in ["linear.app", "g.example.com", "127.0.0.1"] { assert after.sent.filter({ line => line.contains(at) }).len() == 1 }
+        }
     }
 }
 
@@ -188,9 +210,36 @@ test "a program that hangs costs its own row alone, and a dry run starts none" {
         // Only these two are ever started, and Rex never with leave to start its server.
         assert town.ran == ["rex --autostart=false version --json", "clove --version"]
         let (held, after): (Vec<str>, Town) = came(Town {}, .Needs, true)
-        let not_now: str = "Not looked at in a dry run."
-        assert held[..4] == ["\"unchecked\" $not_now", "Rex CLI: $not_now", "Rex Server & Remote Control: $not_now", "Clove: $not_now"] && held[4..] == rows[4..] && after.ran.is_empty()
+        let not_now: str = "This is a dry run, so Clawban didn't run rex."
+        assert held[..4] == ["\"unchecked\" $not_now", "Rex CLI: $not_now", "Rex Server & Remote Control: $not_now", "Clove: ${not_now.replace("rex", "clove")}"] && held[4..] == rows[4..] && after.ran.is_empty()
         let (looked, then): (Vec<str>, Town) = came(Town {}, .Look, true)
         assert looked[1] == "\"unchecked\" $not_now" && then.ran.is_empty()
+    }
+}
+
+layer Fine: outside.Accounts {
+    fn stands(service: data.Service) -> data.ServiceRow { data.ServiceRow { service, state: .Works, says: "Connected" } }
+    fn needs() -> outside.Needs { outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works, says: "Connected" }, rows: [data.NeedRow { name: "Rex", state: .Works, says: "1.0" }] } }
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } { "" }
+    fn sign_in() -> outside.SignedIn fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
+    fn connect_t3() fails { outside.Failed } {}
+    fn is_here(app: data.Runtime) -> bool { true }
+}
+
+test "agents' tokens that can't be read now are said under Rex, and nothing more once they are there" {
+    provide { std.sys.MemFs, files.NoNotes, Fine } {
+        let (redactor, folder): (keys.Redactor, files.Folder) = (keys.Redactor.new(), files.Folder.open("/tokens")?)
+        std.sys.write_text("/tokens/.registry.json.icloud", "[]")?
+        let tokens: Shared<std.sync.Mutex<engine.Tokens>> = Shared.new_mutex<engine.Tokens>(engine.Tokens.open(folder, mut redactor))
+        defer Shared.release_mutex<engine.Tokens>(move tokens)
+        let secrets: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(move redactor)
+        defer Shared.release_mutex<keys.Redactor>(move secrets)
+        provide { WithTokens(tokens, secrets) } {
+            let (row, all): (data.ServiceRow, outside.Needs) = (outside.Accounts.stands(.Rex), outside.Accounts.needs())
+            assert row.state == .NeedsSetup && row.says.contains("registry.json can't be read: ${files.AWAY}") && all.rex == row && all.rows.len() == 2 && all.rows[1].says == row.says
+            assert outside.Accounts.stands(.Linear).state == .Works
+            std.sys.Fs.rename("/tokens/.registry.json.icloud", "/tokens/registry.json")?
+            assert outside.Accounts.stands(.Rex).state == .Works && outside.Accounts.needs().rows.len() == 1
+        }
     }
 }

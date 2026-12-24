@@ -4,12 +4,12 @@ test "a menu is lines of depth, flags, keys and title, and each line has its mes
     let m = Menu.new<u64>()
     m.begin("Theme")
     m.choice("Light", 1, true)
-    m.choice("Dark", 2, false)
+    m.choice("Dark", 2, false, "moon.\tfill")
     m.end()
     m.item_if(false, "Sync", 3, "⌘R")
     m.line()
     m.danger("Delete\tBoard\nnow", 4)
-    assert m.lines() == "0\te\t\tTheme\n1\tec\t\tLight\n1\te\t\tDark\n0\t\t⌘R\tSync\n0\t\t\t-\n0\ted\t\tDelete Board now\n"
+    assert m.lines() == "0\te\t\tTheme\n1\tec\t\tLight\n1\te:moon. fill\t\tDark\n0\t\t⌘R\tSync\n0\t\t\t-\n0\ted\t\tDelete Board now\n"
     let sent: Vec<u64> = [sent_by(m, i) ?? 0 for i in -1i64..7]
     assert sent == [0, 0, 1, 2, 3, 0, 4, 0]
 }

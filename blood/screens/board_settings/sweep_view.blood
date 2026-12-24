@@ -62,7 +62,7 @@ priv fn draw_tree(mut v: ui.View<SweepIn>, i: u64, s: Sweep, row: data.WorktreeR
         if may_go(row) && !row.ignored.is_empty() {
             let count = row.ignored.len()
             screens.pick.tick(mut v, files_key(row.path), if count == 1 { "Delete this file too, which git ignores and nobody can bring back:" } else { "Delete these $count files too, which git ignores and nobody can bring back:" }, s.finder, t, { move what => SweepIn.Find { what: move what } }) { mut _v => }
-            v.col("names", ui.Box { pad: ui.Insets { left: 30.0 } }) { mut v => for n in 0..count { v.item_styled(n, row.ignored[n], t.words(mut v, .Mono, .TextDim)) } }
+            v.col("names", ui.Box { pad: ui.Insets { left: 30.0 } }) { mut v => for n in 0..count { v.text_box("file $n", row.ignored[n], .Fill, .Hug, t.words(mut v, .Mono, .TextDim)) } }
         }
     }
 }

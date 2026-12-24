@@ -51,7 +51,7 @@ test "labels are picked from the repository of the latest card when the board ha
     r.a.s.heard(.Labels { folder: "/made-up/kettle" }, .Err("gh isn't signed in."))
     r.a.s.heard(.Labels { folder: "/made-up/harbour" }, .Ok(all_there()))
     r.settle()
-    assert !r.says().contains("signed in")
+    assert !r.says().contains("gh isn't signed in")
     // With agents of its own the board's repository counts.
     r.press("Hand cards")
     let _ = r.outs()
@@ -124,7 +124,7 @@ test "what is open gets the labels once the board has them, and how it went is s
     r.press("Label Existing PRs")
     assert r.outs() == asks
     r.a.s.labelling("")
-    r.a.s.labelled(data.LabelsWent { labelled: 2, failed: 1 })
+    r.a.s.labelled(.Some(data.LabelsWent { labelled: 2, failed: 1 }))
     r.settle()
     assert r.says().contains("Labelled 2 PRs, 1 failed.") && r.outs() == ""
     r.press("Choose Labels")
@@ -141,13 +141,13 @@ test "what is open gets the labels once the board has them, and how it went is s
     r.a.s.labelling("")
     assert r.outs() == asks
     r.a.s.labelling("")
-    r.a.s.labelled(data.LabelsWent {})
+    r.a.s.labelled(.Some(data.LabelsWent {}))
     r.settle()
     assert r.says().contains("No open PRs.") && !r.says().contains("The disk is full.")
     // What it would do, and one that was asked for elsewhere.
     r.press("Label Existing PRs")
-    r.a.s.labelled(data.LabelsWent { why: .Some("Nothing was labelled: this is a dry run.") })
-    r.a.s.labelled(data.LabelsWent { labelled: 9 })
+    r.a.s.labelled(.Some(data.LabelsWent { why: .Some("Nothing was labelled: this is a dry run.") }))
+    r.a.s.labelled(.Some(data.LabelsWent { labelled: 9 }))
     r.settle()
     assert r.says().contains("this is a dry run") && r.a.s.draft.changes("", data.Settings {}).is_empty()
 }
@@ -175,4 +175,15 @@ test "a new board starts with its labels when it has agents" {
     r.press("Hand cards")
     r.a.s.save()
     assert !r.outs().contains("PrLabels")
+}
+
+test "whether the GitHub CLI can be used is said, and that nothing is labelled until it can" {
+    let until = "PRs aren't labelled until gh is installed and signed in."
+    for (why, says) in [("The GitHub CLI (gh) isn't signed in.", "Not signed in: run gh auth login"), ("gh isn't installed where Clawban looks for it.", "gh isn't installed")] {
+        let r = rig_labels([], .Err(why.clone()))
+        assert r.says().contains("GitHub CLI") && r.says().contains(says) && r.says().contains(until)
+    }
+    let r = rig_labels([], .Ok(all_there()))
+    assert r.says().contains("Installed and signed in") && !r.says().contains(until)
+    assert !rig_labels([], .Err("GitHub can't be reached.")).says().contains("GitHub CLI")
 }

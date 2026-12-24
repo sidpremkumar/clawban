@@ -15,6 +15,18 @@ struct Led {
     to: Option<data.Place> = .None
     /// Whether the user was in a field for a secret since they last went elsewhere: going elsewhere would drop it.
     has_secret: bool = false
+    /// Where the user was when `next` came.
+    from: Spot = Spot {}
+    /// Whether they are on their way somewhere since (`Window.heads`), which may be the place they are at.
+    went: bool = false
+}
+
+/// All that says where the window stands. `yard` is `.None` until the board's page says whether it opens in its yard.
+@derive(Eq) struct Spot { on: sidebar.On = .Nothing, card: Option<base.Id<base.of.Card>> = .None, pull: str = "", covered: bool = false, yard: Option<bool> = .None }
+
+fn Window.spot(w: Window) -> Spot {
+    let pull = if w.pulls.page.is_empty() { "" } else { w.pulls.page[0].url.clone() }
+    Spot { on: w.side.on, card: w.card.on, pull, covered: w.panel.covered, yard: if w.stands() is .Some(it) { .Some(it.yard) } else { .None } }
 }
 
 /// The window comes to the front. While the user is in Clawban already, a sheet is open, a secret is typed or the pull request in sight has
@@ -27,10 +39,21 @@ fn Mac.leads(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
     }
     if is_here { return a.waits_for_press(at, mut cmds) }
     a.window.led.next = .Some(at.clone())
+    a.window.led.from = a.window.spot()
+    a.window.led.went = false
     cmds.after(LAID, .Led)
 }
 
-/// Goes there if nothing is in the way. A window that is closed, minimised or behind another isn't laid out, so the place waits until somebody
+/// Whether the user went elsewhere since `next` came, in whatever way. A page that came meanwhile is no way of theirs.
+priv fn Window.went_on(w: Window) -> bool {
+    let (was, now) = (w.led.from.clone(), w.spot())
+    if was.yard.is_none() || now.yard.is_none() { was.yard = now.yard }
+    w.led.went || !(was.on is .Nothing) && now != was
+}
+
+priv fn Window.is_at(w: Window, at: data.Place) -> bool { match at { .Board(id) => w.side.on == .Board(id), .Card(id) => w.card.on == .Some(id), _ => false } }
+
+/// Goes there if nothing is in the way and the user didn't go elsewhere meanwhile. A window that is closed, minimised or behind another isn't laid out, so the place waits until somebody
 /// sees it.
 fn Mac.led(mut a: Mac, was_laid: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(at) = a.window.led.next.clone() else { return }
@@ -39,8 +62,10 @@ fn Mac.led(mut a: Mac, was_laid: bool, mut cmds: ui.Cmds<Msg>) {
         return
     }
     a.window.led.next = .None
+    let went = a.window.went_on()
+    if went && a.window.is_at(at) { return }
     let writes: bool = a.window.side.on is .Pulls && a.window.pulls.has_draft()
-    if writes || a.window.led.has_secret || a.window.sheets > 0 { a.waits_for_press(at, mut cmds) } else { a.window.go(Opens { at: .Some(at.clone()) }) }
+    if went || writes || a.window.led.has_secret || a.window.sheets > 0 { a.waits_for_press(at, mut cmds) } else { a.window.go(Opens { at: .Some(at.clone()) }) }
 }
 
 priv fn Mac.waits_for_press(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
@@ -53,6 +78,7 @@ fn Mac.on_toast(mut a: Mac, what: kit.ToastIn, mut cmds: ui.Cmds<Msg>) {
     if a.toasts.on(what, mut cmds, { what => .Toasts { what } }) is .Some(.Act { id, name, .. }) && name == GO {
         a.toasts.dismiss(id)
         if std.mem.replace(mut a.window.led.to, .None) is .Some(at) {
+            a.window.board_prefs.give_way()
             a.leave_prefs(mut cmds)
             a.window.go(Opens { at: .Some(at) })
         }

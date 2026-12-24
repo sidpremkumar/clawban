@@ -3,7 +3,7 @@
 namespace shell
 
 pub struct Menu<Msg> {
-    /// One item a line: its depth, its flags, its keys and its title, with a tab between them.
+    /// One item a line: its depth, its flags with the name of its symbol after a colon, its keys and its title, with a tab between them.
     priv text: str = ""
     /// What each line sends.
     priv msgs: Vec<Option<Msg>> = []
@@ -28,9 +28,9 @@ pub fn Menu.item_if<Msg>(mut m: Menu<Msg>, on: bool, title: str, move msg: Msg, 
     m.add(title, if on { "e" } else { "" }, keys, .Some(move msg))
 }
 
-/// One of several to choose from, with a check at the chosen one.
-pub fn Menu.choice<Msg>(mut m: Menu<Msg>, title: str, move msg: Msg, chosen: bool) {
-    m.add(title, if chosen { "ec" } else { "e" }, "", .Some(move msg))
+/// One of several to choose from, with a check at the chosen one. `symbol` is the name of a system symbol before the title.
+pub fn Menu.choice<Msg>(mut m: Menu<Msg>, title: str, move msg: Msg, chosen: bool, symbol: str = "") {
+    m.add(title, "${if chosen { "ec" } else { "e" }}${if symbol == "" { "" } else { ":${plain(symbol)}" }}", "", .Some(move msg))
 }
 
 /// Red, for what can't be undone.
@@ -42,10 +42,11 @@ pub fn Menu.line<Msg>(mut m: Menu<Msg>) { m.add("-", "", "", .None) }
 /// The lines, for AppKit and for tests.
 pub fn Menu.lines<Msg>(m: Menu<Msg>) -> str { m.text.clone() }
 
+/// A board or a section may have any name.
+priv fn plain(words: str) -> str { words.replace("\n", " ").replace("\t", " ") }
+
 priv fn Menu.add<Msg>(mut m: Menu<Msg>, title: str, flags: str, keys: str, move msg: Option<Msg>) {
-    m.text.push("${m.depth}\t$flags\t$keys\t")
-    // A board or a section may have any name.
-    m.text.push(title.replace("\n", " ").replace("\t", " "))
+    m.text.push("${m.depth}\t$flags\t$keys\t${plain(title)}")
     m.text.push("\n")
     m.msgs.push(move msg)
 }
@@ -62,7 +63,7 @@ pub struct Tray<Msg> {
 fn Tray.is_like<Msg>(t: Tray<Msg>, other: Tray<Msg>) -> bool { t.count == other.count && t.label == other.label && t.menu.lines() == other.menu.lines() }
 
 /// What a line sends; nothing for a line that isn't there.
-priv fn sent_by<Msg: std.Clone>(m: Menu<Msg>, line: i64) -> Option<Msg> {
+pub fn sent_by<Msg: std.Clone>(m: Menu<Msg>, line: i64) -> Option<Msg> {
     if line < 0 || line.to_u64() >= m.msgs.len() { return .None }
     m.msgs[line.to_u64()].clone()
 }

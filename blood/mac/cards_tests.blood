@@ -164,8 +164,35 @@ test "syncing from the menu bar shows on the board, and a second press starts no
 test "a link in the sidebar opens only in the browser" {
     let r = on_board()
     let _ = r.commands()
-    for (url, opens) in [("https://linear.app/harbour", true), ("clawban://board/${number<base.of.Board>(2).text()}", false), ("file:///etc/hosts", false)] {
+    for (url, opens) in [("https://example.com/harbour", true), ("clawban://board/${number<base.of.Board>(2).text()}", false), ("file:///etc/hosts", false)] {
         r.hear(.Side { what: .Browse { url: url.clone() } })
         assert r.opened() == (if opens { [url.clone()] } else { [] }) && r.a.window.side.on == .Board(number(1))
     }
+}
+
+test "the columns, the cards and those at work have their colors as long as the settings say so" {
+    let r = on_board()
+    assert !r.a.window.cards.screen.board.tint && !r.a.window.cards.screen.board.loud
+    for on in [true, false, true] {
+        let settings = data.Settings { appearance: json.keep(data.SettingsAppearance { status_colors: on, loud_working_cards: !on }) }
+        r.revision += 1
+        r.came(.Page { it: data.Held { read: .Settings, revision: r.revision, page: .Settings(data.SettingsPage { settings }) } })
+        assert r.a.window.cards.screen.board.tint == on && r.a.window.cards.screen.board.loud == !on
+    }
+    // Another board has them too.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, false))
+    assert r.a.window.cards.screen.board.tint && r.a.window.cards.screen.board.cols.len() == 0
+}
+
+test "the labels for a right click in the board's list are read, and what came goes to that list" {
+    let r = on_board()
+    let url = "https://github.com/acme/harbor/pull/7"
+    let labels = data.Read.Sources(.PullLabels { pull: url.clone() })
+    r.hear(.Cards { what: .List(.Do { out: .Labels { url: url.clone() } }) })
+    let n: u64 = 0
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Fresh { n: own, read } && read == labels { n = own } }
+    assert n > 0 && r.a.window.cards.labels.len() == 1
+    r.came(.Fresh { n, it: .Ok(data.Held { read: labels.clone(), revision: 1, page: .Named([data.Named { id: "docs", name: "docs" }]) }) })
+    assert r.a.window.cards.labels.is_empty() && r.a.toasts.is_empty()
 }

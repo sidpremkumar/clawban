@@ -1,0 +1,289 @@
+/// A board's settings in a sheet over the window, and over that sheet the one with the board's worktrees. What the user does there goes to the
+/// engine once, and its answer back to the sheet that asked. When that sheet is closed by then, the window says it.
+namespace mac
+
+/// Of the box with the captain's instructions.
+priv const OWN_SLOT: u32 = 810_000
+
+/// What a command from the settings is for. After `Labels { then: true }` the board has the labels, and its open pull requests are to get them.
+priv enum OfBoard { Save, Repo, Labels { then: bool }, Image { url: str } }
+
+struct BoardPrefs {
+    /// None or one of each.
+    open: Vec<screens.board_settings.Screen> = []
+    sweep: Vec<screens.board_settings.Sweep> = []
+    /// The worktrees don't show, but some of them are still being removed.
+    sweep_hidden: bool = false
+    /// The button that opened it, which has the keyboard again after it closes.
+    from: Option<ui.Id> = .None
+    /// The command that removes worktrees. Until it is answered no other one goes out, whatever is pressed.
+    sweeps: Option<u64> = .None
+    /// The board whose settings are to open, once its page is read.
+    to: Option<base.Id<base.of.Board>> = .None
+    page: Option<(data.BoardPage, u64)> = .None
+    /// How often they were opened. An answer for an earlier time is said over the window.
+    turn: u64 = 0
+    asked: Vec<(u64, u64, OfBoard)> = []
+    /// Boards whose open pull requests are getting labels, each with its turn.
+    labels: Vec<(base.Id<base.of.Board>, u64)> = []
+    /// The lists that the sheets wait for.
+    lists: Vec<data.Source> = []
+    /// What no sheet is there to say.
+    says: Vec<kit.Toast> = []
+}
+
+fn board_prefs_id() -> ui.Id { ui.key("mac").child("board settings") }
+
+fn BoardPrefs.is_open(p: BoardPrefs) -> bool { !p.open.is_empty() }
+fn BoardPrefs.shows_sweep(p: BoardPrefs) -> bool { !p.sweep.is_empty() && !p.sweep_hidden }
+
+/// The board that they are of, or are to be.
+priv fn BoardPrefs.board(p: BoardPrefs) -> Option<base.Id<base.of.Board>> { if p.to is .Some(id) { return .Some(id) }; if p.is_open() && p.page is .Some((page, _)) { .Some(page.board.id) } else { .None } }
+
+fn BoardPrefs.reads(p: BoardPrefs) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [.Sources(what.clone()) for what in p.lists]
+    if p.board() is .Some(id) { out.push(.Board(id)) }
+    out
+}
+
+/// Opens the settings of the board that they are to open for, as soon as its page is there.
+fn Mac.open_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let .Some(id) = a.window.board_prefs.to else { return }
+    // Under another sheet they don't open.
+    if a.window.board_prefs.is_open() || a.window.finds.is_open() || a.window.making.is_open() { a.window.board_prefs.to = .None; return }
+    let page: Option<(data.BoardPage, u64)> = if a.window.board_prefs.page is .Some(it) && it.0.board.id == id { .Some(it.clone()) } else if a.window.page is .Some(it) && it.0.board.id == id { .Some(it.clone()) } else { .None }
+    let .Some((page, revision)) = page else { return }
+    a.window.board_prefs.to = .None
+    let .Some(known) = a.window.making.settings.clone() else { return a.show(kit.Toast { mood: .Info, title: "Your settings are still opening.", key: "later" }, mut cmds) }
+    let s = screens.board_settings.Screen.new(board_prefs_id().child("own").child("sheet"), OWN_SLOT, page, revision, known.settings, a.theme)
+    s.bars = a.system.bars
+    a.window.board_prefs.page = .Some((page, revision))
+    a.window.board_prefs.turn += 1
+    a.window.board_prefs.open.push(s)
+}
+
+/// What the engine read.
+fn BoardPrefs.takes(mut p: BoardPrefs, it: data.Held) {
+    match it.page {
+        .Settings(page) => for s in mut p.open { s.know(page.settings) }
+        .Board(page) => if p.board() == .Some(page.board.id) {
+            p.page = .Some((page.clone(), it.revision))
+            for s in mut p.open { s.show(page, it.revision) }
+        }
+        .Named(all) => if it.read is .Sources(what) { p.hears(what, .Ok(all.clone())) }
+        .Own(.Repo(page)) => if it.read is .Sources(what) && what is .Repo { folder } && p.stops(what) { for s in mut p.open { s.looked(folder, page) } }
+        .Own(.Worktrees(rows)) => if it.read is .Sources(what) && p.stops(what) { for s in mut p.sweep { if is_of(what, s.board) { s.heard(.Ok(rows.clone())) } } }
+        _ => ()
+    }
+}
+
+/// True for a list that is waited for, which it is no longer.
+priv fn BoardPrefs.stops(mut p: BoardPrefs, what: data.Source) -> bool {
+    let waits = p.lists.contains(what)
+    p.lists.retain { one => one != what }
+    waits
+}
+priv fn is_of(what: data.Source, id: base.Id<base.of.Board>) -> bool { if what is .Worktrees { board } { board == id } else { false } }
+priv fn BoardPrefs.hears(mut p: BoardPrefs, what: data.Source, came: Result<Vec<data.Named>, str>) { if p.stops(what) { for s in mut p.open { s.heard(what, came) } } }
+
+/// True for a page that only the sheets asked for: they say themselves why it can't be read.
+fn BoardPrefs.misses(mut p: BoardPrefs, it: data.Unread) -> bool {
+    if it.read is .Board(id) && p.to == .Some(id) { p.to = .None }
+    let .Sources(what) = it.read else { return false }
+    if !p.lists.contains(what) { return false }
+    let why = in_one(refusal(it.why))
+    if what is .Worktrees { .. } {
+        let _ = p.stops(what)
+        for s in mut p.sweep { s.heard(.Err(why.clone())) }
+    } else { p.hears(what, .Err(why)) }
+    true
+}
+
+priv fn BoardPrefs.is_now(p: BoardPrefs, turn: u64) -> bool { p.is_open() && turn == p.turn }
+
+/// How a command ended. True when nobody else says anything about it.
+fn Window.board_prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
+    if w.board_prefs.sweeps == .Some(n) {
+        w.board_prefs.sweeps = .None
+        w.board_prefs.swept(how)
+        return true
+    }
+    let at = w.board_prefs.asked.view_of().find_index({ one => one.0 == n })
+    let .Some(i) = at else { return false }
+    let .Some((_, turn, what)) = w.board_prefs.asked.try_remove(i) else { return false }
+    let (why, is_now) = (how.why(), w.board_prefs.is_now(turn))
+    // Closed in between, the settings can't ask for the second half of what the user pressed.
+    if what is .Labels { then: true } && !is_now && why == "" && w.board_prefs.page is .Some((page, _)) { w.label_pulls(page.board.id, turn) }
+    if what is .Labels { then: false } && why != "" { w.board_prefs.labels.retain { one => one.1 != turn } }
+    // The path of a picture is no sentence.
+    if !is_now { return why == "" && what is .Image { .. } }
+    for s in mut w.board_prefs.open { match what { .Save => s.answered(why), .Repo => s.added(why), .Labels { .. } => s.labelling(why), .Image { url } => s.fetched(url, picture_in(how)) } }
+    why != "" || what is .Image { .. }
+}
+
+/// The copy of a picture from the web that the engine fetched, or why there is none.
+fn picture_in(how: Ended) -> Result<str, str> { if how is .Did(answer) { if answer.notes.len() == 1 { .Ok(answer.notes[0].clone()) } else { .Err("There is no picture at that address.") } } else { .Err(how.why()) } }
+
+/// The user looks and decides: an answer that got lost isn't asked for again.
+priv fn BoardPrefs.swept(mut p: BoardPrefs, how: Ended) {
+    let came: Result<data.Answer, data.Refused> = match how {
+        .Did(answer) => .Ok(answer.clone())
+        .Refused(why) => .Err(why.clone())
+        .Gone(gone) => .Err(data.Refused { why: if gone.may_have_acted { "Clawban's engine didn't answer." } else { "Clawban's engine didn't answer, so nothing was removed." }, may_have_happened: gone.may_have_acted })
+    }
+    for s in mut p.sweep {
+        s.answered(came)
+        if p.sweep_hidden { p.says.push(kit.Toast { mood: if s.is_clean() { .Info } else { .Warning }, title: "Worktrees", detail: s.said(), stays: true }) }
+    }
+    if p.sweep_hidden { p.end_sweep() }
+}
+
+priv fn BoardPrefs.end_sweep(mut p: BoardPrefs) {
+    p.sweep = []
+    p.sweep_hidden = false
+    p.lists.retain { what => !(what is .Worktrees { .. }) }
+}
+
+priv fn Window.label_pulls(mut w: Window, board: base.Id<base.of.Board>, turn: u64) {
+    w.act(.Board(.LabelPulls { board }))
+    w.board_prefs.asked.push((w.count, turn, .Labels { then: false }))
+    w.board_prefs.labels.push((board, turn))
+}
+
+/// How labelling the open pull requests of this board went. Without a board nobody will hear any more how it went on any.
+fn Window.labelled(mut w: Window, what: Option<(base.Id<base.of.Board>, data.LabelsWent)>) {
+    let waits = std.mem.replace(mut w.board_prefs.labels, [])
+    let had = false
+    for (board, turn) in waits {
+        // One answer is for one press.
+        if what is .Some((id, _)) && (had || id != board) { w.board_prefs.labels.push((board, turn)); continue }
+        had = true
+        let went: Option<data.LabelsWent> = if what is .Some((_, went)) { .Some(went.clone()) } else { .None }
+        if w.board_prefs.is_now(turn) { for s in mut w.board_prefs.open { s.labelled(went) }; continue }
+        let name = w.boards.boards.find({ b => b.id == board })
+        w.board_prefs.says.push(kit.Toast { mood: if went is .Some(_) { .Info } else { .Warning }, title: if name is .Some(b) { "Labels on ${b.name}" } else { "Labels" }, detail: screens.board_settings.labels_words(went), stays: true })
+    }
+}
+
+/// Something else is to show. What the user changed and didn't save stays open over it, so that it isn't lost.
+fn BoardPrefs.give_way(mut p: BoardPrefs) {
+    p.to = .None
+    p.hide_sweep()
+    for s in mut p.open { if !s.is_changed() { s.close() } }
+}
+/// True when they stay open for something else that is to show.
+fn BoardPrefs.keeps_changes(mut p: BoardPrefs) -> bool {
+    p.give_way()
+    p.open.view_of().any({ s => s.is_changed() })
+}
+priv fn BoardPrefs.hide_sweep(mut p: BoardPrefs) { if p.sweeps is .Some(_) { p.sweep_hidden = true } else { p.end_sweep() } }
+
+/// Shows the worktrees of this board. Those that are being removed still have their sheet, and it shows again.
+priv fn Mac.open_sweep(mut a: Mac, board: base.Id<base.of.Board>, mut cmds: ui.Cmds<Msg>) {
+    if a.window.board_prefs.sweeps is .Some(_) {
+        if a.window.board_prefs.sweep.view_of().any({ s => s.board == board }) { a.window.board_prefs.sweep_hidden = false; return }
+        return a.show(kit.Toast { mood: .Info, title: "Worktrees of another board are still being removed.", key: "later" }, mut cmds)
+    }
+    let s = screens.board_settings.Sweep.new(board_prefs_id().child("trees").child("sheet"), board)
+    s.set_bars(a.system.bars)
+    a.window.board_prefs.end_sweep()
+    a.window.board_prefs.sweep.push(s)
+}
+
+fn Mac.on_board_prefs(mut a: Mac, what: screens.board_settings.In, mut cmds: ui.Cmds<Msg>) {
+    let asked = ui.Cmds.new<screens.board_settings.In>()
+    for s in mut a.window.board_prefs.open { s.on(what.clone(), a.theme, mut asked) }
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.BoardPrefs { what: move what } })) })
+}
+fn Mac.on_sweep(mut a: Mac, what: screens.board_settings.SweepIn, mut cmds: ui.Cmds<Msg>) {
+    let asked = ui.Cmds.new<screens.board_settings.SweepIn>()
+    for s in mut a.window.board_prefs.sweep { s.on(what.clone(), mut asked) }
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Sweep { what: move what } })) })
+}
+
+/// Does what the two sheets gave out.
+fn Mac.heed_board_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let (outs, swept): (Vec<screens.board_settings.Out>, Vec<screens.board_settings.SweepOut>) = ([], [])
+    for s in mut a.window.board_prefs.open { outs = std.mem.replace(mut s.outs, []) }
+    let turn = a.window.board_prefs.turn
+    for out in outs {
+        match out {
+            .Do(command) => {
+                a.window.act(command.clone())
+                a.window.board_prefs.asked.push((a.window.count, turn, .Save))
+            }
+            .Label(.Board(.LabelPulls { board })) => a.window.label_pulls(board, turn)
+            .Label(command) => {
+                a.window.act(command.clone())
+                a.window.board_prefs.asked.push((a.window.count, turn, .Labels { then: true }))
+            }
+            .AddRepo { folder } => {
+                a.window.act(.App(.AddRepo { folder: folder.clone() }))
+                a.window.board_prefs.asked.push((a.window.count, turn, .Repo))
+            }
+            .Ask(what) => {
+                a.window.board_prefs.lists.push(what.clone())
+                // What a chat reads already doesn't come a second time.
+                if a.window.chats_models(what) is .Some(came) { a.window.board_prefs.hears(what, came) }
+            }
+            .ChooseFolder => a.window.ask_folder(.Board)
+            .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .ChooseImage => a.window.ask_folder(.BoardIcon)
+            .FetchImage { url } => {
+                a.window.act(.App(.FetchIcon { url: url.clone() }))
+                a.window.board_prefs.asked.push((a.window.count, turn, .Image { url: url.clone() }))
+            }
+            .Settings => a.window.prefs.to = .Some("")
+            .Web { url } => a.window.open_web(url)
+            .Copy { text } => a.asks.push(.Copy { text: text.clone() })
+            .Delete { board } => a.on_side(.Ask(.Delete(board)), mut cmds)
+            .Worktrees { board, from } => {
+                a.window.board_prefs.from = .Some(from)
+                a.open_sweep(board, mut cmds)
+            }
+            .Close => {
+                a.window.board_prefs.open = []
+                a.window.left_dialog(false)
+                a.window.board_prefs.hide_sweep()
+                a.window.board_prefs.lists.retain { what => what is .Worktrees { .. } }
+            }
+        }
+    }
+    for s in mut a.window.board_prefs.sweep { swept = std.mem.replace(mut s.outs, []) }
+    for out in swept {
+        match out {
+            .Look => for s in a.window.board_prefs.sweep { a.window.board_prefs.lists.push(.Worktrees { board: s.board }) }
+            .Do(command) => if a.window.board_prefs.sweeps is .None {
+                a.window.act(command.clone())
+                a.window.board_prefs.sweeps = .Some(a.window.count)
+            }
+            .Close => {
+                a.window.board_prefs.hide_sweep()
+                if a.window.board_prefs.from is .Some(id) { cmds.focus(id) }
+            }
+        }
+    }
+    for toast in std.mem.replace(mut a.window.board_prefs.says, []) { a.show(toast.clone(), mut cmds) }
+}
+
+fn BoardPrefs.measured(mut p: BoardPrefs, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let again = false
+    for s in mut p.open { if s.measured(scene, now_ns) { again = true } }
+    if p.shows_sweep() { for s in mut p.sweep { if s.measured(scene) { again = true } } }
+    again
+}
+
+fn draw_board_prefs(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let p = w.board_prefs
+    // The app's settings show alone, and these are there again after them.
+    if !p.is_open() || w.prefs.is_open() { return }
+    v.stack("board settings", ui.Box.fill()) { mut v =>
+        for s in p.open {
+            v.scope("own", { move what: screens.board_settings.In => Msg.BoardPrefs { what: move what } }) { mut v =>
+                screens.board_settings.draw(mut v, "sheet", s, t)
+                screens.board_settings.draw_over(mut v, "over", s, t)
+            }
+        }
+        if p.shows_sweep() { for s in p.sweep { v.scope("trees", { move what: screens.board_settings.SweepIn => Msg.Sweep { what: move what } }) { mut v => screens.board_settings.draw_sweep(mut v, "sheet", s, t) } } }
+    }
+}

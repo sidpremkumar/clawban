@@ -1,0 +1,203 @@
+namespace ios.host
+
+priv const AT: str = "/phone/Unsent"
+
+priv fn words_of(h: Host, thread: str) -> str { (h.phone.drafts.find({ d => d.of.text == thread }) ?? ios.Draft { of: base.TextId { text: "" }, text: "" }).text.clone() }
+priv fn drafted(thread: str, text: str) -> ios.Draft { ios.Draft { of: base.TextId { text: thread.clone() }, text: text.clone() } }
+
+test "what wasn't sent is there again when the app opens, and nothing of it stays once it is" {
+    provide { files.Fake } {
+        let h = Host.open(AT, 0)
+        assert h.save() && !std.sys.Fs.exists("$AT/unsent-1.json")?
+        h.phone.drafts = [drafted("captain-0", " Ship it "), drafted("card-CLW-212", "  "), drafted("canvas shipping", "Bigger letters")]
+        assert h.save()
+        for faults in [0u32, 1] {
+            let again = Host.open(AT, faults)
+            assert words_of(again, "captain-0") == " Ship it " && words_of(again, "canvas shipping") == "Bigger letters" && again.phone.drafts.len() == 2
+        }
+        // Once they are sent, nothing of them stays.
+        let sent = Host.open(AT, 0)
+        assert sent.phone.trouble == ""
+        sent.phone.drafts = []
+        assert sent.save() && std.sys.Fs.list(AT)?.is_empty()
+    }
+}
+
+test "words that the app may fail over are set aside one after the other, and all come back when it starts anew" {
+    provide { files.Fake } {
+        for (faults, text) in [(0u32, "one"), (2, "two"), (3, "three")] {
+            let h = Host.open(AT, faults)
+            assert h.phone.drafts.is_empty()
+            // Another fault, with nothing typed since, loses nothing.
+            assert Host.open(AT, 2).phone.drafts.is_empty()
+            h.phone.drafts = [drafted("a", text), drafted("b $text", text)]
+            assert h.save()
+        }
+        assert std.sys.Fs.list(AT)?.len() == 3
+        // After one fault the last of them comes back, and the others go on waiting.
+        assert words_of(Host.open(AT, 1), "a") == "three" && std.sys.Fs.list(AT)?.len() == 3
+        let anew = Host.open(AT, 0)
+        assert words_of(anew, "a") == "one\n\ntwo\n\nthree" && words_of(anew, "b one") == "one" && words_of(anew, "b two") == "two" && anew.phone.drafts.len() == 4
+        assert std.sys.Fs.list(AT)?.len() == 1 && words_of(Host.open(AT, 0), "a") == "one\n\ntwo\n\nthree"
+    }
+}
+
+test "a file that can't be read yet is neither written over nor removed, and its words come back once it can" {
+    provide { files.Fake } {
+        let h = Host.open(AT, 0)
+        h.phone.drafts = [drafted("a", "older"), drafted("b", "two")]
+        assert h.save()
+        // A folder in its place can't be read either.
+        std.sys.Fs.rename("$AT/unsent-1.json", "/phone/locked")?
+        std.sys.Fs.create_dir_mode("$AT/unsent-1.json", 448)?
+        for faults in [0u32, 1] {
+            let again = Host.open(AT, faults)
+            assert again.phone.drafts.is_empty()
+            again.phone.drafts = [drafted("a", "newer")]
+            assert again.save() && std.sys.Fs.exists("$AT/unsent-1.json")?
+            again.phone.drafts = []
+            assert again.save() && std.sys.Fs.exists("$AT/unsent-1.json")?
+            again.phone.drafts = [drafted("a", "newer")]
+            if faults == 1 {
+                std.sys.Fs.remove_tree("$AT/unsent-1.json")?
+                std.sys.Fs.rename("/phone/locked", "$AT/unsent-1.json")?
+                assert again.save() && words_of(again, "a") == "older\n\nnewer" && words_of(again, "b") == "two"
+                assert [e.name.clone() for e in std.sys.Fs.list(AT)?] == ["unsent-2.json"]
+            }
+        }
+    }
+}
+
+priv fn kept(ask: str, words: str) -> str { { let all: Vec<screens.sent.Kept> = [screens.sent.Kept { key: "row", ask: ask.clone(), words: words.clone() }]; std.json.encode(all) } }
+
+test "an answer that comes back goes before what is typed there now, and one to another question stands beside it" {
+    for (older, newer, want) in [(kept("q", "one"), kept("q", "two"), kept("q", "one two")), (kept("q", "one"), kept("r", "two"), "${kept("r", "two").replace("]", "")},${kept("q", "one").replace("[", "")}"), (kept("q", "one"), "", kept("q", "one"))] {
+        let p = Host.new().phone
+        p.bridge.bring_back(newer)
+        assert p.bring_back("{\"inbox\":\"${older.replace("\"", "\\\"")}\"}") && p.bridge.unsent() == want
+    }
+}
+
+test "words are left out only when they are the same or whole first lines of the others" {
+    for (older, newer, want) in [
+        ("not know", "no", "not know\n\nno"), ("no", "not know", "no\n\nnot know"), ("I do not", "not", "I do not\n\nnot"), ("one", "one", "one")
+        ("one\n\ntwo", "one", "one\n\ntwo"), ("one", "one\n\ntwo", "one\n\ntwo"), ("one", " ", "one")
+    ] {
+        let h = Host.new()
+        h.phone.drafts = [drafted("a", newer)]
+        assert h.phone.bring_back("{\"drafts\":[{\"to\":\"a\",\"text\":${std.json.encode(older.clone())}}]}") && words_of(h, "a") == want
+    }
+}
+
+test "a file that says nothing, a folder that can't be made and one that is gone cost no more than the words" {
+    provide { files.Fake } {
+        std.sys.Fs.create_dir_mode("/phone", 448)?
+        std.sys.Fs.create_dir_mode(AT, 448)?
+        let bad: Vec<Vec<u8>> = [std.bytes.of_str(text) for text in ["", "{", "[]", "{\"drafts\":[{\"to\":1}]}", "{\"drafts\":[{\"to\":\"a\",\"text\":\"b\"}],\"tray\":\"{\"}"]]
+        bad.push([0xffu8, 0xfe, 0x7b])
+        for bytes in bad {
+            let f = files.Folder.open(AT)?
+            f.save("unsent-1.json", bytes.clone())?
+            let h = Host.open(AT, 0)
+            assert h.phone.drafts.is_empty() && h.phone.trouble == UNREADABLE
+            // It stays on the disk as it is, whatever is typed, sent or fails.
+            for typed in [true, false] {
+                h.phone.drafts = [drafted("a", "one") for _ in 0..1 if typed]
+                assert h.save() && f.load("unsent-1.json", 1000)? == .Some(bytes.clone())
+            }
+            for faults in [1u32, 2] { assert Host.open(AT, faults).phone.drafts.is_empty() }
+            assert f.load("unsent-1.json", 1000)? == .Some(bytes.clone())
+        }
+        let nowhere = Host.open("", 0)
+        nowhere.phone.drafts = [drafted("a", "one")]
+        assert !nowhere.save()
+        let gone = Host.open(AT, 0)
+        std.sys.Fs.remove_tree(AT)?
+        gone.phone.drafts = [drafted("a", "one")]
+        assert !gone.save() && gone.phone.drafts.len() == 1
+    }
+}
+
+test "an answer that is typed in the Inbox is kept too, and a secret never" {
+    provide { ui.WindowHost, std.sys.Clock.Test, files.Fake } {
+        for (kind, name) in [(data.RequestKind.Secret, "The secret"), (.Question, "Your answer")] {
+            let h = Host.open(AT, 0)
+            let of = ios.made_up.card_thread("CLW-212")
+            h.made.missions = []
+            for i in 0..h.made.talks.len() { if h.made.talks[i].of == of { h.made.talks[i].requests = [data.Request { id: "q-212", kind, text: "The key?" }] } }
+            h.phone.place = .Inbox
+            let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 393 * 16, b: 1600 * 16, t_ns: 1 }, true)
+            for n in 0..6u64 { let _ = h.turn(0, 2 + n) }
+            let field = ui.Id.none()
+            for id in h.surface.window.slab.v.decl.id { if h.surface.window.a11y.speak(id).contains("$name, text field") { field = id } }
+            h.surface.window.input_with(mut h.phone, .Focus { id: field }, ios.draw, hear)
+            assert h.keyed(0, 1, "hunter2", 20) & TYPES != 0 && h.save()
+            let text = h.phone.unsent()
+            assert text.contains("hunter2") == (kind is .Question) && std.sys.Fs.list(AT)?.is_empty() == (kind is .Secret)
+            if kind is .Question { assert Host.open(AT, 1).phone.unsent() == text }
+        }
+    }
+}
+
+test "the view hears where the web pages go, that a sheet hides them, and when to look at the clock" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = Host.new()
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 393 * 16, b: 852 * 16, t_ns: 1 }, true)
+        let _ = h.turn(0, 2)
+        let out: Vec<f32> = [9.0 for _ in 0..28u64]
+        assert h.pages(mut out) == 0
+        h.phone.on(.Over { on: true }, mut ui.Cmds.new<ios.In>())
+        assert h.turn(0, 3) & SCREEN != 0
+        for n in 0..4u64 { let _ = h.turn(0, 4 + n) }
+        assert h.pages(mut out) == 1 && out[0] == 2.0 && out[1] == 1.0 && out[4] == 1.0 && out[5] == 1.0 && out[8] == 393.0 && out[9] > 400.0 && out[12] == 393.0 && out[11] <= out[7] && out[11] + out[13] >= out[7] + out[9]
+        assert h.page_html(2).contains("width=device-width") && h.page_html(2).contains("default-src 'none'")
+        assert h.page_did(0, 2, 1, "900", 9) & TELLS != 0
+        h.phone.on(.Sheet { which: .Some(.Boards) }, mut ui.Cmds.new<ios.In>())
+        for n in 0..4u64 { let _ = h.turn(0, 10 + n) }
+        assert h.pages(mut out) == 1 && out[5] == 0.0
+        h.phone.on(.Sheet { which: .None }, mut ui.Cmds.new<ios.In>())
+        h.phone.on(.Share, mut ui.Cmds.new<ios.In>())
+        assert h.turn(0, 20) & SHARES != 0 && h.turn(0, 21) & SHARES == 0 && h.due is .None
+        h.phone.on(.Go { place: .Inbox }, mut ui.Cmds.new<ios.In>())
+        for n in 0..4u64 { let _ = h.turn(0, 30 + n) }
+        assert h.due.is_some()
+    }
+}
+
+test "a finger that comes down on a field and goes on to scroll gives it no focus, and a tap does" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = Host.new()
+        h.made.missions = []
+        h.phone.place = .Inbox
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 393 * 16, b: 1600 * 16, t_ns: 1 }, true)
+        for n in 0..6u64 { let _ = h.turn(0, 2 + n) }
+        let field = ui.Id.none()
+        for id in h.surface.window.slab.v.decl.id { if h.surface.window.a11y.speak(id).contains("Your answer, text field") { field = id } }
+        let at = h.surface.window.rect_of(field) ?? ui.Rect.zero()
+        assert at.h >= 44.0
+        let (a, b) = (((at.x + 20.0) * 16.0).to_i32(), ((at.y + at.h / 2.0) * 16.0).to_i32())
+        for (last, focused) in [(ui.engine.EV_BLUR, false), (ui.engine.EV_UP, true), (ui.engine.EV_BLUR, true)] {
+            let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a, b, t_ns: 20 }, true)
+            let types = h.event(0, ui.engine.HostEvent { kind: last, mods: 0, a, b, t_ns: 21 }, true) & TYPES != 0
+            assert types == focused && (h.surface.window.focused() == field) == focused
+        }
+    }
+}
+
+test "a swipe that starts on a field scrolls the list" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = Host.new()
+        h.phone.place = .Inbox
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 402 * 16, b: 874 * 16, t_ns: 1 }, true)
+        for n in 0..8u64 { let _ = h.turn(0, 2 + n) }
+        let field = ui.Id.none()
+        for id in h.surface.window.slab.v.decl.id { if field == ui.Id.none() && h.surface.window.a11y.speak(id).contains("Your answer, text field") { field = id } }
+        let at = h.surface.window.rect_of(field) ?? ui.Rect.zero()
+        let (a, b) = (((at.x + 20.0) * 16.0).to_i32(), ((at.y + at.h / 2.0) * 16.0).to_i32())
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_DOWN, mods: 0, a, b, t_ns: 20 }, true)
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_BLUR, mods: 0, a, b, t_ns: 21 }, true)
+        for n in 0..5u64 { let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0, b: -40 * 16, t_ns: 30 + n }, true) }
+        for n in 0..3u64 { let _ = h.turn(0, 50 + n) }
+        assert at.h > 0.0 && at.y - (h.surface.window.rect_of(field) ?? ui.Rect.zero()).y > 150.0
+    }
+}

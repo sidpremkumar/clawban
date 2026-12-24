@@ -83,7 +83,7 @@ test "a picture goes to its file and onto the pull request, and nothing stays am
         assert first.why == "" && first.drawn == .Some(data.Drawn { across: 1600, bytes: 26, down: 900, height: 450, path: TO, posted: .Some("1 asked"), width: 800 })
         assert first.file == .Some(png.clone()) && first.left == 0 && first.github == ["github.picture u/7 Plan false"]
         // The selector goes on as it came, as a value of its own.
-        assert first.wishes.len() == 1 && first.wishes[0] is .Draw { board: HOME, canvas, part, theme, width: 800, scale: 2, .. } && canvas.text == "plan" && part == .Some(PART) && theme == .Light
+        assert first.wishes.len() == 1 && first.wishes[0] is .Draw { board, canvas, part, theme, width: 800, scale: 2, .. } && board == HOME && canvas.text == "plan" && part == .Some(PART) && theme == .Light
         // The Mac's own two links count as what they lead to, and no other name does.
         for (to, at) in [("/tmp/x.png", "/private/tmp/x.png"), ("/var/tmp/x.png", "/private/var/tmp/x.png"), ("/tmpx/x.png", "/tmpx/x.png"), ("/etc/x.png", "/etc/x.png")] {
             let came: Came = drawing(Play { to: .Some(to.clone()), at: at.clone(), bytes: png.clone() })?
@@ -204,9 +204,9 @@ test "pictures of canvases go after a week, and nothing else in their folder" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let (home, now): (str, base.Moment) = (dir.path().clone(), base.Moment.at(std.sys.Clock.wall()))
         std.sys.Fs.make_dir_all("$home/renders")?
-        for name in ["renders/canvas-a.png", "renders/canvas-b.png", "renders/canvas-c.txt", "renders/other.png", "own.png"] { std.sys.write_text("$home/$name", "x")? }
+        for name in ["renders/canvas-a.png", "renders/canvas-b.png", "renders/canvas-c.txt", "renders/icon-a.img", "renders/icon-b.png", "renders/other.png", "own.png"] { std.sys.write_text("$home/$name", "x")? }
         std.sys.Fs.symlink("$home/own.png", "$home/renders/canvas-link.png")?
-        let after: Vec<(i64, u64)> = [(6, 5), (8, 3)]
+        let after: Vec<(i64, u64)> = [(6, 7), (8, 4)]
         for (days, left) in after {
             clear_renders(home, base.Moment { ms: now.ms + days * 86_400_000 }, .None)
             assert std.sys.Fs.list("$home/renders")?.len() == left && std.sys.Fs.read_text("$home/own.png")? == "x"

@@ -8,7 +8,6 @@ const LACKS_MS: u64 = 10_000
 const NO_REMOTE: str = "Enable Remote Control in Rex.app Settings so Clawban can switch sessions."
 priv const CLI: str = "Rex CLI"
 priv const SERVER: str = "Rex Server & Remote Control"
-priv const HELD: str = "Not looked at in a dry run."
 priv const SLOW: str = "Rex took too long to answer. Quit Rex.app, open it again and try once more."
 
 /// The command, and the server with Rex.app at it. All of it works when both do; otherwise the first that doesn't says what
@@ -22,7 +21,7 @@ pub fn needs(secrets: Shared<std.sync.Mutex<keys.Redactor>>) -> Vec<data.NeedRow
         }
         .Err(why) => {
             let (state, of_server, server): (data.NeedState, data.NeedState, str) = match why.fault {
-                .DryRun => (.Optional, .Optional, HELD), .TimedOut => (.Warning, .Warning, "Not known: Rex didn't answer in time.")
+                .DryRun => (.Optional, .Optional, why.why.clone()), .TimedOut => (.Warning, .Warning, "Not known: Rex didn't answer in time.")
                 _ => (.Missing, .Warning, "Unavailable until Rex CLI with API revision $OLDEST or newer is installed.")
             }
             [data.NeedRow { name: CLI, state, says: why.why.clone() }, data.NeedRow { name: SERVER, state: of_server, says: server }]
@@ -37,7 +36,7 @@ priv fn ask_app(secrets: Shared<std.sync.Mutex<keys.Redactor>>, args: Vec<str>, 
 priv fn cli_says(secrets: Shared<std.sync.Mutex<keys.Redactor>>, until: u64) -> str needs { outside.Programs, std.sys.Clock } fails { outside.Failed } {
     if outside.Programs.find("rex").is_none() { fail not_usable("Rex CLI not found in trusted directories (~/.local/bin, /opt/homebrew/bin, Rex Server.app). Install Rex.") }
     let said = json.parsed(ask_app(secrets, ["version", "--json"], until) catch { why =>
-        fail match why.fault { .TimedOut => outside.Failed { fault: .TimedOut, why: SLOW }, .DryRun => outside.Failed { fault: .DryRun, why: HELD }, _ => unsaid(why.quoted) }
+        fail match why.fault { .TimedOut => outside.Failed { fault: .TimedOut, why: SLOW }, .DryRun => why.clone(), _ => unsaid(why.quoted) }
     })
     let (.Some(name), .Some(has)) = (json.filled(said, "rex_version"), json.number_in(said, "api_revision")) else {
         fail not_usable("Unexpected output from `rex version --json`. Clawban needs Rex API revision $OLDEST. Update Rex.")

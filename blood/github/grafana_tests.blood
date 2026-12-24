@@ -131,7 +131,7 @@ test "a token goes out only to the server it was entered for" {
                 let sent = s.sent()
                 std.test.assert_eq("$call to $address with $kept_for", !sent.is_empty(), goes)
                 assert sent.all({ one => one.redirects == 0 })
-                if !goes { assert why is .Some(no) && no.fault is .NotReady && no.why.starts_with("${data.GRAFANA_UNSET} Its token was entered for another address.") }
+                if !goes { assert why is .Some(no) && no.fault is .NotReady && no.why.starts_with("${data.GRAFANA_UNSET} ${if kept_for == "" { "The saved token is used once you confirm its address in" } else { "Its token was entered for another address." }}") }
             }
         }
     }
@@ -274,7 +274,7 @@ test "canvas queries only read, and of anything else nothing is sent, in a dry r
     s.says(200, .Some(SERIES))
     let system = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move system)
-    provide { std.sys.Clock.Test, outside.FakeSystem(system) } { provide { Wires(s.net) } { provide { outside.DryRun } { provide { OwnGrafana(s.address) } {
+    provide { std.sys.Clock.Test, outside.FakeSystem(system) } { provide { Wires(s.net) } { provide { outside.DryRun(.Dry) } { provide { OwnGrafana(s.address) } {
         for sql in [
             "select 1", " \r\n\tSeLeCt 1 ; \n", "-- INSERT; '\n/* ; \" */ SELECT 1 -- done; '", "SELECT 1; -- done", "WITH x AS (SELECT 1) SELECT * FROM x"
             "SELECT 'a; INSERT', \"b;\", `c;` FROM t", r"SELECT 'it\'s; ', 'it''s; ', '\\' FROM t", "WITH 'INSERT' AS a, inserted_at AS b SELECT a, b"

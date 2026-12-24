@@ -96,7 +96,10 @@ priv fn draw_part(mut v: ui.View<In>, s: Screen, part: Part, t: kit.Theme) {
             v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "open", "Open Settings…", kit.ButtonLook {}, t, .Settings) }
         }
         .Worktrees => kit.group(mut v, "worktrees", kit.GroupLook { title: "Worktrees", icon: "arrow.triangle.branch", note: "What agents left in this board's repository. Nothing goes that you didn't tick." }, t) { mut v =>
-            v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "open", "Clean Up Worktrees…", kit.ButtonLook {}, t, .Worktrees) }
+            v.row("buttons", ui.Box {}) { mut v =>
+                let from = v.scope_id().child("open").child("press")
+                kit.button(mut v, "open", "Clean Up Worktrees…", kit.ButtonLook {}, t, .Worktrees { from })
+            }
         }
         .Delete => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "delete", "Delete Board…", kit.ButtonLook { kind: .Danger, icon: "trash" }, t, .Delete) }
     }
@@ -125,25 +128,38 @@ priv fn draw_general(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             }
         }
         .Image => v.col("image", ui.Box { gap: 6.0 }) { mut v =>
+            let address = d.address.value.trim()
             v.row("choose", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 kit.button(mut v, "file", "Choose Image…", kit.ButtonLook {}, t, .ChooseImage)
                 let parts: Vec<str> = d.file.split("/")
-                if d.file != "" { draw_note(mut v, "is", parts[parts.len() - 1], t, .TextDim) }
+                if d.file != "" && address == "" { draw_note(mut v, "is", parts[parts.len() - 1], t, .TextDim) }
             }
-            kit.field(mut v, "address", "Image address", d.address, kit.FieldLook { hint: "https://…", role: .Mono, invalid: d.address.value.trim() != "" && !data.is_web(d.address.value.trim()) }, t, { move what => In.Address { what: move what } })
-            draw_note(mut v, "note", "PNG, JPEG, GIF or WebP up to 5 MB. GIFs animate. An address is fetched when you save.", t)
+            v.row("web", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.col("wide", ui.Box { w: .Fill }) { mut v => kit.field(mut v, "address", "Image address", d.address, kit.FieldLook { hint: "https://…", role: .Mono, invalid: address != "" && !data.is_web(address) }, t, { move what => In.Address { what: move what } }) }
+                kit.button(mut v, "fetch", if s.fetching != "" { "Fetching…" } else { "Show Picture" }, kit.ButtonLook { disabled: !s.can_fetch() }, t, .FetchImage)
+            }
+            draw_note(mut v, "note", "PNG, JPEG, GIF or WebP up to 5 MB. GIFs animate. An address is fetched when you save, or before that with Show Picture.", t)
+            if s.no_image != "" { draw_note(mut v, "none", s.no_image, t, .RedText) }
+            if d.file != "" && s.unshown == d.file { draw_note(mut v, "wrong", "Clawban can't show this file as a picture.", t, .RedText) }
         }
     }
 }
 
+/// A picture for an icon. The two are never mixed up: a saved name comes from a file that others write too, and only what the user picked in
+/// macOS's panel, or had the engine fetch, may be a path.
+@derive(Eq) pub enum Picture { Saved { name: str }, Chosen { path: str } }
+
+/// The picture that is its icon.
+pub fn Screen.picture(s: Screen) -> Option<Picture> {
+    if s.draft.file != "" { return .Some(.Chosen { path: s.draft.file.clone() }) }
+    if s.draft.was.icon is .Some(icon) && icon.value.image is .Some(image) { .Some(.Saved { name: image.value.file_name.clone() }) } else { .None }
+}
 /// The icon as it will be, as far as its picture is there.
 fn Screen.icon(s: Screen) -> kit.BoardIcon {
     let d = s.draft
     if d.icon is .Emoji && last_emoji(d.emoji.value) is .Some(text) { return .Emoji { text } }
     if d.icon is .Image {
-        let name = d.file.clone()
-        if name == "" && d.was.icon is .Some(icon) && icon.value.image is .Some(image) { name = image.value.file_name.clone() }
-        if s.pictures.get_cloned_str(name) is .Some(image) { return .Picture { image } }
+        if s.face is .Some(it) { return it.clone() }
     }
     .Symbol { name: d.symbol.clone() }
 }

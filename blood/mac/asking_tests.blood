@@ -1,0 +1,195 @@
+/// The looks at the services that the app makes by itself.
+namespace mac
+
+/// Those that wait for the engine, which gets them now.
+priv fn Rig.new_looks(mut r: Rig) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for one in std.mem.replace(mut r.a.window.orders, []) { if one is .Act { n, command, .. } { if command is .App(.Recheck { by_itself: .Some(true) }) { out.push(n) } } }
+    out
+}
+priv fn Rig.minutes(mut r: Rig, n: i64) { r.hear(.Now { at: base.Moment { ms: n * 60_000 }, zone: base.Span.minutes(0) }) }
+priv fn Rig.look_ended(mut r: Rig, n: u64) { r.came(.Ended { n, how: .Did(data.Answer { made: [], notes: [] }) }) }
+priv fn Rig.stands(mut r: Rig, state: data.ServiceState) {
+    r.revision += 1
+    r.came(.Page { it: data.Held { read: .Connections, revision: r.revision, page: .Connections(data.Connections { rows: [data.ServiceRow { service: .Rex, state }] }) } })
+}
+
+test "the services are asked at the start and every five minutes, one look at a time, and nobody hears how it went" {
+    let r = rig()
+    r.minutes(100)
+    assert r.new_looks().is_empty()
+    r.came(.Joined)
+    let first = r.new_looks()
+    assert first.len() == 1
+    // It has no answer yet.
+    r.minutes(110)
+    r.hear(.Side { what: .Services { open: true } })
+    assert r.new_looks().is_empty()
+    r.came(.Ended { n: first[0], how: .Refused(data.Refused { why: "The engine is busy." }) })
+    let second = r.new_looks()
+    assert second.len() == 1 && r.a.toasts.is_empty()
+    r.look_ended(second[0])
+    r.minutes(114)
+    assert r.new_looks().is_empty()
+    r.minutes(115)
+    let third = r.new_looks()
+    assert third.len() == 1
+    r.look_ended(third[0])
+    // The clock was put back.
+    r.minutes(50)
+    assert r.new_looks().len() == 1
+    // The next engine knows nothing yet, and never answers what the last one was asked.
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    r.minutes(60)
+    assert r.new_looks().is_empty()
+    r.came(.Joined)
+    assert r.new_looks().len() == 1
+}
+
+test "no service is asked while nobody can see the window, and what is due is asked once somebody can" {
+    for (goes, is_back) in [(Msg.Chat { it: .Seen { seen: false } }, Msg.Chat { it: .Seen { seen: true } }), (.Closed, .Reopened)] {
+        let r = rig()
+        r.came(.Joined)
+        let first = r.new_looks()
+        r.look_ended(first[0])
+        r.hear(goes.clone())
+        for n in [10i64, 20, 600] { r.minutes(n) }
+        assert r.new_looks().is_empty()
+        r.hear(is_back.clone())
+        assert r.new_looks().len() == 1
+    }
+}
+
+test "after a look that failed, as without a network, and after a long sleep the next one comes in its own time" {
+    for how in [Ended.Did(data.Answer { made: [], notes: [] }), .Refused(data.Refused { why: "Nobody is there." })] {
+        let r = rig()
+        r.minutes(100)
+        r.came(.Joined)
+        let first = r.new_looks()
+        r.stands(.Works)
+        r.stands(.Refused)
+        r.came(.Ended { n: first[0], how: how.clone() })
+        for n in [100i64, 101, 104] {
+            r.minutes(n)
+            r.stands(.Refused)
+            assert r.new_looks().is_empty()
+        }
+        // The Mac sleeps, and wakes for a moment now and then with its display off.
+        r.hear(.Chat { it: .Seen { seen: false } })
+        for n in [200i64, 300, 700] {
+            r.minutes(n)
+            assert r.new_looks().is_empty()
+        }
+        // After those hours there is one look, and not one for each five minutes.
+        r.hear(.Chat { it: .Seen { seen: true } })
+        let second = r.new_looks()
+        assert second.len() == 1
+        r.came(.Ended { n: second[0], how: how.clone() })
+        r.minutes(701)
+        assert r.new_looks().is_empty()
+    }
+}
+
+/// The user goes to another app and comes back.
+priv fn Rig.is_back(mut r: Rig) {
+    r.hear(.Front { is: false })
+    r.hear(.Front { is: true })
+}
+/// The one look there is by now, which ends like that.
+priv fn Rig.finds(mut r: Rig, state: data.ServiceState) needs { std.test.Asserts } {
+    let asked = r.new_looks()
+    assert asked.len() == 1
+    r.stands(state)
+    r.look_ended(asked[0])
+}
+
+test "after a look that failed the services are asked again when the window comes to the front, at most once a minute" {
+    let r = rig()
+    r.minutes(100)
+    r.hear(.Front { is: true })
+    r.came(.Joined)
+    r.finds(.Works)
+    r.minutes(102)
+    r.is_back()
+    // Nothing is wrong, so it has its time.
+    assert r.new_looks().is_empty() && !r.says("has a problem")
+    r.minutes(105)
+    r.finds(.Refused)
+    assert r.says("Rex has a problem")
+    for n in [106i64, 107, 108] {
+        r.minutes(n)
+        r.is_back()
+        r.finds(.Unreadable)
+        // However often the user comes and goes within that minute.
+        for _ in 0..3 { r.is_back() }
+        assert r.new_looks().is_empty()
+    }
+    // The last time counts still, once the minute is over. After that nobody came back.
+    r.minutes(109)
+    r.finds(.Refused)
+    for n in [110i64, 111, 113] {
+        r.minutes(n)
+        assert r.new_looks().is_empty()
+    }
+    r.is_back()
+    r.finds(.Works)
+    assert !r.says("has a problem")
+    r.minutes(115)
+    r.is_back()
+    assert r.new_looks().is_empty()
+}
+
+test "when the Mac wakes before its network is back, the services are asked once more a minute later" {
+    let r = rig()
+    r.minutes(100)
+    r.hear(.Front { is: true })
+    r.came(.Joined)
+    r.finds(.Works)
+    r.hear(.Chat { it: .Seen { seen: false } })
+    r.minutes(300)
+    assert r.new_looks().is_empty()
+    r.hear(.Chat { it: .Seen { seen: true } })
+    r.finds(.Refused)
+    assert r.new_looks().is_empty()
+    r.minutes(301)
+    r.finds(.Refused)
+    for n in [302i64, 303, 305] {
+        r.minutes(n)
+        assert r.new_looks().is_empty()
+    }
+    r.minutes(306)
+    r.finds(.Works)
+}
+
+test "a quiet engine is asked nothing by itself, and the one after it is" {
+    let r = rig()
+    r.came(.Quiet { why: "It ended three times in a row." })
+    r.came(.Joined)
+    for n in [10i64, 20] { r.minutes(n) }
+    r.hear(.Side { what: .Services { open: true } })
+    assert r.new_looks().is_empty()
+    r.came(.Apart { why: data.Refused { why: "The engine stopped." }, gave_up: false })
+    r.came(.Quiet { why: "" })
+    r.came(.Joined)
+    assert r.new_looks().len() == 1
+}
+
+test "the services are asked before their time when their list opens and when a setting takes back what one said" {
+    let r = rig()
+    r.came(.Joined)
+    let first = r.new_looks()
+    r.stands(.Unchecked)
+    r.look_ended(first[0])
+    r.hear(.Side { what: .Services { open: true } })
+    let opened = r.new_looks()
+    assert opened.len() == 1
+    r.look_ended(opened[0])
+    r.hear(.Side { what: .Services { open: false } })
+    // One that stays unknown is no news.
+    for state in [data.ServiceState.Unchecked, .Works] {
+        r.stands(state)
+        assert r.new_looks().is_empty()
+    }
+    r.stands(.Unchecked)
+    assert r.new_looks().len() == 1
+}

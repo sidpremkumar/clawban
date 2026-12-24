@@ -143,7 +143,7 @@ test "the board is picked from a list and kept, and nothing is added before it i
     s.does(.Boards)
     let lists = ""
     for ask in shell.App.asks(mut s.r.a) { if ask is .Menu { win: .Quick, x, y, menu } { if x > 0.0 && y > 0.0 { lists = menu.lines() } } }
-    assert lists == "0\tec\t\tBoard 1\n0\te\t\tBoard 2\n"
+    assert lists == "0\tec:tray\t\tBoard 1\n0\te:tray\t\tBoard 2\n"
     s.does(.Pick { board: number(2) })
     let sent = s.r.commands()
     assert sent.len() == 1 && sent[0].1 == .App(.Set { key: "app.quickAddBoard", value: std.json.encode(number<base.of.Board>(2)) })
@@ -160,4 +160,14 @@ test "each window closes and gets the keyboard by itself" {
     let cmds = ui.Cmds.new<Msg>()
     shell.App.update(mut s.r.a, Msg.Quick { it: .Seen }, mut cmds)
     assert !cmds.is_empty() && s.w.rect_of(title_field()) is .Some(_)
+}
+
+test "each board in the list of boards has its icon" {
+    let s = opened()
+    let page = data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Boats", symbol: "tray", icon: .Some(data.BoardIcon { emoji: .Some("⛵") }) }, data.BoardRow { id: number(2), name: "Chores", symbol: "map" }] }
+    s.r.page(.Boards(move page))
+    s.does(.Boards)
+    let lines = ""
+    for ask in shell.App.asks(mut s.r.a) { if ask is .Menu { menu, .. } { lines = menu.lines().replace("\t", "|") } }
+    assert lines == "0|e||⛵ Boats\n0|ec:map||Chores\n"
 }

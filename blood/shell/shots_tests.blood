@@ -3,17 +3,21 @@ namespace shell
 
 priv const BACK: kit.Srgb = kit.Srgb { r: 0.0, g: 0.0, b: 1.0 }
 priv fn shot(part: str = "") -> Shot { Shot { slot: 7, html: "", width: 800, scale: 2, part: part.clone(), back: BACK, path: "/nowhere" } }
-priv fn seen(h: f64, waits: f64 = 0.0, part: Option<Area> = .None) -> ShotNews { .Measured(.Some(Measured { waits, h, part })) }
+priv fn seen(h: f64) -> ShotNews { sees(h, 0.0, .None) }
+priv fn waiting(h: f64) -> ShotNews { sees(h, 1.0, .None) }
+priv fn sees(h: f64, waits: f64, part: Option<Area>) -> ShotNews { .Measured(.Some(Measured { waits, h, part })) }
+/// A page that is still from the start.
+priv fn still(h: f64, part: Option<Area>) -> Vec<ShotNews> { [.Loaded, sees(h, 0.0, part), sees(h, 0.0, part), sees(h, 0.0, part), sees(h, 0.0, part)] }
 priv fn box(x: f64, y: f64, w: f64, h: f64) -> Area { Area { x, y, w, h } }
 
 /// What it does for each of the news, in words.
 priv fn plays(shot: Shot, all: [ShotNews]) -> Vec<str> {
-    let is: ShotStep = .Loading
+    let at: ShotStep = .Loading
     let out: Vec<str> = []
     for news in all {
-        let (now, what) = step(shot, is, news)
-        is = move now
-        out.push(std.text.join([match one { .MeasureIn(_) => "measure", .Height(h) => "high $h", .Take(at) => "take ${at.x} ${at.y} ${at.w} ${at.h}", .End(why) => "end $why" } for one in what], ", "))
+        let (now, what) = step(shot, at, news)
+        at = move now
+        out.push(std.text.join([match one { .MeasureIn(_) => "measure", .Height(h) => "high ${h.to_i64()}", .Take(a) => "take ${a.x.to_i64()} ${a.y.to_i64()} ${a.w.to_i64()} ${a.h.to_i64()}", .End(why) => "end $why" } for one in what], ", "))
     }
     out
 }
@@ -25,23 +29,22 @@ test "a page is drawn once it has been as high as before three times in a row, a
 
 test "a page that waits for an answer isn't drawn before it has it, but none is waited for without end" {
     let waits: Vec<ShotNews> = [.Loaded]
-    for _ in 0..20 { waits.push(seen(900.0, waits: 1.0)) }
+    for _ in 0..20 { waits.push(waiting(900.0)) }
     assert plays(shot(), waits).all({ did => did == "measure" })
     for _ in 0..3 { waits.push(seen(900.0)) }
     let did = plays(shot(), waits)
     assert did[did.len() - 1] == "high 900, measure"
     let never: Vec<ShotNews> = [.Loaded]
-    for i in 0..MOST_POLLS { never.push(seen(900.0 + i.to_f64(), waits: 1.0)) }
+    for i in 0..MOST_POLLS { never.push(waiting(900.0 + i.to_f64())) }
     let last = plays(shot(), never)
     assert last[last.len() - 1] == "high 1019, measure" && last[..last.len() - 1].all({ did => did == "measure" })
 }
 
 test "a long page is cut off, and a part is drawn where it ends up" {
-    let still: fn(f64, Option<Area>) -> Vec<ShotNews> = { h, part => [.Loaded, seen(h, part: part), seen(h, part: part), seen(h, part: part), seen(h, part: part)] }
     let long = plays(shot(), still(30_000.0, .None))
     assert long[4] == "high 10000, measure"
     let news = still(900.0, .Some(box(10.0, 100.0, 300.0, 200.0)))
-    news.push(seen(900.0, part: .Some(box(10.0, 120.0, 300.0, 250.0))))
+    news.push(sees(900.0, 0.0, .Some(box(10.0, 120.0, 300.0, 250.0))))
     let moved = plays(shot("#a"), news)
     // The page stays as high as it was laid out.
     assert moved[4] == "high 300, measure" && moved[5] == "take 10 120 300 180"
@@ -104,11 +107,16 @@ priv fn looks(png: Vec<u8>, at: str) -> str needs { Native, RunLoop, std.test.As
     out
 }
 
+priv fn file(folder: str, name: str) -> str { "$folder/$name.png" }
+priv fn why_of(ends: [(u32, str)], slot: u32) -> str {
+    for (one, why) in ends { if one == slot { return why.clone() } }
+    "nothing"
+}
+
 test "pages are drawn into files without a window, at once and each as it is in the end" {
     provide { std.sys.Host, Native, RunLoop } {
         let dir = std.r#test.TempDir.new_in("/tmp", "shots")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let file: fn(str, str) -> str = { folder, name => "$folder/$name.png" }
         let at = dir.path().clone()
         let shots: Vec<Shot> = [
             // Higher than the window that it hasn't, and with nothing behind its lower half.
@@ -123,8 +131,7 @@ test "pages are drawn into files without a window, at once and each as it is in 
         ]
         std.sys.Fs.write(file(at, "there"), std.bytes.of_str("mine"))?
         let ends = draws(shots)
-        let why: fn(Vec<(u32, str)>, u32) -> str = { ends, slot => if ends.find({ one => one.0 == slot }) is .Some((_, why)) { why.clone() } else { "nothing" } }
-        assert [why(ends, n) for n in [1u32, 2, 3, 4, 5, 6]] == ["", "", "", "Nothing on the canvas fits that part.", "The picture of the canvas couldn't be saved.", "The picture of the canvas couldn't be saved."]
+        assert [why_of(ends, n) for n in [1u32, 2, 3, 4, 5, 6]] == ["", "", "", "Nothing on the canvas fits that part.", "The picture of the canvas couldn't be saved.", "The picture of the canvas couldn't be saved."]
         assert looks(std.sys.Fs.read(file(at, "whole"))?, "at(5, 5), at(1599, 1190), at(5, 1210), at(1599, 2399)") == "1600x2400 f00f f00f 00ff 00ff"
         assert looks(std.sys.Fs.read(file(at, "moves"))?, "at(25, 25), at(25, 75), at(200, 25)") == "400x100 f00f 0f0f 00ff"
         assert looks(std.sys.Fs.read(file(at, "part"))?, "at(1, 1), at(178, 118)") == "180x120 0f0f 0f0f"

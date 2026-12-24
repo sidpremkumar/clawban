@@ -253,6 +253,70 @@ test "the wheel goes to the list under it that can use it, down or across" {
     assert few.0.down.offset() == 0.0 && few.0.down.pull() == 0.0
 }
 
+@derive(Copy, Eq)
+priv enum Heard { List { what: ScrollIn }, Inner { what: ScrollIn }, Row, Field }
+
+/// Rows that listen for something of their own, one kind after the other, in a list that is longer than its view.
+priv struct Kinds { list: Scroll, long: Scroll, short: Scroll, rows: u64 = 0 }
+
+priv const KINDS: [str; 7] = ["plain", "listens", "takes", "field", "form", "long list", "short list"]
+
+priv fn draw_kinds(a: Kinds, mut v: ui.View<Heard>) {
+    let t = Theme.new(.Dark)
+    scroll(mut v, "list", "Kinds", a.list, ScrollLook {}, t, { what => .List { what } }) { mut v, i =>
+        v.stack_ix(i, ui.Box { h: pt(80.0) }) { mut v =>
+            match if i < KINDS.len() { KINDS[i] } else { "plain" } {
+                "listens" | "takes" => {
+                    v.button_box("press", KINDS[i], .Fill, .Fill, v.style(unseen()), .Row)
+                    let takes = i == 2
+                    v.on_input { move e => if e.kind is .Down { button: .Right, .. } { .Send(.Row) } else if takes && e.kind is .Wheel { .. } { .Take } else { .Pass } }
+                }
+                "field" => field(mut v, "text", "Name", ui.TextField {}, FieldLook { all_keys: true }, t, { move _what => .Field })
+                "form" => form(mut v, "text", "Your answer", ui.TextField {}, FormLook {}, t, { move _what => .Field })
+                "long list" => scroll(mut v, "inner", "Long", a.long, ScrollLook {}, t, { what => .Inner { what } }) { mut v, at => v.stack_ix(at, ui.Box { h: pt(40.0) }) { mut _v => () } }
+                "short list" => scroll(mut v, "inner", "Short", a.short, ScrollLook {}, t, { what => .Inner { what } }) { mut v, at => v.stack_ix(at, ui.Box { h: pt(40.0) }) { mut _v => () } }
+                _ => ()
+            }
+        }
+    }
+}
+
+priv fn Kinds.settle(mut a: Kinds, mut w: ui.Scene<Heard>) {
+    let (shell, list) = (ui.FakeShell {}, ui.key("list"))
+    for _ in 0..8 {
+        w.invalidate()
+        let _ = w.step_with(a, mut shell, ui.OutlineText {}, draw_kinds)
+        let row = list.child("rows").child("strip")
+        let moved = a.list.measured(w, list)
+        if a.long.measured(w, row.index(5).child("inner")) { moved = true }
+        if a.short.measured(w, row.index(6).child("inner")) { moved = true }
+        if !moved { return }
+    }
+}
+
+test "the wheel over a row is for the list, unless the row takes it, whatever else the row listens for" {
+    for i in 0..KINDS.len() {
+        let a = Kinds { list: Scroll.new(Vec.filled(20, 80.0f32)), long: Scroll.new(Vec.filled(10, 40.0f32)), short: Scroll.new(Vec.filled(1, 40.0f32)) }
+        let w = ui.Scene.open<Heard>(4096, 400.0, 600.0)
+        w.prefer(.Instant)
+        a.settle(mut w)
+        let q = w.rect_of(ui.key("list").child("rows").child("strip").index(i)) ?? ui.Rect.zero()
+        assert q.h == 80.0
+        // Straight onto the field, where there is one.
+        let y = if KINDS[i] == "form" { q.y + 15.0 } else { q.y + 20.0 }
+        w.input_with(mut a, .Wheel { x: q.x + 40.0, y, dy: 30.0 }, draw_kinds, { mut a, move m, move cmds =>
+            match m {
+                .List { what } => a.list.on(what, mut cmds, { what => .List { what } })
+                .Inner { what } => a.long.on(what, mut cmds, { what => .Inner { what } })
+                .Row | .Field => a.rows += 1
+            }
+            cmds
+        })
+        let want: (f32, f32, u64) = match KINDS[i] { "takes" => (0.0, 0.0, 0), "long list" => (0.0, 30.0, 0), _ => (30.0, 0.0, 0) }
+        std.test.assert_eq("over ${KINDS[i]}", (a.list.offset(), a.long.offset(), a.rows), want)
+    }
+}
+
 test "Tab goes through a long list and brings each row into view" {
     let (a, w) = opened(2000)
     // The two lists are stops of their own, and their keys scroll them.

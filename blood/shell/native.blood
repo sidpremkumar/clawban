@@ -70,17 +70,23 @@ pub extern service Native {
     fn under_tray(host: u64) = "shell_under_tray";
     /// It is about to close by itself, so nothing is to ask it any more.
     fn left_tray(host: u64) = "shell_left_tray";
-    fn picture_ask(host: u64, number: u64, path: [u8], most_w: u64, most_h: u64) = "shell_picture_ask";
+    fn picture_ask(host: u64, number: u64, path: [u8], most_w: u64, most_h: u64, moves: u64) = "shell_picture_ask";
+    /// Moves on the pictures that are due in that window, and puts into `next` when the next one is, or 0. 1 when one of them changed.
+    fn pictures_step(host: u64, now_ns: u64, mut next: [u64]) -> u64 = "shell_pictures_step";
     fn picture_next(mut out: [u64]) -> u64 = "shell_picture_next";
     fn picture_drop(host: u64, number: u64) = "shell_picture_drop";
     fn pictures_drop(host: u64) = "shell_pictures_drop";
     fn open_media(path: [u8]) = "shell_open_media";
     fn open_web(url: [u8]) = "shell_open_web";
+    /// 0 if no app takes such an address, 1 if one got it, and 2 if one takes it but macOS couldn't open it.
+    fn open_app(url: [u8]) -> u64 = "shell_open_app";
+    /// 1 if an app takes such an address. Nothing is opened.
+    fn takes(url: [u8]) -> u64 = "shell_takes";
     /// 1 when the app is there and was asked: 1 is T3 Code, also with a thread's page, and 2 is Rex, only without.
     fn open_in(app: u64, page: [u8]) -> u64 = "shell_open_in";
     /// Only for tests: what follows when the app could or couldn't, and the browser then could or couldn't. Nothing is opened.
     fn open_went(page: [u8], ok: u64, browser: u64) -> u64 = "shell_open_went";
-    /// Files if `files` is 1, else a folder.
+    /// Files if `files` is 1, a picture if it is 2, else a folder.
     fn pick(host: u64, files: u64) = "shell_pick";
     fn picked_next(mut head: [u64]) -> u64 = "shell_picked_next";
     fn picked_take(mut text: [u8]) = "shell_picked_take";

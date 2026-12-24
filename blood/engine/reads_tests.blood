@@ -7,7 +7,7 @@ layer Far(asked: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
     fn read(what: data.Read, wants: Needed) { Shared.with_mutex(asked) { mut all => all.push("${std.json.encode<data.Read>(what)} ${std.text.join(wants.from, ",")} ${std.text.join(wants.named, ",")}") } }
 }
 /// For who starts the workers, which look for skills and T3's theme in files.
@@ -226,6 +226,16 @@ test "each list to choose from comes from the service that has it" {
         let (came, asked) = far(.Sources(source.clone()), Needed {}, outside.Known { names: [(source.clone(), found.clone())] })
         assert came is .Ok(.Named(all)) && all == found && asked.len() == 1 && asked[0].starts_with("$who.names ")
     }
+    // Clove and git, of the folder that the app names. Only the answer that there is no git says so.
+    let repo: outside.Repo = outside.Repo { path: "/me/w", project: "/me/w", default_branch: .None, layout: .Other, in_clove: false, has_clove: true }
+    for (fails, page) in [
+        (Vec<(str, outside.Failed)>.new(), Option<data.RepoPage>.Some(data.RepoPage { is_git: true, layout: .Other, has_clove: true }))
+        ([("repos.repo", failed(.NotFound, "No git."))], .Some(data.RepoPage {})), ([("repos.repo", failed(.TimedOut, "Late."))], .None)
+    ] {
+        let (came, asked) = far(.Sources(.Repo { folder: "~/w" }), Needed {}, outside.Known { repos: [repo.clone()], fails: fails.clone() })
+        assert asked == ["repos.repo /me/w"]
+        if page is .Some(is) { assert came == .Ok(.Own(.Repo(is))) } else { assert came is .Err(why) && why.fault == .TimedOut }
+    }
     // A folder may be named from the user's own.
     let (_, at_home) = far(.Sources(.Labels { folder: "~/w" }), Needed {}, outside.Known {})
     assert at_home.len() == 1 && at_home[0].contains("/me/w")
@@ -285,6 +295,13 @@ test "one issue comes with the name of its state, the card that syncs with it an
     for (boards, wanted) in cases {
         let at: data.IssueAt = on_boards(data.Workspace { boards: boards.clone() }, found)
         assert at.board_name == (if wanted is .Some(n) { "B$n" } else { "" }) && at.board == (if wanted is .Some(n) { .Some(base.Id<base.of.Board> { uuid: std.Uuid { hi: 1, lo: n } }) } else { .None })
+    }
+    // One without a project, or of one that no board is for, goes to the team's board, and one of another team to none.
+    for (team, project, wanted) in [("t", "", "B1"), ("t", "mole", "B1"), ("sea", "pond", "")] {
+        let one: data.IssueAt = found.clone()
+        one.issue.team = base.TextId<base.of.LinearTeam> { text: team.clone() }
+        one.issue.project = if project == "" { .None } else { .Some(base.TextId<base.of.LinearProject> { text: project.clone() }) }
+        assert on_boards(data.Workspace { boards: [of_team(2, .Some("hill")), of_team(3, .Some("pond")), of_team(1, .None)] }, one).board_name == wanted
     }
     // A card that was only copied from it doesn't count.
     let boards: data.Workspace = if with_agent(true)? is .Everything(all) { all.clone() } else { data.Workspace {} }
@@ -365,6 +382,19 @@ test "the threads to search in are read once in half a minute, whatever the word
         }
         for none in ["", "  "] { assert o.wants(.SearchThreads(none.clone()), AT).is_none() && o.read(.SearchThreads(none.clone()))? == .Own(.FoundThreads(data.FoundThreads {})) }
         assert o.read(.SearchThreads("pond 1"))? == .Own(.FoundThreads(data.FoundThreads { threads: [known[1].clone()], trouble: .Some("Slow.") }))
+    }
+}
+
+test "where a link opens goes by the settings of this moment, and nothing outside is asked for it" {
+    provide { Lists } {
+        let o: Owner = opened("one")?
+        let what: data.Read = .Sources(.Opens { url: SEVEN.clone() })
+        assert is_far(what) && o.wants(what, AT) == .Some(Needed {})
+        o.settings.value.links.value.pull_requests = .Some(.Browser)
+        let .Some(wants) = o.wants(what, AT) else { assert false; return }
+        assert wants.links == data.SettingsLinks { pull_requests: .Some(.Browser) }
+        let (came, asked) = far(what, wants, outside.Known {})
+        assert came is .Ok(.Own(.Opens(it))) && it.apps == ["app:/me:${std.json.encode<data.SettingsLinks>(wants.links)}:$SEVEN"] && asked.is_empty()
     }
 }
 

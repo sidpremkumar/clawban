@@ -35,12 +35,12 @@ priv const REPAINT: f64 = 0.35
 priv const LOADS_IN: u64 = 20
 priv const DRAWN_IN: u64 = 40
 
-priv enum ShotStep { Loading, Settling { h: f64, steady: u64, polls: u64 }, Painting { at: Area }, Drawing }
+@derive(Copy) priv enum ShotStep { Loading, Settling { h: f64, steady: u64, polls: u64 }, Painting { at: Area }, Drawing }
 
 /// In whole points of the page.
 @derive(Copy, Eq, Show) priv struct Area { x: f64, y: f64, w: f64, h: f64 }
 
-priv enum ShotNews {
+@derive(Copy) priv enum ShotNews {
     Loaded
     Failed
     /// `waits`: for how many answers. `.None` when the page gave no numbers.
@@ -90,7 +90,7 @@ priv fn step(shot: Shot, is: ShotStep, news: ShotNews) -> (ShotStep, Vec<ShotDo>
         }
         .Drew { trouble } => return ended(match trouble { 0 => "", 1 => "macOS made no picture of the canvas.", _ => "The picture of the canvas couldn't be saved." })
     }
-    (is.clone(), [])
+    (is, [])
 }
 
 priv fn ended(why: str) -> (ShotStep, Vec<ShotDo>) { (.Drawing, [.End(why.clone())]) }

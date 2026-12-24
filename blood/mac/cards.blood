@@ -20,6 +20,8 @@ struct Cards {
     /// Counts the themes: one can't be compared with another.
     themed: u64 = 0
     zone: base.Span = base.Span { ms: 0 }
+    /// The pull requests whose repository's labels are being read, each by the number of its order.
+    labels: Vec<(u64, str)> = []
 }
 
 /// `at` is the scope of all screens.
@@ -84,6 +86,10 @@ fn Mac.cards_came(mut a: Mac, came: Came, mut cmds: ui.Cmds<Msg>) {
     match came {
         .Ended { n, how } => if take_own(mut a.window.cards.asked, n) is .Some(own) { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.went(own, how.plain(), mut asked) } }
         .Fresh { n, it } => {
+            if a.window.cards.labels.view_of().find_index({ one => one.0 == n }) is .Some(i) && a.window.cards.labels.try_remove(i) is .Some((_, pull)) {
+                let all: Result<Vec<str>, str> = match it { .Ok(held) => .Ok(if held.page is .Named(all) { [one.name.clone() for one in all] } else { [] }), .Err(why) => .Err(in_one(refusal(why))) }
+                return a.window.cards.screen.list.labels_came(pull, all)
+            }
             // The canvases ask for pages, too.
             let .Some(own) = take_own(mut a.window.cards.asked, n) else { return }
             if it is .Ok(held) && held.page is .Board(page) {
@@ -103,7 +109,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         if w.cards.screen.on_show().is_some() { w.cards.screen.leave() }
         w.cards.given = .None
         w.cards.screen.bar.is_away = false
-        w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Pull Requests" } else if row is .Some(b) { b.name.clone() } else { "" }
+        w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if w.side.on is .Pulls { "Pull Requests" } else if w.diagnosing.is_open() { "Diagnostics" } else if row is .Some(b) { b.name.clone() } else { "" }
         return
     }
     let mission: Option<data.MissionRow> = .None
@@ -158,9 +164,16 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
             w.cards.asked.push((w.count, n))
             w.orders.push(.Fresh { n: w.count, read: .Board(board) })
         }
-        .Browse { url } | .Pull { url, .. } => w.open_web(url)
+        .Browse { url } | .Pull { url, on: .Chosen } => w.open_web(url)
+        .Pull { url, on: .GitHub } => w.in_browser(url)
+        .Pull { url, on: .Linear } => w.in_linear(url)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
+        .Labels { pull } => {
+            w.count += 1
+            w.cards.labels.push((w.count, pull.clone()))
+            w.orders.push(.Fresh { n: w.count, read: .Sources(.PullLabels { pull: pull.clone() }) })
+        }
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
         .Go(goes) => return w.goes(goes)
     }
@@ -184,7 +197,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         .Review => return "The list of reviews"
         .CaptainsCanvas => w.show_captains_canvas()
         .Yard => w.turn_yard()
-        .Settings => return "Board settings"
+        .Settings => w.board_prefs.to = w.on
         // `heed_cards` does these.
         .Sidebar | .LinkCanvas | .NewSession | .FindAgent | .Import(_) | .ImportIssue(_) | .MissingTickets => ()
     }
@@ -195,6 +208,8 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
 fn Window.next_due(w: Window) -> Option<u64> {
     // They lie over all others.
     for s in w.prefs.open { return s.next_due() }
+    for one in w.tour.open { return one.next_due() }
+    for s in w.board_prefs.open { return s.next_due() }
     sooner(sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), if w.card.on.is_some() { w.card.screen.next_due() } else { .None }), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) && !w.has_yard() { w.cards.screen.board.next_due() } else if w.side.on is .Pulls { w.pulls.list.next_due() } else { .None }))
 }
 

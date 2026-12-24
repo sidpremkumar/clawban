@@ -8,7 +8,7 @@ layer Collects(state: Shared<std.sync.Mutex<Vec<Errand>>>): Outside {
     fn after(errands: Vec<Errand>) { Shared.with_mutex(state) { mut all => for e in errands { all.push(e.clone()) } } }
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
     fn read(what: data.Read, wants: Needed) {}
 }
 priv fn collected(state: Shared<std.sync.Mutex<Vec<Errand>>>) -> Vec<Errand> { Shared.with_mutex(state) { mut all => all.clone() } }
@@ -122,7 +122,7 @@ test "the canvas is looked up when it is its turn, and what is gone by then is s
                 }
             } } }
             let drew: Vec<data.Wish> = Shared.with_mutex(wishes) { mut all => all.clone() }
-            assert drew.len() == (if has_canvas && has_page { 1 } else { 0 }) && drew.all({ wish => wish is .Draw { board: HOME, canvas: PLAN, .. } })
+            assert drew.len() == (if has_canvas && has_page { 1 } else { 0 }) && drew.all({ wish => wish is .Draw { board, canvas, .. } && board == HOME && canvas == PLAN })
         }
     }
 }
