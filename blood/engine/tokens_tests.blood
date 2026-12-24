@@ -33,7 +33,7 @@ fn with_card(move boards: data.Workspace, i: u64, agent: str, settled: Option<bo
 }
 
 /// Boards on which every agent of the list is at work.
-fn at_work(t: Tokens) -> data.Workspace fails { std.json.Bad } {
+fn seated_all(t: Tokens) -> data.Workspace fails { std.json.Bad } {
     let boards: data.Workspace = std.json.decode<data.Workspace>(START)?
     let (board, card): (json.Kept<data.Board>, json.Kept<data.Card>) = (boards.boards[0].clone(), boards.cards[0].clone())
     for one in t.panes {
@@ -53,7 +53,7 @@ fn seat_in(bearer: Bearer) -> Option<outside.PaneRole> { if bearer is .Pane { se
 
 /// Which of them open anything, or will.
 fn works(t: Tokens, tokens: Vec<str>) -> Vec<bool> needs { outside.Hashes } fails { std.json.Bad } {
-    let boards: data.Workspace = at_work(t)?
+    let boards: data.Workspace = seated_all(t)?
     let out: Vec<bool> = []
     for token in tokens { out.push(t.whose(hash_of(token), boards) != .Nobody) }
     out
@@ -133,7 +133,7 @@ test "agents that the Swift app started keep their tokens, one broken file stops
         folder.save("cb_card.token", std.bytes.of_str("sample-card\n"))?
         let redactor: keys.Redactor = keys.Redactor.new()
         let t: Tokens = Tokens.open(folder, mut redactor)
-        assert seat_in(t.whose(hash_of("sample-captain"), seated_at(listed_home(), .Some(.Captain))?)) == .Some(.Seat(.Captain)) && seat_in(t.whose(hash_of("sample-card"), at_work(t)?)) == base.Id.parse<base.of.Card>("0c000000-0000-4000-8000-0000000000cd").map({ move card => outside.PaneRole.Card(card) })
+        assert seat_in(t.whose(hash_of("sample-captain"), seated_at(listed_home(), .Some(.Captain))?)) == .Some(.Seat(.Captain)) && seat_in(t.whose(hash_of("sample-card"), seated_all(t)?)) == base.Id.parse<base.of.Card>("0c000000-0000-4000-8000-0000000000cd").map({ move card => outside.PaneRole.Card(card) })
         assert t.whose(hash_of("sample-pending"), data.Workspace {}) == .NotYet && list_of(folder)? == SWIFTS && !redactor.clean("sample-card").contains("sample")
         let wrong: Vec<data.Refused> = t.troubles()
         assert wrong.len() == 1 && wrong[0].quoted == "cb_captain.token" && folder.load("cb_captain.token", 9)? == .Some([255, 254])

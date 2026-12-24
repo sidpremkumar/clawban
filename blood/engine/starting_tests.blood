@@ -123,7 +123,7 @@ test "a mission's mate that isn't seated is stopped and loses its token, also wh
     assert sits_down(.MissionMate(MISSION), true, "", [])?.0.is_empty()
 }
 
-fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } fails { std.json.Bad } { Shared.with_mutex(state) { mut t => t.whose(hash_of(token), at_work(t)?) } }
+fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } fails { std.json.Bad } { Shared.with_mutex(state) { mut t => t.whose(hash_of(token), seated_all(t)?) } }
 
 test "the real tokens begin with the pane and end with it" {
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {

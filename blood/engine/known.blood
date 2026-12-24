@@ -86,7 +86,7 @@ fn seat_by(boards: data.Workspace, is_it: |data.Coordinator| -> bool) -> Option<
 priv fn is_pane(pane: Option<json.Kept<data.RexPane>>, block: base.TextId<base.of.RexBlock>) -> bool { if pane is .Some(rex) { rex.value.block_id == block } else { false } }
 
 /// Who the agent of a token is, by its own id, and whether it is settled. A card's token has its card, which is looked at first.
-fn named(boards: data.Workspace, agent: base.TextId<base.of.Agent>, on: Option<base.Id<base.of.Card>>) -> Option<(data.Caller, bool)> {
+fn agent_named(boards: data.Workspace, agent: base.TextId<base.of.Agent>, on: Option<base.Id<base.of.Card>>) -> Option<(data.Caller, bool)> {
     if on is .Some(id) && boards.cards.find_index({ c => c.value.id == id }) is .Some(i) && on_card(boards.cards[i].value, agent) is .Some(found) { return .Some(found) }
     if seat_by(boards, { who => is_agent(who.rex, agent) }) is .Some((board, seat, who)) { return .Some((caller_in(board, seat), seat is .MissionMate(_) && (who.settled ?? false))) }
     for card in boards.cards { if on_card(card.value, agent) is .Some(found) { return .Some(found) } }

@@ -210,7 +210,7 @@ pub fn Tokens.whose(t: Tokens, hash: str, boards: data.Workspace) -> Bearer {
         if p.token_hash != hash { continue }
         let .Some(block) = p.block.clone() else { return .NotYet }
         if !boards.boards.any({ b => b.value.id == p.board }) { return .Nobody }
-        let .Some((by, is_settled)) = named(boards, p.agent, p.card) else { return .NotYet }
+        let .Some((by, is_settled)) = agent_named(boards, p.agent, p.card) else { return .NotYet }
         if is_settled { return .Nobody }
         let seat: outside.PaneRole = match p.role {
             .Card => if p.card is .Some(card) { .Card(card) } else { return .Nobody }
