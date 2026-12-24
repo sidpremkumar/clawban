@@ -2,16 +2,7 @@
 /// depends on it, and `std.text.trim` only knows ASCII's.
 namespace missions
 
-fn trimmed(text: str) -> str {
-    let rest: str = from_word(text)
-    let (at, to): (u64, u64) = (0, 0)
-    while at < rest.len() {
-        let next: std.text.Decoded = std.text.decode_char(rest, at)
-        at += next.len
-        if !std.text.is_whitespace(next.c) { to = at }
-    }
-    rest[0..to].clone()
-}
+fn trimmed(text: str) -> str { base.trimmed(text) }
 
 /// The first `most` characters.
 fn first(text: str, most: u64) -> str {

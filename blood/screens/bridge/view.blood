@@ -138,7 +138,7 @@ fn has_failed(row: data.BridgeRow) -> bool { row.what is .Card { row: card, .. }
 fn Bridge.sort_of(s: Bridge, row: data.BridgeRow) -> str {
     match row.what {
         .Card { row: card, .. } => card.waits_for()
-        .Inbox(item) => match item.kind { .Decision => "Decision", .Action => "Action", .Fyi => "FYI" }
+        .Inbox(item) => item.kind.name()
         .Question { mission, title, .. } => if s.mission_of(mission) is .Some(one) { "D${one.mission.next_decision_number()} · $title" } else { "Decision · $title" }
         .Continue { wave, stages, .. } => data.continues(wave, stages)
     }

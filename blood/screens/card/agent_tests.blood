@@ -233,7 +233,9 @@ test "the pull requests are listed by urgency, opened and copied" {
     assert r.pulls_built() == 3 && (says.find("#5,") ?? 9999) < (says.find("#4,") ?? 0) && !says.contains("Filter pull requests")
     r.press("#5, Change 5")
     r.press("Copy PR link")
-    assert r.outs() == "pull https://github.com/acme/trips/pull/5; copy https://github.com/acme/trips/pull/5"
+    assert r.outs() == "pull https://github.com/acme/trips/pull/5; copy https://github.com/acme/trips/pull/5" && r.a.s.pulls.copied.is_on("https://github.com/acme/trips/pull/5")
+    r.a.s.on(.Pulls { what: .Copied { turn: 1 } }, mut ui.Cmds.new<In>())
+    assert r.a.s.pulls.copied.now().is_none()
     assert !plain().says().contains("Pull request")
 }
 

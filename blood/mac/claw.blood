@@ -36,8 +36,7 @@ struct Crane {
 }
 
 /// An answer in one short line, without its details.
-fn load_of(number: u32, answer: str) -> Load { Load { tag: "D$number", summary: cut(kit.choice_of(answer).title) } }
-fn cut(title: str) -> str { if title.char_count() > SUMMARY { "${base.first_chars(title, SUMMARY - 1)}…" } else { title.clone() } }
+fn load_of(number: u32, answer: str) -> Load { Load { tag: "D$number", summary: base.cut(kit.choice_of(answer).title, SUMMARY) } }
 fn Load.arrived(l: Load) -> str { if l.approves { "Plan approved · sent to mate" } else { "Sent ${l.tag} to mate" } }
 
 /// After the workbench gave out a command, whose number is the last.

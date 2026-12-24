@@ -117,7 +117,7 @@ static void look(id<Updater> updater);
 - (void)showReadyToInstallAndRelaunch:(void (^)(Choice))reply {
     NSBundle *own = NSBundle.mainBundle;
     NSString *why = wrong_app(unpacked_app(), [own objectForInfoDictionaryKey:@"ClawbanUpdateRequirement"], own.bundleIdentifier, self.build);
-    if (!why) return self.install = reply, tell(@"ready", @"");
+    if (!why) return self.install = reply, tell(@"ready", self.build);
     // Skip, not dismiss: Sparkle still installs a dismissed update when the app quits.
     tell(@"refused", why), reply(ChoiceSkip);
 }
