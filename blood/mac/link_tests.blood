@@ -146,11 +146,11 @@ test "a page asked for once more comes back though it says the same, and it is s
             let (one, two) = (next(l), next(l))
             ok.push(boards_of(one) == "Garden" || boards_of(two) == "Garden")
             l.fresh(3, .Boards)
-            ok.push(next(l) is .Some(.Fresh { n: 3, it: .Some(held) }) && held.page is .Boards(_))
+            ok.push(next(l) is .Some(.Fresh { n: 3, it: .Ok(held) }) && held.page is .Boards(_))
             l.show([.Boards, .Bridge])
-            ok.push(next(l) is .Some(.Unread { .. }))
+            let why = if next(l) is .Some(.Unread { it }) { it.why.why.clone() } else { "" }
             l.fresh(4, .Bridge)
-            ok.push(next(l) is .Some(.Fresh { n: 4, it: .None }))
+            ok.push(why != "" && next(l) is .Some(.Fresh { n: 4, it: .Err(no) }) && no.why == why)
             // One that left the screen and is back is tried again, however soon it is back.
             for _ in 0..20 {
                 l.show([.Boards])

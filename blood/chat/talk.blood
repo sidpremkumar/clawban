@@ -170,11 +170,12 @@ priv fn Talk.push_row(mut c: Talk, r: Row) {
 /// Adds an item at the end, or takes it in place of the one with its id. The view stays at the end if it was there.
 pub fn Talk.put(mut c: Talk, move item: Item) {
     let asks = item.body is .Question { .. }
+    let there = c.find(item.id)
+    if there is .Some(at) && c.items[at] == item { return }
     // The call that drew the same canvas before shows it no more.
     let drew = item.drew()
     if drew is .Some(.Canvas { .. }) { for i in 0..c.items.len() { if c.items[i].drew() == drew { c.touch(i) } } }
-    if c.find(item.id) is .Some(at) {
-        if c.items[at] == item { return }
+    if there is .Some(at) {
         let old = std.mem.replace(mut c.items[at], move item)
         c.changed(at, old)
         if asks || old.body is .Question { .. } { c.seek_question() }

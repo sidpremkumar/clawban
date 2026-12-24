@@ -51,7 +51,7 @@ test "a card that is moved stays there past an older page, until the board is re
     after.cards[1].column = number(71)
     let held = data.Held { read: .Board(number(1)), revision: 90, page: .Board(after) }
     r.came(.Page { it: held.clone() })
-    r.came(.Fresh { n, it: .Some(held) })
+    r.came(.Fresh { n, it: .Ok(held) })
     assert r.lane_of(21) == "Doing" && r.says("Mend the net") && r.commands().is_empty()
     // One that failed goes back, and the window says why.
     r.moves(21, 70)
@@ -64,7 +64,11 @@ test "a board isn't stuck when its page can't be read again" {
     r.moves(21, 71)
     r.came(.Ended { n: r.commands()[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
     let .Some(n) = r.wants() else { assert false; return }
-    r.came(.Fresh { n, it: .None })
+    // A canvas's answer is not the board's, whatever its number.
+    r.came(.Fresh { n: n + 100, it: .Err(data.Refused { why: "No." }) })
+    assert r.a.window.cards.asked.len() == 1
+    r.came(.Fresh { n, it: .Err(data.Refused { why: "No." }) })
+    assert r.a.window.cards.asked.is_empty()
     let next = harbour()
     next.cards[1].title = "Paint the boat"
     r.shows(next)
