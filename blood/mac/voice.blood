@@ -11,12 +11,12 @@ priv fn Window.has_hex(w: Window) -> bool { w.prefs.page is .Some((page, _)) && 
 
 priv fn Window.dictates(mut w: Window, what: data.Dictate) { w.act(.App(.Dictate { what })) }
 
-/// Whether the user has that box before them, with its buttons.
+/// Whether the user has that box before them, with its buttons, and nothing over it: whoever can't see them can't stop it.
 priv fn Window.has_voice_box(w: Window, box: VoiceBox) -> bool {
     if !w.is_open { return false }
     match box {
-        .Chat(key) => w.chats.screen.talks[w.chats.screen.now].key == key && w.chats.screen.has_box() && w.shows_drawn() && (w.pull_talk().is_some() || w.panel.is_on() && w.panel.inside() is .Talk(_))
-        .Session(card) => !w.making.shows_form() && w.making.session.any({ s => s.card == card })
+        .Chat(key) => w.sees_box(thread_of(key).text) && w.chats.screen.talks[w.chats.screen.now].key == key && w.chats.screen.has_box() && w.shows_drawn() && (w.pull_talk().is_some() || w.panel.is_on() && w.panel.inside() is .Talk(_))
+        .Session(card) => w.sees_box(NEW_SESSION) && w.making.session.any({ s => s.card == card })
     }
 }
 

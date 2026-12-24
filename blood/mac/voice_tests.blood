@@ -59,16 +59,20 @@ test "two presses on the microphone write what is said into that box, and nothin
 }
 
 /// How the box goes out of sight.
-@derive(std.Show, Copy) enum Away { Closed, OtherBoard, PanelGone, HexOff, SheetGone, OtherForm }
+@derive(std.Show, Copy) enum Away { Closed, OtherBoard, PanelGone, HexOff, SheetGone, OtherForm, SettingsOver, SearchOver, Asked }
 priv fn Rig.goes_away(mut r: Rig, how: Away) {
     match how {
         .Closed => r.hear(.Closed), .OtherBoard => r.hear(.Side { what: .Go(.Board(number(2))) }), .PanelGone => r.hear(.Captain), .HexOff => r.brings(.Settings, .Settings(hex_page(false)))
         .SheetGone => r.hear(.Making { what: .Session { what: .Close } }), .OtherForm => r.hear(.Making { what: .Session { what: .Board } })
+        // It stays where it is, and something lies over it. A screen's own question counts once it is laid out.
+        .SettingsOver => { r.hear(.Do { it: .Settings }); r.hear(.Minute) }
+        .SearchOver => { r.hear(.Do { it: if r.a.window.making.is_open() { .ImportSession } else { .FindAgent } }); r.hear(.Minute) }
+        .Asked => { r.hear(.Side { what: .Ask(.Delete(number(1))) }); r.hear(.Minute) }
     }
 }
 
 test "once the box is out of sight the recording is given up once, after a start that is under way, and also when its answer never comes" {
-    for (in_session, how) in [(false, Away.Closed), (false, .OtherBoard), (false, .PanelGone), (false, .HexOff), (true, .Closed), (true, .HexOff), (true, .SheetGone), (true, .OtherForm)] {
+    for (in_session, how) in [(false, Away.Closed), (false, .OtherBoard), (false, .PanelGone), (false, .HexOff), (false, .SettingsOver), (false, .SearchOver), (false, .Asked), (true, .SettingsOver), (true, .SearchOver), (true, .Closed), (true, .HexOff), (true, .SheetGone), (true, .OtherForm)] {
         let r = at_box(in_session)
         r.records()
         r.goes_away(how)
