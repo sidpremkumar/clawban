@@ -185,6 +185,9 @@ pub shareable service Linear {
     fn new_project(name: str, text: Option<str>, teams: Vec<str>) -> data.Named fails { Failed };
     /// The user's name in Linear, for the Settings page and never for a log.
     fn who() -> str fails { Failed };
+    /// The addresses in apps that a web address opens at, the best one first: a page of Linear and a pull request, by the settings.
+    /// It asks nobody but Donzo's own file under `home`, and that only for a ticket.
+    fn opens(url: str, links: data.SettingsLinks, home: str) -> data.Opening;
 }
 
 /// A PNG. `name` is for its file, `alt` stands in where it can't be seen, and `caption` is a line above it.
@@ -239,6 +242,8 @@ pub enum Going {
     /// within the same start, for the path `make` has just given, when the agent surely didn't start. After `Fault.TimedOut` it may
     /// be running in there, so the worktree stays.
     GivenUp
+    /// The same, and the user knows that other clones were made from it. Those stay.
+    GivenUpAlone
     /// The user ticked it in a sweep, by their own hand. As with `Merged`, and they gave their word for these ignored files and these folders
     /// that are made again, as they were shown to them. Refused when it doesn't hold exactly these any more.
     Swept { merged: Vec<data.Pull>, ignored: Vec<str>, made_again: Vec<str> }

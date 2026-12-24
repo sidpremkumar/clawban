@@ -354,22 +354,31 @@ test "the search and the import don't open over another sheet, and a pasted link
     }
 }
 
-test "Settings and Getting Started make way for the search, also after the window was closed with one of them open" {
-    for it in [Command.Settings, .GettingStarted] {
+test "Settings, a board's settings and Getting Started make way for the search, also after the window was closed with one of them open" {
+    for it in [Command.Settings, .BoardSettings, .GettingStarted] {
         for closes in [false, true] {
             let r = on_board()
             r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
             r.commands_it(it)
-            assert r.a.window.has_setup() && r.a.window.sheets == 1 && !r.a.window.is_asked()
+            assert (r.a.window.has_setup() || r.a.window.board_prefs.is_open()) && r.a.window.sheets == 1 && !r.a.window.is_asked()
             // What is pasted there isn't looked for.
             r.hear(.Pasted { text: "https://github.com/acme/harbour/pull/12" })
             assert r.a.window.finds.pasted.is_none()
             // Nothing is laid out between the two: a closed window has no layout, so the last one still has the sheet.
             let _ = if closes { r.at_once([.Closed, .Do { it: .FindAgent }]) } else { r.at_once([.Do { it: .FindAgent }]) }
             r.hear(.Minute)
-            assert !r.a.window.has_setup() && r.a.window.finds.is_open() && r.a.window.sheets == 1
+            assert !r.a.window.has_setup() && !r.a.window.board_prefs.is_open() && r.a.window.finds.is_open() && r.a.window.sheets == 1
         }
     }
+    // The board's worktrees lie over its settings, and both make way.
+    let r = on_board()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    r.commands_it(.BoardSettings)
+    r.a.window.board_prefs.open[0].outs.push(.Worktrees { board: number(1), from: ui.key("mac") })
+    r.hear(.Minute)
+    assert r.a.window.sheets == 2 && !r.a.window.is_asked()
+    r.commands_it(.ImportSession)
+    assert r.a.window.finds.is_open() && !r.a.window.board_prefs.is_open() && r.a.window.sheets == 1
 }
 
 test "the lists of the sheets have the system's scroll bars, from the start and when they change" {

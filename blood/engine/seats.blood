@@ -121,11 +121,11 @@ fn Owner.forget_gone(mut o: Owner) -> bool {
 }
 
 /// Why captains and minions couldn't start. That of a mission's mate is in the inbox.
-fn Owner.unseated(o: Owner) -> Vec<data.Trouble> {
+fn Owner.unseated(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
     let out: Vec<data.Trouble> = []
     for s in o.starts {
         let .Some(why) = s.ended else { continue }
-        if s.seat is .MissionMate(_) || o.seen.at.since(why.since).ms > TOLD_FOR.ms { continue }
+        if s.seat is .MissionMate(_) || of.is_some() && of != .Some(s.board) || o.seen.at.since(why.since).ms > TOLD_FOR.ms { continue }
         out.push(data.Trouble { since: why.since, text: "No new ${seat_in_words(o.boards.value, s.board, s.seat)}: ${why.text}" })
     }
     out
@@ -234,16 +234,22 @@ fn Owner.chair(mut o: Owner, command: data.Command, at: base.Moment) -> Chair ne
 /// Asked before every start in Rex: on a card in `ready`, for a seat in `chair`. Whoever runs there already stays.
 fn Owner.needs_rex(o: Owner) fails { data.Refused } { if !o.settings.value.rex.value.enabled { fail data.Refused { why: "Rex is turned off in Settings, so nobody can be started there. Nothing was started." } } }
 
-/// The handoff in `digests/`, whoever wrote it there.
+/// The handoff in `digests/`, whoever wrote it there. While only iCloud has it, nobody is asked for one that would take its place.
 priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFile needs { std.sys.Fs, Keeper } fails { data.Refused } {
     let name: str = "${board.text()}.md"
     let folder: files.Folder = Keeper.folder(o.home, .Digests)?
     try {
         let path: str = folder.path_of(name)?
-        let .Some(bytes) = folder.load(name, MOST_HANDOFF)? else { return crew.LeftFile { path, text: .None, at: o.seen.at } }
+        let .Some(bytes) = folder.load(name, MOST_HANDOFF)? else {
+            if has_stand_in(path) { fail data.Refused { why: "The handoff in digests/$name is only in iCloud. Download it in Finder, and try again." } }
+            return crew.LeftFile { path, text: .None, at: o.seen.at }
+        }
         let at: base.Moment = if (try std.sys.Fs.lstat(path)) is .Ok(stat) { base.Moment.at(stat.modified) } else { o.seen.at }
         crew.LeftFile { path, text: .Some(std.text.from_utf8_lossy(bytes)), at }
-    } catch { files.Failed { .. } => fail data.Refused { why: "The handoff in digests/$name can't be read. Move it away, and try again." } }
+    } catch {
+        files.Failed { .. } => fail data.Refused { why: "The handoff in digests/$name can't be read. Move it away, and try again." }
+        data.Refused { why, .. } => fail data.Refused { why: why.clone() }
+    }
 }
 
 priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { std.sys.Fs, Keeper } fails { data.Refused } {

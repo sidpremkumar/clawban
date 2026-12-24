@@ -10,7 +10,7 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | `mac/src/screens/card/tests.rs` `a_dry_run_says_what_it_would_have_sent` | later: step 8: the app's window says what a dry run would have done |
 | `mac/src/screens/card/tests.rs` `a_dry_run_says_which_pane_it_would_have_let_go_of` | later: step 8: the app's window says what a dry run would have done |
 | `mac/src/screens/card/tests.rs` `what_is_typed_and_picked_under_start_options_starts_the_agent` | `screens/card/start_tests.blood` "what is typed and picked under the start options starts the agent" |
-| `mac/src/screens/card/tests.rs` `a_pane_whose_worktree_has_forks_is_settled_when_the_forks_may_stay` | later: step 8: settling a pane whose worktree has forks, once the engine can keep them |
+| `mac/src/screens/card/tests.rs` `a_pane_whose_worktree_has_forks_is_settled_when_the_forks_may_stay` | `engine/doing_tests.blood` "forks stay only at the user's own word, and nobody else's removal goes past them"; the buttons in `screens/card/agent_tests.blood` |
 | `mac/src/screens/card/tests.rs` `an_agent_is_settled_or_detached_once` | `screens/card/card_tests.blood` "an agent is let go of once" |
 | `mac/src/screens/card/tests.rs` `the_menu_has_swifts_entries_in_its_order` | `screens/card/card_tests.blood` "the menu offers what fits the card" |
 | `mac/src/screens/card/tests.rs` `a_panes_menu_speaks_of_panes` | `screens/card/card_tests.blood` "the menu offers what fits the card" |
@@ -39,7 +39,7 @@ The words for a day are in `board.md`, and what a sync or a rule does to a card 
 | --- | --- |
 | `mac/src/screens/card/cta.rs` `one_button_is_the_main_one` | `screens/card/agent_tests.blood` "one button is the main one" |
 | `mac/src/screens/card/cta.rs` `a_pane_that_is_gone_has_nothing_to_open` | `screens/card/agent_tests.blood` "one button is the main one", "a pane that failed is started again, and one that is gone is let go of" |
-| `mac/src/screens/card/cta.rs` `a_refusal_over_forks_is_told_from_others` | later: step 8: settling a pane whose worktree has forks, once the engine can keep them |
+| `mac/src/screens/card/cta.rs` `a_refusal_over_forks_is_told_from_others` | `engine/doing_tests.blood` "forks stay only at the user's own word, and nobody else's removal goes past them"; the buttons in `screens/card/agent_tests.blood` |
 | `mac/src/screens/card/start_tests.rs` `the_agent_starts_with_the_model_and_reasoning_that_are_picked` | `screens/card/start_tests.blood` "an agent starts with the model and the thinking that are picked", `screens/pick/start_tests.blood` |
 | `mac/src/screens/card/start_tests.rs` `the_ticket_is_the_prompt_unless_the_user_says_otherwise` | `screens/card/start_tests.blood` "the ticket is the prompt unless the user says otherwise, and one that can't be read starts nothing". The engine reads the ticket: `engine/agents_tests.blood` |
 | `mac/src/screens/card/start_tests.rs` `a_ticket_that_cannot_be_fetched_starts_nothing` | `screens/card/start_tests.blood` "the ticket is the prompt unless the user says otherwise, and one that can't be read starts nothing" |

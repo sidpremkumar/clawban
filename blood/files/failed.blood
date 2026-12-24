@@ -4,6 +4,8 @@ namespace files
 @derive(Copy, Eq, Show)
 pub enum Doing { Open, Save, Load, Remove, Clear }
 
+pub const AWAY: str = "iCloud hasn't brought it to this Mac yet"
+
 @derive(Copy, Eq, Show)
 pub enum Why {
     /// The folder isn't there any more.
@@ -13,6 +15,8 @@ pub enum Why {
     /// A link, a folder or something else stands there.
     NotAFile
     TooBig
+    /// iCloud has the content and this Mac only the name.
+    Away
     /// Our own mistake: a name with a slash in it, or a folder that isn't a full path.
     BadName
     /// Anything else, by macOS's number, or 0.
@@ -57,6 +61,7 @@ pub fn Failed.text(e: Failed) -> str {
         .DiskFull => "the disk is full"
         .NotAFile => "something else has its name"
         .TooBig => "it is too big"
+        .Away => AWAY
         .BadName => "that is no name for it"
         .Other { code } => "macOS error $code"
     }

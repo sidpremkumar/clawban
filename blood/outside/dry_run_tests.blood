@@ -12,7 +12,7 @@ priv fn is_held<T>(got: Result<T, Failed>) -> bool { if got is .Err(e) { e.fault
 test "in a dry run a request passes when it is a GET or says that it reads" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
-    provide { FakeSystem(state) } { provide { DryRun } {
+    provide { FakeSystem(state) } { provide { DryRun(.Dry) } {
         assert Web.ask(Request { url: "a" })?.status == 200 && Web.ask(Request { method: "POST", url: "b", reads: true })?.status == 200
         for method in ["POST", "PUT", "PATCH", "DELETE", "get"] { assert is_held(try Web.ask(Request { method: method.clone(), url: "c" })) }
     } }
@@ -22,7 +22,7 @@ test "in a dry run a request passes when it is a GET or says that it reads" {
 test "in a dry run a socket opens and hears, and says only what reads" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
-    provide { FakeSystem(state) } { provide { DryRun } {
+    provide { FakeSystem(state) } { provide { DryRun(.Dry) } {
         let socket: u64 = Sockets.open("ws", [])?
         Sockets.send(socket, "list", true)?
         assert is_held(try Sockets.send(socket, "start", false)) && Sockets.next(socket, 0)? == .Some("hi")
@@ -34,7 +34,7 @@ test "in a dry run a socket opens and hears, and says only what reads" {
 test "in a dry run only a program that reads is run or started" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
-    provide { FakeSystem(state) } { provide { DryRun } {
+    provide { FakeSystem(state) } { provide { DryRun(.Dry) } {
         assert Programs.run(Run { tool: "git", args: ["status"], reads: true })?.status == 0
         let _ = Programs.follow(Run { tool: "rex", args: ["events"], reads: true })?
         assert is_held(try Programs.run(Run { tool: "git", args: ["push"] }))
@@ -46,7 +46,7 @@ test "in a dry run only a program that reads is run or started" {
 test "in a dry run the Mac is only asked whether an app is there" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
-    provide { FakeSystem(state) } { provide { DryRun } {
+    provide { FakeSystem(state) } { provide { DryRun(.Dry) } {
         assert !Desktop.grant(.HasApp("app"))?
         for wish in [data.Wish.Badge(1), data.Wish.Show { what: "https://example.com", app: .None }] { assert is_held(try Desktop.grant(wish)) }
     } }
@@ -60,7 +60,7 @@ test "in a dry run another program's file is read and not written" {
         Others.save("/work/garden/t3.json", .None, .Some([1]))?
         // One that appeared meanwhile isn't overwritten.
         assert !is_held(try Others.save("/work/garden/t3.json", .None, .Some([2]))) && Others.load("/work/garden/t3.json")? == .Some([1])
-        provide { DryRun } {
+        provide { DryRun(.Dry) } {
             assert Others.part("/work/garden/t3.json", "/work", 0, 9)? == .Some(Part { bytes: [1], file: "1", size: 1, modified_ns: 1 }) && Programs.find("rex").is_none() && Others.list("/work", "/work", 9, false)?.is_none()
             assert Others.load("/work/garden/t3.json")? == .Some([1]) && is_held(try Others.make_folder("/work/garden", "/work"))
             for now in [Option<Vec<u8>>.Some([2]), .None] { assert is_held(try Others.save("/work/garden/t3.json", .Some([1]), now)) }
@@ -79,7 +79,7 @@ test "in a dry run no key is tried, kept or taken away and nobody signs in, but 
     provide { FakeSystem(state) } {
         Secrets.may_set()?
         Secrets.set(GRAFANA_TOKEN, .Some(Secret.new("made-up")))?
-        provide { DryRun } {
+        provide { DryRun(.Dry) } {
             assert is_held(try Secrets.may_set()) && is_held(try Accounts.sign_in()) && is_held(try Accounts.connect_t3())
             for value in ["another", ""] { assert is_held(try Secrets.set(GRAFANA_TOKEN, if value.is_empty() { .None } else { .Some(Secret.new(value)) })) }
             assert Secrets.get(GRAFANA_TOKEN)?.map({ move key => key.expose() }) == .Some("made-up")
@@ -111,7 +111,7 @@ test "a part is taken of a growing file, and only of one below its folder and be
 test "a dry run hashes as always, since that changes nothing" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
-    provide { CommonCrypto, AppleHashes, FakeSystem(state) } { provide { DryRun } {
+    provide { CommonCrypto, AppleHashes, FakeSystem(state) } { provide { DryRun(.Dry) } {
         assert is_held(try Web.ask(Request { method: "POST", url: "c" }))
         assert std.enc.hex_str(Hashes.sha256(std.bytes.of_str("abc"))) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     } }

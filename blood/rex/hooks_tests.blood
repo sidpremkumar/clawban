@@ -166,7 +166,7 @@ test "a missing file is made, and a broken or a changed one is left alone" {
         }
         // A dry run writes nothing.
         write(system, claude, "{}")
-        provide { outside.FakeSystem(system) } { provide { outside.DryRun } { provide { Hooks(ours()) } {
+        provide { outside.FakeSystem(system) } { provide { outside.DryRun(.Dry) } { provide { Hooks(ours()) } {
             assert if (try outside.RexHooks.set_hook(.Claude, true)) is .Err(e) { e.fault == .DryRun } else { false }
         } } }
         assert read(system, claude) == "{}"

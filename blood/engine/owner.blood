@@ -34,6 +34,8 @@ pub struct Owner {
     on_way: Map<str, OnWay> = Map.new()
     /// Whether this engine only shows what it would do. Whoever starts it says so.
     pub is_dry_run: bool = false
+    /// Whether it changes and sends nothing: `quiet.blood`.
+    pub is_quiet: bool = false
     /// Since when messages weren't sent because this is a dry run.
     dry_run: Option<base.Moment> = .None
     /// Those of them that somebody has to hear.
@@ -54,6 +56,8 @@ pub struct Owner {
     heard: Vec<Heard> = []
     /// The user's projects in Linear, as its loop said them last. In memory only.
     projects: Vec<data.Named> = []
+    /// What coordinators were told of pull requests, for [[Owner.debug]]. In memory only.
+    pull_log: PullLog = PullLog {}
     /// The board whose pull requests the user had looked at last with Refresh. In memory only.
     looked: Option<(base.Id<base.of.Board>, base.Moment)> = .None
     /// The lists of pull requests that were read last. In memory only.
@@ -91,12 +95,12 @@ bundle Saves = { std.sys.Fs, std.sys.Random, Keeper, Pictures }
 
 /// `boards` are what the file in `home` has. Only `Owner.start` and tests call this: outside of the package there is no engine
 /// without the folder `store` holds.
-fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move settings: data.Settings, move seen: data.Seen) -> Owner needs { data.BoardRules, std.sys.Fs, Keeper } fails { data.Refused } {
+fn Owner.new(name: str, home: str, move boards: json.Kept<data.Workspace>, move settings: data.Settings, move seen: data.Seen, is_quiet: bool = false) -> Owner needs { data.BoardRules, std.sys.Fs, Keeper } fails { data.Refused } {
     let folder: files.Folder = Keeper.folder(home, .Data)?
     // What the engine before this one didn't come to.
-    remove_noted(mut boards, home)
+    if !is_quiet { remove_noted(mut boards, home) }
     let sidebar: Option<data.Page> = data.BoardRules.page(boards.value, settings, .Boards, seen)
-    Owner { name: name.clone(), boards, settings: json.keep(settings), seen, home: home.clone(), folder, sidebar }
+    Owner { name: name.clone(), boards, settings: json.keep(settings), seen, home: home.clone(), folder, sidebar, is_quiet }
 }
 
 /// What a batch came to. `answers` are in the order of the asks. `after` is for outside, and may happen now that all is saved.
@@ -108,6 +112,7 @@ pub struct Done { pub answers: Vec<Result<data.Answer, data.Refused>>, pub after
 /// The commands work on a copy, which takes the place of the boards once it is on the disk. So a rule that traps, or a disk
 /// that is full, leaves nothing half done.
 pub fn Owner.act_all(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done needs { Rules, Saves } {
+    if o.hushed() is .Some(why) { return Done { answers: [.Err(why.clone()) for _ in asks], after: [] } }
     let before: u64 = o.last()
     let topics: Vec<data.Topic> = o.see(asks)
     let done: Done = o.act_on(asks, at)
@@ -189,6 +194,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             o.follow_pushes(asks, none, [])
             return Done { answers: none, after: [] }
         }
+        o.pull_log.add(moves.told)
         let _ = moves.write(o.home)
         return Done { after: o.begin(move after, asks, mut answers, at), answers }
     }
@@ -206,7 +212,9 @@ priv fn without_card(old: data.Workspace, new: data.Workspace) -> Vec<Errand> {
 }
 
 /// The files that belong to the change, then the boards. When one of them can't be saved, what was there before is there again.
-priv fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    // Before the first file: `commit` would refuse it only after them.
+    if o.hushed() is .Some(why) { return .Some(why) }
     if (try moves.save_pictures(o.home, next.value)) is .Err(why) { return .Some(why) }
     let was: Vec<OldPage> = moves.save_pages(o.home, next.value) catch { why => return .Some(why) }
     let failed: Option<data.Refused> = o.commit(next, at)
@@ -216,6 +224,7 @@ priv fn Owner.saves(mut o: Owner, moves: Moves, move next: json.Kept<data.Worksp
 
 /// Puts `next` on the disk, then in the place of the boards, and tells what changed. Else it says why not, and all is as it was.
 fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Moment) -> Option<data.Refused> needs { Rules, Saves } {
+    if o.hushed() is .Some(why) { return .Some(why) }
     note_removals(o.boards.value, mut next)
     if (try Keeper.save(o.home, next)) is .Err(why) {
         o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
@@ -322,12 +331,12 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
     }
     for command in move outside {
         // A message is saved with the change, and goes out by itself.
-        if command is .Crew(.Tell { board, seat, card, text, notes }) {
+        if command is .Crew(.Tell { board, seat, card, text, notes, about }) {
             // Nobody is there to hear it. It stays owed, and is asked for again.
             if !notes.is_empty() && seated(kept.value, board, seat).0.is_none() { continue }
             // Whoever sends word to a seat hears why it isn't there at once.
             if ask.command is .Crew(.Tell { .. } | .Post { .. }) && why_waits(kept.value.outbox, board, seat, at) is .Some(why) { answer.notes.push(why) }
-            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, notes, at, ask.by)
+            if put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, notes, at, ask.by) is .Some(letter) { moves.told.append_move(news_in(letter, board, seat, text, notes, about, at)) }
             continue
         }
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
@@ -446,7 +455,7 @@ priv fn reminding(boards: data.Workspace, settings: data.Settings, seen: data.Se
 pub fn Owner.prompt(o: Owner, mission: base.Id<base.of.Mission>) -> str needs { data.MissionRules } { data.MissionRules.prompt(o.boards.value, o.settings.value, o.seen, mission) }
 
 /// What the same change was answered before.
-priv fn first_answer(boards: data.Workspace, change: str, hash: u64) -> Option<data.Answer> fails { data.Refused } {
+fn first_answer(boards: data.Workspace, change: str, hash: u64) -> Option<data.Answer> fails { data.Refused } {
     for done in boards.changes {
         if done.value.id != change { continue }
         if done.value.hash != hash { fail data.Refused { why: "The id of this change was used for another one. Make up a new one." } }
@@ -545,6 +554,21 @@ priv fn with_paused(rows: Vec<data.BridgeRow>, paused: Vec<data.BridgeRow>) -> V
     joined([rows.slice(0, first), paused.clone(), rows.slice(first, rows.len())])
 }
 
+/// All that the user should know of, the engine's own trouble first. With `of` nothing that is about another board, nor what doesn't say which.
+fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
+    let troubles: Vec<data.Trouble> = []
+    for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
+    if o.hushed() is .Some(why) { troubles.push(data.Trouble { since: o.seen.at, text: why.why }) }
+    if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
+    if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy." }) }
+    if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
+    for trouble in undelivered(o.boards.value, of) { troubles.push(trouble.clone()) }
+    // In a dry run nobody can start, and one line says so.
+    if !o.is_dry_run { for trouble in o.unseated(of) { troubles.push(trouble.clone()) } }
+    if of.is_none() { for trouble in o.undone { if o.seen.at.since(trouble.since).ms <= SAID_FOR.ms { troubles.push(trouble.clone()) } } }
+    troubles
+}
+
 /// A page from memory.
 pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     match what {
@@ -557,18 +581,8 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Settings => return .Settings(o.settings_page())
         .Before => return .Own(.Before(o.before_page()))
         .Connections => return .Connections(o.connections())
-        .Health => {
-            let troubles: Vec<data.Trouble> = []
-            for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
-            if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
-            if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy." }) }
-            if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
-            for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
-            // In a dry run nobody can start, and one line says so.
-            if !o.is_dry_run { for trouble in o.unseated() { troubles.push(trouble.clone()) } }
-            for trouble in o.undone { if o.seen.at.since(trouble.since).ms <= SAID_FOR.ms { troubles.push(trouble.clone()) } }
-            return .Health(troubles)
-        }
+        .Debug(board) => return .Own(.Debug(o.debug(board)?))
+        .Health => return .Health(o.troubles())
         _ => ()
     }
     let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings.value, what, o.seen)
