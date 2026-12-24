@@ -10,10 +10,12 @@ fn Window.ask_folder(mut w: Window, whom: FolderFor) {
     w.chats.asks.push(.PickFolder { win: .Main })
 }
 
-/// The user picked it. The ones that aren't in the window yet take theirs here once they are.
+/// The user picked it. Settings aren't in the window yet, and take theirs here once they are.
 fn Window.took_folder(mut w: Window, path: str) {
     match std.mem.replace(mut w.folder_for, .None) {
         .Some(.Card(card)) => w.card.screen.picked(card, path)
-        .Some(.Session | .NewBoard | .Settings) | .None => {}
+        .Some(.Session) => for s in mut w.making.session { s.picked(path) }
+        .Some(.NewBoard) => for f in mut w.making.form { f.chose_folder(path) }
+        .Some(.Settings) | .None => {}
     }
 }

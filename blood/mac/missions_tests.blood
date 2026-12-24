@@ -40,7 +40,10 @@ test "the missions stand over the captain's chat, and not over another board's o
     r.missions(2, data.MissionsPage {})
     assert r.a.window.has_missions() && r.a.window.missions.screen.on is .None
     r.hear(.Captain)
-    assert !r.a.window.has_missions() && !r.a.window.reads.contains(.Missions(number(2)))
+    // The toolbar counts the plans that wait, as long as there is a captain.
+    assert !r.a.window.has_missions() && r.a.window.reads.contains(.Missions(number(2)))
+    r.shows(board_page(2, false))
+    assert !r.a.window.reads.contains(.Missions(number(2)))
 }
 
 test "over the minion's chat and that of a card's agent stand no missions, and a number key answers nothing there" {

@@ -21,12 +21,10 @@ struct Start {
     is_placed: bool = false
 }
 
-/// Where a folder led, for as long as `until`: the settings may learn only after that of a repository that is closer around it.
-struct Led { k: Known, folder: str, path: str, until: base.Moment }
-
 /// A place that was picked for the card in `k`, which may be off the page by now: a project whose branch isn't known yet, or a folder
-/// that the settings take as a repository first. `had` are those they had before.
-struct Placing { k: Known, project: Option<screens.pick.Place> = .None, folder: Option<str> = .None, had: Vec<str> = [], is_done: bool = false }
+/// that the settings take as a repository first. `had` are those they had before. `led` is one of those that the folder is in: the card has
+/// that for now, and until `ends` it goes on to a new one inside it.
+struct Placing { k: Known, project: Option<screens.pick.Place> = .None, folder: Option<str> = .None, had: Vec<str> = [], is_done: bool = false, led: str = "", ends: base.Moment = base.Moment { ms: 0 } }
 
 pub enum StartIn { In { pick: kit.Pick }, Options, Worktree, Ticket, Go }
 
@@ -42,7 +40,6 @@ pub fn Screen.knows(mut s: Screen, page: data.SettingsPage) {
         repos: [one.value.clone() for one in all.rex.value.local_repos], settings: .Some(all)
     }
     s.finds_repo()
-    s.goes_closer()
     if s.known is .Some(k) { s.asks_for_start(k) }
 }
 
@@ -88,23 +85,17 @@ priv fn Screen.finds_repo(mut s: Screen) {
     let .Some(p) = s.placing.clone() else { return }
     let .Some(folder) = p.folder else { return }
     if !p.is_done { return }
-    if screens.pick.repo_of(s.around.repos, folder, p.had) is .Some(repo) {
-        s.places(p.k, rex_at(repo))
-        s.led = .Some(Led { k: p.k.clone(), folder: folder.clone(), path: repo.path.clone(), until: s.now.plus(base.Span.minutes(2)) })
+    if p.led != "" && s.now.ms > p.ends.ms { s.placing = .None; return }
+    let .Some((repo, is_last)) = screens.pick.added_repo(s.around.repos, folder, p.had) else { return }
+    if repo.path == p.led { return }
+    let k = if s.known is .Some(now) && now.card.id == p.k.card.id { now.clone() } else { p.k.clone() }
+    if p.led != "" && k.card.rex is .Some(at) && at.value.repo_path != p.led && !(p.k.card.rex is .Some(was) && was.value.repo_path == at.value.repo_path) {
+        // It is somewhere else by now.
+        s.placing = .None
+        return
     }
-}
-
-/// The folder can be in a repository inside another one, and that one was known before. The card goes on to the closer one, unless it is
-/// somewhere else by now.
-priv fn Screen.goes_closer(mut s: Screen) {
-    let .Some(it) = s.led.clone() else { return }
-    if s.now.ms > it.until.ms { s.led = .None; return }
-    let .Some(repo) = screens.pick.repo_of(s.around.repos, it.folder, [one.path.clone() for one in s.around.repos]) else { return }
-    if repo.path.len() <= it.path.len() { return }
-    let now = if s.known is .Some(k) && k.card.id == it.k.card.id { k.clone() } else { it.k.clone() }
-    s.led = .None
-    if now.card.rex is .Some(at) && at.value.repo_path != it.path && !(it.k.card.rex is .Some(was) && was.value.repo_path == at.value.repo_path) { return }
-    s.places(now, rex_at(repo))
+    s.places(k, rex_at(repo))
+    if !is_last { s.placing = .Some(Placing { led: repo.path.clone(), ends: s.now.plus(base.Span.minutes(2)), ..p.clone() }) }
 }
 
 priv fn rex_at(repo: data.LocalRepo) -> data.CardEdit {
@@ -114,7 +105,6 @@ priv fn rex_at(repo: data.LocalRepo) -> data.CardEdit {
 
 priv fn Screen.places(mut s: Screen, k: Known, edit: data.CardEdit) {
     s.placing = .None
-    s.led = .None
     if s.card() == .Some(k.card.id) { s.start.is_placed = true }
     s.run(k, .Card(.Edit { card: k.card.id, edits: [edit.clone()] }))
 }
@@ -131,7 +121,6 @@ fn Screen.goes_to(mut s: Screen, k: Known, place: screens.pick.Place) {
 }
 
 fn Screen.wants_folder(mut s: Screen, k: Known) {
-    s.led = .None
     s.placing = .Some(Placing { k: k.clone(), had: [repo.path.clone() for repo in s.around.repos] })
     s.outs.push(.Wish { card: k.card.id, wish: .Folder })
 }

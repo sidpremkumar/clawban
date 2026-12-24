@@ -18,7 +18,7 @@ fn on_board() -> Rig {
 }
 priv fn card_id(n: u64) -> str { number<base.of.Card>(n).text() }
 priv fn Rig.moves(mut r: Rig, n: u64, to: u64) { r.hear(.Cards { what: .Board(.Picked { id: card_id(n), what: .MoveTo { column: number<base.of.Column>(to).text() } }) }) }
-priv fn Rig.titles(mut r: Rig, title: str) {
+fn Rig.titles(mut r: Rig, title: str) {
     r.hear(.Do { it: .NewCard })
     r.hear(.Cards { what: .Board(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: title.clone() } } }) })
 }
@@ -28,7 +28,7 @@ priv fn Rig.wants(r: Rig) -> Option<u64> {
     .None
 }
 /// In which column the board has the card.
-priv fn Rig.lane_of(r: Rig, n: u64) -> str {
+fn Rig.lane_of(r: Rig, n: u64) -> str {
     for c in r.a.window.cards.screen.board.cols { if c.cards.any({ card => card.id == card_id(n) }) { return c.title.clone() } }
     ""
 }

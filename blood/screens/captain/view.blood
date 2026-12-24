@@ -6,20 +6,31 @@ const LINE: f32 = 24.0
 priv const DOT: f32 = 6.0
 
 /// `key` is the last part of `s.at`. `wrap` makes the window's own message of one of these. `room` draws what is under the bar, as
-/// `Panel.inside` says: a chat with what stands above it, the inbox or a canvas. It is called only if there is any.
-pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |move In| -> Msg, room: |mut ui.View<Msg>|) {
+/// `Panel.inside` says: a chat with what stands above it, the inbox or a canvas. It is called only if there is any. `yard` draws the list of
+/// the Shipping Yard, `Panel.yard` wide.
+pub fn draw<Msg>(mut v: ui.View<Msg>, key: str, s: Panel, t: kit.Theme, wrap: |move In| -> Msg, yard: |mut ui.View<Msg>|, room: |mut ui.View<Msg>|) {
     let .Some(k) = s.known else { return }
-    if !s.is_open() { return }
+    if !s.is_on() { return }
+    let in_yard = s.in_yard()
     v.stack(key, ui.Box { w: kit.pt(s.wide()), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.Column)), clip_children: true }) }) { mut v =>
         v.describe(0, "Captain panel")
-        v.col("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: RULE } }) { mut v =>
+        v.col("inside", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: s.list_wide() } }) { mut v =>
             let nobody = s.inside() is .Nobody
             v.scope("own", { move what => wrap(what) }) { mut v =>
-                draw_bar(mut v, s, k, t)
+                if in_yard && k.agent.is_none() { draw_yard_bar(mut v, s, t) } else { draw_bar(mut v, s, k, t) }
                 if k.captain.is_some() { draw_strips(mut v, s, k, t) }
                 if nobody { draw_nobody(mut v, s, k, t) }
             }
-            if !nobody { v.col("room", ui.Box.fill()) { mut v => room(mut v) } }
+            if !nobody { v.col("room", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(s.room_margin(), 0.0) }) { mut v => room(mut v) } }
+        }
+        if in_yard {
+            v.row("yard", ui.Box { w: kit.pt(s.list_wide()), h: .Fill }) { mut v =>
+                yard(mut v)
+                v.col("line", ui.Box { w: kit.pt(RULE), h: .Fill, style: v.style(ui.Style { bg: .Some(t.color(.HairlineStrong)) }) }) { _ => }
+            }
+            // A field, a menu or a sheet inside takes Escape first.
+            v.key(.Escape, ui.Mods {}, wrap(.Close))
+            return
         }
         // Over the panel's first points, so that nothing in it moves for them.
         v.scope("side", { move what => wrap(what) }) { mut v => kit.edge(mut v, "edge", "Captain panel", s.edge, s.wide(), t.color(.Hairline)) { what => In.Edge { what } } }
@@ -91,6 +102,12 @@ priv fn draw_bar(mut v: ui.View<In>, s: Panel, k: Known, t: kit.Theme) {
         kit.icon_button(mut v, "close", "Close", "xmark", kit.ButtonLook { tip: "Close the panel" }, t, .Close)
     }
     if s.has_line(k) { draw_line(mut v, s, k, t) }
+}
+
+/// The bar over the board's chat, a mission's or the message board.
+priv fn draw_yard_bar(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
+    let look = if s.inside() is .Crew { kit.HeadLook { title: "Crew", says: "the message board" } } else if s.left.mission.is_some() { kit.HeadLook { title: "Mission chat" } } else { kit.HeadLook { title: "Board chat" } }
+    kit.head(mut v, "bar", look, t) { mut v => kit.icon_button(mut v, "close", "Back to the board", "xmark", kit.ButtonLook { tip: "Back to the board" }, t, .Close) }
 }
 
 /// The bar over the chat of a card's agent.

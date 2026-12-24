@@ -1,0 +1,291 @@
+/// New Session in the window, and the form for a new board beside it: one sheet, with a switch between the two. Each keeps what was typed
+/// while the other shows. What the user makes there goes to the engine once.
+namespace mac
+
+/// Those of their boxes. The chats count theirs from 1.
+priv const SESSION_SLOT: u32 = 900_001
+priv const BOARD_SLOT: u32 = 900_002
+priv const WIDE: f32 = 580.0
+priv const HIGH: f32 = 640.0
+priv const WHAT: str = "A board is a set of columns with cards in them. Hand any card to a coding agent and the board tracks its progress."
+
+pub enum MakingIn {
+    Session { what: screens.session.In }
+    Board { what: screens.board_settings.In }
+    /// Back from the board to the session.
+    Turn
+}
+
+pub struct Making {
+    /// None or one of each.
+    session: Vec<screens.session.Session> = []
+    form: Vec<screens.board_settings.Screen> = []
+    on_board: bool = false
+    /// The id of the next session's card. Each sheet has one of its own.
+    card: Option<base.Id<base.of.Card>> = .None
+    /// By the number of a command, the session's own number for it.
+    asked: Vec<(u64, u64)> = []
+    /// The commands that make the form's board and take its folder as a repository.
+    makes: Option<u64> = .None
+    adds: Option<u64> = .None
+    /// The lists that one of them waits for.
+    lists: Vec<data.Source> = []
+    settings: Option<data.SettingsPage> = .None
+}
+
+fn making_id() -> ui.Id { ui.key("mac").child("making") }
+fn form_id() -> ui.Id { kit.panel_id(making_id().child("new")).child("body").child("form").child("all") }
+
+fn Making.is_open(m: Making) -> bool { !m.session.is_empty() || !m.form.is_empty() }
+/// The form shows, not the session.
+fn Making.shows_form(m: Making) -> bool { !m.form.is_empty() && (m.on_board || m.session.is_empty()) }
+
+/// For the next session, as the window can't make up an id while it handles a message.
+fn Making.mint(mut m: Making) needs { std.sys.Random } {
+    if m.card is .None { m.card = try { .Some(base.Id<base.of.Card> { uuid: std.Uuid.v4()? }) } catch { std.os.Errno { .. } => .None } }
+}
+
+/// Opens New Session for the board on show, whose card goes into `column`, or shows the one that is open. It gives why it can't.
+fn Window.new_session(mut w: Window, column: Option<base.Id<base.of.Column>>, t: kit.Theme) -> str {
+    if !w.making.session.is_empty() {
+        w.making.on_board = false
+        for s in mut w.making.session { s.on(.Focus, mut ui.Cmds.new<screens.session.In>()) }
+        return ""
+    }
+    if !(w.side.on is .Board(_)) { return w.new_board(t) }
+    let (.Some((page, _)), .Some(settings)) = (w.page.clone(), w.making.settings.clone()) else { return "The board is still opening." }
+    let .Some(card) = w.making.card else { return "macOS gave no random number, so there is no new card." }
+    w.making.card = .None
+    w.making.on_board = false
+    w.making.session.push(screens.session.Session.new(making_id().child("session").child("new"), SESSION_SLOT, card, page, column, settings, t))
+    ""
+}
+
+/// The same for a new board.
+fn Window.new_board(mut w: Window, t: kit.Theme) -> str {
+    let .Some(page) = w.making.settings.clone() else { return "Your settings are still opening." }
+    w.making.on_board = true
+    if !w.making.form.is_empty() { return "" }
+    let form = screens.board_settings.Screen.new_board(form_id(), BOARD_SLOT, page.settings, w.today(), t)
+    form.linear(w.side.can_sync)
+    w.making.form.push(form)
+    ""
+}
+priv fn Window.today(w: Window) -> str { w.side.now.plus(w.cards.zone).day() }
+
+/// What the engine read.
+fn Making.takes(mut m: Making, it: data.Held) {
+    match it.page {
+        .Settings(page) => {
+            m.settings = .Some(page.clone())
+            for s in mut m.session { s.knows(page) }
+            for f in mut m.form { f.know(page.settings) }
+        }
+        .Board(page) => for s in mut m.session { s.show(page) }
+        .Named(all) => if it.read is .Sources(what) { m.hears(what, .Ok(all.clone())) }
+        .Search(found) => if it.read is .Search(_) { for s in mut m.session { s.others(found.cards) } }
+        _ => ()
+    }
+}
+
+/// What a chat reads already doesn't come a second time, so the sheet gets the chat's list.
+priv fn Window.asks_for(mut w: Window, what: data.Source) {
+    w.making.lists.push(what.clone())
+    if data.Read.Sources(what.clone()) != MODELS || !w.reads.contains(MODELS) { return }
+    let (all, trouble) = (w.chats.models.all.clone(), w.chats.models.trouble.clone())
+    if !all.is_empty() { w.making.hears(what, .Ok(all)) } else if trouble != "" { w.making.hears(what, .Err(trouble)) }
+}
+
+priv fn Making.hears(mut m: Making, what: data.Source, came: Result<Vec<data.Named>, str>) {
+    if !m.lists.contains(what) { return }
+    m.lists.retain({ one => one != what })
+    for s in mut m.session { s.heard(what, came) }
+    for f in mut m.form { f.heard(what, came) }
+}
+
+/// True for a page that only the sheet asked for: it says itself why that can't be read.
+fn Making.misses(mut m: Making, it: data.Unread) -> bool {
+    if it.read is .Search(_) { return m.reads().contains(it.read) }
+    if it.read is .Sources(what) && m.lists.contains(what) {
+        m.hears(what, .Err(in_one(refusal(it.why))))
+        return true
+    }
+    false
+}
+
+/// How a command ended. True when the sheet says why.
+fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
+    let is_bad = !(how is .Did(_))
+    if take_own(mut w.making.asked, n) is .Some(own) {
+        for s in mut w.making.session { return s.went(own, how.plain()) && is_bad }
+        return false
+    }
+    let why = how.why()
+    let (makes, adds) = (w.making.makes == .Some(n), w.making.adds == .Some(n))
+    if !makes && !adds { return false }
+    if makes { w.making.makes = .None } else { w.making.adds = .None }
+    let crew: Vec<data.Command> = []
+    let is_there = false
+    for f in mut w.making.form {
+        is_there = true
+        if makes {
+            if how is .Did(answer) { for at in answer.made { if at is .Board(id) { crew.append_move(f.crew(id)) } } }
+            f.answered(why)
+        } else { f.added(why) }
+    }
+    for command in crew { w.act(command.clone()) }
+    is_there && is_bad
+}
+
+/// The pages that the sheet waits for.
+fn Making.reads(m: Making) -> Vec<data.Read> {
+    let out: Vec<data.Read> = [.Sources(what.clone()) for what in m.lists]
+    for s in m.session { if s.looks_for() is .Some(issue) { out.push(.Search(issue)) } }
+    out
+}
+
+fn Making.dress(mut m: Making, t: kit.Theme) {
+    for s in mut m.session { s.dress(t) }
+    for f in mut m.form { f.dress(t) }
+}
+fn Making.set_bars(mut m: Making, bars: kit.Bars) {
+    for s in mut m.session { s.bars = bars }
+    for f in mut m.form { f.bars = bars }
+}
+/// The window closes. What is typed is there when it opens again.
+fn Making.leave(mut m: Making) {
+    for s in mut m.session { s.leave() }
+    for f in mut m.form { f.leave() }
+}
+
+/// Lets the sheet do something, and passes on what it wants of the keyboard and the clock.
+fn Mac.on_making(mut a: Mac, move it: MakingIn, mut cmds: ui.Cmds<Msg>) {
+    match move it {
+        .Session { what } => {
+            let asked = ui.Cmds.new<screens.session.In>()
+            for s in mut a.window.making.session { s.on(what.clone(), mut asked) }
+            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Session { what: move what } } })) })
+        }
+        .Board { what } => {
+            let asked = ui.Cmds.new<screens.board_settings.In>()
+            for f in mut a.window.making.form { f.on(what.clone(), a.theme, mut asked) }
+            asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Board { what: move what } } })) })
+        }
+        .Turn => a.make(false, mut cmds)
+    }
+}
+
+/// Does what the two gave out. Whatever the app can't do yet is named. Once the one on show is done, the sheet is gone.
+fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    let (later, ends, turns) = ("", false, false)
+    let on_form = a.window.making.shows_form()
+    let (of_session, of_form): (Vec<screens.session.Out>, Vec<screens.board_settings.Out>) = ([], [])
+    for s in mut a.window.making.session { of_session = std.mem.replace(mut s.outs, []) }
+    for f in mut a.window.making.form { of_form = std.mem.replace(mut f.outs, []) }
+    for out in of_session {
+        match out {
+            .Do { n, command } => {
+                a.window.act(command.clone())
+                // Nobody in the sheet waits for one without a number.
+                if n != 0 { a.window.making.asked.push((a.window.count, n)) }
+            }
+            .Ask(what) => a.window.asks_for(what)
+            .ChooseFolder => a.window.ask_folder(.Session)
+            .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .Say { text } => a.show(kit.Toast { mood: .Info, title: text.clone(), key: "session" }, mut cmds)
+            .Board => turns = true
+            .Close => {
+                a.window.making.session = []
+                ends = ends || !on_form
+            }
+        }
+    }
+    for out in of_form {
+        match out {
+            .Do(command) => {
+                a.window.act(command.clone())
+                a.window.making.makes = .Some(a.window.count)
+            }
+            .Ask(what) => a.window.asks_for(what)
+            .ChooseFolder => a.window.ask_folder(.NewBoard)
+            .AddRepo { folder } => {
+                a.window.act(.App(.AddRepo { folder: folder.clone() }))
+                a.window.making.adds = .Some(a.window.count)
+            }
+            .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
+            .ChooseImage => later = "Choosing a picture"
+            .Settings => later = "Clawban's settings"
+            // Only a board that is there can be deleted, has worktrees, or pull requests to label.
+            .Delete { .. } | .Worktrees { .. } | .Label(_) => ()
+            .Close => {
+                a.window.making.form = []
+                ends = ends || on_form
+            }
+        }
+    }
+    if later != "" { a.not_yet(later, mut cmds) }
+    if turns { a.make(true, mut cmds) }
+    if ends { a.end_making() }
+}
+
+/// The one that isn't on show goes too, with its box. What is still on its way is told like anything else then, and never to the next sheet.
+priv fn Mac.end_making(mut a: Mac) {
+    a.window.making.leave()
+    for s in a.window.making.session { for out in s.outs { if out is .Box { slot, order } { a.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
+    for f in a.window.making.form { for out in f.outs { if out is .Box { slot, order } { a.asks.push(.Box { win: .Main, slot, order: order.clone() }) } } }
+    a.window.making.session = []
+    a.window.making.form = []
+    a.window.making.asked = []
+    a.window.making.makes = .None
+    a.window.making.adds = .None
+    a.window.making.lists = []
+    a.window.making.on_board = false
+}
+
+/// Opens the sheet at the session or at the board, or says why it can't.
+fn Mac.make(mut a: Mac, on_board: bool, mut cmds: ui.Cmds<Msg>) {
+    let why = if on_board { a.window.new_board(a.theme) } else { a.window.new_session(.None, a.theme) }
+    if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
+}
+
+fn Making.measured(mut m: Making, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
+    if m.shows_form() { for f in mut m.form { return f.measured(scene, now_ns) } } else { for s in mut m.session { return s.measured(scene, now_ns) } }
+    false
+}
+fn Making.next_due(m: Making) -> Option<u64> {
+    if m.shows_form() { m.form[0].next_due() } else if m.is_open() { m.session[0].next_due() } else { .None }
+}
+
+fn draw_making(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    let m = w.making
+    if !m.shows_form() {
+        for s in m.session {
+            v.stack("making", ui.Box.fill()) { mut v => v.scope("session", { move what: screens.session.In => Msg.Making { what: .Session { what: move what } } }) { mut v =>
+                screens.session.draw(mut v, "new", s, t)
+                screens.session.draw_over(mut v, "over", s, t)
+            } }
+        }
+        return
+    }
+    let f = m.form[0]
+    let close: Msg = .Making { what: .Board { what: if f.has_menu() { .Shut } else { .Close } } }
+    let look = kit.SheetLook { title: "New Board", icon: "plus", subtitle: WHAT, w: t.scaled(WIDE), h: t.scaled(HIGH) }
+    let wide = look.wide(v.vp())
+    let session = if w.is_rex() { "Rex Session" } else { "T3 Session" }
+    v.stack("making", ui.Box.fill()) { mut v =>
+        kit.sheet(mut v, "new", look, t, close.clone(), { mut v =>
+            if !m.session.is_empty() || w.page.is_some() { kit.segmented(mut v, "new", "New", [session, "Board"], 1, t, { pick => if pick.ix == 0 { Msg.Making { what: .Turn } } else { Msg.Do { it: .NewBoard } } }) }
+        }, { mut v =>
+            v.scope("form", { move what: screens.board_settings.In => Msg.Making { what: .Board { what: move what } } }) { mut v => screens.board_settings.draw_form(mut v, "all", f, t) }
+        }, { mut v =>
+            kit.foot(mut v, f.foot("Create Board", "create", wide), t, .Making { what: .Board { what: .Close } }, .Making { what: .Board { what: .Save } })
+        })
+        v.scope("over", { move what: screens.board_settings.In => Msg.Making { what: .Board { what: move what } } }) { mut v => screens.board_settings.draw_over(mut v, "all", f, t) }
+    }
+}
+/// What the session beside the form runs in, or would without one: the board's own place, else what the settings say.
+priv fn Window.is_rex(w: Window) -> bool {
+    for s in w.making.session { return s.in_rex() }
+    if w.page is .Some((page, _)) { if page.board.rex.is_some() { return true } else if page.board.t3.is_some() { return false } }
+    w.cards.runtime == .Rex
+}
