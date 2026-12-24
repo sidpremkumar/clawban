@@ -144,7 +144,7 @@ priv layer Lasting(dir: str): std.sys.Process needs { std.sys.Process, std.sys.F
 }
 
 /// Quits while the thread stands at the file: whether the program ended before the disk answered, and what lies beside the copy then.
-priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>) -> (bool, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } fails { std.sys.IoError, files.Failed } {
+priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>, came: std.sync.Channel<Came>) -> (bool, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } fails { files.Failed } {
     let all = files.Folder.open("$dir/attachments")?
     let state = Shared.new_mutex<Far>(Far { held: 1 })
     defer Shared.release_mutex<Far>(move state)
