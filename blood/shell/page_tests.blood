@@ -451,8 +451,10 @@ test "a real click with ⌘ held picks the part it is on, and a script's never d
         let picked = kit.WebEvent.Picked(kit.WebPart { tag: "p", at: "p.cap", words: "WAL cap at <4 GB>" })
         let link = "https://example.com/first"
         // What it does as it loads, and then after the click.
-        let cases: [(str, u64, Vec<kit.WebEvent>, kit.WebEvent); 5] = [
+        let cases: [(str, u64, Vec<kit.WebEvent>, kit.WebEvent); 6] = [
             ("$cap<script>addEventListener('click', () => say('the page heard it'), true)</script>", COMMAND, [], picked.clone())
+            // Nothing is outlined or taken on a page that nobody can quote.
+            ("<style>:root{--asks:none}</style>$cap<script>addEventListener('click', () => say('the page heard it'), true)</script>", COMMAND, [], said("the page heard it"))
             // Without ⌘ it is the page's own click.
             ("$cap<script>addEventListener('click', () => say('the page heard it'), true)</script>", 0, [], said("the page heard it"))
             // Neither the script's click nor its pointer leaves a trace, and the real one after it is the first to pick.
