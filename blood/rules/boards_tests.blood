@@ -294,6 +294,8 @@ test "there is one review board of each kind, and its settings can be edited" {
     let w: data.Workspace = world()
     for preset in [data.ReviewPreset.Mine, .NeedsReview, .Mine, .NeedsReview] { assert board_does(mut w, .CreateReview(preset)) == "" }
     assert w.boards.len() == 7 && w.boards[5].value.name == "My PRs" && w.boards[6].value.name == "Needs My Review"
+    let searches: Vec<str> = [if w.boards[i].value.review is .Some(review) { std.text.join(review.value.queries, "|") } else { "none" } for i in 5..7u64]
+    assert searches == ["is:pr is:open author:@me", "is:pr is:open review-requested:@me"]
     let pull: data.ReviewPr = data.ReviewPr { number: 7, repo: "acme/garden" }
     let name: str = "acme/garden#7"
     w.boards[5].value.id = b(9)
@@ -301,7 +303,7 @@ test "there is one review board of each kind, and its settings can be edited" {
         .Queries(["is:pr"]), .Pinned([pull.clone()]), .Hidden([pull.clone()]), .HiddenRepos(["a"]), .CollapsedRepos(["b"]), .RepoOrder(["c"])
         // Whoever picks a buddy wants to see the chat.
         .Selected(.Some(pull.clone())), .ShowsOwn(false), .ShowsKanban(true), .ChatHidden(true), .ActiveBuddy(.Some(n<base.of.Buddy>(1))), .ChatHidden(true), .Actions(.Some([data.ReviewAction { command: "make", id: "1", title: "Make" }]))
-        .Viewed { pull: name.clone(), files: ["README.md"] }, .Seen { pull: name.clone() }
+        .Viewed { pull: name.clone(), files: ["README.md"] }, .Seen { pulls: [name.clone()] }
     ]
     for edit in edits { assert board_does(mut w, .Review { board: b(9), edit: edit.clone() }) == "" }
     let .Some(review) = w.boards[5].value.review.clone() else { assert false; return }

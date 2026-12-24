@@ -4,7 +4,7 @@ namespace mac
 fn number<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
 fn boards(count: u64) -> data.Page { .Boards(data.BoardsPage { boards: [data.BoardRow { id: number(n + 1), name: "Board ${n + 1}", symbol: "tray", open: 2 } for n in 0..count] }) }
 
-struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0, looks: Vec<data.Command> = [] }
+struct Rig { a: Mac, w: ui.Scene<Msg>, revision: u64 = 0, looks: Vec<data.Command> = [], size: ui.Size = ui.Size { w: 1280.0, h: 800.0 } }
 
 fn rig() -> Rig {
     let r = Rig { a: Mac { theme: kit.Theme.new(.Dark) }, w: ui.Scene.open<Msg>(4096, 1280.0, 800.0) }
@@ -19,7 +19,7 @@ fn Rig.hear(mut r: Rig, move msg: Msg) {
     let (cmds, host) = (ui.Cmds.new<Msg>(), ui.FakeShell {})
     shell.App.update(mut r.a, msg, mut cmds)
     for _ in 0..4 {
-        shell.App.prepare(mut r.a, Win.Main, ui.Size { w: 1280.0, h: 800.0 }, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
+        shell.App.prepare(mut r.a, Win.Main, r.size, { text, _ => text.char_count().to_f32() * 7.0 }, { _, _, at => [b.to_f32() * 7.0 for b in at] })
         r.w.invalidate()
         let _ = r.w.step_with(r.a, mut host, ui.OutlineText {}, shown)
         if !shell.App.laid_out(mut r.a, Win.Main, r.w, 0) { return }

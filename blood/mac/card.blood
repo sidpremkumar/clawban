@@ -31,6 +31,8 @@ struct CardHere {
     /// Which pages the screen has, and how many there were.
     seen: Option<(u64, u64)> = .None
     news: u64 = 0
+    /// How often the look had changed when the page got the columns' colors.
+    themed: u64 = 0
     /// By the number of a command here, the screen's own number for it, and that of a sheet.
     asked: Vec<(u64, u64)> = []
     sheet_asked: Vec<(u64, u64)> = []
@@ -268,10 +270,13 @@ fn Mac.show_page(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         let is_new = a.window.card.seen != .Some((revision, of_board))
         // It moved to another board, and there it can be found.
         if page.card.board_id != board.board.id { if a.window.goal.is_none() { a.window.close_card() } } else if a.open {
+            if is_new || a.window.card.themed != a.window.cards.themed {
+                a.window.card.themed = a.window.cards.themed
+                a.window.card.screen.colors = [(base.Id.parse<base.of.Column>(c.id) ?? page.card.column_id, c.color) for c in a.window.cards.screen.board.cols]
+            }
             if is_new {
                 a.window.card.seen = .Some((revision, of_board))
                 a.window.card.news += 1
-                a.window.card.screen.colors = [(base.Id.parse<base.of.Column>(c.id) ?? page.card.column_id, c.color) for c in a.window.cards.screen.board.cols]
                 a.window.card.sheets.show(page, board)
             }
             let (news, theme) = (a.window.card.news, a.theme.clone())

@@ -1,0 +1,340 @@
+/// The queue of a review board with its two sheets, worked with a pointer, the keyboard or a screen reader, without a window.
+namespace screens.review
+
+struct Shelf { s: Queue, t: kit.Theme }
+struct Pier { a: Shelf, w: ui.Scene<QueueIn> }
+
+priv const BOARD: u64 = 3
+
+priv fn draw_shelf(a: Shelf, mut v: ui.View<QueueIn>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        draw_queue(mut v, "queue", a.s, a.t)
+        draw_queue_over(mut v, "over", a.s, a.t)
+    }
+}
+priv fn hear_shelf(mut a: Shelf, move m: QueueIn, move cmds: ui.Cmds<QueueIn>) -> ui.Cmds<QueueIn> {
+    a.s.on(move m, mut cmds)
+    let (_, rest) = hands.timers(mut cmds)
+    move rest
+}
+priv fn Pier.settle(mut p: Pier) { hands.settle(mut p.a, mut p.w, draw_shelf, { mut a, w => a.s.measured(w, 0) }) }
+priv fn Pier.input(mut p: Pier, ev: ui.Input) { p.w.input_with(mut p.a, ev, draw_shelf, hear_shelf); p.settle() }
+priv fn Pier.key(mut p: Pier, key: ui.KeyIn) { p.input(.Key { key, mods: ui.Mods {} }) }
+priv fn Pier.press(mut p: Pier, name: str) needs { std.test.Asserts } { for ev in hands.press(p.w, name) { p.input(ev) } }
+/// Presses the button that the open sheet ends with.
+priv fn Pier.goes(mut p: Pier) {
+    let at = kit.panel_id(p.a.s.above).child("foot").child("yes").child("press")
+    for ev in hands.click(p.w, at) { p.input(ev) }
+}
+priv fn Pier.says(p: Pier, words: str) -> bool { hands.says(p.w).contains(hands.spoken(words)) }
+
+/// A board of reviews that has seen some already, unless `review` says otherwise.
+fn review_page(n: u64, review: data.ReviewConfig) -> data.BoardPage {
+    data.BoardPage { board: data.Board { created_at: base.Moment { ms: 0 }, id: id(n), name: "Reviews", sort_order: json.Order {}, review: .Some(json.keep(review.clone())) } }
+}
+fn pr(n: u64) -> data.ReviewPr { data.ReviewPr { number: n, repo: if n >= 90 { "acme/harbour" } else { "acme/garden" } } }
+fn seen_all(at: [u64]) -> Map<str, base.Moment> {
+    let out: Map<str, base.Moment> = Map.new()
+    for n in at { let _ = out.insert(name_of(pr(n)), base.Moment { ms: NOW - HOUR }) }
+    out
+}
+fn queued(ns: [u64]) -> data.PullsPage {
+    let rest: Vec<data.PullRow> = []
+    for n in ns { rest.push(data.PullRow { group: pr(n).repo, pull: data.Pull { by: .Some("linus"), updated_at: .Some(base.Moment { ms: NOW - 2 * HOUR }), ..a_pull(n, "Plan $n") } }) }
+    data.PullsPage { rest }
+}
+priv fn pier(review: data.ReviewConfig) -> Pier {
+    let window = ui.key("window")
+    let p = Pier { a: Shelf { s: Queue { now: base.Moment { ms: NOW }, ..Queue.new(window.child("queue"), window.child("over")) }, t: kit.Theme.new(.Dark) }, w: ui.Scene.open<QueueIn>(16384, 700.0, 700.0) }
+    p.w.prefer(.Instant)
+    p.a.s.show(review_page(BOARD, review))
+    p.settle()
+    p
+}
+priv fn Pier.takes(mut p: Pier, page: data.PullsPage) {
+    p.a.s.take(.Pulls(id(BOARD)), .Pulls(page.clone()))
+    p.settle()
+}
+/// Two repositories, all of it seen, with the first on show.
+priv fn stocked() -> Pier {
+    let p = pier(data.ReviewConfig { selected: .Some(json.keep(pr(37))), seen: seen_all([36, 37, 38, 90]), queries: [USUAL] })
+    p.takes(queued([37, 38, 36, 90]))
+    p
+}
+/// The names of what the lines show: a repository has its own, and a pull request its number.
+priv fn Pier.lines(p: Pier) -> str {
+    let rows = p.a.s.rows()
+    std.text.join([match one { .Repo { repo, folded, .. } => if folded { "[$repo]" } else { repo.clone() }, .Pull { at } => "${rows[at].pull.number}" } for one in p.a.s.lines], " ")
+}
+/// What the board was told, and what else was wished.
+priv fn Pier.edits(mut p: Pier) -> (Vec<data.ReviewEdit>, str) {
+    let (edits, rest): (Vec<data.ReviewEdit>, Vec<Wish>) = ([], [])
+    for one in std.mem.replace(mut p.a.s.outs, []) {
+        if one is .Do { n: 0, command: .Board(.Review { board, edit }) } && board == id<base.of.Board>(BOARD) { edits.push(edit.clone()) } else { rest.push(one.clone()) }
+    }
+    (edits, wished(mut rest))
+}
+
+test "a board with nothing seen yet shows its first pull request, and counts all of them as seen" {
+    let p = pier(data.ReviewConfig { queries: [USUAL] })
+    assert p.says("Reading the pull requests…") && p.a.s.reads() == [data.Read.Pulls(id(BOARD))]
+    p.takes(queued([37, 38, 90]))
+    std.test.assert_eq("told", p.edits(), ([data.ReviewEdit.Selected(.Some(pr(37))), .Seen { pulls: [name_of(pr(37)), name_of(pr(38)), name_of(pr(90))] }], ""))
+    std.test.assert_eq("on show", (p.a.s.on_show(), p.lines()), (address(37), "acme/garden 37 38 acme/harbour 90"))
+    // The same page again tells the board nothing again.
+    p.takes(queued([37, 38, 90]))
+    assert p.edits().0.is_empty() && !p.says("new")
+}
+
+test "what changed since the user looked is marked, until it is on show" {
+    let p = stocked()
+    assert p.edits().0.is_empty() && !p.says("updated since you last looked")
+    let page = queued([37, 38, 36, 90])
+    page.rest[1].pull.updated_at = .Some(base.Moment { ms: NOW })
+    page.rest.push(queued([91]).rest[0].clone())
+    p.takes(page)
+    assert p.says("Plan 38, by linus, updated since you last looked") && p.says("acme/garden, 3 pull requests, 1 new") && p.says("acme/harbour, 2 pull requests, 1 new")
+    p.press("Pull request #38")
+    std.test.assert_eq("picked", p.edits(), ([data.ReviewEdit.Selected(.Some(pr(38))), .Seen { pulls: [name_of(pr(38))] }], "pull ${address(38)}"))
+    assert !p.says("Plan 38, by linus, updated") && p.says("acme/garden, 3 pull requests")
+}
+
+test "the arrows go through the queue, and Return or another press goes on to the page" {
+    let p = stocked()
+    p.press("Pull request #37")
+    std.test.assert_eq("the one on show", p.edits(), ([], "to the page"))
+    p.key(.Down)
+    p.key(.Down)
+    std.test.assert_eq("down twice", p.edits(), ([data.ReviewEdit.Selected(.Some(pr(38))), .Selected(.Some(pr(36)))], "pull ${address(38)}; pull ${address(36)}"))
+    p.key(.Down)
+    std.test.assert_eq("over the next heading", (p.a.s.on_show(), p.edits().1), (address(90), "pull ${address(90)}"))
+    p.key(.Enter)
+    std.test.assert_eq("on to it", p.edits(), ([], "to the page"))
+    p.key(.Home)
+    std.test.assert_eq("the first", p.a.s.on_show(), address(37))
+    // The user stays with the words they have on another page.
+    p.a.s.back_to(address(90))
+    p.settle()
+    assert p.a.s.on_show() == address(90)
+}
+
+test "a pick stays until the board says it back, and a board that comes later shows its own" {
+    let p = stocked()
+    p.press("Pull request #38")
+    p.press("Pull request #36")
+    let old = data.ReviewConfig { selected: .Some(json.keep(pr(37))), seen: seen_all([36, 37, 38, 90]), queries: [USUAL] }
+    for (said, on) in [(37u64, 36u64), (38, 36), (36, 36), (90, 90)] {
+        old.selected = .Some(json.keep(pr(said)))
+        p.a.s.show(review_page(BOARD, old))
+        std.test.assert_eq("the board says $said", p.a.s.on_show(), address(on))
+    }
+    p.a.s.show(review_page(4, data.ReviewConfig {}))
+    assert p.a.s.on_show() == "" && p.a.s.of_board() == .Some(id(4)) && p.a.s.reads() == [data.Read.Pulls(id(4))]
+    // What the last board's search found isn't for this one.
+    p.takes(queued([37]))
+    assert p.lines() == ""
+    let plain = review_page(4, data.ReviewConfig {})
+    plain.board.review = .None
+    p.a.s.show(plain)
+    assert p.a.s.reads().is_empty()
+}
+
+test "the search narrows the queue, also in what is folded, and keeps the page" {
+    let p = stocked()
+    p.press("acme/harbour")
+    std.test.assert_eq("folded", (p.lines(), p.edits().0), ("acme/garden 37 38 36 [acme/harbour]", [data.ReviewEdit.CollapsedRepos(["acme/harbour"])]))
+    p.press("Search pull requests")
+    p.input(.Commit { text: "PLAN harbour" })
+    std.test.assert_eq("found", p.lines(), "acme/harbour 90")
+    p.input(.Commit { text: " no" })
+    assert p.lines() == "" && p.says("No matching pull requests") && p.a.s.on_show() == address(37)
+    p.key(.Escape)
+    std.test.assert_eq("all again", p.lines(), "acme/garden 37 38 36 [acme/harbour]")
+    std.test.assert_eq("and nothing else", p.edits(), ([], ""))
+}
+
+test "a repository moves by its menu or a drag, and hides until it is shown again" {
+    let p = stocked()
+    let at = hands.rect(p.w, p.a.s.repo_id("acme/harbour"))
+    let to = hands.rect(p.w, p.a.s.repo_id("acme/garden"))
+    p.input(.Down { x: at.x + 5.0, y: at.y + 5.0 })
+    p.input(.Move { x: at.x + 5.0, y: to.y + 5.0 })
+    assert p.a.s.haul is .Some(it) && it.over == "acme/garden" && p.edits().0.is_empty()
+    p.input(.Up { x: at.x + 5.0, y: to.y + 5.0 })
+    std.test.assert_eq("dragged", p.edits(), ([data.ReviewEdit.RepoOrder(["acme/harbour", "acme/garden"])], ""))
+    p.input(.Down { x: at.x + 5.0, y: at.y + 5.0 })
+    p.input(.Move { x: at.x + 5.0, y: to.y + 5.0 })
+    p.key(.Escape)
+    p.input(.Up { x: at.x + 5.0, y: to.y + 5.0 })
+    assert p.edits().0.is_empty() && p.a.s.haul.is_none()
+    for (what, edit) in [("Move Down", data.ReviewEdit.RepoOrder(["acme/harbour", "acme/garden"])), ("Sort Repos from A to Z", .RepoOrder([])), ("Hide acme/garden", .HiddenRepos(["acme/garden"]))] {
+        p.a.s.on(.Menu { of: .Repo("acme/garden") }, mut ui.Cmds.new<QueueIn>())
+        p.settle()
+        p.press(what)
+        std.test.assert_eq(what, p.edits().0, [edit.clone()])
+    }
+    p.press("1 hidden repo: show again")
+    std.test.assert_eq("shown again", p.edits().0, [data.ReviewEdit.HiddenRepos([])])
+}
+
+test "one that is hidden leaves its place to the next, and its link brings it back" {
+    let p = stocked()
+    let menu = QueueIn.Menu { of: .Pull(name_of(pr(37))) }
+    for (what, wish) in [("Open on GitHub", "web ${address(37)}"), ("Copy Link", "copy ${address(37)}")] {
+        p.a.s.on(menu.clone(), mut ui.Cmds.new<QueueIn>())
+        p.settle()
+        p.press(what)
+        std.test.assert_eq(what, p.edits(), ([], wish.clone()))
+    }
+    p.a.s.on(menu, mut ui.Cmds.new<QueueIn>())
+    p.settle()
+    p.press("Hide from Queue")
+    std.test.assert_eq("hidden", p.edits(), ([data.ReviewEdit.Hidden([pr(37)]), .Selected(.Some(pr(38)))], "pull ${address(38)}"))
+    p.takes(queued([38, 36, 90]))
+    p.press("Add a PR by its link")
+    p.input(.Commit { text: "not a link" })
+    assert p.says("That isn't a pull request link.") && p.a.s.has_draft()
+    p.key(.Enter)
+    assert p.edits().0.is_empty() && p.a.s.has_form()
+    p.a.s.form = .Some((id(BOARD), .Add(Adding { link: ui.TextField { value: " acme/garden#37 " } })))
+    p.settle()
+    p.press("Add")
+    std.test.assert_eq("back", p.edits(), ([data.ReviewEdit.Pinned([pr(37)]), .Hidden([]), .Selected(.Some(pr(37)))], "pull ${address(37)}"))
+    assert !p.a.s.has_form()
+}
+
+test "a review link of Linear's is looked up once, and what the board's cards opened goes in with one press" {
+    let p = stocked()
+    let link = "https://linear.app/acme/review/plan-the-pier-0123456789ab"
+    let page = review_page(BOARD, data.ReviewConfig { seen: seen_all([37]), selected: .Some(json.keep(pr(37))) })
+    page.cards = [data.CardRow { board: id(BOARD), column: id(70), id: id(9), order: json.Order {}, title: "Rotate the lamps", pulls: [a_pull(41, "Lamps"), a_pull(42, "Rope")] }]
+    p.a.s.show(page)
+    p.a.s.begins(.Add(Adding { link: ui.TextField { value: link.clone() } }), mut ui.Cmds.new<QueueIn>())
+    p.settle()
+    p.goes()
+    assert p.a.s.reads() == [data.Read.Pulls(id(BOARD)), .Pull(link.clone())]
+    assert p.says("Looking for it on GitHub…")
+    std.test.assert_eq("nothing goes in yet", p.edits(), ([], ""))
+    assert p.a.s.refused(.Pull(link.clone()), "No pull request has that link.") && !p.a.s.refused(.Pull(address(5)), "Gone.")
+    p.settle()
+    assert p.says("No pull request has that link.") && p.a.s.reads().len() == 1
+    p.goes()
+    p.a.s.take(.Pull(link.clone()), .Pull(data.PullPage { pull: a_pull(40, "Pier"), ..a_page() }))
+    std.test.assert_eq("found", p.edits(), ([data.ReviewEdit.Pinned([pr(40)]), .Hidden([]), .Selected(.Some(pr(40)))], "pull ${address(40)}"))
+    p.settle()
+    p.press("Add a PR by its link")
+    p.press("Add the 2 PRs this board's cards opened")
+    std.test.assert_eq("all of them", p.edits(), ([data.ReviewEdit.Pinned([pr(40), pr(41), pr(42)]), .Hidden([])], ""))
+}
+
+test "the settings save the searches, and a board stops being for reviews only after a second question" {
+    let p = stocked()
+    p.press("What this board searches for")
+    p.press("Save")
+    assert p.edits().0.is_empty() && !p.a.s.has_form()
+    p.press("What this board searches for")
+    p.press("Add a Search")
+    p.input(.Commit { text: "is:open label:rope" })
+    p.press("Also show PRs I wrote when a search finds them")
+    assert p.a.s.has_draft()
+    p.press("Save")
+    std.test.assert_eq("saved", p.edits(), ([data.ReviewEdit.Queries([USUAL, "is:open label:rope"]), .ShowsOwn(true)], ""))
+    p.press("What this board searches for")
+    p.press("Buttons…")
+    assert p.edits().1 == "settings"
+    p.press("Stop Using as a Review Board…")
+    assert p.says("Its cards stay.") && p.edits().1 == ""
+    p.press("Keep It")
+    assert !p.says("Its cards stay.") && p.a.s.has_form()
+    p.press("Stop Using as a Review Board…")
+    p.press("Stop Using as a Review Board")
+    let outs = std.mem.replace(mut p.a.s.outs, [])
+    assert outs.len() == 1 && outs[0] is .Do { command: .Board(.Edit { board, edits }), .. } && board == id<base.of.Board>(BOARD) && edits == [data.BoardEdit.Review(false)]
+    p.settle()
+    assert !p.a.s.has_form()
+}
+
+test "a sheet that is open stays with its board, and Escape closes it" {
+    let p = stocked()
+    p.press("Add a PR by its link")
+    p.input(.Commit { text: "acme/garden#41" })
+    p.a.s.show(review_page(4, data.ReviewConfig {}))
+    p.settle()
+    assert !p.a.s.has_form() && !p.says("Add a Pull Request")
+    p.a.s.show(review_page(BOARD, data.ReviewConfig { seen: seen_all([37]) }))
+    p.settle()
+    assert p.a.s.has_form() && p.says("Add a Pull Request")
+    assert p.a.s.has_draft()
+    p.key(.Escape)
+    assert !p.a.s.has_form() && p.edits().0.is_empty()
+    // A board that isn't for reviews any more forgets it.
+    p.press("Add a PR by its link")
+    p.input(.Commit { text: "acme/garden#41" })
+    let plain = review_page(BOARD, data.ReviewConfig {})
+    plain.board.review = .None
+    p.a.s.show(plain)
+    p.a.s.show(review_page(BOARD, data.ReviewConfig { seen: seen_all([37]) }))
+    assert !p.a.s.has_draft()
+}
+
+test "it says what is wrong, beside what it still knows, and asks again when the user says so" {
+    let p = pier(data.ReviewConfig { queries: [USUAL] })
+    p.takes(data.PullsPage { trouble: .Some("GitHub can't be reached.") })
+    assert p.says("The pull requests can't be read") && p.says("GitHub can't be reached.")
+    p.takes(data.PullsPage {})
+    assert p.says("Nothing to review")
+    p.takes(data.PullsPage { trouble: .Some("GitHub can't be reached."), ..queued([37]) })
+    assert p.says("GitHub can't be reached.") && p.says("Plan 37")
+    let _ = p.edits()
+    p.press("Read the queue again")
+    assert p.edits().1 == "anew"
+    assert p.a.s.refused(.Pulls(id(BOARD)), "The engine is gone.") && !p.a.s.refused(.Pulls(id(4)), "x")
+    p.settle()
+    assert p.says("The engine is gone.") && p.says("Plan 37")
+}
+
+test "a bot is counted from the board's sheet, at once and for every board" {
+    let p = pier(data.ReviewConfig {})
+    p.a.s.bots = ["harbourbot"]
+    p.press("What this board searches for")
+    p.press("Bugbot")
+    p.press("harbourbot")
+    let all = [value.clone() for one in p.a.s.outs if one is .Do { command: .App(.Set { key, value }), .. } && key == data.BOTS_ON]
+    std.test.assert_eq("saved", all, ["[\"cursor\",\"harbourbot\"]", "[\"cursor\"]"])
+}
+
+test "a row says its state, its checks and the threads of the user's bots, and the board can show its cards" {
+    let p = pier(data.ReviewConfig { seen: seen_all([37]) })
+    p.a.s.bots = ["Harbourbot"]
+    let page = queued([37])
+    page.rest[0].pull = data.Pull { draft: true, reviewed: true, review: .None, comments: 2, threads: { let m: Map<str, u32> = Map.new(); let _ = m.insert("harbourbot", 3); let _ = m.insert("someone", 9); m }, ..page.rest[0].pull.clone() }
+    p.takes(page)
+    assert p.says("draft, reviewed by you") && p.says("3 unresolved threads from Harbourbot, 2 comments")
+    p.a.s.bots = ["cursor", "harbourbot"]
+    p.takes(page)
+    assert p.says("3 unresolved threads from Bugbot, harbourbot")
+    let _ = p.edits()
+    p.press("Cards")
+    std.test.assert_eq("cards", p.edits(), ([data.ReviewEdit.ShowsKanban(true)], ""))
+    let board = review_page(BOARD, data.ReviewConfig {}).board
+    assert shows_queue(board) && !shows_queue(review_page(BOARD, data.ReviewConfig { shows_kanban: .Some(true) }).board)
+    board.review = .None
+    assert !shows_queue(board)
+}
+
+test "the wheel over a row or a repository moves the queue, and a press with Command names it in the chat" {
+    let p = pier(data.ReviewConfig { selected: .Some(json.keep(pr(37))), seen: seen_all([37]) })
+    let many: Vec<u64> = [n for n in 37..80u64]
+    p.takes(queued(many))
+    let _ = p.edits()
+    p.input(hands.wheel(p.w, p.a.s.row_id("acme/garden#38"), 10.0))
+    std.test.assert_eq("over a row", p.a.s.find.rows.list.offset(), 10.0)
+    p.input(hands.wheel(p.w, p.a.s.repo_id("acme/garden"), 5.0))
+    std.test.assert_eq("over a repository", p.a.s.find.rows.list.offset(), 15.0)
+    let down = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect { x: 9.0, y: 9.0, w: 90.0, h: 24.0 }, mods: ui.Mods { cmd: true }, time_ns: 0 }
+    assert queued_heard("acme/garden#38", ui.InputEvent { mods: ui.Mods {}, ..down.clone() }) is .Pass
+    let .Send(what) = queued_heard("acme/garden#38", down) else { assert false; return }
+    p.a.s.on(what.clone(), mut ui.Cmds.new<QueueIn>())
+    std.test.assert_eq("named", p.edits(), (Vec<data.ReviewEdit>.new(), "mention ${of_pull(p.a.s.rows()[1].pull)}"))
+    assert p.a.s.on == "acme/garden#37"
+}

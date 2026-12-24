@@ -136,7 +136,10 @@ priv fn names_card(mut row: data.PullRow, cards: Map<str, base.Id<base.of.Card>>
 fn Owner.listed(o: Owner, what: data.Read) -> Option<data.Page> needs { Rules } {
     let i: u64 = o.lists.find_index({ l => l.what == what })?
     let page: data.PullsPage = o.lists[i].page.clone()
-    if what is .Pulls(_) { return data.BoardRules.page(o.boards.value, o.settings.value, what, data.Seen { pulls: [row.pull.clone() for row in page.rest], ..o.seen.clone() }) }
+    if what is .Pulls(_) {
+        let .Pulls(rows) = data.BoardRules.page(o.boards.value, o.settings.value, what, data.Seen { pulls: [row.pull.clone() for row in page.rest], ..o.seen.clone() })? else { return .None }
+        return .Some(.Pulls(data.PullsPage { trouble: page.trouble.clone(), paused_until: page.paused_until, ..rows }))
+    }
     let (cards, titles): (Map<str, base.Id<base.of.Card>>, Map<base.Id<base.of.Card>, str>) = (Map.new(), Map.new())
     for (url, card) in cards_pulls(o.boards.value) { cards.insert(data.pull_key(url), card) }
     for card in o.boards.value.cards { titles.insert(card.value.id, card.value.title.clone()) }
@@ -255,11 +258,7 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
     let .AllPulls(list) = page.clone() else { return page }
-    // A board's rows have no place for it.
-    let nothing: bool = what is .Pulls(_) && list.rest.is_empty()
-    let why: Option<str> = list.trouble.clone()
     s.owner.list(what, wants, list, today())
-    if nothing && why is .Some(why) { fail data.Refused { why: why.clone() } }
     s.owner.read(what)?
 }
 

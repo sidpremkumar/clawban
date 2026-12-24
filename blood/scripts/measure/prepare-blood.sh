@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes the Blood app the checkpoint measures, in OUT: prepare-blood.sh OUT
-#   Blood two screens.app   scenes/, as a release build. Opened without $MEASURE_SCENE it lists its scenes
+#   Blood two screens.app   scripts/scenes/, as a release build. Opened without $MEASURE_SCENE it lists its scenes
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 out="$(mkdir -p "${1:?usage: prepare-blood.sh OUT}" && cd "$1" && pwd)"

@@ -439,10 +439,13 @@ test "a review board shows what its searches found, asks again when they change,
         o.list(page, wants, data.PullsPage { rest: [pull_row(pull_at(8)), pull_row(data.Pull { mine: true, ..pull_at(9) }), pull_row(data.Pull { mine: true, ..pull_at(7) })] }, AT)
         assert o.wants(page, after_ms(44_999)).is_none() && o.wants(page, after_ms(45_000)).is_some()
         // The user's own is there only pinned.
-        assert o.read(page)? is .Pulls(rows) && [r.pull.number for r in rows] == [8, 7] && rows[0].group == "acme/garden"
+        assert o.read(page)? is .Pulls(found) && [r.pull.number for r in found.rest] == [8, 7] && found.rest[0].group == "acme/garden"
         config.hidden_repos = ["acme/garden"]
         o.boards.value.boards[0].value.review = .Some(json.keep(config.clone()))
-        assert o.wants(page, AT).is_none() && o.read(page)? is .Pulls(rows) && rows.is_empty()
+        assert o.wants(page, AT).is_none() && o.read(page)? is .Pulls(found) && found.rest.is_empty()
+        let paused: data.PullsPage = data.PullsPage { trouble: .Some("GitHub can't be reached."), paused_until: .Some(after_ms(9)) }
+        o.list(page, wants, paused.clone(), after_ms(1))
+        assert o.read(page)? is .Pulls(found) && found.trouble == paused.trouble && found.paused_until == paused.paused_until
         config.queries = ["is:open y"]
         o.boards.value.boards[0].value.review = .Some(json.keep(config))
         assert o.wants(page, AT).is_some()

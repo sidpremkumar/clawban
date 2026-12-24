@@ -53,7 +53,7 @@ fn Mac.led(mut a: Mac, was_laid: bool, mut cmds: ui.Cmds<Msg>) {
     a.window.led.next = .None
     let went = a.window.went_on()
     if went && a.window.is_at(at) { return }
-    let writes: bool = a.window.side.on is .Pulls && a.window.pulls.has_draft()
+    let writes: bool = a.window.shows_pulls() && a.window.pulls.has_draft()
     if went || writes || a.window.led.has_secret || a.window.sheets > 0 { a.waits_for_press(at, mut cmds) } else { a.window.go(Opens { at: .Some(at.clone()) }) }
 }
 
