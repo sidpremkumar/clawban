@@ -21,9 +21,7 @@ test "the installed app shows no demo, and any other ends with an empty hand onc
         let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
         defer std.r#test.TempDir.close_quiet(move dir)
         // `true` stands for the window: it ends at once.
-        let count = std.sys.Fs.list(std.sys.temp_dir())?.filter({ entry => entry.name.starts_with("demo-") }).len()
-        assert show_demo("/usr/bin/true") == 0
-        assert std.sys.Fs.list(std.sys.temp_dir())?.filter({ entry => entry.name.starts_with("demo-") }).len() == count
-        assert show_demo(dir.join("not-there")?) == 1
+        assert show_demo("/usr/bin/true", dir.path()) == 0 && show_demo(dir.join("not-there")?, dir.path()) == 1
+        assert std.sys.Fs.list(dir.path())?.is_empty()
     }
 }

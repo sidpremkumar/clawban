@@ -5,12 +5,12 @@ namespace mac
 
 const NO_DEMO: str = "The demo is only in a development build of Clawban."
 
-/// How it ended. `program` is this one.
-fn show_demo(program: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+/// How it ended. `program` is this one, and the demo's folder is in `top`.
+fn show_demo(program: str, top: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     let why: str = try {
         // One that can't say which app it belongs to has none either.
         if (store.installed_app(program) catch { _ => .Some("") }).is_some() { NO_DEMO } else {
-            let folder = "${std.sys.temp_dir()}/demo-${std.Uuid.v4()?.text()[..8]}"
+            let folder = "$top/demo-${std.Uuid.v4()?.text()[..8]}"
             defer { let _ = (try std.sys.Fs.remove_tree(folder)).is_ok() }
             fill_demo(folder, base.Moment.at(std.sys.Clock.wall()))?
             let command = std.sys.command(program)

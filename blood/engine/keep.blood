@@ -42,12 +42,12 @@ pub layer InStore(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>):
 }
 
 /// What a Clawban leaves in its folder that says nothing of boards, and that this one never has before its first start.
-priv const LEFT: [str; 6] = ["icons", "outbox.json", "rex-prompts", "rex-state", "secrets.json", "session-restarts.json"]
+priv const NOT_OURS: [str; 6] = ["icons", "outbox.json", "rex-prompts", "rex-state", "secrets.json", "session-restarts.json"]
 
 /// Whether nobody's things are in the folder. `store` said already that there are no boards, no copy of any and no sign that there were some.
 priv fn is_bare(home: str) -> bool needs { std.sys.Fs } {
     let all = std.sys.Fs.list(home) catch { std.sys.IoError { .. } => return false }
-    !all.view_of().any({ entry => LEFT.contains(store.name_here(entry.name)) })
+    !all.view_of().any({ entry => let name = store.name_here(entry.name); NOT_OURS.any({ one => one == name }) })
 }
 
 /// Reads the boards and the settings once, at the start of the engine. A new user, in whose folder is nothing, gets `first`, saved at once: a folder with settings and no boards would
