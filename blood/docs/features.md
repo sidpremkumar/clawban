@@ -44,7 +44,7 @@ line here is open**, that is until every line says "merged".
 | The captain's chat: its model | 8 | 3c | merged | – |
 | Skills after a slash in a chat | 8 | 6e | merged | – |
 | What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | in PR #689 | – |
-| Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | in PR #NNN | 300 / 150 |
+| Attached files in a chat: picked, dropped or pasted, copied, and sent as paths | 8 | 6e | in PR #712 | 300 / 150 |
 | Files that another app only promises when they are dropped, such as a mail or a photo. Now the chat says to save them first | 8 | 6e | not begun | – |
 | Notes for a coordinator that go with a message | 8 | 6e | not begun | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |

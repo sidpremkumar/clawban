@@ -257,7 +257,7 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
             if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }
             if c.trouble != "" { v.text_box("trouble", c.trouble, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
             let stops = c.running && !c.sendable()
-            let dress = kit.composer.Dress { slot: slot_of(s.now), button: if stops { .Stop } else { .Send }, sendable: c.sendable() }
+            let dress = kit.composer.Dress { slot: slot_of(s.now), button: if !stops { .Send } else if c.stopping { .Stopping } else { .Stop }, sendable: c.sendable() }
             c.draft.draw("box", dress, t, mut v, { on => .Press { on } }) { mut v => s.draw_settings(t, mut v); v.space() }
         }
     }

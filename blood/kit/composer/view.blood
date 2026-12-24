@@ -76,6 +76,6 @@ priv fn draw_send<Msg>(dress: Dress, ready: bool, t: kit.Theme, mut v: ui.View<M
         kit.button(mut v, "send", "Send", kit.ButtonLook { kind: .Primary, disabled: !dress.sendable || !ready, tip: "Send (⏎ / ⌘⏎). ${steers}⇧⏎ starts a new line." }, t, on(.Send))
     } else {
         let tip = "Stop the agent's current turn. Queued messages stay queued."
-        kit.button(mut v, "stop", "Stop", kit.ButtonLook { kind: .PrimaryDanger, disabled: !(dress.button is .Stop), tip }, t, on(.Stop))
+        kit.button(mut v, "stop", "Stop", kit.ButtonLook { kind: .PrimaryDanger, busy: dress.button is .Stopping, disabled: !(dress.button is .Stop), tip }, t, on(.Stop))
     }
 }

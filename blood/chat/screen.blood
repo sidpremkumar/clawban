@@ -356,7 +356,10 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 let sendable = s.talks[now].sendable()
                 if s.talks[now].draft.go(.Send, sendable) is .Some(_) { s.send(now, false) }
             }
-            .Stop => s.outs.push(.Stop { chat: s.talks[now].key.clone() })
+            .Stop => if !s.talks[now].stopping {
+                s.talks[now].stopping = true
+                s.outs.push(.Stop { chat: s.talks[now].key.clone() })
+            }
             .Focus => s.talks[now].draft.focus()
         }
         .Typed { slot, heard } => {
