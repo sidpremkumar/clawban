@@ -156,6 +156,27 @@ pub struct LearnState {
     pub exported_recipe: str = "", pub error: str = ""
 }
 
+/// One run inside a 6-run (3x base + 3x head) Capsule proof.
+@derive(std.Json, Eq)
+pub struct CapsuleRunInfo { pub phase: str, pub index: u8, pub status: str, pub detail: str = "", pub duration_ms: f64 = 0.0 }
+
+/// Clean-redacted pinned element summary with `base.Fence` dispatch tag for Workshop UI.
+@derive(std.Json, Eq)
+pub struct PinnedPinInfo {
+    pub id: str, pub tag: str, pub primary_anchor: str, pub anchors: Vec<str> = [], pub href_route: str = ""
+    pub bounds: str = "", pub crop_ref: str = "", pub tier: str = "Foreign", pub pin_mode: bool = false
+    pub fence_tag: str = "", pub fenced_preview: str = ""
+}
+
+/// Live Capsule & 3x Red-to-Green verdict state reported by `clawban-workshop` (memory-only; never `workspace.json`).
+@derive(std.Json, Eq)
+pub struct CapsuleState {
+    pub id: str = "", pub repo: str = "", pub commit: str = "", pub head_ref: str = "", pub persona: str = "alice"
+    pub start_route: str = "/", pub anchor: str = "", pub schedule_json: str = "", pub assertion_name: str = "stale_refetch_synced"
+    pub check_digest: str = "", pub verdict: str = "", pub flaky: bool = false, pub failing_assertion: str = ""
+    pub reason: str = "", pub runs: Vec<CapsuleRunInfo> = [], pub gates: Vec<str> = [], pub error: str = ""
+}
+
 /// The `Read.Workshop` page served by `clawban-engine` (memory-only; never written into `workspace.json`).
 @derive(std.Json, Eq)
 pub struct WorkshopPage {
@@ -164,6 +185,7 @@ pub struct WorkshopPage {
     pub approved_repos: Vec<str> = []
     pub graph: GraphStatus = GraphStatus {}
     pub learn: LearnState = LearnState {}
+    pub capsule: CapsuleState = CapsuleState {}
 }
 
 /// Lifecycle orders queued by `Program.App` in `clawban-engine` and polled by `Program.Workshop`.
@@ -182,13 +204,15 @@ pub enum WorkshopOrder {
     QuerySnapshot { snapshot: str }
     CheckLearnStaleness
     ExportLearnRecipe
+    FreezeCapsule { id: str, repo: str, commit: str, persona: str = "alice", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "stale_refetch_synced", expected: str = "synced" }
+    RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }
 }
 
 /// Wire calls scoped to Workshop supervision and world lifecycle.
 @derive(std.Json, Eq)
 pub enum WorkshopCall {
-    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph + Learn state.
-    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {}, learn: LearnState = LearnState {} }
+    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph + Learn + Capsule state.
+    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {}, learn: LearnState = LearnState {}, capsule: CapsuleState = CapsuleState {} }
     /// Sent ONLY by `Program.Workshop` to claim queued lifecycle orders.
     PollOrders
     /// Sent ONLY by `Program.App` to request booting a repository world.
@@ -212,6 +236,9 @@ pub enum WorkshopCall {
     QuerySnapshot { snapshot: str }
     CheckLearnStaleness
     ExportLearnRecipe
+    /// Sent ONLY by `Program.App` for S7 Capsule freezing & Clawban 3x base-red -> 3x head-green execution.
+    FreezeCapsule { id: str, repo: str, commit: str, persona: str = "alice", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "stale_refetch_synced", expected: str = "synced" }
+    RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }
     /// Sent by `Program.App` or `Program.Workshop` to read current Workshop status.
     Status
 }
@@ -237,7 +264,7 @@ pub fn Call.may_come_from_workshop(call: Call) -> bool {
 pub fn WorkshopCall.may_come_from(call: WorkshopCall, program: Program) -> bool {
     match program {
         .Workshop => call is .Heartbeat { .. } | .PollOrders | .Status
-        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .Status
+        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .FreezeCapsule { .. } | .RunCapsule { .. } | .Status
         .Server => false
     }
 }

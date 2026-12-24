@@ -450,6 +450,52 @@ else
     no "AC-6 world w-learn-1 did not reach Live"
 fi
 
+# 8. AC-7: Isolated Pin Mode Capsule Freeze + Clawban 3x Base Red -> 3x Head Green + Tamper/Crash/Flaky gates.
+CAP_REPO="$TMP/cap-repo"
+python3 fixtures/workshop-demo/init_two_commits.py "$CAP_REPO" || no "failed to init two-commit S7 fixture"
+say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-s7-live","repo":sys.argv[1],"commit":"base","persona":"alice","start_route":"/","anchor":"testId=rendered-note","schedule_json":"{\"rules\":[{\"action\":\"holdUntil\",\"matchOp\":{\"method\":\"POST\",\"pathContains\":\"/api/save\"},\"releaseAfter\":{\"method\":\"GET\",\"pathContains\":\"/api/list\"}}]}","assertion_name":"stale_refetch_synced","expected":"synced"}}}}))' "$CAP_REPO")" >/dev/null
+cap_frozen() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("id")=="cap-s7-live" and len(c.get("check_digest",""))==64 else 1)'
+}
+if until_so cap_frozen; then
+    ok "AC-7 Capsule frozen in clawban-workshop with 64-hex SHA-256 check_digest"
+    # 8a. Tamper refusal (mutating expected check after freezing check_digest MUST fail closed -> Blocked).
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"base","head_ref":"fix","tamper_check":"softened"}}}}))' "$CAP_REPO")" >/dev/null
+    cap_tampered() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("verdict")=="Blocked" and "ERR_CHECK_TAMPERED" in c.get("reason","") and len(c.get("runs",[]))==0 else 1)'
+    }
+    if until_so cap_tampered; then ok "AC-7 tampered check_digest refused (Blocked · ERR_CHECK_TAMPERED, 0 runs)"; else no "AC-7 tamper check was not refused"; fi
+
+    # 8b. Base crash is NOT valid red -> Blocked.
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"crash","head_ref":"fix","tamper_check":""}}}}))' "$CAP_REPO")" >/dev/null
+    cap_crashed() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("verdict")=="Blocked" and "crash does not count as valid red" in c.get("reason","") else 1)'
+    }
+    if until_so cap_crashed; then ok "AC-7 base crash refused as valid red (Blocked)"; else no "AC-7 base crash was not refused"; fi
+
+    # 8c. Mixed 2/3 run -> Inconclusive (Flaky), never Passing.
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"base","head_ref":"flaky","tamper_check":""}}}}))' "$CAP_REPO")" >/dev/null
+    cap_flaky() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("verdict")=="Inconclusive" and c.get("flaky") is True else 1)'
+    }
+    if until_so cap_flaky; then ok "AC-7 2/3 mixed run classified Inconclusive (Flaky), never Passed"; else no "AC-7 2/3 flaky run not marked Inconclusive"; fi
+
+    # 8d. Real two-commit base -> fix: 3/3 base FAIL (stale_refetch_synced) -> 3/3 fix PASS!
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"RunCapsule":{"repo":sys.argv[1],"base_ref":"base","head_ref":"fix","tamper_check":""}}}}))' "$CAP_REPO")" >/dev/null
+    cap_passed() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]
+runs=c.get("runs",[])
+b_fail=sum(1 for r in runs if r["phase"]=="base" and r["status"]=="FAIL")
+h_pass=sum(1 for r in runs if r["phase"]=="head" and r["status"]=="PASS")
+sys.exit(0 if c.get("verdict")=="Passed" and not c.get("flaky") and b_fail==3 and h_pass==3 and c.get("failing_assertion")=="stale_refetch_synced" else 1)'
+    }
+    if until_so cap_passed; then ok "AC-7 live two-commit Capsule passed: 3/3 base red (stale_refetch_synced) -> 3/3 fix green"; else no "AC-7 live 3x red -> 3x green did not pass: $(say_app '{"Read":{"0":"Workshop"}}')"; fi
+else
+    no "AC-7 Capsule did not freeze: $(say_app '{"Read":{"0":"Workshop"}}')"
+fi
+
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi

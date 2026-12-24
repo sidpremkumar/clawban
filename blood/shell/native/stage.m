@@ -8,8 +8,9 @@
 #import <WebKit/WebKit.h>
 #import <objc/message.h>
 
-enum { STAGE_LOADED = 1, STAGE_FAILED, STAGE_NET, STAGE_XRAY, STAGE_CLOSED };
+enum { STAGE_LOADED = 1, STAGE_FAILED, STAGE_NET, STAGE_XRAY, STAGE_CLOSED, STAGE_PIN };
 enum { MOST_STAGE_EVENTS = 2000, MOST_STAGE_BYTES = 1 << 20 };
+extern NSString *const STAGE_PICK_JS;
 
 static WKContentWorld *workshop_world(void) { return [WKContentWorld worldWithName:@"workshop"]; }
 
@@ -580,6 +581,8 @@ static NSString *const STAGE_XRAY_JS = @""
 "      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();\n"
 "      return;\n"
 "    }\n"
+"    if (spec.kind === 'pinMode') { if (window.__workshopSetPinMode) window.__workshopSetPinMode(!!spec.on); return; }\n"
+"    if (spec.kind === 'pin') { if (window.__workshopPinTarget) window.__workshopPinTarget(spec); return; }\n"
 "    if (spec.kind === 'type') {\n"
 "      const el = spec.selector ? document.querySelector(spec.selector) : document.activeElement;\n"
 "      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {\n"
@@ -598,6 +601,7 @@ static NSString *const STAGE_XRAY_JS = @""
 @property NSString *ownedOrigin;
 @property WKNavigation *load;
 @property bool closed;
+@property bool pinMode;
 - (void)clearOwnedCookies;
 @end
 
@@ -620,6 +624,8 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld]];
     [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_XRAY_JS
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:workshop_world()]];
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_PICK_JS
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:workshop_world()]];
 }
 
 @implementation ShellStage
@@ -636,6 +642,10 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
 
 - (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))handler {
     (void)w;
+    if (self.pinMode && action.navigationType == WKNavigationTypeLinkActivated) {
+        handler(WKNavigationActionPolicyCancel);
+        return;
+    }
     if (self.ownedPort > 0 && action.targetFrame && action.targetFrame.isMainFrame) {
         NSURL *dest = action.request.URL;
         bool sameOwned = [dest.scheme.lowercaseString isEqualToString:@"http"]
@@ -701,7 +711,15 @@ static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJ
     (void)c;
     if (self.closed || !m.frameInfo.isMainFrame || ![m.body isKindOfClass:NSString.class]) return;
     if ([m.name isEqualToString:@"xray"]) [self emit:STAGE_NET text:m.body];
-    else if ([m.name isEqualToString:@"ours"]) [self emit:STAGE_XRAY text:m.body];
+    else if ([m.name isEqualToString:@"ours"]) {
+        NSString *body = (NSString *)m.body;
+        if ([body containsString:@"\"kind\":\"pin\""] || [body containsString:@"\"kind\":\"pinMode\""]) {
+            if ([body containsString:@"\"kind\":\"pinMode\""]) self.pinMode = [body containsString:@"\"on\":true"];
+            [self emit:STAGE_PIN text:body];
+        } else {
+            [self emit:STAGE_XRAY text:body];
+        }
+    }
 }
 
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n {
@@ -894,6 +912,15 @@ void shell_stage_set_chaos(uint64_t host, uint32_t slot, const uint8_t *json, si
     stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], clean, g_stage_owned_origin[k]);
     [stage callAsyncJavaScript:@"if (window.__workshopApplyChaos) window.__workshopApplyChaos(JSON.parse(json))"
         arguments:@{ @"json": clean } inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+void shell_stage_set_pin_mode(uint64_t host, uint32_t slot, uint64_t on) {
+    ShellStage *stage = g_stages[stage_key(host, slot)];
+    if (!stage) return;
+    stage.pinMode = (on != 0);
+    NSString *js = stage.pinMode ? @"window.__workshopSetPinMode && window.__workshopSetPinMode(true)"
+                                 : @"window.__workshopSetPinMode && window.__workshopSetPinMode(false)";
+    [stage evaluateJavaScript:js inFrame:nil inContentWorld:workshop_world() completionHandler:nil];
 }
 
 void shell_stage_option(uint64_t host, uint32_t slot, uint64_t down) {

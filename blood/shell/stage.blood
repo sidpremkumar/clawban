@@ -10,6 +10,7 @@ pub enum StageEventKind {
     Net
     Xray
     Closed
+    Pinned
 }
 
 @derive(Eq, Show)
@@ -27,6 +28,7 @@ pub extern service Stages {
     fn send_input(host: u64, slot: u32, json: [u8]) = "shell_stage_send_input";
     fn set_schedule(host: u64, slot: u32, json: [u8]) = "shell_stage_set_schedule";
     fn set_chaos(host: u64, slot: u32, json: [u8]) = "shell_stage_set_chaos";
+    fn set_pin_mode(host: u64, slot: u32, on: u64) = "shell_stage_set_pin_mode";
     fn option(host: u64, slot: u32, down: u64) = "shell_stage_option";
     fn close(host: u64, slot: u32) = "shell_stage_close";
     fn close_all() = "shell_stage_close_all";
@@ -47,6 +49,7 @@ pub fn next_stage_event() -> Option<StageEvent> needs { Stages } {
         2 => .Failed
         3 => .Net
         4 => .Xray
+        6 => .Pinned
         _ => .Closed
     }
     .Some(StageEvent { host: head[1], slot: head[2].to_u32(), kind, payload })

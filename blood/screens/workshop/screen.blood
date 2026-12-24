@@ -43,6 +43,10 @@ pub enum In {
     CheckLearnStaleness
     ExportLearnRecipe
     ToggleLearnEvidence { key: str }
+    TogglePinMode
+    FreezeCapsule
+    RunCapsule { base_ref: str = "base", head_ref: str = "fix", tamper_check: str = "" }
+    DispatchPinToCaptain
 }
 
 @derive(Eq)
@@ -54,6 +58,7 @@ pub enum Out {
     CloseStageB
     SyncSchedule
     SyncChaos
+    SetPinMode { on: bool }
     PickRepo
     LoadRepoRecipe { repo: str }
     TakeOverWorld { id: data.WorldId, repo: str, worktree: str, branch: str }
@@ -68,6 +73,9 @@ pub enum Out {
     QuerySnapshot { snapshot: str }
     CheckLearnStaleness
     ExportLearnRecipe
+    FreezeCapsule { id: str, repo: str, commit: str, persona: str = "alice", start_route: str = "/", anchor: str, schedule_json: str = "", assertion_name: str = "stale_refetch_synced", expected: str = "synced" }
+    RunCapsule { repo: str, base_ref: str, head_ref: str, tamper_check: str = "" }
+    DispatchFencedPin { pin: data.PinnedPinInfo }
 }
 
 pub struct Screen {
@@ -92,6 +100,10 @@ pub struct Screen {
     pub graph: data.GraphStatus = data.GraphStatus {}
     pub learn: data.LearnState = data.LearnState {}
     pub expanded_learn_key: str = ""
+    pub pin_mode: bool = false
+    pub pins: Vec<data.PinnedPinInfo> = []
+    pub capsule: data.CapsuleState = data.CapsuleState {}
+    pub last_captain_dispatch: str = ""
     pub active_world: Option<data.WorldId> = .None
     pub pending_approval: Option<data.WorldApproval> = .None
     pub pending_worktree_root: str = ""
@@ -135,6 +147,7 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     s.approved_repos = page.approved_repos.clone()
     s.graph = page.graph.clone()
     s.learn = page.learn.clone()
+    s.capsule = page.capsule.clone()
     let found_approval: Option<data.WorldApproval> = .None
     for w in s.worlds {
         if w.pending_approval is .Some(a) && !a.approved {
@@ -526,5 +539,28 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .CheckLearnStaleness => s.outs.push(.CheckLearnStaleness)
         .ExportLearnRecipe => s.outs.push(.ExportLearnRecipe)
         .ToggleLearnEvidence { key } => s.expanded_learn_key = if s.expanded_learn_key == key { "" } else { key }
+        .TogglePinMode => {
+            s.pin_mode = !s.pin_mode
+            s.web.pin_mode = s.pin_mode
+            s.outs.push(.SetPinMode { on: s.pin_mode })
+        }
+        .FreezeCapsule => {
+            let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
+            let anchor = if !s.pins.is_empty() { s.pins[s.pins.len() - 1].primary_anchor.clone() } else { "testId=rendered-note" }
+            let route = if !s.web.url.is_empty() { workshop.flow_short_path(s.web.url) } else { "/" }
+            let sched = s.web.schedule.to_json(s.web.tier)
+            s.outs.push(.FreezeCapsule { id: "cap-${s.pins.len() + 1}", repo, commit: "base", persona: "alice", start_route: route, anchor, schedule_json: sched, assertion_name: "stale_refetch_synced", expected: "synced" })
+        }
+        .RunCapsule { base_ref, head_ref, tamper_check } => {
+            let repo = if !s.capsule.repo.is_empty() { s.capsule.repo.clone() } else if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
+            s.outs.push(.RunCapsule { repo, base_ref, head_ref, tamper_check })
+        }
+        .DispatchPinToCaptain => if !s.pins.is_empty() { s.outs.push(.DispatchFencedPin { pin: s.pins[s.pins.len() - 1].clone() }) }
     }
+}
+
+/// Appends one `Clean` + `base.Fence`-wrapped Spatial Evidence pin (bounded to 8 entries).
+pub fn Screen.record_pin(mut s: Screen, move pin: data.PinnedPinInfo) {
+    while s.pins.len() >= 8 { let _ = s.pins.try_remove(0) }
+    s.pins.push(move pin)
 }

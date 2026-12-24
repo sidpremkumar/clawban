@@ -27,6 +27,9 @@ import struct
 import urllib.parse
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+SEQUENCE_TOKEN_GUARD = False
+FLAKY_PASS_LIMIT = 0
+BOOT_CRASH_MESSAGE = ""
 
 PIXEL_GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 
@@ -71,29 +74,30 @@ HTML_PAGE = """<!doctype html>
   </h1>
   <p class="sub">Synthetic local fixture &middot; Split personas isolate cookie + localStorage; drag <strong>POST /api/save</strong> past <strong>GET /api/list</strong> on the Time Strip to reproduce the stale-refetch race.</p>
 
-  <div class="card">
+  <div class="card" data-component="RaceControlCard">
     <label for="note-input">Order Note (editable input)</label>
     <input id="note-input" type="text" value="v2-fresh" placeholder="Type a synthetic note..." autocomplete="off">
     <div class="row">
-      <button id="race-btn" class="race" type="button">Save + Refetch</button>
+      <button id="race-btn" data-testid="save-refetch-btn" class="race" type="button">Save + Refetch</button>
       <button id="race20-btn" type="button">Run 20x Race</button>
-      <button id="order-btn" class="primary" type="button">Place Order</button>
+      <button id="order-btn" data-testid="place-order-btn" class="primary" type="button">Place Order</button>
       <button id="save-btn" type="button">Save Note (XHR)</button>
       <button id="list-btn" type="button">Refresh Orders</button>
+      <a id="orders-link" data-testid="orders-link" data-source="OrdersNavLink" href="/orders" style="color:#8fb4ff;font-size:12px;margin-left:6px;">View Orders History</a>
       <span id="save-status"></span>
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" data-component="RaceMonitorCard">
     <label>Stale-Refetch Race Monitor</label>
     <div class="row" style="margin-top:0;">
-      <span id="race-status" class="pill synced">SYNCED</span>
+      <span id="race-status" data-testid="race-status" class="pill synced">SYNCED</span>
       <span id="health-status" class="pill">health: idle</span>
       <span id="clock-readout" class="pill">clock: live</span>
     </div>
     <div class="kv">
-      <span>Rendered UI note: <strong id="rendered-note">v1-initial</strong></span>
-      <span>Server committed: <strong id="committed-note">v1-initial</strong></span>
+      <span>Rendered UI note: <strong id="rendered-note" data-testid="rendered-note">v1-initial</strong></span>
+      <span>Server committed: <strong id="committed-note" data-testid="committed-note">v1-initial</strong></span>
       <span>POST /api/save count: <strong id="save-count">0</strong></span>
     </div>
   </div>
@@ -131,6 +135,8 @@ APP_JS = """(() => {
 
   let renderedNote = 'v1-initial';
   let committedNote = 'v1-initial';
+  const SEQUENCE_TOKEN_GUARD = __SEQ_GUARD__;
+  let latestSaveSeq = 0;
 
   const updateRaceBadge = () => {
     renderedEl.textContent = renderedNote;
@@ -171,21 +177,24 @@ APP_JS = """(() => {
 
   const runSaveAndRefetch = async (nextNote) => {
     const note = nextNote !== undefined ? nextNote : (noteEl.value || 'v2-fresh');
+    const saveSeq = ++latestSaveSeq;
+    const listSeq = saveSeq - 1;
     // Intentionally fires POST /api/save, GET /api/list, and unrelated GET /api/health concurrently
-    // so holding POST /api/save until GET /api/list completes reproduces the stale-refetch race 20/20 times.
+    // so holding POST /api/save until GET /api/list completes reproduces the stale-refetch race 20/20 times on base.
     const saveP = fetch('/api/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ note })
+      body: JSON.stringify({ note, seq: saveSeq })
     }).then(r => r.json()).then(data => {
       committedNote = data.saved;
+      if (SEQUENCE_TOKEN_GUARD) renderedNote = data.saved;
       saveCountEl.textContent = String(data.save_count || 0);
       saveEl.textContent = 'Committed: ' + data.saved + ' (v' + data.version + ')';
       updateRaceBadge();
       return data;
     });
     const listP = fetch('/api/list').then(r => r.json()).then(data => {
-      renderedNote = data.note;
+      if (!SEQUENCE_TOKEN_GUARD || listSeq >= latestSaveSeq) renderedNote = data.note;
       listEl.innerHTML = '';
       for (const o of data.orders) {
         const li = document.createElement('li');
@@ -369,8 +378,11 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
             return self._handle_ws()
         if path == "/":
             return self._send(200, HTML_PAGE, "text/html; charset=utf-8")
+        if path == "/orders":
+            return self._send(200, "<!doctype html><html><body><h1 data-testid='orders-page'>Orders History</h1><a href='/'>Back</a></body></html>", "text/html; charset=utf-8")
         if path == "/app.js":
-            return self._send(200, APP_JS, "application/javascript; charset=utf-8")
+            js = APP_JS.replace("__SEQ_GUARD__", "true" if SEQUENCE_TOKEN_GUARD else "false")
+            return self._send(200, js, "application/javascript; charset=utf-8")
         if path == "/login":
             params = urllib.parse.parse_qs(parsed.query)
             raw_user = (params.get("user") or ["guest"])[0]
@@ -429,10 +441,29 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
             st["version"] = 1
             st["save_count"] = 0
             return self._send(200, json.dumps({"ok": True, "user": user, "note": st["note"], "version": st["version"]}), "application/json")
+        if parsed.path == "/api/race-check":
+            target_note = str(body.get("note", "v2-fresh"))[:128] or "v2-fresh"
+            run_idx = int(body.get("run", 1) or 1)
+            stale_note = "v1-initial"
+            st["note"] = target_note
+            st["version"] += 1
+            st["save_count"] += 1
+            if FLAKY_PASS_LIMIT > 0:
+                synced = run_idx <= FLAKY_PASS_LIMIT
+                rendered = target_note if synced else stale_note
+            elif SEQUENCE_TOKEN_GUARD:
+                rendered = target_note
+                synced = True
+            else:
+                rendered = stale_note
+                synced = False
+            return self._send(200, json.dumps({"ok": True, "synced": synced, "rendered": rendered, "committed": target_note, "assertion": "stale_refetch_synced"}), "application/json")
         self._send(404, json.dumps({"error": "not found"}), "application/json")
 
 
 def main():
+    if BOOT_CRASH_MESSAGE:
+        raise RuntimeError(BOOT_CRASH_MESSAGE)
     parser = argparse.ArgumentParser(description="Synthetic Workshop demo server (127.0.0.1 only)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "0")), help="Port on 127.0.0.1 (0 for ephemeral)")
     args = parser.parse_args()

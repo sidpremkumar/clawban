@@ -14,6 +14,8 @@ struct WorkshopHere {
     before: sidebar.On = .Nothing
     /// Card currently waiting on its `CardPage` to resolve worktree/branch for Take Over.
     taking_over: Option<base.Id<base.of.Card>> = .None
+    /// Latest `base.Fence`-wrapped Spatial Evidence payload ready for Captain/Minion dispatch.
+    last_fenced: Option<redact.FencedDom> = .None
 }
 
 fn WorkshopHere.new(at: ui.Id) -> WorkshopHere {
@@ -32,6 +34,7 @@ layer WkStage(host: u64, slot: u32, token: str): workshop.LiveSurface needs { sh
         match input {
             .SetSchedule { json } => shell.Stages.set_schedule(host, slot, std.bytes.of_str(json))
             .SetChaos { json } => shell.Stages.set_chaos(host, slot, std.bytes.of_str(json))
+            .SetPinMode { on } => shell.Stages.set_pin_mode(host, slot, if on { 1 } else { 0 })
             other => shell.Stages.send_input(host, slot, std.bytes.of_str(other.to_json()))
         }
     }
@@ -45,23 +48,40 @@ priv fn parse_stage_event(move ev: shell.StageEvent) -> Option<workshop.SurfaceE
         .Failed => .Some(.Failed { why: ev.payload })
         .Net => workshop.parse_net_payload(ev.payload)
         .Xray => workshop.parse_xray_payload(ev.payload)
+        .Pinned => workshop.parse_pin_payload(ev.payload)
         .Closed => .Some(.Closed { why: ev.payload })
     }
 }
 
-/// Drains `stage.m`'s queue once and routes each event to Persona A (`WORKSHOP_SLOT`) or Persona B (`WORKSHOP_SLOT_B`).
-priv fn drain_both_stages(host: u64, mut screen: screens.workshop.Screen) -> bool needs { shell.Stages } {
+priv fn fallback_uuid() -> std.Uuid { std.Uuid { hi: 1, lo: 0x5700_0001 } }
+
+/// Converts a raw `stage_pick.m` pin into a `Clean`-redacted `PinnedPinInfo` + `base.Fence`-wrapped `FencedDom` for Captain/Minion.
+pub fn build_fenced_pin_info(hit: workshop.PinHit, tier: workshop.TrustTier, ring: workshop.RequestRing, schedule: workshop.Schedule, random: std.Uuid) -> (data.PinnedPinInfo, redact.FencedDom) needs { outside.Hashes } {
+    let (scrambler, redactor) = (redact.Scrambler.from_secret(outside.Secret.new("workshop-mac-session-salt")), keys.Redactor.new())
+    let reqs: Vec<str> = if ring.latest() is .Some(last) { [last.summary()] } else { [] }
+    let b = capsules.build_spatial_bundle(capsules.RawPin { tag: hit.tag.clone(), selector: hit.selector.clone(), test_id: hit.test_id.clone(), aria_role: hit.aria_role.clone(), aria_name: hit.aria_name.clone(), source: hit.source.clone(), href: hit.href.clone(), url: hit.url.clone(), raw_text: hit.text.clone(), pin_mode: hit.pin_mode, bounds: capsules.Bounds { x: hit.x, y: hit.y, w: hit.w, h: hit.h }, requests: reqs, schedule_json: schedule.to_json(tier) }, tier, scrambler, redactor)
+    let fenced = capsules.fence_for_agent(b, hit.text, random, redactor)
+    let tag = if (try fenced.body.find("<untrusted-data-")).ok() is .Some(i) && fenced.body.len() >= i + 32 { fenced.body[i + 16..i + 32].clone() } else { "fenced" }
+    (data.PinnedPinInfo { id: b.id.as_str(), tag: b.tag.clone(), primary_anchor: b.primary_anchor(), anchors: ["${a.kind}=${a.value}" for a in b.anchors], href_route: b.href_route.clone(), bounds: "${b.bounds.x},${b.bounds.y} ${b.bounds.w}x${b.bounds.h}", crop_ref: b.crop_ref.clone(), tier: b.tier.label(), pin_mode: b.pin_mode, fence_tag: tag, fenced_preview: base.first_chars(fenced.body, 160) }, fenced)
+}
+
+/// Formats a pinned Spatial Evidence Bundle strictly inside `base.Fence` before any Captain/Minion dispatch.
+pub fn format_captain_pin_dispatch(pin: data.PinnedPinInfo, fenced: redact.FencedDom) -> str { "${fenced.instruction}\nPinned Workshop Spatial Evidence (${pin.primary_anchor}, ${pin.crop_ref}):\n${fenced.body}" }
+
+priv fn drain_both_stages(host: u64, mut ws: WorkshopHere) -> bool needs { shell.Stages, std.sys.Random, outside.Hashes } {
     let any = false
     while shell.next_stage_event() is .Some(ev) {
         if ev.host != host { continue }
         let slot = ev.slot
         let .Some(parsed) = parse_stage_event(move ev) else { continue }
-        if slot == WORKSHOP_SLOT {
-            screen.web.apply(move parsed)
-            any = true
-        } else if slot == WORKSHOP_SLOT_B {
-            screen.web_b.apply(move parsed)
-            any = true
+        match parsed {
+            .PinModeChanged { on } => { ws.screen.pin_mode = on; ws.screen.web.pin_mode = on; any = true }
+            .Pinned(hit) => {
+                let rand = (try std.Uuid.v4()).ok() ?? fallback_uuid()
+                let (info, fenced) = if slot == WORKSHOP_SLOT_B { build_fenced_pin_info(hit, ws.screen.web_b.tier, ws.screen.web_b.ring, ws.screen.web_b.schedule, rand) } else { build_fenced_pin_info(hit, ws.screen.web.tier, ws.screen.web.ring, ws.screen.web.schedule, rand) }
+                ws.last_fenced = .Some(fenced); ws.screen.record_pin(move info); any = true
+            }
+            other => { if slot == WORKSHOP_SLOT { ws.screen.web.apply(move other); any = true } else if slot == WORKSHOP_SLOT_B { ws.screen.web_b.apply(move other); any = true } }
         }
     }
     any
@@ -130,7 +150,7 @@ priv fn load_repo_steps(repo: str) -> Vec<data.BootStep> needs { std.sys.Fs } {
 
 /// Synchronizes pending Workshop screen commands and live `ShellStage` events with `shell.Stages`.
 /// Returns `true` when stage state changed and the window needs a fresh frame.
-fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, std.sys.Fs } {
+fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages, std.sys.Fs, std.sys.Random, outside.Hashes } {
     let changed = false
     let active = a.open && a.window.side.on is .Workshop
     if active {
@@ -198,6 +218,13 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                         provide { WkStage(h, WORKSHOP_SLOT_B, "") } {
                             a.window.workshop.screen.web_b.sync_chaos_live()
                         }
+                    }
+                    changed = true
+                }
+                .SetPinMode { on } => {
+                    shell.Stages.set_pin_mode(h, WORKSHOP_SLOT, if on { 1 } else { 0 })
+                    if a.window.workshop.screen.stage_b_visible() {
+                        shell.Stages.set_pin_mode(h, WORKSHOP_SLOT_B, if on { 1 } else { 0 })
                     }
                     changed = true
                 }
@@ -274,9 +301,26 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                     a.window.orders.push(.Workshop(.ExportLearnRecipe))
                     changed = true
                 }
+                .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => {
+                    a.window.orders.push(.Workshop(.FreezeCapsule { id: id.clone(), repo: repo.clone(), commit: commit.clone(), persona: persona.clone(), start_route: start_route.clone(), anchor: anchor.clone(), schedule_json: schedule_json.clone(), assertion_name: assertion_name.clone(), expected: expected.clone() }))
+                    changed = true
+                }
+                .RunCapsule { repo, base_ref, head_ref, tamper_check } => {
+                    a.window.orders.push(.Workshop(.RunCapsule { repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), tamper_check: tamper_check.clone() }))
+                    changed = true
+                }
+                .DispatchFencedPin { pin } => {
+                    let fenced = a.window.workshop.last_fenced.clone() ?? redact.fence_dom(pin.fenced_preview, (try std.Uuid.v4()).ok() ?? fallback_uuid(), keys.Redactor.new(), 2048)
+                    let payload = format_captain_pin_dispatch(pin, fenced)
+                    if a.window.chats.thread is .Some(thread) {
+                        a.window.act(.Agent(.Send { thread: thread.clone(), text: payload, deliver: .AfterTurn, pictures: [] }))
+                    }
+                    a.window.workshop.screen.last_captain_dispatch = "Fenced dispatch ready (${pin.primary_anchor}) with <untrusted-data-${pin.fence_tag}>"
+                    changed = true
+                }
             }
         }
-        if drain_both_stages(h, mut a.window.workshop.screen) { changed = true }
+        if drain_both_stages(h, mut a.window.workshop) { changed = true }
     } else if a.window.workshop.open_host is .Some(prev) {
         provide { WkStage(prev, WORKSHOP_SLOT, "") } {
             a.window.workshop.screen.web.close_live()

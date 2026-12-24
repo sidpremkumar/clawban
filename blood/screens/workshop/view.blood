@@ -26,6 +26,7 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         draw_boot_progress(mut v, s, t)
         draw_graph_status(mut v, s, t)
         draw_learn_drawer(mut v, s, t)
+        draw_capsule_panel(mut v, s, t)
         if !s.url_error.is_empty() { draw_error(mut v, s.url_error, t) }
         if s.stage_visible() || !s.web.url.is_empty() { draw_tier_banner(mut v, s, t) }
         draw_stage_body(mut v, s, t)
@@ -44,6 +45,7 @@ priv fn draw_url_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
             kit.field(mut v, "url", "Target URL", s.url_field, kit.FieldLook { hint: "Paste http://127.0.0.1:port or https://…", role: .Mono, invalid: !s.url_error.is_empty() }, t, { move what => In.UrlField { what: move what } })
         }
         kit.button(mut v, "open", "Open", kit.ButtonLook { kind: .Primary, icon: "arrow.right.circle", tip: "Open URL in live stage" }, t, .Open)
+        kit.button(mut v, "pin_mode", if s.pin_mode { "Pin Mode: On" } else { "Pin Mode" }, kit.ButtonLook { kind: .Plain, on: .Some(s.pin_mode), tint: if s.pin_mode { .Some(t.shade(.Purple)) } else { .None }, icon: "pin.fill", shortcut: "⇧⌘P", tip: "Pin buttons or a[href] links without navigating" }, t, .TogglePinMode)
         kit.button(mut v, "split", if s.split { "Split: On" } else { "Split" }, kit.ButtonLook { kind: .Plain, on: .Some(s.split), tint: if s.split { .Some(t.shade(.Blue)) } else { .None }, icon: "rectangle.split.2x1", tip: "Side-by-side two-persona stages with isolated stores" }, t, .ToggleSplit)
         if s.stage_visible() {
             kit.icon_button(mut v, "reload", "Reload stage", "arrow.clockwise", kit.ButtonLook {}, t, .Reload)

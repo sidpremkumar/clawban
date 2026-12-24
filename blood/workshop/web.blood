@@ -29,6 +29,7 @@ pub struct Web {
     pub xray: Option<XrayMatch> = .None
     pub xray_suppressed: bool = false
     pub option_held: bool = false
+    pub pin_mode: bool = false
     priv flow_seq: u64 = 0
     priv last_hit: Option<XrayHit> = .None
 }
@@ -165,6 +166,8 @@ pub fn Web.apply(mut w: Web, move ev: SurfaceEvent) {
             w.last_hit = .None
             w.xray_suppressed = suppressed
         }
+        .PinModeChanged { on } => w.pin_mode = on
+        .Pinned(_) => ()
         .Closed { why } => {
             w.status = if why.is_empty() { .Empty } else { .Failed { why } }
             w.xray = .None

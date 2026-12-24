@@ -9,6 +9,7 @@ pub struct WorkshopState {
     pub approved_repos: Vec<str> = []
     pub graph: data.GraphStatus = data.GraphStatus {}
     pub learn: data.LearnState = data.LearnState {}
+    pub capsule: data.CapsuleState = data.CapsuleState {}
     priv approved_prints: Map<str, str> = Map.new()
     priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
     priv pending_orders: Vec<data.WorkshopOrder> = []
@@ -23,6 +24,7 @@ pub fn WorkshopState.page(w: WorkshopState) -> data.WorkshopPage {
         approved_repos: w.approved_repos.clone()
         graph: w.graph.clone()
         learn: w.learn.clone()
+        capsule: w.capsule.clone()
     }
 }
 
@@ -41,7 +43,7 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             let orders = std.mem.replace(mut w.pending_orders, [])
             (.Orders(orders), false)
         }
-        .Heartbeat { pid, worlds, graph, learn } => {
+        .Heartbeat { pid, worlds, graph, learn, capsule } => {
             let before = w.page()
             let is_new_worker = pid != 0 && pid != w.worker_pid
             if is_new_worker {
@@ -60,6 +62,9 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             }
             if !learn.repo.is_empty() || !learn.branch.is_empty() || !learn.error.is_empty() || !learn.snapshots.is_empty() {
                 w.learn = learn.clone()
+            }
+            if !capsule.id.is_empty() || !capsule.verdict.is_empty() || !capsule.error.is_empty() {
+                w.capsule = capsule.clone()
             }
             // Keep crash-invalidated worlds visible across idle heartbeats until replaced by a fresh boot.
             if !worlds.is_empty() {
@@ -159,6 +164,14 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
         }
         .ExportLearnRecipe => {
             w.pending_orders.push(.ExportLearnRecipe)
+            (.Ok, true)
+        }
+        .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => {
+            w.pending_orders.push(.FreezeCapsule { id: id.clone(), repo: repo.clone(), commit: commit.clone(), persona: persona.clone(), start_route: start_route.clone(), anchor: anchor.clone(), schedule_json: schedule_json.clone(), assertion_name: assertion_name.clone(), expected: expected.clone() })
+            (.Ok, true)
+        }
+        .RunCapsule { repo, base_ref, head_ref, tamper_check } => {
+            w.pending_orders.push(.RunCapsule { repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), tamper_check: tamper_check.clone() })
             (.Ok, true)
         }
     }

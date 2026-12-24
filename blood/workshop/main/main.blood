@@ -79,7 +79,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
     // Wait briefly for our engine to authenticate us via Own.workshop CDHash + hardened runtime.
     for _ in 0..50u64 {
         let joined: Option<str> = try {
-            let (eng, _) = engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: [], graph: graph_owner.status(), learn: graph_owner.learn_status() }, CALL_MS)?
+            let (eng, _) = engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: [], graph: graph_owner.status(), learn: graph_owner.learn_status(), capsule: graph_owner.capsule_status() }, CALL_MS)?
             .Some(eng)
         } catch {
             data.Refused { why, .. } => fail Stop { why }
@@ -120,7 +120,7 @@ priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_ru
         ticks += 1
 
         if dirty || ticks % HEARTBEAT_EVERY == 0 {
-            let hb: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: summaries, graph: graph_owner.status(), learn: graph_owner.learn_status() }, CALL_MS)
+            let hb: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: summaries, graph: graph_owner.status(), learn: graph_owner.learn_status(), capsule: graph_owner.capsule_status() }, CALL_MS)
             let .Some((hb_engine, _)) = hb else { break }
             if hb_engine != engine_name { break }
         }
