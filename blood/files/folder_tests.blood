@@ -244,6 +244,9 @@ test "a file that only iCloud has is neither read nor written to, and a log gets
         let dir = std.r#test.TempDir.with_prefix("files")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let f = Folder.open(dir.join("in")?)?
+        std.sys.write_text(dir.join("in/..note.icloud")?, "x")?
+        assert why(try f.load_any(".note", 9)) == .Some(Failed { doing: .Load, name: ".note", why: .Away })
+        std.sys.Fs.remove(dir.join("in/..note.icloud")?)?
         std.sys.write_text(dir.join("in/.a.log.icloud")?, "x")?
         assert why(try f.append("a.log", "two", 100)) == .Some(Failed { doing: .Save, name: "a.log", why: .Away }) && names(dir.join("in")?)? == [".a.log.icloud"]
     }

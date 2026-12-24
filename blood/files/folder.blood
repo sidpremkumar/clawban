@@ -142,7 +142,7 @@ pub fn Folder.load_any(f: Folder, name: str, most: u64) -> Option<Vec<u8>> needs
     if !name.starts_with(".") || name == "." || name == ".." || name.contains("/") || name.contains("\0") { return f.load_here(name, most)? }
     f.check() catch { e => fail failed(.Load, name, e.kind) }
     let path = std.path.join(f.path, name)
-    if !Notes.is_here(path) { fail Failed { doing: .Load, name: name.clone(), why: .Away } }
+    if f.is_only_named(name, path) { fail Failed { doing: .Load, name: name.clone(), why: .Away } }
     f.loaded(name, path, most)?
 }
 
@@ -155,10 +155,9 @@ pub fn Folder.load_here(f: Folder, name: str, most: u64) -> Option<Vec<u8>> need
 
 /// Whether iCloud has the file and this Mac only its name, or a name for it. Nothing is read, and nothing waits.
 pub fn Folder.is_away(f: Folder, name: str) -> bool needs { std.sys.Fs, Notes } fails { Failed } {
-    let path = f.file(.Load, name)?
-    if !Notes.is_here(f.path) || !Notes.is_here(path) { return true }
-    !is_there(path) && is_there("${f.path}/.$name.icloud")
+    f.is_only_named(name, f.file(.Load, name)?)
 }
+priv fn Folder.is_only_named(f: Folder, name: str, path: str) -> bool needs { std.sys.Fs, Notes } { !Notes.is_here(f.path) || !Notes.is_here(path) || !is_there(path) && is_there("${f.path}/.$name.icloud") }
 priv fn is_there(path: str) -> bool needs { std.sys.Fs } { try { std.sys.Fs.lstat(path)?; true } catch { std.sys.IoError { .. } => false } }
 
 priv fn Folder.loaded(f: Folder, name: str, path: str, most: u64) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Failed } {
