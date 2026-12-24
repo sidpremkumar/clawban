@@ -90,8 +90,9 @@ fn Panel.sheet_id(s: Panel) -> ui.Id { s.over.child("pick").child("place").child
 
 fn draw_picker(mut v: ui.View<In>, p: Picker, now: base.Moment, t: kit.Theme) {
     let look = kit.SheetLook { title: "Choose a Captain Thread", icon: "sailboat", subtitle: "One of your T3 Code threads in ${p.place} becomes this board's captain. Newest first.", w: t.scaled(460.0), h: t.scaled(420.0) }
+    let wide = look.wide(v.vp())
     kit.sheet(mut v, "pick", look, t, In.Pick { what: .Close }, { _ => }, { mut v => draw_found(mut v, p, now, t) }) { mut v =>
-        kit.foot(mut v, kit.Foot { go: "Use Thread", key: "use", can_go: p.found is .Here }, t, .Pick { what: .Close }, .Pick { what: .Use })
+        kit.foot(mut v, kit.Foot { wide, go: "Use Thread", key: "use", can_go: p.found is .Here }, t, .Pick { what: .Close }, .Pick { what: .Use })
     }
 }
 
