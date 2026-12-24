@@ -4,6 +4,8 @@ namespace data
 pub struct Pretend {
     /// The first that fits a `Read` is shown.
     pub pages: Vec<(Read, Page)> = []
+    /// What can't be read, and why.
+    pub unread: Vec<(Read, Refused)> = []
     /// Taken from the front; with none left the answer is empty.
     pub answers: Vec<Answer> = []
     pub refuses: Option<Refused> = .None
@@ -30,6 +32,9 @@ pub layer FakeEngine(state: Shared<std.sync.Mutex<Pretend>>): Engine {
             s.reads.push(what.clone())
             if s.lasts is .Some(count) && s.reads.len() > count { fail Gone { may_have_acted: false } }
             if s.gone is .Some(gone) { fail gone }
+            for (when, why) in s.unread {
+                if when == what { fail why.clone() }
+            }
             for (when, page) in s.pages {
                 if when == what { return page.clone() }
             }
