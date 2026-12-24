@@ -160,7 +160,7 @@ priv fn draw_said(mut v: ui.View<PageIn>, s: PullScreen, row: u64, at: u64, page
         let top = s.list.offset() - s.list.top(row) - 400.0
         draw_card(mut v, "card", s, at, top, top + s.list.view() + 800.0, t)
         let (all, open) = s.threads()
-        if at == 0 && all > 0 { v.text("threads", "${kit.counted(all, "review thread")}, $open unresolved", t.words(mut v, .Meta, .TextDim)) }
+        if at == 0 && all > 0 { v.row("threads", ui.Box {}) { mut v => kit.button(mut v, "go", "${kit.counted(all, "review thread")}, $open unresolved", kit.ButtonLook { kind: .Bare, tip: "Show them in the files" }, t, .Tab { ix: 1, focus: .None }) } }
     }
 }
 

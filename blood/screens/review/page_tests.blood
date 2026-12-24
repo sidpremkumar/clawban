@@ -96,6 +96,24 @@ test "the checks fold out with those that failed first, and open their page if i
     assert d.a.s.rows.len() == 4
 }
 
+test "a picture as GitHub writes an upload is a button to it, and the line about the threads opens the files" {
+    let d = desk()
+    let page = a_page()
+    page.text = "Before\n\n<img width=\"400\" alt=\"The new gate\" src=\"https://github.com/user-attachments/assets/made-up\" />\n\nAfter"
+    page.comments.push(data.PullComment { path: .Some("app/gate.txt"), line: .Some(7), ..comment("linus", "Is this needed?", .None, "t9") })
+    d.a.s.take(.Pull(page))
+    d.settle()
+    let at = d.a.s.said[0].laid.links.find_index({ l => l == "https://github.com/user-attachments/assets/made-up" }) ?? 99
+    assert at < 99 && d.a.s.said[0].laid.text.contains("The new gate") && !d.a.s.said[0].laid.text.contains("<img")
+    let cmds = ui.Cmds.new<PageIn>()
+    d.a.s.on(.Link { at: 0, link: at.to_u32() + 1 }, mut cmds)
+    assert d.a.s.outs.len() == 1 && d.a.s.outs[0] is .Link(to) && to == "https://github.com/user-attachments/assets/made-up"
+    assert !d.a.s.shows_files()
+    let (all, open) = d.a.s.threads()
+    d.press("${kit.counted(all, "review thread")}, $open unresolved")
+    assert d.a.s.shows_files()
+}
+
 test "it says why it can't be read, and keeps what it knew" {
     let d = desk()
     assert d.says("Reading the pull request")
