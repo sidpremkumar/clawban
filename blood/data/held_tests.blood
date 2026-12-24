@@ -40,7 +40,7 @@ test "a redraw with the same revision asks for nothing" {
 
 test "an open search is read again at news of a card, but once a second at most, and other words at once" {
     let found: Page = .Search(SearchPage {})
-    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Boards, row("Garden")), (.Search("w"), found.clone()), (.Search("wa"), found)] })
+    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Boards, row("Garden")), (.Search("w"), found.clone()), (.Search("wa"), found.clone()), (.SearchThreads("w"), found)] })
     defer Shared.release_mutex<Pretend>(move state)
     provide { FakeEngine(state) } {
         let (pages, news): (Pages, News) = (Pages.new(), heard([.Changed(.Card(base.Id<base.of.Card> { uuid: std.Uuid { hi: 3, lo: 4 } }))]))
@@ -62,6 +62,14 @@ test "an open search is read again at news of a card, but once a second at most,
         pages.again(.Search("w"))
         pages.refresh([.Search("w"), .Search("wa")], .Some(start + REST + 1))?
         assert asked(state) == 6
+        // The search in the threads rests, too, when news was missed.
+        let threads: Vec<Read> = [.SearchThreads("w")]
+        pages.refresh(threads, .Some(start))?
+        pages.heard(News { missed: true, ..heard([]) })
+        pages.refresh(threads, .Some(start + REST - 1))?
+        assert asked(state) == 7
+        pages.refresh(threads, .Some(start + REST))?
+        assert asked(state) == 8
     }
 }
 
