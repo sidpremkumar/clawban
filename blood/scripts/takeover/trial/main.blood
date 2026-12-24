@@ -1,6 +1,6 @@
 /// Starts as the app does and writes down what becomes of it, in `$HOME/log`. `$HOME/does` and the last number of its build has what it does then, a word each:
 /// `engine` has its engine started, `dies`, `hangs`, `quits` and `up` say how the start ends, `late` that its word for being up doesn't come, `traps` that a bug ends it with
-/// `recover`'s guard beside it, as beside the real app, with `forced` that it is ended by force after a bug of its engine's, and `well` that ten minutes went by.
+/// `recover`'s guard beside it, as beside the real app, with `stands` that it waits to be ended, with `forced` after a bug of its engine's, and `well` that ten minutes went by.
 namespace takeover.trial
 
 priv fn noted(line: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
@@ -55,9 +55,9 @@ fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs
     if does.contains("traps") {
         let kept = recover.watched((try files.Folder.open("${std.sys.Env.var("CLAWBAN_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Clawban-BloodDev"}/recovery")).ok(), is_on_trial)
         let _ = kept.begin(base.Moment.at(std.sys.Clock.wall()), false)
-        if does.contains("forced") {
-            // Its engine had a bug, which prints to the same place, and is long over when somebody ends the app by force.
-            let _ = (try std.sys.Stdio.write_err_bytes(std.bytes.of_str("blood trap: bounds_check at engine/hub.blood:12:3 in engine.Hub.next\n"))).is_ok()
+        // Its engine had a bug, which prints to the same place, and is long over when somebody ends the app by force.
+        if does.contains("forced") { let _ = (try std.sys.Stdio.write_err_bytes(std.bytes.of_str("blood trap: bounds_check at engine/hub.blood:12:3 in engine.Hub.next\n"))).is_ok() }
+        if does.contains("stands") {
             note(build, "stands")
             std.sys.Clock.sleep(std.time.millis(60_000))
         }
