@@ -1,5 +1,5 @@
 /// `clawban-engine` for trials: the same order from `engine.main`, and everything outside is made up. Nobody answers there, so no T3 Code,
-/// Rex, GitHub or Linear is ever asked. The folder in `CLAWBAN_HOME` is a throwaway one. What an agent would be told is written to standard error instead.
+/// Rex, GitHub or Linear is ever asked. The folder in `CLAWBAN_HOME` is a throwaway one. What an agent would be told, and whose chat is read, is written to standard error instead.
 /// With `WITH_SERVER` it keeps the MCP server running beside it, for `scripts/mcp/check.sh`. The panes' tokens in that folder count, and
 /// a refused tool goes into the log there, as with the real one. A few threads there wait for somebody's answer.
 /// Without that server, Linear is asked at once and never answers, as an app in trouble does. A message to `trap` is a mistake of ours that ends the engine.
@@ -23,6 +23,7 @@ layer NoAgents: outside.Agents needs { std.sys.Stdio } {
         fail nothing()
     }
     fn chat(thread: base.TextId<base.of.Thread>, most: u32, before: Option<str>) -> data.ChatPage fails { outside.Failed } {
+        std.sys.Stdio.eprintln("chat of ${thread.text}")
         for (name, kind) in WAITING { if thread.text == name { return data.ChatPage { requests: [data.Request { id: "r-$name", kind, text: "Go on?" }], thread: data.Thread { id: thread.clone(), runtime: .T3, status: .Waiting, title: "" } } } }
         fail nothing()
     }

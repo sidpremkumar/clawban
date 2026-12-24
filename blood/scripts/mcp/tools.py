@@ -17,7 +17,7 @@ def uid(n):
     return f"00000000-0000-4000-8000-{n:012X}"
 
 
-GARDEN, HOUSE, SHED, MISSION, ROSES, TULIPS, ROOF = map(uid, (0xB1, 0xB2, 0xB3, 0xA1, 0xD1, 0xD2, 0xD3))
+GARDEN, HOUSE, SHED, MISSION, ROSES, TULIPS, ROOF, ATTIC, PRIVATE = map(uid, (0xB1, 0xB2, 0xB3, 0xA1, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5))
 # What an agent on a card waits for, which is also its thread's name in the trial engine.
 WAITING = ["asks", "approval", "secret", "link"]
 # Who sits in which pane, and what their token may do.
@@ -41,16 +41,22 @@ def card(n, id, on, title, **more):
     return {"boardID": on, "columnID": uid(n * 16), "createdAt": AT, "id": id, "sortOrder": 1, "title": title, "updatedAt": AT, **more}
 
 
+def waiting(thread):
+    return {"runtime": "t3", "startedAt": AT, "threadID": thread, "status": "waiting"}
+
+
 def workspace():
     page = {"id": "plan", "title": "Plan", "updatedAt": AT, "version": 1}
     wish = {"createdAt": AT, "detail": "Red or white?", "id": "wish-1", "kind": "decision", "summary": "Which roses"}
     mission = {"goal": "Plant", "id": MISSION, "mate": seat("mate"), "phase": "build", "title": "Spring"}
     agent = {"rex": pane("card"), "runtime": "rex", "startedAt": AT, "threadID": "rex-card", "status": "running"}
-    waits = [card(1, uid(0xE0 + i), GARDEN, f"Waits for {kind}", agent={"runtime": "t3", "startedAt": AT, "threadID": kind, "status": "waiting"}) for i, kind in enumerate(WAITING)]
+    waits = [card(1, uid(0xE0 + i), GARDEN, f"Waits for {kind}", agent=waiting(kind)) for i, kind in enumerate(WAITING)]
+    # One has an agent on another board, and one is handled by the user.
+    others = [card(2, ATTIC, HOUSE, "Attic", agent=waiting("attic")), card(1, PRIVATE, GARDEN, "Private", agent=waiting("private"), handsOff=True)]
     return {
         "schema": 3, "minor": 0, "missions": {GARDEN: [mission]},
         "boards": [board(1, GARDEN, "Garden", captain=seat("captain"), minion=seat("minion"), inbox=[wish], localCanvases=[page], liveMissionID=MISSION), board(2, HOUSE, "House"), board(3, SHED, "Shed")],
-        "cards": [card(1, ROSES, GARDEN, "Roses", agent=agent), card(1, TULIPS, GARDEN, "Tulips"), card(2, ROOF, HOUSE, "Roof"), *waits],
+        "cards": [card(1, ROSES, GARDEN, "Roses", agent=agent), card(1, TULIPS, GARDEN, "Tulips"), card(2, ROOF, HOUSE, "Roof"), *waits, *others],
     }
 
 
@@ -285,6 +291,25 @@ def keeps_what_is_the_users(c):
     assert c.told().count("answer by") == 1 and "answer by somebody else: r-asks" in c.told()
 
 
+def reads_no_chat_of_others(c):
+    """Who is held to a board is refused another board's card before its agent's chat is asked for, and nobody gets that of a card the user handles."""
+    of_agents = [tool for tool, args in ASKED.items() if "card" in args and tool != "update_card"]
+    assert len(of_agents) == 6
+    before = c.told().count("chat of")
+    for who in PANES:
+        for tool in allowed(who).intersection(of_agents):
+            for other in ATTIC, f"clawban://card/{ATTIC}", "Attic":
+                refused(c, who, tool, {**ASKED[tool], "card": other}, f'No card "{other}" on board "Garden".')
+    for who in "user", "captain", "mate":
+        for tool in of_agents:
+            text, is_error = c.call(who, f"clawban_{tool}", {**ASKED[tool], "card": PRIVATE})
+            assert is_error and "hands-off: The user handles this card themselves" in text, (who, tool, text)
+    assert c.told().count("chat of") == before
+    # An agent of the user's own may read there, which shows that a read is seen.
+    c.call("user", "clawban_read_agent", {"card": ATTIC})
+    assert "chat of attic" in c.told() and "chat of private" not in c.told()
+
+
 def answers_everything(c):
     """Each tool as an agent of the user's own asks for it. With nothing outside, some can only say that."""
     for tool, args in ASKED.items():
@@ -322,7 +347,7 @@ def main():
         for check in lists_the_tools, lets_in_nobody_else, gives_each_role_its_tools, keeps_each_on_its_board:
             check(c)
         assert c.house() == house, "somebody changed another board"
-        for check in keeps_what_is_the_users, lets_the_crew_talk, answers_everything, logs_each_refusal:
+        for check in reads_no_chat_of_others, keeps_what_is_the_users, lets_the_crew_talk, answers_everything, logs_each_refusal:
             check(c)
     print(f"ok    the {len(TOOLS)} tools through the real server, in {time.monotonic() - began:.1f} s")
 
