@@ -165,7 +165,7 @@ priv fn begin() -> u8 needs { Needs } {
         defer std.sync.Channel.release(move denials)
         let denied: std.sync.Sink<data.Denial> = denials.sink()
         defer denied.release()
-        provide { engine.KnownBearers(tokens, redactor, denied), engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear(std.sys.Env.var("WITH_SERVER").is_some()), NoRepos, NoRex, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
+        provide { engine.KnownBearers(tokens, redactor, denied), engine.InStore(b.place, b.held), engine.Callers(engine.Own.read()), engine.Inside(b.desk.door, b.desk.bell), engine.InView(b.desk.door, b.desk.bell, b.desk.shelf), engine.InPosts(b.desk.door, b.desk.bell), engine.InChairs(b.desk.door, b.desk.bell), NoAgents, NoGitHub, NoGrafana, NoFiles, NoLinear(std.sys.Env.var("WITH_SERVER").is_some()), NoRepos, NoRex, NoWeb, NoKeys, engine.InLates(b.desk.door, b.desk.bell), engine.InPocket(b.pocket) } {
             provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
                 let home: str = std.sys.Env.var("HOME") ?? ""
                 let places: rex.Places = rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[0].clone(), home: home.clone() }

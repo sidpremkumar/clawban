@@ -216,7 +216,7 @@ test "what is known of a card outlives its deletion for a while, as that may be 
     for (when, boards, left) in rounds {
         provide { std.sys.Clock.Test } { provide { Sleeps(night), FakeCarries(night) } {
             w.tidy(boards, at(when))
-            let next: Option<base.Moment> = w.label(boards, at(when))?
+            let next: Option<base.Moment> = w.label(agents_on(boards), boards, at(when))?
             // A card that is gone has nobody wake up.
             assert next.is_some() == (boards.cards.len() > 0)
         } }

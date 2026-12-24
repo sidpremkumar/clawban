@@ -37,7 +37,7 @@ class Beside(unittest.TestCase):
             ("measure-try ./measure.sh --try", "", set()),
             ("/tmp/bin/usage try /tmp/app", "", set()),
             ("/tmp/bin/usage may", "", set()),
-            ("python3 blood/scripts/measure/usage_tests.py", "", set()),
+            ("/bin/bash blood/scripts/measure/usage_tests.sh", "", set()),
             ("/made/up/bin/blood --db build/db/asan test --asan shell", "", {"a sanitizer run"}),
             ("blood test mac --ubsan", "", {"a sanitizer run"}),
             ("blood --db build/db/test test asan", "", set()),
@@ -164,7 +164,7 @@ class Chosen(unittest.TestCase):
             (["scripts/bar_test.sh"], {"bar"}, []),
             (["scripts/engine/check.sh"], native | {"engine", "mcp"}, ["engine.rounds"]),
             (["scripts/mcp/check.sh"], {"mcp"}, []),
-            (["pack/check.py"], {"pack"}, []),
+            (["pack/check.sh"], {"pack"}, []),
             (None, self.ALL, []),
         ):
             with self.subTest(files=files):

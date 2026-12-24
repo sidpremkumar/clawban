@@ -134,6 +134,8 @@ pub fn is_web(path: str) -> bool { path.starts_with("https://") }
     /// Whether it is a review board, the user's alone. `false` also takes away its queries, its buddies and which chats it has, so whoever
     /// sends it asks the user before.
     Review(bool)
+    /// Changes nothing. The whole edit is refused when these aren't the board's any more: whoever read them would write over the user's.
+    Still { t3: Option<T3Workspace>, models: Option<ByRole<T3Model>> }
 }
 
 @derive(std.Json, Eq) pub enum ColumnEdit { Name(str), Color(Option<str>), Hidden(bool), Collapsed(bool) }

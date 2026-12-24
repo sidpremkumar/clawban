@@ -5,14 +5,30 @@ namespace engine
 /// What one of them asks, and where the answer goes. Closed without one, the engine is gone.
 pub linear struct Question { what: Within, back: std.sync.Sink<Told> }
 
-/// `Wish` is only for `InKeeps`, `Late`, `Found` and `Read` for `InLates`, `App` for `InApp`, `Went` and `Carry` for `InPosts`, and `SetUp` for `InSettingUp`.
-pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, App(data.Wish), Went { id: str, how: Sent }, Carry(data.Command), SetUp { change: str, came: Result<SetUp, data.Refused> }, Read { what: data.Read, wants: Needed, came: Result<data.Page, data.Refused> } }
+/// `Wish` is only for `InKeeps`, `Late`, `Found` and `Read` for `InLates`, `App` for `InApp`, `Went` and `Carry` for `InPosts`, `Look` for `InView`, and `SetUp` for `InSettingUp`.
+pub enum Within { Call(data.Call), Wish(Wish), Late { change: str, reply: data.Reply }, Found { change: str, seen: data.Seen }, App(data.Wish), Went { id: str, how: Sent }, Carry(data.Command), Look, SetUp { change: str, came: Result<SetUp, data.Refused> }, Read { what: data.Read, wants: Needed, came: Result<data.Page, data.Refused> } }
 /// `Carries` is what whoever asked does itself now.
 pub enum Told { Reply(data.Reply), Granted(Granted), App(Result<bool, outside.Failed>), Carries(Vec<Errand>) }
 
 /// Where they ask. The engine looks at it whenever `bell` wakes it.
-/// `door` and `bell` are for `Inside`.
-pub linear struct Desk { priv questions: std.sync.Channel<Question>, pub door: std.sync.Sink<Question>, pub bell: std.sys.Waker }
+/// `door` and `bell` are for `Inside`, and with `shelf` for `InView`.
+pub linear struct Desk { priv questions: std.sync.Channel<Question>, pub door: std.sync.Sink<Question>, pub bell: std.sys.Waker, pub shelf: Shared<std.sync.Mutex<Shelf>> }
+
+/// The boards as the engine laid them out last.
+pub linear struct Shelf { priv laid: Option<Shared<data.Workspace>> }
+
+fn Shelf.put(mut s: Shelf, move new: Option<Shared<data.Workspace>>) { if move std.mem.replace(mut s.laid, move new) is .Some(old) { Shared.release(move old) } }
+
+/// Only the engine's thread does it, and between two batches. While nothing changed, the copy that is there stays. Whoever still looks at an
+/// older one keeps it until they are done.
+fn Desk.lay(d: Desk, boards: data.Workspace) {
+    Shared.with_mutex(d.shelf) { mut s =>
+        if s.laid is .Some(there) && Shared.with(there, { old => old == boards }) { return }
+        // The old one first, so that there aren't two for a moment.
+        s.put(.None)
+        s.put(.Some(Shared.new(boards.clone())))
+    }
+}
 
 /// It waits for what comes after this event, or for what the app says to the wish of this number.
 @derive(Copy) enum Awaits { News(u64), App(u64) }
@@ -25,7 +41,7 @@ fn patience(wish: data.Wish) -> u64 { if wish is .Draw { .. } { DRAW_MS } else {
 pub fn Desk.open(mut hub: Hub) -> Desk fails { std.sys.IoError } {
     let bell: std.sys.Waker = hub.bell()?
     let questions: std.sync.Channel<Question> = std.sync.Channel.unbounded<Question>()
-    Desk { bell: move bell, door: questions.sink(), questions: move questions }
+    Desk { bell: move bell, shelf: Shared.new_mutex<Shelf>(Shelf { laid: .None }), door: questions.sink(), questions: move questions }
 }
 
 /// Whoever asks from now on, or waits for an answer, hears that the engine is gone.
@@ -65,6 +81,14 @@ pub layer Inside(desk: std.sync.Sink<Question>, bell: std.sys.Waker): data.Engin
     }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         match asked(desk, bell, .News { engine: engine.clone(), after, wait_ms })? { .News(news) => news, _ => fail data.Gone { may_have_acted: false } }
+    }
+}
+
+/// What `data.Boards` is there. The engine lays them out when it is asked, so what is taken is as new as the question or newer.
+pub layer InView(desk: std.sync.Sink<Question>, bell: std.sys.Waker, shelf: Shared<std.sync.Mutex<Shelf>>): data.Boards {
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let _ = asked_of(desk, bell, .Look)?
+        Shared.with_mutex(shelf) { mut s => if s.laid is .Some(there) { .Some(there.share()) } else { .None } }
     }
 }
 
@@ -124,6 +148,11 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
             .Call(call) => call
             .Wish(wish) => {
                 give(move back, .Granted(s.owner.grant(wish, s.now())))
+                continue
+            }
+            .Look => {
+                desk.lay(s.owner.boards.value)
+                give(move back, .Granted(.Done))
                 continue
             }
             .App(wish) => {
@@ -226,7 +255,11 @@ fn Server.hear(mut s: Server, mut hub: Hub, desk: Desk, mut waits: Vec<Waiting>)
 
 /// Once nobody asks any more.
 pub fn Desk.release(move d: Desk) {
-    let Desk { questions, door, bell } = move d
+    let Desk { questions, door, bell, shelf } = move d
+    Shared.release_mutex_with<Shelf>(move shelf) { move s =>
+        let Shelf { laid } = move s
+        if move laid is .Some(left) { Shared.release(move left) }
+    }
     door.release()
     std.sync.Channel.close_drain(move questions) { move q =>
         let Question { back, .. } = move q

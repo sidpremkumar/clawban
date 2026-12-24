@@ -121,6 +121,10 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 @derive(std.Json, Eq, Show) pub struct Refused { pub why: str, pub quoted: str = "", pub may_have_happened: bool = false }
 /// Why, and that it may be done, if so.
 pub fn Refused.words(no: Refused) -> str { if no.may_have_happened { "${no.why} It may have happened all the same." } else { no.why.clone() } }
+/// The same for an agent, which hears what to do about it, too.
+pub fn Refused.to_agent(no: Refused) -> str {
+    if no.may_have_happened && !no.why.contains("look before you try again") { "${no.why} It may have happened all the same, so look before you try again." } else { no.why.clone() }
+}
 
 /// No engine answered. With `may_have_acted` the caller asks again with the same `change`.
 @derive(std.Json, Copy, Eq, Show) pub struct Gone { pub may_have_acted: bool }
@@ -134,6 +138,13 @@ pub shareable service Engine {
     fn read(what: Read) -> Page fails { Refused, Gone };
     /// Waits up to `wait_ms` when there is nothing yet.
     fn news(engine: str, after: u64, wait_ms: u64) -> News fails { Gone };
+}
+
+/// The boards for whoever runs in the engine's own process. All of them look at one copy, which nobody can change: a change makes a new one,
+/// and the old one goes once the last has let go of it.
+pub shareable service Boards {
+    /// As they are after the last whole batch of changes. `.None` when the engine has none to give now.
+    fn now() -> Option<Shared<Workspace>> fails { Gone };
 }
 
 /// One line to the engine and one from it.

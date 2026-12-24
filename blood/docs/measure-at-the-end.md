@@ -39,12 +39,18 @@ Everything that waits for the end is listed here and nowhere else. What isn't me
   Since then a turn of the engine copies no boards unless a letter is due, a start has one save less, and the list of boards is made once
   for a change of what it shows and not at all for any other. The copy that each command works on stays, so that a refusal leaves nothing half done.
 - **6c, the list of secrets:** `Server.now` copies the whole redactor for every turn of the engine. See what that takes with many keys and tokens,
-  and under many small changes; 6c's script can take it.
+  and under many small changes; 6c's script can take it. Rough, on a busy Mac: one copy with 60 of them takes about 1 µs, so nothing was changed.
 - **6c, the number on the Dock:** `Server.tell_app` makes the whole Bridge after each change of what is in it and once a minute. That is 29 ms with 50 boards
   of 100 cards and 0.8 with 10 of 30, on a busy Mac. Since then only the cards that wait for the user get a row. Take it again; 6c's script
   can take its CPU over an hour, too.
 - **6h, waiting for a program** (`work`): each wait opens a poller and copies a descriptor. One poller kept for all programs would save
-  both. Whether it is worth it shows with the event streams of a dozen agents at once.
+  both. Whether it is worth it shows with the event streams of a dozen agents at once. Rough: both take 22 to 37 µs a wait.
+- **6g, the loops beside the engine with 5,000 cards on 50 boards** (7.3 MB): all look at one copy of the boards, about 19 MB in memory. Still to
+  measure, on a calm Mac: the engine's memory at rest and after 20 changes, and its CPU for one change. To
+  compare, with a copy for each loop, rough and on a busy Mac: 118 to 125 MB at the start, 179 to 185 after 20 changes, 215 at the peak, and
+  114 to 134 ms of CPU a change, of which the save and the rules are about 56. With 300 cards on 10 boards: 19.7 and 29.2 MB, and 9.5 ms a change.
+- **6g, the theme of T3 Code:** each table of its storage is read once, and the logs after each change there. Rough, on a busy Mac: reading all of
+  1 MB takes 2 ms, all of 8 MB 12 to 19, and a look when nothing changed 0.05. Still to measure: a look after a click in T3.
 - **6a, the pages with 5,000 cards:** `Read.Boards` and `Read.Board` with 5,000 cards on 50 boards, and a search at each key press.
   A suspect in `rules`: `is_heard` copies the board's missions for each card. The list of boards takes 1 ms for each board.
   `BoardsPage.agents` grows with every finish nobody looked at, however long ago: see how many there are.
