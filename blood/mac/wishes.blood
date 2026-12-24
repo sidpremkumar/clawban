@@ -1,11 +1,11 @@
-/// What the engine wishes of the app and the app can do by itself: notifications, the number on the Dock icon, the alert sound, and to come
-/// to the front. The engine has decided by then that it is to be so.
+/// What the engine wishes of the app and the app can do by itself: notifications, the number on the Dock icon, the alert sound, to come
+/// to the front, and pictures of canvases (drawings.blood). The engine has decided by then that it is to be so.
 namespace mac
 
 /// What a click on a notification brings back: a place in Clawban, and the words that say there why. Nothing else.
 @derive(std.Json, Eq) pub struct Opens { pub at: Option<data.Place> = .None, pub board: Option<base.Id<base.of.Board>> = .None, pub title: str = "", pub who: str = "" }
 
-/// Whether the window's thread does it by itself. To open something is for [[Window.opens]], and the other wishes are still refused.
+/// Whether the window's thread does it by itself. To open something is for [[Window.opens]], to draw a canvas for [[Window.drawings_take]], and the other wishes are still refused.
 fn is_ours(wish: data.Wish) -> bool { wish is .Notify { .. } | .Clear { .. } | .Badge(_) | .Play(_) | .ComeForward(_) }
 
 /// Whether it gets to macOS. `is_held`: the first notification would make macOS ask the user, and nobody may do that now, see [[FirstAsk]]. Then

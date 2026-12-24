@@ -91,7 +91,7 @@ priv fn asks_for_one(path: str, says: str, state: Shared<std.sync.Mutex<Vec<Erra
     came is .Some(line) && line.contains(says)
 }
 
-test "the page is read when it is its turn, and what is gone by then is said" {
+test "the canvas is looked up when it is its turn, and what is gone by then is said" {
     // Whether the canvas and its page are there, and how the answer reads.
     for (has_canvas, has_page, says) in [(true, true, "\"across\":1600"), (true, false, "The canvas's page isn't there any more."), (false, true, "That canvas isn't there any more.")] {
         let state: Shared<std.sync.Mutex<Vec<Errand>>> = Shared.new_mutex<Vec<Errand>>([])
@@ -122,7 +122,7 @@ test "the page is read when it is its turn, and what is gone by then is said" {
                 }
             } } }
             let drew: Vec<data.Wish> = Shared.with_mutex(wishes) { mut all => all.clone() }
-            assert drew.len() == (if has_canvas && has_page { 1 } else { 0 }) && drew.all({ wish => wish is .Draw { html: "<p>Plan</p>", .. } })
+            assert drew.len() == (if has_canvas && has_page { 1 } else { 0 }) && drew.all({ wish => wish is .Draw { board, canvas, .. } && board == HOME && canvas == PLAN })
         }
     }
 }
