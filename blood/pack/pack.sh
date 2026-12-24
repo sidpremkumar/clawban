@@ -1,9 +1,9 @@
 #!/bin/bash
 # Packs Clawban.app: the five programs, its icon and its Info.plist, signed from the inside out with the hardened runtime, then looked over by
-# check.py. It opens nothing. Usage: pack.sh APP [--built FOLDER]      pack.sh build/pack/Clawban.app
+# check.sh. It opens nothing. Usage: pack.sh APP [--built FOLDER]      pack.sh build/pack/Clawban.app
 # What it packs is the last commit, from a clean copy of it, so what isn't committed isn't in the app. --built takes the programs of a folder
 # instead, for tests: such an app says that its build is "dev", so it gets neither a certificate nor feeds.
-# The app is made beside its place and gets there only once check.py found nothing wrong. Until then, what was there stays.
+# The app is made beside its place and gets there only once check.sh found nothing wrong. Until then, what was there stays.
 #
 # Environment, all optional:
 #   BLOOD         the compiler, ~/.blood/bin/blood without it. Only the version that scripts/check.sh names is taken, so the build Mac needs that one.
@@ -22,7 +22,11 @@ app="${1:-}" built=""
 [ "${2:-}" != --built ] || built="$(cd "${3:?--built needs a folder}" && pwd)"
 case "$app" in *.app) ;; *) die "usage: pack.sh APP [--built FOLDER], and APP ends in .app" ;; esac
 # Where it really goes, before anything is written: also a folder that isn't there yet, behind a link.
-app="$(/usr/bin/python3 -I -c 'import os, sys; print(os.path.join(os.path.realpath(os.path.dirname(sys.argv[1])), os.path.basename(sys.argv[1])))' "$app")"
+up="$(dirname -- "$app")" rest="/$(basename -- "$app")"
+while [ ! -e "$up" ] && [ ! -L "$up" ]; do rest="/$(basename -- "$up")$rest" up="$(dirname -- "$up")"; done
+case "$rest/" in */../*) die "$app goes up from a folder that isn't there" ;; esac
+up="$(realpath -- "$up" 2>/dev/null)" && [ -n "$up" ] || die "where $app would go can't be read"
+app="${up%/}$rest"
 [ ! -L "$app" ] || die "$app is a link"
 case "$(tr '[:upper:]' '[:lower:]' <<< "$app")" in */applications/*) die "not into a folder of installed apps" ;; esac
 id="${PACK_ID:-dev.clawban.blood.pack}" sign="${PACK_SIGN:--}"
@@ -104,7 +108,7 @@ if [ "$sign" = - ]; then
     rights=(--entitlements "$beside/rights.plist")
 fi
 seal --identifier "$id" ${rights[@]+"${rights[@]}"} "$app"
-/usr/bin/python3 -I "$root/pack/check.py" "$app" --id "$id" --version "$version" --build "$build" --team "$team" || die "the app isn't right, so it is no build"
+"$root/pack/check.sh" "$app" --id "$id" --version "$version" --build "$build" --team "$team" || die "the app isn't right, so it is no build"
 rm -rf "$place"
 mv "$app" "$place"
 echo "$place $version ($build)"
