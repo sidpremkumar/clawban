@@ -260,7 +260,9 @@ impl shell.App<Win, Msg> for Mac {
             }
             .Model { it } => a.window.choose(it)
             .Files { paths } => {
+                let was = a.window.chats.in_box()
                 a.window.chats.screen.attach(a.window.chats.picks_for, paths)
+                a.window.shows_new(was)
                 a.window.heed_chat(a.window.chats.screen.take())
             }
             .Side { what } => a.on_side(what.clone(), mut cmds)
