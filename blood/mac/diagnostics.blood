@@ -1,0 +1,55 @@
+/// Diagnostics in the place of the board: which build this is, and the times the window stopped answering. `mac/logs.blood` reads the log on
+/// its own thread. It is no place to come back to: any board or the Bridge takes its place.
+namespace mac
+
+pub struct Diagnosing {
+    /// The page while it is open: one, or none.
+    open: Vec<screens.tour.Diagnostics> = []
+    /// The log is to be read.
+    reads: bool = false
+    /// The app's id for macOS, "" outside a bundle.
+    bundle: str = ""
+}
+
+fn Diagnosing.is_open(d: Diagnosing) -> bool { !d.open.is_empty() }
+
+fn Window.open_diagnostics(mut w: Window, bars: kit.Bars) {
+    if w.diagnosing.is_open() { return }
+    w.heads(.None)
+    let one = screens.tour.Diagnostics.new(ui.key("mac").child("screens").child("rest").child("middle").child("diagnostics").child("all"))
+    one.bars = bars
+    w.diagnosing.open.push(move one)
+    w.side.on = .Nothing
+}
+
+/// After each message.
+fn Window.show_diagnostics(mut w: Window) {
+    if !w.diagnosing.is_open() { return }
+    if !(w.side.on is .Nothing) { return w.diagnosing.open.clear() }
+    let (beta, timings) = if w.prefs.page is .Some((page, _)) { (page.settings.app.value.beta_updates, page.settings.app.value.perf_timings) } else { (false, false) }
+    let facts = screens.tour.facts(screens.settings.Around { version: data.BUILD.clone() }, if w.diagnosing.bundle == "" { "None" } else { w.diagnosing.bundle }, beta, timings)
+    let outs: Vec<screens.tour.Asked> = []
+    for one in mut w.diagnosing.open {
+        one.facts = facts.clone()
+        outs = std.mem.replace(mut one.outs, [])
+    }
+    for out in outs {
+        match out {
+            .Read => w.diagnosing.reads = true
+            .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+        }
+    }
+}
+
+/// The log as it was read, or why it can't be.
+fn Diagnosing.show(mut d: Diagnosing, log: str, why: str) { for one in mut d.open { one.show(log, why) } }
+
+fn Mac.on_diagnostics(mut a: Mac, move what: screens.tour.LookIn, mut cmds: ui.Cmds<Msg>) {
+    let asked = ui.Cmds.new<screens.tour.LookIn>()
+    for one in mut a.window.diagnosing.open { one.on(what.clone(), mut asked) }
+    asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Diagnostics { what: move what } })) })
+}
+
+fn draw_diagnostics(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
+    for one in w.diagnosing.open { v.scope("diagnostics", { move what: screens.tour.LookIn => Msg.Diagnostics { what: move what } }) { mut v => screens.tour.draw_diagnostics(mut v, "all", one, w.side.now, t) } }
+}

@@ -128,7 +128,9 @@ line here is open**, that is until every line says "merged".
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
 | The search and the import window in the app's window | 8 | 6f | in PR #726 | 260 / 235 |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | not begun | – |
-| Getting Started and Diagnostics in the app's window | 8 | 6f, after the search | not begun | – |
+| Getting Started and Diagnostics in the app's window, and the Bridge from the menu bar | 8 | 6f, after the search | in PR #727 | 140 / 150 |
+| macOS is asked to allow notifications, its settings are opened and a test is sent, each at a press in Settings or the tour | 8 | 6f | in PR #727 | 85 / 30 |
+| ⌘V outside a field: a pull request's or issue's link goes to the one agent that has it, or into the search | 8 | 6f | in PR #727 | 45 / 35 |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |

@@ -85,6 +85,8 @@ pub struct Window {
     namings: Vec<Naming> = []
     timings: Timings = Timings {}
     prefs: Prefs = Prefs {}
+    tour: Touring = Touring {}
+    diagnosing: Diagnosing = Diagnosing {}
 }
 
 fn Window.new() -> Window {
@@ -106,7 +108,7 @@ fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
 
 /// After each message: the engine hears what the user looks at once that is another place, so that nobody is told of what they see.
 fn Window.look(mut w: Window, is_open: bool) {
-    let at: Option<data.Place> = if !w.is_front || !is_open || w.prefs.is_open() { .None } else if w.side.on is .Board(id) { .Some(if w.panel.is_on() && w.panel.inside() is .Inbox { .Inbox(id) } else { .Board(id) }) } else { .None }
+    let at: Option<data.Place> = if !w.is_front || !is_open || w.has_setup() { .None } else if w.side.on is .Board(id) { .Some(if w.panel.is_on() && w.panel.inside() is .Inbox { .Inbox(id) } else { .Board(id) }) } else { .None }
     let look = data.AppCommand.Look { chat: if at is .Some(_) { w.chats.thread.clone() } else { .None }, at }
     if !(w.stand is .There) || w.looked == .Some(look.clone()) { return }
     w.looked = .Some(look.clone())
@@ -150,7 +152,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
     }
     match what {
         .Copied { id, how } => w.copied(id, how)
-        .Wished { .. } | .Fresh { .. } => ()
+        .Wished { .. } | .Fresh { .. } | .Hangs { .. } => ()
         .Joined => {
             w.stand = .There
             w.looked = .None
@@ -165,7 +167,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.boards = page.clone()
                 w.revision = it.revision
                 w.go_to_made()
-                if w.side.on is .Nothing { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
+                if w.side.on is .Nothing && !w.diagnosing.is_open() { for b in page.boards { if !b.completed { w.side.on = .Board(b.id); break } } }
                 w.show_boards()
                 w.bridge.icons = [(b.id, w.side.icon_of(b)) for b in page.boards]
             }
@@ -245,7 +247,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
 /// does it wait for the next window. What else takes its field away, each screen sees after the next layout.
 fn Window.drop_secrets(mut w: Window) {
     w.chats.screen.drop_secrets()
-    for s in mut w.prefs.open { s.drop_secrets() }
+    w.each_setup({ mut s => s.drop_secrets() })
     w.inbox.screen.drop_secrets()
     w.card.screen.drop_secrets()
     w.bridge.leave()
@@ -276,6 +278,7 @@ fn Window.read(mut w: Window) {
     for one in w.making.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.naming_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.tour.open { for read in one.setup.reads() { if !reads.contains(read) { reads.push(read.clone()) } } }
     for s in w.prefs.open { for one in s.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if reads != w.reads {
         w.card.known.retain { it => reads.contains(.Card(it.0.card.id)) }
@@ -417,6 +420,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_bar(w, t, mut v)
             draw_line(w, t, mut v)
             v.row("middle", ui.Box.fill()) { mut v =>
+                if w.diagnosing.is_open() { return draw_diagnostics(w, t, mut v) }
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
                 if !w.has_yard() {
                     v.col("board", ui.Box.fill()) { mut v =>
@@ -438,6 +442,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
     draw_making(w, t, mut v)
     draw_finds(w, t, mut v)
+    draw_tour(w, t, mut v)
     draw_prefs(w, t, mut v)
 }
 

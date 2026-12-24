@@ -237,3 +237,33 @@ test "an import over New Session leaves it every word, and New Session takes the
     r.commands_it(.NewTask)
     assert !r.a.window.finds.is_open() && r.says("New T3 Session")
 }
+
+test "a link that is pasted outside a field goes to the one agent that has it, and else into the search" {
+    let link = "https://github.com/acme/harbour/pull/12"
+    let has = agent_on(9, "Rotate the lamps", 1)
+    has.pulls = [data.Pull { checks: .None, number: 12, review: .None, state: .Open, title: "", url: link.clone() }]
+    let mine = agent_on(21, "Paint the pier", 1)
+    mine.issue = .Some("HRB-4")
+    for (text, cards, goes) in [("$link/files\n", [has.clone(), mine.clone()].to_vec(), Option<u64>.Some(9)), ("hrb-4", [mine.clone()].to_vec(), .Some(21)), (link.clone(), [mine.clone()].to_vec(), .None), (link.clone(), [has.clone(), agent_on(31, "Light the lamps", 2)].to_vec(), .Some(9))] {
+        let r = on_board()
+        let words: str = text.trim().clone()
+        let pressed = shell.App.hear(r.a, shell.Event.Key { win: Win.Main, key: .Char { ch: 'v' }, mods: ui.Mods { cmd: true }, down: true })
+        if pressed is .Some(msg) { r.hear(msg.clone()) }
+        assert shell.App.asks(mut r.a).any({ ask => ask is .Paste { win: .Main } })
+        if shell.App.hear(r.a, shell.Event.Pasted { win: Win.Main, text: text.clone() }) is .Some(msg) { r.hear(msg.clone()) }
+        assert r.asks_for(.Search(words.clone())) && !r.a.window.finds.is_open()
+        r.brings(.Search(words.clone()), .Search(data.SearchPage { cards: cards.clone() }))
+        if goes is .Some(n) { assert !r.a.window.finds.is_open() && r.a.window.goal == .Some(.Card(number(n))) && !r.asks_for(.Search(words.clone())) } else {
+            assert r.a.window.finds.is_open() && r.a.window.finds.search[0].reads()[0] == .Search(words.clone())
+        }
+    }
+    let r = on_board()
+    for text in ["1745", "Paint the pier", "https://harbour.example/pull/12", ""] {
+        r.hear(.Pasted { text: text.clone() })
+        assert r.a.window.finds.pasted is .None
+    }
+    // Something lies over the board.
+    r.commands_it(.ImportSession)
+    r.hear(.Pasted { text: link })
+    assert r.a.window.finds.pasted is .None
+}

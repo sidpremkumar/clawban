@@ -5,7 +5,7 @@
 | `mac/src/shell/tests.rs` `the_menus_have_every_command_with_its_shortcut` | `mac/menus_tests.blood` "the menus have every command with its shortcut, and no shortcut twice". The menu "Screens" is the Rust demo's and isn't ported |
 | `mac/src/shell/tests.rs` `the_text_grows_until_its_menu_item_is_off` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; `kit/theme/theme_tests.blood` "text sizes are the Rust kit's, larger on an iPhone, and follow the zoom"; played in `scripts/drive/cases/mac/menus.txt` |
 | `mac/src/shell/tests.rs` `a_theme_from_the_menu_colours_the_window` | `mac/menus_tests.blood` "items are off when they can't do anything, and some come and go"; the colour on screen in `scripts/drive/cases/mac/menus.txt` and `scripts/drive/cases/mac/frames.txt`. Themes other than Classic are step 8's |
-| `mac/src/shell/tests.rs` `menu_items_open_their_screens` | later: step 8: the menus send their commands, but there are no screens yet to open |
+| `mac/src/shell/tests.rs` `menu_items_open_their_screens` | `mac/tour_tests.blood` "the first launch opens the tour once, and no other launch and no test does", "Diagnostics takes the board's place, reads the log each time it is asked, and any board takes its place" and "the menu bar goes to the Bridge and back"; the other screens each in the tests of their own area |
 | `mac/src/shell/tests.rs` `what_no_screen_answers_yet_says_so` | not covered: only the unfinished Rust app needed it; the placeholder window shows the command instead |
 | `mac/src/shell/tests.rs` `each_form_of_link_opens_its_place` | later: step 8: the board opens and is tested in `mac/places_tests.blood` ; its captain, inbox, card and mission open there with their screens |
 | `mac/src/shell/tests.rs` `a_link_to_what_is_gone_says_so_and_stays` | `mac/places_tests.blood` "a link goes to its board, brings the window back, and waits for the first page" |
@@ -26,6 +26,30 @@
 | `mac/src/shell/tests.rs` `everything_in_the_sidebar_and_toolbar_is_reached_with_tab` | `sidebar/sidebar_tests.blood` "everything in the sidebar is reached with Tab, and has a name". The toolbar comes with step 8 |
 | `mac/src/shell/tests.rs` `an_agent_to_review_opens_its_pull_request` | later: step 8: PR review is a screen of that step |
 | `mac/src/shell/tests.rs` `a_card_is_added_from_the_menu_bar` | `mac/quick_tests.blood` "a card is added from the menu bar without the window" |
+| `mac/src/shell/outside_tests.rs` `pull_request_and_linear_links_are_read` | `mac/finds_tests.blood` "a link that is pasted outside a field goes to the one agent that has it, and else into the search" |
+| `mac/src/shell/outside_tests.rs` `ordinary_text_is_no_link` | `mac/finds_tests.blood` "a link that is pasted outside a field goes to the one agent that has it, and else into the search" |
+| `mac/src/shell/outside_tests.rs` `the_one_session_with_it_opens` | `mac/finds_tests.blood` "a link that is pasted outside a field goes to the one agent that has it, and else into the search" |
+| `mac/src/shell/outside_tests.rs` `its_chat_opens_instead_when_the_user_wants_clawban` | `mac/finds_tests.blood` "a link that is pasted outside a field goes to the one agent that has it, and else into the search" |
+| `mac/src/shell/outside_tests.rs` `a_session_with_nowhere_to_open_shows_its_card` | `mac/finds_tests.blood` "a link that is pasted outside a field goes to the one agent that has it, and else into the search" |
+| `mac/src/shell/outside_tests.rs` `none_or_several_are_searched_for` | `mac/finds_tests.blood` "a link that is pasted outside a field goes to the one agent that has it, and else into the search" |
+| `mac/src/shell/outside_tests.rs` `a_custom_template_is_filled_in` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `a_link_from_outside_text_opens_only_when_it_is_a_web_address` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `a_page_of_t3_in_a_message_is_told_from_others` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `a_pull_request_has_a_review_page_in_linear` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `a_ticket_in_a_message_opens_where_the_user_has_them_open` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can"; which link is one comes with that function, later: step 8 |
+| `mac/src/shell/outside_tests.rs` `an_agent_opens_in_the_app_it_runs_in` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `an_agents_thread_opens_only_at_a_web_address` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `an_empty_template_leaves_the_browser` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `donzo_code_gets_a_link_of_its_own_however_the_url_ends` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `linears_app_gets_its_review_link` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `linears_app_is_the_default_when_it_is_installed` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `open_in_linear_uses_the_app_unless_the_user_chose_the_browser` | `linear/links_tests.blood` "a link opens where the user wants it, or in the next place that can" |
+| `mac/src/shell/outside_tests.rs` `t3s_own_app_gets_the_thread_when_it_is_installed` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `the_browser_gets_the_github_link` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `what_is_no_github_pull_request_stays_as_it_is` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `without_an_app_for_the_link_the_browser_gets_it` | later: step 8: opening links, pull requests and agents in the app the user chose is one function of its own |
+| `mac/src/shell/outside_tests.rs` `a_search_for_a_linear_link_finds_its_card` | `rules/search_tests.blood` "a query also finds cards without an agent, at most 12 a board, each with its column" |
+| `mac/src/shell/outside_tests.rs` `the_icon_says_what_the_bridge_lists_as_soon_as_it_changes` | `engine/notices_tests.blood` "the number on the Dock is what waits on the Bridge now, and none while the user has it off" |
 | `mac/src/platform/tray.rs` `voiceover_says_how_many_cards_wait` | `mac/tray_tests.blood` "the menu bar's item lists the agents, the most urgent first, and counts the cards that wait" |
 | `mac/src/shell/tests.rs` `the_first_launch_imports_a_copy_and_remembers_where_it_came_from` | later: step 8: the first launch and the import are screens of that step |
 | `mac/src/shell/tests.rs` `an_import_that_fails_leaves_the_first_launch_with_the_reason` | later: step 8: the first launch and the import are screens of that step |
