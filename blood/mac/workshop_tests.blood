@@ -804,3 +804,86 @@ test "Compare with base pairs Worlds of one repository and says what is missing"
         assert !mv.worlds.any({ w => w.id == "w-else" })
     }
 }
+
+test "opening a repository boots its own checkout beside a card's live World, and Compare pairs the two" {
+    let host: u64 = 125
+    provide { shell.Stages, ui.WindowHost, std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "ws-beside")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("app")?
+        let git = std.path.join(repo, ".git")
+        std.sys.Fs.make_dir_all(git)?
+        std.sys.write_text(std.path.join(repo, "clawban-workshop.json"), "{\"steps\":[{\"name\":\"app\",\"command\":\"/bin/echo\",\"args\":[\"base\"],\"cwd\":\"\",\"ready_path\":\"/\"}]}")?
+        let trees = dir.join("trees")?
+        let card = live_world("w-card-1", repo, "feat/fix", 45701)
+        card.worktree = std.path.join(trees, "fix")
+        // (HEAD of the repository, whether its commands are approved, the branch its World is called)
+        let cases: Vec<(str, bool, str)> = [
+            ("ref: refs/heads/main", true, "main"), ("ref: refs/heads/main", false, "main")
+            ("0123456789abcdef0123456789abcdef01234567", true, "0123456789ab"), ("", true, "")
+        ]
+        for (head, approved, branch) in cases {
+            std.sys.write_text(std.path.join(git, "HEAD"), head)?
+            let r = rig()
+            r.hear(.Side { what: .Go(.Workshop) })
+            r.worlds(2, [card.clone()])
+            assert r.a.window.workshop.screen.current_world() is .Some(w) && w.id.text() == "w-card-1"
+            // What the card's boot left behind.
+            r.a.window.workshop.screen.last_boot_steps = [data.BootStep { name: "app", command: "/bin/echo", args: ["card"] }]
+            r.a.window.workshop.screen.pending_worktree_root = trees.clone()
+            if approved { r.a.window.workshop.screen.approved_repos = [repo.clone()] }
+
+            r.hear(.WorkshopFolder { path: repo.clone() })
+            r.hear(.Workshop { what: .RequestBoot })
+            assert r.a.sync_workshop(.Some(host))
+            if !approved {
+                assert r.a.window.workshop.screen.pending_approval is .Some(ask) && ask.cwd == repo
+                r.hear(.Workshop { what: .ApproveBoot })
+                assert r.a.sync_workshop(.Some(host))
+            }
+            let boots: Vec<str> = []
+            for o in r.a.window.orders {
+                assert !(o is .Workshop(.StopWorld { .. })) && !(o is .Workshop(.CancelWorld { .. }))
+                if o is .Workshop(.BootWorld { id, repo: of, worktree, worktree_root, steps, branch: on, .. }) { boots.push("${id.text()} $of $worktree $worktree_root ${steps[0].args[0]} $on") }
+            }
+            std.test.assert_eq("boots: ${boots}", boots, ["w-local-1 $repo $repo ${std.path.parent(repo) ?? ""} base $branch"])
+
+            // Both live: the one that was opened is on the canvas, and Compare shows the two under their own names.
+            r.worlds(3, [card.clone(), live_world("w-local-1", repo, branch, 45702)])
+            assert r.a.window.workshop.screen.current_world() is .Some(w) && w.id.text() == "w-local-1"
+            r.hear(.Workshop { what: .ToggleMultiverse })
+            let mv = r.a.window.workshop.screen.multiverse
+            assert mv.active
+            let pair: Vec<str> = ["${w.id} ${w.branch}" for w in mv.worlds]
+            std.test.assert_eq("pair: ${pair}", pair, ["w-card-1 feat/fix", "w-local-1 ${if branch.is_empty() { "w-local-1" } else { branch }}"])
+            r.hear(.Workshop { what: .CloseMultiverse })
+
+            // Opening the same checkout again keeps its World, also from the card's.
+            r.a.window.workshop.screen.switch_to_world(card.id)
+            r.a.window.orders.clear()
+            r.a.window.workshop.screen.approved_repos = [repo.clone()]
+            r.hear(.WorkshopFolder { path: repo.clone() })
+            r.hear(.Workshop { what: .RequestBoot })
+            assert r.a.sync_workshop(.Some(host))
+            let again: Vec<str> = []
+            for o in r.a.window.orders { if o is .Workshop(.BootWorld { id, branch: on, .. }) { again.push("${id.text()} $on") } }
+            std.test.assert_eq("again: ${again}", again, ["w-local-1 $branch"])
+        }
+        shell.Stages.close_all()
+    }
+}
+
+test "Take Over of an agent's worktree doesn't settle for the repository's own checkout" {
+    // (worktree of the card, the World that ends up open)
+    let cases: Vec<(str, str)> = [("/work/trees/fix", "w-card-1"), ("/work/demo", "w-local-1")]
+    for (worktree, open) in cases {
+        let r = rig()
+        r.hear(.Side { what: .Go(.Workshop) })
+        r.worlds(2, [live_world("w-local-1", "/work/demo", "fix", 45711)])
+        let _ = r.a.window.launch_resolved_take_over(TakeOverTarget { id: data.WorldId.new("w-card-1"), repo: "/work/demo", worktree: worktree.clone(), branch: "fix", title: "Fix", compare_base: false })
+        assert r.a.window.workshop.screen.active_world == .Some(data.WorldId.new(open))
+        // Nor does a page that comes in before the card's World starts.
+        r.worlds(3, [live_world("w-local-1", "/work/demo", "fix", 45711)])
+        assert r.a.window.workshop.screen.active_world == .Some(data.WorldId.new(open))
+    }
+}
