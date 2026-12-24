@@ -58,7 +58,7 @@ test "each of the menu bar's update items shows Settings at the updates, also wh
             if closed { r.hear(.Closed) }
             assert r.a.open != closed && !r.a.window.prefs.is_open()
             r.hear(.Do { it })
-            assert r.a.open && shell.App.asks(mut r.a).any({ ask => ask is .ToFront })
+            assert r.a.open && shell.App.asks(mut r.a).any({ ask => ask is .ToFront }) == closed
             assert r.a.window.prefs.is_open() && r.a.window.sheets == 1 && r.says("Not checked yet") && r.says("Check for updates automatically")
             assert r.todo() == (if it is .SwitchUpdateTrack { [] } else { [update.Do.Look] })
         }

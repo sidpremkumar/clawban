@@ -202,6 +202,8 @@ fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
+    // The menu bar is there without the window too, and what it does shows only there.
+    if !a.open || !a.window.is_seen { a.come() }
     if !it.keeps_prefs() {
         a.leave_prefs(mut cmds)
         // What is opened now would be under a sheet with changes in it.
