@@ -16,7 +16,7 @@ priv layer Rules(there: Shared<std.sync.Mutex<Ruled>>): data.Engine, data.Boards
         }
         came.answer
     }
-    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { data.Page.Everything(Shared.with_mutex(there) { mut r => r.boards.clone() }) }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Refused { why: "It has no such page." } }
     fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
         let all: data.Workspace = Shared.with_mutex(there) { mut r => r.boards.clone() }
         .Some(Shared.new(all))
@@ -77,9 +77,9 @@ test "a pull request from before the first start that is found late gets no labe
             let (agents, github): (Watcher, Watcher) = (Watcher.new(true, [if in_a_pane { .Rex } else { .T3 }]), Watcher.new(true, [.GitHub]))
             github.start_from(older)
             for minute in 0..30i64 {
-                let .Some(now) = everything()? else { break }
+                let .Some(now) = data.of_boards({ all => all.clone() })? else { break }
                 let _ = agents.round(now, at(200 + minute * 60))?
-                let .Some(next) = everything()? else { break }
+                let .Some(next) = data.of_boards({ all => all.clone() })? else { break }
                 let _ = github.round(next, at(201 + minute * 60))?
                 Shared.with_mutex(known) { mut k =>
                     k.fails = []
@@ -118,7 +118,7 @@ test "a merged pull request of a wave leads to the next step, also when Clawban 
             second += 1000
             if is_new { owed = Owed {} }
             let _ = tell_engine("", .Agent { card: n<base.of.Card>(1), agent: .Some(with_pull(an_agent("t-1", .Completed), 7, state)), happened: [] })?
-            let _ = owed.round(everything()? ?? data.Workspace {}, at(second))?
+            let _ = owed.round(data.of_boards({ all => all.clone() })? ?? data.Workspace {}, at(second))?
             let came: Vec<(data.MissionNote, str)> = Shared.with_mutex(there) { mut r => std.mem.take(mut r.owed) }
             assert came.len() == (if wanted.is_some() { 1 } else { 0 }) && came.all({ one => wanted == Option<data.MissionNote>.Some(one.0) && one.1.contains("S2") })
             if arrives { for (note, _) in came { let _ = tell_engine("", .NoteTold { mission: n<base.of.Mission>(1), note })? } }

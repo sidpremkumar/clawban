@@ -25,10 +25,9 @@ fn notice(boards: data.Workspace, command: data.CrewCommand, looking: data.Page,
 
 /// Has the app show it. Without the app, or without macOS's permission, nobody is told, and what it is about still waits on the Bridge or in its chat.
 /// The same words about the same thing take the place of the ones before.
-fn notify(command: data.CrewCommand) -> Result<(), outside.Failed> needs { data.Engine, outside.Desktop } fails { data.Gone } {
-    let .Some(boards) = boards_now()? else { return .Ok(()) }
+fn notify(command: data.CrewCommand) -> Result<(), outside.Failed> needs { data.Engine, data.Boards, outside.Desktop } fails { data.Gone } {
     let looking: data.Page = data.Engine.read(.Looking) catch { data.Refused { .. } => .Looking { at: .None, board: .None, chat: .None, since: .None }, data.Gone { may_have_acted } => fail data.Gone { may_have_acted } }
-    let .Some(wish) = notice(boards, command, looking, std.json.encode<data.CrewCommand>(command)) else { return .Ok(()) }
+    let .Some(wish) = data.of_boards({ boards => notice(boards, command, looking, std.json.encode<data.CrewCommand>(command)) })? ?? .None else { return .Ok(()) }
     match (try outside.Desktop.grant(wish)) { .Ok(_) => .Ok(()), .Err(why) => .Err(why.clone()) }
 }
 

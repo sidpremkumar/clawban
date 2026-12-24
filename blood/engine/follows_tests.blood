@@ -5,7 +5,7 @@ const ASKS_ONE: str = "linear.issues {\"One\":{\"0\":\"i-5\"}}"
 
 /// The cards refer to the issue, and were moved last to these columns, one each.
 fn moved_to(columns: Vec<str>) -> data.Workspace fails { std.json.Bad } {
-    let .Everything(boards) = with_agent(false)? else { return data.Workspace {} }
+    let boards: data.Workspace = with_agent(false)?
     for i in 0..columns.len() {
         boards.cards[i].value.imported_from = .Some(json.keep(data.IssueLink { identifier: "ENG-5", issue_id: ISSUE, url: "https://example.com/ENG-5" }))
         boards.cards[i].value.last_move = .Some(json.keep(data.CardMove { at: AT, by: "you", from: "Next", to: columns[i].clone() }))
@@ -38,23 +38,23 @@ test "an issue goes to the state for the column its card went to, and nothing el
         ("Done", .Done, "done", .None), ("Next", .Todo, "todo", .None)
     ]
     for (column, role, state, to) in cases {
-        let came: Seen = does_on(.Everything(moved_to([column.clone()])?), [follows(role, column)], at_state(state))?
+        let came: Seen = does_on(moved_to([column.clone()])?, [follows(role, column)], at_state(state))?
         assert came.failed.is_empty() && came.told.is_empty()
         assert came.asked.slice(0, 2) == [ASKS_ONE, "linear.names {\"LinearStates\":{\"team\":\"t\"}}"]
         assert came.asked.slice(2, came.asked.len()) == (if to is .Some(id) { [saves(id), "chairs.noted ENG-5 went to ${if id == "prog" { "Doing" } else if id == "done" { "Done" } else { "Todo" }} in Linear, after its card."] } else { [] })
     }
     // Whoever moves a card to Done and then deletes it still said that the issue is done.
-    assert sent(does_on(.Everything(moved_to([])?), [follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
+    assert sent(does_on(moved_to([])?, [follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
 }
 
 test "of two moves only the last goes to Linear, and none once a sync has the issue" {
     let page: data.Workspace = moved_to(["Done"])?
-    assert sent(does_on(.Everything(page.clone()), [follows(.InProgress, "Doing"), follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
+    assert sent(does_on(page.clone(), [follows(.InProgress, "Doing"), follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
     let (linked, synced): (data.Workspace, data.Workspace) = (page.clone(), page)
     linked.cards[0].value.linear = linked.cards[0].value.imported_from.clone()
     synced.boards[0].value.linear = .Some(json.keep(data.LinearLink { team_id: base.TextId<base.of.LinearTeam> { text: "t" }, team_key: "ENG", team_name: "Garden" }))
     for boards in [linked, synced] {
-        let came: Seen = does_on(.Everything(boards.clone()), [follows(.Done, "Done")], at_state("todo"))?
+        let came: Seen = does_on(boards.clone(), [follows(.Done, "Done")], at_state("todo"))?
         assert came.asked.is_empty() && came.failed.is_empty()
     }
 }
@@ -73,10 +73,10 @@ test "a card that goes on to a board that syncs, before its move is sent, leaves
         let next: Vec<data.Command> = data.BoardRules.apply(mut boards, data.Settings {}, .Card(.Move { card: FIRST, column: column_id(2), before: .None }), .User, now)?.next
         assert next == [follows(.Done, "Done").command]
         let errand: Errand = Errand { command: next[0].clone(), by_user: false }
-        assert sent(does_on(.Everything(boards.clone()), [errand.clone()], at_state("todo"))?) == [saves("done")]
+        assert sent(does_on(boards.clone(), [errand.clone()], at_state("todo"))?) == [saves("done")]
         let _ = data.BoardRules.apply(mut boards, data.Settings {}, .Card(.MoveToBoard { card: FIRST, board: synced.id }), .User, now)?
         assert boards.cards[0].value.imported_from.is_none() && boards.cards[0].value.linear.is_some()
-        let came: Seen = does_on(.Everything(boards), [errand], at_state("todo"))?
+        let came: Seen = does_on(boards, [errand], at_state("todo"))?
         assert came.asked.is_empty() && came.failed.is_empty()
     }
 }
@@ -85,10 +85,10 @@ test "of two cards of one issue, the one that syncs keeps the other's move from 
     // Either may come first.
     for synced in 0u64..2 {
         let boards: data.Workspace = moved_to(["Done", "Done"])?
-        assert sent(does_on(.Everything(boards.clone()), [follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
+        assert sent(does_on(boards.clone(), [follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
         boards.cards[synced].value.linear = boards.cards[synced].value.imported_from.clone()
         boards.cards[synced].value.imported_from = .None
-        let came: Seen = does_on(.Everything(boards), [follows(.Done, "Done")], at_state("todo"))?
+        let came: Seen = does_on(boards, [follows(.Done, "Done")], at_state("todo"))?
         assert came.asked.is_empty() && came.failed.is_empty()
     }
 }
@@ -106,7 +106,7 @@ test "when an issue can't follow, the card stays, the log alone says why, and it
     for (line, fault, asked, words) in cases {
         let known: outside.Known = at_state("todo")
         known.fails = failing(line, fault).fails
-        let came: Seen = does_on(.Everything(moved_to(["Done"])?), [follows(.Done, "Done")], known)?
+        let came: Seen = does_on(moved_to(["Done"])?, [follows(.Done, "Done")], known)?
         assert came.asked.len() == asked + 1 && came.asked[asked] == "chairs.noted $words" && came.failed.len() == 1 && in_words(came.failed[0].1) == words
         // No command to the boards, so nothing moves the card back.
         assert came.told.is_empty() && may_have_happened(came.failed[0].1) == (words == perhaps)
@@ -115,14 +115,14 @@ test "when an issue can't follow, the card stays, the log alone says why, and it
     // Gone from Linear, and a team without a state for it.
     let gone: outside.Known = at_state("todo")
     gone.issues = []
-    let lost: Seen = does_on(.Everything(moved_to(["Done"])?), [follows(.Done, "Done")], gone)?
+    let lost: Seen = does_on(moved_to(["Done"])?, [follows(.Done, "Done")], gone)?
     assert sent(lost).is_empty() && in_words(lost.failed[0].1) == "${not}Linear doesn't have it any more."
-    let none: Seen = does_on(.Everything(moved_to(["Dropped"])?), [follows(.Canceled, "Dropped")], at_state("todo"))?
+    let none: Seen = does_on(moved_to(["Dropped"])?, [follows(.Canceled, "Dropped")], at_state("todo"))?
     assert sent(none).is_empty() && in_words(none.failed[0].1) == "${not}Its team in Linear has no state for the column \"Dropped\"."
     // Held back in a dry run, which has its own line.
     let dry: outside.Known = at_state("todo")
     dry.fails = failing("linear.save", .DryRun).fails
-    let held: Seen = does_on(.Everything(moved_to(["Done"])?), [follows(.Done, "Done")], dry)?
+    let held: Seen = does_on(moved_to(["Done"])?, [follows(.Done, "Done")], dry)?
     assert held.failed[0].1.fault == .DryRun && held.asked.len() == 3
 }
 
@@ -144,7 +144,7 @@ test "after a move of which nobody knows, the next one is sent also when the iss
     for (fault, sends) in cases {
         let known: outside.Known = at_state("todo")
         known.fails = failing(saves("prog"), fault).fails
-        let came: Seen = does_on(.Everything(boards.clone()), two, known)?
+        let came: Seen = does_on(boards.clone(), two, known)?
         assert sent(came) == sends && came.failed.len() == 1 && came.failed[0].0 == 0
     }
 }

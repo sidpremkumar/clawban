@@ -91,7 +91,7 @@ test "a notification goes to the app by the way of all that is outside, and one 
 test "a dry run shows no notification and sets no Dock number" {
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move system)
-    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, with_agent(false)?)] })
+    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { boards: .Some(with_agent(false)?) })
     defer Shared.release_mutex<data.Pretend>(move boards)
     provide { data.FakeEngine(boards), outside.FakeSystem(system) } {
         provide { outside.DryRun(.Dry) } {

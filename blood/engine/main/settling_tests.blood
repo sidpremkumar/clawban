@@ -49,27 +49,27 @@ priv fn git(folder: str, args: str) needs { outside.Programs, std.test.Asserts }
 }
 
 /// The boards, where one card's agent works in this folder.
-priv fn page(tree: str) -> data.Page {
+priv fn boards_with(tree: str) -> data.Workspace {
     let (board, card): (base.Id<base.of.Board>, base.Id<base.of.Card>) = (base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 1 } }, base.Id<base.of.Card> { uuid: std.Uuid { hi: 1, lo: 1 } })
     let pane = data.RexPane {
         agent_id: base.TextId<base.of.Agent> { text: "cb_1" }, block_id: base.TextId<base.of.RexBlock> { text: "b" }, cli: .Claude
         session_id: base.TextId<base.of.RexSession> { text: "s" }, window_id: base.TextId<base.of.RexWindow> { text: "w" }, worktree_kind: .Git
     }
     let agent = data.Agent { rex: .Some(json.keep(pane)), runtime: .Some(.Rex), started_at: base.Moment { ms: 0 }, status: .Completed, thread_id: id("t"), worktree_path: .Some(tree.clone()) }
-    .Everything(data.Workspace {
+    data.Workspace {
         boards: [json.keep(data.Board { created_at: base.Moment { ms: 0 }, id: board, name: "Garden", sort_order: json.Order { value: 1.0 }, symbol: "checklist" })]
         cards: [json.keep(data.Card {
             agent: .Some(json.keep(agent)), board_id: board, column_id: base.Id<base.of.Column> { uuid: std.Uuid { hi: 3, lo: 1 } }, created_at: base.Moment { ms: 0 }, id: card, sort_order: json.Order { value: 1.0 }
             title: "Water", updated_at: base.Moment { ms: 0 }
         })]
-    })
+    }
 }
 
 /// What the card says after the user's own press, and whether its pane was closed.
 priv fn settled(tree: str) -> (str, bool) needs { outside.Repos } fails { data.Gone } {
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
     defer Shared.release_mutex<outside.Known>(move state)
-    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, page(tree))] })
+    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { boards: .Some(boards_with(tree)) })
     defer Shared.release_mutex<data.Pretend>(move boards)
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move system)

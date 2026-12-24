@@ -642,12 +642,6 @@ fn ask_engine(change: str, move what: data.Command) -> bool needs { data.Engine 
     } catch { data.Refused { .. } => false, _ => ? }
 }
 
-/// All the boards, or `.None` when the engine has none to give now.
-fn everything() -> Option<data.Workspace> needs { data.Engine } fails { data.Gone } {
-    let page: data.Page = try { data.Engine.read(.Everything)? } catch { data.Refused { .. } => { return .None }, _ => ? }
-    if page is .Everything(boards) { .Some(boards) } else { .None }
-}
-
 /// Whether an event is a reason to read the boards again.
 fn is_of_boards(event: data.Event) -> bool { event is .Changed(.Boards | .Board(_) | .Card(_)) }
 

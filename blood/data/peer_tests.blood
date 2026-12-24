@@ -41,7 +41,7 @@ test "only the app speaks for the user, and only the MCP server for agents" {
     let placed: Command = .Canvas(.Draw { board: board(), canvas: canvas(), path: .Some("/w/a.png"), width: 800, scale: 2, pull: .None, into: ["/w"] })
     let cases: Vec<(Call, bool, bool)> = [
         (asks(.User, draw), true, false), (asks(.Agent, draw), false, true), (asks(.User, placed), false, false), (asks(.Agent, placed), false, false),
-        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Everything), false, false), (.Read(.Pushes { board: board() }), false, false), (.Read(.Looking), false, true), (.Read(.Cards { board: board() }), false, true),
+        (.Hello { build: "1" }, true, true), (.Read(.Boards), true, true), (.Read(.Pushes { board: board() }), false, false), (.Read(.Looking), false, true), (.Read(.Cards { board: board() }), false, true),
         (.Quit, true, false), (.Granted { number: 1, granted: true, why: "" }, true, false),
         (.Read(.Who { token: .Some("a"), block: .None, thread: .None }), false, true), (.Denied(Denial { by: .Agent, reason: "r", tool: "t" }), false, true),
         (asks(.User, approve), true, false), (asks(.Agent, approve), false, false),
