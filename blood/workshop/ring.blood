@@ -39,9 +39,8 @@ pub fn RequestRecord.summary(r: RequestRecord) -> str {
 
 priv fn short_path(url: str) -> str {
     if url.starts_with("/") { return url.clone() }
-    let start = if url.len() >= 8 && std.text.eq_ignore_ascii_case(url[..8], "https://") { 8u64 }
-        else if url.len() >= 7 && std.text.eq_ignore_ascii_case(url[..7], "http://") { 7u64 }
-        else { return url.clone() }
+    let start = http_scheme_len(url)
+    if start == 0 { return url.clone() }
     let rest = url[start..]
     match (try rest.find("/")).ok() { .Some(i) => rest[i..].clone(), .None => "/" }
 }
@@ -60,6 +59,20 @@ pub fn RequestRing.len(r: RequestRing) -> u64 { r.entries.len() }
 pub fn RequestRing.is_empty(r: RequestRing) -> bool { r.entries.is_empty() }
 
 pub fn RequestRing.all(r: RequestRing) -> Vec<RequestRecord> { r.entries.clone() }
+
+/// Counts records matching `(method, short_path)` in place without cloning the ring.
+pub fn RequestRing.count_route(r: RequestRing, method: str, path: str) -> u64 {
+    let n: u64 = 0
+    for rec in r.entries {
+        if std.text.eq_ignore_ascii_case(rec.method, method) && short_path(rec.url) == path { n += 1 }
+    }
+    n
+}
+
+/// Visits every ring entry in place without cloning the underlying `Vec`.
+pub fn RequestRing.for_each(r: RequestRing, visit: |RequestRecord|) {
+    for i in 0..r.entries.len() { visit(r.entries[i]) }
+}
 
 pub fn RequestRing.latest(r: RequestRing) -> Option<RequestRecord> {
     if r.entries.is_empty() { .None } else { .Some(r.entries[r.entries.len() - 1].clone()) }

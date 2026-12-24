@@ -116,7 +116,7 @@ pub fn draw_multiverse_stages(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
                     }
                     v.row("mv_pbot_$i", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_XS }) { mut v =>
                         let posts = w.order_post_count()
-                        let orders = w.effective_orders()
+                        let orders = std.num.max(w.dom.order_count, posts)
                         let ord_lbl = if orders == 1 { "1 order" } else { "$orders orders" }
                         let ord_tint = if orders > 1 { t.shade(.Amber) } else if orders == 1 { t.shade(.Green) } else { t.shade(.TextDim) }
                         kit.badge(mut v, "mv_ord_$i", "$posts POST /api/order · $ord_lbl", kit.BadgeLook { as_: .Mono, tint: .Some(ord_tint) }, t)

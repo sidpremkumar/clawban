@@ -89,9 +89,8 @@ pub fn FlowUnit.label(f: FlowUnit) -> str {
 
 pub fn flow_short_path(url: str) -> str {
     if url.starts_with("/") { return url.clone() }
-    let start = if url.len() >= 8 && std.text.eq_ignore_ascii_case(url[..8], "https://") { 8u64 }
-        else if url.len() >= 7 && std.text.eq_ignore_ascii_case(url[..7], "http://") { 7u64 }
-        else { return url.clone() }
+    let start = http_scheme_len(url)
+    if start == 0 { return url.clone() }
     let rest = url[start..]
     match (try rest.find("/")).ok() { .Some(i) => rest[i..].clone(), .None => "/" }
 }

@@ -559,3 +559,67 @@ test "HTTP Surface inspector pane gates duplicate webhook to Owned worlds, hides
     assert r.says("4-Archetype Synthetic Gauntlet") && r.says("spa-demo") && r.says("ssr-demo") && r.says("api-demo") && r.says("worker-demo") && r.says("Capability Gap")
     assert r.a.s.outs.any({ o => o is .FreezeCapsule { assertion_name: "webhook_idempotent_single_insert", .. } })
 }
+
+test "apply_page tracks exact 127.0.0.1:port (never bare 127.0.0.1) and resets tier cleanly on Owned -> Foreign navigation" {
+    let r = rig()
+    let id = data.WorldId.new("w-port-4123")
+    let tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 2100, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: id.clone(), repo: "/work/demo", worktree: "/work/demo", state: .Live
+            url: "http://127.0.0.1:4123", port: 4100, front_door_port: 4123, auth_token: tok
+        }]
+    })
+    assert r.a.s.web.policy.owned_hosts == ["127.0.0.1:4123"]
+    assert !r.a.s.web.policy.owned_hosts.contains("127.0.0.1")
+    assert r.a.s.web_b.policy.owned_hosts == ["127.0.0.1:4123"]
+
+    // Navigating to port 41230 or another origin resets tier to Foreign and emits Open (not OpenOwned).
+    r.a.s.outs.clear()
+    r.a.s.web.tier = .Owned
+    r.a.s.url_field.set("http://127.0.0.1:41230/steal")
+    r.on(.Open)
+    assert r.a.s.web.tier == .Foreign
+    assert r.a.s.outs == [.Open { url: "http://127.0.0.1:41230/steal" }]
+
+    // Suspending the live World clears its owned_hosts entry and downgrades active Owned URL to Foreign.
+    r.a.s.web.url = "http://127.0.0.1:4123/"
+    r.a.s.web.tier = .Owned
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 2100, restarts: 0 }
+        worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/work/demo", state: .Suspended, url: "http://127.0.0.1:4123", front_door_port: 4123 }]
+    })
+    assert r.a.s.web.policy.owned_hosts.is_empty() && r.a.s.web.tier == .Foreign
+}
+
+test "Multiverse uses unique run_ids, real now_ms barrier timeouts, and emits StopMultiverse on CloseStage" {
+    let r = rig()
+    let _ = r.a.s.tick(10_000)
+    r.on(.OpenMultiverse { worlds: [
+        ("w-base", "base", "http://127.0.0.1:43001", "tok1")
+        ("w-fix", "fix", "http://127.0.0.1:43002", "tok2")
+        ("w-miss", "missing-btn", "http://127.0.0.1:43003", "tok3")
+    ] })
+    let run1 = r.a.s.multiverse.run_id.clone()
+    assert run1 != "r1" && !run1.is_empty()
+
+    // Trigger barrier at t=10_000 -> tick at t=16_000 times out cleanly with real clock now_ms!
+    r.on(.MultiverseClickOrder)
+    assert r.a.s.multiverse.barrier_started_ms == 10_000
+    assert !r.a.s.tick(12_000)
+    assert r.a.s.tick(16_000)
+    assert r.a.s.multiverse.barrier is .TimedOut { name: "order-request-observed", .. }
+
+    // Clicking top-bar CloseStage while Multiverse is active closes Multiverse + emits CloseSlots + StopMultiverse!
+    r.a.s.outs.clear()
+    r.on(.CloseStage)
+    assert !r.a.s.multiverse.active
+    assert r.a.s.outs.any({ o => o is .CloseSlots { .. } })
+    assert r.a.s.outs.any({ o => o is .StopMultiverse { .. } })
+
+    // Reopening Multiverse gets a distinct run_id (never reuses run1 or hardcoded "r1").
+    let _ = r.a.s.tick(20_000)
+    r.on(.OpenMultiverse { worlds: [("w-a", "base", "http://127.0.0.1:43001", "t1"), ("w-b", "fix", "http://127.0.0.1:43002", "t2")] })
+    assert r.a.s.multiverse.run_id != run1 && r.a.s.multiverse.run_id != "r1"
+}
