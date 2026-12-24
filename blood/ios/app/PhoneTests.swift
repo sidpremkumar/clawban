@@ -8,7 +8,7 @@ final class PhoneTests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     func open(_ options: String...) {
-        app.launchArguments = options
+        app.launchArguments = options + ["-fresh"]
         app.launch()
         XCTAssertTrue(place("Board").waitForExistence(timeout: 20))
     }
@@ -202,4 +202,162 @@ final class PhoneTests: XCTestCase {
         place("Board").tap()
         XCTAssertTrue(place("Board").wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
+
+    func inbox() -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Inbox'")).firstMatch }
+    func says(_ words: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch }
+
+    /// The words are there after one fault. After two in a row they may be what it fails over, so they wait for the next start.
+    func testWhatWasNotSentIsThereAgainAfterAFault() {
+        open("-fault")
+        let box = app.textViews["Message the captain"]
+        box.tap()
+        box.typeText("Keep this")
+        for (screen, there) in [(2, "Keep this"), (3, "")] {
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            XCTAssertTrue(app.windows["Screen \(screen)"].waitForExistence(timeout: 5))
+            XCTAssertTrue(box.wait(for: \.stringValue, toEqual: there, timeout: 5), "screen \(screen)")
+        }
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(box.wait(for: \.stringValue, toEqual: "Keep this", timeout: 20))
+        keep("there again")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(box.wait(for: \.stringValue, toEqual: "", timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(place("Board").waitForExistence(timeout: 20))
+        XCTAssertEqual(box.stringValue, "", "what was sent doesn't come back")
+    }
+
+    /// Each restart leaves the memory of the view that failed. How much is printed, and it may not be more than the app can bear.
+    func testWhatEachRestartLeavesInMemory() {
+        open("-fault")
+        var after: [Int] = []
+        for screen in 1...8 {
+            XCTAssertTrue(app.windows["Screen \(screen)"].waitForExistence(timeout: 5))
+            sleep(1)
+            after.append(Int(app.windows["Screen \(screen)"].value as? String ?? "") ?? 0)
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            if screen >= 3 { XCTAssertTrue(app.buttons["Open Clawban"].waitForExistence(timeout: 5)); app.buttons["Open Clawban"].tap() }
+        }
+        print("MEMORY in KB on each screen: \(after)")
+        XCTAssertGreaterThan(after[0], 0)
+        XCTAssertLessThan((after[7] - after[1]) / 6, 20_000, "\(after)")
+    }
+
+    func testACanvasOpensScrollsIsSharedAndCloses() {
+        open()
+        app.buttons["Canvas"].tap()
+        let end = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'only pulled in at Review'")).firstMatch
+        XCTAssertTrue(app.webViews.staticTexts["What happens at each step"].waitForExistence(timeout: 10))
+        keep("canvas")
+        for _ in 0..<5 where !end.isHittable { app.webViews.firstMatch.swipeUp() }
+        XCTAssertTrue(end.isHittable, "it scrolls by itself")
+        XCTAssertTrue(app.textViews["Ask for a change to this canvas"].exists)
+        app.buttons["Share"].tap()
+        XCTAssertTrue(says("Canvas").waitForExistence(timeout: 10))
+        sleep(2)
+        keep("shared")
+        print(app.debugDescription)
+    }
+
+    /// On its side the phone shows it beside the chat.
+    func testOnItsSideTheCanvasIsBesideTheChat() {
+        open()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.webViews.staticTexts["What happens at each step"].waitForExistence(timeout: 10))
+        let page = app.webViews.firstMatch.frame, box = app.textViews["Message the captain"].frame
+        XCTAssertLessThan(box.maxX, page.minX)
+        sleep(1)
+        keep("beside")
+    }
+
+    func testAnItemsPageGoesWithTheListAndItsLinkOpens() {
+        open("-links")
+        inbox().tap()
+        let page = app.webViews.firstMatch, all = app.buttons["Show all"]
+        for _ in 0..<8 where !all.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        keep("item")
+        let was = page.frame
+        let at = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        at.press(forDuration: 0.05, thenDragTo: at.withOffset(CGVector(dx: 0, dy: 60)))
+        XCTAssertGreaterThan(page.frame.minY, was.minY + 20, "a finger on the page moves the list")
+        all.tap()
+        XCTAssertTrue(all.waitForNonExistence(timeout: 5))
+        let link = app.webViews.links["The template"]
+        for _ in 0..<5 where !link.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertFalse(app.windows["https://example.com/by-itself"].exists)
+        link.tap()
+        XCTAssertTrue(app.windows["https://example.com/digest"].waitForExistence(timeout: 5))
+        keep("whole item")
+    }
+
+    func testABoardIsFoundByItsNameAndPicked() {
+        open()
+        app.buttons["Switch board, current board Clawban"].tap()
+        let field = says("Search boards")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        keep("boards")
+        XCTAssertFalse(app.textViews.firstMatch.exists, "nothing of UIKit's lies over the sheet")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        for key in ["o", "p", "s"] {
+            let one = app.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch
+            XCTAssertTrue(one.waitForExistence(timeout: 5), key)
+            one.tap()
+        }
+        XCTAssertTrue(says("Rex Runtime").waitForNonExistence(timeout: 5))
+        keep("found")
+        card("Field Ops").tap()
+        XCTAssertTrue(app.buttons["Switch board, current board Field Ops"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+
+    /// Nobody touches anything for a minute.
+    func testTheTimesGoOnByThemselves() {
+        open()
+        inbox().tap()
+        let now = app.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH '5m' OR label CONTAINS '5m,'")).firstMatch
+        XCTAssertTrue(now.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH '6m' OR label CONTAINS '6m,'")).firstMatch.waitForExistence(timeout: 70))
+    }
+
+    /// Everything that can be pressed has a name, a role and room for a finger, as Apple's own audit sees it.
+    func testVoiceOverFindsEverythingOnEachScreen() throws {
+        open()
+        let kinds: XCUIAccessibilityAuditType = [.elementDetection, .hitRegion, .sufficientElementDescription, .trait]
+        var found: [String] = []
+        func look(_ screen: String) throws {
+            try app.performAccessibilityAudit(for: kinds) { issue in
+                found.append("\(screen): \(issue.compactDescription) \(issue.element?.label ?? "?") \(issue.element?.frame ?? .zero)")
+                return true
+            }
+        }
+        try look("captain")
+        app.buttons["Canvas"].tap()
+        try look("canvas")
+        app.buttons["Close"].firstMatch.tap()
+        inbox().tap()
+        try look("inbox")
+        place("Board").tap()
+        try look("board")
+        app.buttons["Settings"].tap()
+        XCTAssertFalse(place("Board").exists, "what is under a sheet isn't read")
+        try look("settings")
+        app.buttons["Close"].firstMatch.tap()
+        card("Add review step to the ship flow").tap()
+        XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 5))
+        try look("card")
+        XCTAssertEqual(found, [])
+    }
+}
+
+extension XCUIElement {
+    /// A text box says its hint while it is empty, or nothing.
+    var stringValue: String { exists ? value as? String ?? "" : "nothing there" }
 }

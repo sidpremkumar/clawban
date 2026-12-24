@@ -1,0 +1,23 @@
+/// What was typed and not sent, for when the app opens again, also after a fault. No secret is in it.
+namespace ios
+
+@derive(std.Json, Eq) priv struct Words { to: str, text: str }
+@derive(std.Json, Eq) priv struct Unsent { drafts: Vec<Words> = [], inbox: str = "", tray: str = "" }
+
+/// Empty when there is nothing.
+pub fn Phone.unsent(p: Phone) -> str {
+    let it = Unsent { drafts: [Words { to: d.of.text.clone(), text: d.text.clone() } for d in p.drafts if d.text.trim_view() != ""], inbox: p.bridge.unsent(), tray: p.tray.unsent() }
+    if it.drafts.is_empty() && it.inbox == "" && it.tray == "" { "" } else { std.json.encode(it) }
+}
+
+/// The same, before the first page. Of two for one box the first stays.
+pub fn Phone.bring_back(mut p: Phone, unsent: str) {
+    let it = std.json.decode<Unsent>(unsent) ?? Unsent {}
+    for one in it.drafts {
+        let of = base.TextId<base.of.Thread> { text: one.to.clone() }
+        if !p.drafts.any({ d => d.of == of }) { p.drafts.push(Draft { of, text: one.text.clone() }) }
+    }
+    if it.inbox != "" { p.bridge.bring_back(it.inbox) }
+    if it.tray != "" { p.tray.bring_back(it.tray) }
+    p.refills += 1
+}

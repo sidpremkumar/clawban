@@ -1,0 +1,104 @@
+namespace ios.host
+
+priv const AT: str = "/phone/Unsent"
+
+priv fn words_of(h: Host, thread: str) -> str { (h.phone.drafts.find({ d => d.of.text == thread }) ?? ios.Draft { of: base.TextId { text: "" }, text: "" }).text.clone() }
+priv fn drafted(thread: str, text: str) -> ios.Draft { ios.Draft { of: base.TextId { text: thread.clone() }, text: text.clone() } }
+
+test "what wasn't sent is there again when the app opens, and nothing of it stays once it is" {
+    provide { files.Fake } {
+        let h = Host.open(AT, 0)
+        assert h.save() && !std.sys.Fs.exists("$AT/unsent.json")?
+        h.phone.drafts = [drafted("captain-0", " Ship it "), drafted("card-CLW-212", "  "), drafted("canvas shipping", "Bigger letters")]
+        assert h.save()
+        for faults in [0u32, 1] {
+            let again = Host.open(AT, faults)
+            assert words_of(again, "captain-0") == " Ship it " && words_of(again, "canvas shipping") == "Bigger letters" && again.phone.drafts.len() == 2
+        }
+        // Once they are sent, nothing of them stays.
+        let sent = Host.open(AT, 0)
+        sent.phone.drafts = []
+        assert sent.save() && std.sys.Fs.list(AT)?.is_empty()
+    }
+}
+
+test "words that the app may fail over are set aside, and are tried again when it starts anew" {
+    provide { files.Fake } {
+        let h = Host.open(AT, 0)
+        h.phone.drafts = [drafted("a", "one")]
+        assert h.save()
+        let bare = Host.open(AT, 2)
+        assert bare.phone.drafts.is_empty()
+        // Another fault, with nothing typed since, loses nothing.
+        assert Host.open(AT, 3).phone.drafts.is_empty()
+        bare.phone.drafts = [drafted("a", "newer"), drafted("b", "two")]
+        assert bare.save()
+        let anew = Host.open(AT, 0)
+        assert words_of(anew, "a") == "newer" && words_of(anew, "b") == "two"
+        assert [e.name.clone() for e in std.sys.Fs.list(AT)?] == ["unsent.json"]
+    }
+}
+
+test "a file that says nothing, a folder that can't be made and one that is gone cost no more than the words" {
+    provide { files.Fake } {
+        std.sys.Fs.create_dir_mode("/phone", 448)?
+        std.sys.Fs.create_dir_mode(AT, 448)?
+        for text in ["", "{", "[]", "{\"drafts\":[{\"to\":1}]}"] {
+            files.Folder.open(AT)?.save("unsent.json", std.bytes.of_str(text))?
+            assert Host.open(AT, 0).phone.drafts.is_empty()
+        }
+        let nowhere = Host.open("", 0)
+        nowhere.phone.drafts = [drafted("a", "one")]
+        assert !nowhere.save()
+        let gone = Host.open(AT, 0)
+        std.sys.Fs.remove_tree(AT)?
+        gone.phone.drafts = [drafted("a", "one")]
+        assert !gone.save() && gone.phone.drafts.len() == 1
+    }
+}
+
+test "an answer that is typed in the Inbox is kept too, and a secret never" {
+    provide { ui.WindowHost, std.sys.Clock.Test, files.Fake } {
+        for (kind, name) in [(data.RequestKind.Secret, "The secret"), (.Question, "Your answer")] {
+            let h = Host.open(AT, 0)
+            let of = ios.made_up.card_thread("CLW-212")
+            h.made.missions = []
+            for i in 0..h.made.talks.len() { if h.made.talks[i].of == of { h.made.talks[i].requests = [data.Request { id: "q-212", kind, text: "The key?" }] } }
+            h.phone.place = .Inbox
+            let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 393 * 16, b: 1600 * 16, t_ns: 1 }, true)
+            for n in 0..6u64 { let _ = h.turn(0, 2 + n) }
+            let field = ui.Id.none()
+            for id in h.surface.window.slab.v.decl.id { if h.surface.window.a11y.speak(id).contains("$name, text field") { field = id } }
+            h.surface.window.input_with(mut h.phone, .Focus { id: field }, ios.draw, hear)
+            assert h.keyed(0, 1, "hunter2", 20) & TYPES != 0 && h.save()
+            let text = h.phone.unsent()
+            assert text.contains("hunter2") == (kind is .Question) && std.sys.Fs.exists("$AT/unsent.json")? == (kind is .Question)
+            if kind is .Question { assert Host.open(AT, 1).phone.unsent() == text }
+        }
+    }
+}
+
+test "the view hears where the web pages go, that a sheet hides them, and when to look at the clock" {
+    provide { ui.WindowHost, std.sys.Clock.Test } {
+        let h = Host.new()
+        let _ = h.event(0, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 393 * 16, b: 852 * 16, t_ns: 1 }, true)
+        let _ = h.turn(0, 2)
+        let out: Vec<f32> = [9.0 for _ in 0..28u64]
+        assert h.pages(mut out) == 0
+        h.phone.on(.Over { on: true }, mut ui.Cmds.new<ios.In>())
+        assert h.turn(0, 3) & SCREEN != 0
+        for n in 0..4u64 { let _ = h.turn(0, 4 + n) }
+        assert h.pages(mut out) == 1 && out[0] == 2.0 && out[1] == 1.0 && out[4] == 1.0 && out[5] == 1.0 && out[8] == 393.0 && out[9] > 400.0 && out[12] <= 393.0
+        assert h.page_html(2).contains("width=device-width") && h.page_html(2).contains("default-src 'none'")
+        assert h.page_did(0, 2, 1, "900", 9) & TELLS != 0
+        h.phone.on(.Sheet { which: .Some(.Boards) }, mut ui.Cmds.new<ios.In>())
+        for n in 0..4u64 { let _ = h.turn(0, 10 + n) }
+        assert h.pages(mut out) == 1 && out[5] == 0.0
+        h.phone.on(.Sheet { which: .None }, mut ui.Cmds.new<ios.In>())
+        h.phone.on(.Share, mut ui.Cmds.new<ios.In>())
+        assert h.turn(0, 20) & SHARES != 0 && h.turn(0, 21) & SHARES == 0 && h.due is .None
+        h.phone.on(.Go { place: .Inbox }, mut ui.Cmds.new<ios.In>())
+        for n in 0..4u64 { let _ = h.turn(0, 30 + n) }
+        assert h.due.is_some()
+    }
+}

@@ -11,11 +11,13 @@ priv const MISSIONS_LEAST: f32 = 44.0
 priv const ASKS_MOST: f32 = 0.7
 
 fn main_id(at: ui.Id) -> ui.Id { at.child("page").child("main") }
-priv fn asks_id(at: ui.Id) -> ui.Id { main_id(at).child("foot").child("asks") }
+/// The column with the missions and the chat, which has the canvas beside it or all the room.
+fn captain_id(at: ui.Id) -> ui.Id { main_id(at).child("both").child("chat") }
+priv fn asks_id(at: ui.Id) -> ui.Id { captain_id(at).child("foot").child("asks") }
 
 /// Its one row is the scope of what `chat` draws in the place of the box.
 fn talk_of(at: ui.Id) -> chat.Screen {
-    let talk = chat.Screen.new([chat.Talk.new("", "", "", [])], main_id(at).child("talk"))
+    let talk = chat.Screen.new([chat.Talk.new("", "", "", [])], captain_id(at).child("talk"))
     talk.foot = .Some(asks_id(at).child("rows").child("strip").child("form"))
     // The phone's own bar has the board's name.
     talk.has_bar = false
@@ -63,9 +65,9 @@ priv fn high(w: ui.Scene<In>, id: ui.Id) -> f32 { (w.rect_of(id) ?? ui.Rect.zero
 
 /// After a layout: how far the missions may go, and what the chat found. For true it is laid out again.
 fn Phone.measured_talk(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
-    let at = main_id(p.at)
+    let (main_at, at) = (main_id(p.at), captain_id(p.at))
     let all = at.child("missions").child("all")
-    let taken = p.room.top + high(w, at.child("header")) + high(w, at.child("trouble")) + high(w, at.child("foot")) + high(w, all) - high(w, all.child("body"))
+    let taken = p.room.top + high(w, main_at.child("header")) + high(w, main_at.child("trouble")) + high(w, at.child("foot")) + high(w, tray_id(p.at)) + high(w, all) - high(w, all.child("body"))
     let most = std.num.max(main.h - taken - CHAT_LEAST, MISSIONS_LEAST).round()
     let again = most != p.crew.most || p.high != main.h
     p.crew.most = most
@@ -73,10 +75,14 @@ fn Phone.measured_talk(mut p: Phone, w: ui.Scene<In>, main: ui.Rect) -> bool {
     p.asks.measured(w, asks_id(p.at)) || again
 }
 
-/// Before a frame that is `wide`: lays out the text near the view, and does what a finger did to it.
-pub fn Phone.prepare(mut p: Phone, wide: f32, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
-    if p.card.is_some() || p.place != .Captain || p.talk.talks[p.talk.now].key == "" { return }
-    p.talk.prepare(wide - p.room.left - p.room.right, p.t, measure, stops)
+/// Before a frame: lays out the text near the view, and does what a finger did to it.
+pub fn Phone.prepare(mut p: Phone, window: ui.Size, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
+    if p.card.is_some() || p.place != .Captain { return }
+    let all = window.w - p.room.left - p.room.right
+    let room = if p.is_split() { chat_width(all) } else { all }
+    p.tray.prepare(0.0, if p.is_with_captain() { room } else { 0.0 }, p.bars(window.h), measure)
+    if p.talk.talks[p.talk.now].key == "" { return }
+    p.talk.prepare(room, p.t, measure, stops)
     p.heed_talk()
 }
 
@@ -102,7 +108,7 @@ fn Phone.heed_talk(mut p: Phone) {
 }
 
 /// A web page, or a place in Clawban.
-priv fn Phone.follow(mut p: Phone, url: str) {
+fn Phone.follow(mut p: Phone, url: str) {
     let .Some(link) = kit.text.AppLink.parse(url) else { p.link(url); return }
     match link.place {
         .Board | .Captain | .Inbox => if base.Id.parse<base.of.Board>(link.id) is .Some(board) {
@@ -121,12 +127,15 @@ priv fn Phone.follow(mut p: Phone, url: str) {
 /// `cramped`: next to nothing is left over the keyboard, so only what is typed into stands with the chat.
 fn draw_captain(mut v: ui.View<In>, p: Phone, cramped: bool) {
     let t = p.t
-    let in_missions = p.field != ui.Id.none() && p.field != answer_id(p.at)
-    if !cramped || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, t) } }
+    // What is typed in the tray has all of the room over the keyboard.
+    if p.types_there && p.room.typing { return draw_tray(mut v, p, true) }
+    let in_missions = p.field != ui.Id.none() && p.field != answer_id(p.at) && !p.types_there
+    if !cramped || in_missions { v.scope("missions", { move what: screens.missions.In => In.Missions { what: move what } }) { mut v => screens.missions.draw(mut v, "all", p.crew, p.bars(v.vp().h)) } }
     if p.thread().is_none() {
         v.col("nobody", ui.Box { w: .Fill, h: .Fill }) { mut v => kit.empty_state(mut v, "chat", .Empty, "bubble.left", p.hint(), "", t) { mut _ => {} } }
     } else { v.scope("talk", { move it: chat.In => In.Talk { it: move it } }) { mut v => p.talk.draw_talk(t, mut v, { mut _v, _item => }) } }
     if cramped && in_missions { return }
+    if !cramped { draw_tray(mut v, p, false) }
     let most = (if p.high > 0.0 { p.high } else { v.vp().h }) * ASKS_MOST
     v.col("foot", ui.Box { w: .Fill, h: if p.talk.has_box() { .Hug } else { kit.pt(std.num.min(p.asks.total(), most)) } }) { mut v =>
         if !p.talk.has_box() {

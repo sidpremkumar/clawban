@@ -1,15 +1,15 @@
 namespace ios
 
 /// The phone as a finger meets it, over the made-up engine.
-priv struct Rig { p: Phone, w: ui.Scene<In>, made: ios.made_up.MadeUp, now: base.Moment = base.Moment { ms: 1_773_489_600_000 } }
+struct Rig { p: Phone, w: ui.Scene<In>, made: ios.made_up.MadeUp, now: base.Moment = base.Moment { ms: 1_773_489_600_000 } }
 
-priv fn hear(mut p: Phone, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+fn hear(mut p: Phone, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
     p.on(move m, mut cmds)
     cmds
 }
 
 /// The app at a size, as `place` and `card` have it.
-priv fn rig(place: Place = .Captain, card: u64 = 0, w: f32 = 393.0, h: f32 = 852.0, room: Room = Room { top: 59.0, bottom: 34.0 }) -> Rig {
+fn rig(place: Place = .Captain, card: u64 = 0, w: f32 = 393.0, h: f32 = 852.0, room: Room = Room { top: 59.0, bottom: 34.0 }) -> Rig {
     let r = Rig { p: Phone.new(ui.key(ROOT)), w: ui.Scene.open<In>(16_384, w, h), made: ios.made_up.MadeUp.new() }
     r.w.prefer(.Instant)
     let _ = r.p.set_room(room)
@@ -19,7 +19,7 @@ priv fn rig(place: Place = .Captain, card: u64 = 0, w: f32 = 393.0, h: f32 = 852
     r
 }
 
-priv fn Rig.settle(mut r: Rig) {
+fn Rig.settle(mut r: Rig) {
     let shell = ui.FakeShell {}
     r.lay_text()
     for _ in 0..12 {
@@ -33,23 +33,23 @@ priv fn Rig.settle(mut r: Rig) {
     assert false
 }
 
-priv fn Rig.lay_text(mut r: Rig) { r.p.prepare(r.w.vp().w, { text, f => text.char_count().to_f32() * f.effective_pt() * 0.5 }, { text, f, at => [text[..b].char_count().to_f32() * f.effective_pt() * 0.5 for b in at] }) }
+fn Rig.lay_text(mut r: Rig) { r.p.prepare(r.w.vp(), { text, f => text.char_count().to_f32() * f.effective_pt() * 0.5 }, { text, f, at => [text[..b].char_count().to_f32() * f.effective_pt() * 0.5 for b in at] }) }
 
-priv fn Rig.input(mut r: Rig, ev: ui.Input) {
+fn Rig.input(mut r: Rig, ev: ui.Input) {
     r.w.input_with(mut r.p, ev, draw, hear)
     r.settle()
 }
 
-priv fn Rig.words(r: Rig) -> Vec<str> { [r.w.a11y.speak(id) for id in r.w.slab.v.decl.id if r.w.a11y.speak(id) != ""] }
-priv fn Rig.says(r: Rig, text: str) -> bool { r.words().any({ w => w.contains(text) }) }
+fn Rig.words(r: Rig) -> Vec<str> { [r.w.a11y.speak(id) for id in r.w.slab.v.decl.id if r.w.a11y.speak(id) != ""] }
+fn Rig.says(r: Rig, text: str) -> bool { r.words().any({ w => w.contains(text) }) }
 
 /// Where something whose name begins so is.
-priv fn Rig.spot(r: Rig, name: str) -> Option<ui.Rect> {
+fn Rig.spot(r: Rig, name: str) -> Option<ui.Rect> {
     for id in r.w.slab.v.decl.id { if r.w.a11y.speak(id).contains(name) && r.w.a11y.node(id) is .Some(sem) && sem.role is .Button { return r.w.rect_of(id) } }
     .None
 }
 
-priv fn Rig.tap(mut r: Rig, name: str) {
+fn Rig.tap(mut r: Rig, name: str) {
     let .Some(at) = r.spot(name) else { return }
     let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
     r.input(.Down { x, y })
@@ -57,14 +57,14 @@ priv fn Rig.tap(mut r: Rig, name: str) {
 }
 
 /// A card as the board on screen has it, and those of a column in their order.
-priv fn Rig.row(r: Rig, n: u64) -> data.CardRow {
+fn Rig.row(r: Rig, n: u64) -> data.CardRow {
     if r.p.board is .Some(board) { for row in board.cards { if row.id == ios.made_up.card_id(n) { return row.clone() } } }
     data.CardRow { board: ios.made_up.board_id(0), column: ios.made_up.column_id(0), id: ios.made_up.card_id(0), order: json.Order { value: 0.0 }, title: "no such card" }
 }
-priv fn Rig.in_column(r: Rig, col: u64) -> Vec<base.Id<base.of.Card>> { if r.p.board is .Some(board) { [board.cards[i].id for i in r.p.lanes[col].0] } else { [] } }
+fn Rig.in_column(r: Rig, col: u64) -> Vec<base.Id<base.of.Card>> { if r.p.board is .Some(board) { [board.cards[i].id for i in r.p.lanes[col].0] } else { [] } }
 
 /// A second passes, and replies come in.
-priv fn Rig.wait(mut r: Rig) {
+fn Rig.wait(mut r: Rig) {
     r.now = r.now.plus(ios.made_up.REPLY_AFTER)
     r.made.pass(r.now)
     r.settle()
@@ -73,7 +73,7 @@ priv fn Rig.wait(mut r: Rig) {
 test "it opens at the captain, and the places are a tap away" {
     let r = rig()
     assert r.says("Clawban") && r.p.place == .Captain
-    r.tap("Inbox 5")
+    r.tap("Inbox 6")
     assert r.p.place == .Inbox
     r.tap("Board")
     assert r.p.place == .Board && r.says("Add review step to the ship flow")
@@ -102,7 +102,7 @@ test "a mission's question is answered once, and the answer is its next decision
     r.settle()
     let m = r.p.missions[2].mission.clone()
     assert m.questions.len() == 0 && m.decisions.len() == 1 && m.decisions[0].value.answer == "Whole screen" && m.decisions[0].value.answered_by == .Some(.User)
-    assert [i.by for i in r.p.chat] == [data.Speaker.Agent, .User, .Agent] && r.p.waiting() == 4
+    assert [i.by for i in r.p.chat] == [data.Speaker.Agent, .User, .Agent] && r.p.waiting() == 5
 }
 
 test "only a card in review can be approved, and Back leads to where it was opened" {
@@ -286,7 +286,7 @@ test "boards without cards or missions say so, and the made-up engine refuses wh
     let r = rig(.Board)
     r.p.on = .Some(ios.made_up.board_id(4))
     r.settle()
-    assert r.says("No cards yet") && r.p.waiting() == 5 && r.p.missions.is_empty()
+    assert r.says("No cards yet") && r.p.waiting() == 6 && r.p.missions.is_empty()
     r.p.wants(.Card(.Delete { card: ios.made_up.card_id(212) }))
     r.settle()
     assert r.p.trouble.starts_with("These boards are made up")
@@ -303,7 +303,7 @@ test "a mission opens from its card, and the rail has what the bars have" {
     let r = rig(.Board, 208, 744.0, 402.0, Room { right: 90.0 })
     assert r.spot("Approve,") is .Some(a) && a.x > 654.0 && r.spot("Back") is .Some(b) && b.x > 654.0
     r.tap("Back")
-    r.tap("Inbox, 5")
+    r.tap("Inbox, 6")
     assert r.p.place == .Inbox
 }
 
@@ -319,7 +319,9 @@ test "all that can be pressed is wide enough for a finger, says what it is, and 
                 count += 1
                 let .Some(at) = r.w.rect_of(id) else { continue }
                 let name = r.w.a11y.speak(id)
-                assert name != "" && at.w >= 44.0 && at.h >= 44.0
+                // A link in the text of a chat is as high as its line, as everywhere on an iPhone.
+                if place is .Captain && r.p.chat.any({ i => i.text.contains("[${name.replace("button, ", "")}](") }) { continue }
+                assert "$name $text ${at.w >= 44.0 && at.h >= 44.0}" == "$name $text true" && name != ""
                 if card > 0 { assert "$name ${at.x >= 0.0 && at.x + at.w <= 375.5} $text" == "$name true $text" }
             }
             assert count >= 3
@@ -328,7 +330,7 @@ test "all that can be pressed is wide enough for a finger, says what it is, and 
 }
 
 /// Where the field of the Inbox's first question is, focused by a finger.
-priv fn Rig.to_field(mut r: Rig, name: str) -> bool {
+fn Rig.to_field(mut r: Rig, name: str) -> bool {
     for id in r.w.slab.v.decl.id {
         let says: str = r.w.a11y.speak(id)
         if !says.contains("text field") || !says.contains(name) { continue }
@@ -539,24 +541,32 @@ test "a refused secret is quoted nowhere, also when its item is gone by then" {
 }
 
 /// Where something of Captain's screen is, by the ids from its column on.
-priv fn Rig.part(r: Rig, path: [str]) -> ui.Rect {
-    let id = main_id(r.p.at)
+fn Rig.part(r: Rig, path: [str]) -> ui.Rect {
+    let id = captain_id(r.p.at)
     for key in path { id = id.child(key) }
     r.w.rect_of(id) ?? ui.Rect.zero()
 }
 
+/// Presses Send at the foot. A question of a mission's has a Send of its own.
+fn Rig.send(mut r: Rig) {
+    let at = r.part(["foot", "composer", "send"])
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    r.input(.Down { x, y })
+    r.input(.Up { x, y })
+}
+
 /// The agent of the captain's chat asks that.
-priv fn Rig.asks(mut r: Rig, request: data.Request) {
+fn Rig.asks(mut r: Rig, request: data.Request) {
     r.made.talks[0].requests = [request.clone()]
     r.made.changed(.Chat(r.made.talks[0].of.clone()))
     r.settle()
 }
 
 test "Captain shows the chat of who it says, and what is written there is in it" {
-    let r = rig()
+    let r = rig(.Captain, 0, 393.0, 1200.0)
     assert r.says("Chat with the captain") && r.says("Where are we?") && r.says("Two PRs are ready for you.")
     r.p.typed("Ship it")
-    r.tap("Send")
+    r.send()
     assert r.p.draft() == "" && r.says("Ship it") && r.p.talk.place().1
     r.wait()
     assert r.p.chat.len() == 7 && r.says(r.p.chat[6].text)
@@ -573,7 +583,7 @@ test "Captain shows the chat of who it says, and what is written there is in it"
     r.settle()
     assert r.says("No messages yet")
     r.p.typed("Where are we?")
-    r.tap("Send")
+    r.send()
     assert r.says("Where are we?") && !r.says("No messages yet")
 }
 
@@ -656,7 +666,7 @@ test "older entries are read as the finger comes to them, once each, and what is
 priv fn url_to(place: kit.text.Place, id: str) -> str { kit.text.AppLink.new(place, id).url() }
 
 /// Presses a link in the captain's chat.
-priv fn Rig.follow(mut r: Rig, url: str) {
+fn Rig.follow(mut r: Rig, url: str) {
     r.p.on(.Talk { it: .Open { url: url.clone() } }, mut ui.Cmds.new<In>())
     r.settle()
 }

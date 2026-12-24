@@ -1,0 +1,51 @@
+/// The pages the made-up boards have: two canvases, and one that a mate drew for something that waits.
+namespace ios.made_up
+
+const CANVAS: str = r##"<style>
+:root { color-scheme: light; }
+body { margin:0; padding:22px 20px 40px; background:#FAF9F5; color:#1F1F1F;
+  font:16px/1.5 -apple-system, system-ui, sans-serif; }
+h1, h2 { font-family: Georgia, 'Times New Roman', serif; font-weight:600; margin:0; }
+h1 { font-size:30px; line-height:1.15; }
+h2 { font-size:21px; margin:30px 0 10px; }
+.lede { color:#5E5D59; margin:8px 0 22px; font-size:17px; }
+.flow { display:flex; flex-wrap:wrap; align-items:center; gap:8px 6px; }
+.box { border:1.5px solid #1F1F1F; border-radius:10px; padding:9px 13px; font-weight:600; background:#fff; }
+.box.hot { border-color:#5C85FF; background:#EEF2FF; color:#2F55D4; }
+.arrow { color:#5E5D59; font-size:18px; }
+ol { padding-left:22px; margin:0; } li { margin:0 0 10px; } li b { font-family:Georgia,serif; }
+.cols { display:flex; flex-wrap:wrap; gap:12px; }
+.col { flex:1 1 220px; border-radius:12px; padding:14px 16px; }
+.col h3 { margin:0 0 6px; font:700 12px -apple-system,sans-serif; letter-spacing:.7px; text-transform:uppercase; }
+.before { background:#F0EEE6; } .after { background:#EEF2FF; }
+.col p { margin:0; font-size:15px; }
+.callout { margin-top:28px; border-left:4px solid #5C85FF; background:#fff; padding:14px 16px;
+  border-radius:0 12px 12px 0; font-family:Georgia,serif; font-size:18px; }
+</style><h1>How a card gets shipped</h1>
+<p class="lede">A card goes from idea to merged code with an agent doing the typing and you making the calls.</p>
+<div class="flow">
+  <span class="box">Card</span><span class="arrow">→</span>
+  <span class="box">Agent works</span><span class="arrow">→</span>
+  <span class="box">PR opens</span><span class="arrow">→</span>
+  <span class="box hot">Review</span><span class="arrow">→</span>
+  <span class="box">Merged</span>
+</div>
+<h2>What happens at each step</h2>
+<ol>
+  <li><b>Card.</b> You (or the captain) write a brief: goal, steps, and what done looks like.</li>
+  <li><b>Agent works.</b> An agent picks it up in its own worktree and codes. If it's stuck it asks you a question.</li>
+  <li><b>PR opens.</b> The agent pushes a branch and opens a pull request. Checks run.</li>
+  <li><b>Review.</b> You read the summary, skim the diff, and approve or send it back.</li>
+  <li><b>Merged.</b> The card moves to Done and the board updates itself.</li>
+</ol>
+<h2>Before and after</h2>
+<div class="cols">
+  <div class="col before"><h3>Before</h3><p>You open an editor, find the file, write the change, push, and wait on CI.</p></div>
+  <div class="col after"><h3>With Clawban</h3><p>You write one paragraph. You come back to a PR with the checks already green.</p></div>
+</div>
+<div class="callout">You're only pulled in at Review, or when the agent asks a question.</div>"##
+
+const PLAN: str = "<h1>Canvases on the phone</h1><p>Read any board's or mission's canvas from the phone, and ask for a change right under it.</p><ul><li>One decision is open: the whole screen, or a sheet.</li><li>Then the stages are written.</li></ul>"
+
+/// Higher than an item's page shows at first, with a link and with something that a page may not do.
+const DRAWN: str = "<h2>Digest, Thursday edition</h2><p>What the digest looks like with this week's threads.</p><table><tr><th>Section</th><th>Threads</th></tr><tr><td>Needs an answer</td><td>3</td></tr><tr><td>Shipped</td><td>5</td></tr><tr><td>Quiet for a week</td><td>2</td></tr></table><p><a href='https://example.com/digest'>The template</a></p><p>Every section has at most five threads, the oldest first.</p><p>Threads without an answer for two days come again the next morning.</p><p>Nothing is sent on weekends.</p><script>location.href = 'https://example.com/by-itself'</script>"

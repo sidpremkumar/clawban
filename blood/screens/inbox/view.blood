@@ -58,7 +58,7 @@ priv fn draw_bar(mut v: ui.View<In>, s: Inbox, t: kit.Theme) {
     let (text, blocks) = (s.bar_text(), s.waiting() > 0)
     let ink = t.color(if blocks { .AmberText } else { .TextDim })
     let says = if text != "" { "Inbox: $text" } else if s.tray_open { "Hide resolved" } else { "Show resolved" }
-    v.stack("bar", ui.Box { h: kit.pt(t.scaled(BAR)), style: v.style(ui.Style { bg: if blocks { .Some(t.laid(t.shade(.Amber), if t.look is .Dark { 0.10 } else { 0.08 })) } else { .None } }) }) { mut v =>
+    v.stack("bar", ui.Box { h: kit.pt(std.num.max(t.scaled(BAR), t.touch())), style: v.style(ui.Style { bg: if blocks { .Some(t.laid(t.shade(.Amber), if t.look is .Dark { 0.10 } else { 0.08 })) } else { .None } }) }) { mut v =>
         kit.pressable(mut v, says, kit.RowLook { help: if text == "" { "" } else if s.tray_open { "Hide the inbox" } else { "Show what the minion brought" } }, t, .Tray)
         if s.tray_open { v.describe(ui.EXPANDED, "") }
         kit.row_face(mut v, 12.0, 6.0) { mut v =>

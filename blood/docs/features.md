@@ -159,11 +159,13 @@ line here is open**, that is until every line says "merged".
 | The iPhone shows the chats with the captain and the missions' mates as the Mac does, with their questions, links and older entries | 9 | 6b | being built | – |
 | The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | merged | – |
 | In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | merged | 35 / 105 |
-| The pages of an item in the Inbox, such as its canvas or web page, are shown on the iPhone | 9 | 6b | not begun | – |
-| The times on the iPhone go on while nothing else changes | 9 | 6b | not begun | – |
+| The iPhone shows canvases, over the whole screen or beside the chat, with a box to ask for changes, and hands them on as a PDF; an item's page stands in the Inbox | 9 | 6b | being built | – |
+| The times on the iPhone go on while nothing else changes | 9 | 6b | being built | – |
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | merged | 40 / 50 |
-| What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |
-| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
-| VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
+| What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | being built | – |
+| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | being built | – |
+| On the iPhone what a board's Inbox and its agents ask is answered in the tray over the captain's chat | 9 | 6b | being built | – |
+| The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | being built | – |
+| VoiceOver reads the iPhone app and works its controls | 9 | 6b | being built | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 6g | not begun | 2,000 / 1,000 |
