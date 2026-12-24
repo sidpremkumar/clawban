@@ -53,7 +53,7 @@ fn run(args: Vec<str>) -> u8 needs { takeover.Native, recover.Native, std.sys.Fs
         }
     }
     if does.contains("traps") {
-        let kept = recover.watched(is_on_trial)
+        let kept = recover.watched((try files.Folder.open("${std.sys.Env.var("CLAWBAN_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/Library/Application Support/Clawban-BloodDev"}/recovery")).ok(), is_on_trial)
         let _ = kept.begin(base.Moment.at(std.sys.Clock.wall()), false)
         if does.contains("forced") {
             // Its engine had a bug, which prints to the same place, and is long over when somebody ends the app by force.

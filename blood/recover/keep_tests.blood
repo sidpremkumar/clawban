@@ -219,6 +219,40 @@ test "the installed app gets nothing of the environment but its folder, and no o
     }
 }
 
+/// The app of a made-up bundle, in a data folder of its own.
+priv layer AnApp: std.sys.Process {
+    fn run_status(_cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } { std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" } }
+    fn self_path() -> str fails { std.sys.IoError } { "/A.app/Contents/MacOS/clawban" }
+    fn pid() -> u32 { 4_000_000 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+priv layer InData: std.sys.Env {
+    fn var(name: str) -> Option<str> { if name == "CLAWBAN_HOME" { .Some("/data") } else { .None } }
+    fn var_bytes(_name: str) -> Option<std.bytes.Bytes> { .None }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str fails { std.sys.IoError } { "" }
+}
+
+test "without the data folder nothing is written where it would be, and with it the unsent text is in there" {
+    provide { files.Fake, files.NoNotes, AnApp, InData, Native } {
+        std.sys.Fs.make_dir_all("/A.app/Contents/MacOS")?
+        std.sys.write_text("/A.app/Contents/MacOS/clawban", "")?
+        std.sys.write_text("/A.app/Contents/Info.plist", "<key>CFBundleIdentifier</key><string>com.example.made-up</string>")?
+        assert own_folder() == .Some("/data/recovery")
+        // On trial, so that no test starts a guard.
+        let none = watched(.None, true)
+        assert none.save(Work { draft: "more" }) && none.begin(AT, false) == Start {}
+        none.end()
+        assert !std.sys.Fs.exists("/data")?
+        let kept = watched(.Some(files.Folder.open("/data/recovery")?), true)
+        assert kept.save(Work { draft: "ours" }) && std.sys.Fs.exists("/data/recovery/work.json")?
+    }
+}
+
 test "in a folder that was moved nothing is written, taken away or opened again" {
     provide { std.sys.Host, files.NoNotes } {
         let dir = std.r#test.TempDir.with_prefix("recover")?
