@@ -77,7 +77,12 @@ rm -rf "$app"
 # 3. The notes, and the feeds. Both plans read "Built from", and the workflow and promote.sh "App: blood".
 attributes="$(sign_update "$out/$zip")" || die "Sparkle doesn't sign the zip"
 signature="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' <<<"$attributes")"
-if [ -n "$dry" ]; then from=(--dry-run); else from=(--repo "$repo"); fi
+if [ -n "$dry" ]; then from=(--dry-run); else
+    from=(--repo "$repo")
+    # The first beta of this app has a few sentences in place of its commits. All later ones find one before them.
+    texts="$(gh api "repos/$repo/releases?per_page=100" --jq '.[].body // ""')" || die "GitHub doesn't say which betas there are"
+    grep -qx "App: blood" <<<"${texts//$'\r'/}" || from+=(--override-notes "$(cat blood/pack/first-beta.txt)")
+fi
 rust/scripts/xtask.sh beta-notes --version "$version" --build "$build" --html-out "$work/notes.html" --notes-out "$work/notes.md" "${from[@]}"
 printf '%s\n\nApp: blood\nBuilt from `%s` (build `%s`).\n' "$(cat "$work/notes.md")" "$sha" "$build" >"$work/text.md"
 files=("$out/$zip" "$out/appcast.xml") feeds=("$out/appcast.xml")

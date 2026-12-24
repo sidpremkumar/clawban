@@ -117,8 +117,15 @@ beta() {
         jq -r .body "$W/gh/v0.1.2/about.json" | grep -qx "App: blood" && jq -r .body "$W/gh/v0.1.2/about.json" | grep -q "Built from \`$(git -C "$W/repo" rev-parse HEAD)\`" && [ "$(jq .prerelease "$W/gh/v0.1.2/about.json")" = true ]
 }
 # The same world with a beta in it, made once.
-P="$T/published" && cp -Rc "$B" "$P" && mkdir "$P/tmp" && W="$P" in_world publish.sh && : >"$P/calls" && rm -r "$P/tmp" || { no "no beta to begin with: $(cat "$P/said")"; exit 1; }
+P="$T/published" && cp -Rc "$B" "$P" && mkdir "$P/tmp" "$P/gh/v0.1.1" && echo '{"tag_name":"v0.1.1","body":"It\r\nApp: blood\r\n","prerelease":true,"draft":false,"n":0}' >"$P/gh/v0.1.1/about.json" && W="$P" in_world publish.sh && : >"$P/calls" && rm -r "$P/tmp" || { no "no beta to begin with: $(cat "$P/said")"; exit 1; }
 case_of "a beta: its prerelease first, the feed of the beta track last, and its app takes the feed" fine beta
+# told WORDS NOT: the page of the beta and both feeds have these words, and not those.
+told() { local f; for f in v0.1.2/about.json v0.1.2/appcast.xml beta-feed/beta.json; do grep -qF "$1" "$W/gh/$f" && ! grep -qF "$2" "$W/gh/$f" || return 1; done; }
+first() { in_world publish.sh && told "To go back to the older app" "close at once" && signed_by_app "$W/gh/v0.1.2/appcast.xml"; }
+case_of "the first one says what it is and how to go back, in place of its commits" fine first
+B="$P" case_of "  one after it lists its commits" told "close at once" "To go back to the older app"
+unknown() { FAIL="gh-api-repos/sidpremkumar/clawban/releases?per_page=100" stops "which betas there are" publish.sh; }
+case_of "GitHub doesn't say whether there was one: no beta" unknown
 in_zip() { in_world publish.sh && mkdir "$W/look" && ditto -x -k "$W/gh/v0.1.2/Clawban-0.1.2.zip" "$W/look" && for pair in "CFBundleIdentifier=com.example.clawban" "CFBundleDisplayName=Clawban" "CFBundleURLTypes.0.CFBundleURLSchemes.0=clawban" "SUPublicEDKey=$public" "SUFeedURL=https://example.invalid/stable.xml"; do
     [ "$(plutil -extract "${pair%%=*}" raw "$W/look/Clawban.app/Contents/Info.plist")" = "${pair#*=}" ] || return 1; done; ! codesign -d --entitlements - --xml "$W/look/Clawban.app" 2>/dev/null | grep -q key && rm -rf "$W/look"; }
 case_of "it has the release's name, links, feeds and key, and no entitlement" fine in_zip
