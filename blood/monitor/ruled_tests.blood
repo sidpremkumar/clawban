@@ -73,8 +73,10 @@ test "a pull request from before the first start that is found late gets no labe
             let (agents, github): (Watcher, Watcher) = (Watcher.new(true, [if in_a_pane { .Rex } else { .T3 }]), Watcher.new(true, [.GitHub]))
             github.start_from(older)
             for minute in 0..30i64 {
-                let _ = agents.round(everything()? ?? older.clone(), at(200 + minute * 60))?
-                let _ = github.round(everything()? ?? older.clone(), at(201 + minute * 60))?
+                let .Some(now) = everything()? else { break }
+                let _ = agents.round(now, at(200 + minute * 60))?
+                let .Some(next) = everything()? else { break }
+                let _ = github.round(next, at(201 + minute * 60))?
                 Shared.with_mutex(known) { mut k =>
                     k.fails = []
                     if minute == 5 { k.agents = [seen.clone()] }

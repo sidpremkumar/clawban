@@ -38,7 +38,7 @@ test "Rex is offered on the first board alone, until the user waves it away for 
     r.came(page.clone())
     assert r.says("Rex detected on this Mac")
     r.hear(.Banner { does: .EnableRex })
-    assert r.says("Clawban's settings isn't in this version yet.")
+    assert r.says("Your settings aren't read yet.")
     r.hear(.Side { what: .Go(.Board(number(2))) })
     assert !r.says("Rex detected on this Mac")
     r.hear(.Side { what: .Go(.Board(number(1))) })
@@ -69,4 +69,34 @@ test "one line says what waits from the older Clawban, wherever the window is, a
         assert !r.says("From the older Clawban")
     }
     assert older_line(data.BeforePage { rows: [rows[0].clone()] }) is .Some(b) && b.says.contains("1 message waits for you")
+}
+
+test "the line's button leads to what waits in Settings, and the user's word there goes to the engine" {
+    let r = rig()
+    r.page(boards(1))
+    r.came(.Page { it: data.Held { read: .Settings, revision: 1, page: .Settings(data.SettingsPage { settings: data.Settings {} }) } })
+    let copy = data.OlderCopy { path: "/tmp/made-up/before", bytes: 1_250_000, at: base.Moment { ms: 0 } }
+    let page = data.BeforePage { copy: .Some(copy.clone()), rows: [.Letter { id: "l1", to: "captain of Pier", text: "Paint it", since: base.Moment { ms: 0 } }] }
+    r.came(older_page(1, page))
+    let (title, words) = ("From the Older Clawban", "Not sent to the captain of Pier")
+    // By itself Settings opens elsewhere.
+    r.hear(.Do { it: .Settings })
+    assert r.says("Close Settings") && !r.says(words)
+    r.press("Close Settings")
+    for _ in 0..2 {
+        assert !r.says("Close Settings") && !r.says(title)
+        r.press("Look…")
+        for one in ["Close Settings", title.clone(), words.clone(), "Paint it", "/tmp/made-up/before"] { assert r.says(one) }
+        assert !r.says("isn't in this version yet")
+        r.press("Close Settings")
+    }
+    r.press("Look…")
+    let _ = r.commands()
+    r.press("Send Now")
+    assert [one.1.clone() for one in r.commands()] == [data.Command.Crew(.FromBefore(.Send("l1")))]
+    // What the engine says of it next is there without opening Settings again.
+    r.came(older_page(2, data.BeforePage { copy: .Some(copy) }))
+    assert r.says(title) && !r.says(words) && !r.says("wait for you in Settings")
+    r.came(older_page(3, data.BeforePage {}))
+    assert !r.says(title) && r.says("Close Settings")
 }

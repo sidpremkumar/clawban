@@ -110,6 +110,30 @@ test "the switch keeps what is typed on both sides, and a new board is made once
     assert !r.a.window.making.is_open() && r.a.window.side.on == .Board(number(3))
 }
 
+test "Settings show alone over New Session, which is back with every word and the keyboard when they close" {
+    let r = at_work()
+    r.makes_new(.NewTask)
+    r.prompts("Paint the mole")
+    r.hear(.Do { it: .Settings })
+    assert r.says("Close Settings") && !r.says("New T3 Session")
+    let _ = shell.App.asks(mut r.a)
+    r.hear(.Prefs { what: .Close })
+    assert r.says("New T3 Session") && !r.says("Close Settings") && r.a.window.making.session[0].has_draft() && r.a.work().making.contains("Paint the mole")
+    assert shell.App.asks(mut r.a).any({ ask => ask is .Box { slot: 900_001, order: .Focus, .. } })
+}
+
+test "the form for a new board leads to Settings, comes back with every word, and has Linear once that is connected" {
+    let r = at_work()
+    r.makes_new(.NewBoard)
+    r.names("Lighthouse")
+    r.press("Linear")
+    r.press("Open Settings")
+    assert r.says("Close Settings") && r.says("Sign in") && !r.says("New Board")
+    r.brings(.Connections, .Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
+    r.hear(.Prefs { what: .Close })
+    assert r.says("New Board") && r.says("Lighthouse") && !r.says("Open Settings") && r.a.toasts.is_empty()
+}
+
 test "the switch names the app that the session runs in, also one that the user turned it to" {
     let r = at_work()
     let rex = data.Settings {}
@@ -249,4 +273,46 @@ test "the form for a board is there again after a fault, and says when that boar
     assert sent.len() == 1 && sent[0].1 is .Board(.Create { name, .. }) && name == "Lighthouse"
     last.press("Cancel")
     assert last.a.work().making == ""
+}
+
+test "a project that the sidebar suggests has its form filled in, also after a fault, and what waits for another board stays" {
+    let ferries = data.Page.Boards(data.BoardsPage { boards: [data.BoardRow { id: number(1), name: "Board 1", symbol: "tray" }], suggested: [data.Named { id: "p7", name: "Ferries", teams: ["t2"] }], starts: [data.BoardStart { project: "p7", team: "t2" }] })
+    let r = at_work()
+    r.makes_new(.NewBoard)
+    r.names("Lighthouse")
+    let next = r.falls(board_page(1, false))
+    next.page(ferries.clone())
+    next.hear(.Side { what: .NewBoardFor { project: "p7" } })
+    assert next.says("Ferries") && !next.says("Lighthouse") && !next.says("isn't in this version")
+    next.press("Cancel")
+    assert next.a.work().making == r.a.work().making
+    next.makes_new(.NewBoard)
+    assert next.says("Lighthouse")
+    next.press("Cancel")
+    next.hear(.Side { what: .NewBoardFor { project: "p7" } })
+    next.names("Ferries and buoys")
+    let last = next.falls(board_page(1, false))
+    last.page(ferries)
+    last.hear(.Side { what: .NewBoardFor { project: "p7" } })
+    assert last.says("Ferries and buoys") && last.a.window.making.form[0].draft.agents.starts
+}
+
+test "a session like the prompt opens in the panel, and a list that can't be read holds nothing up" {
+    let near = data.CardRow { board: number(1), column: number(50), id: number(8), order: json.Order { value: 1.0 }, title: "Paint the long pier", can_chat: true }
+    let looks = data.Read.Sessions("Paint the pier again")
+    let r = at_work()
+    r.makes_new(.NewTask)
+    r.prompts("Paint the pier again")
+    r.hear(.Making { what: .Session { what: .Rested { n: r.a.window.making.session[0].keys } } })
+    assert r.a.window.reads.contains(looks)
+    r.brings(looks.clone(), .Own(.Sessions(data.SessionsPage { like: [data.Like { card: near.clone(), why: .Similar }] })))
+    assert r.says("Similar sessions in progress") && r.says("Paint the long pier")
+    r.press("Open Chat")
+    assert !r.a.window.making.is_open() && r.a.window.goal == .Some(.Card(number(8))) && r.a.window.part is .Some(.Agent(_))
+    let none = at_work()
+    none.makes_new(.NewTask)
+    none.prompts("https://github.com/acme/pier/pull/7")
+    assert !none.a.window.making.session[0].can_start()
+    none.came(.Unread { it: data.Unread { read: .Sessions("https://github.com/acme/pier/pull/7"), why: data.Refused { why: "Not now." } } })
+    assert none.a.window.making.session[0].pasted() == (.None, false) && !none.says("Not now.")
 }

@@ -59,7 +59,14 @@ fn Window.banners(w: Window) -> Vec<Banner> {
 fn Window.heed_banner(mut w: Window, does: BannerDo) -> str {
     match does {
         .OpenRex => "Opening Rex"
-        .EnableRex | .OpenOlder => "Clawban's settings"
+        .EnableRex => {
+            w.prefs.to = .Some("rex")
+            ""
+        }
+        .OpenOlder => {
+            w.prefs.to = .Some(screens.settings.OLDER)
+            ""
+        }
         // That starts nothing: what waits goes on waiting, and Settings still has it.
         .CloseOlder => {
             w.act(.Crew(.FromBefore(.Close)))
