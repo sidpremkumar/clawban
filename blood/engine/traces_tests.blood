@@ -182,8 +182,10 @@ test "a canvas's page is saved before the boards, and when they can't be saved t
         // Nor does the id of an old canvas lead anywhere else.
         o.boards.value.boards[0].value.canvases.push(json.keep(data.Canvas { id: base.TextId<base.of.Canvas> { text: "../elsewhere" }, title: "Old", updated_at: AT }))
         assert (try o.act(drawn_on("l", "../elsewhere", "<p>Out</p>"), AT)) is .Err(why) && why.why == OLD_ID && std.sys.Fs.read_text(elsewhere)? == "<p>Not ours</p>"
-        // What the rules refuse writes nothing, also over a page that is there.
-        let elses: data.Ask = data.Ask { by: .Captain { board: base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } } }, ..drawn_on("m", "plan", "<p>Six</p>") }
-        assert (try o.act(elses, AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
+        // What the rules refuse writes nothing, also over a page that is there: a page too big, and one for a board that isn't there.
+        assert (try o.act(drawn_on("m", "plan", std.text.repeat("x", 2_000_001)), AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
+        let nowhere: base.Id<base.of.Board> = base.Id<base.of.Board> { uuid: std.Uuid { hi: 2, lo: 2 } }
+        let lost: data.Ask = data.Ask { change: "n", by: .Captain { board: HOME }, command: .Canvas(.Publish { board: nowhere, canvas: data.CanvasDraft { id: .Some(base.TextId<base.of.Canvas> { text: "plan" }) }, html: "<p>Six</p>" }) }
+        assert (try o.act(lost, AT)).is_err() && std.sys.Fs.read_text(plan)? == "<p>Three</p>"
     }
 }
