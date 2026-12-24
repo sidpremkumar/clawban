@@ -4,6 +4,7 @@
 # What it packs is the last commit, from a clean copy of it, so what isn't committed isn't in the app. --built takes the programs of a folder instead.
 #
 # Environment, all optional:
+#   BLOOD         the compiler, ~/.blood/bin/blood without it. Only the version that scripts/check.sh names is taken, so the build Mac needs that one.
 #   PACK_ID       its bundle id, which has to begin with dev.clawban.blood. An app with the installed app's id would work in that one's folder and take
 #                 its links, so this script doesn't make one.
 #   PACK_VERSION  0.1.<commit count> without it
@@ -42,6 +43,8 @@ if [ -z "$built" ]; then
     line='pub const BUILD: str = "dev"'
     [ "$(grep -cxF "$line" "$source/blood/data/engine.blood")" = 1 ] || die "data/engine.blood has no line for the build"
     sed -i '' "s/^$line\$/pub const BUILD: str = \"$version ($build)\"/" "$source/blood/data/engine.blood"
+    # Blood clears its cache of packages by itself. What is there already isn't loaded again.
+    (cd "$source/blood" && "$blood" pkg fetch >/dev/null) || die "the packages can't be fetched"
     for one in "${programs[@]}"; do
         (cd "$source/blood" && nice "$blood" --db "$work/db" build "${one#*:}.main" -o "$built/${one%%:*}") || die "${one#*:} doesn't build"
     done
