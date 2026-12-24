@@ -304,7 +304,8 @@ int main(void) {
         uint64_t sides[] = { shell_side_next(), shell_side_next(), shell_side_next() };
         check("the mouse's back and forward buttons are told once each, and go nowhere else", [NSString stringWithFormat:@"%d %llu %llu %llu", passed, sides[0], sides[1], sides[2]], @"2 1 2 0");
         check("the mouse passes through to the chat", [g_zone hitTest:NSMakePoint(5, 5)] ? @"no" : @"yes", @"yes");
-        // A mail or a photo, which its app writes once it is told where.
+        // A mail or a photo, which its app writes once it is told where. The first drop's number is above the lowest byte. What comes of it is in
+        // scripts/drop_test.sh.
         [g_board clearContents], [g_board writeObjects:@[[[NSFilePromiseProvider alloc] initWithFileType:@"public.jpeg" delegate:(id)drag]]];
         took = [g_box draggingEntered:drag] && [g_box performDragOperation:drag];
         check("a file that is only promised is taken, and told at once", [NSString stringWithFormat:@"%d %@%@", took, heard_all(), g_box.string], [NSString stringWithFormat:@"1 %d %d %d ", OVER, AWAY, PROMISED | 1 << 8]);

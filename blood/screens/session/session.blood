@@ -14,6 +14,11 @@ priv const FOLDER: str = "folder"
     Ask(data.Source)
     /// One folder on this Mac, for `picked`.
     ChooseFolder
+    /// Files on this Mac, for `attach`.
+    PickFiles
+    /// A file that is attached has to be copied, and `copied` says how that went. Or the user took it out meanwhile.
+    CopyFile { id: u64, path: str }
+    LeaveFile { id: u64 }
     Box { slot: u32, order: kit.composer.Order }
     /// The user goes on with a session there is: to its card, or to its agent's chat.
     Go { card: base.Id<base.of.Card>, chat: bool }
@@ -35,6 +40,9 @@ pub enum In {
     Offer { what: kit.composer.OfferIn }
     Go { card: base.Id<base.of.Card>, chat: bool }
     HideAlike
+    /// The user wants to pick files, or takes one of those that are attached out again.
+    Attach
+    TakeOut { what: kit.composer.TakeOut }
     Runtime { pick: kit.Pick }
     Menu { menu: Menu, what: kit.LayerIn }
     Choose { what: kit.MenuIn }
@@ -76,6 +84,8 @@ pub struct Session {
     /// The prompt that the engine looks for sessions with, how often it changed, what was found last, and the cards hidden there.
     about: str = ""
     keys: u64 = 0
+    /// The number of the file attached last. The app sets it at the start, so that no two sheets have the same.
+    pub files: u64 = 0
     found: Option<Found> = .None
     hidden: Vec<base.Id<base.of.Card>> = []
     choices: screens.pick.Choices = screens.pick.Choices {}
@@ -114,6 +124,9 @@ pub struct Session {
 @derive(std.Json, Eq) pub struct Unsent {
     pub board: base.Id<base.of.Board>, pub card: base.Id<base.of.Card>, pub column: Option<base.Id<base.of.Column>> = .None
     pub prompt: str
+    /// Paths, as in the draft, and the names of files that were still being copied: nobody goes on with those.
+    @std.Json(omit_empty: true) pub pictures: Vec<str> = []
+    @std.Json(omit_empty: true) pub copying: Vec<str> = []
 }
 
 /// `card` is a new id, for this sheet alone, or the one of what `bring_back` gets. `column` is where its card goes, or `.None` for where the board has work in progress.
@@ -147,11 +160,12 @@ pub fn Session.has_draft(s: Session) -> bool { !s.is_over && !s.draft.is_empty()
 pub fn Session.has_menu(s: Session) -> bool { s.menu is .Some(_) }
 
 pub fn Session.unsent(s: Session) -> Option<Unsent> {
-    if s.has_draft() { .Some(Unsent { board: s.board.board.id, card: s.card, column: s.column, prompt: s.draft.markdown() }) } else { .None }
+    if s.has_draft() { .Some(Unsent { board: s.board.board.id, card: s.card, column: s.column, prompt: s.draft.markdown(), pictures: s.draft.pictures.clone(), copying: [f.name.clone() for f in s.draft.copying] }) } else { .None }
 }
-/// The prompt again after a fault.
-pub fn Session.bring_back(mut s: Session, prompt: str) {
+/// The prompt again after a fault, with what goes with it.
+pub fn Session.bring_back(mut s: Session, prompt: str, pictures: Vec<str> = []) {
     s.draft.set(prompt)
+    s.draft.pictures = pictures.clone()
     s.rested(s.keys)
     s.goes_on()
 }
@@ -266,6 +280,7 @@ priv fn Session.tells(mut s: Session, move command: data.Command) { s.outs.push(
 pub fn Session.close(mut s: Session) {
     if s.is_over { return }
     s.is_over = true
+    for one in std.mem.replace(mut s.draft.copying, []) { s.outs.push(.LeaveFile { id: one.id }) }
     s.draft.close()
     s.order()
     s.outs.push(.Close)
@@ -426,6 +441,38 @@ priv fn Session.sets_labels(mut s: Session, all: Vec<str>) {
     s.labels = if new.len() == old.len() && !new.any({ one => !is_among(old, one) }) { .None } else { .Some(new) }
 }
 
+// What goes with the prompt.
+
+pub fn Session.attach(mut s: Session, paths: [str]) {
+    if s.is_over { return }
+    let taken = s.draft.attach(paths, mut s.files)
+    s.takes(taken, paths.len())
+}
+
+/// Has the files that were taken copied, and says when there were more.
+priv fn Session.takes(mut s: Session, taken: Vec<(u64, str)>, all: u64) {
+    for (id, path) in taken { s.outs.push(.CopyFile { id, path: path.clone() }) }
+    if taken.len() < all { s.outs.push(.Say { text: kit.composer.TOO_MANY.clone() }) }
+    s.order()
+}
+
+/// Whether file `id` is being copied for this sheet.
+pub fn Session.waits_for(s: Session, id: u64) -> bool { s.draft.copying_name(id).is_some() }
+
+/// How copying it went: where the copy is, or why there is none.
+pub fn Session.copied(mut s: Session, id: u64, how: Result<str, str>) {
+    let .Some(name) = s.draft.copying_name(id) else { return }
+    match how {
+        .Ok(path) => if s.draft.copied(id, .Some(path.clone())) is .Some(_) { s.start() }
+        .Err(why) => {
+            s.outs.push(.Say { text: "$name isn't attached. $why" })
+            let _ = s.draft.copied(id, .None)
+        }
+    }
+}
+/// The paths of what goes with the prompt.
+pub fn Session.pictures(s: Session) -> Vec<str> { s.draft.pictures.clone() }
+
 // Starting it.
 
 /// What it still needs, for the button's tooltip, or nothing.
@@ -440,7 +487,8 @@ fn Session.can_start(s: Session) -> bool {
 }
 
 priv fn Session.start(mut s: Session) {
-    if !s.can_start() { return }
+    // Files that are still being copied are waited for.
+    if s.draft.go(.Send, s.can_start()).is_none() { return }
     if s.pasted().0 is .Some(card) { return s.goes(card, true) }
     let runtime = s.runtime().0
     let how = s.choices.start(runtime, false, s.draft.markdown())
@@ -451,7 +499,7 @@ priv fn Session.start(mut s: Session) {
     // A ticket of its own would be beside the one it is linked to.
     let ticket: Option<bool> = if s.link().is_some() { .Some(false) } else { s.ticket }
     let .Some(n) = s.sent.asks(START) else { return }
-    s.outs.push(.Do { n, command: .Agent(.QuickTask { board: s.board.board.id, column: s.column, ticket, hands_off: s.hands_off, how, edits, card: .Some(s.card) }) })
+    s.outs.push(.Do { n, command: .Agent(.QuickTask { board: s.board.board.id, column: s.column, ticket, hands_off: s.hands_off, how, edits, card: .Some(s.card), pictures: s.draft.pictures.clone() }) })
 }
 
 // What the user does.
@@ -500,26 +548,33 @@ pub fn Session.on(mut s: Session, move input: In, mut cmds: ui.Cmds<In>) {
     if s.is_over { return }
     match move input {
         .Typed { heard } => {
-            // Nor how a file does.
-            if heard is .Files { .. } | .Promised { .. } {
-                s.outs.push(.Say { text: NO_FILES.clone() })
-                return
+            if heard is .Files { paths } { return s.attach(paths) }
+            if heard is .Promised { drop } { return if !s.draft.promised(drop, mut s.files) { s.outs.push(.Say { text: kit.composer.TOO_MANY.clone() }) } }
+            // Those that nobody waits for any more go with `hear`.
+            if heard is .Written { drop, paths } && s.draft.written(drop, paths, mut s.files) is .Some(taken) {
+                if paths.is_empty() { s.outs.push(.Say { text: kit.composer.PROMISED.clone() }) }
+                return s.takes(taken, paths.len())
             }
             let (can, before) = (s.can_start(), s.prompt())
             match s.draft.hear(move heard, can) {
                 .Some(.Send | .Steer) => s.start()
                 .Some(.List { key }) => if !s.offers.key(key, mut s.draft) && key == .Escape { return s.close() }
                 .Some(.Look) => s.offers.look(mut s.draft)
-                // Nothing here says yet how a picture goes to an agent that hasn't started.
-                .Some(.Picture | .NoPicture) => {
-                    while s.draft.pictures.len() > 0 { s.draft.drop_picture(0) }
-                    s.outs.push(.Say { text: NO_PICTURES.clone() })
-                }
+                .Some(.NoPicture) => s.outs.push(.Say { text: kit.composer.UNREAD.clone() })
                 _ => {}
             }
             if s.prompt() != before { s.typed(mut cmds) }
         }
         .Rested { n } => s.rested(n)
+        .Attach => s.outs.push(.PickFiles)
+        .TakeOut { what } => match what {
+            .Picture { ix } => s.draft.drop_picture(ix)
+            .File { id } => if s.draft.copying_name(id).is_some() {
+                s.outs.push(.LeaveFile { id })
+                // Whatever Return waited for, it was with this file.
+                let _ = s.draft.copied(id, .None)
+            }
+        }
         .Offer { what } => {
             s.offers.on(move what, mut s.draft, mut cmds, { move what => In.Offer { what: move what } })
             s.typed(mut cmds)

@@ -92,6 +92,8 @@ pub struct Draft {
     pub coming: u64 = 0
     /// Attached files that aren't there yet.
     pub copying: Vec<Copying> = []
+    /// What other apps write now: each drop, and the one of `copying` that it stands as.
+    drops: Vec<(u64, u64)> = []
     /// What Return asked for meanwhile. It is done once they are all here, and not at all when one can't be kept.
     pub waiting: Option<Want> = .None
     pub from: u64 = 0
@@ -237,10 +239,11 @@ pub fn Draft.close(mut d: Draft) {
 }
 
 /// The box goes and the draft stays: its window closes, or another draft takes its slot. Nothing is sent any more, and a picture
-/// that is still coming is lost. A new box gets the draft back with `dress` and `set(markdown())`. With a slot of its own for each
+/// that is still coming is lost, as is what another app still writes for it. A new box gets the draft back with `dress` and `set(markdown())`. With a slot of its own for each
 /// chat none of this is needed when the user changes to another one: what was asked for in a box stays with that box.
 pub fn Draft.leave(mut d: Draft) {
     d.coming = 0
+    for one in std.mem.replace(mut d.drops, []) { d.copying.retain { file => file.id != one.1 } }
     d.waiting = .None
     d.orders.push(.Close)
 }

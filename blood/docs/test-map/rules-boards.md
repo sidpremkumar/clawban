@@ -61,7 +61,7 @@
 | `clawban-engine/src/command/tests/boards.rs` `an_icon_image_replaces_the_last_one_and_its_file` | `engine/pictures_tests.blood` "the user's board gets its picture in the same save, and the last one's file goes" |
 | `clawban-engine/src/command/tests/boards.rs` `completing_counts_the_first_time_and_reopening_forgets_it` | `rules/boards_tests.blood` "completing counts the first time, and reopening forgets it" |
 | `clawban-engine/src/command/tests/boards.rs` `boards_are_reordered` | `rules/boards_tests.blood` "sections group boards, move, and give their boards back" |
-| `clawban-engine/src/command/tests/boards.rs` `deleting_a_board_takes_everything_of_it_along` | later: step 6: `engine` removes the canvas pages and pictures; the boards' side is in `rules/boards_tests.blood` |
+| `clawban-engine/src/command/tests/boards.rs` `deleting_a_board_takes_everything_of_it_along` | `rules/boards_tests.blood` "a deleted board takes everything of it along", `engine/traces_tests.blood` "files go once what they belong to is gone and that is saved, and nothing else goes", `engine/changed_tests.blood` "a board tells of itself, and with it comes and goes what is on it" |
 | `clawban-engine/src/command/tests/boards.rs` `a_column_is_coloured_hidden_and_collapsed` | `rules/boards_tests.blood` "a column is named, coloured, hidden and collapsed", `rules/boards_tests.blood` "a refused board command says why and changes nothing" |
 | `clawban-engine/src/command/tests/boards.rs` `moving_a_column_skips_the_hidden_ones` | `rules/boards_tests.blood` "a moved column goes before another one, or behind the last on show" |
 | `clawban-engine/src/command/tests/boards.rs` `moving_columns_makes_no_card_dirty_and_asks_for_no_sync` | `rules/boards_tests.blood` "a moved column goes before another one, or behind the last on show" |
@@ -96,12 +96,12 @@
 | `clawban-engine/src/command/tests/panels.rs` `the_rest_of_the_view_state_is_remembered` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/panels.rs` `a_mission_that_ends_no_longer_narrows_its_board` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/settings.rs` `every_group_of_settings_is_replaced_told_and_saved` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/settings.rs` `a_rig_starts_with_no_settings_from_this_machine` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/settings.rs` `a_rig_starts_with_no_settings_from_this_machine` | `data/files_tests.blood` "the settings of an empty file are the first ones, and unknown groups stay" |
 | `clawban-engine/src/command/tests/linear.rs` `a_pass_brings_cards_up_to_date_and_asks_for_no_push` | `linear/sync_tests.blood` "a pull adds, changes and removes cards, and sends nothing back" |
 | `clawban-engine/src/command/tests/linear.rs` `a_local_card_is_left_alone_until_it_becomes_a_ticket` | `linear/sync_tests.blood` "a local card is left alone until it isn't local, and then becomes one issue" |
 | `clawban-engine/src/command/tests/linear.rs` `columns_follow_the_workflow` | `linear/columns_tests.blood` "columns mirror the states: names and colours follow, and the user's order and own colour stay", `linear/columns_tests.blood` "a new state goes after the one before it in Linear, and cards of a removed one to the first column" |
 | `clawban-engine/src/command/tests/linear.rs` `a_passs_end_is_noted_on_the_board` | `rules/noticed_tests.blood` "a sync that went well clears the trouble of the last one, and one that didn't keeps its time; for another link it says nothing" |
-| `clawban-engine/src/command/tests/linear.rs` `a_milestone_is_created_merged_and_forgotten` | later: step 6: `linear` |
+| `clawban-engine/src/command/tests/linear.rs` `a_milestone_is_created_merged_and_forgotten` | `missions/seats_tests.blood` "a change in Linear is taken over, unless the mission changed too" |
 | `clawban-engine/src/command/tests/linear.rs` `a_cancelled_mission_never_pulls_issues_back_from_its_milestone` | `linear/sync_tests.blood` "a refused milestone is told without undoing the card, and a cancelled mission takes no card back" |
 | `clawban-engine/src/command/tests/missions.rs` `a_mission_is_proposed_once` | `missions/rules_tests.blood` "a mission is proposed once, and only so many at a time" |
 | `clawban-engine/src/command/tests/missions.rs` `approving_a_plan_makes_its_cards_and_leaves_the_rest_as_errands` | `missions/build_tests.blood` "approving freezes the plan and makes a card for each stage" |
