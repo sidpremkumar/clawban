@@ -114,6 +114,7 @@ test "of what kind a refusal is reads back, and one that nobody said or this bui
         let no: Reply = .Refused(Refused { why: "No.", kind })
         assert std.json.decode<Reply>(std.json.encode<Reply>(no))? == no
     }
+    assert std.json.encode<Refused>(card_gone()).contains("\"kind\":\"Gone\"") && std.json.decode<Refused>("{\"why\":\"No.\",\"kind\":\"Held\"}")?.kind == .Held
     for said in ["", ",\"kind\":\"Later\"", ",\"kind\":\"gone\"", ",\"kind\":null", ",\"kind\":7", ",\"kind\":{\"Gone\":{}}"] {
         std.test.assert_eq(said, std.json.decode<Refused>("{\"why\":\"${CARD_GONE}\"$said}")?, Refused { why: CARD_GONE })
     }

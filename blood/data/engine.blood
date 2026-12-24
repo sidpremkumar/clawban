@@ -126,13 +126,15 @@ pub const REX_BUNDLE: str = "com.superlogical.rex"
 /// folder. `Away`: iCloud hasn't brought a file to this Mac yet, so what is in it isn't known.
 @derive(Copy, Eq, Show) pub enum RefusedKind { Other, Gone, HasForks, GrafanaUnset, NoGh, GhSignedOut, Held, Away }
 pub const KINDS: [RefusedKind; 8] = [.Other, .Gone, .HasForks, .GrafanaUnset, .NoGh, .GhSignedOut, .Held, .Away]
+/// Its bare name: `"$kind"` has the enum's before it.
+priv fn RefusedKind.word(kind: RefusedKind) -> str { "$kind".replace("RefusedKind.", "") }
 impl std.Json for RefusedKind {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, "$x") }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out, mut at, x.word()) }
     fn from_json(bytes: [u8], mut at: u64) -> RefusedKind fails { std.json.Bad } {
         let start: u64 = at
         std.json.skip_value(bytes, mut at)?
         let said = std.text.from_utf8_lossy(bytes[start..at]).trim()
-        for kind in KINDS { if said == "\"$kind\"" { return kind } }
+        for kind in KINDS { if said == "\"${kind.word()}\"" { return kind } }
         .Other
     }
     fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> RefusedKind fails { std.json.Bad } { std.Json.from_json(bytes, mut at)? }
