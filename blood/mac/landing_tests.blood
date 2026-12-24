@@ -1,0 +1,95 @@
+namespace mac
+
+priv fn Rig.clicks(mut r: Rig, move to: Opens) { r.hear(.Clicked { at: move to }) }
+priv fn on_board_two() -> Rig {
+    let r = rig()
+    r.page(boards(2))
+    r.board(2)
+    r
+}
+/// A card on board 2 whose agent stands like this, and a click on a notification about it.
+priv fn Rig.is_asked(mut r: Rig, needs: Option<data.Needs>, can_chat: bool) {
+    r.clicks(Opens { at: .Some(.Card(number(31))), board: .Some(number(2)), title: "Agent has a question", who: "Board 2 › 🤖 Agent · HRB-7" })
+    let page = page_of(31, "Paint the pier")
+    page.card.board_id = number(2)
+    page.row.board = number(2)
+    page.row.needs = needs
+    page.row.can_chat = can_chat
+    r.card(page)
+}
+
+test "a click about an agent that waits for the user opens its chat, and about any other card the card" {
+    for (needs, can_chat, to_chat) in [(Option<data.Needs>.Some(.Answer), true, true), (.Some(.Look), true, true), (.Some(.Review), true, true), (.Some(.Answer), false, false), (.Some(.Failed), true, false), (.None, true, false)] {
+        let r = on_board_two()
+        r.is_asked(needs, can_chat)
+        assert r.a.window.side.on == .Board(number(2)) && r.a.window.goal.is_none()
+        assert (r.a.window.panel.left.agent_card == .Some(number(31))) == to_chat
+        assert r.a.window.card.on.is_some() != to_chat
+    }
+}
+
+test "after a click a bar says what it was and who asked, until it is closed or the board is left" {
+    for closes in [true, false] {
+        let r = on_board_two()
+        r.is_asked(.Some(.Answer), true)
+        assert r.says("Agent has a question") && r.says("HRB-7")
+        assert r.a.window.landing() is .Some(b) && !b.says.contains("Board 2")
+        r.hear(.Minute)
+        assert r.a.window.landing().is_some()
+        if closes { r.press("Dismiss") } else { r.hear(.Side { what: .Go(.Board(number(1))) }) }
+        r.hear(.Side { what: .Go(.Board(number(2))) })
+        assert r.a.window.landing().is_none()
+    }
+    // One that leads nowhere, or to a board that is gone, says nothing.
+    let r = on_board_two()
+    r.clicks(Opens { title: "Clawban test notification" })
+    assert r.a.window.landing().is_none()
+    r.clicks(Opens { at: .Some(.Board(number(9))), board: .Some(number(9)), title: "Captain has news" })
+    assert r.a.window.landing().is_none() && r.a.window.landed.is_none() && r.says("That is gone.")
+}
+
+test "a notification carries its title and who asks, and one from an older app still leads" {
+    let to = opens_of("Decision needed", "Garden › 📥 Inbox\nWhich gate?", .Some(.Inbox(number(2))), .Some(number(2)))
+    assert to.who == "Garden › 📥 Inbox" && to.title == "Decision needed" && opened_by(std.json.encode<Opens>(to)) == to
+    assert opens_of("Clawban", "Only words", .None, .None).who == ""
+    assert opened_by("{\"at\":null,\"board\":\"${number<base.of.Board>(2).text()}\"}").board == .Some(number(2))
+}
+
+test "a click only shows: it starts, answers and changes nothing" {
+    let mission = screens.missions.made_up_missions().missions[1].mission.id
+    let places: Vec<data.Place> = [.Card(number(31)), .Board(number(2)), .Inbox(number(2)), .Mission(mission), .Thread(chat_of("captain-2")), .Canvas(base.TextId { text: "plan" })]
+    for at in places {
+        let r = on_board_two()
+        let _ = r.commands()
+        r.clicks(Opens { at: .Some(at.clone()), board: .Some(number(2)), title: "Agent has a question" })
+        if at is .Card(_) { r.is_asked(.Some(.Answer), true) }
+        for (_, command) in r.commands() { assert command is .App(.Look { .. }) }
+    }
+}
+
+test "a click about a mission opens it on its board" {
+    let them = screens.missions.made_up_missions()
+    let id = them.missions[1].mission.id
+    let r = on_board_two()
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.clicks(Opens { at: .Some(.Mission(id)), board: .Some(number(2)), title: "Mission has a question", who: "Board 2 › 🎯 Mission: Sort the ropes" })
+    r.board(2)
+    r.missions(2, them)
+    assert r.a.window.side.on == .Board(number(2)) && r.a.window.missions.screen.on == .Some(id) && r.a.window.panel.left.open && r.says("Mission has a question")
+    // What was only proposed is on the board's own tab.
+    r.clicks(Opens { at: .Some(.Mission(screens.missions.made_up_missions().missions[2].mission.id)), board: .Some(number(2)), title: "A mission is proposed" })
+    assert r.a.window.missions.screen.on is .None && r.a.window.has_missions()
+}
+
+test "a click takes the others that lead to the same place out of Notification Center, and no more" {
+    let (two, card): (data.Place, data.Place) = (.Board(number(2)), .Card(number(31)))
+    let p = Posted {}
+    for (id, at) in [("a", Option<data.Place>.Some(two.clone())), ("b", .Some(card.clone())), ("c", .Some(two.clone())), ("d", .None), ("e", .Some(two.clone())), ("a", .Some(card.clone()))] {
+        p.hears(.Notify { id: id.clone(), title: "t", text: "t", at: at.clone(), board: .None, sound: false })
+    }
+    p.hears(.Clear { ids: ["e"] })
+    p.hears(.Badge(3))
+    assert p.seen(.None).is_empty()
+    assert p.seen(.Some(two.clone())) == ["c"] && p.seen(.Some(two)).is_empty()
+    assert p.seen(.Some(card)) == ["b", "a"]
+}

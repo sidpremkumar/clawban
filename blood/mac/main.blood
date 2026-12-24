@@ -543,6 +543,7 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
     let minute: i64 = 0
     let (alerts, done, no_log): (screens.settings.Alerts, Vec<(bool, str)>, bool) = (.Unknown, [], false)
     let says = trouble.clone()
+    let posted = Posted {}
     while turn(mut l, mut s, { mut a =>
         a.window.hand_over(link)
         a.window.making.mint()
@@ -557,11 +558,17 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
         let is = alerts_of(shell.Notices.permission())
         if is != alerts {
             alerts = is
+            // The first time the app opens, so that the first notification isn't lost to the question.
+            if is is .NotAsked { let _ = do_alerts(.Ask, is_played()) }
             l.send(.Alerts { is })
         }
         if says != "" { l.send(.NotLeft { why: std.mem.replace(mut says, "") }) }
-        for it in link.take() { if it is .Wished { wish } { if gets_out(wish, is_played()) { carry_out(wish) } } else if it is .Hangs { text, why } { l.send(.Hangs { text: text.clone(), why: why.clone() }) } else { l.send(.Came { it: it.clone() }) } }
-        if shell.next_click() is .Some(text) { l.send(.Clicked { at: opened_by(text) }) }
+        for it in link.take() { if it is .Wished { wish } { if gets_out(wish, is_played()) { posted.hears(wish); carry_out(wish) } } else if it is .Hangs { text, why } { l.send(.Hangs { text: text.clone(), why: why.clone() }) } else { l.send(.Came { it: it.clone() }) } }
+        if shell.next_click() is .Some(text) {
+            let to = opened_by(text)
+            shell.take_back(posted.seen(to.at))
+            l.send(.Clicked { at: move to })
+        }
         if shell.next_link() is .Some(url) { l.send(.Link { url }) }
         let now = base.Moment.at(std.sys.Clock.wall())
         if now.ms / 60_000 == minute { continue }
