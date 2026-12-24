@@ -1,7 +1,7 @@
 /// What the sheet has filled in, and the commands that make the board so. Nothing here draws or asks anything.
 namespace screens.board_settings
 
-@derive(Copy, Eq) pub enum IconKind { Symbol, Emoji, Image }
+@derive(std.Json, Copy, Eq) pub enum IconKind { Symbol, Emoji, Image }
 
 /// A column as the sheet has it. `key` tells it from the others while they move, and `was` is none for a new one.
 struct ColumnEdit { key: u64, was: Option<data.Column>, name: ui.TextField, role: data.ColumnRole, colour: Option<str> = .None, hidden: bool = false }
@@ -18,6 +18,8 @@ struct Draft {
     address: ui.TextField = ui.TextField {}
     is_review: bool
     tells_captain: bool
+    /// What agents' pull requests get.
+    labels: Vec<str>
     columns: Vec<ColumnEdit> = []
     next_key: u64 = 0
     agents: Agents
@@ -35,7 +37,7 @@ fn Draft.of(board: data.Board) -> Draft {
     } else { (.Symbol, "") }
     let d = Draft {
         was: board.clone(), name: field_of(board.name), icon, symbol: board.symbol.clone(), emoji: field_of(emoji)
-        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board)
+        is_review: board.review is .Some(_), tells_captain: board.notify_captain ?? true, agents: Agents.of(board), labels: board.pr_labels.clone()
     }
     for column in board.columns { d.add(.Some(column.value.clone())) }
     d
@@ -157,6 +159,7 @@ fn Draft.changes(d: Draft, instructions: str, settings: data.Settings) -> Vec<da
     if d.tells_captain != (was.notify_captain ?? true) { edits.push(.NotifyCaptain(d.tells_captain)) }
     if instructions.trim() != (was.captain_instructions.clone() ?? "").trim() { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
     for edit in d.agents.edits(was, settings) { edits.push(edit.clone()) }
+    if !screens.pick.same_labels(d.labels, was.pr_labels) { edits.push(.PrLabels(d.labels.clone())) }
     if d.is_review != (was.review is .Some(_)) { edits.push(.Review(d.is_review)) }
     let out: Vec<data.BoardCommand> = []
     if edits.len() > 0 { out.push(.Edit { board, edits }) }

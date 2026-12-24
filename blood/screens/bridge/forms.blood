@@ -13,10 +13,10 @@ fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<screens.sent.Ask> {
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another item is picked.
 fn Bridge.forget(mut s: Bridge) {
-    if !s.has_rows { return s.sent.keep(s.picked, { _, _ => true }) }
-    let (waits, unread): (Vec<(str, str)>, Vec<str>) = ([], [])
-    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id)) } else if s.is_unread(row) { unread.push(key_of(row)) } }
-    s.sent.keep(s.picked, { key, ask => unread.contains(key) || waits.view_of().any({ w => w.0 == key && w.1 == ask }) })
+    if !s.has_rows { return s.sent.keep(s.picked, { _, _, _ => true }) }
+    let (waits, unread): (Vec<(str, str, bool)>, Vec<str>) = ([], [])
+    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id, ask.kind == .Secret)) } else if s.is_unread(row) { unread.push(key_of(row)) } }
+    s.sent.keep(s.picked, { key, ask, secret => unread.contains(key) || waits.view_of().any({ w => w.0 == key && w.1 == ask && w.2 == secret }) })
 }
 
 /// Its agent waits, but what it asks isn't here yet.
@@ -81,7 +81,9 @@ fn Bridge.form_id(s: Bridge, key: str, ask: str) -> ui.Id { s.whole_id(key).chil
 /// What is answered here, or where it lives.
 fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) {
     let (key, place, ask) = (key_of(row), place_of(row), s.asked(row))
-    let (open, app) = match place { .Mission { .. } => ("Open Mission", ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => if is_rex { ("Open in Rex", "Rex") } else { ("Open in T3 Code", "T3 Code") }, _ => ("Open Card", "") }
+    // The agent's app is on the Mac. A phone has its chat.
+    let on_phone = t.device is .IPhone
+    let (open, app): (str, str) = match place { .Mission { .. } => ("Open Mission", ""), .Inbox { .. } => ("Open Inbox", ""), .App { is_rex, .. } => { let app: str = if is_rex { "Rex" } else { "T3 Code" }; (if on_phone { "Open Chat" } else { "Open in $app" }, app) }, _ => ("Open Card", "") }
     let look = if ask is .Some(it) { s.sent.look(key, it) } else { kit.FormLook { trouble: if s.sent.trouble_of(key) is .Some(it) { it.why.clone() } else { "" } } }
     look.room = s.inside()
     draw_form(mut v, t) { mut v =>
@@ -100,7 +102,7 @@ fn draw_other(mut v: ui.View<In>, s: Bridge, row: data.BridgeRow, t: kit.Theme) 
                 kit.form(mut v, "ask-${it.id}", if it.kind == .Secret { "The secret" } else { "Your answer" }, words, look, t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })
             }
         }
-        if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", "Answer it in $app", t.words(mut v, .Body, .Text)) }
+        if app != "" && (ask.is_none() || (ask is .Some(it) && it.kind == .Link)) { v.text("where", if on_phone { "Answer it in $app on your Mac" } else { "Answer it in $app" }, t.words(mut v, .Body, .Text)) }
         if ask.is_none() && look.trouble != "" { v.text("trouble", look.trouble, t.words(mut v, .Meta, .RedText)) }
         let (room, go): (f32, str) = (s.inside(), if row.what is .Continue { wave, stages, .. } { "Continue to ${wave_name(wave, stages)}" } else { "" })
         let page: str = if ask is .Some(it) { it.url ?? "" } else { "" }

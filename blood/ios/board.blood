@@ -157,5 +157,5 @@ pub fn Phone.put_down(mut p: Phone, dropped: bool) {
     // On its own place, or right after itself.
     if (i < lane.len() && lane[i] == held.card) || (i > 0 && lane[i - 1] == held.card) { return }
     let before: Option<base.Id<base.of.Card>> = if i < lane.len() { .Some(board.cards[lane[i]].id) } else { .None }
-    p.todo.push(.Card(.Move { card: board.cards[held.card].id, column: p.columns[col].id, before }))
+    p.wants(.Card(.Move { card: board.cards[held.card].id, column: p.columns[col].id, before }))
 }

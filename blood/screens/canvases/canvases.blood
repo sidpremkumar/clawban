@@ -85,6 +85,9 @@ pub struct Screen {
 /// `slot` is the one its page gets.
 pub fn Screen.new(at: ui.Id, over: ui.Id, slot: u32) -> Screen { Screen { at, over, page: screens.page.Holder.new(slot), tabs: kit.Scroll.new([], .Across) } }
 
+/// Whether its sheet lies over the window.
+pub fn Screen.asks(s: Screen) -> bool { s.asking.is_some() }
+
 /// How wide a tab is taken to be until a layout finds out.
 priv const GUESS: f32 = 120.0
 
@@ -192,7 +195,7 @@ fn Screen.tabs_id(s: Screen) -> ui.Id { s.at.child("bar").child("line").child("s
 pub fn Screen.tab_id(s: Screen, id: base.TextId<base.of.Canvas>) -> ui.Id { s.tabs_id().child("rows").child("strip").child(tab_key(id)).child("tab").child("press") }
 pub fn Screen.options_id(s: Screen) -> ui.Id { s.at.child("bar").child("line").child("options").child("press") }
 fn Screen.link_id(s: Screen) -> ui.Id { s.at.child("none").child("actions").child("link").child("press") }
-fn Screen.sheet_id(s: Screen) -> ui.Id { s.over.child("question").child("place").child("raised").child("panel") }
+fn Screen.sheet_id(s: Screen) -> ui.Id { kit.panel_id(s.over.child("question")) }
 fn tab_key(id: base.TextId<base.of.Canvas>) -> str { "canvas-${id.text}" }
 
 /// Takes from a layout what the screen goes by. The main loop calls it after each, and for true lays out again.
@@ -217,6 +220,13 @@ pub fn Screen.measured<Msg>(mut s: Screen, w: ui.Scene<Msg>, now_ns: u64) -> boo
 pub fn Screen.next_due(s: Screen) -> Option<u64> { s.tips.next_due() }
 
 // What the user does.
+
+/// The app picks one in the panel, for this board. It shows as soon as the list has it, which may still be on its way.
+pub fn Screen.pick(mut s: Screen, id: base.TextId<base.of.Canvas>) {
+    s.picked = .Some(id.clone())
+    s.goal = s.on_show()
+    s.turn()
+}
 
 priv fn Screen.go(mut s: Screen, id: base.TextId<base.of.Canvas>) {
     if s.canvas(id) is .None { return }

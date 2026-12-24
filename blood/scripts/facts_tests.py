@@ -81,9 +81,33 @@ class Lines(unittest.TestCase):
                 return "".join(facts.lines()), said.getvalue()
 
     def test_all_steps_together_have_a_limit_of_their_own(self):
-        self.assertEqual(facts.MOST, 88_000)
-        self.assertEqual(self.counted("4 20 5 a\n", (10, 5), MOST=10)[0], "")
-        self.assertEqual(self.counted("4 20 5 a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
+        self.assertEqual(facts.MOST, 97_000)
+        self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
+        self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
+
+    def test_the_characters_of_product_are_printed_beside_its_lines_and_have_no_limit(self):
+        def text(path):
+            return "5 9 9\n  a\n6 9 9\n  proofs\n" if path.name == "budget.txt" else "é" * 900 + "\n\n"
+
+        files, said = ["a/b.blood", "a/c.m", "a/b_tests.blood", "proofs/d/e.blood"], io.StringIO()
+        with mock.patch.object(pathlib.Path, "read_text", text), mock.patch.object(facts, "files", lambda: files), contextlib.redirect_stdout(said):
+            self.assertEqual(facts.lines(), [])
+        self.assertIn("step 5: product 4 of 9, 1,804 characters, tests 2 of 9\n", said.getvalue())
+        self.assertIn("step 6: product 2 of 9, 902 characters, tests 0 of 9\n", said.getvalue())
+        self.assertIn("without proofs/, which step 12 removes: product 4, 1,804 characters, tests 2\n", said.getvalue())
+
+    def test_a_step_has_each_path_once_on_a_line_of_its_own_in_order(self):
+        for budget, fails in (
+            ("4 9 9\n  a\n  b\n5 9 9\n  a/c\n", ""),
+            ("4 9 9\n  b\n  a\n", "a after b: sort the paths of a step"),
+            ("4 9 9\n  a\n5 9 9\n  a\n", "a twice"),
+            ("4 9 9\n  a\n5 9 9 b\n", "paths in the row of step 5"),
+            ("4 9 9\n  a/b.blood\n5 0 9\n  a\n", ""),
+        ):
+            with self.subTest(budget=budget):
+                found = self.counted(budget, (2, 1))[0]
+                self.assertEqual(bool(found), bool(fails))
+                self.assertIn(fails, found)
 
     def test_an_accepted_overrun_is_printed_and_ends_at_its_number(self):
         line = "accepted 4 12 7 the captain said so"
@@ -98,7 +122,7 @@ class Lines(unittest.TestCase):
             ((10, 5), "accepted 5 12 7 why", "", "step 5, which it doesn't have"),
         ):
             with self.subTest(have=have, accepted=accepted):
-                found, said = self.counted(f"4 10 5 a\n{accepted}\n", have)
+                found, said = self.counted(f"4 10 5\n  a\n{accepted}\n", have)
                 self.assertEqual(bool(found), bool(fails))
                 self.assertIn(fails, found)
                 self.assertEqual("OVER" in said, bool(printed))

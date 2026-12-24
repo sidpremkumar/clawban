@@ -3,21 +3,45 @@ namespace ios.host
 
 pub struct Host { phone: ios.Phone, made: ios.made_up.MadeUp, surface: ui.ios.Surface<ios.In>, last_ns: u64 = 0 }
 
-/// What `phone_event` and `phone_hold` answer: the next frame is wanted, and a card is in hand.
+/// What `phone_event`, `phone_hold` and `phone_keyed` answer: the next frame is wanted, a card is in hand, one of Blood's own fields has
+/// the focus, that one is for a secret, a web page is to be opened, and the focus went to another field than the last time or to none.
 pub const WANTS_FRAME: u32 = 1
 pub const HOLDS: u32 = 2
+pub const TYPES: u32 = 4
+pub const SECRET: u32 = 8
+pub const LINK: u32 = 16
+pub const OTHER: u32 = 32
 
 pub fn Host.new() -> Host { Host { phone: ios.Phone.new(ui.key(ios.ROOT)), made: ios.made_up.MadeUp.new(), surface: ui.ios.Surface.new<ios.In>(4096, .Dark) } }
 
 /// Everything after something happened: the engine's news, the frame, and what the layout says of it.
-priv fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+fn Host.turn(mut h: Host, handle: u64, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
     h.last_ns = t_ns
     h.made.pass(base.Moment.at(std.sys.Clock.wall()))
     if h.made.turn(mut h.phone) { h.surface.window.invalidate() }
+    kit.hide_marked(mut h.surface.window)
     h.surface.frame_with(h.phone, handle, ios.draw)
     // The next frame has the sizes this one found.
     if h.phone.measured(h.surface.window) { h.surface.window.invalidate() }
-    h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() { HOLDS } else { 0 })
+    for text in std.mem.take(mut h.phone.says) { let _ = ui.WindowHost.a11y_announce(handle, std.bytes.of_str(text), 1) }
+    let types = h.phone.types(h.surface.window)
+    h.surface.requests(0, false) & WANTS_FRAME | (if h.phone.held.is_some() { HOLDS } else { 0 }) | (if h.phone.links.len() > 0 { LINK } else { 0 })
+        | (if types.on { TYPES } else { 0 }) | (if types.secret { SECRET } else { 0 }) | (if types.other { OTHER } else { 0 })
+}
+
+/// What the phone's keyboard does to the field that has the focus: 0 `text` isn't finished and stands there marked, 1 it is, 2 it was
+/// marked before, 3 Return, 4 the key that deletes, 5 the keyboard went away.
+pub fn Host.keyed(mut h: Host, handle: u64, step: u32, text: str, t_ns: u64) -> u32 needs { ui.WindowHost, std.sys.Clock } {
+    let end = text.len().to_u32()
+    let what: ui.Input = match step {
+        0 => .Preedit { text: text.clone(), cursor_start: end, cursor_end: end }
+        1 | 2 => .Commit { text: text.clone(), composed: step == 2 }
+        3 => .Key { key: .Enter }
+        4 => .Key { key: .Backspace }
+        _ => .Focus { id: ui.Id.none() }
+    }
+    h.surface.window.input_with(mut h.phone, what, ios.draw, hear)
+    h.turn(handle, t_ns)
 }
 
 /// One event of UIKit's. A resize to the size it has already is asked for after a frame that Metal dropped: it draws again, and a
@@ -84,6 +108,26 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduc
     let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
     defer { std.hot.box_put<Host>(handle, move h) }
     provide { ui.WindowHost, std.sys.Clock.Live } { h.event(handle, ui.engine.HostEvent { kind, mods, a, b, t_ns }, reduced) }
+}
+
+@export("phone_keyed")
+pub fn keyed(handle: u64, step: u32, text: [u8], t_ns: u64) -> u32 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    provide { ui.WindowHost, std.sys.Clock.Live } { h.keyed(handle, step, std.text.from_utf8_lossy(text), t_ns) }
+}
+
+/// The next web page to open. Answers how long its address is, and with room for it writes and forgets it.
+@export("phone_link")
+pub fn link(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(h) = std.hot.try_box_take<Host>(handle) else { return 0 }
+    defer { std.hot.box_put<Host>(handle, move h) }
+    if h.phone.links.is_empty() { return 0 }
+    let bytes = std.bytes.of_str(h.phone.links[0])
+    if bytes.len() > out.len() { return bytes.len() }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    let _ = h.phone.links.try_remove(0)
+    bytes.len()
 }
 
 @export("phone_hold")

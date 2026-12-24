@@ -143,6 +143,17 @@ test "the page of an item is in the window only while the Bridge shows, and its 
         r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: url.clone() } })
         assert r.opened() == (if opens { [url.clone()] } else { [] })
     }
+    // Nobody clicks in a window that is covered or closed.
+    r.hear(.Chat { it: .Seen { seen: false } })
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty() && shell.App.pages(r.a, Win.Main).len() == 1
+    r.hear(.Closed)
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty() && shell.App.pages(r.a, Win.Main).is_empty()
+    r.hear(.Reopened)
     r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "clawban://board/${number<base.of.Board>(2).text()}" } })
     assert r.a.window.side.on == .Board(number(2)) && shell.App.pages(r.a, Win.Main).is_empty()
+    // The page is gone from the window, so what it still says counts no more.
+    r.hear(.Page { slot: BRIDGE_SLOT, it: .Link { url: "https://example.com/late" } })
+    assert r.opened().is_empty()
 }

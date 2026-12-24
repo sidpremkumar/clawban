@@ -164,6 +164,21 @@ test "a secret goes out as it was typed and is in nothing that is kept, said or 
     assert r.kept() == ""
 }
 
+test "a request that is for a secret now, or no longer, starts empty, and what is typed then is treated as what it is" {
+    for kinds in [[data.RequestKind.Secret, .Question], [.Question, .Secret]] {
+        let r = waiting([asks("a-1", kinds[0])])
+        r.key(.Enter)
+        r.types("hunter2")
+        r.news()
+        assert r.kept() == "hunter2"
+        r.rows[0] = waits(1, true, 3, .Card { row: card(4, "Moor the ferry", .Answer), requests: [asks("a-1", kinds[1])] })
+        r.news()
+        assert r.kept() == "" && r.a.s.unsent() == "" && !r.says().contains("hunter2")
+        r.types("made-up-key")
+        assert (r.a.s.unsent() == "") == (kinds[1] == .Secret) && r.says().contains("made-up-key") == (kinds[1] != .Secret)
+    }
+}
+
 test "a secret stays while its form is on show, beside the list or in it, and goes with the form, whatever takes that away" {
     for way in 0..5u64 {
         let r = waiting([asks("a-1", .Secret)])
@@ -235,5 +250,16 @@ test "what can't be answered here says where, and never that nothing waits" {
         assert r.says().contains("Answer it in $app") && !r.says().contains("Nothing needs you") && r.says().contains("Open Page") == !requests.is_empty()
         r.click(r.button("main"))
         assert r.a.s.outs.view_of().any({ one => one is .Show(.App { card, is_rex }) && card == id(4) && is_rex == (app == "Rex") })
+    }
+}
+
+test "the button to an agent names its app on the Mac, and on a phone the chat it opens there" {
+    for (device, runtime, name, says) in [(kit.Device.Mac, data.Runtime.T3, "Open in T3 Code", "Answer it in T3 Code"), (.Mac, .Rex, "Open in Rex", "Answer it in Rex"), (.IPhone, .T3, "Open Chat", "Answer it in T3 Code on your Mac"), (.IPhone, .Rex, "Open Chat", "Answer it in Rex on your Mac")] {
+        let r = waiting([], runtime)
+        r.a.t = kit.Theme.new(.Dark, device)
+        r.settle()
+        assert r.w.a11y.speak(r.button("main")) == "$name, button" && r.says().contains(says) && (device is .Mac || !r.says().contains("Open in"))
+        r.click(r.button("main"))
+        assert r.a.s.outs.view_of().any({ one => one is .Show(.App { card, .. }) && card == id(4) })
     }
 }

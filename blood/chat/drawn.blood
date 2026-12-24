@@ -4,7 +4,7 @@ namespace chat
 /// What a call drew, which stands under it. The chat only makes room for it: whoever draws the chat draws it.
 @derive(Eq, Show)
 pub enum Drew {
-    /// A page of the agent's own. `height` is what the agent said it has.
+    /// A page of the agent's own. `height` is what the agent said it has, or 0.
     Page { path: str, title: str, height: f32 }
     /// A canvas of the board. Only the last call that drew it shows it.
     Canvas { id: str }
@@ -31,7 +31,7 @@ pub fn Talk.size_drawn(mut c: Talk, item: str, height: f32) {
 fn Talk.room_for(c: Talk, seq: u64) -> Option<f32> {
     let item = c.item(seq)
     let guess = match item.drew()? {
-        .Page { height, .. } => std.num.min(height, DRAWN)
+        .Page { height, .. } => if height > 0.0 { std.num.min(height, DRAWN) } else { DRAWN }
         .Canvas { .. } => {
             for later in c.items[seq - c.first + 1..] { if later.drew() == item.drew() { return .None } }
             DRAWN

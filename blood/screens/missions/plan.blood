@@ -22,7 +22,7 @@ fn draw_plan(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme) 
         if m.plan is .Some(plan) && plan != "" {
             let whole = s.own_at(id) is .Some(i) && s.own[i].whole
             lines(mut v, "plan", plan, if whole { 0 } else { 3 }, .Body, t)
-            let (bench, more) = (s.canvas_of(m), if whole { "Less" } else { "Show all" })
+            let (bench, more) = (if s.is_at_bench { Option<str>.None } else { s.canvas_of(m) }, if whole { "Less" } else { "Show all" })
             let widths: Vec<f32> = if bench is .Some(_) { [kit.button_width(mut v, "Open Workbench", t)] } else { [] }
             widths.push(kit.button_width(mut v, more, t))
             kit.flow(mut v, "more", s.inside(), 10.0, widths, { mut v, i =>

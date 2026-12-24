@@ -48,7 +48,7 @@ test "words go once they were sent, and not what was typed since" {
     let _ = s.went(3, .Done)
     assert words(s) == "No, wait"
     // They are for what was asked then, and for nothing else.
-    s.keep("b", { _, ask => ask == "2" })
+    s.keep("b", { _, ask, _ => ask == "2" })
     assert words(s) == ""
 }
 
@@ -61,9 +61,9 @@ test "a secret goes as it is sent, isn't kept, and no refusal quotes it" {
     assert words(s) == "Yes"
     assert s.went(1, no("made-up-key is wrong")) == .Some(Trouble { key: "a", why: "Not now." })
     types(mut s, "a", "1", "made-up-key", true)
-    s.keep("a", { _, _ => true })
+    s.keep("a", { _, _, _ => true })
     assert words(s) == "Yes|made-up-key"
-    s.keep("b", { _, _ => true })
+    s.keep("b", { _, _, _ => true })
     assert words(s) == "Yes"
     types(mut s, "c", "1", "made-up-key", true)
     assert !s.written().contains("made-up-key")
@@ -75,4 +75,15 @@ test "a secret goes as it is sent, isn't kept, and no refusal quotes it" {
     assert after.written() == ""
     after.read_back(s.written())
     assert words(after) == "Yes" && after.unsent() == s.unsent()
+}
+
+test "words typed for a secret aren't kept for a question with the same id, nor the other way round" {
+    for was in [true, false] {
+        let s = Sent.new()
+        types(mut s, "a", "1", "made-up-key", was)
+        s.keep("a", { _, _, secret => secret == was })
+        assert words(s) == "made-up-key"
+        s.keep("a", { _, _, secret => secret != was })
+        assert words(s) == ""
+    }
 }

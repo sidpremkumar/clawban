@@ -112,6 +112,12 @@ test "a session starts with one command, in the project that was picked, with wh
     r.answer(.Branches { folder: "/w/mole" }, [data.Named { id: "dev", name: "dev", more: "default" }])
     assert r.has("Work in a new worktree off dev") && r.has("worktree:dev")
     r.picks("T3 model", "Two")
+    // Without one is for the place where the user said so, and for no other.
+    r.press("Work in a new worktree")
+    r.picks("T3 project", "pier")
+    assert r.a.s.in_worktree()
+    r.picks("T3 project", "mole")
+    assert r.a.s.in_worktree() && r.has("worktree:dev")
     r.press("Work in a new worktree")
     r.press("Captain hands-off")
     assert r.has("in-place") && r.has("captain-managed")
@@ -254,6 +260,19 @@ test "a folder that isn't a known repository becomes one first, whichever of the
         if !page_first { r.a.s.knows(settings(true, ["mole", "pier"], [(data.T3_APP.clone(), false)])) }
         r.settle()
         assert (if r.a.s.place() is .Some(at) { at.folder() } else { "" }) == "/r/mole" && !r.a.s.adds_folder()
+    }
+    // It can be in a new repository inside a known one, and then the outer one is only for now, unless the user keeps another.
+    for picks in [false, true] {
+        let r = rig(harbour(), settings(true, ["pier", "mole"], [(data.T3_APP.clone(), false)]))
+        let at: fn(Rig) -> str = { r => if r.a.s.place() is .Some(at) { at.folder() } else { "" } }
+        r.a.s.picked("/r/mole/lamp/src")
+        assert r.a.s.went(1, .Done) && at(r) == "/r/mole"
+        if picks {
+            r.a.s.menu = .Some(.Place)
+            r.a.s.choose("repo /r/mole")
+        }
+        r.a.s.knows(settings(true, ["pier", "mole", "mole/lamp"], [(data.T3_APP.clone(), false)]))
+        assert at(r) == (if picks { "/r/mole" } else { "/r/mole/lamp" })
     }
     let r = rig(harbour(), settings(true, ["pier"]))
     r.a.s.picked("/r/mole")

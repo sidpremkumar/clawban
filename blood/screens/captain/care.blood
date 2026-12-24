@@ -69,6 +69,7 @@ priv fn words(mut v: ui.View<In>, key: str, text: str, t: kit.Theme, tone: kit.T
 
 /// What the panel has open over the window: the last thing drawn in it, in a view with the id `s.over`.
 pub fn draw_over(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
+    if s.covered { return }
     if s.picker is .Some(p) { return draw_picker(mut v, p, s.now, t) }
     let .Some((what, layer)) = s.under else { return }
     match what { .Stuck => draw_stuck(mut v, s, layer, t), .Full => draw_full(mut v, s, layer, t) }
@@ -77,7 +78,7 @@ pub fn draw_over(mut v: ui.View<In>, s: Panel, t: kit.Theme) {
 /// The button that has the keyboard first in what is open.
 fn Panel.first_id(s: Panel, what: Under) -> ui.Id {
     let key = match what { .Full => "replace", .Stuck => if s.stuck_lines().view_of().any({ one => one.is_letter }) { "again" } else { "inbox" } }
-    s.over.child("under").child("place").child("raised").child("panel").child("in").child("buttons").child(key).child("press")
+    kit.panel_id(s.over.child("under")).child("in").child("buttons").child(key).child("press")
 }
 
 priv fn draw_stuck(mut v: ui.View<In>, s: Panel, layer: kit.Layer, t: kit.Theme) {

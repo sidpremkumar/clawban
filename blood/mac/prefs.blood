@@ -9,8 +9,8 @@ const PREFS_SLOTS: u32 = 100
 /// Which of its boxes that slot is, if it is one of them.
 fn prefs_box(slot: u32) -> Option<u64> { if slot >= PREFS_SLOT && slot < PREFS_SLOT + PREFS_SLOTS { .Some((slot - PREFS_SLOT).to_u64()) } else { .None } }
 priv const LINEAR_KEYS: str = "https://linear.app/settings/account/security"
-priv const WIDE: f32 = 760.0
-priv const HIGH: f32 = 620.0
+priv const PREFS_WIDE: f32 = 760.0
+priv const PREFS_HIGH: f32 = 620.0
 
 /// What a command from there is for.
 @derive(Eq) enum PrefFor { Setting(str), Job(screens.settings.Job), Today }
@@ -94,11 +94,11 @@ fn Window.prefs_went(mut w: Window, n: u64, how: Ended) -> bool {
     if turn != w.prefs.turn || !w.prefs.is_open() { return what is .Job(.Find) && is_done }
     for s in mut w.prefs.open {
         match what {
-            .Setting(key) => s.answered(key, how.says())
-            .Job(job) => s.told(job, if how is .Did(answer) { std.text.join(answer.notes, " ") } else { how.says() }, !is_done)
+            .Setting(key) => s.answered(key, how.why())
+            .Job(job) => s.told(job, if how is .Did(answer) { std.text.join(answer.notes, " ") } else { how.why() }, !is_done)
             .Today => {
                 s.around.building = false
-                s.around.built = how.says()
+                s.around.built = how.why()
             }
         }
     }
@@ -120,7 +120,11 @@ fn Window.heed_prefs(mut w: Window) -> str {
             }
             .Box { slot, order } => w.chats.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
-            .Close => w.prefs.open.clear()
+            .Close => {
+                w.prefs.open.clear()
+                // New Session is there again, with the keyboard where it was opened.
+                if !w.making.shows_form() { for s in mut w.making.session { s.on(.Focus, mut ui.Cmds.new<screens.session.In>()) } }
+            }
             .Wish(.PickRepo) => w.ask_folder(.Settings)
             .Wish(.LinearKeys) => w.open_web(LINEAR_KEYS)
             .Wish(.AskAlerts | .OpenAlerts | .TestAlert) => later = "Setting up notifications"
@@ -135,7 +139,7 @@ fn Window.heed_prefs(mut w: Window) -> str {
 fn draw_prefs(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     for s in w.prefs.open {
         v.scope("settings", { move what: screens.settings.In => Msg.Prefs { what: move what } }) { mut v =>
-            kit.plain_sheet(mut v, "sheet", kit.SheetLook { title: "Settings", w: t.scaled(WIDE), h: t.scaled(HIGH) }, t, .Close) { mut v => screens.settings.draw(mut v, "all", s, t) }
+            kit.plain_sheet(mut v, "sheet", kit.SheetLook { title: "Settings", w: t.scaled(PREFS_WIDE), h: t.scaled(PREFS_HIGH) }, t, .Close) { mut v => screens.settings.draw(mut v, "all", s, t) }
             screens.settings.draw_over(mut v, "above", s, t)
         }
     }

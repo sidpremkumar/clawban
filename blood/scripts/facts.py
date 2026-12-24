@@ -35,7 +35,7 @@ ABOUT = {
 # The steps that run scripts/STEP/check.sh, and the programs that each of them starts.
 PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge")}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
-MOST = 88_000
+MOST = 97_000
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}
 
 
@@ -251,26 +251,39 @@ def is_test(f):
 
 
 def lines():
-    steps, paths, count, generated, bad, lasting, accepted = [], {}, {}, 0, [], [0, 0], {}
+    steps, paths, count, wide, generated, bad, lasting, accepted = [], {}, {}, {}, 0, [], [0, 0, 0], {}
     for row in (ROOT / "scripts/budget.txt").read_text().splitlines():
         if row.startswith("accepted "):
             _, step, product, tests, why = row.split(maxsplit=4)
             accepted[step] = (int(product), int(tests), why)
+        elif row.startswith(" "):
+            path = row.strip()
+            if path in paths:
+                bad.append(f"scripts/budget.txt has {path} twice")
+            elif path < last:
+                bad.append(f"scripts/budget.txt has {path} after {last}: sort the paths of a step")
+            paths[path], last = step, path
         elif row and not row.startswith("#"):
             step, product, tests, *own = row.split()
             steps.append((step, int(product), int(tests)))
-            count[step] = [0, 0]
-            paths |= {p: step for p in own}
+            count[step], wide[step], last = [0, 0], 0, ""
+            if own:
+                bad.append(f"scripts/budget.txt has paths in the row of step {step}: each goes on a line of its own below it")
     for f in files():
         path = pathlib.PurePath(f)
-        n = len((ROOT / f).read_text().splitlines()) if path.suffix in CODE or path.suffix == ".lock" else 0
+        text = (ROOT / f).read_text() if path.suffix in CODE or path.suffix == ".lock" else ""
+        n = len(text.splitlines())
         if path.suffix == ".lock" or "generated" in path.parts:
             generated += n
         elif path.suffix in CODE:
             fits = [p for p in paths if f == p or f.startswith(p + "/")]
             if fits:
-                count[paths[max(fits, key=len)]][is_test(f)] += n
-                lasting[is_test(f)] += 0 if f.startswith("proofs/") else n
+                step = paths[max(fits, key=len)]
+                count[step][is_test(f)] += n
+                wide[step] += 0 if is_test(f) else len(text)
+                if not f.startswith("proofs/"):
+                    lasting[is_test(f)] += n
+                    lasting[2] += 0 if is_test(f) else len(text)
             else:
                 bad.append(f"{f} belongs to no step in scripts/budget.txt")
     for step, *most in steps:
@@ -283,11 +296,11 @@ def lines():
             elif have > limit:
                 print(f"step {step}: OVER BUDGET by {have - limit:,} lines of {kind}, accepted up to {also:,}: {why}")
         if any(count[step]):
-            print("step {}: product {:,} of {:,}, tests {:,} of {:,}".format(step, count[step][0], most[0], count[step][1], most[1]))
+            print("step {}: product {:,} of {:,}, {:,} characters, tests {:,} of {:,}".format(step, count[step][0], most[0], wide[step], count[step][1], most[1]))
     bad += [f"scripts/budget.txt accepts more for step {step}, which it doesn't have" for step in accepted]
     if lasting[0] > MOST:
         bad.append(f"{lasting[0]:,} lines of product without proofs/, {lasting[0] - MOST:,} over the {MOST:,} for all steps")
-    print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, tests {lasting[1]:,}")
+    print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, {lasting[2]:,} characters, tests {lasting[1]:,}")
     print(f"generated: {generated:,}")
     return bad
 

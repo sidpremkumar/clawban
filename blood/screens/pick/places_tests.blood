@@ -30,3 +30,18 @@ test "each project and repository has a row that picks it, and the one that is c
     // A project and a repository in one folder are two places.
     assert spot_of(of_t3, .None, "repo /work/boats") is .None && of_t3[0].folder() == "/work/boats" && of_t3[0].name() == "Boats"
 }
+
+test "a folder's repository is the innermost there is, and one that was there before is only for now" {
+    let had: Vec<str> = ["/work", "/work/boats"]
+    let cases: Vec<(Vec<str>, str, Option<(str, bool)>)> = [
+        (["/work", "/work/boats"], "/work/boats/keel/src", .Some(("/work/boats", false)))
+        (["/work", "/work/boats/keel", "/work/boats"], "/work/boats/keel/src", .Some(("/work/boats/keel", true)))
+        (["/work", "/work/boats"], "/work/boatshed", .Some(("/work", false)))
+        // Reached by a link: it is the one that is new.
+        (["/work", "/work/boats", "/disk/keel"], "/link", .Some(("/disk/keel", true))), (["/work", "/work/boats"], "/link", .None)
+    ]
+    for (all, folder, wanted) in cases {
+        let found = added_repo([data.LocalRepo { default_branch: "main", path: path.clone(), title: "Boats" } for path in all], folder, had)
+        assert (if found is .Some((repo, is_last)) { Option<(str, bool)>.Some((repo.path.clone(), is_last)) } else { Option<(str, bool)>.None }) == wanted
+    }
+}

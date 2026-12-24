@@ -23,21 +23,32 @@ pub enum FieldIn {
     Leave
 }
 
+/// Stands beside the text of a field for a secret.
+priv const SECRET: str = "secret"
+
+/// Whether what is typed now is a secret, so that a phone's own keyboard learns, suggests and keeps nothing of it.
+pub fn types_secret<Msg>(w: ui.Scene<Msg>) -> bool {
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    let .Some(at) = decl.find(w.focused()) else { return false }
+    decl.find(decl.id[decl.parent[at.to_u64()].to_u64()].child(SECRET)).is_some()
+}
+
 /// A field of one line. The screen keeps the `ui.TextField`.
 pub fn field<Msg: std.Clone>(
     mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, look: FieldLook, t: Theme, send: |move FieldIn| -> Msg from {},
 ) {
     let h = t.control()
-    // Blood shows a field's name while it is empty. The name is for a screen reader, so its ink is clear then, and the hint
-    // is a text of its own.
-    let empty = f.value == "" && f.marked_line == ""
+    // Blood shows a field's label while it is empty, and in the same ink the words an input method hasn't finished in its
+    // place. So the label is the hint, and the name for a screen reader is given after it. A secret's words stay unseen.
+    let empty = f.value == ""
+    let ink = if !empty { t.color(.Text) } else if look.secret { ui.Color.clear() } else if look.hint == "" { t.color(.Text) } else { t.color(.TextFaint) }
     let edge = t.color(if look.invalid { .RedText } else { .HairlineStrong })
     // Blood puts the text at the top of a taller box than about two lines, so the rest of the height is padding.
     let font = t.font(look.role)
     let spare = std.num.max((h - font.effective_pt() * 2.0) / 2.0, 0.0)
     let id = v.scope_id().child(key).child("text")
     let style = v.style(ui.Style {
-        focus_for: id, font, color: .Some(if empty { ui.Color.clear() } else { t.color(.Text) }), caret_ink: .Some(t.color(.Accent)), pad: ui.Insets.xy(SPACE_MD, spare)
+        focus_for: id, font, color: .Some(ink), caret_ink: .Some(t.color(.Accent)), pad: ui.Insets.xy(SPACE_MD, spare)
         radius: RADIUS_MD, bg: .Some(t.color(.Canvas)), hover_bg: .Some(t.color(.Canvas)), pressed_bg: .Some(t.color(.Canvas))
         border_w: 1.0, border: .Some(edge), pressed_border: .Some(if look.invalid { edge } else { t.color(.FocusRing) })
         opacity: if look.disabled { 0.45 } else { 1.0 }
@@ -45,23 +56,49 @@ pub fn field<Msg: std.Clone>(
     v.stack(key, ui.Box { h: pt(h) }) { mut v =>
         let spec = ui.FieldSpec { h: pt(h), style }
         let stars = if look.secret { starred(f) } else { ui.TextField {} }
-        v.text_field("text", label, if look.secret { stars } else { f }, spec, { move change =>
+        v.text_field("text", look.hint, if look.secret { stars } else { f }, spec, { move change =>
             let places = if look.secret { unstarred(f.value, change.selection) } else { change.selection }
             send(.Change { change: ui.FieldChange { selection: places, ..change } })
         })
+        name_field(mut v, label)
         v.describe(if look.disabled { ui.DISABLED } else { 0u8 }, "")
         v.on_key(.Enter, ui.Mods {}, send(.Submit))
         if look.all_keys {
             v.on_key(.Escape, ui.Mods {}, send(.Escape))
             v.on_input { move e => if e.kind is .Blur { .Send(send(.Leave)) } else { .Pass } }
         }
-        if empty && look.hint != "" {
+        // After the keys, which belong to what stands before them.
+        if look.secret { v.rect(SECRET, ui.Box { w: pt(0.0), h: pt(0.0) }) }
+        if empty && look.secret && look.hint != "" {
             v.row("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(SPACE_MD, 0.0) }) { mut v =>
                 v.decorative()
                 v.text("hint", look.hint, t.words(mut v, look.role, .TextFaint))
             }
         }
     }
+}
+
+/// Before each frame, by whoever shows one: words an input method hasn't finished in a field for a secret, such as the accent of a dead
+/// key, become a star for each letter too. Blood draws them by itself, and no view knows of them.
+pub fn hide_marked<Msg>(mut w: ui.Scene<Msg>) {
+    let .Some(mark) = w.eph.preedit else { return }
+    if !types_secret(w) { return }
+    let text = std.text.from_utf8_lossy(w.eph.preedit_text())
+    let stars = "*".repeat(star_at(text, text.len()))
+    let (from, to) = (star_at(text, mark.cursor_start.to_u64()).to_u32(), star_at(text, mark.cursor_end.to_u64()).to_u32())
+    if text != stars { let _ = w.eph.set_preedit(mark.field, std.bytes.of_str(stars), from, to) }
+}
+
+/// The name a screen reader says for the field declared last, in place of its label.
+priv fn name_field<Msg>(mut v: ui.View<Msg>, name: str) {
+    let at = v.decl.marks.len()
+    if at == 0 { return }
+    let mark = v.decl.marks[at - 1]
+    if !(mark.field_label is .Some(_)) { return }
+    let from = v.decl.bytes.len().to_u32()
+    std.buf.push_str(mut v.decl.bytes.items, name)
+    v.decl.marks.push(ui.engine.Mark { field_label: .Some((from, name.len().to_u32())), ..mark })
+    v.edit_gen = v.edit_gen.wrapping_add(1)
 }
 
 /// How many letters start before a byte, and so its place among the stars.

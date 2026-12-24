@@ -56,7 +56,7 @@ test "Settings open once they are read, from the menu bar, the sidebar, a servic
 test "a folder that is picked for a repository goes to Settings alone" {
     let r = at_settings()
     // A card asked before, and the user picked none.
-    r.a.window.ask_folder(.Card)
+    r.a.window.ask_folder(.Card(number(21)))
     r.sets(.Press(.AddRepo))
     assert r.asked_shell() == ["pick a folder", "pick a folder"] && r.commands().is_empty()
     let was = (r.a.work().chats, r.a.work().cards)
@@ -72,7 +72,7 @@ test "a folder that is picked for a repository goes to Settings alone" {
     assert r.a.toasts.is_empty()
     // It goes there once, and not at all when a card asked last or Settings were closed meanwhile.
     r.hear(.Folder { path: FOLDER.clone() })
-    r.a.window.ask_folder(.Card)
+    r.a.window.ask_folder(.Card(number(21)))
     r.hear(.Folder { path: FOLDER.clone() })
     assert r.commands().is_empty()
     r.sets(.Press(.AddRepo))
@@ -80,6 +80,45 @@ test "a folder that is picked for a repository goes to Settings alone" {
     let _ = r.commands()
     r.hear(.Folder { path: FOLDER.clone() })
     assert r.commands().is_empty()
+}
+
+test "a folder that a card's page asks for goes to that card, and one that Settings over it ask for to Settings, whoever asked before" {
+    let r = on_board()
+    let nowhere = harbour()
+    nowhere.board.t3 = .None
+    r.shows(nowhere)
+    r.gets(data.SettingsPage { settings: data.Settings { rex: json.keep(data.SettingsRex { enabled: true }) } })
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    for name in ["Rex", "Choose Rex repository", "Choose folder"] { r.press(name) }
+    r.hear(.Do { it: .Settings })
+    r.sets(.Press(.AddRepo))
+    let _ = r.commands()
+    for _ in 0..2 { r.hear(.Folder { path: FOLDER.clone() }) }
+    assert r.commands().len() == 1 && r.a.window.prefs.asked.len() == 1 && r.a.window.card.asked.is_empty()
+    r.sets(.Close)
+    for name in ["Rex", "Choose Rex repository", "Choose folder"] { r.press(name) }
+    r.hear(.Do { it: .Settings })
+    for _ in 0..2 { r.hear(.Folder { path: FOLDER.clone() }) }
+    assert [one.1.clone() for one in r.commands()] == [data.Command.App(.AddRepo { folder: FOLDER.clone() })]
+    assert r.a.window.prefs.asked.len() == 1 && r.a.window.card.asked.len() == 1
+}
+
+test "a secret half typed on a card's page stays there untouched under Settings, and is nowhere else" {
+    let r = on_board()
+    r.gets(settings_page("clawban-classic"))
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier", [data.Request { id: "k", kind: .Secret, text: "The key?" }]))
+    r.hear(.Card { what: .Page { what: .Form { ask: "k", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } } } })
+    let _ = r.commands()
+    r.hear(.Do { it: .Settings })
+    assert !r.says("The key?") && r.a.window.card.screen.has_answer("made-up-key") && !r.leaks("made-up-key")
+    r.sets(.Close)
+    assert r.says("The key?") && r.a.window.card.screen.has_answer("made-up-key") && r.commands().is_empty()
+    // The page's own rule goes on under Settings.
+    r.hear(.Do { it: .Settings })
+    r.loses(.NoEngine)
+    assert !r.a.window.card.screen.has_answer("made-up-key") && !r.leaks("made-up-key")
 }
 
 test "what is copied goes to the clipboard alone" {
@@ -104,6 +143,22 @@ test "a setting goes to the engine once, and why it wasn't taken is said there, 
     r.hear(.Do { it: .Settings })
     r.came(.Ended { n: again[0].0, how: no })
     assert again.len() == 1 && !r.a.toasts.is_empty()
+}
+
+test "a setting or a key whose saving took too long may have been saved all the same, and Settings say so" {
+    for is_key in [false, true] {
+        let r = at_settings()
+        if is_key {
+            r.sets(.Jump { section: "linear" })
+            r.fills_key(.LinearKey)
+            r.sets(.Press(.KeepKey))
+        } else {
+            r.sets(.Set { key: "appearance.loudWorkingCards", value: "true" })
+        }
+        let sent = r.commands()
+        r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "That took too long.", may_have_happened: true }) })
+        assert sent.len() == 1 && r.says("That took too long. It may have happened all the same.") && r.a.toasts.is_empty()
+    }
 }
 
 test "what is typed is saved when Settings close, also by a link or as the app quits, and a key that wasn't kept is forgotten" {

@@ -24,15 +24,18 @@ fn detail_of(item: data.InboxItem) -> str {
 
 fn Inbox.is_open(s: Inbox, row: data.InboxRow) -> bool { detail_of(row.item) != "" && s.sent.draft(item_key(row), row.item.id.text) is .Some(it) && it.more }
 
+priv fn room_in(all: f32, side: f32) -> f32 { if all <= 0.0 { 0.0 } else { std.num.max(std.num.min(all - 2.0 * side, READABLE) - AROUND, NARROWEST) } }
+
 /// Lays out the messages that are open, once for each width. The window calls it before it draws, with the width of the tab and of the
 /// tray, or 0 for the one that isn't on show.
 pub fn Inbox.prepare(mut s: Inbox, tab: f32, tray: f32, t: kit.Theme, measure: |str, ui.Font| -> f32) {
+    s.in_tab = room_in(tab, SIDE)
+    s.in_tray = room_in(tray, TRAY_SIDE)
     let (zoom, out): (f32, Vec<Told>) = (t.zoom.factor(), [])
     let open: Vec<(str, str)> = [(item_key(row), detail_of(row.item)) for row in s.rows if row.item.resolved_at.is_none() && s.is_open(row)]
     for (key, text) in open {
-        for (in_tray, room, side) in [(false, tab, SIDE), (true, tray, TRAY_SIDE)] {
-            if room <= 0.0 { continue }
-            let wide = std.num.max(std.num.min(room - 2.0 * side, READABLE) - AROUND, NARROWEST)
+        for (in_tray, wide) in [(false, s.in_tab), (true, s.in_tray)] {
+            if wide <= 0.0 { continue }
             if s.told.view_of().find_index({ it => it.key == key && it.in_tray == in_tray && it.text == text && it.wide == wide && it.zoom == zoom }) is .Some(i) {
                 if s.told.try_remove(i) is .Some(it) { out.push(move it) }
                 continue
