@@ -59,8 +59,14 @@ test "desktop viewport pageZoom keeps effective CSS width >= 1024px across 2 and
 test "Place Order synced under shared hold schedule aligns barrier, matches shifted layout semantically, and diffs 2 orders vs 1 order" {
     let mv = Multiverse.new("r-diff", 1200.0)
     mv.active = true
+    assert !mv.synced_hands
     assert mv.add_world("w-base", "base", "base", 100, "http://127.0.0.1:42001")
     assert mv.add_world("w-fix", "fix", "fix", 101, "http://127.0.0.1:42002")
+
+    // Sync input is explicitly opt-in (off by default): 0 synced clicks broadcast while off!
+    let target = SemanticTarget { test_id: "place-order-btn", aria_role: "button", aria_name: "Place Order", app_key: "checkout.placeOrder", selector: "button#order-btn" }
+    assert mv.dispatch_semantic(target, BarrierSpec {}, "click", "", 900, false).is_empty()
+    mv.synced_hands = true
 
     // Install shared D4 response-hold schedule identically on both Worlds.
     let sched_cmds = mv.install_order_hold_schedule(250)
@@ -68,7 +74,6 @@ test "Place Order synced under shared hold schedule aligns barrier, matches shif
     assert mv.worlds[0].web.schedule == mv.worlds[1].web.schedule
 
     // Dispatch semantic click on Place Order with `order-request-observed` barrier.
-    let target = SemanticTarget { test_id: "place-order-btn", aria_role: "button", aria_name: "Place Order", app_key: "checkout.placeOrder", selector: "button#order-btn" }
     let cmds = mv.dispatch_semantic(target, BarrierSpec {}, "click", "", 1_000, false)
     assert cmds.len() == 2
     assert mv.barrier is .Waiting { name: "order-request-observed", arrived: 0, total: 2 }
@@ -94,11 +99,12 @@ test "Place Order synced under shared hold schedule aligns barrier, matches shif
     assert d.headline.contains("base: 2 POST /api/order (2 orders) vs fix: 1 POST /api/order (1 order)")
     assert d.layout_shift.contains("shifted (580px, -146px) matched via testId")
     assert d.timing_diff_ms < 0.0
+    assert mv.plain_english_summary() == "The fix created one fewer order"
 }
 
 test "missing target on follower branch pauses cleanly, blocks further clicks, and teardown returns all slots" {
     let mv = Multiverse.new("r-miss", 1200.0)
-    mv.active = true
+    mv.active = true; mv.synced_hands = true
     assert mv.add_world("w-base", "base", "base", 200)
     assert mv.add_world("w-miss", "missing-btn", "missing-btn", 201)
 
@@ -116,10 +122,12 @@ test "missing target on follower branch pauses cleanly, blocks further clicks, a
     // Further synced clicks are blocked while paused (never sends blind clicks).
     assert mv.dispatch_semantic(target, BarrierSpec {}, "click", "", 200, false).is_empty()
 
-    // Switching Master Driver works cleanly, and teardown returns all slots and resets state.
+    // Switching Master Driver works cleanly, remove_world clears pause, and teardown returns all slots.
+    assert mv.plain_english_summary().contains("Paused") && mv.plain_english_summary().contains("missing-btn")
     assert mv.set_master(1) && mv.master_index == 1
+    assert mv.remove_world(1) == .Some(201u32) && !mv.is_paused() && mv.worlds.len() == 1
     let closed_slots = mv.close()
-    assert closed_slots == [200u32, 201u32] && !mv.active && mv.worlds.is_empty()
+    assert closed_slots == [200u32] && !mv.active && mv.worlds.is_empty()
 }
 
 test "masked visual delta ignores dynamic masked clock regions and detects unmasked divergence" {
@@ -139,6 +147,7 @@ test "masked visual delta ignores dynamic masked clock regions and detects unmas
 
 test "barrier timeout reports missing Worlds cleanly and parse_semantic_payload decodes stage.m messages" {
     let mv = Multiverse.new("r-to", 1200.0)
+    mv.synced_hands = true
     mv.barrier_timeout_ms = 500
     assert mv.add_world("w-a", "base", "base", 300)
     assert mv.add_world("w-b", "fix", "fix", 301)
@@ -155,7 +164,7 @@ test "barrier timeout reports missing Worlds cleanly and parse_semantic_payload 
 
 test "live Master Driver click marks master_index done at barrier and aligns without deadlock" {
     let mv = Multiverse.new("r-live", 1200.0)
-    mv.active = true
+    mv.active = true; mv.synced_hands = true
     assert mv.add_world("w-base", "base", "base", 400, "http://127.0.0.1:44001")
     assert mv.add_world("w-fix", "fix", "fix", 401, "http://127.0.0.1:44002")
 

@@ -5,6 +5,7 @@ namespace workshop.main
 const GRAPH_SUBDIR: str = "workshop-graph"
 const MAX_OPS: u64 = 256
 const MAX_L2_TRACES: u64 = 128
+const MAX_FROZEN_CAPSULES: u64 = 64
 const FRONT_DOOR_TIMEOUT_MS: u64 = 5_000
 
 priv layer LiveHttpStream: mcpclient.HttpStream needs { web.Native, std.sys.Poll, std.sys.Clock } {
@@ -28,6 +29,8 @@ pub linear struct GraphOwner {
     priv learn_seq: u64
     priv learn_state: data.LearnState
     priv active_capsule: Option<capsules.Capsule>
+    priv frozen_capsules: Map<str, capsules.Capsule>
+    priv frozen_capsule_order: Vec<str>
     priv approved_recipes: Map<str, Vec<data.BootStep>>
     priv capsule_state: data.CapsuleState
     priv ops: Vec<data.WorkshopOpRecord>
@@ -76,6 +79,8 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
         learn_seq: 0
         learn_state: data.LearnState {}
         active_capsule: .None
+        frozen_capsules: Map.new()
+        frozen_capsule_order: []
         approved_recipes: Map.new()
         capsule_state: data.CapsuleState {}
         ops: []
@@ -362,12 +367,15 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let clean_anchor = redact.strip_secrets_and_pii(anchor, g.redactor)
             let is_wh = start_route.starts_with("/webhooks") || assertion_name == "webhook_idempotent_single_insert"
             let akind: capsules.AssertionKind = if is_wh { .CountEquals }
+                else if assertion_name == "stale_refetch_synced" { .NoteSynced }
                 else if clean_anchor.starts_with("json:") { .JsonFieldEquals }
                 else if clean_anchor.starts_with("status:") { .HttpStatus }
                 else if clean_anchor.starts_with("header:") { .HeaderEquals }
                 else if clean_anchor.starts_with("body:not_contains") { .BodyNotContains }
                 else if clean_anchor.starts_with("body:contains") { .BodyContains }
-                else { .NoteSynced }
+                else if clean_anchor.starts_with("text:") { .TextEquals }
+                else if clean_anchor.starts_with("visible:") { .ElementVisible }
+                else { .ElementVisible }
             let steps: Vec<capsules.CapsuleStep> = []
             let clean_route = "/"
             if is_wh {
@@ -396,6 +404,7 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "capsule.frozen", raw_id: cap.id.clone(), id_prefix: "f", route: clean_route.clone(), method: "POST", status_code: 200, action_order: g.order_seq }, g.scrambler, g.redactor)
             Shared.with_mutex(g.store) { mut o => if take_store(mut o) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut o, move st) } }
             g.capsule_state = data.CapsuleState { id: cap.id.clone(), repo: repo.clone(), commit: commit.clone(), persona: cap.persona.clone(), start_route: clean_route, anchor: clean_anchor, schedule_json: cap.schedule_json.clone(), assertion_name: cap.assertion.name.clone(), check_digest: cap.check_digest.clone(), verdict: "Frozen" }
+            g.remember_frozen_capsule(cap.clone())
             g.active_capsule = .Some(cap); g.refresh_status(true); true
         }
         .RunCapsule { repo, base_ref, head_ref, tamper_check } => {
@@ -667,28 +676,32 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             true
         }
         .RunCapsuleOp { op_id, board_id, repo, capsule_id, base_ref, head_ref, check_digest, mission_id, stage, ac_id } => {
-            let cap = if g.active_capsule is .Some(active) && active.id == capsule_id { active } else {
-                capsules.Capsule { id: capsule_id.clone(), commit: base_ref.clone(), world_recipe: "workshop-demo", persona: "alice", start_route: "/", seed: 1, steps: [capsules.CapsuleStep { kind: "click", anchor: "testId=rendered-note" }], schedule_json: "", assertion: capsules.CapsuleAssertion { name: "stale_refetch_synced", kind: .NoteSynced, anchor: "testId=rendered-note", expected: "synced" } }.freeze()
+            let found_cap: Option<capsules.Capsule> = match g.frozen_capsules.lookup(capsule_id) {
+                .Some(c) => .Some(c.clone())
+                .None => if g.active_capsule is .Some(active) && active.id == capsule_id { .Some(active.clone()) } else { .None }
             }
-            let expected_digest = if !check_digest.is_empty() { check_digest.clone() } else { cap.check_digest.clone() }
             let target_repo = repo.clone()
             let base_sha = capsules.resolve_commit_sha(target_repo, base_ref).ok() ?? base_ref.clone()
             let head_sha = capsules.resolve_commit_sha(target_repo, head_ref).ok() ?? head_ref.clone()
             let approved_steps = g.approved_recipes.lookup(target_repo) ?? []
-            let (verdict_kind, base_red, head_green, flaky, detail, runs): (data.CapsuleVerdictKind, u8, u8, bool, str, Vec<data.CapsuleRunInfo>) = if target_repo.is_empty() {
-                (.Blocked, 0, 0, false, "ERR_NO_REPO: no authorized repository bound for this Capsule run", [])
-            } else if !check_digest.is_empty() && cap.check_digest != check_digest {
-                (.Blocked, 0, 0, false, "ERR_CHECK_TAMPERED: frozen check_digest mismatch", [])
-            } else {
-                let res = provide { LiveWorldRuntime } { provide { capsules.WorldCapsuleExecutor(target_repo.clone(), approved_steps) } { capsules.run_red_to_green(cap.clone(), base_sha, head_sha) } }
-                let all_runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in res.base_runs]
-                let (br, hg): (u8, u8) = (0, 0)
-                for r in res.base_runs { if r.outcome is .AssertionFailed { .. } { br += 1 } }
-                for r in res.head_runs { all_runs.push(to_run_info(r)); if r.outcome is .Passed { hg += 1 } }
-                let vk: data.CapsuleVerdictKind = match res.verdict { .Passed => .Passed, .Failed => .Failed, .Blocked => .Blocked, .Inconclusive => .Inconclusive }
-                g.capsule_state.commit = base_sha.clone(); g.capsule_state.head_ref = head_sha.clone(); g.capsule_state.verdict = res.verdict.label()
-                g.capsule_state.flaky = res.flaky; g.capsule_state.failing_assertion = res.failing_assertion; g.capsule_state.reason = res.reason.clone(); g.capsule_state.runs = all_runs.clone()
-                (vk, br, hg, res.flaky, res.reason, all_runs)
+            let expected_digest = if !check_digest.is_empty() { check_digest.clone() } else if found_cap is .Some(fc) { fc.check_digest.clone() } else { "" }
+            let (verdict_kind, base_red, head_green, flaky, detail, runs): (data.CapsuleVerdictKind, u8, u8, bool, str, Vec<data.CapsuleRunInfo>) = match found_cap {
+                .None => (.Blocked, 0, 0, false, "ERR_UNKNOWN_CAPSULE: capsule '$capsule_id' is not frozen", [])
+                .Some(cap) => if target_repo.is_empty() {
+                    (.Blocked, 0, 0, false, "ERR_NO_REPO: no authorized repository bound for this Capsule run", [])
+                } else if !check_digest.is_empty() && cap.check_digest != check_digest {
+                    (.Blocked, 0, 0, false, "ERR_CHECK_TAMPERED: frozen check_digest mismatch", [])
+                } else {
+                    let res = provide { LiveWorldRuntime } { provide { capsules.WorldCapsuleExecutor(target_repo.clone(), approved_steps) } { capsules.run_red_to_green(cap, base_sha, head_sha) } }
+                    let all_runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in res.base_runs]
+                    let (br, hg): (u8, u8) = (0, 0)
+                    for r in res.base_runs { if r.outcome is .AssertionFailed { .. } { br += 1 } }
+                    for r in res.head_runs { all_runs.push(to_run_info(r)); if r.outcome is .Passed { hg += 1 } }
+                    let vk: data.CapsuleVerdictKind = match res.verdict { .Passed => .Passed, .Failed => .Failed, .Blocked => .Blocked, .Inconclusive => .Inconclusive }
+                    g.capsule_state.commit = base_sha.clone(); g.capsule_state.head_ref = head_sha.clone(); g.capsule_state.verdict = res.verdict.label()
+                    g.capsule_state.flaky = res.flaky; g.capsule_state.failing_assertion = res.failing_assertion; g.capsule_state.reason = res.reason.clone(); g.capsule_state.runs = all_runs.clone()
+                    (vk, br, hg, res.flaky, res.reason, all_runs)
+                }
             }
             let verdict = data.CapsuleVerdict { verdict: verdict_kind, base_sha, head_sha, check_digest: expected_digest.clone(), runs, base_red, head_green, flaky, detail }
             let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id, repo: target_repo, capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: expected_digest, mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Completed, verdict: .Some(verdict) }
@@ -699,6 +712,18 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             true
         }
         _ => false
+    }
+}
+
+priv fn GraphOwner.remember_frozen_capsule(mut g: GraphOwner, move cap: capsules.Capsule) {
+    let cid = cap.id.clone()
+    g.frozen_capsule_order.retain({ x => x != cid })
+    g.frozen_capsule_order.push(cid.clone())
+    g.frozen_capsules.insert(cid, move cap)
+    while g.frozen_capsule_order.len() > MAX_FROZEN_CAPSULES {
+        if g.frozen_capsule_order.try_remove(0) is .Some(evicted) {
+            let _ = g.frozen_capsules.remove(evicted)
+        }
     }
 }
 

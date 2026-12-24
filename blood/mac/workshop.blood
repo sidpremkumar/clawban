@@ -152,15 +152,24 @@ priv fn drain_both_stages(host: u64, mut ws: WorkshopHere, now_ms: u64) -> bool 
             .PinModeChanged { on } => { ws.screen.pin_mode = on; ws.screen.web.pin_mode = on; any = true }
             .Pinned(hit) => {
                 let rand = (try std.Uuid.v4()).ok() ?? fallback_uuid()
-                let (info, fenced) = if slot == WORKSHOP_SLOT_B { build_fenced_pin_info(hit, ws.screen.web_b.tier, ws.screen.web_b.ring, ws.screen.web_b.schedule, rand) } else { build_fenced_pin_info(hit, ws.screen.web.tier, ws.screen.web.ring, ws.screen.web.schedule, rand) }
-                ws.last_fenced = .Some(fenced); ws.screen.record_pin(move info); any = true
+                let mv_web: Option<workshop.Web> = if ws.screen.multiverse.active { ws.screen.multiverse.worlds.find({ mw => mw.slot == slot }).map({ move mw => mw.web }) } else { .None }
+                let (info, fenced) = if mv_web is .Some(mw) { build_fenced_pin_info(hit, mw.tier, mw.ring, mw.schedule, rand) }
+                    else if slot == WORKSHOP_SLOT_B { build_fenced_pin_info(hit, ws.screen.web_b.tier, ws.screen.web_b.ring, ws.screen.web_b.schedule, rand) }
+                    else { build_fenced_pin_info(hit, ws.screen.web.tier, ws.screen.web.ring, ws.screen.web.schedule, rand) }
+                ws.last_fenced = .Some(fenced)
+                let was_pin = ws.screen.pin_mode
+                ws.screen.record_pin(move info)
+                if was_pin {
+                    shell.Stages.set_pin_mode(host, WORKSHOP_SLOT, 0)
+                    if ws.screen.stage_b_visible() { shell.Stages.set_pin_mode(host, WORKSHOP_SLOT_B, 0) }
+                }
+                any = true
             }
             other => {
                 if ws.screen.on_multiverse_event(slot, other.clone(), now_ms) { any = true }
                 else if slot == WORKSHOP_SLOT {
                     let prev_tier = ws.screen.web.tier
-                    ws.screen.web.apply(move other)
-                    if ws.screen.web.xray is .Some(_) { ws.screen.show_xray_hint = false }
+                    ws.screen.apply_web_event(move other)
                     if (prev_tier is .Owned) && !(ws.screen.web.tier is .Owned) { provide { WkStage(host, WORKSHOP_SLOT, "") } { ws.screen.web.sync_schedule_live() } }
                     any = true
                 } else if slot == WORKSHOP_SLOT_B {
@@ -744,6 +753,11 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
     let active = a.open && a.window.side.on is .Workshop
     let now_ms = ui.WindowHost.now_ns() / 1_000_000
     if active {
+        if a.window.panel.room > 0.0 {
+            let insp = if !(a.window.workshop.screen.inspector is .None) && a.window.panel.room >= 960.0 { screens.workshop.INSPECTOR_W + 1.0 } else { 0.0 }
+            let live_cw = std.num.max(320.0, a.window.panel.room - insp).to_f64()
+            if a.window.workshop.screen.set_canvas_width(live_cw) { changed = true }
+        }
         if a.window.workshop.screen.tick(now_ms) { changed = true }
         let .Some(h) = host else { return changed }
         for out in std.mem.replace(mut a.window.workshop.screen.outs, []) {
@@ -913,9 +927,11 @@ fn Mac.sync_workshop(mut a: Mac, host: Option<u64>) -> bool needs { shell.Stages
                 }
                 .StartMultiverse { run_id, snapshot, worlds } => {
                     a.window.orders.push(.Workshop(.StartMultiverse { run_id: run_id.clone(), snapshot: snapshot.clone(), worlds: worlds.clone() }))
-                    let sjson = a.window.workshop.screen.multiverse.shared_schedule.to_json(.Owned)
-                    for mw in a.window.workshop.screen.multiverse.worlds {
-                        a.window.orders.push(.Workshop(.SetSchedule { id: data.WorldId.new(mw.id), schedule_json: sjson.clone() }))
+                    if !a.window.workshop.screen.multiverse.shared_schedule.is_empty() {
+                        let sjson = a.window.workshop.screen.multiverse.shared_schedule.to_json(.Owned)
+                        for mw in a.window.workshop.screen.multiverse.worlds {
+                            a.window.orders.push(.Workshop(.SetSchedule { id: data.WorldId.new(mw.id), schedule_json: sjson.clone() }))
+                        }
                     }
                     changed = true
                 }
