@@ -25,7 +25,7 @@ enum Do {
     Drag { at: Spot }
     /// A right click, and where in the window its menu goes.
     Menu { at: Spot, x: f32, y: f32 }
-    Release { at: Spot }
+    Release { at: Spot, names: bool }
     Copy
 }
 
@@ -116,12 +116,12 @@ priv fn Near.grown(n: Near, x: f32, y: f32, grain: kit.text.Grain, zoom: f32, st
     (n.place(i, r.from), n.place(i, r.to))
 }
 
-/// The address of the link at a point.
-fn Near.link_at(n: Near, x: f32, y: f32) -> Option<str> {
+/// The address of the link at a point, and what it says.
+fn Near.link_at(n: Near, x: f32, y: f32) -> Option<(str, str)> {
     for b in n.bits {
         if y < b.y || y >= b.y + b.laid.h { continue }
         let link = b.laid.link_under(x - b.x, y - b.y)
-        if link > 0 { return .Some(b.laid.links[link.to_u64() - 1].clone()) }
+        if link > 0 { return .Some((b.laid.links[link.to_u64() - 1].clone(), b.laid.link_words(link))) }
     }
     .None
 }
@@ -131,7 +131,7 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
     let zoom = c.laid_for.zoom
     for one in std.mem.replace(mut c.sel.dos, []) {
         let spot = match one {
-            .Press { at, .. } | .Drag { at } | .Menu { at, .. } | .Release { at } => at
+            .Press { at, .. } | .Drag { at } | .Menu { at, .. } | .Release { at, .. } => at
             .Copy => {
                 if !c.sel.is_empty() { outs.push(.Copy { text: c.selected(index) }) }
                 continue
@@ -169,12 +169,18 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
                     c.sel.from = took.0
                     c.sel.to = took.1
                 }
-                let link = n.link_at(spot.x, spot.y)
+                let link = n.link_at(spot.x, spot.y).map({ move one => one.0 })
                 outs.push(.Menu { x, y, selected: !c.sel.is_empty(), link: move link, seq: spot.seq })
             }
-            .Release { .. } => {
+            .Release { names, .. } => {
                 if c.sel.is_empty() {
-                    if n.link_at(spot.x, spot.y) is .Some(url) && leaving(url) is .Some(out) { outs.push(move out) }
+                    if n.link_at(spot.x, spot.y) is .Some((url, words)) {
+                        if !names { if leaving(url) is .Some(out) { outs.push(move out) } }
+                        else if base.is_web(url) || kit.text.AppLink.parse(url) is .Some(_) {
+                            c.draft.insert("${base.link_to(words, url)} ")
+                            c.draft.focus()
+                        }
+                    }
                 } else {
                     let text = c.selected(index)
                     let letters = text.char_count()

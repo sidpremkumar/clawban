@@ -240,7 +240,7 @@ test "the settings save the searches, and a board stops being for reviews only a
     p.press("Save")
     std.test.assert_eq("saved", p.edits(), ([data.ReviewEdit.Queries([USUAL, "is:open label:rope"]), .ShowsOwn(true)], ""))
     p.press("What this board searches for")
-    p.press("Bots and Buttons…")
+    p.press("Buttons…")
     assert p.edits().1 == "settings"
     p.press("Stop Using as a Review Board…")
     assert p.says("Its cards stay.") && p.edits().1 == ""
@@ -293,6 +293,16 @@ test "it says what is wrong, beside what it still knows, and asks again when the
     assert p.says("The engine is gone.") && p.says("Plan 37")
 }
 
+test "a bot is counted from the board's sheet, at once and for every board" {
+    let p = pier(data.ReviewConfig {})
+    p.a.s.bots = ["harbourbot"]
+    p.press("What this board searches for")
+    p.press("Bugbot")
+    p.press("harbourbot")
+    let all = [value.clone() for one in p.a.s.outs if one is .Do { command: .App(.Set { key, value }), .. } && key == data.BOTS_ON]
+    std.test.assert_eq("saved", all, ["[\"cursor\",\"harbourbot\"]", "[\"cursor\"]"])
+}
+
 test "a row says its state, its checks and the threads of the user's bots, and the board can show its cards" {
     let p = pier(data.ReviewConfig { seen: seen_all([37]) })
     p.a.s.bots = ["Harbourbot"]
@@ -300,6 +310,9 @@ test "a row says its state, its checks and the threads of the user's bots, and t
     page.rest[0].pull = data.Pull { draft: true, reviewed: true, review: .None, comments: 2, threads: { let m: Map<str, u32> = Map.new(); let _ = m.insert("harbourbot", 3); let _ = m.insert("someone", 9); m }, ..page.rest[0].pull.clone() }
     p.takes(page)
     assert p.says("draft, reviewed by you") && p.says("3 unresolved threads from Harbourbot, 2 comments")
+    p.a.s.bots = ["cursor", "harbourbot"]
+    p.takes(page)
+    assert p.says("3 unresolved threads from Bugbot, harbourbot")
     let _ = p.edits()
     p.press("Cards")
     std.test.assert_eq("cards", p.edits(), ([data.ReviewEdit.ShowsKanban(true)], ""))

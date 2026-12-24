@@ -153,6 +153,16 @@ fn Panel.warned(s: Panel) -> Option<data.Filled> {
     .None
 }
 
+/// Which notes Clawban knows of for whoever takes the seat next. A file that nobody told it of counts too, but only once it is replaced.
+fn Panel.notes_words(s: Panel, k: Known, seat: data.Seat, who: Sitter) -> str {
+    for (of, left) in (if seat is .MissionMate(_) { s.mate_notes.view_of() } else { k.notes.view_of() }) {
+        if of != seat { continue }
+        let ago = s.now.since(left.written_at).ago()
+        return if left.session_id == who.thread { "It left notes $ago." } else { "The last notes are from another session, $ago." }
+    }
+    "Clawban knows of no notes from it yet."
+}
+
 fn is_nearly_full(f: data.Filled) -> bool { level(f) is .Full }
 
 // What got stuck.

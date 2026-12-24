@@ -182,6 +182,9 @@ fn Chats.quote(mut c: Chats, line: str) {
     c.screen.talks[now].draft.focus()
 }
 
+/// The most letters of why a run failed, in its one line.
+priv const WHY: u64 = 200
+
 priv fn newest(thread: base.TextId<base.of.Thread>) -> data.Read { .Chat { thread: thread.clone(), most: MOST, before: .None } }
 
 /// A chat couldn't be read. True when it says so itself: with nothing else to show, there is a button to try it again.
@@ -245,7 +248,19 @@ fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
     for i in page.waiting { items.push(chat.Item { waits: true, ..item_of(i) }) }
     c.screen.talks[at].show(items, page.more)
     c.screen.talks[at].running = page.thread.status.is_active()
-    c.screen.talks[at].note = match page.thread.status { .Interrupted => "Interrupted", .Failed => "Failed", .Missing => "This chat is gone.", _ => "" }
+    c.screen.talks[at].steers = page.thread.runtime is .T3 && page.thread.status.is_active()
+    c.screen.talks[at].note = match page.thread.status { .Interrupted => "Interrupted", .Failed => failed(page.items), .Missing => "This chat is gone.", _ => "" }
+    c.screen.talks[at].note_tone = if page.thread.status is .Failed { .RedText } else { .TextFaint }
+}
+
+/// "The run failed: the connection was closed", by the last error since the last message.
+priv fn failed(items: [data.ChatItem]) -> str {
+    for i in 0..items.len() {
+        let one = items[items.len() - 1 - i]
+        if one.body is .Notice { error: true } && one.text.trim() != "" { return "The run failed: ${base.first_chars(base.one_line(one.text), WHY)}" }
+        if one.body is .Words { break }
+    }
+    "The run failed"
 }
 
 priv fn name_of(by: data.Speaker) -> str {

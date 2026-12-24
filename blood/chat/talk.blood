@@ -14,7 +14,10 @@ pub struct Talk {
     pub unread: str = ""
     /// Something else for the line over the box, such as "Interrupted".
     pub note: str = ""
+    pub note_tone: kit.Tone = .TextFaint
     pub running: bool = false
+    /// A message can go into the turn that runs.
+    pub steers: bool = false
     /// The user stops it, and nobody said yet how that went.
     stopping: bool = false
     pub settings: Vec<Setting> = []
@@ -45,7 +48,7 @@ pub struct Talk {
     drawn: Map<str, f32> = Map.new()
     /// The message being written, with the pictures that were pasted. The box stays with its conversation, also while another shows.
     draft: kit.composer.Draft
-    dressed: Option<u64> = .None
+    dressed: Option<(u64, str)> = .None
     /// Why the picture or file that came last doesn't go with the message.
     trouble: str = ""
     /// The question that waits, by its number and what it asks, and what is typed or picked for it.
@@ -68,6 +71,22 @@ priv const GUESS: f32 = 800.0
 
 /// Its name within a sentence: "Message the captain".
 fn Talk.called(c: Talk) -> str { if c.who.starts_with("The ") { "the ${c.who[4..]}" } else { c.who.clone() } }
+
+/// What the empty box says.
+fn Talk.hint(c: Talk) -> str {
+    let who = c.called()
+    if c.draft.pictures.len() + c.draft.copying.len() > 0 { "Add a message, or just send the files" }
+    else if c.waiting() is .Some(_) { "Message $who (waits until you've answered)…" }
+    else if c.running { "Message $who (⏎ waits for the end of the turn${if c.steers { ", ⌘⇧⏎ steers" } else { "" }})…" }
+    else { "Message $who, @ for a card, / for a skill…" }
+}
+
+/// The line over the box.
+fn Talk.line(c: Talk) -> str {
+    if !c.running { return c.note.clone() }
+    let waiting = c.items.filter({ i => i.waits }).len()
+    "${c.who} is working…${if waiting > 0 { " · ${kit.counted(waiting, "message")} waiting" } else { "" }}"
+}
 
 /// Whether the box to write in shows. A question that waits takes its place.
 fn Talk.has_box(c: Talk) -> bool { c.waiting() is .None || c.aside }

@@ -5,9 +5,8 @@ line here is open**, that is until every line says "merged".
 
 - **State** is one of: not begun, being built, in PR #n, merged. The PR that brings a feature changes its line; a line is never taken out.
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
-- **(A)** at the end of a feature means that somebody who uses the app daily would miss it or lose work, **(B)** is the rest. A is built first.
+- **(A)** at the end of a feature, or **A:** in front of it, means that somebody who uses the app daily would miss it or lose work, and **(B)** or **B:** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
-- **A:** in front of a feature: somebody who uses the app daily would miss it or lose work, so it is built first. **B:** is the rest.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
 
@@ -86,15 +85,14 @@ line here is open**, that is until every line says "merged".
 | A: An agent that waits with a question that can't be answered here: its chat says so, with the button that opens its own app | 8 | 3c | being built | 30 / 25 |
 | A: Over the chat of a card's agent whose loop is paused: that it is stuck and why, with the button that lets it go on | 8 | 3c | being built | 35 / 30 |
 | A: The pull requests of a card's agent over its chat, one as a link and more of them as a menu | 8 | 3c | being built | 40 / 25 |
-| B: A run that failed says why in the chat, and not only that it failed | 8 | 3c | not begun | – |
-| B: While an agent works, how many messages wait for it, and what a message that waits is: by whom, and when it goes | 8 | 3c | not begun | – |
-| B: What the box of a chat hints at: that it waits for an answer, what Return and the other keys do, and that files go without words | 8 | 3c | not begun | – |
-| B: The card of a pull request while the pointer rests on its link in a chat | 8 | 3c | not begun | – |
-| B: A press with ⌘ on a link in a message names it in the box | 8 | 3c | not begun | – |
-| B: How full a chat is: the state of the handoff notes, which is when they were written, from which session, and when they were asked for | 8 | 3c | not begun | – |
-| B: The state of an agent in words over its chat | 8 | 3c | not begun | – |
-| B: "Copy debug info" in a chat | 8 | 3c | not begun | – |
-| B: What says that a new captain started and got the message | 8 | 3c | not begun | – |
+| B: A run that failed says why in the chat, and not only that it failed | 8 | 3c | being built | – |
+| B: While an agent works, how many messages wait for it, and what a message that waits is: by whom, and when it goes | 8 | 3c | being built | – |
+| B: What the box of a chat hints at: that it waits for an answer, what Return and the other keys do, and that files go without words | 8 | 3c | being built | – |
+| B: The card of a pull request while the pointer rests on its link in a chat | 8 | 3c | being built | – |
+| B: A press with ⌘ on a link in a message names it in the box | 8 | 3c | being built | – |
+| B: How full a chat is: the state of the handoff notes, which is when they were written, and whether by the one who is there | 8 | 3c | being built | – |
+| B: The state of an agent in words over its chat | 8 | 3c | being built | – |
+| B: What says that a new captain started and got the message | 8 | 3c | being built | – |
 | B: What the Yard's bar says of its chat: its state, how full it is, and the button that opens it in its app | 8 | 6e | not begun | – |
 | The Shipping Yard: its list | 8 | 6e | merged | – |
 | The Shipping Yard in the window, with its chats and the message board | 8 | 6e | merged | – |
@@ -143,7 +141,7 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the user merges the commit that was on show, also as an admin with a press of its own | 8 | 6d | in the PR for all pull requests | 830 / 380, with the next one |
 | Pull requests: the user asks for reviewers, runs failed checks again, and has the buttons they made themselves | 8 | 6d | in the PR for all pull requests |  |
 | Pull requests: a review board's queue with its settings, and what was viewed | 8 | 3c | merged | 540 / 450 |
-| B: The review bots whose open threads the queue counts can also be picked in the review board's own sheet, and the count calls them by their names, such as Bugbot | 8 | 3c | not begun | 25 / 15 |
+| B: The review bots whose open threads the queue counts can also be picked in the review board's own sheet, and the count calls them by their names, such as Bugbot | 8 | 3c | being built | 25 / 15 |
 | Pull requests: the chat beside the page | 8 | 6d | in the PR for all pull requests | 365 / 480 |
 | The chat beside a pull request runs in T3 Code only, by design | 8 | 6a | merged | – |
 | Pull requests: the rest of the page of one | 8 | 6d | in the PR for all pull requests | 200 / – |
