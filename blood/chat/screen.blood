@@ -325,7 +325,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 .Some(.Picture) | .None => {}
             }
         }
-        .Offer { what } => s.offers.on(move what, mut s.talks[now].draft, mut cmds, { what => .Offer { what } })
+        .Offer { what } => s.offers.on(move what, mut s.talks[now].draft, mut cmds, { move what => .Offer { what } })
         .Detach { ix } => s.talks[now].draft.drop_picture(ix)
         .Pick { ix } => {
             let many = if s.talks[now].waiting() is .Some(at) { s.talks[now].items[at].body is .Question { many: true, .. } } else { false }

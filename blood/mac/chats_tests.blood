@@ -210,7 +210,7 @@ test "a / lists what the agent of the open chat has where it works, read once fo
     r.board(1)
     let read: data.Read = .Sources(.Skills { folder: .None, runtime: .T3 })
     assert r.a.window.reads.contains(read)
-    let rows = [data.Named { id: "tides", name: "tides", more: "Reads the tide table", skill: .Some(data.SkillOf { from: .Project, is_command: false }) }, data.Named { id: "x", name: "No skill" }]
+    let rows: Vec<data.Named> = [data.Named { id: "tides", name: "tides", more: "Reads the tide table", skill: .Some(data.SkillOf { from: .Project, is_command: false }) }, data.Named { id: "x", name: "No skill" }]
     // One for another place comes late, and isn't this chat's.
     r.came(.Page { it: data.Held { read: .Sources(.Skills { folder: .Some("/tmp/other"), runtime: .T3 }), revision: 1, page: .Named(rows.clone()) } })
     assert r.a.window.reads.contains(read)

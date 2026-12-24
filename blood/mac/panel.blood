@@ -56,7 +56,7 @@ priv fn folder_of(board: data.Board, runs_in: data.Runtime, is_card: bool) -> Op
     let t3: Option<str> = if board.t3 is .Some(it) { .Some(it.value.workspace_root.clone()) } else { .None }
     let rex: Option<str> = if board.rex is .Some(it) { .Some(it.value.repo_path.clone()) } else { .None }
     // A card's agent works in the repository, also one in T3 Code.
-    if is_card || runs_in == .Rex { rex ?? t3 } else { t3 ?? rex }
+    if is_card || runs_in == .Rex { if rex.is_some() { rex } else { t3 } } else if t3.is_some() { t3 } else { rex }
 }
 
 /// How a command ended. True when it was the panel's and the panel says why.

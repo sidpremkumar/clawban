@@ -42,7 +42,7 @@ pub struct Offers {
 priv const MOST: u64 = 8
 priv const MOST_SKILLS: u64 = 60
 /// Longer than this, in letters, it is a sentence and no name.
-priv const LONGEST: u64 = 60
+priv const LONGEST_NAME: u64 = 60
 
 /// What is typed after the "@" that ends at the caret, which starts the text or follows a space. It may have spaces, as titles do.
 fn token(text: str, caret: u64) -> Option<str> {
@@ -51,12 +51,12 @@ fn token(text: str, caret: u64) -> Option<str> {
     if at == 0 { return .None }
     let query: view str = head[at..]
     let before = if at == 1 { std.text.Char(32) } else { std.text.decode_char(head, std.text.prev_grapheme(head, at - 1)).c }
-    if !std.text.is_whitespace(before) || query.contains("\n") || query.char_count() > LONGEST { return .None }
+    if !std.text.is_whitespace(before) || query.contains("\n") || query.char_count() > LONGEST_NAME { return .None }
     .Some(query.to_owned())
 }
 
 /// Those whose title or number has every word typed, and first those that start with it.
-fn found(names: [Offer], query: str) -> Vec<Offer> {
+fn called_so(names: [Offer], query: str) -> Vec<Offer> {
     let wanted = std.text.lower(query.trim())
     let (first, rest): (Vec<Offer>, Vec<Offer>) = ([], [])
     for n in names {
@@ -81,7 +81,7 @@ fn slash(text: str, caret: u64) -> Option<str> {
         at = next
     }
     let word: view str = head[from..]
-    if !word.starts_with("/") || word[1..].contains("/") { .None } else { .Some(word[1..].to_owned()) }
+    if !word.starts_with("/") || word[1..].contains("/") { .None } else { .Some(word[1..].clone()) }
 }
 
 /// Those whose name starts with it, then those whose name has it, then those that say it of themselves.
@@ -116,7 +116,7 @@ pub fn Offers.look(mut o: Offers, mut d: Draft) {
     let (now, typed): (Vec<Offer>, u64) = ([], 0)
     if text.is_empty() || text != o.shut {
         if slash(text, caret) is .Some(q) { now = fitting(o.skills, q); typed = q.len() + 1 }
-        else if token(text, caret) is .Some(q) { now = found(o.names, q); typed = q.len() + 1 }
+        else if token(text, caret) is .Some(q) { now = called_so(o.names, q); typed = q.len() + 1 }
     }
     o.typed = typed
     if now != o.listed {
@@ -152,7 +152,7 @@ pub fn Offers.key(mut o: Offers, key: ListKey, mut d: Draft) -> bool {
     true
 }
 
-pub fn Offers.on<Msg>(mut o: Offers, move what: OfferIn, mut d: Draft, mut cmds: ui.Cmds<Msg>, wrap: |OfferIn| -> Msg from {}) {
+pub fn Offers.on<Msg>(mut o: Offers, move what: OfferIn, mut d: Draft, mut cmds: ui.Cmds<Msg>, wrap: |move OfferIn| -> Msg from {}) {
     match move what {
         .Pick { link } => o.pick(link, mut d)
         .Light { ix } => o.light = ix
@@ -179,7 +179,7 @@ priv const ROW: f32 = 29.0
 priv const ROOM: f32 = 4.0
 
 /// The open list, at most `most` high. Without anything to list it draws nothing.
-pub fn Offers.draw<Msg>(o: Offers, key: str, most: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
+pub fn Offers.draw<Msg: std.Clone>(o: Offers, key: str, most: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
     if !o.is_open() { return }
     let is_skills = o.listed[0].is_command is .Some(_)
     let row = t.control() + 3.0
@@ -192,7 +192,7 @@ pub fn Offers.draw<Msg>(o: Offers, key: str, most: f32, t: kit.Theme, mut v: ui.
     }
 }
 
-priv fn Offers.draw_offer<Msg>(o: Offers, i: u64, high: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
+priv fn Offers.draw_offer<Msg: std.Clone>(o: Offers, i: u64, high: f32, t: kit.Theme, mut v: ui.View<Msg>, wrap: |move OfferIn| -> Msg) {
     let n = o.listed[i]
     let (on, clear) = (i == o.light, ui.Color.clear())
     v.stack_ix(i, ui.Box { w: .Fill, h: kit.pt(high), pad: ui.Insets { bottom: 1.0 } }) { mut v =>

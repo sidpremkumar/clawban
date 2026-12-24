@@ -21,7 +21,7 @@ test "what is typed after an @ finds cards by title or number" {
     }
     let names = [named("HRB-12", "Mend the rope"), named("HRB-14", "Light the lamps"), named("HRB-17", "Paint the pier"), named("mission", "A pier for the winter")]
     for (query, first, many) in [("", "Mend the rope", 4u64), ("LAMP", "Light the lamps", 1), ("14", "Light the lamps", 1), ("a pier", "A pier for the winter", 2), ("paint the", "Paint the pier", 1), ("winter pier", "A pier for the winter", 1), ("boat", "", 0)] {
-        let list = found(names, query)
+        let list = called_so(names, query)
         assert list.len() == many
         same(if many > 0 { list[0].title.clone() } else { "" }, first)
     }
@@ -61,11 +61,11 @@ test "the light goes round, and stays with its skill when others come" {
     o.take_skills([skill("a"), skill("b"), skill("c")], mut d)
     put(mut o, mut d, "/|")
     assert o.key(.Up, mut d) && o.light == 2 && o.key(.Down, mut d) && o.light == 0
-    o.on(.Light { ix: 1 }, mut d, mut cmds)
+    o.on(.Light { ix: 1 }, mut d, mut cmds, { move what => what })
     o.take_skills([skill("0"), skill("a"), skill("b")], mut d)
     same("${listed(o)} ${o.light}", "/0 /a /b 2")
     // A press was on what was there when it was made.
-    o.on(.Pick { link: "/c" }, mut d, mut cmds)
+    o.on(.Pick { link: "/c" }, mut d, mut cmds, { move what => what })
     same(d.markdown(), "/c ")
     put(mut o, mut d, "/|")
     o.take_skills([], mut d)
