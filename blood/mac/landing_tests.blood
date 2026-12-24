@@ -68,7 +68,7 @@ test "a notification carries its title and who asks, and one from an older app s
 }
 
 test "a click only shows: it starts, answers and changes nothing" {
-    let mission = screens.missions.made_up_missions().missions[1].mission.id
+    let mission = samples.missions().missions[1].mission.id
     let places: Vec<data.Place> = [.Card(number(31)), .Board(number(2)), .Inbox(number(2)), .Mission(mission), .Thread(chat_of("captain-2")), .Canvas(base.TextId { text: "plan" })]
     for at in places {
         let r = on_board_two()
@@ -80,7 +80,7 @@ test "a click only shows: it starts, answers and changes nothing" {
 }
 
 test "a click about a mission opens it on its board" {
-    let them = screens.missions.made_up_missions()
+    let them = samples.missions()
     let id = them.missions[1].mission.id
     let r = on_board_two()
     r.hear(.Side { what: .Go(.Board(number(1))) })
@@ -89,7 +89,7 @@ test "a click about a mission opens it on its board" {
     r.missions(2, them)
     assert r.a.window.side.on == .Board(number(2)) && r.a.window.missions.screen.on == .Some(id) && r.a.window.panel.left.open && r.says("Mission has a question")
     // What was only proposed is on the board's own tab.
-    r.clicks(Opens { at: .Some(.Mission(screens.missions.made_up_missions().missions[2].mission.id)), board: .Some(number(2)), title: "A mission is proposed" })
+    r.clicks(Opens { at: .Some(.Mission(samples.missions().missions[2].mission.id)), board: .Some(number(2)), title: "A mission is proposed" })
     assert r.a.window.missions.screen.on is .None && r.a.window.has_missions()
 }
 
@@ -109,7 +109,7 @@ test "a click takes the others that lead to the same place out of Notification C
 test "whoever clicks on a notification while an agent leads to the same card is there, on the way or in the chat, and hears no more of it" {
     // What the click finds: its card's agent waits, or doesn't. The page of the card comes before the window is looked at, or after.
     for (needs, is_late) in [(Option<data.Needs>.Some(.Answer), false), (.Some(.Answer), true), (.None, false), (.None, true)] {
-        for led_to in [31, 32] {
+        for led_to in [31u64, 32] {
             let r = on_board_two()
             r.hear(.Chat { it: .Seen { seen: false } })
             r.hear(.Front { is: false })
