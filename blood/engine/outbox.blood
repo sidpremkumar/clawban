@@ -17,8 +17,8 @@ const GATHERS: base.Span = base.Span.seconds(5)
 /// How many that were given up are kept, the newest.
 const MOST_GIVEN_UP: u64 = 100
 
-/// One message to send now. With `may_be_there` its app is asked for `id` first, and `MAY_BE_THERE` goes before the text when
-/// it can't tell.
+/// One message to send now. With `may_be_there` an earlier try may have got through, which its app can't say, and
+/// `MAY_BE_THERE` goes before the text.
 pub struct Message { pub id: str, pub to: data.Coordinator, pub text: str, pub may_be_there: bool }
 
 /// A message somebody is sending for this engine: to whom, and whether it may have been there before.
@@ -281,7 +281,12 @@ pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Erra
             }
         }
     }
-    if how is .NotNow || how is .Failed { .. } { next.value.outbox[i].value = l.clone() }
+    if how is .NotNow || how is .Failed { .. } {
+        // The user may have taken a card in hand while this was on its way.
+        if l.given_up.is_none() { l.lines = l.lines.filter({ line => !line.value.notes.is_empty() || !o.boards.value.cards.any({ c => line.value.card == .Some(c.value.id) && c.value.hands_off == .Some(true) }) }) }
+        next.value.outbox[i].value = l.clone()
+        next.value.outbox = next.value.outbox.filter({ one => !one.value.lines.is_empty() })
+    }
     let after: Vec<Errand> = []
     let moves: Moves = Moves.new(next.value, o.on_way, o.redactor)
     if how is .Arrived {
