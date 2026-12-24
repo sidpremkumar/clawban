@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """What check.sh can tell without Blood: whether the Mac is needed for something else, who depends on whom, how many lines
 each step has, and which Rust tests are covered. facts.py busy [check | timed | play | measurement] | deps | lines | map [STEP] | lint
-facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --base REF] is what check.sh runs."""
+facts.py alone COMMAND.. runs COMMAND when no other Blood check runs. facts.py chosen [--all | --base REF] is what check.sh runs.
+facts.py build [--built] PACKAGE:PROGRAM.. builds programs into build/, or with --built says which of those there are of other code."""
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -189,6 +191,42 @@ def packages():
     return found
 
 
+def made_of(name, have):
+    """The code that a program is built from: its package's, and that of each it uses. Tests aren't in it. What Blood itself has is named with its version."""
+    built, more = set(), [name]
+    while more:
+        one = more.pop()
+        if one in have and one not in built:
+            built.add(one)
+            more += have[one][2]
+    code = hashlib.sha256()
+    for f in ["workspace.blood", "package.lock", *files()]:
+        if (ROOT / f).is_file() and (owner(f, have) in built or f in ("workspace.blood", "package.lock")) and not f.endswith("_tests.blood"):
+            code.update(f"{f} {hashlib.sha256((ROOT / f).read_bytes()).hexdigest()}\n".encode())
+    return code.hexdigest()
+
+
+def build(*args):
+    """Beside each program lies what it was built from. Its time says nothing: Blood leaves a program alone that would come out the same."""
+    have, bad = packages(), []
+    for name, to in (one.split(":") for one in args if one != "--built"):
+        program, note = ROOT / "build" / to, ROOT / "build" / f"{to}.made-of"
+        if name not in have:
+            return [f"FAIL  {name} is no package of the workspace"]
+        # Before it is built: what is changed meanwhile may not be in it.
+        code = made_of(name, have)
+        if "--built" in args:
+            if not program.is_file() or not note.is_file() or note.read_text() != code:
+                bad.append(f"FAIL  build/{to} isn't built from the code that is here now, so it would show nothing: run this without --built")
+            continue
+        (ROOT / "build/db").mkdir(parents=True, exist_ok=True)
+        note.unlink(missing_ok=True)
+        if subprocess.run(["nice", "blood", "--db", "build/db/build", "build", f"{name}.main", "-o", f"build/{to}"], cwd=ROOT, stdin=subprocess.DEVNULL).returncode:
+            return [f"FAIL  {name} doesn't build"]
+        note.write_text(code)
+    return bad
+
+
 def changed(base):
     """What differs from where this branch left `base`, also what isn't committed. None when that can't be told, or when it is
     another Blood, which can change everything."""
@@ -210,7 +248,7 @@ def owner(file, have):
 
 def strangers(files, have):
     """Code that no package and no script has, so nobody knows what it changes. The trials and proofs have checks of their own."""
-    known = ("scripts", "spikes", "proofs", "workspace.blood")
+    known = ("scripts", "spikes", "proofs", "workspace.blood", "pack")
     return [f for f in files if pathlib.PurePath(f).suffix in CODE and not owner(f, have) and not any(lies_in(f, k) for k in known)]
 
 
@@ -384,7 +422,7 @@ def lint():
 
 
 if __name__ == "__main__":
-    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint, "chosen": chosen}
+    facts = {"busy": busy, "alone": alone, "deps": deps, "lines": lines, "map": test_map, "lint": lint, "chosen": chosen, "build": build}
     problems = facts[sys.argv[1]](*sys.argv[2:])
     for problem in problems:
         print(problem)

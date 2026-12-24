@@ -199,7 +199,6 @@ priv fn draw_before(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
         }
         kit.rule(mut v, "line", t)
         kit.toggle(mut v, "look", "Check for updates automatically", kit.ToggleLook { on: u.by_itself }, t, .Wish(.LookByItself(!u.by_itself)))
-        kit.toggle(mut v, "install", "Install updates automatically", kit.ToggleLook { on: u.installs }, t, .Wish(.InstallByItself(!u.installs)))
     }
     if section == "notifications" {
         let (words, icon, tone): (str, str, kit.Tone) = match s.around.alerts {
@@ -247,13 +246,12 @@ priv fn draw_after(mut v: ui.View<In>, s: Screen, section: str, t: kit.Theme) {
             v.row("buttons", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 kit.button(mut v, "check", "Check for Updates…", kit.ButtonLook {}, t, .Wish(.CheckUpdates))
                 v.space()
-                if u.ready is .Some(version) {
-                    v.text("ready", "Clawban $version ready", t.words(mut v, .Meta, .Green))
+                if u.waits is .Some(version) {
+                    v.text("waits", "Clawban $version is there", t.words(mut v, .Meta, .Green))
                     kit.button(mut v, "restart", "Restart to Update", kit.ButtonLook { kind: .Primary }, t, .Wish(.Restart))
                 }
             }
-            let says = if u.ready is .None { u.says } else if u.installs { "It installs by itself after 10 minutes without keyboard or mouse input, or when you quit." } else { "It waits until you restart." }
-            if says != "" { draw_said(mut v, "says", says, false, t) }
+            draw_said(mut v, "says", if u.waits is .None { u.says } else { "It waits until you restart." }, false, t)
         }
         "gettingStarted" => v.row("buttons", ui.Box {}) { mut v => kit.button(mut v, "tour", "Show Getting Started…", kit.ButtonLook {}, t, .Wish(.Tour)) }
         "diagnostics" => if s.around.troubles.len() > 0 {
