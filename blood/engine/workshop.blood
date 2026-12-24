@@ -8,6 +8,7 @@ pub struct WorkshopState {
     pub worlds: Vec<data.WorldSummary> = []
     pub approved_repos: Vec<str> = []
     pub graph: data.GraphStatus = data.GraphStatus {}
+    pub learn: data.LearnState = data.LearnState {}
     priv approved_prints: Map<str, str> = Map.new()
     priv approved_commands: Map<str, Vec<data.BootStep>> = Map.new()
     priv pending_orders: Vec<data.WorkshopOrder> = []
@@ -21,6 +22,7 @@ pub fn WorkshopState.page(w: WorkshopState) -> data.WorkshopPage {
         worlds: w.worlds.clone()
         approved_repos: w.approved_repos.clone()
         graph: w.graph.clone()
+        learn: w.learn.clone()
     }
 }
 
@@ -39,7 +41,7 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             let orders = std.mem.replace(mut w.pending_orders, [])
             (.Orders(orders), false)
         }
-        .Heartbeat { pid, worlds, graph } => {
+        .Heartbeat { pid, worlds, graph, learn } => {
             let before = w.page()
             let is_new_worker = pid != 0 && pid != w.worker_pid
             if is_new_worker {
@@ -55,6 +57,9 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
             w.health = .Running { pid, restarts: w.restarts }
             if graph.ready || !graph.recovery.is_empty() || !graph.error.is_empty() {
                 w.graph = graph.clone()
+            }
+            if !learn.repo.is_empty() || !learn.branch.is_empty() || !learn.error.is_empty() || !learn.snapshots.is_empty() {
+                w.learn = learn.clone()
             }
             // Keep crash-invalidated worlds visible across idle heartbeats until replaced by a fresh boot.
             if !worlds.is_empty() {
@@ -130,6 +135,30 @@ pub fn WorkshopState.on_call(mut w: WorkshopState, call: data.WorkshopCall) -> (
         }
         .RebuildGraph => {
             w.pending_orders.push(.RebuildGraph)
+            (.Ok, true)
+        }
+        .StartLearn { repo, extra_routes } => {
+            w.pending_orders.push(.StartLearn { repo: repo.clone(), extra_routes: extra_routes.clone() })
+            (.Ok, true)
+        }
+        .ProbeLearn { world_id } => {
+            w.pending_orders.push(.ProbeLearn { world_id: world_id.clone() })
+            (.Ok, true)
+        }
+        .MergeLearn { expected_head, expected_source, snapshot_name } => {
+            w.pending_orders.push(.MergeLearn { expected_head, expected_source, snapshot_name: snapshot_name.clone() })
+            (.Ok, true)
+        }
+        .QuerySnapshot { snapshot } => {
+            w.pending_orders.push(.QuerySnapshot { snapshot: snapshot.clone() })
+            (.Ok, true)
+        }
+        .CheckLearnStaleness => {
+            w.pending_orders.push(.CheckLearnStaleness)
+            (.Ok, true)
+        }
+        .ExportLearnRecipe => {
+            w.pending_orders.push(.ExportLearnRecipe)
             (.Ok, true)
         }
     }

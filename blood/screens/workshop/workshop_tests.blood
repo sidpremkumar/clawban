@@ -277,3 +277,48 @@ test "World Graph status panel renders BloodDB health, recovery, snapshot readou
     r.on(.RebuildGraph)
     assert r.a.s.outs == [.RebuildGraph]
 }
+
+test "Learn diff and commit time-travel drawer shows counts, Failed exclusion, Merge Proven, snapshot picker, and Stale drift badge" {
+    let r = rig()
+    let f_ok = data.LearnFact {
+        key: "route:GET:/api/health", kind: "route", method: "GET", route: "/api/health"
+        source_file: "server.py", file_hash: "a1b2c3d4e5f60708", status: .Proven { when: "probed-live", evidence: "GET /api/health -> HTTP 200 (1.1 ms)" }, http_status: 200
+    }
+    let f_bad = data.LearnFact {
+        key: "route:GET:/api/does-not-exist", kind: "route", method: "GET", route: "/api/does-not-exist"
+        source_file: "server.py", file_hash: "a1b2c3d4e5f60708", status: .Failed { why: "HTTP 404 (GET /api/does-not-exist, excluded from main)" }, http_status: 404
+    }
+    let f_persona = data.LearnFact {
+        key: "persona:alice", kind: "persona", method: "GET", route: "/login?user=alice"
+        source_file: "server.py", file_hash: "a1b2c3d4e5f60708", status: .Proven { when: "probed-live", evidence: "GET /login?user=alice + /me -> HTTP 200" }, http_status: 200
+    }
+    let f_stale = data.LearnFact {
+        key: "route:GET:/api/health", kind: "route", method: "GET", route: "/api/health"
+        source_file: "server.py", file_hash: "a1b2c3d4e5f60708", status: .Stale { why: "source hash drifted (server.py)" }, http_status: 200
+    }
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1600, restarts: 0 }
+        learn: data.LearnState {
+            repo: "/work/demo", branch: "learn/run-1", commit_sha: "a1b2c3d4", main_head: 2, learn_head: 5, pass1_spawns: 0
+            discovered: [f_ok, f_bad, f_persona]
+            merged_facts: [f_stale]
+            snapshots: [data.LearnSnapshotInfo { name: "commit-a1b2c3d4", commit_sha: "a1b2c3d4", delta_bytes: 4608, route_count: 1 }]
+            active_snapshot: "commit-a1b2c3d4"
+            snapshot_routes: ["GET /api/health"]
+            exported_recipe: "/work/demo/.clawban/workshop.json"
+        }
+    })
+    r.step()
+
+    assert r.says("Repo Learn") && r.says("learn/run-1")
+    assert r.says("+2 routes, 1 personas, 1 failed") && r.says("0 Pass-1 spawns")
+    assert r.says("1 Stale (file drift)") && r.says("excluded from main") && r.says("/api/does-not-exist")
+    assert r.says("Merge Proven (2)") && r.says("Commit Time-Travel:") && r.says("Snapshot commit-a1b2c3d4 routes (1): GET /api/health")
+    assert r.says("Exported .clawban/workshop.json (Clean")
+
+    r.on(.MergeLearn)
+    assert r.a.s.outs == [.MergeLearn { expected_head: 2, expected_source: 5 }]
+    r.a.s.outs.clear()
+    r.on(.QuerySnapshot { snapshot: "commit-a1b2c3d4" })
+    assert r.a.s.outs == [.QuerySnapshot { snapshot: "commit-a1b2c3d4" }]
+}
