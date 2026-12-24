@@ -79,9 +79,10 @@ priv fn ask_for_canvas(boards: data.Workspace, id: base.Id<base.of.Board>, by: d
     [.Crew(.Tell { board: id, seat: .Captain, card: .None, text, notes: [] })]
 }
 
-/// Nothing in it is from a board's words, a canvas's or whoever asks.
+/// Nothing in it is from a board's words, a canvas's or whoever asks. An id that can't be a canvas's, as somebody could write one into the
+/// boards' file, isn't named.
 priv fn canvas_request(main: Option<base.TextId<base.of.Canvas>>) -> str {
-    if main is .Some(id) {
+    if main is .Some(id) && base.names_a_canvas(id.text) {
         return "[Clawban] The user asked you to bring the board's canvas up to date. Read it with `clawban_canvas_get` {id: \"${id.text}\"}, check `clawban_board_status`, and publish it again with `clawban_canvas_publish` {id: \"${id.text}\", title, description, favorite: true, html}: what's running, what waits on the user, what's blocked, where each mission stands. Reply in one line."
     }
     "[Clawban] The user asked for a canvas for the board: the page shown beside the board chat. Publish it with `clawban_canvas_publish` {title, description, favorite: true, html}: the board's goal in one line, what's running, what waits on the user, what's blocked and by what, where each mission stands, with a diagram of the plan. Keep it current after every `[Clawban]` event from now on, and reply in one line."
