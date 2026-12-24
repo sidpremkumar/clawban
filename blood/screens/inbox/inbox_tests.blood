@@ -134,6 +134,15 @@ test "an item is answered with an option or in own words, once, and the words st
     assert !r.says().contains("Which colour?")
     r.a.s.show(.Some(id(1)))
     r.takes(.Inbox([item(1, 3, "Which colour?", .Decision, ["Teal", "Slate"])]))
+    assert r.says().contains("Rust red")
+    // And over a restart.
+    let next = rig([])
+    next.a.s.show(.Some(id(2)))
+    next.a.s.bring_back(r.a.s.unsent())
+    next.a.s.show(.Some(id(1)))
+    next.board([])
+    next.takes(.Inbox([item(1, 3, "Which colour?", .Decision, ["Teal", "Slate"])]))
+    assert next.says().contains("Rust red")
     r.press("Teal")
     assert r.sent() == answers(1, "Teal")
     // It is busy until its own page came, and then the words are gone with the item.

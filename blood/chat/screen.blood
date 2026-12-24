@@ -93,6 +93,8 @@ pub struct Screen {
     pub has_bar: bool = true
     /// Where `draw` puts it.
     id: ui.Id
+    /// The scope around `draw_foot`, when the app has something of its own between the two.
+    pub foot: Option<ui.Id> = .None
     bars: kit.Bars = .WhenScrolling
     sizes: kit.text.Sizes = kit.text.Sizes {}
     outs: Vec<Out> = []
@@ -310,7 +312,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
         .Typed { slot, heard } => {
             let ix = slot.to_u64() - 1
             if ix >= s.talks.len() { return }
-            if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id(s.id.child("chat").child("write").child("middle"), "box")) }
+            if heard is .Focus && ix == now { cmds.focus(kit.composer.stop_id((s.foot ?? s.id).child("chat").child("write").child("middle"), "box")) }
             if heard is .PictureComing { s.talks[ix].unread = false }
             let sendable = s.talks[ix].sendable()
             match s.talks[ix].draft.hear(move heard, sendable) {

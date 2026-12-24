@@ -152,8 +152,8 @@ pub fn Offers.key(mut o: Offers, key: ListKey, mut d: Draft) -> bool {
     true
 }
 
-pub fn Offers.on<Msg>(mut o: Offers, move what: OfferIn, mut d: Draft, mut cmds: ui.Cmds<Msg>, wrap: |move OfferIn| -> Msg from {}) {
-    match move what {
+pub fn Offers.on<Msg>(mut o: Offers, move heard: OfferIn, mut d: Draft, mut cmds: ui.Cmds<Msg>, wrap: |move OfferIn| -> Msg from {}) {
+    match move heard {
         .Pick { link } => o.pick(link, mut d)
         .Light { ix } => o.light = ix
         .Scroll { what } => o.list.on(what, mut cmds, { what => wrap(.Scroll { what }) })

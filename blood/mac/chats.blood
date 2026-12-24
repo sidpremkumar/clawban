@@ -25,9 +25,10 @@ pub struct Chats {
     asks: Vec<shell.Ask<Win, Msg>> = []
 }
 
-/// `id` is the scope it is drawn in. Until a chat is opened the screen has one that nobody sees.
-fn Chats.new(id: ui.Id) -> Chats {
-    let screen = chat.Screen.new([chat.Talk.new("", "", "", [])], id)
+/// `room` is what it is drawn in, as "talk" and "foot". Until a chat is opened the screen has one that nobody sees.
+fn Chats.new(room: ui.Id) -> Chats {
+    let screen = chat.Screen.new([chat.Talk.new("", "", "", [])], room.child("talk"))
+    screen.foot = .Some(room.child("foot"))
     // The window's own bar has the board's name.
     screen.has_bar = false
     Chats { screen }
