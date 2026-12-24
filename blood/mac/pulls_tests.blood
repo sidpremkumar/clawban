@@ -195,22 +195,6 @@ test "in a narrow window the page has all of it, and the list is there again onc
     assert r.a.window.pulls.has_list()
 }
 
-priv fn leads(mut r: Rig, n: u64) -> bool {
-    let cmds = ui.Cmds.new<Msg>()
-    r.a.open_pull(url(n), mut cmds, true)
-}
-
-test "an agent that leads the window to a pull request never takes the page with unsent words, and asks nothing" {
-    let r = on_seven()
-    assert leads(mut r, 8) && r.shows_page(8) && leads(mut r, 7)
-    r.comments("Half a thought")
-    r.hear(.Side { what: .Go(.Board(number(1))) })
-    let at = r.a.window.side.on
-    assert !leads(mut r, 8) && r.shows_page(7) && r.asks_about() is .None && r.a.window.side.on == at && r.a.window.pulls.has_draft()
-    // The page itself, with the words on it, is no other place.
-    assert leads(mut r, 7) && r.a.window.side.on is .Pulls && r.a.window.pulls.has_draft()
-}
-
 test "Refresh has the engine let go of the list first, and reads it only then" {
     for is_refused in [false, true] {
         let r = on_list()

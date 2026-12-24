@@ -306,14 +306,10 @@ priv fn Mac.begin_pull(mut a: Mac, url: str) {
 }
 
 /// Shows the page of that pull request, unless another one there has unsent words: then the user is asked first.
-/// Somebody else than the user, as an agent that leads them there, never gets that far: what they write stays before them. False when it was left.
-fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>, by_agent: bool = false) -> bool {
-    let is_there = a.window.pulls.page.any({ page => data.pull_key(page.url) == data.pull_key(url) })
-    if by_agent && a.window.pulls.has_draft() && !is_there { return false }
+fn Mac.open_pull(mut a: Mac, url: str, mut cmds: ui.Cmds<Msg>) {
     a.window.side.on = .Pulls
-    if is_there { return true }
+    if a.window.pulls.page.any({ page => data.pull_key(page.url) == data.pull_key(url) }) { return }
     if a.window.pulls.has_draft() { a.asks_leave(.To(url.clone()), mut cmds) } else { a.begin_pull(url) }
-    true
 }
 
 /// Does what the two gave out.
@@ -323,7 +319,7 @@ fn Mac.heed_pulls(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     for page in mut a.window.pulls.page { outs.append_move(std.mem.replace(mut page.outs, [])) }
     for i in 0..outs.len() {
         match outs[i] {
-            .Pull(url) => { let _ = a.open_pull(url, mut cmds) }
+            .Pull(url) => a.open_pull(url, mut cmds)
             .Web(url) => a.window.open_web(url)
             .Linear(url) => if data.pull_parts(url) is .Some(parts) { a.window.open_web("https://linear.review/${parts.0}/pull/${parts.1}") }
             .Copy(text) => a.window.chats.asks.push(.Copy { text: text.clone() })
