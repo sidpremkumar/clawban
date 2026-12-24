@@ -43,6 +43,8 @@ pub enum Msg {
     Sweep { what: screens.board_settings.SweepIn }
     /// The engine had its time to say where link `n` opens.
     Late { n: u64 }
+    /// What the user is asked while T3 Code is closed.
+    T3 { what: GateIn }
     /// The search, or what can be brought in.
     Finds { what: FindsIn }
     /// ⌘V where nothing takes what is typed, and then what the clipboard has.
@@ -75,7 +77,7 @@ pub enum Msg {
     /// What the engine wished to open, by the wish's number: false when that app isn't on this Mac.
     Opened { number: u64, is: bool }
     /// Whether the app itself, which the user pressed to open, is on this Mac.
-    AppCame { app: shell.AgentApp, is: bool }
+    RexCame { is: bool }
     /// This app for links isn't on this Mac.
     Lacks { app: str }
     /// Whether T3 Code is there for the thread's page that the user pressed.
@@ -403,10 +405,11 @@ impl shell.App<Win, Msg> for Mac {
                 a.theme_came(it)
             }
             .Late { n } => a.window.lead_late(n)
+            .T3 { what } => a.window.heed_gate(what, a.open)
             // Without T3 Code on this Mac.
             .PageIn { url, is } => if !is { a.window.chats.asks.push(.OpenWeb { url: url.clone() }) }
             .Opened { number, is } => a.window.orders.push(.Answer { number, granted: is })
-            .AppCame { app, is } => if !is { a.show(kit.Toast { mood: .Warning, title: "${if app == .Rex { "Rex.app" } else { "T3 Code" }} isn't on this Mac.", key: "app" }, mut cmds) }
+            .RexCame { is } => if !is { a.show(kit.Toast { mood: .Warning, title: "Rex.app isn't on this Mac.", key: "app" }, mut cmds) }
             .Lacks { app } => for s in mut a.window.prefs.open { if !s.around.lacks.contains(app) { s.around.lacks.push(app.clone()) } }
             .Again => {
                 a.window.stand = .Starting
@@ -519,6 +522,7 @@ impl shell.App<Win, Msg> for Mac {
         a.window.look(a.open)
         a.window.ask_services(a.open)
         a.window.time_leads(mut cmds)
+        a.window.time_t3(a.open, mut cmds)
         a.window.follow_theme(mut cmds)
         if a.window.rests != rests { cmds.after(std.time.millis(RESTS_MS), .Rested { n: a.window.rests }) }
     }

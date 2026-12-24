@@ -249,6 +249,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun: A | – |
 | Linear's answer to a renewal of the sign-in gets lost on the way: what the user sees then, and whether signing in again mends it | 12 | Open | not begun: B | – |
 | New Session: files and pictures that go with the prompt | 8 | 6a | merged | – |
+| A: when a board's agents run in T3 Code and it is installed but doesn't run, the window says so before anything else, with a button that opens T3 Code and one to go on without it. It goes by itself once T3 Code answers, and one missed answer, as at a restart, doesn't bring it up | 8 | 6a | in PR #768 | 100 / 155 |
 | A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | merged | – |
 | A board's icon that is an animated GIF moves | 8 | 6g | merged | – |
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
@@ -331,10 +332,10 @@ line here is open**, that is until every line says "merged" or "not built".
 | Updates: a feed that isn't signed with our key is never taken, however long that lasts. So if the key is ever lost, every copy has to be replaced by hand | 10 | 3b | merged | – |
 | The engine of a release takes its own app and MCP server and nobody else's: `scripts/pack/signed.sh` has passed with programs signed ad hoc, and has to pass with the real certificate | 10 | Open | not begun: A | – |
 | Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included, a build that is taken back while it waits for the app to quit, and a press while Sparkle is busy that leads all the way to the new version. It needs an unlocked Mac that nobody touches. Automatic installs stay off until it has passed | 10 | Open | not begun: A | – |
-| A: a restart, a logout or a shutdown of the Mac goes on by itself once Clawban is gone, and is called off only when the user stays because of unsent words | 10 | 6h | in PR #783 | 60 / 35 |
-| A: what is typed or pressed right before the app quits is with the engine first, which has up to five seconds for it. What the app doesn't hear to be saved by then is named at the next start | 8 | 6h | in PR #783 | 65 / 75 |
-| A: after a fault the app opens again by itself, and when somebody ended it, by force too, it stays closed | 10 | 6h | in PR #783 | 20 / 20 |
-| A: a start that doesn't get the data folder writes nothing in it, and unsent words are kept only in the folder that the app holds | 8 | 6h | in PR #783 | 10 / 35 |
+| A: a restart, a logout or a shutdown of the Mac goes on by itself once Clawban is gone, and is called off only when the user stays because of unsent words | 10 | 6h | in PR #784 | 60 / 35 |
+| A: what is typed or pressed right before the app quits is with the engine first, which has up to five seconds for it. What the app doesn't hear to be saved by then is named at the next start | 8 | 6h | in PR #784 | 65 / 75 |
+| A: after a fault the app opens again by itself, and when somebody ended it, by force too, it stays closed | 10 | 6h | in PR #784 | 20 / 20 |
+| A: a start that doesn't get the data folder writes nothing in it, and unsent words are kept only in the folder that the app holds | 8 | 6h | in PR #784 | 10 / 35 |
 | A quiet look, with nothing half done on the Mac, whether a real restart goes through with Clawban open: with its window open, and with only its item in the menu bar | 12 | Open, the user | not begun: B | – |
 | B: Clawban opened again while the last one is still ending opens once that is gone. Today the press does nothing then | 10 | Open | not begun: B | – |
 | B: going back to an older release after the newer one was withdrawn | 10 | 6h | not built, different on purpose: Clawban never goes back to an older build, and a withdrawn release is mended with a newer one | – |

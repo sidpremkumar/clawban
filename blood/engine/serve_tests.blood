@@ -307,6 +307,10 @@ test "in a dry run the app's own look asks no service, and the button in Setting
             b.server.sets_up(mut b.hub, 1, data.Ask { change: "$is_dry_run ${by_itself is .Some(true)}", by: .User, command: .App(what.clone()) }, what)
         }
         assert Shared.with_mutex(state) { mut all => all.clone() } == ["false true false", "true false false"]
+        let look: data.AppCommand = .T3 { opens: false }
+        b.server.owner.is_dry_run = true
+        b.server.sets_up(mut b.hub, 1, data.Ask { change: "t3", by: .User, command: .App(look.clone()) }, look)
+        assert Shared.with_mutex(state) { mut all => all.len() } == 2
     } }
 }
 
