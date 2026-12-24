@@ -680,12 +680,15 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - **Keys and sign-ins take minutes, and go past the owner.** `Server.came` gives what `engine.is_set_up` names straight to the workers,
   through `Outside.set_up`, and only from the user. So neither such a command nor its answer is in a file, and `Bearers.hide` has the key out of every log
   before anything is tried. `engine.InSettingUp` does it, `Owner.has_set_up` takes what came of it, and only then the caller hears: a refusal
-  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove. All of one call has to end within the five and a half minutes. All share one `SignIns`:
+  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove.
+  The window sends one with `by_itself` at the start and every five minutes while it can be seen: that one starts nothing that only
+  Settings shows, and none of it happens in a dry run. All of one call has to end within the five and a half minutes. All share one `SignIns`:
   the live `Accounts.sign_in` goes on only while its number is the last, so a new sign-in and `EndSignIn` wait for none. A key goes nowhere before `may_set` passed, and is
   taken out of every failure.
 - **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
-  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
-  calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
+  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. Without
+  one the token goes nowhere: `SettingsPage.confirms_grafana` has Settings ask, and the user's press sends `AppCommand.ConfirmGrafana` with
+  the address they saw. No start of the engine writes into the file of keys.
 
 ## What the screens read
 

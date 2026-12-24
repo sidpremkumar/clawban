@@ -40,7 +40,7 @@ pub shareable service Outside {
     /// Something the app shows of the boards. Nobody hears how it went.
     fn show(wish: data.Wish);
     /// What `is_set_up` names. `Within.SetUp` says what came of it.
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>);
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool);
     /// `Lates.read` says what came of it.
     fn read(what: data.Read, wants: Needed);
 }
@@ -239,9 +239,11 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
 /// It goes past the owner, so that no key gets into a file. Another's word doesn't get here, and is refused all the same.
 fn Server.sets_up(mut s: Server, mut hub: Hub, id: u64, ask: data.Ask, what: data.AppCommand) needs { Serves } {
     if ask.by != .User { return say(mut hub, id, .Refused(data.Refused { why: ONLY_THE_USER }), false) }
+    // Nobody asked for that one.
+    if what is .Recheck { by_itself: .Some(true) } && s.owner.is_dry_run { return say(mut hub, id, .Did(data.Answer { made: [], notes: [], dry_run: .Some(true) }), false) }
     // Before anything can fail over it, so that no log ever has it.
     if what is .SetSecret { value: .Some(key), .. } { Bearers.hide(key.trim()) }
-    if s.waits(mut hub, id, ask) { Outside.set_up(ask.change, what, s.owner.settings.value.grafana.value.url, s.owner.settings.value.rex.value.local_repos.map({ r => r.value.path.clone() })) }
+    if s.waits(mut hub, id, ask) { Outside.set_up(ask.change, what, s.owner.settings.value.grafana.value.url, s.owner.settings.value.rex.value.local_repos.map({ r => r.value.path.clone() }), s.owner.settings.value.rex.value.enabled) }
 }
 
 fn version(line: str) -> u64 fails { std.json.Bad } { std.json.Cursor.new(line).field("v")?.as_u64()? }

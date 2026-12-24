@@ -12,6 +12,8 @@ struct Town {
     secrets: Map<str, str> = Map.new(), has_rex: bool = true, has_t3: bool = true, slow: bool = false, locked: bool = false, gives_up: bool = false
     /// Method, address, authorization and how many redirects.
     sent: Vec<str> = [], ran: Vec<str> = [], now: u64 = 0
+    /// The secrets that were written or taken away.
+    wrote: Vec<str> = []
 }
 
 priv fn all_well() -> Vec<(str, u32, str)> {
@@ -40,7 +42,7 @@ layer Outdoors(town: Shared<std.sync.Mutex<Town>>, signing_in: Shared<std.sync.M
     }
     fn sha256(bytes: Vec<u8>) -> Vec<u8> { Vec.from_fn(32, { _ => 7 }) }
     fn may_set() fails { outside.Failed } {}
-    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {}
+    fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } { Shared.with_mutex(town) { mut t => t.wrote.push("$name ${value.is_some()}") } }
     fn find(tool: str) -> Option<str> { Shared.with_mutex(town) { mut t => if if tool == "rex" { t.has_rex } else { t.has_t3 } { .Some("/bin/$tool") } else { .None } } }
     fn run(what: outside.Run) -> outside.Ran fails { outside.Failed } {
         Shared.with_mutex(town) { mut t =>
@@ -151,6 +153,13 @@ test "each service says how it stands, and what is missing" {
         let three: (Vec<str>, Town) = came(town.clone(), .Look)
         assert three.0[0] == "\"refused\" Not reachable. Is T3 Code running?" && three.0[2].starts_with("\"refused\" ") && three.0[3].starts_with("\"needsSetup\" ")
         assert !three.1.sent.any({ line => line.contains("g.example.com") })
+        // Neither the address nor the token is in what a service says about itself, also when its answer has them.
+        town.secrets.insert(data.GRAFANA_ADDRESS.clone(), "https://g.example.com")
+        for status in [302u32, 400, 401, 429, 500] {
+            town.says = [("https://g.example.com/api/org", status, "{\"message\":\"no $KEY at https://g.example.com\"}")]
+            let row: str = came(town.clone(), .Look).0[3].clone()
+            assert !row.starts_with("\"works\"") && !row.contains("example.com") && !row.contains(KEY)
+        }
         town.locked = true
         let four: (Vec<str>, Town) = came(town.clone(), .Look)
         assert four.0[2] == "\"unreadable\" The saved keys can't be read." && four.0[3] == four.0[2]
@@ -165,6 +174,19 @@ test "when every service answers in the last moment, one look at all of them sti
         // Linear's sign-in is renewed twice, which is the most there is.
         assert one.1.sent.filter({ line => line.contains("linear") }).len() == 4 && one.1.ran.len() == 1
         assert one.1.now / 1_000_000 > 180_000 && one.1.now / 1_000_000 < engine.Patience {}.long_ms - 60_000
+    }
+}
+
+test "a look that fails or finds nobody asks each service once, and signs nobody out" {
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let token: str = "https://mcp.linear.app/token"
+        for says in [Vec<(str, u32, str)>.new(), [(token.clone(), 503u32, "")], [(token.clone(), 400, "{\"error\":\"invalid_grant\"}")]] {
+            let town: Town = Town { says: says.clone() }
+            for (name, key) in [(data.LINEAR_SIGN_IN, EXPIRED), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
+            let (rows, after): (Vec<str>, Town) = came(move town, .Look)
+            assert rows.all({ row => !row.starts_with("\"works\"") && !row.starts_with("\"off\"") }) && after.wrote.is_empty()
+            for at in ["linear.app", "g.example.com", "127.0.0.1"] { assert after.sent.filter({ line => line.contains(at) }).len() == 1 }
+        }
     }
 }
 

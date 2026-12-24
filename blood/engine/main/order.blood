@@ -102,12 +102,10 @@ pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
 @derive(Copy)
 pub struct Opened { priv is_done: bool }
 
-/// The first steps of the program. `grafana` is the address in the settings. In a dry run nothing is kept, and it starts all the same: then
-/// Grafana's token goes nowhere until it is entered again.
-pub fn open_up(grafana: str) -> Opened needs { outside.Secrets } {
+/// The first steps of the program. No start writes into the file of keys.
+pub fn open_up() -> Opened needs { outside.Secrets } {
     // The redactor has each once it was read.
     for name in [outside.LINEAR_KEY, outside.LINEAR_SIGN_IN, outside.GRAFANA_TOKEN, outside.T3_TOKEN] { let _ = (try outside.Secrets.get(name)).is_ok() }
-    let _ = (try engine.note_grafana(grafana)).is_ok()
     Opened { is_done: true }
 }
 
