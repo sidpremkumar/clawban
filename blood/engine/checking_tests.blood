@@ -12,6 +12,8 @@ struct KeyRing {
     fails: Option<outside.Failed> = .None, cant_keep: Option<outside.Failed> = .None
     /// Commands that come while the browser is open.
     meanwhile: Vec<data.AppCommand> = [], here: Vec<data.Runtime> = [.T3, .Rex]
+    /// These can't be read.
+    unread: Vec<str> = []
 }
 
 layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.sync.Mutex<SignIns>>): outside.Accounts, outside.Desktop, outside.Secrets, outside.RexHooks, outside.AgentTools, outside.Repos {
@@ -53,7 +55,12 @@ layer KeyRings(ring: Shared<std.sync.Mutex<KeyRing>>, signing_in: Shared<std.syn
         outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works }, rows: [data.NeedRow { name: "Rex CLI", state: .Works, says: "v1" }] }
     }
     fn is_here(app: data.Runtime) -> bool { Shared.with_mutex(ring) { mut d => d.here.contains(app) } }
-    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } { Shared.with_mutex(ring) { mut d => d.secrets.lookup(name).map({ move text => outside.Secret.new(text) }) } }
+    fn get(name: str) -> Option<outside.Secret> fails { outside.Failed } {
+        Shared.with_mutex(ring) { mut d =>
+            if d.unread.contains(name) { fail outside.Failed { fault: .Unreadable, why: "It can't be read." } }
+            d.secrets.lookup(name).map({ move text => outside.Secret.new(text) })
+        }
+    }
     fn may_set() fails { outside.Failed } { Shared.with_mutex(ring) { mut d => if d.cant_keep is .Some(why) { fail why.clone() } } }
     fn set(name: str, value: Option<outside.Secret>) fails { outside.Failed } {
         Shared.with_mutex(ring) { mut d =>
@@ -101,6 +108,19 @@ test "a key is tried before it is kept, and the answer says whose it is" {
         let .Ok(done) = came[0] else { assert false; return }
         assert done.answer.notes == ["Connected as Ada."] && done.services == [data.ServiceRow { service, state: .Works, says: "Connected as Ada." }]
         assert done.ready.clone().and_then({ move all => all.lookup(name) }) == .Some(true)
+    }
+}
+
+test "a connection to T3 Code that can't be read is there, and hides none of the other keys" {
+    let all: Vec<Vec<str>> = [[data.T3_TOKEN], [data.LINEAR_KEY, data.LINEAR_SIGN_IN, data.GRAFANA_TOKEN, data.T3_TOKEN]]
+    for unread in all {
+        let is_file: bool = unread.len() > 1
+        let (came, _) = at_ring([.Recheck {}], KeyRing { secrets: holding(data.LINEAR_KEY, KEY), unread: unread.clone() })
+        let .Ok(done) = came[0] else { assert false; return }
+        // Without the file of keys nobody knows of any.
+        if is_file { assert done.ready.is_none(); continue }
+        let .Some(known) = done.ready else { assert false; return }
+        assert known.lookup(data.T3_TOKEN) == .Some(true) && known.lookup(data.LINEAR_KEY) == .Some(true) && known.lookup(data.GRAFANA_TOKEN) == .Some(false)
     }
 }
 
