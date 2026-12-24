@@ -64,12 +64,16 @@ priv fn draw_dropping(t: kit.Theme, mut v: ui.View<In>) {
 priv fn Screen.fill_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     if c.running || !c.note.is_empty() {
-        v.row("line", ui.Box { w: .Fill, h: kit.pt(LINE), gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v =>
-            if c.running { kit.spinner(mut v, "works", .Blue, 10.5) }
-            v.text("note", c.line(), t.words(mut v, .Meta, if c.running { .Blue } else { c.note_tone }))
-        }
+        v.row("line", ui.Box { w: .Fill, h: kit.pt(LINE), gap: kit.SPACE_SM, align: .Center, pad: ui.Insets.xy(EDGE, 0.0) }) { mut v => s.draw_line(t, 10.5, mut v) }
     }
     if c.has_box() { s.draw_box(t, mut v) } else { s.draw_form(t, mut v) }
+}
+
+/// What the line over the box says, in a row: that the agent works and how many messages wait, or how its last run ended.
+pub fn Screen.draw_line(s: Screen, t: kit.Theme, spins: f32, mut v: ui.View<In>) {
+    let c = s.talks[s.now]
+    if c.running { kit.spinner(mut v, "works", .Blue, spins) }
+    v.text("note", c.line(), t.words(mut v, .Meta, if c.running { .Blue } else { c.note_tone }))
 }
 
 priv fn Screen.draw_header(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
