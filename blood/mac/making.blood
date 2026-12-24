@@ -14,8 +14,6 @@ pub enum MakingIn {
     Board { what: screens.board_settings.In }
     /// Back from the board to the session.
     Turn
-    /// The folder that the user picked for whichever shows.
-    Folder { path: str }
 }
 
 /// What was typed before a fault, for `recover`: one session for a board at most, and a new board.
@@ -211,7 +209,6 @@ fn Mac.on_making(mut a: Mac, move it: MakingIn, mut cmds: ui.Cmds<Msg>) {
             asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Making { what: .Board { what: move what } } })) })
         }
         .Turn => a.make(false, "", mut cmds)
-        .Folder { path } => if a.window.making.shows_form() { for f in mut a.window.making.form { f.chose_folder(path) } } else { for s in mut a.window.making.session { s.picked(path) } }
     }
 }
 
@@ -230,7 +227,7 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 if n != 0 { a.window.making.asked.push((a.window.count, n)) }
             }
             .Ask(what) => a.window.asks_for(what)
-            .ChooseFolder => a.asks.push(.PickFolder { win: .Main })
+            .ChooseFolder => a.window.ask_folder(.Session)
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .Say { text } => a.show(kit.Toast { mood: .Info, title: text.clone(), key: "session" }, mut cmds)
             .Board => turns = true
@@ -248,7 +245,7 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
                 a.window.making.makes = .Some(a.window.count)
             }
             .Ask(what) => a.window.asks_for(what)
-            .ChooseFolder => a.asks.push(.PickFolder { win: .Main })
+            .ChooseFolder => a.window.ask_folder(.NewBoard)
             .AddRepo { folder } => {
                 a.window.act(.App(.AddRepo { folder: folder.clone() }))
                 a.window.making.adds = .Some(a.window.count)
