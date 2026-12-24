@@ -35,7 +35,7 @@
 | `clawban-domain/src/search/tests.rs` `empty_query_lists_in_flight_first_then_recent` | `rules/search_tests.blood` "without a query the agents that want the user come first, then those at work, then the latest" |
 | `clawban-domain/src/search/tests.rs` `unattached_linear_references` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
 | `clawban-domain/src/search/tests.rs` `suggestions_are_the_named_tickets_then_similar_titles` | later: step 8: `screens.search`: what a quick task suggests while its prompt is typed |
-| `clawban-domain/src/search/tests.rs` `mentions_find_the_token_and_replace_it` | later: step 8: `screens.captain`: the composer's mentions |
+| `clawban-domain/src/search/tests.rs` `mentions_find_the_token_and_replace_it` | `kit/composer/offers_tests.blood` "what is typed after an @ finds cards by title or number" and "a pick takes the place of what was typed, with one space after it" |
 | `clawban-domain/src/search/tests.rs` `mentions_list_home_cards_first` | later: step 8: `screens.captain`: the composer's mentions |
 | `clawban-domain/src/search/tests.rs` `mentions_are_the_cards_and_boards_that_were_given_and_no_copies` | later: step 8: `screens.captain`: the composer's mentions |
 | `clawban-domain/src/search/tests.rs` `mentions_find_other_boards_and_canvases` | later: step 8: `screens.captain`: the composer's mentions |

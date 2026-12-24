@@ -100,9 +100,9 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests.rs` `a_card_named_from_elsewhere_goes_in_at_the_caret` | later: step 8: cards are named from the board, which is another screen |
 | `mac/src/screens/captain/tests.rs` `a_ticket_no_card_has_is_linked_when_linear_lists_its_team` | later: step 8: Linear's teams |
 | `mac/src/screens/captain/tests.rs` `command_return_steers_only_while_a_turn_runs` | later: step 8: steering a turn needs the engine |
-| `mac/src/screens/captain/tests/mentions.rs` `an_at_and_a_slash_list_these_in_this_order` | `chat/chat_tests.blood` "an @ lists cards by title or number, and puts in a link". Skills after a slash are step 8's |
+| `mac/src/screens/captain/tests/mentions.rs` `an_at_and_a_slash_list_these_in_this_order` | `chat/chat_tests.blood` "an @ lists cards over the box, and puts in a link" and "a / lists the skills where the agent works, and each conversation its own" |
 | `mac/src/screens/captain/tests/mentions.rs` `a_redraw_looks_for_no_card_again` | not covered: there is nothing kept that could be stale. Cards are looked for when something is typed (`Screen.update`), and a frame has no way to do it |
-| `mac/src/screens/captain/tests/mentions.rs` `a_redraw_looks_for_no_skill_again` | later: step 8: skills after a slash |
+| `mac/src/screens/captain/tests/mentions.rs` `a_redraw_looks_for_no_skill_again` | `kit/composer/offers_tests.blood` "the light goes round, and stays with its skill when others come": what is listed is kept, and only typing, a key or other skills look again |
 | `mac/src/screens/captain/tests/panels.rs` `an_agents_chat_takes_the_place_of_its_card` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate". Which board and card show is step 8's, in `mac` |
 | `mac/src/screens/captain/tests/panels.rs` `the_captain_comes_back_whatever_ends_the_agents_chat` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
 | `mac/src/screens/captain/tests/panels.rs` `a_card_without_a_thread_has_no_chat` | `screens/captain/panel_tests.blood` "a card's agent takes the captain's place until the user goes back or it is gone, and so does a mission's mate" |
@@ -118,7 +118,7 @@ The rows of `clawban-kit/src/chat/tests.rs` are in `text.md`, where card 2c bega
 | `mac/src/screens/captain/tests/panels.rs` `pressing_a_video_opens_its_file_or_its_page` | `chat/chat_tests.blood` "a picture or a video opens with a press" |
 | `mac/src/screens/captain/tests/panels.rs` `in_the_shipping_yard_the_chat_leaves_its_bar_to_the_yard` | later: step 8: the panel round the chat isn't in this screen |
 | `mac/src/screens/captain/tests/panels.rs` `whatever_unfolds_does_from_the_keyboard` | `chat/chat_tests.blood` "what folds does so from the keyboard" |
-| `mac/src/screens/captain/tests/panels.rs` `a_chat_offers_the_skills_and_the_threads_that_t3_has` | later: step 8: skills and threads |
+| `mac/src/screens/captain/tests/panels.rs` `a_chat_offers_the_skills_and_the_threads_that_t3_has` | `mac/chats_tests.blood` "a / lists what the agent of the open chat has where it works, read once for each place". later: step 8: a thread to pick |
 | `mac/src/screens/captain/header.rs` `the_status_line_shows_only_when_there_is_more_than_a_healthy_captain` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" for the minion. How full the chat is comes with the rest of step 8 |
 | `mac/src/screens/captain/header.rs` `the_inbox_tab_counts_what_waits` | `screens/captain/panel_tests.blood` "the bar has the captain's state, the tabs with what waits, and Close, and all is reached with Tab" |
 | `mac/src/screens/captain/composer.rs` `a_long_form_and_an_open_inbox_fit_in_the_panel` | later: step 8: the panel round the chat isn't in this screen |
