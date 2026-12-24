@@ -78,7 +78,7 @@ pub fn Call.board(call: Call, text: str) -> data.BoardPage needs { data.Engine }
     let id: Option<base.Id<base.of.Board>> = base.Id.parse<base.of.Board>(wanted)
     if id.is_none() && linked(wanted) is .Some(place) { id = call.board_of(place)? }
     if call.only_board() is .Some(own) {
-        if id is .Some(other) && other != own { fail refused("Access denied: this ${role(call.by)} caller is scoped to its own board.") }
+        if id is .Some(other) && other != own { fail call.off_board() }
         let page: data.BoardPage = call.own_page(own)?
         if id.is_some() || std.text.lower(page.board.name).contains(std.text.lower(wanted)) || base.bare(page.board.name) == base.bare(wanted) { return page }
         fail refused("Access denied or board \"$wanted\" not found in caller's scope.")
@@ -93,11 +93,16 @@ pub fn Call.board(call: Call, text: str) -> data.BoardPage needs { data.Engine }
     board_page(named[0].id)?
 }
 
-/// Which board something is on. Of a caller held to one, only its own board's missions are looked through.
+priv fn Call.off_board(call: Call) -> data.Refused { refused("Access denied: this ${role(call.by)} caller is scoped to its own board.") }
+
+/// Which board something is on. Of a caller held to one, only its own board is looked through, and nothing is asked about a card that
+/// isn't there.
 priv fn Call.board_of(call: Call, place: data.Place) -> Option<base.Id<base.of.Board>> needs { data.Engine } fails { data.Refused, data.Gone } {
     match place {
         .Board(id) => .Some(id)
-        .Card(id) => if card_by_id(id)? is .Some(card) { .Some(card.board_id) } else { .None }
+        .Card(id) => if call.only_board() is .Some(own) {
+            if call.own_page(own)?.cards.any({ row => row.id == id }) { .Some(own) } else { fail call.off_board() }
+        } else if card_by_id(id)? is .Some(card) { .Some(card.board_id) } else { .None }
         .Mission(id) => {
             let among: Vec<base.Id<base.of.Board>> = if call.only_board() is .Some(own) { [own] } else { [row.id for row in boards()?] }
             for board in among { if missions_on(board)?.any({ mission => mission.id == id }) { return .Some(board) } }
@@ -129,10 +134,10 @@ pub fn Call.card(call: Call) -> data.Card needs { data.Engine } fails { data.Ref
     card
 }
 
-/// Without a check of what the caller may touch.
+/// Without a check of what the caller may touch. With a board, nothing is asked about a card that isn't on it.
 priv fn find_card(wanted: str, on: Option<data.BoardPage>) -> data.Card needs { data.Engine } fails { data.Refused, data.Gone } {
     let id: Option<base.Id<base.of.Card>> = if linked(wanted) is .Some(.Card(known)) { .Some(known) } else { base.Id.parse<base.of.Card>(wanted) }
-    if id is .Some(known) && card_by_id(known)? is .Some(card) { if on is .Some(page) && page.board.id != card.board_id { } else { return card } }
+    if id is .Some(known) && (if on is .Some(page) { page.cards.any({ row => row.id == known }) } else { true }) && card_by_id(known)? is .Some(card) { return card }
     let cards: Vec<data.Card> = []
     let live: std.Set<base.Id<base.of.Board>> = std.Set.new()
     if on is .Some(page) { cards = cards_on(page.board.id)? } else {
