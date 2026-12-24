@@ -405,12 +405,28 @@ pub fn is_issue_name(text: str) -> bool {
 /// The name of a Linear issue in capitals, from that name in any case or from the issue's address, whatever follows it there.
 pub fn issue_named(text: str) -> Option<str> {
     let name: str = text.trim().clone()
-    if name.contains("/") {
-        let parts: Vec<str> = [part.clone() for part in with_scheme(name).split("?")[0].split("#")[0].split("/") if !part.is_empty()]
-        if parts.len() < 5 || !(std.text.lower(parts[1]) is "linear.app" | "www.linear.app") || parts[3] != "issue" { return .None }
-        name = parts[4].clone()
-    }
+    if name.contains("/") { name = in_linear_app(name, "issue")? }
     if is_issue_name(name) { .Some(std.text.upper(name)) } else { .None }
+}
+
+/// What stands behind `linear.app/<workspace>/<kind>/` in an address of Linear's, without what follows it there.
+priv fn in_linear_app(link: str, kind: str) -> Option<str> {
+    let parts: Vec<str> = [part.clone() for part in with_scheme(link).split("?")[0].split("#")[0].split("/") if !part.is_empty()]
+    if parts.len() < 5 || !(std.text.lower(parts[1]) is "linear.app" | "www.linear.app") || parts[3] != kind { return .None }
+    .Some(parts[4].clone())
+}
+
+/// The title in a review link of Linear's, `linear.app/<workspace>/review/<title>-<12 hex digits>`: small letters and digits, with
+/// dashes between the words. The link has to be all of the text.
+pub fn title_in_review(link: str) -> Option<str> {
+    let link: str = link.trim().clone()
+    if link.split_whitespace().len() != 1 { return .None }
+    let name: str = in_linear_app(link, "review")?
+    let words: Vec<str> = name.split("-")
+    let last: str = words[words.len() - 1].clone()
+    let is_id = last.len() == 12 && std.bytes.of_str(last).all({ b => std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'f') })
+    let title: str = if is_id && words.len() > 1 { name[..name.len() - 13].clone() } else { name.clone() }
+    if title.is_empty() { .None } else { .Some(title) }
 }
 
 /// The Linear issues that a text names, in capitals, each once and in that order: `PLA-12` anywhere in it, and an issue's address, which

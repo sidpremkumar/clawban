@@ -97,6 +97,38 @@ test "unsent words keep their page until the user says so, also on a review boar
     assert r.a.window.pulls.asking == .Some(.To(gate_url(7)))
 }
 
+test "an open question about merging stays behind with its pull request when the board's picked one changes, and the next press merges nothing" {
+    let ready: fn(u64) -> data.PullPage = { n =>
+        let page = gate_page(n)
+        page.pull.head = .Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678")
+        page.pull.review = .Approved
+        page
+    }
+    for way in ["a press on its row", "a page from the engine"] {
+        let r = at_seven()
+        r.heard_of(.Pull(gate_url(7)), .Pull(ready(7)))
+        r.press("Merge")
+        assert r.says("Confirm: squash and merge") && r.commands().is_empty()
+        if way == "a press on its row" { r.hear(.Queue { what: .Find { what: .Line { key: "acme/garden#8", takes: false } } }) } else {
+            let config = known()
+            config.selected = .Some(json.keep(data.ReviewPr { number: 8, repo: "acme/garden" }))
+            r.shows(gates(config))
+        }
+        let _ = r.commands()
+        assert r.has_gate(8) && !r.says("Confirm: squash and merge")
+        r.heard_of(.Pull(gate_url(8)), .Pull(ready(8)))
+        assert r.says("Gate 8 squeaks.") && !r.says("Confirm: squash and merge")
+        // A press that was on its way to the question, and one on the button that is there now, which only asks.
+        r.hear(.Pulls { what: .Page { what: .MergeNow { way: screens.review.Way { method: .Squash, as_admin: false } } } })
+        r.press("Merge")
+        std.test.assert_eq("$way: what went out", (r.commands().len(), r.says("Confirm: squash and merge")), (0u64, true))
+        // Back at the first one nothing is open either.
+        r.hear(.Queue { what: .Find { what: .Line { key: "acme/garden#7", takes: false } } })
+        r.heard_of(.Pull(gate_url(7)), .Pull(ready(7)))
+        assert r.has_gate(7) && !r.says("Confirm: squash and merge")
+    }
+}
+
 test "unsent words outlive another board, one that goes, a queue without their pull request and their own board" {
     let r = at_seven()
     r.types_words()

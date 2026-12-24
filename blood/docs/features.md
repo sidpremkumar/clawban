@@ -123,7 +123,7 @@ line here is open**, that is until every line says "merged".
 | The card's page: its title, facts, due date with a calendar, notes and menu | 8 | 3c | merged | 1,965 / 550 for this and the next two, and 170 / 40 in step 2 |
 | The card's page: its agent with the main button, and its pull requests | 8 | 3c | merged | |
 | The card's page: starting an agent | 8 | 3c | merged | |
-| The card's page: a half-typed secret goes with the page, the window and the engine, as in the chats | 8 | 3c | not begun | with the lines above |
+| The card's page: a half-typed secret goes with the page, the window and the engine, as in the chats | 8 | 3c | merged | with the lines above |
 | The card's sheets for labels and for its thread | 8 | 3c | merged | |
 | The card's sheet for a ticket in Linear | 8 | 3c | merged | 230 / 165 |
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |

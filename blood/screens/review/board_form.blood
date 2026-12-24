@@ -35,12 +35,7 @@ fn Searching.said(f: Searching) -> Vec<str> { [one.value.trim().clone() for one 
 
 fn Form.has_draft(f: Form) -> bool { match f { .Add(add) => !add.link.value.trim_view().is_empty(), .Settings(it) => (it.said(), it.own) != it.first } }
 
-/// "is a review link of Linear's": `https://linear.app/acme/review/some-words-0123456789ab`.
-fn is_linear_review(text: str) -> bool {
-    let parts = [part.clone() for part in text.trim().split("/") if part != ""]
-    parts.len() >= 5 && (parts[1] == "linear.app" || parts[1] == "www.linear.app") && parts[3] == "review"
-}
-fn Adding.can_go(add: Adding) -> bool { add.looks == "" && (pr_of(add.link.value).is_some() || is_linear_review(add.link.value)) }
+fn Adding.can_go(add: Adding) -> bool { add.looks == "" && (pr_of(add.link.value).is_some() || data.title_in_review(add.link.value).is_some()) }
 
 /// Those of the board's cards that nobody added yet.
 fn Queue.from_cards(s: Queue) -> Vec<data.ReviewPr> { [pr.clone() for pr in s.cards if !s.config.pinned.any({ one => one.value == pr })] }
