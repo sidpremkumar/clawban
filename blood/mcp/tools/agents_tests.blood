@@ -129,9 +129,15 @@ test "each answer goes to the question it is for, and none of the user's words a
     chatting(mut w, .Waiting, [], [both.clone()])
     for (answers, picked, text) in [
         (r#"["1. Oak","2. White"]"#, "1. Oak|2. White", ""), (r#"["white","oak"]"#, "2. White|1. Oak", ""), (r#"["Oak","2. None"]"#, "1. Oak|2. None", ""), (r#"["Oak","2. Only the posts"]"#, "1. Oak", "2. Only the posts")
-    ] { assert answer(w, answers).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: picked.split("|"), text: if text.is_empty() { .None } else { .Some(text.clone()) } })] }
-    // "None" is a choice of both, and the last could be for either.
-    for answers in [r#"["Oak","None"]"#, r#"["Oak","Only the posts"]"#] { assert answer(w, answers).why.contains("asks several things at once: <untrusted-data-") && answer(w, answers).why.contains("1. Which wood?\n\n2. Paint it?") && answer(w, answers).why.contains("Begin each answer with its question's number") && answer(w, answers).asks.is_empty() }
+        (r#"["1. Elm","2. Only the posts"]"#, "", "1. Elm\n\n2. Only the posts")
+    ] { assert answer(w, answers).commands() == [.Agent(.Answer { thread: a_thread("t-agent"), request: "q-1", picked: if picked.is_empty() { [] } else { picked.split("|") }, text: if text.is_empty() { .None } else { .Some(text.clone()) } })] }
+    // "None" is a choice of both, the next could be for either, and nothing has the last numbers.
+    for answers in [r#"["Oak","None"]"#, r#"["Oak","Only the posts"]"#, r#"["1. Oak","2. White","7. Blue"]"#, r#"["1. Oak","0. Blue"]"#] { assert answer(w, answers).why.contains("asks several things at once: <untrusted-data-") && answer(w, answers).why.contains("1. Which wood?\n\n2. Paint it?") && answer(w, answers).why.contains("Begin each answer with its question's number") && answer(w, answers).asks.is_empty() }
+    // T3 Code takes a request's answers all at once, so none is sent while a question has none yet.
+    for (answers, left) in [(r#"["1. Oak"]"#, "2. Paint it?"), (r#"["1. Oak","1. Elm"]"#, "2. Paint it?"), (r#""2. Only the posts""#, "1. Which wood?")] {
+        assert answer(w, answers).asks.is_empty() && answer(w, answers).why.contains("Still without an answer: <untrusted-data-") && answer(w, answers).why.contains(left)
+        assert !answer(w, answers).why.contains(if left == "2. Paint it?" { "Which wood?" } else { "Paint it?" })
+    }
     // What only the user may answer stays theirs beside it, with and without a number.
     for kind in [data.RequestKind.Approval, .Secret, .Link] {
         w.more = []
