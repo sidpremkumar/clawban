@@ -30,14 +30,14 @@ pub fn Phone.moves(p: Phone, w: ui.Scene<In>, node: ui.Id) -> Vec<data.Column> {
     [c.clone() for c in p.columns if c.id != row.column]
 }
 
-pub fn Phone.move_to(mut p: Phone, w: ui.Scene<In>, node: ui.Id, name: str) {
+/// To the one of `moves` at `at`, as two may have the same name; when that is another by now, to the first with the name.
+pub fn Phone.move_to(mut p: Phone, w: ui.Scene<In>, node: ui.Id, name: str, at: u64 = 0) {
     let .Some(row) = p.card_at(w, node) else { return }
-    for c in p.moves(w, node) {
-        if c.name != name { continue }
-        p.wants(.Card(.Move { card: row.id, column: c.id, before: .None }))
-        p.says.push("Moved to $name")
-        return
-    }
+    let all = p.moves(w, node)
+    let named = if at < all.len() && all[at].name == name { Option<u64>.Some(at) } else { all.view_of().find_index({ c => c.name == name }) }
+    let .Some(i) = named else { return }
+    p.wants(.Card(.Move { card: row.id, column: all[i].id, before: .None }))
+    p.says.push("Moved to $name")
 }
 
 /// One step back: out of a sheet, the canvas, the message board or a card.
