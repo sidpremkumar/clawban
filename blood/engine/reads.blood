@@ -17,6 +17,8 @@ const MOST_FOUND: u64 = 500
 @derive(Eq) pub struct Needed { pub from: Vec<str> = [], pub named: Vec<str> = [], pub cards: Vec<outside.AtWork> = [] }
 /// Where the user keeps the skills of the agents' command lines. `claude` is `$CLAUDE_CONFIG_DIR`.
 pub struct Homes { pub home: str, pub claude: Option<str> = .None }
+/// T3 Code may name a project's folder from the user's own, as `~/…`, and neither `gh`, `git` nor a look at files knows that way.
+priv fn Homes.whole(h: Homes, folder: str) -> str { if folder == "~" || folder.starts_with("~/") { "${h.home}${folder[1..]}" } else { folder.clone() } }
 /// `later` asked when it had begun. What they get is read after that, for they may have changed something in between.
 struct Reading { what: data.Read, guests: Vec<u64>, later: Vec<u64> = [] }
 /// A review board's are all in `rest`.
@@ -173,20 +175,21 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
         .Query { query, minutes } => .Query(outside.Grafana.query(query, minutes)?)
-        .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants))
+        .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants, homes))
         .Sources(source) => match source {
             .Threads { project } => .Threads(outside.Agents.threads(project)?.filter({ t => t.runtime == .T3 }))
             .Panes => .Threads(outside.Agents.threads(.None)?.filter({ t => t.runtime == .Rex }))
             .DueIssues { overdue } => .Issues(outside.Linear.issues(.Due { day: wants.from[0].clone(), overdue })?)
             .Projects | .Models(_) | .Model { .. } | .StartsWith { .. } => .Named(outside.Agents.names(source)?)
             .Repos | .Files { .. } | .Branches { .. } => .Named(outside.Repos.names(source)?)
-            .Labels { .. } | .PullLabels { .. } | .Reviewers { .. } => .Named(outside.GitHub.names(source)?)
+            .Labels { folder } => .Named(outside.GitHub.names(.Labels { folder: homes.whole(folder) })?)
+            .PullLabels { .. } | .Reviewers { .. } => .Named(outside.GitHub.names(source)?)
             .LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } => .Named(outside.Linear.names(source)?)
             .Worktrees { .. } => .Own(.Worktrees(worktrees(wants.from, wants.cards)?))
             .GrafanaSources => .Named(outside.Grafana.names(source)?)
             .Skills { folder, runtime } => {
                 let claude: str = skills.claude_folder("${homes.home}/.t3", homes.claude, homes.home)
-                .Named(skills.skills(skills.SkillPlaces { claude, home: homes.home.clone(), project: folder.clone() }, runtime))
+                .Named(skills.skills(skills.SkillPlaces { claude, home: homes.home.clone(), project: if folder is .Some(one) { .Some(homes.whole(one)) } else { .None } }, runtime))
             }
         }
         _ => fail failed(.NotReady, NOT_YET)
@@ -194,11 +197,11 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
 }
 
 /// What can't be read is missing, and `trouble` says why. Nothing more is asked when that would end the same way.
-priv fn all_pulls(of_repos: bool, wants: Needed) -> data.PullsPage needs { outside.GitHub, Passes } {
+priv fn all_pulls(of_repos: bool, wants: Needed, homes: Homes) -> data.PullsPage needs { outside.GitHub, Passes } {
     let (out, known): (data.PullsPage, Set<str>) = (data.PullsPage {}, Set.new())
     for one in wants.from {
         // A folder that has no repository on GitHub has no pull requests either.
-        let repo: str = if of_repos { (try outside.GitHub.repo(one)).ok() ?? { continue } } else { "" }
+        let repo: str = if of_repos { (try outside.GitHub.repo(homes.whole(one))).ok() ?? { continue } } else { "" }
         if of_repos && out.repos.any({ r => r.repo == repo }) { continue }
         match (try outside.GitHub.search(if of_repos { "repo:$repo is:pr is:open sort:created-desc" } else { one.clone() })) {
             .Ok(found) => {
