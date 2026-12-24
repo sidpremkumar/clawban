@@ -129,12 +129,16 @@ const UNREAD: str = "The picture couldn't be read, so it doesn't go with the mes
 /// `id` is where `draw` is called: the scope around it.
 pub fn Screen.new(move talks: Vec<Talk>, id: ui.Id) -> Screen { Screen { talks: move talks, id } }
 
+/// Nobody is there who could take an answer: a secret that is half typed goes, in every chat. Other words stay.
+pub fn Screen.drop_secrets(mut s: Screen) { for c in mut s.talks { c.drop_secret() } }
+
 /// The window closes and the screen stays: its boxes go and what is written in them is kept, also the pictures. `draw` opens them
-/// again. What Return still waited to send isn't sent.
+/// again. What Return still waited to send isn't sent, and a secret that was typed is gone.
 pub fn Screen.leave(mut s: Screen) -> Vec<Out> {
     for c in mut s.talks {
         c.dressed = .None
         c.draft.leave()
+        c.drop_secret()
     }
     s.take()
 }
@@ -344,7 +348,10 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
             .Escape | .Leave => {}
         }
         .Reply => s.reply()
-        .Aside { on } => s.talks[now].aside = on
+        .Aside { on } => {
+            s.talks[now].aside = on
+            s.talks[now].drop_secret()
+        }
         .TakeBack => if s.talks[now].doubted() is .Some(id) { s.talks[now].take_back(id) }
         .Queue { item, what } => s.queue(item, what)
         .Picture { path, image, w, h } => {
@@ -429,6 +436,7 @@ fn Screen.show(mut s: Screen, ix: u64) {
     if ix == s.now || ix >= s.talks.len() { return }
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
+    s.talks[s.now].drop_secret()
     s.focused = .None
     s.now = ix
     // A picture that both show isn't asked for again, so its size goes along.

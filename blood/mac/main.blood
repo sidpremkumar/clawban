@@ -65,11 +65,12 @@ pub struct Mac {
     notice: str = ""
 }
 
-fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), inbox: a.window.inbox.screen.unsent() } }
+fn Mac.work(a: Mac) -> recover.Work { recover.Work { chats: a.window.chats.unsent(), inbox: a.window.inbox.screen.unsent(), bridge: a.window.bridge.unsent() } }
 
 fn Mac.restore(mut a: Mac, move back: recover.Start) {
     a.window.chats.bring_back(back.work.chats)
     a.window.inbox.screen.bring_back(back.work.inbox)
+    a.window.bridge.bring_back(back.work.bridge)
     a.notice = back.notice.clone()
 }
 
@@ -284,6 +285,7 @@ impl shell.App<Win, Msg> for Mac {
         if unopened != "" { a.not_yet(unopened, mut cmds) }
         if a.window.arrive() is .Some(toast) { a.show(toast, mut cmds) }
         if a.window.side.on is .Bridge && !(on is .Bridge) { a.show_bridge(mut cmds) }
+        if !(a.window.side.on is .Bridge) || !a.open { a.window.bridge.leave() }
         let later = a.window.heed_panel()
         if later != "" { a.not_yet(later, mut cmds) }
         a.window.read()

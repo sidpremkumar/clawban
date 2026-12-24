@@ -125,6 +125,9 @@ pub fn Inbox.leave(mut s: Inbox) {
     s.crew_orders()
 }
 
+/// Nobody is there who could take an answer: a secret that is half typed goes. Other words stay.
+pub fn Inbox.drop_secrets(mut s: Inbox) { s.sent.leave() }
+
 /// What the box has to be told, and first what it says while it is empty.
 fn Inbox.crew_orders(mut s: Inbox) {
     let hint: str = match s.crew.reader() {
