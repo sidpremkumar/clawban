@@ -112,6 +112,12 @@ test "a session starts with one command, in the project that was picked, with wh
     r.answer(.Branches { folder: "/w/mole" }, [data.Named { id: "dev", name: "dev", more: "default" }])
     assert r.has("Work in a new worktree off dev") && r.has("worktree:dev")
     r.picks("T3 model", "Two")
+    // Without one is for the place where the user said so, and for no other.
+    r.press("Work in a new worktree")
+    r.picks("T3 project", "pier")
+    assert r.a.s.in_worktree()
+    r.picks("T3 project", "mole")
+    assert r.a.s.in_worktree() && r.has("worktree:dev")
     r.press("Work in a new worktree")
     r.press("Captain hands-off")
     assert r.has("in-place") && r.has("captain-managed")
@@ -255,6 +261,19 @@ test "a folder that isn't a known repository becomes one first, whichever of the
         r.settle()
         assert (if r.a.s.place() is .Some(at) { at.folder() } else { "" }) == "/r/mole" && !r.a.s.adds_folder()
     }
+    // It can be in a new repository inside a known one, and then the outer one is only for now, unless the user keeps another.
+    for picks in [false, true] {
+        let r = rig(harbour(), settings(true, ["pier", "mole"], [(data.T3_APP.clone(), false)]))
+        let at: fn(Rig) -> str = { r => if r.a.s.place() is .Some(at) { at.folder() } else { "" } }
+        r.a.s.picked("/r/mole/lamp/src")
+        assert r.a.s.went(1, .Done) && at(r) == "/r/mole"
+        if picks {
+            r.a.s.menu = .Some(.Place)
+            r.a.s.choose("repo /r/mole")
+        }
+        r.a.s.knows(settings(true, ["pier", "mole", "mole/lamp"], [(data.T3_APP.clone(), false)]))
+        assert at(r) == (if picks { "/r/mole" } else { "/r/mole/lamp" })
+    }
     let r = rig(harbour(), settings(true, ["pier"]))
     r.a.s.picked("/r/mole")
     assert r.a.s.went(1, .Refused(data.Refused { why: "That is no git repository." }))
@@ -265,11 +284,13 @@ test "a folder that isn't a known repository becomes one first, whichever of the
 test "an issue that the prompt names and no card has is linked once the card is there, and then none is made" {
     let r = in_t3(synced())
     assert r.has("Create Linear ticket")
-    r.a.s.others([card(8, "HRB-8")])
     let page = synced()
     page.cards = [card(7, "HRB-7")]
     r.board(page)
     r.writes("Go on with HRB-7 and hrb-8, then HRB-9")
+    // Another board has a card for the second one, which only the engine knows.
+    assert r.has("Link this card to HRB-8")
+    r.finds([], .Some("HRB-9"))
     assert r.has("Link this card to HRB-9") && !r.has("Create Linear ticket")
     let _ = r.outs()
     r.press("Start Session")
@@ -338,7 +359,90 @@ test "Escape closes the menu before the sheet, and closing takes the box with it
     r.hears(.PictureComing)
     r.hears(.PastePicture { path: "/tmp/made-up.png" })
     assert r.a.s.draft.pictures.is_empty() && r.outs() == [.Say { text: NO_PICTURES.clone() }]
+    // The same for files that are pasted or dropped, and for one that is only promised.
+    for heard in [kit.composer.Heard.Files { paths: ["/home/plan.pdf"] }, .Promised] {
+        r.hears(heard.clone())
+        assert r.outs() == [.Say { text: NO_FILES.clone() }]
+    }
     r.hears(.Escape)
     let boxed = r.a.s.outs.any({ one => one is .Box { slot: SLOT, order: .Close } })
     assert boxed && r.outs() == [.Close]
+}
+
+priv fn Rig.finds(mut r: Rig, like: Vec<data.Like>, ticket: Option<str> = .None) {
+    r.does(.Rested { n: r.a.s.keys })
+    if r.a.s.looks_for() is .Some(prompt) { r.a.s.finds(prompt, data.SessionsPage { like: like.clone(), ticket: ticket.clone() }, [data.BoardRow { id: id(1), name: "Harbour", symbol: "tray" }]) }
+    r.settle()
+}
+
+test "sessions like the prompt are shown once typing rests, and the user goes to one, or hides them and starts anew" {
+    let near = card(8, "HRB-8")
+    near.can_chat = true
+    near.says = .Some("Waiting for you")
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("Paint the")
+    let early = r.a.s.keys
+    r.writes("Paint the pier again")
+    r.does(.Rested { n: early })
+    assert r.a.s.looks_for().is_none()
+    r.finds([data.Like { card: near.clone(), why: .Similar }])
+    assert r.has("Similar sessions in progress") && r.has("HRB-8") && r.has("Similar session · Harbour · Waiting for you")
+    // It stays while the next words are typed, and what comes for the words before changes nothing.
+    r.writes("Paint the pier again today")
+    r.a.s.finds("Paint the", data.SessionsPage {}, [])
+    r.settle()
+    assert r.has("Similar sessions in progress")
+    r.press("Hide suggestions")
+    assert !r.has("Similar sessions in progress") && r.a.s.can_start()
+    for (button, chat) in [("Open Chat", true), ("Show Card", false)] {
+        let next = in_t3(harbour(.Some(t3("pier"))))
+        next.writes("HRB-8")
+        next.finds([data.Like { card: near.clone(), why: .Ticket }])
+        assert next.has("This ticket already has a session in progress")
+        let _ = next.outs()
+        next.press(button)
+        assert next.outs() == [.Go { card: id(8), chat }, .Close]
+    }
+}
+
+test "the address of a pull request alone opens the session that has it, and starts none while that is looked for" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    r.writes("https://github.com/acme/pier/pull/7")
+    assert r.a.s.looks_for() == .Some("https://github.com/acme/pier/pull/7") && !r.a.s.can_start()
+    r.finds([data.Like { card: card(8), why: .PullRequest }])
+    assert r.has("This PR already has a session") && r.has("Open Session") && !r.has("Start Session")
+    let _ = r.outs()
+    r.hears(.Return)
+    assert r.outs() == [.Go { card: id(8), chat: true }, .Close]
+    for hides in [true, false] {
+        let next = in_t3(harbour(.Some(t3("pier"))))
+        next.writes("https://github.com/acme/pier/pull/7")
+        next.finds(if hides { [data.Like { card: card(8), why: .PullRequest }] } else { [] })
+        if hides { next.press("Hide suggestions") }
+        let _ = next.outs()
+        next.press("Start Session")
+        assert next.started().is_some()
+    }
+}
+
+test "a slash lists the skills of the place, a key puts one into the prompt, and the next slash has them read again" {
+    let r = in_t3(harbour(.Some(t3("pier"))))
+    let from: data.Source = .Skills { folder: .Some("/w/pier"), runtime: .T3 }
+    let _ = r.outs()
+    r.writes("/")
+    assert r.asks() == [from.clone()]
+    let of = data.SkillOf { from: .Project, is_command: false }
+    r.answer(from, [data.Named { id: "paint", name: "paint", more: "Paints things", skill: .Some(of) }, data.Named { id: "plan", name: "plan", more: "Plans things", skill: .Some(of) }])
+    assert r.has("Paints things") && r.has("Plans things")
+    r.writes("/pl")
+    assert !r.has("Paints things") && r.asks().is_empty()
+    r.hears(.Return)
+    assert r.a.s.draft.markdown() == "/plan " && r.started().is_none() && !r.a.s.is_over
+    r.writes("/plan the pier /")
+    assert r.asks() == [from.clone()] && r.has("Paints things")
+    // Escape closes the list first, then the sheet.
+    r.hears(.Escape)
+    assert !r.has("Paints things") && !r.a.s.is_over
+    r.hears(.Escape)
+    assert r.a.s.is_over
 }

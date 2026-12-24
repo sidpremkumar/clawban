@@ -60,17 +60,33 @@ fn Owner.follow_pushes(mut o: Owner, asks: Vec<data.Ask>, answers: Vec<Result<da
 
 /// The page with the user's projects that have no board, in Linear's order. One without a team can't be linked to a board. Those the
 /// user doesn't want to see again are left out by the app, which keeps them.
-fn with_suggested(page: data.Page, boards: data.Workspace, projects: Vec<data.Named>) -> data.Page {
+fn with_suggested(page: data.Page, boards: data.Workspace, projects: Vec<data.Named>, is_rex_on: bool) -> data.Page {
     let .Boards(it) = page else { return page.clone() }
     let linked: Vec<str> = []
     for b in boards.boards { if b.value.linear is .Some(link) && link.value.project_id is .Some(project) { linked.push(project.text.clone()) } }
-    .Boards(data.BoardsPage { suggested: [p.clone() for p in projects if !p.teams.is_empty() && !linked.contains(p.id)], ..it.clone() })
+    let suggested: Vec<data.Named> = [p.clone() for p in projects if !p.teams.is_empty() && !linked.contains(p.id)]
+    .Boards(data.BoardsPage { starts: [board_start(p, boards, is_rex_on) for p in suggested], suggested, ..it.clone() })
+}
+
+fn board_start(project: data.Named, boards: data.Workspace, is_rex_on: bool) -> data.BoardStart {
+    let start: data.BoardStart = data.BoardStart { project: project.id.clone(), team: project.teams[0].clone() }
+    let newest: Option<f64> = .None
+    for b in boards.boards {
+        let .Some(link) = b.value.linear else { continue }
+        let rex: Option<data.RexWorkspace> = if is_rex_on && b.value.rex is .Some(kept) { .Some(kept.value.for_another_board()) } else { .None }
+        let t3: Option<data.T3Workspace> = if b.value.t3 is .Some(kept) { .Some(kept.value.clone()) } else { .None }
+        if !project.teams.contains(link.value.team_id.text) || rex.is_none() && t3.is_none() { continue }
+        if newest is .Some(order) && order > b.value.sort_order.value { continue }
+        newest = .Some(b.value.sort_order.value)
+        start = data.BoardStart { project: project.id.clone(), rex, t3, team: link.value.team_id.text.clone() }
+    }
+    start
 }
 
 /// What the sidebar shows now, and whether it showed something else before.
 fn Owner.sidebar_changed(mut o: Owner) -> bool needs { data.BoardRules } {
     let now: Option<data.Page> = .None
-    if data.BoardRules.page(o.boards.value, o.settings.value, .Boards, o.seen) is .Some(page) { now = .Some(with_suggested(page, o.boards.value, o.projects)) }
+    if data.BoardRules.page(o.boards.value, o.settings.value, .Boards, o.seen) is .Some(page) { now = .Some(with_suggested(page, o.boards.value, o.projects, o.settings.value.rex.value.enabled)) }
     let is_new: bool = now != o.sidebar
     o.sidebar = now
     is_new

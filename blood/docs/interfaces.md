@@ -134,7 +134,8 @@ where its packages' rows add up to more.
   puts a line with each path under the words. **What was sent stays**, as the agent opens it later. The app removes one that the user
   takes off a message, or gives up with it before anything was sent. An empty file `unsent` lies beside each until the engine has taken
   its message. A picture that still has it after a week, and that neither the boards nor the app's unsent text name, is cleared once the engine
-  has started, and no other ever is: `engine/clearing.blood`.
+  has started, and no other ever is: `engine/clearing.blood`. Clearing renames the mark to `.clearing` first, in one step, so a copy goes
+  either with its message or away. For an attached file in an older draft the app makes the mark young again right before it sends.
   Take back puts the paths of a waiting message's pictures into the box, and sent again the app copies them anew, under new names.
 - **What the boards need from outside first**, a project for `CreateForProject` or an icon from an `https` address
   (`BoardCommand.asks_first`): the rules check the whole command, change nothing and give it back. `engine.first` makes or fetches it
@@ -418,8 +419,10 @@ A `workspace.json` of an older schema than 3 is refused in the same way.
 
 What a command starts outside, such as an agent or an issue in Linear, comes after the save. How that ended is a command of
 its own, `by: .Clawban`. So nothing outside is started twice, and a crash between the two is seen by the watchers.
-What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands, such as a
-start, a message and a board that needs something from outside. A message says in `notes` what became of the turn that ran, and isn't taken
+What has to tell the caller how it went answers only when it is done or surely isn't: `Command.takes_long` names those commands:
+what T3 Code, Rex or GitHub is asked to do for the user or an agent, such as a start, a message, an answer or a stop, and a board that needs
+something from outside. In a dry run the user is refused, as nothing comes of it that a screen could wait for.
+An agent sees `dry_run` in the answer. Whatever fails after its answer is told in Health. A message says in `notes` what became of the turn that ran, and isn't taken
 from a tool while the agent asks the user something. `CreateTicket` is done with its save: the sync with Linear makes the ticket, and the
 card shows it.
 
@@ -661,6 +664,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   Two rules end by the clock: a coordinator has a card for three days at most, and a finished agent is news for twelve
   hours. So a card's row has `held_until` and `finished_at`, and a board's row has `held`. `CardRow.asks`, `.has_news` and
   `BoardRow.waiting` work out the rest for a moment. Whoever notifies the user reads there when to look again.
+- **Attached files are copied when they are attached, not when the message goes** (`mac/attach.blood`). The chat asks with `CopyFile`,
+  hears with `Screen.copied`, and from then on has the copy's path among its pictures. The engine gets the copy's name. Without the
+  mark `unsent` beside it a copy is a message's, and nobody removes it. Two are copied at once, so one
+  that iCloud doesn't bring holds up no other. Each counts the other as written when it asks how much room the disk has.
 - **Whoever takes a chat's `Out.Send` removes its pasted pictures** (step 8, which sends for real): their files are the app's own
   temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
   `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
@@ -671,6 +678,10 @@ shows both keeps them apart, and `mcp` marks the second as data.
   row out of view has no page, and one `Cards` has at most six at once (`MOST`), as each costs a web process.
   An entry's `ChatDrawn` is a page of the agent's own (`Read.Drawn`) or a canvas of ours, by the id in the answer of our own server's two tools
   that draw one (`data.canvas_drawn`). An id that the store doesn't have leaves the plain row, too.
+- **A canvas beside a screen** (the Shipping Yard, a mission's workbench) is the window's, not the screen's. `mac` calls
+  `Window.canvas_beside(.Some((place, room)))` after each message, with the id of the box it draws `draw_canvases(w, BESIDE, …)` in, and with
+  `.None` once that isn't on screen. It has a slot and a pick of its own. A canvas out of sight has no page, asks nothing, and is read again when it comes back; in a
+  window that is only covered it stays loaded, asks nothing and takes no click.
 - **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
   ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
   the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is
@@ -836,6 +847,7 @@ What Rust has more than once, or only because of Rust or Rune. The new packages 
 | The Swift app's boards and preferences | Not taken over (the captain): [one rule](#a-folder-with-only-the-old-swift-data) instead |
 | The iPhone | As in the Rust app today: a fake engine and no connection, with the same pages as the Mac |
 | Keys and tokens | In `secrets.json` (0600), as in the Rust app, so that going back loses nothing |
+| A secret while it is typed | `shell` has macOS keep the keys from other programs while a `kit.field` with `secret` has them, so a secret never goes into any other kind of field |
 | The old names `set_master`, `tell_master` and their arguments | They go on working, as other names in `mcp.tools` |
 | The dry run; Diagnostics with its timings | Both stay. Every build but the installed app is a dry run, and no switch such as `--live` changes that |
 | Boards missing, and the user wants to begin anew | Decided: no button to begin anew. The words name the folder and say that nothing was written, and which file beside it to move away |

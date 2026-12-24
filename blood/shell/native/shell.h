@@ -4,7 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <stdint.h>
 
-// Exported by Blood 0.0.19 (pkg/ui/mac/ui_abi.h).
+// Exported by Blood 0.0.20 (pkg/ui/mac/ui_abi.h).
 void *blood_mac_nswindow(uint64_t host);
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 // 0 once the GPU is done with a window's last frame (token 0).
@@ -19,6 +19,16 @@ bool shell_any_seen(void);
 
 // Ends the loop's wait, so that it looks around again. Works from any thread (app.m).
 void shell_wake(void);
+// The paths of files, with a NUL behind each.
+static inline NSData *shell_paths(NSArray<NSURL *> *files) {
+    NSMutableData *all = [NSMutableData new];
+    for (NSURL *file in files) {
+        // One from the Finder may name the file by its number.
+        const char *path = file.fileURL ? file.filePathURL.fileSystemRepresentation : NULL;
+        if (path) [all appendBytes:path length:strlen(path) + 1];
+    }
+    return all;
+}
 
 // Leaves the events that come next in the queue until the loop has answered what it was told so far (app.m).
 void shell_hold(void);
@@ -47,6 +57,9 @@ NSMenu *shell_make_menu(const uint8_t *text, size_t len, ShellMenus *target);
 
 // Has the slots in dialogs asked first for the clicks (slots.m).
 void shell_slots_raise(NSWindow *window);
+
+// Whether a view in one of the window's slots has its keyboard (slots.m).
+bool shell_slot_typed(NSWindow *window);
 
 // Gives the keyboard to Blood's own view (composer.m).
 bool shell_keys_to_blood(NSWindow *window);

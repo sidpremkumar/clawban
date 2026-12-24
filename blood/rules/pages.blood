@@ -62,9 +62,13 @@ priv fn boards_page(boards: data.Workspace, seen: data.Seen) -> data.BoardsPage 
     sections.sort_by { a, b => a.value.sort_order.value.cmp(b.value.sort_order.value) }
     let page: data.BoardsPage = data.BoardsPage { sections: [section.value.clone() for section in sections] }
     let (cards, known): (Map<str, Vec<u64>>, Map<str, data.Pull>) = (cards_by_board(boards), known_pulls(seen))
+    let crew: Vec<(str, data.Coordinator)> = coordinators(boards)
     for board in sorted {
-        let turns: Vec<(u64, Turn)> = turns_on(boards, board.value, cards.lookup(board.value.id.text()) ?? [])
-        page.boards.push(board_row(boards, board.value, turns))
+        let there: Vec<u64> = cards.lookup(board.value.id.text()) ?? []
+        let turns: Vec<(u64, Turn)> = turns_on(boards, board.value, there)
+        let row: data.BoardRow = board_row(boards, board.value, turns)
+        if !row.completed { row.closing = closing_of(boards, crew, board.value.id, there) }
+        page.boards.push(row)
         for row in agents_on(boards, board.value, turns, known) { page.agents.push(row.clone()) }
     }
     page
@@ -117,7 +121,7 @@ priv fn board_row(boards: data.Workspace, board: data.Board, turns: Vec<(u64, Tu
     }
     for item in board.inbox { if asks_user(board, item.value) { row.needs_user += 1 } }
     for mission in boards.missions.lookup(board.id.text()) ?? [] {
-        if !(mission.value.phase is .Proposed | .Done | .Cancelled) { row.needs_user += mission.value.questions.len().to_u32() }
+        if mission.value.phase.is_started() { row.needs_user += mission.value.questions.len().to_u32() }
     }
     row
 }
@@ -335,7 +339,7 @@ priv fn bridge_rows(boards: data.Workspace, seen: data.Seen) -> Vec<data.BridgeR
         if board.completed_at.is_some() { continue }
         for mission in boards.missions.lookup(board.id.text()) ?? [] {
             let m: view data.Mission = mission.value
-            if m.phase is .Proposed | .Done | .Cancelled || m.questions.is_empty() { continue }
+            if !m.phase.is_started() || m.questions.is_empty() { continue }
             let question: data.Question = m.questions[0].value.clone()
             ranked.push((1, waits(board, true, .Some(question.asked_at), .Question { mission: m.id, title: m.title.clone(), question, waiting: m.questions.len().to_u32() })))
         }

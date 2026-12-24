@@ -53,7 +53,7 @@ test "one picture that isn't a file of ours refuses the whole message" {
         std.sys.Fs.symlink("${dir.path()}/attachments/own/image.png", "$home/attachments/${named("4")}/image.png")?
         std.sys.Fs.symlink("${dir.path()}/attachments/own", "$home/attachments/${named("5")}")?
         std.sys.Fs.make_dir_all("$home/attachments/${named("6")}/image.png")?
-        let (never, gone, unread): (str, str, str) = ("That is no picture of a message.", "The picture isn't there any more.", "The picture can't be read.")
+        let (never, gone, unread): (str, str, str) = ("That is no file of a message.", "The picture isn't there any more.", "The picture can't be read.")
         for (name, says) in [
             (named("1"), "The picture is over 5 MB."), (named("2"), "The picture is no PNG."), (named("3"), "The picture is empty."), (named("4"), unread.clone()), (named("5"), gone.clone()), (named("6"), unread.clone()), (named("7"), gone.clone())
             ("", never.clone()), ("..", never.clone()), ("$PASTED/", never.clone()), ("$home/attachments/$PASTED/image.png", never.clone()), (PASTED.replace("a", "A"), never.clone()), ("../${PASTED[0..29]}", never.clone())
@@ -64,7 +64,7 @@ test "one picture that isn't a file of ours refuses the whole message" {
         assert !std.sys.Fs.exists("$home/attachments/${named("7")}")? && o.boards.value.changes.is_empty()
         let many: Vec<str> = []
         for _ in 0..11 { many.push(PASTED.clone()) }
-        assert why(try o.act(pasting("a", .User, many), AT)) == "A message can have 10 pictures. Nothing was sent."
+        assert why(try o.act(pasting("a", .User, many), AT)) == "A message can have 10 pictures and files. Nothing was sent."
         assert o.act_all([pasting("a", .User, many[..10].to_vec())], AT).after.len() == 1
     }
 }
@@ -116,6 +116,64 @@ test "a picture that may be cleared just now goes with no message" {
     }
 }
 
+/// Clearing gets the mark right before the engine would remove it, and has come this far with the copy at `own`.
+priv layer Cleared(own: str, is_gone: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path == "$own/unsent" {
+            std.sys.Fs.rename(path, "$own/$CLEARING")?
+            if is_gone { for file in ["plan.pdf", CLEARING] { std.sys.Fs.remove("$own/$file")? } }
+        }
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+/// Clearing has the mark when the engine would remove it, and gives it back before the engine looks for that.
+priv layer GivenBack(own: str): std.sys.Fs needs { std.sys.Fs } {
+    fn remove(path: str) fails { std.sys.IoError } {
+        if path == "$own/unsent" && std.sys.Fs.exists(path)? && !std.sys.Fs.exists("$own/given")? { std.sys.Fs.rename(path, "$own/$CLEARING")? }
+        std.sys.Fs.remove(path)?
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        if path == "$own/$CLEARING" {
+            std.sys.Fs.rename(path, "$own/unsent")?
+            std.sys.write_text("$own/given", "")?
+        }
+        std.sys.Fs.exists(path)?
+    }
+    ..
+}
+
+test "a file goes out without its mark, also when clearing gives that back in between" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let own = "$home/attachments/$PASTED"
+        attach(home, PASTED, "plan.pdf")?
+        provide { GivenBack(own) } { provide { Titles } {
+            let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+            assert o.act_all([pasting("a", .User, ["$PASTED/plan.pdf"])], AT).after.len() == 1
+        } }
+        assert std.sys.Fs.exists("$own/given")? && !std.sys.Fs.exists("$own/unsent")? && std.sys.Fs.read_text("$own/plan.pdf")? == "x"
+    }
+}
+
+test "a file that clearing got to first goes with no message" {
+    provide { std.sys.Host, Titles } {
+        for is_gone in [false, true] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("home")?
+            attach(home, PASTED, "plan.pdf")?
+            provide { Cleared("$home/attachments/$PASTED", is_gone) } { provide { Titles } {
+                let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+                assert why(try o.act(pasting("a", .User, ["$PASTED/plan.pdf"]), AT)) == "The file can't be kept. Nothing was sent." && o.boards.value.changes.is_empty()
+            } }
+        }
+    }
+}
+
 test "the agent gets a line with each picture's path, and whoever hears of the message gets the user's words alone" {
     let (line, paths): (str, Vec<str>) = ("[Attached image, sent as a file path. Open it to view it: ", ["/h/a/image.png", "/h/b/image.png"])
     let cases: Vec<(str, u64, str)> = [
@@ -131,4 +189,91 @@ test "the agent gets a line with each picture's path, and whoever hears of the m
     let steered: data.Command = pasting("", .User, paths).command
     let late: Seen = does([Errand { command: steered, by_user: true, change: "c" }], false, failing("agents.act t {\"Send\"", .Refused))?
     assert late.asked.filter({ a => a.contains("/h/b/image.png]") }).len() == 2 && late.asked.any({ a => a.contains("AfterTurn") })
+}
+
+test "a copy's name is the file's own, on one line, without what hides or ends something, and comes out the same again" {
+    let long = "a".repeat(130)
+    let cases: Vec<(str, str)> = [
+        ("Plan of the harbour.pdf", "Plan of the harbour.pdf"), ("Gärten 計画.txt", "Gärten 計画.txt"), ("a/b.txt", "a-b.txt"), ("a]\n\n[b].txt", "a) (b).txt"), ("\u{202e}fdp.exe", "fdp.exe")
+        (". .\u{200e}.hidden", "hidden"), ("", "file"), ("..", "file"), ("Unsent", "file"), ("Image.PNG", "picture.png"), ("$long.pdf", "${"a".repeat(116)}.pdf"), (long.clone(), "a".repeat(120)), ("${"ä".repeat(70)}.md", "${"ä".repeat(58)}.md")
+    ]
+    for (given, name) in cases {
+        std.test.assert_eq(given, file_name(given), name)
+        std.test.assert_eq("$name again", file_name(name), name)
+    }
+}
+
+/// The app's part: a file under its own name.
+fn attach(home: str, name: str, file: str, text: str = "x") needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$home/attachments/$name")?
+    std.sys.Fs.write("$home/attachments/$name/unsent", [])?
+    std.sys.write_text("$home/attachments/$name/$file", text)?
+}
+/// A file with nothing in it that takes no room on the drive.
+priv fn long_file(path: str, size: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd: std.os.Fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.truncate(fd, size)?
+}
+
+test "attached files go with the user's message by their paths, beside pictures, and are the message's from then on" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        attach(home, named("1"), "The plan.pdf")?
+        paste(home, PASTED, PNG[..].to_vec())?
+        let names: Vec<str> = ["${named("1")}/The plan.pdf", PASTED]
+        for by in [data.Caller.Agent, .Clawban, .Captain { board: HOME }, .CardAgent { board: HOME, card: FIRST }] { assert o.act_all([pasting("b", by, names)], AT).after.is_empty() }
+        assert std.sys.Fs.exists("$home/attachments/${named("1")}/unsent")?
+        let sent: Done = o.act_all([pasting("a", .User, names)], AT)
+        let paths: Vec<str> = ["$home/attachments/${named("1")}/The plan.pdf", "$home/attachments/$PASTED/image.png"]
+        assert sent.after.len() == 1 && sent.after[0].command is .Agent(.Send { pictures, .. }) && pictures == paths
+        for name in [named("1"), PASTED] { assert !std.sys.Fs.exists("$home/attachments/$name/unsent")? }
+        assert std.sys.Fs.read_text(paths[0])? == "x"
+        // One that was refused right after its mark went can be sent again.
+        let next: Owner = Owner.new("two", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        assert next.act_all([pasting("c", .User, names)], AT).after.len() == 1
+        assert with_lines("Read.", paths) == "Read.\n\n[Attached file, sent as a file path. Open it to read it: ${paths[0]}]\n[Attached image, sent as a file path. Open it to view it: ${paths[1]}]"
+        assert with_lines("", [paths[0].clone()]).starts_with("Please look at the attached file.\n\n") && with_lines(" ", paths).starts_with("Please look at the attached files.\n\n")
+    }
+}
+
+test "one attached file that isn't as the app makes them refuses the whole message, without its name or its path" {
+    provide { std.sys.Host, Titles } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let home: str = dir.join("home")?
+        let at = "$home/attachments"
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        for digit in ["1", "2", "3", "4", "5", "6"] { attach(home, named(digit), "plan.pdf")? }
+        std.sys.write_text(dir.join("own.txt")?, "own")?
+        // Something else beside it, a link in its place, a folder, too large, and gone; and a link in the place of its folder.
+        std.sys.write_text("$at/${named("2")}/more.txt", "x")?
+        for digit in ["3", "4", "6"] { std.sys.Fs.remove("$at/${named(digit)}/plan.pdf")? }
+        std.sys.Fs.symlink(dir.join("own.txt")?, "$at/${named("3")}/plan.pdf")?
+        std.sys.Fs.make_dir_all("$at/${named("4")}/plan.pdf")?
+        long_file("$at/${named("5")}/plan.pdf", MOST_FILE + 1)?
+        std.sys.Fs.symlink("$at/${named("1")}", "$at/${named("7")}")?
+        let (never, gone, unread): (str, str, str) = ("That is no file of a message.", "An attached file isn't there any more.", "An attached file can't be read.")
+        for (name, says) in [
+            ("${named("2")}/plan.pdf", unread.clone()), ("${named("2")}/more.txt", unread.clone()), ("${named("3")}/plan.pdf", unread.clone()), ("${named("4")}/plan.pdf", unread.clone()), ("${named("5")}/plan.pdf", "An attached file is over 200 MB.")
+            ("${named("6")}/plan.pdf", gone.clone()), ("${named("7")}/plan.pdf", gone.clone()), ("${named("8")}/plan.pdf", gone.clone()), ("${named("1")}/", never.clone()), ("${named("1")}/unsent", never.clone())
+            ("${named("1")}/../own.txt", never.clone()), ("../own.txt", never.clone()), ("${named("1")}/a]b", never.clone()), ("${named("1")}/.plan.pdf", never.clone()), (dir.join("own.txt")?, never.clone())
+        ] {
+            let came: Done = o.act_all([pasting("a", .User, ["${named("1")}/plan.pdf", name.clone()])], AT)
+            assert came.after.is_empty() && came.answers[0] is .Err(why) && why.why == "$says Nothing was sent." && why.quoted.is_empty()
+        }
+        assert std.sys.Fs.exists("$at/${named("1")}/unsent")? && o.boards.value.changes.is_empty() && std.sys.Fs.read_text(dir.join("own.txt")?)? == "own"
+        // Six of the largest are more than a message can have.
+        let many: Vec<str> = []
+        for digit in ["a", "b", "c", "d", "e", "f"] {
+            attach(home, named(digit), "tide.mov")?
+            long_file("$at/${named(digit)}/tide.mov", MOST_FILE)?
+            many.push("${named(digit)}/tide.mov")
+        }
+        assert why(try o.act(pasting("a", .User, many), AT)) == "The files are over 1 GB together. Nothing was sent."
+        assert o.act_all([pasting("a", .User, many[..5].to_vec())], AT).after.len() == 1
+    }
 }

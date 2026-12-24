@@ -30,13 +30,15 @@ priv fn Screen.opener(s: Screen, agent: data.Agent) -> ui.Id {
     if agent.can_chat() { open.child("chat").child("press") } else if can_open(agent) { open.child("app").child("press") } else { s.button(.More) }
 }
 
+fn Screen.answer_field(s: Screen) -> ui.Id { kit.form_field(s.part("agent").child("asks").child("ask-${s.ask}")) }
+
 /// What has the keyboard when the card opens. A request with only options has none of it, so that no key meant for the card answers it.
 fn Screen.first(s: Screen, k: Known) -> ui.Id {
     let .Some(kept) = k.card.agent else { return s.first_of_start(k) }
     let (agent, at): (data.Agent, ui.Id) = (kept.value.clone(), s.part("agent"))
     match main_of(agent, k.has_rex) {
         .ResetLoop => at.child("loop").child("reset").child("press")
-        .Answer => if k.requests.len() > 0 && s.look(k, k.requests[0]).own { kit.form_field(at.child("asks").child("ask-${s.ask}")) } else { s.opener(agent) }
+        .Answer => if k.requests.len() > 0 && s.look(k, k.requests[0]).own { s.answer_field() } else { s.opener(agent) }
         .AnswerInRex => if can_open(agent) { at.child("waits").child("answer").child("press") } else { s.button(.More) }
         .Restart => if k.starting { s.button(.More) } else { at.child("failed").child("buttons").child("restart").child("press") }
         .Chat | .App => s.opener(agent)

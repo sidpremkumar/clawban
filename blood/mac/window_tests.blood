@@ -12,7 +12,7 @@ fn rig() -> Rig {
     r
 }
 
-priv fn shown(a: Mac, mut v: ui.View<Msg>) { shell.App.draw(a, Win.Main, mut v) }
+fn shown(a: Mac, mut v: ui.View<Msg>) { shell.App.draw(a, Win.Main, mut v) }
 
 /// The window hears it, and lays out until nothing changes, as the main loop does.
 fn Rig.hear(mut r: Rig, move msg: Msg) {
@@ -25,13 +25,22 @@ fn Rig.hear(mut r: Rig, move msg: Msg) {
         if !shell.App.laid_out(mut r.a, Win.Main, r.w, 0) { return }
     }
 }
-priv fn heard(mut a: Mac, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+fn heard(mut a: Mac, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     shell.App.update(mut a, msg, mut cmds)
     cmds
 }
 /// A click on what a screen reader calls `name`.
 fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } {
     for ev in hands.press(r.w, name) { r.w.input_with(mut r.a, ev, shown, heard) }
+    r.hear(.Front { is: true })
+}
+/// A click at that point of the window.
+fn Rig.click_at(mut r: Rig, x: f32, y: f32) {
+    for ev in [ui.Input.Move { x, y }, .Down { x, y }, .Up { x, y }] { r.w.input_with(mut r.a, ev, shown, heard) }
+    r.hear(.Front { is: true })
+}
+fn Rig.presses_key(mut r: Rig, key: ui.KeyIn) {
+    r.w.input_with(mut r.a, .Key { key }, shown, heard)
     r.hear(.Front { is: true })
 }
 fn Rig.came(mut r: Rig, move it: Came) { r.hear(.Came { it: move it }) }

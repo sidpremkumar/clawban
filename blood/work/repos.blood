@@ -13,12 +13,12 @@ pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.
         }
     }
     fn repo(folder: str) -> outside.Repo fails { outside.Failed } { repo_at(at_home(folder, home), home)? }
-    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, steps: bool) -> outside.Made fails { outside.Failed } {
-        make_worktree(at_home(folder, home), home, kind, branch, base_branch, steps)?
+    fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> outside.Made fails { outside.Failed } {
+        make_worktree(at_home(folder, home), home, kind, branch, base_branch, allowed_at(allowed, home))?
     }
     fn worktrees(folder: str, merged: Vec<data.Pull>) -> Vec<outside.Worktree> fails { outside.Failed } { worktrees_of(at_home(folder, home), home, merged)? }
     fn can_remove(worktree: str, why: outside.Going) fails { outside.Failed } { let _ = may_go(at_home(worktree, home), why, false)? }
-    fn remove(worktree: str, why: outside.Going, steps: bool) fails { outside.Failed } { remove_worktree(at_home(worktree, home), why, steps)? }
+    fn remove(worktree: str, why: outside.Going, allowed: Option<str>) fails { outside.Failed } { remove_worktree(at_home(worktree, home), why, allowed_at(allowed, home))? }
     fn set_clove(folder: str, on: bool) fails { outside.Failed } {
         let file = "${at_home(folder, home)}/t3.json"
         let was = outside.Others.load(file)?
@@ -28,3 +28,4 @@ pub layer Checkouts(home: str): outside.Repos needs { outside.Programs, outside.
 }
 
 fn at_home(path: str, home: str) -> str { if path == "~" || path.starts_with("~/") { "$home${path[1..]}" } else { path.clone() } }
+priv fn allowed_at(folder: Option<str>, home: str) -> Option<str> { if folder is .Some(one) { .Some(at_home(one, home)) } else { .None } }

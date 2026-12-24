@@ -80,25 +80,25 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests.rs` `hiding_one_takes_it_out_and_adding_it_brings_it_back` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `a_repo_is_put_first_and_hidden` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `a_command_press_names_it_in_the_chat` | later: step 8: the chat beside a pull request |
-| `mac/src/screens/pr_review/tests.rs` `lines_are_picked_and_commented_with_the_keyboard` | later: step 8: what the user does with a pull request |
+| `mac/src/screens/pr_review/tests.rs` `lines_are_picked_and_commented_with_the_keyboard` | `screens/review/lines_tests.blood` "a comment on lines is written, kept for the review and sent with the keyboard alone", and "the arrows go along the lines that can be written about, and Shift takes more of one part" |
 | `mac/src/screens/pr_review/tests.rs` `a_file_is_marked_viewed_from_the_tree` | later: step 8: the queue of a review board, which keeps what was viewed |
 | `mac/src/screens/pr_review/tests.rs` `a_place_in_an_answer_leads_to_its_line` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests.rs` `a_ticket_in_a_description_opens_where_the_user_has_them_open` | later: step 8: the window sends a link to Linear where the settings say |
 | `mac/src/screens/pr_review/tests.rs` `another_pull_request_opens_at_its_top` | later: step 8: the queue of a review board |
 | `mac/src/screens/pr_review/tests.rs` `without_live_nothing_is_posted_and_nothing_runs` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `approving_shows_the_dry_run_notice` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `the_choices_of_a_review_fit_a_narrow_pane` | later: step 8: what the user does with a pull request |
+| `mac/src/screens/pr_review/tests.rs` `approving_shows_the_dry_run_notice` | `screens/review/lines_tests.blood` "an approval in a dry run says so and keeps its words, and its choices fit a narrow page" |
+| `mac/src/screens/pr_review/tests.rs` `the_choices_of_a_review_fit_a_narrow_pane` | `screens/review/lines_tests.blood` "an approval in a dry run says so and keeps its words, and its choices fit a narrow page" |
 | `mac/src/screens/pr_review/tests.rs` `a_button_of_the_users_shows_the_dry_run_notice` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `merging_takes_two_presses` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `every_act_is_sent_once_with_leave` | `rules/guard_tests.blood` "whatever is done to a pull request is the user's alone, but for the labels that Clawban adds", `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `mac/src/screens/pr_review/tests.rs` `every_act_goes_through_the_gate` | `github/acts_tests.blood` "each act is sent once with its words as input, and in a dry run not at all" |
 | `mac/src/screens/pr_review/tests.rs` `without_the_services_nothing_is_sent` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `a_failed_review_keeps_the_comments_and_a_sent_one_clears_them` | later: step 8: what the user does with a pull request |
+| `mac/src/screens/pr_review/tests.rs` `a_failed_review_keeps_the_comments_and_a_sent_one_clears_them` | `screens/review/lines_tests.blood` "comments wait under their lines and go out as one review, which stays until GitHub has it" |
 | `mac/src/screens/pr_review/tests.rs` `how_a_command_ended_is_shown` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `a_command_gets_the_pull_requests_values_as_variables` | later: step 8: what the user does with a pull request |
 | `mac/src/screens/pr_review/tests.rs` `this_screen_sends_and_runs_nothing_itself` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `command_return_sends_the_review_from_its_choices_too` | later: step 8: what the user does with a pull request |
-| `mac/src/screens/pr_review/tests.rs` `command_return_sends_each_comment_from_its_buttons_too` | `screens/review/acts_tests.blood` "⌘Return sends from the form's buttons too, and from nowhere else on the page", for a comment and a reply. The one on a line comes with its form |
+| `mac/src/screens/pr_review/tests.rs` `command_return_sends_the_review_from_its_choices_too` | `screens/review/lines_tests.blood` "an approval needs no words, anything else does, and nobody approves their own" |
+| `mac/src/screens/pr_review/tests.rs` `command_return_sends_each_comment_from_its_buttons_too` | `screens/review/acts_tests.blood` "⌘Return sends from the form's buttons too, and from nowhere else on the page", for a comment and a reply. `screens/review/lines_tests.blood` "a comment on lines is written, kept for the review and sent with the keyboard alone" for one on lines |
 | `mac/src/screens/pr_review/tests.rs` `a_buddy_is_named_and_started_as_a_dry_run` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests.rs` `a_command_that_feeds_a_second_shell_is_pointed_out` | later: step 8: the settings of a review board |
 | `mac/src/screens/pr_review/tests.rs` `a_bot_added_by_hand_can_be_taken_out` | later: step 8: what the user does with a pull request |
@@ -127,7 +127,7 @@ Which Blood test covers them; [README](README.md) says how to read this. The rul
 | `mac/src/screens/pr_review/tests/chat.rs` `the_demo_has_words_in_a_review_chat` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests/chat.rs` `the_model_menus_of_two_chats_open_at_their_own_buttons` | later: step 8: the chat beside a pull request |
 | `mac/src/screens/pr_review/tests/chat.rs` `files_that_are_read_late_open_as_on_the_board_they_were_asked_on` | later: step 8: the queue of a review board, which keeps what was viewed |
-| `mac/src/screens/pr_review/tests/diff_keys.rs` `the_arrow_keys_share_the_diff` | later: step 8: what the user does with a pull request, as the arrows pick lines to write about |
+| `mac/src/screens/pr_review/tests/diff_keys.rs` `the_arrow_keys_share_the_diff` | `screens/review/lines_tests.blood` "the arrows go along the lines that can be written about, and Shift takes more of one part", for where each key goes. Blood keeps a diff's lines in one place, which no key press copies |
 | `mac/src/screens/pr_review/tests/drafts.rs` `what_is_written_about_a_pull_request_is_a_draft` | later: step 8: what the user has begun to write about a pull request |
 | `mac/src/screens/pr_review/tests/drafts.rs` `a_question_is_a_draft_while_its_board_is_there` | later: step 8: what the user has begun to write about a pull request |
 | `mac/src/screens/pr_review/tests/drafts.rs` `a_comment_goes_with_its_deleted_board` | later: step 8: what the user has begun to write about a pull request |
