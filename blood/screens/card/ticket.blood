@@ -15,7 +15,7 @@ struct Linking {
     found: Option<data.IssueAt> = .None, keeps_title: bool = false, stays: bool = false
 }
 
-priv fn Linking.words(l: Linking) -> str { l.finder.field.value.trim().clone() }
+fn Linking.words(l: Linking) -> str { l.finder.field.value.trim().clone() }
 /// The ticket that is typed by its name or address.
 priv fn Linking.named(l: Linking) -> Option<str> { data.issue_named(l.words()) }
 priv fn Linking.is_search(l: Linking) -> bool { l.named().is_none() && l.words() != base.first_chars(l.words(), 1) }
@@ -26,7 +26,7 @@ priv fn syncs_on(found: data.IssueAt, board: data.Board) -> Option<base.Id<base.
 priv fn is_taken(found: data.IssueAt, card: data.Card) -> bool { found.card.is_some() && found.card != .Some(card.id) }
 
 /// The board that the card moves to when it is linked.
-priv fn Linking.moves_to(l: Linking, card: data.Card, board: data.Board) -> Option<base.Id<base.of.Board>> {
+fn Linking.moves_to(l: Linking, card: data.Card, board: data.Board) -> Option<base.Id<base.of.Board>> {
     let .Some(found) = l.found else { return .None }
     if l.stays || is_taken(found, card) { .None } else { syncs_on(found, board) }
 }
@@ -47,7 +47,7 @@ priv fn Linking.look(mut l: Linking, name: str, mut outs: Vec<SheetOut>) {
 }
 
 /// True when the ticket that was found is to be linked.
-priv fn Linking.on(mut l: Linking, move what: TicketIn, mut outs: Vec<SheetOut>, mut cmds: ui.Cmds<SheetIn>) -> bool {
+fn Linking.on(mut l: Linking, move what: TicketIn, mut outs: Vec<SheetOut>, mut cmds: ui.Cmds<SheetIn>) -> bool {
     match move what {
         .Title => l.keeps_title = !l.keeps_title
         .Moves => l.stays = !l.stays
@@ -80,7 +80,7 @@ priv fn Linking.on(mut l: Linking, move what: TicketIn, mut outs: Vec<SheetOut>,
 }
 
 /// The main button, or Return. True when the ticket that was found is to be linked.
-priv fn Linking.go(mut l: Linking, mut outs: Vec<SheetOut>) -> bool {
+fn Linking.go(mut l: Linking, mut outs: Vec<SheetOut>) -> bool {
     if l.found.is_some() { return true }
     if l.wants() is .Some(name) { l.look(name, mut outs) }
     false
@@ -92,7 +92,7 @@ priv fn Linking.wants(l: Linking) -> Option<str> {
     if l.finder.rows.on == "" { .None } else { .Some(l.finder.rows.on.clone()) }
 }
 
-priv fn link_command(l: Linking, card: data.Card, board: data.Board) -> Option<data.Command> {
+fn link_command(l: Linking, card: data.Card, board: data.Board) -> Option<data.Command> {
     let .Some(found) = l.found else { return .None }
     .Some(.Card(.LinkIssue { card: card.id, issue: found.issue.link.identifier.clone(), take_title: !l.keeps_title, board: l.moves_to(card, board) }))
 }
@@ -133,7 +133,7 @@ pub fn Sheets.issue_came(mut s: Sheets, name: str, found: Result<data.IssueAt, s
     s.open = .Some(o)
 }
 
-priv fn ticket_foot(o: Opened, l: Linking) -> kit.Foot {
+fn ticket_foot(o: Opened, l: Linking) -> kit.Foot {
     let moves = l.moves_to(o.card, o.board).is_some()
     let words = if o.board.linear.is_none() && !moves { "Nothing is sent to Linear or synced: the card keeps its details and shows the ticket for reference." }
         else { "Nothing is sent to Linear: the card takes the ticket's details and syncs from then on." }
@@ -145,7 +145,7 @@ priv fn ticket_foot(o: Opened, l: Linking) -> kit.Foot {
     kit.Foot { go: if wants is .Some(name) { "Find $name" } else { "Link Ticket" }, key: "find", words, can_go: wants.is_some(), busy: l.looks != "" }
 }
 
-priv fn draw_linking(mut v: ui.View<SheetIn>, o: Opened, l: Linking, t: kit.Theme) {
+fn draw_linking(mut v: ui.View<SheetIn>, o: Opened, l: Linking, t: kit.Theme) {
     if l.found is .Some(found) { return draw_ticket(mut v, o, l, found, t) }
     screens.pick.keys(mut v, { move what => SheetIn.Ticket { what: .Find { what: move what } } })
     screens.pick.ask(mut v, "Linear ticket", "PLA-123, a Linear address, or words of its title", l.finder, t, { move what => SheetIn.Ticket { what: .Find { what: move what } } }) { mut _v => }
