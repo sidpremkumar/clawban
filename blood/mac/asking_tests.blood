@@ -60,6 +60,18 @@ test "no service is asked while nobody can see the window, and what is due is as
     }
 }
 
+test "a quiet engine is asked nothing by itself, and the one after it is" {
+    let r = rig()
+    r.came(.Quiet { why: "It ended three times in a row." })
+    r.came(.Joined)
+    for n in [10i64, 20] { r.minutes(n) }
+    r.hear(.Side { what: .Services { open: true } })
+    assert r.asks().is_empty()
+    r.came(.Quiet { why: "" })
+    r.came(.Joined)
+    assert r.asks().len() == 1
+}
+
 test "the services are asked before their time when their list opens and when a setting takes back what one said" {
     let r = rig()
     r.came(.Joined)

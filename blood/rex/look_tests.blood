@@ -188,7 +188,7 @@ test "a dry run looks, and Rex's words come without secrets" {
         let w = World.new([session([BLOCK]), runs(), no("bad key a-registered-secret")])?
         defer World.close(move w)
         Shared.with_mutex(w.secrets) { mut redactor => redactor.register("a-registered-secret") }
-        provide { outside.FakeSystem(w.system) } { provide { outside.DryRun } {
+        provide { outside.FakeSystem(w.system) } { provide { outside.DryRun(.Dry) } {
             assert seen(w.sees()?).map({ move agent => agent.status }) == .Some(.Running)
             assert if w.sees()? is .Unread(why) { why.quoted == "bad key [REDACTED]" } else { false }
         } }
