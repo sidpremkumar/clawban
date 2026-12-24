@@ -136,7 +136,7 @@ test "a secret half typed on a card's page stays there untouched under Settings,
     assert !r.a.window.card.screen.has_answer("made-up-key") && !r.leaks("made-up-key")
 }
 
-test "files that are picked or dropped while Settings are open go nowhere, and one still being copied when they open is there afterwards" {
+test "files dropped while Settings are open go nowhere, and those picked for the chat are there afterwards" {
     let r = at_settings()
     r.sets(.Close)
     r.board(1)
@@ -153,16 +153,17 @@ test "files that are picked or dropped while Settings are open go nowhere, and o
     r.hear(.Chat { it: .Typed { slot, heard: .Files { paths: ["/home/big.mov"] } } })
     // One that another app has yet to write is not waited for either, also once Settings are closed.
     r.hear(.Chat { it: .Typed { slot, heard: .Promised { drop: 7 } } })
-    assert r.files().is_empty()
+    assert r.files() == [.Copy { id: 2, path: "/home/tide.csv" }]
+    r.came(.Copied { id: 2, how: .Ok(Copied { path: lies(2, "tide.csv"), size: 5 }) })
     r.came(.Copied { id: 1, how: .Ok(Copied { path: lies(1, "plan.pdf"), size: 5 }) })
     assert r.files().is_empty() && !r.says("plan.pdf")
     r.sets(.Close)
-    assert r.says("plan.pdf") && !r.says("tide.csv") && !r.says("big.mov") && !r.says("File from another app")
+    assert r.says("plan.pdf") && r.says("tide.csv") && !r.says("big.mov") && !r.says("File from another app")
     let _ = r.commands()
     r.hear(.Chat { it: .Typed { slot, heard: .Return } })
     let sent = r.commands()
-    let one: Vec<str> = [lies(1, "plan.pdf")]
-    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { pictures, .. }) && pictures == one
+    let both: Vec<str> = [lies(2, "tide.csv"), lies(1, "plan.pdf")]
+    assert sent.len() == 1 && sent[0].1 is .Agent(.Send { pictures, .. }) && pictures == both
 }
 
 test "what is copied goes to the clipboard alone" {

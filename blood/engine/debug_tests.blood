@@ -71,6 +71,13 @@ test "a debug text has the coordinators, the inbox and what waits, and no secret
         // In the same letter. Cut in the middle, it would be half a secret.
         let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "${"x".repeat(105)} made-up-secret-1234", [], AT)
         let text: str = o.debug(HOME)?
+        // The same helper as the log has.
+        for hidden in ["\u{200E}", "\u{200B}", "\u{2060}"] {
+            o.boards.value.boards[0].value.name = "${"x".repeat(45)} made-up${hidden}-secret-1234"
+            let now: str = o.debug(HOME)?
+            assert !now.contains("made-up") && !now.contains(hidden)
+        }
+        o.boards.value.boards[0].value.name = "Garden made-up-secret-1234"
         // Nor is another board in it.
         o.undone.push(data.Trouble { since: AT, text: "The lamp couldn't be lit." })
         assert o.troubles().any({ one => one.text.contains("lamp") }) && !o.debug(HOME)?.contains("lamp")

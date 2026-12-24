@@ -144,10 +144,10 @@ test "the app's settings open over a board's and leave them as they were, and a 
     r.press("Cancel")
     r.hear(.Minute)
     assert !r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
-    // Files that come while it is open go nowhere.
+    // Files dropped while it is open go nowhere.
     r.hear(.Do { it: .BoardSettings })
     let had = r.a.window.orders.len()
-    r.hear(.Files { paths: ["/made-up/a.txt"] })
+    r.hear(.Chat { it: .Typed { slot: 1, heard: .Files { paths: ["/made-up/a.txt"] } } })
     r.hear(.Chat { it: .Typed { slot: 1, heard: .Promised { drop: 7 } } })
     // Those for a new session, whose sheet is still there under it, too.
     r.hear(.Making { what: .Session { what: .Typed { heard: .Files { paths: ["/made-up/b.txt"] } } } })

@@ -44,7 +44,7 @@ priv fn Owner.went(o: Owner, one: ToldOfPull) -> str {
 
 priv fn ago(now: base.Moment, then: Option<base.Moment>) -> str { if then is .Some(at) { now.since(at).ago() } else { "never" } }
 
-priv fn Owner.short(o: Owner, text: str, most: u64) -> str { base.first_chars(base.one_line(o.redactor.clean(text)), most) }
+priv fn Owner.short(o: Owner, text: str, most: u64) -> str { base.first_chars(clean_line(o.redactor, text), most) }
 
 /// How a chat's run stands, by the boards or as its app showed it last, and how full the chat is, when that is known.
 priv fn Owner.run_of(o: Owner, thread: base.TextId<base.of.Thread>, kept: Option<data.AgentStatus>) -> str {

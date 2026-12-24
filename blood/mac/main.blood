@@ -356,9 +356,9 @@ impl shell.App<Win, Msg> for Mac {
                 a.tell(std.mem.replace(mut a.notice, ""), mut cmds)
             }
             .Toasts { what } => a.on_toast(what, mut cmds)
-            // Under Settings no chat and no new session is in sight, so files that are picked or dropped then go nowhere.
-            .Files { .. } | .Chat { it: .Typed { heard: .Files { .. } | .Promised { .. }, .. } }
-            | .Making { what: .Session { what: .Typed { heard: .Files { .. } | .Promised { .. } } } } if a.window.has_setup() || a.window.board_prefs.is_open() => ()
+            // What is dropped goes only into a box that is in sight. What the user picked is for the box they picked it for, wherever they went.
+            .Chat { it: .Typed { slot, heard: .Files { .. } | .Promised { .. } } } if slot.to_u64() != a.window.chats.screen.now + 1 || !a.window.sees_box(a.window.chats.screen.talks[a.window.chats.screen.now].key) => ()
+            .Making { what: .Session { what: .Typed { heard: .Files { .. } | .Promised { .. } } } } if !a.window.sees_box(NEW_SESSION) => ()
             .Chat { it } => {
                 if it is .Seen { seen } {
                     a.window.is_seen = seen

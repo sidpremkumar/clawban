@@ -58,6 +58,15 @@ fn Window.own_sheets(w: Window) -> u64 {
 /// they are left out as they were in that layout.
 fn Window.is_asked(w: Window) -> bool { w.sheets > w.own }
 
+/// Whether the box that a drop is for is in sight: `NEW_SESSION`'s, or that of the chat with this key. Under anything that lies over it or
+/// stands in its place it isn't. One that a workbench folds away counts, as files open it.
+fn Window.sees_box(w: Window, whose: str) -> bool {
+    if w.is_asked() || w.has_setup() || w.board_prefs.is_open() || w.finds.is_open() { return false }
+    if whose == NEW_SESSION { return !w.making.session.is_empty() && !w.making.shows_form() }
+    let is_on: bool = if w.chats.thread is .Some(thread) { thread.text == whose } else { false }
+    is_on && !w.making.is_open() && !w.diagnosing.is_open()
+}
+
 /// What was pasted where nothing takes it. Only the whole of a pull request's link, or an issue's link or name, is looked for.
 fn Window.pastes(mut w: Window, text: str) {
     let words: str = text.trim().clone()

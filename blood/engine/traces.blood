@@ -7,6 +7,8 @@ namespace engine
 const REMOVALS: str = "removals"
 /// The log moves to `moves.log.1` when it would grow over this.
 const MOST_LOG: u64 = 4_194_304
+/// The longest line, in characters: a goal that gave way stands in one.
+const MOST_LINE: u64 = 5_000
 
 /// What a batch leaves in the log. It looks after every command, for a card may move twice before a save.
 struct Moves {
@@ -72,15 +74,25 @@ fn Moves.look(mut m: Moves, mut boards: data.Workspace, at: base.Moment) {
 }
 
 priv fn Moves.label(m: Moves, card: data.Card) -> str {
-    // Before it is cut: nobody knows half a secret for one.
-    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(m.one_line(card.title), 60)}”" }
+    // Cut after the helper.
+    if card.linear is .Some(issue) { issue.value.identifier.clone() } else { "“${base.first_chars(clean_line(m.redactor, card.title), 60)}”" }
 }
 
-/// On one line, without hidden characters and without secrets: neither one that has a line break, nor one that was hidden by such a character.
-priv fn Moves.one_line(m: Moves, text: str) -> str { m.redactor.clean(base.in_a_line(m.redactor.clean(text))) }
+/// `text` on one line for a log or a debug text: one helper for both texts. What others wrote goes through here whole, and is cut after it.
+fn clean_line(redactor: keys.Redactor, text: str) -> str { redactor.clean(base.one_line(redactor.clean(seen_in(text)))) }
 
-/// A line of the log; also what a rule left out, in its own words. Secrets go first, for some are longer than a line.
-fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${m.one_line(line)}\n") }
+/// `text` as it is seen: also without the characters of no width that [[base.printable]] leaves for emoji and some scripts.
+priv fn seen_in(text: str) -> str {
+    let out: str = ""
+    for c in base.printable(text).chars() {
+        let has_no_width: bool = c == 0xad || c == 0x34f || c == 0x180e || c >= 0x200b && c <= 0x200d || c >= 0x2060 && c <= 0x2064 || c == 0xfeff
+        if !has_no_width { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+/// A line of the log; also what a rule left out, in its own words, as it wrote them.
+fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text()} ${base.cut(clean_line(m.redactor, line), MOST_LINE)}\n") }
 
 /// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
 /// a time for a file: this one's is the engine's own thread, which has the `Owner`.
