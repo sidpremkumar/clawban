@@ -72,5 +72,34 @@ void shell_notices_clear(const uint8_t *ids, size_t n) {
 uint64_t shell_notice_next(void) { return g_click.length; }
 void shell_notice_take(uint8_t *text, size_t n) { [g_click getBytes:text length:n], g_click = nil; }
 
+// How macOS has it, asked by `look` and kept for the loop. A user can change it in macOS's settings at any time.
+static uint64_t g_permission;
+void shell_notices_look(void) {
+    [center() getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *has) {
+        UNAuthorizationStatus how = has.authorizationStatus;
+        uint64_t is = how == UNAuthorizationStatusAuthorized ? 1 : how == UNAuthorizationStatusProvisional ? 2 : how == UNAuthorizationStatusDenied ? 3 : how == UNAuthorizationStatusNotDetermined ? 4 : 0;
+        dispatch_async(dispatch_get_main_queue(), ^{ g_permission = is, shell_wake(); });
+    }];
+}
+uint64_t shell_notices_permission(void) { return g_permission; }
+void shell_notices_ask(void) {
+    [center() requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL yes, NSError *why) {
+        (void)yes, (void)why;
+        dispatch_async(dispatch_get_main_queue(), ^{ shell_notices_look(); });
+    }];
+}
+void shell_notices_settings(void) {
+    if (!center()) return;
+    NSString *at = [@"x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" stringByAppendingString:NSBundle.mainBundle.bundleIdentifier];
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:at]];
+}
+// How long it is, 0 for none or one that has no room.
+uint64_t shell_bundle_id(uint8_t *text, size_t n) {
+    NSData *is = [NSBundle.mainBundle.bundleIdentifier dataUsingEncoding:NSUTF8StringEncoding];
+    if (is.length > n) return 0;
+    [is getBytes:text length:is.length];
+    return is.length;
+}
+
 void shell_badge(uint64_t count) { NSApp.dockTile.badgeLabel = count ? @(count).stringValue : nil; }
 void shell_alert_sound(void) { NSBeep(); }
