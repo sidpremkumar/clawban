@@ -209,3 +209,19 @@ test "a log grows entry by entry, which stay whole, turns over before it is too 
         assert std.sys.Fs.read_text(outside)? == "untouched" && !std.sys.Fs.exists(dir.join("nowhere")?)? && (try f.append("../a.log", "x", 9)).is_err()
     }
 }
+
+test "a file with a dot in front is read when it is asked for as such, and no name leads out of the folder" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("files")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let f = Folder.open(dir.join("in")?)?
+        std.sys.write_text(dir.join("in/.note")?, "hidden")?
+        std.sys.write_text(dir.join("in/note")?, "plain")?
+        std.sys.write_text(dir.join(".out")?, "outside")?
+        std.sys.Fs.symlink(dir.join(".out")?, dir.join("in/.link")?)?
+        assert f.load_any(".note", 9)? == .Some(std.bytes.of_str("hidden")) && f.load_any("note", 9)? == .Some(std.bytes.of_str("plain")) && f.load_any(".none", 9)?.is_none()
+        for name in ["", ".", "..", "../.out", "./.note", ".a\0b"] { assert why(try f.load_any(name, 9)) == .Some(Failed { doing: .Load, name: name.clone(), why: .BadName }) }
+        assert (try f.load_any(".link", 9)).is_err() && (try f.load(".note", 9)).is_err()
+        assert why(try f.load_any(".note", 5)) == .Some(Failed { doing: .Load, name: ".note", why: .TooBig })
+    }
+}

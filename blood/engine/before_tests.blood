@@ -59,6 +59,7 @@ layer InMind(notes: Shared<std.sync.Mutex<Map<str, Vec<u8>>>>): files.Notes need
         true
     }
     fn read(fd: std.os.Fd) -> Vec<u8> { let file: str = file_of(fd); Shared.with_mutex(notes) { mut n => n.lookup(file) ?? [] } }
+    fn is_here(_path: str) -> bool { true }
 }
 priv fn file_of(fd: std.os.Fd) -> str needs { std.sys.Fs } { if (try std.sys.Fs.stat_fd(fd)) is .Ok(stat) && stat.file_id() is .Some(id) { "${id.dev} ${id.low}" } else { "" } }
 

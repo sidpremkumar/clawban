@@ -28,7 +28,7 @@ test "Claude Code hears the words and what the settings are called, and only sec
         provide { Claude(runs, outside.Ran { status: 0, output: "", errors: "" }) } {
             for words in [" ", std.text.join(["x" for _ in 0..LONGEST_WORDS + 1], "")] { assert (try find_setting(FOLDER, words)).is_err() }
         }
-        provide { outside.FakeSystem(mac) } { provide { outside.DryRun } { assert if (try find_setting(FOLDER, "dark")) is .Err(why) { why.fault == .DryRun } else { false } } }
+        provide { outside.FakeSystem(mac) } { provide { outside.DryRun(.Dry) } { assert if (try find_setting(FOLDER, "dark")) is .Err(why) { why.fault == .DryRun } else { false } } }
     }
     let all: Vec<outside.Run> = Shared.with_mutex(runs) { mut runs => runs.clone() }
     assert all.len() == cases.len() && all[0].input == "make it dark" && all[0].folder == .Some("$FOLDER/asks") && !all[0].reads && all[0].timeout_ms < 330_000

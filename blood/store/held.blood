@@ -34,6 +34,8 @@ pub enum NotHeld {
     Busy { pid: Option<u64> }
     /// Never `New` or `Boards`.
     Boards(data.Opened)
+    /// iCloud has the content of this file and this Mac hasn't. "" is the data folder.
+    Away { name: str }
     /// Refused rather than risking two writers.
     Lock { why: str }
 }
@@ -47,6 +49,7 @@ pub fn NotHeld.refusal(e: NotHeld, place: Place) -> data.Refused {
     match e {
         .Busy { .. } => other
         .Boards(found) => found.refusal(place.path()) ?? other
+        .Away { name } => data.Refused { why: "iCloud hasn't brought all of Clawban's files to this Mac yet, so Clawban didn't start and wrote nothing. Download this one in Finder, then open Clawban again.", quoted: if name.is_empty() { place.path() } else { "${place.path()}/$name" } }
         .Lock { why } => data.Refused { why: "Clawban can't get hold of its data folder, and wrote nothing.", quoted: "${place.path()}: $why" }
     }
 }
@@ -87,7 +90,9 @@ priv fn has_any(place: Place, folder: std.sys.DirEntry) -> bool needs { std.sys.
 }
 
 /// Takes the folder, and makes it for a new user. It doesn't wait for another copy to finish.
-pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs } fails { NotHeld } {
+pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs, files.Notes } fails { NotHeld } {
+    let missing = away(place) catch { e => fail .Boards(.Unreadable { why: said(e.kind) }) }
+    if missing is .Some(name) { fail .Away { name: name.clone() } }
     if look(place) is .Some(found) {
         if !(found is .New) { fail .Boards(found.clone()) }
     }

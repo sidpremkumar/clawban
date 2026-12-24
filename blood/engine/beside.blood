@@ -53,6 +53,12 @@ pub fn build_there(path: str, build: str, ms: u64) -> Option<str> needs { Wire }
     match (try once(path, build, true, line_of(.Hello { build: build.clone() }), end, end)) { .Ok(.Hello { build: theirs, .. }) => .Some(theirs.clone()), .Err(.Other) => .Some(""), _ => .None }
 }
 
+/// Whether the engine of this build that is there says of itself that it is quiet. `.None` when none answers within `ms`.
+pub fn is_quiet_there(path: str, build: str, ms: u64) -> Option<bool> needs { Wire } {
+    let end: u64 = std.sys.Clock.now() + ms * MS
+    if (try once(path, build, false, line_of(.Hello { build: build.clone() }), end, end)) is .Ok(.Hello { is_quiet, .. }) { .Some(is_quiet) } else { .None }
+}
+
 /// For the app: what isn't in `data.Engine`, once. `Quit` goes to an engine of any build, which then hangs up on whoever waits for news. But
 /// it takes that only from the app it lies beside: one that an update left behind says `Refused`, and ends by itself soon after its app.
 pub fn tell_engine(path: str, build: str, call: data.Call, ms: u64) needs { Wire } fails { data.Refused, data.Gone } {
