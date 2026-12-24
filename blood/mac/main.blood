@@ -136,10 +136,14 @@ fn Mac.on_side(mut a: Mac, move what: sidebar.In, mut cmds: ui.Cmds<Msg>) {
     let asked = ui.Cmds.new<sidebar.In>()
     a.window.side.on(move what, mut asked)
     asked.drain({ move effect => cmds.push((move effect).map({ move what => Msg.Side { what: move what } })) })
-    let makes = a.window.side.outs.view_of().any({ out => out is .NewBoard })
+    let makes: Option<str> = .None
+    for out in a.window.side.outs {
+        if out is .NewBoard { makes = .Some("") }
+        if out is .NewBoardFor { project } { makes = .Some(project.clone()) }
+    }
     let later = a.window.heed()
     if later != "" { a.not_yet(later, mut cmds) }
-    if makes { a.make(true, mut cmds) }
+    if makes is .Some(project) { a.make(true, project, mut cmds) }
 }
 
 fn Mac.on_panel(mut a: Mac, what: screens.captain.In, mut cmds: ui.Cmds<Msg>) {
@@ -163,8 +167,8 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .NewCard => return a.new_card(mut cmds)
         .ToggleShippingYard => return a.window.turn_yard()
         .SyncLinear => return a.sync(mut cmds)
-        .NewTask => return a.make(false, mut cmds)
-        .NewBoard => return a.make(true, mut cmds)
+        .NewTask => return a.make(false, "", mut cmds)
+        .NewBoard => return a.make(true, "", mut cmds)
         // The cards that make the screens answer the others.
         _ => {
             a.not_yet("That", mut cmds)
