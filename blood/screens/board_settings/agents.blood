@@ -217,7 +217,7 @@ fn Agents.hear(mut a: Agents, what: data.Source, came: Result<Vec<data.Named>, s
 /// One about another folder says nothing any more.
 fn Agents.looked(mut a: Agents, folder: str, page: data.RepoPage) {
     a.asked.retain({ one => one != .Repo { folder: folder.clone() } })
-    if folder == a.folder() { a.look = .Some(page.clone()) }
+    if folder == a.folder() { a.look = .Some(page) }
 }
 
 /// Whether T3 Code makes the project's worktrees with Clove, as the switch shows it.
@@ -326,7 +326,7 @@ fn Draft.follow_agents(mut d: Draft, now: data.Board, settings: data.Settings) {
     if !new.on { new.runtime = d.agents.runtime }
     if new.folder() == d.agents.folder() {
         new.branches = d.agents.branches.clone()
-        new.look = d.agents.look.clone()
+        new.look = d.agents.look
         new.turns_clove = d.agents.turns_clove
     }
     new.projects = d.agents.projects.clone()
