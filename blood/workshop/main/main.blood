@@ -49,11 +49,11 @@ priv fn run() needs { Needs } fails { Stop } {
     let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
     let is_dry_run = !is_installed_app(own)
 
-    provide { worlds.LiveWorlds(home), worlds.LiveProxy } {
+    provide { worlds.LiveWorlds(home), worlds.LiveProxy, outside.AppleHashes } {
         if is_dry_run {
-            provide { outside.DryRunWorlds } { serve_loop(socket, folder, is_dry_run)? }
+            provide { outside.DryRunWorlds } { serve_loop(socket, place.path(), folder, is_dry_run)? }
         } else {
-            serve_loop(socket, folder, is_dry_run)?
+            serve_loop(socket, place.path(), folder, is_dry_run)?
         }
     }
 }
@@ -67,15 +67,19 @@ priv fn clear_ready(folder: files.Folder) needs { std.sys.Fs } {
     let _ = (try folder.remove(READY_FILE)).is_ok()
 }
 
-/// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, and serves orders until the engine exits.
-priv fn serve_loop(socket: str, folder: files.Folder, is_dry_run: bool) needs { Needs, outside.Worlds, worlds.ProxyService } fails { Stop } {
+/// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, owns the sole `.bdb` World Graph,
+/// and serves world + graph orders until the engine exits.
+priv fn serve_loop(socket: str, place_path: str, folder: files.Folder, is_dry_run: bool)
+    needs { Needs, outside.Worlds, outside.Hashes, worlds.ProxyService } fails { Stop } {
     let pid: u32 = std.os.current_pid()
+    let graph_owner = GraphOwner.open(place_path, folder)?
+    defer GraphOwner.close(move graph_owner)
     let engine_name: str = ""
 
     // Wait briefly for our engine to authenticate us via Own.workshop CDHash + hardened runtime.
     for _ in 0..50u64 {
         let joined: Option<str> = try {
-            let (eng, _) = engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: [] }, CALL_MS)?
+            let (eng, _) = engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: [], graph: graph_owner.status() }, CALL_MS)?
             .Some(eng)
         } catch {
             data.Refused { why, .. } => fail Stop { why }
@@ -106,14 +110,17 @@ priv fn serve_loop(socket: str, folder: files.Folder, is_dry_run: bool) needs { 
         let dirty = false
         if reply is .Orders(orders) {
             for order in orders {
-                if manager.apply_order(order) { dirty = true }
+                if graph_owner.apply_order(order) { dirty = true }
+                else if manager.apply_order(order) { dirty = true }
             }
         }
         if manager.tick(POLL_MS) { dirty = true }
+        let summaries = manager.summaries()
+        if graph_owner.ingest_world_flows(summaries) { dirty = true }
         ticks += 1
 
         if dirty || ticks % HEARTBEAT_EVERY == 0 {
-            let hb: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: manager.summaries() }, CALL_MS)
+            let hb: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: summaries, graph: graph_owner.status() }, CALL_MS)
             let .Some((hb_engine, _)) = hb else { break }
             if hb_engine != engine_name { break }
         }

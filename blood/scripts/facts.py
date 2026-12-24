@@ -165,6 +165,8 @@ def deps():
             if f.startswith(own) and f.endswith(".blood") and "scale_alpha(" in (ROOT / f).read_text()]
     bad += [f"{f}: only ios/host.blood and tests may name the made-up engine" for f in files()
             if re.fullmatch(r"ios/(?!host|made_up).*(?<!_tests)\.blood", f) and "made_up." in (ROOT / f).read_text()]
+    bad += [f"{f}: std.crypto is forbidden in the workspace" for f in files()
+            if f.endswith(".blood") and "std.crypto" in (ROOT / f).read_text()]
     return bad
 
 
@@ -300,6 +302,12 @@ def lines():
     print(f"without proofs/, which step 12 removes: product {lasting[0]:,}, tests {lasting[1]:,}")
     if vendored:
         print(f"vendored (third_party/): {vendored:,}")
+    for pkg in sorted({pathlib.PurePath(f).parts[1] for f in files() if f.startswith("third_party/") and len(pathlib.PurePath(f).parts) > 2}):
+        if not (ROOT / "third_party" / pkg / "LICENSE").is_file():
+            bad.append(f"third_party/{pkg}: missing LICENSE")
+        up = ROOT / "third_party" / pkg / "UPSTREAM.md"
+        if not up.is_file() or not re.search(r"\b[0-9a-f]{40}\b", up.read_text()):
+            bad.append(f"third_party/{pkg}: UPSTREAM.md must exist and name a pinned 40-hex commit SHA")
     print(f"generated: {generated:,}")
     return bad
 

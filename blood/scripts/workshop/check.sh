@@ -259,6 +259,101 @@ if [ -n "${child_pid:-}" ] && kill -0 "$child_pid" 2>/dev/null; then
     kill -9 "$child_pid" 2>/dev/null || true
 fi
 
+# 6. AC-5: Pre-write Clean redactor + BloodDB World Graph (0 sentinel bytes, ERR_TORN_TAIL repair, delete+rebuild parity).
+say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"root:world","target_id":"","route":"/api/patients/987654321/elena.vance@clinic.example","method":"GET","status":200,"timing_ms":1.2,"sql":"SELECT id FROM encounters WHERE email = '\''elena.vance@clinic.example'\'' AND mrn = 987654321","raw_body":"{\"patient\":\"Elena Vance-Kowalski\",\"ssn\":\"123-45-6789\"}","snapshot":""}}}}' >/dev/null
+say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:1","target_id":"root:world","route":"/api/orders/101","method":"POST","status":200,"timing_ms":1.4,"sql":"","raw_body":"{\"name\":\"Elena Vance-Kowalski\"}","snapshot":""}}}}' >/dev/null
+say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:2","target_id":"hop:1","route":"/api/orders/102","method":"POST","status":200,"timing_ms":1.6,"sql":"","raw_body":"","snapshot":""}}}}' >/dev/null
+say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"hop:3","target_id":"hop:2","route":"/api/orders/103","method":"POST","status":200,"timing_ms":1.8,"sql":"","raw_body":"","snapshot":"s5-baseline"}}}}' >/dev/null
+say_app '{"Workshop":{"0":{"RecordGraphSample":{"id":"root:world","target_id":"","route":"/api/patients/987654321/elena.vance@clinic.example","method":"POST","status":201,"timing_ms":2.1,"sql":"UPDATE encounters SET status = '\''done'\'' WHERE mrn = 987654321","raw_body":"{\"ssn\":\"123-45-6789\"}","snapshot":""}}}}' >/dev/null
+
+graph_seeded() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json, sys
+g = json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["graph"]
+sys.exit(0 if g.get("ready") and g.get("verified") and g.get("facts", 0) >= 4 and g.get("edges", 0) >= 3 and g.get("rev_edges", 0) >= 3 and g.get("latest_snapshot") == "s5-baseline" and g.get("last_query_digest") else 1)'
+}
+if until_so graph_seeded; then
+    graph_before="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json, sys
+g = json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["graph"]
+print(g["facts"], g["edges"], g["rev_edges"], g["latest_snapshot"], g["last_query_digest"])')"
+    read -r g_facts g_edges g_rev g_snap g_digest <<<"$graph_before"
+    ok "World Graph seeded (facts=$g_facts edges=$g_edges rev=$g_rev snap=$g_snap digest=$g_digest)"
+
+    # Raw byte scan of .bdb and plain JSON originals: 0 raw PII / SQL sentinel bytes on disk!
+    bdb_file="$TMP/app.home/workshop-graph/world-graph.bdb"
+    orig_file="$TMP/app.home/workshop-graph/world-graph.jsonl"
+    leaks="$(python3 -c '
+import pathlib, sys
+sentinels = [b"Elena", b"Vance", b"Kowalski", b"elena.vance", b"123-45-6789", b"987654321"]
+found = []
+for p in sys.argv[1:]:
+    data = pathlib.Path(p).read_bytes()
+    for s in sentinels:
+        if s in data: found.append(f"{p}:{s.decode()}")
+print(",".join(found))' "$bdb_file" "$orig_file")"
+    is "0 raw PII/SQL sentinel bytes in .bdb and world-graph.jsonl" "$leaks" ""
+
+    # Inject ERR_TORN_TAIL bytes into .bdb and kill clawban-workshop -> supervisor restarts & repairs cleanly.
+    cur_pid="$(workers app)"
+    kill -9 "$cur_pid"
+    until_so bash -c "test \"\$(ps -axo pid=,command= | awk -v path='$TMP/app/clawban-workshop' '\$2 == path { print \$1 }')\" != '$cur_pid'" || true
+    # Wait briefly, then stop the just-restarted worker only if needed; instead inject right after kill before restart completes or via Rebuild after torn tail.
+    # For deterministic torn-tail injection without racing supervisor restart, pause briefly until worker is up, then SIGSTOP/append? Better: test ERR_TORN_TAIL by stopping engine, appending torn bytes, or checking after restart.
+    # Wait for restarted worker to settle, then SIGKILL + immediately append torn tail bytes before supervisor backoff finishes!
+    restarted_2() {
+        local now; now="$(workers app)"
+        [ -n "$now" ] && [ "$now" != "$cur_pid" ] && say_app '{"Read":{"0":"Workshop"}}' | grep -q '"ready":true'
+    }
+    if until_so restarted_2; then
+        # Supervisor has a backoff pause on consecutive restarts, giving a clean window right after SIGKILL!
+        p2="$(workers app)"
+        kill -9 "$p2"
+        python3 -c '
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+with p.open("ab") as f: f.write(b"TXN2\x01\x02\x03\x04torn-tail-check")' "$bdb_file"
+        torn_repaired() {
+            local now; now="$(workers app)"
+            [ -n "$now" ] && [ "$now" != "$p2" ] && say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json, sys
+g = json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["graph"]
+sys.exit(0 if g.get("ready") and g.get("verified") and g.get("recovery") == "Repaired (ERR_TORN_TAIL)" else 1)'
+        }
+        if until_so torn_repaired; then
+            torn_digest="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["graph"]["last_query_digest"])')"
+            is "ERR_TORN_TAIL repaired on clawban-workshop restart with identical query digest" "$torn_digest" "$g_digest"
+        else
+            no "clawban-workshop did not report Repaired (ERR_TORN_TAIL): $(say_app '{"Read":{"0":"Workshop"}}')"
+        fi
+
+        # Delete .bdb completely and restart clawban-workshop -> auto-rebuild from sorted JSON originals with 100% parity!
+        p3="$(workers app)"
+        kill -9 "$p3"
+        rm -f "$bdb_file"
+        rebuilt_ok() {
+            local now; now="$(workers app)"
+            [ -n "$now" ] && [ "$now" != "$p3" ] && say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json, sys
+g = json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["graph"]
+sys.exit(0 if g.get("ready") and g.get("verified") and g.get("recovery") == "Rebuilt (sorted JSON)" else 1)'
+        }
+        if until_so rebuilt_ok; then
+            rebuilt_info="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json, sys
+g = json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["graph"]
+print(g["facts"], g["edges"], g["rev_edges"], g["latest_snapshot"], g["last_query_digest"])')"
+            is "delete .bdb + restart rebuild yields 100% identical graph parity" "$rebuilt_info" "$graph_before"
+        else
+            no "clawban-workshop did not rebuild from sorted JSON after deleting .bdb: $(say_app '{"Read":{"0":"Workshop"}}')"
+        fi
+    else
+        no "clawban-workshop did not settle before torn-tail test"
+    fi
+else
+    no "World Graph did not seed cleanly: $(say_app '{"Read":{"0":"Workshop"}}')"
+fi
+
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi

@@ -242,3 +242,38 @@ test "Owned live world renders status header with cold-start time, OpenOwned aut
     assert r.says("0 Uncovered") && r.says("5 covered")
     assert r.says("GET /app.js") && r.says("GET /api/pixel.gif") && r.says("POST /api/order") && r.says("POST /api/save")
 }
+
+test "World Graph status panel renders BloodDB health, recovery, snapshot readout, parity digest, and Rebuild button" {
+    let r = rig()
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1500, restarts: 0 }
+        graph: data.GraphStatus {
+            ready: true
+            verified: true
+            recovery: "Rebuilt (sorted JSON)"
+            branch: "main"
+            head_commit: 6
+            latest_rev: 18
+            facts: 12
+            edges: 11
+            rev_edges: 11
+            snapshots: ["snap-s5"]
+            latest_snapshot: "snap-s5"
+            originals_bytes: 2048
+            bdb_bytes: 28672
+            last_3hop_ms: 0.9
+            last_rebuild_ms: 4.2
+            last_query_digest: "deadbeef01234567"
+        }
+    })
+    r.step()
+
+    assert r.says("World Graph") && r.says("Pre-Write Clean")
+    assert r.says("Rebuilt (sorted JSON)") && r.says("Verified")
+    assert r.says("12 facts") && r.says("11 edges") && r.says("11 rev:*")
+    assert r.says("snap: snap-s5 (1)") && r.says("3-hop 0.9 ms") && r.says("parity:deadbeef01234567")
+
+    assert r.says("Rebuild from JSON")
+    r.on(.RebuildGraph)
+    assert r.a.s.outs == [.RebuildGraph]
+}
