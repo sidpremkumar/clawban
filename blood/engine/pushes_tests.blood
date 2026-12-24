@@ -135,6 +135,33 @@ test "the user's projects without a board are suggested, and the sidebar is told
         assert !std.text.from_utf8_lossy(std.sys.Fs.read("$FOLDER/$FILE")?).contains("Beds")
     }
 }
+
+test "a suggested project starts with the team and the workspace of the newest board on one of its teams, and with Rex's only while Rex is on" {
+    let w: data.Workspace = std.json.decode<json.Kept<data.Workspace>>(START)?.value
+    let like: data.Board = w.boards[0].value.clone()
+    w.boards = []
+    // Its name, its team, where it stands among the boards, and whether its agents work in T3 Code and in Rex.
+    let all: Vec<(str, str, f64, bool, bool)> = [("newer", "t2", 5.0, true, false), ("old", "t2", 2.0, true, false), ("other", "t9", 9.0, true, false), ("bare", "t2", 8.0, false, false), ("panes", "t3", 7.0, false, true)]
+    for (name, team, order, in_t3, in_rex) in all {
+        let b: data.Board = like.clone()
+        b.linear = .Some(json.keep(data.LinearLink { project_id: .None, team_id: base.TextId<base.of.LinearTeam> { text: team.clone() }, team_key: "GAR", team_name: "Garden" }))
+        b.sort_order = json.Order { value: order }
+        b.t3 = if in_t3 { .Some(json.keep(data.T3Workspace { project_id: base.TextId<base.of.Project> { text: name.clone() }, project_title: name.clone(), workspace_root: "/work/$name" })) } else { .None }
+        b.rex = if in_rex { .Some(json.keep(data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: "/work/$name", repo_title: name.clone() })) } else { .None }
+        w.boards.push(json.keep(b))
+    }
+    let cases: Vec<(Vec<str>, bool, str, str)> = [
+        (["t1", "t2"], true, "t2", "/work/newer"), (["t1"], true, "t1", ""), (["t2", "t3"], true, "t3", "/work/panes"), (["t2", "t3"], false, "t2", "/work/newer"), (["t3"], false, "t3", "")
+    ]
+    for (teams, is_rex_on, team, folder) in cases {
+        let start: data.BoardStart = board_start(data.Named { id: "a", name: "Beds", teams: teams.clone() }, w, is_rex_on)
+        let place: str = if start.rex is .Some(rex) { rex.repo_path.clone() } else if start.t3 is .Some(t3) { t3.workspace_root.clone() } else { "" }
+        assert start.project == "a" && start.team == team && place == folder
+        // The yes to a repository's own commands was for that board alone.
+        if start.rex is .Some(rex) { assert rex.approve_clove_steps is .None }
+    }
+}
+
 fn suggested(o: Owner) -> Vec<str> needs { Rules } fails { data.Refused } { if o.read(.Boards)? is .Boards(it) { [p.id.clone() for p in it.suggested] } else { [] } }
 
 test "new checks renew the sidebar and whatever shows the pull request once, and the same checks again nothing" {

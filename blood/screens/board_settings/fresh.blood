@@ -21,6 +21,9 @@ struct Fresh {
     overdue: bool = false
     /// The name that was filled in here. It follows the team or the day until the user writes another.
     named: str = ""
+    /// The project it was opened for, and its team. Chosen as soon as Linear has said its teams, and again whenever that team is.
+    wanted: Option<data.Named> = .None
+    wanted_team: str = ""
 }
 
 /// With the columns a board starts with.
@@ -64,7 +67,7 @@ priv const SYMBOL: str = "checklist"
 /// Another team, whose projects and states aren't known yet.
 fn Fresh.pick_team(mut f: Fresh, mut d: Draft, team: data.Named) {
     f.team = .Some(team.clone())
-    f.project = .None
+    f.project = if team.id == f.wanted_team { f.wanted.clone() } else { .None }
     f.projects = .None
     f.states = .None
     f.failed = []
@@ -84,7 +87,25 @@ fn Fresh.hear(mut f: Fresh, what: data.Source, came: Result<Vec<data.Named>, str
         if came is .Err(why) { f.failed.push((what.clone(), why.clone())) }
         return
     }
-    match what { .LinearTeams => f.teams = .Some(all.clone()), .LinearProjects { .. } => f.projects = .Some(all.clone()), .LinearStates { .. } => f.states = .Some(all.clone()), _ => () }
+    match what { .LinearTeams => f.teams = .Some(all.clone()), .LinearProjects { .. } => f.projects = .Some(f.with_wanted(all)), .LinearStates { .. } => f.states = .Some(all.clone()), _ => () }
+}
+
+/// The team it was opened for, once that is among the teams. Whether it was chosen now.
+fn Fresh.pick_wanted(mut f: Fresh, mut d: Draft) -> bool {
+    if f.team is .Some(_) || f.wanted is .None { return false }
+    let .Some(team) = (f.teams ?? []).find({ one => one.id == f.wanted_team }) else { return false }
+    f.pick_team(mut d, team.clone())
+    true
+}
+
+/// Linear lists only so many projects. The one it was opened for stays, also when it is past those.
+priv fn Fresh.with_wanted(f: Fresh, all: Vec<data.Named>) -> Vec<data.Named> {
+    let .Some(own) = f.wanted else { return all.clone() }
+    let is_there: bool = if f.team is .Some(team) { team.id != f.wanted_team || all.any({ one => one.id == own.id }) } else { true }
+    if is_there { return all.clone() }
+    let more: Vec<data.Named> = [own.clone()]
+    for one in all { more.push(one.clone()) }
+    more
 }
 
 /// What it still has to know of Linear, and nobody was asked for.
