@@ -59,6 +59,17 @@ test "an issue is named by its name in any case, or by its address at Linear and
     ] { std.test.assert_eq(text, issue_named(text) ?? "", name.clone()) }
 }
 
+test "the issues a text names are found anywhere in it, each once and in order, and a link counts for its own alone" {
+    let cases: Vec<(str, Vec<str>)> = [
+        ("Fix PLA-1806 please", ["PLA-1806"]), ("see https://linear.app/acme/issue/ENG-42/some-title", ["ENG-42"]), ("pla-1806 is broken", ["PLA-1806"]), ("PLA-7 then PLA-8, PLA-7", ["PLA-7", "PLA-8"])
+        ("no ticket here", []), ("", []), ("(PLA-12). fix/pla-13-paint", ["PLA-12", "PLA-13"]), ("A-1 ABCDEFGHIJK-1 PLA-1234567890 9PLA-1 PLA-1b PLA-", []), ("a\r\nHRB-1\r\n", ["HRB-1"])
+        ("https://linear.app/acme/issue/P2-42/fix-eng-9 and HRB-3", ["P2-42", "HRB-3"]), ("HRB-3, linear.app/acme/issue/eng-42/x", ["HRB-3", "ENG-42"])
+        // Without an issue in the address the words count, and so does what ends a sentence.
+        ("https://linear.app/acme/project/pla-5-paint", ["PLA-5"]), ("https://linear.app/acme/issue/ENG-42.", ["ENG-42"])
+    ]
+    for (text, wanted) in cases { assert issues_in(text) == wanted }
+}
+
 test "a card's labels are its own, or the board's and its own together" {
     let (at, order) = (base.Moment { ms: 0 }, json.Order { value: 1.0 })
     let board = Board { id: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, name: "Harbour", created_at: at, sort_order: order, columns: [], pr_labels: ["bug, Agent", "agent"] }

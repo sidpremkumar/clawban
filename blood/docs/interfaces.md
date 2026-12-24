@@ -245,6 +245,8 @@ where its packages' rows add up to more.
   `monitor.Carries`: the engine does the command as Clawban, and what is outside is done on the caller's thread. When the rules made
   something else of it, that is a failure. Each command has a lane by name in `lane_of`, so a sign-in or a canvas that is drawn holds
   up nothing else. In a dry run one line in `Read.Health` says that nothing is done outside.
+- **`Read.Sessions(words)` is what a new session's words are about**: cards with an agent, with why (`LikeWhy`), and in `ticket` an issue
+  they name that no card has, as `Page.Own(.Sessions)`. `Page.Search` has cards without an agent in `plain`. No tool reads either `Sessions` or `plain`.
 - `Read.Pushes { board }` are the cards of which something is on its way to Linear, and `Topic.Pushes(board)` says that they changed. A
   pass of the sync is over once there is none. A card is there from the save that asks for the push until its `IssuePushed` was
   answered, whatever that says, and also when it was refused or couldn't be saved. Only what runs in the engine's process may
@@ -629,7 +631,9 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Bridge | `Bridge` | `Boards`, any `Card`, `Inbox` or `Missions` |
 | Pull requests, review board | `AllPulls`, `Pulls(board)`, `Pull(url)` | `AllPulls`, `Pulls(board)`, `Pull(url)` |
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
-| Search, quick task, import | `Search`, `SearchThreads`, `Sources` | each time it opens |
+| Search, a new session | `Search`, `Sessions` | `Boards`, any `Board` or `Card`, once a second at most |
+| The threads in the search | `SearchThreads` | when the words change |
+| Quick task, import | `Sources` | each time it opens |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
@@ -638,7 +642,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
   as long as its topic is on screen, and reads again at most once a frame.
 - **A keystroke or a redraw goes through no boards at all.** The app holds its pages in `data.Pages`: each is one value that
   nobody changes, with a `revision`. `heard(news)` notes what is old, `refresh(shown)` reads only that before a frame, and a
-  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What a screen makes of one (a sorted list) is a `data.Made`, good until the
+  page that reads the same keeps its revision. One that the engine refuses goes to `unread` with the reason, and the others are read. What goes through all cards, `Search` and `Sessions`, is read again a second after the last time at the earliest (`data.REST`), however much changes meanwhile; `due` says when. What a screen makes of one (a sorted list) is a `data.Made`, good until the
   revision changes, or the minute where the clock matters. A test shows that 100 redraws ask for nothing. Text being typed
   stays in the screen until it is sent.
 - A change to a card says `Card(id)` and `Board(its board)`, and `Boards` only when a count, a name or an agent in the sidebar changed.

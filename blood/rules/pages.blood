@@ -33,6 +33,7 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
         }
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
         .SearchThreads(text) => .Some(.Threads(found_threads(boards, seen.threads, text)))
+        .Sessions(prompt) => .Some(.Own(.Sessions(sessions_page(boards, prompt, seen))))
         _ => .None
     }
 }
