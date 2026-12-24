@@ -67,8 +67,8 @@ The last two columns are filled in as each step closes.
 | [6 Data, rules and engine](#6-data-rules-and-engine) | 28,428 | 31,342 | | |
 | [7 MCP, bridge and hook](#7-mcp-bridge-and-hook) | 6,062 | 4,920 | | |
 | [8 Other Mac screens](#8-other-mac-screens) | 30,655 | 24,364 | | |
-| [9 iPhone](#9-iphone) | 4,423 | 2,291 | | |
-| [10 Updates and signing](#10-updates-and-signing) | 1,900 | 1,100 | | |
+| [9 iPhone](#9-iphone) | 4,431 | 2,291 | | |
+| [10 Updates and signing](#10-updates-and-signing) | 1,892 | 1,100 | | |
 | [11 Comparison](#11-comparison) and [12 QA](#12-qa), together | 660 | 0 | | |
 | **Total** | **102,076** | **88,687** | | |
 
@@ -254,7 +254,7 @@ Captain, missions, card, PR review, settings, canvases, bridge, inbox, search, i
 
 ### 9 iPhone
 
-*Budget: 4,423 lines, 2,291 of tests.*
+*Budget: 4,431 lines, 2,291 of tests.*
 
 The iPhone app, compared with the Rust one; on a real iPhone if the user can lend one.
 
@@ -263,7 +263,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 1,900 lines, 1,100 of tests.*
+*Budget: 1,892 lines, 1,100 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 
