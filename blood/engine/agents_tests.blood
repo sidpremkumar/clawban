@@ -35,7 +35,7 @@ fn issue(id: str) -> data.Issue { data.Issue { link: link(id), description: "Dig
 struct Ran { asked: Vec<str>, failed: Vec<outside.Failed>, agent: Option<data.Agent>, inbox: Vec<data.InboxItem>, starting: u64, left: Vec<str> }
 
 /// The user starts an agent on the first card, on a board of T3 Code or of Rex. The card is about the issue `ENG-7`.
-fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")]) -> Ran
+fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")], place: Option<data.RexWorkspace> = .None) -> Ran
     needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, files.Failed, std.json.Bad, data.Refused, data.Gone } {
     provide { rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         // Else the same change was made before.
@@ -49,7 +49,7 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
             let new: data.Agent = agent.value.clone()
             new.thread_id = text_id(if in_rex { "rex:block:b" } else { "new" })
             known.started = [new]
-            if in_rex { o.boards.value.boards[0].value.rex = boards.boards[0].value.rex.clone() }
+            if in_rex { o.boards.value.boards[0].value.rex = if place is .Some(own) { .Some(json.keep(own.clone())) } else { boards.boards[0].value.rex.clone() } }
         }
         o.boards.value.cards[0].value.linear = .Some(json.keep(link("7")))
         if old is .Some(agent) { o.boards.value.cards[0].value.agent = .Some(json.keep(agent.clone())) }
@@ -89,6 +89,17 @@ test "an agent that runs is on its card, and the one before is let go of only th
         // The new one is on the card, so only this says that the one before is still there.
         let both: Ran = starts_on(true, how(), [("agents.act old", .Refused)], .Some(old))?
         assert both.agent.is_some() && both.left.len() == 1 && both.left[0].contains("couldn't let go")
+    }
+}
+
+test "the user allows a repository's commands on each board: on one without the yes an agent starts, and none of them run" {
+    provide { files.Fake } {
+        let allowed: data.RexWorkspace = data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: "/work/garden", repo_title: "garden" }
+        for (place, runs) in [(allowed, " with steps"), (allowed.for_another_board(), "")] {
+            let came: Ran = starts_on(true, how(), [], .None, .Nothing, [issue("7")], .Some(place))?
+            assert came.failed.is_empty() && came.agent is .Some(agent) && agent.runs_in() == .Rex && came.starting == 0 && came.inbox.is_empty()
+            assert came.asked[0] == "repos.make /work/garden clawban/eng-7-water main$runs"
+        }
     }
 }
 
