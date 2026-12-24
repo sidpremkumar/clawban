@@ -119,7 +119,8 @@ priv fn kill(place: store.Place, rounds: u64) needs { Needs } fails { Stop } {
     }
     let text = std.sys.Fs.read_text("${place.path()}/workspace.json") catch { _ => fail Stop { why: "no boards" } }
     let boards = std.json.decode<json.Kept<data.Workspace>>(text) catch { _ => fail Stop { why: "the boards can't be read" } }
-    let titles = boards.value.cards.map { c => c.value.title.clone() }
+    // Not those of the board that a new user finds.
+    let titles = boards.value.cards.filter({ c => c.value.board_id == board }).map { c => c.value.title.clone() }
     for n in 0..rounds {
         let count = titles.filter({ t => t == "card $n" }).len()
         if count != 1 { fail Stop { why: "card $n is there $count times" } }

@@ -158,7 +158,9 @@ priv fn Window.heed_card(mut w: Window, out: screens.board.Out) -> str {
             w.cards.asked.push((w.count, n))
             w.orders.push(.Fresh { n: w.count, read: .Board(board) })
         }
-        .Browse { url } | .Pull { url, .. } => w.open_web(url)
+        .Browse { url } | .Pull { url, on: .Chosen } => w.open_web(url)
+        .Pull { url, on: .GitHub } => w.in_browser(url)
+        .Pull { url, on: .Linear } => w.in_linear(url)
         .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
         .Menu { .. } => w.cards.screen.outs.push(out.clone())
         .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
@@ -184,7 +186,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         .Review => return "The list of reviews"
         .CaptainsCanvas => w.show_captains_canvas()
         .Yard => w.turn_yard()
-        .Settings => return "Board settings"
+        .Settings => w.board_prefs.to = w.on
         // `heed_cards` does these.
         .Sidebar | .LinkCanvas | .NewSession | .FindAgent | .Import(_) | .ImportIssue(_) | .MissingTickets => ()
     }
@@ -195,6 +197,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
 fn Window.next_due(w: Window) -> Option<u64> {
     // They lie over all others.
     for s in w.prefs.open { return s.next_due() }
+    for s in w.board_prefs.open { return s.next_due() }
     sooner(sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), if w.card.on.is_some() { w.card.screen.next_due() } else { .None }), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) && !w.has_yard() { w.cards.screen.board.next_due() } else if w.side.on is .Pulls { w.pulls.list.next_due() } else { .None }))
 }
 

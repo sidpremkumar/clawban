@@ -105,7 +105,7 @@ test "a quiet engine of the installed app notes no address, renews no sign-in an
             let redactor: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(keys.Redactor.new())
             defer Shared.release_mutex<keys.Redactor>(move redactor)
             let read: str = provide { outside.FakeSystem(system) } { provide { keys.Stored(folder, redactor) } {
-                if wall_of(is_real, is_quiet) is .Some(wall) { provide { outside.DryRun(wall) } { opened_and_read() } } else { opened_and_read() }
+                if (Acts { is_real, is_quiet }).wall() is .Some(wall) { provide { outside.DryRun(wall) } { opened_and_read() } } else { opened_and_read() }
             } }
             let now: str = std.text.from_utf8_lossy(folder.load("secrets.json", 10_000)? ?? [])
             if is_real && !is_quiet {
@@ -118,7 +118,7 @@ test "a quiet engine of the installed app notes no address, renews no sign-in an
         }
     } }
 }
-priv fn opened_and_read() -> str needs { System, std.sys.Clock, outside.Hashes, std.sys.Random } {
+priv fn opened_and_read() -> str needs { System, std.sys.Clock } {
     let _ = open_up("https://grafana.example")
     provide { linear.Live } { match (try outside.Linear.who()) { .Ok(who) => who, .Err(why) => why.why } }
 }
@@ -130,7 +130,7 @@ layer Hushes: std.sys.Env needs { std.sys.Env } {
 }
 
 /// Starts as the program does, up to where it would serve, and gives how many boards there are.
-priv fn boards_after_a_start() -> u64 needs { std.sys.Host, engine.Limits, engine.Codes, work.Sys, engine.Rules, outside.Hashes, files.Notes } fails { data.Refused } {
+priv fn boards_after_a_start() -> u64 needs { std.sys.Host, engine.Limits, engine.Codes, work.Sys, engine.Rules, files.Notes } fails { data.Refused } {
     provide { engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
         let b: Begun = begun("7")?
         let own: Own = Own.of(b.place, b.held) catch { why => { b.release(); fail why } }
