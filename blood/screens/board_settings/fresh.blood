@@ -140,6 +140,7 @@ fn Fresh.command(f: Fresh, d: Draft, instructions: str, settings: data.Settings)
     if d.icon_edit() is .Some(edit) { edits.push(edit) } else if f.kind is .Day { edits.push(.Icon(.None)) }
     if d.is_review { edits.push(.Review(true)) }
     for edit in d.agents.edits(d.was, settings) { edits.push(edit.clone()) }
+    if d.agents.on && !d.labels.is_empty() { edits.push(.PrLabels(d.labels.clone())) }
     if instructions.trim() != "" { edits.push(.CaptainInstructions(.Some(instructions.clone()))) }
     match f.kind {
         .Chores => {

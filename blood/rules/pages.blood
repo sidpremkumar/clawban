@@ -31,6 +31,10 @@ priv fn page_of(boards: data.Workspace, what: data.Read, seen: data.Seen) -> Opt
             let .Ok(b) = try board_at(boards, board) else { return .None }
             .Some(.Canvases(canvases_page(boards, boards.boards[b].value)))
         }
+        .Names { board } => {
+            let .Ok(b) = try board_at(boards, board) else { return .None }
+            .Some(.Own(.Names(names_page(boards, boards.boards[b].value))))
+        }
         .Search(text) => .Some(.Search(search_page(boards, text, seen)))
         .Sessions(prompt) => .Some(.Own(.Sessions(sessions_page(boards, prompt, seen))))
         _ => .None
@@ -120,7 +124,29 @@ priv fn board_page(boards: data.Workspace, board: data.Board, seen: data.Seen) -
     for column in board.columns { for i in in_column(boards, column.value.id) { cards.push(card_row(boards, board, i, family, known)) } }
     let starting: Vec<base.Id<base.of.Card>> = []
     for id in seen.starting { if cards.any({ row => row.id == id }) { starting.push(id) } }
-    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), starting, stuck: stuck_on(boards, board) }
+    data.BoardPage { board: bare, cards, main_canvas: main_canvas(boards, board), repos: repos_on(boards, board), starting, stuck: stuck_on(boards, board) }
+}
+
+/// Each once, however its folder is written.
+priv fn repos_on(boards: data.Workspace, board: data.Board) -> Vec<data.Named> {
+    let used: Vec<(bool, i64, data.Named)> = []
+    for column in board.columns { for i in in_column(boards, column.value.id) {
+        let card: view data.Card = boards.cards[i].value
+        let since: i64 = if card.agent is .Some(agent) { agent.value.started_at.ms } else { card.created_at.ms }
+        let in_rex: Option<data.Named> = if card.rex is .Some(at) { .Some(data.Named { id: at.value.repo_path.clone(), name: at.value.repo_title.clone() }) } else { .None }
+        let in_t3: Option<data.Named> = if card.t3 is .Some(at) { .Some(data.Named { id: at.value.workspace_root.clone(), name: at.value.project_title.clone() }) } else { .None }
+        let is_rex: bool = in_rex.is_some() && (in_t3.is_none() || card.runs_in(board) == .Rex)
+        // Of a session in Rex the board keeps the repository's folder there.
+        let project: str = if is_rex && card.rex is .Some(at) { at.value.repo_path.clone() } else if card.t3 is .Some(at) { at.value.project_id.text.clone() } else { "" }
+        let is_last: bool = project != "" && board.last_task_project_id is .Some(last) && last.text == project
+        let .Some(repo) = (if is_rex { in_rex } else { in_t3 }) else { continue }
+        while repo.id.len() > 1 && repo.id.ends_with("/") { repo.id = repo.id[0..repo.id.len() - 1].clone() }
+        used.push((is_last, since, repo))
+    } }
+    used.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { b.1.cmp(a.1) } }
+    let out: Vec<data.Named> = []
+    for one in used { if !out.any({ had => had.id == one.2.id }) { out.push(one.2.clone()) } }
+    out
 }
 
 /// In the order of the board's page. Of a card the user handles nobody hears what its agent does.
