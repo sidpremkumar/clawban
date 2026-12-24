@@ -34,8 +34,9 @@ priv enum Two { First, Second }
 @derive(Copy, Eq)
 priv enum Told { Close, Open, Quit }
 
-/// Has two windows, and when one is asked to close only those in `left` stay. The first has a draft, which ends with it.
-priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, draft: kit.composer.Draft, asks: Vec<Ask<Two, Told>> = [], pages: Vec<kit.WebPage> = [], comes: bool = false }
+/// Has two windows, and when one is asked to close only those in `left` stay. The first has a draft, which ends with it. `is_closed`: the user
+/// closed them, and only the item in the menu bar is left. `stays`: it has something to ask before it quits.
+priv struct Pair { theme: kit.Theme, open: Vec<Two>, left: Vec<Two>, draft: kit.composer.Draft, asks: Vec<Ask<Two, Told>> = [], pages: Vec<kit.WebPage> = [], comes: bool = false, is_closed: bool = false, stays: bool = false }
 
 impl App<Two, Told> for Pair {
     fn theme(a: Self) -> view kit.Theme { a.theme }
@@ -46,12 +47,11 @@ impl App<Two, Told> for Pair {
         m.item("Close", .Close)
         m
     }
-    fn windows(a: Self) -> Vec<Spec<Two>> { [Spec { win, title: "", w: 100.0, h: 100.0, lights: if a.open.len() < 2 { .Some((14.0, 15.0)) } else { .None } } for win in a.open] }
+    fn windows(a: Self) -> Vec<Spec<Two>> { [Spec { win, title: "", w: 100.0, h: 100.0, shown: !a.is_closed, lights: if a.open.len() < 2 { .Some((14.0, 15.0)) } else { .None } } for win in a.open] }
     fn draw(_a: Self, _win: Two, mut _v: ui.View<Told>) {}
     fn update(mut a: Self, msg: Told, mut cmds: ui.Cmds<Told>) {
         if msg == .Quit {
-            // With two windows it has something to ask first.
-            if a.open.len() < 2 { cmds.quit() }
+            if !a.stays { cmds.quit() }
             return
         }
         a.open = a.left.clone()
@@ -291,17 +291,25 @@ priv extern service Quits {
     fn waits(comes: u64) -> u64 = "shell_quit_waits";
 }
 
-test "whoever has the app quit, as macOS does when the Mac restarts, waits until it ends, and hears at once when it stays" {
+test "whoever has the app quit, as macOS does when the Mac restarts, is heard with the window closed too, waits until it ends, and hears at once when it stays" {
     provide { ui.WindowHost, Native, Composers, files.Fake, Quits } {
         Native.start()
         Quits.hear()
-        let quit = ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: ui.QUIT_APP, a: 0, b: 0, t_ns: 0 }
+        // Nobody is there to hear it yet, so nobody waits.
+        assert Quits.waits(1) == 0
         for ends in [false, true] {
-            let open: Vec<Two> = if ends { [.First] } else { [.First, .Second] }
-            let app = Pair { theme: kit.Theme.new(.Dark), open, left: [], draft: kit.composer.Draft.new("") }
+            let app = Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [], draft: kit.composer.Draft.new(""), is_closed: true, stays: !ends }
             let l = Loop.unseen<Pair, Two, Told>(move app, .First, ui.Size { w: 100.0, h: 100.0 })
-            assert Quits.waits(1) == 1
-            l.route(0, quit)
+            l.panes[0].seen = false
+            // Nothing on the screen either, but what macOS says reaches it as it reaches a window.
+            l.panes[0].shell = ui.Window.open(100.0, 100.0, "", .Dark, .Headless {})
+            l.refresh()
+            assert !l.panes[0].wanted && !l.panes[0].shown && Quits.waits(2) == 1
+            let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+            let events: [ui.engine.HostEvent; 32] = [none; 32]
+            let n = ui.WindowHost.poll(l.panes[0].shell.host_handle(), 0, mut events)
+            assert events[0..n].any({ ev => ev.kind == ui.engine.EV_QUIT && (ev.mods & ui.QUIT_APP) != 0 })
+            for ev in events[0..n] { l.route(0, ev) }
             assert l.quit == ends && Quits.waits(0) == (if ends { 1 } else { 0 })
         }
         // For the tests after this one.

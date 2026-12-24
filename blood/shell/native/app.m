@@ -275,8 +275,8 @@ void shell_stays(void) {
     (void)event, (void)reply;
     shell_stays();
     g_quit = [NSAppleEventManager.sharedAppleEventManager suspendCurrentAppleEvent];
-    // Blood's own, which the menu bar has too.
-    [NSApp sendAction:NSSelectorFromString(@"cmdQuit:") to:NSApp.delegate from:nil];
+    // Blood's own, which the menu bar has too: every window hears it, also one that is closed for the user. With nobody there to hear it, nobody waits.
+    if (!NSApp.delegate || ![NSApp sendAction:NSSelectorFromString(@"cmdQuit:") to:NSApp.delegate from:nil]) shell_stays();
 }
 @end
 
@@ -288,8 +288,11 @@ void shell_hear_quits(void) {
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:quits andSelector:@selector(quit:reply:) forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
 }
 
-// Only for tests: has this program itself told to quit, as macOS would, and says whether that waits for its answer.
+// Only for tests: has this program itself told to quit, as macOS would, and says whether that waits for its answer. With 2 Blood's own is there to
+// hear it, as it is once a window was open.
 uint64_t shell_quit_waits(uint64_t comes) {
+    static id hears;
+    if (comes == 2) NSApp.delegate = hears = [NSClassFromString(@"UiAppDelegate") new];
     AppleEvent reply = {typeNull, NULL};
     NSAppleEventDescriptor *own = NSAppleEventDescriptor.currentProcessDescriptor;
     NSAppleEventDescriptor *quit = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEQuitApplication targetDescriptor:own returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
