@@ -368,7 +368,7 @@ test "commands go in order and once each, a long one holds up nobody, and a secr
             ok.push(next(l) is .Some(.Ended { n: 3, how: .Gone(gone) }) && gone.may_have_acted)
             set(state) { mut f => ok.push(f.asks == rest) }
             // The engine's refusals have the secret in them. That an answer is one the window says; a key is known by itself.
-            w.act(answer.clone(), true)
+            w.act(answered(), true)
             w.hand_over(l)
             ok.push(hides_it(next(l), 4))
             // It takes long too, and isn't held up either.
@@ -492,15 +492,17 @@ priv fn given(l: Link) -> Vec<str> {
     out
 }
 
+/// An answer that asks for nothing.
+priv fn answered() -> Msg { .Came { it: .Ended { n: 900, how: .Did(data.Answer { made: [], notes: [] }) } } }
+
 test "whatever the window asks for while it hears an answer of the engine goes out with it, seen or not, and only once" {
     provide { std.sys.MemFs, std.sys.Random.Live, files.NoNotes } {
         let l = Link.new()
         defer l.release()
         let (a, cmds) = (Mac { theme: kit.Theme.new(.Dark) }, ui.Cmds.new<Msg>())
         let s = Saving { kept: recover.Keep.at("/home") }
-        // An answer that asks for nothing. No frame is drawn here, as for a window that is covered.
-        let answer = Msg.Came { it: .Ended { n: 900, how: .Did(data.Answer { made: [], notes: [] }) } }
-        shell.App.update(mut a, answer.clone(), mut cmds)
+        // No frame is drawn here, as for a window that is covered.
+        shell.App.update(mut a, answered(), mut cmds)
         a.passes_on(mut s, l)
         let _ = given(l)
         let draw: data.Command = .Canvas(.Draw { board: number(1), canvas: base.TextId<base.of.Canvas> { text: "c" }, path: .None, width: 1, scale: 1, pull: .None })
@@ -511,11 +513,11 @@ test "whatever the window asks for while it hears an answer of the engine goes o
         ]
         for (one, where) in asked {
             a.window.orders.push(one.clone())
-            shell.App.update(mut a, answer.clone(), mut cmds)
+            shell.App.update(mut a, answered(), mut cmds)
             a.passes_on(mut s, l)
             let went = given(l)
             assert went.len() == 1 && went[0] == where && a.window.orders.is_empty()
-            shell.App.update(mut a, answer.clone(), mut cmds)
+            shell.App.update(mut a, answered(), mut cmds)
             a.passes_on(mut s, l)
             assert given(l).is_empty()
         }
