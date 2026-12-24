@@ -447,8 +447,8 @@ priv fn Screen.hears_bars(mut s: Screen, mut cmds: ui.Cmds<In>) {
             }
             .Issue { card } => if s.row(card) is .Some(row) && row.issue_url is .Some(url) { s.browses(url) }
             .CopyCard { card } => if s.row(card) is .Some(row) { s.outs.push(.Copy { text: row.issue_url.clone() ?? first_pull(row) ?? "clawban://card/$card" }) }
-            // docs/features.md has a line for it.
-            .Refresh => {}
+            // What comes of it shows on the cards like any other look at GitHub.
+            .Refresh => if s.page is .Some(page) { let _ = s.asks(.App(.Reread { board: .Some(page.board.id) })) }
             .Menu { row, x, y } => s.outs.push(.Menu { of: .Row(row), x, y })
         }
     }

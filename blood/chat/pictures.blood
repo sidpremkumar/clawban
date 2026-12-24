@@ -18,7 +18,7 @@ fn length_words(ms: u64) -> str {
 /// that a message may name. For everything else, such as `javascript:`, `file:` or a program, nothing happens. A path is as
 /// `Laid.links` and `Media.at` have it, decoded once by the parser, so it isn't read as an address again.
 fn leaving(url: str) -> Option<Out> {
-    if base.is_web(url) || kit.text.AppLink.parse(url) is .Some(_) { return .Some(.Open { url: url.clone() }) }
+    if base.is_web(url) || kit.text.AppLink.parse(url) is .Some(_) || url.starts_with(kit.text.PLACE) { return .Some(.Open { url: url.clone() }) }
     if kit.text.media_kind(url) is .Some(_) { .Some(.File { path: url.clone() }) } else { .None }
 }
 

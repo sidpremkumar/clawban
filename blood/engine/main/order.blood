@@ -77,7 +77,7 @@ fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std
 }
 
 /// What `run` does beside serving.
-pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, outside.RexStirs, engine.Keeper }
+pub bundle Runs = { engine.Codes, std.sys.Process, std.sys.Stdio, engine.Serves, monitor.Watches, crew.Tends, engine.Reach, engine.Posts, engine.SettingUp, engine.Jobs, outside.Grafana, outside.Others, engine.Looks, outside.RexStirs, engine.Keeper }
 
 /// For the watchers, on their own thread.
 pub layer InCarries: monitor.Carries needs { engine.Reach, engine.Posts } {
@@ -99,23 +99,35 @@ pub fn open_up(grafana: str) -> Opened needs { outside.Secrets } {
 }
 
 /// Watches, does what is given out, looks after the coordinators and serves until the app quits or is gone, and ends the process. It never comes back; `()` is for whoever has to let go of `b` in words.
-/// `homes` is where the workers look for the user's skills. With `with_server` it keeps the MCP server running beside it.
-pub fn run(mut b: Begun, _first: Opened, homes: engine.Homes, with_server: bool = false) needs { Runs, std.tasks.Tasks, std.os.Libc } {
+/// `homes` is where the workers look for the user's skills. With `with_server` it keeps the MCP server running beside it. `denials` is what
+/// `engine.KnownBearers` was given to tell of refused tools, and `logs` where they are written down.
+pub fn run(
+    mut b: Begun, _first: Opened, homes: engine.Homes, with_server: bool
+    denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder
+) needs { Runs, std.tasks.Tasks, std.os.Libc } {
     let (place, is_dry_run, since): (store.Place, bool, Option<base.Moment>) = (b.place.clone(), b.server.owner.is_dry_run, b.server.owner.since())
     scope {
         let server = fork { if with_server { engine.keep_server(place, homes.home) } }
         let watchers = fork { monitor.watch() }
         let workers = fork { engine.work_off(homes) }
         let crew = fork { tend() }
+        let refusals = fork { write_refusals(denials, panes, secrets, logs) }
         // The last, and nobody waits for it.
         let clearing = fork { engine.clear_unsent(place.path(), today(), is_dry_run, since) }
         b.server.run(mut b.hub, b.listener, b.desk)
+        denials.close()
+        std.tasks.Task.join_ok(move refusals)
         std.tasks.Task.join_ok(move server)
         std.tasks.Task.join_ok(move watchers)
         std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move crew)
         std.tasks.Task.join_ok(move clearing)
     }
+}
+
+/// Each refused tool, until no more come. The disk may be slow, so the engine doesn't write them itself.
+fn write_refusals(denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.sync.Mutex<keys.Redactor>>, logs: files.Folder) needs { std.sys.Fs, std.sys.Clock } {
+    loop { rex.note_denied(denials.recv() catch { std.sync.ChannelClosed { .. } => return }, panes, secrets, logs) }
 }
 
 /// Until the engine is gone.

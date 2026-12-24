@@ -94,6 +94,7 @@ fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.
     // What was heard before this may have ended the window, and the app can't draw it then. Nobody gets its picture any more.
     if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) {
         if heard is .PastePicture { path } { forget(path) }
+        if heard is .Written { paths, .. } { for path in paths { forget(path) } }
         return
     }
     if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }
@@ -114,6 +115,13 @@ pub fn Loop.send<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>
     l.seat.win = .Some(l.panes[0].win)
     ui.dispatch(mut l.panes[0].scene, mut l.seat, msg)
     if l.panes[0].scene.quit { l.quit = true }
+}
+
+/// Hands the app what came from outside its windows, and shows it to `keep` right after, whether a window is seen or not.
+pub fn Loop.tell<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, move all: Vec<Msg>, keep: |mut A|) {
+    if all.is_empty() { return }
+    for msg in move all { l.send(move msg) }
+    keep(mut l.seat.app)
 }
 
 priv fn Loop.hear<A: App<Win, Msg>, Win: std.Copy, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>, event: Event<Win>) {
@@ -337,6 +345,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             }
             .DropPicture { win, id } => { if l.host_of(win) is .Some(host) { Native.picture_drop(host, id) } }
             .ToFront => Native.to_front()
+            .Lead => Native.lead()
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }

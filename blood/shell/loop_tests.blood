@@ -83,7 +83,7 @@ test "a window that ends inside AppKit's own loop keeps its place, and the menu 
         for left in cases {
             let app = Pair { theme: kit.Theme.new(.Dark), open: [.First, .Second], left: left.clone(), draft: kit.composer.Draft.new("") }
             // One picture is still in the draft, the other was sent.
-            let dir = read_text({ mut b => Composers.folder(mut b) })
+            let dir = pasted_folder()
             let (pasted, sent) = (keep_picture(dir, "png") ?? "", keep_picture(dir, "png") ?? "")
             assert std.sys.Fs.exists(pasted)? && std.sys.Fs.exists(sent)?
             for heard in [kit.composer.Heard.PictureComing, .PastePicture { path: pasted.clone() }] { let _ = app.draft.hear(heard.clone(), true) }
@@ -178,9 +178,16 @@ test "a pasted picture is a file of its own until it is forgotten, and nothing e
         let path = keep_picture("/tmp/pasted", "png") ?? ""
         assert path.starts_with("/tmp/pasted/") && path.ends_with(".png") && std.sys.Fs.read_text(path)? == "png"
         std.sys.write_text("/tmp/mine.png", "x")?
-        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_picture("/tmp/pasted", other) }
+        for other in ["/tmp/mine.png", "/tmp/pasted/../mine.png", "/tmp/pasted/", ""] { assert !forget_in("/tmp/pasted", other) }
         assert std.sys.Fs.exists("/tmp/mine.png")? && std.sys.Fs.exists(path)?
-        assert forget_picture("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        assert forget_in("/tmp/pasted", path) && !std.sys.Fs.exists(path)?
+        // What another app wrote for one drop: its folder goes with the last file.
+        for name in ["one.eml", "two.eml"] { files.Folder.open("/tmp/pasted/drop")?.save(name, "x")? }
+        for (name, left) in [("drop/../../mine.png", true), ("drop/one.eml/x", true), ("drop/one.eml", true), ("drop/two.eml", false)] {
+            std.test.assert_eq(name, forget_in("/tmp/pasted", "/tmp/pasted/$name"), name.ends_with(".eml"))
+            assert std.sys.Fs.exists("/tmp/pasted/drop")? == left
+        }
+        assert std.sys.Fs.exists("/tmp/mine.png")?
         assert keep_picture("/tmp/pasted", "").is_none() && keep_picture("no full path", "png").is_none()
     }
 }
@@ -204,5 +211,24 @@ test "a page that only a layout brings into view is loaded in the next turn, whi
         // Frames that miss the display aside, which a window without a host always does, nothing ends the wait early.
         assert !l.panes[0].scene.wants_frame_now() && l.panes[0].scene.next_deadline_ns().is_none() && wait_ms(0, false, .None, 0) == LONG_MS
         Native.page_keep(0, [])
+    }
+}
+
+test "what an app asks for while it is told something is taken out at once, with no frame and no event, also of a window that isn't seen" {
+    provide { ui.WindowHost } {
+        for seen in [true, false] {
+            let l = Loop<Pair, Two, Told> { live: std.ffi.CFn.null<ui.LiveEventCAbi>(), bar: Menu.new<Told>(), seat: Seat { app: Pair { theme: kit.Theme.new(.Dark), open: [.First], left: [.First], draft: kit.composer.Draft.new("") }, win: .None, changed: false } }
+            l.panes.push(Pane { win: Two.First, title: "", shell: ui.Window.headless(.Dark), scene: ui.Scene.open<Told>(32, 100.0, 100.0), seen })
+            // The box has an order of its own from the start.
+            let _ = l.seat.app.draft.take_orders()
+            let (taken, times): (u64, u64) = (0, 0)
+            l.tell([]) { mut a => times += 1 }
+            // Each of the two asks for two things, and all four are out in one go.
+            l.tell([.Open, .Open]) { mut a =>
+                times += 1
+                taken += App.asks(mut a).len()
+            }
+            assert (taken, times) == (4, 1) && l.seat.app.asks.is_empty()
+        }
     }
 }

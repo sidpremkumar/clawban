@@ -26,6 +26,7 @@ pub struct Chats {
     names_of: Option<base.Id<base.of.Board>> = .None
     /// What the names in messages link to: the issues and pull requests of the board's cards.
     linked: Vec<kit.text.LinkedCard> = []
+    places: bool = false
     priv asked: Vec<Asked> = []
     /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
     priv pictures: Vec<(u64, str)> = []
@@ -91,6 +92,30 @@ priv fn drop_gone(mut pictures: Vec<str>) -> u64 needs { std.sys.Fs } {
     pictures = [p.clone() for p in pictures if (try std.sys.Fs.exists(p)) == .Ok(true)]
     before - pictures.len()
 }
+
+/// What is in the box of the chat on show.
+fn Chats.words(c: Chats) -> str { if c.thread.is_some() { c.screen.talks[c.screen.now].draft.markdown() } else { "" } }
+
+/// The chat `from` goes on in the chat `to`: what its box has goes along, but for the words that `to` had as its first message.
+fn Chats.moves(mut c: Chats, from: str, to: str, sent: str) {
+    let (.Some(a), .Some(b)) = (c.screen.talk_of(from), c.screen.talk_of(to)) else { return }
+    let words: str = c.screen.talks[a].draft.markdown()
+    let pictures = c.screen.talks[a].draft.pictures.clone()
+    c.screen.talks[a].draft.set("")
+    c.screen.talks[a].draft.pictures = []
+    let _ = c.screen.talks[a].draft.take_orders()
+    if words.trim() != sent.trim() { c.screen.talks[b].draft.insert(words) }
+    c.screen.talks[b].draft.pictures.append_move(move pictures)
+    c.screen.talks[b].draft.focus()
+}
+
+/// Whether code such as `app/gate.txt:7` is a link in the chat on show: only where its files are beside it.
+fn Chats.link_places(mut c: Chats, on: bool) {
+    if c.places == on { return }
+    c.places = on
+    c.set_links()
+}
+fn Chats.set_links(mut c: Chats) { c.screen.set_index(kit.text.LinkIndex { places: c.places, ..kit.text.LinkIndex.new(c.linked, Map.new()) }) }
 
 /// Puts a line about something into the box, with room for the question under it.
 fn Chats.quote(mut c: Chats, line: str) {
@@ -263,7 +288,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
                 let .Some(at) = w.chats.screen.talk_of(key) else { continue }
                 if w.chats.thread == .Some(thread_of(key)) { w.chats.before = w.chats.screen.talks[at].oldest() }
             }
-            .Open { url } => w.press_link(url)
+            .Open { url } => if url.starts_with(kit.text.PLACE) { w.pulls.place = url.replace(kit.text.PLACE, "") } else { w.press_link(url) }
             .File { path } => w.chats.asks.push(.OpenMedia { path })
             .PickFiles { chat: key } => {
                 w.chats.picks_for = key

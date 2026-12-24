@@ -1,0 +1,31 @@
+/// The tools as the server runs them: a call that `mcp.may_use` let through becomes one of `mcp.tools`, and what that says becomes the
+/// answer, with everything marked in it that others wrote.
+namespace mcp.server
+
+/// `folder` is Clawban's own, which keeps the pages of `show_board`, and `home` the user's.
+layer Tools(folder: str, home: str): mcp.Runs needs { data.Engine, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    fn run(asked: mcp.Request, caller: mcp.Caller, fence: base.Fence) -> mcp.Ran {
+        let change: std.Uuid = std.Uuid.v4() ?? return mcp.Ran { text: "macOS gave no random numbers, so nothing was done.", is_error: true }
+        let now: std.time.Timestamp = std.sys.Clock.wall()
+        let call: mcp.tools.Call = mcp.tools.Call {
+            tool: asked.tool.strip_prefix("clawban_") ?? asked.tool.clone(), args: asked.args.clone(), by: caller.by, is_confined: caller.is_confined, thread: asked.thread.clone()
+            change: change.text(), fence: fence.clone(), home: home.clone(), now: base.Moment.at(now), zone_minutes: (std.sys.Clock.zone_offset(now) ?? 0) / 60
+        }
+        try { mcp.Ran { text: said_in_full(mcp.tools.run(call)?, folder, fence)?, is_error: false } } catch {
+            data.Refused { why, quoted, may_have_happened } => {
+                let no: data.Refused = data.Refused { why, quoted, may_have_happened }
+                mcp.Ran { text: mcp.refusal(no, fence), is_error: true, reason: mcp.tools.reason_of(no) }
+            }
+            data.Gone { may_have_acted } => mcp.Ran { text: mcp.unanswered(data.Gone { may_have_acted }), is_error: true }
+        }
+    }
+}
+
+/// A page is saved first, and its `path` stands before the rest.
+priv fn said_in_full(said: mcp.tools.Said, folder: str, fence: base.Fence) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { data.Refused } {
+    let .Some(page) = said.page else { return mcp.in_words(said.words, said.data, said.under, fence) }
+    let out: std.json.ObjectBuilder = std.json.object()
+    out.push("path", std.json.Value.Str { value: mcp.write_page(folder, page)? })
+    if said.data is .Some(.Object { keys, values }) { for i in 0..keys.len() { out.push(keys[i], values[i].clone()) } }
+    mcp.in_words(said.words, .Some(out.finish()), said.under, fence)
+}

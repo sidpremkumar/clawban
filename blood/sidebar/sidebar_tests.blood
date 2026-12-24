@@ -710,3 +710,14 @@ test "Back and Forward skip what is gone and where the user is already, and a ne
     for n in 10..200 { h.visit(n) }
     assert h.places.len() == 100 && h.places[99] == 199 && !h.can_forward()
 }
+
+test "a press with Command names a board only while a chat wants it, and else goes there" {
+    let r = rig(page())
+    let e = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x: 4.0, y: 5.0, rect: ui.Rect.zero(), mods: ui.Mods { cmd: true }, time_ns: 0 }
+    assert heard(r.a.s, .Board(id(2)), e) is .Send(.Down { .. })
+    r.a.s.names = true
+    assert heard(r.a.s, .Board(id(2)), e) is .Send(.NameBoard(of)) && of == id(2)
+    assert heard(r.a.s, .Section(id(11)), e) is .Send(.Down { .. }) && heard(r.a.s, .Board(id(2)), ui.InputEvent { mods: ui.Mods {}, ..e }) is .Send(.Down { .. })
+    r.pick(.NameBoard(id(2)))
+    assert r.outs() == [Out.Name(id(2))]
+}
