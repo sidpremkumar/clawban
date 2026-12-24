@@ -1,5 +1,5 @@
 #!/usr/bin/ruby
-# Does what .github/workflows/rune-release.yml says, here, in a made-up repo: which jobs and steps run, in which order, and what is left when one
+# For the signing trial alone, as the workflow on this branch. Does what .github/workflows/rune-release.yml says, here, in a made-up repo: which jobs and steps run, in which order, and what is left when one
 # fails. The texts of the workflow and of the plan scripts are the real ones. All that they call is a stand-in that only notes that it was called,
 # gh among them, so nothing is built, signed or uploaded. Usage: workflow_tests.rb
 require "yaml"; require "json"; require "tmpdir"; require "fileutils"; require "open3"
@@ -62,7 +62,7 @@ class World
     stand_in("#{@repo}/blood/scripts/check.sh", "blood-check", 'command -v blood >/dev/null || exit 9')
     stand_in("#{@repo}/blood/pack/publish.sh", "blood-publish", 'echo "BLOOD=$BLOOD PACK_SIGN=${PACK_SIGN:-}" >>"$CALLS.sign"')
     stand_in("#{@repo}/blood/pack/promote.sh", "blood-promote")
-    stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) echo 'ANSWER: it loads without the entitlement' ;; esac")
+    stand_in("#{@repo}/blood/proofs/signtrial/trial.sh", "trial", "echo 'Authority=#{NAME}'; case \" $FAIL \" in *' no-answer '*) echo 'NO ANSWER'; exit 10 ;; *' no-words '*) ;; *) for one in pair.zip SHA256SUMS; do echo it >\"$TRIAL_PAIR/$one\"; done ;; esac")
     stand_in("#{@repo}/blood/scripts/pack/signed.sh", "signed")
     stand_in("#{at}/bin/rustup", "rustup", '[ "$1 $2" != "toolchain list" ] || case " $FAIL " in *" no-rust "*) echo stable-aarch64 ;; *) echo 1.99.0-aarch64-apple-darwin ;; esac')
     stand_in("#{at}/bin/cargo", "cargo")
@@ -122,6 +122,14 @@ class World
       wants = step["if"].to_s
       known["steps.#{step["id"]}.outcome"] = "skipped"
       next unless (good || wants.match?(/always\(\)|cancelled\(\)/)) && (wants.empty? || value(wants, known))
+      # GitHub's own upload: which files of which folder it would keep, and under which rules.
+      if step["uses"].to_s.include?("upload")
+        with = step["with"].to_h { |key, text| [key, fill({ key => text }, known)[key]] }
+        there = with["path"].lines(chomp: true)
+        File.write(@outer["CALLS"], "upload #{there.map { |one| File.file?(one) ? one : "MISSING #{one}" }.join(" ")}\n", mode: "a")
+        (good = false) if @outer["FAIL"].split.include?("upload")
+        next
+      end
       next unless step["run"]
       out, add = "#{@at}/out#{i}", "#{@at}/path#{i}"
       File.write(out, ""); File.write(add, "")
@@ -153,8 +161,6 @@ class World
 
 end
 
-RUST = %w[rust-check rust-publish]
-BLOOD = %w[toolchain blood-check toolchain blood-publish]
 def case_of(what, wants, jobs: nil, good: true, **how, &more)
   at_once { look_at(what, wants, jobs, good, World.new(**how), &more) }
 end
@@ -165,70 +171,37 @@ def look_at(what, wants, jobs, good, w)
   yield w if block_given?
 end
 
-# A push to main.
-[nil, "off\n", "", "On\n", "on off\n", "\"on\"\n"].each { |is| case_of("switch #{is.inspect}: a change in rust/ gives today's beta", RUST, switch: is) }
-case_of("off: a change in blood/ builds nothing", %w[rust-check], switch: "off\n", files: ["blood/mac/main.blood"])
-case_of("on: a change in blood/ gives Blood's", BLOOD, switch: "on\n", files: ["blood/mac/main.blood"])
-case_of("the merge that turns it on does, too", BLOOD, switch: "on\n", files: [])
-case_of("off, and a PR with the label: today's beta and release", RUST + %w[rust-promote], switch: "off\n", labelled: true)
-case_of("off, only the label: no beta, today's release", %w[rust-check rust-promote], switch: "off\n", files: ["README.md"], labelled: true)
-case_of("on, and a PR with the label: Blood's beta and release", BLOOD + %w[blood-promote], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true)
-case_of("off, and the newest is Blood's: nothing is released", %w[rust-check], switch: "off\n", files: ["README.md"], labelled: true, newest: "It\r\nApp: blood\r\nBuilt from `BASE`\r\n", good: false)
-case_of("  words that only look like it don't stop it", %w[rust-check rust-promote], switch: "off\n", files: ["README.md"], labelled: true, newest: "Not App: blood\nBuilt from `BASE`")
-%w[toolchain blood-check blood-publish].each_with_index do |one, i|
-  case_of("on, #{one} fails: nothing after it", [BLOOD[0, 1], BLOOD[0, 2], BLOOD][i], switch: "on\n", files: ["blood/mac/main.blood"], labelled: true, fails: one, good: false)
+# "Run workflow" on this branch.
+PAIR = %w[toolchain cargo certificate trial upload]
+BRANCH = "refs/heads/clawban/blood-signing-pair"
+case_of("Run workflow: the pair is made and kept", PAIR, jobs: ["pair"], event: "workflow_dispatch", ref: BRANCH) do |w|
+  ok("  it calls no gh, and no step sees a token", w.notes.none? { |one| one.start_with?("gh ") } && w.envs.all? { |one| one[7] == "" && one[8] == "0" }, w.notes, w.envs)
+  ok("  it keeps the zip and its sum, out of the folder of the run, and nothing else", w.calls.last.match?(%r{\Aupload (#{w.temp}/blood\.\w+)/pair/pair\.zip \1/pair/SHA256SUMS\z}), w.calls.last)
+  inside = w.envs.reject { |one| one[0] == "rustup" }.all? { |one| one[1..5].all? { |at| at.start_with?("#{w.temp}/blood.") } && one[6].end_with?("/home") }
+  ok("  all of it works in the folder of the run, with the user's own HOME", inside, w.envs)
+  ok("  it asks rustup for a list and installs nothing", w.notes.grep(/^rustup/) == ["rustup toolchain list"], w.notes)
+  ok("  only the trial gets the certificate", w.calls.grep(/#{SHA1}/) == ["trial #{SHA1}"], w.calls)
+  ok("  the log says kind and team", w.log.include?("Apple Development, team #{TEAM}") && w.log.include?("Authority=(the certificate)"), w.log)
 end
-
-# "Run workflow".
-DRY = %w[toolchain cargo certificate trial signed blood-publish]
-case_of("Run workflow, off: today's dry run alone", %w[rust-publish], jobs: ["dry-run"], switch: "off\n", event: "workflow_dispatch")
-["refs/heads/main", "refs/heads/some/branch"].each do |ref|
-  case_of("Run workflow, on, #{ref}: Blood's dry run alone", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", ref: ref) do |w|
-    ok("  it calls no gh, and no step sees a token", w.notes.none? { |one| one.start_with?("gh ") } && w.envs.all? { |one| one[7] == "" && one[8] == "0" }, w.notes, w.envs)
-    ok("  it uploads nothing and says so to the script", w.calls.last.start_with?("blood-publish --dry-run --out #{w.temp}/blood.") && w.calls.last.end_with?("--team #{TEAM}"), w.calls.last)
-    inside = w.envs.reject { |one| one[0] == "rustup" }.all? { |one| one[1..5].all? { |at| at.start_with?("#{w.temp}/blood.") } && one[6].end_with?("/home") }
-    ok("  all of it works in the folder of the run, with the user's own HOME", inside, w.envs)
-    ok("  it asks rustup for a list and installs nothing", w.notes.grep(/^rustup/) == ["rustup toolchain list"], w.notes)
-    ok("  the trial, the engine's rule and the dry run get the certificate, and Blood is the run's own",
-       w.calls[3, 2] == ["trial #{SHA1}", "signed #{SHA1} #{TEAM}"] && w.signs.match?(%r{\ABLOOD=#{w.temp}/blood\.\w+/blood/bin/blood PACK_SIGN=#{SHA1}\z}), w.calls, w.signs)
-    ok("  the log says kind and team", w.log.include?("Apple Development, team #{TEAM}") && w.log.include?("Authority=(the certificate)"), w.log)
-  end
+PAIR.each_with_index { |one, i| case_of("#{one} fails: nothing after it, and nothing is left", PAIR[0..i], jobs: ["pair"], event: "workflow_dispatch", ref: BRANCH, fails: one, good: false) }
+case_of("the pinned Rust isn't there: nothing is installed", [], event: "workflow_dispatch", ref: BRANCH, fails: "no-rust", good: false)
+[["push", "refs/heads/main"], ["push", BRANCH], ["workflow_dispatch", "refs/heads/main"], ["workflow_dispatch", "refs/heads/other"], ["pull_request", BRANCH], ["schedule", BRANCH]].each do |event, ref|
+  case_of("#{event} on #{ref}, also with the label: no job", [], jobs: [], event: event, ref: ref, switch: "on\n", labelled: true)
 end
-DRY[0..2].each_with_index { |one, i| case_of("#{one} fails: nothing after it, and nothing is left", DRY[0..i], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: one, good: false) }
-# With the certificate found, each of the three that need it runs. The job fails all the same, and what runs last is still a dry run.
-["trial", "no-answer", "no-words", "signed", "trial signed", "no-answer signed blood-publish", "blood-publish"].each do |fails|
-  case_of("#{fails}, of the last three: all of them run, the job fails and nothing is left", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", fails: fails, good: false) do |w|
-    ok("  and it uploads nothing", w.calls.last.start_with?("blood-publish --dry-run --out #{w.temp}/blood.") && w.notes.none? { |one| one.start_with?("gh ") }, w.notes)
-  end
-end
-case_of("the pinned Rust isn't there: nothing is installed", [], switch: "on\n", event: "workflow_dispatch", fails: "no-rust", good: false)
-
-case_of("the folder's path has 75 letters: all of it runs", DRY, jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 75)
-case_of("it has 76, too many for a socket: nothing runs", [], jobs: ["dry-run"], switch: "on\n", event: "workflow_dispatch", letters: 76, good: false)
 
 # What GitHub reads and no step does.
 at_once do
-  on = FLOW[true] || FLOW["on"]
-  ok("it starts by a push to main or by hand, and by nothing else", on == { "push" => { "branches" => ["main"] }, "workflow_dispatch" => nil }, on)
-  dry = FLOW["jobs"]["dry-run"]
-  ok("the dry run may only read", FLOW["permissions"] == { "contents" => "read" } && dry["permissions"] == { "contents" => "read" } && !dry.key?("env"), dry["permissions"])
-  calls = dry["steps"].map { |one| one["run"] }.compact.join("\n").lines.grep(/publish|promote|\bgh /)
-  ok("it can only publish as a dry run", calls.size == 2 && calls.all? { |one| one.match?(/publish(-update)?\.sh --dry-run /) }, calls)
-  uses = dry["steps"].map { |one| one["uses"] }.compact
-  ok("it leaves no token in its checkout", uses == ["actions/checkout@v4"] && dry["steps"][0]["with"]["persist-credentials"] == false, dry["steps"][0])
-  FLOW["jobs"].each do |name, job|
-    blood = job["steps"].reject { |one| one["if"].to_s.include?("== 'rust'") }
-    ours = blood.select { |one| one["if"].to_s.match?(/'blood'|steps\.blood/) }
-    sum = blood.sum { |one| one["timeout-minutes"].to_i }
-    ok("#{name}: each of Blood's steps has a limit, and the job's is at least 10 minutes more than their sum", ours.size > 2 && ours.all? { |one| one["timeout-minutes"] } && job["timeout-minutes"] >= sum + 10,
-       "sum #{sum}, job #{job["timeout-minutes"]}", ours.reject { |one| one["timeout-minutes"] })
-  end
-  runs = Dir[*%w[blood/pack/* scripts/ci-*-plan.sh blood/scripts/pack/* blood/proofs/signtrial/**/* .github/workflows/rune-release.yml].map { |one| "#{ROOT}/#{one}" }] - [File.expand_path(__FILE__)]
-  python = runs.select { |one| File.file?(one) && File.binread(one).match?(/python|\.py\b/in) }
-  ok("nothing that it runs needs Python, but for blood/scripts/check.sh", runs.size > 10 && python.empty?, python)
-  ok("only the release job may write", FLOW["jobs"].select { |_, job| job["permissions"].to_h.value?("write") }.keys == ["release"])
+  ok("it starts by hand, and by nothing else", (FLOW[true] || FLOW["on"]) == { "workflow_dispatch" => nil }, FLOW[true])
+  ok("it is one job, and that may only read", FLOW["jobs"].keys == ["pair"] && FLOW["permissions"] == { "contents" => "read" } && FLOW["jobs"]["pair"]["permissions"] == { "contents" => "read" } && !FLOW["jobs"]["pair"].key?("env"), FLOW["jobs"].keys)
+  steps = FLOW["jobs"]["pair"]["steps"]
+  ok("no step publishes, promotes, calls gh or knows a token", !steps.to_s.match?(/publish|promote|release|\bgh (?!"\$)|github\.token|secrets\.|GH_TOKEN/i), steps)
+  ok("it leaves no token in its checkout", steps[0]["uses"] == "actions/checkout@v4" && steps[0]["with"]["persist-credentials"] == false, steps[0])
+  kept = steps.select { |one| one["uses"] }.drop(1)
+  ok("one upload, by GitHub's own action at a full commit, for one day, and nothing if a file is missing",
+     kept.size == 1 && kept[0]["uses"].match?(%r{\Aactions/upload-artifact@\h{40}\z}) && kept[0]["with"].slice("name", "retention-days", "if-no-files-found") == { "name" => "signing-pair", "retention-days" => 1, "if-no-files-found" => "error" } && !kept[0].key?("if"), kept)
+  sum = steps.sum { |one| one["timeout-minutes"].to_i }
+  ok("each step has a limit, and the job's is at least 8 minutes more than their sum", steps.drop(2).all? { |one| one["timeout-minutes"] } && FLOW["jobs"]["pair"]["timeout-minutes"] >= sum + 8, sum)
 end
-[["push", "refs/heads/other"], ["pull_request", "refs/heads/main"], ["schedule", "refs/heads/main"]].each { |event, ref| case_of("#{event} on #{ref} would run no job", [], jobs: [], event: event, ref: ref) }
 
 said = $all.map { "" }
 todo = (0...$all.size).to_a

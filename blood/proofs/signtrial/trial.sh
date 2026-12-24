@@ -39,6 +39,20 @@ sign "$T/A/Signtrial.app"
 sign "$T/B/Signtrial.app"
 codesign --verify --deep --strict "$T/A/Signtrial.app"
 
+# With TRIAL_PAIR, an empty folder: the two are kept in there as pair.zip, with its sum, and neither is started here. Only Sparkle is wrong with B:
+# it is of no team, and its Autoupdate says which app it was signed for.
+if [ -n "${TRIAL_PAIR:-}" ]; then
+    [ "$KEY" != - ] && [ -d "$TRIAL_PAIR" ] && [ -z "$(ls -A "$TRIAL_PAIR")" ] || { echo "STOP: a pair needs a certificate and an empty folder"; exit 1; }
+    entitlements "$T/A/Signtrial.app"
+    if entitlements "$T/B/Signtrial.app" >"$T/found"; then echo "STOP: nothing is wrong with B"; exit 1; fi
+    cat "$T/found"
+    [ "$(grep '^WRONG' "$T/found" | sort)" = "$(printf 'WRONG %s\n' "2 teams, or none" "Autoupdate arm64: com.apple.application-identifier" "Autoupdate x86_64: com.apple.application-identifier")" ] || { echo "STOP: something else is wrong with B"; exit 1; }
+    mkdir "$T/pair" && mv "$T/A" "$T/B" "$T/pair/"
+    ditto -c -k --norsrc --noextattr --noqtn --noacl "$T/pair" "$TRIAL_PAIR/pair.zip"
+    (cd "$TRIAL_PAIR" && shasum -a 256 pair.zip | tee SHA256SUMS)
+    echo "PAIR: both are kept, and neither was started"; exit 0
+fi
+
 # 3. What it is about. Run by its path, not with `open`.
 if [ "$KEY" != - ]; then
     A=0; within 20 "$T/A/Signtrial.app/Contents/MacOS/signtrial" || A=$?; echo "A, same team: exit $A"

@@ -32,6 +32,25 @@ Dir.mktmpdir("sign", "/private/tmp") do |at|
     ok("the trial, A ends with #{a} and B with #{b}: #{last}", done.exitstatus == code && said.lines.last.to_s.start_with?(last) && !said.include?(SHA1), "exit #{done.exitstatus}\n#{said}")
   end
 
+  # The pair: made as above, looked at, kept, and neither started. $WRONG is what the look at B finds.
+  wrong = "WRONG Autoupdate x86_64: com.apple.application-identifier\nWRONG Autoupdate arm64: com.apple.application-identifier\nWRONG 2 teams, or none"
+  script("#{at}/proofs/signtrial/entitlements.sh", "#!/bin/bash\nif [[ \"$1\" = */A/* ]]; then echo \"${WRONG_A:-ok: 11 checked, one team}\"; [ -z \"${WRONG_A:-}\" ]; else [ -z \"$WRONG\" ] || { echo \"$WRONG\"; exit 1; }; fi\n")
+  pair = ->(more = {}, args = [SHA1]) do
+    FileUtils.rm_rf("#{at}/kept"); FileUtils.mkdir("#{at}/kept"); FileUtils.touch("#{at}/kept/old") if more["OLD"]
+    said, done = Open3.capture2e(env.merge("END_A" => "-9", "END_B" => "-9", "WRONG" => wrong, "TRIAL_PAIR" => "#{at}/kept").merge(more), "#{at}/proofs/signtrial/trial.sh", *args)
+    [said, done.exitstatus]
+  end
+  said, code = pair.call
+  sum = `shasum -a 256 #{at}/kept/pair.zip`.split.first
+  names = `zipinfo -1 #{at}/kept/pair.zip`.lines(chomp: true)
+  ok("a pair is kept with its sum, which is said, too, and neither is started", code == 0 && Dir.children("#{at}/kept").sort == %w[SHA256SUMS pair.zip] && File.read("#{at}/kept/SHA256SUMS") == "#{sum}  pair.zip\n" && said.lines.count("#{sum}  pair.zip\n") == 1 && said !~ /exit \d/ && said.lines.last == "PAIR: both are kept, and neither was started\n", said)
+  ok("  it holds the two apps and nothing beside them", names.all? { |one| one.match?(%r{\A[AB]/(Signtrial\.app/.*)?\z}) } && %w[A B].all? { |one| names.include?("#{one}/Signtrial.app/Contents/MacOS/signtrial") }, names.join("\n"))
+  [["nothing is wrong with B", { "WRONG" => "" }], ["B is wrong in another way", { "WRONG" => "#{wrong}\nWRONG signtrial arm64: no hardened runtime" }], ["B is wrong in fewer ways", { "WRONG" => wrong.lines.first }],
+   ["something is wrong with A", { "WRONG_A" => "WRONG 2 teams, or none" }], ["there is something in the folder", { "OLD" => "1" }], ["there is no certificate", {}, []]].each do |what, more, args|
+    said, code = pair.call(more, args || [SHA1])
+    ok("#{what}: no pair", code == 1 && !File.exist?("#{at}/kept/pair.zip"), "exit #{code}\n#{said}")
+  end
+
   # The engine refuses macOS's nc. The program beside it asks nobody: how it is signed says what comes of it, and $FAKE and $NOBODY what comes of the
   # one that only says it is of the team, and of the one that nobody's certificate signed.
   script("#{at}/build/engine-trial", "#!/usr/bin/ruby\nrequire 'socket'\nDir.mkdir(ENV['CLAWBAN_HOME'])\nserver = UNIXServer.new(ENV['CLAWBAN_HOME'] + '/engine.sock')\nloop { one = server.accept; one.puts 'a'; one.gets; one.puts 'b'; one.gets; one.puts \"I don't take that from this program\"; one.close }\n")

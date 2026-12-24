@@ -1,210 +1,25 @@
-# Ships the Mac app (rust/) on every push to main: rust/docs/releasing-rune.md. It is the only workflow that does. It runs
-# on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
+# For the signing trial alone. Nobody merges this: on `main` a file of this name ships the Mac app, and none of that is in here.
 #
-# Two things have to hold, each on its own enough to stop a release:
-#   - the event is a push to main ("on" below, and the job's own "if")
-#   - scripts/rune/*.sh agree: they check that HEAD is on origin/main, and publishing checks which key and certificate sign
-#
-# To stop publishing: gh workflow disable rune-release.yml. For one commit: [skip release] in its message.
-#
-# "Run workflow" does a dry run only: it builds and signs everything and uploads nothing.
-#
-# blood/pack/switch, a file with one word, says which app all of this is about: "on" is the app in blood/, anything else
-# the one in rust/. The pushed commit decides, so a pull request turns it on, and one turns it off again.
+# "Run workflow" makes two small apps on the build Mac (self-hosted runner clawban-build-mac), as blood/proofs/signtrial/trial.sh does, signs
+# them, and keeps them as a file of the run for one day. It starts neither. Nothing else starts it, and it publishes nothing.
 name: Rune release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Never cancel a run mid-release. Of several waiting pushes only the newest runs; the plan compares with the last
-# published build, so nothing from the skipped ones is lost.
 concurrency:
   group: rune-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  check:
-    # The guard ci.yml has too: this repo is public, and a fork's code would run on Sid's Mac.
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main'
-      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+  pair:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/clawban/blood-signing-pair'
     runs-on: [self-hosted, clawban-build-mac]
-    # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      # ci-promote-plan.sh looks for merged PRs labelled "release".
-      pull-requests: read
-    outputs:
-      app: ${{ steps.app.outputs.app }}
-      plan: ${{ steps.plan.outputs.plan }}
-      promote: ${{ steps.plan.outputs.promote }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          # Full history: the plan compares with the commit of the last release.
-          fetch-depth: 0
-          # Keep rust/target between runs (incremental builds).
-          clean: false
-
-      - name: Which app
-        id: app
-        run: |
-          app=rust
-          if [ "$(cat blood/pack/switch 2>/dev/null)" = on ]; then app=blood; fi
-          echo "app=$app" >> "$GITHUB_OUTPUT"
-
-      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
-      - name: Find rustup
-        run: |
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          PATH="$HOME/.cargo/bin:$PATH"
-          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
-
-      - name: Install the pinned toolchain
-        working-directory: rust
-        run: rustup toolchain install
-
-      - name: Check
-        if: steps.app.outputs.app == 'rust'
-        timeout-minutes: 25
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/rust/target/ci-main
-        run: rust/scripts/check.sh
-
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
-      - name: Blood
-        id: blood
-        if: steps.app.outputs.app == 'blood'
-        timeout-minutes: 10
-        run: |
-          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
-          echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
-
-      - name: Check Blood
-        if: steps.app.outputs.app == 'blood'
-        timeout-minutes: 60
-        run: blood/scripts/check.sh --all
-
-      - name: Plan
-        id: plan
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TMPDIR: ${{ runner.temp }}
-        run: |
-          plan=$(scripts/ci-release-plan.sh -v)
-          promote=$(scripts/ci-promote-plan.sh -v)
-          echo "plan=$plan" >> "$GITHUB_OUTPUT"
-          echo "promote=$promote" >> "$GITHUB_OUTPUT"
-          echo "### Beta: \`$plan\`, release: \`$promote\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Clean up
-        if: always() && steps.blood.outputs.folder != ''
-        timeout-minutes: 5
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
-        run: |
-          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
-          chmod -R u+w "$FOLDER" || true
-          rm -rf "$FOLDER"
-
-  # The only job that can write to the repo.
-  release:
-    needs: check
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main'
-      && (needs.check.outputs.plan == 'release' || needs.check.outputs.promote == 'promote')
-    runs-on: [self-hosted, clawban-build-mac]
-    # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 85
-    # One run at a time writes to the releases.
-    concurrency:
-      group: clawban-release
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      # The commit that was checked, not whatever main is by now: a newer push has a run of its own.
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          clean: false
-
-      - name: Find rustup
-        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-      - name: Publish beta
-        if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'rust'
-        run: |
-          scripts/rune/publish-update.sh
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
-            --jq '[.[] | select(.tag_name | startswith("v"))][0] | "Published beta [\(.tag_name)](\(.html_url))"' >> "$GITHUB_STEP_SUMMARY"
-
-      # Blood itself, in a folder that is gone at the end. Nothing is installed.
-      - name: Blood
-        id: blood
-        if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'blood'
-        timeout-minutes: 10
-        run: |
-          folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
-          echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          blood/pack/toolchain.sh "$folder/blood"
-          echo "$folder/blood/bin" >> "$GITHUB_PATH"
-
-      - name: Publish Blood's beta
-        if: needs.check.outputs.plan == 'release' && needs.check.outputs.app == 'blood'
-        timeout-minutes: 45
-        run: |
-          BLOOD="$(command -v blood)" blood/pack/publish.sh
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
-            --jq '[.[] | select(.tag_name | startswith("v"))][0] | "Published beta [\(.tag_name)](\(.html_url))"' >> "$GITHUB_STEP_SUMMARY"
-
-      # After the beta, so a labelled PR that changed the app releases its own build. The feed of a Blood build is signed
-      # as a whole, and this script would write other notes into it.
-      - name: Release to everyone
-        if: needs.check.outputs.promote == 'promote' && needs.check.outputs.app == 'rust'
-        run: |
-          newest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
-            --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0].body // ""')
-          if tr -d '\r' <<< "$newest" | grep -x 'App: blood' >/dev/null; then
-            echo "::error::The newest build is a Blood one, and blood/pack/switch is off. Nothing was released."; exit 1
-          fi
-          scripts/rune/promote-release.sh
-          gh release view --json tagName,url --jq '"Released [\(.tagName)](\(.url)) to everyone"' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Release Blood to everyone
-        if: needs.check.outputs.promote == 'promote' && needs.check.outputs.app == 'blood'
-        timeout-minutes: 10
-        run: |
-          blood/pack/promote.sh
-          gh release view --json tagName,url --jq '"Released [\(.tagName)](\(.url)) to everyone"' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Clean up
-        if: always() && steps.blood.outputs.folder != ''
-        timeout-minutes: 5
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
-        run: |
-          case "$FOLDER" in "$RUNNER_TEMP"/blood.??????) ;; *) echo "::error::That isn't the folder of this run"; exit 1 ;; esac
-          chmod -R u+w "$FOLDER" || true
-          rm -rf "$FOLDER"
-
-  # By hand, from any branch: has no token to write with, and uploads nothing, not even as a workflow artifact.
-  dry-run:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, clawban-build-mac]
-    # More than Blood's steps may take together, so that the last one still removes their folder.
-    timeout-minutes: 100
+    # More than the steps may take together, so that the last one still removes their folder.
+    timeout-minutes: 50
     permissions:
       contents: read
     steps:
@@ -215,42 +30,19 @@ jobs:
           # Nothing after this step has a token, not even one to read with.
           persist-credentials: false
 
-      - name: Which app
-        id: app
-        run: |
-          app=rust
-          if [ "$(cat blood/pack/switch 2>/dev/null)" = on ]; then app=blood; fi
-          echo "app=$app" >> "$GITHUB_OUTPUT"
-
       - name: Find rustup
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: Install the pinned toolchain
-        if: steps.app.outputs.app == 'rust'
-        working-directory: rust
-        run: rustup toolchain install
-
-      - name: Dry run
-        if: steps.app.outputs.app == 'rust'
-        run: |
-          out=$(mktemp -d "$RUNNER_TEMP/clawban-rune.XXXXXX")
-          trap 'rm -rf "$out"' EXIT
-          scripts/rune/publish-update.sh --dry-run --out "$out"
-
-      # With the switch on: a clean copy of the commit, in a folder in the job's temporary one. Each step after this one works
-      # in there and begins with "env", which puts the build folders and caches there too. Nothing is installed, no keychain or
-      # setting is changed, and the last step removes the folder. The three steps after "Which certificate" need the certificate and
-      # not each other: each runs whatever came of the one before, and the job fails if any of them did.
+      # A clean copy of the commit, in a folder in the job's temporary one. Each step after this one works in there and begins with
+      # "env", which puts the build folders and caches there too. Nothing is installed, no keychain or setting is changed, and the
+      # last step removes the folder. The first step that fails ends the job, and then nothing is kept.
       - name: A folder for all of it
         id: blood
-        if: steps.app.outputs.app == 'blood'
         timeout-minutes: 5
         run: |
           folder=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXX")
           echo "folder=$folder" >> "$GITHUB_OUTPUT"
-          # blood/scripts/pack/signed.sh makes sockets in it, and macOS takes no path to one longer than 103 letters.
-          [ ${#folder} -le 75 ] || { echo "::error::The path of this folder has ${#folder} letters, and 75 is the most"; exit 1; }
-          mkdir "$folder/tmp" "$folder/cargo" "$folder/gh"
+          mkdir "$folder/tmp" "$folder/cargo" "$folder/gh" "$folder/pair"
           git clone -q --shared --no-checkout "$GITHUB_WORKSPACE" "$folder/repo"
           git -C "$folder/repo" checkout -q --detach "$GITHUB_SHA"
           cat > "$folder/env" <<'END'
@@ -267,7 +59,6 @@ jobs:
           END
 
       - name: Blood and the Rust tools
-        if: steps.app.outputs.app == 'blood'
         timeout-minutes: 15
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
@@ -280,8 +71,6 @@ jobs:
 
       # The one that a release takes, by the same tool. The log says its kind and its team.
       - name: Which certificate
-        id: certificate
-        if: steps.app.outputs.app == 'blood'
         timeout-minutes: 2
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
@@ -304,34 +93,27 @@ jobs:
           [[ "$(cat "$FOLDER/certificate")" =~ ^[0-9A-F]{40}$ ]] || { echo "::error::No certificate: the tool named none"; exit 1; }
           echo "Apple Development, team $team"
 
-      # Whether an app without the entitlement for it loads a Sparkle that the same certificate signed.
-      - name: Signing trial
-        if: steps.app.outputs.app == 'blood'
+      # A, with a Sparkle that the same certificate signed, and B, with Sparkle as it is downloaded.
+      - name: The pair
         timeout-minutes: 10
         env:
           FOLDER: ${{ steps.blood.outputs.folder }}
         run: |
           . "$FOLDER/env"
-          quiet env TRIAL_IN="$TMPDIR" blood/proofs/signtrial/trial.sh "$(cat "$FOLDER/certificate")" | tee "$FOLDER/trial.log"
-          [ "$(tail -1 "$FOLDER/trial.log")" = "ANSWER: it loads without the entitlement" ]
+          quiet env TRIAL_IN="$TMPDIR" TRIAL_PAIR="$FOLDER/pair" blood/proofs/signtrial/trial.sh "$(cat "$FOLDER/certificate")"
 
-      - name: Whom the engine listens to
-        if: ${{ !cancelled() && steps.app.outputs.app == 'blood' && steps.certificate.outcome == 'success' }}
-        timeout-minutes: 20
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
-        run: |
-          . "$FOLDER/env"
-          quiet env SIGNED_IN="$FOLDER" blood/scripts/pack/signed.sh "$(cat "$FOLDER/certificate")" "$(cat "$FOLDER/team")"
-
-      - name: Blood's dry run
-        if: ${{ !cancelled() && steps.app.outputs.app == 'blood' && steps.certificate.outcome == 'success' }}
-        timeout-minutes: 30
-        env:
-          FOLDER: ${{ steps.blood.outputs.folder }}
-        run: |
-          . "$FOLDER/env"
-          quiet env PACK_SIGN="$(cat "$FOLDER/certificate")" blood/pack/publish.sh --dry-run --out "$FOLDER/out" --team "$(cat "$FOLDER/team")"
+      # v4.6.2
+      - name: Keep the pair for a day
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        timeout-minutes: 5
+        with:
+          name: signing-pair
+          path: |
+            ${{ steps.blood.outputs.folder }}/pair/pair.zip
+            ${{ steps.blood.outputs.folder }}/pair/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
       - name: Clean up
         if: always() && steps.blood.outputs.folder != ''
