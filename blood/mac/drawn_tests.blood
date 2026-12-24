@@ -3,7 +3,7 @@ namespace mac
 
 priv fn call(id: str, drawn: data.ChatDrawn) -> data.ChatItem { data.ChatItem { id: id.clone(), by: .Agent, text: "Drew it", body: .Call { tool: .Mcp, input: "", output: "", drawn: .Some(drawn.clone()) } } }
 priv fn drawn_page() -> data.ChatDrawn { .Page { height: 200, path: "/lab/attachments/plan.html", title: "The plan" } }
-priv const PLAN: data.Read = .Drawn { path: "/lab/attachments/plan.html" }
+priv const DRAWN_PLAN: data.Read = .Drawn { path: "/lab/attachments/plan.html" }
 
 priv fn drew_one(items: [data.ChatItem]) -> Rig {
     let r = crewed()
@@ -18,10 +18,10 @@ priv fn Rig.slots(r: Rig) -> Vec<u32> { [p.slot for p in shell.App.pages(r.a, Wi
 
 test "a page that an agent drew is read while it is in view, stands in the chat, and what it links to opens" {
     let r = drew_one([call("d", drawn_page())])
-    assert r.a.window.reads.contains(PLAN) && r.says("The plan") && r.slots().is_empty()
-    r.gets_drawn(PLAN.clone(), .Own(.Drawn("<p>Mend the pier</p>")))
+    assert r.a.window.reads.contains(DRAWN_PLAN) && r.says("The plan") && r.slots().is_empty()
+    r.gets_drawn(DRAWN_PLAN.clone(), .Own(.Drawn("<p>Mend the pier</p>")))
     let slots = r.slots()
-    assert slots == [DRAWN_SLOT] && shell.App.page_html(r.a, Win.Main, slots[0]) == "<p>Mend the pier</p>" && !r.a.window.reads.contains(PLAN)
+    assert slots == [DRAWN_SLOT] && shell.App.page_html(r.a, Win.Main, slots[0]) == "<p>Mend the pier</p>" && !r.a.window.reads.contains(DRAWN_PLAN)
     // It says how high it is, and all of it shows when the user wants that.
     r.hear(.Page { slot: slots[0], it: .Loaded { height: 900.0 } })
     let low = r.a.window.chats.pages.cards.height("d", r.a.theme)
@@ -41,13 +41,13 @@ test "a page that an agent drew is read while it is in view, stands in the chat,
 
 test "a page that is gone says so in its frame, and is read once more when the user asks" {
     let r = drew_one([call("d", drawn_page())])
-    r.came(.Unread { it: data.Unread { read: PLAN, why: data.Refused { why: "T3 Code no longer has this page." } } })
+    r.came(.Unread { it: data.Unread { read: DRAWN_PLAN, why: data.Refused { why: "T3 Code no longer has this page." } } })
     assert r.says("T3 Code no longer has this page.") && r.a.toasts.is_empty()
     let _ = std.mem.replace(mut r.a.window.orders, [])
     r.press("Try Again")
-    let asked = [n for one in r.a.window.orders if one is .Fresh { n, read } && read == PLAN]
+    let asked = [n for one in r.a.window.orders if one is .Fresh { n, read } && read == DRAWN_PLAN]
     assert asked.len() == 1
-    r.came(.Fresh { n: asked[0], it: .Ok(data.Held { read: PLAN, revision: 9, page: .Own(.Drawn("<p>Back</p>")) }) })
+    r.came(.Fresh { n: asked[0], it: .Ok(data.Held { read: DRAWN_PLAN, revision: 9, page: .Own(.Drawn("<p>Back</p>")) }) })
     assert r.slots().len() == 1 && !r.says("no longer has this page")
 }
 

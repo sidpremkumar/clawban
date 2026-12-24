@@ -461,16 +461,17 @@ test "a click with Command names a link in the box, and opens nothing" {
     }
 }
 
+priv fn shows_tip(a: Stage) -> bool { a.s.resting is .Some(rest) && rest.shows }
+
 test "a pull request's link tells how it stands once the pointer rests on it" {
     let url = "https://github.com/Acme/web/pull/12/files"
     let (a, w) = staged([talk([words("a", .Agent, "See [the gate]($url) and [notes](https://example.com/notes).")])])
     let _ = a.s.about.insert("acme/web#12", "acme/web #12\nMend the gate")
-    let shows = { a: Stage => a.s.resting is .Some(rest) && rest.shows }
     // With a real pointer: over the link, and off the text beside it.
     let (x, y) = a.find("the gate")
     play(mut a, mut w, [.Move { x: x + 5.0, y }])
     wait(mut a, mut w, 600)
-    assert shows(a) && a.s.resting is .Some(rest) && rest.url == url && (rest.at.x - x).abs() < 1.0
+    assert shows_tip(a) && a.s.resting is .Some(rest) && rest.url == url && (rest.at.x - x).abs() < 1.0
     play(mut a, mut w, [.Move { x: a.find("See").0 + 2.0, y }])
     assert a.s.resting is .None
     play(mut a, mut w, [.Move { x: x + 5.0, y }])
@@ -479,21 +480,21 @@ test "a pull request's link tells how it stands once the pointer rests on it" {
     a.frame(mut w)
     assert a.s.resting is .None
     let at = ui.Rect.new(40.0, 60.0, 50.0, 18.0)
-    heard(mut a, mut w, .Hand { it: .Rest { url, at } })
+    heard(mut a, mut w, .Hand { it: .Rest { url: url.clone(), at } })
     wait(mut a, mut w, 300)
-    assert !shows(a)
+    assert !shows_tip(a)
     wait(mut a, mut w, 300)
-    assert shows(a)
+    assert shows_tip(a)
     // It goes as the pointer moves on, and comes for nothing that nobody knows anything of.
     heard(mut a, mut w, .Hand { it: .Rest { url: "", at } })
     assert a.s.resting is .None
     heard(mut a, mut w, .Hand { it: .Rest { url: "https://example.com/notes", at } })
     wait(mut a, mut w, 700)
-    assert !shows(a)
+    assert !shows_tip(a)
     // One that was only passed over doesn't come late.
-    heard(mut a, mut w, .Hand { it: .Rest { url, at } })
+    heard(mut a, mut w, .Hand { it: .Rest { url: url.clone(), at } })
     heard(mut a, mut w, .Hand { it: .Rest { url: "", at } })
-    heard(mut a, mut w, .Hand { it: .Rest { url, at } })
+    heard(mut a, mut w, .Hand { it: .Rest { url: url.clone(), at } })
     wait(mut a, mut w, 300)
     heard(mut a, mut w, .Scroll { what: .Wheel { by: -10.0, t_ns: a.now, precise: true } })
     wait(mut a, mut w, 700)
@@ -823,6 +824,7 @@ test "each box has a name and a hint that says who reads it, also where a questi
 
 test "the empty box says when its message goes, and the line over it how many wait" {
     let (a, w) = staged([harbour()])
+    a.outs.clear()
     a.s.talks[0].running = true
     a.frame(mut w)
     same(a.dressed(1), "Message: Message the captain (⏎ waits for the end of the turn)…")

@@ -76,7 +76,7 @@ fn Talk.called(c: Talk) -> str { if c.who.starts_with("The ") { "the ${c.who[4..
 fn Talk.hint(c: Talk) -> str {
     let who = c.called()
     if c.draft.pictures.len() + c.draft.copying.len() > 0 { "Add a message, or just send the files" }
-    else if c.waiting() is .Some(_) { "Message $who (waits until you've answered)…" }
+    else if c.aside && c.waiting() is .Some(_) { "Message $who (waits until you've answered)…" }
     else if c.running { "Message $who (⏎ waits for the end of the turn${if c.steers { ", ⌘⇧⏎ steers" } else { "" }})…" }
     else { "Message $who, @ for a card, / for a skill…" }
 }

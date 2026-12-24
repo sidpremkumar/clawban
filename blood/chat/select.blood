@@ -129,6 +129,7 @@ fn Near.link_at(n: Near, x: f32, y: f32) -> Option<(str, str)> {
 /// Does what was done since the last frame, in order: ⌘C may come before the frame after a drag.
 fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: kit.text.Sizes, mut outs: Vec<Out>, measure: |str, ui.Font| -> f32, stops: |str, ui.Font, Vec<u64>| -> Vec<f32>) {
     let zoom = c.laid_for.zoom
+    let named: str = ""
     for one in std.mem.replace(mut c.sel.dos, []) {
         let spot = match one {
             .Press { at, .. } | .Drag { at } | .Menu { at, .. } | .Release { at, .. } => at
@@ -169,7 +170,7 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
                     c.sel.from = took.0
                     c.sel.to = took.1
                 }
-                let link = n.link_at(spot.x, spot.y).map({ move one => one.0 })
+                let link: Option<str> = if n.link_at(spot.x, spot.y) is .Some((url, _)) { .Some(url.clone()) } else { .None }
                 outs.push(.Menu { x, y, selected: !c.sel.is_empty(), link: move link, seq: spot.seq })
             }
             .Release { names, .. } => {
@@ -177,8 +178,7 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
                     if n.link_at(spot.x, spot.y) is .Some((url, words)) {
                         if !names { if leaving(url) is .Some(out) { outs.push(move out) } }
                         else if base.is_web(url) || kit.text.AppLink.parse(url) is .Some(_) {
-                            c.draft.insert("${base.link_to(words, url)} ")
-                            c.draft.focus()
+                            named.push("${base.link_to(words, url)} ")
                         }
                     }
                 } else {
@@ -190,6 +190,10 @@ fn Talk.settle(mut c: Talk, t: kit.Theme, index: kit.text.LinkIndex, mut sizes: 
             .Copy => {}
         }
         c.sel.stale = true
+    }
+    if named != "" {
+        c.draft.insert(named)
+        c.draft.focus()
     }
     if !c.sel.stale { return }
     c.sel.stale = false

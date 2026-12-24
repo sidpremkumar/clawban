@@ -62,6 +62,8 @@ test "a full chat warns in the line, and its captain is replaced once, by whoeve
     assert r.outs() == "do 3 captain is nobody"
 }
 
+priv fn notes_by(name: str, at: i64) -> data.HandoffDigest { data.HandoffDigest { path_or_canvas: "canvas:notes", session_id: thread(name), written_at: base.Moment { ms: at } } }
+
 test "over a full chat it says who left notes, and how long ago" {
     let r = rig(two())
     r.a.s.now = base.Moment { ms: 10_000_000 }
@@ -69,13 +71,12 @@ test "over a full chat it says who left notes, and how long ago" {
     r.settle()
     r.click(r.own(["crew", "full", "press"]))
     assert r.says().contains("Clawban knows of no notes from it yet.")
-    let left = { by: str, at: i64 => data.HandoffDigest { path_or_canvas: "canvas:notes", session_id: thread(by), written_at: base.Moment { ms: at } } }
-    r.p.board.handoff_digest = .Some(json.keep(left("captain", 9_280_000)))
-    r.p.board.minion_handoff_digest = .Some(json.keep(left("minion", 1_000_000)))
+    r.p.board.handoff_digest = .Some(json.keep(notes_by("captain", 9_280_000)))
+    r.p.board.minion_handoff_digest = .Some(json.keep(notes_by("minion", 1_000_000)))
     r.news()
     assert r.says().contains("It left notes 12m ago.")
     // Those of the one before don't count for a new one, which the engine asks for its own.
-    r.p.board.handoff_digest = .Some(json.keep(left("captain 0", 2_800_000)))
+    r.p.board.handoff_digest = .Some(json.keep(notes_by("captain 0", 2_800_000)))
     r.news()
     assert r.says().contains("The last notes are from another session, 2h ago.")
     // Each seat has its own.
@@ -85,7 +86,7 @@ test "over a full chat it says who left notes, and how long ago" {
     let mate = Sitter { thread: thread("mate"), is: .Ready }
     assert r.a.s.notes_words(k, .Minion, minion) == "It left notes 2h ago."
     assert r.a.s.notes_words(k, .MissionMate(mission), mate) == "Clawban knows of no notes from it yet."
-    r.a.s.mate_notes = [(data.Seat.MissionMate(mission), left("mate", 9_990_000))]
+    r.a.s.mate_notes = [(data.Seat.MissionMate(mission), notes_by("mate", 9_990_000))]
     assert r.a.s.notes_words(k, .MissionMate(mission), mate) == "It left notes 10s ago."
 }
 

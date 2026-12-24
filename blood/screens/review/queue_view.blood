@@ -199,7 +199,8 @@ priv fn draw_searches(mut v: ui.View<QueueIn>, key: str, s: Queue, it: Searching
                 if hidden > 0 { kit.button(mut v, "hidden", "Show ${kit.counted(hidden, "hidden PR")} again", kit.ButtonLook {}, t, .Form { what: .ShowHidden }) }
                 v.text("bots", "Bots whose open threads are counted", t.strong(mut v, .Meta, .Text))
                 let bots = data.bots_and(s.bots)
-                kit.flow(mut v, "which", wide - 2.0 * kit.SPACE_XL, 6.0, [kit.button_width(mut v, name, t) for (_, name) in bots]) { mut v, i =>
+                let widths: Vec<f32> = [kit.button_width(mut v, name, t) for (_, name) in bots]
+                kit.flow(mut v, "which", wide - 2.0 * kit.SPACE_XL, 6.0, widths) { mut v, i =>
                     let (login, name) = bots[i].clone()
                     kit.button(mut v, login, name, kit.ButtonLook { on: .Some(s.bots.contains(login)) }, t, .Form { what: .Bot { login: login.clone() } })
                 }

@@ -211,13 +211,13 @@ test "only the lost agent's own chat gives its words to the new one, and what th
         let r = if whose == "the captain's" { crewed() } else { at_agent({ mut c => c.agent = .Some(.Missing) }) }
         r.writes("Use the red paint")
         let _ = r.commands()
-        let how = data.Start { prompt: if told == "" { .None } else { .Some(told) } }
+        let how = data.Start { prompt: if told == "" { .None } else { .Some(told.clone()) } }
         let card: base.Id<base.of.Card> = if whose == "another card's" { number(10) } else { number(9) }
         r.a.window.panel.outs.push(.Do { n: 77, command: .Agent(.Start { card, how }) })
         let _ = r.a.window.heed_panel()
         let went = r.commands()
         assert went.len() == 1
-        let want: Option<str> = if told != "" { .Some(told) } else if whose == "its" { .Some("Use the red paint") } else { .None }
+        let want: Option<str> = if told != "" { .Some(told.clone()) } else if whose == "its" { .Some("Use the red paint") } else { .None }
         std.test.assert_eq("$whose chat, told already: $told, it hears", went[0].1 == .Agent(.Start { card, how: data.Start { prompt: want } }), true)
         // Once it is there, the box loses only what went.
         r.came(.Ended { n: went[0].0, how: .Did(data.Answer { made: [], notes: [] }) })
@@ -261,7 +261,9 @@ test "a run that failed says why in one line, and only what came since the last 
     let error = data.ChatItem { id: "e", by: .Agent, text: "The connection\nwas closed", body: .Notice { error: true } }
     let r = crewed()
     let thread = data.Thread { id: chat_of("captain-1"), runtime: .T3, status: .Failed, title: "Captain" }
-    for (items, says) in [([error.clone()], "The run failed: The connection was closed"), ([error.clone(), entry("a", .Agent, "Once more")], "The run failed")] {
+    for (later, says) in [(false, "The run failed: The connection was closed"), (true, "The run failed")] {
+        let items: Vec<data.ChatItem> = [error.clone()]
+        if later { items.push(entry("a", .Agent, "Once more")) }
         r.revision += 1
         r.came(.Page { it: data.Held { read: newest(chat_of("captain-1")), revision: r.revision, page: .Chat(data.ChatPage { items: items.clone(), thread: thread.clone() }) } })
         std.test.assert_eq("the line", r.a.window.chats.screen.talks[r.a.window.chats.screen.now].note, says)
@@ -338,9 +340,10 @@ priv fn Rig.gets_chat(mut r: Rig, thread: str, items: Vec<data.ChatItem>, reques
 test "the pull requests of an agent are over its chat, one as a button and more as a menu" {
     let pull: fn(u64) -> data.Pull = { n => data.Pull { url: "https://github.com/acme/pier/pull/$n", number: n, title: "Mend plank $n", state: .Open, checks: .None, review: .Approved } }
     let r = at_agent({ mut c => c.pulls = [pull(4)] })
-    let _ = shell.App.asks(mut r.a)
     r.press("#4")
-    assert shell.App.asks(mut r.a).any({ one => one is .OpenWeb { url } && url == "https://github.com/acme/pier/pull/4" })
+    // The engine says by the settings where it opens.
+    let read = data.Read.Sources(.Opens { url: "https://github.com/acme/pier/pull/4" })
+    assert r.a.window.orders.any({ one => one is .Fresh { read: asked, .. } && asked == read })
     r.agent_is { mut c => c.pulls = [pull(4), pull(5)] }
     r.press("2 PRs")
     assert shell.App.asks(mut r.a).any({ one => one is .Menu { .. } })
