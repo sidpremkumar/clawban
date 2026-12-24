@@ -298,7 +298,7 @@ test "all panes are listed in order, without starting Rex" {
             no(""), no(""), no("session not found")
         ])
         provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
-            let all = outside.Agents.threads(.None)?
+            let all = outside.Agents.threads(.None, .None)?
             assert [one.id.text.clone() for one in all] == ["rex:block:1", "rex:block:2", "rex:block:3"]
             assert all[2].title == "w" && all[2].folder == .Some("/dev/web") && all[2].status == .Running && all[0].status == .Unknown
             let .Some(pane) = all[2].pane.clone() else { std.test.fail_msg("no pane"); return }
@@ -313,9 +313,9 @@ test "all panes are listed in order, without starting Rex" {
         let two = ok(r#"{"sessions":[{"session_id":"session:b","label":"b"},{"session_id":"session:a","label":"a"}]}"#)
         provide { outside.FakeSystem(w.system) } { provide { Rex(w.known, w.secrets, w.places) } {
             w.answers([two.clone(), ok("<html>"), session(["block:7"]), runs()])
-            assert [one.id.text.clone() for one in outside.Agents.threads(.None)?] == ["rex:block:7"]
+            assert [one.id.text.clone() for one in outside.Agents.threads(.None, .None)?] == ["rex:block:7"]
             w.answers([two, ok("<html>"), ok("<html>")])
-            assert if (try outside.Agents.threads(.None)) is .Err(e) { e.fault == .Unreadable } else { false }
+            assert if (try outside.Agents.threads(.None, .None)) is .Err(e) { e.fault == .Unreadable } else { false }
         } }
     }
 }
@@ -340,7 +340,7 @@ test "who is at work in Rex is all of it or a failure: one session, window or pa
                 assert (try outside.Agents.at_work()).is_err()
                 // The list of the user's panes still shows the other one.
                 w.answers(all)
-                assert outside.Agents.threads(.None)?.any({ one => one.folder == .Some("/dev/web") })
+                assert outside.Agents.threads(.None, .None)?.any({ one => one.folder == .Some("/dev/web") })
             }
             // Its server doesn't run.
             w.answers([no("no server")])
