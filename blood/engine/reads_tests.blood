@@ -121,6 +121,9 @@ test "each list to choose from comes from the service that has it" {
         let (came, asked) = far(.Sources(source.clone()), Needed {}, outside.Known { names: [(source.clone(), found.clone())] })
         assert came is .Ok(.Named(all)) && all == found && asked.len() == 1 && asked[0].starts_with("$who.names ")
     }
+    // A folder may be named from the user's own.
+    let (_, at_home) = far(.Sources(.Labels { folder: "~/w" }), Needed {}, outside.Known {})
+    assert at_home.len() == 1 && at_home[0].contains("/me/w")
     let threads: Vec<data.Thread> = [data.Thread { id: text_id("$n"), runtime: if n == 0 { .T3 } else { .Rex }, status: .Running, title: "$n" } for n in 0..2]
     for (source, title) in [(data.Source.Threads { project: .None }, "0"), (.Panes, "1")] {
         assert far(.Sources(source.clone()), Needed {}, outside.Known { threads: threads.clone() }).0 is .Ok(.Threads(all)) && all.len() == 1 && all[0].title == title
@@ -152,6 +155,8 @@ test "the open pull requests are read by repository, then those of cards, and no
     let (came, asked) = far(.AllPulls, wants, outside.Known { pulls: pages.clone(), fails: [("github.repo /shed", failed(.NotFound, "Not on GitHub."))] })
     assert came is .Ok(.AllPulls(page)) && page.repos == [data.RepoPulls { repo: "acme/garden", pulls: [pull_row(pull_at(7))] }] && page.trouble.is_none() && page.rest.len() == 2
     assert asked == ["github.repo /garden", "$search/garden is:pr is:open sort:created-desc", "github.repo /garden", "github.repo /shed", "github.search https://github.com/acme/barn/pull/1"]
+    let (_, asked) = far(.AllPulls, Needed { from: ["~/garden"] }, outside.Known {})
+    assert asked[0] == "github.repo /me/garden"
     // What fails, how many searches there were, and whether it says until when.
     for (fault, count, is_paused) in [(outside.Fault.Busy { until: .Some(AT) }, 1u64, true), (.NotReady, 1, false), (.Unreachable, 1, false), (.TimedOut, 1, false), (.Refused, 3, false), (.Unreadable, 3, false)] {
         let (came, asked) = far(.AllPulls, Needed { from: ["/a", "/b"], named: [SEVEN.clone()] }, outside.Known { fails: [("github.search", failed(fault, "No, xoxb-1."))] })

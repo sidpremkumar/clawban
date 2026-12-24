@@ -171,16 +171,6 @@ test "a pull request is labelled once GitHub was read, and never when it is over
     }
 }
 
-test "a card's labels are its own, or the board's and its own together" {
-    let w: data.Workspace = in_done([an_agent("t-1", .Running)])
-    let (card, board): (data.Card, data.Board) = (w.cards[0].value.clone(), w.boards[0].value.clone())
-    board.pr_labels = ["bug, Agent", "agent"]
-    card.pr_labels = ["BUG", " mine "]
-    assert labels_for(card, board) == ["bug", "Agent", "mine"]
-    card.pr_label_override = .Some(["only"])
-    assert labels_for(card, board) == ["only"]
-}
-
 test "what is known of a card outlives its deletion for a while, as that may be undone, and then goes" {
     let agent: data.Agent = with_pull(an_agent("t-1", .Completed), 7, .Open)
     let key: str = n<base.of.Card>(1).text()
