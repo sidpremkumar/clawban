@@ -75,7 +75,11 @@ fn job_in(args: Vec<str>) -> Option<Job> {
 }
 
 /// Why nothing was changed, or not for good, in words for the user.
-@derive(Eq, Show) struct Refused { why: str }
+@derive(Eq, Show) struct Refused {
+    why: str
+    /// The older app was opened again meanwhile, so there is nothing to open.
+    is_open: bool = false
+}
 
 /// An app on the disk: its bundle, its id and its build, which is the time it was made.
 @derive(Eq, Show) struct Found { path: str, id: str, build: u64 }
@@ -103,6 +107,11 @@ fn program_of(pid: u64) -> str needs { Native } {
 
 fn is_ours(bundle: str, id: str) -> bool needs { Native } { Native.is_ours(std.bytes.of_str(bundle), std.bytes.of_str(id)) == 1 }
 
+/// Whether the folder for updates is one, with no link on the way, and this program lies in what was fetched for it.
+fn Job.can_tell(job: Job, own: Found) -> bool needs { std.sys.Fs } {
+    own.path.starts_with("${job.ready_dir}/unpacked/") && (std.sys.Fs.resolve(job.note.updates) ?? "") == job.note.updates && (try std.sys.Fs.list(job.note.updates)).is_ok()
+}
+
 /// The app to replace and this one, if all that is asked of them holds. A build for development has another id than the installed app, so it can
 /// never take that one's place.
 fn Job.sides(job: Job, own: Found) -> Found needs { Native, std.sys.Fs } fails { Refused } {
@@ -112,7 +121,7 @@ fn Job.sides(job: Job, own: Found) -> Found needs { Native, std.sys.Fs } fails {
     let unpacked = std.path.parent(own.path) ?? ""
     let ready = std.path.parent(unpacked) ?? ""
     if ready != job.ready_dir || !unpacked.ends_with("/unpacked") || !ready["${std.path.parent(ready) ?? ""}/".len()..].starts_with("ready-") { fail Refused { why: "The update isn't in a folder for updates." } }
-    if (std.sys.Fs.resolve(job.note.updates) ?? "") != job.note.updates { fail Refused { why: "The folder for updates can't be used." } }
+    if !job.can_tell(own) { fail Refused { why: "The folder for updates can't be used." } }
     if old.id != own.id { fail Refused { why: "The app to replace is another one." } }
     if !is_ours(old.path, own.id) { fail Refused { why: "The app to replace isn't signed as this one is." } }
     if old.build > own.build { fail Refused { why: "The app to replace is newer than the update." } }
@@ -147,6 +156,11 @@ priv fn Job.put(job: Job, own: Found, old: Found, limits: Limits) -> Trial needs
     }
     trial.state = State { new: own.build, old: old.build, exe_rel: job.exe_rel.clone(), note: job.note.clone() }
     let is_noted = trial.save()
+    // The copy and the look at it take seconds, in which the user may have opened the older app: it would go on from where it is kept.
+    if Native.alone(std.bytes.of_str(old.path), 0) != 1 {
+        trial.clear()
+        fail Refused { why: "The app was opened again before the update could take its place.", is_open: true }
+    }
     let error = if is_noted { Native.trade(std.bytes.of_str(trial.kept()), std.bytes.of_str(old.path)) } else { 0 }
     if !is_noted || error != 0 {
         trial.clear()
@@ -158,7 +172,11 @@ priv fn Job.put(job: Job, own: Found, old: Found, limits: Limits) -> Trial needs
 /// `--apply-update`, to its end.
 fn Job.run(job: Job, limits: Limits) -> Went needs { Native, std.sys.Fs, std.sys.Random } {
     let own = app_at(program_of(0)) ?? return .Stuck { why: "This program is in no app." }
-    let old = job.sides(own) catch { r => return .Stuck { why: r.why.clone() } }
+    let old = job.sides(own) catch { r => {
+        // Else the older app would know nothing of it, and might put the same update in at each start.
+        if job.can_tell(own) { job.note.tell(r.why, BLOCKED) }
+        return .Stuck { why: r.why.clone() }
+    } }
     let born = Native.born(job.wait)
     if job.wait != 0 && born != 0 {
         // Its number may be another program's by now, and then it has quit.
@@ -171,7 +189,7 @@ fn Job.run(job: Job, limits: Limits) -> Went needs { Native, std.sys.Fs, std.sys
     }
     let trial = job.put(own, old, limits) catch { r => {
         job.note.tell(r.why, BLOCKED)
-        return if job.relaunch { opened(old, job.exe_rel) } else { .Kept }
+        return if job.relaunch && !r.is_open { opened(old, job.exe_rel) } else { .Kept }
     } }
     let _ = (try std.sys.Fs.remove("${job.note.updates}/staged-bundle.json")).is_ok()
     let went = if job.relaunch { trial.runs(own.id, limits) } else { .Done }

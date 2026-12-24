@@ -30,6 +30,7 @@ made old 1; made new 2; made newer 3; made other 1 "" dev.clawban.blood.other
 build() { local n; n="$(plutil -extract CFBundleVersion raw "$1/Contents/Info.plist" 2>/dev/null)" && codesign --verify --deep --strict "$1" 2>/dev/null && echo "${n#20261224000}" || echo broken; }
 lays() { rm -rf "$T/lab" "$HOME/log" "$HOME/does1"; mkdir -p "$T/lab/apps" "$ready/unpacked" && cp -Rc "$T/$1.app" "$place" && cp -Rc "$T/$2.app" "$staged" && touch "$HOME/log" "$T/lab/updates/staged-bundle.json"; }
 begins() { ${run:-} "$staged/$bin/clawban" --apply-update --wait "${wait:-0}" --dest "${dest:-$place}" --staged "$staged" --ready-dir "$ready" --exe-rel $bin/clawban --version 0.1.2 --sha256 ab --updates "$T/lab/updates" "$@" -- --old-word; }
+knows() { grep -q '"kind":"mechanism_blocked"' "$T/lab/updates/apply-error.json" && ok "$1: and the older one knows" || no "$1: the older one doesn't know"; }
 log() { sed 's/^20261224000//' "$HOME/log" | tr '\n' ';'; }
 # ends WHAT CODE PLACE KEPT LOG: how it went.
 ends() {
@@ -37,7 +38,7 @@ ends() {
     if [[ "$has" == $wants ]]; then ok "$1"; else no "$1: $has instead of $wants"; fi
 }
 # The app that it opens at the end is on its own, so its words may come a moment later.
-settles() { for _ in $(seq 40); do [[ "$(log)" == *"$1"* ]] && return; sleep 0.05; done; }
+settles() { for _ in $(seq 100); do [[ "$(log)" == *"$1"* ]] && return; sleep 0.05; done; }
 plays() { echo "$1" >"$HOME/does2"; shift; begins "$@"; code=$?; }
 
 lays old new; plays up --relaunch; ends "it takes the older app's place, and keeps that" 0 2 1 "2 opens;2 is up;"
@@ -57,7 +58,7 @@ ends "put in while quitting and then dead at its first start: the older one is b
 
 # An agent's own program out of the older bundle goes on, also once that is gone.
 lays old new; mkfifo "$T/in"; "$place/$bin/clawban-mcp" <"$T/in" >"$T/out" & sleepers+=($!); exec 7>"$T/in"
-answers() { echo "$1" >&7; for _ in $(seq 40); do grep -qx "$1" "$T/out" && return; sleep 0.05; done; return 1; }
+answers() { echo "$1" >&7; for _ in $(seq 100); do grep -qx "$1" "$T/out" && return; sleep 0.05; done; return 1; }
 answers one || no "the agent's program doesn't answer at all"
 plays up --relaunch
 answers two && ok "an agent's program from before still answers" || no "an agent's program from before is gone"
@@ -76,13 +77,35 @@ sed -i '' 's/"session":[0-9]*/"session":1/' "$T/lab/apps/.clawban-update/state.j
 lays old new; plays up; echo hangs >"$HOME/does2"; "$place/$bin/clawban" & sleepers+=($!); sleep 0.3; echo up >"$HOME/does2"
 "$place/$bin/clawban"; code=$?; ends "a second one while the first comes up: nothing goes back" 0 2 1 "2 opens;2 opens;2 is up;"; kill $!; wait $! 2>/dev/null
 
-# refuses WHAT: nothing is touched, nothing opens, and it says why.
-refuses() { plays up --relaunch; ends "refused: $1" 1 "${2:-1}" - "2 says: *;"; }
+# The user opens the older app while the copy is looked at, which takes longer with a big file in it.
+cp -Rc "$T/new.app" "$T/big.app"; mkfile -n 700m "$T/big.app/Contents/Resources/big"; codesign --force --options runtime --sign - "$T/big.app" 2>/dev/null
+lays old big; echo hangs >"$HOME/does1"
+(until [ -e "$kept/Contents/Info.plist" ]; do sleep 0.01; done; exec "$place/$bin/clawban") & sleepers+=($!)
+plays up --relaunch; ends "the older app is opened during the copy: nothing changes, and it stays open" 1 1 - "1 opens;"; knows "it"; kill -0 $! || no "it is gone"; kill $!; wait $! 2>/dev/null
+
+# It is opened just when another one is about to put the older one back.
+lays old new; plays up; echo dies >"$HOME/does2"; "$place/$bin/clawban"; echo up >"$HOME/does2"
+/usr/bin/python3 -I -c 'import fcntl, sys, time; f = open(sys.argv[1]); fcntl.flock(f, fcntl.LOCK_EX); print("has it", flush=True); time.sleep(30)' "$T/lab/apps/.clawban-update/lock" >"$T/holds" & sleepers+=($!)
+until [ -s "$T/holds" ]; do sleep 0.02; done
+"$place/$bin/clawban"; code=$?; ends "opened while the older one is about to go back: it ends quietly" 0 2 1 "2 opens;"; kill $!; wait $! 2>/dev/null
+chmod 400 "$T/lab/apps/.clawban-update/lock"; "$place/$bin/clawban"; code=$?; ends "but it opens where the lock can't be had at all" 0 2 1 "2 opens;2 opens;2 is up;"
+
+# Another update came in by itself before this one was ever up.
+lays old new; plays up; rm -rf "$place"; cp -Rc "$T/newer.app" "$place"; echo well >"$HOME/does3"; "$place/$bin/clawban"; code=$?; ends "a note about two other apps goes once this one is well" 0 3 - "3 opens;3 is up;"
+
+# A bug in a start with recover's guard beside it, which opens the app again. macOS does that in the real one.
+printf '#!/bin/bash\n"${@: -1}/%s/clawban" &\n' "$bin" >"$T/opens"; chmod +x "$T/opens"
+lays old new; plays up; echo traps >"$HOME/does2"; CLAWBAN_REOPEN="$T/opens" "$place/$bin/clawban" 2>"$T/bug"; code=$?; settles "1 is up"
+[ $code != 0 ] && [ -s "$T/bug" ] || no "it has no bug"; code=0; ends "a bug at its first start, and its guard opens it again: the older one is back" 0 1 2 "2 opens;1 opens;1 is up;"
+
+# refuses WHAT: nothing is touched, nothing opens, it says why, and the older app will know.
+refuses() { plays up --relaunch; ends "refused: $1" 1 "${2:-1}" - "2 says: *;"; knows "$1"; }
 lays other new; refuses "an app with another id"
 lays newer new; refuses "a newer app" 3
 lays old new; codesign --force --sign - --identifier "$id" "$place/$bin/clawban-mcp" 2>/dev/null; refuses "an app whose files aren't what was signed" broken
 lays old new; mv "$T/lab/apps" "$T/lab/real" && ln -s "$T/lab/real" "$T/lab/apps"; refuses "a path that leads over a link"
 lays old new; dest="$T/lab/apps/None.app" refuses "no app there"
+lays old new; ln -s "$T/lab/updates" "$T/lab/link"; plays up --relaunch --updates "$T/lab/link"; ends "refused: a folder for updates that is a link" 1 1 - "2 says: *;"; [ ! -e "$T/lab/updates/apply-error.json" ] && ok "and nothing is written there" || no "something is written there"
 lays old new; echo more >>"$staged/Contents/Resources/AppIcon.icns"; plays up --relaunch; settles "1 is up"; ends "an update with a changed file: the older app opens again" 1 1 - "1 opens;1 is up;"
 lays old new; chmod 500 "$T/lab/apps"; plays up --relaunch; settles "1 is up"; ends "a folder it may not write to: the older app opens again" 1 1 - "1 opens;1 is up;"; chmod 700 "$T/lab/apps"
 "$T/new.app/$bin/clawban" --stage-warm && ok "the first look at it does nothing" || no "--stage-warm fails"

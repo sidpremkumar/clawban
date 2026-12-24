@@ -106,7 +106,7 @@ blood build ios.host --emit staticlib --target ios-sim-arm64 -o build/libphone.a
 | `engine.rounds` | `base`, `data`, `engine`, `json`, `store` | yes | Test only: an app that kills its engine again and again, for `scripts/engine/check.sh`, and one that says single things to it, for the check of `engine.trial` |
 | `engine.trial` | `base`, `data`, `engine`, `engine.main`, `files`, `json`, `keys`, `linear`, `missions`, `monitor`, `outside`, `rex`, `rules`, `store` | yes | Test only: `clawban-engine`'s own order with nothing outside, for `scripts/engine/trial/check.py`. Never in the bundle |
 | `takeover` | `files`, `store` | yes | This app in the older one's place: `asked` does what the older app's updater wants of it, `began`, `came_up`, `quit_early` and `is_well` are for `mac`. The older app stays beside it until the new one has been well for ten minutes, and goes back if it never comes up |
-| `takeover.trial` | `files`, `store`, `takeover` | yes | Test only: an app without a window for `scripts/takeover/check.sh`. It never gets into the bundle |
+| `takeover.trial` | `base`, `files`, `recover`, `store`, `takeover` | yes | Test only: an app without a window for `scripts/takeover/check.sh`. It never gets into the bundle |
 | `store.rounds` | `base`, `data`, `files`, `json`, `outside`, `store` | no | Test only: `store` as a program, for `scripts/store/check.sh` |
 | `hands` | `ui` | no | Test only: works a screen as someone does with a pointer, a keyboard or a screen reader. `settle`, `says`, `spoken`, `find`, `rect`, `click`, `press`, `timers`, `focuses`. A screen has it in `test_deps`, and its tests write none of that again |
 | `probe` | `ui`, `ui.app` | no | Test only: the window `scripts/drive/cases/probe` checks the harness with |
