@@ -146,7 +146,8 @@ fn Mac.run(mut a: Mac, it: Command, mut cmds: ui.Cmds<Msg>) {
         .ToggleSidebar => return a.on_side(.Toggle, mut cmds)
         .ToggleWorkshop => return a.toggle_workshop(mut cmds)
         .TogglePinMode => return a.on_workshop(.TogglePinMode, mut cmds)
-        .Back => return a.on_side(.Back, mut cmds)
+        .FindAgent => return a.open_jump(mut cmds)
+        .Back => return if a.window.side.on is .Workshop { a.workshop_back(mut cmds) } else { a.on_side(.Back, mut cmds) }
         .Forward => return a.on_side(.Forward, mut cmds)
         .NewCard => return a.new_card(mut cmds)
         .SyncLinear => return a.sync(mut cmds)

@@ -21,12 +21,14 @@ fn Known.take_over_target(k: Known) -> Option<(str, str, str)> {
         else if k.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() }
         else { return .None }
     let worktree: str = if k.card.agent is .Some(a) && a.value.worktree_path is .Some(p) && !p.is_empty() { p.clone() } else { repo.clone() }
-    let branch: str = if k.card.agent is .Some(a) && a.value.branch is .Some(b) && !b.is_empty() { b.clone() }
-        else if k.card.rex is .Some(w) && !w.value.base_branch.is_empty() { w.value.base_branch.clone() }
-        else if k.card.t3 is .Some(w) && !w.value.base_branch.is_empty() { w.value.base_branch.clone() }
-        else if k.board.rex is .Some(w) && !w.value.base_branch.is_empty() { w.value.base_branch.clone() }
-        else if k.board.t3 is .Some(w) && !w.value.base_branch.is_empty() { w.value.base_branch.clone() }
-        else { "" }
+    let branch: str = if k.card.agent is .Some(a) && a.value.branch is .Some(b) && !b.trim().is_empty() { b.trim().clone() }
+        else if k.row.branch is .Some(b) && !b.trim().is_empty() { b.trim().clone() }
+        else {
+            let pr_br = ""
+            for p in k.row.pulls { if p.branch is .Some(b) && !b.trim().is_empty() { pr_br = b.trim().clone(); break } }
+            pr_br
+        }
+    if branch.is_empty() { return .None }
     .Some((repo, worktree, branch))
 }
 

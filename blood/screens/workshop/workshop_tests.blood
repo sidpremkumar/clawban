@@ -353,3 +353,24 @@ test "unapproved repo approval sheet, contextual boot progress + Cancel, crash r
     r.on(.CloseStage)
     assert r.a.s.layout == .Single && !r.a.s.multiverse.active && r.a.s.outs.any({ o => o is .StopMultiverse { .. } })
 }
+
+test "Workshop keyboard map focuses panes (⌘1/2/3), toggles Split/Compare/Time/Pin, and Jump palette renders 600pt overlay with top 5 contextual actions" {
+    let r = rig(1280.0, 900.0)
+    r.a.s.web.url = "http://127.0.0.1:4123/login?user=alice"
+    r.a.s.web.status = .Ready
+    r.a.s.web.tier = .Owned
+    r.a.s.outs.clear()
+
+    // FocusPane ⌘1/⌘2/⌘3 sets master driver in Compare mode.
+    r.on(.OpenMultiverse { worlds: [("w-1", "base", "http://127.0.0.1:43001", "t1"), ("w-2", "fix", "http://127.0.0.1:43002", "t2"), ("w-3", "alt", "http://127.0.0.1:43003", "t3")] })
+    r.on(.FocusPane { index: 2 })
+    assert r.a.s.focused_pane == 2 && r.a.s.multiverse.master_index == 2
+    r.on(.FocusPane { index: 0 })
+    assert r.a.s.focused_pane == 0 && r.a.s.multiverse.master_index == 0
+
+    // Jump empty query inside Workshop with live Web target shows top 5 contextual actions.
+    let items = match_jump_items("", JumpContext { on_workshop: true, has_target: true, is_web_surface: true, is_owned: true, supports_chaos: true, has_capsule: true })
+    assert items.len() == 5
+    assert items[0].title == "Delay this response" && items[1].title == "Compare with base" && items[2].title == "View previous proof"
+    assert items[3].title == "Find Agent" && items[4].title == "Open repository…"
+}

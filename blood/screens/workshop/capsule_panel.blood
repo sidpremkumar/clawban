@@ -72,6 +72,9 @@ pub fn draw_pin_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
 pub fn draw_proof_inspector(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
     let c = s.capsule
     v.col("proof_inspector", ui.Box { w: .Fill, gap: kit.SPACE_SM }) { mut v =>
+        if !s.focused_proof_label.is_empty() {
+            v.text("proof_focus", s.focused_proof_label, t.strong(mut v, .Micro, .Cyan))
+        }
         v.row("proof_actions", ui.Box { w: .Fill, align: .Center, gap: kit.SPACE_SM }) { mut v =>
             kit.button(mut v, "run_r2g", "Run Proof (3x)", kit.ButtonLook { kind: .Primary, tint: .Some(t.shade(.Purple)), icon: "play.fill" }, t, .RunCapsule {})
             kit.button(mut v, "freeze_cap", "Freeze", kit.ButtonLook { kind: .Plain, icon: "lock.doc" }, t, .FreezeCapsule)

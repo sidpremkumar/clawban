@@ -128,7 +128,9 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
 fn Mac.heed_cards(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let later = ""
     for out in std.mem.replace(mut a.window.cards.screen.outs, []) {
-        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else { let no = a.window.heed_card(out); if no != "" { later = no } }
+        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) }
+        else if out is .Go(.FindAgent) { a.open_jump(mut cmds) }
+        else { let no = a.window.heed_card(out); if no != "" { later = no } }
     }
     if later != "" { a.not_yet(later, mut cmds) }
 }
@@ -161,7 +163,8 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         }
         .Card(_) => return "A card's page"
         .App(_) => return "Opening the agent's app"
-        .TakeOver(card) => w.start_take_over(card)
+        .TakeOver(card) => w.start_take_over(card, false)
+        .CompareBase(card) => w.start_take_over(card, true)
         .Import(_) => return "Importing a session"
         .ImportIssue(_) => return "Importing an issue"
         .EndReviews => return "Turning reviews off"
@@ -169,7 +172,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         .NewSession => return "A new session"
         .CaptainsCanvas => return "The captain's canvas"
         .Yard => return "The Shipping Yard"
-        .FindAgent => return "Finding an agent"
+        .FindAgent => ()
         .MissingTickets => return "The list of missing tickets"
         .LinkCanvas => return "Linking a canvas"
         .Settings => return "Board settings"

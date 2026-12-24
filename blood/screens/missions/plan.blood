@@ -290,6 +290,7 @@ fn draw_chain(mut v: ui.View<In>, s: Screen, row: data.MissionRow, t: kit.Theme)
                         tag(mut v, "cap-verdict", cap_lbl, cap_tone, t)
                         if one.capsule_check_digest is .Some(d) { code(mut v, "cap-digest", "sha256:${base.first_chars(d, 8)}", "Frozen Capsule check_digest (human Amendment required to edit)", t) }
                         if one.capsule_verdict is .Some(ver) && !ver.head_sha.is_empty() { code(mut v, "cap-sha", "@${base.first_chars(ver.head_sha, 7)}", "Verified head commit SHA", t) }
+                        kit.button(mut v, "ac-view-proof", "View Proof", kit.ButtonLook { kind: .Bare, icon: "checkmark.seal", tip: "Open ${one.id}'s proof in Workshop" }, t, .Wish(.ViewProof { mission: row.mission.id, title: row.mission.title.clone(), stage: one.stage_tag.clone(), ac_id: one.id.clone(), capsule_id: one.capsule_id.clone() ?? "" }))
                     }
                 }
                 if old is .Some(diff) { small(mut v, "old", "Stale · $diff. The PR moved on since, so ${one.id} has to be shown again.", .AmberText, t) }

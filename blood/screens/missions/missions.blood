@@ -13,6 +13,8 @@ namespace screens.missions
     Workbench(base.Id<base.of.Mission>)
     /// Names the mission in the message the user writes.
     Mention(base.Id<base.of.Mission>)
+    /// Opens Workshop focused on this stage or acceptance criterion's Capsule proof.
+    ViewProof { mission: base.Id<base.of.Mission>, title: str, stage: str, ac_id: str = "", capsule_id: str = "" }
     Web(str)
 }
 
@@ -118,6 +120,9 @@ pub struct Screen {
     /// The mission whose tab is open, and the one whose cards alone the board shows.
     pub on: Option<base.Id<base.of.Mission>> = .None
     pub filter: Option<base.Id<base.of.Mission>> = .None
+    /// Focused stage/AC restored when returning from Workshop `View Proof`.
+    pub focused_stage: str = ""
+    pub focused_ac: str = ""
     /// Whether the open mission shows only its header.
     pub folded: bool = false
     /// How wide it was at its last layout, 0 before the first.

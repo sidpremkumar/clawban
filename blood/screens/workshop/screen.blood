@@ -17,7 +17,9 @@ pub fn Inspector.label(tab: Inspector) -> str {
 
 pub enum In {
     UrlField { what: kit.FieldIn }, UrlFieldB { what: kit.FieldIn }, JumpField { what: kit.FieldIn }
+    JumpMove { delta: i64 }, JumpPick { index: u64 }, JumpClose, BackToOrigin
     Open, OpenB, OpenTarget { target: str }, Reload, ReloadB, CloseStage, ToggleSplit, FocusUrl, PickRepo
+    FocusPane { index: u64 }, SwitchWorld { id: data.WorldId }, DismissRecipeNotice
     SetSurface { surface: Surface }, SetLayout { layout: Layout }
     SetInspector { tab: Inspector }, ToggleInspector { tab: Inspector }, CloseInspector
     OpenTransient { what: Transient }, CloseTransient, ToggleBarMenu { menu: BarMenu }, CloseBarMenu
@@ -70,7 +72,9 @@ pub struct Screen {
     pub http_mode: bool = false, pub http: data.HttpSurfaceState = data.HttpSurfaceState {}, pub gauntlet: Vec<data.GauntletEntry> = []
     pub mv_window_w: f64 = 1440.0
     pub url_field: ui.TextField = ui.TextField {}, pub url_field_b: ui.TextField = ui.TextField {}, pub jump_field: ui.TextField = ui.TextField {}
-    pub url_error: str = "", pub selected_repo: str = "", pub selected_branch: str = "", pub recent_targets: Vec<str> = []
+    pub url_error: str = "", pub selected_repo: str = "", pub selected_branch: str = "", pub card_title: str = "", pub recent_targets: Vec<str> = []
+    pub missing_recipe_repo: str = "", pub show_xray_hint: bool = false, pub xray_hint_shown: bool = false, pub focused_pane: u64 = 0
+    pub focused_capsule_id: str = "", pub focused_proof_label: str = "", pub compare_created_worlds: Vec<str> = []
     pub selected_flow: Option<u64> = .None, pub drag_flow: Option<u64> = .None, pub drag_origin_x: f32 = 0.0, pub drag_x: f32 = 0.0
     pub health: data.WorkshopHealth = .Starting, pub worlds: Vec<data.WorldSummary> = []
     pub approved_repos: Vec<str> = [], pub agent_read_repos: Vec<str> = [], pub ops: Vec<data.WorkshopOpRecord> = []
@@ -156,7 +160,8 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
         if !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
         if (w.state is .Live) && !w.url.is_empty() {
             if s.auto_opened_url != w.url {
-                s.auto_opened_url = w.url.clone(); s.url_field.set(w.url)
+                s.auto_opened_url = w.url.clone(); s.url_field.set(w.url); s.missing_recipe_repo = ""
+                if !s.xray_hint_shown && (!s.card_title.is_empty() || !s.selected_branch.is_empty()) { s.show_xray_hint = true; s.xray_hint_shown = true }
                 if s.surface is .Web {
                     if w.front_door_port > 0 && !w.auth_token.is_empty() { s.outs.push(.OpenOwned { url: w.url.clone(), token: w.auth_token.clone() }) }
                     else { s.outs.push(.Open { url: w.url.clone() }) }
@@ -195,18 +200,63 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     }
 }
 
-pub fn Screen.take_over(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str) {
-    s.url_error = ""; s.active_world = .Some(id.clone()); s.selected_repo = repo.clone(); s.selected_branch = branch.clone(); s.auto_opened_url = ""
+pub fn Screen.take_over(mut s: Screen, id: data.WorldId, repo: str, worktree: str, branch: str, title: str = "") {
+    s.url_error = ""; s.missing_recipe_repo = ""; s.active_world = .Some(id.clone()); s.selected_repo = repo.clone(); s.selected_branch = branch.clone(); s.auto_opened_url = ""
+    if !title.is_empty() { s.card_title = title.clone() }
     s.outs.push(.TakeOverWorld { id: id.clone(), repo: repo.clone(), worktree: worktree.clone(), branch: branch.clone() })
 }
 
+pub fn Screen.reuse_live_world(mut s: Screen, w: data.WorldSummary, title: str = "") {
+    s.url_error = ""; s.missing_recipe_repo = ""; s.active_world = .Some(w.id.clone()); s.selected_repo = w.repo.clone()
+    if !w.branch.is_empty() { s.selected_branch = w.branch.clone() }
+    if !title.is_empty() { s.card_title = title.clone() }
+    if !s.xray_hint_shown { s.show_xray_hint = true; s.xray_hint_shown = true }
+    if !w.url.is_empty() {
+        s.auto_opened_url = w.url.clone(); s.url_field.set(w.url)
+        if s.surface is .Web {
+            if w.front_door_port > 0 && !w.auth_token.is_empty() { s.outs.push(.OpenOwned { url: w.url.clone(), token: w.auth_token.clone() }) }
+            else { s.outs.push(.Open { url: w.url.clone() }) }
+        }
+    }
+}
+
+pub fn Screen.switch_to_world(mut s: Screen, id: data.WorldId) {
+    s.bar_menu = .None
+    for w in s.worlds {
+        if w.id == id {
+            if w.state is .Live { s.reuse_live_world(w.clone()) }
+            else { s.active_world = .Some(w.id.clone()); s.selected_repo = w.repo.clone(); s.selected_branch = w.branch.clone() }
+            return
+        }
+    }
+}
+
+pub fn Screen.focus_proof(mut s: Screen, capsule_id: str, ac_id: str, stage: str, mission_title: str, repo: str, verdict: Option<data.CapsuleVerdict> = .None, digest: str = "") {
+    s.open_inspector(.Proof)
+    s.focused_capsule_id = capsule_id.clone()
+    s.focused_proof_label = if !ac_id.is_empty() { "$mission_title · $stage · $ac_id" } else if !stage.is_empty() { "$mission_title · $stage" } else { mission_title.clone() }
+    if !repo.is_empty() { s.selected_repo = repo.clone() }
+    if !capsule_id.is_empty() && s.capsule.id != capsule_id {
+        let ver_str = if verdict is .Some(v) { v.verdict.label() } else { "" }
+        let flaky = if verdict is .Some(v) { v.flaky } else { false }
+        let base_sha = if verdict is .Some(v) { v.base_sha.clone() } else { "base" }
+        let head_sha = if verdict is .Some(v) { v.head_sha.clone() } else { "fix" }
+        let cdig = if !digest.is_empty() { digest.clone() } else if verdict is .Some(v) { v.check_digest.clone() } else { "" }
+        let runs: Vec<data.CapsuleRunInfo> = []
+        if verdict is .Some(v) {
+            for i in 0..v.base_red { runs.push(data.CapsuleRunInfo { phase: "base", index: i + 1, status: "FAIL" }) }
+            for i in 0..v.head_green { runs.push(data.CapsuleRunInfo { phase: "head", index: i + 1, status: "PASS" }) }
+        }
+        s.capsule = data.CapsuleState { id: capsule_id.clone(), repo: repo.clone(), commit: base_sha, head_ref: head_sha, assertion_name: if !ac_id.is_empty() { ac_id.clone() } else { stage.clone() }, check_digest: cdig, verdict: ver_str, flaky, runs }
+    }
+}
+
 pub fn Screen.prompt_approval(mut s: Screen, id: data.WorldId, repo: str, cwd: str, worktree_root: str, steps: Vec<data.BootStep>) {
-    s.active_world = .Some(id.clone()); s.selected_repo = repo.clone(); s.pending_worktree_root = worktree_root.clone(); s.last_boot_steps = steps.clone()
+    s.missing_recipe_repo = ""; s.active_world = .Some(id.clone()); s.selected_repo = repo.clone(); s.pending_worktree_root = worktree_root.clone(); s.last_boot_steps = steps.clone()
     s.pending_approval = .Some(data.WorldApproval { repo: repo.clone(), cwd: cwd.clone(), commands: steps.clone(), approved: false, reason: "Review and approve these exact boot commands before Workshop runs them." })
     s.transient = .Approval
 }
 
-priv fn default_repo_steps(repo: str) -> Vec<data.BootStep> { [data.BootStep { name: "dev-server", command: "/usr/bin/python3", args: ["server.py"], cwd: repo.clone(), ready_path: "/" }] }
 pub fn Screen.draft_url(s: Screen) -> str { let typed = s.url_field.value.trim(); if !typed.is_empty() { typed.clone() } else { s.web.url.clone() } }
 pub fn Screen.restore_draft(mut s: Screen, draft: str) { if !draft.trim().is_empty() { s.url_field.set(draft.trim()) } }
 
@@ -290,7 +340,8 @@ priv fn Screen.dismiss_innermost(mut s: Screen) {
     if s.pending_approval.is_some() { s.pending_approval = .None; if s.transient is .Approval { s.transient = .None }; return }
     if !(s.transient is .None) { s.transient = .None; return }
     if s.strip_expanded { s.strip_expanded = false; return }
-    if !(s.inspector is .None) { s.inspector = .None }
+    if !(s.inspector is .None) { s.inspector = .None; return }
+    if s.show_xray_hint { s.show_xray_hint = false }
 }
 
 pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
@@ -305,7 +356,14 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .JumpField { what: .Change { change } } => { let _ = s.jump_field.apply_change(change) }
         .JumpField { what: .Submit } => { let q = s.jump_field.value.trim(); if !q.is_empty() { s.url_field.set(q); s.submit_url(mut cmds) }; s.transient = .None }
         .JumpField { what: .Escape } => s.dismiss_innermost()
-        .JumpField { what: .Leave } => ()
+        .JumpField { what: .Leave } | .JumpMove { .. } | .JumpPick { .. } | .JumpClose | .BackToOrigin => ()
+        .FocusPane { index } => {
+            s.focused_pane = index
+            if s.multiverse.active && index < s.multiverse.worlds.len() { let _ = s.multiverse.set_master(index) }
+            else if s.split && index > 1 { s.focused_pane = 1 }
+        }
+        .SwitchWorld { id } => s.switch_to_world(id)
+        .DismissRecipeNotice => s.missing_recipe_repo = ""
         .OpenTarget { target } => { s.url_field.set(target); s.submit_url(mut cmds) }
         .Reload => { s.bar_menu = .None; if !s.web.url.is_empty() { s.outs.push(.Open { url: s.web.url.clone() }) } }
         .ReloadB => if !s.web_b.url.is_empty() { s.outs.push(.OpenB { url: s.web_b.url.clone() }) }
@@ -362,8 +420,10 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .CycleRole => { s.web.chaos.role = match s.web.chaos.role { "" => "alice", "alice" => "bob", "bob" => "admin", _ => "" }; s.sync_chaos_out() }
         .RequestBoot => {
             if s.selected_repo.is_empty() { s.outs.push(.PickRepo); return }
-            let repo = s.selected_repo.clone(); let id = s.active_world.clone() ?? data.WorldId.new("w-local-1")
-            let steps = if s.last_boot_steps.is_empty() { default_repo_steps(repo) } else { s.last_boot_steps.clone() }
+            let repo = s.selected_repo.clone()
+            if s.last_boot_steps.is_empty() { s.outs.push(.LoadRepoRecipe { repo }); return }
+            let id = s.active_world.clone() ?? data.WorldId.new("w-local-1")
+            let steps = s.last_boot_steps.clone()
             let root = if s.pending_worktree_root.is_empty() { repo.clone() } else { s.pending_worktree_root.clone() }
             if !s.approved_repos.contains(repo) { s.prompt_approval(id, repo.clone(), repo, root, steps) }
             else { s.active_world = .Some(id.clone()); s.outs.push(.BootWorld { id, repo: repo.clone(), worktree: repo, worktree_root: root, steps, approved: true, branch: s.selected_branch.clone() }) }
@@ -381,9 +441,10 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
         .CancelBoot { id } => s.outs.push(.CancelWorld { id })
         .StopWorld { id } => { s.bar_menu = .None; s.outs.push(.StopWorld { id }) }
         .RebootWorld => if s.current_world() is .Some(w) {
-            let steps = if s.last_boot_steps.is_empty() { default_repo_steps(w.repo) } else { s.last_boot_steps.clone() }
-            let root = if s.pending_worktree_root.is_empty() { w.worktree.clone() } else { s.pending_worktree_root.clone() }
             s.auto_opened_url = ""
+            if s.last_boot_steps.is_empty() { s.outs.push(.TakeOverWorld { id: w.id, repo: w.repo, worktree: w.worktree, branch: w.branch }); return }
+            let steps = s.last_boot_steps.clone()
+            let root = if s.pending_worktree_root.is_empty() { w.worktree.clone() } else { s.pending_worktree_root.clone() }
             s.outs.push(.BootWorld { id: w.id, repo: w.repo, worktree: w.worktree, worktree_root: root, steps, approved: s.approved_repos.contains(w.repo), branch: w.branch.clone() })
         }
         .DismissCrashBanner => match s.health { .Running { restarts, .. } | .Crashed { restarts, .. } | .Restarting { restarts, .. } => s.dismissed_restart = restarts, .Starting => () }
@@ -481,8 +542,13 @@ priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>)
     s.set_layout(.CompareWorlds); let slots: [u32; 3] = [s.slot, s.slot_b, s.slot_c]; s.next_multiverse_run += 1
     let run_id = if s.now_ms > 0 { "mv-${s.now_ms}-${s.next_multiverse_run}" } else { "mv-${s.next_multiverse_run}" }
     let mv = workshop.Multiverse.new(run_id, s.multiverse.logical_width); mv.active = true
-    let count = std.num.min(worlds.len(), workshop.MAX_MULTIVERSE_WORLDS); let names: Vec<str> = []
-    for i in 0..count { let (wid, br, url, tok) = worlds[i].clone(); let _ = mv.add_world(wid, br.clone(), br.clone(), slots[i], url, tok); names.push(br) }
+    let count = std.num.min(worlds.len(), workshop.MAX_MULTIVERSE_WORLDS); let names: Vec<str> = []; let created: Vec<str> = []
+    for i in 0..count {
+        let (wid, br, url, tok) = worlds[i].clone()
+        if !s.worlds.any({ ew => ew.id.text() == wid && (ew.state is .Live) }) { created.push(wid.clone()) }
+        let _ = mv.add_world(wid, br.clone(), br.clone(), slots[i], url, tok); names.push(br)
+    }
+    s.compare_created_worlds = created
     let zooms = mv.configure_viewports(s.mv_window_w, mv.logical_width); let sched_outs = mv.install_order_hold_schedule(250); s.multiverse = mv
     s.outs.push(.StartMultiverse { run_id: s.multiverse.run_id.clone(), snapshot: "mv-pin-${s.multiverse.run_id}", worlds: names })
     for i in 0..s.multiverse.worlds.len() { let w = s.multiverse.worlds[i]; s.outs.push(.OpenMultiverseSlot { slot: w.slot, url: w.url.clone(), token: w.auth_token.clone(), zoom: if i < zooms.len() { zooms[i].1 } else { w.page_zoom } }) }
@@ -490,10 +556,11 @@ priv fn Screen.open_multiverse(mut s: Screen, worlds: Vec<(str, str, str, str)>)
 }
 
 priv fn Screen.close_multiverse(mut s: Screen) {
-    let wids: Vec<data.WorldId> = [data.WorldId.new(w.id) for w in s.multiverse.worlds]; let run_id = s.multiverse.run_id.clone()
+    let wids: Vec<data.WorldId> = [data.WorldId.new(wid) for wid in std.mem.replace(mut s.compare_created_worlds, [])]
+    let run_id = s.multiverse.run_id.clone()
     let closed_slots = s.multiverse.close(); s.set_layout(.Single)
     if !closed_slots.is_empty() { s.outs.push(.CloseSlots { slots: closed_slots }) }
-    if !wids.is_empty() { s.outs.push(.StopMultiverse { run_id, world_ids: wids }) }
+    s.outs.push(.StopMultiverse { run_id, world_ids: wids })
 }
 
 pub fn Screen.tick(mut s: Screen, now_ms: u64) -> bool {

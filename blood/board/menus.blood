@@ -31,7 +31,10 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
         m.item("Open in T3", send(about(card.id, .Press { what: .OpenApp })))
     }
     if card.pulls.len() > 0 { m.item(if card.pulls.len() == 1 { "Open Pull Request" } else { "Show Pull Requests" }, send(about(card.id, .Press { what: .Pulls }))) }
-    if card.can_take_over { m.item("Take Over in Workshop", send(about(card.id, .Press { what: .TakeOver }))) }
+    if card.can_take_over {
+        m.item("Take Over in Workshop", send(about(card.id, .Press { what: .TakeOver })))
+        m.item("Compare with base", send(about(card.id, .Press { what: .CompareBase })))
+    }
     m.line()
     m.danger("Delete", send(about(card.id, .Delete)))
     m

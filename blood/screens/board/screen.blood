@@ -23,7 +23,7 @@ namespace screens.board
 @derive(Eq) pub enum Goes {
     Card(base.Id<base.of.Card>)
     /// Its agent's chat, or the app its agent runs in.
-    Chat(base.Id<base.of.Card>), App(base.Id<base.of.Card>), TakeOver(base.Id<base.of.Card>)
+    Chat(base.Id<base.of.Card>), App(base.Id<base.of.Card>), TakeOver(base.Id<base.of.Card>), CompareBase(base.Id<base.of.Card>)
     /// Here comes one of the app's threads or panes, and there an issue, into this column if there is one.
     Import(data.Runtime), ImportIssue(Option<base.Id<base.of.Column>>)
     /// The board shows all missions again.
@@ -354,6 +354,7 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press) {
         .Answer | .Chat => s.outs.push(.Go(.Chat(id)))
         .OpenApp => s.outs.push(.Go(.App(id)))
         .TakeOver => s.outs.push(.Go(.TakeOver(id)))
+        .CompareBase => s.outs.push(.Go(.CompareBase(id)))
         .Pulls => if s.row(card) is .Some(row) {
             if row.pulls.len() == 1 { return s.opens(row.pulls[0].url, .Chosen) }
             s.lists(.None, card)
