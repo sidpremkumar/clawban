@@ -1,7 +1,7 @@
 /// New Session and the form for a new board in the app's window, on pages and answers that the test brings.
 namespace mac
 
-priv fn change(text: str) -> kit.FieldIn { .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }
+priv fn typing(text: str) -> kit.FieldIn { .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }
 /// Board 1, whose agents work in T3 Code, with the settings read.
 priv fn at_work() -> Rig {
     let r = rig()
@@ -19,7 +19,7 @@ priv fn Rig.opens(mut r: Rig, it: Command) {
 priv fn Rig.prompts(mut r: Rig, text: str) {
     r.hear(.Making { what: .Session { what: .Typed { heard: .Text { edit: 100_000, text: text.clone(), links: [], from: text.len(), to: text.len(), height: 20.0 } } } })
 }
-priv fn Rig.names(mut r: Rig, text: str) { r.hear(.Making { what: .Board { what: .Name { what: change(text) } } }) }
+priv fn Rig.names(mut r: Rig, text: str) { r.hear(.Making { what: .Board { what: .Name { what: typing(text) } } }) }
 priv fn Rig.reads(r: Rig, what: data.Source) -> bool { r.a.window.reads.contains(.Sources(what.clone())) }
 
 test "a session starts once with what the user chose, says why when it is refused, and goes once the board has its card" {
@@ -75,8 +75,11 @@ test "the switch keeps what is typed on both sides, and a new board is made once
     r.press("Create Board")
     let sent = r.commands()
     assert sent.len() == 1 && sent[0].1 is .Board(.Create { name, .. }) && name == "Lighthouse"
+    // It waits for the answer, and a second press makes no second board.
+    r.hear(.Making { what: .Board { what: .Save } })
+    assert r.commands().is_empty() && r.says("New Board")
     r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The disk is full." }) })
-    assert r.says("The disk is full.") && r.a.toasts.is_empty()
+    assert r.says("The disk is full.") && r.says("Lighthouse") && r.a.toasts.is_empty()
     r.press("Create Board")
     r.came(.Ended { n: r.commands()[0].0, how: .Did(data.Answer { made: [.Board(number(3))], notes: [] }) })
     r.page(boards(3))
@@ -111,7 +114,8 @@ test "a chosen folder goes to the side that asked, and what is wrong with it is 
     r.hear(.Do { it: .NewTask })
     for on_form in [false, true] {
         if on_form { r.hear(.Do { it: .NewBoard }) }
-        r.hear(shell.App.hear(r.a, .Folder { win: .Main, path: "/src/mole" }) ?? .Minute)
+        let .Some(msg) = shell.App.hear(r.a, shell.Event.Folder { win: Win.Main, path: "/src/mole" }) else { assert false; return }
+        r.hear(move msg)
         let sent = r.commands()
         assert sent.len() == 1 && sent[0].1 == .App(.AddRepo { folder: "/src/mole" })
         let why = if on_form { "No repository there." } else { "That is no git repository." }
