@@ -95,6 +95,7 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     s.why = ""
     s.acts.sent.news()
     if s.known == .Some(all.clone()) { return }
+    let held = s.holds()
     s.known = .Some(all.clone())
     s.checks = []
     for end in [data.CheckEnd.Failed, .Pending, .Passed, .Skipped] {
@@ -114,6 +115,7 @@ pub fn PullScreen.take(mut s: PullScreen, page: data.Page) {
     }
     s.talked = s.said.len()
     s.take_files(all)
+    s.goes_back(held)
     s.laid_for = .None
     s.relist()
 }
