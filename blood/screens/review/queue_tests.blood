@@ -311,7 +311,8 @@ test "a row says its state, its checks and the threads of the user's bots, and t
 
 test "the wheel over a row or a repository moves the queue, and a press with Command names it in the chat" {
     let p = pier(data.ReviewConfig { selected: .Some(json.keep(pr(37))), seen: seen_all([37]) })
-    p.takes(queued([n for n in 37..80u64]))
+    let many: Vec<u64> = [n for n in 37..80u64]
+    p.takes(queued(many))
     let _ = p.edits()
     p.input(hands.wheel(p.w, p.a.s.row_id("acme/garden#38"), 10.0))
     std.test.assert_eq("over a row", p.a.s.find.rows.list.offset(), 10.0)
