@@ -220,3 +220,20 @@ test "a branch is named after the issue and the title" {
         assert branch_for(card) == wanted
     }
 }
+
+priv fn allowed(repo: str, yes: Option<bool>) -> data.RexWorkspace { data.RexWorkspace { approve_clove_steps: yes, base_branch: "steam", repo_path: repo.clone(), repo_title: "repo" } }
+
+test "the user allows a repository's commands on each board: the switch of the card's board counts, for its own repository" {
+    // What the card's own place says, if it has one; the board's repository and switch; what counts.
+    let cases: Vec<(Option<Option<bool>>, str, Option<bool>, Option<bool>)> = [
+        (.None, "/work/repo", .Some(true), .Some(true)), (.None, "/work/repo", .None, .None)
+        (.Some(.None), "/work/repo", .Some(true), .Some(true)), (.Some(.Some(true)), "/work/repo", .Some(false), .Some(false))
+        (.Some(.Some(true)), "/work/repo", .None, .None), (.Some(.Some(true)), "/work/pond", .Some(true), .None), (.Some(.None), "/work/pond", .Some(true), .None)
+    ]
+    for (own, repo, switch, counts) in cases {
+        let (card, board): (data.Card, data.Board) = (a_card("Water", ""), a_board("Garden"))
+        board.rex = .Some(json.keep(allowed(repo, switch)))
+        if own is .Some(yes) { card.rex = .Some(json.keep(allowed("/work/repo", yes))) }
+        assert rex_of(card, board) is .Some(place) && place.value == allowed("/work/repo", counts)
+    }
+}

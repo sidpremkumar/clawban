@@ -133,6 +133,9 @@ test "the user allows a repository's commands on each board: a card that changes
         assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(HOUSE) }) == ""
         assert w.cards[i].value.rex == .Some(json.keep(data.RexWorkspace { approve_clove_steps: .None, ..repo.clone() }))
         assert w.boards[0].value.rex == (if is_own { .None } else { .Some(json.keep(repo.clone())) })
+        // Nor does it bring one back.
+        assert does(mut w, .MoveToBoard { card: c(1), board: n<base.of.Board>(GARDEN) }) == ""
+        assert w.cards[i].value.rex is .Some(place) && place.value.approve_clove_steps.is_none()
     }
 }
 

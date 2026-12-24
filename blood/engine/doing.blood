@@ -230,8 +230,8 @@ priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data
         for c in boards.cards {
             if c.value.id != card { continue }
             let .Some(agent) = c.value.agent.clone() else { break }
-            let place: Option<json.Kept<data.RexWorkspace>> = c.value.rex.clone()
-            for b in boards.boards { if b.value.id == c.value.board_id && place.is_none() { place = b.value.rex.clone() } }
+            let place: Option<json.Kept<data.RexWorkspace>> = .None
+            for b in boards.boards { if b.value.id == c.value.board_id { place = crew.rex_of(c.value, b.value) } }
             return .Ok((agent.value.clone(), if place is .Some(rex) { .Some(rex.value.clone()) } else { .None }))
         }
     }

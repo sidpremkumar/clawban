@@ -151,6 +151,13 @@ test "only the user's own hand gives the work in a worktree up, and lets the rep
     for steps in [Option<bool>.Some(true), .Some(false), .None] {
         let by_hand: Seen = does_on(with_agent(true, .Git, steps)?, [settling(true)], outside.Known {})?
         assert by_hand.asked == ["repos.can_remove $TREE given up", "$act by the user", "passes.revoke cb_1", "agents.at_work", "repos.repo $TREE", "repos.remove $TREE given up${if steps == .Some(true) { " with steps" } else { "" }}"]
+        // A card with a place of its own follows its board's switch for the same repository, and has none for another.
+        for repo in ["/work/garden", "/work/pond"] {
+            let moved: data.Workspace = if with_agent(true, .Git, steps)? is .Everything(all) { all.clone() } else { data.Workspace {} }
+            moved.cards[0].value.rex = .Some(json.keep(data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: repo.clone(), repo_title: "own" }))
+            let asked: Vec<str> = does_on(.Everything(moved), [settling(true)], outside.Known {})?.asked.clone()
+            assert asked[asked.len() - 1] == "repos.remove $TREE given up${if steps == .Some(true) && repo == "/work/garden" { " with steps" } else { "" }}"
+        }
         // Through MCP, by a mate or by a rule: its pull request has to be merged, and Git looks whether it is.
         let pull: data.PullPage = data.PullPage { pull: data.Pull { branch: .Some("water"), checks: .Passing, number: 7, review: .None, state: .Merged, title: "Water", url: "u/7" } }
         let by_itself: Seen = does_on(with_agent(true, .Git, steps)?, [settling(false)], outside.Known { pulls: [pull] })?

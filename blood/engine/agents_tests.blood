@@ -35,7 +35,7 @@ fn issue(id: str) -> data.Issue { data.Issue { link: link(id), description: "Dig
 struct Ran { asked: Vec<str>, failed: Vec<outside.Failed>, agent: Option<data.Agent>, inbox: Vec<data.InboxItem>, starting: u64, left: Vec<str> }
 
 /// The user starts an agent on the first card, on a board of T3 Code or of Rex. The card is about the issue `ENG-7`.
-fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")], place: Option<data.RexWorkspace> = .None) -> Ran
+fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>, old: Option<data.Agent> = .None, meanwhile: Meanwhile = .Nothing, issues: Vec<data.Issue> = [issue("7")], place: Option<data.RexWorkspace> = .None, own: Option<data.RexWorkspace> = .None) -> Ran
     needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, files.Failed, std.json.Bad, data.Refused, data.Gone } {
     provide { rules.Rules, NoMissions, Syncs, Plain, OnThisMac } {
         // Else the same change was made before.
@@ -49,9 +49,10 @@ fn starts_on(in_rex: bool, wanted: data.Start, fails: Vec<(str, outside.Fault)>,
             let new: data.Agent = agent.value.clone()
             new.thread_id = text_id(if in_rex { "rex:block:b" } else { "new" })
             known.started = [new]
-            if in_rex { o.boards.value.boards[0].value.rex = if place is .Some(own) { .Some(json.keep(own.clone())) } else { boards.boards[0].value.rex.clone() } }
+            if in_rex { o.boards.value.boards[0].value.rex = if place is .Some(there) { .Some(json.keep(there.clone())) } else { boards.boards[0].value.rex.clone() } }
         }
         o.boards.value.cards[0].value.linear = .Some(json.keep(link("7")))
+        if own is .Some(there) { o.boards.value.cards[0].value.rex = .Some(json.keep(there.clone())) }
         if old is .Some(agent) { o.boards.value.cards[0].value.agent = .Some(json.keep(agent.clone())) }
         for (line, fault) in fails { known.fails.push((line.clone(), outside.Failed { fault, why: "It didn't work." })) }
         let Done { answers, after } = o.act_all([data.Ask { change: "go", by: .User, command: .Agent(.Start { card: FIRST, how: wanted.clone() }) }], AT)
@@ -95,8 +96,15 @@ test "an agent that runs is on its card, and the one before is let go of only th
 test "the user allows a repository's commands on each board: on one without the yes an agent starts, and none of them run" {
     provide { files.Fake } {
         let allowed: data.RexWorkspace = data.RexWorkspace { approve_clove_steps: .Some(true), repo_path: "/work/garden", repo_title: "garden" }
-        for (place, runs) in [(allowed, " with steps"), (allowed.for_another_board(), "")] {
-            let came: Ran = starts_on(true, how(), [], .None, .Nothing, [issue("7")], .Some(place))?
+        // The board's place, the card's own, and whether they run. A card that was on another board meanwhile has one of its own, and
+        // the board's switch counts as it is now.
+        let cases: Vec<(data.RexWorkspace, Option<data.RexWorkspace>, str)> = [
+            (allowed.clone(), .None, " with steps"), (allowed.for_another_board(), .None, "")
+            (allowed.clone(), .Some(allowed.for_another_board()), " with steps"), (allowed.for_another_board(), .Some(allowed.clone()), "")
+            (data.RexWorkspace { repo_path: "/work/pond", ..allowed.clone() }, .Some(allowed.clone()), "")
+        ]
+        for (place, own, runs) in cases {
+            let came: Ran = starts_on(true, how(), [], .None, .Nothing, [issue("7")], .Some(place.clone()), own.clone())?
             assert came.failed.is_empty() && came.agent is .Some(agent) && agent.runs_in() == .Rex && came.starting == 0 && came.inbox.is_empty()
             assert came.asked[0] == "repos.make /work/garden clawban/eng-7-water main$runs"
         }
