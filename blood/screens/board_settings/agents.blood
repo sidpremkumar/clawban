@@ -158,11 +158,11 @@ priv fn Agents.anew(mut a: Agents) {
 fn Agents.look_for_added(mut a: Agents, settings: data.Settings) {
     if a.added == "" || !a.is_taken { return }
     let (folder, had) = (a.added.clone(), a.had.clone())
-    let repo = screens.pick.repo_of([repo.value.clone() for repo in settings.rex.value.local_repos], folder, had) ?? return
+    let .Some((repo, is_last)) = screens.pick.added_repo([repo.value.clone() for repo in settings.rex.value.local_repos], folder, had) else { return }
     if a.runtime is .Rex && a.folder() == repo.path { return }
     a.go_over(.Rex)
     a.work_in_repo(repo)
-    if had.contains(repo.path) { a.added = folder }
+    if !is_last { a.added = folder }
 }
 
 /// A repository of the settings, which say how it is used.

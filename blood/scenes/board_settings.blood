@@ -34,11 +34,13 @@ fn sheet_outs(mut s: screens.board_settings.Screen, mut asks: Vec<shell.Ask<Win,
                 .Projects => [data.Named { id: "p1", name: "Harbour", more: "/made-up/harbour" }, data.Named { id: "p2", name: "Lighthouse", more: "/made-up/lighthouse" }]
                 .Branches { .. } => [data.Named { id: "main", more: "default", name: "main" }, data.Named { id: "next", name: "next" }]
                 .Models(_) => [data.Named { id: "claude/opus", more: "Claude", name: "Opus" }, data.Named { id: "codex/gpt", more: "Codex", name: "GPT" }]
+                .Labels { .. } => [data.Named { id: "L1", name: "agent", color: .Some("8B5CF6"), more: "Opened by an agent" }, data.Named { id: "L2", name: "docs" }, data.Named { id: "L3", name: "maps", color: .Some("0E8A16") }]
                 .LinearTeams => [data.Named { id: "t1", more: "BOA", name: "Boats" }, data.Named { id: "t2", more: "DOC", name: "Docks" }]
                 .LinearProjects { .. } => [data.Named { id: "p1", name: "Spring refit" }]
                 _ => [data.Named { id: "s1", more: "unstarted", name: "To Do" }, data.Named { id: "s2", more: "started", name: "Under way" }, data.Named { id: "s3", more: "completed", name: "Ashore" }]
             }))
             .Do(_) | .Close => done = true
+            .Label(_) => s.labelling("Nothing is labelled on a made-up board.")
             _ => ()
         }
     }

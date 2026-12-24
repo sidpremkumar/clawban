@@ -11,12 +11,12 @@ priv fn canvas(id: str, title: str) -> data.Canvas {
 }
 priv fn canvas_read(id: str) -> data.Read { .Canvas { canvas: cv(id), minutes: 0 } }
 
-priv fn Rig.reads(mut r: Rig, move read: data.Read, move page: data.Page) {
+priv fn Rig.gets_page(mut r: Rig, move read: data.Read, move page: data.Page) {
     r.revision += 1
     r.came(.Page { it: data.Held { read: move read, revision: r.revision, page: move page } })
 }
-priv fn Rig.lists(mut r: Rig, n: u64, ids: [str]) { r.reads(.Canvases { board: number(n) }, .Canvases(data.CanvasesPage { canvases: [data.CanvasRow { canvas: canvas(id, "Map $id") } for id in ids] })) }
-priv fn Rig.has_page(mut r: Rig, id: str) { r.reads(canvas_read(id), .Canvas(data.CanvasPage { canvas: canvas(id, "Map $id"), html: "<p>page $id</p>" })) }
+priv fn Rig.lists(mut r: Rig, n: u64, ids: [str]) { r.gets_page(.Canvases { board: number(n) }, .Canvases(data.CanvasesPage { canvases: [data.CanvasRow { canvas: canvas(id, "Map $id") } for id in ids] })) }
+priv fn Rig.has_page(mut r: Rig, id: str) { r.gets_page(canvas_read(id), .Canvas(data.CanvasPage { canvas: canvas(id, "Map $id"), html: "<p>page $id</p>" })) }
 /// Board 1 with two canvases, and the page of the first in the panel, loaded.
 priv fn at_canvas() -> Rig {
     let r = crewed()
@@ -209,7 +209,7 @@ test "a quote goes into the captain's box and sends nothing, and a page's link o
     assert r.a.window.side.on == .Board(number(2)) && r.web() == ""
 }
 
-priv fn draw_yard(a: Mac, mut v: ui.View<Msg>) { v.col("yard", ui.Box.fill()) { mut v => draw_canvases(a.window, BESIDE, a.theme, mut v) } }
+priv fn draw_aside(a: Mac, mut v: ui.View<Msg>) { v.col("yard", ui.Box.fill()) { mut v => draw_canvases(a.window, BESIDE, a.theme, mut v) } }
 
 test "a screen has a canvas beside it, with a page and a pick of its own, until it or the board goes" {
     let r = at_canvas()
@@ -220,7 +220,7 @@ test "a screen has a canvas beside it, with a page and a pick of its own, until 
     r.has_page("reef")
     assert r.web() == "reef $CANVAS_SLOT, reef ${CANVAS_SLOT + 1}"
     let (w, host) = (ui.Scene.open<Msg>(4096, 700.0, 600.0), ui.FakeShell {})
-    let _ = w.step_with(r.a, mut host, ui.OutlineText {}, draw_yard)
+    let _ = w.step_with(r.a, mut host, ui.OutlineText {}, draw_aside)
     assert w.rect_of(r.a.window.canvases.spots[BESIDE].screen.at) is .Some(at) && at.w == 700.0 && at.h == 600.0 && hands.says(w).contains("Map quay")
     r.hear(.Canvases { at: BESIDE, what: .Go(cv("quay")) })
     r.has_page("quay")

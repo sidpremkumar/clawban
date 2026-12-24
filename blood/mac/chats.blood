@@ -15,11 +15,23 @@ pub struct Chats {
     thread: Option<base.TextId<base.of.Thread>> = .None
     /// The entry above which older ones are being read.
     before: Option<str> = .None
+    /// The read of what can follow a "/" where the open chat's agent works, and whether it came.
+    skills: Option<data.Read> = .None
+    has_skills: bool = false
+    /// Whether a "/" was being typed after the last message.
+    has_slash: bool = false
+    /// The read of what an "@" can name, from when one begins until it ends, whether it came, and the board whose names the screen has.
+    names: Option<data.Read> = .None
+    has_names: bool = false
+    names_of: Option<base.Id<base.of.Board>> = .None
+    /// What the names in messages link to: the issues and pull requests of the board's cards.
+    linked: Vec<kit.text.LinkedCard> = []
     priv asked: Vec<Asked> = []
     /// The pictures that the shell reads or has read for the chat, each under a number of its own, and the last such number.
     priv pictures: Vec<(u64, str)> = []
     priv last_picture: u64 = 0
     asks: Vec<shell.Ask<Win, Msg>> = []
+    models: Models = Models {}
 }
 
 /// `room` is what it is drawn in, as "talk" and "foot". Until a chat is opened the screen has one that nobody sees.
@@ -36,6 +48,7 @@ fn Chats.go(mut c: Chats, thread: Option<base.TextId<base.of.Thread>>, name: str
     if c.thread == thread { return }
     c.thread = thread.clone()
     c.before = .None
+    c.has_skills = false
     let key = if thread is .Some(id) { id.text } else { "" }
     let is_new = c.screen.talk_of(key) is .None
     c.screen.open(key, name, who)
@@ -88,6 +101,9 @@ fn Chats.quote(mut c: Chats, line: str) {
 fn Chats.reads(c: Chats) -> Vec<data.Read> {
     let .Some(thread) = c.thread else { return [] }
     let out: Vec<data.Read> = [.Chat { thread: thread.clone(), most: MOST, before: .None }]
+    if c.models.reads(thread) { out.push(MODELS.clone()) }
+    if !c.has_skills && c.skills is .Some(read) { out.push(read.clone()) }
+    if !c.has_names && c.names is .Some(read) { out.push(read.clone()) }
     if c.before is .Some(id) { out.push(.Chat { thread: thread.clone(), most: MOST, before: .Some(id.clone()) }) }
     out
 }
@@ -104,6 +120,8 @@ fn Chats.page(mut c: Chats, read: data.Read, page: data.ChatPage) {
         }
         return
     }
+    c.models.has(page)
+    c.dress(at)
     for r in page.requests { if !page.items.any({ i => i.id == r.id }) { items.push(asking(r)) } }
     for i in page.waiting { items.push(chat.Item { waits: true, ..item_of(i) }) }
     c.screen.talks[at].show(items, page.more)
@@ -206,6 +224,7 @@ fn Window.heed_chat(mut w: Window, move outs: Vec<chat.Out>) {
                 w.act(.Agent(match what { .TakeBack => .Unsend { thread, message }, .Steer => .Push { thread, message, deliver: .Steer }, .Now => .Push { thread, message, deliver: .Interrupt } }))
                 w.chats.asked.push(Asked { n: w.count, key, id: item, what: .Queued })
             }
+            .Set { chat: key, key: which } => if w.chats.models.menu(key, which) is .Some((x, y, menu)) { w.chats.asks.push(.Menu { win: .Main, x, y, menu: move menu }) }
             .Stop { chat: key } => w.act(.Agent(.Stop { thread: thread_of(key) }))
             .Older { chat: key } => {
                 let .Some(at) = w.chats.screen.talk_of(key) else { continue }

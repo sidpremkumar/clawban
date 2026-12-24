@@ -211,6 +211,8 @@ pub fn Verdict.label(verdict: Verdict) -> str { match verdict { .Pass => "PASS",
 pub fn Autonomy.label(autonomy: Autonomy) -> str { if autonomy == .RunToEnd { "Run to the end" } else { "Pause after each stage" } }
 
 pub fn Phase.is_open(phase: Phase) -> bool { !(phase is .Done | .Cancelled) }
+/// It is open, and more than a proposal.
+pub fn Phase.is_started(phase: Phase) -> bool { !(phase is .Proposed | .Done | .Cancelled) }
 
 /// The phase as the user sees it: a build whose mate asks something is planned again.
 pub fn Mission.phase_label(m: Mission) -> str { (if m.phase == .Build && !m.questions.is_empty() { Phase.Planning } else { m.phase }).label() }

@@ -19,7 +19,7 @@ fn made_up_chat(works: bool) -> chat.Screen {
     talks[0].note = kit.counted(talks[0].len(), "message")
     talks[0].running = works
     let s = chat.Screen.new(move talks, chat_id())
-    s.names = chat.harbour_names()
+    s.take_names(chat.harbour_names(), 0)
     s.set_index(chat.store_links())
     s
 }
@@ -56,6 +56,8 @@ fn Scenes.heed(mut s: Scenes) -> bool {
                 s.begin_answer(key)
             }
             .Answer { chat: key, .. } => s.begin_answer(key)
+            // No scene has a setting.
+            .Set { .. } => ()
             .Stop { .. } => if std.mem.replace(mut s.answer, .None) is .Some(a) {
                 a.stop(mut s.chat[0])
                 s.done_with_pictures()

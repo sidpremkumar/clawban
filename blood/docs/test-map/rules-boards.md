@@ -83,16 +83,16 @@
 | `clawban-engine/src/command/tests/panels.rs` `a_panel_left_as_new_and_a_deleted_boards_panel_are_not_kept` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/panels.rs` `a_mention_shows_a_chat_one_can_write_in` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/panels.rs` `the_filter_follows_the_mission_and_the_board_chat_clears_it` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `picking_a_chat_closes_the_message_board` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `the_message_board_takes_the_place_of_an_agents_chat` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `picking_a_chat_closes_the_message_board` | `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
+| `clawban-engine/src/command/tests/panels.rs` `the_message_board_takes_the_place_of_an_agents_chat` | `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
 | `clawban-engine/src/command/tests/panels.rs` `small_things_of_the_panel_are_remembered` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `the_shipping_yard_covers_a_board_only_with_a_captain` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `switching_boards_takes_the_shipping_yard_along` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `a_board_without_a_captain_closes_the_shipping_yard` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `a_selected_card_is_not_covered_by_the_shipping_yard` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `an_agents_chat_opens_inside_the_shipping_yard` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `the_shipping_yard_covers_a_board_only_with_a_captain` | `mac/yard_tests.blood` "the menu offers the yard only on a board with a captain" |
+| `clawban-engine/src/command/tests/panels.rs` `switching_boards_takes_the_shipping_yard_along` | `mac/yard_tests.blood` "another board is in the yard too, one at a time, and one without a captain ends it" |
+| `clawban-engine/src/command/tests/panels.rs` `a_board_without_a_captain_closes_the_shipping_yard` | `mac/yard_tests.blood` "another board is in the yard too, one at a time, and one without a captain ends it" |
+| `clawban-engine/src/command/tests/panels.rs` `a_selected_card_is_not_covered_by_the_shipping_yard` | `mac/yard_tests.blood` "a card that a link leads to is on its board, not behind the yard" |
+| `clawban-engine/src/command/tests/panels.rs` `an_agents_chat_opens_inside_the_shipping_yard` | `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
 | `clawban-engine/src/command/tests/panels.rs` `opening_a_finished_agents_chat_reads_the_finish` | later: step 6: `engine` or the app's own state |
-| `clawban-engine/src/command/tests/panels.rs` `only_the_board_on_show_starts_in_its_shipping_yard` | later: step 6: `engine` or the app's own state |
+| `clawban-engine/src/command/tests/panels.rs` `only_the_board_on_show_starts_in_its_shipping_yard` | `mac/yard_tests.blood` "another board is in the yard too, one at a time, and one without a captain ends it" |
 | `clawban-engine/src/command/tests/panels.rs` `the_rest_of_the_view_state_is_remembered` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/panels.rs` `a_mission_that_ends_no_longer_narrows_its_board` | later: step 6: `engine` or the app's own state |
 | `clawban-engine/src/command/tests/settings.rs` `every_group_of_settings_is_replaced_told_and_saved` | later: step 6: `engine` or the app's own state |

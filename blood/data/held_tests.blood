@@ -38,6 +38,41 @@ test "a redraw with the same revision asks for nothing" {
     }
 }
 
+test "an open search is read again at news of a card, but once a second at most, and other words at once" {
+    let found: Page = .Search(SearchPage {})
+    let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Boards, row("Garden")), (.Search("w"), found.clone()), (.Search("wa"), found.clone()), (.SearchThreads("w"), found)] })
+    defer Shared.release_mutex<Pretend>(move state)
+    provide { FakeEngine(state) } {
+        let (pages, news): (Pages, News) = (Pages.new(), heard([.Changed(.Card(base.Id<base.of.Card> { uuid: std.Uuid { hi: 3, lo: 4 } }))]))
+        let (shown, start): (Vec<Read>, u64) = ([.Search("w"), .Boards], 5 * REST)
+        pages.refresh(shown, .Some(start))?
+        assert asked(state) == 2 && pages.due(start) is .None
+        // A hundred changes within the second: it is read once, when that is over. The other page doesn't wait for it.
+        for i in 0..100u64 {
+            pages.heard(news)
+            pages.refresh(shown, .Some(start + i * (REST / 100)))?
+        }
+        assert asked(state) == 2 && pages.due(start + REST / 4) == .Some(REST - REST / 4)
+        pages.heard(heard([.Changed(.Boards)]))
+        pages.refresh(shown, .Some(start + REST - 1))?
+        assert asked(state) == 3
+        pages.refresh(shown, .Some(start + REST))?
+        assert asked(state) == 4 && pages.due(start + REST) is .None
+        // Other words, and what is asked for by itself, don't wait.
+        pages.again(.Search("w"))
+        pages.refresh([.Search("w"), .Search("wa")], .Some(start + REST + 1))?
+        assert asked(state) == 6
+        // The search in the threads rests, too, when news was missed.
+        let threads: Vec<Read> = [.SearchThreads("w")]
+        pages.refresh(threads, .Some(start))?
+        pages.heard(News { missed: true, ..heard([]) })
+        pages.refresh(threads, .Some(start + REST - 1))?
+        assert asked(state) == 7
+        pages.refresh(threads, .Some(start + REST))?
+        assert asked(state) == 8
+    }
+}
+
 test "a page that is refused holds up no other, and is asked for again only at news of it" {
     let state: Shared<std.sync.Mutex<Pretend>> = Shared.new_mutex<Pretend>(Pretend { pages: [(.Board(board()), row("Garden")), (.Boards, row("Garden"))] })
     defer Shared.release_mutex<Pretend>(move state)
@@ -78,6 +113,10 @@ test "a page is read again only for what it shows" {
         (.Bridge, .Boards, true), (.Bridge, .Card(card), true), (.Bridge, .Inbox(board()), true), (.Bridge, .Missions(board()), true),
         (.Bridge, .Board(board()), false), (.Bridge, .Settings, false),
         (.Connections, .Settings, true), (.Connections, .Health, true), (.Connections, .Boards, false),
+        // A card anywhere may be found by its new title.
+        (.Search("w"), .Card(card), true), (.Search("w"), .Board(board()), true), (.Search("w"), .Boards, true), (.Search("w"), .Inbox(board()), false), (.Search("w"), .Settings, false),
+        (.Sessions("w"), .Card(card), true), (.Sessions("w"), .Board(board()), true), (.Sessions("w"), .Boards, true), (.Sessions("w"), .Missions(board()), false),
+        (.SearchThreads("w"), .Card(card), false), (.SearchIssues("w"), .Card(card), false),
     ]
     for (what, topic, shows) in cases { assert what.shows(topic) == shows }
 }
