@@ -187,7 +187,7 @@ test "an issue goes into the column it was asked for, and without Linear the way
     assert r.says("Close Settings") && r.says("Sign in") && !r.says("Import from Linear")
     r.brings(.Connections, .Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
     r.leads(.Prefs { what: .Close })
-    assert r.says("Import from Linear") && !r.says("Open Settings…")
+    assert r.says("Import from Linear") && !r.says("Open Settings")
     // The keyboard is in the field again.
     r.keys_in("HRB-7")
     r.presses_key(.Enter)
@@ -283,9 +283,12 @@ test "a link that is pasted outside a field goes to the one agent that has it, a
 test "only the board that a command made leads there: an import's own doesn't, open or closed" {
     for closes in [false, true] {
         let r = on_board()
-        r.uses_rex()
         r.a.window.cards.screen.outs.push(.Go(.Import(.Rex)))
         r.hear(.Minute)
+        r.press("Enable Rex Runtime")
+        let on = r.commands()
+        r.uses_rex()
+        r.ends(on[0].0)
         r.brings(PANES.clone(), lists([session("rex:a", "Mend the net")]))
         r.press("Import Pane")
         let makes = r.commands()
