@@ -22,7 +22,11 @@ app="${1:-}" built=""
 [ "${2:-}" != --built ] || built="$(cd "${3:?--built needs a folder}" && pwd)"
 case "$app" in *.app) ;; *) die "usage: pack.sh APP [--built FOLDER], and APP ends in .app" ;; esac
 # Where it really goes, before anything is written: also a folder that isn't there yet, behind a link.
-app="$(/usr/bin/python3 -I -c 'import os, sys; print(os.path.join(os.path.realpath(os.path.dirname(sys.argv[1])), os.path.basename(sys.argv[1])))' "$app")"
+up="$(dirname -- "$app")" rest="/$(basename -- "$app")"
+while [ ! -e "$up" ] && [ ! -L "$up" ]; do rest="/$(basename -- "$up")$rest" up="$(dirname -- "$up")"; done
+case "$rest/" in */../*) die "$app goes up from a folder that isn't there" ;; esac
+up="$(realpath -- "$up" 2>/dev/null)" && [ -n "$up" ] || die "where $app would go can't be read"
+app="${up%/}$rest"
 [ ! -L "$app" ] || die "$app is a link"
 case "$(tr '[:upper:]' '[:lower:]' <<< "$app")" in */applications/*) die "not into a folder of installed apps" ;; esac
 id="${PACK_ID:-dev.clawban.blood.pack}" sign="${PACK_SIGN:--}"

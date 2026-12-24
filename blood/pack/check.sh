@@ -76,7 +76,7 @@ look_at_program() {
         if [ "$name" = clawban ]; then same "the id that $name is signed with" "$(signs Identifier)" "$id"; else same "the id that $name is signed with" "$(signs Identifier)" "$id.$name"; fi
     fi
     run file -b "$path"
-    if grep -q executable "$T/out" && ! grep -Eq 'flags=[^ ]*\(([^)]*,)?runtime[,)]' "$T/about"; then wrong "$name has no hardened runtime"; fi
+    if grep -q executable "$T/out" && ! grep -Eq '^CodeDirectory v=[0-9a-f]+ size=[0-9]+ flags=0x[0-9a-f]+\(([^)]*,)?runtime[,)]' "$T/about"; then wrong "$name has no hardened runtime"; fi
     whose="$(signs TeamIdentifier)"
     case "$(signs Signature)" in *adhoc*) whose=none ;; esac
     printf '%s\0' "${whose:-unknown}" >>"$T/teams" || wrong "the team of $name can't be kept"
