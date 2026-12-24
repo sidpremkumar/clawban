@@ -81,6 +81,18 @@ test "a card that goes on to a board that syncs, before its move is sent, leaves
     }
 }
 
+test "of two cards of one issue, the one that syncs keeps the other's move from Linear" {
+    // Either may come first.
+    for synced in 0u64..2 {
+        let boards: data.Workspace = moved_to(["Done", "Done"])?
+        assert sent(does_on(.Everything(boards.clone()), [follows(.Done, "Done")], at_state("todo"))?) == [saves("done")]
+        boards.cards[synced].value.linear = boards.cards[synced].value.imported_from.clone()
+        boards.cards[synced].value.imported_from = .None
+        let came: Seen = does_on(.Everything(boards), [follows(.Done, "Done")], at_state("todo"))?
+        assert came.asked.is_empty() && came.failed.is_empty()
+    }
+}
+
 test "when an issue can't follow, the card stays, the log alone says why, and it isn't sent again" {
     let limit: str = "It didn't work."
     let not: str = "ENG-5 didn't move with its card. "

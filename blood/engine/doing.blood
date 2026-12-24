@@ -189,8 +189,9 @@ priv fn followed(issue: base.TextId<base.of.LinearIssue>, role: data.ColumnRole,
             if from.value.issue_id != issue { continue }
             name = from.value.identifier.clone()
             is_there = true
-            // By now its sync may have it.
-            if c.value.linear.is_some() || boards.boards.any({ b => b.value.id == c.value.board_id && b.value.linear.is_some() }) { continue }
+            // The sync has it, whatever other cards refer to it.
+            if c.value.linear.is_some() { return .Ok("") }
+            if boards.boards.any({ b => b.value.id == c.value.board_id && b.value.linear.is_some() }) { continue }
             if c.value.last_move is .Some(last) && last.value.to == column { is_last = true }
         }
     }
