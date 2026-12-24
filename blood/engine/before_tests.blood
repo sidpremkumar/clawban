@@ -180,8 +180,8 @@ priv fn outside_of(day: Shared<std.sync.Mutex<Day>>, known: Shared<std.sync.Mute
 }
 
 /// What every kind of old thing would do, by words that its message or command has.
-const KINDS: [str; 19] = [
-    "Card ends", "Card fails", "Card rests", "Card waits", "Which seeds?", "Pull 9", "Old words.", "\"Dig\" is merged", "let go over", "renamed captain", "restarted captain", "instructed minion"
+const KINDS: [str; 20] = [
+    "Card asks", "Card ends", "Card fails", "Card rests", "Card waits", "Which seeds?", "Pull 9", "Old words.", "\"Dig\" is merged", "let go over", "renamed captain", "restarted captain", "instructed minion"
     "\"Settle\"", "\"archive\":true", "\"archive\":false", "save_milestone", "moved Card ends", "moved Card merges", "\"Labels\""
 ]
 
@@ -218,6 +218,10 @@ test "nothing from before goes out by itself, neither at the first start nor aft
                         Day.lives(day, 90)?
                         let out: Vec<str> = outside_of(day, known)
                         for card in all_of(day).cards { for was in boards.cards { if was.value.id == card.value.id && was.value.column_id != card.value.column_id { out.push("moved ${card.value.title}") } } }
+                        // What asks the user something is still shown.
+                        let shown: data.Workspace = all_of(day)
+                        assert shown.cards.any({ card => card.value.title == "Card asks" && card.value.agent is .Some(agent) && agent.value.needs_input() })
+                        assert shown.boards.any({ board => board.value.inbox.any({ item => item.value.summary.contains("Which seeds?") && item.value.resolved_at.is_none() }) })
                         if is_held { if !out.is_empty() { std.test.fail_msg("start $start:\n${std.text.join(out, "\n")}") } } else {
                             for kind in KINDS { if !out.any({ line => line.contains(kind) }) { std.test.fail_msg("without the hold no $kind in\n${std.text.join(out, "\n")}") } }
                             break
@@ -253,6 +257,9 @@ test "what waits from before goes out at the user's own word, one by one, and cl
             // The older Clawban's own list, with one that doesn't say since when it waits.
             o_put(place, r#"{"version":2,"pending":{"captain":[{"text":"Never sent."}]},"batches":[]}"#)?
             let o: Owner = Owner.start("e", place, held, data.Seen { at: AT, zone_minutes: 0 })?
+            // An engine that dies before it looked at anything leaves all of it to the next one.
+            let next: Owner = Owner.start("e-1", place, held, data.Seen { at: AT.plus(base.Span.seconds(9)), zone_minutes: 0 })?
+            assert next.boards.value.before == o.boards.value.before && next.boards.value.before is .Some(b) && b.value.cards.len() > 5 && b.value.pulls.len() > 1
             o.take_rusts(AT.plus(base.Span.minutes(1)))
             assert std.text.join(o.before_page().rows.map({ row => if row is .Letter { text, .. } { text.clone() } else { "" } }), " ").contains("Never sent.")
             let found: Vec<str> = [l.value.id.clone() for l in o.boards.value.outbox if l.value.id != "l-1"]
@@ -261,13 +268,21 @@ test "what waits from before goes out at the user's own word, one by one, and cl
             let page: data.BeforePage = o.before_page()
             let kinds: Vec<str> = page.rows.map({ row => match row { .Letter { id, to, text, .. } => "$id to $to: $text", .Mission { title, board, .. } => "$title on $board", .Linear { cards, missions } => "$cards cards, $missions missions for Linear" } })
             assert kinds == ["l-1 to captain of Garden: Old words.", "Beds on Garden", "2 cards, 1 missions for Linear"] && page.copy is .Some(copy) && copy.bytes > 1_000 && !page.is_closed
-            let all: Vec<data.BeforeAct> = [.Close, .Send("l-1"), .Go(YARD_MISSION), .ToLinear]
-            // Whoever else asks is told no.
-            for by in [data.Caller.Agent, .Clawban] { for act in all { assert !is_done(mut o, by, .Crew(.FromBefore(act.clone())), at) } }
-            assert o.before_page() == page
+            let all: Vec<data.BeforeAct> = [.Close, .Send("l-1"), .Go(YARD_MISSION), .ToLinear, .Drop("l-1")]
+            // Whoever else asks is told no, and nothing changes.
+            let was: json.Kept<data.Workspace> = o.boards.clone()
+            for by in [data.Caller.Agent, .Captain { board: HOME }, .MissionMate { board: HOME, mission: YARD_MISSION }, .Minion { board: HOME }, .CardAgent { board: HOME, card: nth<base.of.Card>(1, 8) }, .Clawban] { for act in all { assert !is_done(mut o, by, .Crew(.FromBefore(act.clone())), at) } }
+            assert o.before_page() == page && o.boards == was
             assert is_done(mut o, .User, .Crew(.FromBefore(.Close)), at)
             assert o.before_page().is_closed && o.before_page().rows == page.rows && o.due(at).is_empty()
             assert is_done(mut o, .User, .Crew(.FromBefore(all[1].clone())), at) && !is_done(mut o, .User, .Crew(.FromBefore(.Drop("l-1"))), at)
+            // The engine dies right after the press, and once more while the message is on its way: then the next one looks whether it arrived.
+            for n in 2..4u64 {
+                let after: Owner = Owner.start("e-$n", place, held, data.Seen { at, zone_minutes: 0 })?
+                assert !after.boards.value.outbox.any({ l => l.value.id == found[0] }) && !is_done(mut after, .User, .Crew(.FromBefore(.Send("l-1"))), at.plus(base.Span.seconds(n.to_i64())))
+                let again = after.due(at)
+                assert again.len() == 1 && again[0].id == "l-1" && again[0].may_be_there && after.due(at).is_empty()
+            }
             let out = o.due(at)
             assert out.len() == 1 && out[0].text.contains("Old words.") && o.before_page().rows.len() == 2
             // Its mate is Clawban's to look after again, and nobody else is.
@@ -286,6 +301,12 @@ test "what waits from before goes out at the user's own word, one by one, and cl
             assert o.boards.value.holds_seat(text_id("captain"))
             let _ = is_done(mut o, .User, hello, at)
             assert !o.boards.value.holds_seat(text_id("captain")) && o.boards.value.holds_seat(text_id("minion"))
+            // A record that can't be read lets nothing go: no engine starts on it, and the file stays.
+            let bad: str = std.json.encode<json.Kept<data.Workspace>>(o.boards).replace("\"before\":{", "\"before\":7,\"was\":{")
+            assert bad.contains("\"before\":7")
+            std.sys.write_text("${place.path()}/workspace.json", bad)?
+            assert (try Owner.start("e-4", place, held, data.Seen { at, zone_minutes: 0 })) is .Err(_)
+            assert std.sys.Fs.read_text("${place.path()}/workspace.json")? == bad
         }
     } }
 }

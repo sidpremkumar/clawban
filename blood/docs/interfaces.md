@@ -430,7 +430,9 @@ cut off before that save is a first start again. Nothing from up to then goes ou
 - Missions under way wait for Continue. Threads of captains, minions and mates aren't renamed, restarted, instructed or settled until
   the user writes to them. News from after the first start still reaches them.
 - The first look at each agent and each pull request is taken in without a word, a move or a notification, unless it ended, failed or was
-  merged since. Cards stay where they are, and a thread whose card already lay in Done isn't settled.
+  merged since. Cards stay where they are, and a thread whose card already lay in Done isn't settled. Agents that wait for the user
+  are shown as always. What happens between the start and that first look, a few seconds, is taken in quietly too: rather that than
+  twice. What has no time counts as old, and a pull request found late is as old as GitHub says.
 - `Read.Before` has the rows for Settings, and the window says in one line how many there are. Closing that line starts nothing.
 
 **Going back.** An older Clawban opens the folder as it is, without the copy: `scripts/store/check.sh` has the Rust app's own code read and

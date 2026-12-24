@@ -48,7 +48,7 @@ test "an agent that failed and failed again between two looks is told of once mo
 test "a pull request from before the first start that is found late gets no label, is told to nobody and moves no card, and one from since does" {
     // Whether the agent is in Rex, when its pull request was opened and merged, and whether anything is said or done about it. In Rex the first
     // question to GitHub fails, so the pull request is found at a later look. T3 names it after five minutes.
-    for (in_a_pane, opened, merged, is_news) in [(false, 50i64, 0i64, false), (false, 50, 60, false), (false, 50, 150, true), (true, 50, 0, false), (false, 150, 0, true), (true, 150, 0, true), (true, 50, 60, false), (true, 50, 150, true)] {
+    for (in_a_pane, opened, merged, is_news) in [(false, 50i64, 0i64, false), (false, 0, 0, false), (true, 0, 0, false), (false, 50, 60, false), (false, 50, 150, true), (true, 50, 0, false), (false, 150, 0, true), (true, 150, 0, true), (true, 50, 60, false), (true, 50, 150, true)] {
         let who: data.Agent = if in_a_pane { data.Agent { branch: .Some("sow"), ..in_rex(an_agent("r-1", .Running)) } } else { an_agent("t-1", .Completed) }
         let older: data.Workspace = boards([who.clone()])
         older.boards[0].value.captain = a_seat("t-cap")
@@ -61,7 +61,8 @@ test "a pull request from before the first start that is found late gets no labe
         defer Shared.release_mutex<Ruled>(move there)
         let page: data.PullPage = a_pull(7, if merged > 0 { .Merged } else { .Open }, .Passing)
         page.pull.branch = .Some("sow")
-        page.pull.created_at = .Some(at(opened))
+        // Nobody says how old that one is.
+        page.pull.created_at = if opened > 0 { .Some(at(opened)) } else { .None }
         if merged > 0 { page.pull.merged_at = .Some(at(merged)) }
         let seen: data.Agent = if in_a_pane { who.clone() } else { with_pull(who, 7, .Open) }
         let known: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known { agents: [who.clone()], pulls: [page], fails: [("github.find", outside.Failed { fault: .Unreachable, why: "No network." })] })
