@@ -36,7 +36,7 @@ priv fn refused(why: data.Refused) -> u8 needs { std.sys.Stdio } {
 /// What the live services keep between two calls, and where they keep files.
 linear struct Own {
     /// `claude` is `$CLAUDE_CONFIG_DIR`, and `grafana` the address in the settings.
-    is_real: bool, home: str, bridge: Option<str>, claude: Option<str>, grafana: Shared<std.sync.Mutex<str>>, folder: files.Folder, logs: files.Folder, places: rex.Places, hook: rex.Setup, mac: work.Mac
+    is_real: bool, home: str, bridge: Option<str>, claude: Option<str>, grafana: Shared<std.sync.Mutex<str>>, folder: files.Folder, places: rex.Places, hook: rex.Setup, mac: work.Mac
     redactor: Shared<std.sync.Mutex<keys.Redactor>>, tokens: Shared<std.sync.Mutex<engine.Tokens>>, denials: std.sync.Channel<data.Denial>, denied: std.sync.Sink<data.Denial>
     threads: Shared<std.sync.Mutex<t3.Known>>, panes: Shared<std.sync.Mutex<rex.Known>>, ear: Shared<std.sync.Mutex<rex.Ear>>, restarts: Shared<std.sync.Mutex<Map<str, data.Restarted>>>
     followed: Shared<std.sync.Mutex<Map<u64, work.Followed>>>, github: Shared<std.sync.Mutex<github.Held>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>
@@ -56,7 +56,7 @@ fn Own.of(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>) -> Own n
     if tokens.blocks().is_empty() && !troubles.is_empty() { fail troubles[0].clone() }
     let denials: std.sync.Channel<data.Denial> = std.sync.Channel.new<data.Denial>(64)
     Own {
-        is_real, bridge: bridge_of(beside, is_real), folder: folders[0].clone(), logs: folders[1].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
+        is_real, bridge: bridge_of(beside, is_real), folder: folders[0].clone(), hook: hook_of(beside, place, home), mac: work.Mac.here()
         places: rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[1].clone(), home: home.clone() }
         redactor: Shared.new_mutex<keys.Redactor>(redactor), tokens: Shared.new_mutex<engine.Tokens>(tokens), denied: denials.sink(), denials: move denials
         threads: Shared.new_mutex<t3.Known>(t3.Known.new("$home/.t3")), panes: Shared.new_mutex<rex.Known>(rex.Known.new()), ear: Shared.new_mutex<rex.Ear>(rex.Ear.new()), restarts: Shared.new_mutex<Map<str, data.Restarted>>(Map.new())
@@ -129,21 +129,6 @@ priv fn serve_over(mut b: Begun, o: Own) needs { Mac, System, engine.Rules, engi
     provide { EndsTokens(o.tokens, o.redactor, since(b.server.owner)) } { provide { engine.InKeeps(b.desk.door, b.desk.bell) } {
     provide { Follows(o.grafana), engine.InDrawer(b.desk.door, b.desk.bell, engine.user_home() ?? ""), engine.InSettingUp(b.desk.door, b.desk.bell, b.place.path(), o.signing_in) } {
     provide { InCarries, engine.Callers(engine.Own.read()), engine.KnownBearers(o.tokens, o.redactor, o.denied), engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
-        run_with(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() }, o.places, !o.is_real, o.denials, o.panes, o.redactor)
+        run(mut b, first, engine.Homes { home: o.home.clone(), claude: o.claude.clone() }, true, o.denials, o.panes, o.redactor, o.places)
     } } } } } } }
-}
-
-/// `run`, with the small jobs around Rex beside it.
-priv fn run_with(
-    mut b: Begun, first: Opened, homes: engine.Homes, places: rex.Places, is_dry_run: bool, denials: std.sync.Channel<data.Denial>, panes: Shared<std.sync.Mutex<rex.Known>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>
-) needs { Runs, std.tasks.Tasks, std.os.Libc } {
-    let kept: Since = since(b.server.owner)
-    scope {
-        let log = fork { write_denials(denials, panes, redactor, places.logs) }
-        let clearing = fork { clear_rex(places, today(), is_dry_run, kept) }
-        run(mut b, first, homes, true)
-        denials.close()
-        std.tasks.Task.join_ok(move log)
-        std.tasks.Task.join_ok(move clearing)
-    }
 }

@@ -6,6 +6,8 @@ namespace engine
 const MOST_READS: u64 = 4
 /// Before the lane of each.
 const READS: str = "read "
+/// A chat is on this Mac, so it is read quickly, and waits for none of the others.
+const CHATS: str = "chat "
 /// How long a list is good: of all pull requests, and of a review board, whose screen asks again and again.
 const ALL_FOR: base.Span = base.Span { ms: 120_000 }
 const REVIEWS_FOR: base.Span = base.Span { ms: 45_000 }
@@ -36,13 +38,13 @@ struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.Pull
 struct Searched { apps: Vec<data.Runtime>, at: base.Moment, found: data.FoundThreads }
 
 /// Whether it may be read outside, which takes long.
-fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Importable { .. } }
+pub fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Importable { .. } || what is .Chat { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
     let out: Needed = Needed {}
     match what {
-        .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } | .Drawn { .. } => return .Some(out)
+        .Pull(_) | .SearchIssues(_) | .IssueAt(_) | .Query { .. } | .Drawn { .. } | .Chat { .. } => return .Some(out)
         .SearchThreads(words) => {
             if words.trim().is_empty() { return .None }
             out.apps = if o.settings.value.rex.value.enabled { [.T3, .Rex] } else { [.T3] }
@@ -204,6 +206,8 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
         return s.owner.read(what)?
     }
     if what is .Importable { .. } { return s.owner.importable(what, page)? }
+    // How full a coordinator's session is, `crew` measures.
+    if page is .Chat(chat) && s.owner.found.find({ one => data.same_thread(one.thread, chat.thread.id) }) is .Some(one) { return .Chat(data.ChatPage { filled: one.filled, ..chat.clone() }) }
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
     let .AllPulls(list) = page.clone() else { return page }
@@ -224,6 +228,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
         .Importable { from, .. } => read_importable(from, wants)?
         .IssueAt(text) => .Own(.IssueAt(issue_at(text)?))
         .Query { query, minutes } => .Query(outside.Grafana.query(query, minutes)?)
+        .Chat { thread, most, before } => .Chat(outside.Agents.chat(thread, most, before)?)
         .Drawn { path } => .Own(.Drawn(drawn_page(path, "${homes.home}/$DRAWN_IN")?))
         .AllPulls | .Pulls(_) => .AllPulls(all_pulls(what is .AllPulls, wants, homes))
         .Sources(source) => match source {

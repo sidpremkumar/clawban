@@ -33,21 +33,11 @@ test "the token of a pane that is gone ends, and one that can't be read, or is f
     }
 }
 
-test "who was refused a tool is written down, and what was said in Rex goes after a week, but not in a dry run" {
+test "what was said in Rex goes after a week, but not in a dry run" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("tidy")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let folder: files.Folder = files.Folder.open(dir.join("data")?)?
-        let (state, secrets) = (Shared.new_mutex<rex.Known>(rex.Known.new()), Shared.new_mutex<keys.Redactor>(keys.Redactor.new()))
-        defer Shared.release_mutex<rex.Known>(move state)
-        defer Shared.release_mutex<keys.Redactor>(move secrets)
-        let denials: std.sync.Channel<data.Denial> = std.sync.Channel.unbounded<data.Denial>()
-        defer std.sync.Channel.release(move denials)
-        for tool in ["delete_board", "answer_agent"] { let _ = denials.send(data.Denial { by: .Agent, reason: "interactive_only", tool: tool.clone() }) }
-        denials.close()
-        write_denials(denials, state, secrets, folder)
-        let log: str = std.sys.Fs.read_text(dir.join("data/rex-audit.log")?)?
-        assert log.contains("delete_board") && log.contains("answer_agent") && log.contains("auth_deny")
         folder.save("cb_1.block_1.json", "{}")?
         let places: rex.Places = rex.Places { states: folder.clone(), prompts: folder.clone(), logs: folder.clone(), home: "/" }
         let later: base.Moment = base.Moment.at(std.sys.Clock.wall()).plus(base.Span.days(8))
