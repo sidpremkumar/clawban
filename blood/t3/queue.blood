@@ -27,13 +27,14 @@ const TAKEN: str = "SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_
 
 fn Queue.holds(queue: Queue, run: str) -> bool { queue.waiting.any { w => w.run == run } }
 
-/// The newest that carries `message`, which was just sent. T3 may have added to it.
-fn Queue.newest_with(queue: Queue, message: str) -> Option<str> {
+/// The newest that carries `message`, which was just sent. T3 may have added to it. What waited `before` is another one.
+fn Queue.newest_with(queue: Queue, message: str, before: Queue) -> Option<str> {
     let want = message.trim()
     let found: Option<str> = .None
     if want == "" { return found }
     for whole in [false, true] {
         for w in queue.waiting {
+            if before.holds(w.run) { continue }
             let text = w.text.trim()
             if text == want || !whole && text.starts_with(want) { found = .Some(w.run.clone()) }
         }

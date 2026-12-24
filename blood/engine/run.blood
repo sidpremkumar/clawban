@@ -32,12 +32,14 @@ pub fn listen(place: store.Place, folder: files.Folder) -> std.os.Fd needs { std
 
 /// Serves until the app quits or is gone too long, then ends the process at once: what runs beside it may wait for an answer from
 /// outside that never comes. By then all that was confirmed is on the disk. macOS lets go of the folder's lock with the process.
-pub fn Server.run(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves, outside.RexStirs, std.os.Libc } {
+pub fn Server.run(mut s: Server, mut hub: Hub, listener: std.os.Fd, desk: Desk) needs { Serves, outside.RexStirs, outside.Dictation, std.os.Libc } {
     let is_good: bool = (try s.serve(mut hub, listener, desk)).is_ok()
     desk.close()
     // The program that tells of Rex's events would outlive this one until Rex has something to tell. Whoever listens hears that the desk is
     // closed, so nobody starts it again.
     outside.RexStirs.rest()
+    // Nobody is there who could stop the recording.
+    outside.Dictation.rest()
     // While the lock is still held, so it is never the next engine's.
     let _ = (try s.owner.folder.remove(SOCKET)).is_ok()
     std.os.exit(if is_good { 0 } else { 1 })

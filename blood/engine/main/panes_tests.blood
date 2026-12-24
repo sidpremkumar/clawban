@@ -43,11 +43,11 @@ priv fn answers_of(count: u64) -> Vec<outside.Ran> {
     for _ in 0..count { all.push(ran(r#"{"last_exit":null,"foreground":{"name":"claude","argv0":"claude"}}"#)) }
     all
 }
-priv fn reads(b: Both) -> u64 { Shared.with_mutex(b.boards) { mut p => p.reads.len() } }
+priv fn reads(b: Both) -> u64 { Shared.with_mutex(b.boards) { mut p => p.looks } }
 
 test "an engine that starts on boards with panes sees each at the first look, and one that comes with a card later" {
     provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
-        let b = Both.new(outside.Known {}, outside.System { ran: answers_of(5) }, [(.Everything, .Everything(a_house()))])?
+        let b = Both.new(outside.Known {}, outside.System { ran: answers_of(5) }, .Some(a_house()))?
         defer Both.close(move b)
         provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
             let all: Vec<base.TextId<base.of.Thread>> = [pane_no(n) for n in 1u64..6]
@@ -59,7 +59,7 @@ test "an engine that starts on boards with panes sees each at the first look, an
             assert words(outside.Agents.look([pane_no(6)])?) == ["Clawban hasn't read that pane."] && reads(b) == 2
             let more: data.Workspace = a_house()
             more.cards.push(a_card(6, 1, .None))
-            Shared.with_mutex(b.boards) { mut p => p.pages = [(.Everything, .Everything(more.clone()))] }
+            Shared.with_mutex(b.boards) { mut p => p.boards = .Some(more.clone()) }
             Shared.with_mutex(b.system) { mut s => s.ran = answers_of(1) }
             assert words(outside.Agents.look([pane_no(6)])?) == [pane_no(6).text] && reads(b) == 3
         } }
@@ -68,7 +68,7 @@ test "an engine that starts on boards with panes sees each at the first look, an
 
 test "a list of all panes that comes first takes no pane from its card, and one from the list is filled in when a card has it" {
     provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
-        let b = Both.new(outside.Known {}, outside.System { ran: listing() }, [(.Everything, .Everything(a_house()))])?
+        let b = Both.new(outside.Known {}, outside.System { ran: listing() }, .Some(a_house()))?
         defer Both.close(move b)
         provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
             let all = outside.Agents.threads(.None, .None)?
@@ -79,7 +79,7 @@ test "a list of all panes that comes first takes no pane from its card, and one 
             // Imported, the card has the pane as the list had it.
             let more: data.Workspace = a_house()
             more.cards.push(a_card(6, 1, .None))
-            Shared.with_mutex(b.boards) { mut p => p.pages = [(.Everything, .Everything(more.clone()))] }
+            Shared.with_mutex(b.boards) { mut p => p.boards = .Some(more.clone()) }
             Shared.with_mutex(b.system) { mut s => s.ran = answers_of(1) }
             assert words(outside.Agents.look([pane_no(6)])?) == [pane_no(6).text] && rex.is_told(b.panes, pane_no(6))
             assert rex.pane_of(b.panes, pane_no(6)).map({ move pane => pane.agent_id }) == .Some(a_pane(6).agent_id)
@@ -90,11 +90,11 @@ test "a list of all panes that comes first takes no pane from its card, and one 
 test "whatever is asked first of a pane from before, it is known by then, and boards that can't be read are asked again" {
     provide { files.NoNotes, files.Fake, std.sys.Clock.Test } {
         for first in 0..4 {
-            let b = Both.new(outside.Known {}, outside.System {}, [])?
+            let b = Both.new(outside.Known {}, outside.System {})?
             defer Both.close(move b)
             provide { data.FakeEngine(b.boards), outside.FakeAgents(b.t3), outside.FakeSystem(b.system) } { provide { WithRex(b.panes, b.secrets, b.places) } {
                 for is_there in [false, true] {
-                    if is_there { Shared.with_mutex(b.boards) { mut p => p.pages = [(.Everything, .Everything(a_house()))] } }
+                    if is_there { Shared.with_mutex(b.boards) { mut p => p.boards = .Some(a_house()) } }
                     let _ = match first {
                         0 => (try outside.Agents.act(pane_no(1), .Stop, true)).is_ok(), 1 => (try outside.Agents.chat(pane_no(1), 5, .None)).is_ok()
                         2 => (try outside.Agents.runs([pane_no(1)])).is_ok(), _ => (try outside.Agents.filled([pane_no(1)])).is_ok()

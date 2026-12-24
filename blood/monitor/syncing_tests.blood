@@ -199,3 +199,21 @@ test "the user has one board synced now, also during a pause and without a sign-
         assert told.count({ t => t.starts_with("one: ") }) == one && told.count({ t => t.starts_with("two: ") }) == two
     }
 }
+
+test "a pass goes by the boards as they are when it begins to read, not by those its round began with" {
+    let (before, now): (data.Workspace, data.Workspace) = (linked("p", false), linked("p", false))
+    if now.boards[0].value.linear is .Some(link) {
+        let other: data.LinearLink = data.LinearLink { project_id: .Some(base.TextId<base.of.LinearProject> { text: "p-now" }), ..link.value.clone() }
+        now.boards[0].value.linear = .Some(json.keep(other))
+    }
+    let there: Shared<std.sync.Mutex<Night>> = Shared.new_mutex<Night>(Night { boards: now, ends_s: 60 })
+    defer Shared.release_mutex<Night>(move there)
+    let linear: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
+    defer Shared.release_mutex<outside.Known>(move linear)
+    provide { std.sys.Clock.Test } { provide { Sleeps(there), outside.FakeLinear(linear) } {
+        let s: Syncer = Syncer {}
+        s.pass(ONE, before)?
+    } }
+    let issues: Vec<str> = Shared.with_mutex(linear) { mut k => k.asked.filter { line => line.starts_with("linear.issues") } }
+    assert !issues.is_empty() && issues.all({ line => line.contains("\"p-now\"") })
+}

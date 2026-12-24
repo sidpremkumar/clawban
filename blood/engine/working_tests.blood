@@ -48,7 +48,7 @@ test "a dry run has one line in Health, however much it held back and whoever co
     }
 }
 
-layer SetsNothing: SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {} }
+layer SetsNothing: SettingUp { fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {} }
 
 /// A watcher has three commands done, and the app quits once it reads what couldn't be done.
 fn uses(path: str) -> Vec<str> needs { Reach, Posts, std.sys.Unix, std.sys.Net, std.sys.Clock } {
@@ -109,7 +109,7 @@ test "what the engine gives out is done, a message counts as sent once it is, an
         Outside.after(done.after)
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
-        let said: Vec<str> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell) } {
+        let said: Vec<str> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell) } {
             scope {
                 let path: str = b.path.clone()
                 let workers = fork { work_off(Homes { home: "/h" }) }
@@ -183,7 +183,7 @@ priv fn goes_through(move known: outside.Known, cut: data.Ask, asks: Vec<data.As
         sets(mut b.server.owner)
         let desk: Desk = Desk.open(mut b.hub)?
         defer desk.release()
-        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
             scope {
                 let path: str = b.path.clone()
                 let workers = fork { work_off(Homes { home: "/h" }) }
@@ -250,7 +250,7 @@ test "whoever stops, answers or changes an agent hears what its app made of it, 
     // The agent of a card: its app doesn't settle it, so the card doesn't say so either. T3 Code has nothing to do with it that it leaves its card.
     known.fails.push(("agents.act t ", outside.Failed { fault: .Refused, why: "It didn't work." }))
     for (name, what) in [("settle", data.AgentCommand.Settle { card: FIRST, settled: true, remove_worktree: false }), ("detach", .Detach { card: FIRST })] { asks.push(data.Ask { change: name.clone(), by: .User, command: .Agent(what.clone()) }) }
-    let agent: Option<json.Kept<data.Agent>> = if with_agent(false)? is .Everything(boards) { boards.cards[0].value.agent.clone() } else { .None }
+    let agent: Option<json.Kept<data.Agent>> = with_agent(false)?.cards[0].value.agent.clone()
     let (said, asked, boards, _) = provide { std.sys.Host, std.tasks.PoolTasks } { goes_through(known, asks[3], asks, { mut o => o.boards.value.cards[0].value.agent = agent.clone() })? }
     let want: Vec<str> = []
     for _ in 0..7u64 { for one in ["no: It didn't work.", "may be: It didn't work.", "no: This is a dry run, so nothing was sent to the agent.", "done", "done"] { want.push(one.clone()) } }
@@ -298,7 +298,7 @@ test "when the time for it runs out, whoever waits hears so, and nothing else is
         let link: data.Command = .Card(.LinkIssue { card: FIRST, issue: "ENG-1", take_title: false, board: .None })
         let start: data.Command = .Agent(.Start { card: FIRST, how: how() })
         let asks: Vec<data.Ask> = [wrote("late", "one"), data.Ask { change: "link", by: .User, command: link }, data.Ask { change: "start", by: .User, command: start }, press("seat", .Captain)]
-        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
+        let replies: Vec<data.Reply> = provide { Inside(desk.door, desk.bell), InView(desk.door, desk.bell, desk.shelf), InChairs(desk.door, desk.bell), InPosts(desk.door, desk.bell), InLates(desk.door, desk.bell), InJobs(works.todo, works.rings, works.bell), SetsNothing, Notes(state) } {
             scope {
                 let path: str = b.path.clone()
                 let workers = fork { work_off(Homes { home: "/h" }) }

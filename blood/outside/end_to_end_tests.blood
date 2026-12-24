@@ -35,7 +35,7 @@ struct Tiny {
 }
 
 /// Stands in for `engine`, with the order of things that `docs/interfaces.md` promises.
-layer TinyEngine(state: Shared<std.sync.Mutex<Tiny>>): data.Engine needs { data.BoardRules, Desktop, std.sys.Fs } {
+layer TinyEngine(state: Shared<std.sync.Mutex<Tiny>>): data.Engine, data.Boards needs { data.BoardRules, Desktop, std.sys.Fs } {
     fn act(ask: data.Ask) -> data.Answer fails { data.Refused, data.Gone } {
         let tiny: Tiny = Shared.with_mutex(state) { mut s => Tiny { file: s.file.clone(), events: s.events.clone(), saves: s.saves } }
         for done in tiny.file.value.changes {
@@ -57,8 +57,10 @@ layer TinyEngine(state: Shared<std.sync.Mutex<Tiny>>): data.Engine needs { data.
         Shared.with_mutex(state) { mut s => s = tiny }
         came.answer
     }
-    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } {
-        Shared.with_mutex(state) { mut s => data.Page.Everything(s.file.value.clone()) }
+    fn read(what: data.Read) -> data.Page fails { data.Refused, data.Gone } { fail data.Refused { why: "It has no such page." } }
+    fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
+        let all: data.Workspace = Shared.with_mutex(state) { mut s => s.file.value.clone() }
+        .Some(Shared.new(all))
     }
     fn news(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
         Shared.with_mutex(state) { mut s =>
@@ -122,8 +124,7 @@ test "a card is moved once, saved once, and a listener hears of it once" {
         let second: Shared<std.sync.Mutex<Tiny>> = tiny(after)
         defer Shared.release_mutex<Tiny>(move second)
         provide { TinyEngine(second) } {
-            let .Everything(boards) = data.Engine.read(.Everything)? else { assert false; return }
-            assert boards.cards[0].value.column_id == id<base.of.Column>(DONE)
+            assert data.of_boards({ boards => boards.cards[0].value.column_id })? == .Some(id<base.of.Column>(DONE))
             assert data.Engine.act(ask)?.notes == ["Moved."] && saves(second) == 0
         }
     }

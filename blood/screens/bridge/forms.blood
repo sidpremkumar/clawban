@@ -6,7 +6,7 @@ namespace screens.bridge
 fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<screens.sent.Ask> {
     match row.what {
         .Question { question, .. } => .Some(screens.sent.Ask { id: question.id.text(), choices: question.options.map({ raw => kit.choice_of(raw) }), text: question.question.clone() })
-        .Card { row: card, requests } => if card.needs != .Some(.Answer) { .None } else if requests.is_empty() && s.page_of(card.id) is .Some(page) { screens.sent.ask_of(page.requests) } else { screens.sent.ask_of(requests) }
+        .Card { row: card, requests } => if card.needs != .Some(.Answer) { .None } else if requests.is_empty() && s.page_of(card.id) is .Some(page) { screens.sent.ask_of(page.requests, card.thread) } else { screens.sent.ask_of(requests, card.thread) }
         _ => .None
     }
 }
@@ -14,13 +14,16 @@ fn Bridge.asked(s: Bridge, row: data.BridgeRow) -> Option<screens.sent.Ask> {
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another item is picked.
 fn Bridge.forget(mut s: Bridge) {
     if !s.has_rows { return s.sent.keep(s.picked, { _, _, _ => true }) }
-    let (waits, unread): (Vec<(str, str, bool)>, Vec<str>) = ([], [])
-    for row in s.rows { if s.asked(row) is .Some(ask) { waits.push((key_of(row), ask.id, ask.kind == .Secret)) } else if s.is_unread(row) { unread.push(key_of(row)) } }
-    s.sent.keep(s.picked, { key, ask, secret => unread.contains(key) || waits.view_of().any({ w => w.0 == key && w.1 == ask && w.2 == secret }) })
+    let gone: Vec<(str, str)> = [(t.key.clone(), t.ask.clone()) for t in s.sent.typed if !s.still_asks(t)]
+    s.sent.keep(s.picked, { key, ask, _ => !gone.view_of().any({ g => g.0 == key && g.1 == ask }) })
 }
 
-/// Its agent waits, but what it asks isn't here yet.
-priv fn Bridge.is_unread(s: Bridge, row: data.BridgeRow) -> bool { row.what is .Card { row: card, requests } && card.needs == .Some(.Answer) && requests.is_empty() && s.page_of(card.id).is_none() }
+/// Whether that is still asked. While its agent waits and nobody knows yet with what, as after a start or an answer, words for a plain question stay.
+priv fn Bridge.still_asks(s: Bridge, t: screens.sent.Typed) -> bool {
+    let .Some(row) = s.item(t.key) else { return false }
+    if s.asked(row) is .Some(ask) { return ask.is_for(t) }
+    !t.secret && row.what is .Card { row: card, .. } && card.needs == .Some(.Answer) && screens.sent.name_of(card.thread) == t.who
+}
 
 /// Something happened in the form that asked `ask`.
 fn Bridge.heard(mut s: Bridge, key: str, ask: str, move what: kit.FormIn, mut cmds: ui.Cmds<In>) {

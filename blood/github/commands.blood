@@ -6,6 +6,7 @@ namespace github
 const COMMAND_MS: u64 = 300_000
 /// Most lines of what it printed to show.
 const TAIL: u64 = 12
+const MOST_SAID: u64 = 65_536
 const FACTS: str = "query($$owner:String!,$$name:String!,$$number:Int!){rateLimit{remaining resetAt} repository(owner:$$owner,name:$$name){pullRequest(number:$$number){title headRefName baseRefName}}}"
 
 /// What it printed last, also when it failed.
@@ -91,7 +92,7 @@ priv fn place_at(text: str) -> Option<(str, u64)> {
 
 /// Those with something in them.
 priv fn last_lines(said: str) -> str {
-    let lines = [line.clone() for line in said.split("\n") if !line.trim().is_empty()]
+    let lines = [line.clone() for line in base.end_of(said, MOST_SAID).split("\n") if !line.trim().is_empty()]
     let last: Vec<str> = lines[lines.len() - std.num.min(lines.len(), TAIL)..].to_vec()
     std.text.join(last, "\n").trim().clone()
 }

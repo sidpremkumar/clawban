@@ -68,11 +68,10 @@ pub layer Sleeps(night: Shared<std.sync.Mutex<Night>>): data.Engine, data.Boards
                     for (from, page) in n.shown { if from <= now { there = page.clone() } }
                     there
                 }
-                _ => data.Page.Everything(n.boards.clone())
+                _ => fail data.Refused { why: "It has no such page." }
             }
         }
     }
-    /// The same boards as a read has them.
     fn now() -> Option<Shared<data.Workspace>> fails { data.Gone } {
         let all: data.Workspace = Shared.with_mutex(night) { mut n => n.reads += 1; n.boards.clone() }
         .Some(Shared.new(all))

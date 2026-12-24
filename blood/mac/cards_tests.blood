@@ -198,6 +198,18 @@ test "a sheet asked for on the board waits for its card's page, opens without th
     assert r.a.window.card.sheet.is_none() && !r.says("PR Labels")
 }
 
+test "a card's sheet whose card comes late doesn't open over another sheet that came meanwhile" {
+    for (over, has) in [("none", true), ("Settings", false), ("a question", false)] {
+        let r = on_board()
+        r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        r.hear(.Cards { what: .Board(.Picked { id: card_id(21), what: .Press { what: .LinkIssue } }) })
+        if over == "Settings" { r.hear(.Do { it: .Settings }) } else if over == "a question" { r.hear(.Side { what: .Ask(.Delete(number(1))) }) }
+        r.card(page_of(21, "Paint the pier"))
+        if r.says("Link Linear Ticket") != has { std.test.fail_msg("over $over") }
+        assert r.a.window.card.sheet.is_none()
+    }
+}
+
 test "the menu of a card offers the boards that take one: not its own, none that is completed and not that of a day" {
     let r = rig()
     let all = [data.BoardRow { id: number(n), name: "Board $n", symbol: "tray", completed: n == 3, today: n == 4 } for n in 1..5u64]

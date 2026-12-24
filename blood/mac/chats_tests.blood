@@ -194,14 +194,17 @@ test "a message that waits for the end of the turn shows once and says so, and t
     r.board(1)
     let first = [entry("a", .User, "Go on"), entry("b", .Agent, "The pier is ready.")]
     r.chat(1, first)
-    let _ = r.types("Go on")
+    let sent = r.types("Go on")
     r.chat(1, first, [], .None, [entry("q1", .User, "Go on")])
     assert r.shown() == 3
     assert r.says("waits for the end of the turn")
-    let _ = r.types("Go on")
+    sent.append_move(r.types("Go on"))
     r.chat(1, first, [], .None, [entry("q1", .User, "Go on")])
     assert r.shown() == 4
     r.chat(1, first, [], .None, [entry("q1", .User, "Go on"), entry("q2", .User, "Go on")])
+    // Until the engine answers they may be somebody else's, so a fault loses neither.
+    assert r.shown() == 4 && r.a.window.chats.screen.unsent()[0].sent.len() == 2
+    for one in sent { r.came(.Ended { n: one.0, how: .Did(data.Answer { made: [], notes: [] }) }) }
     assert r.shown() == 4 && r.a.window.chats.unsent() == ""
 }
 
@@ -464,6 +467,42 @@ test "a drop goes only into a box that is in sight, and picked files into the ch
                 r.hear(.Making { what: .Session { what: .Typed { heard: .Files { paths: ["/home/map.pdf"] } } } })
                 assert r.files().len() == (if is_seen { 1u64 } else { 0 })
             }
+        }
+    }
+}
+
+test "older entries that were asked for when the user went to another chat are asked for again when they are back" {
+    let r = rig()
+    r.page(boards(2))
+    r.board(1)
+    r.chat(1, [entry("m5", .Agent, "Five")])
+    r.chat(1, [entry("m4", .Agent, "Four")], [], .Some("m5"))
+    let older: data.Read = .Chat { thread: chat_of("captain-1"), most: 100, before: .Some("m4") }
+    assert r.says("Four") && r.a.window.reads.contains(older)
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.board(2)
+    assert !r.a.window.reads.contains(older)
+    r.hear(.Side { what: .Go(.Board(number(1))) })
+    r.board(1)
+    r.chat(1, [entry("m5", .Agent, "Five")])
+    assert r.says("Four") && r.a.window.reads.contains(older)
+}
+
+test "two agents that start at the same time each take their own words out of the box they were written in" {
+    for first in [1u64, 2] {
+        let c = Chats.new(ui.key("lab"))
+        for (n, words) in [(1u64, "Paint the pier"), (2, "Dig the beds")] {
+            let card: base.Id<base.of.Card> = number(n)
+            c.go(.Some(chat_of("old-$n")), "", "The agent", "card ${card.text()}")
+            c.screen.talks[c.screen.now].draft.set(words)
+            assert c.gives(n, card, data.Start {}).prompt == .Some(words.clone())
+        }
+        c.gave(first, true)
+        c.gave(3 - first, true)
+        for n in [1u64, 2] {
+            let card: base.Id<base.of.Card> = number(n)
+            c.go(.Some(chat_of("new-$n")), "", "The agent", "card ${card.text()}")
+            std.test.assert_eq("card $n, with $first first", c.words(), "")
         }
     }
 }

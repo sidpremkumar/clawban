@@ -111,11 +111,11 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
             }
             "tool_use" => {
                 let input = if json.object_in(block, "input") is .Some(given) { given } else { std.json.Value.Null }
-                let (tool, text) = call(json.text_in(block, "name") ?? "tool", input)
+                let (tool, text) = call(secrets, json.text_in(block, "name") ?? "tool", input)
                 // By its own id, which its result names.
                 item.id = json.text_in(block, "id") ?? item.id.clone()
                 item.state = .Running
-                item.text = shown(secrets, text)
+                item.text = text
                 item.body = .Call { tool, input: if input.is_null() { "" } else { shown(secrets, std.json.encode<std.json.Value>(input)) }, output: "", drawn: .None }
             }
             "tool_result" => {
@@ -147,7 +147,7 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
 }
 
 /// What a tool of Claude Code's does, and in a line of Markdown what it was called for.
-priv fn call(name: str, input: std.json.Value) -> (data.ChatTool, str) {
+priv fn call(secrets: Shared<std.sync.Mutex<keys.Redactor>>, name: str, input: std.json.Value) -> (data.ChatTool, str) {
     let (tool, did, key): (data.ChatTool, str, str) = match name {
         "Edit" | "MultiEdit" | "Write" => (.Edit, "Edited", "file_path"), "NotebookEdit" => (.Edit, "Edited", "notebook_path")
         "Bash" => (.Command, "Ran", "command"), "Read" => (.Search, "Read", "file_path"), "Grep" | "Glob" => (.Search, "Searched for", "pattern")
@@ -156,7 +156,7 @@ priv fn call(name: str, input: std.json.Value) -> (data.ChatTool, str) {
         _ => (if name.starts_with("mcp__") { .Mcp } else { .Other }, "Used", ""),
     }
     // A mark of Markdown in the agent's words would end the quote.
-    let what = one_line(if key.is_empty() { name.clone() } else { json.text_in(input, key) ?? name.clone() }, 200).replace("`", "'")
+    let what = one_line(shown(secrets, if key.is_empty() { name.clone() } else { json.filled(input, key) ?? name.clone() }), 200).replace("`", "'")
     (tool, "$did `$what`")
 }
 

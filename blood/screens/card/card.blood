@@ -88,14 +88,19 @@ struct Known {
 /// The title while it is edited, and as it was when that began or when it was last saved: what differs was typed since.
 struct Typing { field: ui.TextField, was: str }
 
+/// The thread of its agent, "" without one, and whether that waits for an answer.
+fn Known.thread(k: Known) -> str { if k.card.agent is .Some(agent) { agent.value.thread_id.text.clone() } else { "" } }
+fn Known.waits(k: Known) -> bool { k.card.agent is .Some(agent) && agent.value.needs_input() }
+
 /// What a command is about. Of each but `Else` only one is under way at a time.
 @derive(Copy, Eq) enum About { Else, Words, LetsGo, Answers, Starts, Resets, Folder, Ticket }
 fn about(command: data.Command) -> About {
     match command { .Agent(.Settle { .. } | .Detach { .. }) => .LetsGo, .Agent(.Answer { .. }) => .Answers, .Agent(.Start { .. }) => .Starts, .Agent(.ResetLoop { .. }) => .Resets, .App(.AddRepo { .. }) => .Folder, .Card(.CreateTicket { .. }) => .Ticket, _ => .Else }
 }
 
-/// A command that no page shows the end of yet, with the words it saves. `removes`: the user asked for the worktree to go.
-struct Asked { n: u64, board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, revision: u64, about: About, title: Option<str>, notes: Option<str>, secret: bool, removes: bool, is_over: bool = false }
+/// A command that no page shows the end of yet, with the words it saves. `removes`: the user asked for the worktree to go. An answer has the request it is for, and one
+/// to a plain question what was in the field.
+struct Asked { n: u64, board: base.Id<base.of.Board>, card: base.Id<base.of.Card>, revision: u64, about: About, title: Option<str>, notes: Option<str>, secret: bool, removes: bool, is_over: bool = false, ask: str = "", words: str = "" }
 
 /// What it did stands on the page. Nothing else than words is looked for there: any page since will do.
 priv fn Asked.shows(one: Asked, k: Known, revision: u64) -> bool {
@@ -140,8 +145,9 @@ pub struct Screen {
     /// The menu as it was when it opened, so that a page that comes in meanwhile changes nothing under the pointer.
     menu: Vec<(kit.MenuItem, Act)> = []
     calendar: kit.Calendar = kit.Calendar { at: 0, today: 0 }
-    /// The request whose form is on show, and what is in it.
+    /// The request whose form is on show, of which kind it is, and what is in it. While the agent waits and nobody knows yet with what, a plain question's stays.
     ask: str = ""
+    kind: data.RequestKind = .Question
     draft: kit.FormDraft = kit.FormDraft {}
     ask_open: bool = false
     reply_open: bool = false
@@ -180,16 +186,17 @@ pub fn Screen.show(mut s: Screen, page: data.CardPage, board: data.BoardPage, re
     let (was, asks) = (s.known.clone(), s.asked.any({ one => one.card == page.card.id && one.about == .Starts }))
     s.asked.retain({ one => !one.is_over })
     let k = known_of(page, board)
-    let was_secret = s.asks_secret()
     s.known = .Some(k.clone())
     s.pulls.take(page.row.pulls)
-    let ask = if k.requests.is_empty() { "" } else { k.requests[0].id.clone() }
+    let is_theirs = same && was is .Some(old) && old.thread() == k.thread()
+    let (ask, kind): (str, data.RequestKind) = if !k.requests.is_empty() { (k.requests[0].id.clone(), k.requests[0].kind) } else if is_theirs && s.kind == .Question && k.waits() { (s.ask.clone(), .Question) } else { ("", .Question) }
     // Words for a secret are never an answer to anything else, whatever the request is called.
-    if ask != s.ask || was_secret != s.asks_secret() {
+    if ask != s.ask || kind != s.kind || !is_theirs {
         s.draft = kit.FormDraft {}
         if s.trouble is .Some(it) && it.about == .Answers { s.trouble = .None }
     }
     s.ask = ask
+    s.kind = kind
     // Words for a card that isn't there any more hold up nothing.
     s.lost.retain({ it => it.one.board != board.board.id || board.cards.any({ row => row.id == it.one.card }) })
     s.aside.retain({ it => it.board != board.board.id || board.cards.any({ row => row.id == it.card }) })
@@ -269,6 +276,7 @@ pub fn Screen.close(mut s: Screen, gone: bool) {
     s.trouble = .None
     s.layers = kit.Layers.new()
     s.ask = ""
+    s.kind = .Question
     s.draft = kit.FormDraft {}
     s.ask_open = false
     s.reply_open = false
@@ -305,7 +313,8 @@ fn Screen.run(mut s: Screen, k: Known, command: data.Command, title: Option<str>
     s.count += 1
     let what = if title.is_some() || notes.is_some() { About.Words } else { about(command) }
     let secret = command is .Agent(.Answer { request, .. }) && k.requests.any({ one => one.id == request && one.kind == .Secret })
-    s.asked.push(Asked { n: s.count, board: k.card.board_id, card: k.card.id, revision: s.revision, about: what, title: title.clone(), notes: notes.clone(), secret, removes: command is .Agent(.Settle { remove_worktree: true, .. }) })
+    let (ask, words): (str, str) = if command is .Agent(.Answer { request, .. }) { (request.clone(), if s.kind == .Question { s.draft.words.value.clone() } else { "" }) } else { ("", "") }
+    s.asked.push(Asked { n: s.count, ask, words, board: k.card.board_id, card: k.card.id, revision: s.revision, about: what, title: title.clone(), notes: notes.clone(), secret, removes: command is .Agent(.Settle { remove_worktree: true, .. }) })
     s.outs.push(.Do { n: s.count, command: command.clone(), secret })
 }
 
@@ -313,6 +322,7 @@ fn Screen.run(mut s: Screen, k: Known, command: data.Command, title: Option<str>
 /// stay as they were typed, also for a card that was left meanwhile, and go out again with the next key, a press of Try Again, or when the card is left.
 pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
     let .Some(i) = s.asked.view_of().find_index({ one => one.n == n }) else { return false }
+    if how is .Done && s.asked[i].ask != "" { s.arrived(s.asked[i].clone()) }
     if how is .Done && s.known is .Some(k) && k.card.id == s.asked[i].card && !s.asked[i].shows(k, s.revision) {
         s.asked[i].is_over = true
         return false
@@ -325,6 +335,7 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How) -> bool {
     if why == data.CARD_GONE { return false }
     let trouble = Trouble { about: one.about, why, quoted, unsure, removes: one.removes }
     if s.card() != .Some(one.card) {
+        if unsure { for it in mut s.aside { if it.card == one.card && it.ask == one.ask { it.why = trouble.why.clone() } } }
         if one.about == .Words { s.lost.push(Lost { one, trouble }) }
         return false
     }

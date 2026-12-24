@@ -109,7 +109,7 @@ test "a notification goes to the app by the way of all that is outside, and one 
 test "a dry run shows no notification and sets no Dock number" {
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move system)
-    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { pages: [(.Everything, with_agent(false)?)] })
+    let boards: Shared<std.sync.Mutex<data.Pretend>> = Shared.new_mutex<data.Pretend>(data.Pretend { boards: .Some(with_agent(false)?) })
     defer Shared.release_mutex<data.Pretend>(move boards)
     let passes: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(outside.Known {})
     defer Shared.release_mutex<outside.Known>(move passes)
@@ -131,7 +131,7 @@ layer Shown(state: Shared<std.sync.Mutex<Vec<data.Wish>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) { Shared.with_mutex(state) { mut all => all.push(wish.clone()) } }
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses: Uses) {}
     fn read(what: data.Read, wants: Needed) {}
 }
 
@@ -170,6 +170,30 @@ test "the app hears the Dock number once it listens and when it changes, a new a
         assert s.owner.commit(next, AT).is_none()
         s.tell_app()
         assert to_show(state) == [.Clear { ids: ["inbox-i-1"] }]
+        s.tell_app()
+        assert to_show(state).is_empty()
+    } }
+}
+
+test "an app that comes takes back what was settled in the last day while none was open, once" {
+    let state: Shared<std.sync.Mutex<Vec<data.Wish>>> = Shared.new_mutex<Vec<data.Wish>>([])
+    defer Shared.release_mutex<Vec<data.Wish>>(move state)
+    provide { std.sys.Host, Titles, Stranger, Shown(state), NoBearers } { provide { Boards(.Bridge([])) } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let s: Server = bench(at.dir.path(), at.listener)?.server
+        let now: base.Moment = today()
+        let item: data.InboxItem = data.InboxItem { created_at: AT, detail: "", id: base.TextId<base.of.InboxItem> { text: "i-1" }, kind: .Decision, notified_at: .Some(AT), summary: "Which way?" }
+        let all: Vec<json.Kept<data.InboxItem>> = [json.keep(item.clone())]
+        for (id, ago) in [("i-2", 1i64), ("i-3", 30)] { all.push(json.keep(data.InboxItem { id: base.TextId<base.of.InboxItem> { text: id.clone() }, resolved_at: .Some(now.minus(base.Span.hours(ago))), ..item.clone() })) }
+        s.owner.boards.value.boards[0].value.inbox = all
+        let peer: Peer = Peer { program: .Some(.App), token: Token {} }
+        s.guests.insert(1, Guest { peer })
+        s.tell_app()
+        std.test.assert_eq("before it listens", to_show(state).len(), 0)
+        s.guests.insert(1, Guest { peer, waits_after: .Some(0) })
+        s.tell_app()
+        assert to_show(state).contains(.Clear { ids: ["inbox-i-2"] })
         s.tell_app()
         assert to_show(state).is_empty()
     } }

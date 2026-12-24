@@ -53,7 +53,7 @@ priv fn add_cards(call: Call) -> Said needs { data.Engine } fails { data.Refused
     let thin: Vec<str> = []
     for i in 0..asked.len() {
         let title: str = asked[i].words("title")? ?? { fail refused("Card ${i + 1} has no title.") }
-        drafts.push(drafted(asked[i], board, title) catch { data.Refused { why, .. } => fail refused("Card ${i + 1} (\"$title\"): $why") })
+        drafts.push(drafted(asked[i], board, title) catch { data.Refused { why, quoted } => fail data.Refused { why: "Card ${i + 1} (\"$title\"): $why", quoted } })
         if is_thin(asked[i].text("notes")? ?? "") { thin.push(title) }
     }
     let made: Vec<data.Place> = call.act("add", .Card(.Add { board: board.id, cards: drafts }))?.made

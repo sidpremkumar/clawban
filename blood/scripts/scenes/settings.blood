@@ -9,10 +9,12 @@ fn made_up_settings(t: kit.Theme) -> screens.settings.Screen {
     s.around = screens.settings.Around { version: "1.4 (210)", updates: .Some(screens.settings.Updates { says: "Up to date." }), alerts: .NotAsked }
     let all = data.Settings {}
     all.captain.value.instructions = "Tie up every open thread before you sail."
+    all.hex.value.enabled = true
     all.grafana.value.url = "http://grafana.example.com"
     all.appearance.value.role_colors.insert("done", "#14B8A6")
     all.review.value.actions = .Some([json.keep(data.ReviewAction { command: "gh pr review {number} --repo {repo} --approve", id: "action-1", symbol: .Some("checkmark.circle"), title: "Approve" })])
-    let page = data.SettingsPage { settings: all, services: [data.ServiceRow { service: .Linear, state: .Works, says: "Synced just now." }, data.ServiceRow { service: .Grafana, state: .Unchecked }] }
+    let page = data.SettingsPage { settings: all, services: [data.ServiceRow { service: .Linear, state: .Works, says: "Synced just now." }, data.ServiceRow { service: .Grafana, state: .Unchecked }, data.ServiceRow { service: .Hex, state: .Works, says: "Hex 3.9.1 · Finch v3" }]
+        tools: [data.ToolsRow { cli: .Claude, of: .Hex, state: .Some(.Installed), files: ["~/.claude.json"] }, data.ToolsRow { cli: .Codex, of: .Hex, state: .Some(.Missing), files: ["~/.codex/config.toml"] }] }
     page.ready.insert(data.GRAFANA_TOKEN.clone(), true)
     s.show(page, 1)
     s.themes(data.ThemePage {}, t.look is .Dark)

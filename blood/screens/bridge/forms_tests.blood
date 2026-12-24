@@ -277,3 +277,44 @@ test "the wheel over the field for an answer moves what stands around it" {
     std.test.assert_eq("up", r.a.s.pane.offset() - was, -30.0)
     assert r.kept() == "" && r.sent().is_empty()
 }
+
+test "a typed answer waits while nobody knows yet what its agent asks, for that agent alone, and says so when it may have arrived" {
+    let unknown = data.CardPage { card: data.Card { board_id: id(1), column_id: id(50), created_at: base.Moment { ms: 0 }, updated_at: base.Moment { ms: 0 }, id: id(4), sort_order: json.Order {}, title: "Moor the ferry" }, row: card(4, "Moor the ferry", .Answer) }
+    for restarts in [false, true] {
+        for other_agent in [false, true] {
+            let r = rig(ferry([asks("a-1", .Question)]), 1000.0)
+            r.takes(.Card(unknown.clone()))
+            r.key(.Enter)
+            r.types("The blue one")
+            r.key(.Enter)
+            assert r.sent().len() == 1
+            if !restarts { let _ = r.a.s.went(1, .Gone(data.Gone { may_have_acted: true })) }
+            let next = r
+            if restarts {
+                let written = next.a.s.unsent()
+                next = rig([], 1000.0)
+                next.a.s = Bridge { width: 1000.0, now: base.Moment { ms: NOW }, ..Bridge.new(ui.key("window").child("bridge"), 7) }
+                next.a.s.bring_back(written)
+            }
+            next.rows = ferry([])
+            next.takes(.Card(unknown.clone()))
+            next.news()
+            assert next.kept() == "The blue one"
+            next.rows = ferry([asks("a-1", .Question)])
+            if other_agent && next.rows[0].what is .Card { row, requests } { next.rows[0].what = .Card { row: data.CardRow { thread: .Some(base.TextId { text: "t-9" }), ..row.clone() }, requests: requests.clone() } }
+            next.news()
+            assert next.kept() == if other_agent { "" } else { "The blue one" }
+            assert (other_agent || next.says().contains("It may have been done all the same.")) && next.sent().is_empty()
+        }
+    }
+    for kind in [data.RequestKind.Secret, .Approval, .Link] {
+        let r = rig(ferry([asks("a-1", kind)]), 1000.0)
+        r.takes(.Card(unknown.clone()))
+        let key = r.a.s.picked.clone()
+        r.a.s.on(.Form { key, ask: "a-1", what: .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "made-up-key" } } } }, mut ui.Cmds.new<In>())
+        assert r.a.s.unsent() == ""
+        r.rows = ferry([])
+        r.news()
+        assert r.kept() == ""
+    }
+}

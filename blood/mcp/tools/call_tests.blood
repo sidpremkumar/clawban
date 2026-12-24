@@ -91,6 +91,6 @@ test "what goes wrong after a change never reads as if nothing was done" {
     let dry: Did = with_engine(world(), call, data.Pretend { lasts: .Some(before), answers: [data.Answer { made: [], notes: [], dry_run: .Some(true) }] })
     assert dry.gone != .Some(data.Gone { may_have_acted: true })
     // The app was asked to come to the front, and nobody knows whether it did.
-    let open: Did = with_engine(world(), a_call("open", r#"{"board":"Garden"}"#, .Agent, false), data.Pretend { refuses: .Some(data.Refused { why: "No answer in time.", may_have_happened: true }) })
-    assert open.why.starts_with("No answer in time.") && open.unsure
+    let open: Did = with_engine(world(), a_call("open", r#"{"board":"Garden"}"#, .Agent, false), data.Pretend { refuses: .Some(data.Refused { why: "No answer in time.", quoted: "sample trouble", may_have_happened: true }) })
+    assert open.why.starts_with("No answer in time.") && open.unsure && open.quoted == "sample trouble"
 }

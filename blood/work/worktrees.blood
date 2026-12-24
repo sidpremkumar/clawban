@@ -4,8 +4,9 @@
 /// check again right before, a check that can't be made counts as failed, and there is no option to go past one.
 namespace work
 
-const CHANGE_MS: u64 = 30_000
-const CLOVE_MS: u64 = 60_000
+/// For making one and for removing one. Ended half way, either leaves a broken worktree, and one with many build files takes minutes. The app
+/// waits 330 s for all that a command does.
+const CHANGE_MS: u64 = 180_000
 const SIZE_MS: u64 = 3_000
 const CLONE_PATHS: [str; 3] = ["path", "worktree_path", "dir"]
 
@@ -173,8 +174,10 @@ priv fn check(at: Place, why: outside.Going, seen: Seen) -> outside.Worktree nee
         .Ok(ran) => if ran.status != 0 { out.why_not.push("Uncommitted changes can't be looked for: ${words(unhappy("git", ran))}") } else {
             // Of a folder it can't read git only says so, and ends well.
             if !ran.errors.trim().is_empty() { out.why_not.push("Git can't read all of it: ${ran.errors.trim().lines()[0]}") }
-            let (n, ignored) = read_status(ran.output)
-            if n > 0 { out.why_not.push(counted(n, "uncommitted change")) }
+            let (n, missing, ignored) = read_status(ran.output)
+            // The user may have deleted them, too, so it stays like any other.
+            let cut_off = if missing == n { ": files are missing and nothing else has changed, so a removal may have been cut off in ${at.path}" } else { "" }
+            if n > 0 { out.why_not.push("${counted(n, "uncommitted change")}$cut_off") }
             let left = Left.new()
             look_at_ignored(mut out, at.repo, ignored, mut left)
         }
@@ -359,7 +362,7 @@ fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { 
     run.timeout_ms = CHANGE_MS
     // The checks took a moment, and only what they looked at may go.
     if real(at.path) != .Some(at.path.clone()) || real(at.repo) != .Some(at.repo.clone()) { fail refused("The worktree stays, since another folder took its place meanwhile.") }
-    let ran = outside.Programs.run(run)?
+    let ran = outside.Programs.run(run) catch { no => fail if no.fault == .TimedOut { outside.Failed { why: "${no.why} Its folder may be half deleted: ${at.path}", ..no } } else { no } }
     if ran.status == 0 { return }
     if at.kind is .Clove && !(why is .GivenUpAlone) && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
         fail outside.Failed { fault: .Refused, why: data.HAS_FORKS, quoted: ran.errors.trim() }
@@ -390,7 +393,7 @@ fn make_worktree(folder: str, home: str, kind: data.WorktreeKind, branch: str, b
             clove(repo, if may_run(repo, allowed) { ["new", name.clone(), "--base", base_branch.clone(), "--json"] } else { ["new", name.clone(), "--base", base_branch.clone(), "--no-setup", "--json"] })
         } else { git(repo, ["worktree", "add", "-b", name.clone(), "--", path.clone(), base_branch.clone()]) }
         run.reads = false
-        run.timeout_ms = if by_clove { CLOVE_MS } else { CHANGE_MS }
+        run.timeout_ms = CHANGE_MS
         let ran = outside.Programs.run(run)?
         if ran.status == 0 {
             if !by_clove { return outside.Made { path, branch: name, kind: .Git } }

@@ -12,6 +12,7 @@ pub shareable extern service Sparkle {
     fn fetch() = "update_fetch";
     fn install() = "update_install";
     fn skip() = "update_skip";
+    fn leave() -> u64 = "update_leave";
     fn next() -> u64 = "update_next";
     fn take(mut text: [u8]) = "update_take";
     fn accepts(parts: [u8], mut why: [u8]) -> u64 = "update_accepts";
@@ -143,6 +144,9 @@ pub fn next_line() -> Option<str> needs { Sparkle } {
     Sparkle.take(mut text)
     .Some(std.text.from_utf8_lossy(text))
 }
+
+/// Before the app ends: waits for the installer of what was let go. `false` when that took too long, and the user was told.
+pub fn leave() -> bool needs { Sparkle } { Sparkle.leave() == 1 }
 
 pub fn act(what: Do) needs { Sparkle } {
     match what {

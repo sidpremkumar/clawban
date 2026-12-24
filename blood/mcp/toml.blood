@@ -128,60 +128,72 @@ priv fn text_at(raw: str) -> Option<str> {
 }
 
 const CODEX_SERVERS: str = "mcp_servers"
-priv fn Item.is_ours(i: Item) -> bool { i.path.len() >= 2 && i.path[0] == CODEX_SERVERS && i.path[1] == NAME }
+/// Where an entry without a program says its address. What it is then is for the user to change.
+const ADDRESSES: [str; 3] = ["url", "serverUrl", "httpUrl"]
+priv fn Item.is_ours(i: Item, name: str) -> bool { i.path.len() >= 2 && i.path[0] == CODEX_SERVERS && i.path[1] == name }
 
-/// All that is about our entry, and its command among it. Not in a form that only a person should change.
-priv fn ours_in(text: str) -> (Vec<Item>, Option<Item>) fails { Odd } {
-    let (ours, command): (Vec<Item>, Option<Item>) = ([], .None)
+/// All that is about the entry `name`, and its `key` among it. Not in a form that only a person should change.
+priv fn ours_in(text: str, name: str, key: str) -> (Vec<Item>, Option<Item>) fails { Odd } {
+    let (ours, value): (Vec<Item>, Option<Item>) = ([], .None)
     for item in items_in(text)? {
-        let is_whole: bool = item.kind is .Value { .. } && (item.path == [CODEX_SERVERS] || item.path == [CODEX_SERVERS, NAME])
-        if is_whole || item.kind == .List && item.path[0] == CODEX_SERVERS && (item.path.len() == 1 || item.is_ours()) { fail by_hand() }
-        if !item.is_ours() { continue }
+        let is_whole: bool = item.kind is .Value { .. } && (item.path == [CODEX_SERVERS] || item.path == [CODEX_SERVERS, name.clone()])
+        if is_whole || item.kind == .List && item.path[0] == CODEX_SERVERS && (item.path.len() == 1 || item.is_ours(name)) { fail by_hand(name) }
+        if !item.is_ours(name) { continue }
         ours.push(item.clone())
-        if item.path.len() == 3 && item.path[2] == "command" {
-            if command.is_some() || !(item.kind is .Value { .. }) { fail by_hand() }
-            command = .Some(item.clone())
+        if item.path.len() == 3 && item.path[2] == key {
+            if value.is_some() || !(item.kind is .Value { .. }) { fail by_hand(name) }
+            value = .Some(item.clone())
         }
     }
-    (ours, command)
+    (ours, value)
 }
-priv fn by_hand() -> Odd { Odd { why: "Clawban's entry there has a form that has to be changed by hand" } }
+fn by_hand(name: str) -> Odd { Odd { why: "the entry \"$name\" there has a form that has to be changed by hand" } }
 
-/// What our entry runs, "" when it says nothing Clawban can read. `.None` without one.
-fn codex_command(text: str) -> Option<str> fails { Odd } {
-    let (ours, command): (Vec<Item>, Option<Item>) = ours_in(text)?
+/// What the entry runs, "" when it says nothing Clawban can read or has other arguments. `.None` without one.
+fn codex_command(text: str, e: Entry) -> Option<str> fails { Odd } {
+    let (ours, command): (Vec<Item>, Option<Item>) = ours_in(text, e.name, "command")?
     if ours.is_empty() { return .None }
+    let (_, args): (Vec<Item>, Option<Item>) = ours_in(text, e.name, "args")?
+    if !e.has_args(if args is .Some(item) && item.kind is .Value { at, end, .. } { text[at..end].clone() } else { "" }) { return .Some("") }
     .Some(if command is .Some(item) && item.kind is .Value { at, end, .. } { text_at(text[at..end].clone()) ?? "" } else { "" })
 }
 
-/// `text` with our entry running `program`. All else that the entry says stays.
-fn codex_with(text: str, program: str) -> str fails { Odd } {
-    if codex_command(text)? == .Some(program.clone()) { return text.clone() }
-    let (ours, command): (Vec<Item>, Option<Item>) = ours_in(text)?
-    let (value, newline): (str, str) = (std.json.encode<str>(program), if text.contains("\r\n") { "\r\n" } else { "\n" })
-    let end: str = if text.is_empty() || text.ends_with("\n") { "" } else { newline.clone() }
-    let now: str = if command is .Some(item) && item.kind is .Value { at, end, .. } { json.put(text, at, end, value) } else {
-        let head: Vec<Item> = [item.clone() for item in ours if item.kind == .Table && item.path.len() == 2]
-        // Keys such as `clawban.args` in the table above it: a table of its own can't stand beside them.
-        if head.is_empty() && ours.any({ item => if item.kind is .Value { depth, .. } { depth < 2 } else { false } }) { fail by_hand() }
-        if head.is_empty() { "$text$end${if text.is_empty() { "" } else { newline }}[$CODEX_SERVERS.$NAME]${newline}command = $value$newline" } else {
-            let at: u64 = head[0].to
-            json.put(text, at, at, "${if at == text.len() { end } else { "" }}command = $value$newline")
-        }
-    }
-    if codex_command(now)? != .Some(program.clone()) { fail by_hand() }
+/// `text` with that entry. All else that the entry says stays.
+fn codex_with(text: str, e: Entry) -> str fails { Odd } {
+    if codex_command(text, e)? == .Some(e.program.clone()) { return text.clone() }
+    // Codex reaches a server by its address or starts a program, never both.
+    if ours_in(text, e.name, "command")?.1.is_none() { for key in ADDRESSES { if ours_in(text, e.name, key)?.1.is_some() { fail by_hand(e.name) } } }
+    // The later one comes to stand first.
+    let now: str = if e.args.is_empty() { text.clone() } else { codex_set(text, e, "args", std.json.encode(e.args))? }
+    now = codex_set(now, e, "command", std.json.encode<str>(e.program))?
+    if codex_command(now, e)? != .Some(e.program.clone()) { fail by_hand(e.name) }
     now
 }
 
-/// `text` without our entry, and without one of the empty lines around it.
-fn codex_without(text: str) -> str fails { Odd } {
-    let (ours, _) = ours_in(text)?
+priv fn codex_set(text: str, e: Entry, key: str, value: str) -> str fails { Odd } {
+    let (ours, old): (Vec<Item>, Option<Item>) = ours_in(text, e.name, key)?
+    let newline: str = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let end: str = if text.is_empty() || text.ends_with("\n") { "" } else { newline.clone() }
+    if old is .Some(item) && item.kind is .Value { at, end, .. } { json.put(text, at, end, value) } else {
+        let head: Vec<Item> = [item.clone() for item in ours if item.kind == .Table && item.path.len() == 2]
+        // Keys such as `clawban.args` in the table above it: a table of its own can't stand beside them.
+        if head.is_empty() && ours.any({ item => if item.kind is .Value { depth, .. } { depth < 2 } else { false } }) { fail by_hand(e.name) }
+        if head.is_empty() { "$text$end${if text.is_empty() { "" } else { newline }}[$CODEX_SERVERS.${e.name}]${newline}$key = $value$newline" } else {
+            let at: u64 = head[0].to
+            json.put(text, at, at, "${if at == text.len() { end } else { "" }}$key = $value$newline")
+        }
+    }
+}
+
+/// `text` without the entry `name`, and without one of the empty lines around it.
+fn codex_without(text: str, name: str) -> str fails { Odd } {
+    let (ours, _) = ours_in(text, name, "command")?
     let all: Vec<Item> = items_in(text)?
     let (out, at): (str, u64) = ("", 0)
     for i in 0..all.len() {
-        if !all[i].is_ours() { continue }
+        if !all[i].is_ours(name) { continue }
         // Comments between two of its lines are about it.
-        let from: u64 = if i > 0 && all[i - 1].is_ours() { at } else { all[i].from }
+        let from: u64 = if i > 0 && all[i - 1].is_ours(name) { at } else { all[i].from }
         out = "$out${text[at..from]}"
         at = all[i].to
     }

@@ -259,10 +259,28 @@ test "a card that goes hands-off takes back only its own lines, and not what is 
         assert std.sys.Fs.read_text("/boards/logs/moves.log")? == "${AT.text()} Garden: “take” hands-off ON (suppressed 2 queued message(s))\n"
         // What has failed isn't on its way any more, and what was given up stays.
         o.sent("out", .Failed { why: "" }, AT)
-        o.boards.value.outbox[1].value.given_up = .Some("")
-        o.boards.value.outbox[1].value.lines[0].value.card = .Some(FIRST)
+        assert texts(o) == ["theirs"]
+        o.boards.value.outbox[0].value.given_up = .Some("")
+        o.boards.value.outbox[0].value.lines[0].value.card = .Some(FIRST)
         for title in ["give", "take"] { let _ = o.act(asking(title, title), AT)? }
         assert texts(o) == ["theirs"]
+    }
+}
+
+test "what is just being sent about a card that goes hands-off isn't tried again when it doesn't get through" {
+    for how in [Sent.NotNow, .Failed { why: "" }] {
+        provide { std.sys.MemFs, std.sys.Random.Live, Titles } {
+            let o: Owner = opened("one")?
+            seat_somebody(mut o)
+            let _ = put_down(mut o.boards.value.outbox, "ours", HOME, .Captain, .Some(FIRST), "ours", [], AT)
+            let _ = put_down(mut o.boards.value.outbox, "ours too", HOME, .Captain, .Some(SECOND), "theirs", [], AT)
+            assert o.due(AT).len() == 1
+            let _ = o.act(asking("a", "take"), AT)?
+            o.sent("ours", how, AT)
+            assert texts(o) == ["theirs"] && letters(opened("two")?).len() == 1
+            let next: Vec<Message> = o.due(later(3_600))
+            assert next.len() == 1 && next[0].text == "theirs"
+        }
     }
 }
 
