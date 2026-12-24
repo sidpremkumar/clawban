@@ -44,6 +44,8 @@ pub struct Window {
     bench: Bench = Bench {}
     themes: Looks = Looks {}
     making: Making = Making {}
+    led: Led = Led {}
+    finds: Finds = Finds {}
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
     /// How the services stand.
@@ -85,6 +87,8 @@ pub struct Window {
     saved: u64 = 0
     is_due: bool = false
     quick: Quick = Quick {}
+    /// Cards that get a pull request's title.
+    namings: Vec<Naming> = []
     timings: Timings = Timings {}
     prefs: Prefs = Prefs {}
 }
@@ -102,6 +106,8 @@ fn Window.count_waiting(mut w: Window) { w.side.waiting = data.count_waiting(w.b
 
 fn Window.act(mut w: Window, move command: data.Command, hides: bool = false) {
     w.count += 1
+    if hides { w.led.has_secret = false }
+    if naming(w.count, command) is .Some(one) { w.namings.push(one) }
     w.orders.push(.Act { n: w.count, command: move command, hides })
 }
 
@@ -128,6 +134,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         w.looks.retain { one => one != n }
         return .None
     }
+    if w.names(what) { return .None }
     if what is .Ended { n, how } {
         // What didn't arrive is in its box again, also an answer.
         let (was, is_back) = (w.chats.in_box(), w.chats.answers(n) && !(how is .Did(_)))
@@ -138,14 +145,14 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) { return .None }
+        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) || w.finds_went(n, how) || w.card_went(n, how) || w.prefs_went(n, how) { return .None }
     }
     if w.quick.came(what) { return .None }
     if what is .Page { it } {
         w.inbox_takes(it)
         w.making.takes(it, w.boards.boards.clone())
     }
-    if w.canvases_take(what) { return .None }
+    if w.canvases_take(what) || w.finds_take(what) { return .None }
     if what is .Unread { it } {
         if w.making.misses(it) {
             // A chat may wait for the same list.
@@ -245,7 +252,8 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
             return .Some(refusal(it.why))
         }
         .Ended { how: .Did(answer), .. } => {
-            for at in answer.made { if at is .Board(id) { w.made = .Some(id) } }
+            // An import makes a board for Rex's panes on its way, and leaves the user where they are.
+            for at in answer.made { if at is .Board(id) && w.finds.import.is_empty() { w.made = .Some(id) } }
             w.go_to_made()
             if !answer.notes.is_empty() { return .Some(kit.Toast { mood: .Info, title: std.text.join(answer.notes, " ") }) }
         }
@@ -259,6 +267,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
 /// Without an engine nobody can take a secret, and it may be long until one is there. So one that is half typed doesn't wait for it. Nor
 /// does it wait for the next window. What else takes its field away, each screen sees after the next layout.
 fn Window.drop_secrets(mut w: Window) {
+    w.led.has_secret = false
     w.chats.screen.drop_secrets()
     for s in mut w.prefs.open { s.drop_secrets() }
     w.inbox.screen.drop_secrets()
@@ -287,7 +296,10 @@ fn Window.read(mut w: Window) {
     for one in w.card_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.canvas_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    w.tell_finds()
+    for one in w.finds.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.making.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.naming_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
     for s in w.prefs.open { for one in s.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if reads != w.reads {
@@ -451,6 +463,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     draw_canvases_over(w, t, mut v)
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
     draw_making(w, t, mut v)
+    draw_finds(w, t, mut v)
     draw_prefs(w, t, mut v)
 }
 

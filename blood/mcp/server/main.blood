@@ -5,9 +5,6 @@ namespace mcp.server
 struct Stop { why: str }
 bundle Needs = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc, std.tasks.Tasks, engine.Codes, mcp.Same, outside.CommonCrypto }
 
-/// Until the tools are there.
-layer NoTools: mcp.Runs { fn run(asked: mcp.Request, caller: mcp.Caller, fence: base.Fence) -> mcp.Ran { mcp.Ran { text: "This build has no tools yet.", is_error: true } } }
-
 layer ToEngine(socket: str): mcp.Notes needs { std.sys.Net, std.sys.Poll, std.sys.Clock, engine.Codes } { fn denied(what: data.Denial) { engine.tell_denied(socket, data.BUILD, what) } }
 
 pub fn main() -> u8 {
@@ -27,7 +24,7 @@ priv fn run() needs { Needs } fails { Stop } {
     let socket: str = std.path.join(place.path(), engine.SOCKET)
     let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
     let listener: std.os.Fd = mcp.listen() catch { e => fail Stop { why: "It can't listen on this Mac: ${e.kind.message()}" } }
-    provide { outside.AppleHashes, NoTools, ToEngine(socket), engine.Beside(socket, data.BUILD, engine.Patience {}) } {
+    provide { outside.AppleHashes, ToEngine(socket), engine.Beside(socket, data.BUILD, engine.Patience {}) } { provide { Tools(place.path(), home) } {
         mcp.serve(move listener, folder, mcp.Limits {}, true) catch { e => fail Stop { why: e.why } }
-    }
+    } }
 }

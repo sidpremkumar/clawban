@@ -94,6 +94,16 @@ test "an agent's chat is read from its end, with what it asks" {
     assert does(w, "read_agent", r#"{"card":"Mend the fence"}"#).said.is_none()
 }
 
+test "what waits for the user alone is named to an agent, without what could be picked or opened" {
+    for (kind, name) in [(data.RequestKind.Approval, "approval"), (.Secret, "secret"), (.Link, "link")] {
+        let w: World = staffed()
+        chatting(mut w, .Waiting, [], [data.Request { id: "r-1", kind, text: "Go on?", choices: [data.InboxOption { label: "Made-up choice" }], url: .Some("https://example.com/made-up") }])
+        let did: Did = does(w, "read_agent", r#"{"card":"Mend the fence"}"#)
+        assert did.at("other_requests.0") == "{\"kind\":\"$name\",\"title\":\"Go on?\"}" && did.at("other_requests.1") == "" && did.at("pending_questions") == "" && did.at("needs_input") == "true"
+        assert did.said is .Some(all) && all.data is .Some(data) && !data.encode().contains("ade-up")
+    }
+}
+
 test "the user's answer to an agent's question is passed on" {
     let w: World = staffed(.Waiting)
     let answer: fn(World, str) -> Did = { w, answers => does(w, "answer_agent", "{\"card\":\"Mend the fence\",\"answers\":$answers}") }
@@ -146,12 +156,36 @@ test "nobody reaches the agent of a card the user handles, or of another board" 
     let tools: Vec<(str, str)> = [("start_agent", ""), ("send_to_agent", r#","message":"x""#), ("read_agent", ""), ("answer_agent", r#","answers":{"q-1":"Oak"}"#), ("detach_agent", ""), ("settle_thread", "")]
     for by in roles(GARDEN) {
         for (tool, args) in tools {
-            let away: Did = held(w, tool, "{\"card\":\"${card_id(21)}\"$args}", by)
-            assert away.said.is_none() && away.asks.is_empty() && !away.why.contains("Paint the door")
+            // Its id, a link to it or its title: the engine is asked for the caller's own board, and for nothing about that card.
+            for other in [card_id(21), "clawban://card/${card_id(21)}", "Paint the door"] {
+                let away: Did = held(w, tool, "{\"card\":\"$other\"$args}", by)
+                assert away.said.is_none() && away.asks.is_empty() && away.why.starts_with("No card \"$other\" on board \"Garden\".") && away.only_garden()
+            }
             let theirs: World = w.clone()
             theirs.cards[0].hands_off = .Some(true)
             let no: Did = held(theirs, tool, "{\"card\":\"${card_id(11)}\"$args}", by)
-            assert no.asks.is_empty() && no.why.contains("hands-off: The user handles this card themselves") && !no.why.contains("t-agent")
+            assert no.asks.is_empty() && no.why.contains("hands-off: The user handles this card themselves") && !no.why.contains("t-agent") && !no.reads.any({ r => r is .Chat { .. } })
         }
     }
+}
+
+test "in a dry run nothing is said to have reached an agent" {
+    let w: World = staffed(.Completed)
+    let would: fn(str) -> str = { what => "This is a dry run: $what, and nothing was. [Open in Clawban](clawban://card/${card_id(11)})" }
+    let send: Did = dried(w, "send_to_agent", r#"{"card":"Mend the fence","message":"x","deliver":"now"}"#)
+    assert send.words() == would("the message would have been sent to the agent on \"Mend the fence\"") && send.at("id") == card_id(11)
+    let put_away: Did = dried(w, "settle_thread", r#"{"card":"Mend the fence"}"#)
+    assert put_away.words() == would("the T3 thread for \"Mend the fence\" would have been settled") && put_away.at("settled") == "false"
+    assert dried(w, "settle_thread", r#"{"card":"Mend the fence","settled":false}"#).words() == would("the T3 thread for \"Mend the fence\" would have been unsettled")
+    assert !dried(w, "detach_agent", r#"{"card":"Mend the fence"}"#).words().contains("dry run")
+    in_pane(mut w)
+    assert dried(w, "detach_agent", r#"{"card":"Mend the fence"}"#).words().contains("no longer tracks it. This is a dry run, so its pane wasn't let go of. [")
+    assert dried(w, "settle_thread", r#"{"card":"Mend the fence"}"#).words() == would("the Rex pane for \"Mend the fence\" would have been settled")
+    let asking: World = staffed(.Waiting)
+    chatting(mut asking, .Waiting, [], [a_question()])
+    let answer: str = dried(asking, "answer_agent", r#"{"card":"Mend the fence","answers":{"q-1":"Oak"}}"#).words()
+    assert answer.starts_with("This is a dry run: the user's answer would have been sent to the agent on \"Mend the fence\" (") && answer.contains("Which wood? → Oak") && !answer.contains("carries on")
+    let free: World = equipped()
+    free.boards[0].t3 = .Some(json.keep(t3_place("g")))
+    assert dried(free, "start_agent", r#"{"card":"Mend the fence"}"#).words() == would("an agent would have been started on \"Mend the fence\"")
 }
