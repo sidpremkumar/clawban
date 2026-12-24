@@ -7,6 +7,7 @@ priv fn a_page(n: u64) -> data.PullPage { data.PullPage { base: "main", merge: .
 /// The window on the pull requests, with 7 and 8 in the list.
 priv fn on_list() -> Rig {
     let r = rig()
+    r.a.window.pulls.beside.fence = .Some(base.Fence.new(std.Uuid { hi: 1, lo: 2 }))
     r.page(boards(2))
     r.hear(.Do { it: .PullRequests })
     r.reads_as(.AllPulls, .AllPulls(data.PullsPage { repos: [data.RepoPulls { repo: "acme/garden", pulls: [data.PullRow { pull: a_pull(7) }, data.PullRow { pull: a_pull(8), card: .Some(number(4)) }] }] }))
