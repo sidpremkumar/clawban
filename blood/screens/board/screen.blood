@@ -96,8 +96,11 @@ pub fn Screen.show(mut s: Screen, page: data.BoardPage, revision: u64, mut cmds:
     s.seen = revision
     s.page = .Some(page.clone())
     s.starts.retain({ one => !one.is_over })
-    if s.ahead.is_empty() && s.awaits.is_none() { s.again(mut cmds) }
+    if !s.is_ahead() { s.again(mut cmds) }
 }
+
+/// Whether the board is ahead of its page. `again` would show what was before the user did something.
+pub fn Screen.is_ahead(s: Screen) -> bool { !s.ahead.is_empty() || s.awaits.is_some() }
 
 /// The page that `Out.Fresh` asked for.
 pub fn Screen.fresh(mut s: Screen, n: u64, page: data.BoardPage, revision: u64, mut cmds: ui.Cmds<In>) {
@@ -242,7 +245,7 @@ pub fn Screen.went(mut s: Screen, n: u64, how: data.How, mut cmds: ui.Cmds<In>) 
             s.outs.push(.Fresh { n: s.count })
         }
     }
-    if shows && s.ahead.is_empty() && s.awaits.is_none() { s.again(mut cmds) }
+    if shows && !s.is_ahead() { s.again(mut cmds) }
 }
 
 priv fn Screen.asks(mut s: Screen, command: data.Command) -> u64 {
@@ -461,7 +464,7 @@ priv fn Screen.option(mut s: Screen, pick: board.OptionPick, mut cmds: ui.Cmds<I
 }
 
 /// Its entries say what they do, so `send` is all the window adds.
-pub fn Screen.menu<Msg>(s: Screen, of: Of, send: |In| -> Msg) -> shell.Menu<Msg> {
+pub fn Screen.menu<Msg>(s: Screen, of: Of, send: |move In| -> Msg) -> shell.Menu<Msg> {
     match of {
         .Card(at) => s.board.card_menu(at, { what => send(.Board(what.clone())) })
         .Column(col) => s.board.column_menu(col, { what => send(.Board(what.clone())) })
