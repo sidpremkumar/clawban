@@ -11,11 +11,12 @@ fn tab_of(filter: screens.pick.Filter) -> u64 {
 
 /// For the window. Only `Do` changes anything, and it comes from the user's own press alone.
 @derive(Eq) pub enum Wish {
-    /// Opens a pull request where the user's settings say. Its address is as GitHub or an agent gave it, so the window opens it in a browser or
-    /// another app only when `base.is_web` says that it is one of the web.
+    /// Shows the page of a pull request.
     Pull(str)
     /// Opens an address in the browser. It is always one of the web.
     Web(str)
+    /// Opens an address that stands in what someone wrote, where the settings say.
+    Link(str)
     /// Opens a pull request in Linear.
     Linear(str)
     Copy(str)
@@ -23,6 +24,12 @@ fn tab_of(filter: screens.pick.Filter) -> u64 {
     Card(base.Id<base.of.Card>)
     /// `went` hears how it ended, by its number.
     Do { n: u64, command: data.Command }
+    /// Has a page read again. It comes back as each does, also when it says the same.
+    Again(data.Read)
+    /// The same for a list, which the engine keeps for a while: it is asked of GitHub.
+    Anew(data.Read)
+    /// Names something in the chat beside the pull request, with these words in its box.
+    Mention(str)
     /// Something to do to the native box of a slot.
     Box { slot: u32, order: kit.composer.Order }
 }

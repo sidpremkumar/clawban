@@ -126,14 +126,6 @@ pub fn AppLink.url(l: AppLink) -> str {
     }
 }
 
-/// A link for a message. `label` can be a title that anybody wrote, so what would end or break the link goes: it is on one line, with no
-/// bracket, no backtick, and no backslash at its end.
-pub fn link_to(label: str, url: str) -> str {
-    let text = base.one_line(base.printable(label)).replace("[", "(").replace("]", ")").replace("`", "'")
-    while text.ends_with("\\") { text = text[..text.len() - 1].trim_end_view().to_owned() }
-    "[$text]($url)"
-}
-
 /// What a bare link to it reads as in a chat.
 pub fn Place.label(p: Place) -> str {
     match p {
@@ -182,6 +174,21 @@ pub struct LinkIndex {
     numbers: Map<str, str> = Map.new()
     /// `repo` and `owner/repo`, in small letters, to `owner/repo`. Under "" is the board's repository, if it has just one.
     repositories: Map<str, str> = Map.new()
+    /// Code such as `app/gate.txt:7` links to that place, by an address that begins with `PLACE`. Whoever sets it knows where the files are.
+    pub places: bool = false
+}
+
+/// Only an app's own screen follows it, and never macOS.
+pub const PLACE: str = "place:"
+
+/// Whether it names a file and a line of it, or some.
+fn is_place(text: str) -> bool {
+    let found: Option<u64> = try text.rfind(":")
+    let .Some(at) = found else { return false }
+    let (path, lines): (view str, view str) = (text[..at], text[at + 1..])
+    let end = lines.skip_bytes(0, std.text.is_ascii_digit)
+    let is_range = end < lines.len() && lines.byte(end) == '-' && end + 1 < lines.len() && lines.skip_bytes(end + 1, std.text.is_ascii_digit) == lines.len()
+    end > 0 && end < 8 && (end == lines.len() || is_range) && (path.contains("/") || path.contains(".")) && !path.contains(" ") && !path.contains(":")
 }
 
 priv fn note(mut names: Map<str, str>, name: str, value: str) {

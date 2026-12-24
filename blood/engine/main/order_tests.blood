@@ -80,7 +80,7 @@ layer Nothing: engine.Outside, engine.Zone {
     fn minutes() -> i64 { 0 }
 }
 
-test "an engine whose app is gone ends half a minute later by itself, with its boards on the disk" {
+test "an engine whose app is gone ends half a minute later by itself, with a new user's first board on the disk" {
     provide { std.sys.Host, engine.Limits, engine.Codes, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let dir = std.r#test.TempDir.new_in("/tmp", "order")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -105,7 +105,81 @@ test "an engine whose app is gone ends half a minute later by itself, with its b
             let is_good: bool = provide { engine.InStore(b.place, b.held) } { (try b.server.serve(mut b.hub, b.listener, b.desk)).is_ok() }
             let took: u64 = (Shared.with_mutex(night) { mut n => n.now } - begins) / MS
             b.release()
+            let boards = std.json.decode<json.Kept<data.Workspace>>(std.sys.Fs.read_text("$home/workspace.json")?)?.value
+            assert boards.boards.len() == 1 && boards.boards[0].value.name == data.FIRST_BOARD && boards.boards[0].value.columns.len() == data.FIRST_COLUMNS.len() && boards.cards.len() == 2
             assert is_good && is_kept && took == data.ALONE_MS.to_u64() && std.sys.Fs.exists("$home/workspace.json")? && !std.sys.Fs.exists("$home/renders/canvas-old.png")?
+        }
+    }
+}
+
+priv fn set_mode(path: str, mode: u32) needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.os.fchmod(fd.borrow().raw_fd(), mode)?
+}
+
+/// What the folder has been left with, and what a start of the engine makes of it: a refusal that says this, or so many boards.
+priv struct Left { name: str = "", text: str = "", is_shut: bool = false, is_ours: bool = false, refusal: str = "", boards: u64 = 0 }
+
+test "the first board is made once, only in a folder that was read to its end and has nothing of anybody's, and nothing there is written over" {
+    provide { std.sys.Host, std.os.Libc, engine.Limits, engine.Codes, rules.Rules, missions.Rules, linear.Sync, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
+        let (none, gone, old) = (std.json.encode(json.keep(data.Workspace {})), "aren't in their folder", "from an older Clawban")
+        let done = data.Workspace { boards: [json.keep(data.Board { created_at: today(), id: base.Id { uuid: std.Uuid { hi: 1, lo: 1 } }, name: "Garden", sort_order: json.Order { value: 1.0 }, completed_at: .Some(today()) })] }
+        let half = "Your boards can't be read"
+        for it in [
+            Left { boards: 1 }
+            // The engine was cut off while it saved the first one.
+            Left { name: ".workspace.json.0a1b2c3d.clawban-tmp", text: "{\"schema\"", boards: 1 }
+            // Damaged, empty, shut, written by a newer Clawban, and not down from iCloud yet.
+            Left { name: "workspace.json", text: "{ not json", refusal: half.clone() }, Left { name: "workspace.json", refusal: half.clone() }
+            Left { name: "workspace.json", text: none.clone(), is_shut: true, refusal: half.clone() }
+            Left { name: "workspace.json", text: "{\"schema\":999,\"boards\":[],\"cards\":[]}", refusal: half.clone() }
+            Left { name: ".workspace.json.icloud", text: "x", refusal: half.clone() }
+            // Only a copy, or what else says that there were boards.
+            Left { name: "workspace.backup.json", text: none.clone(), refusal: gone.clone() }, Left { name: "workspace.unreadable-1.json", text: "{", refusal: gone.clone() }
+            Left { name: "settings.json", text: "{}", refusal: gone.clone() }, Left { name: "canvases/plan.html", text: "x", refusal: gone.clone() }
+            // An older Clawban's boards, and other things of its own, with which the engine starts.
+            Left { name: "workspace.json", text: "{\"schema\":1,\"boards\":[],\"cards\":[]}", refusal: old.clone() }, Left { name: "store.json", text: "{\"version\":1}", refusal: old.clone() }
+            Left { name: "icons/boat.png", text: "x" }, Left { name: "secrets.json", text: "{}" }, Left { name: ".secrets.json.icloud", text: "x" }, Left { name: "session-restarts.json", text: "{}" }, Left { name: "tokens/panes.json", text: "[]" }
+            // The user deleted every board, or completed it, here or in an older Clawban.
+            Left { name: "workspace.json", text: none.clone(), is_ours: true }, Left { name: "workspace.json", text: std.json.encode(json.keep(done.clone())), is_ours: true, boards: 1 }
+            Left { name: "workspace.json", text: none.clone() }, Left { name: "workspace.json", text: std.json.encode(json.keep(done.clone())), boards: 1 }
+        ] {
+            let dir = std.r#test.TempDir.new_in("/tmp", "order")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let home: str = dir.join("data")?
+            let path = "$home/${it.name}"
+            if it.name != "" {
+                std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+                std.sys.write_text(path, it.text)?
+                if it.is_shut { set_mode(path, 0)? }
+                // On a disk that takes no notes this tells the engine that it saved the boards itself.
+                if it.is_ours { std.sys.write_text("$home/workspace.saved", std.text.to_hex(files.Notes.hash(std.bytes.of_str(it.text))))? }
+            }
+            let boards = "$home/workspace.json"
+            let was: str = ""
+            // The second start finds what the first one left, even when that ended before it left its sign beside the folder.
+            for turn in 0..2 {
+                provide { Told(home, "/made/up"), engine.OnThisMac, engine.NoBearers, Nothing, Nobody } {
+                    match move (try begun("7")) {
+                        .Ok(b) => {
+                            let all: u64 = b.server.owner.boards.value.boards.len()
+                            b.release()
+                            assert it.refusal == "" && all == it.boards
+                        }
+                        .Err(why) => { assert it.refusal != "" && why.why.contains(it.refusal) && (it.name == "workspace.json" || !std.sys.Fs.exists(boards)?) }
+                    }
+                }
+                if it.refusal != "" { continue }
+                let now = std.sys.Fs.read_text(boards)?
+                if turn == 0 { was = now } else { assert now == was }
+                std.sys.Fs.remove("$home.had-boards")?
+            }
+            // Nobody can read the one that is shut, so only its size tells.
+            if it.is_shut { assert std.sys.Fs.stat(path)?.len == it.text.len(); continue }
+            // An older Clawban's boards get a line that says when this one came, and nothing else.
+            if it.name == "workspace.json" && it.refusal == "" && !it.is_ours { assert std.json.decode<json.Kept<data.Workspace>>(was)?.value.before.is_some(); continue }
+            if it.name != "" && !it.name.ends_with("-tmp") { assert std.sys.Fs.read_text(path)? == it.text }
         }
     }
 }

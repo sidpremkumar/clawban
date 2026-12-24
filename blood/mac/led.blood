@@ -12,15 +12,16 @@ struct Led {
     has_secret: bool = false
 }
 
-/// The window comes to the front. While the user is in Clawban already, a sheet or Settings are open or a secret is typed, it stays where
-/// it is and says that there is something to see.
+/// The window comes to the front. While the user is in Clawban already, a sheet or Settings are open, a secret is typed or the pull request
+/// in sight has unsent words, it stays where it is and says that there is something to see.
 fn Mac.leads(mut a: Mac, at: data.Place, mut cmds: ui.Cmds<Msg>) {
     let is_here: bool = a.window.is_front && a.open && a.window.is_seen || a.window.quick.on
     if !is_here {
         a.reopen()
         a.asks.push(.Lead)
     }
-    if is_here || a.window.led.has_secret || a.window.prefs.is_open() || a.window.making.is_open() || a.window.finds.is_open() || a.window.board_prefs.is_open() || a.window.card.sheets.shown().is_some() {
+    let writes: bool = a.window.side.on is .Pulls && a.window.pulls.has_draft()
+    if is_here || writes || a.window.led.has_secret || a.window.prefs.is_open() || a.window.making.is_open() || a.window.finds.is_open() || a.window.board_prefs.is_open() || a.window.card.sheets.shown().is_some() {
         a.window.led.to = .Some(at.clone())
         a.show(kit.Toast { mood: .Info, title: "An agent wants to show you something.", actions: [kit.ToastAction { name: GO, label: "Show" }], key: GO, stays: true }, mut cmds)
         return

@@ -96,6 +96,7 @@ fn Loop.hear_box<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.
     // What was heard before this may have ended the window, and the app can't draw it then. Nobody gets its picture any more.
     if l.seat.changed && !App.windows(l.seat.app).view_of().any({ s => s.win == win }) {
         if heard is .PastePicture { path } { forget(path) }
+        if heard is .Written { paths, .. } { for path in paths { forget(path) } }
         return
     }
     if App.typed(l.seat.app, win, slot, move heard) is .Some(msg) { l.send_to(win, msg) }
@@ -334,6 +335,9 @@ fn Pane.move_pictures<Win, Msg>(mut p: Pane<Win, Msg>, still: bool, step: |u64| 
     if next == 0 { .None } else { .Some(next) }
 }
 
+/// Whether that is all that this app may be given.
+fn is_for(app: AgentApp, page: str) -> bool { if page == "" { true } else if app == .Rex { false } else if base.thread_in(page) is .Some((_, thread)) { base.thread_page(page, thread) == .Some(page.clone()) } else { false } }
+
 /// Runs before `close_gone`, so that what the last window asked for as it closed is still done.
 fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.Storable>(mut l: Loop<A, Win, Msg>) needs { ui.WindowHost, Native, Composers, std.sys.Fs } {
     let asks = App.asks(mut l.seat.app)
@@ -359,6 +363,7 @@ fn Loop.do_asks<A: App<Win, Msg>, Win: std.Copy + std.Eq, Msg: std.Clone + std.S
             .OpenMedia { path } => Native.open_media(std.bytes.of_str(path))
             .OpenWeb { url } => Native.open_web(std.bytes.of_str(url))
             .OpenFirst { apps, url } => if !opens_first(apps, { app => Native.open_app(std.bytes.of_str(app)) }) { Native.open_web(std.bytes.of_str(url)) }
+            .OpenIn { app, page, opened, missing } => l.send(if is_for(app, page) && Native.open_in(if app == .T3 { 1 } else { 2 }, std.bytes.of_str(page)) == 1 { opened } else { missing })
             .PickFolder { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 0) } }
             .PickFiles { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 1) } }
             .PickPicture { win } => { if l.host_of(win) is .Some(host) { Native.pick(host, 2) } }

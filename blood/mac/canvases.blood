@@ -24,6 +24,8 @@ struct Canvases {
     /// Whether a screen has one beside it.
     is_beside: bool = false
     page: Option<(base.Id<base.of.Board>, data.CanvasesPage)> = .None
+    /// The command that asks the captain for one, by its number, until the engine has passed it on.
+    sending: Option<u64> = .None
     /// Goes up with each page of the canvases or of a board.
     news: u64 = 0
     /// To be read now, whatever the window had of it before, and by the number of the question what was asked for.
@@ -183,7 +185,7 @@ fn Canvases.web_html(c: Canvases, slot: u32) -> str { std.text.join([s.screen.pa
 /// What a page in the window does. One that went out of sight has nothing more to say, and in a window that nobody sees nobody clicks.
 fn Window.page_heard(mut w: Window, slot: u32, it: kit.WebEvent) {
     if !w.is_open || !w.is_seen && it is .Link { .. } | .Picked(_) { return }
-    if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else { w.canvases.heard(slot, it) }
+    if w.side.on is .Bridge { let _ = w.bridge.pages.heard(slot, it) } else if slot < CANVAS_SLOT { if w.has_inbox_tab() || w.is_with_captain() { let _ = w.inbox.screen.pages.heard(slot, it) } } else { w.canvases.heard(slot, it) }
 }
 
 fn Canvases.heard(mut c: Canvases, slot: u32, it: kit.WebEvent) {
@@ -231,6 +233,10 @@ fn Window.heed_canvases(mut w: Window) {
                 .Quote { text } => w.quote(text)
                 .Browse { url } => w.open_web(url)
                 .Copy { text } => w.chats.asks.push(.Copy { text: text.clone() })
+                .Ask => if w.canvases.sending.is_none() && w.on is .Some(board) {
+                    w.act(.Crew(.AskForCanvas { board }))
+                    w.canvases.sends(.Some(w.count))
+                }
                 .Menu { .. } => w.canvases.spots[at].screen.outs.push(out.clone())
             }
         }
@@ -251,6 +257,11 @@ fn Window.heed_canvases(mut w: Window) {
             }
         }
     }
+}
+
+fn Canvases.sends(mut c: Canvases, n: Option<u64>) {
+    c.sending = n
+    c.spots[BESIDE].screen.is_sending = n.is_some()
 }
 
 /// Puts words into the box of the chat that the panel has, which is the captain's when it shows none. Nothing is sent.

@@ -5,10 +5,10 @@ namespace screens.review
 @derive(Copy, Eq) struct Cursor { file: u64, from: u64, at: u64 }
 
 /// `read` is what stood there: at another commit other lines can have these numbers.
-@derive(Eq) struct Lines { path: str, side: data.DiffSide, first: u32, last: u32, read: str }
+@derive(std.Json, Eq) struct Lines { path: str, side: data.DiffSide, first: u32, last: u32, read: str }
 
 /// A comment that goes out with the review.
-@derive(Eq) struct Pending { on: Lines, text: str }
+@derive(std.Json, Eq) struct Pending { on: Lines, text: str }
 
 /// "line 12", "lines 12–14"
 fn Lines.words(l: Lines) -> str { if l.first == l.last { "line ${l.last}" } else { "lines ${l.first}–${l.last}" } }

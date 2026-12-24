@@ -277,3 +277,34 @@ test "one attached file that isn't as the app makes them refuses the whole messa
         assert o.act_all([pasting("a", .User, many[..5].to_vec())], AT).after.len() == 1
     }
 }
+
+fn quick(by: data.Caller, change: str, pictures: Vec<str>) -> data.Ask {
+    data.Ask { change: change.clone(), by, command: .Agent(.QuickTask { board: HOME, column: .None, ticket: .None, hands_off: false, how: digs(.Some("Dig")), pictures: pictures.clone() }) }
+}
+
+test "a new session's pictures and files go to its agent by their paths, only from the user, and one that isn't there starts nobody" {
+    provide { std.sys.Host, Boards(.Rewrites), NoMissions, Syncs, Plain, OnThisMac, Ahead } {
+        let dir = std.r#test.TempDir.new_in("/tmp", "engine")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (home, other): (str, str) = (dir.join("home")?, PASTED.replace("0", "f"))
+        let o: Owner = Owner.new("one", home, std.json.decode<json.Kept<data.Workspace>>(START)?, data.Settings {}, data.Seen { at: AT, zone_minutes: 0 })?
+        paste(home, PASTED, PNG[..].to_vec())?
+        std.sys.Fs.make_dir_all("$home/attachments/$other")?
+        for (name, words) in [("unsent", ""), ("tide.txt", "High at nine")] { std.sys.Fs.write("$home/attachments/$other/$name", std.bytes.of_str(words))? }
+        let names: Vec<str> = [PASTED, "$other/tide.txt"]
+        for by in agents() {
+            let came: Done = o.act_all([quick(by, "b", names)], AT)
+            assert came.after.is_empty() && came.answers[0] is .Err(why) && why.why == "Only the user sends pictures. Nothing was started."
+        }
+        let none: Done = o.act_all([quick(.User, "c", [PASTED, PASTED.replace("0", "e")])], AT)
+        assert none.after.is_empty() && none.answers[0] is .Err(why) && why.why == "The picture isn't there any more. Nothing was started."
+        // Nothing was taken yet, so what nobody sends is cleared one day.
+        assert std.sys.Fs.exists("$home/attachments/$PASTED/unsent")?
+        let done: Done = o.act_all([quick(.User, "d", names)], AT)
+        let told: Vec<(base.Id<base.of.Card>, str)> = []
+        for errand in done.after { if errand.command is .Agent(.Start { card, how }) { told.push((card, (how.prompt ?? "").clone())) } }
+        // Its own agent gets them, and no other that follows.
+        assert told.len() == 2 && told[0] == (SECOND, "${data.IMAGE_PATH}$home/attachments/$PASTED/image.png]\n${data.FILE_PATH}$home/attachments/$other/tide.txt]") && told[1] == (FIRST, "")
+        for name in [PASTED, other.clone()] { assert !std.sys.Fs.exists("$home/attachments/$name/unsent")? }
+    }
+}

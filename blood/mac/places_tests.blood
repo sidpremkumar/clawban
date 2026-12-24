@@ -130,6 +130,49 @@ test "a page of Linear and a pull request open where the engine says, wherever t
     }
 }
 
+test "a thread's page that is pressed opens in T3 Code, or in the browser without it; other pages there and what the engine wants in the browser open there" {
+    let page = "$T3_PAGES/mcp%3At-1"
+    let r = rig()
+    r.page(boards(1))
+    r.hear(.Chat { it: .Open { url: page.clone() } })
+    let (apps, pages, _) = r.opening()
+    assert apps == [(shell.AgentApp.T3, page.clone())] && pages.is_empty()
+    r.hear(.PageIn { url: page.clone(), is: true })
+    assert r.opening().1.is_empty()
+    r.hear(.PageIn { url: page.clone(), is: false })
+    assert r.opening().1 == [page.clone()]
+    for other in ["https://app.t3.codes/pair?code=made-up", "https://app.t3.codes/threads", "https://app.t3.codes", "$page?a=b", "$page/more", "$T3_PAGES/mcp:t-1", "http${page[5..]}", "https://t3.codes/threads/a/b"] {
+        r.hear(.Chat { it: .Open { url: other.clone() } })
+        let (none, web, _) = r.opening()
+        std.test.assert_eq(other, none.is_empty() && web == [other.clone()], true)
+    }
+    // The user pressed the agent, and the engine says the browser at once.
+    r.a.window.show_thread(thread("mcp:t-1"))
+    let _ = r.commands()
+    r.came(.Wished { number: 5, wish: .Show { what: page.clone(), app: .None } })
+    let (none, web, told) = r.opening()
+    assert none.is_empty() && web == [page.clone()] && told == [(5, true)]
+}
+
+test "what says GitHub opens in the browser whatever the settings say, and what says Linear or neither goes by them" {
+    let pull = "https://github.com/acme/pond/pull/7"
+    let ways: Vec<(Msg, str)> = [
+        (Msg.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .GitHub } }) }, ""), (.Side { what: .Agent { card: number(1), what: .Review { url: pull.clone(), on_github: true } } }, "")
+        (.Pulls { what: .List { what: .Do(.Web(pull.clone())) } }, "")
+        (.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .Linear } }) }, "https://linear.review/acme/pond/pull/7"), (.Pulls { what: .List { what: .Do(.Linear(pull.clone())) } }, "https://linear.review/acme/pond/pull/7")
+        (.Cards { what: .List(.Do { out: .Pull { url: pull.clone(), on: .Chosen } }) }, pull.clone()), (.Side { what: .Agent { card: number(1), what: .Review { url: pull.clone(), on_github: false } } }, pull.clone())
+        (.Pulls { what: .List { what: .Do(.Link(pull.clone())) } }, pull.clone())
+    ]
+    for (msg, asks) in ways {
+        let r = rig()
+        r.page(boards(1))
+        let _ = r.questions()
+        r.hear(msg.clone())
+        let asked = [one.1.clone() for one in r.questions() if one.1 is .Sources(.Opens { .. })]
+        if asks == "" { assert asked.is_empty() && r.leaves() == [pull.clone()] } else { assert asked == [data.Read.Sources(.Opens { url: asks.clone() })] && r.leaves().is_empty() }
+    }
+}
+
 test "the user's own address for pull requests opens for a pull request alone, and only while the setting says so" {
     let r = rig()
     r.page(boards(1))
