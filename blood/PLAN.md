@@ -79,7 +79,7 @@ script is written when the figures are taken. What serves only the verdict goes 
 The captain has set every row anew since, and those of steps 2, 5, 6 and 8 once more: the review pages and the other screens were estimated
 too low, and no feature was added for it. **Product code, counted without the proofs, stays within 101,000 lines while we build, and is at most
 94,000 when step 12 closes.** What is over 94,000 by then goes in a round that takes out what is written twice, and no feature, test or check
-is cut for it. The rows add up to 97,646. Below that, lines may move between steps when the pull request names it.
+is cut for it. The rows add up to 97,840. Below that, lines may move between steps when the pull request names it.
 Step 4 is three proofs, and step 12 removes them, so its row is 0. Until then
 `blood/scripts/budget.txt` allows them the lines they have.
 
