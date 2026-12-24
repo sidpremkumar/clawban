@@ -70,7 +70,7 @@ test "the MCP server reads only what is named for it, and the app all of the res
         Source.Projects, .Repos, .Branches { folder: "/w" }, .Models(.T3), .Model { name: "m", provider: .None }, .Labels { folder: "/w" }, .Reviewers { pull: "p" }, .Panes, .DueIssues { overdue: false }
         .LinearTeams, .LinearProjects { team: .None }, .LinearStates { team: "t" }, .LinearMilestones { project: "p" }, .GrafanaSources
     ] { both.push(.Sources(from.clone())) }
-    let apps: Vec<Read> = [.AllPulls, .Sources(.PullLabels { pull: "p" }), .SearchThreads("w"), .SearchIssues("w"), .Sessions("w"), .Sources(.Threads { project: .None }), .Sources(.Files { folder: "/w" }), .Sources(.Skills { folder: .None, runtime: .T3 })]
+    let apps: Vec<Read> = [.AllPulls, .Sources(.Worktrees { board: board() }), .Sources(.PullLabels { pull: "p" }), .SearchThreads("w"), .SearchIssues("w"), .Sessions("w"), .Sources(.Threads { project: .None }), .Sources(.Files { folder: "/w" }), .Sources(.Skills { folder: .None, runtime: .T3 })]
     for (reads, server) in [(both, true), (apps, false)] {
         for what in reads {
             std.test.assert_eq(std.json.encode<Read>(what), (Call.Read(what.clone()).may_come_from(.Some(.App)), Call.Read(what.clone()).may_come_from(.Some(.Server))), (true, server))
@@ -124,7 +124,7 @@ test "an agent gets only what a tool does" {
         board_edit(.Review(true)), board_edit(.Review(false)), new_board(.Review(true)),
         .Board(.MoveColumn { board: board(), column: column(), before: .None }),
         .Board(.Review { board: board(), edit: .ShowsOwn(true) }),
-        .Board(.Sync { board: board() }), .Board(.LabelPulls { board: board() }),
+        .Board(.Sync { board: board() }), .Board(.LabelPulls { board: board() }), .Board(.Sweep { board: board(), picks: [SweepPick { path: "/w" }] }),
         .Board(.AddSection { name: "s" }),
         .Board(.RenameSection { section: section(), name: "s" }),
         .Board(.MoveSection { section: section(), before: .None }),
@@ -243,7 +243,7 @@ test "what is done outside before the answer takes long, and nothing else" {
         .Canvas(.Draw { board: board(), canvas: canvas(), path: .None, width: 1, scale: 1, pull: .None }), .App(.SignIn), .App(.EndSignIn), .App(.Recheck), .App(.SetSecret { name: "n", value: .None })
         .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true })
         .App(.ConnectT3), .App(.AddRepo { folder: "/w" })
-        new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
+        .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
         .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] })
     ]
     for one in long { assert one.takes_long() }

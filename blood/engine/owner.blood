@@ -306,7 +306,7 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
         let asked_by: Option<(base.Id<base.of.Board>, data.Seat)> = if is_theirs { seat_as(ask.by) } else { .None }
         let change: str = if is_kept && ask.command.takes_long() && (is_theirs || is_their_message(ask.command, command)) { ask.change.clone() } else { "" }
         let errand: Errand = if ask.by == .User { reminding(kept.value, settings, seen, command)? } else { Errand { command: move command, by_user: false } }
-        errand.command = attached(home, without_secrets(errand.command, moves.redactor))?
+        errand.command = attached(home, without_secrets(errand.command, moves.redactor), at)?
         after.push(Errand { by_user: ask.by == .User && is_theirs, asked_by, change, ..errand })
     }
     drop_completed(mut kept.value, at)
@@ -447,7 +447,7 @@ pub fn is_outside(command: data.Command) -> bool {
             .Add { .. } | .Edit { .. } | .Move { .. } | .MoveToBoard { .. } | .Delete { .. } | .SetParent { .. } | .SetAutoMove { .. } => false
             .SetHandsOff { .. } | .DismissTurn { .. } | .MarkRead { .. } | .Together(_) => false
         }
-        .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what.asks_first()
+        .Board(what) => what is .Sync { .. } || what is .LabelPulls { .. } || what is .Sweep { .. } || what.asks_first()
         .Canvas(what) => what is .Draw { .. }
         .Noticed(what) => what is .PullsLabelled { .. }
         .Mission(_) | .Inbox(_) => false
