@@ -109,7 +109,7 @@ pub fn Held.save(mut h: Held, boards: json.Kept<data.Workspace>) needs { std.sys
     if !h.folder.is_same() { fail .Moved }
     if h.boards is .New && h.has_boards_now() { fail .TurnedUp }
     if h.boards is .Open && !h.is_backed_up {
-        h.back_up() catch { e => fail unsaved(files.Failed { doing: .Save, name: BOARDS, why: e.why.clone() }) }
+        h.back_up() catch { e => fail unsaved(files.Failed { doing: .Save, name: BOARDS, why: e.why }) }
     }
     let written: str = h.write(BOARDS, std.json.encode<json.Kept<data.Workspace>>(boards))?
     // Not before: until then it may still be somebody else's that is there.

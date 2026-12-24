@@ -98,7 +98,7 @@ fn Moves.log(mut m: Moves, at: base.Moment, line: str) { m.lines.push("${at.text
 
 /// Adds the lines to `logs/moves.log`. A log that can't be written never stops the work it is about. `append` takes one caller at
 /// a time for a file: this one's is the engine's own thread, which has the `Owner`.
-fn Moves.write(m: Moves, home: str) -> bool needs { std.sys.Fs, Keeper } {
+fn Moves.write(m: Moves, home: str) -> bool needs { Keeper } {
     if m.lines.is_empty() { return true }
     try {
         Keeper.append(Keeper.folder(home, .Logs)?, "moves.log", std.text.join(m.lines, ""), MOST_LOG)?

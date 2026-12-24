@@ -5,9 +5,8 @@ set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/Library/Caches/clawban-blood-trials/target}"
 if ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
+scripts/facts.py build "${@:1:1}" store.rounds:rounds || exit 1
 if [ "${1:-}" != --built ]; then
-    mkdir -p build/db
-    nice blood --db build/db/build build store.rounds.main -o build/rounds || exit 1
     nice cargo build --release --locked --quiet --manifest-path spikes/storage/rust-check/Cargo.toml || exit 1
 fi
 BLOOD="$PWD/build/rounds" RUST="$CARGO_TARGET_DIR/release/storage-rust-check"

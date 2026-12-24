@@ -4,13 +4,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
-if [ "${1:-}" != --built ]; then
-    if ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
-    mkdir -p build/db
-    for one in engine.rounds:engine-rounds engine.trial:engine-trial mcp.server:clawban-mcp-server mcp.bridge:clawban-mcp; do
-        nice blood --db build/db/build build "${one%:*}.main" -o "build/${one#*:}" || exit 1
-    done
-fi
+if [ "${1:-}" != --built ] && ! why="$(scripts/facts.py busy)"; then echo "FAIL  busy: $why"; exit 1; fi
+scripts/facts.py build "${@:1:1}" engine.rounds:engine-rounds engine.trial:engine-trial mcp.server:clawban-mcp-server mcp.bridge:clawban-mcp || exit 1
 # Not in TMPDIR: macOS takes no path to a socket longer than 103 letters.
 export TMP; TMP="$(mktemp -d /tmp/clawban-mcp.XXXXXX)" && [ -n "$TMP" ] || exit 1
 # As macOS says it, which is what `ps` shows.
@@ -44,14 +39,14 @@ bundle lies --options runtime
 S="$TMP/app/clawban-mcp-server"
 
 # What it was started with. Whoever listens has to be there still, or macOS doesn't say where the connection leads. The connection
-# is its descriptor `n`, and nobody but the program itself has the end of it that is looked at.
+# is its descriptor `n`, and nobody but the program itself has the end of it that is looked at. It closes a moment before macOS says that the program has ended.
 started_with() {
     CLAWBAN_HOME="$TMP/none" perl -MIO::Socket::UNIX -MPOSIX -e '
         my ($n, @run) = @ARGV; my $path = "$ENV{TMP}/engine.sock"; unlink $path;
         my $l = IO::Socket::UNIX->new(Local => $path, Listen => 1) or die; my $s = IO::Socket::UNIX->new(Peer => $path) or die; my $c = $l->accept or die;
         my $pid = fork; if (!$pid) { close $c; $^F = 9; POSIX::dup2(fileno($s), $n); exec(@run) } close $s;
         my $in = ""; vec($in, fileno($c), 1) = 1; my $got = select($in, undef, undef, 5) ? sysread($c, my $b, 9) : "open";
-        my $lives = waitpid($pid, WNOHANG) == 0; kill 9, $pid if $lives; waitpid($pid, 0) if $lives; print defined $got && $got eq "0" ? "closed" : "open", $lives ? " and goes on" : " and ended"' "$1" "$S" 2>"$TMP/why"
+        my $lives = 1; for (1 .. 50) { last unless $lives = waitpid($pid, WNOHANG) == 0; select(undef, undef, undef, .02) } kill 9, $pid if $lives; waitpid($pid, 0) if $lives; print defined $got && $got eq "0" ? "closed" : "open", $lives ? " and goes on" : " and ended"' "$1" "$S" 2>"$TMP/why"
 }
 mkdir "$TMP/none"
 is "a server started with a connection to the engine as its input ends" "$(started_with 0 </dev/null)" "closed and ended"

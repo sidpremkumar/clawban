@@ -136,7 +136,7 @@ priv fn draw_agent(mut v: ui.View<In>, title: str, who: Sitter, has_captain: boo
     draw_state(mut v, "state", title, who.is, false, t)
     draw_word(mut v, who.is, t)
     // It takes what the buttons leave, and is cut off there.
-    v.row("title", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v => v.text("name", title, t.words(mut v, .Title, .Text)) }
+    kit.one_line(mut v, "title", title, t.words(mut v, .Title, .Text))
     if pulls.len() == 1 { kit.button(mut v, "pulls", "#${pulls[0].number}", kit.ButtonLook { tip: "Open ${pulls[0].title}" }, t, .Pull { url: pulls[0].url.clone() }) }
     if pulls.len() > 1 { kit.button(mut v, "pulls", "${pulls.len()} PRs", kit.ButtonLook { tip: "The pull requests of this agent" }, t, .Menu { which: .Pulls }) }
     if has_more { kit.icon_button(mut v, "switch", "Switch to the captain or an agent's chat", "chevron.down", kit.ButtonLook {}, t, .Menu { which: .Chats }) }

@@ -21,7 +21,8 @@ void shell_wake(void) {}
 void shell_hold(void) {}
 // Not the view beside it that takes what is dropped on the rest of a chat.
 void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host; if (!(slot >> 31)) g_box = view, [g_window.contentView addSubview:view]; }
-bool shell_slot_covered(NSView *view) { (void)view; return false; }
+static bool g_covered;
+bool shell_slot_covered(NSView *view) { (void)view; return g_covered; }
 
 // What another app promises: macOS itself only has it written during a real drag. Nameless ones fail.
 @interface Promised : NSFilePromiseReceiver
@@ -141,6 +142,10 @@ int main(void) {
         }
 
         is("a drag from this app is refused", !drop(box, @[promise(@[@"four.eml"])], box) && !shell_composer_heard(1, 1));
+
+        g_covered = true;
+        is("a drop behind a dialog is refused", !drop(box, @[promise(@[@"four.eml"])], nil) && !drop(box, @[[NSURL fileURLWithPath:@"/etc/hosts"]], nil) && !shell_composer_heard(1, 1));
+        g_covered = false;
 
         NSUInteger before = [disk contentsOfDirectoryAtPath:folder error:NULL].count;
         drop(box, @[promise(@[@"five.eml"])], nil);

@@ -1,0 +1,81 @@
+/// Updates in the window: what the menu bar and Settings ask of them, and what they are told. `update` has the rules, and what waits in `todo`
+/// goes out with everything else ([[Mac.passes_on]]).
+///
+/// Sparkle has the app quit before it puts the new one in its place, by the way the user quits. So the engine has ended by then, and the new
+/// app finds none of an older build. The app may ask about unsent words first. When the user stays then, the new one goes in as they quit.
+namespace mac
+
+struct Updating { its: update.Updates = update.Updates {}, todo: Vec<update.Do> = [] }
+
+@derive(Eq) pub enum UpdateIn {
+    /// How the updater began: what this copy can do, and what the user chose the last time.
+    Began(update.Updates)
+    /// A line from Sparkle.
+    Said(str)
+}
+
+priv fn Updating.then(mut u: Updating, what: Option<update.Do>) { if what is .Some(it) { u.todo.push(it) } }
+
+fn Updating.hand_over(mut u: Updating) needs { update.Sparkle } { for what in std.mem.replace(mut u.todo, []) { update.act(what) } }
+
+fn Window.update_heard(mut w: Window, it: UpdateIn) {
+    match it {
+        .Began(its) => w.updating.its = its.clone()
+        .Said(line) => w.updating.then(w.updating.its.hear(line))
+    }
+    w.show_updates()
+}
+
+/// How the updater begins. A script of ours that runs the app looks for no updates.
+fn updates_begin(is_played: bool) -> UpdateIn needs { update.Sparkle } { .Began(if is_played { update.Updates {} } else { update.started() }) }
+
+/// From the menu bar. Settings open for it: they say how far it is.
+fn Mac.update_from_menu(mut a: Mac, it: Command) {
+    // Getting Started has the track's switch in it, and stays.
+    if it is .SwitchUpdateTrack && a.window.tour.is_open() { return a.window.switch_track() }
+    a.window.prefs.to = .Some("updates")
+    if it is .SwitchUpdateTrack { a.window.switch_track() } else { a.window.look_for_update(it is .InstallUpdate) }
+}
+
+/// The user's wish. Only `is_restart` gets one in.
+fn Window.look_for_update(mut w: Window, is_restart: bool) {
+    if !w.updating.its.is_on { return }
+    w.updating.then(if is_restart { w.updating.its.ask() } else { w.updating.its.look() })
+    w.show_updates()
+}
+
+/// Whether Sparkle looks by itself. What it finds then waits for the user.
+fn Window.update_looks(mut w: Window, on: bool) {
+    if !w.updating.its.is_on { return }
+    w.updating.its.looks = on
+    w.updating.todo.push(.LookByItself(on))
+    w.show_updates()
+}
+
+/// The other track, from the menu bar.
+fn Window.switch_track(mut w: Window) { w.act(.App(.Set { key: "app.betaUpdates", value: if w.updating.its.beta { "false" } else { "true" } })) }
+
+/// What Settings and Getting Started show of it, whenever it or the settings have changed. Beta or not is one of the settings, which the engine
+/// keeps. The updater knows the last one, so that it can begin without an engine, and follows a new one once nothing is on its way.
+fn Window.show_updates(mut w: Window) {
+    if w.prefs.page is .Some((page, _)) { w.updating.then(w.updating.its.follow(page.settings.app.value.beta_updates)) }
+    let now = w.updating.on_show()
+    w.each_setup({ mut s => s.around.updates = now.clone() })
+}
+
+/// `.None` in a copy that can't update itself.
+fn Updating.on_show(u: Updating) -> Option<screens.settings.Updates> {
+    if !u.its.is_on { return .None }
+    let waits: Option<str> = if u.its.state is .Found { version } && !u.its.is_asked { .Some(version.clone()) } else { .None }
+    .Some(screens.settings.Updates { by_itself: u.its.looks, waits, says: u.its.says() })
+}
+
+/// Its data folder. While an update puts another app in this one's place, nobody can tell for a moment which app this is: that is waited for.
+fn own_place() -> store.Place needs { std.sys.Host } fails { store.BadPlace } {
+    for _ in 0..40 {
+        let place: Option<store.Place> = try { .Some(store.Place.for_program(std.sys.Process.self_path() ?? "", std.sys.Env.var("CLAWBAN_HOME"), std.sys.Env.var("HOME") ?? "")?) } catch { store.BadPlace.NoInfo => .None, e => fail e }
+        if move place is .Some(it) { return it }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+    fail .NoInfo
+}

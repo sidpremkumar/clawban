@@ -251,7 +251,7 @@ priv fn Owner.left_file(o: Owner, board: base.Id<base.of.Board>) -> crew.LeftFil
     }
 }
 
-priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { std.sys.Fs, Keeper } fails { data.Refused } {
+priv fn Owner.left_page(o: Owner, board: base.Id<base.of.Board>, seat: data.Seat) -> Option<str> needs { Keeper } fails { data.Refused } {
     let .Some(canvas) = crew.noted_canvas(o.boards.value, board, seat) else { return .None }
     let (folder, name): (files.Folder, str) = (Keeper.folder(o.home, .Canvases)?, "${canvas.text}.html")
     // Without it the file counts, or the one there is asked for a handoff.

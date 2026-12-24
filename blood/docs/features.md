@@ -200,8 +200,8 @@ line here is open**, that is until every line says "merged" or "not built".
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b, in the next PR | being built | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
-| Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | being built | 15 / – |
-| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
+| Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | merged | 15 / – |
+| The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | merged | 150 / – |
 | `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | merged | 136 / – |
 | The first board of a new user, with its two hints | 6 | 6a | merged | – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
@@ -223,7 +223,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | ⌘V outside a field: a pull request's or issue's link goes to the one agent that has it, or into the search | 8 | 6f | merged | 45 / 35 |
 | From the review of #743: what is pasted, and a thread or an agent that the search found, open in the app the agent runs in; what is pasted only when Settings say so | 8 | 6f | in PR #757 | 25 / 40 |
 | From the review of #743: every list follows the system's scroll bars, also Diagnostics, the board's lists and a card's pull requests | 8 | 6f | in PR #757 | 5 / 15 |
-| A: the mouse's own Back and Forward buttons go back and forward, as the tips of the two buttons say already | 8 | 3b | being built | – |
+| A: the mouse's own Back and Forward buttons go back and forward, as the tips of the two buttons say already | 8 | 3b | merged | – |
 | A: a click on a notification about a card whose agent waits for the user, or is done and waits, opens the agent's chat; about any other card, its page | 8 | 6f | in PR #757 | 15 / 30 |
 | A: a link to a mission opens the mission on its board | 8 | 6g | being built | – |
 | A: a click on a notification about a mission opens the mission's chat, or its plan before it has started | 8 | 6f | in PR #757 | 5 / 15 |
@@ -256,14 +256,14 @@ line here is open**, that is until every line says "merged" or "not built".
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
 | A `clawban://` link to a mission opens it on its board | 8 | 6g | merged | – |
-| The length and the still picture of a video in a chat | 8 | 3b | being built | 80 / 25 |
-| A: Files dropped anywhere on a chat go with the message, not only on its box, and the whole chat says so while they are over it | 8 | 3b | being built | 60 / 40 |
-| A: The mouse's own back and forward buttons do what Back and Forward do | 8 | 3b | being built | 25 / 15 |
-| A: Beside a pull request's page its chat takes only its own width. Now it gets half the room, with an empty strip on its right | 8 | 3b | being built | 5 / 15 |
-| B: A file or picture that goes with a message shows what it is, a picture or a video opens when it is pressed, and has a button of its own that takes it out again. Now a press takes it out | 8 | 3b | being built | 60 / 30 |
-| B: An empty comment box shows no scroll bar | 8 | 3b | being built | 2 / 5 |
-| B: Beside a page, the counts over the list of pull requests stay on one line | 8 | 3b | being built | 5 / 5 |
-| B: The first message of a chat beside a pull request keeps its distance from the line over it | 8 | 3b | being built | 3 / 5 |
+| The length and the still picture of a video in a chat | 8 | 3b | merged | 80 / 25 |
+| A: Files dropped anywhere on a chat go with the message, not only on its box, and the whole chat says so while they are over it | 8 | 3b | merged | 60 / 40 |
+| A: The mouse's own back and forward buttons do what Back and Forward do | 8 | 3b | merged | 25 / 15 |
+| A: Beside a pull request's page its chat takes only its own width. Now it gets half the room, with an empty strip on its right | 8 | 3b | merged | 5 / 15 |
+| B: A file or picture that goes with a message shows what it is, a picture or a video opens when it is pressed, and has a button of its own that takes it out again. Now a press takes it out | 8 | 3b | merged | 60 / 30 |
+| B: An empty comment box shows no scroll bar | 8 | 3b | merged | 2 / 5 |
+| B: Beside a page, the counts over the list of pull requests stay on one line | 8 | 3b | merged | 5 / 5 |
+| B: The first message of a chat beside a pull request keeps its distance from the line over it | 8 | 3b | merged | 3 / 5 |
 | A: QA with real windows and a real mouse: the buttons in the window's top bar answer, dragging the bar moves the window, and two presses on it do what the system's settings say | 12 | 3b | not begun | – |
 | B: QA with real windows: into full screen and back, minimized, and closed and opened again, with what was typed still there and the window's own buttons in their place | 12 | 3b | not begun | – |
 | A: QA with a real window: while another window covers it, a board's change and an answer in a chat both arrive without a touch | 12 | 3b | not begun | – |
@@ -310,10 +310,17 @@ line here is open**, that is until every line says "merged" or "not built".
 | The line over the iPhone's text box says what the Mac's does: how a run ended, in red when it failed, and how many messages wait (B) | 9 | 6b | not begun | – |
 | The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
-| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,900 / 440 |
+| New Session shows small pictures of the images that go with it, and opens images and videos on a press, as a chat does | 8 | 3b | being built | – |
+| Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,900 / 1,100 |
 | Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | being built | in the row above |
 | How long the app takes until it is up after a takeover, measured in its real window on a busy Mac, and its limit of two minutes set well above that. **Has to be measured before the first start on real data** | 10 | 6d, in a lab round with a window | not begun | – |
 | Clawban stays in the background after an update that went in by itself, instead of coming to the front | 10 | 6d | not begun | – |
+| Updates: the app looks for a new version, says so, and gets it when the user presses for it, after our own look at who signed it. No setting, stored value or feed puts one in without that press | 10 | 3b | being built | – |
+| Updates: a feed that isn't signed with our key is never taken, however long that lasts. So if the key is ever lost, every copy has to be replaced by hand | 10 | 3b | being built | – |
+| The engine of a release takes its own app and MCP server and nobody else's: `scripts/pack/signed.sh` has passed with programs signed ad hoc, and has to pass with the real certificate | 10 | Open | not begun | – |
+| Updates: the whole trial of `scripts/update/check.sh`, the kill between the unpacking and our look included, a build that is taken back while it waits for the app to quit, and a press while Sparkle is busy that leads all the way to the new version. It needs an unlocked Mac that nobody touches. Automatic installs stay off until it has passed | 10 | Open | not begun | – |
+| No Blood release build, and no update offered to anybody, before the full run has passed: an install that the user presses for takes the same path | 10 | Open | not begun | – |
+| The packed app looks at macOS's input monitoring when it starts, and asks for nothing. That macOS itself does this, and nothing of ours, isn't proved: look at the packed app again | 12 | 3b | not begun | – |
 
 ## Known limits
 
