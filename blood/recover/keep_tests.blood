@@ -136,7 +136,7 @@ test "a draft with a byte that is no text is put aside whole, and the words that
         let k: Keep = Keep.at("/keep")
         let back = k.begin(AT, false)
         assert back.work == Work { draft: "Half a \u{FFFD} message" } && back.notice.contains("The rest is back.") && back.notice.contains("as work-broken")
-        assert folder.load("work-broken.json", MOST_BYTES)? == .Some(bytes)
+        assert folder.load("work-broken.json", MOST_BYTES)? == .Some(bytes.clone())
         // Nothing more has to be typed for that.
         let next: Keep = Keep.at("/keep")
         assert next.begin(later(1), false).work == back.work && folder.load("work-broken.json", MOST_BYTES)? == .Some(bytes)
