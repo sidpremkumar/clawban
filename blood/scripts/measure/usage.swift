@@ -3,6 +3,7 @@
 //   usage may                   0: nobody is at the Mac and a window may open. 1: not now, and one line says why
 //   usage touched PID           waits. 0: someone touched the Mac, or another reason not to run came up. 1: process PID ended before that
 //   usage end PID               the same, and it ends PID and all that PID started, children first. Says "watching" once it runs
+//   usage may|touched --locked  the other way round, for scripts/update/check.sh: only behind the locked screen
 // 2 is a failure, or a call that isn't one of these.
 //   usage run|try SHARED SAMPLES LOG SETTLE SECONDS ACTION SHOT -- BINARY ARGS..
 // Prints one tab-separated line: start ms, CPU average and peak second (100 is one core), memory average and peak (MB),
@@ -132,19 +133,42 @@ func mayNot() -> String? {
     if let who = faked("playing").map({ $0 == "0" ? nil : $0 }) ?? playing() { return "\(who) keeps the display awake" }
     return nil
 }
-/// Waits for a reason to stop, or for the end of `pid`: a touch is seen at once, the rest within a second.
-func waitToStop(_ pid: pid_t = getpid()) -> String? {
+/// Why nothing may go on that is only for behind the locked screen. It has to be this user's own, for five minutes, by macOS's word. What can't be
+/// told counts as unlocked.
+func unlocked() -> String? {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    let mine = faked("locked").map { $0 == "?" ? nil : $0 == "1" } ?? (session?["kCGSSessionOnConsoleKey"] as? Bool == true ? session?["CGSSessionScreenIsLocked"] as? Bool ?? false : nil)
+    guard let mine else { return "nobody can tell whether the screen is locked" }
+    if !mine { return "the screen isn't locked" }
+    guard let since = faked("since").map({ $0 == "?" ? nil : Double($0) }) ?? (session?["CGSSessionScreenLockedTime"] as? Double).map({ Date().timeIntervalSince1970 - $0 })
+    else { return "nobody can tell since when the screen is locked" }
+    return since < 300 ? "the screen has been locked for \(Int(since)) s, not 5 minutes" : nil
+}
+func mayNotLocked() -> String? {
+    if let why = unlocked() { return why }
+    if isSo("mic", listening()) { return "a microphone is in use" }
+    if let who = faked("playing").map({ $0 == "0" ? nil : $0 }) ?? playing() { return "\(who) keeps the display awake" }
+    return nil
+}
+/// Waits for a reason to stop, or for the end of `pid`: a touch or the unlocking is seen at once, the rest within a second.
+func waitToStop(_ pid: pid_t = getpid(), locked: Bool = false) -> String? {
     for i in 0... {
-        if let why = i % 50 == 0 || untouched() < 300 ? mayNot() : nil { return why }
+        if let why = locked ? (i % 50 == 0 ? mayNotLocked() : unlocked()) : i % 50 == 0 || untouched() < 300 ? mayNot() : nil { return why }
         if kill(pid, 0) != 0 { return nil }
         pause(0.02)
     }
     return nil
 }
-if a.count == 2, a[1] == "may" {
-    let why = mayNot()
+let behind = a.count > 2 && a[2] == "--locked"
+if a.count == 2 || (a.count == 3 && behind), a[1] == "may" {
+    let why = behind ? mayNotLocked() : mayNot()
     if let why { print(why) }
     exit(why == nil ? 0 : 1)
+}
+if a.count == 4, a[1] == "touched", behind, let pid = pid_t(a[3]), pid > 1 {
+    let why = waitToStop(pid, locked: true)
+    print(why ?? "process \(pid) ended")
+    exit(why == nil ? 1 : 0)
 }
 if a.count == 3, a[1] == "touched" || a[1] == "end", let pid = pid_t(a[2]), pid > 1 {
     if a[1] == "end" { FileHandle.standardOutput.write(Data("watching\n".utf8)) }

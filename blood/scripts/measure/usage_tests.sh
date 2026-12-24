@@ -43,6 +43,29 @@ idle 400 mic 1|1|a microphone is in use
 idle 400 playing Films|1|Films keeps the display awake
 END
 [ $may = 7 ] || fail "only $may answers to may"
+# Behind the locked screen it is the other way round, and what can't be told counts as unlocked.
+locked=0
+while IFS='|' read -r facts code words; do
+    start "$facts" may --locked; ended "$code" "$words"; locked=$((locked + 1))
+done <<'END'
+locked 1 since 300|0|
+locked 1 since 400 idle 0|0|
+locked 0 since 400|1|the screen isn't locked
+locked ? since 400|1|nobody can tell whether
+locked 1 since ?|1|nobody can tell since when
+locked 1 since 299|1|the screen has been locked for 299 s
+locked 1 since -9|1|the screen has been locked for -9 s
+locked 1 since 400 mic 1|1|a microphone is in use
+locked 1 since 400 playing Films|1|Films keeps the display awake
+END
+[ $locked = 9 ] || fail "only $locked answers behind the locked screen"
+while IFS='|' read -r facts words; do
+    start "locked 1 since 400" touched --locked $$; sleep 0.3; runs || fail "it didn't wait for the unlocking"
+    echo "$facts" >"$place/facts.new"; mv "$place/facts.new" "$place/facts"; ended 0 "$words"
+done <<'END'
+locked 0 since 400|the screen isn't locked
+locked ? since 400|nobody can tell whether
+END
 start "idle 400" touched nobody; ended 2 "usage: "
 start "idle 0" touched $$; ended 0 "someone used this Mac"
 true & gone=$!; wait $gone
@@ -112,4 +135,4 @@ for i in 1 2 3 4; do
     if [ "$kind" = none ]; then [ $code = 0 ] || fail "a usage that does nothing wrong was refused: $told"
     elif [ $code = 0 ] || [[ "$told" != *"$words"* ]]; then fail "nobody saw that usage end $kind: $told"; fi
 done
-echo "OK: $may answers to may, 4 to touched, 1 to end and $((wrong - 1)) wrong ends seen, no real app on made-up facts, and a touch at $moments moments of a run, all gone after $slowest s at most"
+echo "OK: $may answers to may, $locked behind the locked screen and 2 unlockings, 4 to touched, 1 to end and $((wrong - 1)) wrong ends seen, no real app on made-up facts, and a touch at $moments moments of a run, all gone after $slowest s at most"

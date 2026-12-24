@@ -747,12 +747,13 @@ fn run_window(mut l: shell.Loop<Mac, Win, Msg>, mut s: Saving, link: Link, held:
 
 /// Once all is saved: ends the engine and then the program, and waits for no thread. One could still ask for an engine, or stand at a file that
 /// iCloud or a slow drive doesn't bring. What it copied so far keeps its mark then, as after a crash.
-fn end_all(link: Link, times: std.sync.Channel<ForLogs>) needs { data.EngineHost, ForApp, std.sys.Process } {
+fn end_all(link: Link, times: std.sync.Channel<ForLogs>) needs { data.EngineHost, ForApp, update.Sparkle, std.sys.Process } {
     link.close()
     times.close()
     ForApp.quit()
     // One that doesn't end hangs, and is alone once this program is gone.
     let _ = (try data.EngineHost.end()).is_ok()
+    let _ = update.leave()
     std.sys.Process.exit(0)
 }
 

@@ -59,8 +59,8 @@ The last two columns are filled in as each step closes.
 
 | Step | Product code | Tests | Product code, counted | Tests, counted |
 | --- | ---: | ---: | --- | --- |
-| [1 Measuring](#1-measuring) | 0 | 1,280 | | |
-| [2 Window](#2-window) | 15,093 | 12,929 | | |
+| [1 Measuring](#1-measuring) | 0 | 1,323 | | |
+| [2 Window](#2-window) | 15,094 | 12,929 | | |
 | [3 Board and chat](#3-board-and-chat) | 7,695 | 6,227 | | |
 | [4 Early proofs](#4-early-proofs) | 0 | 0 | 2,361 | 1,093 |
 | [5 Interfaces and shared layers](#5-interfaces-and-shared-layers) | 7,607 | 4,989 | | |
@@ -156,7 +156,7 @@ For every step, "done" also means its Blood tests pass plain and with Blood's sa
 
 ### 1 Measuring
 
-*Budget: no product code, 1,300 lines of tests, which is where scripts count.*
+*Budget: no product code, 1,323 lines of tests, which is where scripts count.*
 
 This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust baseline and the margins.
 
@@ -167,7 +167,7 @@ This file, the [trial report](docs/go-no-go.md), the measuring script, the Rust 
 
 ### 2 Window
 
-*Budget: 15,093 lines, 12,929 of tests.*
+*Budget: 15,094 lines, 12,929 of tests.*
 
 Only the foundations it needs (ids, time, theme, checks and test harness), our own loop, menus and right click, the native composer, the
 web view, scroll bars and bounce, focus and VoiceOver, and displays that aren't 2x. One card owns start time, start and drag peaks, and
@@ -263,7 +263,7 @@ The iPhone app, compared with the Rust one; on a real iPhone if the user can len
 
 ### 10 Updates and signing
 
-*Budget: 1,513 lines, 1,316 of tests.*
+*Budget: 1,611 lines, 1,602 of tests.*
 
 Bundling, signing and Sparkle updates, with the Rust app updating to Blood and back in a lab; the TestFlight build script.
 
@@ -273,7 +273,7 @@ Bundling, signing and Sparkle updates, with the Rust app updating to Blood and b
 
 ### 11 Comparison
 
-*Budget: 660 lines together with step 12, no tests.*
+*Budget: 231 lines together with step 12, no tests.*
 
 Comparison with the whole Rust app, screen by screen, and data safety on copies of made-up data: Rust to Blood, back to Rust, and after a
 crash.

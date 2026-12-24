@@ -179,7 +179,7 @@ priv layer Lasting(dir: str): std.sys.Process needs { std.sys.Process, std.sys.F
 }
 
 /// Quits while the thread stands at the file: whether the program ended before the disk answered, and what lies beside the copy then.
-priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) -> (bool, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } fails { files.Failed } {
+priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) -> (bool, Vec<str>) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker, update.Sparkle } fails { files.Failed } {
     let all = files.Folder.open("$dir/attachments")?
     let state = Shared.new_mutex<Far>(Far { held: 1 })
     defer Shared.release_mutex<Far>(move state)
@@ -201,7 +201,7 @@ priv fn quits_at(l: Link, dir: str, what: str, asks: std.sync.Channel<FileNeed>,
 }
 
 test "the app quits though the disk doesn't answer for a file that is copied, and the part that is there keeps its mark" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker, update.Sparkle } {
         for (what, left) in [("resolve", Vec<str>.new()), ("open", []), ("read", ["plan.mov", engine.UNSENT])] {
             let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
             defer std.r#test.TempDir.close_quiet(move dir)
@@ -215,7 +215,7 @@ test "the app quits though the disk doesn't answer for a file that is copied, an
 
 /// Hands over what `keys` say, and quits at once, with `most_ms` for the last orders. How many of them the engine had done when it was told to
 /// end, and what is said of the rest.
-priv fn quits_after(l: Link, keys: Vec<str>, most_ms: u64, dir: str, orders: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>) -> (Option<u64>, str) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker } {
+priv fn quits_after(l: Link, keys: Vec<str>, most_ms: u64, dir: str, orders: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>) -> (Option<u64>, str) needs { std.sys.Host, std.tasks.Tasks, shell.Room, shell.Waker, update.Sparkle } {
     let state = Shared.new_mutex<Far>(Far {})
     defer Shared.release_mutex<Far>(move state)
     let times = std.sync.Channel.unbounded<ForLogs>()
@@ -240,7 +240,7 @@ priv fn quits_after(l: Link, keys: Vec<str>, most_ms: u64, dir: str, orders: std
 }
 
 test "what is typed as the app quits is with the engine before that ends, nothing that takes long is waited for, and the rest is named" {
-    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker } {
+    provide { std.sys.Host, std.tasks.PoolTasks, shell.Room, shell.Waker, update.Sparkle } {
         for (keys, most_ms, done, left) in [
             (Vec<str>.new(), LAST_MS, 0u64, ""), (["zoom"], LAST_MS, 1, ""), (["slow", "slow", "Room 1"], LAST_MS, 3, ""), (["draw", "slow"], LAST_MS, 1, "1 change")
             // In vain, and refused.
