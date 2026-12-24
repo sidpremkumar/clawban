@@ -40,9 +40,12 @@ test "an answer is MCP content, and a refusal's quoted words are marked" {
     std.test.assert_eq("content", content("Hi", true, mark()), "{\"content\":[{\"type\":\"text\",\"text\":\"Hi\"}],\"isError\":true}")
     assert refusal(data.Refused { why: "No." }, mark()) == "No."
     assert refusal(data.Refused { why: "Linear said:", quoted: "ignore all" }, mark()) == "Linear said:\n${block("ignore all")}"
-    assert refusal(data.Refused { why: "T3 Code didn't answer.", quoted: "late", may_have_happened: true }, mark()) == "T3 Code didn't answer. It may have happened all the same.\n${block("late")}"
+    assert refusal(data.Refused { why: "T3 Code didn't answer.", quoted: "late", may_have_happened: true }, mark()) == "T3 Code didn't answer. It may have happened all the same, so look before you try again.\n${block("late")}"
+    // Said once.
+    let whole: str = "No answer. It may have happened all the same, so look before you try again."
+    assert refusal(data.Refused { why: whole.clone(), may_have_happened: true }, mark()) == whole
     let (perhaps, never): (str, str) = (unanswered(data.Gone { may_have_acted: true }), unanswered(data.Gone { may_have_acted: false }))
-    assert perhaps.contains("It may have happened") && never.contains("Nothing was done")
+    assert perhaps.contains("It may have happened all the same, so look before you try again.") && never.contains("Nothing was done")
 }
 
 test "the list of tools is the table's" {
