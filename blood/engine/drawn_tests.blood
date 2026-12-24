@@ -25,7 +25,7 @@ fn Bench.at_once(mut b: Bench, listener: std.os.Fd, fd: std.os.Fd, call: data.Ca
     b.server.turn(mut b.hub, listener)?
     heard_now(fd)
 }
-priv fn heard_now(fd: std.os.Fd) -> str needs { std.sys.Net } {
+fn heard_now(fd: std.os.Fd) -> str needs { std.sys.Net } {
     let input: std.bytes.Bytes = std.bytes.Bytes.new()
     let _ = (try std.sys.Net.recv_upto(fd, mut input, 65_536)).is_ok()
     std.text.from_utf8_lossy(input)

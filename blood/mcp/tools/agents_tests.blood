@@ -94,6 +94,16 @@ test "an agent's chat is read from its end, with what it asks" {
     assert does(w, "read_agent", r#"{"card":"Mend the fence"}"#).said.is_none()
 }
 
+test "what waits for the user alone is named to an agent, without what could be picked or opened" {
+    for (kind, name) in [(data.RequestKind.Approval, "approval"), (.Secret, "secret"), (.Link, "link")] {
+        let w: World = staffed()
+        chatting(mut w, .Waiting, [], [data.Request { id: "r-1", kind, text: "Go on?", choices: [data.InboxOption { label: "Made-up choice" }], url: .Some("https://example.com/made-up") }])
+        let did: Did = does(w, "read_agent", r#"{"card":"Mend the fence"}"#)
+        assert did.at("other_requests.0") == "{\"kind\":\"$name\",\"title\":\"Go on?\"}" && did.at("other_requests.1") == "" && did.at("pending_questions") == "" && did.at("needs_input") == "true"
+        assert did.said is .Some(all) && all.data is .Some(data) && !data.encode().contains("ade-up")
+    }
+}
+
 test "the user's answer to an agent's question is passed on" {
     let w: World = staffed(.Waiting)
     let answer: fn(World, str) -> Did = { w, answers => does(w, "answer_agent", "{\"card\":\"Mend the fence\",\"answers\":$answers}") }
@@ -147,11 +157,11 @@ test "nobody reaches the agent of a card the user handles, or of another board" 
     for by in roles(GARDEN) {
         for (tool, args) in tools {
             let away: Did = held(w, tool, "{\"card\":\"${card_id(21)}\"$args}", by)
-            assert away.said.is_none() && away.asks.is_empty() && !away.why.contains("Paint the door")
+            assert away.said.is_none() && away.asks.is_empty() && !away.why.contains("Paint the door") && !away.reads.any({ r => r is .Chat { .. } })
             let theirs: World = w.clone()
             theirs.cards[0].hands_off = .Some(true)
             let no: Did = held(theirs, tool, "{\"card\":\"${card_id(11)}\"$args}", by)
-            assert no.asks.is_empty() && no.why.contains("hands-off: The user handles this card themselves") && !no.why.contains("t-agent")
+            assert no.asks.is_empty() && no.why.contains("hands-off: The user handles this card themselves") && !no.why.contains("t-agent") && !no.reads.any({ r => r is .Chat { .. } })
         }
     }
 }
