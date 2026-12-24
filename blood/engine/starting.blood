@@ -13,6 +13,8 @@ pub shareable service Passes {
     fn end_on(board: base.Id<base.of.Board>);
     /// `text` without any secret there is now: `keys.Redactor.clean`.
     fn clean(text: str) -> str;
+    /// What knows every secret there is now, for a text of several parts that are cut.
+    fn redactor() -> keys.Redactor;
 }
 
 pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>): Passes needs { std.sys.Fs, std.sys.Random, std.sys.Clock, outside.Hashes, files.Notes } {
@@ -23,6 +25,7 @@ pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.
     fn revoke(agent: base.TextId<base.of.Agent>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.revoke([agent.clone()], mut r) } } }
     fn end_on(board: base.Id<base.of.Board>) { Shared.with_mutex(tokens) { mut t => Shared.with_mutex(redactor) { mut r => t.end_on(board, mut r) } } }
     fn clean(text: str) -> str { Shared.with_mutex(redactor) { mut r => r.clean(text) } }
+    fn redactor() -> keys.Redactor { Shared.with_mutex(redactor) { mut r => r.clone() } }
 }
 
 bundle Starts = { outside.Agents, outside.Repos, Passes }
