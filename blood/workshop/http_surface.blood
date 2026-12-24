@@ -1,0 +1,262 @@
+/// Non-web `Http` Surface (S12 / D3): implements the 5-call `Surface` trait with 0 WebViews spawned.
+/// Routes requests & duplicate webhooks through the S4 front door on Owned worlds only, supports S2 event-order
+/// schedules, JSON-path Option X-Ray -> OTel span -> normalized SQL -> handler, and explicit capability-gap reporting.
+namespace workshop
+
+const MAX_JSON_DEPTH: u32 = 6
+const MAX_JSON_PATHS: u64 = 32
+const MAX_HTTP_EXCHANGES: u64 = 64
+
+@derive(Eq, Show) pub struct JsonPathEntry { pub path: str, pub value: str }
+
+@derive(Eq, Show)
+pub struct HttpReply {
+    pub status: u32 = 200, pub duration_ms: f64 = 0.0, pub body: str = "", pub traceparent: str = "", pub error: str = ""
+}
+
+@derive(Eq, Show)
+pub struct HttpExchange {
+    pub id: u64, pub method: str, pub path: str, pub body: str = "", pub status: u32 = 0, pub duration_ms: f64 = 0.0
+    pub response_body: str = "", pub traceparent: str = "", pub duplicate_copy: bool = false, pub paths: Vec<JsonPathEntry> = []
+}
+
+priv fn walk_json(v: std.json.Value, prefix: str, depth: u32, mut out: Vec<JsonPathEntry>) {
+    if depth >= MAX_JSON_DEPTH || out.len() >= MAX_JSON_PATHS { return }
+    match v {
+        .Null => out.push(JsonPathEntry { path: prefix.clone(), value: "null" })
+        .Bool { value } => out.push(JsonPathEntry { path: prefix.clone(), value: if value { "true" } else { "false" } })
+        .Number { value } => out.push(JsonPathEntry { path: prefix.clone(), value: base.first_chars(value.text, 64) })
+        .Str { value } => out.push(JsonPathEntry { path: prefix.clone(), value: base.first_chars(value, 80) })
+        .List { items } => {
+            out.push(JsonPathEntry { path: "$prefix.length", value: "${items.len()}" })
+            let cap = std.num.min(items.len(), 6u64)
+            for i in 0..cap {
+                if out.len() >= MAX_JSON_PATHS { break }
+                walk_json(items[i], "$prefix[$i]", depth + 1, mut out)
+            }
+        }
+        .Object { keys, values } => {
+            let n = std.num.min(keys.len(), values.len())
+            for i in 0..n {
+                if out.len() >= MAX_JSON_PATHS { break }
+                let k = base.first_chars(keys[i], 48)
+                walk_json(values[i], "$prefix.$k", depth + 1, mut out)
+            }
+        }
+    }
+}
+
+/// Flattens a JSON payload into depth- and count-bounded `$.path` entries for HTTP X-Ray and pinning.
+pub fn flatten_json_paths(raw: str) -> Vec<JsonPathEntry> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return [] }
+    let .Ok(val) = (try std.json.decode<std.json.Value>(trimmed)) else { return [] }
+    let out: Vec<JsonPathEntry> = []
+    walk_json(val, "$", 0, mut out)
+    out
+}
+
+/// Non-web `Http` surface implementing the exact 5-call `Surface` trait with 0 WebViews / 0 WebContent PIDs.
+pub struct HttpSurface {
+    pub url: str = "", pub tier: TrustTier = .Foreign, pub policy: TrustPolicy = TrustPolicy {}
+    pub front_door_port: u16 = 0, pub auth_token: str = "", pub is_open: bool = false
+    pub webviews_spawned: u32 = 0, pub pin_mode: bool = false, pub option_held: bool = false
+    pub ring: RequestRing = RequestRing {}, pub spans: Vec<XraySpan> = []
+    pub engine: TimelineEngine = TimelineEngine {}, pub exchanges: Vec<HttpExchange> = []
+    pub active_paths: Vec<JsonPathEntry> = [], pub inspected_path: str = "", pub pinned_path: str = ""
+    pub queued_replies: Vec<HttpReply> = [], pub last_refusal: Option<TrustRefusal> = .None
+    priv next_id: u64 = 1, priv now_ms: u64 = 1_000, priv events: Vec<SurfaceEvent> = []
+}
+
+pub fn HttpSurface.new(policy: TrustPolicy = TrustPolicy {}, front_door_port: u16 = 0, auth_token: str = "") -> HttpSurface {
+    HttpSurface { policy: policy.clone(), front_door_port, auth_token: auth_token.clone(), ring: RequestRing.new(RING_CAP_BYTES) }
+}
+
+pub fn HttpSurface.enqueue_reply(mut s: HttpSurface, move reply: HttpReply) { s.queued_replies.push(move reply) }
+
+pub fn HttpSurface.set_spans(mut s: HttpSurface, move spans: Vec<XraySpan>) { s.spans = move spans }
+
+/// Inspects a specific JSON path (e.g. `$.orders_count`) through the same `Surface.inspect_at` boundary.
+pub fn HttpSurface.inspect_path(mut s: HttpSurface, json_path: str) -> Option<XrayMatch> {
+    let want = if json_path.starts_with("json:") { json_path[5..].clone() } else { json_path.clone() }
+    for i in 0..s.active_paths.len() {
+        if s.active_paths[i].path == want {
+            s.inspect_at(0.0, i.to_f64())
+            let sel = "json:$want"
+            let req = s.ring.find_for_chain([sel.clone()])
+            let matched = correlate_spans(req, s.spans)
+            return .Some(XrayMatch { hit: XrayHit { selector: sel, chain: ["json:$want"], tag: "json", text: s.active_paths[i].value.clone() }, request: req, spans: matched })
+        }
+    }
+    .None
+}
+
+/// Records one live HTTP exchange (from S4 front door or queued test reply) and emits `Request`/`Mutated`/`Flow`.
+pub fn HttpSurface.record_exchange(mut s: HttpSurface, method: str, path: str, body: str, reply: HttpReply, duplicate_copy: bool = false) -> u64 {
+    let id = s.next_id; s.next_id += 1
+    let paths = flatten_json_paths(reply.body)
+    let sels: Vec<str> = ["json:${p.path}" for p in paths]
+    if !paths.is_empty() { s.active_paths = paths.clone() }
+    let rec = RequestRecord {
+        id, transport: "http", method: method.clone(), url: path.clone(), status: reply.status
+        duration_ms: reply.duration_ms, click_selector: if duplicate_copy { "http:duplicate" } else { "http:send" }
+        error: reply.error.clone(), traceparent: reply.traceparent.clone(), body_bytes: reply.body.len()
+    }
+    s.ring.push(rec.clone())
+    if !sels.is_empty() { s.ring.attach_selectors(id, sels) }
+    while s.exchanges.len() >= MAX_HTTP_EXCHANGES { let _ = s.exchanges.try_remove(0) }
+    s.exchanges.push(HttpExchange { id, method: method.clone(), path: path.clone(), body: body.clone(), status: reply.status, duration_ms: reply.duration_ms, response_body: reply.body.clone(), traceparent: reply.traceparent.clone(), duplicate_copy, paths })
+    s.events.push(.Request(rec))
+    if !sels.is_empty() { s.events.push(.Mutated { id, selectors: sels }) }
+    let detail = if duplicate_copy { "dup webhook" } else { "http" }
+    s.events.push(.Flow(FlowUnit { id, transport: "http", method: method.clone(), url: path.clone(), status: reply.status, duration_ms: reply.duration_ms, coverage: .Covered, state: .Done, detail }))
+    id
+}
+
+priv fn HttpSurface.next_reply(mut s: HttpSurface) -> HttpReply {
+    if !s.queued_replies.is_empty() { s.queued_replies.try_remove(0) ?? HttpReply {} } else { HttpReply { status: 200, body: "{}" } }
+}
+
+impl Surface for HttpSurface {
+    fn open(mut s: Self, url: str) -> bool {
+        let .Some(clean) = normalize_url(url) else {
+            s.events.push(.Failed { why: "Enter a full http:// or https:// URL." })
+            return false
+        }
+        s.url = clean.clone()
+        s.tier = if s.front_door_port > 0 && !s.auth_token.is_empty() && clean.starts_with("http://127.0.0.1:${s.front_door_port}") { .Owned } else { classify_url(clean, s.policy) }
+        s.is_open = true
+        s.webviews_spawned = 0
+        s.last_refusal = .None
+        s.events.push(.Loaded { url: clean })
+        true
+    }
+
+    fn inspect_at(mut s: Self, _x: f64, y: f64) {
+        if s.active_paths.is_empty() || y < 0.0 {
+            s.inspected_path = ""
+            s.events.push(.XrayCleared { suppressed: false })
+            return
+        }
+        let idx = std.num.min(y.to_u64(), s.active_paths.len() - 1)
+        let entry = s.active_paths[idx].clone()
+        s.inspected_path = entry.path.clone()
+        let sel = "json:${entry.path}"
+        s.events.push(.Hovered(XrayHit { selector: sel.clone(), chain: [sel], tag: "json", text: entry.value, y: idx.to_i64() }))
+    }
+
+    fn send_input(mut s: Self, input: SurfaceInput) {
+        match input {
+            .OptionKey { down } => s.option_held = down
+            .SetPinMode { on } => { s.pin_mode = on; s.events.push(.PinModeChanged { on }) }
+            .PinSelector { selector } => {
+                let clean = if selector.starts_with("json:") { selector.clone() } else { "json:$selector" }
+                s.pinned_path = clean.clone()
+                let val = s.active_paths.find({ p => "json:${p.path}" == clean }).map({ move p => p.value }) ?? ""
+                s.events.push(.Pinned(PinHit { tag: "json", selector: clean.clone(), test_id: clean.clone(), aria_role: "json-field", aria_name: val.clone(), text: val, pin_mode: s.pin_mode, url: s.url.clone() }))
+            }
+            .HttpSend { method, path, body, duplicate, .. } => {
+                // Duplicate webhook / write replay is strictly gated to Owned worlds (D5).
+                if duplicate > 0 && !(s.tier is .Owned) {
+                    let refusal = TrustRefusal { tier: s.tier, method: method.clone(), url: path.clone(), reason: "Blocked on ${s.tier.label()} tier (D5): Duplicate webhook delivery is gated to Owned worlds only." }
+                    s.last_refusal = .Some(refusal.clone())
+                    s.events.push(.TrustRefused(refusal))
+                    return
+                }
+                s.now_ms += 10
+                let outcome = s.engine.on_request(s.next_id, "http", method, path, body.len(), s.now_ms, s.tier)
+                match outcome {
+                    .Refused(r) => { s.last_refusal = .Some(r.clone()); s.events.push(.TrustRefused(r)) }
+                    .Dropped { flow_id, .. } => s.events.push(.Flow(FlowUnit { id: flow_id, transport: "http", method: method.clone(), url: path.clone(), coverage: .Covered, state: .Dropped, detail: "dropped" }))
+                    .Held { flow_id, .. } => s.events.push(.Flow(FlowUnit { id: flow_id, transport: "http", method: method.clone(), url: path.clone(), coverage: .Covered, state: .Held, detail: "held" }))
+                    .Duplicated { extra_copies, .. } => {
+                        let first = s.next_reply()
+                        let _ = s.record_exchange(method, path, body, first, false)
+                        let copies = std.num.max(duplicate, extra_copies)
+                        for _ in 0..copies { let r = s.next_reply(); let _ = s.record_exchange(method, path, body, r, true) }
+                    }
+                    .Pass { .. } | .Delayed { .. } | .CapBypass { .. } => {
+                        let first = s.next_reply()
+                        let _ = s.record_exchange(method, path, body, first, false)
+                        for _ in 0..duplicate { let r = s.next_reply(); let _ = s.record_exchange(method, path, body, r, true) }
+                        let _ = s.engine.on_complete("http", method, path)
+                    }
+                }
+            }
+            _ => ()
+        }
+    }
+
+    fn read_events(mut s: Self) -> Vec<SurfaceEvent> { std.mem.replace(mut s.events, []) }
+
+    fn close(mut s: Self) {
+        s.is_open = false; s.url = ""; s.tier = .Foreign; s.ring.clear(); s.spans.clear()
+        s.exchanges.clear(); s.active_paths.clear(); s.inspected_path = ""; s.pinned_path = ""
+        s.events.push(.Closed { why: "" })
+    }
+}
+
+/// Surface archetype classification and explicit capability-gap reporting (never silent skip or fake green).
+@derive(Copy, Eq, Show) pub enum SurfaceKind { Web, Http, WorkerNone }
+pub fn SurfaceKind.label(k: SurfaceKind) -> str { match k { .Web => "Web", .Http => "Http (0 WebViews)", .WorkerNone => "None (Worker)" } }
+
+@derive(Eq, Show) pub struct CapabilityGap { pub capability: str, pub reason: str }
+
+@derive(Eq, Show)
+pub struct CapabilityReport {
+    pub kind: SurfaceKind, pub supported: Vec<str> = [], pub gaps: Vec<CapabilityGap> = []
+    pub browser_chaos_supported: bool = false, pub http_webhook_supported: bool = false, pub webviews_required: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct CapabilityInput {
+    pub kind: SurfaceKind, pub has_http_routes: bool = false, pub has_browser_ui: bool = false, pub has_otel: bool = false
+}
+
+@derive(Eq, Show)
+pub struct ArchetypeSignals {
+    pub manifests: Vec<str> = [], pub route_count: u64 = 0, pub has_html_root: bool = false, pub has_cookie_session: bool = false
+}
+
+/// Evaluates exact supported capabilities and explicit missing-surface gaps for any stack archetype.
+pub fn evaluate_capabilities(inp: CapabilityInput) -> CapabilityReport {
+    match inp.kind {
+        .Web => {
+            let sup: Vec<str> = ["surface.web", "dom.xray", "browser.chaos", "split.personas", "time_strip", "capsule.web"]
+            let gaps: Vec<CapabilityGap> = []
+            if inp.has_otel { sup.push("otel.xray") } else { gaps.push(CapabilityGap { capability: "otel.xray", reason: "No local OTel exporter configured; X-Ray stops cleanly at HTTP request." }) }
+            CapabilityReport { kind: inp.kind, supported: sup, gaps, browser_chaos_supported: inp.has_browser_ui, http_webhook_supported: inp.has_http_routes, webviews_required: true }
+        }
+        .Http => {
+            let sup: Vec<str> = ["surface.http", "http.replay", "webhook.duplicate_owned", "json.xray", "time_strip", "capsule.http"]
+            if inp.has_otel { sup.push("otel.xray") }
+            CapabilityReport {
+                kind: inp.kind, supported: sup, browser_chaos_supported: false, http_webhook_supported: inp.has_http_routes, webviews_required: false
+                gaps: [
+                    CapabilityGap { capability: "dom.xray", reason: "Headless Http surface (0 WebViews): no browser DOM; use JSON-path Option X-Ray." }
+                    CapabilityGap { capability: "browser.chaos", reason: "Headless Http surface (0 WebViews): browser-only Clock/TZ/Network chaos handles are absent." }
+                    CapabilityGap { capability: "split.personas", reason: "Headless Http surface (0 WebViews): browser WKWebsiteDataStore split panes are absent." }
+                ]
+            }
+        }
+        .WorkerNone => CapabilityReport {
+            kind: inp.kind, supported: ["learn.static_pass1"], browser_chaos_supported: false, http_webhook_supported: false, webviews_required: false
+            gaps: [
+                CapabilityGap { capability: "surface.web", reason: "No browser UI or HTML routes detected in background worker." }
+                CapabilityGap { capability: "surface.http", reason: "No HTTP routes or listen port detected in background worker." }
+                CapabilityGap { capability: "browser.chaos", reason: "No Web surface: browser-only chaos handles are absent." }
+                CapabilityGap { capability: "capsule.http", reason: "No HTTP/DOM surface in v1; queue/worker surface is deferred to Mission 2." }
+            ]
+        }
+    }
+}
+
+/// Classifies a discovered repo into one of the 4 synthetic gauntlet archetypes (`SPA`, `SSR`, `Go-style API`, `Python-style Worker`).
+pub fn classify_archetype(sig: ArchetypeSignals) -> (str, SurfaceKind) {
+    if sig.route_count == 0 { return ("Python-style Worker", .WorkerNone) }
+    if !sig.has_html_root { return ("Go-style HTTP/Webhook API", .Http) }
+    if sig.manifests.any({ m => m.contains("Makefile") }) || (sig.has_cookie_session && !sig.manifests.any({ m => m.contains("package.json") })) {
+        return ("Server-Rendered Cookie App", .Web)
+    }
+    ("SPA Web App", .Web)
+}

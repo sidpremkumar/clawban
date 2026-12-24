@@ -178,3 +178,47 @@ test "Live two-commit fixture executes 3/3 base red -> 3/3 fix green, crash Bloc
         }
     }
 }
+
+priv fn api_init_script_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let cwd = std.sys.Env.var("PWD") ?? "."
+    for rel in ["fixtures/workshop-gauntlet/api-demo/init_api_commits.py", "blood/fixtures/workshop-gauntlet/api-demo/init_api_commits.py", "../fixtures/workshop-gauntlet/api-demo/init_api_commits.py"] {
+        let p = std.path.join(cwd, rel)
+        if (try std.sys.Fs.exists(p)) == .Ok(true) { return p }
+    }
+    std.path.join(cwd, "fixtures/workshop-gauntlet/api-demo/init_api_commits.py")
+}
+
+test "HTTP duplicate-webhook Capsule catches double-insert 3x on base (red) and passes 3x on fix (green) with 0 WebViews" {
+    provide { std.sys.Host, outside.CommonCrypto, outside.AppleHashes } {
+        let dir = "/tmp/clawban-api-cap-test-${std.sys.Process.pid()}"
+        let init_cmd = std.sys.command("/usr/bin/python3")
+        init_cmd.args = [api_init_script_path(), dir.clone()]
+        let init_out = std.sys.Process.run_status(init_cmd) catch { _ => { assert false; return } }
+        assert init_out.status == .Code { code: 0 }
+        defer {
+            let rm = std.sys.command("/bin/rm")
+            rm.args = ["-rf", dir.clone()]
+            let _ = (try std.sys.Process.run_status(rm)).is_ok()
+        }
+
+        let cap = Capsule {
+            id: "cap-http-wh-1", commit: "base", world_recipe: "http-webhook", persona: "http", start_route: "/webhooks/invoice"
+            seed: 1, steps: [CapsuleStep { kind: "http_duplicate", anchor: "json:$.orders_count" }]
+            assertion: CapsuleAssertion { name: "webhook_idempotent_single_insert", kind: .CountEquals, anchor: "json:$.orders_count", expected: "1" }
+        }.freeze()
+        assert cap.check_digest.len() == 64
+
+        provide { LiveFixtureExecutor(dir) } {
+            let pass_res = run_red_to_green(cap, "base", "fix")
+            assert pass_res.verdict == .Passed && !pass_res.flaky
+            assert pass_res.failing_assertion == "webhook_idempotent_single_insert"
+            assert pass_res.base_runs.len() == 3 && pass_res.head_runs.len() == 3
+
+            let crash_res = run_red_to_green(cap, "crash", "fix")
+            assert crash_res.verdict == .Blocked && crash_res.reason.contains("crash does not count as valid red")
+
+            let flaky_res = run_red_to_green(cap, "base", "flaky")
+            assert flaky_res.verdict == .Inconclusive && flaky_res.flaky
+        }
+    }
+}

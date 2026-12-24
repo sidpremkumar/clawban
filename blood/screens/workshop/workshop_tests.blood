@@ -508,3 +508,54 @@ test "per-repo workshop_agent_read toggle defaults to Off (User-Only) and emits 
     assert r.a.s.outs == [.SetAgentRead { repo: "/work/demo", enabled: true }]
     assert r.says("workshop_agent_read: On (Opt-In)")
 }
+
+test "HTTP Surface inspector pane gates duplicate webhook to Owned worlds, hides browser chaos, correlates JSON X-Ray, and shows 4-archetype gauntlet gaps" {
+    let r = rig()
+    r.on(.ToggleHttpMode)
+    r.step()
+    assert r.a.s.http_mode && !r.a.s.supports_chaos()
+    assert r.says("Http Surface") && r.says("0 WebViews") && r.says("Capability Gap: browser.chaos")
+    assert !r.says("Clock: Live") && !r.says("TZ: System")
+
+    // Foreign tier MUST refuse Duplicate Webhook.
+    r.on(.HttpSend { duplicate: 1 })
+    r.step()
+    assert r.says("Blocked on Foreign tier (D5)") && r.a.s.outs.is_empty()
+
+    // Owned API world enables Duplicate Webhook, JSON-path Option X-Ray -> OTel SQL -> handler, and 4-archetype gauntlet matrix.
+    let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    r.a.s.web.ring.push(workshop.RequestRecord { id: 1, transport: "http", method: "POST", url: "/webhooks/invoice", status: 200, duration_ms: 2.3, traceparent: tp.clone() })
+    r.a.s.web.ring.attach_selectors(1, ["json:$.orders_count"])
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1912, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: data.WorldId.new("w-api-1"), repo: "/work/api-demo", worktree: "/work/api-demo", branch: "base", state: .Live
+            url: "http://127.0.0.1:44200", front_door_port: 44200, auth_token: "tok12", otel_port: 44201
+            otel_spans: [
+                data.TraceSpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "s1", name: "POST /webhooks/invoice", duration_ms: 2.3, file_line: "fixtures/workshop-gauntlet/api-demo/server.py:56" }
+                data.TraceSpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "s2", parent_span_id: "s1", name: "SQL INSERT invoices", duration_ms: 0.7, normalized_sql: "INSERT INTO invoices (event_id, customer, amount_cents) VALUES (?, ?, ?)", table: "invoices" }
+            ]
+        }]
+        http: data.HttpSurfaceState {
+            active: true, world_id: "w-api-1", url: "http://127.0.0.1:44200", tier: "Owned", method: "POST", path: "/webhooks/invoice"
+            status: 200, traceparent: tp, webviews_spawned: 0, exchanges: 2, orders_count: 2
+            fields: [data.HttpFieldInfo { path: "$.event_id", value: "evt_wh_1042" }, data.HttpFieldInfo { path: "$.orders_count", value: "2" }, data.HttpFieldInfo { path: "$.deduplicated", value: "false" }]
+            selected_path: "$.orders_count"
+            gauntlet: [
+                data.GauntletEntry { name: "spa-demo", archetype: "SPA Web App", surface: "Web", status: "Proven", proven_routes: 6, webviews: 1 }
+                data.GauntletEntry { name: "ssr-demo", archetype: "Server-Rendered Cookie App", surface: "Web", status: "Proven", proven_routes: 5, webviews: 1 }
+                data.GauntletEntry { name: "api-demo", archetype: "Go-style HTTP/Webhook API", surface: "Http (0 WebViews)", status: "Proven", proven_routes: 4, webviews: 0, gaps: ["browser.chaos: Headless Http surface (0 WebViews)"] }
+                data.GauntletEntry { name: "worker-demo", archetype: "Python-style Worker", surface: "None (Worker)", status: "Capability Gap", proven_routes: 0, webviews: 0, gaps: ["surface.http: No HTTP routes or listen port detected in background worker."] }
+            ]
+        }
+    })
+    r.a.s.outs.clear()
+    r.on(.InspectJsonPath { path: "$.orders_count" })
+    r.on(.PinJsonField { path: "$.orders_count" })
+    r.step()
+    assert !r.a.s.supports_chaos() && !r.says("Clock: Live")
+    assert r.says("Duplicate Webhook (2x)") && r.says("orders_count=2 (double-insert!)")
+    assert r.says("json:$.orders_count") && r.says("VALUES (?, ?, ?)") && r.says("api-demo/server.py:56")
+    assert r.says("4-Archetype Synthetic Gauntlet") && r.says("spa-demo") && r.says("ssr-demo") && r.says("api-demo") && r.says("worker-demo") && r.says("Capability Gap")
+    assert r.a.s.outs.any({ o => o is .FreezeCapsule { assertion_name: "webhook_idempotent_single_insert", .. } })
+}

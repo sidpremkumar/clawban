@@ -63,6 +63,11 @@ pub enum In {
     ResumeMultiverse
     CloseMultiverse
     ToggleAgentRead { repo: str }
+    ToggleHttpMode
+    HttpSend { duplicate: u32 = 0 }
+    InspectJsonPath { path: str }
+    PinJsonField { path: str }
+    RunGauntlet { root: str }
 }
 
 @derive(Eq)
@@ -105,6 +110,8 @@ pub enum Out {
     RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
     StopMultiverse { run_id: str, world_ids: Vec<data.WorldId> }
     SetAgentRead { repo: str, enabled: bool }
+    SendHttpSurface { world_id: data.WorldId, method: str, path: str, body: str = "", duplicate: u32 = 0 }
+    RunGauntlet { root: str }
 }
 
 pub struct Screen {
@@ -117,6 +124,9 @@ pub struct Screen {
     pub split: bool = false
     pub multiverse: workshop.Multiverse = workshop.Multiverse.new("r1", workshop.DEFAULT_LOGICAL_WIDTH)
     pub multiverse_obs: data.MultiverseState = data.MultiverseState {}
+    pub http_mode: bool = false
+    pub http: data.HttpSurfaceState = data.HttpSurfaceState {}
+    pub gauntlet: Vec<data.GauntletEntry> = []
     pub mv_window_w: f64 = 1440.0
     pub url_field: ui.TextField = ui.TextField {}
     pub url_field_b: ui.TextField = ui.TextField {}
@@ -169,7 +179,7 @@ pub fn Screen.stage_visible(s: Screen) -> bool { s.multiverse.active || (s.web.s
 
 pub fn Screen.stage_b_visible(s: Screen) -> bool { s.split && (s.web_b.status is .Loading | .Ready) }
 
-pub fn Screen.supports_chaos(s: Screen) -> bool { s.stage_visible() }
+pub fn Screen.supports_chaos(s: Screen) -> bool { s.stage_visible() && !s.http_mode && !s.http.active }
 
 pub fn Screen.current_world(s: Screen) -> Option<data.WorldSummary> {
     if s.active_world is .Some(id) {
@@ -191,6 +201,9 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
     s.capsule = page.capsule.clone()
     s.mcp = page.mcp.clone()
     s.multiverse_obs = page.multiverse.clone()
+    s.http = page.http.clone()
+    if s.http.active { s.http_mode = true }
+    s.gauntlet = page.http.gauntlet.clone()
     if s.pending_mcp_server is .Some(n) && s.mcp.servers.any({ x => x.name == n && !(x.state is .Discovered) }) { s.pending_mcp_server = .None }
     let found_approval: Option<data.WorldApproval> = .None
     for w in s.worlds {
@@ -213,10 +226,15 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
             if s.auto_opened_url != w.url {
                 s.auto_opened_url = w.url.clone()
                 s.url_field.set(w.url)
-                if w.front_door_port > 0 && !w.auth_token.is_empty() {
-                    s.outs.push(.OpenOwned { url: w.url.clone(), token: w.auth_token.clone() })
+                if !s.http_mode && !page.http.active {
+                    if w.front_door_port > 0 && !w.auth_token.is_empty() {
+                        s.outs.push(.OpenOwned { url: w.url.clone(), token: w.auth_token.clone() })
+                    } else {
+                        s.outs.push(.Open { url: w.url.clone() })
+                    }
                 } else {
-                    s.outs.push(.Open { url: w.url.clone() })
+                    s.web.url = w.url.clone()
+                    s.web.tier = .Owned
                 }
             }
             if w.front_door_port > 0 {
@@ -253,6 +271,21 @@ pub fn Screen.apply_page(mut s: Screen, page: data.WorkshopPage) {
                 table: sp.table.clone(), file_line: sp.file_line.clone(), symbol: sp.symbol.clone()
             } for sp in w.otel_spans]
             s.web.set_spans(move xspans)
+            if s.http.active && s.http.status > 0 {
+                let want_id = 2_000_000u64 + s.http.exchanges.to_u64()
+                if s.web.ring.latest().map({ move r => r.id }) != .Some(want_id) {
+                    s.web.ring.push(workshop.RequestRecord { id: want_id, transport: "http", method: s.http.method.clone(), url: s.http.path.clone(), status: s.http.status.to_u32(), duration_ms: 1.8, traceparent: s.http.traceparent.clone() })
+                    let sels: Vec<str> = ["json:${f.path}" for f in s.http.fields]
+                    if !sels.is_empty() { s.web.ring.attach_selectors(want_id, sels) }
+                }
+                if !s.http.selected_path.is_empty() && s.web.xray is .None {
+                    let sel = "json:${s.http.selected_path}"
+                    let val = s.http.fields.find({ f => f.path == s.http.selected_path }).map({ move f => f.value }) ?? ""
+                    let req: Option<workshop.RequestRecord> = match s.web.ring.find_for_chain([sel.clone()]) { .Some(r) => .Some(r), .None => s.web.ring.latest() }
+                    let spans = workshop.correlate_spans(req, s.web.spans)
+                    s.web.xray = .Some(workshop.XrayMatch { hit: workshop.XrayHit { selector: sel.clone(), chain: [sel], tag: "json", text: val }, request: req, spans })
+                }
+            }
         } else if w.state is .Suspended | .Invalid {
             s.auto_opened_url = ""
             s.web.set_spans([])
@@ -661,6 +694,38 @@ pub fn Screen.on(mut s: Screen, move what: In, mut cmds: ui.Cmds<In>) {
                 s.outs.push(.SetAgentRead { repo: target, enabled })
             }
         }
+        .ToggleHttpMode => {
+            s.http_mode = !s.http_mode
+            s.http.active = s.http_mode
+            s.http.webviews_spawned = 0
+            if s.http_mode { s.http.tier = s.web.tier.label() }
+        }
+        .HttpSend { duplicate } => {
+            let owned = s.http.tier == "Owned" || (s.web.tier is .Owned)
+            if duplicate > 0 && !owned {
+                s.http.refusal = "Blocked on ${s.web.tier.label()} tier (D5): Duplicate webhook delivery is gated to Owned worlds only."
+                return
+            }
+            s.http.refusal = ""
+            let wid = s.active_world.clone() ?? (if s.current_world() is .Some(w) { w.id.clone() } else { data.WorldId.new("w-http-1") })
+            let body = if !s.http.body.is_empty() { s.http.body.clone() } else { "{\"event_id\":\"evt_wh_1042\",\"amount_cents\":4900}" }
+            s.outs.push(.SendHttpSurface { world_id: wid, method: s.http.method.clone(), path: s.http.path.clone(), body, duplicate })
+        }
+        .InspectJsonPath { path } => {
+            s.http.selected_path = path.clone()
+            let val = s.http.fields.find({ f => f.path == path }).map({ move f => f.value }) ?? ""
+            let sel = "json:$path"
+            let req: Option<workshop.RequestRecord> = match s.web.ring.find_for_chain([sel.clone()]) { .Some(r) => .Some(r), .None => s.web.ring.latest() }
+            let spans = workshop.correlate_spans(req, s.web.spans)
+            s.web.xray = .Some(workshop.XrayMatch { hit: workshop.XrayHit { selector: sel.clone(), chain: [sel], tag: "json", text: val }, request: req, spans })
+        }
+        .PinJsonField { path } => {
+            let clean = if path.starts_with("json:") { path.clone() } else { "json:$path" }
+            s.http.pinned_path = clean.clone()
+            let repo = if !s.selected_repo.is_empty() { s.selected_repo.clone() } else if s.current_world() is .Some(w) { w.repo.clone() } else { "" }
+            s.outs.push(.FreezeCapsule { id: "cap-http-wh", repo, commit: "base", persona: "http", start_route: s.http.path.clone(), anchor: clean, schedule_json: "", assertion_name: "webhook_idempotent_single_insert", expected: "1" })
+        }
+        .RunGauntlet { root } => s.outs.push(.RunGauntlet { root })
     }
 }
 

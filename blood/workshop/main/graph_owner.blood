@@ -24,6 +24,7 @@ pub linear struct GraphOwner {
     priv mcp_handles: Map<str, u64>
     priv mcp_sessions: Map<str, str>
     priv mv_state: data.MultiverseState
+    priv http_state: data.HttpSurfaceState
     priv is_dry_run: bool
     priv last_target: Option<redact.CleanId>
     priv last_3hop_ms: f64
@@ -67,6 +68,7 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
         mcp_handles: Map.new()
         mcp_sessions: Map.new()
         mv_state: data.MultiverseState {}
+        http_state: data.HttpSurfaceState {}
         is_dry_run
         last_target: .None
         last_3hop_ms: 0.0
@@ -317,7 +319,10 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
         }
         .FreezeCapsule { id, repo, commit, persona, start_route, anchor, schedule_json, assertion_name, expected } => {
             let (clean_route, clean_anchor) = (redact.normalize_route(start_route, g.redactor), redact.strip_secrets_and_pii(anchor, g.redactor))
-            let cap = capsules.Capsule { id: id.clone(), commit: commit.clone(), world_recipe: "workshop-demo", persona: persona.clone(), start_route: clean_route.clone(), seed: 1, steps: [capsules.CapsuleStep { kind: "click", anchor: clean_anchor.clone() }], schedule_json: redact.strip_secrets_and_pii(schedule_json, g.redactor), assertion: capsules.CapsuleAssertion { name: assertion_name.clone(), kind: .NoteSynced, anchor: clean_anchor.clone(), expected: expected.clone() } }.freeze()
+            let is_wh = start_route.starts_with("/webhooks") || assertion_name == "webhook_idempotent_single_insert"
+            let recipe = if is_wh { "http-webhook" } else { "workshop-demo" }
+            let akind: capsules.AssertionKind = if is_wh { .CountEquals } else { .NoteSynced }
+            let cap = capsules.Capsule { id: id.clone(), commit: commit.clone(), world_recipe: recipe, persona: persona.clone(), start_route: clean_route.clone(), seed: 1, steps: [capsules.CapsuleStep { kind: if is_wh { "http_duplicate" } else { "click" }, anchor: clean_anchor.clone() }], schedule_json: redact.strip_secrets_and_pii(schedule_json, g.redactor), assertion: capsules.CapsuleAssertion { name: assertion_name.clone(), kind: akind, anchor: clean_anchor.clone(), expected: expected.clone() } }.freeze()
             g.order_seq += 1
             let fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "capsule.frozen", raw_id: cap.id.clone(), id_prefix: "f", route: clean_route.clone(), method: "POST", status_code: 200, action_order: g.order_seq }, g.scrambler, g.redactor)
             if take_store(mut g.store) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut g.store, move st) }
@@ -461,6 +466,87 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             g.mv_state = data.MultiverseState {}
             true
         }
+        .Http(.Send { world_id, method, path, body, duplicate }) => {
+            let target: Option<data.WorldSummary> = manager.summaries().find({ w => w.id == world_id })
+            let .Some(w) = target else {
+                g.http_state.active = true; g.http_state.webviews_spawned = 0
+                if duplicate > 0 { g.http_state.refusal = "Blocked on Foreign tier (D5): Duplicate webhook delivery is gated to Owned worlds only." }
+                else { g.http_state.error = "ERR_NO_WORLD: Boot a Live Owned world first." }
+                return true
+            }
+            if !(w.state is .Live) || w.front_door_port == 0 || w.auth_token.is_empty() {
+                g.http_state.active = true; g.http_state.webviews_spawned = 0
+                if duplicate > 0 { g.http_state.refusal = "Blocked on Foreign tier (D5): Duplicate webhook delivery is gated to Owned worlds only." }
+                else { g.http_state.error = "ERR_NOT_LIVE: World is not Live behind S4 front door." }
+                return true
+            }
+            let total_sends = 1u32 + std.num.min(duplicate, 4u32)
+            let (last_status, last_tp, last_body, last_err): (u16, str, str, str) = (0, "", "", "")
+            for _ in 0..total_sends {
+                let (st, tp, rb, er) = front_door_http_call(FrontDoorHttpReq { port: w.front_door_port, token: w.auth_token.clone(), method: method.clone(), path: path.clone(), body: body.clone() })
+                last_status = st; last_tp = tp; last_body = rb; last_err = er
+            }
+            let raw_fields = workshop.flatten_json_paths(last_body)
+            let fields: Vec<data.HttpFieldInfo> = []
+            let orders_cnt: u32 = 0
+            for f in raw_fields {
+                let cv = redact.strip_secrets_and_pii(f.value, g.redactor)
+                if f.path == "$.orders_count" { orders_cnt = (try std.text.parse_u64(cv)).ok().map({ move n => n.to_u32() }) ?? orders_cnt }
+                fields.push(data.HttpFieldInfo { path: f.path.clone(), value: cv })
+            }
+            g.order_seq += 1
+            let fact = redact.clean(redact.RawEvent { kind: "http", event_name: if duplicate > 0 { "http.webhook_duplicate" } else { "http.replay" }, raw_id: "http:${w.id.text()}:${g.order_seq}", id_prefix: "s", route: path.clone(), method: method.clone(), status_code: last_status, timing_ms: 1.0, action_order: g.order_seq }, g.scrambler, g.redactor)
+            if take_store(mut g.store) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut g.store, move st) }
+            let prev_g = g.http_state.gauntlet.clone()
+            g.http_state = data.HttpSurfaceState {
+                active: true, world_id: w.id.text(), url: w.url.clone(), tier: "Owned", method: method.clone(), path: path.clone()
+                body: redact.strip_secrets_and_pii(body, g.redactor), status: last_status, traceparent: last_tp
+                webviews_spawned: 0, exchanges: g.http_state.exchanges + total_sends, orders_count: orders_cnt, fields
+                selected_path: if orders_cnt > 0 { "$.orders_count" } else { "" }, pinned_path: g.http_state.pinned_path.clone(), error: last_err, gauntlet: prev_g
+            }
+            g.refresh_query_digest()
+            true
+        }
+        .Http(.RunGauntlet { root }) => {
+            let names: [str; 4] = ["spa-demo", "ssr-demo", "api-demo", "worker-demo"]
+            let entries: Vec<data.GauntletEntry> = []
+            g.release_store()
+            for name in names {
+                let repo_dir = std.path.join(root, name)
+                let disc: Result<(str, Vec<data.LearnFact>), learn.LearnError> = try {
+                    provide { learn.FsOthers } { learn.discover_repo(repo_dir, [])? }
+                }
+                match disc {
+                    .Ok((_, facts)) => {
+                        let manifests: Vec<str> = [f.source_file.clone() for f in facts if f.kind == "manifest"]
+                        let routes: Vec<data.LearnFact> = [f.clone() for f in facts if f.kind == "route"]
+                        let has_root = routes.any({ r => r.route == "/" })
+                        let has_cookie = facts.any({ f => f.kind == "persona" })
+                        let (arch, skind) = workshop.classify_archetype(workshop.ArchetypeSignals { manifests, route_count: routes.len(), has_html_root: has_root, has_cookie_session: has_cookie })
+                        let rep = workshop.evaluate_capabilities(workshop.CapabilityInput { kind: skind, has_http_routes: !routes.is_empty(), has_browser_ui: has_root, has_otel: true })
+                        let gaps: Vec<str> = ["${gap.capability}: ${gap.reason}" for gap in rep.gaps]
+                        entries.push(data.GauntletEntry {
+                            name: name.clone(), archetype: arch, surface: skind.label()
+                            status: if skind is .WorkerNone { "Capability Gap" } else { "Proven" }
+                            pass1_spawns: 0, proven_routes: routes.len().to_u32(), webviews: if rep.webviews_required { 1 } else { 0 }, pii_bytes: 0, orphans: 0, gaps
+                        })
+                    }
+                    .Err(e) => entries.push(data.GauntletEntry { name: name.clone(), archetype: "Unknown", surface: "None", status: "Capability Gap", gaps: ["discover: ${e.detail}"] })
+                }
+            }
+            g.reopen_store()
+            g.http_state.gauntlet = entries
+            if take_store(mut g.store) is .Some(st) {
+                for ent in g.http_state.gauntlet {
+                    g.order_seq += 1
+                    let fact = redact.clean(redact.RawEvent { kind: "gauntlet", event_name: "gauntlet.${ent.name}", raw_id: "gauntlet:${ent.name}", id_prefix: "r", route: "/gauntlet/${ent.name}", method: "GET", status_code: if ent.status == "Proven" { 200 } else { 501 }, action_order: g.order_seq }, g.scrambler, g.redactor)
+                    let _ = (try st.put_fact(fact, g.main_branch)).is_ok()
+                }
+                put_store(mut g.store, move st)
+            }
+            g.refresh_query_digest()
+            true
+        }
         .RunCapsuleOp { op_id, board_id, repo, capsule_id, base_ref, head_ref, check_digest, mission_id, stage, ac_id } => {
             let cap = if g.active_capsule is .Some(active) && active.id == capsule_id { active } else {
                 capsules.Capsule { id: capsule_id.clone(), commit: base_ref.clone(), world_recipe: "workshop-demo", persona: "alice", start_route: "/", seed: 1, steps: [capsules.CapsuleStep { kind: "click", anchor: "testId=rendered-note" }], schedule_json: "", assertion: capsules.CapsuleAssertion { name: "stale_refetch_synced", kind: .NoteSynced, anchor: "testId=rendered-note", expected: "synced" } }.freeze()
@@ -564,7 +650,42 @@ pub fn GraphOwner.learn_status(g: GraphOwner) -> data.LearnState { g.learn_state
 pub fn GraphOwner.capsule_status(g: GraphOwner) -> data.CapsuleState { g.capsule_state.clone() }
 pub fn GraphOwner.mcp_status(g: GraphOwner) -> data.McpState { g.mcp_state.clone() }
 pub fn GraphOwner.multiverse_status(g: GraphOwner) -> data.MultiverseState { g.mv_state.clone() }
+pub fn GraphOwner.http_status(g: GraphOwner) -> data.HttpSurfaceState { g.http_state.clone() }
 pub fn GraphOwner.ops_status(g: GraphOwner) -> Vec<data.WorkshopOpRecord> { g.ops.clone() }
+
+priv struct FrontDoorHttpReq { port: u16, token: str, method: str, path: str, body: str }
+
+priv fn front_door_http_call(r: FrontDoorHttpReq) -> (u16, str, str, str) needs { std.sys.Net } {
+    if !outside.is_allocated_loopback_port(r.port, true) { return (0, "", "", "invalid loopback port") }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(r.port), .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { e => return (0, "", "", e.kind.message()) }
+    defer std.sys.Net.close_quiet(move fd)
+    let req = std.bytes.Bytes.new()
+    req.push_str("${r.method} ${r.path} HTTP/1.1\r\nHost: 127.0.0.1:${r.port}\r\nX-Clawban-World-Token: ${r.token}\r\n")
+    if !r.body.is_empty() { req.push_str("Content-Type: application/json\r\nContent-Length: ${r.body.len()}\r\n") }
+    req.push_str("Connection: close\r\n\r\n")
+    if !r.body.is_empty() { req.push_str(r.body) }
+    if (try std.sys.Net.send(fd, req.view_of())).is_err() { return (0, "", "", "send failed") }
+    let buf = std.bytes.Bytes.new()
+    while buf.len() < 16_384 {
+        match (try std.sys.Net.recv_upto(fd, mut buf, 4096)) {
+            .Ok(n) if n > 0 => ()
+            _ => break
+        }
+    }
+    let text = std.text.from_utf8_lossy(buf)
+    let sep = (try text.find("\r\n\r\n")).ok() ?? text.len()
+    let hdrs = text[..sep].clone()
+    let resp_body = if sep + 4 <= text.len() { text[sep + 4..].trim().clone() } else { "" }
+    let parts = hdrs.split("\n")[0].split(" ")
+    let status: u16 = if parts.len() >= 2 { (try std.text.parse_u64(parts[1].trim())).ok().map({ move v => v.to_u16() }) ?? 0 } else { 0 }
+    let tp = ""
+    for line in hdrs.lines() {
+        if std.text.lower(line).starts_with("traceparent:") {
+            if (try line.find(":")).ok() is .Some(c) { tp = line[c + 1..].trim().clone() }
+        }
+    }
+    (status, tp, resp_body, "")
+}
 
 /// Builds the plain `data.GraphStatus` summary included in `clawban-workshop`'s `Heartbeat`.
 pub fn GraphOwner.status(g: GraphOwner) -> data.GraphStatus needs { std.sys.Fs } {

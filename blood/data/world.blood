@@ -275,6 +275,24 @@ pub fn CapsuleVerdictKind.label(kind: CapsuleVerdictKind) -> str { match kind { 
     @std.Json(omit_empty: true) pub op: Option<WorkshopOpRecord> = .None
 }
 
+@derive(std.Json, Eq) pub struct HttpFieldInfo { pub path: str, pub value: str }
+@derive(std.Json, Eq) pub struct GauntletEntry {
+    pub name: str, pub archetype: str, pub surface: str, pub status: str
+    pub pass1_spawns: u32 = 0, pub proven_routes: u32 = 0, pub webviews: u32 = 0, pub pii_bytes: u32 = 0, pub orphans: u32 = 0
+    pub gaps: Vec<str> = []
+}
+@derive(std.Json, Eq) pub struct HttpSurfaceState {
+    pub active: bool = false, pub world_id: str = "", pub url: str = "", pub tier: str = "Foreign"
+    pub method: str = "POST", pub path: str = "/webhooks/invoice", pub body: str = "", pub status: u16 = 0
+    pub traceparent: str = "", pub webviews_spawned: u32 = 0, pub exchanges: u32 = 0, pub orders_count: u32 = 0
+    pub fields: Vec<HttpFieldInfo> = [], pub selected_path: str = "", pub pinned_path: str = "", pub refusal: str = "", pub error: str = ""
+    pub gauntlet: Vec<GauntletEntry> = []
+}
+@derive(std.Json, Eq) pub enum WorkshopHttpCall {
+    Send { world_id: WorldId, method: str, path: str, body: str = "", duplicate: u32 = 0 }
+    RunGauntlet { root: str }
+}
+
 /// The `Read.Workshop` page served by `clawban-engine` (memory-only; never written into `workspace.json`).
 @derive(std.Json, Eq)
 pub struct WorkshopPage {
@@ -288,6 +306,7 @@ pub struct WorkshopPage {
     pub capsule: CapsuleState = CapsuleState {}
     pub mcp: McpState = McpState {}
     pub multiverse: MultiverseState = MultiverseState {}
+    pub http: HttpSurfaceState = HttpSurfaceState {}
 }
 
 /// Lifecycle orders queued by `Program.App` in `clawban-engine` and polled by `Program.Workshop`.
@@ -317,6 +336,7 @@ pub enum WorkshopOrder {
     StartMultiverse { run_id: str, snapshot: str, worlds: Vec<str> }
     RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
     StopMultiverse { run_id: str, world_ids: Vec<WorldId> }
+    Http(WorkshopHttpCall)
     RunCapsuleOp { op_id: str, board_id: base.Id<base.of.Board>, repo: str, capsule_id: str, base_ref: str, head_ref: str, check_digest: str = "", @std.Json(omit_empty: true) mission_id: Option<base.Id<base.of.Mission>> = .None, stage: str = "", ac_id: str = "" }
 }
 
@@ -325,8 +345,8 @@ pub enum WorkshopOrder {
 /// Wire calls scoped to Workshop supervision and world lifecycle.
 @derive(std.Json, Eq)
 pub enum WorkshopCall {
-    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph + Learn + Capsule + MCP + Multiverse + Op state.
-    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {}, learn: LearnState = LearnState {}, capsule: CapsuleState = CapsuleState {}, mcp: McpState = McpState {}, multiverse: MultiverseState = MultiverseState {}, ops: Vec<WorkshopOpRecord> = [] }
+    /// Sent ONLY by `Program.Workshop` to report its PID, reconciled world states, and World Graph + Learn + Capsule + MCP + Multiverse + Http + Gauntlet + Op state.
+    Heartbeat { pid: u32, worlds: Vec<WorldSummary>, graph: GraphStatus = GraphStatus {}, learn: LearnState = LearnState {}, capsule: CapsuleState = CapsuleState {}, mcp: McpState = McpState {}, multiverse: MultiverseState = MultiverseState {}, http: HttpSurfaceState = HttpSurfaceState {}, ops: Vec<WorkshopOpRecord> = [] }
     /// Sent ONLY by `Program.Workshop` to claim queued lifecycle orders.
     PollOrders
     /// Sent ONLY by `Program.App` to request booting a repository world.
@@ -364,6 +384,7 @@ pub enum WorkshopCall {
     StartMultiverse { run_id: str, snapshot: str, worlds: Vec<str> }
     RecordMultiverseObs { run_id: str, world: str, route: str, method: str, status: u16, order_count: u64, timing_ms: f64, missing_anchor: str = "" }
     StopMultiverse { run_id: str, world_ids: Vec<WorldId> }
+    Http(WorkshopHttpCall)
     /// Sent by `Program.App` or `Program.Workshop` to read current Workshop status.
     Status
 }
@@ -389,7 +410,7 @@ pub fn Call.may_come_from_workshop(call: Call) -> bool {
 pub fn WorkshopCall.may_come_from(call: WorkshopCall, program: Program) -> bool {
     match program {
         .Workshop => call is .Heartbeat { .. } | .PollOrders | .Status
-        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .Auth(_) | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .FreezeCapsule { .. } | .RunCapsule { .. } | .DiscoverMcp { .. } | .ApproveMcpServer { .. } | .ApproveMcpTool { .. } | .ProbeMcpBinding { .. } | .QueryMcpL2 { .. } | .CheckMcpDrift { .. } | .StartMultiverse { .. } | .RecordMultiverseObs { .. } | .StopMultiverse { .. } | .Status
+        .App => call is .BootWorld { .. } | .ApproveRepo { .. } | .Auth(_) | .SetSchedule { .. } | .CancelWorld { .. } | .StopWorld { .. } | .RecordGraphSample { .. } | .RebuildGraph | .StartLearn { .. } | .ProbeLearn { .. } | .MergeLearn { .. } | .QuerySnapshot { .. } | .CheckLearnStaleness | .ExportLearnRecipe | .FreezeCapsule { .. } | .RunCapsule { .. } | .DiscoverMcp { .. } | .ApproveMcpServer { .. } | .ApproveMcpTool { .. } | .ProbeMcpBinding { .. } | .QueryMcpL2 { .. } | .CheckMcpDrift { .. } | .StartMultiverse { .. } | .RecordMultiverseObs { .. } | .StopMultiverse { .. } | .Http(_) | .Status
         .Server => false
     }
 }

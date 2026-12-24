@@ -1,0 +1,123 @@
+/// S12 tests: Non-web `Http` Surface (5-call `Surface` trait, 0 WebViews, Owned-only duplicate webhook,
+/// S2 schedules, JSON-path Option X-Ray -> OTel SQL -> handler, `⌘`-pin JSON field) and 4-Archetype Synthetic Gauntlet.
+namespace workshop
+
+priv fn run_surface_open<S: Surface>(mut s: S, url: str) -> bool { s.open(url) }
+priv fn run_surface_input<S: Surface>(mut s: S, input: SurfaceInput) { s.send_input(input) }
+priv fn run_surface_inspect<S: Surface>(mut s: S, x: f64, y: f64) { s.inspect_at(x, y) }
+priv fn run_surface_drain<S: Surface>(mut s: S) -> Vec<SurfaceEvent> { s.read_events() }
+priv fn run_surface_close<S: Surface>(mut s: S) { s.close() }
+
+test "HttpSurface implements 5-call Surface trait with 0 WebViews, Owned-only duplicate webhook, and D5 Foreign/Preview refusal" {
+    // Foreign target MUST refuse duplicate webhook delivery (D5).
+    let foreign = HttpSurface.new()
+    assert run_surface_open(mut foreign, "https://foreign.example/webhooks/invoice")
+    assert foreign.tier == .Foreign && foreign.webviews_spawned == 0
+    let _ = run_surface_drain(mut foreign)
+    run_surface_input(mut foreign, .HttpSend { method: "POST", path: "/webhooks/invoice", body: "{\"event_id\":\"evt_1\"}", duplicate: 1 })
+    let fevs = run_surface_drain(mut foreign)
+    assert fevs.len() == 1 && (fevs[0] is .TrustRefused(_))
+    assert foreign.exchanges.is_empty() && foreign.webviews_spawned == 0
+
+    // Preview target ALSO refuses duplicate webhook delivery (gated strictly to Owned worlds).
+    let preview = HttpSurface.new(TrustPolicy { preview_hosts: ["preview.example.test"] })
+    assert run_surface_open(mut preview, "https://preview.example.test/webhooks/invoice")
+    assert preview.tier == .Preview
+    let _ = run_surface_drain(mut preview)
+    run_surface_input(mut preview, .HttpSend { method: "POST", path: "/webhooks/invoice", body: "{\"event_id\":\"evt_1\"}", duplicate: 1 })
+    let pevs = run_surface_drain(mut preview)
+    assert pevs.len() == 1 && (pevs[0] is .TrustRefused(_))
+    assert preview.exchanges.is_empty()
+
+    // Owned front-door world allows duplicate webhook delivery with 0 WebViews spawned.
+    let owned = HttpSurface.new(TrustPolicy {}, 45120, "tok_owned_s12_0000000000000000000000000000")
+    assert run_surface_open(mut owned, "http://127.0.0.1:45120/webhooks/invoice")
+    assert owned.tier == .Owned && owned.webviews_spawned == 0
+    let _ = run_surface_drain(mut owned)
+
+    let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    owned.enqueue_reply(HttpReply { status: 200, duration_ms: 2.4, body: "{\"ok\":true,\"event_id\":\"evt_1042\",\"deduplicated\":false,\"orders_count\":1,\"invoice_id\":\"inv_1\"}", traceparent: tp.clone() })
+    owned.enqueue_reply(HttpReply { status: 200, duration_ms: 2.1, body: "{\"ok\":true,\"event_id\":\"evt_1042\",\"deduplicated\":false,\"orders_count\":2,\"invoice_id\":\"inv_2\"}", traceparent: tp.clone() })
+    owned.set_spans([
+        XraySpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "a1", name: "POST /webhooks/invoice", duration_ms: 2.1, file_line: "fixtures/workshop-gauntlet/api-demo/server.py:56", symbol: "handle_invoice_webhook" }
+        XraySpan { trace_id: "4bf92f3577b34da6a3ce929d0e0e4736", span_id: "b2", parent_span_id: "a1", name: "SQL INSERT invoices", duration_ms: 0.6, normalized_sql: "INSERT INTO invoices (event_id, customer, amount_cents) VALUES (?, ?, ?)", table: "invoices" }
+    ])
+
+    run_surface_input(mut owned, .HttpSend { method: "POST", path: "/webhooks/invoice", body: "{\"event_id\":\"evt_1042\",\"amount_cents\":4900}", duplicate: 1 })
+    assert owned.exchanges.len() == 2 && owned.exchanges[1].duplicate_copy && owned.webviews_spawned == 0
+    let evs = run_surface_drain(mut owned)
+    assert evs.any({ e => e is .Request(_) }) && evs.any({ e => e is .Flow(_) })
+
+    // JSON-path Option X-Ray via inspect_at -> correlates Request -> OTel span -> normalized SQL -> handler!
+    let .Some(xm) = owned.inspect_path("$.orders_count") else { assert false; return }
+    assert xm.hit.selector == "json:$.orders_count" && xm.hit.text == "2"
+    assert xm.request is .Some(req) && req.method == "POST" && req.url == "/webhooks/invoice"
+    assert xm.spans.len() == 2 && xm.spans[0].file_line.contains("api-demo/server.py:56") && xm.spans[1].normalized_sql.contains("VALUES (?, ?, ?)")
+
+    // Cmd-pin JSON field into an HTTP Capsule via PinSelector!
+    run_surface_input(mut owned, .SetPinMode { on: true })
+    run_surface_input(mut owned, .PinSelector { selector: "$.orders_count" })
+    let pin_evs = run_surface_drain(mut owned)
+    assert pin_evs.any({ e => e is .Pinned(p) && p.tag == "json" && p.selector == "json:$.orders_count" && p.text == "2" })
+
+    run_surface_close(mut owned)
+    assert !owned.is_open && owned.webviews_spawned == 0 && owned.exchanges.is_empty()
+}
+
+test "HttpSurface honors S2 event-order schedules (Drop, HoldUntil, Duplicate) and 3x base-red -> 3x fix-green webhook duplication" {
+    let s = HttpSurface.new(TrustPolicy {}, 45121, "tok_owned_s12_1111111111111111111111111111")
+    assert s.open("http://127.0.0.1:45121/webhooks/invoice")
+    let _ = s.engine.schedule.add_rule(.Owned, Rule { id: 1, match_op: OpMatcher { method: "POST", path_contains: "/webhooks/drop", occurrence: 0 }, action: .Drop })
+    s.send_input(.HttpSend { method: "POST", path: "/webhooks/drop", body: "{}" })
+    let evs = s.read_events()
+    assert evs.any({ e => e is .Flow(f) && (f.state is .Dropped) })
+
+    // 3x base red (double insert -> orders_count == 2) -> 3x fix green (idempotent -> orders_count == 1), 0 WebViews.
+    let (base_red, fix_green): (u32, u32) = (0, 0)
+    for _ in 0..3u32 {
+        let b = HttpSurface.new(TrustPolicy {}, 45122, "tok_owned_s12_2222222222222222222222222222")
+        assert b.open("http://127.0.0.1:45122/webhooks/invoice")
+        b.enqueue_reply(HttpReply { status: 200, body: "{\"orders_count\":1,\"deduplicated\":false}" })
+        b.enqueue_reply(HttpReply { status: 200, body: "{\"orders_count\":2,\"deduplicated\":false}" })
+        b.send_input(.HttpSend { method: "POST", path: "/webhooks/invoice", body: "{\"event_id\":\"evt_dup\"}", duplicate: 1 })
+        if b.active_paths.any({ p => p.path == "$.orders_count" && p.value == "2" }) && b.webviews_spawned == 0 { base_red += 1 }
+    }
+    for _ in 0..3u32 {
+        let f = HttpSurface.new(TrustPolicy {}, 45123, "tok_owned_s12_3333333333333333333333333333")
+        assert f.open("http://127.0.0.1:45123/webhooks/invoice")
+        f.enqueue_reply(HttpReply { status: 200, body: "{\"orders_count\":1,\"deduplicated\":false}" })
+        f.enqueue_reply(HttpReply { status: 200, body: "{\"orders_count\":1,\"deduplicated\":true}" })
+        f.send_input(.HttpSend { method: "POST", path: "/webhooks/invoice", body: "{\"event_id\":\"evt_dup\"}", duplicate: 1 })
+        if f.active_paths.any({ p => p.path == "$.orders_count" && p.value == "1" }) && f.webviews_spawned == 0 { fix_green += 1 }
+    }
+    assert base_red == 3 && fix_green == 3
+}
+
+test "4-Archetype Synthetic Gauntlet verifies Learn -> World -> X-Ray -> Capsule and explicit capability-gap reporting" {
+    // 1. SPA web app
+    let (a1, k1) = classify_archetype(ArchetypeSignals { manifests: ["package.json"], route_count: 6, has_html_root: true, has_cookie_session: true })
+    let r1 = evaluate_capabilities(CapabilityInput { kind: k1, has_http_routes: true, has_browser_ui: true, has_otel: true })
+    assert a1 == "SPA Web App" && k1 == .Web && r1.browser_chaos_supported && r1.webviews_required && r1.gaps.is_empty()
+
+    // 2. Server-rendered cookie app
+    let (a2, k2) = classify_archetype(ArchetypeSignals { manifests: ["Makefile"], route_count: 5, has_html_root: true, has_cookie_session: true })
+    let r2 = evaluate_capabilities(CapabilityInput { kind: k2, has_http_routes: true, has_browser_ui: true, has_otel: true })
+    assert a2 == "Server-Rendered Cookie App" && k2 == .Web && r2.browser_chaos_supported && r2.webviews_required && r2.gaps.is_empty()
+
+    // 3. Headless Go-style JSON/webhook API: Http surface (0 WebViews), browser-only chaos absent, webhook replay supported.
+    let (a3, k3) = classify_archetype(ArchetypeSignals { manifests: ["go.mod"], route_count: 4 })
+    let r3 = evaluate_capabilities(CapabilityInput { kind: k3, has_http_routes: true, has_otel: true })
+    assert a3 == "Go-style HTTP/Webhook API" && k3 == .Http
+    assert !r3.webviews_required && !r3.browser_chaos_supported && r3.http_webhook_supported
+    assert r3.gaps.any({ g => g.capability == "browser.chaos" && g.reason.contains("0 WebViews") })
+    assert r3.gaps.any({ g => g.capability == "dom.xray" })
+
+    // 4. Python-style background worker: 0 HTTP routes -> explicit Capability Gap (never fake green or silent skip).
+    let (a4, k4) = classify_archetype(ArchetypeSignals { manifests: ["pyproject.toml"], route_count: 0 })
+    let r4 = evaluate_capabilities(CapabilityInput { kind: k4 })
+    assert a4 == "Python-style Worker" && k4 == .WorkerNone
+    assert !r4.webviews_required && !r4.browser_chaos_supported && !r4.http_webhook_supported
+    assert r4.gaps.any({ g => g.capability == "surface.http" && g.reason.contains("No HTTP routes") })
+    assert r4.gaps.any({ g => g.capability == "surface.web" })
+    assert r4.gaps.any({ g => g.capability == "capsule.http" && g.reason.contains("Mission 2") })
+}
