@@ -36,6 +36,8 @@ pub struct Window {
     cards: Cards
     missions: Missions
     inbox: InboxHere
+    yard: screens.yard.Yard
+    making: Making = Making {}
     /// The threads that the panel wants to pick a captain from. They are read once.
     picking: Option<data.Read> = .None
     /// How the services stand.
@@ -56,7 +58,9 @@ pub struct Window {
     goal: Option<Goal> = .None
     /// What of the panel a link to a board opens.
     part: Option<Part> = .None
-    been: sidebar.History<sidebar.On> = sidebar.History.new<sidebar.On>()
+    been: sidebar.History<Stood> = sidebar.History.new<Stood>()
+    /// Whether the board that Back or Forward goes to opens in its yard.
+    to_yard: Option<bool> = .None
     /// Whether what is typed goes to the app.
     is_front: bool = false
     /// What this engine was last told that the user looks at, and which orders told it so.
@@ -78,7 +82,7 @@ fn Window.new() -> Window {
     let panel = screens.captain.Panel.new(at.child("rest").child("middle").child("panel"), ui.key("mac").child("beside"))
     let side = sidebar.Sidebar.new(at.child("left").child("sidebar"), ui.key("mac").child("over").child("above"))
     side.beside = at.child("rest").child("bar").child("nav").child("beside")
-    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings, .Before])] }
+    Window { side, chats: Chats.new(panel.room_id()), cards: Cards.new(at), missions: Missions.new(panel.room_id()), inbox: InboxHere.new(panel.room_id()), yard: new_yard(panel.at), panel, bridge: screens.bridge.Bridge.new(at.child("rest").child("middle").child("bridge").child("all"), BRIDGE_SLOT), orders: [.Show([.Boards, .Bridge, .Connections, .Settings, .Before])] }
 }
 
 /// Beside the Bridge in the sidebar stands what waits on the user now, the same number as on the Dock.
@@ -116,10 +120,20 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         let _ = w.chats.ended(n, how)
         w.chats.model_ended(n, how is .Did(_))
         // The screen says it where the user pressed.
-        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) { return .None }
+        if w.panel_went(n, how) || w.bridge_went(n, how) || w.mission_went(n, how) || w.inbox_went(n, how) || w.making_went(n, how) { return .None }
     }
     if w.quick.came(what) { return .None }
-    if what is .Page { it } { w.inbox_takes(it) }
+    if what is .Page { it } {
+        w.inbox_takes(it)
+        w.making.takes(it)
+    }
+    if what is .Unread { it } {
+        if w.making.misses(it) {
+            // A chat may wait for the same list.
+            if it.read == MODELS { w.chats.lists(.Err(it.why.why.clone())) }
+            return .None
+        }
+    }
     match what {
         .Wished { .. } | .Fresh { .. } => ()
         .Joined => {
@@ -148,6 +162,7 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
                 w.side.services = known.rows.clone()
                 w.side.offers_rex = known.offers_rex
                 w.side.can_sync = if known.row_of(.Linear) is .Some(r) { r.is_connected() } else { false }
+                for f in mut w.making.form { f.linear(w.side.can_sync) }
             }
             .Board(page) => if w.side.on == .Board(page.board.id) {
                 w.page = .Some((page.clone(), it.revision))
@@ -218,15 +233,17 @@ fn Window.read(mut w: Window) {
     let on: Option<base.Id<base.of.Board>> = if w.side.on is .Board(board) { .Some(board) } else { .None }
     w.panel_comes(on)
     w.show_missions()
+    w.show_yard()
     w.show_panel()
     w.show_inbox()
     if on is .Some(board) { reads.append_move([data.Read.Board(board), .Inbox(.Some(board))]) }
-    if on is .Some(board) && (w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
+    if on is .Some(board) && (w.panel.has_captain() || w.panel.left.open || w.panel.left.filter_mission.is_some()) { reads.push(.Missions(board)) }
     if w.side.on is .Bridge { for one in w.bridge.reads() { if !reads.contains(one) { reads.push(one.clone()) } } }
     if w.picking is .Some(threads) { reads.push(threads.clone()) }
     if w.goal is .Some(.Card(id)) && !reads.contains(.Card(id)) { reads.push(.Card(id)) }
     reads.append_move(w.chats.reads())
     for one in w.inbox_reads() { if !reads.contains(one) { reads.push(one.clone()) } }
+    for one in w.making.reads() { if !reads.contains(one) { reads.push(one.clone()) } }
     for one in w.quick.reads(w.boards.boards) { if !reads.contains(one) { reads.push(one.clone()) } }
     if reads == w.reads { return }
     w.reads = reads.clone()
@@ -291,6 +308,12 @@ priv fn Window.go_to_made(mut w: Window) {
 /// Clawban's own words first; what somebody outside said stands below them.
 fn refusal(why: data.Refused) -> kit.Toast { kit.Toast { mood: .Warning, title: why.why.clone(), detail: why.quoted.clone(), stays: true } }
 
+/// On one line, for a screen that says it where the user pressed.
+fn in_one(told: kit.Toast) -> str { "${told.title} ${told.detail}".trim() }
+
+/// Why it wasn't done, and nothing when it was.
+fn Ended.why(how: Ended) -> str { match how { .Did(_) => "", .Refused(why) => in_one(refusal(why)), .Gone(gone) => in_one(no_answer(gone)) } }
+
 fn no_answer(gone: data.Gone) -> kit.Toast {
     kit.Toast {
         mood: .Warning, title: "Clawban's engine didn't answer.", stays: true
@@ -330,7 +353,9 @@ fn Window.heed(mut w: Window) -> str {
             .Forward => w.step(false)
             .AppSettings | .Fix(_) | .OfferRex => later = "Clawban's settings"
             .Settings(_) => later = "Board settings"
-            .NewBoard | .NewBoardFor { .. } => later = "Making a board"
+            // The app opens its form.
+            .NewBoard => ()
+            .NewBoardFor { .. } => later = "Making a board for a project"
             .Browse { url } => w.open_web(url)
         }
     }
@@ -355,11 +380,13 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             if older_line(w.before) is .Some(b) { draw_banner(b, t, mut v) }
             v.row("middle", ui.Box.fill()) { mut v =>
                 if w.side.on is .Bridge { return v.scope("bridge", { move what: screens.bridge.In => Msg.Bridge { what: move what } }) { mut v => screens.bridge.draw(mut v, "all", w.bridge, t) } }
-                v.col("board", ui.Box.fill()) { mut v =>
-                    draw_banners(w, t, mut v)
-                    draw_middle(w, t, mut v)
+                if !w.has_yard() {
+                    v.col("board", ui.Box.fill()) { mut v =>
+                        draw_banners(w, t, mut v)
+                        draw_middle(w, t, mut v)
+                    }
                 }
-                if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { move what => Msg.Panel { what: move what } }) { mut v => draw_inside(w, t, mut v) } }
+                if w.page is .Some(_) { screens.captain.draw(mut v, "panel", w.panel, t, { move what => Msg.Panel { what: move what } }, { mut v => draw_yard(w, t, mut v) }) { mut v => draw_inside(w, t, mut v) } }
             }
         }
     }
@@ -368,6 +395,7 @@ fn draw_window(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.page is .Some(_) { v.scope("lists", { move what: screens.board.In => Msg.Cards { what: move what } }) { mut v => screens.board.draw_over(mut v, "all", w.cards.screen, t) } }
     draw_inbox_over(w, t, mut v)
     v.scope("over", { move what: sidebar.In => Msg.Side { what: move what } }) { mut v => sidebar.draw_over(mut v, "above", w.side, t) }
+    draw_making(w, t, mut v)
 }
 
 priv fn draw_bar(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {

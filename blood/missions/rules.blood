@@ -29,7 +29,7 @@ pub layer Rules: data.MissionRules needs { outside.Hashes } {
     fn prompt(boards: data.Workspace, settings: data.Settings, seen: data.Seen, mission: base.Id<base.of.Mission>) -> str {
         let .Ok(found) = try find(boards, mission) else { return "" }
         let m: view data.Mission = boards.missions.values_view()[found.list][found.at].value
-        if m.phase == .Proposed || !m.phase.is_open() { return "" }
+        if !m.phase.is_started() { return "" }
         mate_prompt(m, site_of(boards, found.board, settings, seen), settings.captain.value.instructions, true)
     }
 }
@@ -348,7 +348,7 @@ priv fn show_live(mut boards: data.Workspace, settings: data.Settings, board: ba
     let m: view data.Mission = all[found.at].value
     // Also when it is live already: that is how a start that failed is tried again. The engine lets none begin beside one that
     // is under way, nor within 5 minutes of one that failed.
-    if m.phase != .Proposed && m.phase.is_open() && !has_mate(m) {
+    if m.phase.is_started() && !has_mate(m) {
         let told: str = mate_prompt(m, site_of(boards, b, settings, now.seen), settings.captain.value.instructions, true)
         out.next.push(.Crew(.Start { board, seat: .MissionMate(id), how: mate_start(told) }))
     }
