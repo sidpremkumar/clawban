@@ -43,7 +43,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
-| With many cards the engine copies, reads and draws only what changed, and a start of it saves nothing without a reason | 6 | 6a | in PR #759 | 88 / 285 |
+| With many cards the engine copies, reads and draws only what changed, and a start of it saves nothing without a reason | 6 | 6a | in PR #760 | 88 / 285 |
 | The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | merged | – |
 | The page of a canvas that an agent publishes is kept, or the change is refused | 7 | 6h | merged | 40 / 45 |
 | A chat is read by the engine, for the app and for the agents' tools, and agents get only the chats that are theirs | 7 | 6h | merged | 25 / 45 |
