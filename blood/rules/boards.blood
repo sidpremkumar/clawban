@@ -359,7 +359,23 @@ priv fn edit_review(mut review: data.ReviewConfig, edit: data.ReviewEdit, at: ba
         .ShowsKanban(on) => { review.shows_kanban = flag(on) }
         .ChatHidden(on) => { review.chat_hidden = flag(on) }
         .Actions(actions) => { review.actions = if actions is .Some(own) { relist(review.actions, own) } else { [] } }
-        .ActiveBuddy(buddy) => { review.active_buddy = buddy }
+        .ActiveBuddy(buddy) => {
+            review.active_buddy = buddy
+            review.chat_hidden = .None
+        }
+        .DropChat { pull } => { if data.pull_name(pull) is .Some(name) { let _ = review.threads.shift_remove(name) } }
+        .RemoveBuddy(id) => {
+            review.buddies = review.buddies.filter({ b => b.value.id != id })
+            if review.active_buddy == .Some(id) { review.active_buddy = .None }
+        }
+        .Retire { buddy, on } => {
+            for one in mut review.buddies { if one.value.id == buddy { one.value.retired_at = if on { .Some(at) } else { .None } } }
+            if on && review.active_buddy == .Some(buddy) { review.active_buddy = .None }
+        }
+        .BroughtIn { buddy, pull } => {
+            let .Some(name) = data.pull_name(pull) else { return }
+            for one in mut review.buddies { if one.value.id == buddy && !one.value.prs.contains(name) { one.value.prs.push(name.clone()) } }
+        }
         .Viewed { pull, files } => {
             if files.is_empty() { let _ = review.viewed.shift_remove(pull) } else { review.viewed.insert(pull.clone(), files.clone()) }
         }

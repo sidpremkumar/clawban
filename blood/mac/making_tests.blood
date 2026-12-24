@@ -316,3 +316,65 @@ test "a session like the prompt opens in the panel, and a list that can't be rea
     none.came(.Unread { it: data.Unread { read: .Sessions("https://github.com/acme/pier/pull/7"), why: data.Refused { why: "Not now." } } })
     assert none.a.window.making.session[0].pasted() == (.None, false) && !none.says("Not now.")
 }
+
+/// The window asks for files for the sheet and gets these, by their numbers.
+priv fn Rig.attaches(mut r: Rig, paths: Vec<str>) -> Vec<u64> needs { std.test.Asserts } {
+    r.press("Attach files")
+    r.hear(.Files { paths: paths.clone() })
+    [id for one in r.files() if one is .Copy { id, .. }]
+}
+
+test "files that are picked for a new session go to it and to no chat, and its start names their copies" {
+    let r = at_work()
+    r.makes_new(.NewTask)
+    r.prompts("Paint it like this")
+    let ids = r.attaches(["/home/plan.pdf", "/home/big.mov"])
+    assert ids.len() == 2 && r.says("plan.pdf") && r.a.window.chats.screen.unsent().is_empty()
+    r.press("Start Session")
+    assert r.commands().is_empty() && r.says("Starts once the files are ready")
+    r.came(.Copied { id: ids[0], how: .Ok(Copied { path: lies(1, "plan.pdf"), size: engine.MOST_FILES - 5 }) })
+    // Too large with the other, so it goes, and nothing starts without the user.
+    r.came(.Copied { id: ids[1], how: .Ok(Copied { path: lies(2, "big.mov"), size: 6 }) })
+    assert r.files() == [.Drop { path: lies(2, "big.mov") }] && r.says("The files are over 1 GB together.") && r.commands().is_empty()
+    r.press("Start Session")
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 is .Agent(.QuickTask { pictures, .. }) && pictures == [lies(1, "plan.pdf")]
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "No." }) })
+    assert r.says("plan.pdf") && r.files().is_empty()
+    // A sheet that goes takes along what is still being copied. The next one has numbers of its own.
+    let more = r.attaches(["/home/late.pdf"])
+    r.press("Cancel")
+    assert r.files().contains(.Stop { id: more[0] })
+    r.came(.Copied { id: more[0], how: .Ok(Copied { path: lies(3, "late.pdf"), size: 1 }) })
+    assert r.files() == [.Drop { path: lies(3, "late.pdf") }]
+    r.a.window.making.card = .Some(number(79))
+    r.makes_new(.NewTask)
+    let next = r.attaches(["/home/new.pdf"])
+    assert next.len() == 1 && next[0] > more[0]
+}
+
+test "after a fault a new session has its files again, and those that are gone are counted" {
+    provide { std.sys.MemFs } {
+        let plan = lies(1, "plan.pdf")
+        std.sys.Fs.make_dir_all(std.path.parent(plan) ?? "")?
+        std.sys.write_text(plan, "plan")?
+        let r = at_work()
+        r.makes_new(.NewTask)
+        r.prompts("Paint the mole")
+        let ids = r.attaches(["/home/plan.pdf", "/home/gone.pdf", "/home/half.pdf"])
+        r.came(.Copied { id: ids[0], how: .Ok(Copied { path: plan.clone(), size: 4 }) })
+        r.came(.Copied { id: ids[1], how: .Ok(Copied { path: lies(2, "gone.pdf"), size: 4 }) })
+        let back = without_gone(recover.Start { work: r.a.work() })
+        assert back.notice.starts_with("2 attachments")
+        let next = rig()
+        next.a.restore(move back)
+        next.page(boards(2))
+        next.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+        next.brings(.Board(number(1)), .Board(board_page(1, false)))
+        next.makes_new(.NewTask)
+        assert next.says("plan.pdf") && !next.says("gone.pdf") && !next.says("half.pdf")
+        next.press("Start Session")
+        let sent = next.commands()
+        assert sent.len() == 1 && sent[0].1 is .Agent(.QuickTask { pictures, .. }) && pictures == [plan]
+    }
+}

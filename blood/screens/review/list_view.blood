@@ -13,6 +13,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
             let open = s.offers()
             let tip = if open == 1 { "Review the open pull request" } else { "Choose which of $open open pull requests to review" }
             if open > 0 { kit.button(mut v, "review", if open == 1 { "Review" } else { "Review $open" }, kit.ButtonLook { icon: "eye", tip }, t, .Review) }
+            kit.icon_button(mut v, "refresh", if s.is_reading { "Reading pull requests" } else { "Refresh from GitHub" }, "arrow.clockwise", kit.ButtonLook { busy: s.is_reading }, t, .Refresh)
         }
         kit.rule(mut v, "under", t, .ToolbarBorder)
         v.col("filters", ui.Box { gap: SIDE, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
@@ -27,7 +28,7 @@ pub fn draw_list(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
         } }
         v.row("body", ui.Box.fill()) { mut v =>
             if !s.lines.is_empty() { return kit.scroll(mut v, "list", "Pull requests", s.list, kit.ScrollLook { bars: s.bars }, t, { what => ListIn.Scroll { what } }) { mut v, i => draw_line(mut v, s, i, t) } }
-            if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { _ => } }
+            if s.all.is_empty() && s.trouble() != "" { kit.empty_state(mut v, "empty", .Failed, "", "The pull requests can't be read", s.trouble(), t) { mut v => kit.button(mut v, "again", if s.is_reading { "Trying…" } else { "Try Again" }, kit.ButtonLook { busy: s.is_reading }, t, .Refresh) } }
             else if s.page.is_none() { kit.empty_state(mut v, "empty", .Loading, "", "Reading the pull requests…", "", t) { _ => } }
             else if s.all.is_empty() { kit.empty_state(mut v, "empty", .Empty, "arrow.triangle.pull", "No pull requests", "The open ones of your boards' repositories show up here, and those of your cards.", t) { _ => } }
             else { kit.empty_state(mut v, "empty", .Empty, "line.3.horizontal.decrease", "No matching pull requests", "None of the ${s.all.len()} fit the tab and the search.", t) { mut v => kit.button(mut v, "clear", "Show all", kit.ButtonLook {}, t, .ClearSearch) } }
@@ -61,7 +62,8 @@ priv fn draw_row(mut v: ui.View<ListIn>, s: List, row: data.PullRow, t: kit.Them
         kit.pressable(mut v, named(p), kit.RowLook { chosen: url == s.picked, help: screens.pulls.about(p, s.now) }, t, .Open { url: url.clone() })
         for (key, by) in [(ui.KeyIn.Up, Step.Up), (.Down, .Down), (.Home, .First), (.End, .Last)] { v.on_key(key, ui.Mods {}, .Move { by }) }
         v.on_key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Do(.Copy(url.clone())))
-        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else { .Pass } }
+        // A wheel over it reaches nobody else.
+        v.on_input { move e => if kit.menu_press(e).is_some() { .Send(.Menu { url: url.clone() }) } else if e.kind is .Wheel { dx, dy, precise } { .Send(.Scroll { what: .Past { dx, dy, t_ns: e.time_ns, precise } }) } else { .Pass } }
         v.row("over", ui.Box { h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets { right: 4.0 } }) { mut v =>
             kit.row_face(mut v, 9.0, 7.0) { mut v =>
                 let (icon, tone, _) = screens.pulls.state_of(p)
@@ -88,8 +90,10 @@ pub fn draw_over(mut v: ui.View<ListIn>, key: str, s: List, t: kit.Theme) {
         .Nothing => {}
         .Menu(url) => if s.row(url) is .Some(row) {
             let items: Vec<kit.MenuItem> = [kit.MenuItem { label: one.0.clone(), group: one.0 == "Copy Link" } for one in choices(row.pull)]
+            if data.pull_parts(url).is_some() { items.push(kit.MenuItem { label: "Labels…", group: true }) }
             kit.menu(mut v, key, "Pull request #${row.pull.number}", s.layers.open[0], items, t.scaled(190.0), t, { what => ListIn.Chosen { what } })
         }
+        .Labels(url) => if s.row(url) is .Some(row) { draw_label_choice(mut v, key, s, row.pull, t) }
         .Review => kit.popover(mut v, key, "Review which PR?", s.layers.open[0], t.scaled(380.0), t, .Close) { mut v =>
             v.col("body", ui.Box { gap: SIDE, pad: ui.Insets.all(10.0) }) { mut v =>
                 v.text("title", "Review which PR?", t.words(mut v, .Title, .Text))
