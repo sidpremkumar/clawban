@@ -12,6 +12,12 @@ test "a Clove that is new enough says its version, and any other what mends it" 
     }
 }
 
+test "a token that Clove prints is taken out before its words are cut" {
+    let words = "clove can't sign in to the made-up forge with what it was given, which is "
+    let (_, said) = clove_says("${words}ghp_${"a1B2".repeat(9)} today")
+    assert words.len() < 76 && said.contains("clove can't sign in") && !said.contains("ghp_a")
+}
+
 test "what isn't there is optional, and a path under the home folder is short" {
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System {})
     defer Shared.release_mutex<outside.System>(move system)

@@ -376,6 +376,35 @@ test "a request that is for a secret now, or no longer, starts empty, and what i
     }
 }
 
+test "what is typed as an agent's question gives way to another never lands in the other one" {
+    let waits = card(4, "Moor the ferry", .Some(.Answer))
+    for kind in [data.RequestKind.Question, .Secret] {
+        let (r, field): (Rig, str) = (rig([], [waits.clone()]), if kind == .Secret { "The secret" } else { "Your answer" })
+        r.asks(waits, request(kind))
+        r.press(field)
+        r.input(.Commit { text: "The blue" })
+        assert r.a.s.sent.typed.len() == 1
+        r.asks(waits, data.Request { id: "r-2", ..request(kind) })
+        r.input(.Commit { text: " one" })
+        r.key(.Enter)
+        assert r.a.s.sent.typed.is_empty() && r.sent().is_empty()
+        r.press(field)
+        r.input(.Commit { text: "Teal" })
+        assert r.a.s.sent.typed.len() == 1 && r.a.s.sent.typed[0].ask == "r-2" && r.a.s.sent.typed[0].words.value == "Teal"
+    }
+}
+
+test "an answer to a question that isn't asked any more goes, and leaves the one to the agent's newer question" {
+    let waits = card(4, "Moor the ferry", .Some(.Answer))
+    let r = rig([], [waits.clone()])
+    for (ask, words) in [("r-1", "The blue one"), ("r-2", "Teal")] {
+        let _ = r.a.s.sent.typing(agent_key(waits), ask, false, "t-4")
+        r.a.s.sent.write(agent_key(waits), ask, words)
+    }
+    r.asks(waits, data.Request { id: "r-2", ..request(.Question) })
+    assert r.a.s.sent.typed.len() == 1 && r.a.s.sent.typed[0].ask == "r-2" && r.says().contains("Teal")
+}
+
 test "the tray opens over the chat, has the last few settled ones, and is no taller than it may be" {
     let rows: Vec<data.InboxRow> = [item(1, 3, "Which colour?")]
     for n in 1..31 { rows.push(settled(n, "Done")) }

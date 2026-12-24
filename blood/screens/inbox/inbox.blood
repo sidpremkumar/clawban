@@ -272,8 +272,8 @@ priv fn Inbox.is_elsewhere(s: Inbox, key: str) -> bool {
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another form is used.
 priv fn Inbox.forget(mut s: Inbox) {
-    let gone: Vec<str> = [t.key.clone() for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || s.still_asks(t))]
-    s.sent.keep(s.used, { key, _, _ => !gone.contains(key) })
+    let gone: Vec<(str, str)> = [(t.key.clone(), t.ask.clone()) for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || s.still_asks(t))]
+    s.sent.keep(s.used, { key, ask, _ => !gone.view_of().any({ g => g.0 == key && g.1 == ask }) })
 }
 
 /// Whether that is still asked. While its agent waits and nobody knows yet with what, as after a start or an answer, words for a plain question stay.
@@ -370,7 +370,7 @@ fn Inbox.shows_crew(s: Inbox) -> bool { s.has_crew || s.is_crew_alone }
 /// After a layout. True when it has to be laid out again; `next_due` is for a tooltip.
 pub fn Inbox.measured<Msg>(mut s: Inbox, w: ui.Scene<Msg>, now_ns: u64) -> bool {
     let lists = [s.at.child("list"), s.tray_at.child("room").child("list")]
-    s.sent.drop_unseen(w, { key, _ => [list.child("rows").child("strip").child(key).child("middle").child("line").child("well").child("form") for list in lists] })
+    s.sent.drop_unseen(w, { key, ask => [list.child("rows").child("strip").child(key).child("middle").child("line").child("well").child("ask-$ask") for list in lists] })
     let tab = if s.shows_crew() { s.crew.scroll.measured(w, s.at.child("messages")) } else { s.tab.scroll.measured(w, s.at.child("list")) }
     if s.layers.measured(w, now_ns) { tab = true }
     s.tray.scroll.measured(w, s.tray_at.child("room").child("list")) || tab
