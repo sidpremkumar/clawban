@@ -74,7 +74,7 @@ priv fn Window.writes(mut w: Window, box: VoiceBox, text: str) {
 
 /// After each message.
 fn Window.heed_voice(mut w: Window) {
-    if w.speaking is .Some(one) && !one.is_left && (!w.has_hex() || !w.has_voice_box(one.box)) {
+    if w.speaking.clone() is .Some(one) && !one.is_left && (!w.has_hex() || !w.has_voice_box(one.box)) {
         // The user still speaks when the agent asks something, and didn't give it up: that goes into the draft, which is back after the answer.
         if one.step == .Records && w.has_hex() && w.has_voice_place(one.box) { w.speaks(one.box, .Go) } else { w.stops_speaking() }
     }
