@@ -1,0 +1,85 @@
+/// What a call drew, in the conversation: its room, and which are in view.
+namespace chat
+
+priv fn drew(id: str, what: Drew) -> Item { Item { id: id.clone(), body: .Call { tool: .Mcp, summary: "Called draw", input: "", output: "ok", drew: .Some(what.clone()) } } }
+priv fn page(id: str) -> Item { drew(id, .Page { path: "/t3/$id.html", title: "Plan", height: 200.0 }) }
+priv fn some_lines(id: str, n: u64) -> Item { words(id, .You, std.text.join(["Line $i" for i in 0..n], "\n\n")) }
+
+/// The lists it gave out since the last time: the entries, or a dash for none.
+priv fn Stage.drew(mut a: Stage) -> str {
+    let out: Vec<str> = []
+    for o in a.outs { if o is .Drew { chat, all } { out.push("$chat ${if all.is_empty() { "-" } else { std.text.join([d.item.clone() for d in all], ",") }}") } }
+    a.outs.clear()
+    std.text.join(out, "; ")
+}
+/// The room of what the entry drew, or 0.
+priv fn Stage.room(a: Stage, item: str) -> f32 {
+    let c = a.s.talks[a.s.now]
+    for n in c.near { if c.item(n.row.seq).id == item { return if n.drawn is .Some(p) { p.h } else { 0.0 } } }
+    -1.0
+}
+
+test "what a call drew stands under it, in the room it is said to need, and folds with no other work" {
+    let (a, w) = staged([talk([words("a", .You, "Draw it"), Item { id: "b", body: .Thought { text: "Hm" } }, page("c"), Item { id: "d", body: .Thought { text: "So" } }])])
+    assert a.drew() == "captain c" && a.room("c") == 200.0 && a.s.talks[0].rows.len() == 4
+    a.s.talks[0].size_drawn("c", 260.0)
+    a.frame(mut w)
+    assert a.room("c") == 260.0 && a.drew() == ""
+    // Nobody found it: a call like any other.
+    a.s.talks[0].size_drawn("c", 0.0)
+    a.frame(mut w)
+    assert a.room("c") == 0.0 && a.drew() == "captain -"
+    // The card is drawn there by whoever draws the chat, and what is pressed on it goes out.
+    heard(mut a, mut w, .Drawn { item: "c", what: .Flip })
+    assert a.outs.any({ o => o is .Pressed { chat: "captain", item: "c", what: .Flip } })
+}
+
+test "a canvas shows under the last call that drew it alone" {
+    let canvas = Drew.Canvas { id: "plan" }
+    let (a, w) = staged([talk([drew("a", canvas), drew("b", .Canvas { id: "nets" }), words("c", .You, "Again")])])
+    assert a.drew() == "captain a,b" && a.room("a") > 0.0
+    a.s.talks[0].put(Item { state: .Running, ..drew("d", canvas) })
+    a.frame(mut w)
+    assert a.drew() == "captain b,d" && a.room("a") == 0.0 && a.room("b") > 0.0
+    // A call that has its answer only later.
+    a.s.talks[0].put(Item { id: "e", body: .Call { tool: .Mcp, summary: "Called draw", input: "", output: "" }, state: .Running })
+    a.frame(mut w)
+    assert a.drew() == ""
+    a.s.talks[0].put(drew("e", canvas))
+    a.frame(mut w)
+    assert a.drew() == "captain b,e" && a.room("d") == 0.0
+}
+
+test "only what is in view is named, and nothing once another chat comes or nobody sees the window" {
+    let other = Talk.new("mate", "Mate", "The mate", [page("z")])
+    let (a, w) = staged([talk([page("a"), some_lines("b", 12), some_lines("c", 12), some_lines("d", 12), page("e")]), move other])
+    assert a.drew() == "captain e"
+    a.s.talks[0].scroll.to(0.0)
+    a.frame(mut w)
+    assert a.drew() == "captain a"
+    heard(mut a, mut w, .Seen { seen: false })
+    assert a.drew() == "captain -"
+    heard(mut a, mut w, .Seen { seen: true })
+    assert a.drew() == "captain a"
+    a.s.open("mate", "Mate", "The mate")
+    a.frame(mut w)
+    assert a.drew() == "captain -; mate z"
+    a.outs = a.s.leave()
+    assert a.drew() == "mate -"
+}
+
+test "a page above the view that turns out higher moves nothing of what the user reads" {
+    let (a, w) = staged([talk([page("a"), some_lines("b", 12), some_lines("c", 12), some_lines("d", 12), some_lines("e", 12), some_lines("f", 12)])])
+    a.s.talks[0].scroll.to(700.0)
+    a.frame(mut w)
+    let c = a.s.talks[0]
+    let was = c.scroll.top(c.row_of(c.first + 3)) - c.scroll.offset()
+    a.s.talks[0].size_drawn("a", 900.0)
+    a.frame(mut w)
+    let now = a.s.talks[0]
+    assert now.scroll.top(now.row_of(now.first + 3)) - now.scroll.offset() == was
+    // Its room is there once the user comes back to it.
+    a.s.talks[0].scroll.to(0.0)
+    a.frame(mut w)
+    assert a.room("a") == 900.0
+}

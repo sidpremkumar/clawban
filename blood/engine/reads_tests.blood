@@ -95,14 +95,15 @@ test "four pages are read at once, and what the user does never waits for them" 
 }
 
 /// What came of it, and what was asked for it.
-fn far(what: data.Read, wants: Needed, move known: outside.Known) -> (Result<data.Page, outside.Failed>, Vec<str>) {
+fn far(what: data.Read, wants: Needed, move known: outside.Known, pages: Vec<(str, Vec<u8>)> = [], links: Vec<str> = []) -> (Result<data.Page, outside.Failed>, Vec<str>) {
     let state: Shared<std.sync.Mutex<outside.Known>> = Shared.new_mutex<outside.Known>(move known)
     defer Shared.release_mutex<outside.Known>(move state)
     let files: Map<str, Vec<u8>> = Map.new()
     for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend")] { files.insert("$folder/commands/$name.md", std.bytes.of_str("Works.")) }
+    for (path, bytes) in pages { files.insert(path.clone(), bytes.clone()) }
     let folders: Map<str, Vec<outside.Found>> = Map.new()
     for (folder, name) in [("/me/.other", "tidy"), ("/w/.claude", "mend")] { folders.insert("$folder/commands", [outside.Found { name: "$name.md", is_folder: false, bytes: 9, changed_at: AT }]) }
-    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files, folders })
+    let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files, folders, links: links.clone() })
     defer Shared.release_mutex<outside.System>(move system)
     provide { outside.FakeSystem(system), outside.FakeAgents(state), outside.FakeRepos(state), outside.FakeLinear(state), outside.FakeGitHub(state), outside.FakeGrafana(state), Passed(state) } {
         let came: Result<data.Page, outside.Failed> = try read_far(what, wants, Homes { home: "/me", claude: .Some("~/.other") })
@@ -216,4 +217,25 @@ test "a review board shows what its searches found, asks again when they change,
         let _ = o.act_all([noticing(.Pulls { pulls: [data.Pull { checks: .Failing, ..pull_at(8) }], happened: [] })], AT)
         assert o.news("one", 0, true).events.contains(.Changed(.Pulls(HOME)))
     }
+}
+
+fn drawn_at(path: str, bytes: Vec<u8>, links: Vec<str>) -> Result<data.Page, outside.Failed> {
+    far(.Drawn { path: path.clone() }, Needed {}, outside.Known {}, [(path.clone(), bytes.clone())], links).0
+}
+
+test "a page that was drawn in a chat is read from its folder and nowhere else, whole or not at all" {
+    let all: str = "/me/.t3/userdata/attachments"
+    let page: Vec<u8> = std.bytes.of_str("<p>Beds é</p>")
+    assert drawn_at("$all/a-B_7.html", page, []) == .Ok(.Own(.Drawn("<p>Beds é</p>")))
+    assert is_far(.Drawn { path: "$all/a.html" })
+    for path in ["", "/me/a.html", "/me/.t3/userdata/state.sqlite", "$all/a.png", "$all/a.html/", "$all/.html", "$all/in/a.html", "$all/../a.html", "$all/a.b.html", "$all/a b.html", "$all/é.html", "x$all/a.html"] {
+        let came: Result<data.Page, outside.Failed> = drawn_at(path, page, [])
+        std.test.assert_eq(path, if came is .Err(why) { Option<outside.Fault>.Some(why.fault) } else { Option<outside.Fault>.None }, .Some(.Refused))
+    }
+    assert drawn_at("$all/a.html", page, ["$all/a.html"]) is .Err(why) && why.fault == .Refused
+    assert far(.Drawn { path: "$all/a.html" }, Needed {}, outside.Known {}).0 is .Err(why) && why.fault == .NotFound && why.why == "T3 Code no longer has this page."
+    // At the limit it is whole, and one byte more is too much.
+    assert drawn_at("$all/a.html", Vec.filled(MOST_DRAWN, 'a'), []) is .Ok(.Own(.Drawn(html))) && html.len() == MOST_DRAWN
+    assert drawn_at("$all/a.html", Vec.filled(MOST_DRAWN + 1, 'a'), []) is .Err(why) && why.fault == .Refused && why.why.contains("2 MB")
+    assert drawn_at("$all/a.html", [0xff, 0xfe], []) is .Err(why) && why.fault == .Unreadable
 }

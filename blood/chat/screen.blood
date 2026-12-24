@@ -27,6 +27,10 @@ pub enum Out {
     /// A picture came near the view, or left it. `In.Picture` answers with its pixels.
     Picture { path: str }
     DropPicture { path: str }
+    /// Which drawn pages are in view, whenever that changes: none once the chat leaves the screen, but it can't tell that a panel closed.
+    Drew { chat: str, all: Vec<Drawing> }
+    /// Something was pressed on the frame of one.
+    Pressed { chat: str, item: str, what: kit.WebPress }
 }
 
 /// Places are points in the window.
@@ -78,6 +82,7 @@ pub enum In {
     Queue { item: str, what: Queue }
     Picture { path: str, image: Option<ui.ImageId>, w: f32, h: f32 }
     Seen { seen: bool }
+    Drawn { item: str, what: kit.WebPress }
 }
 
 pub struct Screen {
@@ -111,6 +116,8 @@ pub struct Screen {
     /// The text the keyboard is on: its row and which of the row's texts.
     focused: Option<(u64, u32, u32)> = .None
     pixels: Vec<Pixels> = []
+    /// What the last `Out.Drew` said.
+    drawn: Vec<Drawing> = []
 }
 
 /// The code that was copied last.
@@ -134,6 +141,7 @@ pub fn Screen.leave(mut s: Screen) -> Vec<Out> {
         c.dressed = .None
         c.draft.leave()
     }
+    s.say_drawn([])
     s.take()
 }
 
@@ -194,6 +202,7 @@ pub fn Screen.prepare(mut s: Screen, w: f32, t: kit.Theme, measure: |str, ui.Fon
     s.talks[s.now].lay_near(room, t, s.index, mut s.sizes, measure)
     s.talks[s.now].settle(t, s.index, mut s.sizes, mut s.outs, measure, stops)
     s.want_pictures()
+    s.say_drawn(s.talks[s.now].drawings())
 }
 
 /// Asks for the pixels of pictures that came near the view, and lets go of the others'.
@@ -353,6 +362,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 for n in move std.mem.replace(mut s.talks[now].near, []) { if !n.shots.view_of().any({ shot => shot.path == path }) { s.talks[now].near.push(move n) } }
             }
         }
+        .Drawn { item, what } => s.outs.push(.Pressed { chat: s.talks[now].key.clone(), item, what })
         .Seen { seen } => {
             s.hidden = !seen
             // Nobody sees it: only the words themselves stay in memory.
@@ -360,6 +370,7 @@ pub fn Screen.update(mut s: Screen, move msg: In, mut cmds: ui.Cmds<In>) {
                 s.talks[now].near = []
                 s.sizes = kit.text.Sizes {}
                 s.want_pictures()
+                s.say_drawn([])
             }
         }
     }
@@ -425,6 +436,7 @@ priv fn Screen.hand(mut s: Screen, hand: Hand, mut cmds: ui.Cmds<In>) {
 /// Shows another conversation.
 fn Screen.show(mut s: Screen, ix: u64) {
     if ix == s.now || ix >= s.talks.len() { return }
+    s.say_drawn([])
     s.talks[s.now].near = []
     s.talks[s.now].sel = Selection {}
     s.focused = .None

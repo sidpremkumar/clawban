@@ -124,7 +124,10 @@ fn take_line(secrets: Shared<std.sync.Mutex<keys.Redactor>>, line: str, number: 
                 let found = false
                 for other in mut out {
                     if other.id == of && other.body is .Call { tool, input, .. } {
-                        other.body = .Call { tool, input: input.clone(), output: output.clone(), drawn: .None }
+                        // `call` put the whole name of such a tool into the line.
+                        let name = if tool == .Mcp { other.text.split("`")[1].clone() } else { "" }
+                        let drawn: Option<data.ChatDrawn> = if !has_failed && data.canvas_drawn(name, output) is .Some(canvas) { .Some(.Canvas { canvas }) } else { .None }
+                        other.body = .Call { tool, input: input.clone(), output: output.clone(), drawn }
                         other.state = state
                         found = true
                     }

@@ -442,7 +442,8 @@ answered only once something outside is done, and the next engine wouldn't know 
 (`engine/reads.blood`), at most four at once: whoever asked waits, for up to five and a half minutes, and nobody else does. Of each only one is
 under way, and who asks meanwhile gets the next one, so that nobody hears of a time before they asked. `AllPulls` is kept for two minutes and a
 review board's for 45 seconds, both in memory: a screen may ask as often as it likes. What GitHub can't say now stays as it was, and `trouble`
-says why.
+says why. A page that an agent drew in its chat (`Drawn`) is read the same way: only an `<id>.html` right in T3 Code's folder of attachments,
+through no link, up to 2 MB, and only for the app.
 
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
@@ -644,6 +645,12 @@ shows both keeps them apart, and `mcp` marks the second as data.
   temporary ones, and the chat keeps them for the agent and the message's bubble. Once neither needs them, the app calls
   `chat.Screen.received(pictures)`, which gives an `Order.Forget` for each. Not before the engine has answered, as a message that
   has to be sent again still needs them.
+- **What a call drew stands under its row in the chat.** `chat` makes the room and says with `Out.Drew` which are in view, with none once the
+  chat leaves the screen; it can't know that a panel around it closed, so whoever closes one empties the cards. The owner of the chat keeps the
+  `screens.page.Cards`, gives `Screen.draw` a closure that draws one, and tells the height back with `size_drawn`; 0 leaves the plain row. A
+  row out of view has no page, and one `Cards` has at most six at once (`MOST`), as each costs a web process.
+  An entry's `ChatDrawn` is a page of the agent's own (`Read.Drawn`) or a canvas of ours, by the id in the answer of our own server's two tools
+  that draw one (`data.canvas_drawn`). An id that the store doesn't have leaves the plain row, too.
 - **What the user sends stays on screen until a page has it**, and `chat` finds it there by its words. The app says how the command
   ended: `taken`, `not_sent`, which puts it back into the box, or `unsure`, when the engine was gone and may have acted. Then
   the message says so, and only the user sends it again. An answer goes the same way with `answer_went`; one to a secret is

@@ -86,7 +86,7 @@ priv fn Window.keep_panel(mut w: Window) {
 /// What is under the panel's bar.
 fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     match w.panel.inside() {
-        .Talk(_) => v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw(t, mut v) }
+        .Talk(_) => v.scope("talk", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw(t, mut v, { mut _v, _item => }) }
         .Inbox => kit.empty_state(mut v, "inbox", .Empty, "tray", "The inbox isn't in this version yet", "", t) { _ => }
         _ => kit.empty_state(mut v, "canvas", .Empty, "rectangle.on.rectangle", "Canvases aren't in this version yet", "", t) { _ => }
     }

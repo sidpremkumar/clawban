@@ -1,0 +1,76 @@
+/// What an agent drew: the room for it in the conversation, and which of it is in view.
+namespace chat
+
+/// What a call drew, which stands under it. The chat only makes room for it: whoever draws the chat draws it.
+@derive(Eq, Show)
+pub enum Drew {
+    /// A page of the agent's own. `height` is what the agent said it has.
+    Page { path: str, title: str, height: f32 }
+    /// A canvas of the board. Only the last call that drew it shows it.
+    Canvas { id: str }
+}
+
+/// `item` is the entry it stands in.
+@derive(Eq, Show)
+pub struct Drawing { pub item: str, pub what: Drew }
+
+fn Item.drew(i: Item) -> Option<Drew> { if i.body is .Call { drew, .. } { drew.clone() } else { .None } }
+
+/// What a page gets until its height is known.
+priv const DRAWN: f32 = 380.0
+
+/// How high what the entry `item` drew is with its frame, now that this is known. With 0 there is nothing to show, and the entry is a call
+/// like any other.
+pub fn Talk.size_drawn(mut c: Talk, item: str, height: f32) {
+    if c.drawn.get_cloned(item) == Option<f32>.Some(height) { return }
+    let _ = c.drawn.insert(item.clone(), height)
+    if c.find(item) is .Some(at) { c.touch(at) }
+}
+
+/// The room for what an entry drew, if it shows that.
+fn Talk.room_for(c: Talk, seq: u64) -> Option<f32> {
+    let item = c.item(seq)
+    let guess = match item.drew()? {
+        .Page { height, .. } => std.num.min(height, DRAWN)
+        .Canvas { .. } => {
+            for later in c.items[seq - c.first + 1..] { if later.drew() == item.drew() { return .None } }
+            DRAWN
+        }
+    }
+    let h = c.drawn.get_cloned(item.id) ?? guess
+    if h > 0.0 { .Some(h) } else { .None }
+}
+
+/// Room `h` for what was drawn, under what is there.
+fn Near.make_room(mut n: Near, h: Option<f32>, w: f32) {
+    let .Some(h) = h else { return }
+    n.drawn = .Some(ui.Rect.new(0.0, n.h + 8.0, w, h))
+    n.h += 8.0 + h
+}
+
+/// `card` fills it. The row's text begins at `x`.
+fn Near.draw_drawn(n: Near, x: f32, mut v: ui.View<In>, card: |mut ui.View<In>|) {
+    let .Some(p) = n.drawn else { return }
+    v.col("drawn", ui.Box { pad: at(x + p.x, p.y) }) { mut v => v.col("room", ui.Box { w: kit.pt(p.w), h: kit.pt(p.h) }) { mut v => card(mut v) } }
+}
+
+/// What was drawn that is in view, even in part.
+fn Talk.drawings(c: Talk) -> Vec<Drawing> {
+    let out: Vec<Drawing> = []
+    for n in c.near {
+        let .Some(at) = n.drawn else { continue }
+        let top = c.scroll.top(c.row_of(n.row.seq)) + at.y - c.scroll.offset()
+        let item = c.item(n.row.seq)
+        if top < c.scroll.view() && top + at.h > 0.0 && item.drew() is .Some(what) { out.push(Drawing { item: item.id.clone(), what }) }
+    }
+    out
+}
+
+fn Screen.say_drawn(mut s: Screen, move all: Vec<Drawing>) {
+    if all == s.drawn { return }
+    s.drawn = all.clone()
+    let key = s.talks[s.now].key.clone()
+    // The view settles in a few passes, and only what the last one shows counts.
+    s.outs.retain { o => !(o is .Drew { chat, .. } && chat == key) }
+    s.outs.push(.Drew { chat: key, all })
+}

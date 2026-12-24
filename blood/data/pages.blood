@@ -33,6 +33,8 @@ namespace data
     Settings
     /// One of Grafana's sources, asked once.
     Query { query: CanvasQuery, minutes: u32 }
+    /// The page an agent drew in its chat, by the `path` of its [[ChatDrawn]].
+    Drawn { path: str }
     Health
     /// How each service does, in the order of [[Service]], also one that is `Off` or missing, and whether to offer Rex.
     Connections
@@ -75,6 +77,14 @@ namespace data
     Pushes(Pushing), Cards(Vec<Card>), Connections(Connections), Who(Known)
     /// `board` is the one `at` is on, and `since` is when this `chat` came into view.
     Looking { at: Option<Place>, board: Option<base.Id<base.of.Board>>, chat: Option<base.TextId<base.of.Thread>>, since: Option<base.Moment> }
+    /// 26 of these carry something, and Blood 0.0.19 refuses the tests with one more. So what comes next goes into one that is there.
+    Own(Own)
+}
+
+/// What goes through all boards, for the user's own windows.
+@derive(std.Json, Eq) pub enum Own {
+    /// The HTML of a page that an agent drew.
+    Drawn(str)
 }
 
 /// What a board's pass still waits for, and what it came to so far: since Linear's issues were taken for it last.
