@@ -32,7 +32,7 @@ priv fn goes(voice: Shared<std.sync.Mutex<Voice>>, steps: Vec<data.Dictate>, res
 
 test "what is said between two presses is given as text, and Hex is asked only that" {
     let (came, asked) = hears([.Start, .Stop, .Start, .Cancel], [ran(DONE), ran("{\"status\":\"transcript\",\"text\":\" Ship it.\\r\\n\\u001b[2JNow. \"}"), ran(DONE), ran(DONE)])
-    std.test.assert_eq("the words", came[1], "Ship it.\n[2JNow.")
+    std.test.assert_eq("the words", came[1], "Ship it.\nNow.")
     assert came[0] == "" && came[3] == "" && asked == [START, STOP, START, CANCEL]
     let long: str = "ab".repeat(HEX_WROTE)
     let (cut, _) = hears([.Stop], [ran("{\"status\":\"transcript\",\"text\":\"$long\"}")])
