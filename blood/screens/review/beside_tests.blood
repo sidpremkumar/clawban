@@ -151,6 +151,22 @@ test "what is typed beside a question that was pressed goes into the chat's box,
     assert k.a.s.talk().is_none() && k.a.s.words(k.a.s.pull_row()) == ""
 }
 
+priv fn row_of(n: u64) -> data.BoardRow { data.BoardRow { id: id(n), name: "My PRs", symbol: "eye" } }
+
+test "a question stays while its board is there and for reviews, and goes with it" {
+    // The board is deleted, or isn't for reviews any more.
+    for is_deleted in [true, false] {
+        let k = seated(.Some(review_board(data.ReviewConfig {})))
+        k.asks_own("Is it safe?")
+        k.takes(review_board(data.ReviewConfig {}, 2))
+        k.asks_own("Why?")
+        k.a.s.has_boards([row_of(1), row_of(2), row_of(3)])
+        assert [one.words.clone() for one in k.a.s.unsent()] == ["Is it safe?", "Why?"]
+        if is_deleted { k.a.s.has_boards([row_of(2), row_of(3)]) } else { k.takes(data.Board { review: .None, ..review_board(data.ReviewConfig {}) }) }
+        assert [one.words.clone() for one in k.a.s.unsent()] == ["Why?"]
+    }
+}
+
 test "without a review board or its project no chat can begin, and it says what to do" {
     let k = seated(.None)
     assert k.says("Create a PR review board") && !k.says("Who do you want to talk to?")

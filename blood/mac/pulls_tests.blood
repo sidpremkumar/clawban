@@ -305,6 +305,33 @@ test "a place named in the chat leads to its line, and what is named with Comman
     assert next.a.window.pulls.beside.unsent() == r.a.window.pulls.beside.unsent() && next.a.notice == ""
 }
 
+test "a question that was brought back waits for its board, and goes only once the engine says that this board is gone" {
+    let r = talking([])
+    r.on_page(.Do(.Mention("`gate.txt`")))
+    let kept = r.a.window.pulls.beside.unsent()
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    let mine: data.BoardRow = data.BoardRow { id: number(REVIEWS), name: "My PRs", symbol: "tray", review: .Some(.Mine) }
+    let other: data.BoardRow = data.BoardRow { id: number(1), name: "To review", symbol: "tray", review: .Some(.NeedsReview) }
+    // No board was read yet: at the start, while the engine is away, and while an older one still has the folder.
+    next.hear(.Do { it: .PullRequests })
+    next.opens_pull(7)
+    next.reads_as(.Pull(url(7)), .Pull(a_page(7)))
+    next.came(.Apart { why: data.Refused { why: "An older Clawban is still running." }, gave_up: false })
+    next.came(.Joined)
+    assert kept.len() == 1 && next.a.window.pulls.beside.unsent() == kept
+    // Nothing at all isn't a word about this board.
+    let pages: Vec<Vec<data.BoardRow>> = [[], [mine.clone()], [other.clone(), mine.clone()]]
+    for boards in pages {
+        next.page(.Boards(data.BoardsPage { boards: boards.clone() }))
+        assert next.a.window.pulls.beside.unsent() == kept
+    }
+    // The chats are another board's now, and the question is still there.
+    assert next.a.window.pulls.board == .Some(number(1)) && next.a.work().pulls.contains("`gate.txt`")
+    next.page(.Boards(data.BoardsPage { boards: [other.clone()] }))
+    assert next.a.window.pulls.beside.unsent().is_empty() && next.a.work().pulls == ""
+}
+
 test "a chat whose thread is gone starts again with what is in its box, and the rest goes along" {
     let r = talking([(GARDEN, "old")])
     r.thread_page("old", .Missing, "Ask me.")
