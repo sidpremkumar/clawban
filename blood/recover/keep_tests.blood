@@ -69,6 +69,16 @@ test "the third fault within a minute or the fifth within ten asks, and the boar
     }
 }
 
+test "a file from before the inbox's words were in it comes back whole, and nothing of it is put aside" {
+    provide { files.Fake } {
+        let k: Keep = Keep.at("/keep")
+        assert k.put("work.json", "{\"screen\":\"text\",\"draft\":\"Half a message\",\"chats\":\"[1]\"}")
+        assert k.begin(AT, false).work == Work { screen: "text", draft: "Half a message", chats: "[1]" } && k.get("work-broken.json").is_empty()
+        let next: Keep = Keep.at("/keep")
+        assert k.save(Work { chats: "[1]", inbox: "[2]" }) && next.begin(AT, false).work == Work { chats: "[1]", inbox: "[2]" }
+    }
+}
+
 test "broken files, many reports, too long a text and no folder don't stop it" {
     provide { files.Fake } {
         let k: Keep = Keep.at("/keep")
