@@ -315,7 +315,10 @@ priv fn Screen.has_left(mut s: Screen, over: ui.Id) -> bool {
 
 /// What is told of the link that the pointer rests on. The window draws it over all else.
 pub fn Screen.draw_tip<Msg>(s: Screen, t: kit.Theme, mut v: ui.View<Msg>) {
-    if s.resting is .Some(rest) && rest.shows && s.about.get(pull_key(rest.url)) is .Some(words) { kit.tooltip_at(mut v, words, rest.at, t) }
+    let .Some(rest) = s.resting else { return }
+    if !rest.shows { return }
+    let words = try { s.about.get(pull_key(rest.url))? } catch { NotFound { .. } => return }
+    kit.tooltip_at(mut v, words, rest.at, t)
 }
 
 /// How far the conversation is scrolled, and whether that is its end.

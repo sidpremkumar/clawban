@@ -23,5 +23,7 @@ pub layer EndsTokens(tokens: Shared<std.sync.Mutex<engine.Tokens>>, redactor: Sh
     ..
 }
 
-/// What can't be removed stays, and nobody is told.
-fn clear_rex(places: rex.Places, at: base.Moment, is_dry_run: bool, since: Since) needs { std.sys.Fs } { if !is_dry_run && !since.is_quiet { let _ = (try rex.clear_old(places, at, since.at)).is_ok() } }
+/// What can't be removed stays, and nobody is told. `panes` are those on the boards: what was said there stays.
+fn clear_rex(places: rex.Places, at: base.Moment, is_dry_run: bool, since: Since, panes: Vec<data.RexPane>) needs { std.sys.Fs } {
+    if !is_dry_run && !since.is_quiet { let _ = (try rex.clear_old(places, at, since.at, panes)).is_ok() }
+}
