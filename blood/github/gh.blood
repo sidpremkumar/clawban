@@ -49,8 +49,8 @@ fn printed(held: Shared<std.sync.Mutex<Held>>, move what: outside.Run) -> str ne
     ran.output
 }
 
-/// What GitHub answered. It can answer one part of a question and refuse another.
-struct Answer { data: std.json.Value, refused: Option<outside.Failed> }
+/// What GitHub answered. It can answer one part of a question and refuse another. `hides_checks`: some of the checks are among the refused.
+struct Answer { data: std.json.Value, refused: Option<outside.Failed>, hides_checks: bool }
 
 /// Asks a question in GraphQL. The `values` are JSON. All goes in as input, so that no word of it is in the list of processes, and no value can be read as a
 /// part of the question. `reads` is false for one that changes something.
@@ -67,12 +67,18 @@ fn ask(held: Shared<std.sync.Mutex<Held>>, query: str, values: Vec<(str, str)>, 
         if data.is_object() {
             works(held)
             note_budget(held, data)
-            return Answer { data: data.to_owned(), refused }
+            return Answer { data: data.to_owned(), refused, hides_checks: errors.any({ e => is_of_checks(e) }) }
         }
     }
     if refused is .Some(why) { fail why }
     if ran.status != 0 { fail refusal(held, ran, !reads) }
     fail unreadable()
+}
+
+/// Whether it is about the checks: they are what is read of a commit.
+priv fn is_of_checks(error: std.json.Value) -> bool {
+    let .Some(path) = error.get_view("path") else { return false }
+    std.json.encode<std.json.Value>(path).contains("\"commits\"")
 }
 
 /// Everything, unless GitHub refused any of it.

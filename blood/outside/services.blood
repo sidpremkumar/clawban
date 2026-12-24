@@ -206,6 +206,9 @@ pub shareable service Linear {
 /// A PNG. `name` is for its file, `alt` stands in where it can't be seen, and `caption` is a line above it.
 @derive(Eq) pub struct Picture { pub png: Vec<u8>, pub name: str, pub alt: str, pub caption: Option<str> = .None }
 
+/// What a search found. `why` says why there is less than GitHub has, such as a later page that failed.
+pub struct FoundPulls { pub pulls: Vec<data.Pull> = [], pub why: Option<Failed> = .None }
+
 /// Pull requests go by their address.
 pub shareable service GitHub {
     /// One that can't be read isn't among them. Fails only when none was read, and at once while GitHub's limit is used up.
@@ -213,7 +216,7 @@ pub shareable service GitHub {
     fn look(pulls: Vec<str>) -> Vec<data.Pull> fails { Failed };
     /// Those of these branches of the repository in `folder`, but none of a fork's or of the default branch. At most 15 seconds.
     fn find(folder: str, branches: Vec<str>) -> Vec<data.Pull> fails { Failed };
-    fn search(query: str) -> Vec<data.Pull> fails { Failed };
+    fn search(query: str) -> FoundPulls fails { Failed };
     /// The name of the repository in `folder`, such as `acme/garden`, by its remote. GitHub isn't asked.
     fn repo(folder: str) -> str fails { Failed };
     fn open(pull: str) -> data.PullPage fails { Failed };

@@ -21,7 +21,8 @@ priv fn heard_pull(mut board: data.Board, thread: base.TextId<base.of.Thread>, u
         let watch: json.Kept<data.PrWatch> = kept.clone()
         if data.pull_key(watch.value.url) == key && data.same_thread(watch.value.thread_id, thread) {
             if seen.state != .Open { continue }
-            put(mut watch.value.last_reported, .Some(seen))
+            let last: Option<data.PrSeen> = if watch.value.last_reported is .Some(told) { .Some(told.value) } else { .None }
+            put(mut watch.value.last_reported, .Some(seen.noted(last)))
         }
         left.push(watch)
     }

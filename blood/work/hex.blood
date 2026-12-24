@@ -23,7 +23,8 @@ fn hex(args: Vec<str>, wants: str, timeout_ms: u64 = HEX_MS) -> HexReply needs {
 }
 
 fn heard_nothing() -> outside.Failed { outside.Failed { fault: .Refused, why: "Hex heard nothing." } }
-priv fn hex_line(text: str) -> str { base.cut(base.in_a_line(text), HEX_SAYS, true) }
+/// Secrets come out before it is cut.
+priv fn hex_line(text: str) -> str { base.cut(base.without_secrets(base.in_a_line(text), []), HEX_SAYS, true) }
 
 /// How it is doing, for a user who turned it on.
 pub fn hex_stands() -> (data.ServiceState, str) needs { outside.Programs } {

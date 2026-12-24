@@ -77,7 +77,8 @@ test "the first message says what the pull request is, that nothing is to be cha
         "Size: 2 files, +12 -3.\nCI: 2 passed, 1 failing, 1 pending.", "`gh pr diff 37 --repo acme/garden`", "at the head commit a1b2c3d4e5.", "Description:\nTrips can come back.", "Changed files (1):\n- app/gate.txt (+12 -3)"
         "- app/gate.txt:7 by linus: Is this needed?", "write it as `path:line`", "Only ask who I linked."
     ] { std.test.assert_eq(words, text.contains(words), true) }
-    assert text.ends_with("\n\nIs it safe?")
+    assert text.ends_with("\n\nIs it safe?") && !text.contains("That isn't every check")
+    assert opening(data.PullPage { checks_cut: true, ..page.clone() }, "?", mark()).contains("1 pending. That isn't every check: look at the rest yourself.")
     // Somebody else wrote these, so only so much of them goes along.
     let long = a_page()
     long.text = "a".repeat(9_000)
@@ -85,7 +86,7 @@ test "the first message says what the pull request is, that nothing is to be cha
     long.comments = [comment("linus", "word ".repeat(200), .None, "t$n") for n in 0..30]
     let cut = opening(long, "?", mark())
     assert !cut.contains("a".repeat(6_000)) && cut.contains("- f299 ") && !cut.contains("- f300 ") && [line.clone() for line in cut.split("\n") if line.contains(" by linus: ")].len() == 20
-    assert prompts(a_page()).len() == 4 && prompts(data.PullPage { checks: [], ..a_page() }).len() == 3
+    assert prompts(a_page()).len() == 4 && prompts(data.PullPage { checks: [], ..a_page() }).len() == 3 && prompts(data.PullPage { checks: [], pull: data.Pull { checks: .Failing, ..a_page().pull }, ..a_page() }).len() == 4
     let buddy = buddy_opening("Owl", "acme/garden")
     // Both may ask another board's captain or a mission's mate that the user links, and look at a canvas.
     for first in [text.clone(), buddy.clone()] {

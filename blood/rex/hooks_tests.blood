@@ -106,6 +106,28 @@ test "a hook that isn't as it should be is outdated until it is put in again" {
     }
 }
 
+test "a hook that was there already and was only repaired doesn't come back when it is taken out" {
+    let system = Shared.new_mutex<outside.System>(outside.System {})
+    defer Shared.release_mutex<outside.System>(move system)
+    provide { std.sys.Host } {
+        let updated = Setup { program: OTHERS.clone(), ..ours() }
+        for (cli, before) in samples()? {
+            let path = ours().file(cli)
+            let good = ours().with_hook(cli, path, before)?
+            // From an app before, or without the folder. No copy was made yet, so the first one has the old hook in it.
+            let swift = sample("swift/${match cli { .Claude => "claude-settings", .Codex => "codex-hooks", .Agy => "agy-hooks" }}.json")?
+            for (setup, old) in [(ours(), good.replace(TOLD, "/elsewhere/rex-state")), (updated.clone(), swift)] {
+                Shared.with_mutex(system) { mut s => { let _ = s.files.remove("$path${outside.BACKUP}") } }
+                write(system, path, old)
+                set(system, setup, cli, true)?
+                assert read(system, "$path${outside.BACKUP}") == old && status(system, setup, cli)? != .Outdated
+                set(system, setup, cli, false)?
+                assert status(system, setup, cli)? == .Missing && !read(system, path).contains(std.json.encode<str>(setup.command(cli)))
+            }
+        }
+    }
+}
+
 test "copies become one, and somebody else's hook beside ours stays" {
     let hook = "{\"type\":\"command\",\"command\":\"'$HOOK' --provider claude\"}"
     let other = "{\"type\":\"command\",\"command\":\"'$OTHERS' --provider claude\"}"

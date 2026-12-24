@@ -168,10 +168,13 @@ priv fn Setup.install(s: Setup, cli: data.RexCli) needs { outside.Others } fails
 priv fn filled(text: str) -> str { if text.trim().is_empty() { "{}\n" } else { text.clone() } }
 
 /// `text` without our hooks. When it is still what putting them in made of the copy, that is the copy: only it knows of an empty list
-/// or object that was there before them.
+/// or object that was there before them. Not when the hook was in there already and was only repaired: it would be back.
 priv fn Setup.before(s: Setup, cli: data.RexCli, path: str, text: str) -> str needs { outside.Others } fails { outside.Failed } {
     let without = s.without_hook(cli, path, text)?
-    if without != text && outside.before_us(path) is .Some(old) && (s.with_hook(cli, path, filled(old)) ?? "") == text { return old }
+    if without != text && outside.before_us(path) is .Some(old) {
+        let was = filled(old)
+        if (s.with_hook(cli, path, was) ?? "") == text && s.homes(cli, opened_file(path, was)?).is_empty() { return old }
+    }
     without
 }
 

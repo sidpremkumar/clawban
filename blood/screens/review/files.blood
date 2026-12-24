@@ -3,7 +3,7 @@ namespace screens.review
 
 @derive(Copy, Eq) enum Tab { Talk, Files }
 
-/// A review thread. What was said in it is in `PullScreen.said`.
+/// A review thread. What was said in it is in `PullScreen.said`. An outdated one has no `place`: its `line` is of an older commit.
 struct Talk { id: str, file: u64, place: Option<(data.DiffSide, u32)>, line: str = "", resolved: bool = false, outdated: bool = false, said: Vec<u64> = [] }
 
 /// A row of the diffs. Files and lines are by their places.
@@ -49,7 +49,7 @@ fn PullScreen.take_files(mut s: PullScreen, page: data.PullPage) {
         if s.files.talks.view_of().find_index({ one => one.id == id }) is .Some(k) { s.files.talks[k].said.push(last); continue }
         let .Some(file) = page.files.view_of().find_index({ one => one.path == path }) else { continue }
         let line: str = if c.line is .Some(to) { if c.start_line is .Some(from) && from != to { "$from–$to" } else { "$to" } } else { "" }
-        s.files.talks.push(Talk { id, file, place: if c.line is .Some(to) { .Some((c.side, to)) } else { .None }, line, resolved: c.resolved, outdated: c.outdated, said: [last] })
+        s.files.talks.push(Talk { id, file, place: if c.line is .Some(to) && !c.outdated { .Some((c.side, to)) } else { .None }, line, resolved: c.resolved, outdated: c.outdated, said: [last] })
     }
     s.releaf()
     s.respot()
