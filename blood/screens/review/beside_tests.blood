@@ -197,7 +197,9 @@ test "a new buddy needs a face and a name, is told that it reviews nothing yet, 
     assert k.a.s.has_sheet()
     for _ in 0..2 { k.a.s.on(.StartBuddy, mut ui.Cmds.new<BesideIn>()) }
     let all = k.starts()
-    assert all.len() == 1 && all[0].1 == .NewBuddy { emoji: "🦉", name: "Owl" } && all[0].2 == buddy_opening("Owl", "acme/garden")
+    std.test.assert_eq("starts", all.len(), 1)
+    assert all[0].1 == .NewBuddy { emoji: "🦉", name: "Owl" }
+    std.test.assert_eq("its first message", all[0].2, buddy_opening("Owl", "acme/garden"))
     assert k.a.s.went(all[0].0, .Refused(data.Refused { why: "Not now." }))
     k.settle()
     assert k.says("Not now.") && k.a.s.has_sheet()
