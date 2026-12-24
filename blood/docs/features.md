@@ -42,7 +42,10 @@ line here is open**, that is until every line says "merged".
 | The captain's chat: messages that wait, and links that open | 8 | 3b | merged | 400 / 150, with the next one |
 | The captain's chat: sending pasted pictures | 8 | 3b; the engine's part 6c | merged | |
 | The captain's chat: its model | 8 | 3c | not begun | with the line above |
-| Skills after a slash, attached files, and notes that go with a message | 8 | 3c | not begun | 400 / – |
+| Skills after a slash in a chat | 8 | 6e | in PR #680 | – |
+| What an "@" lists in a chat, and links to pull requests and issues in messages | 8 | 6e | not begun | 200 / 150 |
+| Attached files in a chat | 8 | 6e | not begun | 300 / 150 |
+| Notes for a coordinator that go with a message | 8 | 6e | not begun | 100 / 60 |
 | Settings: Integrations, Reviews and Appearance | 8 | 6e | merged | – |
 | Settings: the models | 8 | 6e | merged | – |
 | Settings: where agents run | 8 | 6e | merged | – |
@@ -51,7 +54,7 @@ line here is open**, that is until every line says "merged".
 | Missions, with their questions | 8 | 6b | in PR #612 | 1,609 / 644 |
 | A mission's workbench: its blueprint, and the rail with what it asks | 8 | 6b | not begun | 750 / 220 |
 | The claw that carries an answer to a mission's mate | 8 | 6b | not begun | 250 / 60 |
-| The Shipping Yard | 8 | 6e | its list in PR #674; in the window not begun | 620 / 200 |
+| The Shipping Yard | 8 | 6e | its list merged; in the window not begun | 620 / 200 |
 | The Bridge | 8 | 6f | merged | – |
 | The Inbox: what waits, and the tray over the captain's chat | 8 | 6a | merged | – |
 | The Inbox: the message board | 8 | 6a | merged | – |
