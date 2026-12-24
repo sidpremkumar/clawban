@@ -76,7 +76,7 @@ layer NoLinear(is_quick: bool): outside.Linear needs { std.sys.Stdio, std.sys.Cl
 }
 layer NoRepos: outside.Repos, outside.RexHooks, outside.Restarts, engine.Passes, engine.SettingUp, engine.Drawer {
     fn draw(errand: engine.Errand) -> data.Drawn fails { outside.Failed } { fail nothing() }
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
     fn names(what: data.Source) -> Vec<data.Named> fails { outside.Failed } { fail nothing() }
     fn repo(folder: str) -> outside.Repo fails { outside.Failed } { fail nothing() }
     fn make(folder: str, branch: str, base_branch: str, kind: data.WorktreeKind, allowed: Option<str>) -> outside.Made fails { outside.Failed } { fail nothing() }
@@ -141,7 +141,7 @@ priv fn begin() -> u8 needs { Needs } {
             provide { engine.Downloaded, engine.InKeeps(b.desk.door, b.desk.bell), engine.main.InCarries, engine.InWorks(b.works.todo, b.works.bell), engine.InJobs(b.works.todo, b.works.rings, b.works.bell) } {
                 let home: str = std.sys.Env.var("HOME") ?? ""
                 let places: rex.Places = rex.Places { states: folders[2].clone(), prompts: folders[3].clone(), logs: folders[0].clone(), home: home.clone() }
-                engine.main.run(mut b, engine.main.open_up(""), engine.Homes { home }, std.sys.Env.var("WITH_SERVER").is_some(), denials, panes, redactor, places)
+                engine.main.run(mut b, engine.main.open_up(), engine.Homes { home }, std.sys.Env.var("WITH_SERVER").is_some(), denials, panes, redactor, places)
             }
         }
         b.release()

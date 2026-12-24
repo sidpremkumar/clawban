@@ -41,18 +41,21 @@ fn wait_after(tries: u32) -> base.Span {
     base.Span.seconds(std.num.min<i64>(seconds, 300))
 }
 
-/// Behind what waits for the same seat, and together with the last of it when that was never tried and is still young.
-fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<data.Owed>, at: base.Moment, by: data.Caller = .Agent) {
+/// Behind what waits for the same seat, and together with the last of it when that was never tried and is still young. Gives the id of the letter it is
+/// in, or `.None` when one had its notes already.
+fn put_down(mut letters: Vec<json.Kept<data.Letter>>, move id: str, board: base.Id<base.of.Board>, seat: data.Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<data.Owed>, at: base.Moment, by: data.Caller = .Agent) -> Option<str> {
     let line: data.LetterLine = data.LetterLine { by_user: if by == .User { .Some(true) } else { .None }, card, notes: notes.clone(), text: text.clone() }
-    if !notes.is_empty() && is_there(mut letters, board, seat, line, at) { return }
+    if !notes.is_empty() && is_there(mut letters, board, seat, line, at) { return .None }
     let goes: base.Moment = if by == .Clawban && notes.is_empty() { at.plus(GATHERS) } else { at }
     let last: Option<u64> = .None
     for i in 0..letters.len() { if letters[i].value.board == board && letters[i].value.seat == seat { last = .Some(i) } }
     if last is .Some(i) && notes.is_empty() && notes_in(letters[i].value).is_empty() && !letters[i].value.is_out && letters[i].value.given_up.is_none() && at.ms < letters[i].value.since.plus(JOINS).ms {
         if goes.ms < letters[i].value.at.ms { letters[i].value.at = goes }
-        return letters[i].value.lines.push(json.keep(line))
+        letters[i].value.lines.push(json.keep(line))
+        return .Some(letters[i].value.id.clone())
     }
-    letters.push(json.keep(data.Letter { at: goes, board, id, lines: [json.keep(line)], seat, since: at }))
+    letters.push(json.keep(data.Letter { at: goes, board, id: id.clone(), lines: [json.keep(line)], seat, since: at }))
+    .Some(id)
 }
 
 /// Why something new for a seat waits, as far as anybody knows now: by how the last try with the message before it went.
@@ -257,7 +260,10 @@ pub fn Owner.sent(mut o: Owner, id: str, how: Sent, at: base.Moment) -> Vec<Erra
     let l: data.Letter = next.value.outbox[i].value.clone()
     if how is .DryRun && !notes_in(l).is_empty() { o.held.push(l.clone()) }
     match how {
-        .Arrived | .DryRun => { next.value.outbox = next.value.outbox.filter({ l => l.value.id != id }) }
+        .Arrived | .DryRun => {
+            if how is .Arrived { o.pull_log.arrived(l) }
+            next.value.outbox = next.value.outbox.filter({ l => l.value.id != id })
+        }
         .NotNow => {
             l.is_out = way.was_out
             l.at = at.plus(base.Span.seconds(60))
@@ -328,10 +334,11 @@ pub fn Owner.next_due(o: Owner) -> Option<base.Moment> {
 }
 
 /// What the user has to know: messages that were given up.
-fn undelivered(boards: data.Workspace) -> Vec<data.Trouble> {
+fn undelivered(boards: data.Workspace, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
     let out: Vec<data.Trouble> = []
     for l in boards.outbox {
         let .Some(why) = l.value.given_up else { continue }
+        if of.is_some() && of != .Some(l.value.board) { continue }
         out.push(data.Trouble { since: l.value.since, text: "A message didn't reach the ${seat_in_words(boards, l.value.board, l.value.seat)}: $why" })
     }
     out

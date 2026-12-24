@@ -13,7 +13,7 @@ layer Quiet: Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) {}
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
     fn read(what: data.Read, wants: Needed) {}
 }
 
@@ -259,7 +259,7 @@ layer Keeps(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
     fn after(errands: Vec<Errand>) {}
     fn send(messages: Vec<Message>) { Shared.with_mutex(state) { mut all => for m in messages { all.push(m.text.clone()) } } }
     fn show(wish: data.Wish) {}
-    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) {}
     fn read(what: data.Read, wants: Needed) {}
 }
 
@@ -282,6 +282,31 @@ test "a message goes out right after the change it comes from, and the engine wa
         std.sys.Clock.TestControl.advance(std.time.Duration { ns: 30 * SECOND_NS.to_i64() })
         b.server.turn(mut b.hub, at.listener)?
         assert Shared.with_mutex(state) { mut all => all.clone() } == ["tell one", "tell one"]
+    } }
+}
+
+layer SetsUpHeard(state: Shared<std.sync.Mutex<Vec<str>>>): Outside {
+    fn after(errands: Vec<Errand>) {}
+    fn send(messages: Vec<Message>) {}
+    fn show(wish: data.Wish) {}
+    fn set_up(change: str, what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool) { Shared.with_mutex(state) { mut all => all.push("$change $uses_rex") } }
+    fn read(what: data.Read, wants: Needed) {}
+}
+
+test "in a dry run the app's own look asks no service, and the button in Settings still does" {
+    let state: Shared<std.sync.Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    defer Shared.release_mutex<Vec<str>>(move state)
+    provide { std.sys.Host, Titles, Stranger, SetsUpHeard(state), NoBearers } { provide { std.sys.Clock.Test } {
+        let at: Place = place()?
+        defer Place.close(move at)
+        let b: Bench = bench(at.dir.path(), at.listener)?
+        b.server.guests.insert(1, Guest { peer: Peer { program: .Some(.App), token: Token {} } })
+        for (is_dry_run, by_itself) in [(false, Option<bool>.Some(true)), (true, .Some(true)), (true, .None)] {
+            b.server.owner.is_dry_run = is_dry_run
+            let what: data.AppCommand = .Recheck { by_itself }
+            b.server.sets_up(mut b.hub, 1, data.Ask { change: "$is_dry_run ${by_itself is .Some(true)}", by: .User, command: .App(what.clone()) }, what)
+        }
+        assert Shared.with_mutex(state) { mut all => all.clone() } == ["false true false", "true false false"]
     } }
 }
 

@@ -8,6 +8,13 @@ void shell_open_web(const uint8_t *url, size_t n) {
     if (!to.host.length || ![@[@"http", @"https"] containsObject:to.scheme.lowercaseString] || ![NSWorkspace.sharedWorkspace openURL:to]) NSBeep();
 }
 
+// Whether an app on this Mac takes such an address. It only looks.
+uint64_t shell_takes(const uint8_t *url, size_t n) {
+    NSString *text = [[NSString alloc] initWithBytes:url length:n encoding:NSUTF8StringEncoding];
+    NSURL *to = text ? [NSURL URLWithString:text] : nil;
+    return to.scheme.length && !to.isFileURL && [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:to] ? 1 : 0;
+}
+
 // An address that the settings lead to, in whichever app takes it. A file could be a program, so none is opened. 0 if no app takes
 // it, 1 if it was opened, 2 if that failed.
 uint64_t shell_open_app(const uint8_t *url, size_t n) {

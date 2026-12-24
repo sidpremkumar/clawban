@@ -93,7 +93,7 @@ fn may_have_happened(why: outside.Failed) -> bool { why.fault is .TimedOut | .Un
 /// What shows only at a look what the act did to it. What else the engine does with a thread it says itself.
 priv fn looked_at(command: data.Command) -> Option<data.Topic> {
     match command {
-        .Agent(.Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread }) => .Some(.LookAtThread(thread.clone()))
+        .Agent(.Send { thread, .. } | .Unsend { thread, .. } | .Push { thread, .. } | .Answer { thread, .. } | .Stop { thread } | .LookAgain { thread }) => .Some(.LookAtThread(thread.clone()))
         .Pull(.Act { pull, act }) => if act is .Merge { .. } | .Review { .. } | .Reviewers { .. } | .Labels { .. } | .Comment { .. } | .Reply { .. } | .Resolve { .. } { .Some(.LookAtPull(pull.clone())) } else { .None }
         _ => .None
     }
@@ -119,7 +119,7 @@ fn tell(what: data.Noticed) needs { data.Engine } fails { data.Gone } {
 /// `more` is what whoever asked hears besides.
 priv fn done(errand: Errand, mut more: data.Answer) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     match errand.command {
-        .Agent(.Settle { card, settled, remove_worktree }) => settle(card, settled, remove_worktree, errand.by_user)?
+        .Agent(.Settle { card, settled, remove_worktree, keep_forks }) => settle(card, settled, remove_worktree, keep_forks, errand.by_user)?
         .Agent(.Start { card, how }) => start_card(card, how, errand.by_user)?
         .Agent(.Detach { card }) => detach(card, errand.by_user)?
         .Agent(.Send { thread, text, deliver, reset_loop, .. }) => send_on(errand, thread, text, deliver, reset_loop, mut more)?
@@ -243,6 +243,8 @@ priv fn simply(errand: Errand) needs { Reach } fails { outside.Failed } {
         .Agent(.Answer { thread, request, picked, text }) => outside.Agents.act(thread, .Answer { request: request.clone(), picked: picked.clone(), text: text.clone() }, by)?
         .Agent(.Stop { thread }) => outside.Agents.act(thread, .Stop, by)?
         .Agent(.Show { thread }) => outside.Agents.act(thread, .Show, by)?
+        // The look follows, as after an act.
+        .Agent(.LookAgain { .. }) => ()
         .Agent(.SetModel { thread, model, options }) => outside.Agents.act(thread, .SetModel { model: model.clone(), options: options.clone() }, by)?
         .Agent(.Rename { thread, title }) => outside.Agents.act(thread, .Rename(title.clone()), by)?
         .Pull(.Act { pull, act }) => outside.GitHub.act(pull, act)?
@@ -271,20 +273,20 @@ priv fn agent_of(card: base.Id<base.of.Card>) -> Result<(data.Agent, Option<data
 }
 
 /// Only the user's own hand gives work up. For everybody else its pull request has to be merged.
-priv fn why_it_goes(agent: data.Agent, worktree: str, by_user: bool) -> outside.Going needs { outside.GitHub } fails { outside.Failed } {
-    if by_user { return .GivenUp }
+priv fn why_it_goes(agent: data.Agent, worktree: str, keep_forks: bool, by_user: bool) -> outside.Going needs { outside.GitHub } fails { outside.Failed } {
+    if by_user { return if keep_forks { .GivenUpAlone } else { .GivenUp } }
     .Merged(if agent.branch is .Some(branch) { outside.GitHub.find(worktree, [branch.clone()])? } else { [] })
 }
 
 /// A worktree goes only once its agent is out of it, and nothing is closed when it can't go. While Rex doesn't run, nobody knows
 /// whether the agent is out: then the worktree stays, and settling again takes it. Without one to remove the card is settled all
 /// the same. Anybody else at work in it keeps it, and so does not knowing. The repository's own commands run only at the user's hand, and when they have approved them.
-priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
+priv fn settle(card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, keep_forks: bool, by_user: bool) -> Result<(), outside.Failed> needs { Reach } fails { data.Gone } {
     let (agent, place): (data.Agent, Option<data.RexWorkspace>) = match agent_of(card)? { .Ok(found) => found.clone(), .Err(why) => return .Err(why.clone()) }
     let worktree: Option<str> = if settled && remove_worktree { agent.own_worktree() } else { .None }
     let going: outside.Going = .GivenUp
     if worktree is .Some(path) {
-        going = match (try why_it_goes(agent, path, by_user)) { .Ok(why) => why.clone(), .Err(why) => return .Err(why.clone()) }
+        going = match (try why_it_goes(agent, path, keep_forks, by_user)) { .Ok(why) => why.clone(), .Err(why) => return .Err(why.clone()) }
         if (try outside.Repos.can_remove(path, going)) is .Err(why) { return .Err(why.clone()) }
     }
     if (try outside.Agents.act(agent.thread_id, .Settle(settled), by_user)) is .Err(why) {

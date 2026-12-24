@@ -39,7 +39,7 @@ pub enum Place { Board(base.Id<base.of.Board>), Card(base.Id<base.of.Card>), Inb
 pub fn Command.takes_long(command: Command) -> bool {
     match command {
         .Agent(what) => match what {
-            .Start { .. } | .QuickTask { .. } | .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } => true
+            .Start { .. } | .QuickTask { .. } | .Send { .. } | .Unsend { .. } | .Push { .. } | .Answer { .. } | .Stop { .. } | .Show { .. } | .SetModel { .. } | .Rename { .. } | .Settle { .. } | .Detach { .. } | .LookAgain { .. } => true
             .ResetLoop { .. } | .Import { .. } => false
         }
         .Crew(what) => match what {
@@ -52,8 +52,8 @@ pub fn Command.takes_long(command: Command) -> bool {
         }
         // The user signs in, in the browser, or gives it up. A key is tried first, and put away outside the boards.
         .App(what) => match what {
-            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck | .ConnectT3 | .AddRepo { .. } | .FindSetting { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
-            .Set { .. } | .Look { .. } | .Open { .. } | .Reread { .. } => false
+            .SetSecret { .. } | .SignIn | .EndSignIn | .Recheck { .. } | .ConnectT3 | .ConfirmGrafana { .. } | .AddRepo { .. } | .FindSetting { .. } | .FetchIcon { .. } | .Tools { .. } | .RexHook { .. } | .Clove { .. } => true
+            .Set { .. } | .SaveAgain | .Look { .. } | .Open { .. } | .Reread { .. } => false
         }
         // A project in Linear, an icon from the web, or worktrees.
         .Board(what) => what is .Sweep { .. } || what.asks_first()
@@ -233,7 +233,10 @@ pub struct CardDraft {
     SetModel { thread: base.TextId<base.of.Thread>, model: T3Model, options: Vec<ModelOption> = [] }
     /// The title of a thread in T3 Code. With `.None` T3 makes one up.
     Rename { thread: base.TextId<base.of.Thread>, title: Option<str> }
-    Settle { card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool }
+    /// The user's button: how the agent is doing now is asked at once, and not at the next look.
+    LookAgain { thread: base.TextId<base.of.Thread> }
+    /// With `keep_forks` the worktree goes though other clones were made from it. They stay.
+    Settle { card: base.Id<base.of.Card>, settled: bool, remove_worktree: bool, keep_forks: bool = false }
     Detach { card: base.Id<base.of.Card> }
     /// Puts a thread or a Rex pane on a card: on this one, else on a new one. With `hands_off` Clawban and its coordinators
     /// leave the card alone from the start; an agent can say so only here, and a Rex pane's card always is.
@@ -270,6 +273,10 @@ pub fn Seat.name(seat: Seat) -> str { match seat { .Captain => "captain", .Minio
     Pull { url: str, seen: PrSeen }
 }
 
+/// What a message says of a card's pull request, by its address.
+@derive(std.Json, Eq) pub struct PullNews { pub pull: str, pub what: PullStep }
+@derive(std.Json, Copy, Eq) pub enum PullStep { Opened, Merged, Ready, ChecksFail, Changed(PullChange) }
+
 /// What a captain heard of an inbox item: that it is there or was taken back, the same again after its run failed, or that the
 /// user has the chat open and can be asked now. `UserSpoke`: the user wrote to the mate of the mission that it is about.
 @derive(std.Json, Copy, Eq) pub enum InboxMark { Digested, SentAgain, SentByUser, Presented, UserSpoke }
@@ -286,8 +293,8 @@ pub const INSTRUCTIONS: u32 = 28
     Replace { board: base.Id<base.of.Board>, seat: Seat, without_handoff: bool = false }
     /// `card` is the one it is about, if any: when that card goes hands-off, what still waits to be sent about it is dropped.
     /// With `notes` the engine reports once the message got through, and only then: `Noticed.NoteTold` for each of a mission, and one
-    /// `Noticed.Heard` for the others.
-    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<Owed> }
+    /// `Noticed.Heard` for the others. `about` is for the engine's log of [[PullNews]] alone, and only the engine's own watchers set it.
+    Tell { board: base.Id<base.of.Board>, seat: Seat, card: Option<base.Id<base.of.Card>>, text: str, notes: Vec<Owed>, about: Vec<PullNews> = [] }
     /// Starts a chat about the pull requests of a review board in T3 Code, or a lost one again. The user's alone. `text` is all it is told.
     Review { board: base.Id<base.of.Board>, with: ReviewChat, text: str }
     /// That chat is there. Only the engine says it. `was` is the thread it had when that began: when it has another by now, it is refused.
@@ -501,10 +508,14 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Gives up the sign-in that waits for the browser: an answer that still comes keeps no key. Without one it does nothing. Like
     /// `SignIn`, only for the app.
     EndSignIn
-    /// Looks again how every service stands, which theme T3 Code has and what is in Clawban's file of keys.
-    Recheck
+    /// Looks again how every service stands, which theme T3 Code has and what is in Clawban's file of keys. `by_itself`: the app does it every
+    /// few minutes, so it starts nothing that only Settings shows, and a dry run does none of it.
+    Recheck { @std.Json(omit_empty: true) by_itself: Option<bool> = .None }
     /// Gets a token from the T3 Code on this Mac, and keeps it.
     ConnectT3
+    /// The user says that Grafana's saved token belongs to `address`, the one they were shown. Refused when another one is saved by now, or
+    /// the token was entered for another. Only the app sends it.
+    ConfirmGrafana { address: str }
     /// What the user looks at, so that nobody is told of what they see already: `chat` is the coordinator's chat in view beside `at`.
     /// `.None` when the app isn't in front. It is saved and logged nowhere.
     Look { at: Option<Place>, chat: Option<base.TextId<base.of.Thread>> = .None }
@@ -519,11 +530,17 @@ pub fn MissionCommand.mission(what: MissionCommand) -> Option<base.Id<base.of.Mi
     /// Puts Clawban's hook into the settings of a command line, so that its agents in Rex say how they are doing, or takes it out.
     RexHook { cli: RexCli, on: bool }
     Clove { folder: str, on: bool }
+    /// Saves the boards and the settings once more, those of them that couldn't be saved last time. Only the app sends it, when the user
+    /// presses the button.
+    SaveAgain
     /// Has the repository that this folder is in among those a board can use, on every board. Only the app sends it.
     AddRepo { folder: str }
     /// Asks the user's Claude Code which sections of the settings fit these words; `notes` has their ids. Only the app sends it, when the
     /// user presses the button.
     FindSetting { words: str }
+    /// Fetches the picture at an address in the web, to look at before it is a board's icon. `notes` has the path of a copy, which stays for a
+    /// week. Only the app sends it, when the user presses the button.
+    FetchIcon { url: str }
 }
 
 /// What happened on a card between two looks, and wasn't so already when Clawban began to look. Who hears of it, and in which

@@ -238,6 +238,7 @@ where its packages' rows add up to more.
   starts at the same time as the captain goes first. Why a captain or a minion couldn't start is in `Read.Health` for a day.
 - **A card's agent starts** the same way, and `Seen.starting` has the card from the save that asks for it until `Chairs.card_ended`. From its
   ticket it starts only when the issue that was read is still the card's.
+- **A fresh look** (`Agent.LookAgain`) and what goes past forks (`keep_forks` of `Agent.Settle`) are the user's alone.
 - **An engine that keeps dying starts quiet.** The app counts the deaths nobody planned in `engine-starts.json`: after the third in a row the next engine gets
   `CLAWBAN_QUIET`, and also when the count can't be read or written. Ten minutes of healthy running set it back. A quiet engine changes and
   sends nothing and refuses every command in plain words, never keeping one for later; a change that was done before is still said to be
@@ -677,12 +678,15 @@ shows both keeps them apart, and `mcp` marks the second as data.
 - **Keys and sign-ins take minutes, and go past the owner.** `Server.came` gives what `engine.is_set_up` names straight to the workers,
   through `Outside.set_up`, and only from the user. So neither such a command nor its answer is in a file, and `Bearers.hide` has the key out of every log
   before anything is tried. `engine.InSettingUp` does it, `Owner.has_set_up` takes what came of it, and only then the caller hears: a refusal
-  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove. All of one call has to end within the five and a half minutes. All share one `SignIns`:
+  when that fails. `Recheck` also marks anew which of the saved repositories are set up for Clove.
+  The window sends one with `by_itself` at the start and every five minutes while it can be seen: that one starts nothing that only
+  Settings shows, and none of it happens in a dry run. All of one call has to end within the five and a half minutes. All share one `SignIns`:
   the live `Accounts.sign_in` goes on only while its number is the last, so a new sign-in and `EndSignIn` wait for none. A key goes nowhere before `may_set` passed, and is
   taken out of every failure.
 - **Grafana's token belongs to a server.** `grafana-address` beside it says which: `?`, which is none, while a new token is written and
-  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. At the start the engine
-  calls `engine.note_grafana` once, which gives a token from before its address the first time and does nothing ever after.
+  after one is taken away. `base.is_same_server` alone compares, and whoever sends the token asks it first. Without
+  one the token goes nowhere: `SettingsPage.confirms_grafana` has Settings ask, and the user's press sends `AppCommand.ConfirmGrafana` with
+  the address they saw. No start of the engine writes into the file of keys.
 
 ## What the screens read
 
@@ -704,6 +708,7 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
+| Copy Debug Info | `Debug(board)`, for the app alone and without secrets; the last 300 events of pull requests are in memory only | when it is pressed |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
 
 - **An event names what changed**, so a screen reads one page again and never goes through all boards. The app keeps a page

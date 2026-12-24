@@ -12,7 +12,7 @@ test "the made-up pull requests of the window cases are ones that the app reads"
         defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
         let starts = Shared.new_mutex<Starts>(Starts {})
         defer Shared.release_mutex<Starts>(move starts)
-        provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+        provide { files.NoNotes, engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
             data.EngineHost.start()?
             let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
             let mine = page.boards[2].id
@@ -58,7 +58,7 @@ test "the engine that the window cases play with speaks the app's words" {
         defer Shared.release_mutex_with<Own>(move own) { move o => o.release() }
         let starts = Shared.new_mutex<Starts>(Starts {})
         defer Shared.release_mutex<Starts>(move starts)
-        provide { engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
+        provide { files.NoNotes, engine.Beside(socket, data.BUILD, engine.Patience {}), Beside(socket, data.BUILD, "scripts/drive/engine.py", env_for(dir.path()), own, starts, files.Folder.open(dir.path())?, Waits {}) } {
             data.EngineHost.start()?
             let .Boards(page) = data.Engine.read(.Boards)? else { assert false; return }
             let .Board(first) = data.Engine.read(.Board(page.boards[0].id))? else { assert false; return }
@@ -160,7 +160,7 @@ test "each item, button and word that a window case asks for is there with the m
     let missing: Vec<str> = []
     // What a case does by its place in the window, or in a box, only a real window can play: there its reading ends.
     for case in ["settings", "card", "making", "yard", "canvases", "inbox", "board", "board-acts", "missions", "menus", "write", "text", "frames", "press"] {
-        provide { std.sys.Host, engine.Codes } {
+        provide { std.sys.Host, engine.Codes, files.NoNotes } {
             let file = "scripts/drive/cases/mac/$case.txt"
             if !std.sys.Fs.exists(file)? { continue }
             let script = std.sys.Fs.read_text(file)?

@@ -75,7 +75,7 @@ test "a card that goes hands-off takes back its nudges, and nothing that a missi
         let _ = o.act(asking("a", "tell nudge"), AT)?
         let _ = o.act(look(), AT)?
         // Even one that names the card.
-        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(FIRST), "merged", [.Mission { mission: MISSION, note: .ChecksAsked(.Mate) }], AT)
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .Some(FIRST), "merged", [.Mission { mission: MISSION, note: .ChecksAsked(.Mate) }], AT)
         let _ = o.act(asking("b", "take"), AT)?
         assert texts(o) == ["All is merged.", "merged"]
         assert std.sys.Fs.read_text("/boards/logs/moves.log")?.ends_with("hands-off ON (suppressed 1 queued message(s))\n")
@@ -86,7 +86,7 @@ test "when the missions refuse to hear that a note was told, the message is gone
     provide { std.sys.MemFs, std.sys.Random.Live, Owing } {
         let o: Owner = opened("one")?
         seat_somebody(mut o)
-        put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "Check it.", [.Mission { mission: MISSION, note: .ChecksAsked(.Minion) }], AT)
+        let _ = put_down(mut o.boards.value.outbox, "m", HOME, .Captain, .None, "Check it.", [.Mission { mission: MISSION, note: .ChecksAsked(.Minion) }], AT)
         assert o.due(AT).len() == 1 && o.sent("m", .Arrived, AT).is_empty()
         assert letters(o).is_empty() && titles(o) == ["Water", "Weed"] && o.boards.value.boards[0].value.name == "Garden"
         assert !std.sys.Fs.exists("/boards/logs/moves.log")?

@@ -112,7 +112,7 @@ test "Grafana's address is saved by its button alone, and the token is tried aft
     r.page(kept([data.GRAFANA_TOKEN], "https://grafana.example.com"))
     r.press("Service-account token")
     r.input(.Key { key: .Enter })
-    assert r.outs() == "\"Recheck\" "
+    assert r.outs() == "{\"Recheck\":{}} "
 }
 
 test "a kept token goes only to the address it was entered for, and one that others could read is pointed out" {
@@ -140,6 +140,34 @@ test "a kept token goes only to the address it was entered for, and one that oth
     }
 }
 
+test "a saved token is used at the saved address with one press, which sends the address on show" {
+    let r = rig(1200.0)
+    let page = kept([], "https://grafana.example.com")
+    r.page(page.clone())
+    r.go("integrations")
+    assert !r.says().contains("Yes, Use It There")
+    page.confirms_grafana = true
+    r.page(page.clone())
+    assert r.says().contains("It is used only once you confirm that it belongs to https://grafana.example.com.") && r.outs() == ""
+    r.press("Yes, Use It There")
+    assert r.outs() == "{\"ConfirmGrafana\":{\"address\":\"https://grafana.example.com\"}} "
+    // Once is enough.
+    r.a.s.press(.ConfirmToken)
+    assert r.outs() == ""
+    r.told(.Key(data.GRAFANA_TOKEN.clone()), "Another address is saved for Grafana by now. Look at it again.", true)
+    assert r.says().contains("Another address is saved") && r.says().contains("Yes, Use It There")
+    // Nothing is asked while the field holds an address that isn't saved.
+    r.press("Grafana address")
+    r.types("/other")
+    r.a.s.press(.ConfirmToken)
+    assert !r.says().contains("Yes, Use It There") && !r.says().contains("There is a saved token") && r.outs() == ""
+    r.press("Remove Token")
+    assert r.outs() == "{\"SetSecret\":{\"name\":\"grafana-api-key\",\"value\":null}} "
+    page.confirms_grafana = false
+    r.page(page)
+    assert !r.says().contains("Yes, Use It There")
+}
+
 test "how a service stands is said, and a file of keys that can't be read can only be tried again" {
     let r = rig(1200.0)
     r.go("integrations")
@@ -151,7 +179,7 @@ test "how a service stands is said, and a file of keys that can't be read can on
     r.page(page)
     for name in ["Sign in with Linear", "Use a personal", "Service-account token", "Save & Test", "Grafana address"] { assert !r.says().contains(name) }
     r.press("Try Again")
-    assert r.outs() == "\"Recheck\" "
+    assert r.outs() == "{\"Recheck\":{}} "
 }
 
 priv fn button(id: str, title: str, command: str) -> json.Kept<data.ReviewAction> { json.keep(data.ReviewAction { command: command.clone(), id: id.clone(), title: title.clone() }) }
@@ -231,7 +259,7 @@ test "a theme is picked by its tile or in the menu, and light or dark only where
     assert r.says().contains("Following T3 Code") || r.says().contains("not detected")
     assert !r.says().contains("Light, button")
     r.press("Refresh")
-    assert r.outs() == "\"Recheck\" "
+    assert r.outs() == "{\"Recheck\":{}} "
     r.press("Grove")
     assert r.outs() == "appearance.theme=\"grove\" " && r.says().contains("Light")
     r.press("Light")

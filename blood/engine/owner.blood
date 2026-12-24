@@ -56,6 +56,8 @@ pub struct Owner {
     heard: Vec<Heard> = []
     /// The user's projects in Linear, as its loop said them last. In memory only.
     projects: Vec<data.Named> = []
+    /// What coordinators were told of pull requests, for [[Owner.debug]]. In memory only.
+    pull_log: PullLog = PullLog {}
     /// The board whose pull requests the user had looked at last with Refresh. In memory only.
     looked: Option<(base.Id<base.of.Board>, base.Moment)> = .None
     /// The lists of pull requests that were read last. In memory only.
@@ -192,6 +194,7 @@ priv fn Owner.act_on(mut o: Owner, asks: Vec<data.Ask>, at: base.Moment) -> Done
             o.follow_pushes(asks, none, [])
             return Done { answers: none, after: [] }
         }
+        o.pull_log.add(moves.told)
         let _ = moves.write(o.home)
         return Done { after: o.begin(move after, asks, mut answers, at), answers }
     }
@@ -224,7 +227,7 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     if o.hushed() is .Some(why) { return .Some(why) }
     note_removals(o.boards.value, mut next)
     if (try Keeper.save(o.home, next)) is .Err(why) {
-        o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone() })
+        o.trouble = .Some(data.Trouble { since: if o.trouble is .Some(old) { old.since } else { at }, text: why.why.clone(), in_files: true })
         o.tell([.Health])
         return .Some(why)
     }
@@ -328,12 +331,12 @@ priv fn make(home: str, mut kept: json.Kept<data.Workspace>, settings: data.Sett
     }
     for command in move outside {
         // A message is saved with the change, and goes out by itself.
-        if command is .Crew(.Tell { board, seat, card, text, notes }) {
+        if command is .Crew(.Tell { board, seat, card, text, notes, about }) {
             // Nobody is there to hear it. It stays owed, and is asked for again.
             if !notes.is_empty() && seated(kept.value, board, seat).0.is_none() { continue }
             // Whoever sends word to a seat hears why it isn't there at once.
             if ask.command is .Crew(.Tell { .. } | .Post { .. }) && why_waits(kept.value.outbox, board, seat, at) is .Some(why) { answer.notes.push(why) }
-            put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, notes, at, ask.by)
+            if put_down(mut kept.value.outbox, new_ids(1)?[0].text(), board, seat, card, text, notes, at, ask.by) is .Some(letter) { moves.told.append_move(news_in(letter, board, seat, text, notes, about, at)) }
             continue
         }
         let is_theirs: bool = is_the_ask(ask.command, answer, command)
@@ -551,6 +554,21 @@ priv fn with_paused(rows: Vec<data.BridgeRow>, paused: Vec<data.BridgeRow>) -> V
     joined([rows.slice(0, first), paused.clone(), rows.slice(first, rows.len())])
 }
 
+/// All that the user should know of, the engine's own trouble first. With `of` nothing that is about another board, nor what doesn't say which.
+fn Owner.troubles(o: Owner, of: Option<base.Id<base.of.Board>> = .None) -> Vec<data.Trouble> {
+    let troubles: Vec<data.Trouble> = []
+    for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
+    if o.hushed() is .Some(why) { troubles.push(data.Trouble { since: o.seen.at, text: why.why }) }
+    if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
+    if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy.", in_files: true }) }
+    if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
+    for trouble in undelivered(o.boards.value, of) { troubles.push(trouble.clone()) }
+    // In a dry run nobody can start, and one line says so.
+    if !o.is_dry_run { for trouble in o.unseated(of) { troubles.push(trouble.clone()) } }
+    if of.is_none() { for trouble in o.undone { if o.seen.at.since(trouble.since).ms <= SAID_FOR.ms { troubles.push(trouble.clone()) } } }
+    troubles
+}
+
 /// A page from memory.
 pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails { data.Refused } {
     match what {
@@ -563,19 +581,8 @@ pub fn Owner.read(o: Owner, what: data.Read) -> data.Page needs { Rules } fails 
         .Settings => return .Settings(o.settings_page())
         .Before => return .Own(.Before(o.before_page()))
         .Connections => return .Connections(o.connections())
-        .Health => {
-            let troubles: Vec<data.Trouble> = []
-            for trouble in [o.trouble.clone(), o.settings_trouble.clone()] { if trouble is .Some(one) { troubles.push(one.clone()) } }
-            if o.hushed() is .Some(why) { troubles.push(data.Trouble { since: o.seen.at, text: why.why }) }
-            if o.left_behind is .Some(trouble) { troubles.push(trouble.clone()) }
-            if o.without_notes is .Some(since) { troubles.push(data.Trouble { since, text: "The disk with your boards can't mark what this Clawban wrote. If another Clawban saves there, or a save is cut off, the next start holds back what is under way and makes a further copy." }) }
-            if o.dry_run is .Some(since) { troubles.push(data.Trouble { since, text: "Nothing is done outside, this is a dry run: messages to captains, minions and mission mates aren't sent either." }) }
-            for trouble in undelivered(o.boards.value) { troubles.push(trouble.clone()) }
-            // In a dry run nobody can start, and one line says so.
-            if !o.is_dry_run { for trouble in o.unseated() { troubles.push(trouble.clone()) } }
-            for trouble in o.undone { if o.seen.at.since(trouble.since).ms <= SAID_FOR.ms { troubles.push(trouble.clone()) } }
-            return .Health(troubles)
-        }
+        .Debug(board) => return .Own(.Debug(o.debug(board)?))
+        .Health => return .Health(o.troubles())
         _ => ()
     }
     let missions: Option<data.Page> = data.MissionRules.page(o.boards.value, o.settings.value, what, o.seen)
