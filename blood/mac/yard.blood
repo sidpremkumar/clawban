@@ -24,8 +24,7 @@ fn Window.yard_moves(mut w: Window, to: Option<base.Id<base.of.Board>>) -> bool 
         let .Some(kept) = w.left.value.boards.value.captain_panels.get_cloned(key) else { continue }
         if !kept.value.shipping_yard { continue }
         kept.value.shipping_yard = false
-        let _ = w.left.value.boards.value.captain_panels.insert(key.clone(), kept)
-        w.rests += 1
+        w.keep_left(key, move kept)
     }
     opens
 }
@@ -108,7 +107,7 @@ fn Window.shows_mission(mut w: Window, id: Option<base.Id<base.of.Mission>>) {
 }
 
 /// Names the card in the message the user writes, as a link to it.
-priv fn Window.mention_card(mut w: Window, id: base.Id<base.of.Card>) {
+fn Window.mention_card(mut w: Window, id: base.Id<base.of.Card>) {
     let .Some((page, _)) = w.page else { return }
     let .Some(card) = page.cards.find({ card => card.id == id }) else { return }
     let title = "${if card.issue is .Some(issue) { "$issue " } else { "" }}${card.title}"

@@ -19,6 +19,9 @@ priv const REPLIES: [str; 3] = ["On it. I'll update the canvas with that in a mi
 pub const REPLY_AFTER: base.Span = base.Span { ms: 1000 }
 /// When the made-up day begins, 2026-03-14 at noon.
 priv const NOON: base.Moment = base.Moment { ms: 1_773_489_600_000 }
+/// How long all that waits has done so when the day begins.
+priv const WAITS: i64 = 5 * 60_000
+priv const SINCE: Option<base.Moment> = .Some(base.Moment { ms: 1_773_489_600_000 - 5 * 60_000 })
 
 fn made<K>(kind: u64, n: u64) -> base.Id<K> { base.Id<K> { uuid: std.Uuid { hi: 0x4000 + kind, lo: 0x8000_0000_0000_0000 + n } } }
 fn board_id(n: u64) -> base.Id<base.of.Board> { made(1, n) }
@@ -26,6 +29,7 @@ fn column_id(n: u64) -> base.Id<base.of.Column> { made(2, n) }
 /// By the number in its issue: 212 for CLW-212.
 fn card_id(n: u64) -> base.Id<base.of.Card> { made(3, n) }
 fn mission_id(n: u64) -> base.Id<base.of.Mission> { made(4, n) }
+fn canvas_id(name: str) -> base.TextId<base.of.Canvas> { base.TextId<base.of.Canvas> { text: name.clone() } }
 fn thread(name: str) -> base.TextId<base.of.Thread> { base.TextId<base.of.Thread> { text: name.clone() } }
 fn card_thread(issue: str) -> base.TextId<base.of.Thread> { thread("card-$issue") }
 
@@ -40,7 +44,12 @@ pub struct MadeUp {
     priv replies: Vec<Reply> = []
     priv replied: u64 = 0
     priv now: base.Moment = NOON
+    /// Since when all that waits does.
+    priv since: Option<base.Moment> = SINCE
     priv events: Vec<data.Event> = []
+    /// The canvases with their pages, and what a mate asks the user in the Inbox of a board.
+    pub canvases: Vec<data.CanvasPage> = []
+    pub items: Vec<(base.Id<base.of.Board>, data.InboxItem)> = []
 }
 
 /// One card of the fixture: its number, title and column, what it says, where it runs, and what its agent said last.
@@ -81,6 +90,7 @@ priv struct Plan {
     title: str, goal: str, board: u64 = 0, phase: data.Phase = .Build, cards: Vec<u64> = [], to_end: bool = false, status: str
     /// What was decided, and whether the user did.
     decided: Vec<(str, bool)> = [], asks: Option<data.Question> = .None
+    canvas: str = ""
 }
 
 priv fn plans() -> Vec<Plan> {
@@ -88,7 +98,7 @@ priv fn plans() -> Vec<Plan> {
         Plan { title: "Review before merge", goal: "Every PR gets a human review step before it can merge.", cards: [201, 212, 215, 221], decided: [("Review happens after checks pass, not before.", true), ("A review nobody picks up nags after 2 days.", false)], status: "Stage 2 of 4. The agent on CLW-212 needs one answer from you; CLW-215 is ready to review." }
         Plan { title: "Beta update track", goal: "Beta testers get every build; everyone else only gets releases.", cards: [219, 224], to_end: true, decided: [("Beta is opt-in from Settings, off by default.", true)], status: "Stage 1 of 2. Writing the appcast generator; nothing needs you." }
         Plan {
-            title: "Canvases on the phone", goal: "Read and share any board or mission canvas from the iPhone app.", phase: .Planning, status: "Planning. One decision from you, then I'll write the stages."
+            title: "Canvases on the phone", goal: "Read and share any board or mission canvas from the iPhone app.", phase: .Planning, canvas: "phone-canvases", status: "Planning. One decision from you, then I'll write the stages."
             asks: .Some(data.Question { id: made(5, 0), question: "When you open a canvas on the phone, should it take the whole screen or open as a sheet you can swipe away?", options: ["Whole screen", "A sheet I can swipe away"] })
         }
         Plan { title: "Live tool output", goal: "Stream every tool call's output to its card as it happens.", board: 1, cards: [29, 31, 34], to_end: true, decided: [("Keep the last 500 lines per card.", false)], status: "Stage 2 of 3. Two agents working; nothing needs you." }
@@ -132,17 +142,25 @@ pub fn MadeUp.new() -> MadeUp {
             cards: [item_row(b, prefix, i, all[i]) for i in 0..all.len()]
         })
     }
+    m.boards[0].main_canvas = .Some(canvas_id("shipping"))
+    m.canvases = [
+        data.CanvasPage { canvas: data.Canvas { id: canvas_id("shipping"), title: "How a card gets shipped", summary: .Some("Built by the captain · explains CLW-212"), updated_at: NOON }, html: CANVAS }
+        data.CanvasPage { canvas: data.Canvas { id: canvas_id("phone-canvases"), title: "Canvases on the phone", updated_at: NOON }, html: PLAN }
+    ]
+    let options: Vec<json.Kept<data.InboxOption>> = [json.keep(data.InboxOption { label: "Send it like this" }), json.keep(data.InboxOption { label: "Leave out the quiet ones" })]
+    m.items = [(board_id(3), data.InboxItem { created_at: NOON, detail: "The first one would go out tomorrow at nine.", html: .Some(DRAWN), id: base.TextId<base.of.InboxItem> { text: "digest" }, kind: .Decision, options, summary: "Is the digest right like this?" })]
     let plans = plans()
     for i in 0..plans.len() {
         let p = plans[i].clone()
         let mate = data.Coordinator { started_at: NOON, thread_id: thread("mate-$i") }
-        m.talks.push(Talk { of: mate.thread_id.clone(), by: .MissionMate, items: [said(.MissionMate, 0, p.status)] })
+        m.talks.push(Talk { of: mate.thread_id.clone(), by: .MissionMate, items: [said(.Agent, 0, p.status)] })
         let decisions = [json.keep(data.Decision { number: d.to_u32() + 1, question: "", answer: p.decided[d].0.clone(), answered_by: if p.decided[d].1 { .Some(.User) } else { .None } }) for d in 0..p.decided.len()]
         let stages = [data.StageRow { tag: "S${s + 1}", unblocked: true, wave: s.to_u32() + 1, stage: data.Stage { id: made(7, p.cards[s]), title: "", brief: "", card_id: .Some(card_id(p.cards[s])) } } for s in 0..p.cards.len()]
         let questions: Vec<json.Kept<data.Question>> = if p.asks is .Some(q) { [json.keep(q.clone())] } else { [] }
         let mission = data.Mission { id: mission_id(i), title: p.title.clone(), goal: p.goal.clone(), phase: p.phase, autonomy: if p.to_end { .RunToEnd } else { .PauseEachStage }, decisions, questions, mate: .Some(json.keep(mate)) }
         let unstarted = [card_id(n) for n in p.cards if m.find(card_id(n)) is .Some((b, at)) && m.boards[b].cards[at].column == column_id(BACKLOG)]
         m.missions.push((board_id(p.board), data.MissionRow { next: [.Cancel(data.CancelPreview { unstarted })], done: 0, cards: p.cards.len().to_u32(), mission, stages }))
+        if p.canvas != "" { m.missions[i].1.mission.canvas_id = .Some(canvas_id(p.canvas)) }
         for c in p.cards { if m.find(card_id(c)) is .Some((b, at)) { m.boards[b].cards[at].mission = .Some(mission_id(i)) } }
     }
     m
@@ -155,10 +173,10 @@ priv fn link(place: kit.text.Place, id: std.Uuid) -> str { "\n\n${kit.text.AppLi
 priv fn opening() -> Vec<data.ChatItem> {
     [
         said(.User, 0, "Where are we?")
-        said(.Captain, 1, "Three missions on this board. Beta update track is running on its own; the other two need you.${link(.Mission, mission_id(0).uuid)}${link(.Mission, mission_id(1).uuid)}${link(.Mission, mission_id(2).uuid)}")
-        said(.Captain, 2, "First, the agent on CLW-212 is stuck until you pick one:${link(.Card, card_id(212).uuid)}")
-        said(.Captain, 3, "And before I write the stages for Canvases on the phone, one decision:${link(.Mission, mission_id(2).uuid)}")
-        said(.Captain, 4, "Two PRs are ready for you. Both have green checks; say \"approve both\" and I'll merge them.${link(.Card, card_id(215).uuid)}${link(.Card, card_id(208).uuid)}")
+        said(.Agent, 1, "Three missions on this board. Beta update track is running on its own; the other two need you.${link(.Mission, mission_id(0).uuid)}${link(.Mission, mission_id(1).uuid)}${link(.Mission, mission_id(2).uuid)}")
+        said(.Agent, 2, "First, the agent on CLW-212 is stuck until you pick one:${link(.Card, card_id(212).uuid)}")
+        said(.Agent, 3, "And before I write the stages for Canvases on the phone, one decision:${link(.Mission, mission_id(2).uuid)}")
+        said(.Agent, 4, "Two PRs are ready for you. Both have green checks; say \"approve both\" and I'll merge them.${link(.Card, card_id(215).uuid)}${link(.Card, card_id(208).uuid)}")
     ]
 }
 
@@ -191,13 +209,19 @@ priv fn MadeUp.send(mut m: MadeUp, to: base.TextId<base.of.Thread>, text: str) f
     m.replied += 1
 }
 
+/// The app shows it as if the day began now.
+pub fn MadeUp.begin(mut m: MadeUp, now: base.Moment) {
+    m.since = .Some(base.Moment { ms: now.ms - WAITS })
+    for one in mut m.items { one.1.created_at = base.Moment { ms: now.ms - WAITS } }
+}
+
 /// It is `to` now: replies that are due come in.
 pub fn MadeUp.pass(mut m: MadeUp, to: base.Moment) {
     m.now = to
     while m.replies.len() > 0 && m.replies[0].at.ms <= to.ms {
         let r = m.replies[0].clone()
         m.replies.retain({ other => other.at != r.at || other.to != r.to })
-        m.say(r.to, m.talks[r.to].by, r.text)
+        m.say(r.to, .Agent, r.text)
     }
 }
 
@@ -264,9 +288,19 @@ priv fn MadeUp.decide(mut m: MadeUp, mission: base.Id<base.of.Mission>, question
     m.missions[i] = (board, row)
     if m.talk(thread("mate-$i")) is .Some(at) {
         m.say(at, .User, words)
-        m.say(at, .MissionMate, "Got it. Writing the stages now; you'll approve the plan before anything is built.")
+        m.say(at, .Agent, "Got it. Writing the stages now; you'll approve the plan before anything is built.")
     }
     m.changed(.Missions(board))
+}
+
+/// The user's answer to an item of the Inbox, or none when it is only put away.
+priv fn MadeUp.resolve(mut m: MadeUp, item: base.TextId<base.of.InboxItem>, words: str) fails { data.Refused } {
+    let .Some(i) = m.items.view_of().find_index({ one => one.1.id == item && one.1.resolved_at is .None }) else { fail data.Refused { why: "That was answered already." } }
+    m.items[i].1.resolved_at = .Some(m.now)
+    m.items[i].1.resolved_by = .Some(.User)
+    if words != "" { m.items[i].1.resolution = .Some(words.clone()) }
+    let board = m.items[i].0
+    m.changed(.Inbox(board))
 }
 
 fn MadeUp.act(mut m: MadeUp, command: data.Command) fails { data.Refused } {
@@ -283,6 +317,8 @@ fn MadeUp.act(mut m: MadeUp, command: data.Command) fails { data.Refused } {
         .Agent(.Send { thread, text, .. }) => m.send(thread, text)?
         .Agent(.Answer { thread, request, picked, text }) => m.answer(thread, request, if text is .Some(words) { words.clone() } else { std.text.join(picked, ", ") })?
         .Crew(.Tell { board, seat, text, .. }) => m.send(m.seat_thread(board, seat), text)?
+        .Inbox(.Answer { item, answer, .. }) => m.resolve(item, answer)?
+        .Inbox(.Dismiss { item, .. }) => m.resolve(item, "")?
         .Mission(.Answer { mission, question, answer }) => m.decide(mission, question, answer)?
         .Mission(.ShowLive { board, mission }) => for b in 0..m.boards.len() {
             if m.boards[b].board.id == board { m.boards[b].board.live_mission_id = mission; m.changed(.Board(board)) }
@@ -307,17 +343,18 @@ priv fn MadeUp.waits(m: MadeUp) -> Vec<data.BridgeRow> {
     let out: Vec<data.BridgeRow> = []
     for (board, row) in m.missions {
         let open = row.mission.questions
-        if open.len() > 0 && row.mission.phase.is_open() { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: open[0].value.clone(), waiting: open.len().to_u32() } }) }
+        if open.len() > 0 && row.mission.phase.is_open() { out.push(data.BridgeRow { blocking: true, board, board_name: m.name_of(board), since: m.since, what: .Question { mission: row.mission.id, title: row.mission.title.clone(), question: open[0].value.clone(), waiting: open.len().to_u32() } }) }
     }
     for want in [data.Needs.Answer, .Review] {
         for p in m.boards {
             for row in p.cards {
                 if row.needs != .Some(want) { continue }
                 let requests: Vec<data.Request> = if want is .Answer && m.talk(row.thread ?? thread("")) is .Some(at) { m.talks[at].requests.clone() } else { [] }
-                out.push(data.BridgeRow { blocking: want is .Answer, board: p.board.id, board_name: p.board.name.clone(), what: .Card { row: row.clone(), requests } })
+                out.push(data.BridgeRow { blocking: want is .Answer, board: p.board.id, board_name: p.board.name.clone(), since: m.since, what: .Card { row: row.clone(), requests } })
             }
         }
     }
+    for (board, item) in m.items { if item.resolved_at is .None { out.push(data.BridgeRow { blocking: false, board, board_name: m.name_of(board), since: m.since, what: .Inbox(item.clone()) }) } }
     out
 }
 
@@ -347,12 +384,18 @@ fn MadeUp.read(m: MadeUp, what: data.Read) -> data.Page fails { data.Refused } {
             .Card(data.CardPage { card, requests, row })
         }
         .Missions(board) => .Missions(data.MissionsPage { missions: [m.missions[i].1.clone() for i in 0..m.missions.len() if m.missions[i].0 == board] })
-        .Inbox(_) => .Inbox([])
+        .Inbox(of) => .Inbox([data.InboxRow { board: one.0, item: one.1.clone(), needs_user: one.1.resolved_at.is_none() } for one in m.items if of is .None || of == .Some(one.0)])
         .Bridge => .Bridge(m.waits())
-        .Chat { thread: of, .. } => {
+        .Chat { thread: of, most, before } => {
             let .Some(at) = m.talk(of) else { fail data.Refused { why: "That chat is gone." } }
             let t = m.talks[at].clone()
-            .Chat(data.ChatPage { items: t.items, requests: t.requests, thread: data.Thread { id: of.clone(), runtime: .T3, status: .Idle, title: "" } })
+            let end = if before is .Some(id) { t.items.view_of().find_index({ i => i.id == id }) ?? 0 } else { t.items.len() }
+            let from = end - std.num.min(end, most.to_u64())
+            .Chat(data.ChatPage { items: t.items.slice(from, end), more: from > 0, requests: t.requests, thread: data.Thread { id: of.clone(), runtime: .T3, status: .Idle, title: "" } })
+        }
+        .Canvas { canvas, .. } => {
+            for page in m.canvases { if page.canvas.id == canvas { return .Canvas(page.clone()) } }
+            fail data.Refused { why: "That canvas is gone." }
         }
         _ => fail data.Refused { why: "These boards are made up and have no such page." }
     }

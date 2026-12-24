@@ -7,6 +7,7 @@ line here is open**, that is until every line says "merged".
 - **Owner** is the card that builds it. "Open" means that nobody has it yet.
 - **(A)** at the end of a feature means that somebody who uses the app daily would miss it or lose work, **(B)** is the rest. A is built first.
 - **Lines** are estimates, product / tests, made before the work. A dash means that nobody has counted. The plan's budget is what counts.
+- **A** beside "not begun" means that somebody who uses the app daily would miss it or lose work, and it is built first. **B** is the rest.
 - A feature that turns up later gets a line here first. [The test map](test-map/README.md) says for each test what covers it; its rows
   that wait for a step are still being gone through for steps 6 to 8, and what they show to be missing is added.
 
@@ -31,7 +32,7 @@ line here is open**, that is until every line says "merged".
 | The first start in the folder of an older Clawban: a copy first, nothing old goes out by itself, and the way back. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | An engine that keeps dying: when it isn't started again, a quiet start, and why one didn't start. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
 | The copy of an older Clawban's files is whole or there is none: one that iCloud hasn't brought to this Mac has the start refused, by its name, before anything is written. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | in review | – |
-| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | in PR #NUM | – |
+| Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | in PR #738 | – |
 | What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
@@ -40,7 +41,7 @@ line here is open**, that is until every line says "merged".
 | The engine as a program of its own, which the app starts beside it | 6 | 6a | merged | 400 / 780 |
 | The program keeps the MCP server running | 6 | 6a, right after the program | merged | 10 / – |
 | An engine says which starts of agents the one before it left unfinished | 6 | 6a | merged | 74 / 44 |
-| The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | in PR #NNN | – |
+| The small jobs around Rex, and ending the tokens of panes that are gone | 6 | 6a | in PR #732 | – |
 | The page of a canvas that an agent publishes is kept, or the change is refused | 7 | 6h | merged | 40 / 45 |
 | A chat is read by the engine, for the app and for the agents' tools, and agents get only the chats that are theirs | 7 | 6h | merged | 25 / 45 |
 | An agent opens Clawban at a board or card, without the user losing what they are writing | 7 | 6h | merged | 75 / 105 |
@@ -91,7 +92,7 @@ line here is open**, that is until every line says "merged".
 | The Inbox: the message board | 8 | 6a | merged | – |
 | The Inbox: an item's full message as Markdown, with its links and code | 8 | 6a | merged | – |
 | The Inbox in the app's window, the tab and the tray | 8 | 6a | merged | – |
-| The Inbox: a message's words selected with the mouse, on the message board and in an item | 8 | 6a | in PR #NNN | 60 / 30 |
+| The Inbox: a message's words selected with the mouse, on the message board and in an item | 8 | 6a | in PR #732 | 60 / 30 |
 | Canvases: their tabs, menus and sheets, also to link one to a board | 8 | 6h | merged | – |
 | Canvases: what a page can use, which is the app's colours, styles, charts and diagrams | 8 | 6h | merged | – |
 | Canvases: the page on show, with its board, its links, and a part of it quoted in the chat | 8 | 6h | merged | 330 / 200, with the next one |
@@ -99,7 +100,7 @@ line here is open**, that is until every line says "merged".
 | Canvases: in the window, in the captain's panel, and beside a screen that asks for one | 8 | 6h | merged | 260 / 170 |
 | Canvases: "Show the Captain's Canvas" and "Link Canvas…" in the board's toolbar | 8 | 6h | merged | 25 / 40 |
 | Canvases: the page of an inbox item, in the Bridge | 8 | 6h | merged | 260 / 150 with the next one |
-| Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | in PR #NNN | – |
+| Canvases: the page of an inbox item, in the Inbox, in the same frame | 8 | 6a | in PR #732 | – |
 | Canvases: a page and a canvas in a chat; `mac` gives them their pages with a board's chat | 8 | 6h, 3b | merged | |
 | Canvases: a canvas drawn by a Codex agent shows in the chat | 12 | 6h | not begun: open until there is a recording of such a call | – |
 | Canvases: pictures of a page, for the tools of agents and to save | 8 | 6h | not begun | – |
@@ -113,13 +114,42 @@ line here is open**, that is until every line says "merged".
 | The rows to pick a model from, for every screen that asks for one | 8 | 3c | merged | – |
 | The rows to pick a project, a repository or a folder from | 8 | 6g | merged | 59 / 32 |
 | The rows to pick labels from | 8 | 3c | merged | 45 / 20 |
-| Board settings | 8 | 6g | in PR #NUM | 1,900 / 600 |
+| Board settings | 8 | 6g | in PR #738 | 1,900 / 600 |
+| "Color columns by status" in Settings colors the columns and cards of the board | 8 | 6g | in PR #NEXT | 5 / 15 |
+| A captain who has no place to work leads to the board's settings, from its panel | 8 | 6g | in PR #NEXT | 5 / 10 |
+| Clove for a board in T3 Code: the switch in its settings, and why there is none: Clove isn't installed, or the repository's `t3.json` has a command of its own or can't be read | 8 | 6g | in PR #NEXT | 90 / 70 |
+| Board settings say when a project's folder is no git repository, so that its agents work in the folder itself | 8 | 6g | in PR #NEXT | 15 / 15 |
+| The settings for links say which of the apps aren't on this Mac | 8 | 6g | in PR #NEXT | 40 / 25 |
+| Return in the search of Settings asks Claude when nothing was found, and Claude's first answer opens by itself | 8 | 6g | in PR #NEXT | 10 / 15 |
+| "Cards at work stand out" in Settings changes how a card with a working agent looks | 8 | 6g | in PR #NEXT | 20 / 15 |
+| Settings show which of Clawban's files need the user, and "Check Again" tries to save them once more | 8 | 6g | in PR #NEXT | 45 / 40 |
+| An address for a board's icon shows its picture before Save | 8 | 6g | in PR #NEXT | 90 / 60 |
+| A board's settings don't open over New Session or the form for a new board | 8 | 6g | in PR #NEXT | 1 / 7 |
+| One list says which addresses are Linear's, for the window and the engine | 8 | 6g | in PR #NEXT | – |
+| Settings: whether macOS lets Clawban notify, asking for it, and a test notification | 8 | 6f | not begun: B | – |
 | The board in the app's window: its cards as the engine has them, and what the user does with them goes to the engine | 8 | 3b | merged | – |
-| The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | being built: the Bridge and Missions are merged, Settings is in PR #700 | – |
+| The other screens in the app's window: the Bridge, Missions and Settings | 8 | 3b | merged | – |
 | A card's page in the app's window, in the panel's place, with its sheets | 8 | 3c | merged | 510 / 510 |
 | Why a card stays in its column, and where it goes next | 8 | 3c | merged | 90 / – |
 | Days in words, such as "Tomorrow" and "5m ago" | 8 | 3c | merged | 50 / – |
-| On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built | 15 / – |
+| On a card's face: filed away, only on this Mac, and subtasks that were cancelled | 8 | 6a | being built: A | 15 / – |
+| A card's menu has all that can be done with it: another board, hands-off, moving along with its agent, settling or bringing back, putting the turn aside, its ticket, its pull requests and another thread | 8 | 6a | being built: A | 110 / 90 |
+| A card's sheets for labels, a ticket and a thread open from the board too, without its page | 8 | 6a | being built: A | 45 / 15 |
+| On a card's face a press on the issue opens Linear and one on the parent shows that card, and an answer for an agent in Rex goes to Rex | 8 | 6a | being built: A | 45 / 30 |
+| On a card's face: that it doesn't move along with its agent and why, the column Linear has it in, and that it isn't in Linear yet | 8 | 6a | being built: A | 50 / 60 |
+| Sessions and issues come into a column from its own menu | 8 | 6a | being built: A | 30 / 30 |
+| The agent's own app opens from the chat beside a pull request, from the search and from the line over the board, too | 8 | 6a | being built: A | 15 / 40 |
+| The window without any board offers a new one, Getting Started, and Rex where only that is there | 8 | 6a | being built: A | 15 / 20 |
+| One list says which files tell that a data folder isn't a new user's | 8 | 6a | being built: A | 25 / 35 |
+| What to do about a failed agent shows when the pointer rests on its card | 8 | 6a | being built: B | 10 / 15 |
+| A click with Command names a card in the message that is being written | 8 | 6a | being built: B | 10 / 10 |
+| The folder an agent works in is shown in the Finder | 8 | 6a | being built: B | 5 / – |
+| A column gets its usual colour back from its menu | 8 | 6a | being built: B | 10 / 5 |
+| A column gets a colour of the user's own from its menu, with the picker of the board's settings | 8 | 6a | being built: B | 60 / 30 |
+| A board is as far to the side as it was left, also after a restart | 8 | 6a | being built: B | 25 / 25 |
+| A button on a card's face for its name and its column, without the menu | 8 | 6a | being built: B | 25 / 15 |
+| Before a card is deleted, from the board or from its page, Clawban asks, and says what becomes of its ticket and its agent | 8 | 6a | being built: A | 45 / 60 |
+| Create Linear Ticket pressed twice makes one ticket | 8 | 6a | being built: A | 5 / 30 |
 | What is wrong with the board's services, over the board: Linear, or an app for agents that doesn't answer, with Start Rex | 8 | 6c | merged | 110 / 60 |
 | Pull requests: the list of all, and the page of one to read | 8 | 6d | merged | 790 / 390 |
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
@@ -143,14 +173,14 @@ line here is open**, that is until every line says "merged".
 | B: a pull request can be right clicked where the user chooses which to review | 8 | 6d | not begun | 20 / 10 |
 | What the window asks for while it hears an answer goes out at once. Now it waits for the next event, so after Refresh the list of all pull requests stays on "Reading the pull requests" until then | 8 | 3b, in the next PR | being built | – |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
-| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | in PR #727 | 85 / 170 |
-| Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | not begun | 15 / – |
+| A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | merged | 85 / 170 |
+| Times on screen are renewed every minute, but not in a hidden window | 8 | 3b | being built | 15 / – |
 | The captain's panel comes back as it was left, and what closes or covers it | 8 | 3b | being built | 150 / – |
-| `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | in PR #NNN | 136 / – |
-| The first board of a new user, with its two hints | 6 | 6a | in PR #NNN | – |
+| `--demo`: made-up boards in a folder of their own, never in the folder of the installed app | 8 | 6a, with the program | in PR #732 | 136 / – |
+| The first board of a new user, with its two hints | 6 | 6a | in PR #732 | – |
 | The sheet for a new card, the board's counts with their popovers, and the filter by mission, also when the Missions screen asks for one mission's cards | 8 | 6a | merged | 265 / 85 |
 | The question before a board is completed, with what will be settled and what is skipped | 8 | 6g | merged | 75 / 30 |
-| Where a link opens, as the settings `links` say: Linear's pages and pull requests, in the browser, in an app or at the user's own address | 8 | 6g | in PR #NUM | – |
+| Where a link opens, as the settings `links` say: Linear's pages and pull requests, in the browser, in an app or at the user's own address | 8 | 6g | in PR #738 | – |
 | Pull requests: their pages and lists | 8 | 6d | merged | 3,000 / 889 |
 | Quick add from the menu bar, with the board picked in it | 8 | 6e | merged | 234 / 152 |
 | Threads that no card has, found by their titles: the engine's part | 8 | 6h | merged | – |
@@ -158,13 +188,13 @@ line here is open**, that is until every line says "merged".
 | Import: Linear's issues, T3's sessions and Rex's panes: what the engine gives for it | 8 | 6f | merged | |
 | Import: its window | 8 | 6f | merged | 532 / 282 |
 | The search's section "Threads": T3's threads and Rex's panes that no card has, and which app couldn't be read | 8 | 6f | merged | – |
-| The search and the import window in the app's window | 8 | 6f | in PR #727 | 260 / 235 |
+| The search and the import window in the app's window | 8 | 6f | merged | 260 / 235 |
 | Pull requests: the list and the page of one in the app's window | 8 | 6d | merged | – |
-| Getting Started and Diagnostics in the app's window, and the Bridge from the menu bar | 8 | 6f, after the search | in PR #727 | 140 / 150 |
-| macOS is asked to allow notifications at a press in Settings or the tour, or else when the first one comes; its settings are opened and a test is sent at a press | 8 | 6f | in PR #727 | 85 / 30 |
-| Mended from the review of #727: only the board its own command made leads there, the search and the import open over no other sheet, and the lists of all sheets have the system's scroll bars | 8 | 6f | open until PR #728 is merged | 50 / 110 |
-| Find Agent's keys open nothing over a sheet; only Settings and Getting Started make way for it. **Has to be in before anyone uses this on real data** | 8 | 6f | in PR #728 | 10 / 20 |
-| ⌘V outside a field: a pull request's or issue's link goes to the one agent that has it, or into the search | 8 | 6f | in PR #727 | 45 / 35 |
+| Getting Started and Diagnostics in the app's window, and the Bridge from the menu bar | 8 | 6f, after the search | in PR #743 | 140 / 150 |
+| macOS is asked to allow notifications at a press in Settings or the tour, or else when the first one comes; its settings are opened and a test is sent at a press | 8 | 6f | in PR #743 | 85 / 30 |
+| Mended from the review of #727: only the board its own command made leads there, the search and the import open over no other sheet, and the lists of all sheets have the system's scroll bars | 8 | 6f | open until PR #743 is merged | 50 / 110 |
+| Find Agent's keys open nothing over a sheet; only Settings, a board's settings and Getting Started make way for it. **Has to be in before anyone uses this on real data** | 8 | 6f | in PR #743 | 10 / 20 |
+| ⌘V outside a field: a pull request's or issue's link goes to the one agent that has it, or into the search | 8 | 6f | in PR #743 | 45 / 35 |
 | A: the mouse's own Back and Forward buttons go back and forward, as the tips of the two buttons say already | 8 | 3b | being built | – |
 | A: a click on a notification about a card whose agent waits for the user, or is done and waits, opens the agent's chat; about any other card, its page | 8 | 6f | being built | 15 / 30 |
 | A: a link to a mission opens the mission on its board | 8 | 6g | being built | – |
@@ -172,22 +202,22 @@ line here is open**, that is until every line says "merged".
 | A: after a click on a notification, a bar over the board says what it was and who asked, until it is dismissed or the board is left, and the board scrolls to the card it is about and points at it | 8 | 6f | being built | 50 / 50 |
 | B: opening what a notification is about takes the others that lead to the same place out of Notification Center | 8 | 6f | not begun | 20 / 25 |
 | B: macOS is asked to allow notifications at the first start, so that the first one isn't lost to the question; now it is asked when the first one comes, or at a press | 8 | 6f | not begun | 5 / 10 |
-| B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | not begun | – |
+| B: with no board at all, the window offers New Board and Getting Started, and Rex on a Mac that has Rex and no T3 Code | 8 | 6a | being built: B | – |
 | B: Choose Image… in a board's settings opens the dialog for its icon; until then a word says that it can't yet | 8 | 6g | not begun | – |
 | B: Check Again in the settings has Clawban look at its own files once more; until then a word says that it can't yet | 8 | 6g | not begun | – |
 | B: where there are no boards yet, a copy of the boards of a Clawban from before can be chosen and imported, and the reason is said when it can't | 8 | Open | not begun | – |
 | New Session: its sheet, from the prompt to the start | 8 | 6a | merged | – |
 | New Session: in the window, with the form for a board beside it | 8 | 6a | merged | – |
 | New Session and the form for a board: what is typed is there again after a fault, and the same card never starts twice | 8 | 6a | merged | 80 / 50 |
-| Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | in PR #NNN | – |
+| Quick add: what is typed is there again after a fault, as in the chats | 8 | 6a | in PR #732 | – |
 | The missions: an answer or a note that is half typed is there again after a fault, and after another board | 8 | 3c | in PR #724 | in the workbench's |
 | New Session: skills after a slash, similar sessions and a pasted pull request, and its form for a board opened for a suggested project | 8 | 6a, with 6e's lists | in PR #720 | 350 / 150 for this and the next line |
-| An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | in PR #NNN | – |
+| An agent opens in its own app: T3 Code, or the browser without it, and Rex | 8 | 6a | in PR #732 | – |
 | A trial by hand: a press opens the thread in T3 Code, in the browser on a Mac without T3 Code, and the pane in Rex; without Rex.app the window says so | 12 | Open | not begun | – |
 | Linear's answer to a renewal of the sign-in gets lost on the way: what the user sees then, and whether signing in again mends it | 12 | Open | not begun | – |
-| New Session: files and pictures that go with the prompt | 8 | 6a | in PR #NNN | – |
-| A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | in PR #NUM | – |
-| A board's icon that is an animated GIF moves | 8 | 6g | in PR #NUM | – |
+| New Session: files and pictures that go with the prompt | 8 | 6a | in PR #732 | – |
+| A picture as a board's icon: choosing one, its preview, and showing it wherever the icon is | 8 | 6g | in PR #738 | – |
+| A board's icon that is an animated GIF moves | 8 | 6g | in PR #738 | – |
 | New Session: the form for a board filled in for a suggested project | 8 | 6g | merged | – |
 | New Session: the form for a board | 8 | 6g | merged | |
 | Worktrees, with Sweep | 8 | 6g | merged | 170 / 70 for the screen |
@@ -196,8 +226,19 @@ line here is open**, that is until every line says "merged".
 | Mac notifications, what a click on one opens, the number in the Dock, and sounds | 8 | 6c | merged | 250 / 80 |
 | The menu bar item with its popover | 8 | 6e | merged | 180 / 50 |
 | Where a `clawban://` link and Back and Forward lead | 8 | 6c | merged | 120 / 40 |
-| A `clawban://` link to a mission opens it on its board | 8 | 6g | in PR #NUM | – |
-| The length and the still picture of a video in a chat | 8 | 3b | not begun | 80 / 25 |
+| A `clawban://` link to a mission opens it on its board | 8 | 6g | in PR #738 | – |
+| The length and the still picture of a video in a chat | 8 | 3b | being built | 80 / 25 |
+| A: Files dropped anywhere on a chat go with the message, not only on its box, and the whole chat says so while they are over it | 8 | 3b | being built | 60 / 40 |
+| A: The mouse's own back and forward buttons do what Back and Forward do | 8 | 3b | being built | 25 / 15 |
+| A: Beside a pull request's page its chat takes only its own width. Now it gets half the room, with an empty strip on its right | 8 | 3b | being built | 5 / 15 |
+| B: A file or picture that goes with a message shows what it is, a picture or a video opens when it is pressed, and has a button of its own that takes it out again. Now a press takes it out | 8 | 3b | being built | 60 / 30 |
+| B: An empty comment box shows no scroll bar | 8 | 3b | being built | 2 / 5 |
+| B: Beside a page, the counts over the list of pull requests stay on one line | 8 | 3b | being built | 5 / 5 |
+| B: The first message of a chat beside a pull request keeps its distance from the line over it | 8 | 3b | being built | 3 / 5 |
+| A: QA with real windows and a real mouse: the buttons in the window's top bar answer, dragging the bar moves the window, and two presses on it do what the system's settings say | 12 | 3b | not begun | – |
+| B: QA with real windows: into full screen and back, minimized, and closed and opened again, with what was typed still there and the window's own buttons in their place | 12 | 3b | not begun | – |
+| A: QA with a real window: while another window covers it, a board's change and an answer in a chat both arrive without a touch | 12 | 3b | not begun | – |
+| B: That a web playlist named `.mov` asks no server is what macOS does by itself, and no doing of the app: look at those cases of `picture_tests.m` again when a new macOS changes it | 12 | 3b | not begun | – |
 | The texts for a bug report and for a chat's debug text | 8 | 6e | in review | 100 / 30 |
 | The log of pull request events for each coordinator, which a chat's debug text shows | 8 | 6e | in review | 60 / 20 |
 | The debug text also has how each chat's run stands and how full it is, Rex's panes and hooks, and the mates of missions (B) | 8 | 6e | not begun | – |
@@ -207,21 +248,28 @@ line here is open**, that is until every line says "merged".
 | No other program on the Mac can read a secret while it is typed into a field of the app | 2 | 3b | merged | 55 / 100 |
 | macOS and VoiceOver know a field for a secret as one (`AXSecureTextField`), which Blood can't say yet | 2 | Open | not begun: waits for Blood | – |
 | A list scrolls also while the pointer is over a text field in it | 2 | 3c | not begun: after the claw | 50 / 30 |
-| The iPhone app | 9 | 6b | being built | 3,000 / 1,000 |
+| The iPhone app | 9 | 6b | being built | 3,990 / 1,830 |
 | Rows of the missions, the Bridge and the chat go under each other where there is little room or large text | 9 | 6b | merged | 190 / 113 |
 | The iPhone app's UIKit view, its build and the tests that touch the screen | 9 | 6b | merged | 660 / 180 |
 | The iPhone app's build keeps what it needs of the TestFlight trial in `ios/app`, before step 12 removes the proofs | 9 | 6b | merged | – |
 | A finger that is taken away as the iPhone app goes to the background lets go of what it pressed | 9 | 6b | merged | – |
 | The iPhone's Inbox has what waits on every board, answered in place, and leads to its card, board, mission or web page | 9 | 6b | merged | – |
 | The iPhone shows the missions with their plans, runs and questions, and changes them | 9 | 6b | merged | – |
+| The iPhone shows the chats with the captain and the missions' mates as the Mac does, with their questions, links and older entries | 9 | 6b | being built | – |
 | The iPhone's keyboard types into Blood's own fields, also with an input method and for a secret | 9 | 6b | merged | – |
 | In an empty field, words that an input method hasn't finished show in place of the hint, on the Mac and the iPhone | 9 | 6b | merged | 35 / 105 |
-| The pages of an item in the Inbox, such as its canvas or web page, are shown on the iPhone | 9 | 6b | not begun | – |
-| The times on the iPhone go on while nothing else changes | 9 | 6b | not begun | – |
+| The iPhone shows canvases, over the whole screen or beside the chat, with a box to ask for changes, and hands them on as a PDF; an item's page stands in the Inbox and in the tray | 9 | 6b | being built | – |
+| The times on the iPhone go on while nothing else changes | 9 | 6b | being built | – |
 | The body of a sheet scrolls where it is higher than its room, such as at the largest text or over a phone's keyboard; first those of the missions | 9 | 6b | merged | 40 / 50 |
-| What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | not begun | – |
-| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | not begun | – |
-| VoiceOver reads the iPhone app and works its controls | 9 | 6b | not begun | – |
+| What memory each restart after a fault leaves behind on the iPhone is measured | 9 | 6b | being built | – |
+| What wasn't sent on the iPhone is there again after a fault, in a file that is private from the start | 9 | 6b | being built | – |
+| On the iPhone what a board's Inbox and its agents ask is answered in the tray over the captain's chat | 9 | 6b | being built | – |
+| The iPhone has the message board of a board's Inbox, with a text box of UIKit's (B) | 9 | 6b | not begun | – |
+| The iPhone's boards are found by name and switched in a sheet, and Settings has one | 9 | 6b | being built | – |
+| VoiceOver reads the iPhone app and works its controls | 9 | 6b | being built | – |
+| What a captain's message is about stands under it on the iPhone as it is now, a mission, a question or a review, and is answered there (B) | 9 | 6b | not begun | – |
+| A sheet on the iPhone goes away when it is pulled down (B) | 9 | 6b | not begun | – |
+| The iPhone's connection to a Mac: the app shows made-up data, and Settings only says that the connection will be there | 9 | Open | not begun | – |
 | The iPhone app runs on a real phone and goes through TestFlight, which the user does | 9 | Open | not begun | – |
 | Updates, signing, and the switch to the new app | 10 | 3b | being built | 1,900 / 440 |
 | Taking the older app's place when its updater starts this one, and going back when this one doesn't come up | 10 | 6d | being built | in the row above |

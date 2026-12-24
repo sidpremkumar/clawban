@@ -5,7 +5,7 @@ namespace mac
 /// What the board is told besides its page.
 @derive(Eq) priv struct Given {
     at: base.Moment, zone: base.Span, inbox: u64, open: bool, can_sync: bool, runtime: data.Runtime, themed: u64
-    mission: Option<data.MissionRow>, look: data.SettingsAppearance
+    mission: Option<data.MissionRow>, look: data.SettingsAppearance, boards: Vec<(str, str)>
 }
 
 struct Cards {
@@ -108,7 +108,9 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     }
     let mission: Option<data.MissionRow> = .None
     if w.panel.left.filter_mission is .Some(id) && w.missions.page is .Some(them) { mission = them.missions.find({ one => one.mission.id == id }) }
-    let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.is_on(), can_sync: w.side.can_sync, runtime: w.cards.runtime, themed: w.cards.themed, mission, look: w.cards.look.clone() }
+    // A completed one takes nothing, and the board of a day gets its cards from that day.
+    let boards: Vec<(str, str)> = [(b.id.text(), b.name.clone()) for b in w.side.page.boards if !b.completed && !b.today]
+    let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.is_on(), can_sync: w.side.can_sync, runtime: w.cards.runtime, themed: w.cards.themed, mission, look: w.cards.look.clone(), boards }
     let is_other = w.cards.given != .Some(given.clone())
     if is_other {
         w.cards.screen.site.now = screens.board.Now { at: given.at, zone: given.zone }
@@ -118,9 +120,13 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.captain_open = given.open
         w.cards.screen.can_sync = given.can_sync
         w.cards.screen.runtime = given.runtime
+        w.cards.screen.boards = given.boards.clone()
     }
     w.cards.screen.board.closes = w.card.on.is_some()
+    w.cards.screen.board.names = w.panel.left.open
+    let comes = w.cards.screen.on_show() != .Some(page.board.id)
     w.cards.screen.show(page, revision, mut asked)
+    if comes { w.cards.screen.board.to_side((w.left.value.boards.value.scroll_x.get_cloned(page.board.id.text()) ?? 0.0).to_f32()) } else { w.keep_aside(page.board.id) }
     // What the user just did stays: the page after it brings the rest.
     if is_other && !w.cards.screen.is_ahead() {
         w.cards.given = .Some(given)
@@ -135,11 +141,23 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     }
 }
 
+/// How far to the side the board is, for when the user comes back to it. Not while it is still on its way there.
+priv fn Window.keep_aside(mut w: Window, on: base.Id<base.of.Board>) {
+    let .Some(by) = w.cards.screen.board.across_by() else { return }
+    let (key, now) = (on.text(), std.f64.round(by.to_f64()))
+    // Less than a point is only rounding.
+    if std.f64.abs(now - (w.left.value.boards.value.scroll_x.get_cloned(key) ?? 0.0)) < 1.0 { return }
+    if now > 0.0 { let _ = w.left.value.boards.value.scroll_x.insert(key, now) } else { let _ = w.left.value.boards.value.scroll_x.remove(key) }
+    w.rests += 1
+}
+
 /// Does what the board gave out, but for a menu, which waits for its place. Whatever the app can't do yet is named.
 fn Mac.heed_cards(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let later = ""
     for out in std.mem.replace(mut a.window.cards.screen.outs, []) {
-        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else if out is .Go(.LinkCanvas) { a.link_canvas(mut cmds) } else if out is .Go(.NewSession) { a.make(false, "", mut cmds) } else if out is .Go(.FindAgent) { a.find_agent(mut cmds) } else if out is .Go(.Import(runtime)) { a.import_from(if runtime is .Rex { .Rex } else { .T3 }, .None, mut cmds) } else if out is .Go(.ImportIssue(column)) { a.import_from(.Linear, column, mut cmds) } else if out is .Go(.MissingTickets) { a.import_from(.Due, .None, mut cmds) } else { let no = a.window.heed_card(out); if no != "" { later = no } }
+        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else if out is .Go(.LinkCanvas) { a.link_canvas(mut cmds) } else if out is .Go(.NewSession) { a.make(false, "", mut cmds) } else if out is .Go(.FindAgent) { a.find_agent(mut cmds) } else if out is .Go(.Session { column, what }) {
+            if what is .New { a.make(false, "", mut cmds, .Some(column)) } else { a.import_from(if what is .Rex { .Rex } else { .T3 }, .Some(column), mut cmds) }
+        } else if out is .Go(.Import(runtime)) { a.import_from(if runtime is .Rex { .Rex } else { .T3 }, .None, mut cmds) } else if out is .Go(.ImportIssue(column)) { a.import_from(.Linear, column, mut cmds) } else if out is .Go(.Delete(card)) { a.asks_delete(card, mut cmds) } else if out is .Go(.MissingTickets) { a.import_from(.Due, .None, mut cmds) } else { let no = a.window.heed_card(out); if no != "" { later = no } }
     }
     if later != "" { a.not_yet(later, mut cmds) }
 }
@@ -181,6 +199,13 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         }
         .Card(card) => w.open_card(card)
         .NoCard => w.close_card()
+        .Labels(card) => w.wants_sheet(.Labels, card)
+        .LinkIssue(card) => w.wants_sheet(.Ticket, card)
+        .Thread(card) => w.wants_sheet(.Thread, card)
+        .Mention(card) => {
+            w.close_card()
+            w.mention_card(card)
+        }
         .App(card) => w.show_app(card)
         .EndReviews => return "Turning reviews off"
         .Review => return "The list of reviews"
@@ -188,7 +213,7 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         .Yard => w.turn_yard()
         .Settings => w.board_prefs.to = w.on
         // `heed_cards` does these.
-        .Sidebar | .LinkCanvas | .NewSession | .FindAgent | .Import(_) | .ImportIssue(_) | .MissingTickets => ()
+        .Delete(_) | .Sidebar | .LinkCanvas | .NewSession | .Session { .. } | .FindAgent | .Import(_) | .ImportIssue(_) | .MissingTickets => ()
     }
     ""
 }

@@ -93,7 +93,7 @@ fn heard(on: Part, col: u64, e: ui.InputEvent) -> ui.Reply<In> {
     let (x, y) = (e.rect.x + e.x, e.rect.y + e.y)
     if kit.menu_press(e) is .Some(at) { return .Send(.Context { on, at }) }
     match e.kind {
-        .Down { button, clicks } => if button is .Left { .Send(.Down { on, x, y, clicks }) } else { .Pass }
+        .Down { button, clicks } => if button is .Left { .Send(.Down { on, x, y, clicks, cmd: e.mods.cmd }) } else { .Pass }
         .Move => .Send(.Move { x, y, t_ns: e.time_ns })
         .Up { button } => if button is .Left { .Send(.Up) } else { .Take }
         .Cancel => .Send(.Lost)
@@ -127,9 +127,9 @@ priv fn draw_column(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit
 
 priv fn draw_header(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit.Theme) {
     let c = b.cols[col]
-    v.row("header", ui.Box { h: kit.pt(t.scaled(HEADER)), gap: 7.0, align: .Center, pad: ui.Insets { left: 12.0, right: 12.0, top: 7.0 } }) { mut v =>
+    v.row("header", ui.Box { h: kit.pt(t.scaled(HEADER)), gap: 7.0, align: .Center, pad: ui.Insets { left: 12.0 - DOT_SIDE, right: 12.0, top: 7.0 } }) { mut v =>
         if !floats { v.describe(0, column_words(b.cols, col)) }
-        kit.dot(mut v, "dot", 7.0, c.color.color())
+        draw_dot(mut v, c, col, t)
         if b.editing == .Some(.Name { of: .Header { col } }) {
             kit.field(mut v, "name", "Column name", b.name.text, kit.FieldLook { all_keys: true }, t, { move what => In.Field { what: move what } })
         } else {
@@ -143,13 +143,24 @@ priv fn draw_header(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit
     if !floats { v.on_input { move e => heard(.Header { col }, col, e) } }
 }
 
+/// How much room the button on a column's dot has at the dot's left. As much again is at its right on a strip, where it is in the middle.
+priv const DOT_SIDE: f32 = 3.0
+
+/// The column's colour, which is a button for another one.
+priv fn draw_dot(mut v: ui.View<In>, c: Column, col: u64, t: kit.Theme) {
+    let pad = ui.Insets { left: DOT_SIDE, top: DOT_SIDE, bottom: DOT_SIDE, right: if c.collapsed { DOT_SIDE } else { 0.0 } }
+    pressed_words(mut v, "colour", "Change ${c.title} color", t, .Colours { col }) { mut v => dot_face(mut v, c, pad) }
+}
+
+priv fn dot_face(mut v: ui.View<In>, c: Column, pad: ui.Insets) { v.row("pad", ui.Box { w: .Hug, pad }) { mut v => kit.dot(mut v, "dot", 7.0, c.color.color()) } }
+
 /// A column out of the way: its dot and count, and its name a letter a line, as Blood can't turn text.
 priv fn draw_strip(mut v: ui.View<In>, b: Board, col: u64, floats: bool, t: kit.Theme) {
     let c = b.cols[col]
     v.col("header", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, pad: ui.Insets { top: 12.0 } }) { mut v =>
         if !floats { v.describe(0, column_words(b.cols, col)) }
         kit.icon_button(mut v, "expand", "Expand ${c.title}", "arrow.left.and.line.vertical.and.arrow.right", kit.ButtonLook {}, t, .Collapse { col, is: false })
-        kit.dot(mut v, "dot", 7.0, c.color.color())
+        draw_dot(mut v, c, col, t)
         v.text("count", "${c.cards.len()}", t.words(mut v, .Mono, .TextDim))
         v.col("name", ui.Box { w: .Hug, align: .Center, gap: 1.0 }) { mut v =>
             v.decorative()
@@ -229,8 +240,9 @@ priv fn draw_card(mut v: ui.View<In>, b: Board, at: Slot, t: kit.Theme) {
     let look = if gone { v.style(ui.Style { opacity: 0.0 }) } else { ui.StyleId.none() }
     v.stack("card", ui.Box { style: look }) { mut v =>
         v.describe(if chosen { ui.SELECTED } else { 0u8 }, card_words(b.cols, at))
-        draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint, lit }, if named { .Some(b.name.text.clone()) } else { .None }, t)
+        draw_face(mut v, card, at, b.card_id(at), c, FaceLook { selected: chosen, tint: b.tint, loud: b.loud, lit }, if named { .Some(b.name.text.clone()) } else { .None }, t)
         if lit { kit.moving(mut v, "light", .Comet, .Purple, .Fill, .Fill, kit.RADIUS_LG) }
+        if !named && !gone { draw_corner(mut v, at, c, b.focus == b.tool_id(at, "move") || b.focus == b.tool_id(at, "rename"), t) }
     }
     v.on_input { move e => heard(.Card { at }, at.col, e) }
 }
@@ -280,7 +292,7 @@ priv fn draw_held(mut v: ui.View<In>, b: Board, t: kit.Theme) {
         } else {
             let c = b.cols[h.from.col]
             let card = c.cards[h.from.ix]
-            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint }, b.held, grip, t)
+            draw_carried(mut v, card, h.from, b.card_id(h.from), c, FaceLook { selected: b.selected == card.id, tint: b.tint, loud: b.loud }, b.held, grip, t)
         }
     }
     if !h.column { draw_claw(mut v, "claw", b.area, Claw { at: Pt { x: x + b.held.w / 2.0, y }, grip, lean: v.spring("lean", b.swing.lean, LEANS) }, t) }
@@ -301,7 +313,7 @@ priv fn draw_flights(mut v: ui.View<In>, b: Board, t: kit.Theme) {
             let (x, y) = (std.num.max(p.at.x, 0.0), std.num.max(p.at.y, 0.0))
             let place = ui.Box { w: kit.pt(x + f.size.w), pad: ui.Insets { left: x, top: y }, style: above(mut v, p.shown) }
             v.col("flies-${f.card}", place) { mut v =>
-                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint }, f.size, p.grip, t)
+                draw_carried(mut v, b.cols[at.col].cards[at.ix], at, b.card_id(at), b.cols[at.col], FaceLook { tint: b.tint, loud: b.loud }, f.size, p.grip, t)
             }
         }
         draw_claw(mut v, "claw-${f.card}", b.area, Claw { at: Pt { x: p.at.x + f.size.w / 2.0, y: p.at.y }, grip: p.grip, above: p.above, lean: p.lean, hoisted: true }, t)

@@ -24,10 +24,17 @@ pub fn Screen.draw_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) { v.col("ch
 /// Whether the box is there, and not a question in its place.
 pub fn Screen.has_box(s: Screen) -> bool { s.talks[s.now].has_box() }
 
+/// Whether a question waits and the box is there all the same, as the user wanted. `In.Aside` leads back to it.
+pub fn Screen.is_aside(s: Screen) -> bool { s.talks[s.now].aside && s.talks[s.now].waiting().is_some() }
+
 priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.View<In>, str|) {
     let c = s.talks[s.now]
     if s.has_bar { s.draw_header(t, mut v) }
     v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if c.has_box() {
+            v.surface("drops", slot_of(s.now) + kit.composer.DROPS, .Fill, .Fill)
+            v.decorative()
+        }
         if c.is_empty() { kit.empty_state(mut v, "nothing", if c.opening { .Loading } else { .Empty }, "bubble.left", if c.opening { "Opening the chat" } else { "No messages yet" }, "", t) { _ => } } else {
             kit.scroll(mut v, "messages", "Chat with ${c.called()}", c.scroll, kit.ScrollLook { bars: s.bars, takes_keys: true }, t, { what => .Scroll { what } }, { mut v, i => s.draw_row(i, t, mut v, { mut v, item => card(mut v, item) }) })
         }
@@ -36,8 +43,20 @@ priv fn Screen.fill_talk(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut
                 kit.icon_button(mut v, "latest", "Jump to latest", "arrow.down", kit.ButtonLook { kind: .Plain, on: .Some(true) }, t, .Latest)
             }
         }
+        if c.has_box() && c.draft.dropping { draw_dropping(t, mut v) }
     }
     if !c.sel.is_empty() { v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopySelected) }
+}
+
+/// Over the messages while files are held over the chat.
+priv fn draw_dropping(t: kit.Theme, mut v: ui.View<In>) {
+    let look = ui.Style { bg: .Some(t.color(.SelectionFill)), border: .Some(t.color(.FocusRing)), border_w: 2.0, radius: kit.RADIUS_MD }
+    v.col("dropping", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.row("over", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_SM, align: .Center, justify: .Center, style: v.style(look) }) { mut v =>
+            kit.symbol(mut v, "icon", "paperclip", t.icon(.Body), t.color(.Text))
+            v.text("says", "Drop files to attach", t.strong(mut v, .Body, .Text))
+        }
+    }
 }
 
 priv fn Screen.fill_foot(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
@@ -209,18 +228,23 @@ priv fn draw_fold(f: Fold, left: f32, t: kit.Theme, mut v: ui.View<In>) {
     }
 }
 
-/// A picture, or its place with its name until the app has its pixels.
+/// Over what a picture shows, whatever that is.
+priv const DARK: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.65 }
+priv const LIGHT: ui.Color = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+
+/// A picture or a video's still, or its place with its name until the app has its pixels.
 priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mut v: ui.View<In>) {
-    let image = if s.pixels.view_of().find_index({ one => one.path == p.path }) is .Some(k) { s.pixels[k].image } else { Option<ui.ImageId>.None }
+    let (image, long): (Option<ui.ImageId>, str) = if s.pixels.view_of().find_index({ one => one.path == p.path }) is .Some(k) { (s.pixels[k].image, length_words(s.pixels[k].ms)) } else { (.None, "") }
     v.col_at("shot", i, ui.Box { pad: at(left + p.at.x, p.at.y) }) { mut v =>
         let look = ui.Style { bg: .Some(t.color(.CodeBackground)), border: .Some(t.color(.Hairline)), border_w: 1.0, radius: kit.RADIUS_MD, clip_children: true }
         v.stack("frame", ui.Box { w: kit.pt(p.at.w), h: kit.pt(p.at.h), style: v.style(look) }) { mut v =>
             v.on_click(.OpenShot { path: p.path.clone() })
             let is_file = !p.video && !readable(p.path)
-            v.describe(0, "${if p.video { "Video" } else if is_file { "File" } else { "Picture" }}: ${p.title}")
+            v.describe(0, "${if p.video { "Video" } else if is_file { "File" } else { "Picture" }}: ${p.title}${if long != "" { ", $long" } else { "" }}")
             if image is .Some(id) {
                 v.image("pixels", ui.Size { w: p.at.w, h: p.at.h }, id)
                 v.decorative()
+                if p.video { draw_playable(long, t, mut v) }
                 return
             }
             v.col("over", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 4.0) }) { mut v =>
@@ -233,6 +257,30 @@ priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mu
     }
 }
 
+/// What tells a still from a picture: that pressing it plays, and for how long.
+priv fn draw_playable(long: str, t: kit.Theme, mut v: ui.View<In>) {
+    let round = t.icon(.Title) * 1.8
+    v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        v.col("play", ui.Box { w: kit.pt(round), h: kit.pt(round), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(DARK), radius: round / 2.0 }) }) { mut v => kit.symbol(mut v, "icon", "play.fill", t.icon(.Body), LIGHT) }
+    }
+    if long == "" { return }
+    v.col("end", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+        v.decorative()
+        v.row("long", ui.Box { pad: ui.Insets.xy(6.0, 2.0), style: v.style(ui.Style { bg: .Some(DARK), radius: kit.RADIUS_SM }) }) { mut v => v.text("words", long, v.style(ui.Style { font: t.font(.Micro), color: .Some(LIGHT) })) }
+    }
+}
+
+/// What a press on a file that goes with the message does.
+priv fn Screen.opens(_s: Screen, path: str) -> Option<In> { if leaving(path).is_some() { .Some(.OpenShot { path: path.clone() }) } else { .None } }
+
+/// A picture that goes with the message, once the app has its pixels: with its size.
+priv fn Screen.thumb(s: Screen, path: str) -> Option<(ui.ImageId, f32, f32)> {
+    let .Some(at) = s.pixels.view_of().find_index({ one => one.path == path }) else { return .None }
+    let .Some(image) = s.pixels[at].image else { return .None }
+    .Some((image, s.pixels[at].w, s.pixels[at].h))
+}
+
 /// The box to write in, the list over it, and the pictures and files that go with the message.
 priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
@@ -240,7 +288,7 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 6.0 }) { mut v =>
             s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => .Offer { what: move what } }
             if c.waiting() is .Some(_) { kit.button(mut v, "back", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Aside { on: false }) }
-            c.draft.draw_attached("attached", c.laid_for.w, t, mut v, { what => match what { .Picture { ix } => In.Detach { ix }, .File { id } => In.Uncopy { id } } })
+            c.draft.draw_attached("attached", c.laid_for.w, t, mut v, { what => match what { .Picture { ix } => In.Detach { ix }, .File { id } => In.Uncopy { id } } }, { ix => s.opens(c.draft.pictures[ix]) }, { path => s.thumb(path) })
             if c.doubted() is .Some(_) { kit.button(mut v, "doubted", "Write It Again", kit.ButtonLook { icon: "arrow.uturn.down", tip: "A message may not have arrived. This puts it back into the box." }, t, .TakeBack) }
             if c.trouble != "" { v.text_box("trouble", c.trouble, .Fill, .Hug, t.words(mut v, .Meta, .AmberText)) }
             let stops = c.running && !c.sendable()

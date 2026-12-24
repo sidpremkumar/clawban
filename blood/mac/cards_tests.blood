@@ -169,3 +169,154 @@ test "a link in the sidebar opens only in the browser" {
         assert r.opened() == (if opens { [url.clone()] } else { [] }) && r.a.window.side.on == .Board(number(1))
     }
 }
+
+test "a sheet asked for on the board waits for its card's page, opens without the page itself, and gives the keyboard back" {
+    let r = on_board()
+    r.hear(.Cards { what: .Board(.Picked { id: card_id(21), what: .Press { what: .LinkIssue } }) })
+    assert !r.says("Link Linear Ticket") && r.a.window.reads.contains(.Card(number(21))) && !r.says("Card panel")
+    r.card(page_of(21, "Paint the pier"))
+    assert r.says("Link Linear Ticket") && !r.says("Card panel")
+    r.hear(.Card { what: .Sheet { what: .Close } })
+    assert !r.says("Link Linear Ticket") && !r.says("Card panel") && r.a.window.card.sheet.is_none()
+    // One whose card is gone doesn't open later, for another.
+    r.hear(.Cards { what: .Board(.Picked { id: card_id(21), what: .Press { what: .Labels } }) })
+    r.came(.Unread { it: data.Unread { read: .Card(number(21)), why: data.Refused { why: data.CARD_GONE } } })
+    assert r.a.window.card.sheet.is_none() && !r.says("PR Labels")
+}
+
+test "the menu of a card offers the boards that take one: not its own, none that is completed and not that of a day" {
+    let r = rig()
+    let all = [data.BoardRow { id: number(n), name: "Board $n", symbol: "tray", completed: n == 3, today: n == 4 } for n in 1..5u64]
+    r.page(.Boards(data.BoardsPage { boards: all }))
+    r.shows(harbour())
+    assert r.a.window.cards.screen.board.around.boards == [(number<base.of.Board>(2).text(), "Board 2")]
+}
+
+test "a session that is made or imported from a column's menu comes into that column" {
+    let r = on_board()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    let ask: fn(mut Rig, board.Session) = { mut r, what => r.hear(.Cards { what: .Board(.Picked { id: number<base.of.Column>(71).text(), what: .Session { what } }) }) }
+    r.a.window.making.card = .Some(number(77))
+    ask(mut r, .New)
+    assert r.a.window.making.is_open() && !r.a.window.finds.is_open()
+    let other = on_board()
+    ask(mut other, .T3)
+    assert other.a.window.finds.is_open() && other.says("Import T3 Session")
+}
+
+/// The harbour with columns that a window doesn't hold beside each other.
+priv fn long_board(n: u64) -> data.BoardPage {
+    let p = board_page(n, true)
+    p.board.columns = [lane(n * 100 + i, "Pier $i", .Todo) for i in 0..12u64]
+    p.cards = []
+    p
+}
+priv fn Rig.wheels(mut r: Rig, by: f32) { r.hear(.Cards { what: .Board(.Across { what: .Past { dx: by, dy: 0.0, t_ns: 1, precise: true } }) }) }
+priv fn Rig.across(r: Rig) -> f32 { r.a.window.cards.screen.board.across_by() ?? -1.0 }
+
+test "each board is as far to the side as it was left, also after a restart, and what makes no sense in the file counts as the start" {
+    let r = rig()
+    r.page(boards(2))
+    r.shows(long_board(1))
+    assert r.across() == 0.0 && r.a.window.left.value.boards.value.scroll_x.len() == 0
+    let rests = r.a.window.rests
+    r.wheels(340.0)
+    let far = r.across()
+    let at: str = number<base.of.Board>(1).text()
+    assert far > 100.0 && r.a.window.rests > rests && r.a.window.left.value.boards.value.scroll_x.get_cloned_str(at) == .Some(std.f64.round(far.to_f64()))
+    // Nothing is written again while nothing moves.
+    let rests = r.a.window.rests
+    r.hear(.Front { is: true })
+    assert r.a.window.rests == rests
+    let left = std.json.encode(r.a.window.left)
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(long_board(2))
+    assert r.across() == 0.0
+    // The next start of the app.
+    for (kept, want) in [(left.clone(), far), (left.replace("${std.f64.round(far.to_f64())}", "-40"), 0.0f32)] {
+        let next = rig()
+        next.a.window.left = std.json.decode<json.Kept<Left>>(kept) ?? json.keep(Left {})
+        next.page(boards(2))
+        next.shows(long_board(1))
+        assert (next.across() - want).abs() < 1.0
+    }
+}
+
+/// The right click's menu on that card, and what its last line sends when it is chosen.
+priv fn Rig.chooses_last(mut r: Rig, at: board.Slot) -> str {
+    r.hear(.Cards { what: .Board(.Context { on: .Card { at }, at: kit.MenuPress { x: 300.0, y: 200.0, by_key: false } }) })
+    for ask in shell.App.asks(mut r.a) {
+        if ask is .Menu { menu, .. } {
+            let lines = menu.lines().trim().split("\n")
+            if shell.sent_by(menu, lines.len().to_i64() - 1) is .Some(msg) {
+                // As the window does it, so that the keyboard goes where it is sent.
+                ui.dispatch_with(mut r.w, mut r.a, msg.clone(), shown, heard)
+                r.hear(.Front { is: true })
+            } else { return "nothing is sent" }
+            return lines[lines.len() - 1].split("\t")[3].clone()
+        }
+    }
+    "no menu"
+}
+
+test "Delete in a card's menu asks first, says what becomes of its ticket and its agent, and only a press on its own button deletes" {
+    for (agent, issue, line, yes, says) in [
+        (Option<data.AgentStatus>.None, "", "Delete", "Delete Card", "goes away for good.")
+        (.Some(.Running), "", "Delete", "Delete Card", "goes away for good.|Its agent is working now.")
+        (.None, "HRB-1", "Delete (archives in Linear)", "Delete and Archive", "HRB-1 is archived in Linear")
+        (.Some(.Running), "HRB-1", "Delete (archives in Linear)", "Delete and Archive", "HRB-1 is archived in Linear|Its agent is working now.")
+    ] {
+        let r = rig()
+        r.page(boards(2))
+        let p = harbour()
+        let link = data.LinearLink { team_id: base.TextId { text: "team" }, team_key: "HRB", team_name: "Harbour" }
+        if issue != "" { p.board.linear = .Some(json.keep(link)) }
+        p.cards = [data.CardRow { agent, issue: if issue == "" { .None } else { .Some(issue.clone()) }, ..plain_row(21, "Paint the pier") }]
+        r.shows(p)
+        let _ = r.commands()
+        for words in ["Cancel", yes.clone()] {
+            std.test.assert_eq(line, r.chooses_last(board.Slot { col: 0, ix: 0 }), line)
+            // Nothing went yet, the question is a sheet like any other, and Return lies on Cancel.
+            assert r.commands().is_empty() && r.says("Delete this card?") && r.says("Paint the pier") && r.a.window.sheets == 1
+            for one in says.split("|") { std.test.assert_eq(one, r.says(one), true) }
+            assert r.says("Its agent") == agent.is_some() && r.says("archived") == (issue != "")
+            if words == "Cancel" { r.presses_key(.Enter) } else { r.press(words) }
+            assert !r.says("Delete this card?") && r.a.window.sheets == 0
+            let sent = r.commands()
+            if words == "Cancel" { assert sent.is_empty() } else { assert sent.len() == 1 && sent[0].1 == .Card(.Delete { card: number(21) }) }
+        }
+    }
+}
+
+test "Delete on a card's page asks the same question, and Escape leaves the card there" {
+    let r = on_board()
+    r.opens_card(21)
+    r.card(page_of(21, "Paint the pier"))
+    let _ = r.commands()
+    r.press("Card actions")
+    r.press("Delete card")
+    assert r.says("Delete this card?") && r.commands().is_empty()
+    r.presses_key(.Escape)
+    assert !r.says("Delete this card?") && r.commands().is_empty() && r.says("Card panel")
+    // A second press on the question's button after it is gone does nothing.
+    r.press("Card actions")
+    r.press("Delete card")
+    r.press("Delete Card")
+    r.hear(.Card { what: .Delete { yes: true } })
+    assert r.commands().len() == 1
+}
+
+test "the columns, the cards and those at work have their colors as long as the settings say so" {
+    let r = on_board()
+    assert !r.a.window.cards.screen.board.tint && !r.a.window.cards.screen.board.loud
+    for on in [true, false, true] {
+        let settings = data.Settings { appearance: json.keep(data.SettingsAppearance { status_colors: on, loud_working_cards: !on }) }
+        r.revision += 1
+        r.came(.Page { it: data.Held { read: .Settings, revision: r.revision, page: .Settings(data.SettingsPage { settings }) } })
+        assert r.a.window.cards.screen.board.tint == on && r.a.window.cards.screen.board.loud == !on
+    }
+    // Another board has them too.
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    r.shows(board_page(2, false))
+    assert r.a.window.cards.screen.board.tint && r.a.window.cards.screen.board.cols.len() == 0
+}

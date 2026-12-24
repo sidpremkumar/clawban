@@ -15,6 +15,7 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     w.missions.page = .None
     w.picking = .None
     w.panel.left = if on is .Some(id) { w.panel_left(id).value } else { screens.captain.Left {} }
+    w.panel.width = (w.panel.left.width ?? w.left.value.panels.value.captain ?? screens.captain.WIDTH.to_f64()).to_f32()
     if yard { w.panel.left.shipping_yard = true }
     w.panel.inbox = 0
     w.canvas_beside(.None)
@@ -64,6 +65,12 @@ fn Window.show_panel(mut w: Window) {
     w.chats.names_on(if w.pull_talk().is_some() { w.pulls.beside.board_id() } else { w.on })
 }
 
+/// Before words go into a message: the panel shows a chat.
+fn Window.needs_chat(mut w: Window) {
+    if w.panel.talk().is_none() { w.panel.open(.Chat) }
+    w.show_panel()
+}
+
 /// What the chat is drawn in: the captain's panel, or beside a pull request.
 fn Window.chat_room(w: Window) -> ui.Id { if w.pull_talk().is_some() { w.pulls.beside.room_id() } else { w.panel.room_id() } }
 fn Window.chat_width(w: Window) -> f32 { if w.pull_talk().is_some() { w.pulls.beside.wide() - kit.EDGE_WIDE } else { w.panel.room_width() } }
@@ -104,30 +111,47 @@ fn Window.heed_panel(mut w: Window) -> str {
             .Menu { which, x, y } => w.chats.asks.push(.Menu { win: .Main, x, y, menu: w.panel.menu(which, { move what => Msg.Panel { what: move what } }) })
             .Say { text } => w.chats.asks.push(.Say { text: text.clone() })
             .CopyLink(board) => w.chats.asks.push(.Copy { text: "clawban://board/${board.text()}" })
+            .Settings(board) => w.board_prefs.to = .Some(board)
             .CopyDebug(board) => w.debug = .Some(board)
-            .Settings(_) => later = "Board settings"
+            // The user sees now what it finished with.
+            .Opened(card) => if w.page is .Some((page, _)) && page.cards.any({ c => c.id == card && c.finished_at.is_some() }) { w.act(.Card(.MarkRead { card: .Some(card) })) }
             .ShowCard(card) => {
                 w.open_card(card)
                 w.cards.find = .Some(card)
             }
             .OpenChat(thread) => w.show_thread(thread)
-            .OpenApp(runtime) => {
-                let app: shell.AgentApp = if runtime is .Rex { .Rex } else { .T3 }
-                w.chats.asks.push(.OpenIn { app, page: "", opened: .AppCame { app, is: true }, missing: .AppCame { app, is: false } })
-            }
+            .OpenApp(runtime) => w.brings_up(if runtime is .Rex { .Rex } else { .T3 })
         }
     }
     later
 }
+
+/// Brings the app itself to the front, or says that it isn't there. Only for a press of the user's.
+fn Window.brings_up(mut w: Window, app: shell.AgentApp) { w.chats.asks.push(.OpenIn { app, page: "", opened: .AppCame { app, is: true }, missing: .AppCame { app, is: false } }) }
 
 /// What the file has of the board besides, stays there.
 fn Window.keep_panel(mut w: Window) {
     let .Some(id) = w.on else { return }
     let kept = w.panel_left(id)
     kept.value = w.panel.left.clone()
-    let _ = w.left.value.boards.value.captain_panels.insert(id.text(), kept)
-    w.left.value.panels.value.captain = .Some(std.f64.round(w.panel.width.to_f64()))
+    w.keep_left(id.text(), move kept)
+}
+
+/// Of a panel that is as on a new board nothing is kept.
+fn Window.keep_left(mut w: Window, board: str, move kept: json.Kept<screens.captain.Left>) {
+    if kept == json.keep(screens.captain.Left {}) { let _ = w.left.value.boards.value.captain_panels.remove(board) } else { let _ = w.left.value.boards.value.captain_panels.insert(board.clone(), move kept) }
     w.rests += 1
+}
+
+/// Nor of boards that are gone since the page before. A page without any forgets none: their folder may only be another one, or away.
+fn Window.forget_boards(mut w: Window, now: [data.BoardRow]) {
+    if now.is_empty() { return }
+    for was in w.boards.boards {
+        if now.any({ b => b.id == was.id }) { continue }
+        let key = was.id.text()
+        let had = w.left.value.boards.value.captain_panels.remove(key).is_some()
+        if w.left.value.boards.value.scroll_x.remove(key).is_some() || had { w.rests += 1 }
+    }
 }
 
 /// What is under the panel's bar.

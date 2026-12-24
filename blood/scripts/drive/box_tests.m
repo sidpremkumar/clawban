@@ -12,19 +12,23 @@ void shell_composer_edit(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, const
 void shell_composer_look(uint64_t, uint32_t, float, const float *, size_t), shell_composer_looks(uint64_t, uint32_t, const uint32_t *, size_t);
 uint64_t shell_composer_heard(uint64_t, uint32_t), shell_composer_selected(uint64_t, uint32_t);
 uint64_t shell_composer_text(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_pasted(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_picture(uint64_t, uint32_t, uint8_t *, size_t), shell_composer_files(uint64_t, uint32_t, uint8_t *, size_t);
+uint64_t shell_side_next(void);
 float shell_composer_height(uint64_t, uint32_t);
 
 static NSWindow *g_win;
 static NSTextView *g_box;
 static NSPasteboard *g_board;
+static NSView *g_zone;
+static bool g_covered;
 static int g_failed;
 
 // What Blood and slots.m do for these two files.
 void *blood_mac_nswindow(uint64_t host) { (void)host; return (__bridge void *)g_win; }
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b) { (void)host, (void)kind, (void)mods, (void)a, (void)b; return 0; }
-void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (view) [g_win.contentView addSubview:view]; }
+void shell_slot_put(uint64_t host, uint32_t slot, NSView *view) { (void)host, (void)slot; if (slot >> 31) g_zone = g_zone ?: view; else if (view) [g_win.contentView addSubview:view]; }
 
 void shell_slots_raise(NSWindow *window) { (void)window; }
+bool shell_slot_covered(NSView *view) { (void)view; return g_covered; }
 bool shell_slot_typed(NSWindow *window) { (void)window; return false; }
 
 static NSString *told(uint64_t (*ask)(uint64_t, uint32_t, uint8_t *, size_t)) {
@@ -163,6 +167,10 @@ int main(void) {
         g_sent = [NSMutableString new], g_orders = [NSMutableArray new];
         shell_composer_open(1, 1);
         g_box = ((NSScrollView *)g_win.contentView.subviews.lastObject).documentView;
+        NSScrollView *around = g_box.enclosingScrollView;
+        around.scrollerStyle = NSScrollerStyleLegacy;
+        around.frame = NSMakeRect(0, 0, 200, 17), [g_box sizeToFit], [around tile];
+        check("an empty box of one line has no scroll bar", around.verticalScroller.hidden || !around.verticalScroller.superview ? @"none" : @"one", @"none");
         Button *button = [Button new];
         [g_win.contentView addSubview:button];
         look(12.5, 0);
@@ -272,6 +280,30 @@ int main(void) {
             check("a file that is dragged from inside the app isn't taken, nor told", [NSString stringWithFormat:@"%lu %d %@%@", over, took, heard_all(), g_box.string], @"0 0 ");
         }
         ((Dragged *)drag).draggingSource = nil;
+        // On the rest of the chat, as AppKit finds what a drag is over. The mouse finds nothing there.
+        for (int kind = 0; kind < 4; kind++) {
+            [g_board clearContents];
+            if (kind == 1) [g_board setString:@"words" forType:NSPasteboardTypeString]; else [g_board writeObjects:files];
+            ((Dragged *)drag).draggingSource = kind == 2 ? g_win : nil, g_covered = kind == 3;
+            over = [g_zone draggingEntered:drag], [g_zone draggingUpdated:drag], [g_zone draggingExited:drag];
+            took = [g_zone draggingEntered:drag] && [g_zone prepareForDragOperation:drag] && [g_zone performDragOperation:drag];
+            const char *names[] = { "files dropped anywhere on a chat go to its box", "words dropped beside the box do nothing", "nor does a file from inside the app", "nor do files while a dialog lies over the chat" };
+            NSString *all = [NSString stringWithFormat:@"%lu %d %d %d %d %@", NSDragOperationCopy, OVER, AWAY, OVER, AWAY, want];
+            check(names[kind], [NSString stringWithFormat:@"%lu %@%@", over, heard_all(), took || kind == 0 ? @"" : @"no"], kind ? @"0 no" : all);
+        }
+        ((Dragged *)drag).draggingSource = nil, g_covered = false;
+        // The mouse's own buttons: 3 is back and 4 forward. Their release says nothing, and the middle button stays the app's.
+        for (int button = 2; button <= 4; button++) for (int up = 0; up < 2; up++) {
+            CGEventRef made = CGEventCreateMouseEvent(NULL, up ? kCGEventOtherMouseUp : kCGEventOtherMouseDown, CGPointZero, (CGMouseButton)button);
+            [NSApp postEvent:[NSEvent eventWithCGEvent:made] atStart:NO];
+            CFRelease(made);
+        }
+        shell_listen();
+        int passed = 0;
+        for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES]);) passed += e.type == NSEventTypeOtherMouseDown || e.type == NSEventTypeOtherMouseUp;
+        uint64_t sides[] = { shell_side_next(), shell_side_next(), shell_side_next() };
+        check("the mouse's back and forward buttons are told once each, and go nowhere else", [NSString stringWithFormat:@"%d %llu %llu %llu", passed, sides[0], sides[1], sides[2]], @"2 1 2 0");
+        check("the mouse passes through to the chat", [g_zone hitTest:NSMakePoint(5, 5)] ? @"no" : @"yes", @"yes");
         // A mail or a photo, which its app writes once it is told where. The first drop's number is above the lowest byte. What comes of it is in
         // scripts/drop_test.sh.
         [g_board clearContents], [g_board writeObjects:@[[[NSFilePromiseProvider alloc] initWithFileType:@"public.jpeg" delegate:(id)drag]]];

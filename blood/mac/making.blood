@@ -36,6 +36,8 @@ pub struct Making {
     /// The commands that make the form's board and take its folder as a repository.
     makes: Option<u64> = .None
     adds: Option<u64> = .None
+    /// The pictures from the web that the form waits for. They stay here when it closes, since nobody else says how they went.
+    fetches: Vec<(u64, str)> = []
     /// The lists that one of them waits for.
     lists: Vec<data.Source> = []
     settings: Option<data.SettingsPage> = .None
@@ -132,6 +134,10 @@ fn Making.takes(mut m: Making, it: data.Held, boards: [data.BoardRow]) {
             for s in mut m.session { s.show(page) }
         }
         .Named(all) => if it.read is .Sources(what) { m.hears(what, .Ok(all.clone())) }
+        .Own(.Repo(page)) => if it.read is .Sources(what) && what is .Repo { folder } && m.lists.contains(what) {
+            m.lists.retain({ one => one != what })
+            for f in mut m.form { f.looked(folder, page) }
+        }
         .Own(.Sessions(page)) => if it.read is .Sessions(prompt) { for s in mut m.session { s.finds(prompt, page, boards) } }
         _ => ()
     }
@@ -175,6 +181,10 @@ fn Window.making_went(mut w: Window, n: u64, how: Ended) -> bool {
     if take_own(mut w.making.asked, n) is .Some(own) {
         for s in mut w.making.session { return s.went(own, how.plain()) && is_bad }
         return false
+    }
+    if w.making.fetches.view_of().find_index({ one => one.0 == n }) is .Some(i) && w.making.fetches.try_remove(i) is .Some((_, url)) {
+        for f in mut w.making.form { f.fetched(url, picture_in(how)) }
+        return true
     }
     let why = how.why()
     let (makes, adds) = (w.making.makes == .Some(n), w.making.adds == .Some(n))
@@ -282,7 +292,13 @@ fn Mac.heed_making(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             }
             .Box { slot, order } => a.asks.push(.Box { win: .Main, slot, order: order.clone() })
             .ChooseImage => a.window.ask_folder(.NewIcon)
+            .FetchImage { url } => {
+                a.window.act(.App(.FetchIcon { url: url.clone() }))
+                a.window.making.fetches.push((a.window.count, url.clone()))
+            }
             .Settings => a.window.prefs.to = .Some("linear")
+            .Web { url } => a.window.open_web(url)
+            .Copy { text } => a.asks.push(.Copy { text: text.clone() })
             // Only a board that is there can be deleted, has worktrees, or pull requests to label.
             .Delete { .. } | .Worktrees { .. } | .Label(_) => ()
             .Close => {
@@ -319,9 +335,9 @@ priv fn Mac.end_making(mut a: Mac) {
 }
 
 /// Opens the sheet at the session or at the board, or says why it can't. The search and the import make way for it.
-fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>) {
+fn Mac.make(mut a: Mac, on_board: bool, project: str, mut cmds: ui.Cmds<Msg>, column: Option<base.Id<base.of.Column>> = .None) {
     a.window.finds.close()
-    let why = if on_board { a.window.new_board(project, a.theme) } else { a.window.new_session(.None, a.theme) }
+    let why = if on_board { a.window.new_board(project, a.theme) } else { a.window.new_session(column, a.theme) }
     if why != "" { a.show(kit.Toast { mood: .Info, title: why.clone(), key: "later" }, mut cmds) }
 }
 

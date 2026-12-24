@@ -47,7 +47,7 @@ fn seat_of(boards: data.Workspace, thread: base.TextId<base.of.Thread>) -> Optio
 pub fn Owner.take_rusts(mut o: Owner, at: base.Moment) needs { Rules, Saves } {
     if o.is_quiet || o.is_dry_run { return }
     if (try o.take(at)) is .Err(why) {
-        o.left_behind = .Some(data.Trouble { since: at, text: why.why })
+        o.left_behind = .Some(data.Trouble { since: at, text: why.why, in_files: true })
         o.tell([.Health])
     }
 }

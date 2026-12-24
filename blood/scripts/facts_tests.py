@@ -5,6 +5,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -81,7 +82,7 @@ class Lines(unittest.TestCase):
                 return "".join(facts.lines()), said.getvalue()
 
     def test_all_steps_together_have_a_limit_of_their_own(self):
-        self.assertEqual(facts.MOST, 101_000)
+        self.assertEqual(facts.MOST, 102_500)
         self.assertEqual(self.counted("4 20 5\n  a\n", (10, 5), MOST=10)[0], "")
         self.assertEqual(self.counted("4 20 5\n  a\n", (11, 5), MOST=10)[0], "11 lines of product without proofs/, 1 over the 10 for all steps")
 
@@ -249,6 +250,16 @@ class Map(unittest.TestCase):
                 (root / name).write_text(text)
             with mock.patch.object(facts, "ROOT", root), contextlib.redirect_stdout(io.StringIO()):
                 return facts.test_map(*closing)
+
+    def test_no_test_says_that_words_are_absent_that_it_could_never_hear(self):
+        # Blood's `speak` has a `?` for each byte of "…" and the like, so such words are looked for with `hands.spoken`.
+        absent = re.compile(r"!\s*(?:\w+\.)*(?:says|all_says|spoken|said|heard)(?:\(\))?\.contains\((\"[^\"]*\"|\w+)\)")
+        def deaf(line):
+            return any(not (m[1] if m[1][0] == '"' else line).isascii() for m in absent.finditer(line))
+        self.assertTrue(deaf('    assert !r.says().contains("Open…")') and deaf('    for w in ["Open…"] { assert !says.contains(w) }'))
+        self.assertFalse(deaf('    assert !r.says().contains(hands.spoken("Open…")) && said.contains("Open…") && !said.contains("Open")'))
+        found = [f"{f}: {line.strip()}" for f in facts.files() if f.endswith("_tests.blood") for line in open(f, encoding="utf-8") if deaf(line)]
+        self.assertEqual(found, [])
 
     def test_the_tests_a_macro_makes_count_too(self):
         plain = "#[test]\n#[ignore]\n// Why.\nfn plain() {}\nfn helper() {}\n"

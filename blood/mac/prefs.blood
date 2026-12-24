@@ -48,6 +48,9 @@ fn Mac.open_prefs(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
         s.show_before(a.window.before)
         cmds.focus(s.search_id())
         a.window.prefs.open.push(move s)
+        for (app, url) in [("Linear app", "linear://linear.app"), ("Donzo", data.donzo_task("x")), ("Donzo Code", data.donzo_code("a/b", 1))] {
+            a.window.chats.asks.push(.Lacks { url: url.clone(), missing: .Lacks { app: app.clone() } })
+        }
     }
     if section != "" { a.ask_prefs(mut cmds) { mut s, mut asked => s.on(.Jump { section: section.clone() }, mut asked) } }
 }
@@ -164,7 +167,8 @@ fn Window.heed_prefs(mut w: Window) -> str {
                 w.each_setup({ mut s => s.close() })
                 w.prefs.open.clear()
             }
-            .Wish(.CheckFiles) => later = "Checking Clawban's files"
+            // What is wrong stays there until it is mended, and why it still is comes over the window.
+            .Wish(.CheckFiles) => w.act(.App(.SaveAgain))
         }
     }
     later

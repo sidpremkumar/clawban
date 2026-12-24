@@ -90,6 +90,40 @@ STAGES = {"Count the ropes": 30, "Splice the long ones": 31, "Label the hooks": 
 cards = [{"board": board_id(1), "column": column_id(c), "id": card_id(STAGES.get(title, 40 + i)), "order": i + 1, "title": title, **more} for i, (c, title, more) in enumerate(CARDS if MISSIONS else [])]
 
 
+def inbox_item(n, kind, summary, detail, **more): return {"board": board_id(1), "needs_user": True, "item": {"id": f"note-{n}", "kind": kind, "summary": summary, "detail": detail, "createdAt": ago(20 * n), **more}}
+INBOX = [
+    inbox_item(1, "decision", "Which paint for the crane?", "The old tin is empty. **White** is there today, blue comes on Friday.", options=[{"label": "White", "detail": "There today"}, {"label": "Blue", "detail": "On Friday"}], pick=0),
+    inbox_item(2, "action", "Sign the order for the new bell", "The foundry waits for it until the evening. See the [order](https://example.com/order)."),
+    inbox_item(3, "fyi", "The ferry is moored", "It lies at berth 4 for the night."),
+]
+CREW = [{"id": f"00000000-0000-4000-8000-0000000000{0xD0 + i:X}", "createdAt": ago(60 - 9 * i), "from": who, "text": text} for i, (who, text) in enumerate([
+    ("captain", "The crane comes first today."), ("minion", "All eleven cards of the first column have a size now."),
+    ("captain", "Then the ropes, and after them the lamps along the whole of the long pier up to the lighthouse."), ("minion", "Noted.")])]
+DRAWN = {"id": "tides", "title": "Tides this week", "description": "High and low water", "updatedAt": ago(30), "favorite": True}
+CANVASES = [DRAWN, {"id": "berths", "title": "Berths", "updatedAt": ago(400)}]
+HTML = "<html><body><h1>Tides this week</h1><p>High water at 6:12 and 18:40.</p><table><tr><th>Day</th><th>High</th></tr><tr><td>Monday</td><td>4.1 m</td></tr><tr><td>Tuesday</td><td>4.3 m</td></tr></table></body></html>"
+BERTHS = "<html><body><h1>Berths</h1><ul><li>Berth 1 is free</li><li>Berth 4 has the ferry</li><li>Berth 9 waits for its lamp</li></ul></body></html>"
+# For New Session.
+SOURCES = {
+    "Projects": [{"id": "harbour", "name": "harbour", "more": "/src/harbour"}, {"id": "garden", "name": "garden", "more": "/src/garden"}], "Branches": [{"id": "main", "name": "main"}, {"id": "lamps", "name": "lamps"}],
+    "Models": [{"id": "large", "name": "The large one"}, {"id": "small", "name": "The small one"}],
+}
+NOTES = "Three lamps stand the wrong way round.\n\n- [x] Berth 1\n- [ ] Berth 4\n- [ ] Berth 9\n\nThe ladder is in the shed. `harbour light --berth 4` tries one."
+SERVICES = [{"service": "t3", "state": "works"}, {"service": "rex", "state": "off"}, {"service": "linear", "state": "needsSetup", "says": "Sign in"}, {"service": "grafana", "state": "off"}]
+
+
+def card_page(row):
+    card = {"boardID": row["board"], "columnID": row["column"], "id": row["id"], "createdAt": ago(4000), "updatedAt": ago(12), "title": row["title"], "sortOrder": row["order"], "notes": NOTES, "labels": row.get("labels", []), "priority": row.get("priority", 0)}
+    asks = []
+    if row.get("agent"):
+        card["agent"] = {"startedAt": row["agent_since"], "status": row["agent"], "threadID": row["thread"], "pullRequests": [], "runtime": "t3", "threadTitle": row["title"]}
+    if row.get("agent") == "waiting": asks = [{"id": "q1", "kind": "question", "text": "Which of the two bollards?", "choices": [{"label": "The left one"}, {"label": "The right one", "detail": "It was painted in May"}]}]
+    return {"card": card, "requests": asks, "row": row}
+
+
+for n in range(1, 4): talks[f"agent-{n}"] = [entry("user", "Please begin."), entry("agent", LAST)]
+
+
 def moved(what):
     """Whether a command did something to the cards."""
     if "Together" in what: return any([moved(one) for one in what["Together"]])
@@ -107,6 +141,10 @@ def moved(what):
     return False
 
 
+# As the user has them. The menu has Dark and Light only for a theme with both: not while it follows T3 Code's, and not for Clawban Classic.
+settings = {"appearance": {"theme": "t3-default", "mode": "system"}}
+
+
 def pull_page(read):
     """What a case about pull requests reads besides the boards."""
     if read == "Boards": return page(read, [{"id": pulls["board"]["id"], "name": pulls["board"]["name"], "symbol": "eye", "review": pulls["board"]["review"]["preset"]}])
@@ -115,7 +153,7 @@ def pull_page(read):
         # So that there is a picture of the wait.
         if reads[0] == 1: time.sleep(pulls["wait"])
         return of("AllPulls", {**pulls["all"], "trouble": DOWN if away[0] else None})
-    if read == "Settings": return of("Settings", {"settings": pulls["settings"]})
+    if read == "Settings": return of("Settings", {"settings": {**pulls["settings"], **settings}})
     if "Board" in read and read["Board"] == pulls["board"]["id"]: return of("Board", {"board": pulls["board"], "cards": []})
     if "Pulls" in read: return of("Pulls", pulls["all"]["repos"][0]["pulls"])
     if "Pull" in read: return next((of("Pull", one) for one in pulls["pages"] if one["pull"]["url"] == read["Pull"]), None)
@@ -131,7 +169,7 @@ def page(read, more=()):
         for name, n in BOARDS:
             if read["Board"] == board_id(n):
                 captain = {"startedAt": "2026-03-01T09:00:00Z", "threadID": f"captain-{n}"}
-                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if MISSIONS and n == 1 else [], "captain": captain}, "cards": cards if n == 1 else []})
+                return of("Board", {"board": {"id": board_id(n), "name": name, "createdAt": "2026-03-01T09:00:00Z", "sortOrder": n, "columns": [{"id": column_id(i), "name": c, "role": role, **more} for i, (c, role, more) in enumerate(COLUMNS)] if MISSIONS and n == 1 else [], "captain": captain, "crewMessages": CREW if MISSIONS and n == 1 else []}, "cards": cards if n == 1 else []})
     if "Chat" in read and read["Chat"]["thread"] in talks:
         what = read["Chat"]
         items = talks[what["thread"]]
@@ -139,12 +177,21 @@ def page(read, more=()):
             items = items[:[i["id"] for i in items].index(what["before"])]
         thread = {"id": what["thread"], "runtime": "t3", "status": "idle", "title": "Captain" if what["thread"].startswith("captain") else "Review"}
         return of("Chat", {"items": items[-what["most"]:], "more": len(items) > what["most"], "thread": thread})
-    if "Inbox" in read: return of("Inbox", [])
+    if "Card" in read:
+        row = next((c for c in cards if c["id"] == read["Card"]), None)
+        return row and of("Card", card_page(row))
+    if "Canvases" in read: return of("Canvases", {"canvases": [{"canvas": c} for c in CANVASES] if MISSIONS and read["Canvases"]["board"] == board_id(1) else []})
+    if "Canvas" in read:
+        one = next((c for c in CANVASES if c["id"] == read["Canvas"]["canvas"]), None)
+        return one and of("Canvas", {"canvas": one, "html": HTML if one is DRAWN else BERTHS})
+    if "Sources" in read: return of("Named", SOURCES.get(what if isinstance(what := read["Sources"], str) else next(iter(what)), []) if MISSIONS else [])
+    if "Names" in read: return of("Own", of("Names", {}))
+    if "Sessions" in read: return of("Own", of("Sessions", {}))
+    if "Inbox" in read: return of("Inbox", INBOX if MISSIONS and read["Inbox"] in (None, board_id(1)) else [])
     if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {})
-    if read == "Connections": return of("Connections", {"rows": []})
+    if read == "Connections": return of("Connections", {"rows": SERVICES if MISSIONS else []})
+    if read == "Settings": return of("Settings", {"settings": settings, "services": SERVICES if MISSIONS else []})
     if read == "Before": return of("Own", of("Before", {}))
-    # The menu has Dark and Light only for a theme with both.
-    if read == "Settings": return of("Settings", {"settings": {"appearance": {"theme": "t3-default", "mode": "system"}}})
     return of("Bridge", []) if read == "Bridge" else None
 
 
@@ -179,6 +226,11 @@ def answer(call, gone):
         # GitHub takes nothing here, so what a page says then can be seen.
         if on_pull: return of("Refused", {"why": "GitHub didn't take it: your sign-in may only read acme/garden."})
         with news:
+            if "Set" in command.get("App", {}):
+                group, _, key = command["App"]["Set"]["key"].partition(".")
+                settings.setdefault(group, {})[key] = json.loads(command["App"]["Set"]["value"])
+                events.append(of("Changed", "Settings"))
+                news.notify_all()
             if "Card" in command and moved(command["Card"]):
                 events.append(of("Changed", of("Board", board_id(1))))
                 news.notify_all()

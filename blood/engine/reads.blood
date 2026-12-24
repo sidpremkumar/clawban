@@ -286,6 +286,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
             .PullLabels { .. } | .Reviewers { .. } => .Named(outside.GitHub.names(source)?)
             .LinearTeams | .LinearProjects { .. } | .LinearStates { .. } | .LinearMilestones { .. } => .Named(outside.Linear.names(source)?)
             .Worktrees { .. } => .Own(.Worktrees(worktrees(wants.from, wants.cards)?))
+            .Repo { folder } => .Own(.Repo(repo_page(homes.whole(folder))?))
             .Opens { url } => .Own(.Opens(outside.Linear.opens(url, wants.links, homes.home)))
             .GrafanaSources => .Named(outside.Grafana.names(source)?)
             .Skills { folder, runtime } => {
@@ -294,6 +295,13 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
             }
         }
         _ => fail failed(.NotReady, NOT_YET)
+    }
+}
+
+priv fn repo_page(folder: str) -> data.RepoPage needs { outside.Repos } fails { outside.Failed } {
+    match (try outside.Repos.repo(folder)) {
+        .Ok(repo) => data.RepoPage { is_git: true, layout: repo.layout, has_clove: repo.has_clove }
+        .Err(why) => if why.fault == .NotFound { data.RepoPage {} } else { fail why.clone() }
     }
 }
 

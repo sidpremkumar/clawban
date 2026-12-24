@@ -138,6 +138,12 @@ test "the app's settings open over a board's and leave them as they were, and a 
     r.a.window.making.card = .Some(number(77))
     r.hear(.Do { it: .NewTask })
     assert r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
+    // One sheet at a time: they don't open over New Session, nor by themselves once that has closed.
+    r.hear(.Do { it: .BoardSettings })
+    assert r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
+    r.press("Cancel")
+    r.hear(.Minute)
+    assert !r.a.window.making.is_open() && !r.a.window.board_prefs.is_open()
     // Files that come while it is open go nowhere.
     r.hear(.Do { it: .BoardSettings })
     let had = r.a.window.orders.len()
@@ -319,4 +325,36 @@ test "the labels go to the board first, and the pull requests get them also when
         r.came(.Labelled { board: number(1), went: data.LabelsWent { labelled: 1 } })
         assert r.says("Labels on Board 1") && r.says("Labelled 1 PR.")
     }
+}
+
+test "what is in a project's folder comes to the sheet, and Clove is turned on there by Save alone" {
+    let r = at_board()
+    let look: data.Source = .Repo { folder: "/work/harbour" }
+    r.a.window.board_prefs.open[0].outs.push(.Ask(look.clone()))
+    r.hear(.Minute)
+    assert r.waits_for(look) && r.commands().is_empty()
+    r.brings(.Sources(look.clone()), .Own(.Repo(data.RepoPage { is_git: true, has_clove: true })))
+    assert !r.waits_for(look) && r.commands().is_empty()
+    let on: data.Command = .App(.Clove { folder: "/work/harbour", on: true })
+    r.a.window.board_prefs.open[0].outs.push(.Do(on.clone()))
+    r.hear(.Minute)
+    let sent = r.commands()
+    assert sent.len() == 1 && sent[0].1 == on
+    // Closed by then, the window says why it didn't work, and nothing is sent again.
+    r.press("Cancel")
+    r.came(.Ended { n: sent[0].0, how: .Refused(data.Refused { why: "The file can't be changed." }) })
+    assert r.says("The file can't be changed.") && r.commands().is_empty()
+}
+
+test "a captain who has no place to work leads to the settings of the board on show" {
+    let r = rig()
+    r.page(boards(2))
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    let page = board_page(1, false)
+    page.board.t3 = .None
+    r.shows(page)
+    r.hear(.Captain)
+    assert r.says("No captain for this board") && r.a.window.board_prefs.open.is_empty()
+    r.presses(.Settings)
+    assert r.shows_own(1) && !r.says("isn't in this version yet") && r.commands().is_empty()
 }
