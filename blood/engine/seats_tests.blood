@@ -92,6 +92,11 @@ test "nobody is replaced before they left a handoff, for which they are asked on
         let o: Owner = with_missions()?
         in_t3(mut o)
         let replace: data.Command = .Crew(.Replace { board: HOME, seat: .Captain })
+        let away: str = "$FOLDER/digests/.${HOME.text()}.md.icloud"
+        std.sys.Fs.make_dir_all("$FOLDER/digests")?
+        std.sys.write_text(away, "x")?
+        assert (try chair_of(mut o, replace, true)) is .Err(no) && no.why.contains("only in iCloud") && letters(o).is_empty()
+        std.sys.Fs.remove(away)?
         for _ in 0..2u64 {
             assert chair_of(mut o, replace, true)? is .Asked(why) && why.contains("No handoff") && letters(o).len() == 1 && texts(o)[0].contains("digests/${HOME.text()}.md")
         }
