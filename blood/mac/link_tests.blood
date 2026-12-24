@@ -45,6 +45,7 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
         }
     }
     fn answer(number: u64, granted: bool, why: str) { Shared.with_mutex(state) { mut f => f.answered.push((number, granted)) } }
+    fn workshop(_call: data.WorkshopCall) {}
     fn quit() {}
     fn hello(mine: str) -> Option<str> { Shared.with_mutex(state) { mut f => if f.held > 2 { .Some("older") } else if f.is_up { .Some(mine.clone()) } else { .None } } }
     fn start() fails { data.Refused } {
@@ -77,15 +78,15 @@ priv fn with_link(move far: Far, window: |Link, Shared<std.sync.Mutex<Far>>| -> 
     defer Shared.release_mutex<Far>(move state)
     let l = Link.new()
     defer l.release()
-    provide { FarEngine(state), InFolder(.None) } { beside(l, state, window, l.wants, l.orders, l.said, l.keys, l.long, l.came, l.tries) }
+    provide { FarEngine(state), InFolder(.None) } { beside(l, state, window, l.wants, l.orders, l.said, l.keys, l.long, l.came, l.tries, l.workshop) }
 }
 
 priv fn beside(
     l: Link, state: Shared<std.sync.Mutex<Far>>, window: |Link, Shared<std.sync.Mutex<Far>>| -> Vec<bool>
-    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>, workshop: std.sync.Channel<data.WorkshopCall>
 ) -> Vec<bool> needs { Threads, std.tasks.Tasks } {
     scope {
-        let threads = fork { run_link("7", wants, orders, said, keys, long, came, tries) }
+        let threads = fork { run_link("7", wants, orders, said, keys, long, came, tries, workshop) }
         let held = window(l, state)
         l.close()
         set(state) { mut f =>

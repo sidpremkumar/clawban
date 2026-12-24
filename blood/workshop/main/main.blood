@@ -1,0 +1,124 @@
+/// `clawban-workshop`: the 4th crash-isolated program supervised by `clawban-engine`.
+/// Isolates world lifecycle child processes, Blood traps, and future reverse-proxy / BloodDB / OTel work from boards.
+namespace workshop.main
+
+struct Stop { why: str }
+
+@derive(std.Json, Eq)
+struct ReadyFile { pid: u32, dry_run: bool, engine: str }
+
+const READY_FILE: str = "workshop.json"
+const POLL_MS: u64 = 100
+const CALL_MS: u64 = 5_000
+const HEARTBEAT_EVERY: u64 = 10
+
+bundle Needs = {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.os.Libc,
+    engine.Codes, outside.CommonCrypto, worlds.Native
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, engine.Codes, outside.CommonCrypto, worlds.Native } {
+        // MANDATORY: MUST be the VERY FIRST call before opening any file or socket.
+        if !engine.begins_clean() { return said("it was started with a connection to the engine") }
+        std.sys.Process.ignore_sigpipe()
+        try { run()?; 0 } catch { Stop { why } => said(why) }
+    }
+}
+
+priv fn said(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("clawban-workshop: $why")
+    1
+}
+
+priv fn is_installed_app(program: str) -> bool needs { std.sys.Fs } {
+    match (try store.installed_app(program)) {
+        .Ok(.Some(_)) => true
+        _ => false
+    }
+}
+
+priv fn run() needs { Needs } fails { Stop } {
+    let (told, home): (str, str) = (std.sys.Env.var("CLAWBAN_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
+    if told.is_empty() || home.is_empty() {
+        fail Stop { why: "The engine has to say which folder is its own, and which the user's." }
+    }
+    let own = engine.own_program() ?? ""
+    let place: store.Place = store.Place.for_program(own, .Some(told), home) catch { e => fail Stop { why: e.text() } }
+    let socket: str = std.path.join(place.path(), engine.SOCKET)
+    let folder: files.Folder = files.Folder.open(place.path()) catch { e => fail Stop { why: e.text() } }
+    let is_dry_run = !is_installed_app(own)
+
+    provide { worlds.LiveWorlds(home) } {
+        if is_dry_run {
+            provide { outside.DryRunWorlds } { serve_loop(socket, folder, is_dry_run)? }
+        } else {
+            serve_loop(socket, folder, is_dry_run)?
+        }
+    }
+}
+
+priv fn write_ready(folder: files.Folder, pid: u32, is_dry_run: bool, eng: str) needs { std.sys.Fs, std.sys.Random } {
+    let text = std.json.encode<ReadyFile>(ReadyFile { pid, dry_run: is_dry_run, engine: eng.clone() })
+    let _ = (try folder.save(READY_FILE, std.bytes.of_str(text))).is_ok()
+}
+
+priv fn clear_ready(folder: files.Folder) needs { std.sys.Fs } {
+    let _ = (try folder.remove(READY_FILE)).is_ok()
+}
+
+/// Connects to `engine.sock`, proves `Program.Workshop` CDHash auth via `Heartbeat`, and serves orders until the engine exits.
+priv fn serve_loop(socket: str, folder: files.Folder, is_dry_run: bool) needs { Needs, outside.Worlds } fails { Stop } {
+    let pid: u32 = std.os.current_pid()
+    let engine_name: str = ""
+
+    // Wait briefly for our engine to authenticate us via Own.workshop CDHash + hardened runtime.
+    for _ in 0..50u64 {
+        let joined: Option<str> = try {
+            let (eng, _) = engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: [] }, CALL_MS)?
+            .Some(eng)
+        } catch {
+            data.Refused { why, .. } => fail Stop { why }
+            data.Gone { .. } => .None
+        }
+        if joined is .Some(eng) {
+            engine_name = eng
+            break
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 100_000_000 })
+    }
+    if engine_name.is_empty() { fail Stop { why: "No Clawban engine answered on engine.sock." } }
+
+    write_ready(folder, pid, is_dry_run, engine_name)
+    let manager = worlds.Manager.new()
+    defer {
+        manager.stop_all(500)
+        clear_ready(folder)
+    }
+
+    let ticks: u64 = 0
+    loop {
+        let polled: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .PollOrders, CALL_MS)
+        let .Some((now_engine, reply)) = polled else { break }
+        // Another engine replaced ours: tear down and exit so the new engine supervises its own worker.
+        if now_engine != engine_name { break }
+
+        let dirty = false
+        if reply is .Orders(orders) {
+            for order in orders {
+                if manager.apply_order(order) { dirty = true }
+            }
+        }
+        if manager.tick(POLL_MS) { dirty = true }
+        ticks += 1
+
+        if dirty || ticks % HEARTBEAT_EVERY == 0 {
+            let hb: Option<(str, data.WorkshopReply)> = try engine.workshop_hello_and_call(socket, data.BUILD, .Heartbeat { pid, worlds: manager.summaries() }, CALL_MS)
+            let .Some((hb_engine, _)) = hb else { break }
+            if hb_engine != engine_name { break }
+        }
+        if !dirty {
+            std.sys.Clock.sleep(std.time.Duration { ns: (POLL_MS * 1_000_000).to_i64() })
+        }
+    }
+}

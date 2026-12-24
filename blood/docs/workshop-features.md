@@ -8,8 +8,8 @@ Tracks Workshop stages S1–S12 on `feat/workshop` independently of `blood/docs/
 | Stage | Feature | State | Notes |
 | --- | --- | --- | --- |
 | S1 | Workshop seam (`W` budget, `facts.py`), 5-call `Surface` trait, `WKWebView` (`shell/native/stage.m`), L0 Live Stage + `⌥` Option X-Ray | merged | PR #695; `ShellPage` (`page.m`) and `pick.m` untouched; 3 URL trust tiers (`Owned`/`Preview`/`Foreign` default); Option X-Ray suppressed in editable inputs |
-| S2 | Event-Order Time Strip, Browser Chaos & Split Personas (L0) | being built | Deterministic `HoldUntil`/`Delay`/`Drop`/`Duplicate` schedule, D5 `Foreign` write refusal, `Uncovered` resource tagging, browser chaos handles, and side-by-side isolated `WKWebsiteDataStore` personas |
-| S3 | `clawban-workshop` 4th program & IPC | not begun | Separate worker process |
+| S2 | Event-Order Time Strip, Browser Chaos & Split Personas (L0) | merged | PR #704; deterministic `HoldUntil`/`Delay`/`Drop`/`Duplicate` schedule, D5 `Foreign` write refusal, `Uncovered` resource tagging, browser chaos handles, and side-by-side isolated `WKWebsiteDataStore` personas |
+| S3 | 4th Program `clawban-workshop`, `Own` CDHash Auth, FD Isolation & `outside.Worlds` (L1) | being built | `Program.Workshop` scoped wire auth, `Own.workshop` hardened-runtime CDHash verification, mandatory `engine.begins_clean()` first call, `FD_CLOEXEC`/close-above-2 child isolation, scoped `outside.Worlds` in dev builds, `blood/worlds/`, supervised `clawban-workshop`, per-repo approval sheet, streaming cold-start + Cancel, crash recovery banner, and `scripts/workshop/check.sh` |
 | S4 | Split personas (isolated `WKWebsiteDataStore` views side by side) | not begun | Alice/Bob zero-leak isolation |
 | S5 | BloodDB persistent trace storage & query | not begun | Local trace persistence |
 | S6 | Write duplication & mutation replay (Owned/Preview tiers) | not begun | Disabled on `Foreign` tier |

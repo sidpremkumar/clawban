@@ -39,6 +39,8 @@ pub linear struct Link {
     priv came: std.sync.Channel<Came>
     /// One for each "Try Again".
     priv tries: std.sync.Channel<bool>
+    /// Workshop lifecycle calls (`ApproveRepo`, `BootWorld`, `CancelWorld`, `StopWorld`).
+    priv workshop: std.sync.Channel<data.WorkshopCall>
 }
 
 /// How many long commands go on at once.
@@ -57,6 +59,8 @@ pub shareable service ForApp {
     fn quit();
     /// `data.Engine.news`, but it says at once that nobody is there: whoever listens starts the next engine.
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone };
+    /// Sends a Workshop lifecycle call to `clawban-engine` without blocking boards.
+    fn workshop(call: data.WorkshopCall);
 }
 
 pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker }
@@ -64,7 +68,7 @@ pub bundle Threads = { Copies, data.Engine, data.EngineHost, ForApp, shell.Waker
 pub fn Link.new() -> Link {
     Link {
         wants: std.sync.Channel.unbounded<Need>(), orders: std.sync.Channel.unbounded<Order>(), said: std.sync.Channel.unbounded<Order>(), keys: std.sync.Channel.unbounded<Order>(), long: std.sync.Channel.unbounded<Order>()
-        came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>()
+        came: std.sync.Channel.unbounded<Came>(), tries: std.sync.Channel.unbounded<bool>(), workshop: std.sync.Channel.unbounded<data.WorkshopCall>()
     }
 }
 
@@ -90,6 +94,8 @@ pub fn Link.act(l: Link, n: u64, command: data.Command, hides: bool = false) nee
 
 pub fn Link.again(l: Link) { let _ = l.tries.send(true) }
 
+pub fn Link.workshop(l: Link, call: data.WorkshopCall) { let _ = l.workshop.send(call.clone()) }
+
 pub fn Link.take(l: Link) -> Vec<Came> {
     let all: Vec<Came> = []
     let _ = l.came.drain(mut all)
@@ -104,11 +110,12 @@ pub fn Link.close(l: Link) {
     l.keys.close()
     l.long.close()
     l.tries.close()
+    l.workshop.close()
 }
 
 /// Once the threads are over.
 pub fn Link.release(move l: Link) {
-    let Link { wants, orders, said, keys, long, came, tries } = move l
+    let Link { wants, orders, said, keys, long, came, tries, workshop } = move l
     wants.release()
     orders.release()
     said.release()
@@ -116,6 +123,7 @@ pub fn Link.release(move l: Link) {
     long.release()
     came.release()
     tries.release()
+    workshop.release()
 }
 
 // The threads.
@@ -128,7 +136,7 @@ priv fn tell(came: std.sync.Channel<Came>, move what: Came) needs { shell.Waker 
 /// All of them, each with the channels of a `Link` that it needs, until `Link.close`. Blood lets a thread borrow a channel, but nothing
 /// that has one in it. The window forks this and goes on beside it.
 fn run_link(
-    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>
+    build: str, wants: std.sync.Channel<Need>, orders: std.sync.Channel<Order>, said: std.sync.Channel<Order>, keys: std.sync.Channel<Order>, long: std.sync.Channel<Order>, came: std.sync.Channel<Came>, tries: std.sync.Channel<bool>, workshop: std.sync.Channel<data.WorkshopCall>
 ) needs { Threads, std.tasks.Tasks } {
     scope {
         let all: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -137,8 +145,16 @@ fn run_link(
         all.push(fork { pass_on(orders, came) })
         all.push(fork { pass_on(said, came) })
         all.push(fork { pass_on(keys, came) })
+        all.push(fork { pass_workshop(workshop) })
         for _ in 0..LONG { all.push(fork { pass_on(long, came) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
+    }
+}
+
+priv fn pass_workshop(from: std.sync.Channel<data.WorkshopCall>) needs { ForApp } {
+    loop {
+        let call = from.recv() catch { std.sync.ChannelClosed { .. } => return }
+        ForApp.workshop(call)
     }
 }
 

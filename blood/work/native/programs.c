@@ -154,6 +154,7 @@ uint64_t work_start(const uint8_t *words, size_t words_length, const uint8_t *en
     uint8_t *kept = length ? malloc(length) : NULL;
     uint64_t id = 0;
     int queue = kqueue();
+    if (queue >= 0 && fcntl(queue, F_SETFD, FD_CLOEXEC) != 0) { bad = errno; shut(&queue); }
     if (!argv || !variables || !p || (length && !kept)) bad = ENOMEM;
     else if (null < 0 || queue < 0) bad = errno;
     else if (!folder_length || !words_length) bad = EINVAL;

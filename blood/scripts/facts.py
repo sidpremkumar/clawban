@@ -33,7 +33,12 @@ ABOUT = {
     "box": ("scripts/drive", "shell"),
 }
 # The steps that run scripts/STEP/check.sh, and the programs that each of them starts.
-PROGRAMS = {"build": ("mac",), "engine": ("engine.rounds", "engine.trial"), "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge")}
+PROGRAMS = {
+    "build": ("mac",),
+    "engine": ("engine.rounds", "engine.trial"),
+    "mcp": ("engine.rounds", "engine.trial", "mcp.server", "mcp.bridge"),
+    "workshop": ("engine.rounds", "engine.trial", "workshop.main"),
+}
 # The most lines of product in all, without the proofs, whatever the steps may take (PLAN.md).
 MOST = 88_000
 CODE = {".blood", ".c", ".h", ".m", ".metal", ".py", ".rs", ".sh", ".swift"}

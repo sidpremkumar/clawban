@@ -219,6 +219,11 @@ priv fn Server.came(mut s: Server, mut hub: Hub, id: u64, mut acts: Vec<(u64, da
             s.granted.push((number, if granted || why.is_empty() { .Ok(granted) } else { .Err(failed(.Refused, why)) }))
             say(mut hub, id, .Did(data.Answer { made: [], notes: [] }), false)
         }
+        .Workshop(what) => {
+            let (reply, changed) = s.owner.workshop.on_call(what)
+            if changed { s.owner.tell([.Workshop]) }
+            say(mut hub, id, .Workshop(reply), false)
+        }
     }
 }
 

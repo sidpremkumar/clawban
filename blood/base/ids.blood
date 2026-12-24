@@ -54,6 +54,14 @@ pub fn canvas_id(random: std.Uuid) -> TextId<of.Canvas> { TextId<of.Canvas> { te
 /// Clawban's own name for an agent in Rex: `cb_` and 32 hex digits, from a new `std.Uuid.v4()`.
 pub fn agent_id(random: std.Uuid) -> TextId<of.Agent> { TextId<of.Agent> { text: "cb_${last_digits(random, 32)}" } }
 
+/// `w-` and ten hex digits, from a new `std.Uuid.v4()`.
+pub fn world_id(random: std.Uuid) -> TextId<of.World> { TextId<of.World> { text: "w-${last_digits(random, 10)}" } }
+
+/// Whether `text` can name a world: ASCII letters, digits and dashes, 40 characters at most.
+pub fn names_a_world(text: str) -> bool {
+    !text.is_empty() && text.len() <= 40 && std.bytes.of_str(text).all({ b => std.text.is_ascii_alnum(b) || b == '-' })
+}
+
 /// In lowercase. The first ones aren't all random.
 priv fn last_digits(random: std.Uuid, count: u64) -> str {
     let digits: str = std.text.ascii_lower_str(Id<of.Canvas> { uuid: random }.text().replace("-", ""))
@@ -127,3 +135,5 @@ namespace base.of
 @derive(Copy, Eq, Ord, Hash) pub struct LinearProject {}
 @derive(Copy, Eq, Ord, Hash) pub struct LinearMilestone {}
 @derive(Copy, Eq, Ord, Hash) pub struct LinearState {}
+/// A Workshop world managed by `clawban-workshop`.
+@derive(Copy, Eq, Ord, Hash) pub struct World {}

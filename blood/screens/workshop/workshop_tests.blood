@@ -12,7 +12,12 @@ fn rig() -> Rig {
     r
 }
 
-priv fn shown(a: State, mut v: ui.View<In>) { draw(mut v, "workshop", a.s, a.t) }
+priv fn shown(a: State, mut v: ui.View<In>) {
+    v.stack("root", ui.Box.fill()) { mut v =>
+        draw(mut v, "workshop", a.s, a.t)
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
 
 fn Rig.step(mut r: Rig) {
     let host = ui.FakeShell {}
@@ -138,4 +143,69 @@ test "Time Strip drags POST /api/save past GET /api/list, flags /api/pixel.gif U
     r.on(.CycleNetwork)
     assert r.a.s.web.chaos.network == .Slow3G && r.says("Net: Slow 3G")
     assert r.a.s.outs.len() == 3
+}
+
+test "unapproved repo shows boot-command approval sheet, Approve & Boot emits ApproveAndBoot, cold start streams logs with Cancel, and crash recovery banner renders" {
+    let r = rig()
+    let id = data.WorldId.new("w-demo-1")
+    let steps: Vec<data.BootStep> = [
+        data.BootStep { name: "build", command: "/bin/sh", args: ["-c", "echo compiling"], cwd: "/tmp/clawban-workshop/worlds/w-demo-1" }
+        data.BootStep { name: "serve", command: "/usr/bin/python3", args: ["server.py"], cwd: "/tmp/clawban-workshop/worlds/w-demo-1", ready_path: "/", depends_on: ["build"] }
+    ]
+
+    // 1. Unapproved repo presents approval sheet with exact commands and cwd.
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1200, restarts: 0 }
+        worlds: [data.WorldSummary {
+            id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/w-demo-1", state: .Cold
+            pending_approval: .Some(data.WorldApproval { repo: "/work/demo", cwd: "/tmp/clawban-workshop/worlds/w-demo-1", commands: steps, approved: false, reason: "Approve before booting." })
+        }]
+    })
+    r.step()
+    assert r.says("Approve Boot Commands") && r.says("/work/demo") && r.says("/tmp/clawban-workshop/worlds/w-demo-1")
+    assert r.says("/bin/sh -c echo compiling") && r.says("/usr/bin/python3 server.py")
+
+    // Approve & Boot closes sheet and emits ApproveAndBoot.
+    r.a.s.outs.clear()
+    r.on(.ApproveBoot)
+    assert r.a.s.pending_approval.is_none()
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .ApproveAndBoot { .. }
+
+    // 2. Streaming cold-start progress shows Prepared badge, step progress, logs, and Cancel button.
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1200, restarts: 0 }
+        approved_repos: ["/work/demo"]
+        worlds: [data.WorldSummary {
+            id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/w-demo-1", state: .Prepared
+            port: 41_234, pid: 2222, step: "build", progress: 1, total_steps: 2
+            logs: [data.WorldLogLine { seq: 1, stream: "stdout", text: "compiling 12 modules..." }]
+        }]
+    })
+    r.step()
+    assert r.says("Prepared") && r.says("build (1/2)") && r.says("127.0.0.1:41234") && r.says("compiling 12 modules...") && r.says("Cancel")
+
+    r.a.s.outs.clear()
+    r.on(.CancelBoot { id: id.clone() })
+    assert r.a.s.outs == [.CancelWorld { id: id.clone() }]
+
+    // 3. Crash/restart recovery banner renders while restarting and after recovery.
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Restarting { restarts: 1, reason: "killed by signal 9" }
+        worlds: [data.WorldSummary {
+            id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/w-demo-1", state: .Invalid
+            error: "clawban-workshop stopped; re-boot world to reconnect."
+        }]
+    })
+    r.step()
+    assert r.says("clawban-workshop restarting (restart #1)") && r.says("boards remain responsive") && r.says("Invalid")
+
+    r.a.s.apply_page(data.WorkshopPage {
+        health: .Running { pid: 1201, restarts: 1 }
+        worlds: [data.WorldSummary { id: id.clone(), repo: "/work/demo", worktree: "/tmp/clawban-workshop/worlds/w-demo-1", state: .Invalid }]
+    })
+    r.step()
+    assert r.says("clawban-workshop recovered")
+    assert r.says("Re-boot World")
+    r.on(.DismissCrashBanner)
+    assert !r.says("clawban-workshop recovered")
 }
