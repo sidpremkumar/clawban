@@ -33,10 +33,9 @@ pub fn flow<Msg>(mut v: ui.View<Msg>, key: str, room: f32, gap: f32, widths: [f3
     let one = room <= 0.0 || fitting(widths, 0, room, gap) >= widths.len()
     let all = if one { v.open_row(key, row) } else { v.open_col(key, ui.Box { w: .Fill, gap: std.num.min(gap, 5.0) }) }
     let first = 0u64
-    if along is .Whole && !one { for i in 0..widths.len() { item(mut v, i) }; first = widths.len() }
     while first < widths.len() {
-        let line: Option<ui.Group> = if one { .None } else { .Some(v.open_row_at("line", first, row)) }
-        let next = if one { widths.len() } else { first + fitting(widths, first, room, gap) }
+        let line: Option<ui.Group> = if one || along is .Whole { .None } else { .Some(v.open_row_at("line", first, row)) }
+        let next = if one { widths.len() } else if along is .Whole { first + 1 } else { first + fitting(widths, first, room, gap) }
         for i in first..next {
             if along is .Apart && i > first && i + 1 == widths.len() { v.space() }
             item(mut v, i)

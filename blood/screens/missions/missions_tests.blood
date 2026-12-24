@@ -670,11 +670,11 @@ test "on a phone nothing of a mission sticks out at the side, at the usual size 
 }
 
 test "what is asked fits between a phone's clock and its keyboard, and the keys reach its last line and its buttons" {
-    for (text, wide, top, keyboard, moves) in [(1.0f32, 520.0f32, 0.0f32, 0.0f32, false), (1.0, 375.0, 59.0, 336.0, false), (3.1, 375.0, 59.0, 0.0, true), (3.1, 375.0, 59.0, 336.0, true)] {
+    for (device, text, wide, top, keyboard) in [(kit.Device.Mac, 1.0f32, 520.0f32, 0.0f32, 0.0f32), (.IPhone, 1.0, 375.0, 59.0, 336.0), (.IPhone, 3.1, 375.0, 59.0, 0.0), (.IPhone, 3.1, 375.0, 59.0, 336.0)] {
         let r = rig()
         r.w = ui.Scene.open<In>(8192, wide, 812.0)
         r.w.prefer(.Instant)
-        r.a.t = kit.Theme.new(.Dark, .IPhone, kit.Zoom.of_phone(text))
+        r.a.t = kit.Theme.new(.Dark, device, kit.Zoom.of_phone(text))
         r.a.s.taken = ui.Insets { top, bottom: keyboard }
         r.a.s.open(.Some(made_up_id(2)))
         r.settle()
@@ -688,19 +688,24 @@ test "what is asked fits between a phone's clock and its keyboard, and the keys 
             let at = r.w.rect_of(panel.child("foot").child(button).child("press")) ?? ui.Rect.zero()
             assert at.h > 0.0 && at.x >= all.x && at.x + at.w <= all.x + all.w && at.y >= view.y + view.h && at.y + at.h <= all.y + all.h
         }
-        // What fits stands at the top, as in any sheet, and nothing moves.
-        assert r.a.s.found.can_move() == moves && r.w.rect_of(words) is .Some(at) && at.y == view.y && at.w == view.w
+        // On the Mac all of it fits, stands at the top as in any sheet, and doesn't move.
+        assert r.a.s.found.can_move() == (device is .IPhone) && r.w.rect_of(words) is .Some(at) && at.y == view.y && at.w == view.w
         r.key(.End)
         let last = r.w.rect_of(words.child("which")) ?? ui.Rect.zero()
         assert last.h > 0.0 && last.y + last.h <= view.y + view.h && last.x + last.w <= view.x + view.w
         r.key(.Home)
-        // Tab goes to the switch, which comes into view for it, and on to the buttons.
+        // Tab passes over what is out of sight, as in any list: a page down, then it goes to the switch and brings it into view.
+        let switch_ = "Delete 2 unstarted cards"
         r.input(.Focus { id: list.child("listens") })
+        for _ in 0..9 {
+            if r.w.rect_of(words.child("delete")) is .Some(at) && at.y < view.y + view.h { break }
+            r.key(.PageDown)
+        }
         for _ in 0..3 {
             r.key(.Tab)
-            if r.w.focused() == r.find("Delete 2 unstarted cards") { break }
+            if r.w.focused() == r.find(switch_) { break }
         }
-        assert r.w.focused() == r.find("Delete 2 unstarted cards") && r.w.rect_of(r.w.focused()) is .Some(at) && at.y >= view.y && at.y < view.y + view.h
+        assert r.w.focused() == r.find(switch_) && r.w.rect_of(r.w.focused()) is .Some(at) && at.y >= view.y && at.y < view.y + view.h
     }
 }
 

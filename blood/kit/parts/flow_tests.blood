@@ -83,10 +83,11 @@ priv fn draw_menu(wide: f32, mut v: ui.View<bool>) {
 priv fn draw_measured(a: bool, mut v: ui.View<bool>) {
     let (t, _) = (Theme.new(.Dark), a)
     v.col("page", ui.Box.fill()) { mut v =>
-        for (i, as_, icon) in [(0u64, Badge.Mono, ""), (1, .Chip, "flag"), (2, .Pill, "")] {
+        for i in 0..3u64 {
+            let (as_, icon): (Badge, str) = match i { 0 => (.Mono, ""), 1 => (.Chip, "flag"), _ => (.Pill, "") }
             let w = badge_width(mut v, "Harbour", t, as_, icon != "")
             v.rect("w-$i", ui.Box { w: pt(w), h: pt(1.0) })
-            v.row("r-$i", ui.Box {}) { mut v => badge(mut v, "it", "Harbour", BadgeLook { as_, icon }, t) }
+            v.row("r-$i", ui.Box {}) { mut v => badge(mut v, "it", "Harbour", BadgeLook { as_, icon: icon.clone() }, t) }
         }
         let w = toggle_width(mut v, "Sync to Linear", t)
         v.rect("w-3", ui.Box { w: pt(w), h: pt(1.0) })
@@ -99,7 +100,8 @@ priv fn draw_measured(a: bool, mut v: ui.View<bool>) {
 test "badges and check boxes are as wide as is said of them, and parts that keep their names go under each other" {
     let w = ui.Scene.open<bool>(256, 400.0, 500.0)
     w.invalidate()
-    let _ = w.step_with(true, mut ui.FakeShell {}, ui.OutlineText {}, draw_measured)
+    // Without a window `measure_text` takes a letter for 7.8 wide, so they are drawn as wide.
+    let _ = w.step_with(true, mut ui.FakeShell {}, ui.OutlineText { advance: 7.8 }, draw_measured)
     let page = ui.key("page")
     for i in 0..4u64 {
         let (said, is) = (w.rect_of(page.child("w-$i")) ?? ui.Rect.zero(), w.rect_of(page.child("r-$i").child("it")) ?? ui.Rect.zero())
