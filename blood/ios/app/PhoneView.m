@@ -8,7 +8,8 @@
 // Events as Blood's `ui` package numbers them; places are in sixteenths of a point.
 enum { Tick = 1, Resize = 2, Move = 3, Down = 4, Up = 5, Scroll = 6 };
 // ios/host.blood: what an event answers, the steps of a card in hand, and what phone_field writes.
-enum { WantsFrame = 1, Holds = 2 };
+enum { WantsFrame = 1, Holds = 2, Types = 4, Secret = 8, Link = 16 };
+enum { Marked = 0, Words = 1, WordsThatWereMarked = 2, Return = 3, Delete = 4, Closed = 5 };
 enum { Began = 0, There = 1, LetGo = 2, TakenAway = 3 };
 typedef struct { float x, y, w, h, shown, size, high; } Field;
 _Static_assert(sizeof(Field) == 7 * sizeof(float), "FIELD_FLOATS in ios/host.blood");
@@ -27,7 +28,7 @@ BOOL asked(NSString *option) {
 #endif
 }
 
-@interface PhoneView () <UITextViewDelegate, UIGestureRecognizerDelegate>
+@interface PhoneView () <UITextViewDelegate, UITextFieldDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic, readonly) UiMetal *metal;
 - (BOOL)ran:(void (^)(uint64_t handle))call;
 - (void)describe:(const UiA11yNode *)nodes count:(uint64_t)count text:(const uint8_t *)text length:(uint64_t)length;
@@ -44,6 +45,19 @@ BOOL asked(NSString *option) {
     BOOL can = (self.accessibilityTraits & UIAccessibilityTraitButton) && !(self.accessibilityTraits & UIAccessibilityTraitNotEnabled);
     return can && [(PhoneView *)self.accessibilityContainer press:self.node];
 }
+@end
+
+/// Gets the keyboard while one of Blood's own fields has the focus, and hands on what is typed. It is empty but for what an input
+/// method hasn't finished: Blood has the text, so nothing of it stays here.
+@interface Keys : UITextField
+@property(nonatomic, copy) void (^onDelete)(void);
+@end
+@implementation Keys
+- (void)deleteBackward {
+    if (self.hasText) [super deleteBackward]; else self.onDelete();
+}
+// Blood has the caret and what is marked, so there is nothing to copy or to look up here.
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender { return action == @selector(paste:) && [super canPerformAction:action withSender:sender]; }
 @end
 
 // MARK: What Blood calls while it draws. Only the view whose call is running answers.
@@ -122,6 +136,9 @@ static BOOL called(void (^call)(void)) {
 
     UITextView *_text;
     uint32_t _refills;
+    Keys *_keys;
+    /// What stands in `_keys` was marked; the keyboard is being changed or put away by this view itself.
+    BOOL _marked, _changesKeys;
     /// Sits on the keyboard, or without one on the home indicator.
     UIView *_dock;
     CFTimeInterval _dockMoves;
@@ -155,6 +172,22 @@ static BOOL called(void (^call)(void)) {
     _text.textContainerInset = inBox;
     _text.textContainer.lineFragmentPadding = 0;
     [self addSubview:_text];
+
+    _keys = [Keys new];
+    _keys.delegate = self;
+    _keys.isAccessibilityElement = NO;
+    _keys.alpha = 0.02; // Hidden, it wouldn't get the keyboard.
+    _keys.tintColor = _keys.textColor = UIColor.clearColor;
+    _keys.autocorrectionType = UITextAutocorrectionTypeNo;
+    _keys.spellCheckingType = UITextSpellCheckingTypeNo;
+    _keys.smartQuotesType = UITextSmartQuotesTypeNo;
+    _keys.smartDashesType = UITextSmartDashesTypeNo;
+    _keys.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
+    _keys.inlinePredictionType = UITextInlinePredictionTypeNo;
+    __weak PhoneView *view = self;
+    _keys.onDelete = ^{ [view key:Delete text:@""]; };
+    [_keys addTarget:self action:@selector(keysChanged) forControlEvents:UIControlEventEditingChanged];
+    [self addSubview:_keys];
 
     _dock = [UIView new];
     _dock.hidden = YES;
@@ -215,6 +248,8 @@ static BOOL called(void (^call)(void)) {
     if (![self ran:^(uint64_t h) { refills = phone_field(h, (float *)&field, sizeof field / sizeof(float)); }]) return;
     _holds = (wants & Holds) != 0;
     [UIView performWithoutAnimation:^{ [self place:field refills:refills]; }];
+    [self type:(wants & Types) != 0 secret:(wants & Secret) != 0];
+    if (wants & Link) [self openLinks];
     _link.paused = _failed || !(_again || _holds || _speed || moves || (wants & WantsFrame) || (_finger && asked(@"-layouts")));
 }
 
@@ -262,6 +297,7 @@ static BOOL called(void (^call)(void)) {
     if (_holds) [self hold:TakenAway];
     // And a press is none. Blood hears nothing any more once it sleeps.
     if (_finger) [self letGo];
+    [self forget];
     _speed = 0;
     _asleep = YES;
     _link.paused = YES;
@@ -357,7 +393,7 @@ static BOOL called(void (^call)(void)) {
         CGPoint at = [_pan locationInView:self];
         _across = fabs(at.x - _from.x) > fabs(at.y - _from.y);
         _was = 0;
-        if (!_across && at.y > _from.y) [_text resignFirstResponder];
+        if (!_across && at.y > _from.y) { [_text resignFirstResponder]; [_keys resignFirstResponder]; }
         // Blood scrolls what is under the place it last heard of.
         [self send:Move at:_from];
     }
@@ -412,6 +448,67 @@ static BOOL called(void (^call)(void)) {
     NSData *text = [view.text dataUsingEncoding:NSUTF8StringEncoding];
     float high = (float)ceil([view sizeThatFits:CGSizeMake(view.bounds.size.width, CGFLOAT_MAX)].height);
     if ([self ran:^(uint64_t h) { phone_typed(h, text.bytes, text.length, high); }]) [self send:Tick at:CGPointMake(_size.width, _size.height)];
+}
+
+// MARK: Blood's own fields
+
+/// The keyboard comes and goes with the focus of a field that Blood draws. The one for a secret learns, suggests and keeps nothing.
+- (void)type:(BOOL)on secret:(BOOL)secret {
+    if (!on && !_keys.isFirstResponder) return;
+    _changesKeys = YES;
+    if (on && secret != _keys.secureTextEntry) {
+        // What another field left mustn't go into this one.
+        [self forget];
+        _keys.secureTextEntry = secret;
+        _keys.textContentType = secret ? UITextContentTypeOneTimeCode : nil;
+        _keys.autocapitalizationType = secret ? UITextAutocapitalizationTypeNone : UITextAutocapitalizationTypeSentences;
+        if (_keys.isFirstResponder) [_keys reloadInputViews];
+    }
+    if (on && !_keys.isFirstResponder) [_keys becomeFirstResponder];
+    if (!on) { [self forget]; [_keys resignFirstResponder]; }
+    _changesKeys = NO;
+}
+/// Nothing that was typed stays in UIKit's field.
+- (void)forget {
+    _marked = NO;
+    if (_keys.hasText) _keys.text = @"";
+}
+- (void)key:(uint32_t)step text:(NSString *)text {
+    NSData *all = [text dataUsingEncoding:NSUTF8StringEncoding];
+    [self turn:^uint32_t(uint64_t h) { return phone_keyed(h, step, all.bytes, all.length, now()); }];
+}
+- (void)keysChanged {
+    NSString *text = _keys.text ?: @"";
+    if (_keys.markedTextRange) {
+        _marked = YES;
+        [self key:Marked text:text];
+        return;
+    }
+    BOOL was = _marked;
+    [self forget];
+    // Marked words that were all deleted end with none.
+    if (text.length || was) [self key:was ? WordsThatWereMarked : Words text:text];
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    // Return first takes what an input method has marked, as on the Mac.
+    if (!field.markedTextRange) [self key:Return text:@""];
+    else { [field unmarkText]; [self keysChanged]; }
+    return NO;
+}
+/// The keyboard was put away by a finger or by iOS: the field in Blood loses the focus, or the keyboard would come again.
+- (void)textFieldDidEndEditing:(UITextField *)field {
+    (void)field;
+    [self forget];
+    if (!_changesKeys && !_asleep) [self key:Closed text:@""];
+}
+
+- (void)openLinks {
+    __block uint64_t length = 0;
+    if (![self ran:^(uint64_t h) { length = phone_link(h, NULL, 0); }] || !length) return;
+    NSMutableData *all = [NSMutableData dataWithLength:length];
+    if (![self ran:^(uint64_t h) { phone_link(h, all.mutableBytes, all.length); }]) return;
+    NSURL *url = [NSURL URLWithString:[[NSString alloc] initWithData:all encoding:NSUTF8StringEncoding] ?: @""];
+    if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }
 
 // MARK: Accessibility

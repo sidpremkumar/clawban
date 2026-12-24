@@ -117,7 +117,7 @@ where its packages' rows add up to more.
 | `screens.search` | Search, quick task, import | the same | 8 | 1,200 | 343 |
 | `screens.tour` | Getting Started, Diagnostics | `data`, `kit`, `board`, `screens.settings` | 8 | 500 | 167 |
 | `screens.yard` | The Shipping Yard's list | `data`, `kit` | 8 | 620 | 200 |
-| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit` | 9 | 3,000 | 1,000 |
+| `ios` | The iPhone app, with a UIKit view of its own | `data`, `kit`, `screens.bridge`, `screens.missions` | 9 | 3,000 | 1,000 |
 | `update` | Beta and release updates, in the app's process | `outside` | 10 | 2,000 | 1,000 |
 
 - `rules` and `missions` do no I/O and don't know each other. They fill in `data.BoardRules` and `data.MissionRules`, and the
@@ -676,6 +676,13 @@ leaves the Mac. A chat entry's `by` tells a captain from a mission mate, since t
 `ios` leaves out `shell` and `board`, which are for a Mac's window. The made-up engine is `ios/made_up.blood` and stays in that
 package, so that the Mac app never has it. Only `ios/host.blood` and the tests name it, which `scripts/facts.py deps`
 checks, so the real connection takes its place there. Until then no build of the phone app goes to users.
+
+Its Inbox is the Bridge and its Captain the Missions screen, each drawn by its own package; `ios` carries out what they ask for. What
+they show in a web page of the Mac's window (`Bridge.pages`) isn't shown on the phone yet.
+
+A field of Blood's has no UIKit field behind it, so `ios/app` keeps one that nobody sees and passes on what is typed there: marked
+words, words, an input method's words, Return and Backspace. It is emptied when the focus goes, a form closes or the app goes to the
+background. `kit.types_secret(w)` says that the focused field takes a secret; UIKit's is then a secure one without suggestions.
 
 Nothing in `ios` may make a `Shared` with a mutex: its lock brings Blood's threads along, and those look up `__ulock_wait`, which
 Apple doesn't publish, by name. What has to outlive a call stands in a box of `std.hot` instead, as `Host` does.

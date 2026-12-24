@@ -80,16 +80,6 @@ fn Window.mission_went(mut w: Window, n: u64, how: Ended) -> bool {
     !(how is .Did(_))
 }
 
-/// The mission whose buttons wait for that command. Showing a tab waits for nothing.
-priv fn mission_of(command: data.Command, on: Option<base.Id<base.of.Mission>>) -> Option<base.Id<base.of.Mission>> {
-    let .Mission(what) = command else { return on }
-    match what {
-        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } | .Continue { mission, .. } => .Some(mission)
-        .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } | .Cancel { mission, .. } | .SyncToLinear { mission, .. } => .Some(mission)
-        _ => .None
-    }
-}
-
 /// Does what the missions gave out. Whatever the app can't do yet is named.
 fn Window.heed_missions(mut w: Window) -> str {
     let later = ""
@@ -97,7 +87,7 @@ fn Window.heed_missions(mut w: Window) -> str {
         match out {
             .Do(command) => {
                 w.act(command.clone())
-                if mission_of(command, w.missions.screen.on) is .Some(id) { w.missions.asked.push((w.count, id)) }
+                if screens.missions.mission_of(command, w.missions.screen.on) is .Some(id) { w.missions.asked.push((w.count, id)) }
             }
             .Wish(.Filter(to)) => {
                 w.panel.left.filter_mission = to

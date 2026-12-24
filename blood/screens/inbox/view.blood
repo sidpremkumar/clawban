@@ -79,7 +79,7 @@ priv fn draw_line(mut v: ui.View<In>, s: Inbox, in_tray: bool, i: u64, t: kit.Th
         v.col("line", ui.Box { max_w: READABLE }) { mut v =>
             match line {
                 .Heading { of, count } => draw_heading(mut v, s, of, count, t)
-                .Agent { at } => draw_agent(mut v, s, s.agents[at], t)
+                .Agent { at } => draw_agent(mut v, s, s.agents[at], in_tray, t)
                 .Item { at } => draw_item(mut v, s, s.rows[at], in_tray, t)
                 .Nothing => v.col("empty", ui.Box { pad: ui.Insets { top: 40.0 } }) { mut v => kit.empty_state(mut v, "zero", .Empty, "tray", "Inbox zero", "Nothing is waiting on you. Decisions and actions the minion brings, and agents blocked on an answer, show up here.", t) { _ => } }
                 .Fold { count } => kit.fold(mut v, "resolved", if !in_tray { "Resolved, $count" } else if s.settled { "Hide resolved" } else { "Show resolved" }, s.settled, t, .Settled) { _ => }
@@ -114,15 +114,19 @@ priv fn draw_well(mut v: ui.View<In>, quiet: bool, t: kit.Theme, body: |mut ui.V
     v.col("well", ui.Box { gap: GAP, pad: ui.Insets.all(10.0), style: v.style(look) }) { mut v => body(mut v) }
 }
 
-priv fn draw_form(mut v: ui.View<In>, s: Inbox, key: str, it: screens.sent.Ask, label: str, t: kit.Theme) {
+fn Inbox.inside(s: Inbox, in_tray: bool) -> f32 { if in_tray { s.room.1 } else { s.room.0 } }
+
+priv fn draw_form(mut v: ui.View<In>, s: Inbox, key: str, it: screens.sent.Ask, label: str, in_tray: bool, t: kit.Theme) {
+    let look = s.sent.look(key, it)
+    look.room = s.inside(in_tray)
     let words: ui.TextField = if s.sent.draft(key, it.id) is .Some(typed) { typed.words } else { ui.TextField {} }
-    kit.form(mut v, "form", label, words, s.sent.look(key, it), t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })
+    kit.form(mut v, "form", label, words, look, t, { move what => In.Form { key: key.clone(), ask: it.id.clone(), what: move what } })
 }
 
 fn draw_trouble(mut v: ui.View<In>, s: Inbox, key: str, t: kit.Theme) { if s.sent.trouble_of(key) is .Some(it) { v.text_box("trouble", it.line(), .Fill, .Hug, t.words(mut v, .Meta, .RedText)) } }
 
 /// An agent that waits, answered in place as far as its question is known.
-priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, t: kit.Theme) {
+priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, in_tray: bool, t: kit.Theme) {
     let (key, is_rex) = (agent_key(card), card.runtime == .Some(.Rex))
     let ask = s.ask(key)
     draw_well(mut v, false, t) { mut v =>
@@ -133,15 +137,20 @@ priv fn draw_agent(mut v: ui.View<In>, s: Inbox, card: data.CardRow, t: kit.Them
         }
         let form = ask is .Some(it) && it.kind != .Link
         if ask is .Some(it) { v.text_box("asks", it.text, .Fill, .Hug, t.words(mut v, .Body, .Text)) } else if card.says is .Some(says) { v.text_box("says", says, .Fill, .Hug, t.words(mut v, .Body, .TextDim)) }
-        if form && ask is .Some(it) { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, t) } else {
+        if form && ask is .Some(it) { draw_form(mut v, s, key, it, if it.kind == .Secret { "The secret" } else { "Your answer" }, in_tray, t) } else {
             v.text("where", "Answer it in ${if is_rex { "Rex" } else { "T3 Code" }}", t.words(mut v, .Meta, .TextDim))
             draw_trouble(mut v, s, key, t)
         }
-        v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
-            if ask is .Some(it) && it.url is .Some(url) { kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: url.clone() }, t, .Show(.Page { url: url.clone() })) }
-            kit.button(mut v, "app", if is_rex { "Open in Rex" } else { "Open in T3 Code" }, kit.ButtonLook {}, t, .Show(.App { card: card.id, is_rex }))
-            kit.button(mut v, "card", "Open Card", kit.ButtonLook {}, t, .Show(.Card(card.id)))
-        }
+        let (room, page, app): (f32, str, str) = (s.inside(in_tray), if ask is .Some(it) { it.url ?? "" } else { "" }, if is_rex { "Open in Rex" } else { "Open in T3 Code" })
+        let widths = [kit.button_width(mut v, app, t), kit.button_width(mut v, "Open Card", t)]
+        if page != "" { widths.insert(0, kit.button_width(mut v, "Open Page", t)) }
+        let first: u64 = if page == "" { 1 } else { 0 }
+        // `.Whole`, so that the focus finds the button again.
+        kit.flow(mut v, "buttons", room, 6.0, widths, { mut v, i => match i + first {
+            0 => kit.button(mut v, "page", "Open Page", kit.ButtonLook { tip: page.clone(), room }, t, .Show(.Page { url: page.clone() }))
+            1 => kit.button(mut v, "app", app, kit.ButtonLook { room }, t, .Show(.App { card: card.id, is_rex }))
+            _ => kit.button(mut v, "card", "Open Card", kit.ButtonLook { room }, t, .Show(.Card(card.id)))
+        } }, .Whole)
     }
 }
 
@@ -153,7 +162,7 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
     let summary: str = data.without_tag(item.summary)
     let (has_more, is_open) = (detail_of(item) != "", s.is_open(row))
     let card: Option<data.CardRow> = if row.card is .Some(id) { s.cards.find { one => one.id == id } } else { .None }
-    let look = kit.ButtonLook { disabled: s.sent.is_busy(key) }
+    let look = kit.ButtonLook { disabled: s.sent.is_busy(key), room: s.inside(in_tray) }
     draw_well(mut v, is_held(row) || row.in_review, t) { mut v =>
         v.row("title", ui.Box { gap: 6.0 }) { mut v =>
             v.stack("kind", ui.Box.hug()) { mut v =>
@@ -163,17 +172,24 @@ priv fn draw_item(mut v: ui.View<In>, s: Inbox, row: data.InboxRow, in_tray: boo
             v.text_box("summary", summary, .Fill, .Hug, t.strong(mut v, .Body, .Text))
             v.text("age", s.now.since(item.created_at).compact(), t.words(mut v, .Mono, .TextFaint))
         }
-        if card.is_some() || has_more { v.row("links", ui.Box { align: .Center, gap: GAP }) { mut v =>
-            if card is .Some(it) { kit.button(mut v, "card", if it.issue is .Some(issue) { "$issue ${it.title}" } else { it.title }, kit.ButtonLook { kind: .Bare, icon: "square.stack", tip: "Open the card" }, t, .Show(.Card(it.id))) }
-            if has_more { kit.button(mut v, "more", if is_open { "Hide message" } else { "Full message" }, kit.ButtonLook { kind: .Bare }, t, .More { key: key.clone() }) }
-        } }
-        if is_open { draw_told(mut v, s, key, in_tray, t) }
-        draw_form(mut v, s, key, ask, "Reply to the minion", t)
-        v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
-            kit.button(mut v, "dismiss", "Dismiss", look, t, .Dismiss { key: key.clone() })
-            kit.button(mut v, "discuss", "Discuss with captain", look, t, .Discuss { key: key.clone() })
-            if card is .Some(it) && it.can_chat { kit.button(mut v, "chat", "Open agent chat", kit.ButtonLook { icon: "bubble.left", tip: "Show the card's agent chat here" }, t, .Show(.Chat(it.id))) }
+        let room = s.inside(in_tray)
+        if card.is_some() || has_more {
+            let (about, more): (str, str) = (if card is .Some(it) { if it.issue is .Some(issue) { "$issue ${it.title}" } else { it.title.clone() } } else { "" }, if is_open { "Hide message" } else { "Full message" })
+            let widths = [if card.is_some() { kit.button_width(mut v, about, t, true) } else { 0.0 }, if has_more { kit.button_width(mut v, more, t) } else { 0.0 }]
+            kit.flow(mut v, "links", room, GAP, widths, { mut v, i => match i {
+                0 => if card is .Some(it) { kit.button(mut v, "card", about, kit.ButtonLook { kind: .Bare, icon: "square.stack", tip: "Open the card", room }, t, .Show(.Card(it.id))) }
+                _ => if has_more { kit.button(mut v, "more", more, kit.ButtonLook { kind: .Bare, room }, t, .More { key: key.clone() }) }
+            } }, .Whole)
         }
+        if is_open { draw_told(mut v, s, key, in_tray, t) }
+        draw_form(mut v, s, key, ask, "Reply to the minion", in_tray, t)
+        let widths = [kit.button_width(mut v, "Dismiss", t), kit.button_width(mut v, "Discuss with captain", t)]
+        if card is .Some(it) && it.can_chat { widths.push(kit.button_width(mut v, "Open agent chat", t, true)) }
+        kit.flow(mut v, "buttons", room, 6.0, widths, { mut v, i => match i {
+            0 => kit.button(mut v, "dismiss", "Dismiss", look, t, .Dismiss { key: key.clone() })
+            1 => kit.button(mut v, "discuss", "Discuss with captain", look, t, .Discuss { key: key.clone() })
+            _ => if card is .Some(it) { kit.button(mut v, "chat", "Open agent chat", kit.ButtonLook { icon: "bubble.left", tip: "Show the card's agent chat here", room }, t, .Show(.Chat(it.id))) }
+        } }, .Whole)
     }
 }
 

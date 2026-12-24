@@ -173,7 +173,7 @@ pub fn Scroll.measured<Msg>(mut s: Scroll, w: ui.Scene<Msg>, id: ui.Id) -> bool 
         s.to_end()
         changed = true
     }
-    if s.follow_focus(w, node.to_u64()) { changed = true }
+    if s.follow_focus(w, node.to_u64(), s.view() < was) { changed = true }
     changed
 }
 
@@ -191,13 +191,15 @@ priv fn Scroll.measured_across(mut s: Scroll, decl: ui.engine.Decl, laid: ui.eng
 }
 
 /// Shows the control the focus has gone to, and a little of what comes after it: Tab only goes to what shows, so without
-/// that it would leave the list at its edge.
-priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64) -> bool {
+/// that it would leave the list at its edge. In a view that got `less`, as when a phone's keyboard comes, it also shows the field that
+/// is typed in.
+priv fn Scroll.follow_focus<Msg>(mut s: Scroll, w: ui.Scene<Msg>, node: u64, less: bool) -> bool {
     let now = w.focused()
-    if now == s.focus { return false }
+    let types = less && w.field_route(now).is_some()
+    if now == s.focus && !types { return false }
     s.focus = now
     // What is clicked is in view already, and shouldn't move away from the pointer.
-    if w.eph.pointer_focus { return false }
+    if w.eph.pointer_focus && !types { return false }
     let .Some(at) = w.slab.v.decl.find(now) else { return false }
     // The list itself is in view.
     if at.to_u64() <= node + 1 || at.to_u64() >= w.slab.v.decl.end[node].to_u64() { return false }

@@ -152,6 +152,16 @@ pub fn Screen.new(at: ui.Id, above: ui.Id) -> Screen { Screen { at, above, list:
 
 fn is_started(m: data.Mission) -> bool { !(m.phase is .Proposed | .Done | .Cancelled) }
 
+/// The mission whose buttons wait for that command. Showing a tab waits for nothing.
+pub fn mission_of(command: data.Command, on: Option<base.Id<base.of.Mission>>) -> Option<base.Id<base.of.Mission>> {
+    let .Mission(what) = command else { return on }
+    match what {
+        .Plan { mission, .. } | .Approve { mission, .. } | .SendBack { mission, .. } | .Answer { mission, .. } | .Continue { mission, .. } => .Some(mission)
+        .ResolveAmendment { mission, .. } | .Rerun { mission } | .FinishAnyway { mission } | .Cancel { mission, .. } | .SyncToLinear { mission, .. } => .Some(mission)
+        _ => .None
+    }
+}
+
 fn Screen.row(s: Screen, id: base.Id<base.of.Mission>) -> Option<u64> { s.rows.view_of().find_index({ r => r.mission.id == id }) }
 fn Screen.own_at(s: Screen, id: base.Id<base.of.Mission>) -> Option<u64> { s.own.view_of().find_index({ o => o.id == id }) }
 fn Screen.asked_at(s: Screen, own: u64, id: base.Id<base.of.Question>) -> Option<u64> { s.own[own].asked.view_of().find_index({ a => a.id == id }) }
