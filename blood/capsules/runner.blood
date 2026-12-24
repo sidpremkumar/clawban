@@ -2,7 +2,13 @@
 namespace capsules
 
 pub const CAPSULE_WORKTREE_ROOT: str = "/tmp/clawban-workshop"
-const DEFAULT_BOOT_TIMEOUT_MS: u64 = 5_000
+/// How long one git command may take, how long each finite build step may take, and how long the server has to answer once it was
+/// started. A build step's time never comes off the server's.
+pub const DEFAULT_GIT_TIMEOUT_MS: u64 = 30_000
+pub const DEFAULT_BUILD_TIMEOUT_MS: u64 = 60_000
+pub const DEFAULT_BOOT_TIMEOUT_MS: u64 = 15_000
+const GIT_LOOK_NS: u64 = 50_000_000
+const MAX_GIT_OUTPUT: u64 = 65_536
 const DEFAULT_REQ_TIMEOUT_MS: u64 = 4_000
 const MAX_RECIPE_BYTES: u64 = 65_536
 
@@ -21,8 +27,13 @@ pub shareable service CapsuleExecutor { fn run_once(capsule: Capsule, target_ref
 @derive(Eq, Show) pub struct HttpExchangeReq { pub method: str = "GET", pub path: str = "/", pub body: str = "", pub headers: Vec<(str, str)> = [] }
 @derive(Eq, Show) pub struct HttpExchangeRes { pub status: u16 = 0, pub headers: Vec<(str, str)> = [], pub body: str = "", pub error: str = "" }
 @derive(Eq, Show) pub struct BootedWorld { pub world_handle: u64 = 0, pub proxy_handle: u64 = 0, pub front_door_port: u16 = 0, pub auth_token: str = "" }
+@derive(Copy, Eq, Show) pub struct Limits { pub git_ms: u64 = DEFAULT_GIT_TIMEOUT_MS, pub build_ms: u64 = DEFAULT_BUILD_TIMEOUT_MS, pub boot_ms: u64 = DEFAULT_BOOT_TIMEOUT_MS }
+/// Whether the program is ending, so that a run on another thread gives up at its next look instead of at its deadline.
+pub shareable service Halt { fn is_asked() -> bool; }
+pub layer NeverHalt: Halt { fn is_asked() -> bool { false } }
+pub const HALTED: str = "ERR_CANCELLED: clawban-workshop is ending"
 pub shareable service CapsuleWorldRuntime {
-    fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, timeout_ms: u64) -> Result<BootedWorld, str>;
+    fn boot(repo: str, worktree: str, worktree_root: str, steps: Vec<data.BootStep>, schedule_json: str, limits: Limits) -> Result<BootedWorld, str>;
     fn request(world: BootedWorld, req: HttpExchangeReq, cookie: str, timeout_ms: u64) -> HttpExchangeRes;
     fn stop(world: BootedWorld);
 }
@@ -62,15 +73,39 @@ pub fn is_hex_sha(s: str) -> bool { s.len() == 40 && std.bytes.of_str(s).all({ b
 pub fn is_safe_git_ref(r: str) -> bool { !r.is_empty() && r.len() <= 64 && !r.starts_with("-") && !r.contains("..") && std.bytes.of_str(r).all({ ch => std.text.is_ascii_alnum(ch) || ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == '~' || ch == '^' }) }
 pub fn recipe_fingerprint(steps: Vec<data.BootStep>) -> str { std.json.encode<Vec<data.BootStep>>(steps) }
 
+/// Runs git in `repo` and returns what it printed. The repo's own hooks never run, it is killed with all it started after
+/// `timeout_ms`, and also as soon as the program is ending unless `is_cleanup`.
+priv fn git(repo: str, args: Vec<str>, timeout_ms: u64, is_cleanup: bool = false) -> Result<str, str> needs { Halt, std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("/usr/bin/git"); cmd.args = ["-C", repo.clone(), "-c", "core.hooksPath=/dev/null"]
+    for a in args { cmd.args.push(a.clone()) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }) catch { e => return .Err(e.kind.message()) }
+    let (deadline, exit): (u64, Option<std.sys.Exit>) = (std.sys.Clock.now() + timeout_ms * 1_000_000, .None)
+    let why = "timed out (${timeout_ms}ms)"
+    while std.sys.Clock.now() < deadline {
+        if !is_cleanup && Halt.is_asked() { why = HALTED.clone(); break }
+        match (try child.wait_within(GIT_LOOK_NS)) { .Ok(.Some(code)) => { exit = .Some(code); break }, .Ok(.None) => (), .Err(e) => { why = e.kind.message(); break } }
+    }
+    let (out, err) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    if exit.is_some() {
+        while out.len() < MAX_GIT_OUTPUT && (try child.read_stdout_within(mut out, 0)) is .Ok(n) && n > 0 { }
+        while err.len() < MAX_GIT_OUTPUT && (try child.read_stderr_within(mut err, 0)) is .Ok(n) && n > 0 { }
+    }
+    std.sys.IoChild.abort(move child)
+    match exit {
+        .Some(.Code { code: 0 }) => .Ok(std.text.from_utf8_lossy(out).trim().clone())
+        .Some(_) => .Err(base.first_chars(std.text.from_utf8_lossy(err).trim(), 140))
+        .None => .Err(why)
+    }
+}
+
 /// Resolves any safe git ref inside `repo` to its canonical 40-char lowercase commit SHA.
-pub fn resolve_commit_sha(repo: str, git_ref: str) -> Result<str, str> needs { std.sys.Process } {
+pub fn resolve_commit_sha(repo: str, git_ref: str, timeout_ms: u64 = DEFAULT_GIT_TIMEOUT_MS) -> Result<str, str> needs { Halt, std.sys.Process, std.sys.Clock } {
     if repo.is_empty() { return .Err("missing repository path") }
     if !is_safe_git_ref(git_ref) { return .Err("invalid git ref") }
-    let cmd = std.sys.command("/usr/bin/git"); cmd.args = ["-C", repo.clone(), "rev-parse", "--verify", "${git_ref}^{commit}"]
-    let ran = std.sys.Process.run_status(cmd) catch { e => return .Err("git rev-parse failed: ${e.kind.message()}") }
-    if !(ran.status is .Code { code: 0 }) { return .Err("cannot resolve git ref '$git_ref': ${base.first_chars(std.text.from_utf8_lossy(ran.stderr).trim(), 120)}") }
-    let sha = std.text.from_utf8_lossy(ran.stdout).trim().clone()
-    if is_hex_sha(sha) { .Ok(std.text.lower(sha)) } else { .Err("resolved git ref '$git_ref' is not a 40-char commit SHA") }
+    match git(repo, ["rev-parse", "--verify", "${git_ref}^{commit}"], timeout_ms) {
+        .Ok(sha) => if is_hex_sha(sha) { .Ok(std.text.lower(sha)) } else { .Err("resolved git ref '$git_ref' is not a 40-char commit SHA") }
+        .Err(why) => .Err("cannot resolve git ref '$git_ref': $why")
+    }
 }
 
 /// Reads optional `clawban-workshop.json` or `.clawban/workshop.json` boot steps safely (rejects symlinks & escapes).
@@ -192,11 +227,40 @@ priv fn execute_capsule_steps(capsule: Capsule, index: u8, world: BootedWorld) -
     last
 }
 
-priv fn run_quiet(prog: str, args: Vec<str>) needs { std.sys.Process } { let cmd = std.sys.command(prog); cmd.args = args.clone(); let _ = (try std.sys.Process.run_status(cmd)).is_ok() }
-priv fn cleanup_worktree(repo: str, wt_dir: str) needs { std.sys.Process } {
-    run_quiet("/usr/bin/git", ["-C", repo.clone(), "worktree", "remove", "--force", wt_dir.clone()])
-    run_quiet("/bin/rm", ["-rf", wt_dir.clone()])
-    run_quiet("/usr/bin/git", ["-C", repo.clone(), "worktree", "prune"])
+priv fn remove_tree(path: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/rm"); cmd.args = ["-rf", path.clone()]; cmd.timeout_ns = DEFAULT_GIT_TIMEOUT_MS * 1_000_000
+    let _ = (try std.sys.Process.run_status(cmd)).is_ok()
+}
+/// Forced twice, as a worktree whose checkout was killed is still locked.
+priv fn cleanup_worktree(repo: str, wt_dir: str) needs { Halt, std.sys.Process, std.sys.Clock } {
+    let _ = git(repo, ["worktree", "remove", "--force", "--force", wt_dir.clone()], DEFAULT_GIT_TIMEOUT_MS, true).is_ok()
+    remove_tree(wt_dir)
+    let _ = git(repo, ["worktree", "prune"], DEFAULT_GIT_TIMEOUT_MS, true).is_ok()
+}
+
+/// The process that made the worktree folder `name` (`cap-<pid>-<nonce>`).
+pub fn worktree_owner(name: str) -> Option<u64> {
+    let parts = name.split("-")
+    if parts.len() < 3 || parts[0] != "cap" { return .None }
+    let pid: Option<u64> = try std.text.parse_u64(parts[1])
+    if pid is .Some(n) && n > 1 && n <= 2_147_483_647 { .Some(n) } else { .None }
+}
+
+/// Removes the worktrees under `root` that a killed `clawban-workshop` left behind, and returns how many. One whose process still
+/// lives stays, as does a link. Their repos forget them at the `git worktree prune` after the next Capsule run there.
+pub fn reap_stale_worktrees(root: str = CAPSULE_WORKTREE_ROOT) -> u32 needs { std.sys.Fs, std.sys.Process } {
+    if !((try std.sys.Fs.lstat(root)) is .Ok(top) && top.kind is .Dir) { return 0 }
+    let .Ok(entries) = (try std.sys.Fs.list(root)) else { return 0 }
+    let removed: u32 = 0
+    for entry in entries {
+        let .Some(owner) = worktree_owner(entry.name) else { continue }
+        if owner == std.sys.Process.pid().to_u64() || !((try std.sys.Process.kill(owner, 0)) is .Err(gone) && gone.code == std.os.ESRCH) { continue }
+        let dir = std.path.join(root, entry.name)
+        if !((try std.sys.Fs.lstat(dir)) is .Ok(st) && st.kind is .Dir) { continue }
+        remove_tree(dir)
+        removed += 1
+    }
+    removed
 }
 priv fn elapsed_ms(t0: u64) -> f64 needs { std.sys.Clock } { let now = std.sys.Clock.now(); if now >= t0 { (now - t0).to_f64() / 1_000_000.0 } else { 0.0 } }
 priv fn crashed_run(phase: str, index: u8, t0: u64, why: str) -> SingleRun needs { std.sys.Clock } { SingleRun { phase: phase.clone(), index, outcome: .Crashed { why: why.clone() }, duration_ms: elapsed_ms(t0) } }
@@ -205,26 +269,25 @@ priv fn crashed_run(phase: str, index: u8, t0: u64, why: str) -> SingleRun needs
 /// verifies the repo's approved boot recipe (fails closed if missing/unapproved/mismatched), boots behind an S4
 /// authenticated loopback front door with S2 schedule loaded, evaluates real HTTP/JSON/header/status assertions,
 /// and guarantees 0 leaked worktrees, 0 orphan PIDs, and 0 leaked sockets via `defer`.
-pub layer WorldCapsuleExecutor(repo: str, approved_steps: Vec<data.BootStep>): CapsuleExecutor
-    needs { CapsuleWorldRuntime, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+pub layer WorldCapsuleExecutor(repo: str, approved_steps: Vec<data.BootStep>, limits: Limits): CapsuleExecutor
+    needs { CapsuleWorldRuntime, Halt, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     fn run_once(capsule: Capsule, target_ref: str, phase: str, index: u8) -> SingleRun {
         let t0 = std.sys.Clock.now()
+        if Halt.is_asked() { return crashed_run(phase, index, t0, HALTED) }
         if approved_steps.is_empty() { return crashed_run(phase, index, t0, "unapproved or missing boot recipe") }
-        let sha = match resolve_commit_sha(repo, target_ref) { .Ok(s) => s, .Err(why) => return crashed_run(phase, index, t0, why) }
+        let sha = match resolve_commit_sha(repo, target_ref, limits.git_ms) { .Ok(s) => s, .Err(why) => return crashed_run(phase, index, t0, why) }
         let _ = (try std.sys.Fs.create_dir_mode(CAPSULE_WORKTREE_ROOT, 448)).is_ok()
         let nonce_opt: Option<Vec<u8>> = try std.sys.Random.bytes(8)
         let wt_dir = std.path.join(CAPSULE_WORKTREE_ROOT, "cap-${std.sys.Process.pid()}-${match nonce_opt { .Some(b) => std.text.to_hex(b), .None => "$index-${std.sys.Clock.now()}" }}")
-        let add_cmd = std.sys.command("/usr/bin/git"); add_cmd.args = ["-C", repo.clone(), "worktree", "add", "--detach", wt_dir.clone(), sha]
-        let added = std.sys.Process.run_status(add_cmd) catch { e => return crashed_run(phase, index, t0, "git worktree add failed: ${e.kind.message()}") }
         defer cleanup_worktree(repo, wt_dir)
-        if !(added.status is .Code { code: 0 }) { return crashed_run(phase, index, t0, "git worktree add failed: ${base.first_chars(std.text.from_utf8_lossy(added.stderr).trim(), 140)}") }
+        if git(repo, ["worktree", "add", "--detach", wt_dir.clone(), sha], limits.git_ms) is .Err(why) { return crashed_run(phase, index, t0, "git worktree add failed: $why") }
         match load_repo_boot_recipe(wt_dir) {
             .Err(why) => return crashed_run(phase, index, t0, why)
             .Ok(.Some(wt_steps)) => if recipe_fingerprint(wt_steps) != recipe_fingerprint(approved_steps) { return crashed_run(phase, index, t0, "unapproved or missing boot recipe: worktree recipe differs from approved commands") }
             .Ok(.None) => ()
         }
         let ordered = match validate_boot_steps(approved_steps, wt_dir) { .Ok(l) => l, .Err(why) => return crashed_run(phase, index, t0, why) }
-        let world = match CapsuleWorldRuntime.boot(repo, wt_dir, CAPSULE_WORKTREE_ROOT, ordered, capsule.schedule_json, DEFAULT_BOOT_TIMEOUT_MS) { .Ok(w) => w, .Err(why) => return crashed_run(phase, index, t0, why) }
+        let world = match CapsuleWorldRuntime.boot(repo, wt_dir, CAPSULE_WORKTREE_ROOT, ordered, capsule.schedule_json, limits) { .Ok(w) => w, .Err(why) => return crashed_run(phase, index, t0, why) }
         defer CapsuleWorldRuntime.stop(world)
         SingleRun { phase: phase.clone(), index, outcome: evaluate_assertion(capsule.assertion, execute_capsule_steps(capsule, index, world)), duration_ms: elapsed_ms(t0) }
     }

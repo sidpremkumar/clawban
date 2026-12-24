@@ -197,7 +197,24 @@ pub fn check_staleness(repo: str, facts: Vec<data.LearnFact>, scrambler: redact.
 @derive(std.Json, Eq) pub struct ExportedRoute { pub method: str, pub route: str, pub status: u16 }
 @derive(std.Json, Eq) pub struct PortableRecipe { pub schema: u32 = 1, pub commit_sha: str, pub personas: Vec<str> = [], pub routes: Vec<ExportedRoute> = [] }
 
+/// The most a boot recipe may hold for a Capsule run to read it (`capsules.load_repo_boot_recipe`).
+const MAX_RECIPE_BYTES: u64 = 65_536
+
+/// `fresh` with the boot steps that the file already has, just as they are written there. Those are the repo's own words, not ours to lose.
+priv fn with_boot_steps(fresh: str, before: [u8]) -> str fails { LearnError } {
+    if std.text.from_utf8_lossy(before).trim().is_empty() { return fresh.clone() }
+    let kept = json.members(before) catch { _ => fail err("ERR_EXPORT", "the existing .clawban/workshop.json isn't a JSON object, so its boot steps can't be kept; it was left as it is") }
+    kept.retain({ m => m.key == "steps" || m.key == "boot_steps" })
+    if kept.is_empty() { return fresh.clone() }
+    let parts = json.members(std.bytes.of_str(fresh)) catch { _ => fail err("ERR_EXPORT", "the recipe can't be written") }
+    parts.append_move(move kept)
+    let whole = json.object(mut parts)
+    if whole.len() > MAX_RECIPE_BYTES { fail err("ERR_EXPORT", "with these routes .clawban/workshop.json would pass 64 KiB and its boot steps would no longer load; it was left as it is") }
+    whole
+}
+
 /// Exports ONLY `Clean` / `Proven` facts to `<repo>/.clawban/workshop.json` (0 PII/secret bytes, 0 `Failed` routes).
+/// Boot steps that the file already has stay in it.
 pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, redactor: keys.Redactor) -> str
     needs { outside.Others } fails { LearnError } {
     let (routes, personas): (Vec<ExportedRoute>, Vec<str>) = ([], [])
@@ -210,13 +227,14 @@ pub fn export_recipe(repo: str, commit_sha: str, facts: Vec<data.LearnFact>, red
             if !p.is_empty() && !personas.contains(p) { personas.push(p) }
         }
     }
-    let json = std.json.encode<PortableRecipe>(PortableRecipe { commit_sha: redact.strip_secrets_and_pii(commit_sha, redactor), personas, routes })
+    let fresh = std.json.encode<PortableRecipe>(PortableRecipe { commit_sha: redact.strip_secrets_and_pii(commit_sha, redactor), personas, routes })
     let dir = std.path.join(repo, ".clawban")
     let target = std.path.join(dir, "workshop.json")
     if !outside.is_below(dir, repo) || !outside.is_below(target, dir) { fail err("ERR_EXPORT", "export path escapes repository root") }
     outside.Others.make_folder(dir, repo) catch { e => fail err("ERR_EXPORT", e.why) }
     let prev_part = outside.Others.part(target, repo, 0, 1_048_576) catch { e => fail err("ERR_EXPORT", e.why) }
     let prev: Option<Vec<u8>> = prev_part.map({ move p => p.bytes })
-    outside.Others.save_unlinked(target, prev, std.bytes.of_str(json)) catch { e => fail err("ERR_EXPORT", e.why) }
+    let whole = if prev is .Some(before) { with_boot_steps(fresh, before.view_of())? } else { fresh }
+    outside.Others.save_unlinked(target, prev, std.bytes.of_str(whole)) catch { e => fail err("ERR_EXPORT", e.why) }
     target
 }

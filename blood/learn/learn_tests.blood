@@ -377,3 +377,37 @@ test "Repo Learn and FsOthers block symlink escape in discovery, .git/HEAD refs,
         assert std.sys.Fs.read_text(zshrc)? == "ORIGINAL-ZSHRC-SENTINEL\n"
     }
 }
+
+test "export_recipe keeps the boot steps that .clawban/workshop.json already has, and leaves a file it can't read as it is" {
+    provide { std.sys.Host, FsOthers } {
+        let dir = std.r#test.TempDir.with_prefix("learn-kept-steps")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let repo = dir.join("repo")?
+        let target = std.path.join(repo, ".clawban/workshop.json")
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".clawban"))?
+        let redactor = keys.Redactor.new()
+        let proven: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/ok", kind: "route", method: "GET", route: "/ok", status: .Proven { when: "now", evidence: "ok" }, http_status: 200 }]
+
+        let steps = "[{\"name\":\"serve\",\"command\":\"/usr/bin/python3\",\"args\":[\"app.py\"],\"ready_path\":\"/health\"}]"
+        for key in ["steps", "boot_steps"] {
+            std.sys.Fs.write(target, std.bytes.of_str("{\"commit_sha\":\"old\",\"$key\": $steps,\"routes\":[{\"method\":\"GET\",\"route\":\"/gone\",\"status\":200}]}"))?
+            // Twice, as the second export reads what the first one wrote.
+            for _ in 0..2u64 { let _ = export_recipe(repo, "abc12345", proven, redactor)? }
+            let after = std.sys.Fs.read_text(target)?
+            assert after.contains("\"$key\":$steps") && after.contains("\"/ok\"") && after.contains("abc12345")
+            assert !after.contains("/gone") && !after.contains("old")
+        }
+
+        let broken = "{\"steps\": [ half a file"
+        std.sys.Fs.write(target, std.bytes.of_str(broken))?
+        assert (try export_recipe(repo, "abc12345", proven, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert std.sys.Fs.read_text(target)? == broken
+
+        // Past 64 KiB no Capsule run could read the steps any more.
+        let long = "{\"steps\":$steps}"
+        std.sys.Fs.write(target, std.bytes.of_str(long))?
+        let many: Vec<data.LearnFact> = [data.LearnFact { key: "route:GET:/r$i", kind: "route", method: "GET", route: "/some/longer/route/name/r$i", status: .Proven { when: "now", evidence: "ok" }, http_status: 200 } for i in 0..2_000u64]
+        assert (try export_recipe(repo, "abc12345", many, redactor)) is .Err(LearnError { code: "ERR_EXPORT", .. })
+        assert std.sys.Fs.read_text(target)? == long
+    }
+}

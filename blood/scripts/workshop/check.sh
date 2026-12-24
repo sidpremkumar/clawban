@@ -508,6 +508,12 @@ b_fail=sum(1 for r in runs if r["phase"]=="base" and r["status"]=="FAIL")
 h_pass=sum(1 for r in runs if r["phase"]=="head" and r["status"]=="PASS")
 sys.exit(0 if c.get("verdict")=="Passed" and not c.get("flaky") and b_fail==3 and h_pass==3 and c.get("failing_assertion")=="stale_refetch_synced" else 1)'
     }
+    # 8e. The run is on a thread of its own: an order is answered while it goes on. This one, another check under the frozen id, is refused.
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"FreezeCapsule":{"id":"cap-s7-live","repo":sys.argv[1],"commit":"base","persona":"alice","start_route":"/","anchor":"testId=rendered-note","schedule_json":"","assertion_name":"stale_refetch_synced","expected":"anything"}}}}))' "$CAP_REPO")" >/dev/null
+    cap_answers_beside_run() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; c=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["capsule"]; sys.exit(0 if c.get("verdict")=="Running" and "ERR_CAPSULE_FROZEN" in c.get("error","") else 1)'
+    }
+    if until_so cap_answers_beside_run; then ok "P1 an order is answered while a Capsule runs, and a frozen capsule_id refuses another check (ERR_CAPSULE_FROZEN)"; else no "P1 no answer while the Capsule ran: $(say_app '{"Read":{"0":"Workshop"}}')"; fi
     if until_so cap_passed; then
         cap_wts="$(git -C "$CAP_REPO" worktree list --porcelain | grep -c '^worktree ' || true)"
         is "AC-7 live two-commit Capsule passed via WorldCapsuleExecutor (3/3 base red -> 3/3 fix green, 0 leaked worktrees)" "$cap_wts" "1"

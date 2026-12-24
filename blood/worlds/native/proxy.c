@@ -187,6 +187,14 @@ static int ct_eq(const char *a, size_t alen, const char *b, size_t blen) {
     return diff == 0;
 }
 
+// Whether a trimmed `Authorization` value is `Bearer <the World's own front-door token>`.
+static int is_world_bearer(const char *val, const char *token, size_t token_len) {
+    if (strncasecmp(val, "Bearer", 6) != 0 || (val[6] != ' ' && val[6] != '\t')) return 0;
+    const char *bt = val + 6;
+    while (*bt == ' ' || *bt == '\t') bt++;
+    return ct_eq(bt, strlen(bt), token, token_len);
+}
+
 static void trim_ws(const char *src, size_t len, char *dst, size_t cap) {
     size_t start = 0;
     while (start < len && (src[start] == ' ' || src[start] == '\t' || src[start] == '\r' || src[start] == '\n')) start++;
@@ -772,9 +780,9 @@ static void *conn_worker(void *arg) {
     }
 
     char host_val[256] = {0}, origin_val[256] = {0}, cookie_val[4096] = {0};
-    char token_hdr[256] = {0}, auth_hdr[256] = {0}, upgrade_val[64] = {0};
+    char token_hdr[256] = {0}, upgrade_val[64] = {0};
     char sec_fetch_site[64] = {0}, sec_fetch_dest[64] = {0}, accept_val[256] = {0}, traceparent_val[64] = {0};
-    int host_count = 0, has_cl = 0, has_te = 0, is_chunked = 0;
+    int host_count = 0, has_cl = 0, has_te = 0, is_chunked = 0, authed_bearer = 0;
     size_t content_len = 0, out_len = 0;
 
     // Build filtered upstream request headers in one pass (checked bounds on every append).
@@ -797,7 +805,7 @@ static void *conn_worker(void *arg) {
                 if (cookie_val[0]) strlcat(cookie_val, "; ", sizeof(cookie_val));
                 strlcat(cookie_val, hval, sizeof(cookie_val));
             } else if (ci_eq(hname, "X-Clawban-World-Token")) strlcpy(token_hdr, hval, sizeof(token_hdr));
-            else if (ci_eq(hname, "Authorization")) strlcpy(auth_hdr, hval, sizeof(auth_hdr));
+            else if (ci_eq(hname, "Authorization") && is_world_bearer(hval, srv->token, srv->token_len)) authed_bearer = 1; // never forwarded
             else if (ci_eq(hname, "traceparent")) strlcpy(traceparent_val, hval, sizeof(traceparent_val));
             else if (ci_eq(hname, "Content-Length")) {
                 size_t parsed_cl = 0;
@@ -826,12 +834,6 @@ static void *conn_worker(void *arg) {
 
     int authed_cookie = cookie_val[0] ? cookie_has_token(cookie_val, srv->cookie_name, srv->token, srv->token_len) : 0;
     int authed_header = ct_eq(token_hdr, strlen(token_hdr), srv->token, srv->token_len);
-    int authed_bearer = 0;
-    if (ci_starts_with(auth_hdr, "Bearer ")) {
-        const char *bt = auth_hdr + 7;
-        while (*bt == ' ' || *bt == '\t') bt++;
-        authed_bearer = ct_eq(bt, strlen(bt), srv->token, srv->token_len);
-    }
     int authed = srv->is_otel ? (authed_header || authed_bearer) : (authed_cookie || authed_header || authed_bearer);
 
     if (!host_ok || !origin_ok || !fetch_site_ok || !authed) {
@@ -920,7 +922,8 @@ static void *conn_worker(void *arg) {
         body_len = content_len;
     }
 
-    // Re-attach child app cookies (stripped of all `__clawban_ws_*` cookies); Authorization & X-Clawban-World-Token are always stripped.
+    // Re-attach child app cookies (stripped of all `__clawban_ws_*` cookies). X-Clawban-World-Token and an Authorization
+    // that carries the World's own token never reach `out_hdr`; the app's own Authorization is copied whole like any other header.
     if (cookie_val[0]) {
         char cleaned_cookie[4096];
         strip_front_door_cookie(cookie_val, srv->cookie_name, cleaned_cookie, sizeof(cleaned_cookie));

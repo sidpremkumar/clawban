@@ -6,6 +6,8 @@ const GRAPH_SUBDIR: str = "workshop-graph"
 const MAX_OPS: u64 = 256
 const MAX_L2_TRACES: u64 = 128
 const MAX_FROZEN_CAPSULES: u64 = 64
+/// Capsule runs that wait for the one that goes on.
+const MAX_WAITING_CAPSULES: u64 = 32
 const FRONT_DOOR_TIMEOUT_MS: u64 = 5_000
 
 priv layer LiveHttpStream: mcpclient.HttpStream needs { web.Native, std.sys.Poll, std.sys.Clock } {
@@ -33,6 +35,10 @@ pub linear struct GraphOwner {
     priv frozen_capsule_order: Vec<str>
     priv approved_recipes: Map<str, Vec<data.BootStep>>
     priv capsule_state: data.CapsuleState
+    priv waiting: Vec<CapsuleJob>
+    /// Whether the thread has a Capsule of ours, and whether it is the Workshop window's.
+    priv is_running: bool
+    priv is_panel_running: bool
     priv ops: Vec<data.WorkshopOpRecord>
     priv mcp_state: data.McpState
     priv mcp_handles: Map<str, u64>
@@ -83,6 +89,9 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
         frozen_capsule_order: []
         approved_recipes: Map.new()
         capsule_state: data.CapsuleState {}
+        waiting: []
+        is_running: false
+        is_panel_running: false
         ops: []
         mcp_state: data.McpState {}
         mcp_handles: Map.new()
@@ -102,7 +111,7 @@ pub fn GraphOwner.open(place_path: str, secrets_folder: files.Folder, is_dry_run
 }
 
 pub fn GraphOwner.has_active_work(g: GraphOwner) -> bool {
-    !g.mv_state.run_id.is_empty() || g.ops.any({ o => o.status is .Queued | .Running })
+    !g.mv_state.run_id.is_empty() || g.is_running || !g.waiting.is_empty() || g.ops.any({ o => o.status is .Queued | .Running })
 }
 
 pub fn GraphOwner.close_mcp_channels(mut g: GraphOwner) needs { outside.Channels } {
@@ -201,7 +210,7 @@ priv fn GraphOwner.write_l2_clean(g: GraphOwner, l2: data.L2TraceInfo, raw_body:
 
 /// Applies a World Graph, Repo Learn, Capsule, MCP, or Multiverse order. Returns `true` when state changed.
 pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut manager: worlds.Manager) -> bool
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, engine.Codes, outside.Hashes, outside.Channels, outside.Worlds, worlds.ProxyService, worlds.OtelService, web.Native } {
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, engine.Codes, outside.Hashes, outside.Channels, outside.Worlds, worlds.ProxyService, worlds.OtelService, web.Native } {
     match order {
         .ApproveRepo { repo, commands } => {
             g.approved_recipes.insert(repo.clone(), commands.clone())
@@ -400,6 +409,12 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             }
             let recipe = if is_wh { "http-webhook" } else if !(akind is .NoteSynced) { "http-world" } else { "workshop-demo" }
             let cap = capsules.Capsule { id: id.clone(), commit: commit.clone(), world_recipe: recipe, persona: persona.clone(), start_route: clean_route.clone(), seed: 1, steps, schedule_json: redact.strip_secrets_and_pii(schedule_json, g.redactor), assertion: capsules.CapsuleAssertion { name: assertion_name.clone(), kind: akind, anchor: clean_anchor.clone(), expected: expected.clone() } }.freeze()
+            // A Mission's stage may be bound to this id: its check never changes behind its back.
+            let kept = g.frozen_capsules.lookup(cap.id).map({ move c => c.check_digest }) ?? cap.check_digest.clone()
+            if kept != cap.check_digest {
+                g.capsule_state.error = "ERR_CAPSULE_FROZEN: '${cap.id}' is already frozen with another check (${base.first_chars(kept, 12)}, not ${base.first_chars(cap.check_digest, 12)}). Freeze this one under a new id."
+                return true
+            }
             g.order_seq += 1
             let fact = redact.clean(redact.RawEvent { kind: "capsule", event_name: "capsule.frozen", raw_id: cap.id.clone(), id_prefix: "f", route: clean_route.clone(), method: "POST", status_code: 200, action_order: g.order_seq }, g.scrambler, g.redactor)
             Shared.with_mutex(g.store) { mut o => if take_store(mut o) is .Some(st) { let _ = (try st.put_fact(fact, g.main_branch)).is_ok(); put_store(mut o, move st) } }
@@ -411,16 +426,11 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
             let .Some(cap) = g.active_capsule.clone() else { g.capsule_state.error = "ERR_NO_CAPSULE: Freeze a Capsule before running."; return true }
             if !tamper_check.is_empty() { cap.assertion.expected = tamper_check.clone() }
             let target_repo = if !repo.is_empty() { repo.clone() } else { g.capsule_state.repo.clone() }
-            let approved_steps = g.approved_recipes.lookup(target_repo) ?? []
-            let base_sha = capsules.resolve_commit_sha(target_repo, base_ref).ok() ?? base_ref.clone()
-            let head_sha = capsules.resolve_commit_sha(target_repo, head_ref).ok() ?? head_ref.clone()
-            let result = provide { LiveWorldRuntime } { provide { capsules.WorldCapsuleExecutor(target_repo, approved_steps) } { capsules.run_red_to_green(cap, base_sha, head_sha) } }
-            let runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in result.base_runs]
-            for r in result.head_runs { runs.push(to_run_info(r)) }
-            g.capsule_state.commit = base_sha; g.capsule_state.head_ref = head_sha; g.capsule_state.verdict = result.verdict.label()
-            g.capsule_state.flaky = result.flaky; g.capsule_state.failing_assertion = result.failing_assertion; g.capsule_state.reason = result.reason.clone(); g.capsule_state.runs = runs; g.capsule_state.error = ""
-            let gate = if result.reason.contains("ERR_CHECK_TAMPERED") { "Tamper: Blocked (ERR_CHECK_TAMPERED)" } else if result.reason.contains("crash does not count") { "Crash: Blocked (not red)" } else if result.flaky { "2/3 Flaky: Inconclusive" } else { "" }
-            if !gate.is_empty() && !g.capsule_state.gates.contains(gate) { g.capsule_state.gates.push(gate) }
+            if g.is_panel_running || g.waiting.any({ j => j.op.is_none() }) { g.capsule_state.error = "ERR_CAPSULE_BUSY: this proof is still running."; return true }
+            let job = CapsuleJob { op: .None, capsule: cap, repo: target_repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), approved_steps: g.approved_recipes.lookup(target_repo) ?? [] }
+            if !g.enqueue(move job) { g.capsule_state.error = "ERR_CAPSULE_BUSY: $MAX_WAITING_CAPSULES proofs wait already."; return true }
+            g.capsule_state.head_ref = head_ref.clone(); g.capsule_state.verdict = "Running"; g.capsule_state.flaky = false
+            g.capsule_state.failing_assertion = ""; g.capsule_state.reason = ""; g.capsule_state.runs = []; g.capsule_state.error = ""
             true
         }
         .DiscoverMcp { home } => {
@@ -680,39 +690,76 @@ pub fn GraphOwner.apply_order(mut g: GraphOwner, order: data.WorkshopOrder, mut 
                 .Some(c) => .Some(c.clone())
                 .None => if g.active_capsule is .Some(active) && active.id == capsule_id { .Some(active.clone()) } else { .None }
             }
-            let target_repo = repo.clone()
-            let base_sha = capsules.resolve_commit_sha(target_repo, base_ref).ok() ?? base_ref.clone()
-            let head_sha = capsules.resolve_commit_sha(target_repo, head_ref).ok() ?? head_ref.clone()
-            let approved_steps = g.approved_recipes.lookup(target_repo) ?? []
+            // The engine sends an operation again when it can't know that it came: it still runs once.
+            if g.ops.any({ o => o.op_id == op_id && (o.status is .Queued | .Running) }) { return true }
             let expected_digest = if !check_digest.is_empty() { check_digest.clone() } else if found_cap is .Some(fc) { fc.check_digest.clone() } else { "" }
-            let (verdict_kind, base_red, head_green, flaky, detail, runs): (data.CapsuleVerdictKind, u8, u8, bool, str, Vec<data.CapsuleRunInfo>) = match found_cap {
-                .None => (.Blocked, 0, 0, false, "ERR_UNKNOWN_CAPSULE: capsule '$capsule_id' is not frozen", [])
-                .Some(cap) => if target_repo.is_empty() {
-                    (.Blocked, 0, 0, false, "ERR_NO_REPO: no authorized repository bound for this Capsule run", [])
-                } else if !check_digest.is_empty() && cap.check_digest != check_digest {
-                    (.Blocked, 0, 0, false, "ERR_CHECK_TAMPERED: frozen check_digest mismatch", [])
-                } else {
-                    let res = provide { LiveWorldRuntime } { provide { capsules.WorldCapsuleExecutor(target_repo.clone(), approved_steps) } { capsules.run_red_to_green(cap, base_sha, head_sha) } }
-                    let all_runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in res.base_runs]
-                    let (br, hg): (u8, u8) = (0, 0)
-                    for r in res.base_runs { if r.outcome is .AssertionFailed { .. } { br += 1 } }
-                    for r in res.head_runs { all_runs.push(to_run_info(r)); if r.outcome is .Passed { hg += 1 } }
-                    let vk: data.CapsuleVerdictKind = match res.verdict { .Passed => .Passed, .Failed => .Failed, .Blocked => .Blocked, .Inconclusive => .Inconclusive }
-                    g.capsule_state.commit = base_sha.clone(); g.capsule_state.head_ref = head_sha.clone(); g.capsule_state.verdict = res.verdict.label()
-                    g.capsule_state.flaky = res.flaky; g.capsule_state.failing_assertion = res.failing_assertion; g.capsule_state.reason = res.reason.clone(); g.capsule_state.runs = all_runs.clone()
-                    (vk, br, hg, res.flaky, res.reason, all_runs)
-                }
+            let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id, repo: repo.clone(), capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: expected_digest, mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Queued }
+            let refusal = match found_cap {
+                .None => "ERR_UNKNOWN_CAPSULE: capsule '$capsule_id' is not frozen"
+                .Some(cap) => if repo.is_empty() { "ERR_NO_REPO: no authorized repository bound for this Capsule run" }
+                    else if cap.check_digest != rec.check_digest { "ERR_CHECK_TAMPERED: frozen check_digest mismatch" }
+                    else if g.enqueue(CapsuleJob { op: .Some(rec.clone()), capsule: cap, repo: repo.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), approved_steps: g.approved_recipes.lookup(repo) ?? [] }) { "" }
+                    else { "ERR_CAPSULE_BUSY: $MAX_WAITING_CAPSULES proofs wait already. Ask again later." }
             }
-            let verdict = data.CapsuleVerdict { verdict: verdict_kind, base_sha, head_sha, check_digest: expected_digest.clone(), runs, base_red, head_green, flaky, detail }
-            let rec = data.WorkshopOpRecord { op_id: op_id.clone(), board_id, repo: target_repo, capsule_id: capsule_id.clone(), base_ref: base_ref.clone(), head_ref: head_ref.clone(), check_digest: expected_digest, mission_id, stage: stage.clone(), ac_id: ac_id.clone(), status: .Completed, verdict: .Some(verdict) }
-            if g.ops.find_index({ o => o.op_id == op_id }) is .Some(i) { g.ops[i] = rec } else {
-                g.ops.push(rec)
-                while g.ops.len() > MAX_OPS { let _ = g.ops.try_remove(0) }
+            if !refusal.is_empty() {
+                rec.verdict = .Some(data.CapsuleVerdict { verdict: .Blocked, base_sha: base_ref.clone(), head_sha: head_ref.clone(), check_digest: rec.check_digest.clone(), detail: refusal })
+                rec.status = .Completed
             }
+            g.put_op(move rec)
             true
         }
         _ => false
     }
+}
+
+priv fn GraphOwner.enqueue(mut g: GraphOwner, move job: CapsuleJob) -> bool {
+    if g.waiting.len() >= MAX_WAITING_CAPSULES { return false }
+    g.waiting.push(move job)
+    true
+}
+
+priv fn GraphOwner.put_op(mut g: GraphOwner, move rec: data.WorkshopOpRecord) {
+    if g.ops.find_index({ o => o.op_id == rec.op_id }) is .Some(i) { g.ops[i] = rec; return }
+    g.ops.push(rec)
+    while g.ops.len() > MAX_OPS { let _ = g.ops.try_remove(0) }
+}
+
+/// Takes in the Capsule run that is done, and hands the thread the next one. Never waits. Returns `true` when state changed.
+pub fn GraphOwner.pass_capsules(mut g: GraphOwner, jobs: std.sync.Channel<CapsuleJob>, told: std.sync.Channel<CapsuleDone>) -> bool {
+    let changed = false
+    if told.try_recv() is .Ok(done) {
+        g.is_running = false; g.is_panel_running = false; changed = true
+        g.take_done(done)
+    }
+    if g.is_running || g.waiting.is_empty() { return changed }
+    let .Some(job) = g.waiting.try_remove(0) else { return changed }
+    g.is_running = true
+    g.is_panel_running = job.op.is_none()
+    if job.op is .Some(op) { let now = op.clone(); now.status = .Running; g.put_op(move now) }
+    // The thread took the last one before it told of it, so there is room; a closed channel runs nothing any more.
+    let _ = jobs.try_send(move job).is_ok()
+    true
+}
+
+priv fn GraphOwner.take_done(mut g: GraphOwner, done: CapsuleDone) {
+    let res = done.result.clone()
+    let runs: Vec<data.CapsuleRunInfo> = [to_run_info(r) for r in res.base_runs]
+    for r in res.head_runs { runs.push(to_run_info(r)) }
+    // Another Capsule may have been frozen meanwhile. The window shows that one, and not this one's verdict on it.
+    if g.capsule_state.id == res.capsule_id && (done.op.is_none() || !g.waiting.any({ j => j.op.is_none() })) {
+        g.capsule_state.commit = done.base_sha.clone(); g.capsule_state.head_ref = done.head_sha.clone(); g.capsule_state.verdict = res.verdict.label()
+        g.capsule_state.flaky = res.flaky; g.capsule_state.failing_assertion = res.failing_assertion.clone(); g.capsule_state.reason = res.reason.clone(); g.capsule_state.runs = runs.clone(); g.capsule_state.error = ""
+        let gate = if res.reason.contains("ERR_CHECK_TAMPERED") { "Tamper: Blocked (ERR_CHECK_TAMPERED)" } else if res.reason.contains("crash does not count") { "Crash: Blocked (not red)" } else if res.flaky { "2/3 Flaky: Inconclusive" } else { "" }
+        if done.op.is_none() && !gate.is_empty() && !g.capsule_state.gates.contains(gate) { g.capsule_state.gates.push(gate) }
+    }
+    let .Some(rec) = done.op.clone() else { return }
+    let (base_red, head_green): (u8, u8) = (0, 0)
+    for r in res.base_runs { if r.outcome is .AssertionFailed { .. } { base_red += 1 } }
+    for r in res.head_runs { if r.outcome is .Passed { head_green += 1 } }
+    let verdict: data.CapsuleVerdictKind = match res.verdict { .Passed => .Passed, .Failed => .Failed, .Blocked => .Blocked, .Inconclusive => .Inconclusive }
+    rec.verdict = .Some(data.CapsuleVerdict { verdict, base_sha: done.base_sha.clone(), head_sha: done.head_sha.clone(), check_digest: rec.check_digest.clone(), runs, base_red, head_green, flaky: res.flaky, detail: res.reason })
+    rec.status = .Completed
+    g.put_op(move rec)
 }
 
 priv fn GraphOwner.remember_frozen_capsule(mut g: GraphOwner, move cap: capsules.Capsule) {
@@ -817,7 +864,7 @@ pub fn GraphOwner.ops_status(g: GraphOwner) -> Vec<data.WorkshopOpRecord> { g.op
 priv struct FrontDoorHttpReq { port: u16, token: str, method: str, path: str, body: str }
 
 priv fn front_door_http_call(r: FrontDoorHttpReq) -> (u16, str, str, str) needs { outside.Worlds, std.sys.Net, std.sys.Clock, engine.Codes } {
-    let res = front_door_exchange(capsules.BootedWorld { front_door_port: r.port, auth_token: r.token.clone() }, capsules.HttpExchangeReq { method: r.method.clone(), path: r.path.clone(), body: r.body.clone() }, "", FRONT_DOOR_TIMEOUT_MS)
+    let res = provide { capsules.NeverHalt } { front_door_exchange(capsules.BootedWorld { front_door_port: r.port, auth_token: r.token.clone() }, capsules.HttpExchangeReq { method: r.method.clone(), path: r.path.clone(), body: r.body.clone() }, "", FRONT_DOOR_TIMEOUT_MS) }
     if !res.error.is_empty() { return (0, "", "", res.error) }
     let tp = res.headers.find({ h => std.text.eq_ignore_ascii_case(h.0, "traceparent") }).map({ move h => h.1 }) ?? ""
     (res.status, tp, res.body.trim().clone(), "")
