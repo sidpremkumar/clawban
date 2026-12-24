@@ -61,7 +61,12 @@ test "return sends, with shift it starts a line, and command-shift-return steers
     b.write("again")
     b.sendable = false
     b.press(.Return)
+    b.press(.Submit)
     assert b.did.len() == 2 && b.d.markdown() == "again"
+    // ⌘Return is Return here.
+    b.sendable = true
+    b.press(.Submit)
+    assert b.did[2] == "send again" && b.d.markdown() == ""
 }
 
 test "a list over the box has its keys first" {
@@ -278,6 +283,9 @@ test "a plain box has only text: Return is a line, and nothing becomes a pill or
     assert d.text == "See [PLA-1 Sails](clawban://card/x)." && d.links.is_empty()
     let _ = d.take_orders()
     assert d.hear(.Return, true) == .Some(.Look) && d.text.ends_with(".\n")
+    // ⌘Return sends where there is somebody to send to, and is no line: a card's notes and the like do nothing on it.
+    let text = d.text.clone()
+    assert d.hear(.Submit, true) == .Some(.Send) && d.hear(.Submit, false) is .None && d.text == text
     let _ = d.take_orders()
     assert d.hear(.PictureComing, true) is .None && d.hear(.PastePicture { path: "/tmp/a.png" }, true) is .None
     assert d.pictures.is_empty() && d.take_orders() == [Order.Forget { path: "/tmp/a.png" }]

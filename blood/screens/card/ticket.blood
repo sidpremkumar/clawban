@@ -1,0 +1,188 @@
+/// The sheet that ties a card to a ticket Linear has already. The ticket is looked up and shown first, and linking sends nothing to
+/// Linear. On a board of the user's own the card only refers to it, or moves to the board that syncs it.
+namespace screens.card
+
+/// Nobody is asked before the typing rests that long, nor for a single letter.
+priv const REST_MS: i64 = 350
+priv const MOST_HITS: u64 = 10
+
+pub enum TicketIn { Find { what: screens.pick.FindIn }, Rested { turn: u64 }, Title, Moves, Another }
+
+/// `turn` counts what was typed. `hits` came for the words in `asked`. `looks` is the ticket that is being looked up, and `found` the one
+/// to confirm.
+struct Linking {
+    finder: screens.pick.Finder, turn: u64 = 0, asked: str = "", hits: Option<Result<Vec<data.Issue>, str>> = .None, looks: str = ""
+    found: Option<data.IssueAt> = .None, keeps_title: bool = false, stays: bool = false
+}
+
+fn Linking.words(l: Linking) -> str { l.finder.field.value.trim().clone() }
+/// The ticket that is typed by its name or address.
+priv fn Linking.named(l: Linking) -> Option<str> { data.issue_named(l.words()) }
+priv fn Linking.is_search(l: Linking) -> bool { l.named().is_none() && l.words() != base.first_chars(l.words(), 1) }
+
+/// The board that syncs the ticket, for a card on a board of the user's own.
+priv fn syncs_on(found: data.IssueAt, board: data.Board) -> Option<base.Id<base.of.Board>> { if board.linear.is_none() { found.board } else { .None } }
+/// Another card syncs with the ticket already.
+priv fn is_taken(found: data.IssueAt, card: data.Card) -> bool { found.card.is_some() && found.card != .Some(card.id) }
+
+/// The board that the card moves to when it is linked.
+fn Linking.moves_to(l: Linking, card: data.Card, board: data.Board) -> Option<base.Id<base.of.Board>> {
+    let .Some(found) = l.found else { return .None }
+    if l.stays || is_taken(found, card) { .None } else { syncs_on(found, board) }
+}
+
+/// The lines for what Linear found, but for tickets that the card's board can't have.
+priv fn Linking.issues(l: Linking, board: data.Board) -> Vec<data.Issue> {
+    let out: Vec<data.Issue> = []
+    if l.hits is .Some(.Ok(all)) { for one in all { if out.len() < MOST_HITS && board.takes(one) { out.push(one.clone()) } } }
+    out
+}
+
+/// It asks Linear for the ticket, and once a time.
+priv fn Linking.look(mut l: Linking, name: str, mut outs: Vec<SheetOut>) {
+    if l.looks == "" {
+        l.looks = name.clone()
+        outs.push(.Read(.IssueAt(name.clone())))
+    }
+}
+
+/// True when the ticket that was found is to be linked.
+fn Linking.on(mut l: Linking, move what: TicketIn, mut outs: Vec<SheetOut>, mut cmds: ui.Cmds<SheetIn>) -> bool {
+    match move what {
+        .Title => l.keeps_title = !l.keeps_title
+        .Moves => l.stays = !l.stays
+        .Another => {
+            l.found = .None
+            l.stays = false
+            l.finder.to_field(mut cmds)
+        }
+        .Rested { turn } => if turn == l.turn && l.is_search() {
+            l.asked = l.words()
+            outs.push(.Read(.SearchIssues(l.asked.clone())))
+        }
+        .Find { what } => match l.finder.on(what, mut cmds, { move what => SheetIn.Ticket { what: .Find { what: move what } } }) {
+            .Typed => {
+                l.turn += 1
+                l.looks = ""
+                l.hits = .None
+                l.finder.rows.lay([], 34.0)
+                if l.is_search() { cmds.after(std.time.millis(REST_MS), .Ticket { what: .Rested { turn: l.turn } }) }
+            }
+            .Take => return l.go(mut outs)
+            .Again => {
+                l.hits = .None
+                outs.push(.Read(.SearchIssues(l.asked.clone())))
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The main button, or Return. True when the ticket that was found is to be linked.
+fn Linking.go(mut l: Linking, mut outs: Vec<SheetOut>) -> bool {
+    if l.found.is_some() { return true }
+    if l.wants() is .Some(name) { l.look(name, mut outs) }
+    false
+}
+
+/// What the main button would look up: the ticket that is typed, or else the line that is picked.
+priv fn Linking.wants(l: Linking) -> Option<str> {
+    if l.named() is .Some(name) { return .Some(name) }
+    if l.finder.rows.on == "" { .None } else { .Some(l.finder.rows.on.clone()) }
+}
+
+fn link_command(l: Linking, card: data.Card, board: data.Board) -> Option<data.Command> {
+    let .Some(found) = l.found else { return .None }
+    .Some(.Card(.LinkIssue { card: card.id, issue: found.issue.link.identifier.clone(), take_title: !l.keeps_title, board: l.moves_to(card, board) }))
+}
+
+/// Linear's tickets for those words, or why there are none.
+pub fn Sheets.issues_came(mut s: Sheets, words: str, all: Result<Vec<data.Issue>, str>) {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+    if o.kind is .Ticket(l) && l.asked == words && l.words() == words {
+        let l = l.clone()
+        l.hits = .Some(all.clone())
+        l.finder.rows.lay([.Some(one.link.identifier.clone()) for one in l.issues(o.board)], 34.0)
+        if l.finder.rows.on == "" { let _ = l.finder.rows.step(.First) }
+        o.kind = .Ticket(l)
+    }
+    s.open = .Some(o)
+}
+
+/// The ticket that was asked for by that name, or why it can't be had.
+pub fn Sheets.issue_came(mut s: Sheets, name: str, found: Result<data.IssueAt, str>, mut cmds: ui.Cmds<SheetIn>) {
+    let .Some(o) = std.mem.replace(mut s.open, .None) else { return }
+    if o.kind is .Ticket(l) && l.looks == name {
+        let l = l.clone()
+        l.looks = ""
+        match found {
+            .Ok(it) => {
+                l.found = .Some(it.clone())
+                o.why = ""
+                // Return links it.
+                cmds.focus(kit.panel_id(s.at).child("foot").child("link").child("press"))
+            }
+            .Err(why) => {
+                o.why = why.clone()
+                s.outs.push(.Say { text: why.clone() })
+            }
+        }
+        o.kind = .Ticket(l)
+    }
+    s.open = .Some(o)
+}
+
+fn ticket_foot(o: Opened, l: Linking) -> kit.Foot {
+    let moves = l.moves_to(o.card, o.board).is_some()
+    let words = if o.board.linear.is_none() && !moves { "Nothing is sent to Linear or synced: the card keeps its details and shows the ticket for reference." }
+        else { "Nothing is sent to Linear: the card takes the ticket's details and syncs from then on." }
+    if l.found is .Some(found) {
+        let name = found.issue.link.identifier.clone()
+        return kit.Foot { go: if moves { "Move and Link $name" } else { "Link $name" }, key: "link", words, busy: o.sent.is_some() }
+    }
+    let wants = l.wants()
+    kit.Foot { go: if wants is .Some(name) { "Find $name" } else { "Link Ticket" }, key: "find", words, can_go: wants.is_some(), busy: l.looks != "" }
+}
+
+fn draw_linking(mut v: ui.View<SheetIn>, o: Opened, l: Linking, t: kit.Theme) {
+    if l.found is .Some(found) { return draw_ticket(mut v, o, l, found, t) }
+    screens.pick.keys(mut v, { move what => SheetIn.Ticket { what: .Find { what: move what } } })
+    screens.pick.ask(mut v, "Linear ticket", "PLA-123, a Linear address, or words of its title", l.finder, t, { move what => SheetIn.Ticket { what: .Find { what: move what } } }) { mut _v => }
+    let issues = l.issues(o.board)
+    let within = if o.board.linear is .Some(link) { " in ${link.value.project_name ?? link.value.team_name}" } else { "" }
+    let found: screens.pick.Found = if l.looks != "" { .Looking { title: "Looking up ${l.looks}…" } }
+        else if l.named() is .Some(name) { .Nothing { icon: "link", title: "Press Return to look up $name.", why: "" } }
+        else if !l.is_search() { .Nothing { icon: "link", title: "Search by title, or paste the ticket's ID or link.", why: "" } }
+        else { match l.hits {
+            .None => .Looking { title: "Searching…" }
+            .Some(.Err(why)) => .Failed { title: "Couldn't search Linear", why: why.clone() }
+            .Some(.Ok(_)) => if issues.len() > 0 { .Here } else { .Nothing { icon: "link", title: "No matching issues$within.", why: "" } }
+        } }
+    screens.pick.results(mut v, "Tickets", l.finder.rows, found, t, { move what => SheetIn.Ticket { what: .Find { what: move what } } }) { mut v, i =>
+        let link = issues[i].link.clone()
+        let line = screens.pick.Line { key: link.identifier.clone(), title: issues[i].title.clone(), under: link.identifier.clone(), spoken: "${link.identifier}, ${issues[i].title}", help: "Double-click or press Return to look it up" }
+        screens.pick.line(mut v, line, l.finder.rows, t, { move what => SheetIn.Ticket { what: .Find { what: move what } } }, { mut _v => }, { mut _v => })
+    }
+}
+
+/// The ticket that was found, and what linking it does to the card.
+priv fn draw_ticket(mut v: ui.View<SheetIn>, o: Opened, l: Linking, found: data.IssueAt, t: kit.Theme) {
+    let (name, moves, own) = (found.issue.link.identifier.clone(), l.moves_to(o.card, o.board).is_some(), o.board.linear.is_none())
+    v.row("ticket", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        kit.badge(mut v, "name", name, kit.BadgeLook { tint: .Some(t.shade(.Indigo)) }, t)
+        v.text_box("title", found.issue.title, .Fill, .Hug, t.strong(mut v, .Body, .Text))
+        if found.state != "" { kit.badge(mut v, "state", found.state, kit.BadgeLook {}, t) }
+    }
+    kit.toggle(mut v, "title", "Use ticket title", kit.ToggleLook { on: !l.keeps_title }, t, .Ticket { what: .Title })
+    if syncs_on(found, o.board).is_some() {
+        kit.toggle(mut v, "moves", "Move to ${found.board_name} and sync with Linear", kit.ToggleLook { on: moves, disabled: is_taken(found, o.card) }, t, .Ticket { what: .Moves })
+        if is_taken(found, o.card) {
+            v.text_box("taken", "$name already syncs on “${found.card_board}” (card “${found.card_title}”), so this card can only keep it for reference.", .Fill, .Hug, t.words(mut v, .Meta, .TextDim))
+        }
+    }
+    let says = if own && !moves { "The card keeps its notes, priority and column; only the ticket's ID and link are added." }
+        else if o.card.notes != "" && o.card.notes != found.issue.description { "The card's notes are replaced by the ticket's description." } else { "" }
+    if says != "" { v.text_box("says", says, .Fill, .Hug, t.words(mut v, .Meta, .TextDim)) }
+    v.row("again", ui.Box {}) { mut v => kit.button(mut v, "another", "Choose another ticket", kit.ButtonLook {}, t, .Ticket { what: .Another }) }
+}

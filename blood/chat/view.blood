@@ -6,6 +6,8 @@ priv fn at(x: f32, y: f32) -> ui.Insets { ui.Insets { left: x, top: y } }
 /// The line over the box, and the least room for the box with what is round it.
 priv const LINE: f32 = 26.0
 priv const BELOW: f32 = 110.0
+/// The most that the list over the box takes: eight rows.
+priv const OFFERS: f32 = 240.0
 
 /// `card` draws what the entry with that id drew, in all the room it gets.
 pub fn Screen.draw(s: Screen, t: kit.Theme, mut v: ui.View<In>, card: |mut ui.View<In>, str|) {
@@ -230,12 +232,12 @@ priv fn Screen.draw_shot(s: Screen, p: Shot, i: u64, left: f32, t: kit.Theme, mu
     }
 }
 
-/// The box to write in, the list of names over it, and the pictures that go with the message.
+/// The box to write in, the list over it, and the pictures that go with the message.
 priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
     let c = s.talks[s.now]
     v.row("write", ui.Box { w: .Fill, min_h: BELOW, justify: .Center, pad: ui.Insets { left: EDGE, right: EDGE, top: 8.0, bottom: EDGE } }) { mut v =>
         v.col("middle", ui.Box { w: .Fill, max_w: if s.readable > 0.0 { s.readable - EDGE * 2.0 } else { 0.0 }, gap: 6.0 }) { mut v =>
-            if s.listed.len() > 0 { s.draw_names(t, mut v) }
+            s.offers.draw("offers", t.scaled(OFFERS), t, mut v) { move what => .Offer { what: move what } }
             if c.waiting() is .Some(_) { kit.button(mut v, "back", "Answer the question", kit.ButtonLook { icon: "questionmark.bubble.fill" }, t, .Aside { on: false }) }
             if c.draft.pictures.len() > 0 {
                 let widths: Vec<f32> = [kit.button_width(mut v, "Picture ${i + 1}", t, true) for i in 0..c.draft.pictures.len()]
@@ -245,35 +247,13 @@ priv fn Screen.draw_box(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
             if c.unread { v.text("unread", UNREAD, t.words(mut v, .Meta, .AmberText)) }
             let stops = c.running && !c.sendable()
             let dress = kit.composer.Dress { slot: slot_of(s.now), button: if stops { .Stop } else { .Send }, sendable: c.sendable() }
-            c.draft.draw("box", dress, t, mut v, { on => .Press { on } }) { mut v => v.space() }
+            c.draft.draw("box", dress, t, mut v, { on => .Press { on } }) { mut v => s.draw_settings(t, mut v); v.space() }
         }
     }
 }
 
-priv fn Screen.draw_names(s: Screen, t: kit.Theme, mut v: ui.View<In>) {
-    let frame = ui.Style { bg: .Some(t.color(.Card)), border: .Some(t.color(.HairlineStrong)), border_w: 1.0, radius: kit.RADIUS_LG, pad: ui.Insets.all(4.0) }
-    v.col("names", ui.Box { w: .Fill, gap: 1.0, style: v.style(frame) }) { mut v =>
-        v.describe(0, "Mentions")
-        for i in 0..s.listed.len() {
-            let n = s.listed[i]
-            let on = i == s.light
-            let clear = ui.Color.clear()
-            v.stack_ix(i, ui.Box { w: .Fill, h: kit.pt(t.control() + 2.0) }) { mut v =>
-                let look = ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(clear), bg: .Some(if on { t.color(.SelectionFill) } else { clear }), hover_bg: .Some(t.color(.SelectionFill)), border: .Some(if on { t.color(.SelectionBorder) } else { clear }), border_w: 1.0, radius: kit.RADIUS_SM }
-                v.button_box("press", "${n.kind} ${n.title}", .Fill, .Fill, v.style(look), .Choose { ix: i })
-                v.describe(if on { ui.SELECTED } else { 0u8 }, "")
-                v.on_input { move e => if e.kind is .Move && !on { .Send(.Light { ix: i }) } else { .Pass } }
-                v.row("over", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                    v.decorative()
-                    v.text_box("kind", n.kind, kit.pt(t.scaled(62.0)), .Hug, t.words(mut v, .Mono, .TextDim))
-                    v.text("title", n.title, t.words(mut v, .Body, .Text))
-                    v.space()
-                    if !n.chip.is_empty() { kit.badge(mut v, "chip", n.chip, kit.BadgeLook {}, t) }
-                }
-            }
-        }
-    }
-}
+/// Where `draw_form` puts the field for the user's own answer.
+fn Screen.own_field(s: Screen) -> ui.Id { (s.foot ?? s.id).child("chat").child("form").child("middle").child("own").child("text") }
 
 /// The question that waits, in the place of the box.
 priv fn Screen.draw_form(s: Screen, t: kit.Theme, mut v: ui.View<In>) {

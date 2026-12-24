@@ -481,34 +481,40 @@ test "a question is answered with a choice, with words of one's own, or set asid
     assert a.s.talks[0].waiting() is .None && a.s.talks[0].items[2].source() == "Which rope should I use?\n\nHemp"
 }
 
-test "an @ lists cards by title or number, and puts in a link" {
-    // What is typed after the "@", with the caret at "|".
-    for (text, wanted) in [("@|", "="), ("a @rope|", "=rope"), ("a @light the|", "=light the"), ("me@home|", ""), ("@a\nb|", ""), ("none|", ""), ("@ro|pe", "=ro")] {
-        let at = std.text.find_byte_in(text, 0, text.len(), '|')
-        same(if token(text.replace("|", ""), at) is .Some(q) { "=$q" } else { "" }, wanted)
-    }
-    let names = harbour_names()
-    for (query, first, many) in [("", "Mend the rope", 4u64), ("LAMP", "Light the lamps", 1), ("14", "Light the lamps", 1), ("a pier", "A pier for the winter", 2), ("paint the", "Paint the pier", 1), ("winter pier", "A pier for the winter", 1), ("boat", "", 0)] {
-        let list = found(names, query)
-        assert list.len() == many
-        same(if many > 0 { list[0].title.clone() } else { "" }, first)
-    }
+test "an @ lists cards over the box, and puts in a link" {
     let (a, w) = staged([harbour()])
-    a.s.names = move names
+    a.s.take_names(harbour_names(), 0)
     typed(mut a, mut w, "Ask @la")
-    assert a.s.listed.len() == 1 && read_out(w).contains("Button: HRB-14 Light the lamps")
+    assert !read_out(w).contains("Mend the rope") && read_out(w).contains("Button: HRB-14 Light the lamps")
     heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
-    assert a.s.talks[a.s.now].draft.markdown().starts_with("Ask [HRB-14 Light the lamps](clawban://card/") && a.s.listed.len() == 0
+    assert a.s.talks[a.s.now].draft.markdown().starts_with("Ask [HRB-14 Light the lamps](clawban://card/") && !a.s.offers.is_open()
     assert !a.outs.any({ o => o is .Send { .. } })
     // Escape closes the list until something else is typed.
     a.s.talks[a.s.now].draft.set("")
     typed(mut a, mut w, "@")
     heard(mut a, mut w, .Typed { slot: 1, heard: .Down })
-    assert a.s.listed.len() == 4 && a.s.light == 1
+    assert a.s.offers.is_open() && read_out(w).contains("Button: HRB-12 Mend the rope") && read_out(w).contains("Button: mission A pier for the winter")
     heard(mut a, mut w, .Typed { slot: 1, heard: .Escape })
-    assert a.s.listed.len() == 0
+    assert !a.s.offers.is_open()
     typed(mut a, mut w, "@p")
-    assert a.s.listed.len() > 0
+    assert a.s.offers.is_open()
+}
+
+test "a / lists the skills where the agent works, and each conversation its own" {
+    let (a, w) = staged([harbour(), talk([words("z", .Agent, "Hello")])])
+    a.s.take_skills([kit.composer.Offer { kind: "/tides", title: "Reads the tide table", link: "/tides", chip: "project", is_command: .Some(false) }])
+    typed(mut a, mut w, "/ti")
+    assert read_out(w).contains("Button: /tides Reads the tide table")
+    heard(mut a, mut w, .Typed { slot: 1, heard: .Return })
+    same(a.s.talks[0].draft.markdown(), "/tides ")
+    assert !a.outs.any({ o => o is .Send { .. } }) && !a.s.offers.is_open()
+    // The list goes with the conversation it was opened in.
+    a.s.talks[0].draft.set("")
+    typed(mut a, mut w, "/")
+    assert a.s.offers.is_open()
+    a.s.show(1)
+    a.frame(mut w)
+    assert !a.s.offers.is_open()
 }
 
 test "Return sends, a line break doesn't, and each conversation keeps its own draft" {
@@ -744,10 +750,10 @@ fn Stage.dressed(a: Stage, slot: u32) -> str {
 
 test "each box has a name and a hint that says who reads it, also where a question has its place" {
     let (a, w) = staged([harbour(), asking()])
-    same(a.dressed(1), "Message: Message the captain, @ for a card…")
+    same(a.dressed(1), "Message: Message the captain, @ for a card, / for a skill…")
     same(a.dressed(2), "")
     heard(mut a, mut w, .Show { pick: kit.Pick { ix: 1, focus: .None } })
-    let hint = "Message: Message ${a.s.talks[1].called()}, @ for a card…"
+    let hint = "Message: Message ${a.s.talks[1].called()}, @ for a card, / for a skill…"
     same(a.dressed(2), hint)
     a.outs.clear()
     // Another theme dresses it again, also one in the same look; the same theme doesn't.

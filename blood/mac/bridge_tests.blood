@@ -70,6 +70,40 @@ test "an answer from the Bridge goes out once and hidden, and the Bridge says th
     assert r.says("That card is gone.") && r.a.toasts.is_empty()
 }
 
+/// An agent on board 1 that asks this.
+priv fn asking_page(kind: data.RequestKind) -> data.Page {
+    let card = data.CardRow { agent: .Some(.Completed), board: number(1), can_chat: true, column: number(70), id: number(4), needs: .Some(.Answer), order: json.Order {}, thread: .Some(chat_of("agent")), title: "Moor the ferry" }
+    .Bridge([data.BridgeRow { blocking: true, board: number(1), board_name: "Board 1", what: .Card { row: card, requests: [data.Request { id: "k", kind, text: "Which rope?" }] } }])
+}
+priv fn Rig.answers(mut r: Rig, text: str) {
+    let key = "${number<base.of.Board>(1).text()}-agent-${number<base.of.Card>(4).text()}"
+    r.does(.Form { key, ask: "k", what: if text == "" { .Send } else { .Words { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } } } })
+}
+
+test "a secret half typed on the Bridge is gone when the user goes elsewhere, the window closes or the engine goes, and other answers are there the next time" {
+    for how in [Option<Loses>.None, .Some(.Closed), .Some(.NoEngine)] {
+        let r = at_bridge()
+        r.page(asking_page(.Secret))
+        r.answers("made-up-key")
+        assert !r.leaks("made-up-key")
+        if how is .Some(one) { r.loses(one) } else { r.hear(.Side { what: .Go(.Board(number(1))) }); r.hear(.Side { what: .Go(.Bridge) }) }
+        assert !r.leaks("made-up-key")
+        let _ = r.commands()
+        r.answers("")
+        assert r.commands().is_empty()
+    }
+    let r = at_bridge()
+    r.page(asking_page(.Question))
+    r.answers("The blue one")
+    r.hear(.Closed)
+    let next = rig()
+    next.a.restore(recover.Start { work: r.a.work() })
+    next.page(boards(2))
+    next.page(asking_page(.Question))
+    next.hear(.Side { what: .Go(.Bridge) })
+    assert next.says("The blue one")
+}
+
 test "from the Bridge the user comes to a board, a card's chat and the inbox, and a page opens only at a web address" {
     let r = at_bridge()
     for url in ["file:///usr/bin/true", "clawban://board/${number<base.of.Board>(2).text()}", "https://example.com/a", "HTTP://example.com/b"] { r.does(.Show(.Page { url: url.clone() })) }

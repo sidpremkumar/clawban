@@ -57,8 +57,12 @@ pub fn carry_out(errands: Vec<Errand>) -> Vec<(u64, outside.Failed)> needs { Rea
         is_apart = is_apart || no_t3
         if looked_at(errands[i].command) is .Some(topic) && (came.is_ok() || (came is .Err(why) && may_have_happened(why))) { Chairs.acted(topic) }
         if !errands[i].change.is_empty() {
-            // That it is a dry run is in the answer already.
-            let reply: data.Reply = if came is .Err(why) && why.fault != .DryRun { .Refused(refusal(why)) } else { .Did(more) }
+            // That it is a dry run is in the answer already. What would be on GitHub is all there is to an act there, so that one hears no.
+            let reply: data.Reply = match came {
+                .Err(why) if why.fault == .DryRun && errands[i].command is .Pull(_) => .Refused(data.Refused { why: "This is a dry run, so nothing was sent to GitHub." })
+                .Err(why) if why.fault != .DryRun => .Refused(refusal(why))
+                _ => .Did(more)
+            }
             Lates.over(errands[i].change, reply)
         }
         if came is .Err(why) { if !(no_t3 && is_said) { failed.push((i, why.clone())) } }

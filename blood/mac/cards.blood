@@ -68,8 +68,9 @@ fn Mac.on_cards(mut a: Mac, move what: screens.board.In, mut cmds: ui.Cmds<Msg>)
     if a.window.page is .Some(_) { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.on(what.clone(), mut asked) } }
 }
 
-/// From the menu bar.
+/// From the menu bar. Its field is on the board, so the yard is left for it.
 fn Mac.new_card(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
+    a.window.leave_yard()
     if a.window.page is .None { a.show(kit.Toast { mood: .Info, title: "Open a board first.", key: "later" }, mut cmds) } else { a.ask_cards(mut cmds) { mut w, mut asked => w.cards.screen.new_card(mut asked) } }
 }
 
@@ -101,6 +102,7 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     let .Some((page, revision)) = w.page else {
         if w.cards.screen.on_show().is_some() { w.cards.screen.leave() }
         w.cards.given = .None
+        w.cards.screen.bar.is_away = false
         w.cards.screen.bar.title = if w.side.on is .Bridge { "The Bridge" } else if row is .Some(b) { b.name.clone() } else { "" }
         return
     }
@@ -124,13 +126,19 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
         w.cards.screen.again(mut asked)
     }
     if std.mem.replace(mut w.cards.find, .None) is .Some(id) { w.cards.screen.show_card(id, mut asked) }
+    let was = std.mem.replace(mut w.cards.screen.bar.is_away, w.has_yard())
+    if w.has_yard() && !was { w.cards.screen.put_down(mut asked) }
+    if w.cards.screen.bar.tools is .Some(tools) && w.may_have_yard() {
+        let missions = if w.missions.page is .Some(them) { them.missions.clone() } else { [] }
+        w.cards.screen.bar.tools = .Some(board.Tools { yard: .Some(screens.yard.steps(page.board.id, missions, w.bridge.rows, w.side.now).len()), yard_open: w.has_yard(), ..tools })
+    }
 }
 
 /// Does what the board gave out, but for a menu, which waits for its place. Whatever the app can't do yet is named.
 fn Mac.heed_cards(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
     let later = ""
     for out in std.mem.replace(mut a.window.cards.screen.outs, []) {
-        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else { let no = a.window.heed_card(out); if no != "" { later = no } }
+        if out is .Go(.Sidebar) { a.on_side(.Toggle, mut cmds) } else if out is .Go(.NewSession) { a.make(false, mut cmds) } else { let no = a.window.heed_card(out); if no != "" { later = no } }
     }
     if later != "" { a.not_yet(later, mut cmds) }
 }
@@ -171,21 +179,21 @@ priv fn Window.goes(mut w: Window, to: screens.board.Goes) -> str {
         .ImportIssue(_) => return "Importing an issue"
         .EndReviews => return "Turning reviews off"
         .Review => return "The list of reviews"
-        .NewSession => return "A new session"
         .CaptainsCanvas => return "The captain's canvas"
-        .Yard => return "The Shipping Yard"
+        .Yard => w.panel.toggle_yard()
         .FindAgent => return "Finding an agent"
         .MissingTickets => return "The list of missing tickets"
         .LinkCanvas => return "Linking a canvas"
         .Settings => return "Board settings"
-        .Sidebar => ()
+        // The app does these itself.
+        .Sidebar | .NewSession => ()
     }
     ""
 }
 
 /// When a screen has something to show by itself.
 fn Window.next_due(w: Window) -> Option<u64> {
-    sooner(sooner(w.canvases.next_due(), w.inbox.screen.next_due()), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) { w.cards.screen.board.next_due() } else { .None }))
+    sooner(sooner(sooner(w.canvases.next_due(), w.making.next_due()), w.inbox.screen.next_due()), sooner(if w.has_missions() { w.missions.screen.next_due() } else { .None }, if w.page is .Some(_) && !w.has_yard() { w.cards.screen.board.next_due() } else { .None }))
 }
 
 /// The first to come of two times.

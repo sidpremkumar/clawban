@@ -33,9 +33,9 @@ The tabs, the proposal, the plan, the build and the closing checks are `screens.
 | `mac/src/screens/missions/tests.rs` `a_tab_shows_its_mission_and_the_filter_goes_with_it` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
 | `mac/src/screens/missions/tests.rs` `a_question_says_whose_it_is_except_on_its_missions_own_tab` | `screens/missions/missions_tests.blood` "a question is answered once, by a click, its number or own words, and a refusal is beside it" |
 | `mac/src/screens/missions/tests.rs` `a_command_click_on_a_tab_mentions_the_mission` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
-| `mac/src/screens/missions/tests.rs` `a_link_and_the_yard_make_a_mission_the_live_one` | later: step 8: the Shipping Yard |
+| `mac/src/screens/missions/tests.rs` `a_link_and_the_yard_make_a_mission_the_live_one` | `mac/yard_tests.blood` "the list switches the chat: a mission's, an agent's, the message board's, and the board's own again" |
 | `mac/src/screens/missions/tests.rs` `a_link_to_a_proposal_does_not_make_it_the_live_one` | `screens/missions/missions_tests.blood` "a tab shows its mission, and the filter goes with it" |
-| `mac/src/screens/missions/tests.rs` `the_yard_shows_the_boards_chat_once_a_mission_is_over` | later: step 8: the Shipping Yard |
+| `mac/src/screens/missions/tests.rs` `the_yard_shows_the_boards_chat_once_a_mission_is_over` | `mac/yard_tests.blood` "a mission that is over leaves the board's chat" |
 | `mac/src/screens/missions/tests.rs` `the_bridge_moves_a_mission_on_as_its_own_tab_does` | later: step 8: `screens.bridge`: a mission's rows |
 | `mac/src/screens/missions/tests.rs` `a_folded_mission_keeps_what_it_waits_for` | `screens/missions/missions_tests.blood` "a folded mission keeps what it waits for in reach, and says what goes on" |
 | `mac/src/screens/missions/tests.rs` `each_question_of_a_mission_keeps_its_own_answer` | `screens/missions/missions_tests.blood` "a number that is held answers no second question, one out of view has none, and each keeps its own words" |

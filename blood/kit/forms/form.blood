@@ -44,12 +44,17 @@ pub struct FormLook {
 
 /// The least room for the words of an option, and for what is typed.
 priv const WORDS: f32 = 150.0
+/// How high a line of text is, for each point of its size.
+priv const LINE: f32 = 1.19
 
 /// Return in the field comes as `Send`, so `Words` never has a `Submit`. Escape and leaving the field come as `Words`.
 pub enum FormIn { Pick { ix: u64 }, Words { what: FieldIn }, Send }
 
 /// The field of the form with that id, to give it the focus.
 pub fn form_field(form: ui.Id) -> ui.Id { form.child("own").child("words").child("field").child("text") }
+
+/// Whether that view is in the window as it was laid out last. One that is scrolled away and still has the keyboard is.
+pub fn is_there<Msg>(w: ui.Scene<Msg>, at: ui.Id) -> bool { w.slab.v.decl.find(at).is_some() }
 
 /// Which option a key is for, from 0. One with a modifier is for none, and those after the fourth have no key. It can't see that a key
 /// is held: the screen has to take it once, or it would answer the next question as well.
@@ -111,7 +116,9 @@ priv fn option<Msg>(mut v: ui.View<Msg>, at: u64, c: Choice, lit: bool, off: boo
         let look = ui.Style { bg: .Some(if on == .Some(true) { over } else { t.color(.Card) }), hover_bg: .Some(over), pressed_bg: .Some(over), border_w: 1.0, border: .Some(t.color(if on == .Some(true) { .SelectionBorder } else { .HairlineStrong })), hover_border: .Some(t.color(.SelectionBorder)), radius: RADIUS_LG, focus_for: v.scope_id().child("press"), ..unseen() }
         v.button_box("press", label, .Fill, .Fill, v.style(look), move msg)
         v.describe((if off { ui.DISABLED } else { 0u8 }) | (if on is .Some(_) { ui.SELECTABLE } else { 0u8 }) | (if on == .Some(true) { ui.SELECTED } else { 0u8 }), "")
-        v.row("face", ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+        // One line stands in the middle of a row that is as high as a finger needs.
+        let above = std.num.max(8.0, (t.touch() - t.font(.Body).effective_pt() * LINE) / 2.0)
+        v.row("face", ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, above) }) { mut v =>
             v.decorative()
             let beside = room <= 0.0 || room - badge_width(mut v, "Recommended", t, .Chip) - badge_width(mut v, "1", t, .Mono) - 36.0 >= t.scaled(WORDS)
             badge(mut v, "number", "${at + 1}", BadgeLook { as_: .Mono, tint: if lit { .Some(t.shade(.Accent)) } else { .None } }, t)

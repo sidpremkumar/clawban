@@ -11,6 +11,7 @@ pub struct Talk {
     /// Something else for the line over the box, such as "Interrupted".
     pub note: str = ""
     pub running: bool = false
+    pub settings: Vec<Setting> = []
     /// Its first page is still to come, so nobody knows yet whether there is anything in it.
     pub opening: bool = false
     /// There is more above that isn't loaded; `Out.Older` asks for it.
@@ -362,20 +363,24 @@ fn Talk.sendable(c: Talk) -> bool { !c.draft.is_empty() }
 /// The question that waits for the user: the newest, whatever came after it.
 fn Talk.waiting(c: Talk) -> Option<u64> { if c.asked is .Some(seq) { .Some(seq - c.first) } else { .None } }
 
-/// Looks for the question that waits. What was picked or typed for another one goes.
+/// What is typed for a question that isn't about a secret stays.
+fn Talk.drop_secret(mut c: Talk) { if c.waiting() is .Some(at) && c.items[at].body is .Question { secret: true, .. } { c.own = ui.TextField {} } }
+
+/// Looks for the question that waits. What was picked or typed for another one goes. The same one may stand further down than before, as
+/// what an agent says comes above it.
 fn Talk.seek_question(mut c: Talk) {
     let (seq, all): (Option<u64>, str) = (.None, "")
     for i in 0..c.items.len() {
         let at = c.items.len() - 1 - i
         if c.items[at].state is .Waiting && c.items[at].body is .Question { text, choices, url, .. } {
             seq = .Some(c.first + at)
-            all = "$text\n$url"
+            all = "${c.items[at].id}\n$text\n$url"
             for choice in choices { all.push("\n${choice.label}\n${choice.says}") }
             break
         }
     }
-    if c.asked == seq && c.asked_for == all { return }
     c.asked = seq
+    if c.asked_for == all { return }
     c.asked_for = move all
     c.picked = []
     c.own = ui.TextField {}

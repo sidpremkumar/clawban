@@ -26,22 +26,23 @@ pub layer WithRex(state: Shared<std.sync.Mutex<rex.Known>>, secrets: Shared<std.
     }
     /// Those of a project are T3's. All of them are both apps', without one that isn't set up here; whatever else goes wrong
     /// fails, as nobody would see that a part is missing.
-    fn threads(project: Option<base.TextId<base.of.Project>>) -> Vec<data.Thread> fails { outside.Failed } {
-        if project.is_some() { return outside.Agents.threads(project)? }
+    fn threads(project: Option<base.TextId<base.of.Project>>, runtime: Option<data.Runtime>) -> Vec<data.Thread> fails { outside.Failed } {
+        if project.is_some() || runtime == .Some(.T3) { return outside.Agents.threads(project, runtime)? }
         // Else a pane on a board would get another agent's id here.
         recognize(state, .None)
-        let t3: Result<Vec<data.Thread>, outside.Failed> = try outside.Agents.threads(project)
-        let panes: Result<Vec<data.Thread>, outside.Failed> = provide { rex.Rex(state, secrets, places) } { try outside.Agents.threads(project) }
+        if runtime == .Some(.Rex) { return provide { rex.Rex(state, secrets, places) } { outside.Agents.threads(.None, runtime)? } }
+        let t3: Result<Vec<data.Thread>, outside.Failed> = try outside.Agents.threads(project, .None)
+        let panes: Result<Vec<data.Thread>, outside.Failed> = provide { rex.Rex(state, secrets, places) } { try outside.Agents.threads(project, .None) }
         if t3 is .Err(why) { if panes.is_err() || why.fault != .NotReady { fail why.clone() } }
         if panes is .Err(why) { if why.fault != .NotReady { fail why.clone() } }
         let all: Vec<data.Thread> = given(t3)
         for one in given(panes) { all.push(one.clone()) }
         all
     }
-    /// As with `threads`, but one app alone is all there is only when the other isn't on this Mac.
+    /// As with `threads`, but one app alone is all there is only when the other isn't on this Mac and no card or seat has an agent in it.
     fn at_work() -> Vec<outside.AtWork> fails { outside.Failed } {
-        let all: Vec<outside.AtWork> = outside.Agents.at_work() catch { why => if why.fault == .NotReady { [] } else { fail why } }
-        let panes: Vec<outside.AtWork> = provide { rex.Rex(state, secrets, places) } { outside.Agents.at_work()? } catch { why => if why.fault == .NotReady { [] } else { fail why } }
+        let all: Vec<outside.AtWork> = outside.Agents.at_work() catch { why => nobody_in(.T3, why)? }
+        let panes: Vec<outside.AtWork> = provide { rex.Rex(state, secrets, places) } { outside.Agents.at_work()? } catch { why => nobody_in(.Rex, why)? }
         for one in panes { all.push(one.clone()) }
         all
     }
@@ -103,4 +104,11 @@ priv fn joined<T: Clone>(
         }
     }
     out
+}
+
+/// Nobody is at work in an app that isn't on this Mac. One that somebody's agent is in was there before, so nobody can say.
+priv fn nobody_in(app: data.Runtime, why: outside.Failed) -> Vec<outside.AtWork> needs { data.Engine } fails { outside.Failed } {
+    if why.fault != .NotReady { fail why.clone() }
+    if is_used(app) { fail outside.Failed { fault: .NotReady, why: if app == .T3 { "T3 Code's database isn't where it was." } else { "Rex's command isn't where it was." } } }
+    []
 }

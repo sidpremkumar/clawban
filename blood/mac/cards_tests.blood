@@ -4,13 +4,13 @@ namespace mac
 priv fn lane(n: u64, name: str, role: data.ColumnRole) -> json.Kept<data.Column> { json.keep(data.Column { id: number(n), name: name.clone(), role }) }
 priv fn plain_row(n: u64, title: str, column: u64 = 70) -> data.CardRow { data.CardRow { board: number(1), column: number(column), id: number(n), order: json.Order {}, title: title.clone() } }
 /// Two cards in To Do of board 1, and an empty Doing.
-priv fn harbour() -> data.BoardPage {
+fn harbour() -> data.BoardPage {
     let p = board_page(1, true)
     p.board.columns = [lane(70, "To Do", .Todo), lane(71, "Doing", .InProgress)]
     p.cards.push(plain_row(21, "Paint the pier"))
     p
 }
-priv fn on_board() -> Rig {
+fn on_board() -> Rig {
     let r = rig()
     r.page(boards(2))
     r.shows(harbour())
@@ -18,7 +18,7 @@ priv fn on_board() -> Rig {
 }
 priv fn card_id(n: u64) -> str { number<base.of.Card>(n).text() }
 priv fn Rig.moves(mut r: Rig, n: u64, to: u64) { r.hear(.Cards { what: .Board(.Picked { id: card_id(n), what: .MoveTo { column: number<base.of.Column>(to).text() } }) }) }
-priv fn Rig.titles(mut r: Rig, title: str) {
+fn Rig.titles(mut r: Rig, title: str) {
     r.hear(.Do { it: .NewCard })
     r.hear(.Cards { what: .Board(.Field { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: title.clone() } } }) })
 }
@@ -28,7 +28,7 @@ priv fn Rig.wants(r: Rig) -> Option<u64> {
     .None
 }
 /// In which column the board has the card.
-priv fn Rig.lane_of(r: Rig, n: u64) -> str {
+fn Rig.lane_of(r: Rig, n: u64) -> str {
     for c in r.a.window.cards.screen.board.cols { if c.cards.any({ card => card.id == card_id(n) }) { return c.title.clone() } }
     ""
 }

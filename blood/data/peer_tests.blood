@@ -70,7 +70,7 @@ test "the MCP server reads only what is named for it, and the app all of the res
         Source.Projects, .Repos, .Branches { folder: "/w" }, .Models(.T3), .Model { name: "m", provider: .None }, .Labels { folder: "/w" }, .Reviewers { pull: "p" }, .Panes, .DueIssues { overdue: false }
         .LinearTeams, .LinearProjects { team: .None }, .LinearStates { team: "t" }, .LinearMilestones { project: "p" }, .GrafanaSources
     ] { both.push(.Sources(from.clone())) }
-    let apps: Vec<Read> = [.AllPulls, .Sources(.Worktrees { board: board() }), .Sources(.PullLabels { pull: "p" }), .SearchThreads("w"), .SearchIssues("w"), .IssueAt("w"), .Drawn { path: "/p.html" }, .Sources(.Threads { project: .None }), .Sources(.Files { folder: "/w" }), .Sources(.Skills { folder: .None, runtime: .T3 })]
+    let apps: Vec<Read> = [.AllPulls, .Sources(.Worktrees { board: board() }), .Sources(.PullLabels { pull: "p" }), .SearchThreads("w"), .SearchIssues("w"), .IssueAt("w"), .Names { board: board() }, .Drawn { path: "/p.html" }, .Sessions("w"), .Importable { from: .Panes, board: .Some(board()) }, .Sources(.Threads { project: .None }), .Sources(.Files { folder: "/w" }), .Sources(.Skills { folder: .None, runtime: .T3 })]
     for (reads, server) in [(both, true), (apps, false)] {
         for what in reads {
             std.test.assert_eq(std.json.encode<Read>(what), (Call.Read(what.clone()).may_come_from(.Some(.App)), Call.Read(what.clone()).may_come_from(.Some(.Server))), (true, server))
@@ -252,8 +252,10 @@ test "what is done outside before the answer takes long, and nothing else" {
         .Agent(.Send { thread: thread(), text: "t", deliver: .Steer }), .App(.Tools { cli: .Claude, on: true }), .App(.RexHook { cli: .Claude, on: true }), .App(.Clove { folder: "/w", on: true })
         .App(.ConnectT3), .App(.AddRepo { folder: "/w" })
         .Board(.Sweep { board: board(), picks: [] }), new_board(web), board_edit(web), .Board(.CreateForProject { project: NewProject { name: "Garden" }, name: "Garden", columns: [], edits: [] })
-        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] })
+        .Board(.Edit { board: board(), edits: [mac.clone(), web.clone()] }), act(.Comment { text: "t" }), act(.Resolve { thread: "t", resolved: true }), act(.Labels { add: ["a"], remove: [] })
+        act(.Merge { head: "h", method: .Squash, as_admin: false }), act(.Run { action: "a" })
+        act(.Review { head: "h", verdict: .Approve, text: "", comments: [] }), act(.Reply { thread: "t", text: "t" }), act(.Reviewers { add: ["a"], remove: [] }), act(.RerunFailed { check: "c" })
     ]
     for one in long { assert one.takes_long() }
-    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), act(.Comment { text: "t" }), .App(.Look { at: .None }), .Agent(.Detach { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
+    for one in [board_edit(mac), .Board(.Edit { board: board(), edits: [web, mac] }), note(), amend(), submit(), new_board(.Name("Garden")), .Pull(.Watch { board: board(), pull: "p", thread: .None, why: .None }), .Pull(.Unwatch { board: board(), pull: "p", thread: .None }), .App(.Look { at: .None }), .Agent(.Detach { card: card() }), .Card(.CreateTicket { card: card() })] { assert !one.takes_long() }
 }

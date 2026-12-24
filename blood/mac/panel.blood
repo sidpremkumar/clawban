@@ -2,17 +2,19 @@
 /// it shows in it. What the user does there goes to the engine once.
 namespace mac
 
-priv fn Window.panel_left(w: Window, id: base.Id<base.of.Board>) -> json.Kept<screens.captain.Left> { w.left.value.boards.value.captain_panels.get(id.text()) ?? json.keep(screens.captain.Left {}) }
+fn Window.panel_left(w: Window, id: base.Id<base.of.Board>) -> json.Kept<screens.captain.Left> { w.left.value.boards.value.captain_panels.get(id.text()) ?? json.keep(screens.captain.Left {}) }
 
 /// With another board on show, the panel is as the user left it there, once the board's page came. Nobody writes to the last board's captain
 /// under the name of the next.
 fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
     if on == w.on { return }
+    let yard = w.yard_moves(on)
     w.on = on
     w.page = .None
     w.missions.page = .None
     w.picking = .None
     w.panel.left = if on is .Some(id) { w.panel_left(id).value } else { screens.captain.Left {} }
+    if yard { w.panel.left.shipping_yard = true }
     w.panel.inbox = 0
     w.canvas_beside(.None)
     // From its first page on: the inbox can be on show before its next one comes.
@@ -22,20 +24,36 @@ fn Window.panel_comes(mut w: Window, on: Option<base.Id<base.of.Board>>) {
 /// After each message: the board's page in the panel, and the chat of whoever it shows then.
 fn Window.show_panel(mut w: Window) {
     let who: (Option<base.TextId<base.of.Thread>>, str, str) = (.None, "", "")
+    let at: Option<(Option<str>, data.Runtime)> = .None
     if w.page is .Some((page, revision)) {
         w.panel.show(page, revision)
         if w.panel.talk() is .Some(thread) {
             who = (.Some(thread.clone()), "Captain", "The captain")
-            if w.panel.tab() is .Minion { who = (.Some(thread.clone()), "Minion", "The minion") }
+            let (runs_in, is_card) = (runtime_of(page.board.captain), false)
+            if w.panel.tab() is .Minion {
+                who = (.Some(thread.clone()), "Minion", "The minion")
+                runs_in = runtime_of(page.board.minion)
+            }
             for (mission, mate) in w.panel.mates {
                 if mate != thread || w.panel.left.mission != .Some(mission) { continue }
-                let title = if w.missions.page is .Some(them) && them.missions.find({ row => row.mission.id == mission }) is .Some(row) { row.mission.title.clone() } else { "" }
+                let title = if w.missions.page is .Some(them) && them.missions.find({ row => row.mission.id == mission }) is .Some(row) {
+                    runs_in = runtime_of(row.mission.mate)
+                    row.mission.title.clone()
+                } else { "" }
                 who = (.Some(thread.clone()), title, "The mission's mate")
             }
-            for c in page.cards { if w.panel.left.agent_card == .Some(c.id) && c.thread == .Some(thread.clone()) { who = (.Some(thread.clone()), c.title.clone(), "The agent") } }
+            for c in page.cards { if w.panel.left.agent_card == .Some(c.id) && c.thread == .Some(thread.clone()) {
+                who = (.Some(thread.clone()), c.title.clone(), "The agent")
+                runs_in = c.runtime ?? .T3
+                is_card = true
+            } }
+            at = .Some((folder_of(page.board, runs_in, is_card), runs_in))
         }
     }
     w.chats.go(who.0, who.1, who.2)
+    w.chats.works(at)
+    w.chats.slash_on()
+    w.chats.names_on(w.on)
 }
 
 /// How a command ended. True when it was the panel's and the panel says why.
@@ -101,7 +119,7 @@ fn draw_inside(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
             draw_inbox_tray(w, t, mut v)
             v.scope("foot", { move it: chat.In => Msg.Chat { it: move it } }) { mut v => w.chats.screen.draw_foot(t, mut v) }
         }
-        .Inbox => draw_inbox_tab(w, t, mut v)
+        .Inbox | .Crew => draw_inbox_tab(w, t, mut v)
         .Canvas(_) => draw_canvases(w, IN_PANEL, t, mut v)
         .Nobody => ()
     }

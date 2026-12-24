@@ -278,14 +278,14 @@ A stage may name at most 50 write scopes, which Rust doesn't limit: each is held
 
 | Rust test | Blood |
 | --- | --- |
-| `clawban-domain/src/mission/tests/mentions.rs` `a_mission_link_round_trips` | later: step 8: the composer, with its search and links to missions |
-| `clawban-domain/src/mission/tests/mentions.rs` `search_lists_open_missions_only` | later: step 8: the composer, with its search and links to missions |
-| `clawban-domain/src/mission/tests/mentions.rs` `search_ranks_title_prefix_then_words_then_goal` | later: step 8: the composer, with its search and links to missions |
-| `clawban-domain/src/mission/tests/mentions.rs` `typing_mission_lists_them_all` | later: step 8: the composer, with its search and links to missions |
-| `clawban-domain/src/mission/tests/mentions.rs` `search_honours_the_limit` | later: step 8: the composer, with its search and links to missions |
-| `clawban-domain/src/mission/tests/mentions.rs` `a_reference_is_a_markdown_link_to_the_mission` | later: step 8: the composer, with its search and links to missions |
-| `clawban-domain/src/mission/tests/mentions.rs` `inserting_at_the_cursor_spaces_the_reference` | later: step 8: the composer, with its search and links to missions |
-| `clawban-domain/src/mission/tests/mentions.rs` `inserting_replaces_the_at_token` | later: step 8: the composer, with its search and links to missions |
+| `clawban-domain/src/mission/tests/mentions.rs` `a_mission_link_round_trips` | `screens/pick/skills_tests.blood` "a name goes into the message as a link that Clawban opens" |
+| `clawban-domain/src/mission/tests/mentions.rs` `search_lists_open_missions_only` | `rules/names_tests.blood` "a message can name this board's missions and cards first, then other boards with who is on them, and their cards last" |
+| `clawban-domain/src/mission/tests/mentions.rs` `search_ranks_title_prefix_then_words_then_goal` | `kit/composer/offers_tests.blood` "this board's names come before other boards', and what is found by its branch, number or goal after what is called so" |
+| `clawban-domain/src/mission/tests/mentions.rs` `typing_mission_lists_them_all` | `kit/composer/offers_tests.blood` "this board's names come before other boards', and what is found by its branch, number or goal after what is called so": "miss" |
+| `clawban-domain/src/mission/tests/mentions.rs` `search_honours_the_limit` | `rules/names_tests.blood` "of thousands of cards a page has this board's, and says how many it leaves out" |
+| `clawban-domain/src/mission/tests/mentions.rs` `a_reference_is_a_markdown_link_to_the_mission` | `screens/pick/skills_tests.blood` "a name goes into the message as a link that Clawban opens" |
+| `clawban-domain/src/mission/tests/mentions.rs` `inserting_at_the_cursor_spaces_the_reference` | `kit/composer/offers_tests.blood` "a pick takes the place of what was typed, with one space after it" |
+| `clawban-domain/src/mission/tests/mentions.rs` `inserting_replaces_the_at_token` | `kit/composer/offers_tests.blood` "a pick takes the place of what was typed, with one space after it" |
 | `clawban-domain/src/mission/tests/mentions.rs` `mates_are_told_about_mission_links` | later: step 8: the composer, with its search and links to missions |
 
 ## `clawban-domain/src/mission/tests/linear.rs`
