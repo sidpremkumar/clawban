@@ -463,18 +463,18 @@ pub fn Phone.types(mut p: Phone, w: ui.Scene<In>) -> Typing {
 
 /// Takes the sizes the layout found. The host calls it after each, and for true lays out again.
 pub fn Phone.measured(mut p: Phone, w: ui.Scene<In>) -> bool {
-    if p.card.is_some() { return p.body.measured(w, body_id(p.at)) }
     let main = w.rect_of(p.at.child("page").child("main")) ?? ui.Rect.zero()
+    let other = p.card.is_none() && p.place is .Inbox && p.bridge.width != main.w
+    if other { p.bridge.width = main.w }
+    // Also when it isn't on screen: it then forgets a secret that was half typed there.
+    let listed = p.bridge.measured(w) || other
+    if p.card.is_some() { return p.body.measured(w, body_id(p.at)) }
     match p.place {
         .Captain => {
             p.crew.room = main.h
             return p.crew.measured(w, w.now_ns)
         }
-        .Inbox => {
-            let other = p.bridge.width != main.w
-            p.bridge.width = main.w
-            return p.bridge.measured(w) || other
-        }
+        .Inbox => return listed
         .Board => {}
     }
     let again = p.across.measured(w, columns_id(p.at))

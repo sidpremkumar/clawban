@@ -470,3 +470,33 @@ test "a mission that comes late is opened, but not once the user went somewhere 
         assert (r.p.crew.on == .Some(id)) == !moved
     }
 }
+
+test "a secret that is half typed is gone wherever the user goes, and other words stay" {
+    let ways: Vec<(str, In)> = [
+        ("Board", .Go { place: .Board }), ("Captain", .Go { place: .Captain }), ("a card", .Open { card: ios.made_up.card_id(208) })
+        ("a mission", .Bridge { what: .Show(.Mission { board: ios.made_up.board_id(1), mission: ios.made_up.mission_id(3) }) }), ("another board", .Bridge { what: .Show(.Board(ios.made_up.board_id(2))) }), ("nowhere", .Look)
+    ]
+    for (name, way) in ways {
+        let r = rig(.Inbox, 0, 393.0, 1600.0)
+        let of = ios.made_up.card_thread("CLW-212")
+        for i in 0..r.made.talks.len() { if r.made.talks[i].of == of { r.made.talks[i].requests = [data.Request { id: "q-212", kind: .Secret, text: "The key?" }] } }
+        r.made.changed(.Card(ios.made_up.card_id(212)))
+        r.settle()
+        assert r.to_field("Your answer")
+        r.input(.Commit { text: "Teal" })
+        assert r.to_field("The secret")
+        r.input(.Commit { text: "half" })
+        assert r.says("The secret, text field, ****") && r.says("text field, Teal")
+        r.p.on(way.clone(), mut ui.Cmds.new<In>())
+        r.settle()
+        if name == "a card" { r.p.on(.Back, mut ui.Cmds.new<In>()) }
+        r.p.on(.Go { place: .Inbox }, mut ui.Cmds.new<In>())
+        r.settle()
+        assert r.says("The secret, text field, ****") == (name == "nowhere") && r.says("The secret, text field") && r.says("text field, Teal")
+        // After a fault there is another phone, which never had it.
+        r.p = Phone.new(ui.key(ROOT))
+        r.p.place = .Inbox
+        r.settle()
+        assert r.says("The secret, text field") && !r.says("****")
+    }
+}
