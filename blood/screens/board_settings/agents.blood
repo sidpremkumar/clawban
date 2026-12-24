@@ -110,9 +110,22 @@ fn Agents.places(a: Agents, settings: data.Settings) -> Vec<screens.pick.Place> 
     if a.runtime is .Rex { [screens.pick.Place.Repo { path: repo.value.path.clone() } for repo in settings.rex.value.local_repos] } else { screens.pick.projects(a.projects ?? []) }
 }
 
-/// Another place, whose branches aren't known yet.
+/// The same project, whatever it is called now, or the same repository.
+priv fn is_same(one: screens.pick.Place, other: screens.pick.Place) -> bool {
+    match (one, other) {
+        (.Project { id, .. }, .Project { id: now, .. }) => id == now
+        (.Repo { path }, .Repo { path: now }) => path == now
+        _ => false
+    }
+}
+
+/// Another place, whose branches aren't known yet. The user's yes to a repository's own commands was for that one alone. The same place again
+/// changes nothing.
 fn Agents.work_in(mut a: Agents, place: Option<screens.pick.Place>) {
+    let is_same: bool = if place is .Some(to) && a.place() is .Some(old) { is_same(old, to) } else { false }
     if a.runtime is .Rex { a.repo = place.clone() } else { a.project = place.clone() }
+    if is_same { return }
+    if a.runtime is .Rex { a.steps = false }
     a.is_own_base = false
     a.base.set("main")
     a.anew()
@@ -150,7 +163,9 @@ fn Agents.look_for_added(mut a: Agents, settings: data.Settings) {
 
 /// A repository of the settings, which say how it is used.
 fn Agents.work_in_repo(mut a: Agents, repo: data.LocalRepo) {
+    let old = a.folder()
     a.work_in(.Some(.Repo { path: repo.path.clone() }))
+    if a.folder() == old { return }
     a.clove = repo.uses_clove
     a.base.set(repo.default_branch)
 }
@@ -227,10 +242,14 @@ fn Agents.rex(a: Agents, was: data.Board, settings: data.Settings) -> Option<dat
     let .Some(new) = place.in_rex(a.base_branch(), a.clove) else { return .None }
     for repo in settings.rex.value.local_repos { if repo.value.path == new.repo_path { new.repo_title = repo.value.title.clone() } }
     let old = if was.rex is .Some(kept) { kept.value.clone() } else { new.clone() }
-    if old.repo_path == new.repo_path { new.repo_title = old.repo_title.clone() }
+    let is_same = old.repo_path == new.repo_path
+    if is_same { new.repo_title = old.repo_title.clone() }
+    // Never turned on while its switch is out of sight.
+    let had_yes: Option<bool> = if is_same { old.approve_clove_steps } else { .None }
+    let steps = if a.steps && !(a.worktrees && a.clove) { had_yes } else { turned(had_yes, a.steps) }
     .Some(data.RexWorkspace {
         auto_move_cards: a.moves, move_to_review_on_finish: turned(old.move_to_review_on_finish, a.to_review), project_folder: turned(old.project_folder, !a.worktrees)
-        approve_clove_steps: turned(old.approve_clove_steps, a.steps), auto_remove_clean_worktree: turned(old.auto_remove_clean_worktree, a.cleans)
+        approve_clove_steps: steps, auto_remove_clean_worktree: turned(old.auto_remove_clean_worktree, a.cleans)
         session_name: old.session_name.clone(), models: a.rex_models(old.models), ..new
     })
 }

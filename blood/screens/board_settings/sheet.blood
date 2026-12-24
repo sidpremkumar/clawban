@@ -431,8 +431,8 @@ priv fn Screen.pick(mut s: Screen, ix: u64, mut cmds: ui.Cmds<In>) {
         .Place => match screens.pick.spot_of(s.draft.agents.places(settings), s.draft.agents.place(), id) {
             .Some(.Unset) => s.draft.agents.work_in(.None)
             .Some(.At(place)) => {
-                s.draft.agents.work_in(.Some(place.clone()))
-                for repo in settings.rex.value.local_repos { if repo.value.path == place.folder() { s.draft.agents.work_in_repo(repo.value) } }
+                let mine: Vec<data.LocalRepo> = [repo.value.clone() for repo in settings.rex.value.local_repos if place is .Repo { path } && repo.value.path == path]
+                if mine.is_empty() { s.draft.agents.work_in(.Some(place)) } else { s.draft.agents.work_in_repo(mine[0]) }
             }
             .Some(.ChooseFolder) => s.outs.push(.ChooseFolder)
             .None => ()

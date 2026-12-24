@@ -110,6 +110,71 @@ test "a board in Rex keeps what the sheet doesn't show, and a wrong model can't 
     assert r.edits() == [.Rex(.Some(data.RexWorkspace { approve_clove_steps: .Some(true), auto_remove_clean_worktree: .Some(true), models: .Some(models), ..was.clone() }))]
 }
 
+test "the yes to a repository's own commands is for that repository alone, and the same one picked again changes nothing" {
+    let was = data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "Kettle", base_branch: "steam", approve_clove_steps: .Some(true) }
+    let settings = with_rex()
+    settings.rex.value.local_repos[0].value.uses_clove = true
+    settings.rex.value.local_repos.push(json.keep(data.LocalRepo { default_branch: "main", path: "/made-up/teapot", title: "Teapot", uses_clove: true }))
+    let teapot: data.BoardEdit = .Rex(.Some(data.RexWorkspace { repo_path: "/made-up/teapot", repo_title: "Teapot" }))
+    let picked = rig_with(in_rex(was), settings)
+    picked.press("Repository")
+    picked.press("teapot")
+    assert picked.edits() == [teapot.clone()]
+    // Back again it has to be said anew.
+    picked.a.s.answered("No.")
+    picked.settle()
+    picked.press("Repository")
+    picked.press("kettle")
+    assert picked.edits() == [.Rex(.Some(data.RexWorkspace { base_branch: "main", approve_clove_steps: .None, ..was.clone() }))]
+
+    let chosen = rig_with(in_rex(was), settings)
+    chosen.press("Repository")
+    chosen.press("Choose folder")
+    chosen.a.s.chose_folder("/made-up/teapot/src")
+    chosen.a.s.added("")
+    let more = settings.clone()
+    more.rex.value.local_repos[1].value.path = "/made-up/teapot/src"
+    chosen.a.s.know(more)
+    chosen.settle()
+    assert chosen.a.s.draft.agents.folder() == "/made-up/teapot/src" && !chosen.a.s.draft.agents.steps
+
+    let same = rig_with(in_rex(was), settings)
+    same.press("Repository")
+    same.press("kettle")
+    assert same.saves().is_empty()
+    same.types("Base branch, text field", "lid")
+    same.press("Repository")
+    same.press("kettle")
+    assert same.edits() == [.Rex(.Some(data.RexWorkspace { base_branch: "lid", ..was.clone() }))]
+}
+
+test "the yes to a repository's own commands is never sent anew while its switch is out of sight" {
+    let was = data.RexWorkspace { repo_path: "/made-up/kettle", repo_title: "Kettle" }
+    for hides in ["Use Clove", "Give each agent its own worktree"] {
+        let r = rig_with(in_rex(was), with_rex())
+        r.press("Run the repository's Clove setup")
+        r.press(hides)
+        assert !r.says().contains("Run the repository's Clove setup")
+        let .Some(sent) = r.a.s.draft.agents.rex(r.page.board, with_rex()) else { assert false; return }
+        assert sent != was && sent.approve_clove_steps.is_none()
+        // What the board had stays, as nobody changed it.
+        let had = data.RexWorkspace { approve_clove_steps: .Some(true), ..was.clone() }
+        let kept = rig_with(in_rex(had), with_rex())
+        kept.press(hides)
+        let .Some(still) = kept.a.s.draft.agents.rex(kept.page.board, with_rex()) else { assert false; return }
+        assert still != had && still.approve_clove_steps == .Some(true)
+    }
+}
+
+test "a project of T3's stays one when its folder is a repository of the settings too" {
+    let r = rig_with(in_t3(), with_rex())
+    r.a.s.heard(.Projects, .Ok([data.Named { id: "p3", name: "Whistle", more: "/made-up/kettle" }]))
+    r.settle()
+    r.press("Project")
+    r.press("Whistle")
+    assert r.a.s.wrong() == "" && r.edits() == [.T3(.Some(data.T3Workspace { project_id: base.TextId { text: "p3" }, project_title: "Whistle", workspace_root: "/made-up/kettle", base_branch: "main" }))]
+}
+
 test "another runtime is asked about while somebody works on the board" {
     let quiet = rig_with(in_t3(), with_rex())
     quiet.press("Rex")
