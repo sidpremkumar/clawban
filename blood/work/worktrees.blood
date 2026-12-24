@@ -362,7 +362,7 @@ fn remove_worktree(path: str, why: outside.Going, allowed: Option<str>) needs { 
     run.timeout_ms = CHANGE_MS
     // The checks took a moment, and only what they looked at may go.
     if real(at.path) != .Some(at.path.clone()) || real(at.repo) != .Some(at.repo.clone()) { fail refused("The worktree stays, since another folder took its place meanwhile.") }
-    let ran = outside.Programs.run(run) catch { why => fail if why.fault == .TimedOut { outside.Failed { why: "${why.why} Its folder may be half deleted: ${at.path}", ..why } } else { why } }
+    let ran = outside.Programs.run(run) catch { no => fail if no.fault == .TimedOut { outside.Failed { why: "${no.why} Its folder may be half deleted: ${at.path}", ..no } } else { no } }
     if ran.status == 0 { return }
     if at.kind is .Clove && !(why is .GivenUpAlone) && says(ran, ["--keep-forks", "forked", "Forked", "has forks"]) {
         fail outside.Failed { fault: .Refused, why: data.HAS_FORKS, quoted: ran.errors.trim() }
