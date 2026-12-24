@@ -235,6 +235,7 @@ fn Owner.commit(mut o: Owner, move next: json.Kept<data.Workspace>, at: base.Mom
     let (before, now): (Vec<data.Trouble>, Vec<data.Trouble>) = (undelivered(o.boards.value), undelivered(next.value))
     for id in done_with(o.boards.value, next.value) { o.settled.push(id.clone()) }
     let is_shown: bool = waiting(o.boards.value) != waiting(next.value) || o.boards.value.before.is_some() && o.boards.value.before != next.value.before
+        || last_sync(o.boards.value) != last_sync(next.value)
     o.boards = next
     if o.sidebar_changed() { topics.push(.Boards) }
     let is_forgotten: bool = o.forget_gone()

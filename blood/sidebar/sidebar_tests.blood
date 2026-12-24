@@ -692,6 +692,12 @@ test "the foot says how the services stand, lists them, and offers Rex when told
     r.click(r.a.s.services_id().child("press"))
     let list = r.a.s.over.child("services")
     assert r.has(list)
+    let at = base.Moment { ms: 1_000_000 }
+    for (ms, says) in [(0i64, "Synced just now"), (59_999, "Synced just now"), (300_000, "Synced 5m ago"), (7_200_000, "Synced 2h ago"), (-5_000, "Synced just now")] { assert synced(base.Moment { ms: at.ms + ms }, at) == says }
+    r.a.s.now = base.Moment { ms: at.ms + 300_000 }
+    r.a.s.services = [data.ServiceRow { service: .Linear, state: .Works, says: "Connected as Ada.", synced_at: .Some(at) }]
+    r.settle()
+    assert r.says().contains("Synced 5m ago") && !r.says().contains("Connected as Ada.")
     r.key(.Escape)
     assert !r.has(list)
     r.a.s.offers_rex = true
