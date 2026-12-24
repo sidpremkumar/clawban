@@ -106,7 +106,7 @@ test "what goes along with the user's words is told apart from them, holds no se
             let before: data.Workspace = o.boards.value.clone()
             // The user's own words stay, also with a key in them.
             let words = "Yes, go on. $own"
-            let after: Vec<Errand> = o.act_all([data.Ask { change: "a", by: .User, command: .Agent(.Send { thread: base.TextId<base.of.Thread> { text: seat.clone() }, text: words.clone(), deliver: .AfterTurn }) }], AT).after
+            let after: Vec<Errand> = o.act_all([data.Ask { change: "$seat", by: .User, command: .Agent(.Send { thread: base.TextId<base.of.Thread> { text: seat.clone() }, text: words.clone(), deliver: .AfterTurn }) }], AT).after
             let .Agent(.Send { text, .. }) = after[0].command else { assert false; return }
             assert after.len() == 1 && text.starts_with("$words\n\n[Clawban] ") && data.own_words(text).0 == words
             for part in ["ib-1", "ib-2", "ib-3", "Q1 Is it [REDACTED]?"] { std.test.assert_eq("$seat $part", text.contains(part), true) }
@@ -114,7 +114,9 @@ test "what goes along with the user's words is told apart from them, holds no se
             assert o.boards.value.boards == before.boards && o.boards.value.missions == before.missions
             // Nobody else's words get them.
             for by in [data.Caller.Agent, .Minion { board: HOME }] {
-                for errand in o.act_all([data.Ask { change: "", by, command: .Agent(.Send { thread: base.TextId<base.of.Thread> { text: seat.clone() }, text: "Hi", deliver: .AfterTurn }) }], AT).after { assert errand.command is .Agent(.Send { text: "Hi", .. }) }
+                let did: Done = o.act_all([data.Ask { change: "$seat ${std.json.encode<data.Caller>(by)}", by, command: .Agent(.Send { thread: base.TextId<base.of.Thread> { text: seat.clone() }, text: "Hi", deliver: .AfterTurn }) }], AT)
+                std.test.assert_eq("$seat by ${std.json.encode<data.Caller>(by)}", why(did.answers[0]), "")
+                assert did.after.len() == 1 && did.after[0].command is .Agent(.Send { text: "Hi", .. })
             }
         }
     }
