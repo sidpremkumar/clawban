@@ -225,11 +225,13 @@ pub fn Host.open(path: str, faults: u32) -> Host needs { std.sys.Fs, std.sys.Ran
     h
 }
 
+priv const UNREADABLE: str = "Some text you hadn't sent is damaged and can't be shown. The file with it stays on this iPhone."
+
 /// What is typed and not sent goes to the file, if it is another than there. First come the words that couldn't be read until now.
 pub fn Host.save(mut h: Host) -> bool needs { std.sys.Fs, std.sys.Random } {
     for (n, text) in h.keep.look() {
         // What the phone can't make sense of keeps its file.
-        if h.phone.bring_back(text) { h.keep.taken.push(n) }
+        if text is .Some(it) && h.phone.bring_back(it) { h.keep.taken.push(n) } else { h.phone.trouble = UNREADABLE }
         h.surface.window.invalidate()
     }
     h.keep.save(h.phone.unsent())

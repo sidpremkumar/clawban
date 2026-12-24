@@ -25,26 +25,26 @@ priv fn number_of(name: str) -> u64 {
     try { std.num.parse_u64(name[7..name.len() - 5])? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
 }
 
-/// The words of earlier runs that can be read by now, the newest first, each with its file. After one fault in a row those of the last run.
+/// The words of earlier runs that can be read by now, the newest first, each with its file; none for one that is no text. After one fault in a row those of the last run.
 /// If it fails once more, it may be over them, so every file waits until the app starts anew, and tries them all.
-fn Keep.look(mut k: Keep) -> Vec<(u64, str)> needs { std.sys.Fs } {
+fn Keep.look(mut k: Keep) -> Vec<(u64, Option<str>)> needs { std.sys.Fs } {
     if k.folder.is_none() { k.folder = try { .Some(files.Folder.open(k.path)?) } catch { files.Failed { .. } => .None } }
     let .Some(f) = k.folder.clone() else { return [] }
     if k.own == 0 {
-        let there: Option<Vec<u64>> = try { .Some([number_of(e.name) for e in std.sys.Fs.list(k.path)?]) } catch { _ => .None }
+        let there: Option<Vec<u64>> = try { .Some([number_of(e.name) for e in std.sys.Fs.list(k.path)?]) } catch { std.sys.IoError { .. } => .None }
         let .Some(all) = there else { return [] }
-        if k.faults == 0 { let _ = try { f.clear_leftovers()? } }
+        if k.faults == 0 { let _ = (try f.clear_leftovers()).is_ok() }
         all.retain({ n => n > 0 })
         all.sort_by({ a, b => b.cmp(a) })
         k.own = 1 + (if all.len() > 0 { all[0] } else { 0 })
         k.left = [all[i] for i in 0..all.len() if i < match k.faults { 0 => all.len(), 1 => 1, _ => 0 }]
     }
-    let (found, later): (Vec<(u64, str)>, Vec<u64>) = ([], [])
+    let (found, later): (Vec<(u64, Option<str>)>, Vec<u64>) = ([], [])
     for n in std.mem.take(mut k.left) {
         let read: Option<Option<Vec<u8>>> = try { .Some(f.load(name_of(n), MOST)?) } catch { files.Failed { .. } => .None }
         match read {
-            // What is no text stays where it is.
-            .Some(.Some(bytes)) => { let _ = try { found.push((n, std.text.from_utf8_slice(bytes.view_of())?.clone())) } catch { std.Malformed { .. } => () } }
+            // What is no text is no words of ours either, and stays where it is.
+            .Some(.Some(bytes)) => found.push((n, try { .Some(std.text.from_utf8_slice(bytes.view_of())?.clone()) } catch { std.Malformed { .. } => .None }))
             .Some(.None) => ()
             .None => later.push(n)
         }

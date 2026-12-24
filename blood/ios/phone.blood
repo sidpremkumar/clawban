@@ -215,7 +215,7 @@ priv fn Phone.is_answered(p: Phone, command: data.Command) -> bool {
     for held in p.pages.held {
         match command {
             .Inbox(.Answer { board, item, .. }) | .Inbox(.Dismiss { board, item, .. }) | .Inbox(.Discuss { board, item, .. }) =>
-                if held.read == .Inbox(.Some(board.clone())) && held.page is .Inbox(rows) { return !rows.any({ row => row.item.id == item && row.item.resolved_at.is_none() }) }
+                if held.read == .Inbox(.Some(board)) && held.page is .Inbox(rows) { return !rows.any({ row => row.item.id == item && row.item.resolved_at.is_none() }) }
             .Agent(.Answer { thread, request, .. }) => {
                 if held.page is .Card(page) && page.row.thread == .Some(thread.clone()) { return !page.requests.any({ r => r.id == request }) }
                 if held.page is .Chat(page) && page.thread.id == thread { return !page.requests.any({ r => r.id == request }) }

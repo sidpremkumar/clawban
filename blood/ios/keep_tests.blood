@@ -17,6 +17,7 @@ test "what wasn't sent is there again when the app opens, and nothing of it stay
         }
         // Once they are sent, nothing of them stays.
         let sent = Host.open(AT, 0)
+        assert sent.phone.trouble == ""
         sent.phone.drafts = []
         assert sent.save() && std.sys.Fs.list(AT)?.is_empty()
     }
@@ -69,8 +70,8 @@ test "a file that can't be read yet is neither written over nor removed, and its
 
 priv fn kept(ask: str, words: str) -> str { { let all: Vec<screens.sent.Kept> = [screens.sent.Kept { key: "row", ask: ask.clone(), words: words.clone() }]; std.json.encode(all) } }
 
-test "an answer that comes back goes before what is typed there now, and one to an older question gives way" {
-    for (older, newer, want) in [(kept("q", "one"), kept("q", "two"), kept("q", "one two")), (kept("q", "one"), kept("r", "two"), kept("r", "two")), (kept("q", "one"), "", kept("q", "one"))] {
+test "an answer that comes back goes before what is typed there now, and one to another question stands beside it" {
+    for (older, newer, want) in [(kept("q", "one"), kept("q", "two"), kept("q", "one two")), (kept("q", "one"), kept("r", "two"), "${kept("r", "two").replace("]", "")},${kept("q", "one").replace("[", "")}"), (kept("q", "one"), "", kept("q", "one"))] {
         let p = Host.new().phone
         p.bridge.bring_back(newer)
         assert p.bring_back("{\"inbox\":\"${older.replace("\"", "\\\"")}\"}") && p.bridge.unsent() == want
@@ -87,7 +88,7 @@ test "a file that says nothing, a folder that can't be made and one that is gone
             let f = files.Folder.open(AT)?
             f.save("unsent-1.json", bytes.clone())?
             let h = Host.open(AT, 0)
-            assert h.phone.drafts.is_empty()
+            assert h.phone.drafts.is_empty() && h.phone.trouble == UNREADABLE
             // It stays on the disk as it is, whatever is typed, sent or fails.
             for typed in [true, false] {
                 h.phone.drafts = [drafted("a", "one") for _ in 0..1 if typed]
