@@ -28,8 +28,9 @@ pub fn draw(mut v: ui.View<In>, key: str, s: Screen, t: kit.Theme) {
         draw_learn_drawer(mut v, s, t)
         draw_mcp_panel(mut v, s, t)
         draw_capsule_panel(mut v, s, t)
+        draw_multiverse_bar(mut v, s, t)
         if !s.url_error.is_empty() { draw_error(mut v, s.url_error, t) }
-        if s.stage_visible() || !s.web.url.is_empty() { draw_tier_banner(mut v, s, t) }
+        if !s.multiverse.active && (s.stage_visible() || !s.web.url.is_empty()) { draw_tier_banner(mut v, s, t) }
         draw_stage_body(mut v, s, t)
         if s.stage_visible() {
             draw_time_strip(mut v, s, t)
@@ -48,6 +49,7 @@ priv fn draw_url_bar(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
         kit.button(mut v, "open", "Open", kit.ButtonLook { kind: .Primary, icon: "arrow.right.circle", tip: "Open URL in live stage" }, t, .Open)
         kit.button(mut v, "pin_mode", if s.pin_mode { "Pin Mode: On" } else { "Pin Mode" }, kit.ButtonLook { kind: .Plain, on: .Some(s.pin_mode), tint: if s.pin_mode { .Some(t.shade(.Purple)) } else { .None }, icon: "pin.fill", shortcut: "⇧⌘P", tip: "Pin buttons or a[href] links without navigating" }, t, .TogglePinMode)
         kit.button(mut v, "split", if s.split { "Split: On" } else { "Split" }, kit.ButtonLook { kind: .Plain, on: .Some(s.split), tint: if s.split { .Some(t.shade(.Blue)) } else { .None }, icon: "rectangle.split.2x1", tip: "Side-by-side two-persona stages with isolated stores" }, t, .ToggleSplit)
+        kit.button(mut v, "multiverse", if s.multiverse.active { "Multiverse: On" } else { "Multiverse" }, kit.ButtonLook { kind: .Plain, on: .Some(s.multiverse.active), tint: if s.multiverse.active { .Some(t.shade(.Purple)) } else { .None }, icon: "rectangle.split.3x1", tip: "Synchronized semantic Multiverse across 2–3 scaled branch Worlds" }, t, .ToggleMultiverse)
         if s.stage_visible() {
             kit.icon_button(mut v, "reload", "Reload stage", "arrow.clockwise", kit.ButtonLook {}, t, .Reload)
             kit.button(mut v, "close", "Close", kit.ButtonLook { icon: "xmark", tip: "Close live stage and terminate WebContent" }, t, .CloseStage)
@@ -83,6 +85,10 @@ priv fn draw_tier_banner(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
 }
 
 priv fn draw_stage_body(mut v: ui.View<In>, s: Screen, t: kit.Theme) {
+    if s.multiverse.active {
+        draw_multiverse_stages(mut v, s, t)
+        return
+    }
     match s.web.status {
         .Empty => {
             let repo_note = if s.selected_repo.is_empty() {

@@ -171,7 +171,7 @@ pub fn Web.apply(mut w: Web, move ev: SurfaceEvent) {
             w.xray_suppressed = suppressed
         }
         .PinModeChanged { on } => w.pin_mode = on
-        .Pinned(_) => ()
+        .Pinned(_) | .MasterAction(_) | .SemanticReplay(_) | .DomSnapshot(_) => ()
         .Closed { why } => {
             w.status = if why.is_empty() { .Empty } else { .Failed { why } }
             w.xray = .None

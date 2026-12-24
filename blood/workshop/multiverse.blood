@@ -1,0 +1,575 @@
+/// Semantic Multiverse coordinator across 2–3 isolated scaled branch Worlds (S10).
+/// Drives all panes through the 5-call `Surface` trait (D3), enforces shared D4 event-order schedules,
+/// computes desktop-preserving `WKWebView.pageZoom`, resolves ranked semantic targets (never blind coordinates),
+/// aligns barriers across Worlds, computes DOM + HTTP + timing + masked visual diffs, and pauses safely on missing targets.
+namespace workshop
+
+pub const MIN_MULTIVERSE_WORLDS: u64 = 2
+pub const MAX_MULTIVERSE_WORLDS: u64 = 3
+pub const DEFAULT_LOGICAL_WIDTH: f64 = 1200.0
+pub const MIN_LOGICAL_WIDTH: f64 = 1024.0
+pub const MAX_LOGICAL_WIDTH: f64 = 1440.0
+pub const MIN_PAGE_ZOOM: f64 = 0.25
+pub const MAX_PAGE_ZOOM: f64 = 1.0
+
+/// Ranked semantic target (D3/S10: `testId` > ARIA `role`/`name` > `appKey` > `selector`; NEVER blind coordinates).
+@derive(Eq, Show)
+pub struct SemanticTarget {
+    pub test_id: str = ""
+    pub aria_role: str = ""
+    pub aria_name: str = ""
+    pub app_key: str = ""
+    pub selector: str = ""
+}
+
+pub fn SemanticTarget.is_empty(t: SemanticTarget) -> bool {
+    t.test_id.is_empty() && t.aria_role.is_empty() && t.aria_name.is_empty() && t.app_key.is_empty() && t.selector.is_empty()
+}
+
+pub fn SemanticTarget.ranked_label(t: SemanticTarget) -> str {
+    if !t.test_id.is_empty() { return "testId=${t.test_id}" }
+    if !t.aria_name.is_empty() {
+        let r = if t.aria_role.is_empty() { "any" } else { t.aria_role }
+        return "role=$r name=\"${t.aria_name}\""
+    }
+    if !t.app_key.is_empty() { return "key=${t.app_key}" }
+    if !t.selector.is_empty() { return "selector=${t.selector}" }
+    "unknown-target"
+}
+
+@derive(Eq, Show)
+pub struct DomCandidate {
+    pub test_id: str = ""
+    pub aria_role: str = ""
+    pub aria_name: str = ""
+    pub app_key: str = ""
+    pub selector: str = ""
+    pub visible: bool = true
+    pub x: i64 = 0
+    pub y: i64 = 0
+}
+
+/// Pure ranked semantic resolution over DOM candidates: `testId` > ARIA `role`/`name` > `appKey` > `selector`.
+/// Never falls back to pixel coordinates.
+pub fn SemanticTarget.resolve(t: SemanticTarget, nodes: [DomCandidate]) -> Option<(str, DomCandidate)> {
+    if !t.test_id.is_empty() {
+        for n in nodes { if n.visible && n.test_id == t.test_id { return .Some(("testId", n.clone())) } }
+    }
+    if !t.aria_role.is_empty() || !t.aria_name.is_empty() {
+        for n in nodes {
+            if !n.visible { continue }
+            let role_ok = t.aria_role.is_empty() || std.text.eq_ignore_ascii_case(n.aria_role, t.aria_role)
+            let name_ok = t.aria_name.is_empty() || std.text.eq_ignore_ascii_case(n.aria_name.trim(), t.aria_name.trim())
+            if role_ok && name_ok { return .Some(("aria", n.clone())) }
+        }
+    }
+    if !t.app_key.is_empty() {
+        for n in nodes { if n.visible && n.app_key == t.app_key { return .Some(("appKey", n.clone())) } }
+    }
+    if !t.selector.is_empty() {
+        for n in nodes { if n.visible && n.selector == t.selector { return .Some(("selector", n.clone())) } }
+    }
+    .None
+}
+
+@derive(Eq, Show)
+pub struct SemanticAction {
+    pub action_id: u64 = 0
+    pub kind: str = "click"
+    pub target: SemanticTarget = SemanticTarget {}
+    pub text: str = ""
+}
+
+pub fn SemanticAction.to_surface_input(a: SemanticAction) -> SurfaceInput {
+    if a.kind == "type" {
+        .SemanticType { action_id: a.action_id, test_id: a.target.test_id.clone(), aria_role: a.target.aria_role.clone(), aria_name: a.target.aria_name.clone(), app_key: a.target.app_key.clone(), selector: a.target.selector.clone(), text: a.text.clone() }
+    } else {
+        .SemanticClick { action_id: a.action_id, test_id: a.target.test_id.clone(), aria_role: a.target.aria_role.clone(), aria_name: a.target.aria_name.clone(), app_key: a.target.app_key.clone(), selector: a.target.selector.clone() }
+    }
+}
+
+@derive(Eq, Show)
+pub struct SemanticReplayResult {
+    pub action_id: u64 = 0
+    pub found: bool = false
+    pub matched_by: str = ""
+    pub anchor: str = ""
+    pub selector: str = ""
+    pub x: i64 = 0, pub y: i64 = 0, pub w: i64 = 0, pub h: i64 = 0
+    pub viewport_width: u32 = 0
+    pub mobile_collapsed: bool = false
+}
+
+@derive(Eq, Show)
+pub struct DomSummary {
+    pub viewport_width: u32 = 0
+    pub order_count: u64 = 0
+    pub rendered_note: str = ""
+    pub committed_note: str = ""
+    pub race_status: str = ""
+    pub mobile_collapsed: bool = false
+    pub visible_anchors: Vec<str> = []
+}
+
+@derive(Eq, Show)
+pub enum BarrierStatus {
+    Idle
+    Waiting { name: str, arrived: u32, total: u32 }
+    Aligned { name: str }
+    PausedMissingTarget { world_id: str, branch: str, anchor: str }
+    TimedOut { name: str, missing_worlds: Vec<str> }
+}
+
+@derive(Eq, Show)
+pub struct RequestCountDiff {
+    pub method: str
+    pub path: str
+    pub master_count: u64
+    pub candidate_count: u64
+    pub master_status: u32 = 0
+    pub candidate_status: u32 = 0
+    pub schema_diff: str = ""
+}
+
+@derive(Eq, Show)
+pub struct WorldDiff {
+    pub world_id: str
+    pub branch: str
+    pub request_diffs: Vec<RequestCountDiff> = []
+    pub dom_diffs: Vec<str> = []
+    pub timing_diff_ms: f64 = 0.0
+    pub visual_delta_pct: f64 = 0.0
+    pub layout_shift: str = ""
+    pub diverged: bool = false
+    pub headline: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub struct MaskRect { pub x: u32, pub y: u32, pub w: u32, pub h: u32 }
+
+@derive(Eq, Show)
+pub struct BarrierSpec {
+    pub name: str = "order-request-observed"
+    pub method: str = "POST"
+    pub path: str = "/api/order"
+}
+
+@derive(Eq, Show)
+pub struct WorldBranchSpec {
+    pub branch: str
+    pub label: str = ""
+    pub url: str = ""
+    pub auth_token: str = ""
+}
+
+/// Computes percentage of differing RGB pixels between two equal-sized buffers while ignoring dynamic `masks` (e.g. clocks).
+pub fn masked_visual_delta_pct(a: [u8], b: [u8], width: u32, height: u32, masks: [MaskRect]) -> f64 {
+    let total = width.to_u64() * height.to_u64()
+    if total == 0 || a.len < total * 3 || b.len < total * 3 { return 0.0 }
+    let checked: u64 = 0
+    let diff: u64 = 0
+    for py in 0..height {
+        for px in 0..width {
+            if masks.any({ m => px >= m.x && px < m.x + m.w && py >= m.y && py < m.y + m.h }) { continue }
+            checked += 1
+            let off = (py.to_u64() * width.to_u64() + px.to_u64()) * 3
+            if a[off] != b[off] || a[off + 1] != b[off + 1] || a[off + 2] != b[off + 2] { diff += 1 }
+        }
+    }
+    if checked == 0 { 0.0 } else { (diff.to_f64() * 100.0) / checked.to_f64() }
+}
+
+/// Computes `WKWebView.pageZoom` so a pane of `pane_width` pt preserves a full desktop logical viewport (`>= 1024pt`).
+pub fn compute_page_zoom(pane_width: f64, logical_width: f64) -> f64 {
+    let logical = std.num.max(MIN_LOGICAL_WIDTH, std.num.min(logical_width, MAX_LOGICAL_WIDTH))
+    if pane_width <= 0.0 { return 0.5 }
+    let raw = pane_width / logical
+    let clamped = std.num.max(MIN_PAGE_ZOOM, std.num.min(raw, MAX_PAGE_ZOOM))
+    std.f64.round(clamped * 100.0) / 100.0
+}
+
+pub fn effective_viewport_px(pane_width: f64, page_zoom: f64) -> u32 {
+    if pane_width <= 0.0 || page_zoom <= 0.0 { return 0 }
+    std.f64.round(pane_width / page_zoom).to_u32()
+}
+
+pub struct MultiverseWorld {
+    pub id: str
+    pub branch: str
+    pub label: str
+    pub slot: u32
+    pub url: str = ""
+    pub auth_token: str = ""
+    pub web: Web = Web {}
+    pub pane_width: f64 = 480.0
+    pub logical_width: f64 = DEFAULT_LOGICAL_WIDTH
+    pub page_zoom: f64 = 0.40
+    pub dom: DomSummary = DomSummary {}
+    pub last_replay: Option<SemanticReplayResult> = .None
+    pub barrier_arrived: bool = false
+    pub missing_anchor: str = ""
+    pub obs_branch: str = ""
+}
+
+pub fn MultiverseWorld.order_post_count(w: MultiverseWorld) -> u64 {
+    let n: u64 = 0
+    for r in w.web.ring.all() {
+        if std.text.eq_ignore_ascii_case(r.method, "POST") && flow_short_path(r.url) == "/api/order" { n += 1 }
+    }
+    if n == 0 {
+        for f in w.web.flows {
+            if std.text.eq_ignore_ascii_case(f.method, "POST") && flow_short_path(f.url) == "/api/order" { n += 1 }
+        }
+    }
+    n
+}
+
+pub fn MultiverseWorld.effective_orders(w: MultiverseWorld) -> u64 {
+    std.num.max(w.dom.order_count, w.order_post_count())
+}
+
+pub struct Multiverse {
+    pub run_id: str = "r1"
+    pub active: bool = false
+    pub synced_hands: bool = true
+    pub master_index: u64 = 0
+    pub logical_width: f64 = DEFAULT_LOGICAL_WIDTH
+    pub shared_schedule: Schedule = Schedule {}
+    pub worlds: Vec<MultiverseWorld> = []
+    pub barrier: BarrierStatus = .Idle
+    pub active_barrier_name: str = ""
+    pub active_barrier_method: str = ""
+    pub active_barrier_path: str = ""
+    pub barrier_started_ms: u64 = 0
+    pub barrier_timeout_ms: u64 = 5_000
+    pub paused_reason: str = ""
+    pub diffs: Vec<WorldDiff> = []
+    pub last_action: Option<SemanticAction> = .None
+    priv next_action_id: u64 = 1
+}
+
+pub fn Multiverse.new(run_id: str = "r1", logical_width: f64 = DEFAULT_LOGICAL_WIDTH) -> Multiverse {
+    let lw = std.num.max(MIN_LOGICAL_WIDTH, std.num.min(logical_width, MAX_LOGICAL_WIDTH))
+    Multiverse { run_id: run_id.clone(), logical_width: lw }
+}
+
+/// Adds a participating branch World (up to `MAX_MULTIVERSE_WORLDS = 3`).
+pub fn Multiverse.add_world(mut m: Multiverse, id: str, branch: str, label: str, slot: u32, url: str = "", auth_token: str = "") -> bool {
+    if m.worlds.len() >= MAX_MULTIVERSE_WORLDS { return false }
+    let policy = TrustPolicy { owned_hosts: ["127.0.0.1", "localhost"] }
+    let web = Web.new(policy, RING_CAP_BYTES, label)
+    if !url.is_empty() { web.url = url.clone(); web.tier = classify_url(url, policy) }
+    web.schedule = m.shared_schedule.clone()
+    let obs = "multiverse/${m.run_id}/$branch"
+    m.worlds.push(MultiverseWorld {
+        id: id.clone(), branch: branch.clone(), label: label.clone(), slot, url: url.clone()
+        auth_token: auth_token.clone(), web, logical_width: m.logical_width, obs_branch: obs
+    })
+    true
+}
+
+pub fn Multiverse.is_paused(m: Multiverse) -> bool { m.barrier is .PausedMissingTarget { .. } }
+
+pub fn Multiverse.set_master(mut m: Multiverse, idx: u64) -> bool {
+    if idx >= m.worlds.len() { return false }
+    m.master_index = idx
+    m.recompute_diffs()
+    true
+}
+
+/// Computes and stores desktop-preserving `pageZoom` across all 2–3 panes for `total_width` pt.
+pub fn Multiverse.configure_viewports(mut m: Multiverse, total_width: f64, logical_width: f64 = 0.0) -> Vec<(u32, f64)> {
+    if logical_width > 0.0 {
+        m.logical_width = std.num.max(MIN_LOGICAL_WIDTH, std.num.min(logical_width, MAX_LOGICAL_WIDTH))
+    }
+    let count = m.worlds.len()
+    if count == 0 { return [] }
+    let pane_w = std.num.max(240.0, (total_width - (count - 1).to_f64() * 2.0) / count.to_f64())
+    let zoom = compute_page_zoom(pane_w, m.logical_width)
+    let out: Vec<(u32, f64)> = []
+    for i in 0..count {
+        m.worlds[i].pane_width = pane_w
+        m.worlds[i].logical_width = m.logical_width
+        m.worlds[i].page_zoom = zoom
+        out.push((m.worlds[i].slot, zoom))
+    }
+    out
+}
+
+/// Applies one shared D4 event-order schedule identically across all participating Worlds.
+pub fn Multiverse.apply_shared_schedule(mut m: Multiverse, move schedule: Schedule) -> Vec<(u32, SurfaceInput)> {
+    m.shared_schedule = move schedule
+    let out: Vec<(u32, SurfaceInput)> = []
+    for w in mut m.worlds {
+        w.web.schedule = m.shared_schedule.clone()
+        let json = m.shared_schedule.to_json(w.web.tier)
+        out.push((w.slot, .SetSchedule { json }))
+    }
+    out
+}
+
+/// Installs the response-hold schedule for `POST /api/order` so `base` (no idempotency) vs `fix` (guarded) diverges cleanly.
+pub fn Multiverse.install_order_hold_schedule(mut m: Multiverse, hold_ms: u64 = 250) -> Vec<(u32, SurfaceInput)> {
+    let s = Schedule.new()
+    let _ = s.add_rule(.Owned, Rule {
+        id: 1
+        match_op: OpMatcher { method: "POST", path_contains: "/api/order", occurrence: 1 }
+        action: .Delay { ms: hold_ms }
+    })
+    m.apply_shared_schedule(move s)
+}
+
+/// Broadcasts a semantic action across participating Worlds and arms a named barrier.
+/// If `followers_only` is true (live user click already ran in Master Driver), replays only on followers.
+pub fn Multiverse.dispatch_semantic(
+    mut m: Multiverse
+    target: SemanticTarget
+    barrier: BarrierSpec = BarrierSpec {}
+    kind: str = "click"
+    text: str = ""
+    now_ms: u64 = 0
+    followers_only: bool = false
+) -> Vec<(u32, SurfaceInput)> {
+    if !m.synced_hands || m.is_paused() || target.is_empty() || m.worlds.is_empty() { return [] }
+    let aid = m.next_action_id
+    m.next_action_id += 1
+    let action = SemanticAction { action_id: aid, kind: kind.clone(), target: target.clone(), text: text.clone() }
+    m.last_action = .Some(action.clone())
+    m.active_barrier_name = barrier.name.clone()
+    m.active_barrier_method = barrier.method.clone()
+    m.active_barrier_path = barrier.path.clone()
+    m.barrier_started_ms = now_ms
+    let input = action.to_surface_input()
+    let out: Vec<(u32, SurfaceInput)> = []
+    for i in 0..m.worlds.len() {
+        m.worlds[i].barrier_arrived = false
+        m.worlds[i].missing_anchor = ""
+        if followers_only && i == m.master_index { continue }
+        out.push((m.worlds[i].slot, input.clone()))
+    }
+    if !barrier.name.is_empty() {
+        m.barrier = .Waiting { name: barrier.name.clone(), arrived: 0, total: m.worlds.len().to_u32() }
+    }
+    out
+}
+
+/// Clears a missing-target pause so the user can resume or continue after switching branches.
+pub fn Multiverse.resume(mut m: Multiverse) {
+    m.paused_reason = ""
+    for w in mut m.worlds { w.missing_anchor = "" }
+    m.barrier = .Idle
+}
+
+/// Switches a World pane to a different branch/URL (e.g. switching to `missing-btn`) and resets its per-pane telemetry.
+pub fn Multiverse.switch_world_branch(mut m: Multiverse, idx: u64, spec: WorldBranchSpec) -> bool {
+    if idx >= m.worlds.len() { return false }
+    let lbl = if spec.label.is_empty() { spec.branch.clone() } else { spec.label.clone() }
+    m.worlds[idx].branch = spec.branch.clone()
+    m.worlds[idx].label = lbl
+    m.worlds[idx].url = spec.url.clone()
+    m.worlds[idx].auth_token = spec.auth_token.clone()
+    m.worlds[idx].obs_branch = "multiverse/${m.run_id}/${spec.branch}"
+    m.worlds[idx].missing_anchor = ""
+    m.worlds[idx].last_replay = .None
+    m.worlds[idx].barrier_arrived = false
+    m.worlds[idx].dom = DomSummary {}
+    m.worlds[idx].web.ring.clear()
+    m.worlds[idx].web.flows.clear()
+    m.recompute_diffs()
+    true
+}
+
+priv fn Multiverse.check_barrier_progress(mut m: Multiverse) {
+    if m.is_paused() || m.active_barrier_name.is_empty() { return }
+    let arrived: u32 = 0
+    for w in m.worlds { if w.barrier_arrived { arrived += 1 } }
+    let total = m.worlds.len().to_u32()
+    if total > 0 && arrived >= total {
+        m.barrier = .Aligned { name: m.active_barrier_name.clone() }
+    } else {
+        m.barrier = .Waiting { name: m.active_barrier_name.clone(), arrived, total }
+    }
+}
+
+pub fn Multiverse.check_barrier_timeout(mut m: Multiverse, now_ms: u64) {
+    if !(m.barrier is .Waiting { .. }) || m.active_barrier_name.is_empty() { return }
+    let elapsed = if now_ms >= m.barrier_started_ms { now_ms - m.barrier_started_ms } else { 0 }
+    if elapsed < m.barrier_timeout_ms { return }
+    let missing: Vec<str> = [w.branch.clone() for w in m.worlds if !w.barrier_arrived]
+    m.barrier = .TimedOut { name: m.active_barrier_name.clone(), missing_worlds: missing }
+}
+
+/// Applies one `SurfaceEvent` emitted by `worlds[world_idx]`.
+/// Returns follow-up `(slot, SurfaceInput)` broadcasts if a live Master Driver click needs semantic replay on followers.
+pub fn Multiverse.on_world_event(mut m: Multiverse, world_idx: u64, move ev: SurfaceEvent, now_ms: u64 = 0) -> Vec<(u32, SurfaceInput)> {
+    if world_idx >= m.worlds.len() { return [] }
+    match ev {
+        .MasterAction(act) => {
+            if world_idx == m.master_index && m.synced_hands && !m.is_paused() && !act.target.is_empty() {
+                let spec = if act.target.test_id == "place-order-btn" || std.text.eq_ignore_ascii_case(act.target.aria_name, "place order") {
+                    BarrierSpec { name: "order-request-observed", method: "POST", path: "/api/order" }
+                } else {
+                    BarrierSpec { name: "semantic-action-observed", method: "", path: "" }
+                }
+                return m.dispatch_semantic(act.target, spec, act.kind, act.text, now_ms, true)
+            }
+            return []
+        }
+        .SemanticReplay(res) => {
+            m.worlds[world_idx].last_replay = .Some(res.clone())
+            if res.viewport_width > 0 {
+                m.worlds[world_idx].dom.viewport_width = res.viewport_width
+                m.worlds[world_idx].dom.mobile_collapsed = res.mobile_collapsed
+            }
+            if !res.found {
+                let anchor = if !res.anchor.is_empty() { res.anchor.clone() } else { "unknown-target" }
+                m.worlds[world_idx].missing_anchor = anchor.clone()
+                m.paused_reason = "Paused: branch '${m.worlds[world_idx].branch}' is missing semantic anchor $anchor (0 blind clicks sent)."
+                m.barrier = .PausedMissingTarget { world_id: m.worlds[world_idx].id.clone(), branch: m.worlds[world_idx].branch.clone(), anchor }
+            } else if m.active_barrier_path.is_empty() {
+                m.worlds[world_idx].barrier_arrived = true
+                m.check_barrier_progress()
+            }
+            m.recompute_diffs()
+            return []
+        }
+        .DomSnapshot(snap) => {
+            m.worlds[world_idx].dom = snap
+            m.recompute_diffs()
+            return []
+        }
+        other => {
+            let match_barrier = match other {
+                .Request(r) => !m.active_barrier_path.is_empty()
+                    && (m.active_barrier_method.is_empty() || std.text.eq_ignore_ascii_case(r.method, m.active_barrier_method))
+                    && flow_short_path(r.url).contains(m.active_barrier_path)
+                .Flow(f) => !m.active_barrier_path.is_empty()
+                    && (m.active_barrier_method.is_empty() || std.text.eq_ignore_ascii_case(f.method, m.active_barrier_method))
+                    && flow_short_path(f.url).contains(m.active_barrier_path)
+                _ => false
+            }
+            m.worlds[world_idx].web.apply(move other)
+            if match_barrier {
+                m.worlds[world_idx].barrier_arrived = true
+                m.check_barrier_progress()
+            }
+            m.recompute_diffs()
+            return []
+        }
+    }
+}
+
+priv fn add_req_count(mut out: Vec<(str, str, u64, u32, f64)>, method: str, path: str, status: u32, dur: f64) {
+    for i in 0..out.len() {
+        if out[i].0 == method && out[i].1 == path {
+            out[i].2 += 1
+            out[i].3 = status
+            out[i].4 += dur
+            return
+        }
+    }
+    out.push((method.clone(), path.clone(), 1, status, dur))
+}
+
+priv fn count_requests(w: MultiverseWorld) -> Vec<(str, str, u64, u32, f64)> {
+    let out: Vec<(str, str, u64, u32, f64)> = []
+    if !w.web.ring.is_empty() {
+        for r in w.web.ring.all() { add_req_count(mut out, r.method, flow_short_path(r.url), r.status, r.duration_ms) }
+    } else {
+        for f in w.web.flows { if f.coverage is .Covered { add_req_count(mut out, f.method, flow_short_path(f.url), f.status, f.duration_ms) } }
+    }
+    out
+}
+
+priv fn format_orders(n: u64) -> str { if n == 1 { "1 order" } else { "$n orders" } }
+
+/// Recomputes structured DOM, HTTP count/status, layout-shift, and timing diffs against the active Master Driver World.
+pub fn Multiverse.recompute_diffs(mut m: Multiverse) {
+    m.diffs.clear()
+    if m.worlds.len() < 2 || m.master_index >= m.worlds.len() { return }
+    let master = m.worlds[m.master_index]
+    let m_reqs = count_requests(master)
+    let m_orders = master.effective_orders()
+
+    for i in 0..m.worlds.len() {
+        if i == m.master_index { continue }
+        let cand = m.worlds[i]
+        let c_reqs = count_requests(cand)
+        let req_diffs: Vec<RequestCountDiff> = []
+        let timing_delta: f64 = 0.0
+        let seen_keys: Vec<str> = []
+
+        for mr in m_reqs {
+            let key = "${mr.0} ${mr.1}"
+            seen_keys.push(key)
+            let c_cnt: u64 = 0
+            let c_st: u32 = 0
+            let c_dur: f64 = 0.0
+            for cr in c_reqs { if cr.0 == mr.0 && cr.1 == mr.1 { c_cnt = cr.2; c_st = cr.3; c_dur = cr.4 } }
+            timing_delta += c_dur - mr.4
+            if mr.2 != c_cnt || mr.3 != c_st {
+                let sdiff = if mr.3 != c_st { "status ${mr.3} vs $c_st" } else { "count ${mr.2} vs $c_cnt" }
+                req_diffs.push(RequestCountDiff { method: mr.0.clone(), path: mr.1.clone(), master_count: mr.2, candidate_count: c_cnt, master_status: mr.3, candidate_status: c_st, schema_diff: sdiff })
+            }
+        }
+        for cr in c_reqs {
+            let key = "${cr.0} ${cr.1}"
+            if !seen_keys.contains(key) {
+                timing_delta += cr.4
+                req_diffs.push(RequestCountDiff { method: cr.0.clone(), path: cr.1.clone(), master_count: 0, candidate_count: cr.2, master_status: 0, candidate_status: cr.3, schema_diff: "extra route on ${cand.branch}" })
+            }
+        }
+
+        let dom_diffs: Vec<str> = []
+        let c_orders = cand.effective_orders()
+        if m_orders != c_orders {
+            dom_diffs.push("${master.branch}: ${format_orders(m_orders)} vs ${cand.branch}: ${format_orders(c_orders)}")
+        }
+        if !master.dom.rendered_note.is_empty() && !cand.dom.rendered_note.is_empty() && master.dom.rendered_note != cand.dom.rendered_note {
+            dom_diffs.push("note: '${master.dom.rendered_note}' vs '${cand.dom.rendered_note}'")
+        }
+        if !cand.missing_anchor.is_empty() {
+            dom_diffs.push("MISSING target: ${cand.missing_anchor}")
+        }
+
+        let shift = ""
+        if master.last_replay is .Some(mr) && cand.last_replay is .Some(cr) && mr.found && cr.found {
+            let dx = cr.x - mr.x
+            let dy = cr.y - mr.y
+            if dx != 0 || dy != 0 {
+                shift = "shifted (${dx}px, ${dy}px) matched via ${cr.matched_by}"
+            }
+        }
+
+        let diverged = !req_diffs.is_empty() || !dom_diffs.is_empty() || !cand.missing_anchor.is_empty()
+        let headline = if !cand.missing_anchor.is_empty() {
+            "${cand.branch}: PAUSED missing ${cand.missing_anchor}"
+        } else if !req_diffs.is_empty() {
+            let r0 = req_diffs[0]
+            "${master.branch}: ${r0.master_count} ${r0.method} ${r0.path} (${format_orders(m_orders)}) vs ${cand.branch}: ${r0.candidate_count} ${r0.method} ${r0.path} (${format_orders(c_orders)})"
+        } else if !dom_diffs.is_empty() {
+            dom_diffs[0].clone()
+        } else {
+            "${master.branch} == ${cand.branch} (aligned)"
+        }
+
+        m.diffs.push(WorldDiff {
+            world_id: cand.id.clone(), branch: cand.branch.clone(), request_diffs: req_diffs
+            dom_diffs, timing_diff_ms: timing_delta, layout_shift: shift, diverged, headline
+        })
+    }
+}
+
+/// Closes Multiverse cleanly, returning every mounted slot ID so callers immediately terminate all `WebContent` processes.
+pub fn Multiverse.close(mut m: Multiverse) -> Vec<u32> {
+    let slots: Vec<u32> = [w.slot for w in m.worlds]
+    m.active = false
+    m.worlds.clear()
+    m.diffs.clear()
+    m.barrier = .Idle
+    m.paused_reason = ""
+    m.active_barrier_name = ""
+    m.last_action = .None
+    m.master_index = 0
+    slots
+}

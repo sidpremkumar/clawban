@@ -31,6 +31,10 @@ import urllib.request
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 SEQUENCE_TOKEN_GUARD = False
+ORDER_IDEMPOTENCY_GUARD = False
+SHIFTED_LAYOUT = False
+HIDE_ORDER_BUTTON = False
+VARIANT_LABEL = "base"
 FLAKY_PASS_LIMIT = 0
 BOOT_CRASH_MESSAGE = ""
 
@@ -67,23 +71,36 @@ HTML_PAGE = """<!doctype html>
   #save-status { color: #8fb4ff; font-size: 12px; }
   ul#order-list { list-style: none; padding: 0; margin: 8px 0 0; }
   ul#order-list li { padding: 4px 0; border-top: 1px solid #252c3d; font-size: 12px; color: #c7d0e2; }
+  .mobile-menu-btn { display: none; background: #7f1d1d; border-color: #ef4444; color: #fecaca; }
+  .desktop-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .shifted-order-bar { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-bottom: 12px; padding: 10px 14px; background: #141b2d; border: 1px solid #35476e; border-radius: 10px; max-width: 920px; }
+  .missing-notice { padding: 6px 10px; border-radius: 7px; background: rgba(245, 97, 97, 0.14); border: 1px solid rgba(245, 97, 97, 0.42); color: #ff9c9c; font-size: 12px; }
+  @media (max-width: 768px) {
+    .desktop-actions { display: none !important; }
+    .shifted-order-bar { display: none !important; }
+    .mobile-menu-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; }
+  }
 </style>
 </head>
 <body>
   <h1>
     Workshop Demo Store
+    <span id="variant-badge" data-testid="variant-badge" class="pill">branch: __VARIANT__</span>
+    <span id="viewport-badge" data-testid="viewport-badge" class="pill ls">viewport: desktop</span>
     <span id="persona-badge" class="pill">/me: (guest)</span>
     <span id="storage-badge" class="pill ls">localStorage: pending</span>
   </h1>
-  <p class="sub">Synthetic local fixture &middot; Split personas isolate cookie + localStorage; drag <strong>POST /api/save</strong> past <strong>GET /api/list</strong> on the Time Strip to reproduce the stale-refetch race.</p>
+  <p class="sub">Synthetic local fixture &middot; Desktop breakpoint stays active above 768px; Split personas isolate cookie + localStorage; drag <strong>POST /api/save</strong> past <strong>GET /api/list</strong> on the Time Strip to reproduce races.</p>
+  <button id="mobile-menu-btn" class="mobile-menu-btn" type="button">&#9776; Mobile Menu (Collapsed &le;768px)</button>
+  __SHIFTED_BAR__
 
   <div class="card" data-component="RaceControlCard">
     <label for="note-input">Order Note (editable input)</label>
     <input id="note-input" type="text" value="v2-fresh" placeholder="Type a synthetic note..." autocomplete="off">
-    <div class="row">
+    <div class="desktop-actions">
       <button id="race-btn" data-testid="save-refetch-btn" class="race" type="button">Save + Refetch</button>
       <button id="race20-btn" type="button">Run 20x Race</button>
-      <button id="order-btn" data-testid="place-order-btn" class="primary" type="button">Place Order</button>
+      __INLINE_ORDER_BTN__
       <button id="save-btn" type="button">Save Note (XHR)</button>
       <button id="list-btn" type="button">Refresh Orders</button>
       <a id="orders-link" data-testid="orders-link" data-source="OrdersNavLink" href="/orders" style="color:#8fb4ff;font-size:12px;margin-left:6px;">View Orders History</a>
@@ -139,7 +156,21 @@ APP_JS = """(() => {
   let renderedNote = 'v1-initial';
   let committedNote = 'v1-initial';
   const SEQUENCE_TOKEN_GUARD = __SEQ_GUARD__;
+  const ORDER_IDEMPOTENCY_GUARD = __ORDER_GUARD__;
   let latestSaveSeq = 0;
+  let orderInFlight = false;
+  let orderClickSeq = 0;
+
+  const viewportEl = document.getElementById('viewport-badge');
+  const updateViewportBadge = () => {
+    if (!viewportEl) return;
+    const w = Math.round(window.innerWidth || 0);
+    const desktop = w > 768;
+    viewportEl.className = desktop ? 'pill ls' : 'pill stale';
+    viewportEl.textContent = 'viewport: ' + w + 'px (' + (desktop ? 'desktop' : 'MOBILE COLLAPSED') + ')';
+  };
+  updateViewportBadge();
+  window.addEventListener('resize', updateViewportBadge);
 
   const updateRaceBadge = () => {
     renderedEl.textContent = renderedNote;
@@ -237,17 +268,37 @@ APP_JS = """(() => {
   document.getElementById('race-btn').addEventListener('click', () => { runSaveAndRefetch(); });
   document.getElementById('race20-btn').addEventListener('click', () => { runTwentyRace(); });
 
-  document.getElementById('order-btn').addEventListener('click', () => {
-    const note = noteEl.value || 'Widget Alpha';
-    fetch('/api/order', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ item: 'Widget Alpha', note })
-    }).then(r => r.json()).then(data => {
-      countEl.textContent = String(data.count);
-      metaEl.textContent = 'Last order #' + data.order.id + ': ' + data.order.item + ' (' + data.order.note + ')';
+  const orderBtn = document.getElementById('order-btn');
+  if (orderBtn) {
+    orderBtn.addEventListener('click', () => {
+      if (ORDER_IDEMPOTENCY_GUARD && orderInFlight) return;
+      const note = noteEl.value || 'Widget Alpha';
+      const reqSeq = ++orderClickSeq;
+      const idemKey = ORDER_IDEMPOTENCY_GUARD ? ('idem-order-' + reqSeq) : '';
+      orderInFlight = true;
+      let done = false;
+      const submitOrder = (attempt) => {
+        const headers = { 'Content-Type': 'application/json' };
+        if (idemKey) headers['X-Idempotency-Key'] = idemKey;
+        return fetch('/api/order', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ item: 'Widget Alpha', note, attempt, idempotency_key: idemKey })
+        }).then(r => r.json()).then(data => {
+          done = true;
+          orderInFlight = false;
+          countEl.textContent = String(data.count);
+          metaEl.textContent = 'Last order #' + data.order.id + ': ' + data.order.item + ' (' + data.order.note + ') [' + data.count + ' total]';
+        }).catch(() => { orderInFlight = false; });
+      };
+      submitOrder(1);
+      // Under response-hold schedules, base retries without an idempotency key (producing 2 orders);
+      // fix deduplicates via X-Idempotency-Key and in-flight guard (producing 1 order).
+      if (!ORDER_IDEMPOTENCY_GUARD) {
+        setTimeout(() => { if (!done) submitOrder(2); }, 90);
+      }
     });
-  });
+  }
 
   document.getElementById('save-btn').addEventListener('click', () => {
     const xhr = new XMLHttpRequest();
@@ -289,7 +340,30 @@ class DemoServer(http.server.ThreadingHTTPServer):
         self.personas = {}
 
     def state_for(self, user):
-        return self.personas.setdefault(user, {"orders": [], "note": "v1-initial", "version": 1, "save_count": 0})
+        return self.personas.setdefault(user, {"orders": [], "note": "v1-initial", "version": 1, "save_count": 0, "idem": {}})
+
+    def render_html(self):
+        order_btn = '<button id="order-btn" data-testid="place-order-btn" data-key="checkout.placeOrder" aria-label="Place Order" class="primary" type="button">Place Order</button>'
+        if HIDE_ORDER_BUTTON:
+            shifted_bar = ""
+            inline_btn = '<span id="missing-order-notice" data-testid="missing-order-notice" class="missing-notice">Place Order removed on this branch (moved to /checkout-v2)</span>'
+        elif SHIFTED_LAYOUT:
+            shifted_bar = (
+                '<div id="shifted-order-bar" class="shifted-order-bar" data-component="ShiftedCheckoutBar">'
+                '<span class="pill synced">PR Shifted Layout &middot; Idempotency Guard ON</span>'
+                + order_btn
+                + "</div>"
+            )
+            inline_btn = ""
+        else:
+            shifted_bar = ""
+            inline_btn = order_btn
+        return (
+            HTML_PAGE
+            .replace("__VARIANT__", VARIANT_LABEL)
+            .replace("__SHIFTED_BAR__", shifted_bar)
+            .replace("__INLINE_ORDER_BTN__", inline_btn)
+        )
 
 
 class DemoHandler(http.server.BaseHTTPRequestHandler):
@@ -453,18 +527,18 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
         if path == "/ws" and (self.headers.get("Upgrade") or "").lower() == "websocket":
             return self._handle_ws()
         if path == "/":
-            return self._send(200, HTML_PAGE, "text/html; charset=utf-8")
+            return self._send(200, self.server.render_html(), "text/html; charset=utf-8")
         if path == "/orders":
             return self._send(200, "<!doctype html><html><body><h1 data-testid='orders-page'>Orders History</h1><a href='/'>Back</a></body></html>", "text/html; charset=utf-8")
         if path == "/app.js":
-            js = APP_JS.replace("__SEQ_GUARD__", "true" if SEQUENCE_TOKEN_GUARD else "false")
+            js = APP_JS.replace("__SEQ_GUARD__", "true" if SEQUENCE_TOKEN_GUARD else "false").replace("__ORDER_GUARD__", "true" if ORDER_IDEMPOTENCY_GUARD else "false")
             return self._send(200, js, "application/javascript; charset=utf-8")
         if path == "/login":
             params = urllib.parse.parse_qs(parsed.query)
             raw_user = (params.get("user") or ["guest"])[0]
             user = raw_user if raw_user.isalnum() else "guest"
             cookie = f"workshop_user={user}; Path=/; HttpOnly; SameSite=Lax"
-            return self._send(200, HTML_PAGE, "text/html; charset=utf-8", [("Set-Cookie", cookie)])
+            return self._send(200, self.server.render_html(), "text/html; charset=utf-8", [("Set-Cookie", cookie)])
         if path == "/me":
             user = self._user()
             st = self.server.state_for(user)
@@ -499,15 +573,21 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
         body = self._read_json()
         if parsed.path == "/api/order":
             t0_ns = time.time_ns()
-            order = {
-                "id": len(st["orders"]) + 1,
-                "item": str(body.get("item", "Widget Alpha"))[:64],
-                "note": str(body.get("note", ""))[:128],
-            }
-            st["orders"].append(order)
+            idem_key = (self.headers.get("X-Idempotency-Key") or str(body.get("idempotency_key", ""))).strip()
+            if ORDER_IDEMPOTENCY_GUARD and idem_key and idem_key in st["idem"]:
+                order = st["idem"][idem_key]
+            else:
+                order = {
+                    "id": len(st["orders"]) + 1,
+                    "item": str(body.get("item", "Widget Alpha"))[:64],
+                    "note": str(body.get("note", ""))[:128],
+                }
+                st["orders"].append(order)
+                if idem_key:
+                    st["idem"][idem_key] = order
             sql = f"INSERT INTO orders (customer, item, note, ref_code) VALUES ('Jane Doe', '{order['item']}', '{order['note'] or 's8-pii-sentinel-4419'}', 987654321)"
             self._emit_otel("POST", "/api/order", 200, "DemoHandler.do_POST", 412, sql, "orders", t0_ns)
-            return self._send(200, json.dumps({"ok": True, "user": user, "count": len(st["orders"]), "order": order}), "application/json")
+            return self._send(200, json.dumps({"ok": True, "user": user, "count": len(st["orders"]), "order": order, "variant": VARIANT_LABEL}), "application/json")
         if parsed.path == "/api/save":
             t0_ns = time.time_ns()
             st["note"] = str(body.get("note", ""))[:128]
@@ -546,11 +626,26 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
 
 
 def main():
+    global ORDER_IDEMPOTENCY_GUARD, SHIFTED_LAYOUT, HIDE_ORDER_BUTTON, VARIANT_LABEL
     if BOOT_CRASH_MESSAGE:
         raise RuntimeError(BOOT_CRASH_MESSAGE)
     parser = argparse.ArgumentParser(description="Synthetic Workshop demo server (127.0.0.1 only)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "0")), help="Port on 127.0.0.1 (0 for ephemeral)")
+    parser.add_argument("--variant", choices=["base", "fix", "missing-btn"], default=os.environ.get("WORKSHOP_VARIANT", ""), help="Optional Multiverse branch variant override")
     args = parser.parse_args()
+    if args.variant == "base":
+        VARIANT_LABEL = "base"
+        ORDER_IDEMPOTENCY_GUARD = False
+        SHIFTED_LAYOUT = False
+        HIDE_ORDER_BUTTON = False
+    elif args.variant == "fix":
+        VARIANT_LABEL = "fix"
+        ORDER_IDEMPOTENCY_GUARD = True
+        SHIFTED_LAYOUT = True
+        HIDE_ORDER_BUTTON = False
+    elif args.variant == "missing-btn":
+        VARIANT_LABEL = "missing-btn"
+        HIDE_ORDER_BUTTON = True
     server = DemoServer(("127.0.0.1", args.port))
     port = server.server_address[1]
     print(f"http://127.0.0.1:{port}", flush=True)

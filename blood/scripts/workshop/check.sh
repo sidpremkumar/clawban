@@ -734,6 +734,145 @@ is "AC-9 0 planted MCP PII/secret sentinel bytes in .bdb and world-graph.jsonl" 
 kill "$S9_HTTP_PID" 2>/dev/null || true
 wait "$S9_HTTP_PID" 2>/dev/null || true
 
+# 11. AC-10: Semantic Multiverse Across 3 Scaled Branch Worlds (`base`, `fix`, `missing-btn`):
+#     - 3 isolated branch Worlds behind separate S4 front doors + separate WKWebsiteDataStores
+#     - `WKWebView.pageZoom` (0.40 on 480pt panes -> 1200px desktop viewport, 0 mobile hamburger collapse)
+#     - Shared D4 response-hold schedule -> semantic Place Order click replays across shifted `fix` layout (`2 orders` vs `1 order`)
+#     - Missing target on `missing-btn` pauses cleanly (`found=false`, `testId=place-order-btn`, 0 blind clicks)
+#     - D9 per-World BloodDB observation branches (`multiverse/s10/{base,fix,missing-btn}`) forked from pinned snapshot
+#     - Teardown hygiene: 0 orphan WebContent PIDs, 0 orphan child World PIDs, 0 leaked listening sockets (`lsof`)
+S10_ROOT="$TMP/worlds/s10"
+mkdir -p "$S10_ROOT"
+S10_GIT="$TMP/s10-repo"
+python3 fixtures/workshop-demo/init_two_commits.py "$S10_GIT" || no "AC-10 failed to init multi-branch fixture"
+for br in base fix missing-btn; do
+    git -C "$S10_GIT" worktree add -q --detach "$S10_ROOT/$br" "$br" || no "AC-10 failed git worktree add $br"
+done
+
+s10_steps='[{"name":"serve","command":"/usr/bin/python3","args":["server.py"],"cwd":"","ready_path":"/api/health","depends_on":[],"env":[]}]'
+for br in base fix missing-btn; do
+    wdir="$S10_ROOT/$br"
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"ApproveRepo":{"repo":sys.argv[1],"commands":json.loads(sys.argv[2])}}}}))' "$wdir" "$s10_steps")" >/dev/null
+    say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"BootWorld":{"id":{"id":"w-s10-"+sys.argv[1]},"repo":sys.argv[2],"worktree":sys.argv[2],"worktree_root":sys.argv[3],"steps":json.loads(sys.argv[4]),"approved":True,"branch":sys.argv[1]}}}}))' "$br" "$wdir" "$S10_ROOT" "$s10_steps")" >/dev/null
+done
+
+s10_all_live() {
+    say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws={w["id"]["id"]:w for w in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]}
+need=("w-s10-base","w-s10-fix","w-s10-missing-btn")
+sys.exit(0 if all(k in ws and ws[k]["state"]=="Live" and ws[k].get("front_door_port",0)>0 for k in need) else 1)'
+}
+if until_so s10_all_live; then
+    s10_info="$(say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws={w["id"]["id"]:w for w in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]}
+for k in ("w-s10-base","w-s10-fix","w-s10-missing-btn"):
+    w=ws[k]
+    print(w["url"], w["auth_token"], w["pid"], w["front_door_port"], w["otel_port"])')"
+    read -r u_base t_base p_base f_base o_base < <(sed -n '1p' <<<"$s10_info")
+    read -r u_fix t_fix p_fix f_fix o_fix < <(sed -n '2p' <<<"$s10_info")
+    read -r u_miss t_miss p_miss f_miss o_miss < <(sed -n '3p' <<<"$s10_info")
+    ok "AC-10 booted 3 isolated branch Worlds behind separate S4 front doors ($f_base, $f_fix, $f_miss)"
+
+    # Install identical D4 response-hold schedule (Delay 250ms on first POST /api/order) across all 3 S4 front doors.
+    s10_sched='{"tier":"Owned","caps":{"maxBytes":4194304,"maxMessages":128,"maxDurationMs":15000},"rules":[{"id":1,"matchOp":{"transport":"","method":"POST","pathContains":"/api/order","occurrence":1},"action":"delay","delayMs":250,"duplicateCount":0,"enabled":true}]}'
+    for br in base fix missing-btn; do
+        say_app "$(python3 -c 'import json,sys; print(json.dumps({"Workshop":{"0":{"SetSchedule":{"id":{"id":"w-s10-"+sys.argv[1]},"schedule_json":sys.argv[2]}}}}))' "$br" "$s10_sched")" >/dev/null
+    done
+    # D9: Fork isolated BloodDB observation branches `multiverse/s10/{base,fix,missing-btn}` from a pinned snapshot.
+    say_app '{"Workshop":{"0":{"StartMultiverse":{"run_id":"s10","snapshot":"mv-pin-s10","worlds":["base","fix","missing-btn"]}}}}' >/dev/null
+    s10_mv_forked() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+mv=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["multiverse"]
+bs=[b["obs_branch"] for b in mv.get("branches",[])]
+sys.exit(0 if bs==["multiverse/s10/base","multiverse/s10/fix","multiverse/s10/missing-btn"] else 1)'
+    }
+    if until_so s10_mv_forked; then
+        ok "AC-10 forked isolated BloodDB observation branches multiverse/s10/{base,fix,missing-btn} from pinned snapshot"
+    else
+        no "AC-10 did not fork multiverse observation branches: $(say_app '{"Read":{"0":"Workshop"}}')"
+    fi
+
+    # Build and run the offscreen production `stage.m` WebKit probe against the 3 live front doors.
+    S10_PROBE="$TMP/s10_probe"
+    clang -fobjc-arc -O1 -framework AppKit -framework WebKit \
+        scripts/workshop/s10_probe.m shell/native/stage.m shell/native/stage_pick.m \
+        -o "$S10_PROBE" 2>"$TMP/s10_clang.err" || no "AC-10 failed to compile s10_probe: $(cat "$TMP/s10_clang.err")"
+    if [ -x "$S10_PROBE" ]; then
+        s10_json="$("$S10_PROBE" "$u_base" "$t_base" "$u_fix" "$t_fix" "$u_miss" "$t_miss" 2>"$TMP/s10_probe.err" || true)"
+        s10_eval="$(python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+except Exception as e:
+    print("PARSE_ERR:" + str(e)); sys.exit(0)
+zs = d.get("zooms", [])
+br, fr, mr = d.get("base_replay", {}), d.get("fix_replay", {}), d.get("miss_replay", {})
+bd, fd, md = d.get("base_dom", {}), d.get("fix_dom", {}), d.get("miss_dom", {})
+errs = []
+vp_b, vp_f, vp_m = bd.get("viewportWidth", 0), fd.get("viewportWidth", 0), md.get("viewportWidth", 0)
+oc_b, oc_f, oc_m = bd.get("orderCount", -1), fd.get("orderCount", -1), md.get("orderCount", -1)
+bx, by, fx, fy = br.get("x"), br.get("y"), fr.get("x"), fr.get("y")
+if not (len(zs) == 3 and all(abs(z - 0.40) < 0.02 for z in zs)): errs.append(f"zooms={zs}")
+if not (vp_b >= 1024 and vp_f >= 1024 and vp_m >= 1024): errs.append(f"vp={vp_b}/{vp_f}/{vp_m}")
+if bd.get("mobileCollapsed") or fd.get("mobileCollapsed") or md.get("mobileCollapsed"): errs.append("mobile_collapsed")
+if not (br.get("found") and br.get("matchedBy") == "testId"): errs.append(f"base_replay={br}")
+if not (fr.get("found") and fr.get("matchedBy") == "testId"): errs.append(f"fix_replay={fr}")
+if bx == fx and by == fy: errs.append(f"not_shifted={bx},{by}")
+if oc_b != 2 or oc_f != 1: errs.append(f"orders={oc_b}_vs_{oc_f}")
+if mr.get("found") is not False or mr.get("anchor") != "testId=place-order-btn" or oc_m != 0: errs.append(f"miss={mr}/{md}")
+if d.get("orphan_web_pids", 1) != 0: errs.append("orphan_web=" + str(d.get("orphan_web_pids")))
+if errs: print("FAIL:" + ";".join(errs))
+else: print(f"OK zoom={zs[0]:.2f} vp={vp_b}px base=({bx},{by})->2orders fix=({fx},{fy})->1order miss=paused(0orders) web_orphans=0")' "$s10_json")"
+        if [[ "$s10_eval" == OK* ]]; then
+            ok "AC-10 live ShellStage probe: $s10_eval"
+        else
+            no "AC-10 live ShellStage probe failed ($s10_eval): $s10_json $(cat "$TMP/s10_probe.err")"
+        fi
+
+        # Record Clean per-World observations into explicit BloodDB branches and verify isolated branch diff!
+        say_app '{"Workshop":{"0":{"RecordMultiverseObs":{"run_id":"s10","world":"base","route":"/api/order","method":"POST","status":200,"order_count":2,"timing_ms":265.0,"missing_anchor":""}}}}' >/dev/null
+        say_app '{"Workshop":{"0":{"RecordMultiverseObs":{"run_id":"s10","world":"fix","route":"/api/order","method":"POST","status":200,"order_count":1,"timing_ms":255.0,"missing_anchor":""}}}}' >/dev/null
+        say_app '{"Workshop":{"0":{"RecordMultiverseObs":{"run_id":"s10","world":"missing-btn","route":"/api/order","method":"POST","status":0,"order_count":0,"timing_ms":0.0,"missing_anchor":"testId=place-order-btn"}}}}' >/dev/null
+        s10_obs_ok() {
+            say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+mv=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["multiverse"]
+by={b["world"]:b for b in mv.get("branches",[])}
+sys.exit(0 if by.get("base",{}).get("orders")==2 and by.get("fix",{}).get("orders")==1 and by.get("missing-btn",{}).get("missing_anchor")=="testId=place-order-btn" and mv.get("branch_diffs",0)>=1 else 1)'
+        }
+        if until_so s10_obs_ok; then
+            ok "AC-10 BloodDB per-World branches recorded isolated 2-vs-1 order divergence + missing-target pause"
+        else
+            no "AC-10 BloodDB multiverse observations not recorded: $(say_app '{"Read":{"0":"Workshop"}}')"
+        fi
+    fi
+
+    # StopMultiverse teardown hygiene: 0 orphan child World PIDs and 0 leaked listening sockets (`lsof`)!
+    say_app '{"Workshop":{"0":{"StopMultiverse":{"run_id":"s10","world_ids":[{"id":"w-s10-base"},{"id":"w-s10-fix"},{"id":"w-s10-missing-btn"}]}}}}' >/dev/null
+    s10_stopped() {
+        say_app '{"Read":{"0":"Workshop"}}' | python3 -c '
+import json,sys
+ws={w["id"]["id"]:w for w in json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]}
+need=("w-s10-base","w-s10-fix","w-s10-missing-btn")
+sys.exit(0 if all(ws[k]["state"]=="Suspended" for k in need) else 1)'
+    }
+    if until_so s10_stopped; then
+        s10_orphans=0
+        for p in "$p_base" "$p_fix" "$p_miss"; do
+            if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then s10_orphans=$((s10_orphans + 1)); fi
+        done
+        s10_socks="$(lsof -nP -iTCP:"$f_base,$f_fix,$f_miss,$o_base,$o_fix,$o_miss" -sTCP:LISTEN 2>/dev/null || true)"
+        is "AC-10 StopMultiverse left 0 orphan child World PIDs and 0 leaked sockets" "$s10_orphans:${#s10_socks}" "0:0"
+    else
+        no "AC-10 StopMultiverse did not suspend all 3 Worlds"
+    fi
+else
+    no "AC-10 3 Multiverse Worlds did not reach Live: $(say_app '{"Read":{"0":"Workshop"}}' | python3 -c 'import json,sys; ws=json.load(sys.stdin)["Page"]["0"]["Own"]["0"]["Workshop"]["0"]["worlds"]; print([(w["id"]["id"],w["state"],w.get("error",""),w.get("step",""),w.get("front_door_port",0)) for w in ws if w["id"]["id"].startswith("w-s10-")])' 2>&1)"
+fi
+
 # Clean shutdown of engine tears down clawban-workshop and workshop.json.
 exec 7>&-
 if until_so none_left; then ok "no clawban-workshop worker left when engine exits"; else no "clawban-workshop worker still running"; fi

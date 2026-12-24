@@ -13,9 +13,13 @@ pub enum SurfaceInput {
     PinSelector { selector: str }
     SetSchedule { json: str }
     SetChaos { json: str }
+    SetPageZoom { zoom: f64 }
+    SemanticClick { action_id: u64, test_id: str = "", aria_role: str = "", aria_name: str = "", app_key: str = "", selector: str = "" }
+    SemanticType { action_id: u64, test_id: str = "", aria_role: str = "", aria_name: str = "", app_key: str = "", selector: str = "", text: str = "" }
+    SnapshotDom
 }
 
-@derive(std.Json)
+@derive(std.Json) @std.Json(rename_all: "camelCase")
 priv struct WireInput {
     kind: str
     @std.Json(omit_empty: true) selector: Option<str> = .None
@@ -24,7 +28,14 @@ priv struct WireInput {
     @std.Json(omit_empty: true) y: Option<f64> = .None
     @std.Json(omit_empty: true) down: Option<bool> = .None
     @std.Json(omit_empty: true) on: Option<bool> = .None
+    @std.Json(omit_empty: true) action_id: Option<u64> = .None
+    @std.Json(omit_empty: true) test_id: Option<str> = .None
+    @std.Json(omit_empty: true) aria_role: Option<str> = .None
+    @std.Json(omit_empty: true) aria_name: Option<str> = .None
+    @std.Json(omit_empty: true) app_key: Option<str> = .None
 }
+
+priv fn opt_str(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
 
 /// Serializes `SurfaceInput` to the JSON object `stage.m`'s `__workshopSendInput` expects.
 pub fn SurfaceInput.to_json(input: SurfaceInput) -> str {
@@ -33,12 +44,16 @@ pub fn SurfaceInput.to_json(input: SurfaceInput) -> str {
         .ClickAt { x, y } => WireInput { kind: "click", x: .Some(x), y: .Some(y) }
         .Focus { selector } => WireInput { kind: "focus", selector: .Some(selector.clone()) }
         .Blur => WireInput { kind: "blur" }
-        .TypeText { selector, text } => WireInput { kind: "type", selector: if selector.is_empty() { .None } else { .Some(selector.clone()) }, text: .Some(text.clone()) }
+        .TypeText { selector, text } => WireInput { kind: "type", selector: opt_str(selector), text: .Some(text.clone()) }
         .OptionKey { down } => WireInput { kind: "option", down: .Some(down) }
         .SetPinMode { on } => WireInput { kind: "pinMode", on: .Some(on) }
         .PinSelector { selector } => WireInput { kind: "pin", selector: .Some(selector.clone()) }
         .SetSchedule { json } => return json.clone()
         .SetChaos { json } => return json.clone()
+        .SetPageZoom { zoom } => return "{\"kind\":\"zoom\",\"zoom\":$zoom}"
+        .SemanticClick { action_id, test_id, aria_role, aria_name, app_key, selector } => WireInput { kind: "semanticClick", action_id: .Some(action_id), test_id: opt_str(test_id), aria_role: opt_str(aria_role), aria_name: opt_str(aria_name), app_key: opt_str(app_key), selector: opt_str(selector) }
+        .SemanticType { action_id, test_id, aria_role, aria_name, app_key, selector, text } => WireInput { kind: "semanticType", action_id: .Some(action_id), test_id: opt_str(test_id), aria_role: opt_str(aria_role), aria_name: opt_str(aria_name), app_key: opt_str(app_key), selector: opt_str(selector), text: .Some(text.clone()) }
+        .SnapshotDom => WireInput { kind: "domSnapshot" }
     }
     std.json.encode(w)
 }
@@ -75,6 +90,9 @@ pub enum SurfaceEvent {
     XrayCleared { suppressed: bool }
     Pinned(PinHit)
     PinModeChanged { on: bool }
+    MasterAction(SemanticAction)
+    SemanticReplay(SemanticReplayResult)
+    DomSnapshot(DomSummary)
     Closed { why: str }
 }
 
@@ -217,6 +235,38 @@ pub fn parse_pin_payload(raw: str) -> Option<SurfaceEvent> {
             tag: m.tag, selector: m.selector, test_id: m.test_id, aria_role: m.aria_role, aria_name: m.aria_name
             source: m.source, href: m.href, chain: m.chain, x: m.x, y: m.y, w: m.w, h: m.h
             text: m.text, pin_mode: m.pin_mode, url: m.url
+        }))
+    }
+    .None
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase")
+priv struct WireSemantic {
+    kind: str = "", action_id: u64 = 0, found: bool = false, matched_by: str = "", anchor: str = ""
+    test_id: str = "", aria_role: str = "", aria_name: str = "", app_key: str = "", selector: str = ""
+    tag: str = "", text: str = "", x: i64 = 0, y: i64 = 0, w: i64 = 0, h: i64 = 0
+    viewport_width: u64 = 0, mobile_collapsed: bool = false, order_count: u64 = 0
+    rendered_note: str = "", committed_note: str = "", race_status: str = "", visible_anchors: Vec<str> = []
+}
+
+/// Parses a `STAGE_SEMANTIC` JSON payload emitted by `stage.m` (`masterClick`, `semanticResult`, `domSummary`).
+pub fn parse_semantic_payload(raw: str) -> Option<SurfaceEvent> {
+    let .Ok(m) = (try std.json.decode<WireSemantic>(raw)) else { return .None }
+    if m.kind == "masterClick" {
+        let target = SemanticTarget { test_id: m.test_id, aria_role: m.aria_role, aria_name: m.aria_name, app_key: m.app_key, selector: m.selector }
+        return .Some(.MasterAction(SemanticAction { action_id: 0, kind: "click", target, text: "" }))
+    }
+    if m.kind == "semanticResult" {
+        return .Some(.SemanticReplay(SemanticReplayResult {
+            action_id: m.action_id, found: m.found, matched_by: m.matched_by, anchor: m.anchor, selector: m.selector
+            x: m.x, y: m.y, w: m.w, h: m.h, viewport_width: std.num.min(m.viewport_width, 9999).to_u32(), mobile_collapsed: m.mobile_collapsed
+        }))
+    }
+    if m.kind == "domSummary" {
+        return .Some(.DomSnapshot(DomSummary {
+            viewport_width: std.num.min(m.viewport_width, 9999).to_u32(), order_count: m.order_count
+            rendered_note: m.rendered_note, committed_note: m.committed_note, race_status: m.race_status
+            mobile_collapsed: m.mobile_collapsed, visible_anchors: m.visible_anchors
         }))
     }
     .None

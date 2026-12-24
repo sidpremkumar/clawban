@@ -1,0 +1,154 @@
+/// Unit tests for S10 Semantic Multiverse: ranked semantic resolution, desktop `pageZoom` viewport preservation,
+/// barrier synchronization, shared D4 schedule, shifted-layout replay, `2 orders` vs `1 order` diffing,
+/// masked visual delta, missing-target pause, and teardown slot cleanup.
+namespace workshop
+
+test "ranked semantic resolution prioritizes testId > ARIA > appKey > selector and never uses pixel coordinates" {
+    let nodes: Vec<DomCandidate> = [
+        DomCandidate { test_id: "place-order-btn", aria_role: "button", aria_name: "Place Order", app_key: "checkout.placeOrder", selector: "button#order-btn", visible: true, x: 640, y: 112 }
+        DomCandidate { test_id: "cancel-btn", aria_role: "button", aria_name: "Cancel", app_key: "checkout.cancel", selector: "button#cancel-btn", visible: true, x: 120, y: 400 }
+    ]
+
+    // 1. testId wins even when selector changed and coordinates shifted.
+    let t1 = SemanticTarget { test_id: "place-order-btn", aria_role: "button", aria_name: "Place Order", selector: "button#old-id" }
+    let r1 = t1.resolve(nodes)
+    assert r1 is .Some(("testId", DomCandidate { x: 640, y: 112, .. }))
+
+    // 2. Falls back to ARIA role+name when testId is absent.
+    let t2 = SemanticTarget { aria_role: "button", aria_name: "Place Order" }
+    assert t2.resolve(nodes) is .Some(("aria", DomCandidate { test_id: "place-order-btn", .. }))
+
+    // 3. Falls back to stable appKey when testId & ARIA are absent.
+    let t3 = SemanticTarget { app_key: "checkout.placeOrder" }
+    assert t3.resolve(nodes) is .Some(("appKey", DomCandidate { test_id: "place-order-btn", .. }))
+
+    // 4. Falls back to selector last, and returns .None when element is removed or hidden (never clicks wrong node!).
+    let t4 = SemanticTarget { selector: "button#cancel-btn" }
+    assert t4.resolve(nodes) is .Some(("selector", DomCandidate { test_id: "cancel-btn", .. }))
+
+    let missing_nodes: Vec<DomCandidate> = [DomCandidate { test_id: "cancel-btn", aria_role: "button", aria_name: "Cancel", visible: true, x: 120, y: 400 }]
+    assert t1.resolve(missing_nodes) is .None
+}
+
+test "desktop viewport pageZoom keeps effective CSS width >= 1024px across 2 and 3 narrow side-by-side panes" {
+    let mv = Multiverse.new("r1", 1200.0)
+    assert mv.add_world("w-base", "base", "base", 10, "http://127.0.0.1:41001")
+    assert mv.add_world("w-fix", "fix", "fix", 11, "http://127.0.0.1:41002")
+    assert mv.add_world("w-miss", "missing-btn", "missing-btn", 12, "http://127.0.0.1:41003")
+    // 4th world is rejected (2-3 cap).
+    assert !mv.add_world("w-4", "extra", "extra", 13)
+
+    // 3 panes inside a 1440pt window -> ~478pt per pane; pageZoom ~0.40 -> effective CSS viewport ~1195px (>= 1024px, no mobile collapse!).
+    let zooms = mv.configure_viewports(1440.0, 1200.0)
+    assert zooms.len() == 3
+    for i in 0..3u64 {
+        let z = mv.worlds[i].page_zoom
+        assert z >= 0.35 && z <= 0.45
+        assert effective_viewport_px(mv.worlds[i].pane_width, z) >= 1024
+    }
+
+    // 2 panes inside a 1200pt window -> ~599pt per pane; pageZoom ~0.50 -> effective CSS viewport ~1198px!
+    let mv2 = Multiverse.new("r2", 1200.0)
+    assert mv2.add_world("w-a", "base", "base", 20)
+    assert mv2.add_world("w-b", "fix", "fix", 21)
+    let z2 = mv2.configure_viewports(1200.0, 1200.0)
+    assert z2.len() == 2 && mv2.worlds[0].page_zoom == 0.5
+    assert effective_viewport_px(mv2.worlds[0].pane_width, mv2.worlds[0].page_zoom) >= 1024
+}
+
+test "Place Order synced under shared hold schedule aligns barrier, matches shifted layout semantically, and diffs 2 orders vs 1 order" {
+    let mv = Multiverse.new("r-diff", 1200.0)
+    mv.active = true
+    assert mv.add_world("w-base", "base", "base", 100, "http://127.0.0.1:42001")
+    assert mv.add_world("w-fix", "fix", "fix", 101, "http://127.0.0.1:42002")
+
+    // Install shared D4 response-hold schedule identically on both Worlds.
+    let sched_cmds = mv.install_order_hold_schedule(250)
+    assert sched_cmds.len() == 2
+    assert mv.worlds[0].web.schedule == mv.worlds[1].web.schedule
+
+    // Dispatch semantic click on Place Order with `order-request-observed` barrier.
+    let target = SemanticTarget { test_id: "place-order-btn", aria_role: "button", aria_name: "Place Order", app_key: "checkout.placeOrder", selector: "button#order-btn" }
+    let cmds = mv.dispatch_semantic(target, BarrierSpec {}, "click", "", 1_000, false)
+    assert cmds.len() == 2
+    assert mv.barrier is .Waiting { name: "order-request-observed", arrived: 0, total: 2 }
+
+    // Semantic replay succeeds on base at (240, 220) and on fix at shifted (820, 74) via testId.
+    let _ = mv.on_world_event(0, .SemanticReplay(SemanticReplayResult { action_id: 1, found: true, matched_by: "testId", anchor: "testId=place-order-btn", selector: "button#order-btn", x: 240, y: 220, w: 110, h: 32, viewport_width: 1200, mobile_collapsed: false }), 1_050)
+    let _ = mv.on_world_event(1, .SemanticReplay(SemanticReplayResult { action_id: 1, found: true, matched_by: "testId", anchor: "testId=place-order-btn", selector: "button#order-btn", x: 820, y: 74, w: 110, h: 32, viewport_width: 1200, mobile_collapsed: false }), 1_060)
+
+    // Base fires 2 POST /api/order (no idempotency guard under hold); fix fires 1 POST /api/order.
+    let _ = mv.on_world_event(0, .Request(RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200, duration_ms: 260.0 }), 1_260)
+    assert mv.barrier is .Waiting { name: "order-request-observed", arrived: 1, total: 2 }
+    let _ = mv.on_world_event(0, .Request(RequestRecord { id: 2, method: "POST", url: "/api/order", status: 200, duration_ms: 12.0 }), 1_280)
+    let _ = mv.on_world_event(1, .Request(RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200, duration_ms: 255.0 }), 1_290)
+    assert mv.barrier is .Aligned { name: "order-request-observed" }
+
+    let _ = mv.on_world_event(0, .DomSnapshot(DomSummary { viewport_width: 1200, order_count: 2, rendered_note: "v1-initial", committed_note: "v2-fresh", mobile_collapsed: false }), 1_300)
+    let _ = mv.on_world_event(1, .DomSnapshot(DomSummary { viewport_width: 1200, order_count: 1, rendered_note: "v2-fresh", committed_note: "v2-fresh", mobile_collapsed: false }), 1_305)
+
+    assert mv.diffs.len() == 1
+    let d = mv.diffs[0]
+    assert d.diverged
+    assert d.request_diffs.len() == 1 && d.request_diffs[0].master_count == 2 && d.request_diffs[0].candidate_count == 1
+    assert d.headline.contains("base: 2 POST /api/order (2 orders) vs fix: 1 POST /api/order (1 order)")
+    assert d.layout_shift.contains("shifted (580px, -146px) matched via testId")
+    assert d.timing_diff_ms < 0.0
+}
+
+test "missing target on follower branch pauses cleanly, blocks further clicks, and teardown returns all slots" {
+    let mv = Multiverse.new("r-miss", 1200.0)
+    mv.active = true
+    assert mv.add_world("w-base", "base", "base", 200)
+    assert mv.add_world("w-miss", "missing-btn", "missing-btn", 201)
+
+    let target = SemanticTarget { test_id: "place-order-btn", aria_role: "button", aria_name: "Place Order" }
+    let cmds = mv.dispatch_semantic(target, BarrierSpec {}, "click", "", 100, false)
+    assert cmds.len() == 2
+
+    // Follower reports missing target -> pauses cleanly and names the missing anchor!
+    let _ = mv.on_world_event(1, .SemanticReplay(SemanticReplayResult { action_id: 1, found: false, anchor: "testId=place-order-btn", viewport_width: 1200, mobile_collapsed: false }), 120)
+    assert mv.is_paused()
+    assert mv.barrier is .PausedMissingTarget { world_id: "w-miss", branch: "missing-btn", anchor: "testId=place-order-btn" }
+    assert mv.paused_reason.contains("missing-btn") && mv.paused_reason.contains("testId=place-order-btn")
+    assert mv.diffs.len() == 1 && mv.diffs[0].headline.contains("PAUSED missing testId=place-order-btn")
+
+    // Further synced clicks are blocked while paused (never sends blind clicks).
+    assert mv.dispatch_semantic(target, BarrierSpec {}, "click", "", 200, false).is_empty()
+
+    // Switching Master Driver works cleanly, and teardown returns all slots and resets state.
+    assert mv.set_master(1) && mv.master_index == 1
+    let closed_slots = mv.close()
+    assert closed_slots == [200u32, 201u32] && !mv.active && mv.worlds.is_empty()
+}
+
+test "masked visual delta ignores dynamic masked clock regions and detects unmasked divergence" {
+    // 4x2 RGB image (24 bytes): identical except pixel (0,0) inside masked clock region.
+    let img_a: Vec<u8> = std.Vec.filled<u8>(24, 10)
+    let img_b: Vec<u8> = std.Vec.filled<u8>(24, 10)
+    img_b[0] = 250; img_b[1] = 250; img_b[2] = 250
+    let mask = [MaskRect { x: 0, y: 0, w: 2, h: 1 }]
+    assert masked_visual_delta_pct(img_a, img_b, 4, 2, mask) == 0.0
+
+    // Change an unmasked pixel at (2, 1) -> 1 of 6 unmasked pixels differs (~16.67%).
+    let off = (1u64 * 4 + 2) * 3
+    img_b[off] = 200
+    let delta = masked_visual_delta_pct(img_a, img_b, 4, 2, mask)
+    assert delta > 16.0 && delta < 17.0
+}
+
+test "barrier timeout reports missing Worlds cleanly and parse_semantic_payload decodes stage.m messages" {
+    let mv = Multiverse.new("r-to", 1200.0)
+    mv.barrier_timeout_ms = 500
+    assert mv.add_world("w-a", "base", "base", 300)
+    assert mv.add_world("w-b", "fix", "fix", 301)
+    let _ = mv.dispatch_semantic(SemanticTarget { test_id: "place-order-btn" }, BarrierSpec {}, "click", "", 1_000, false)
+    let _ = mv.on_world_event(0, .Request(RequestRecord { id: 1, method: "POST", url: "/api/order", status: 200 }), 1_100)
+    mv.check_barrier_timeout(1_600)
+    assert mv.barrier is .TimedOut { name: "order-request-observed", .. }
+
+    let p1 = parse_semantic_payload("{\"kind\":\"semanticResult\",\"actionId\":7,\"found\":true,\"matchedBy\":\"testId\",\"anchor\":\"testId=place-order-btn\",\"x\":820,\"y\":74,\"viewportWidth\":1200,\"mobileCollapsed\":false}")
+    assert p1 is .Some(.SemanticReplay(SemanticReplayResult { action_id: 7, found: true, matched_by: "testId", x: 820, y: 74, viewport_width: 1200, .. }))
+    let p2 = parse_semantic_payload("{\"kind\":\"masterClick\",\"testId\":\"place-order-btn\",\"ariaRole\":\"button\",\"ariaName\":\"Place Order\"}")
+    assert p2 is .Some(.MasterAction(SemanticAction { target: SemanticTarget { test_id: "place-order-btn", .. }, .. }))
+}

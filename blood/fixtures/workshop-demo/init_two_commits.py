@@ -2,8 +2,9 @@
 """Initializes a synthetic two-commit git fixture repo for Workshop S7 Capsule verification.
 
 Creates git refs inside the target directory:
-  - `base`: stale-refetch race (`SEQUENCE_TOKEN_GUARD = False`) -> fails `stale_refetch_synced` 3/3
-  - `fix`:  sequence-token guard (`SEQUENCE_TOKEN_GUARD = True`) -> passes `stale_refetch_synced` 3/3
+  - `base`: stale-refetch race (`SEQUENCE_TOKEN_GUARD = False`) + missing order idempotency guard -> fails `stale_refetch_synced` 3/3 and submits 2 orders under hold
+  - `fix`:  sequence-token guard (`SEQUENCE_TOKEN_GUARD = True`) + idempotency guard + shifted Place Order layout -> passes 3/3 and submits 1 order
+  - `missing-btn`: removes `Place Order` button (`HIDE_ORDER_BUTTON = True`) -> triggers Multiverse missing-target pause
   - `crash`: server crashes on boot (`BOOT_CRASH_MESSAGE` set) -> Blocked (crash is not red)
   - `flaky`: passes 2/3 runs (`FLAKY_PASS_LIMIT = 2`) -> Inconclusive (Flaky)
 """
@@ -31,11 +32,24 @@ def init_fixture(dest_dir: str):
     git(dest, "add", "server.py")
     git(dest, "commit", "-m", "base: stale-refetch race without sequence-token guard")
 
-    # Commit 2 (`fix`): sequence-token guard fixes stale refetch (SEQUENCE_TOKEN_GUARD = True)
+    # Commit 2 (`fix`): sequence-token guard + order idempotency guard + shifted layout
     git(dest, "checkout", "-b", "fix")
-    srv.write_text(src.replace("SEQUENCE_TOKEN_GUARD = False", "SEQUENCE_TOKEN_GUARD = True", 1), encoding="utf-8")
+    fix_src = (
+        src.replace("SEQUENCE_TOKEN_GUARD = False", "SEQUENCE_TOKEN_GUARD = True", 1)
+        .replace("ORDER_IDEMPOTENCY_GUARD = False", "ORDER_IDEMPOTENCY_GUARD = True", 1)
+        .replace("SHIFTED_LAYOUT = False", "SHIFTED_LAYOUT = True", 1)
+        .replace('VARIANT_LABEL = "base"', 'VARIANT_LABEL = "fix"', 1)
+    )
+    srv.write_text(fix_src, encoding="utf-8")
     git(dest, "add", "server.py")
-    git(dest, "commit", "-m", "fix: add sequence-token guard to ignore stale GET /api/list")
+    git(dest, "commit", "-m", "fix: add sequence-token + idempotency guard and shifted checkout bar")
+
+    # Branch `missing-btn`: removes Place Order button for Multiverse missing-target pause proof
+    git(dest, "checkout", "-b", "missing-btn", "base")
+    miss_src = src.replace("HIDE_ORDER_BUTTON = False", "HIDE_ORDER_BUTTON = True", 1).replace('VARIANT_LABEL = "base"', 'VARIANT_LABEL = "missing-btn"', 1)
+    srv.write_text(miss_src, encoding="utf-8")
+    git(dest, "add", "server.py")
+    git(dest, "commit", "-m", "missing-btn: remove Place Order button for semantic pause test")
 
     # Branch `crash`: crashes on boot so runner proves crash does NOT count as valid red
     git(dest, "checkout", "-b", "crash", "base")

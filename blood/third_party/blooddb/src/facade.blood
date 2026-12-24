@@ -211,6 +211,14 @@ pub fn branch_create(mut h: Handle, name: str, from_branch: str) -> u64
     commit_at(h.fd, point, h.db.slot.end)?.gen
 }
 
+pub fn branch_create_from_snapshot(mut h: Handle, name: str, from_snapshot: str) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let tx = begin_tx(h.db, Operation { op: FORK, name: name.clone(), source: "s/$from_snapshot" })?
+    commit_tx(h.fd, mut h.db, tx)?
+    let point = lookup_ref(h.fd, h.db, "b/$name")?
+    commit_at(h.fd, point, h.db.slot.end)?.gen
+}
+
 pub fn snapshot_create(mut h: Handle, name: str, branch: str = "") -> u64
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let switched = false

@@ -12,6 +12,7 @@ pub enum OriginalEntry {
     Edge { branch: str, from: str, relation: str, to: str, props: str }
     Vector { branch: str, id: str, prov_key: str, prov_json: str, f32le_b64: str }
     Branch { name: str, from_branch: str }
+    BranchFromSnapshot { name: str, from_snapshot: str }
     Merge { source: str, target: str }
     Snapshot { branch: str, name: str }
 }
@@ -156,6 +157,16 @@ pub fn rebuild_bdb_from_entries(bdb_path: str, entries: Vec<OriginalEntry>, dura
                         let _ = blooddb.branch_create(mut h, name, from_branch) catch {
                             blooddb.Error { code, .. } => fail err(code, "branch_create failed during rebuild")
                             std.sys.IoError { .. } => fail err("ERR_IO", "branch_create I/O failed")
+                        }
+                    }
+                    .BranchFromSnapshot { name, from_snapshot } => {
+                        if !pending_branch.is_empty() {
+                            flush_sorted_segment(mut h, mut pending, pending_branch)?
+                            pending_branch = ""
+                        }
+                        let _ = blooddb.branch_create_from_snapshot(mut h, name, from_snapshot) catch {
+                            blooddb.Error { code, .. } => fail err(code, "branch_create_from_snapshot failed during rebuild")
+                            std.sys.IoError { .. } => fail err("ERR_IO", "branch_create_from_snapshot I/O failed")
                         }
                     }
                     .Snapshot { branch, name } => {
