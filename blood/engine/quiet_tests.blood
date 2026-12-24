@@ -112,7 +112,7 @@ test "a quiet engine tells everybody that it is, takes nothing for later, and st
         // A key goes past the rules, a message waits for its end, and a start takes long: each has a way of its own in an ordinary engine.
         for command in [
             titled(FIRST, "Prune"), .App(.SetSecret { name: "linear", value: .Some("k-one") }), .App(.SignIn), .Agent(.Send { thread: base.TextId { text: "t" }, text: "Go on", deliver: .AfterTurn })
-            .App(.Recheck { by_itself: true }), .App(.Recheck {}), .Agent(.Answer { thread: base.TextId { text: "t" }, request: "r", picked: ["allow"], text: .None }), .Crew(.Start { board: HOME, seat: .Captain, how: data.Start {} })
+            .App(.Recheck { by_itself: .Some(true) }), .App(.Recheck {}), .Agent(.Answer { thread: base.TextId { text: "t" }, request: "r", picked: ["allow"], text: .None }), .Crew(.Start { board: HOME, seat: .Captain, how: data.Start {} })
         ] {
             for _ in 0..2 { assert is_refused(b.ask(at.listener, app, .Act(data.Ask { change: "one", by: .User, command: command.clone() }))?, IS_QUIET) }
         }

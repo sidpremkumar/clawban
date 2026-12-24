@@ -132,17 +132,25 @@ test "a sheet that was opened or closed in the same turn counts right, and so do
     assert r.a.window.side.on == .Board(number(2)) && r.a.toasts.is_empty()
 }
 
-test "a name that is typed in its place is kept when an agent leads the user elsewhere" {
+test "a name that is typed in its place is kept when an agent leads the user elsewhere, and when the app quits" {
     let types: fn(str) -> kit.FieldIn = { text => .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() } } }
     for is_card in [true, false] {
-        let r = on_board()
-        r.hear(.Cards { what: .Board(.Rename { on: if is_card { .Card { at: board.Slot { col: 0, ix: 1 } } } else { .Header { col: 1 } } }) })
-        r.hear(.Cards { what: .Board(.Field { what: types("Now: ") }) })
+        let typed: fn() -> Rig = { () =>
+            let r = on_board()
+            r.hear(.Cards { what: .Board(.Rename { on: if is_card { .Card { at: board.Slot { col: 0, ix: 1 } } } else { .Header { col: 1 } } }) })
+            r.hear(.Cards { what: .Board(.Field { what: types("Now: ") }) })
+            r
+        }
+        let r = typed()
         assert r.commands().is_empty() && r.is_led(2)
         let sent = r.commands()
         assert sent.len() == 1 && r.a.window.side.on == .Board(number(2))
         let kept: data.Command = if is_card { .Card(.Edit { card: number(21), edits: [.Title("Now: Paint the pier")] }) } else { .Board(.EditColumn { board: number(1), column: number(71), edit: .Name("Now: Doing") }) }
         assert sent[0].1 == kept
+        // And when the app quits.
+        let r = typed()
+        r.hear(.Quit)
+        assert r.commands().map({ one => one.1 }) == [kept]
     }
     // The sidebar stays, and so does the field in it.
     let r = on_board()
@@ -173,12 +181,14 @@ test "who is in Clawban already isn't led away, and gets there with a press" {
 }
 
 test "whoever goes elsewhere themselves while a place waits isn't taken away from there, and gets there with a press" {
-    let ways: [(str, Msg, sidebar.On); 7] = [
+    let ways: [(str, Msg, sidebar.On); 9] = [
         ("a notification", .Clicked { at: Opens { at: .Some(.Board(number(3))) } }, .Board(number(3)))
         ("a link", .Link { url: "clawban://board/${number<base.of.Board>(3).text()}" }, .Board(number(3)))
         ("the sidebar", .Side { what: .Go(.Board(number(3))) }, .Board(number(3)))
         ("the menu bar", .Do { it: .PullRequests }, .Pulls)
         ("a card", .Minute, .Board(number(1)))
+        ("the Shipping Yard", .Do { it: .ToggleShippingYard }, .Board(number(1)))
+        ("a pull request", .Minute, .Pulls)
         // It is where the agent wanted to lead them, so there is nothing more to say.
         ("the same place", .Clicked { at: Opens { at: .Some(.Board(number(2))) } }, .Board(number(2)))
         ("nothing", .Minute, .Board(number(2)))
@@ -186,9 +196,11 @@ test "whoever goes elsewhere themselves while a place waits isn't taken away fro
     for (way, msg, there) in ways {
         let r = crewed()
         r.page(boards(3))
+        if way == "a pull request" { r.commands_it(.PullRequests) }
         r.hear(.Chat { it: .Seen { seen: false } })
         r.hear(.Front { is: false })
         r.hear(.Leads { at: .Board(number(2)) })
+        if way == "a pull request" { r.a.window.pulls.list.outs.push(.Pull("https://github.com/acme/harbor/pull/7")) }
         if way == "a card" { r.opens_card(9) } else { r.hear(msg.clone()) }
         r.hear(.Chat { it: .Seen { seen: true } })
         r.hear(.Led)

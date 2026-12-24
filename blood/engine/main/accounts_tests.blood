@@ -180,7 +180,7 @@ test "when every service answers in the last moment, one look at all of them sti
 test "a look that fails or finds nobody asks each service once, and signs nobody out" {
     provide { std.sys.Net.Live, std.sys.Random.Live } {
         let token: str = "https://mcp.linear.app/token"
-        for says in [Vec<(str, u32, str)>.new(), [(token, 503u32, "")], [(token, 400, "{\"error\":\"invalid_grant\"}")]] {
+        for says in [Vec<(str, u32, str)>.new(), [(token.clone(), 503u32, "")], [(token.clone(), 400, "{\"error\":\"invalid_grant\"}")]] {
             let town: Town = Town { says: says.clone() }
             for (name, key) in [(data.LINEAR_SIGN_IN, EXPIRED), (data.GRAFANA_TOKEN, KEY), (data.GRAFANA_ADDRESS, "https://g.example.com"), (data.T3_TOKEN, KEY)] { town.secrets.insert(name.clone(), key.clone()) }
             let (rows, after): (Vec<str>, Town) = came(move town, .Look)

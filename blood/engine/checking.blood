@@ -57,7 +57,7 @@ fn set_up(what: data.AppCommand, grafana: str, repos: Vec<str>, uses_rex: bool, 
             SetUp { answer: told_of(["Connected to T3 Code."]), services: [outside.Accounts.stands(.T3)], ready: ready(), grafana_for: grafana_for() }
         }
         // Every few minutes, so nothing is started that only Settings shows, and no Rex that the user doesn't use.
-        .Recheck { by_itself: true } => {
+        .Recheck { by_itself: .Some(true) } => {
             let services: Vec<data.ServiceRow> = [outside.Accounts.stands(one) for one in [data.Service.T3, .Rex, .Linear, .Grafana] if uses_rex || one != .Rex]
             SetUp { answer: told_of([]), services, ready: ready(), grafana_for: grafana_for(), only_rex: .Some(has_only_rex()) }
         }

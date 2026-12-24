@@ -32,9 +32,9 @@ fn Window.ask_services(mut w: Window, is_open: bool) {
     // A clock that was put back doesn't stop it.
     let is_due = if w.asking.at is .Some(at) { now >= at.ms + ASKS_EVERY_MS || now < at.ms } else { true }
     // One that is due anyway may come before the network is back, so it leaves the other one to come.
-    let is_again = !is_due && w.asking.again && is_front && w.asking.at.any({ at => now >= at.ms + AGAIN_MS }) && w.services.rows.any({ r => r.state is .Refused | .Unreadable })
+    let is_again = !is_due && w.asking.again && is_front && w.asking.at is .Some(last) && now >= last.ms + AGAIN_MS && w.services.rows.any({ r => r.state is .Refused | .Unreadable })
     if !is_due && !w.asking.wants && !is_again { return }
-    w.act(.App(.Recheck { by_itself: true }))
+    w.act(.App(.Recheck { by_itself: .Some(true) }))
     w.asking = Asking { n: .Some(w.count), at: .Some(w.side.now), is_front, again: w.asking.again && !is_again }
 }
 
