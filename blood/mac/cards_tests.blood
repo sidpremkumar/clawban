@@ -169,3 +169,37 @@ test "a link in the sidebar opens only in the browser" {
         assert r.opened() == (if opens { [url.clone()] } else { [] }) && r.a.window.side.on == .Board(number(1))
     }
 }
+
+test "a sheet asked for on the board waits for its card's page, opens without the page itself, and gives the keyboard back" {
+    let r = on_board()
+    r.hear(.Cards { what: .Board(.Picked { id: card_id(21), what: .Press { what: .LinkIssue } }) })
+    assert !r.says("Link Linear Ticket") && r.a.window.reads.contains(.Card(number(21))) && !r.says("Card panel")
+    r.card(page_of(21, "Paint the pier"))
+    assert r.says("Link Linear Ticket") && !r.says("Card panel")
+    r.hear(.Card { what: .Sheet { what: .Close } })
+    assert !r.says("Link Linear Ticket") && !r.says("Card panel") && r.a.window.card.sheet.is_none()
+    // One whose card is gone doesn't open later, for another.
+    r.hear(.Cards { what: .Board(.Picked { id: card_id(21), what: .Press { what: .Labels } }) })
+    r.came(.Unread { it: data.Unread { read: .Card(number(21)), why: data.Refused { why: data.CARD_GONE } } })
+    assert r.a.window.card.sheet.is_none() && !r.says("PR Labels")
+}
+
+test "the menu of a card offers the boards that take one: not its own, none that is completed and not that of a day" {
+    let r = rig()
+    let all = [data.BoardRow { id: number(n), name: "Board $n", symbol: "tray", completed: n == 3, today: n == 4 } for n in 1..5u64]
+    r.page(.Boards(data.BoardsPage { boards: all }))
+    r.shows(harbour())
+    assert r.a.window.cards.screen.board.around.boards == [(number<base.of.Board>(2).text(), "Board 2")]
+}
+
+test "a session that is made or imported from a column's menu comes into that column" {
+    let r = on_board()
+    r.brings(.Settings, .Settings(data.SettingsPage { settings: data.Settings {} }))
+    let ask: fn(mut Rig, board.Session) = { mut r, what => r.hear(.Cards { what: .Board(.Picked { id: number<base.of.Column>(71).text(), what: .Session { what } }) }) }
+    r.a.window.making.card = .Some(number(77))
+    ask(mut r, .New)
+    assert r.a.window.making.is_open() && !r.a.window.finds.is_open()
+    let other = on_board()
+    ask(mut other, .T3)
+    assert other.a.window.finds.is_open() && other.says("Import T3 Session")
+}

@@ -13,6 +13,7 @@ test "a refused card command says why and changes nothing" {
     let reference: u64 = with_card(mut w, 5, GARDEN, 0, "Copy")
     w.cards[reference].value.imported_from = .Some(a_link(3))
     w.boards.push(json.keep(data.Board { created_at: NOW, id: n<base.of.Board>(9), name: "Empty", sort_order: json.Order {} }))
+    w.boards[4].value.due_today = .Some(json.keep(data.DueToday { day: "2026-03-05" }))
     let nowhere: base.Id<base.of.Card> = c(99)
     let drafts: Vec<data.CardDraft> = [
         data.CardDraft { title: "Good", column: .None, local_only: false, edits: [] }
@@ -38,6 +39,7 @@ test "a refused card command says why and changes nothing" {
         (.MoveToBoard { card: c(4), board: n<base.of.Board>(OPS) }, "That card is being deleted.")
         (.MoveToBoard { card: c(5), board: n<base.of.Board>(OPS) }, "Its issue already syncs on another board. [ENG-3, card \"Login\"]")
         (.MoveToBoard { card: c(1), board: n<base.of.Board>(9) }, "That board has no columns yet. [Empty]")
+        (.MoveToBoard { card: c(1), board: n<base.of.Board>(AWAY) }, "The board of a day gets its cards from that day, so none is moved there.")
     ]
     for (command, why) in cases { assert does(mut w, command) == why }
 }

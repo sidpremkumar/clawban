@@ -227,9 +227,11 @@ pub fn AgentStatus.is_active(status: AgentStatus) -> bool { status is .Preparing
 /// What an agent of T3 has as its failure when T3 gave no reason. A card doesn't repeat it.
 pub const NO_DETAILS: str = "The agent's run failed in T3 (no error details)."
 
-/// What to do about its failure.
-pub fn Agent.suggested_fix(agent: Agent) -> str {
-    let (why, name): (str, str) = (std.text.lower(agent.failure ?? ""), if agent.branch is .Some(branch) { " ($branch)" } else { "" })
+pub fn Agent.suggested_fix(agent: Agent) -> str { fix_for(agent.failure ?? "", agent.branch) }
+
+/// What to do about a failure, by what the agent's host said and the agent's branch.
+pub fn fix_for(failure: str, branch: Option<str>) -> str {
+    let (why, name): (str, str) = (std.text.lower(failure), if branch is .Some(its) { " ($its)" } else { "" })
     if why.contains("branch_already_exists") { return "A git branch with this name$name already exists, often from an earlier attempt on this card. Check nothing still needs it, delete or rename it, then Retry in T3" }
     if why.contains("worktreelayout in t3.json") && why.contains("approved") { return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, Worktree layout), then Retry in T3" }
     if why.contains("worktree layout command") { return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is installed and `clove init` has run in the repo, then Retry in T3" }

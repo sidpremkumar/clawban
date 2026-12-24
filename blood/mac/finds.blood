@@ -68,17 +68,14 @@ fn Mac.on_finds(mut a: Mac, it: FindsIn, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-/// Does what the two gave out. Whatever the app can't do yet is named, and the search stays open for it.
+/// Does what the two gave out.
 fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
-    let (later, ends) = ("", false)
+    let ends = false
     let (found, brought): (Vec<screens.search.Out>, Vec<screens.imports.Out>) = ([], [])
     for s in mut a.window.finds.search { found = std.mem.replace(mut s.outs, []) }
     for s in mut a.window.finds.import { brought = std.mem.replace(mut s.outs, []) }
     for out in found {
         match out {
-            .Show(.App { .. }) => later = "Opening the agent's app"
-            // Its link comes from outside, so it isn't opened as it is.
-            .Show(.Thread { .. }) => later = "Opening a thread in its app"
             .Show(place) => {
                 a.window.goes_to(place)
                 ends = true
@@ -98,7 +95,6 @@ fn Mac.heed_finds(mut a: Mac, mut cmds: ui.Cmds<Msg>) {
             .Close => ends = true
         }
     }
-    if later != "" { a.not_yet(later, mut cmds) }
     if ends { a.window.ends_finds() }
 }
 
@@ -107,7 +103,9 @@ priv fn Window.goes_to(mut w: Window, place: screens.search.Place) {
         .Board(id) => w.heads(.Some(.Board(id)))
         .Card(id) => w.heads(.Some(.Card(id)))
         .Chat(id) => w.heads(.Some(.Card(id)), .Some(.Agent(id)))
-        .App { .. } | .Thread { .. } => ()
+        .App { card, .. } => w.show_app(card)
+        // Its link comes from outside, so it isn't opened: the engine makes the address from the thread's id.
+        .Thread { thread, .. } => w.show_thread(thread)
     }
 }
 

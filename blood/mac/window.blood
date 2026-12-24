@@ -520,5 +520,14 @@ priv fn draw_middle(w: Window, t: kit.Theme, mut v: ui.View<Msg>) {
     if w.revision == 0 && w.stand is .Apart { .. } { return kit.empty_state(mut v, "unread", .Empty, "hourglass", "Your boards aren't open yet", "", t) { _ => } }
     if w.revision == 0 && w.stand is .There { return kit.empty_state(mut v, "opening", .Loading, "", "Opening your boards", "", t) { _ => } }
     if w.stand is .Starting { return kit.empty_state(mut v, "starting", .Loading, "", "Starting Clawban's engine", "", t) { _ => } }
-    kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => }
+    let has_one = w.boards.boards.view_of().any({ b => !b.completed })
+    if has_one { return kit.empty_state(mut v, "nothing", .Empty, "sailboat", "No board", "Pick one in the sidebar.", t) { _ => } }
+    let (offers, uses) = (w.services.offers_rex, w.cards.runtime == .Rex)
+    let says = if offers { "Enable Rex Runtime to import what runs there, or create a board." } else { "Make a board for chores, or link one to a Linear project." }
+    kit.empty_state(mut v, "none", .Empty, "sailboat", "No board", says, t) { mut v =>
+        if offers { kit.button(mut v, "rex", "Use Rex Runtime…", kit.ButtonLook {}, t, Msg.Banner { does: .EnableRex }) }
+        else if uses { kit.button(mut v, "rex", "Import Rex Sessions…", kit.ButtonLook {}, t, Msg.Do { it: .ImportSession }) }
+        kit.button(mut v, "new", "New Board…", kit.ButtonLook { kind: if offers { .Plain } else { .Primary } }, t, Msg.Do { it: .NewBoard })
+        kit.button(mut v, "tour", "Getting Started", kit.ButtonLook {}, t, Msg.Do { it: .GettingStarted })
+    }
 }

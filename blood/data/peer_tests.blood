@@ -73,6 +73,25 @@ test "an agent neither writes the command of a button beside a pull request nor 
     }
 }
 
+test "what a card's menu writes in Linear, GitHub and T3 Code is the user's word alone, from the app alone" {
+    let mission: Caller = .MissionMate { board: board(), mission: mission() }
+    let others: Vec<Caller> = [.Agent, .Captain { board: board() }, mission, .Minion { board: board() }, .CardAgent { board: board(), card: card() }, .Clawban]
+    for command in [
+        Command.Card(.CreateTicket { card: card() }), .Card(.LinkIssue { card: card(), issue: "GAR-1", take_title: false, board: .None }), .Card(.LinkIssue { card: card(), issue: "GAR-1", take_title: false, board: .Some(board()) })
+        .Card(.MoveToBoard { card: card(), board: board() }), .Card(.Edit { card: card(), edits: [.PrLabels(.Some(["tar"]))] }), .Card(.SetHandsOff { card: card(), on: true }), .Card(.DismissTurn { card: card(), dismissed: true })
+        .Agent(.Import { board: board(), thread: thread(), card: .Some(card()), column: .None, ticket: .None, hands_off: false }), .Agent(.Settle { card: card(), settled: true, remove_worktree: true })
+    ] {
+        assert !command.has_tool() && asks(.User, command).may_come_from(.Some(.App))
+        assert !asks(.User, command).may_come_from(.Some(.Server)) && !asks(.User, command).may_come_from(.None)
+        for by in others { for peer in [Program.App, .Server] { assert !asks(by, command).may_come_from(.Some(peer)) } }
+    }
+    // To settle is a tool of agents too, but none of them can have a worktree removed with it, whichever way the settling goes.
+    for by in others { for settled in [true, false] { for remove_worktree in [true, false] {
+        let settle: Command = .Agent(.Settle { card: card(), settled, remove_worktree })
+        assert asks(by, settle).may_come_from(.Some(.Server)) == (!remove_worktree && by != .Clawban) && !asks(by, settle).may_come_from(.Some(.App))
+    } } }
+}
+
 test "the MCP server reads only what is named for it, and the app all of the rest" {
     let query: CanvasQuery = CanvasQuery { datasource: "metrics" }
     let both: Vec<Read> = [

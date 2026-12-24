@@ -108,8 +108,8 @@ fn Window.show_cards(mut w: Window, mut asked: ui.Cmds<screens.board.In>) {
     }
     let mission: Option<data.MissionRow> = .None
     if w.panel.left.filter_mission is .Some(id) && w.missions.page is .Some(them) { mission = them.missions.find({ one => one.mission.id == id }) }
-    // A completed one takes nothing.
-    let boards: Vec<(str, str)> = [(b.id.text(), b.name.clone()) for b in w.side.page.boards if !b.completed]
+    // A completed one takes nothing, and the board of a day gets its cards from that day.
+    let boards: Vec<(str, str)> = [(b.id.text(), b.name.clone()) for b in w.side.page.boards if !b.completed && !b.today]
     let given = Given { at: w.side.now, zone: w.cards.zone, inbox: w.panel.inbox, open: w.panel.is_on(), can_sync: w.side.can_sync, runtime: w.cards.runtime, themed: w.cards.themed, mission, look: w.cards.look.clone(), boards }
     let is_other = w.cards.given != .Some(given.clone())
     if is_other {

@@ -9,15 +9,19 @@ pub enum Press {
     /// The page of its issue, or the card it is part of.
     Issue, Parent
     CopyIssue, LinkIssue
+    /// Makes an issue in Linear for it.
+    CreateTicket
     /// Its only pull request, on GitHub whatever the settings say; or that one's address.
     PullOnGitHub, CopyPull
     /// The labels of its pull requests, or another thread for it.
     Labels, Thread
     /// Turns it on, or off again.
     HandsOff
+    /// The same for whether it moves along with its agent.
+    AutoMove
     /// Files its agent away, or brings it back.
     Settle
-    /// It isn't the user's turn after all.
+    /// It isn't the user's turn after all, or it is again.
     Dismiss
     /// Its name goes into the message that the user writes.
     Mention
@@ -737,7 +741,7 @@ priv fn Board.picked(mut b: Board, id: str, what: Pick, mut cmds: ui.Cmds<In>) {
         // Which one that is only the keeper knows.
         .Unpaint => b.outs.push(.Coloured { column: id.clone(), to: .None })
         .Import => b.outs.push(.Imports { column: id.clone() })
-        .Session { what } => b.outs.push(.Sessions { column: id.clone(), what })
+        .Session { what: from } => b.outs.push(.Sessions { column: id.clone(), what: from })
         .Collapse { is } => b.collapse(col, is)
         _ => {}
     }

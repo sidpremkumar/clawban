@@ -88,6 +88,19 @@ test "a card shows its issue, whose it is, how urgent, when due, and what it is 
 
 priv fn does(r: data.CardRow) -> board.Agent { columns(page([r.clone()]), site())[1].cards[0].agent.clone() }
 
+test "what a card says of a failure and of Linear is a line each, whatever came from outside" {
+    let of: fn(data.CardRow) -> board.Card = { row => columns(page([row.clone()]), site())[1].cards[0].clone() }
+    let broken = data.CardRow { failure: .Some("branch_already_exists\n\n${"x".repeat(900)}"), branch: .Some("mend\nnet"), ..with_agent(21, 12, "Break", .Failed, .Some(.Failed), "The branch is there") }
+    let help = of(broken).help
+    assert help.starts_with("branch_already_exists xxx") && help.contains("A git branch with this name (mend net) already exists") && help.len() < 700
+    assert of(data.CardRow { failure: .None, ..broken.clone() }).help == "Check the error, then Retry in T3"
+    let far = of(data.CardRow { moves: .Reopened, linear_column: .Some(id(14)), linear_sync: .Waiting, canceled: 2, parent_issue: .Some("HRB-90"), turn_dismissed: true, ..row(21, 12, "Rope") })
+    assert far.moves == .Some(false) && far.stays.contains("reopened out of Done") && far.linear_column != "" && far.cloud is .Waiting && far.parent == "HRB-90" && far.parent_id == "" && far.dismissed
+    assert far.subtasks == .Some(board.Subtasks { all: 0, done: 0, canceled: 2 })
+    let plain = of(data.CardRow { moves: .Along, ..row(21, 12, "Rope") })
+    assert plain.moves == .Some(true) && plain.stays == "" && plain.linear_column == "" && plain.cloud is .InStep && plain.subtasks is .None && !plain.archives
+}
+
 test "a card says what its agent does, and why it stays where it is" {
     assert does(with_agent(21, 12, "Run", .Running)) == .Working { since: "3h" }
     // Its turn ended, but not what it started.

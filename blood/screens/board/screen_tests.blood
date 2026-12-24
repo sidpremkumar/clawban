@@ -348,3 +348,41 @@ test "Refresh in the board's list of pull requests has those of this board looke
     let r = rig(few())
     assert r.does(.List(.Do { out: .Refresh })) == [Out.Do { n: 1, command: .App(.Reread { board: .Some(id(1)) }) }]
 }
+
+test "what a card's menu asks for goes to the engine once, and what needs a sheet or another place to the window" {
+    let p = few()
+    p.cards[1] = data.CardRow { runtime: .Some(.Rex), agent: .Some(.Waiting), hands_off: true, moves: .Along, turn_dismissed: true, ..row(22, 11, "Rope for the pier") }
+    p.cards[2] = data.CardRow { pulls: [pr(7)], parent: .Some(id(24)), ..row(23, 11, "Paint the boat") }
+    let r = rig(p)
+    let (one, two) = (id<base.of.Card>(21), id<base.of.Card>(22))
+    let sends: Vec<(u64, board.Press, data.Command)> = [
+        (21, .HandsOff, .Card(.SetHandsOff { card: one, on: true })), (22, .HandsOff, .Card(.SetHandsOff { card: two, on: false })), (21, .AutoMove, .Card(.SetAutoMove { card: one, on: true })), (22, .AutoMove, .Card(.SetAutoMove { card: two, on: false }))
+        (21, .Dismiss, .Card(.DismissTurn { card: one, dismissed: true })), (22, .Dismiss, .Card(.DismissTurn { card: two, dismissed: false })), (21, .CreateTicket, .Card(.CreateTicket { card: one }))
+        (22, .Settle, .Agent(.Settle { card: two, settled: true, remove_worktree: false }))
+    ]
+    for (card, what, wanted) in sends {
+        let outs = r.picks(card, .Press { what })
+        assert outs.len() == 1 && outs[0] is .Do { command, .. } && command == wanted
+    }
+    // A second press while that is under way asks for nothing.
+    assert r.picks(22, .Press { what: .Settle }).is_empty()
+    assert r.picks(21, .Press { what: .Labels }) == [Out.Go(.Labels(one))] && r.picks(21, .Press { what: .LinkIssue }) == [Out.Go(.LinkIssue(one))] && r.picks(21, .Press { what: .Thread }) == [Out.Go(.Thread(one))]
+    assert r.picks(21, .Press { what: .Mention }) == [Out.Go(.Mention(one))] && r.picks(21, .Press { what: .CopyIssue }) == [Out.Copy { text: "HRB-1" }]
+    assert r.picks(21, .Press { what: .Issue }) == [Out.Browse { url: "https://linear.app/harbour/issue/HRB-1/x" }] && r.picks(22, .Press { what: .Issue }).is_empty()
+    assert r.picks(23, .Press { what: .CopyPull }) == [Out.Copy { text: pr(7).url }] && r.picks(23, .Press { what: .PullOnGitHub }) == [Out.Pull { url: pr(7).url, on: .GitHub }] && r.picks(22, .Press { what: .CopyPull }).is_empty()
+    // Only Rex takes an answer to its own.
+    assert r.picks(22, .Press { what: .Answer }) == [Out.Go(.App(two))]
+}
+
+test "a card goes to another board, and a column gets sessions and its usual colour, by the user's word alone" {
+    let r = rig(few())
+    let (card, away) = (id<base.of.Card>(21), id<base.of.Board>(9))
+    let outs = r.picks(21, .ToBoard { board: away.text() })
+    assert outs.len() == 1 && outs[0] is .Do { command: .Card(.MoveToBoard { card: moved, board: to, .. }), .. } && moved == card && to == away
+    // A board that is no id is nobody's.
+    assert r.picks(21, .ToBoard { board: "tulip" }).is_empty()
+    let column = id<base.of.Column>(11)
+    assert r.does(.Board(.Picked { id: column.text(), what: .Session { what: .T3 } })) == [Out.Go(.Session { column, what: .T3 })]
+    let paints = r.does(.Board(.Picked { id: column.text(), what: .Unpaint }))
+    assert paints.len() == 1 && paints[0] is .Do { .. }
+}

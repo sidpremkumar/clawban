@@ -55,8 +55,44 @@ pub fn NotHeld.refusal(e: NotHeld, place: Place) -> data.Refused {
 priv fn sign(place: Place) -> str { "${place.path()}.had-boards" }
 
 /// The name a file has once it is here. iCloud keeps `.boards.json.icloud` in the place of a `boards.json` that isn't on this Mac.
-pub fn name_here(name: str) -> str {
+fn name_here(name: str) -> str {
     if name.len() > 8 && name.starts_with(".") && name.ends_with(".icloud") { name[1..name.len() - 7].clone() } else { name.clone() }
+}
+
+/// What one name in the data folder tells of a folder without `workspace.json`. This is the one list for it.
+@derive(Copy, Eq) enum Tells {
+    /// There were boards: nothing starts in that folder.
+    Boards
+    /// The Swift app's own, which newer boards may lie beside.
+    Swift
+    /// There were boards too, but the Swift app has it as well.
+    Likely
+    /// An older Clawban was there, perhaps without any boards. The engine starts, and nobody gets a first board.
+    Older
+    Nothing
+}
+
+fn tells(name: str) -> Tells {
+    if name.starts_with("workspace.") { return .Boards }
+    if name.starts_with("swift-backup-") || name.starts_with(COPIES) { return .Likely }
+    match name {
+        "store.json" => .Swift
+        "settings.json" | "canvases" => .Likely
+        "icons" | "outbox.json" | "rex-prompts" | "rex-state" | "secrets.json" | "session-restarts.json" | "tokens" => .Older
+        // How the window was left. This Clawban's window may write it before its engine first saves, so a new user may have it.
+        "ui-state.json" => .Nothing
+        _ => .Nothing
+    }
+}
+
+/// Whether nothing of an older Clawban is in a folder that `open` found to be a new user's. It was read to its end for that, or it isn't.
+pub fn Held.is_bare(h: Held) -> bool needs { std.sys.Fs } {
+    if h.boards != .New { return false }
+    try {
+        // Every start of the engine makes some of these folders, and a quiet one leaves them empty.
+        for entry in std.sys.Fs.list(h.place.path())? { if tells(name_here(entry.name)) == .Older && has_any(h.place, entry)? { return false } }
+        true
+    } catch { std.sys.IoError { .. } => false }
 }
 
 /// What the names in the folder say, without writing anything. `.None` is a `workspace.json` to read.
@@ -72,9 +108,13 @@ fn look(place: Place) -> Option<data.Opened> needs { std.sys.Fs } {
                 if entry.name == BOARDS { return .None }
                 let name = name_here(entry.name)
                 is_away = is_away || name == BOARDS
-                had_boards = had_boards || name.starts_with("workspace.")
-                is_swift = is_swift || name == "store.json"
-                is_likely = is_likely || name == "settings.json" || name.starts_with("swift-backup-") || name == "canvases" && has_any(place, entry)?
+                match tells(name) {
+                    .Boards => had_boards = true
+                    .Swift => is_swift = true
+                    // An empty folder for canvases tells nothing.
+                    .Likely => is_likely = is_likely || name != "canvases" || has_any(place, entry)?
+                    .Older | .Nothing => {}
+                }
             }
         }
         // The Swift app has canvases too, and its file stays for good beside newer boards.

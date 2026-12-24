@@ -52,22 +52,12 @@ priv fn folder_in(place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, 
     match move found { .Ok(folder) => folder, .Err(e) => fail data.Refused { why: "Nothing was changed. ${e.text()}" } }
 }
 
-/// What an older Clawban may have left there without any boards. This one makes none of it before its first save.
-priv const NOT_OURS: [str; 7] = ["icons", "outbox.json", "rex-prompts", "rex-state", "secrets.json", "session-restarts.json", "tokens"]
-
-/// Whether the folder was read to its end and none of `NOT_OURS` is in it; other names don't count. That there are no boards, no copy of any
-/// and no sign that there were some, `store` said already.
-priv fn is_bare(home: str) -> bool needs { std.sys.Fs } {
-    let all = std.sys.Fs.list(home) catch { std.sys.IoError { .. } => return false }
-    !all.view_of().any({ entry => let name = store.name_here(entry.name); NOT_OURS.any({ one => one == name }) })
-}
-
 /// Reads the boards and the settings once, at the start of the engine. Where there are none and never were, they are saved at once, with
-/// `first` unless something of `NOT_OURS` is there: a folder with settings and no boards would be taken for one that lost them. After any refusal nothing was written, and nothing can be.
+/// `first` unless an older Clawban left something there (`Held.is_bare`): a folder with settings and no boards would be taken for one that lost them. After any refusal nothing was written, and nothing can be.
 pub fn Owner.start(name: str, place: store.Place, held: Shared<std.sync.Mutex<store.Held>>, move seen: data.Seen, first: data.Workspace = data.Workspace {}) -> Owner needs { Rules, Saves, files.Notes } fails { data.Refused } {
-    let found: data.Opened = Shared.with_mutex(held) { mut h => h.open() }
+    let (found, is_bare): (data.Opened, bool) = Shared.with_mutex(held) { mut h => let found = h.open(); (found, h.is_bare()) }
     if found.refusal(place.path()) is .Some(why) { fail why }
-    let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(if is_bare(place.path()) { first.clone() } else { data.Workspace {} }) }
+    let boards: json.Kept<data.Workspace> = if found is .Boards(there) { there.clone() } else { json.keep(if is_bare { first.clone() } else { data.Workspace {} }) }
     let now: Map<str, str> = needed(boards.value)
     let older: store.Older = Shared.with_mutex(held) { mut h =>
         // This Clawban takes those away itself.

@@ -410,8 +410,10 @@ priv fn Screen.pressed(mut s: Screen, card: str, what: board.Press, mut cmds: ui
         .Labels => s.outs.push(.Go(.Labels(id)))
         .Thread => s.outs.push(.Go(.Thread(id)))
         .Mention => s.outs.push(.Go(.Mention(id)))
+        .CreateTicket => { let _ = s.asks(.Card(.CreateTicket { card: id })) }
+        .AutoMove => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetAutoMove { card: id, on: !(row.moves is .Along) })) }
         .HandsOff => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.SetHandsOff { card: id, on: !row.hands_off })) }
-        .Dismiss => { let _ = s.asks(.Card(.DismissTurn { card: id, dismissed: true })) }
+        .Dismiss => if s.row(card) is .Some(row) { let _ = s.asks(.Card(.DismissTurn { card: id, dismissed: !row.turn_dismissed })) }
         .Settle => if s.row(card) is .Some(row) { s.settles_it(id, !row.settled, mut cmds) }
     }
 }

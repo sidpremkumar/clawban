@@ -5,7 +5,7 @@ priv const PRIORITIES: [Priority; 5] = [.None, .Urgent, .High, .Medium, .Low]
 
 priv fn about(id: str, what: Pick) -> In { .Picked { id: id.clone(), what: what.clone() } }
 
-priv fn press(id: str, what: Press) -> In { about(id, .Press { what: what.clone() }) }
+priv fn press(id: str, what: Press) -> In { about(id, .Press { what }) }
 
 pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu<Msg> {
     let m = shell.Menu.new<Msg>()
@@ -28,18 +28,22 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
     m.end()
     m.line()
     m.choice("Captain hands-off (I handle this)", send(press(card.id, .HandsOff)), card.hands_off)
+    if card.agent.is_there() {
+        if card.moves is .Some(is) { m.choice("Auto-move with agent", send(press(card.id, .AutoMove)), is) } else { m.item_if(false, "Auto-move with agent", send(press(card.id, .AutoMove))) }
+    }
     if card.agent is .None { can_start: true } { m.item("Start Agent in ${card.app()}", send(press(card.id, .Start))) }
     if card.agent.is_there() {
         if card.agent is .Waiting { .. } && !card.your_turn { m.item("Answer", send(press(card.id, .Answer))) }
         if card.chats { m.item("Open Chat", send(press(card.id, .Chat))) }
         m.item("Open in ${card.app()}", send(press(card.id, .OpenApp)))
         if !card.in_rex { m.item("Switch Thread…", send(press(card.id, .Thread))) }
-        if card.your_turn { m.item("Dismiss “Your Turn”", send(press(card.id, .Dismiss))) }
+        if card.your_turn { m.item("Dismiss “Your Turn”", send(press(card.id, .Dismiss))) } else if card.dismissed { m.item("Restore “Your Turn”", send(press(card.id, .Dismiss))) }
         if card.settled is .Some(is) {
             m.item_if(!card.settling && (is || !card.agent.works()), if is { "Unsettle Thread" } else if card.in_rex { "Settle Pane" } else { "Settle Thread" }, send(press(card.id, .Settle)))
         }
     }
     if card.has_place { m.item("PR Labels…", send(press(card.id, .Labels))) }
+    if card.issue == "" && card.cloud is .OnlyHere { m.item("Create Linear Ticket", send(press(card.id, .CreateTicket))) }
     if card.issue == "" { m.item("Link Linear Ticket…", send(press(card.id, .LinkIssue))) } else {
         m.item("Open ${card.issue} in Linear", send(press(card.id, .Issue)))
         m.item("Copy ${card.issue}", send(press(card.id, .CopyIssue)))
@@ -51,7 +55,7 @@ pub fn Board.card_menu<Msg>(b: Board, at: Slot, send: |In| -> Msg) -> shell.Menu
         m.item("Copy PR #$n Link", send(press(card.id, .CopyPull)))
     } else if card.pulls.len() > 1 { m.item("Show Pull Requests (${card.pulls.len()})", send(press(card.id, .Pulls))) }
     m.line()
-    m.danger("Delete", send(about(card.id, .Delete)))
+    m.danger(if card.archives { "Delete (archives in Linear)" } else { "Delete" }, send(about(card.id, .Delete)))
     m
 }
 

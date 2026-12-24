@@ -9,7 +9,11 @@ pub struct Due { pub text: str, pub late: bool = false }
 
 /// How the subtasks of a card are getting on.
 @derive(Copy, Eq, Show)
-pub struct Subtasks { pub all: u64, pub done: u64 }
+pub struct Subtasks { pub all: u64, pub done: u64, pub canceled: u64 = 0 }
+
+/// How a card stands with Linear, where its board syncs.
+@derive(Copy, Eq, Show)
+pub enum Cloud { InStep, Waiting, OnlyHere }
 
 @derive(Copy, Eq, Show)
 pub enum PullState { Open, Draft, Merged, Closed }
@@ -83,6 +87,17 @@ pub struct Card {
     pub has_place: bool = false
     /// The card it is part of, when that one is on this board.
     pub parent_id: str = ""
+    /// It moves along with its agent; `.None` where nothing would move it.
+    pub moves: Option<bool> = .None
+    /// Why it doesn't, for who rests the pointer on the mark.
+    pub stays: str = ""
+    /// The column Linear has it in, when that is another one.
+    pub linear_column: str = ""
+    pub cloud: Cloud = .InStep
+    /// Its issue is archived when it is deleted.
+    pub archives: bool = false
+    /// It would be the user's turn, but they put that aside.
+    pub dismissed: bool = false
 }
 
 pub fn Card.app(c: Card) -> str { if c.in_rex { "Rex" } else { "T3" } }

@@ -43,14 +43,13 @@ test "in a dry run only a program that reads is run or started" {
     assert asked(state) == ["run git status", "follow rex events"]
 }
 
-test "in a dry run the Mac is only asked whether an app is there" {
+test "in a dry run the Mac is asked for nothing" {
     let state: Shared<std.sync.Mutex<System>> = fake()
     defer Shared.release_mutex<System>(move state)
     provide { FakeSystem(state) } { provide { DryRun } {
-        assert !Desktop.grant(.HasApp("app"))?
         for wish in [data.Wish.Badge(1), data.Wish.Show { what: "https://example.com", app: .None }] { assert is_held(try Desktop.grant(wish)) }
     } }
-    assert asked(state).len() == 1
+    assert asked(state).is_empty()
 }
 
 test "in a dry run another program's file is read and not written" {
