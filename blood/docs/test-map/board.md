@@ -148,12 +148,12 @@ user did; what it needs from the engine or from other screens waits for their st
 | `mac/src/screens/board/goldens.rs` `no_pull_requests` | later: step 8: the bar over the board, with its counts and popovers |
 | `mac/src/screens/board/goldens.rs` `the_open_cards` | later: step 8: the bar over the board, with its counts and popovers |
 | `mac/src/screens/board/goldens.rs` `no_working_cards` | later: step 8: the bar over the board, with its counts and popovers |
-| `mac/src/screens/board/hold.rs` `watching_a_pull_request_explains_the_hold` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
-| `mac/src/screens/board/hold.rs` `a_running_agent_with_an_open_pull_request_is_held_too` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
-| `mac/src/screens/board/hold.rs` `a_waiting_run_without_a_question_is_held` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
-| `mac/src/screens/board/hold.rs` `nothing_holds_a_card_that_is_done_or_wants_the_user` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
-| `mac/src/screens/board/hold.rs` `the_next_column_follows_the_pull_requests_and_auto_move` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
-| `mac/src/screens/board/hold.rs` `t3s_own_wording` | later: step 6: it is the engine's rule or its data, and the board only shows the result |
+| `mac/src/screens/board/hold.rs` `watching_a_pull_request_explains_the_hold` | `rules/stays_tests.blood` "a card at work says what holds it in its column and where it goes next" |
+| `mac/src/screens/board/hold.rs` `a_running_agent_with_an_open_pull_request_is_held_too` | `rules/stays_tests.blood` "a card at work says what holds it in its column and where it goes next". A column that is gone is "this column" |
+| `mac/src/screens/board/hold.rs` `a_waiting_run_without_a_question_is_held` | `rules/stays_tests.blood` "a card at work says what holds it in its column and where it goes next" |
+| `mac/src/screens/board/hold.rs` `nothing_holds_a_card_that_is_done_or_wants_the_user` | `rules/stays_tests.blood` "nothing holds a card whose agent is done or wants the user" |
+| `mac/src/screens/board/hold.rs` `the_next_column_follows_the_pull_requests_and_auto_move` | `rules/stays_tests.blood` "a card goes where it says, and when it says nowhere it stays". The words come from the rule that moves the card |
+| `mac/src/screens/board/hold.rs` `t3s_own_wording` | `rules/stays_tests.blood` "a card at work says what holds it in its column and where it goes next" |
 | `mac/src/screens/board/menu_tests.rs` `the_board_options_open` | `screens/board/screen_tests.blood` "the board's menu and the menu for new things do what they say" |
 | `mac/src/screens/board/menu_tests.rs` `the_other_ways_to_add_a_card_open` | `screens/board/screen_tests.blood` "the board's menu and the menu for new things do what they say" |
 | `mac/src/screens/board/menu_tests.rs` `the_new_menu_over_the_sidebar_opens` | later: step 8: the menus of the window, the sidebar and the popovers |
