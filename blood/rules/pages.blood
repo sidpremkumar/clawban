@@ -131,11 +131,13 @@ priv fn repos_on(boards: data.Workspace, board: data.Board) -> Vec<data.Named> {
         let since: i64 = if card.agent is .Some(agent) { agent.value.started_at.ms } else { card.created_at.ms }
         let in_rex: Option<data.Named> = if card.rex is .Some(at) { .Some(data.Named { id: at.value.repo_path.clone(), name: at.value.repo_title.clone() }) } else { .None }
         let in_t3: Option<data.Named> = if card.t3 is .Some(at) { .Some(data.Named { id: at.value.workspace_root.clone(), name: at.value.project_title.clone() }) } else { .None }
-        let is_last: bool = if card.t3 is .Some(at) { board.last_task_project_id == .Some(at.value.project_id.clone()) } else { false }
         let is_rex: bool = in_rex.is_some() && (in_t3.is_none() || card.runs_in(board) == .Rex)
+        // Of a session in Rex the board keeps the repository's folder there.
+        let project: str = if is_rex && card.rex is .Some(at) { at.value.repo_path.clone() } else if card.t3 is .Some(at) { at.value.project_id.text.clone() } else { "" }
+        let is_last: bool = project != "" && board.last_task_project_id is .Some(last) && last.text == project
         let .Some(repo) = (if is_rex { in_rex } else { in_t3 }) else { continue }
         while repo.id.len() > 1 && repo.id.ends_with("/") { repo.id = repo.id[0..repo.id.len() - 1].clone() }
-        used.push((is_last && !is_rex, since, repo))
+        used.push((is_last, since, repo))
     } }
     used.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { b.1.cmp(a.1) } }
     let out: Vec<data.Named> = []

@@ -132,7 +132,12 @@ test "a board's page has the repositories its cards work in, once each: that of 
     agent.runtime = .Some(.Rex)
     agent.started_at = NOW.plus(base.Span.seconds(90))
     w.cards[3].value.agent = .Some(json.keep(agent))
-    for (last, folders) in [(Option<str>.None, "/made-up/kettle,/made-up/pond,/made-up/shed"), (.Some("p2"), "/made-up/shed,/made-up/kettle,/made-up/pond"), (.Some("p3"), "/made-up/kettle,/made-up/pond,/made-up/shed")] {
+    w.cards[4].value.rex = .Some(json.keep(data.RexWorkspace { repo_path: "/made-up/mast", repo_title: "In Rex too" }))
+    let cases: Vec<(Option<str>, str)> = [
+        (.None, "/made-up/kettle,/made-up/mast,/made-up/pond,/made-up/shed"), (.Some("p2"), "/made-up/shed,/made-up/kettle,/made-up/mast,/made-up/pond")
+        (.Some("p3"), "/made-up/kettle,/made-up/mast,/made-up/pond,/made-up/shed"), (.Some("/made-up/mast"), "/made-up/mast,/made-up/kettle,/made-up/pond,/made-up/shed")
+    ]
+    for (last, folders) in cases {
         w.boards[0].value.last_task_project_id = if last is .Some(text) { .Some(base.TextId<base.of.Project> { text: text.clone() }) } else { .None }
         let .Some(.Board(page)) = page_for(w, .Board(n<base.of.Board>(GARDEN)), now().seen) else { assert false; return }
         assert std.text.join([one.id.clone() for one in page.repos], ",") == folders
