@@ -54,6 +54,7 @@ line here is open**, that is until every line says "merged" or "not built".
 | A name of a card or a column that is half typed is saved before the app quits. **Has to be in before anyone uses this on real data** | 8 | 6h | in PR #742 | 1 / 10 |
 | The saved Grafana token is used once you confirm its address. **Has to be in before anyone uses this on real data** | 8 | 6h | in PR #742 | 40 / 110 |
 | A: how T3 Code, Rex, Linear and Grafana are doing is asked by itself: at the start, every five minutes while the app is seen, and when the list in the sidebar opens. Now only a button in Settings asks, so the sidebar, the lines over a board and the offer of Rex know nothing until then | 8 | 6h | in PR #742 | 75 / 270 |
+| A: a card that was made from an issue, on a board that doesn't sync with Linear, takes its issue along when it moves to another column: to the state with the column's name, else to the one for its role. The rules plan it and nothing does it yet | 6 | Open | not begun | – |
 | B: the sidebar's list of services leaves out T3 Code where only Rex is used and Rex where it is off, and says how long ago Linear synced, or why it didn't | 8 | 6g | in PR #NEXT | 45 / 55 |
 | B: the board list of Quick add shows each board's icon | 8 | 6h | not begun | 10 / 5 |
 | B: the agents in the menu of the menu bar item have their state beside their name; now they are grouped by it | 8 | 6h | not begun | 10 / 5 |
