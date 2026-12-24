@@ -110,6 +110,30 @@ test "the switch keeps what is typed on both sides, and a new board is made once
     assert !r.a.window.making.is_open() && r.a.window.side.on == .Board(number(3))
 }
 
+test "Settings show alone over New Session, which is back with every word and the keyboard when they close" {
+    let r = at_work()
+    r.makes_new(.NewTask)
+    r.prompts("Paint the mole")
+    r.hear(.Do { it: .Settings })
+    assert r.says("Close Settings") && !r.says("New T3 Session")
+    let _ = shell.App.asks(mut r.a)
+    r.hear(.Prefs { what: .Close })
+    assert r.says("New T3 Session") && !r.says("Close Settings") && r.a.window.making.session[0].has_draft() && r.a.work().making.contains("Paint the mole")
+    assert shell.App.asks(mut r.a).any({ ask => ask is .Box { slot: 900_001, order: .Focus, .. } })
+}
+
+test "the form for a new board leads to Settings, comes back with every word, and has Linear once that is connected" {
+    let r = at_work()
+    r.makes_new(.NewBoard)
+    r.names("Lighthouse")
+    r.press("Linear")
+    r.press("Open Settings")
+    assert r.says("Close Settings") && r.says("Sign in") && !r.says("New Board")
+    r.brings(.Connections, .Connections(data.Connections { rows: [data.ServiceRow { service: .Linear, state: .Works }] }))
+    r.hear(.Prefs { what: .Close })
+    assert r.says("New Board") && r.says("Lighthouse") && !r.says("Open Settings") && r.a.toasts.is_empty()
+}
+
 test "the switch names the app that the session runs in, also one that the user turned it to" {
     let r = at_work()
     let rex = data.Settings {}
