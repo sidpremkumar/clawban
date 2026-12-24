@@ -250,8 +250,8 @@ priv fn Inbox.is_elsewhere(s: Inbox, key: str) -> bool {
 
 /// Forgets what was typed for a question that doesn't wait any more, and a secret once another form is used.
 priv fn Inbox.forget(mut s: Inbox) {
-    let gone: Vec<str> = [t.key.clone() for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || (if s.ask(t.key) is .Some(it) { it.id == t.ask } else { s.is_unread(t.key) }))]
-    s.sent.keep(s.used, { key, _ => !gone.contains(key) })
+    let gone: Vec<str> = [t.key.clone() for t in s.sent.typed if !(s.is_elsewhere(t.key) || t.key == s.crew_key() || (if s.ask(t.key) is .Some(it) { it.id == t.ask && (it.kind == .Secret) == t.secret } else { s.is_unread(t.key) }))]
+    s.sent.keep(s.used, { key, _, _ => !gone.contains(key) })
 }
 
 /// Its agent waits, but what it asks isn't here yet.

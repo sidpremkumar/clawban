@@ -79,8 +79,9 @@ pub fn Sent.news(mut s: Sent, about: str = "") {
     for i in 0..s.asked.len() { if s.asked[i].key.starts_with(about) { s.asked[i].had_news = true } }
 }
 
-/// Forgets the drafts of what isn't asked any more, and a secret once another row is picked.
-pub fn Sent.keep(mut s: Sent, picked: str, is_asked: |str, str| -> bool) { s.typed.retain({ t => is_asked(t.key, t.ask) && (!t.secret || t.key == picked) }) }
+/// Forgets the drafts of what isn't asked any more, and a secret once another row is picked. `is_asked` gets whether the draft was typed as a
+/// secret: a request that is for one now, or no longer, asks something else, and those words would be shown or kept.
+pub fn Sent.keep(mut s: Sent, picked: str, is_asked: |str, str, bool| -> bool) { s.typed.retain({ t => is_asked(t.key, t.ask, t.secret) && (!t.secret || t.key == picked) }) }
 
 pub fn Sent.draft(s: Sent, key: str, ask: str) -> Option<Typed> { s.typed.find({ t => t.key == key && t.ask == ask }) }
 
