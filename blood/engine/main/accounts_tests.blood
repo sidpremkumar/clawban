@@ -194,3 +194,30 @@ test "a program that hangs costs its own row alone, and a dry run starts none" {
         assert looked[1] == "\"unchecked\" $not_now" && then.ran.is_empty()
     }
 }
+
+layer Fine: outside.Accounts {
+    fn stands(service: data.Service) -> data.ServiceRow { data.ServiceRow { service, state: .Works, says: "Connected" } }
+    fn needs() -> outside.Needs { outside.Needs { rex: data.ServiceRow { service: .Rex, state: .Works, says: "Connected" }, rows: [data.NeedRow { name: "Rex", state: .Works, says: "1.0" }] } }
+    fn whose(name: str, address: str, key: outside.Secret) -> str fails { outside.Failed } { "" }
+    fn sign_in() -> outside.SignedIn fails { outside.Failed } { fail outside.Failed { fault: .Refused, why: "No." } }
+    fn connect_t3() fails { outside.Failed } {}
+    fn is_here(app: data.Runtime) -> bool { true }
+}
+
+test "agents' tokens that can't be read now are said under Rex, and nothing more once they are there" {
+    provide { std.sys.MemFs, files.NoNotes, Fine } {
+        let (redactor, folder): (keys.Redactor, files.Folder) = (keys.Redactor.new(), files.Folder.open("/tokens")?)
+        std.sys.write_text("/tokens/.registry.json.icloud", "[]")?
+        let tokens: Shared<std.sync.Mutex<engine.Tokens>> = Shared.new_mutex<engine.Tokens>(engine.Tokens.open(folder, mut redactor))
+        defer Shared.release_mutex<engine.Tokens>(move tokens)
+        let secrets: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(move redactor)
+        defer Shared.release_mutex<keys.Redactor>(move secrets)
+        provide { WithTokens(tokens, secrets) } {
+            let (row, all): (data.ServiceRow, outside.Needs) = (outside.Accounts.stands(.Rex), outside.Accounts.needs())
+            assert row.state == .NeedsSetup && row.says.contains("registry.json can't be read: ${files.AWAY}") && all.rex == row && all.rows.len() == 2 && all.rows[1].says == row.says
+            assert outside.Accounts.stands(.Linear).state == .Works
+            std.sys.Fs.rename("/tokens/.registry.json.icloud", "/tokens/registry.json")?
+            assert outside.Accounts.stands(.Rex).state == .Works && outside.Accounts.needs().rows.len() == 1
+        }
+    }
+}

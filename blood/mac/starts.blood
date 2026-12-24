@@ -24,9 +24,9 @@ priv const WITHIN_MS: i64 = 600_000
 priv const WELL_MS: i64 = 600_000
 priv const MOST_DEATHS: u32 = 3
 
-fn Starts.open(folder: files.Folder) -> Starts needs { std.sys.Fs } {
+fn Starts.open(folder: files.Folder) -> Starts needs { std.sys.Fs, files.Notes } {
     let count: Count = try {
-        if folder.load(COUNT, 1_000)? is .Some(bytes) { std.json.decode<Count>(std.text.from_utf8_lossy(bytes))? } else { Count {} }
+        if folder.load_here(COUNT, 1_000)? is .Some(bytes) { std.json.decode<Count>(std.text.from_utf8_lossy(bytes))? } else { Count {} }
     } catch { files.Failed { .. } | std.json.Bad { .. } => Count { calm: .Some(.Unread) } }
     Starts { count }
 }

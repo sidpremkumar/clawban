@@ -5,7 +5,7 @@ fn seen() -> data.Seen { data.Seen { at: AT, zone_minutes: 0 } }
 fn text_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
 
 /// Takes the folder as the engine does.
-fn hold(place: store.Place) -> Shared<std.sync.Mutex<store.Held>> needs { std.sys.Fs } fails { store.NotHeld } { Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?) }
+fn hold(place: store.Place) -> Shared<std.sync.Mutex<store.Held>> needs { std.sys.Fs, files.Notes } fails { store.NotHeld } { Shared.new_mutex<store.Held>(store.Held.take(place, .Engine)?) }
 fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
 
 test "a new user's boards are saved at once, so settings alone never look like lost boards" {

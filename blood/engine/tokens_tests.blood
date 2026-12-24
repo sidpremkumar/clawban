@@ -32,7 +32,7 @@ fn works(t: Tokens, tokens: Vec<str>) -> Vec<bool> needs { outside.Hashes } {
 }
 
 test "a pane's token works from its start until it is ended, and it is only in its file" {
-    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let folder: files.Folder = files.Folder.open("/boards/tokens")?
         let boards: data.Workspace = seated_at(HOME, .Some(.Captain), "b")?
         for seat in [outside.PaneRole.Card(FIRST), .Seat(.Captain), .Seat(.Minion), .Seat(.MissionMate(MISSION))] {
@@ -54,7 +54,7 @@ test "a pane's token works from its start until it is ended, and it is only in i
 }
 
 test "tokens of panes that never started, are gone or were on a board that ends, end" {
-    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let folder: files.Folder = files.Folder.open("/boards/tokens")?
         let redactor: keys.Redactor = keys.Redactor.new()
         let t: Tokens = Tokens.open(folder, mut redactor)
@@ -78,7 +78,7 @@ test "tokens of panes that never started, are gone or were on a board that ends,
 }
 
 test "an id that leads out of the folder is no agent's, and a list that can't be read is left alone" {
-    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         for id in ["cb_../../x", "x", "cb_a.b", "cb_${std.text.repeat("a", 62)}"] { assert (try token_file(base.TextId<base.of.Agent> { text: id.clone() })).is_err() }
         let folder: files.Folder = files.Folder.open("/boards/tokens")?
         let redactor: keys.Redactor = keys.Redactor.new()
@@ -94,7 +94,7 @@ test "an id that leads out of the folder is no agent's, and a list that can't be
 }
 
 test "agents that the Swift app started keep their tokens, one broken file stops no other, and the list keeps its form" {
-    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let folder: files.Folder = files.Folder.open("/boards/tokens")?
         folder.save(LIST, std.bytes.of_str(SWIFTS))?
         folder.save("cb_captain.token", [255, 254])?
@@ -112,7 +112,7 @@ test "agents that the Swift app started keep their tokens, one broken file stops
 }
 
 test "without a mission in its entry a token is the captain's only while the captain sits in that pane" {
-    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let folder: files.Folder = files.Folder.open("/boards/tokens")?
         folder.save(LIST, std.bytes.of_str(SWIFTS))?
         let redactor: keys.Redactor = keys.Redactor.new()
@@ -129,7 +129,7 @@ test "without a mission in its entry a token is the captain's only while the cap
 }
 
 test "a captain who is just starting gets in once it is seated" {
-    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let redactor: keys.Redactor = keys.Redactor.new()
         let t: Tokens = Tokens.open(files.Folder.open("/boards/tokens")?, mut redactor)
         let (agent, path) = t.issue(HOME, .Seat(.Captain), AT, mut redactor)?
@@ -138,5 +138,48 @@ test "a captain who is just starting gets in once it is seated" {
         assert t.whose(hash, seated) == .NotYet
         t.activate(agent, block("block-1"))?
         assert t.whose(hash, empty) == .NotYet && seat_in(t.whose(hash, seated)) == .Some(.Seat(.Captain))
+    }
+}
+
+test "a list or a token that iCloud hasn't brought can't be read, no token is made or ended over it, and it counts as soon as it is there" {
+    let is_away: Shared<std.sync.Mutex<bool>> = Shared.new_mutex<bool>(true)
+    defer Shared.release_mutex<bool>(move is_away)
+    provide { std.sys.MemFs, std.sys.Random.Live, outside.CommonCrypto, outside.AppleHashes } {
+        for (is_there, name) in [(true, LIST), (false, ".$LIST.icloud")] {
+            Shared.with_mutex(is_away) { mut a => a = is_there }
+            std.sys.Fs.make_dir_all("/boards/tokens")?
+            std.sys.write_text("/boards/tokens/$name", SWIFTS)?
+            let folder: files.Folder = files.Folder.open("/boards/tokens")?
+            let redactor: keys.Redactor = keys.Redactor.new()
+            provide { files.InCloud("/tokens/$LIST", is_away) } {
+                let t: Tokens = Tokens.open(folder, mut redactor)
+                assert t.troubles().len() == 1 && t.troubles()[0].why.contains("registry.json can't be read: iCloud hasn't brought it to this Mac yet.")
+                assert (try t.issue(HOME, .Seat(.Minion), AT, mut redactor)) is .Err(no) && no.why.starts_with("The agent wasn't started") && no.why.contains(files.AWAY)
+                t.revoke([base.TextId<base.of.Agent> { text: "cb_card" }], mut redactor)
+                assert [e.name.clone() for e in std.sys.Fs.list("/boards/tokens")?] == [name.clone()] && std.sys.Fs.read_text("/boards/tokens/$name")? == SWIFTS
+                if !is_there { std.sys.Fs.rename("/boards/tokens/$name", "/boards/tokens/$LIST")? }
+                Shared.with_mutex(is_away) { mut a => a = false }
+                t.look_again(mut redactor)
+                assert t.troubles().is_empty() && t.whose(hash_of("sample-pending"), data.Workspace {}) == .NotYet
+                t.revoke([base.TextId<base.of.Agent> { text: "cb_pending" }], mut redactor)
+                assert t.whose(hash_of("sample-pending"), data.Workspace {}) == .Nobody && !list_of(folder)?.contains("cb_pending")
+            }
+            // One token alone: the others work, and it stays where it is.
+            Shared.with_mutex(is_away) { mut a => a = is_there }
+            let file: str = if is_there { "cb_card.token" } else { ".cb_card.token.icloud" }
+            std.sys.write_text("/boards/tokens/$file", "sample-card")?
+            provide { files.InCloud("/cb_card.token", is_away) } {
+                let t: Tokens = Tokens.open(folder, mut redactor)
+                assert t.troubles().len() == 1 && t.troubles()[0].why.contains("cb_card.token can't be read: iCloud") && !t.blocks().is_empty()
+                let (agent, _) = t.issue(HOME, .Seat(.Minion), AT, mut redactor)?
+                assert agent.text != "cb_card" && std.sys.Fs.read_text("/boards/tokens/$file")? == "sample-card" && redactor.clean("sample-card") == "sample-card"
+                // From when it is there it is a secret too.
+                if !is_there { std.sys.Fs.rename("/boards/tokens/$file", "/boards/tokens/cb_card.token")? }
+                Shared.with_mutex(is_away) { mut a => a = false }
+                t.look_again(mut redactor)
+                assert t.troubles().is_empty() && !redactor.clean("sample-card").contains("sample")
+            }
+            std.sys.Fs.remove_tree("/boards/tokens")?
+        }
     }
 }

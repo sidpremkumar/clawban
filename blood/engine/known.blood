@@ -20,8 +20,8 @@ pub layer NoBearers: Bearers {
     fn hide(secret: str) {}
 }
 /// `log` is where another thread takes them and writes them down.
-pub layer KnownBearers(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>, log: std.sync.Sink<data.Denial>): Bearers {
-    fn whose(hash: str, boards: data.Workspace) -> Bearer { Shared.with_mutex(tokens) { mut t => t.whose(hash, boards) } }
+pub layer KnownBearers(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.sync.Mutex<keys.Redactor>>, log: std.sync.Sink<data.Denial>): Bearers needs { std.sys.Fs, files.Notes } {
+    fn whose(hash: str, boards: data.Workspace) -> Bearer { Shared.with_mutex(tokens) { mut t => { Shared.with_mutex(redactor) { mut r => t.look_again(mut r) }; t.whose(hash, boards) } } }
     fn denied(what: data.Denial) { let _ = log.try_send(what.clone()).is_ok() }
     fn secrets() -> keys.Redactor { Shared.with_mutex(redactor) { mut r => r.clone() } }
     fn hide(secret: str) { Shared.with_mutex(redactor) { mut r => r.register(secret) } }

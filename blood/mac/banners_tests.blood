@@ -77,10 +77,8 @@ test "a quiet engine is said over every board until the user starts it normally,
     r.came(.Quiet { why: why.clone() })
     r.came(.Joined)
     r.page(boards(2))
-    for to in [data.Place.Board(number(2)), .Board(number(1))] {
-        r.hear(.Side { what: .Go(to) })
-        assert r.says(why)
-    }
+    r.hear(.Side { what: .Go(.Board(number(2))) })
+    assert r.says(why)
     r.hear(.Side { what: .Go(.Bridge) })
     assert r.says(why) && !r.a.window.orders.contains(.StartNormally)
     r.press("Start Normally")

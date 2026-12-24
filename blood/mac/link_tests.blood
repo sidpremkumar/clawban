@@ -39,12 +39,13 @@ layer FarEngine(state: Shared<std.sync.Mutex<Far>>): data.Engine, data.EngineHos
     }
     fn news(_engine: str, _after: u64, _wait_ms: u64) -> data.News fails { data.Gone } { fail data.Gone { may_have_acted: false } }
     fn listen(engine: str, after: u64, wait_ms: u64) -> data.News fails { data.Gone } {
+        let until = std.sys.Clock.now() + wait_ms * MS
         loop {
             let news: Option<data.News> = Shared.with_mutex(state) { mut f =>
                 if !f.is_up { fail data.Gone { may_have_acted: false } }
                 let (now, last): (str, u64) = ("${f.engine}", f.events.len())
                 if now != engine { .Some(data.News { engine: now, last, missed: true, events: [] }) }
-                else if last > after { .Some(data.News { engine: now, last, events: f.events.slice(after, last) }) } else { .None }
+                else if last > after || std.sys.Clock.now() >= until { .Some(data.News { engine: now, last, events: f.events.slice(after, last) }) } else { .None }
             }
             if news is .Some(some) { return some.clone() }
             moment()

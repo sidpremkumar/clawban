@@ -17,7 +17,7 @@ priv fn let_it_go(other: Shared<std.sync.Mutex<Option<store.Held>>>) needs { std
 }
 
 test "a folder that another engine is leaving is waited for five seconds, and then refused without its path" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, files.NoNotes } {
         for (at, gets_it) in [(3_000 * MS, true), (0, false)] {
             let dir = std.r#test.TempDir.with_prefix("order")?
             defer std.r#test.TempDir.close_quiet(move dir)

@@ -115,12 +115,12 @@ test "an engine that only comes up when the app quits is told so, and in the pau
 
 /// Notes at each start whether it is to be quiet, and the first ends as the test says.
 priv const ENDS: str = r#"#!/usr/bin/perl
-my $first = !-s 'NOTES'; open my $f, '>>', 'NOTES'; print $f ($ENV{CLAWBAN_QUIET} ? 'quiet ' : 'usual '); close $f; if ($first) { END }
+unlink 'SOCKET'; my $first = !-s 'NOTES'; open my $f, '>>', 'NOTES'; print $f ($ENV{CLAWBAN_QUIET} ? 'quiet ' : 'usual '); close $f; if ($first) { END }
 "#
 
 /// What becomes of an engine that ends with `end`, after `before` deaths in a row: how each start was, and the count afterwards. With `is_up` it
 /// ends only once it is up. `can_note`: whether the count can be written.
-priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool = true) -> (str, Count) needs { std.sys.Host, engine.Codes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
+priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool = true) -> (str, Count) needs { std.sys.Host, engine.Codes, files.Notes } fails { std.sys.IoError, std.sys.Nonzero, files.Failed } {
     let dir = std.r#test.TempDir.new_in("/tmp", "mac")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let (program, socket, notes) = (dir.join("engine")?, dir.join(engine.SOCKET)?, dir.join("notes")?)
@@ -158,18 +158,26 @@ priv fn how_it_counts(end: str, before: u32, is_up: bool = false, can_note: bool
 priv fn assert_same(one: Count, other: Count) { assert one == other }
 
 test "only an engine that ends by itself counts, the third in a row makes the next start quiet, and the user ends that" {
-    provide { std.sys.Host, engine.Codes } {
+    provide { std.sys.Host, engine.Codes, files.NoNotes } {
         let quiet = Count { deaths: 3, calm: .Some(.Died) }
         for end in ["kill 9, $$$$; sleep 9", "exit 3"] {
             assert how_it_counts(end, 2)? == ("usual quiet quiet usual ", quiet)
-            assert how_it_counts(end, 2, is_up: true)? == ("usual quiet quiet usual ", quiet)
+            assert how_it_counts(end, 2, true)? == ("usual quiet quiet usual ", quiet)
             assert how_it_counts(end, 1)? == ("usual usual usual ", Count { deaths: 2 })
         }
-        // It ended as it should, macOS ended it, or it said why it can't begin.
-        for end in ["exit 0", "kill 15, $$$$; sleep 9"] { assert how_it_counts(end, 2, is_up: true)? == ("usual usual usual ", Count { deaths: 2 }) }
+    }
+}
+
+test "an engine that ended as it should, that macOS ended or that said why it can't begin counts for nothing" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+        for end in ["exit 0", "kill 15, $$$$; sleep 9"] { assert how_it_counts(end, 2, true)? == ("usual usual usual ", Count { deaths: 2 }) }
         let why = std.json.encode<data.Refused>(data.Refused { why: "The disk is full." })
         assert how_it_counts("print '$why'; exit 1", 2)? == ("usual usual ", Count { deaths: 2 })
-        // Nobody knows how often it died when that can't be kept.
-        assert how_it_counts("exit 0", 0, can_note: false)?.0 == "quiet quiet quiet "
+    }
+}
+
+test "every start is quiet as long as nobody could know how often one died" {
+    provide { std.sys.Host, engine.Codes, files.NoNotes } {
+        assert how_it_counts("exit 0", 0, false, false)?.0 == "quiet quiet quiet "
     }
 }

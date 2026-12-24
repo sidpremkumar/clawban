@@ -10,6 +10,16 @@ pub shareable service Notes {
     fn put(fd: std.os.Fd, hash: [u8]) -> bool;
     /// Empty when there is none, or none that can be read.
     fn read(fd: std.os.Fd) -> Vec<u8>;
+    /// Whether the content of what is at `path` is on this Mac, and not only its name, as iCloud leaves it. Asking waits for nothing.
+    fn is_here(path: str) -> bool;
+}
+
+/// For tests: [[NoNotes]], and iCloud keeps the content of whatever `path` ends with `name`, while `is_away`.
+pub layer InCloud(name: str, is_away: Shared<std.sync.Mutex<bool>>): Notes {
+    fn hash(bytes: [u8]) -> Vec<u8> { bytes.to_vec() }
+    fn put(_fd: std.os.Fd, _hash: [u8]) -> bool { false }
+    fn read(_fd: std.os.Fd) -> Vec<u8> { [] }
+    fn is_here(path: str) -> bool { !path.ends_with(name) || !Shared.with_mutex(is_away, { mut a => a }) }
 }
 
 /// For the tests of whoever uses this: it takes no note, as some disks do, and its hash is no good for anything else.
@@ -17,4 +27,5 @@ pub layer NoNotes: Notes {
     fn hash(bytes: [u8]) -> Vec<u8> { bytes.to_vec() }
     fn put(_fd: std.os.Fd, _hash: [u8]) -> bool { false }
     fn read(_fd: std.os.Fd) -> Vec<u8> { [] }
+    fn is_here(_path: str) -> bool { true }
 }

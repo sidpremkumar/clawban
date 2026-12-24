@@ -126,7 +126,7 @@ test "a mission's mate that isn't seated is stopped and loses its token, also wh
 fn whose_now(state: Shared<std.sync.Mutex<Tokens>>, token: str) -> Bearer needs { outside.Hashes } { Shared.with_mutex(state) { mut t => t.whose(hash_of(token), data.Workspace {}) } }
 
 test "the real tokens begin with the pane and end with it" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto, outside.AppleHashes } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, outside.CommonCrypto, outside.AppleHashes, files.NoNotes } {
         let redactor: keys.Redactor = keys.Redactor.new()
         let tokens: Tokens = Tokens.open(files.Folder.open("/boards/tokens")?, mut redactor)
         let words: Shared<std.sync.Mutex<keys.Redactor>> = Shared.new_mutex<keys.Redactor>(move redactor)

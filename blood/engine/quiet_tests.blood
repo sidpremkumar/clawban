@@ -45,7 +45,7 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
                     if round == "usual" {
                         for n in 0..20u64 {
                             let ask: data.Ask = data.Ask { change: "$n", by: .User, command: any_command(mut d, o.boards.value) }
-                            if (try o.act(ask, AT)) is .Ok(_) { last = .Some(ask) }
+                            if (try o.act(ask, AT)) is .Ok(_) && !ask.command.takes_long() && o.boards.value.changes.any({ c => c.value.id == ask.change }) { last = .Some(ask) }
                         }
                         // A message that is due, a start that was cut off, and a picture that nobody needs any more.
                         let next: json.Kept<data.Workspace> = o.boards.clone()
@@ -79,9 +79,10 @@ test "in a quiet engine no command of anybody changes a file, sends a message or
                             assert done.after.is_empty() && done.answers.len() == 1 && done.answers[0] is .Err(why) && why.why == IS_QUIET
                         }
                     }
-                    assert o.boards == boards && all_in(place.path())? == before && o.grant(.Canvas(base.Id { uuid: std.Uuid { hi: 9, lo: 9 } }), AT) is .Not(_)
+                    assert o.boards == boards && all_in(place.path())? == before && o.grant(.Canvas { board: HOME, canvas: base.TextId<base.of.Canvas> { text: "c1" } }, AT) is .Not(_)
                     assert o.read(.Boards)? is .Boards(_) && o.read(.Health)? is .Health(rows) && rows.any({ t => t.text == IS_QUIET })
                     // What was done before the trouble is said to be done, also now.
+                    if last is .Some(ask) { dbg((seed, ask.change.clone(), o.boards.value.changes.len(), std.json.encode(o.answer_hushed(ask, data.Refused { why: IS_QUIET })))) } else { dbg(seed) }
                     assert last is .Some(ask) && o.answer_hushed(ask, data.Refused { why: IS_QUIET }) is .Did(_)
                 }
             }

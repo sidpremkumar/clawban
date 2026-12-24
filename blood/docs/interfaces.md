@@ -417,6 +417,14 @@ folder puts it there and saves it with `Folder.save_noted`, or `scripts/engine/t
 - The copy is `older-clawban-<date>` in the data folder. It is made as `.older-clawban.clawban-tmp`, each file synced, read back and
   compared, and renamed last, so half of one never counts. When it can't be made, the engine doesn't start, nothing is changed, and the
   user reads why.
+- **Every file there counts, at any depth.** Left out by name are only `.DS_Store` and `.localized`, which are macOS's own, and `.<name>.clawban-tmp`, half a
+  save (`NOT_COPIED`). Any other name with a dot in front is copied. Links aren't followed.
+- **A file that iCloud hasn't brought to this Mac** has the start refused, the app's and the engine's: `Held.take` looks for one before it writes
+  anything, a lock included, and the user reads which it is. It looks only at what the copy is meant to hold: a picture of an old message that
+  is away keeps nobody out, and nothing at a start removes or replaces one. macOS marks such a file as dataless, or `.<name>.icloud` is in its place. The mark is read without opening the file, as reading it would wait for iCloud.
+  Once the file is there, the next start works.
+- **A file that isn't in the copy and is away** (`Folder.load_here`) counts as one that can't be read: the engine starts all the same and doesn't wait,
+  Settings says so, and what would change it is refused with the reason and not saved over it. It is looked at again at each use.
 - **Who wrote last?** Each file on the list has a note of its content's hash as an extended attribute, put on the temporary file before
   the rename. A file whose note is missing or doesn't fit was written by somebody else. Then there is a further copy beside the first, and
   the start counts as a first one again if it was `workspace.json`. No copy is ever replaced, and only the user deletes one.

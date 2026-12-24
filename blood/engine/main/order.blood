@@ -66,7 +66,7 @@ priv fn today() -> base.Moment needs { std.sys.Clock } { base.Moment.at(std.sys.
 priv fn let_go(move held: Shared<std.sync.Mutex<store.Held>>) needs { std.sys.Fs } { Shared.release_mutex_with<store.Held>(move held) { move h => h.release() } }
 
 /// The lock of the folder. An engine that just ended may still have it, or one whose app is gone.
-fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std.sys.Clock } fails { data.Refused } {
+fn taken(place: store.Place, wait_ms: u64) -> store.Held needs { std.sys.Fs, std.sys.Clock, files.Notes } fails { data.Refused } {
     let end: u64 = std.sys.Clock.now() + wait_ms * MS
     loop {
         match move (try store.Held.take(place, .Engine)) {

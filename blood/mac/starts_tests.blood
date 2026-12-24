@@ -14,7 +14,7 @@ test "an engine that dies at once is started five times in ten minutes, later ea
 }
 
 test "after the third death in a row engines are quiet until the user ends that, whatever the app and the engine do meanwhile" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         let folder = files.Folder.open("/data")?
         let s = Starts.open(folder)
         assert s.count == Count {} && s.why_quiet() == ""
@@ -47,7 +47,7 @@ test "after the third death in a row engines are quiet until the user ends that,
 }
 
 test "a count that can't be read or written makes the start quiet, and what the user reads of it names no folder" {
-    provide { files.Fake } {
+    provide { files.Fake, files.NoNotes } {
         for broken in ["", "{", "[]", r#"{"deaths":-1}"#, "x".repeat(2_000)] {
             let folder = files.Folder.open("/data")?
             folder.save(COUNT, broken)?
@@ -59,6 +59,10 @@ test "a count that can't be read or written makes the start quiet, and what the 
         }
         let folder = files.Folder.open("/data")?
         folder.save(COUNT, std.json.encode<Count>(Count {}))?
+        // One that only iCloud has isn't waited for.
+        let is_away = Shared.new_mutex<bool>(true)
+        defer Shared.release_mutex<bool>(move is_away)
+        provide { files.InCloud(COUNT, is_away) } { assert Starts.open(folder).count.calm == .Some(.Unread) }
         let s = Starts.open(folder)
         std.sys.Fs.remove_tree("/data")?
         s.save(folder)
