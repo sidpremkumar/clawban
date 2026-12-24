@@ -160,7 +160,8 @@ fn went(play: World, sql: str, thread_id: str, what: outside.AgentAct) -> Went
     defer std.r#test.TempDir.close(move home)?
     let folder = home.path().clone()
     std.sys.Fs.make_dir_all("$folder/userdata")?
-    write_once("$folder/userdata/statev2.sqlite", "${sample(true)?}$sql${if what is .Send { text, .. } { HIDES.replace("WORDS", text) } else { "" }}")?
+    // In one go: each statement by itself waits for the disk, and one test makes a hundred of these.
+    write_once("$folder/userdata/statev2.sqlite", "BEGIN;${sample(true)?}$sql${if what is .Send { text, .. } { HIDES.replace("WORDS", text) } else { "" }};COMMIT")?
     let secrets: Map<str, str> = Map.new()
     if play.token is .Some(known) { secrets.insert(outside.T3_TOKEN.clone(), known.clone()) }
     let files: Map<str, Vec<u8>> = Map.new()
