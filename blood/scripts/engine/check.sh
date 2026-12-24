@@ -41,6 +41,6 @@ done
 ENGINE="$TMP/link/clawban-engine" CLAWBAN_HOME="$TMP/linked" check "started by a link, the engine still knows its own app" "$APP" kill 1
 ENGINE="$TMP/link/clawban-engine" WHY="take that from this program" check "and not the one beside the link" no "$TMP/link/Clawban" kill 1
 check "what a program was started with is closed" "$APP" begins 99</dev/null
-# How it begins, refuses and ends, and that it quits at once while somebody outside doesn't answer.
-scripts/engine/trial/check.py --built || failed=1
+# How it begins, refuses and ends, and that it quits at once while somebody outside doesn't answer. And whom it listens to, by who signed them.
+for one in scripts/engine/trial/check.py scripts/pack/signed.sh; do "$one" --built || failed=1; done
 exit $failed
