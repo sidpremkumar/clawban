@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Public-repo-safe synthetic local HTTP fixture for Clawban Workshop (S1).
+"""Public-repo-safe synthetic local HTTP fixture for Clawban Workshop (S1 + S2).
 
 Made-up data only. Serves a self-contained demo app on 127.0.0.1 with:
-  GET  /              Demo UI (note input, Place Order fetch, Save Note XHR, List fetch, pixel.gif)
+  GET  /              Demo UI (Split persona cookie + localStorage badge, stale-refetch race card, chaos clock readout)
   GET  /login?user=X  Sets per-persona session cookie (alice, bob, or guest)
-  GET  /me            Current persona & order count
+  GET  /me            Current persona, order count, saved note, version, save_count
   POST /api/order     Increments persona order count and returns JSON
-  POST /api/save      Saves synthetic order note via XHR
-  GET  /api/list      Lists synthetic orders for the current persona
-  GET  /api/pixel.gif 1x1 transparent GIF subresource
+  POST /api/save      Saves synthetic note, increments version & save_count (supports stale-refetch race + D5 dup check)
+  GET  /api/list      Lists synthetic orders + current note & version for the current persona
+  GET  /api/health    Fast unrelated endpoint to prove held requests never stall unrelated traffic
+  POST /api/reset     Resets persona note/version/save_count for deterministic 20/20 race reruns
+  GET  /api/events    Synthetic Server-Sent Events stream (EventSource interception check)
+  GET  /api/pixel.gif 1x1 transparent GIF subresource (flagged Uncovered by L0 Time Strip)
 """
 import argparse
 import base64
@@ -16,7 +19,6 @@ import http.cookies
 import http.server
 import json
 import signal
-import sys
 import urllib.parse
 
 PIXEL_GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
@@ -28,37 +30,64 @@ HTML_PAGE = """<!doctype html>
 <title>Workshop Demo Store</title>
 <style>
   :root { color-scheme: dark; }
-  body { margin: 0; padding: 28px 32px; font: 15px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; background: #101218; color: #eef1f7; }
-  h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
-  .sub { color: #8f98ad; margin: 0 0 22px; font-size: 13px; }
-  .card { background: #181c26; border: 1px solid #2b3244; border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; max-width: 680px; }
-  label { display: block; font-size: 12px; color: #9aa4ba; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.04em; }
-  input[type=text] { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 7px; border: 1px solid #39435c; background: #0e1118; color: #eef1f7; font-size: 14px; }
+  body { margin: 0; padding: 18px 22px; font: 14px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; background: #101218; color: #eef1f7; }
+  h1 { margin: 0 0 6px; font-size: 19px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pill { font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 4px 8px; border-radius: 999px; background: rgba(92, 133, 255, 0.16); color: #8fb4ff; border: 1px solid rgba(92, 133, 255, 0.35); }
+  .pill.ls { background: rgba(92, 224, 160, 0.14); color: #6ce3a8; border-color: rgba(92, 224, 160, 0.35); }
+  .pill.stale { background: rgba(245, 97, 97, 0.18); color: #ff8e8e; border-color: rgba(245, 97, 97, 0.45); }
+  .pill.synced { background: rgba(92, 224, 160, 0.16); color: #6ce3a8; border-color: rgba(92, 224, 160, 0.40); }
+  .sub { color: #8f98ad; margin: 0 0 14px; font-size: 12px; }
+  .card { background: #181c26; border: 1px solid #2b3244; border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; max-width: 680px; }
+  label { display: block; font-size: 11px; color: #9aa4ba; margin-bottom: 5px; text-transform: uppercase; letter-spacing: 0.04em; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 7px; border: 1px solid #39435c; background: #0e1118; color: #eef1f7; font-size: 13px; }
   input[type=text]:focus { outline: 2px solid #5c85ff; border-color: #5c85ff; }
-  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
-  button { padding: 9px 16px; border-radius: 7px; border: 1px solid #3a4560; background: #232a3b; color: #eef1f7; font-size: 14px; font-weight: 500; cursor: pointer; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  button { padding: 7px 12px; border-radius: 7px; border: 1px solid #3a4560; background: #232a3b; color: #eef1f7; font-size: 13px; font-weight: 500; cursor: pointer; }
   button.primary { background: #3b6eff; border-color: #4d7cff; color: #ffffff; }
+  button.race { background: #6b46c1; border-color: #805ad5; color: #ffffff; }
   button:hover { filter: brightness(1.08); }
-  #order-result { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 8px; background: #131823; border: 1px solid #2c3752; }
-  #order-count { font: 600 26px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: #5ce0a0; padding: 4px 10px; border-radius: 6px; background: rgba(92, 224, 160, 0.12); }
-  #order-meta { color: #a7b1c8; font-size: 13px; }
-  #save-status { color: #8fb4ff; font-size: 13px; margin-left: 6px; }
-  ul#order-list { list-style: none; padding: 0; margin: 10px 0 0; }
-  ul#order-list li { padding: 6px 0; border-top: 1px solid #252c3d; font-size: 13px; color: #c7d0e2; }
+  #order-result { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 8px; background: #131823; border: 1px solid #2c3752; }
+  #order-count { font: 600 22px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: #5ce0a0; padding: 4px 8px; border-radius: 6px; background: rgba(92, 224, 160, 0.12); }
+  #order-meta { color: #a7b1c8; font-size: 12px; }
+  .kv { display: flex; gap: 12px; flex-wrap: wrap; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c7d0e2; margin-top: 8px; }
+  .kv strong { color: #eef1f7; }
+  #save-status { color: #8fb4ff; font-size: 12px; }
+  ul#order-list { list-style: none; padding: 0; margin: 8px 0 0; }
+  ul#order-list li { padding: 4px 0; border-top: 1px solid #252c3d; font-size: 12px; color: #c7d0e2; }
 </style>
 </head>
 <body>
-  <h1>Workshop Demo Store <span id="persona-badge" style="font-size:13px;color:#8fb4ff;font-weight:500;">(guest)</span></h1>
-  <p class="sub">Synthetic local fixture &middot; click <strong>Place Order</strong>, then hold <strong>&#x2325; Option</strong> over the order counter.</p>
+  <h1>
+    Workshop Demo Store
+    <span id="persona-badge" class="pill">/me: (guest)</span>
+    <span id="storage-badge" class="pill ls">localStorage: pending</span>
+  </h1>
+  <p class="sub">Synthetic local fixture &middot; Split personas isolate cookie + localStorage; drag <strong>POST /api/save</strong> past <strong>GET /api/list</strong> on the Time Strip to reproduce the stale-refetch race.</p>
 
   <div class="card">
-    <label for="note-input">Order Note (editable input — Option+arrows &amp; accents stay active)</label>
-    <input id="note-input" type="text" placeholder="Type a synthetic note..." autocomplete="off">
+    <label for="note-input">Order Note (editable input)</label>
+    <input id="note-input" type="text" value="v2-fresh" placeholder="Type a synthetic note..." autocomplete="off">
     <div class="row">
+      <button id="race-btn" class="race" type="button">Save + Refetch</button>
+      <button id="race20-btn" type="button">Run 20x Race</button>
       <button id="order-btn" class="primary" type="button">Place Order</button>
       <button id="save-btn" type="button">Save Note (XHR)</button>
       <button id="list-btn" type="button">Refresh Orders</button>
       <span id="save-status"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Stale-Refetch Race Monitor</label>
+    <div class="row" style="margin-top:0;">
+      <span id="race-status" class="pill synced">SYNCED</span>
+      <span id="health-status" class="pill">health: idle</span>
+      <span id="clock-readout" class="pill">clock: live</span>
+    </div>
+    <div class="kv">
+      <span>Rendered UI note: <strong id="rendered-note">v1-initial</strong></span>
+      <span>Server committed: <strong id="committed-note">v1-initial</strong></span>
+      <span>POST /api/save count: <strong id="save-count">0</strong></span>
     </div>
   </div>
 
@@ -81,12 +110,109 @@ HTML_PAGE = """<!doctype html>
   const noteEl = document.getElementById('note-input');
   const saveEl = document.getElementById('save-status');
   const personaEl = document.getElementById('persona-badge');
+  const storageEl = document.getElementById('storage-badge');
+  const renderedEl = document.getElementById('rendered-note');
+  const committedEl = document.getElementById('committed-note');
+  const saveCountEl = document.getElementById('save-count');
+  const raceStatusEl = document.getElementById('race-status');
+  const healthEl = document.getElementById('health-status');
+  const clockEl = document.getElementById('clock-readout');
+
+  let renderedNote = 'v1-initial';
+  let committedNote = 'v1-initial';
+
+  const updateRaceBadge = () => {
+    renderedEl.textContent = renderedNote;
+    committedEl.textContent = committedNote;
+    if (renderedNote !== committedNote) {
+      raceStatusEl.className = 'pill stale';
+      raceStatusEl.textContent = 'STALE UI (' + renderedNote + ' != ' + committedNote + ')';
+    } else {
+      raceStatusEl.className = 'pill synced';
+      raceStatusEl.textContent = 'SYNCED (' + renderedNote + ')';
+    }
+  };
+
+  const updateClockReadout = () => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'local';
+    const iso = new Date().toISOString().slice(11, 19);
+    const net = navigator.onLine ? 'online' : 'offline';
+    clockEl.textContent = iso + ' ' + tz + ' (' + net + ')';
+  };
+  updateClockReadout();
+  window.addEventListener('workshop:chaos', updateClockReadout);
+  window.addEventListener('offline', updateClockReadout);
+  window.addEventListener('online', updateClockReadout);
 
   fetch('/me').then(r => r.json()).then(data => {
-    personaEl.textContent = '(' + data.user + ')';
+    personaEl.textContent = '/me: ' + data.user;
+    if (!localStorage.getItem('workshop_persona')) {
+      localStorage.setItem('workshop_persona', data.user + '-store');
+    }
+    storageEl.textContent = 'localStorage: ' + localStorage.getItem('workshop_persona');
     countEl.textContent = String(data.orders);
+    renderedNote = data.note || 'v1-initial';
+    committedNote = data.note || 'v1-initial';
+    saveCountEl.textContent = String(data.save_count || 0);
     if (data.orders > 0) metaEl.textContent = data.orders + ' synthetic order(s) recorded';
+    updateRaceBadge();
   }).catch(() => {});
+
+  const runSaveAndRefetch = async (nextNote) => {
+    const note = nextNote !== undefined ? nextNote : (noteEl.value || 'v2-fresh');
+    // Intentionally fires POST /api/save, GET /api/list, and unrelated GET /api/health concurrently
+    // so holding POST /api/save until GET /api/list completes reproduces the stale-refetch race 20/20 times.
+    const saveP = fetch('/api/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note })
+    }).then(r => r.json()).then(data => {
+      committedNote = data.saved;
+      saveCountEl.textContent = String(data.save_count || 0);
+      saveEl.textContent = 'Committed: ' + data.saved + ' (v' + data.version + ')';
+      updateRaceBadge();
+      return data;
+    });
+    const listP = fetch('/api/list').then(r => r.json()).then(data => {
+      renderedNote = data.note;
+      listEl.innerHTML = '';
+      for (const o of data.orders) {
+        const li = document.createElement('li');
+        li.textContent = '#' + o.id + ' ' + o.item + ' — ' + o.note;
+        listEl.appendChild(li);
+      }
+      updateRaceBadge();
+      return data;
+    });
+    const healthP = fetch('/api/health').then(r => r.json()).then(h => {
+      healthEl.textContent = 'health: ' + (h.ok ? '200 ok' : 'err');
+      return h;
+    });
+    const [saveRes, listRes, healthRes] = await Promise.all([saveP, listP, healthP]);
+    const stats = window.__workshopStats ? window.__workshopStats() : { pending: 0, activeTimers: 0 };
+    return { renderedNote, committedNote, stale: renderedNote !== committedNote, healthOk: !!healthRes.ok, saveCount: saveRes.save_count, listVersion: listRes.version, pending: stats.pending, activeTimers: stats.activeTimers };
+  };
+  window.__demoRunRace = runSaveAndRefetch;
+
+  const runTwentyRace = async () => {
+    let staleCount = 0;
+    let healthCount = 0;
+    let leaks = 0;
+    for (let i = 0; i < 20; i++) {
+      await fetch('/api/reset', { method: 'POST' });
+      const res = await runSaveAndRefetch('v2-fresh');
+      if (res.stale && res.renderedNote === 'v1-initial' && res.committedNote === 'v2-fresh') staleCount++;
+      if (res.healthOk) healthCount++;
+      if (res.pending !== 0 || res.activeTimers !== 0) leaks++;
+    }
+    raceStatusEl.className = staleCount === 20 && leaks === 0 ? 'pill stale' : 'pill synced';
+    raceStatusEl.textContent = 'STALE UI ' + staleCount + '/20 (health ' + healthCount + '/20, leaks ' + leaks + ')';
+    return { staleCount, healthCount, leaks };
+  };
+  window.__demoRun20 = runTwentyRace;
+
+  document.getElementById('race-btn').addEventListener('click', () => { runSaveAndRefetch(); });
+  document.getElementById('race20-btn').addEventListener('click', () => { runTwentyRace(); });
 
   document.getElementById('order-btn').addEventListener('click', () => {
     const note = noteEl.value || 'Widget Alpha';
@@ -107,7 +233,10 @@ HTML_PAGE = """<!doctype html>
     xhr.addEventListener('load', () => {
       try {
         const data = JSON.parse(xhr.responseText);
+        committedNote = data.saved;
+        saveCountEl.textContent = String(data.save_count || 0);
         saveEl.textContent = 'Saved: ' + data.saved;
+        updateRaceBadge();
       } catch (_) {}
     });
     xhr.send(JSON.stringify({ note: noteEl.value || '' }));
@@ -115,12 +244,14 @@ HTML_PAGE = """<!doctype html>
 
   document.getElementById('list-btn').addEventListener('click', () => {
     fetch('/api/list').then(r => r.json()).then(data => {
+      renderedNote = data.note;
       listEl.innerHTML = '';
       for (const o of data.orders) {
         const li = document.createElement('li');
         li.textContent = '#' + o.id + ' ' + o.item + ' — ' + o.note;
         listEl.appendChild(li);
       }
+      updateRaceBadge();
     });
   });
 })();
@@ -138,7 +269,7 @@ class DemoServer(http.server.ThreadingHTTPServer):
         self.personas = {}
 
     def state_for(self, user):
-        return self.personas.setdefault(user, {"orders": [], "note": ""})
+        return self.personas.setdefault(user, {"orders": [], "note": "v1-initial", "version": 1, "save_count": 0})
 
 
 class DemoHandler(http.server.BaseHTTPRequestHandler):
@@ -190,11 +321,24 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
         if path == "/me":
             user = self._user()
             st = self.server.state_for(user)
-            return self._send(200, json.dumps({"user": user, "orders": len(st["orders"]), "note": st["note"]}), "application/json")
+            return self._send(
+                200,
+                json.dumps({"user": user, "orders": len(st["orders"]), "note": st["note"], "version": st["version"], "save_count": st["save_count"]}),
+                "application/json",
+            )
         if path == "/api/list":
             user = self._user()
             st = self.server.state_for(user)
-            return self._send(200, json.dumps({"user": user, "orders": st["orders"]}), "application/json")
+            return self._send(
+                200,
+                json.dumps({"user": user, "orders": st["orders"], "note": st["note"], "version": st["version"]}),
+                "application/json",
+            )
+        if path == "/api/health":
+            return self._send(200, json.dumps({"ok": True}), "application/json")
+        if path == "/api/events":
+            payload = 'data: {"kind":"tick","seq":1}\n\ndata: {"kind":"tick","seq":2}\n\n'
+            return self._send(200, payload, "text/event-stream; charset=utf-8")
         if path == "/api/pixel.gif":
             return self._send(200, PIXEL_GIF, "image/gif")
         self._send(404, json.dumps({"error": "not found"}), "application/json")
@@ -214,7 +358,18 @@ class DemoHandler(http.server.BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"ok": True, "user": user, "count": len(st["orders"]), "order": order}), "application/json")
         if parsed.path == "/api/save":
             st["note"] = str(body.get("note", ""))[:128]
-            return self._send(200, json.dumps({"ok": True, "user": user, "saved": st["note"]}), "application/json")
+            st["version"] += 1
+            st["save_count"] += 1
+            return self._send(
+                200,
+                json.dumps({"ok": True, "user": user, "saved": st["note"], "version": st["version"], "save_count": st["save_count"]}),
+                "application/json",
+            )
+        if parsed.path == "/api/reset":
+            st["note"] = "v1-initial"
+            st["version"] = 1
+            st["save_count"] = 0
+            return self._send(200, json.dumps({"ok": True, "user": user, "note": st["note"], "version": st["version"]}), "application/json")
         self._send(404, json.dumps({"error": "not found"}), "application/json")
 
 

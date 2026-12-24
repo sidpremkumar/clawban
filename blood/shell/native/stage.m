@@ -1,6 +1,8 @@
-// Live web app stages for Clawban Workshop (S1): a separate WKWebView subclass (`ShellStage`) mounted through
+// Live web app stages for Clawban Workshop (S1 + S2): a separate WKWebView subclass (`ShellStage`) mounted through
 // `shell_slot_put` (slots.m), completely air-gapped from `ShellPage` (page.m) and `pick.m`.
-// Each stage owns an isolated non-persistent WKWebsiteDataStore, injects DocumentStart network capture in `pageWorld`
+// Each stage owns an independent WKWebsiteDataStore.nonPersistentDataStore (100% cookie/localStorage isolation per persona),
+// injects a DocumentStart network + browser chaos shim in `pageWorld` (fetch, XHR, WebSocket, EventSource, PerformanceResourceTiming
+// Uncovered markers, deterministic event-order HoldUntil/Delay/Drop/Duplicate with D5 Foreign refusal, virtual Date/TZ/network),
 // and an isolated `workshop` WKContentWorld for Option X-Ray (suppressed while an editable element has focus).
 #import "shell.h"
 #import <WebKit/WebKit.h>
@@ -15,8 +17,23 @@ static NSString *stage_text(const uint8_t *bytes, size_t len) {
     return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
 }
 
-// Runs in `pageWorld` at DocumentStart (main frame only): records fetch & XHR calls and observes DOM mutations right
-// after each response so hovering an updated counter or result maps back to the HTTP request that produced it.
+// Validates JSON object text and returns canonical serialized JSON (or nil if invalid), preventing script injection.
+static NSString *canonical_json_object(NSString *raw) {
+    if (!raw.length) return nil;
+    NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data) return nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![obj isKindOfClass:NSDictionary.class]) return nil;
+    NSData *clean = [NSJSONSerialization dataWithJSONObject:obj options:0 error:nil];
+    return clean ? [[NSString alloc] initWithData:clean encoding:NSUTF8StringEncoding] : nil;
+}
+
+// Runs in `pageWorld` at DocumentStart (main frame only):
+// 1. Intercepts fetch, XMLHttpRequest, WebSocket, and EventSource against the installed deterministic event-order schedule.
+// 2. Enforces D5 Foreign write Duplicate hard refusal (0 duplicates sent).
+// 3. Emits FlowUnit deltas + PerformanceResourceTiming `Uncovered` markers (e.g. /api/pixel.gif).
+// 4. Applies browser chaos handles (virtual Date clock offset, timezone override, offline/3G throttle, role).
+// 5. Preserves S1 DOM mutation attribution for Option X-Ray.
 static NSString *const STAGE_NET_JS = @""
 "(() => {\n"
 "  if (window.__workshopNetInstalled) return;\n"
@@ -74,43 +91,359 @@ static NSString *const STAGE_NET_JS = @""
 "  };\n"
 "  if (document.documentElement) startObserver();\n"
 "  else document.addEventListener('DOMContentLoaded', startObserver, { once: true });\n"
-"  const recordNet = (transport, method, url, status, durationMs, clickSelector, error) => {\n"
-"    const id = nextId++;\n"
+"  const recordNet = (id, transport, method, url, status, durationMs, clickSelector, error) => {\n"
 "    const m = String(method || 'GET').toUpperCase();\n"
 "    const u = String(url || '');\n"
-"    post({ kind: 'net', id, transport, method: m, url: u, status: status || 0, durationMs: +durationMs.toFixed(2), clickSelector: clickSelector || '', error: error || '' });\n"
+"    post({ kind: 'net', id, transport, method: m, url: u, status: status || 0, durationMs: +Number(durationMs || 0).toFixed(2), clickSelector: clickSelector || '', error: error || '' });\n"
 "    recent.push({ id, ts: performance.now(), sent: new Set() });\n"
 "    if (recent.length > 16) recent.shift();\n"
 "  };\n"
+"  const emitFlow = (id, transport, method, url, status, startMs, durationMs, coverage, state, detail) => {\n"
+"    post({ kind: 'flow', id, transport, method: String(method || 'GET').toUpperCase(), url: String(url || ''), status: status || 0, startMs: +Number(startMs || 0).toFixed(2), durationMs: +Number(durationMs || 0).toFixed(2), coverage, state, detail: detail || '' });\n"
+"  };\n"
+"  // --- Browser Chaos Handles (Clock, Timezone, Network, Role) ---\n"
+"  let chaos = Object.assign({ clockOffsetMs: 0, timezone: '', network: 'normal', role: '' }, window.__workshopBootChaos || {});\n"
+"  const OrigDate = window.Date;\n"
+"  function WorkshopDate(...args) {\n"
+"    if (!(this instanceof WorkshopDate)) return new WorkshopDate().toString();\n"
+"    if (args.length === 0) return new OrigDate(OrigDate.now() + (Number(chaos.clockOffsetMs) || 0));\n"
+"    return new OrigDate(...args);\n"
+"  }\n"
+"  WorkshopDate.prototype = OrigDate.prototype;\n"
+"  Object.setPrototypeOf(WorkshopDate, OrigDate);\n"
+"  WorkshopDate.now = () => OrigDate.now() + (Number(chaos.clockOffsetMs) || 0);\n"
+"  WorkshopDate.UTC = OrigDate.UTC;\n"
+"  WorkshopDate.parse = OrigDate.parse;\n"
+"  window.Date = WorkshopDate;\n"
+"  const OrigDTF = Intl.DateTimeFormat;\n"
+"  const PatchedDTF = function(locales, options) {\n"
+"    const opts = options ? Object.assign({}, options) : {};\n"
+"    if (chaos.timezone && !opts.timeZone) opts.timeZone = chaos.timezone;\n"
+"    return new OrigDTF(locales, opts);\n"
+"  };\n"
+"  PatchedDTF.prototype = OrigDTF.prototype;\n"
+"  PatchedDTF.supportedLocalesOf = OrigDTF.supportedLocalesOf;\n"
+"  try { Intl.DateTimeFormat = PatchedDTF; } catch (_) {}\n"
+"  const origTzOffset = OrigDate.prototype.getTimezoneOffset;\n"
+"  OrigDate.prototype.getTimezoneOffset = function() {\n"
+"    if (!chaos.timezone) return origTzOffset.call(this);\n"
+"    try {\n"
+"      const parts = new OrigDTF('en-US', { timeZone: chaos.timezone, timeZoneName: 'shortOffset' }).formatToParts(this);\n"
+"      const tz = (parts.find((p) => p.type === 'timeZoneName') || {}).value || 'GMT';\n"
+"      if (tz === 'GMT' || tz === 'UTC') return 0;\n"
+"      const m = tz.match(/GMT([+-])(\\d+)(?::(\\d+))?/);\n"
+"      if (m) {\n"
+"        const sign = m[1] === '+' ? -1 : 1;\n"
+"        return sign * (parseInt(m[2], 10) * 60 + parseInt(m[3] || '0', 10));\n"
+"      }\n"
+"    } catch (_) {}\n"
+"    return origTzOffset.call(this);\n"
+"  };\n"
+"  try {\n"
+"    Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get() { return chaos.network !== 'offline'; } });\n"
+"  } catch (_) {}\n"
+"  window.__workshopRole = chaos.role || '';\n"
+"  window.__workshopApplyChaos = (next) => {\n"
+"    const wasOffline = chaos.network === 'offline';\n"
+"    chaos = Object.assign({ clockOffsetMs: 0, timezone: '', network: 'normal', role: '' }, next || {});\n"
+"    window.__workshopRole = chaos.role || '';\n"
+"    const isOffline = chaos.network === 'offline';\n"
+"    if (!wasOffline && isOffline) window.dispatchEvent(new Event('offline'));\n"
+"    if (wasOffline && !isOffline) window.dispatchEvent(new Event('online'));\n"
+"    try { window.dispatchEvent(new CustomEvent('workshop:chaos', { detail: Object.assign({}, chaos) })); } catch (_) {}\n"
+"  };\n"
+"  // --- Deterministic Event-Order Schedule Engine & Bounded Pending Queue ---\n"
+"  const defaultCaps = { maxBytes: 4194304, maxMessages: 128, maxDurationMs: 15000 };\n"
+"  let schedule = Object.assign({ tier: 'Foreign', caps: defaultCaps, rules: [] }, window.__workshopBootSchedule || {});\n"
+"  const pending = [];\n"
+"  let pendingBytes = 0, activeTimers = 0, refusedCount = 0, duplicateSentCount = 0, uncoveredCount = 0;\n"
+"  let ruleHits = Object.create(null);\n"
+"  const isWrite = (m) => /^(POST|PUT|PATCH|DELETE|WS)$/i.test(String(m || ''));\n"
+"  const matchOp = (op, transport, method, url) => {\n"
+"    if (!op) return false;\n"
+"    if (op.transport && op.transport.toLowerCase() !== String(transport || '').toLowerCase()) return false;\n"
+"    if (op.method && op.method.toUpperCase() !== String(method || '').toUpperCase()) return false;\n"
+"    if (op.pathContains && String(url || '').indexOf(op.pathContains) === -1) return false;\n"
+"    return true;\n"
+"  };\n"
+"  const flushPending = () => {\n"
+"    while (pending.length) {\n"
+"      const item = pending.shift();\n"
+"      if (item.timerId) { clearTimeout(item.timerId); activeTimers = Math.max(0, activeTimers - 1); }\n"
+"      pendingBytes = Math.max(0, pendingBytes - item.bytes);\n"
+"      try { item.run(); } catch (_) {}\n"
+"    }\n"
+"  };\n"
+"  window.__workshopApplySchedule = (next) => {\n"
+"    flushPending();\n"
+"    ruleHits = Object.create(null);\n"
+"    const caps = Object.assign({}, defaultCaps, (next && next.caps) || {});\n"
+"    schedule = { tier: (next && next.tier) || 'Foreign', caps, rules: (next && Array.isArray(next.rules)) ? next.rules : [] };\n"
+"  };\n"
+"  const evalRule = (transport, method, url) => {\n"
+"    const m = String(method || 'GET').toUpperCase();\n"
+"    for (const r of (schedule.rules || [])) {\n"
+"      if (!r || r.enabled === false || !matchOp(r.matchOp, transport, m, url)) continue;\n"
+"      const key = String(r.id || 0);\n"
+"      ruleHits[key] = (ruleHits[key] || 0) + 1;\n"
+"      const occ = Number((r.matchOp && r.matchOp.occurrence) || 0);\n"
+"      if (occ > 0 && ruleHits[key] !== occ) continue;\n"
+"      if (r.action === 'duplicate' && schedule.tier === 'Foreign' && isWrite(m)) {\n"
+"        refusedCount++;\n"
+"        const reason = 'Blocked on Foreign tier (D5): Duplicate is disabled for write requests (' + m + '). Look, delay, and drop only.';\n"
+"        post({ kind: 'refused', ruleId: r.id || 0, tier: 'Foreign', method: m, url: String(url || ''), reason });\n"
+"        return { action: 'refused', rule: r, reason };\n"
+"      }\n"
+"      return { action: r.action || 'pass', rule: r };\n"
+"    }\n"
+"    return { action: 'pass', rule: null };\n"
+"  };\n"
+"  const enqueueHold = (id, rule, transport, method, url, bytes, startMs, runFn) => {\n"
+"    const caps = schedule.caps || defaultCaps;\n"
+"    if (!rule || !rule.releaseAfter || pending.length >= caps.maxMessages || pendingBytes + bytes > caps.maxBytes) {\n"
+"      runFn();\n"
+"      return;\n"
+"    }\n"
+"    const rel = rule.releaseAfter;\n"
+"    const relDesc = (rel.method || '*') + ' ' + (rel.pathContains || '*');\n"
+"    emitFlow(id, transport, method, url, 0, startMs, 0, 'covered', 'held', 'Held until ' + relDesc);\n"
+"    const entry = { id, transport, method, url, bytes, releaseAfter: rel, releaseSeen: 0, timerId: 0, run: runFn };\n"
+"    activeTimers++;\n"
+"    entry.timerId = setTimeout(() => {\n"
+"      const idx = pending.indexOf(entry);\n"
+"      if (idx !== -1) pending.splice(idx, 1);\n"
+"      activeTimers = Math.max(0, activeTimers - 1);\n"
+"      pendingBytes = Math.max(0, pendingBytes - entry.bytes);\n"
+"      entry.timerId = 0;\n"
+"      runFn();\n"
+"    }, Math.max(100, Number(caps.maxDurationMs) || 15000));\n"
+"    pendingBytes += bytes;\n"
+"    pending.push(entry);\n"
+"  };\n"
+"  const releasePending = (transport, method, url) => {\n"
+"    if (!pending.length) return;\n"
+"    const toRun = [];\n"
+"    for (let i = 0; i < pending.length; ) {\n"
+"      const item = pending[i];\n"
+"      if (matchOp(item.releaseAfter, transport, method, url)) {\n"
+"        item.releaseSeen++;\n"
+"        const want = Math.max(1, Number(item.releaseAfter.occurrence) || 1);\n"
+"        if (item.releaseSeen >= want) {\n"
+"          pending.splice(i, 1);\n"
+"          if (item.timerId) { clearTimeout(item.timerId); activeTimers = Math.max(0, activeTimers - 1); item.timerId = 0; }\n"
+"          pendingBytes = Math.max(0, pendingBytes - item.bytes);\n"
+"          toRun.push(item.run);\n"
+"          continue;\n"
+"        }\n"
+"      }\n"
+"      i++;\n"
+"    }\n"
+"    if (toRun.length) Promise.resolve().then(() => { for (const fn of toRun) { try { fn(); } catch (_) {} } });\n"
+"  };\n"
+"  const delayRun = (ms, fn) => {\n"
+"    activeTimers++;\n"
+"    setTimeout(() => { activeTimers = Math.max(0, activeTimers - 1); fn(); }, ms);\n"
+"  };\n"
+"  window.__workshopStats = () => ({ pending: pending.length, pendingBytes, activeTimers, refusedCount, duplicateSentCount, uncoveredCount });\n"
+"  // --- 1. fetch interception ---\n"
 "  const origFetch = window.fetch.bind(window);\n"
 "  window.fetch = function(input, init) {\n"
+"    const id = nextId++;\n"
 "    const t0 = performance.now();\n"
 "    const url = typeof input === 'string' ? input : (input && input.url) || '';\n"
-"    const method = (init && init.method) || (input && input.method) || 'GET';\n"
+"    const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();\n"
 "    const clickSel = (t0 - lastClick.ts < 800) ? lastClick.selector : '';\n"
-"    return origFetch(input, init).then((res) => {\n"
-"      recordNet('fetch', method, url, res.status, performance.now() - t0, clickSel, '');\n"
+"    const bodyBytes = init && typeof init.body === 'string' ? init.body.length : 0;\n"
+"    if (chaos.network === 'offline') {\n"
+"      emitFlow(id, 'fetch', method, url, 0, t0, 0, 'covered', 'dropped', 'Offline');\n"
+"      recordNet(id, 'fetch', method, url, 0, 0, clickSel, 'Offline');\n"
+"      return Promise.reject(new TypeError('Failed to fetch (Workshop Offline)'));\n"
+"    }\n"
+"    const decision = evalRule('fetch', method, url);\n"
+"    if (decision.action === 'drop') {\n"
+"      emitFlow(id, 'fetch', method, url, 0, t0, 0, 'covered', 'dropped', 'Dropped by schedule');\n"
+"      recordNet(id, 'fetch', method, url, 0, 0, clickSel, 'Dropped by schedule');\n"
+"      return Promise.reject(new TypeError('Dropped by Workshop schedule'));\n"
+"    }\n"
+"    const execOnce = (extraDetail) => origFetch(input, init).then((res) => {\n"
+"      const dur = performance.now() - t0;\n"
+"      const st = decision.action === 'refused' ? 'refused' : 'done';\n"
+"      const det = extraDetail || (decision.action === 'refused' ? 'Blocked on Foreign tier (D5)' : '');\n"
+"      emitFlow(id, 'fetch', method, url, res.status, t0, dur, 'covered', st, det);\n"
+"      recordNet(id, 'fetch', method, url, res.status, dur, clickSel, '');\n"
+"      if (decision.action === 'duplicate' && decision.rule) {\n"
+"        const copies = Math.min(Number(decision.rule.duplicateCount) || 1, 5);\n"
+"        for (let c = 0; c < copies; c++) { duplicateSentCount++; origFetch(input, init).catch(() => {}); }\n"
+"      }\n"
+"      releasePending('fetch', method, url);\n"
 "      return res;\n"
 "    }, (err) => {\n"
-"      recordNet('fetch', method, url, 0, performance.now() - t0, clickSel, String(err));\n"
+"      const dur = performance.now() - t0;\n"
+"      emitFlow(id, 'fetch', method, url, 0, t0, dur, 'covered', 'dropped', String(err));\n"
+"      recordNet(id, 'fetch', method, url, 0, dur, clickSel, String(err));\n"
+"      releasePending('fetch', method, url);\n"
 "      throw err;\n"
 "    });\n"
+"    const netDelay = chaos.network === '3g' ? 400 : 0;\n"
+"    if (decision.action === 'holdUntil') {\n"
+"      return new Promise((resolve, reject) => {\n"
+"        enqueueHold(id, decision.rule, 'fetch', method, url, bodyBytes, t0, () => {\n"
+"          const go = () => execOnce('Released after hold').then(resolve, reject);\n"
+"          if (netDelay > 0) delayRun(netDelay, go); else go();\n"
+"        });\n"
+"      });\n"
+"    }\n"
+"    const totalDelay = (decision.action === 'delay' ? Math.min(Number(decision.rule.delayMs) || 0, (schedule.caps || defaultCaps).maxDurationMs) : 0) + netDelay;\n"
+"    if (totalDelay > 0) {\n"
+"      emitFlow(id, 'fetch', method, url, 0, t0, 0, 'covered', 'delayed', netDelay ? 'Slow 3G (' + totalDelay + 'ms)' : 'Delayed ' + totalDelay + 'ms');\n"
+"      return new Promise((resolve, reject) => delayRun(totalDelay, () => execOnce('Delayed ' + totalDelay + 'ms').then(resolve, reject)));\n"
+"    }\n"
+"    return execOnce('');\n"
 "  };\n"
+"  // --- 2. XMLHttpRequest interception ---\n"
 "  const origOpen = XMLHttpRequest.prototype.open;\n"
 "  const origSend = XMLHttpRequest.prototype.send;\n"
+"  const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;\n"
 "  XMLHttpRequest.prototype.open = function(method, url) {\n"
-"    this.__workshopXhr = { method: String(method || 'GET').toUpperCase(), url: String(url || '') };\n"
+"    this.__workshopXhr = { method: String(method || 'GET').toUpperCase(), url: String(url || ''), headers: [] };\n"
 "    return origOpen.apply(this, arguments);\n"
 "  };\n"
-"  XMLHttpRequest.prototype.send = function() {\n"
-"    const meta = this.__workshopXhr || { method: 'GET', url: '' };\n"
+"  XMLHttpRequest.prototype.setRequestHeader = function(k, v) {\n"
+"    if (this.__workshopXhr) this.__workshopXhr.headers.push([k, v]);\n"
+"    return origSetHeader.apply(this, arguments);\n"
+"  };\n"
+"  XMLHttpRequest.prototype.send = function(body) {\n"
+"    const xhr = this;\n"
+"    const id = nextId++;\n"
+"    const meta = xhr.__workshopXhr || { method: 'GET', url: '', headers: [] };\n"
 "    const t0 = performance.now();\n"
 "    const clickSel = (t0 - lastClick.ts < 800) ? lastClick.selector : '';\n"
-"    this.addEventListener('loadend', () => {\n"
-"      recordNet('xhr', meta.method, meta.url, this.status, performance.now() - t0, clickSel, this.status === 0 ? 'network error' : '');\n"
-"    });\n"
-"    return origSend.apply(this, arguments);\n"
+"    const bodyBytes = typeof body === 'string' ? body.length : 0;\n"
+"    const failXhr = (msg) => {\n"
+"      emitFlow(id, 'xhr', meta.method, meta.url, 0, t0, 0, 'covered', 'dropped', msg);\n"
+"      recordNet(id, 'xhr', meta.method, meta.url, 0, 0, clickSel, msg);\n"
+"      delayRun(0, () => { xhr.dispatchEvent(new ProgressEvent('error')); xhr.dispatchEvent(new ProgressEvent('loadend')); });\n"
+"    };\n"
+"    if (chaos.network === 'offline') { failXhr('Offline'); return; }\n"
+"    const decision = evalRule('xhr', meta.method, meta.url);\n"
+"    if (decision.action === 'drop') { failXhr('Dropped by schedule'); return; }\n"
+"    const fire = (extraDetail) => {\n"
+"      xhr.addEventListener('loadend', () => {\n"
+"        const dur = performance.now() - t0;\n"
+"        const st = decision.action === 'refused' ? 'refused' : (xhr.status === 0 ? 'dropped' : 'done');\n"
+"        const det = extraDetail || (decision.action === 'refused' ? 'Blocked on Foreign tier (D5)' : '');\n"
+"        emitFlow(id, 'xhr', meta.method, meta.url, xhr.status, t0, dur, 'covered', st, det);\n"
+"        recordNet(id, 'xhr', meta.method, meta.url, xhr.status, dur, clickSel, xhr.status === 0 ? 'network error' : '');\n"
+"        if (decision.action === 'duplicate' && decision.rule) {\n"
+"          const copies = Math.min(Number(decision.rule.duplicateCount) || 1, 5);\n"
+"          for (let c = 0; c < copies; c++) {\n"
+"            duplicateSentCount++;\n"
+"            const dup = new XMLHttpRequest();\n"
+"            origOpen.call(dup, meta.method, meta.url, true);\n"
+"            for (const [hk, hv] of meta.headers) origSetHeader.call(dup, hk, hv);\n"
+"            origSend.call(dup, body);\n"
+"          }\n"
+"        }\n"
+"        releasePending('xhr', meta.method, meta.url);\n"
+"      }, { once: true });\n"
+"      origSend.call(xhr, body);\n"
+"    };\n"
+"    const netDelay = chaos.network === '3g' ? 400 : 0;\n"
+"    if (decision.action === 'holdUntil') {\n"
+"      enqueueHold(id, decision.rule, 'xhr', meta.method, meta.url, bodyBytes, t0, () => {\n"
+"        if (netDelay > 0) delayRun(netDelay, () => fire('Released after hold')); else fire('Released after hold');\n"
+"      });\n"
+"      return;\n"
+"    }\n"
+"    const totalDelay = (decision.action === 'delay' ? Math.min(Number(decision.rule.delayMs) || 0, (schedule.caps || defaultCaps).maxDurationMs) : 0) + netDelay;\n"
+"    if (totalDelay > 0) {\n"
+"      emitFlow(id, 'xhr', meta.method, meta.url, 0, t0, 0, 'covered', 'delayed', 'Delayed ' + totalDelay + 'ms');\n"
+"      delayRun(totalDelay, () => fire('Delayed ' + totalDelay + 'ms'));\n"
+"      return;\n"
+"    }\n"
+"    fire('');\n"
 "  };\n"
+"  // --- 3. WebSocket interception ---\n"
+"  const OrigWS = window.WebSocket;\n"
+"  if (typeof OrigWS === 'function') {\n"
+"    const PatchedWS = function(url, protocols) {\n"
+"      const wsUrl = String(url || '');\n"
+"      const ws = protocols !== undefined ? new OrigWS(url, protocols) : new OrigWS(url);\n"
+"      const origWsSend = ws.send.bind(ws);\n"
+"      ws.send = function(data) {\n"
+"        const id = nextId++; const t0 = performance.now();\n"
+"        const bytes = typeof data === 'string' ? data.length : (data && data.byteLength) || 0;\n"
+"        if (chaos.network === 'offline') { emitFlow(id, 'ws', 'WS', wsUrl, 0, t0, 0, 'covered', 'dropped', 'Offline'); return; }\n"
+"        const decision = evalRule('ws', 'WS', wsUrl);\n"
+"        if (decision.action === 'drop') { emitFlow(id, 'ws', 'WS', wsUrl, 0, t0, 0, 'covered', 'dropped', 'Dropped by schedule'); return; }\n"
+"        const doSend = (det) => {\n"
+"          origWsSend(data);\n"
+"          if (decision.action === 'duplicate' && decision.rule) {\n"
+"            const copies = Math.min(Number(decision.rule.duplicateCount) || 1, 5);\n"
+"            for (let c = 0; c < copies; c++) { duplicateSentCount++; origWsSend(data); }\n"
+"          }\n"
+"          emitFlow(id, 'ws', 'WS', wsUrl, 101, t0, performance.now() - t0, 'covered', decision.action === 'refused' ? 'refused' : 'done', det || 'ws send');\n"
+"          releasePending('ws', 'WS', wsUrl);\n"
+"        };\n"
+"        if (decision.action === 'holdUntil') { enqueueHold(id, decision.rule, 'ws', 'WS', wsUrl, bytes, t0, () => doSend('Released after hold')); return; }\n"
+"        const ms = (decision.action === 'delay' ? Number(decision.rule.delayMs) || 0 : 0) + (chaos.network === '3g' ? 400 : 0);\n"
+"        if (ms > 0) { emitFlow(id, 'ws', 'WS', wsUrl, 0, t0, 0, 'covered', 'delayed', 'Delayed ' + ms + 'ms'); delayRun(ms, () => doSend('Delayed ' + ms + 'ms')); return; }\n"
+"        doSend('');\n"
+"      };\n"
+"      ws.addEventListener('message', () => {\n"
+"        const id = nextId++;\n"
+"        emitFlow(id, 'ws', 'WS', wsUrl, 101, performance.now(), 0, 'covered', 'done', 'ws recv');\n"
+"        releasePending('ws', 'WS', wsUrl);\n"
+"      });\n"
+"      return ws;\n"
+"    };\n"
+"    PatchedWS.prototype = OrigWS.prototype;\n"
+"    PatchedWS.CONNECTING = OrigWS.CONNECTING; PatchedWS.OPEN = OrigWS.OPEN;\n"
+"    PatchedWS.CLOSING = OrigWS.CLOSING; PatchedWS.CLOSED = OrigWS.CLOSED;\n"
+"    window.WebSocket = PatchedWS;\n"
+"  }\n"
+"  // --- 4. EventSource (SSE) interception ---\n"
+"  const OrigES = window.EventSource;\n"
+"  if (typeof OrigES === 'function') {\n"
+"    const PatchedES = function(url, cfg) {\n"
+"      const sseUrl = String(url || '');\n"
+"      const es = new OrigES(url, cfg);\n"
+"      if (chaos.network === 'offline') {\n"
+"        emitFlow(nextId++, 'sse', 'SSE', sseUrl, 0, performance.now(), 0, 'covered', 'dropped', 'Offline');\n"
+"        delayRun(0, () => { es.close(); es.dispatchEvent(new Event('error')); });\n"
+"        return es;\n"
+"      }\n"
+"      es.addEventListener('message', () => {\n"
+"        const id = nextId++;\n"
+"        const decision = evalRule('sse', 'SSE', sseUrl);\n"
+"        if (decision.action === 'drop') { emitFlow(id, 'sse', 'SSE', sseUrl, 0, performance.now(), 0, 'covered', 'dropped', 'Dropped SSE'); return; }\n"
+"        emitFlow(id, 'sse', 'SSE', sseUrl, 200, performance.now(), 0, 'covered', 'done', 'sse message');\n"
+"        releasePending('sse', 'SSE', sseUrl);\n"
+"      });\n"
+"      return es;\n"
+"    };\n"
+"    PatchedES.prototype = OrigES.prototype;\n"
+"    PatchedES.CONNECTING = OrigES.CONNECTING; PatchedES.OPEN = OrigES.OPEN; PatchedES.CLOSED = OrigES.CLOSED;\n"
+"    window.EventSource = PatchedES;\n"
+"  }\n"
+"  // --- 5. PerformanceResourceTiming -> Uncovered markers (e.g. /api/pixel.gif) ---\n"
+"  const seenUncovered = new Set();\n"
+"  const reportUncovered = (entry) => {\n"
+"    if (!entry || !entry.name) return;\n"
+"    const init = String(entry.initiatorType || 'resource').toLowerCase();\n"
+"    if (init === 'fetch' || init === 'xmlhttprequest') return;\n"
+"    const key = entry.name + '@' + Math.round(entry.startTime || 0);\n"
+"    if (seenUncovered.has(key)) return;\n"
+"    seenUncovered.add(key);\n"
+"    uncoveredCount++;\n"
+"    emitFlow(nextId++, init, 'GET', entry.name, entry.responseStatus || 200, entry.startTime || 0, entry.duration || 0, 'uncovered', 'done', 'Uncovered (' + init + ')');\n"
+"  };\n"
+"  try {\n"
+"    new PerformanceObserver((list) => { for (const e of list.getEntries()) reportUncovered(e); }).observe({ type: 'resource', buffered: true });\n"
+"  } catch (_) {}\n"
+"  window.addEventListener('load', () => {\n"
+"    try { for (const e of performance.getEntriesByType('resource')) reportUncovered(e); } catch (_) {}\n"
+"  }, { once: true });\n"
 "})();\n";
 
 // Runs in the isolated `workshop` WKContentWorld so page scripts cannot tamper with it.
@@ -259,9 +592,23 @@ static NSString *const STAGE_XRAY_JS = @""
 @end
 
 static NSMutableDictionary<NSString *, ShellStage *> *g_stages;
+static NSMutableDictionary<NSString *, NSString *> *g_stage_schedules;
+static NSMutableDictionary<NSString *, NSString *> *g_stage_chaos;
 static NSMutableArray<NSArray *> *g_stage_events;
 
 static NSString *stage_key(uint64_t host, uint32_t slot) { return [NSString stringWithFormat:@"%llu/%u", host, slot]; }
+
+static void stage_install_scripts(WKUserContentController *ucc, NSString *schedJson, NSString *chaosJson) {
+    [ucc removeAllUserScripts];
+    NSString *boot = [NSString stringWithFormat:@"window.__workshopBootSchedule = %@; window.__workshopBootChaos = %@;",
+        schedJson ?: @"null", chaosJson ?: @"null"];
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:boot
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld]];
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_NET_JS
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld]];
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_XRAY_JS
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:workshop_world()]];
+}
 
 @implementation ShellStage
 - (void)emit:(int)kind text:(NSString *)payload {
@@ -338,6 +685,8 @@ static void stage_broadcast_option(bool down) {
 static void stage_init_once(void) {
     if (g_stages) return;
     g_stages = [NSMutableDictionary new];
+    g_stage_schedules = [NSMutableDictionary new];
+    g_stage_chaos = [NSMutableDictionary new];
     g_stage_events = [NSMutableArray new];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^NSEvent *(NSEvent *e) {
         stage_broadcast_option((e.modifierFlags & NSEventModifierFlagOption) != 0);
@@ -351,6 +700,8 @@ static void stage_init_once(void) {
             if (stage.host != host) continue;
             [stage closeStage];
             [g_stages removeObjectForKey:k];
+            [g_stage_schedules removeObjectForKey:k];
+            [g_stage_chaos removeObjectForKey:k];
         }
     }];
 }
@@ -370,12 +721,10 @@ uint64_t shell_stage_open(uint64_t host, uint32_t slot, const uint8_t *url_bytes
     ShellStage *stage = g_stages[k];
     if (!stage) {
         WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
+        // Fresh non-persistent store per slot gives 100% cookie & localStorage isolation between Split personas (Spike 2).
         cfg.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
         WKUserContentController *ucc = cfg.userContentController;
-        [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_NET_JS
-            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld]];
-        [ucc addUserScript:[[WKUserScript alloc] initWithSource:STAGE_XRAY_JS
-            injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:workshop_world()]];
+        stage_install_scripts(ucc, g_stage_schedules[k], g_stage_chaos[k]);
 
         stage = [[ShellStage alloc] initWithFrame:NSMakeRect(0, 0, 800, 600) configuration:cfg];
         stage.host = host;
@@ -409,6 +758,32 @@ void shell_stage_send_input(uint64_t host, uint32_t slot, const uint8_t *json, s
         arguments:@{ @"json": stage_text(json, len) } inFrame:nil inContentWorld:workshop_world() completionHandler:nil];
 }
 
+void shell_stage_set_schedule(uint64_t host, uint32_t slot, const uint8_t *json, size_t len) {
+    stage_init_once();
+    NSString *clean = canonical_json_object(stage_text(json, len));
+    if (!clean) return;
+    NSString *k = stage_key(host, slot);
+    g_stage_schedules[k] = clean;
+    ShellStage *stage = g_stages[k];
+    if (!stage) return;
+    stage_install_scripts(stage.configuration.userContentController, clean, g_stage_chaos[k]);
+    [stage callAsyncJavaScript:@"if (window.__workshopApplySchedule) window.__workshopApplySchedule(JSON.parse(json))"
+        arguments:@{ @"json": clean } inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
+void shell_stage_set_chaos(uint64_t host, uint32_t slot, const uint8_t *json, size_t len) {
+    stage_init_once();
+    NSString *clean = canonical_json_object(stage_text(json, len));
+    if (!clean) return;
+    NSString *k = stage_key(host, slot);
+    g_stage_chaos[k] = clean;
+    ShellStage *stage = g_stages[k];
+    if (!stage) return;
+    stage_install_scripts(stage.configuration.userContentController, g_stage_schedules[k], clean);
+    [stage callAsyncJavaScript:@"if (window.__workshopApplyChaos) window.__workshopApplyChaos(JSON.parse(json))"
+        arguments:@{ @"json": clean } inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+
 void shell_stage_option(uint64_t host, uint32_t slot, uint64_t down) {
     ShellStage *stage = g_stages[stage_key(host, slot)];
     if (!stage) return;
@@ -421,6 +796,8 @@ void shell_stage_close(uint64_t host, uint32_t slot) {
     @autoreleasepool {
         NSString *k = stage_key(host, slot);
         ShellStage *stage = g_stages[k];
+        [g_stage_schedules removeObjectForKey:k];
+        [g_stage_chaos removeObjectForKey:k];
         if (!stage) return;
         [stage closeStage];
         [g_stages removeObjectForKey:k];
@@ -434,6 +811,8 @@ void shell_stage_close_all(void) {
             [g_stages[k] closeStage];
             [g_stages removeObjectForKey:k];
         }
+        [g_stage_schedules removeAllObjects];
+        [g_stage_chaos removeAllObjects];
     }
     shell_wake();
 }
