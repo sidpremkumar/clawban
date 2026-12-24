@@ -142,6 +142,7 @@ def page(read, more=()):
     if "Inbox" in read: return of("Inbox", [])
     if "Missions" in read: return of("Missions", MISSIONS if read["Missions"] == board_id(1) else {})
     if read == "Connections": return of("Connections", {"rows": []})
+    if read == "Before": return of("Own", of("Before", {}))
     # The menu has Dark and Light only for a theme with both.
     if read == "Settings": return of("Settings", {"settings": {"appearance": {"theme": "t3-default", "mode": "system"}}})
     return of("Bridge", []) if read == "Bridge" else None
@@ -157,7 +158,7 @@ def says(thread, by, text):
 def answer(call, gone):
     if "Read" in call:
         found = pull_page(call["Read"]) if pulls else page(call["Read"])
-        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have that."})
+        return of("Page", found) if found else of("Refused", {"why": "The made-up engine doesn't have " + json.dumps(call["Read"])[:200]})
     if "News" in call:
         what, until = call["News"], time.monotonic() + call["News"]["wait_ms"] / 1000
         with news:
