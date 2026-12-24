@@ -27,7 +27,7 @@ line here is open**, that is until every line says "merged".
 | Copies of pasted pictures that no message needs are cleared when the engine starts. **Has to be in before any app starts an engine on a real folder** | 6 | 6c | merged | – |
 | Filing an agent's thread away while its forks stay | 6 | 6c, 6d | not begun | – |
 | Which board syncs an issue, and whether an issue that was found fits the board | 6 | 6g | not begun | 20 / – |
-| What an agent waits with reaches the Bridge and its card | 6 | 6f | in PR #620 | – |
+| What an agent waits with reaches the Bridge and its card | 6 | 6f | merged | – |
 | The card's page says which card its own is part of | 6 | 3c | merged | – |
 | The settings say which model a project starts with | 6 | 6e | merged | – |
 | Sending for real to Grafana and to the services whose accounts the settings connect | 6 | 6e | merged | – |
@@ -87,7 +87,9 @@ line here is open**, that is until every line says "merged".
 | Pull requests: the files as a tree, their diffs, and the threads on their lines, to read | 8 | 6d | merged | 400 / 140 |
 | Pull requests: text of a diff can be selected and copied | 8 | 6d | not begun | 40 / 15 |
 | Pull requests: what the user does, a review board's queue with what was viewed, and the chat beside it | 8 | 6d | not begun | 2,780 / 1,900 |
-| In a list, the keys of a picked row that is scrolled out of sight: they don't arrive in the Bridge and the pull requests | 8 | 6f, in the shared `Rows` | being built | – |
+| In a list, the keys of a picked row that is scrolled out of sight: the shared part, and in the Bridge | 8 | 6f | in PR #661 | – |
+| The same in the captain's panel and in the board's lists of cards and pull requests | 8 | 6f | not begun | – |
+| The same in the pull requests, which 6d puts on the shared `Rows` | 8 | 6d | not begun | – |
 | Refresh in the board's list of pull requests asks GitHub again. Until then it does nothing | 8 | 6a | not begun | 15 / 5 |
 | Why GitHub is silent, in the list of pull requests | 8 | 6d | merged | 20 / – |
 | A pull request's link that is pasted names its card, also from the menu bar | 8 | 6f, with search | being built | 40 / – |
