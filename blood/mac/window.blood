@@ -125,7 +125,11 @@ fn Window.came(mut w: Window, what: Came) -> Option<kit.Toast> {
         return .None
     }
     if what is .Ended { n, how } {
+        // What didn't arrive is in its box again, also an answer.
+        let (was, is_back) = (w.chats.in_box(), w.chats.answers(n) && !(how is .Did(_)))
         let _ = w.chats.ended(n, how)
+        w.shows_new(was)
+        if is_back { w.missions.screen.shows_chat() }
         w.chats.model_ended(n, how is .Did(_))
         // How it went is said as for any other command.
         if w.canvases.sending == .Some(n) { w.canvases.sends(.None) }

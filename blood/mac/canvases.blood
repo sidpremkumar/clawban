@@ -268,7 +268,9 @@ fn Canvases.sends(mut c: Canvases, n: Option<u64>) {
 priv fn Window.quote(mut w: Window, text: str) {
     if w.panel.talk().is_none() { w.panel.open(.Chat) }
     w.show_panel()
-    if w.chats.thread.is_some() { w.chats.quote(text) }
+    if w.chats.thread.is_none() { return }
+    w.missions.screen.shows_chat()
+    w.chats.quote(text)
 }
 
 fn Window.canvas_menus(mut w: Window, mut out: Vec<shell.Ask<Win, Msg>>) {

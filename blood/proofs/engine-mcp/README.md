@@ -42,7 +42,7 @@ below. A server without an engine ends after 10 seconds; one that is younger is 
 ## Run it
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH"   # blood --version: 0.0.19
+export PATH="$HOME/.blood/bin:$PATH"
 blood check && blood test && blood test --asan && blood test --ubsan
 ./proof.sh             # every case, about a minute after the builds
 python3 proof.py kills # one case, once the programs are built

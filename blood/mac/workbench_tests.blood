@@ -228,3 +228,39 @@ test "half an answer to a mission is kept for the next start, and is in no file 
     kept.missions = ""
     assert !std.json.encode(kept).contains("tarred-twine") && !std.json.encode(r.a.window.left).contains("tarred-twine") && !r.a.window.orders.view_of().any({ one => one is .Act { command, .. } && std.json.encode(command).contains("tarred-twine") })
 }
+
+test "whatever is put into the box of a chat that the user hid shows it, and sends nothing" {
+    for way in ["blueprint", "part", "file", "message", "answer"] {
+        let r = at_ropes()
+        r.press("Workbench")
+        r.has_page("reef")
+        let asks = data.Request { id: "q", kind: .Question, text: "Which rope?" }
+        r.chat(1, [entry("a", .Agent, "The pier is ready.")], if way == "answer" { [asks] } else { [] })
+        r.hear(.Missions { what: .Chat { open: true } })
+        let _ = r.commands()
+        if way == "message" {
+            r.writes("Light the lamp")
+            r.box(.Return)
+        }
+        if way == "answer" {
+            r.hear(.Chat { it: .Own { what: .Change { change: ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: "Twine" } } } })
+            r.hear(.Chat { it: .Reply })
+        }
+        let sent = r.commands()
+        r.hear(.Missions { what: .Chat { open: false } })
+        assert r.a.window.missions.screen.hides_chat() && r.draft() == ""
+        match way {
+            "blueprint" => r.hear(.Canvases { at: BESIDE, what: .Mention(cv("reef")) })
+            "part" => r.hear(.Page { slot: CANVAS_SLOT + 1, it: .Picked(kit.WebPart { at: "p", tag: "p", words: "High water" }) })
+            "file" => {
+                r.a.window.chats.picks_for = "captain-1"
+                r.hear(.Files { paths: ["/home/plan.pdf"] })
+            }
+            _ => for one in sent { r.came(.Ended { n: one.0, how: .Refused(data.Refused { why: "No. Nothing was sent." }) }) }
+        }
+        assert !r.a.window.missions.screen.hides_chat() && r.commands().is_empty()
+        let words = match way { "blueprint" => "> About the canvas \"Map reef\" (v1, id `reef`)\n\n", "part" => "> On the canvas \"Map reef\" (v1): \"High water\" (`p`)\n\n", "message" => "Light the lamp", _ => "" }
+        std.test.assert_eq("the box, by $way", r.draft(), words)
+        std.test.assert_eq("what is seen, by $way", (r.says("plan.pdf"), r.says("Which rope?"), sent.len()), (way == "file", way == "answer", if way == "message" || way == "answer" { 1u64 } else { 0 }))
+    }
+}
