@@ -201,6 +201,9 @@ pub struct SheetLook {
     pub taken: ui.Insets = ui.Insets.zero()
 }
 
+/// How wide the sheet is in that window. Its `foot` goes by it.
+pub fn SheetLook.wide(s: SheetLook, window: ui.Size) -> f32 { std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0) }
+
 /// A sheet over the window: a bar with its title, a body, and a bar whose last button is the one thing it is for. `head`
 /// draws at the right of the first bar and `foot` across the second.
 @inline
@@ -209,7 +212,7 @@ pub fn sheet<Msg: std.Clone>(
     head: |mut ui.View<Msg>| -> (), body: |mut ui.View<Msg>| -> (), foot: |mut ui.View<Msg>| -> (),
 ) {
     let window = v.vp()
-    let (w, h) = (std.num.min(s.w, window.w - s.taken.left - s.taken.right - EDGE * 2.0), std.num.min(s.h, window.h - s.taken.top - s.taken.bottom - EDGE * 2.0))
+    let (w, h) = (s.wide(window), std.num.min(s.h, window.h - s.taken.top - s.taken.bottom - EDGE * 2.0))
     // Where the window is too low for the sheet, its bars and a title in very large text would leave its body no room.
     let (title, tall) = (t.font(.Title).size_pt, t.bar(.Sheet))
     if h < s.h { title = std.num.min(title, h / 12.0); tall = std.num.min(tall, h / 6.0) }
@@ -263,12 +266,15 @@ pub struct Foot {
     pub can_go: bool = true
     /// It is on its way, and can't be sent twice.
     pub busy: bool = false
+    /// How wide the sheet is, by its `SheetLook.wide`. At 0 it is as wide as the window lets it.
+    pub wide: f32 = 0.0
 }
 
 /// The end of a `sheet`: a few words, the button that closes it, which is `cancel`, and the one that does what it is for.
 pub fn foot<Msg>(mut v: ui.View<Msg>, f: Foot, t: Theme, move close: Msg, move go: Msg) {
-    // Where the window leaves too little for both beside each other, each has half of it, and its words go on in a second line.
-    let half = (v.vp().w - 2.0 * (EDGE + SPACE_XL) - SPACE_MD) / 2.0
+    // Where the sheet leaves too little for both beside each other, each has half of it, and its words go on in a second line.
+    let wide = if f.wide > 0.0 { f.wide } else { v.vp().w - 2.0 * EDGE }
+    let half = (wide - 2.0 * SPACE_XL - SPACE_MD) / 2.0
     let room = if button_width(mut v, f.close, t) + button_width(mut v, f.go, t, f.busy) > half * 2.0 { half } else { 0.0 }
     if f.words != "" || room == 0.0 { v.row("says", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         if f.words != "" { v.text_box("words", f.words, .Fill, .Hug, t.words(mut v, .Meta, if f.wrong { .RedText } else { .TextFaint })) }
