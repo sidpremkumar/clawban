@@ -36,7 +36,7 @@ struct Listed { what: data.Read, wants: Needed, at: base.Moment, page: data.Pull
 struct Searched { apps: Vec<data.Runtime>, at: base.Moment, found: data.FoundThreads }
 
 /// Whether it may be read outside, which takes long.
-fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } }
+fn is_far(what: data.Read) -> bool { what is .Pull(_) || what is .SearchIssues(_) || what is .SearchThreads(_) || what is .IssueAt(_) || what is .Sources(_) || what is .AllPulls || what is .Pulls(_) || what is .Query { .. } || what is .Drawn { .. } || what is .Importable { .. } }
 
 /// What is to be read outside for it. `.None` when the engine has it: a list that was read lately, or a page of the boards.
 fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
@@ -50,6 +50,7 @@ fn Owner.wants(o: Owner, what: data.Read, at: base.Moment) -> Option<Needed> {
             let age: i64 = at.since(last.at).ms
             return if last.apps == out.apps && age >= 0 && age < THREADS_FOR.ms { .None } else { .Some(out) }
         }
+        .Importable { from, board } => return o.wants_importable(from, board)
         .Sources(source) => {
             if source is .Worktrees { board } {
                 for b in o.boards.value.boards { if b.value.id == board { out.from = places(b.value) } }
@@ -202,6 +203,7 @@ priv fn Server.keeps_far(mut s: Server, what: data.Read, wants: Needed, came: Re
         s.owner.searched = .Some(Searched { apps: wants.apps.clone(), at: today(), found: found.clone() })
         return s.owner.read(what)?
     }
+    if what is .Importable { .. } { return s.owner.importable(what, page)? }
     if page is .Own(.Worktrees(rows)) && what is .Sources(.Worktrees { board }) { return .Own(.Worktrees(with_cards(s.owner.boards.value, board, rows))) }
     if page is .Own(.IssueAt(found)) { return .Own(.IssueAt(on_boards(s.owner.boards.value, found))) }
     let .AllPulls(list) = page.clone() else { return page }
@@ -219,6 +221,7 @@ fn read_far(what: data.Read, wants: Needed, homes: Homes) -> data.Page needs { o
         .Pull(url) => .Pull(outside.GitHub.open(url)?)
         .SearchIssues(words) => .Issues(outside.Linear.issues(.Words(words.clone()))?)
         .SearchThreads(_) => .Own(.FoundThreads(all_threads(wants.apps)?))
+        .Importable { from, .. } => read_importable(from, wants)?
         .IssueAt(text) => .Own(.IssueAt(issue_at(text)?))
         .Query { query, minutes } => .Query(outside.Grafana.query(query, minutes)?)
         .Drawn { path } => .Own(.Drawn(drawn_page(path, "${homes.home}/$DRAWN_IN")?))

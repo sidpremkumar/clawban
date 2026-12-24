@@ -61,10 +61,10 @@ const MOST_THREADS: u64 = 50
 /// The threads whose titles fit and that a card may take, the best first, then the latest change. A card's is found by the card.
 priv fn found_threads(boards: data.Workspace, threads: Vec<data.Thread>, text: str) -> Vec<data.Thread> {
     let wanted: str = base.bare(text)
-    let held: std.Set<str> = held_threads(boards)
+    let taken: Held = held(boards, .None)
     let found: Vec<(i64, i64, data.Thread)> = []
     for t in threads {
-        if held.contains(data.thread_key(t.id)) { continue }
+        if (if t.pane is .Some(pane) { taken.panes.lookup(pane_key(pane)) } else { taken.threads.lookup(data.thread_key(t.id)) }).is_some() { continue }
         if score(wanted, base.bare(t.title)) is .Some(points) { found.push((points, (t.updated_at ?? t.created_at ?? base.Moment { ms: 0 }).ms, t.clone())) }
     }
     found.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { b.1.cmp(a.1) } }

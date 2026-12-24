@@ -27,6 +27,14 @@ test "what is typed after an @ finds cards by title or number" {
     }
 }
 
+test "this board's names come before other boards', and what is found by its branch, number or goal after what is called so" {
+    let far = Offer { is_away: true, ..named("board", "Rope store") }
+    let all = [named("mission", "Winter"), Offer { also: "#12 rope-ends", ..named("card", "Mend the net") }, named("HRB-1", "Splice a rope"), named("HRB-2", "Rope the boat"), far]
+    for (query, want) in [("rope", "Rope the boat, Splice a rope, Mend the net, Rope store"), ("#12", "Mend the net"), ("", "Winter, Mend the net, Splice a rope, Rope the boat"), ("board", "Rope store"), ("miss", "Winter")] {
+        same(std.text.join([one.title.clone() for one in called_so(all, query)], ", "), want)
+    }
+}
+
 test "a / at the start of a word asks for a skill, and a path doesn't" {
     for (text, wanted) in [("/rev|", "=rev"), ("/|", "="), ("please /sh| now", "=sh"), ("line\n/x|", "=x"), ("🦞 /x|", "=x"), ("a/b|", ""), ("/usr/bin|", ""), ("/rev now|", ""), ("plain|", ""), ("|/x", "")] {
         let at = std.text.find_byte_in(text, 0, text.len(), '|')
@@ -100,4 +108,17 @@ test "a long list is as high as it may be, and scrolls to the light" {
     let said = [w.a11y.speak(n.id) for n in w.a11y.curr.nodes]
     // The first ones aren't drawn any more.
     assert said.any({ line => line.contains("/s39") }) && !said.any({ line => line.contains("/s0") }) && said.any({ line => line.contains("Skills") })
+}
+
+test "names that come while an @ is typed open the list, and it says when there are more" {
+    let (o, d, w, shell) = (Offers.new(), Draft {}, ui.Scene.open<OfferIn>(8192, 400.0, 600.0), ui.FakeShell {})
+    put(mut o, mut d, "ask @ro|")
+    assert wants_names(d) && !o.is_open()
+    o.take_names([named("HRB-2", "Rope the boat")], 12, mut d)
+    assert o.is_open()
+    let _ = w.step_with(o, mut shell, ui.OutlineText {}, draw_offers)
+    let said = std.text.join([w.a11y.speak(n.id) for n in w.a11y.curr.nodes], "\n")
+    assert said.contains("Rope the boat") && said.contains("12 more cards on other boards can't be listed")
+    put(mut o, mut d, "ask|")
+    assert !wants_names(d) && !o.is_open()
 }

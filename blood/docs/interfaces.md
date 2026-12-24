@@ -454,6 +454,10 @@ review board's for 45 seconds, both in memory: a screen may ask as often as it l
 says why. A page that an agent drew in its chat (`Drawn`) is read the same way: only an `<id>.html` right in T3 Code's folder of attachments,
 through no link, up to 2 MB, and only for the app.
 
+`Importable` is read that way too: what one board can take in from T3's threads, Rex's panes, or the issues of its day. The first two need no board. Only the app gets it. One
+app is asked, and what it fails with is the answer, never an empty list. Then `rules/importable.blood` says what is on a card already and what the
+user deleted from the day's board, and the commands that import go by the same.
+
 **Whose word counts.** `Ask.by` is only a claim. Any program of the user's can open the socket, an agent too, and say
 `by: User`. So the engine asks macOS for the audit token of the other end (`LOCAL_PEERTOKEN`) and by it for the hash of that
 program's code, and compares that with the two in its own bundle, read at the start. Every signature has the hash, also the
@@ -633,7 +637,8 @@ shows both keeps them apart, and `mcp` marks the second as data.
 | Canvases | `Board(id)`, `Canvas` | `Board(id)`, `Canvas(id)` |
 | Search, a new session | `Search`, `Sessions` | `Boards`, any `Board` or `Card`, once a second at most |
 | The threads in the search | `SearchThreads` | when the words change |
-| Quick task, import | `Sources` | each time it opens |
+| Quick task | `Sources` | each time it opens |
+| Import | `Importable`, `SearchIssues` | asked for with `Fresh`: when it opens, for another app or other words, and at its button to read again. No news does it: the window closes once something was imported, and what a list no longer has right the engine refuses |
 | Settings, tour, themes | `Settings` | `Settings` |
 | Diagnostics, banners | `Health` | `Health` |
 | The sidebar's connections | `Connections` | `Settings`, `Health` |
