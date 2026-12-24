@@ -72,7 +72,7 @@ pub fn chat_launch(boards: data.Workspace, settings: data.Settings, id: base.Id<
     let title: str = match with {
         .Pull { pull, title } => {
             let .Some((repo, number)) = data.pull_parts(pull) else { fail no("That isn't a pull request on GitHub.") }
-            "$REVIEW_MARK ${base.cut(base.one_line(title), 60)} (${repo.split("/")[1]}#$number)"
+            "$REVIEW_MARK ${base.noted(title, 60)} (${repo.split("/")[1]}#$number)"
         }
         .NewBuddy { emoji, name } => buddy_title(emoji, name)
         .Buddy(buddy) => {
