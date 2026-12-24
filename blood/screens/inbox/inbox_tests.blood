@@ -1,0 +1,285 @@
+/// The inbox worked with a pointer and a keyboard, without a window: the tab, and the tray beside it.
+namespace screens.inbox
+
+struct Shown { s: Inbox, t: kit.Theme, tallest: f32 = 300.0 }
+struct Rig { a: Shown, w: ui.Scene<In> }
+const SLOT: u32 = 3
+
+const NOW: i64 = 1_800_000_000_000
+const HOUR: i64 = 3_600_000
+
+fn draw_shown(a: Shown, mut v: ui.View<In>) {
+    v.stack("all", ui.Box.fill()) { mut v =>
+        v.row("window", ui.Box.fill()) { mut v =>
+            v.col("left", ui.Box { w: kit.pt(760.0), h: .Fill }) { mut v => draw(mut v, "tab", a.s, a.t) }
+            v.col("right", ui.Box { w: kit.pt(400.0), h: .Fill }) { mut v => draw_tray(mut v, "tray", a.s, a.tallest, a.t) }
+        }
+        draw_over(mut v, "over", a.s, a.t)
+    }
+}
+
+fn id<K>(n: u64) -> base.Id<K> { base.Id { uuid: std.Uuid { hi: 0x4000, lo: 0x8000_0000_0000_0000 + n } } }
+fn ago(hours: i64) -> base.Moment { base.Moment { ms: NOW - hours * HOUR } }
+
+fn item(n: u64, hours: i64, summary: str, kind: data.InboxKind = .Decision, options: Vec<str> = [], detail: str = "") -> data.InboxRow {
+    let options = options.map({ label => json.keep(data.InboxOption { label: label.clone(), detail: if label == "Slate" { .Some("Lasts longer") } else { .None } }) })
+    data.InboxRow { board: id(1), needs_user: kind != .Fyi, item: data.InboxItem { created_at: ago(hours), detail: detail.clone(), id: base.TextId { text: "ib-$n" }, kind, options, pick: .Some(1), summary: summary.clone() } }
+}
+fn settled(n: u64, how: str) -> data.InboxRow {
+    let row = item(100 + n, 90, "Settled $n")
+    row.item.resolved_at = .Some(ago(n.to_i64()))
+    row.item.resolution = .Some(how.clone())
+    row
+}
+fn card(n: u64, title: str, needs: Option<data.Needs>, hours: i64 = 1) -> data.CardRow {
+    data.CardRow { board: id(1), can_chat: true, column: id(50), id: id(n), needs, order: json.Order { value: 1.0 }, thread: .Some(base.TextId { text: "t-$n" }), title: title.clone(), waiting_since: .Some(ago(hours)) }
+}
+fn request(kind: data.RequestKind, choices: Vec<str> = [], url: Option<str> = .None) -> data.Request {
+    data.Request { choices: choices.map({ label => data.InboxOption { label: label.clone() } }), id: "r-1", kind, text: "What the agent wants", url: url.clone() }
+}
+
+fn prepared(mut a: Shown) { a.s.prepare(760.0, 400.0, a.t, { text, font => text.len().to_f32() * font.effective_pt() * 0.5 }) }
+fn Rig.settle(mut r: Rig) {
+    // The window does this before it draws.
+    prepared(mut r.a)
+    hands.settle(mut r.a, mut r.w, draw_shown, { mut a, w => a.s.measured(w, 0) })
+}
+fn Rig.takes(mut r: Rig, page: data.Page) { r.a.s.take(page); r.settle() }
+fn Rig.board(mut r: Rig, cards: Vec<data.CardRow>) { r.takes(.Board(data.BoardPage { board: data.Board { created_at: ago(99), id: id(1), name: "Harbour", sort_order: json.Order { value: 1.0 } }, cards: cards.clone() })) }
+fn Rig.asks(mut r: Rig, card: data.CardRow, one: data.Request) { r.takes(.Card(data.CardPage { card: data.Card { board_id: id(1), column_id: id(50), created_at: ago(9), updated_at: ago(9), id: card.id, sort_order: json.Order { value: 1.0 }, title: card.title.clone() }, requests: [one.clone()], row: card.clone() })) }
+
+fn rig(rows: Vec<data.InboxRow>, cards: Vec<data.CardRow> = []) -> Rig {
+    let at = ui.key("all").child("window")
+    let r = Rig { a: Shown { s: Inbox.new(at.child("left").child("tab"), at.child("right").child("tray"), SLOT), t: kit.Theme.new(.Dark) }, w: ui.Scene.open<In>(16384, 1160.0, 900.0) }
+    r.w.prefer(.Instant)
+    r.a.s.look(base.Moment { ms: NOW })
+    r.a.s.show(.Some(id(1)))
+    r.board(cards)
+    r.takes(.Inbox(rows.clone()))
+    r
+}
+
+fn hear(mut a: Shown, move m: In, move cmds: ui.Cmds<In>) -> ui.Cmds<In> {
+    a.s.on(m, mut cmds)
+    hands.timers(mut cmds).1
+}
+fn Rig.input(mut r: Rig, one: ui.Input) {
+    r.w.input_with(mut r.a, one, draw_shown, hear)
+    r.settle()
+}
+fn Rig.press(mut r: Rig, name: str) needs { std.test.Asserts } { for one in hands.press(r.w, name) { r.input(one) } }
+fn Rig.key(mut r: Rig, key: ui.KeyIn) { r.input(.Key { key, mods: ui.Mods {} }) }
+fn Rig.says(r: Rig) -> str { hands.says(r.w) }
+/// What it asked the engine for since the last time.
+fn Rig.sent(mut r: Rig) -> Vec<(data.Command, bool)> {
+    let out: Vec<(data.Command, bool)> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Do { command, secret, .. } { out.push((command.clone(), secret)) } }
+    out
+}
+fn Rig.shown(mut r: Rig) -> Vec<Place> {
+    let out: Vec<Place> = []
+    for one in std.mem.replace(mut r.a.s.outs, []) { if one is .Show(place) { out.push(place.clone()) } }
+    out
+}
+
+fn answers(n: u64, answer: str) -> Vec<(data.Command, bool)> { [(.Inbox(.Answer { board: id(1), item: base.TextId { text: "ib-$n" }, answer: answer.clone(), on_own: false }), false)] }
+fn agent_answer(picked: Vec<str>, text: Option<str>, secret: bool = false) -> Vec<(data.Command, bool)> {
+    [(.Agent(.Answer { thread: base.TextId { text: "t-4" }, request: "r-1", picked: picked.clone(), text: text.clone() }), secret)]
+}
+/// Whether these stand on the screen in this order.
+fn Rig.in_order(r: Rig, names: Vec<str>) -> bool {
+    let rest = r.says()
+    for name in names {
+        let at: u64 = rest.find(hands.spoken(name)) ?? { return false }
+        rest = rest[at + name.len()..].clone()
+    }
+    true
+}
+
+test "the tab has the agents that wait, then the minion's items, the newest first and those with the captain last" {
+    let (held, review) = (item(3, 1, "Rename the pier"), item(4, 2, "Buy paint", .Action))
+    held.item.discussed_at = .Some(ago(1))
+    review.in_review = true
+    let r = rig([item(1, 30, "[decision] Which colour?", .Decision, ["Teal", "Slate"]), item(2, 3, "The lamps are lit", .Fyi), held, review, settled(1, "Teal")], [card(4, "Moor the ferry", .Some(.Answer)), card(5, "Weed the path", .Some(.Look))])
+    assert r.in_order(["Agents waiting, 1", "Moor the ferry", "From the minion, 3", "The lamps are lit", "Which colour?", "Rename the pier", "Awaiting captain review, 1", "Buy paint", "Resolved, 1", "Inbox: 1 agent waiting · 1 need you · 1 fyi · 1 with captain"])
+    assert !r.says().contains("Weed the path") && !r.says().contains("[decision]") && !r.says().contains("Settled 1") && r.a.s.waiting() == 2
+    r.press("Resolved, 1")
+    assert r.says().contains("Settled 1")
+    // Another board's page does nothing, and with nothing at all there is no tray.
+    r.takes(.Inbox([data.InboxRow { board: id(2), ..item(9, 1, "Elsewhere") }]))
+    assert !r.says().contains("Elsewhere")
+    r.takes(.Inbox([]))
+    r.board([])
+    assert r.says().contains("Inbox zero") && !r.a.s.has_tray()
+}
+
+test "an item is answered with an option or in own words, once, and the words stay when they weren't sent" {
+    let r = rig([item(1, 3, "Which colour?", .Decision, ["Teal", "Slate"])])
+    assert r.says().contains("Slate, Lasts longer, recommended")
+    r.press("Reply to the minion")
+    r.key(.Enter)
+    assert r.sent().is_empty()
+    r.input(.Commit { text: " Rust red " })
+    r.key(.Enter)
+    r.key(.Enter)
+    r.press("Dismiss")
+    r.press("Teal")
+    assert r.sent() == answers(1, "Rust red")
+    assert r.a.s.went(1, .Refused(data.Refused { why: "Not now." })) && r.a.s.sent.unsent()[0].words == " Rust red "
+    r.settle()
+    assert r.says().contains("Not now.")
+    // What is typed is there in the tray too, and stays while the user is on another board.
+    r.a.s.show(.Some(id(2)))
+    r.settle()
+    assert !r.says().contains("Which colour?")
+    r.a.s.show(.Some(id(1)))
+    r.takes(.Inbox([item(1, 3, "Which colour?", .Decision, ["Teal", "Slate"])]))
+    r.press("Teal")
+    assert r.sent() == answers(1, "Teal")
+    // It is busy until its own page came, and then the words are gone with the item.
+    assert !r.a.s.went(2, .Done)
+    r.board([])
+    r.press("Dismiss")
+    assert r.sent().is_empty()
+    r.takes(.Inbox([item(2, 1, "Another")]))
+    assert r.a.s.sent.unsent().is_empty()
+    r.press("Dismiss")
+    assert r.sent() == [(.Inbox(.Dismiss { board: id(1), item: base.TextId { text: "ib-2" }, on_own: false }), false)]
+    // A refusal of what is gone is the window's to say.
+    r.takes(.Inbox([]))
+    assert !r.a.s.went(3, .Gone(data.Gone { may_have_acted: false }))
+}
+
+test "an item can be talked over with the captain, its message unfolds, and its card and its agent's chat open" {
+    let one = item(1, 3, "[fyi] Paint is short", .Fyi, [], "The shop has two tins.")
+    one.card = .Some(id(5))
+    let r = rig([one, item(2, 5, "Same words", .Fyi, [], "Same words")], [card(5, "Paint the pier", .None)])
+    assert !r.says().contains("two tins")
+    r.press("Full message")
+    assert r.says().contains("The shop has two tins.")
+    r.press("Hide message")
+    assert !r.says().contains("two tins")
+    r.press("Paint the pier")
+    r.press("Open agent chat")
+    assert r.shown() == [Place.Card(id(5)), .Chat(id(5))]
+    r.press("Discuss with captain")
+    r.press("Discuss with captain")
+    assert r.sent() == [(.Inbox(.Discuss { board: id(1), item: base.TextId { text: "ib-1" }, on: true }), false)]
+}
+
+test "an item's full message is drawn as Markdown, and its links and its code are of use" {
+    let card = "4000AAAA-0000-0000-8000-000000000001"
+    let words = "# Plan\n\n- [the page](https://example.com/plan)\n- [the card](clawban://card/$card)\n- [a file](file:///etc)\n\n```\nlet lamp = 1\n```"
+    let r = rig([item(1, 3, "[fyi] Lamps", .Fyi, [], words)])
+    assert r.a.s.told.is_empty()
+    r.press("Full message")
+    let key = item_key(r.a.s.rows[0])
+    assert r.a.s.told.len() == 2 && r.a.s.told[0].wide > r.a.s.told[1].wide && r.says().contains("Plan") && !r.says().contains("](")
+    let links = r.a.s.told[0].laid.links.len()
+    for link in 0..links.to_u32() + 2 { r.a.s.on(.Told { key: key.clone(), in_tray: false, what: .Link { link } }, mut ui.Cmds.new<In>()) }
+    assert r.shown() == [Place.Page { url: "https://example.com/plan" }, .Link { url: "clawban://card/$card" }]
+    for pane in 0..3u32 { r.a.s.on(.Told { key: key.clone(), in_tray: true, what: .Copy { pane } }, mut ui.Cmds.new<In>()) }
+    assert r.a.s.outs.len() == 1 && r.a.s.outs[0] is .Copy { text } && text.trim() == "let lamp = 1"
+    // Another zoom lays it out again, and a message that is closed or answered is laid out no more.
+    r.a.t = kit.Theme.new(.Light, .Mac, kit.Zoom.nearest(1.5))
+    r.settle()
+    assert r.a.s.told[0].zoom == 1.5
+    r.takes(.Inbox([]))
+    assert r.a.s.told.is_empty()
+}
+
+test "an agent is answered in place once its question is here, and else in its app" {
+    let waits = card(4, "Moor the ferry", .Some(.Answer))
+    let r = rig([], [data.CardRow { says: .Some("Which rope?"), runtime: .Some(.Rex), ..waits.clone() }])
+    assert r.a.s.reads().contains(.Card(id(4))) && r.says().contains("Which rope?") && r.says().contains("Answer it in Rex")
+    r.press("Open in Rex")
+    r.press("Open Card")
+    assert r.shown() == [Place.App { card: id(4), is_rex: true }, .Card(id(4))]
+    r.asks(waits, request(.Approval, ["Allow", "Deny"]))
+    assert !r.says().contains("Your answer") && r.says().contains("What the agent wants")
+    r.key(.Enter)
+    assert r.sent().is_empty()
+    r.press("Allow")
+    r.press("Deny")
+    assert r.sent() == agent_answer(["Allow"], .None)
+    // What was on screen isn't asked any more.
+    let key = agent_key(waits)
+    r.a.s.on(.Form { key, ask: "r-0", what: .Pick { ix: 0 } }, mut ui.Cmds.new<In>())
+    r.settle()
+    assert r.sent().is_empty() && r.says().contains(screens.sent.GONE)
+    // A page to open is opened by a press alone, and only one of the web.
+    r.asks(waits, request(.Link, [], .Some("https://example.com/sign-in")))
+    assert r.shown().is_empty()
+    r.press("Open Page")
+    r.a.s.on(.Show(.Page { url: "file:///etc" }), mut ui.Cmds.new<In>())
+    assert r.shown() == [Place.Page { url: "https://example.com/sign-in" }]
+}
+
+fn Rig.types_secret(mut r: Rig) needs { std.test.Asserts } {
+    r.press("The secret")
+    r.input(.Commit { text: "hunter2 " })
+}
+fn Rig.has_secret(r: Rig) -> bool { r.a.s.sent.typed.view_of().any({ one => one.secret }) }
+
+test "a secret for an agent is hidden, goes once, and is nowhere afterwards" {
+    let waits = card(4, "Moor the ferry", .Some(.Answer))
+    let r = rig([item(1, 3, "Which colour?")], [waits.clone()])
+    r.asks(waits, request(.Secret))
+    r.types_secret()
+    assert !r.says().contains("hunter2") && r.a.s.sent.unsent().is_empty()
+    // It goes when another form is used, and when the inbox isn't on show.
+    r.press("Reply to the minion")
+    r.input(.Commit { text: "Teal" })
+    assert !r.has_secret() && r.a.s.sent.unsent()[0].words == "Teal"
+    r.types_secret()
+    r.a.s.show(.None)
+    assert !r.has_secret()
+    r.a.s.show(.Some(id(1)))
+    r.types_secret()
+    r.key(.Enter)
+    assert r.sent() == agent_answer([], .Some("hunter2 "), true) && !r.has_secret()
+    assert r.a.s.went(1, .Refused(data.Refused { why: "It wasn't taken.", quoted: "hunter2" }))
+    r.settle()
+    assert r.says().contains("It wasn't taken.") && !r.says().contains("hunter2")
+}
+
+test "the tray opens over the chat, has the last few settled ones, and is no taller than it may be" {
+    let rows: Vec<data.InboxRow> = [item(1, 3, "Which colour?")]
+    for n in 1..31 { rows.push(settled(n, "Done")) }
+    let r = rig(rows)
+    let tray = ui.key("all").child("window").child("right").child("tray")
+    let tall: fn(Rig) -> f32 = { r => hands.rect(r.w, ui.key("all").child("window").child("right").child("tray").child("bar")).h }
+    assert tall(r) == 28.0 && hands.rect(r.w, tray.child("room")).h <= 0.0
+    r.press("Inbox: 1 need you")
+    assert hands.rect(r.w, tray.child("room")).h > 80.0 && hands.rect(r.w, tray.child("room")).h <= 300.0
+    r.press("Show resolved")
+    assert r.a.s.tray.lines.len() == 12 && r.a.s.tab.lines.len() == 28 && hands.rect(r.w, tray.child("room")).h == 300.0
+    r.a.tallest = 10.0
+    r.settle()
+    assert hands.rect(r.w, tray.child("room")).h == 80.0
+    // With only settled ones they are right under the bar.
+    r.press("Hide resolved")
+    r.press("Inbox: 1 need you")
+    r.takes(.Inbox(rows[1..].to_vec()))
+    r.press("Show resolved")
+    assert r.a.s.tray.lines.len() == 10 && r.says().contains("Hide resolved")
+    r.a.t = kit.Theme.new(.Light, .Mac, kit.Zoom.nearest(1.5))
+    r.settle()
+    assert tall(r) == 42.0
+}
+
+test "Tab reaches every control, and what is typed stays while its form is out of sight" {
+    let rows = [item(n, n.to_i64(), "Item $n", .Action, ["Yes"]) for n in 1..13]
+    let r = rig(rows, [card(4, "Moor the ferry", .Some(.Answer))])
+    let seen: Vec<str> = []
+    for _ in 0..24 { r.key(.Tab); seen.push(r.w.a11y.speak(r.w.focused())) }
+    for name in ["Open in T3 Code", "Open Card", "Yes", "Reply to the minion", "Dismiss", "Discuss with captain"] { assert seen.view_of().any({ one => one.starts_with(name) }) }
+    r.a.s.tab.scroll.to(0.0)
+    r.settle()
+    r.press("Reply to the minion")
+    r.input(.Commit { text: "Half" })
+    r.a.s.tab.scroll.to_end()
+    r.settle()
+    r.input(.Commit { text: " done" })
+    assert r.a.s.sent.unsent()[0].words == "Half done"
+}
