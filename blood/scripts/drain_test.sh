@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 awk '/^pub fn Loop.turn</ { on = 1 } on && /\.frame\(/ { drew = 1 } on && /Native.drain\(\)/ { n++; between = drew && !waits } on && /l.poll\(/ { waits = 1 } on && /^}/ { on = 0 }
     END { exit !(n == 1 && between) }' shell/loop.blood || { echo "Loop.turn doesn't call Native.drain once, between drawing and its wait"; exit 1; }
 mkdir -p build
-clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit -framework QuartzCore -x objective-c - \
+clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -Ishell/native -framework AppKit -framework Carbon -framework QuartzCore -x objective-c - \
     shell/native/{app,composer,menu,moving,slots}.m -o build/drain_test <<'END'
 #import "shell.h"
 #import <objc/runtime.h>
