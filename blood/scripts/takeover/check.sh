@@ -88,7 +88,7 @@ lays old new; plays up; echo hangs >"$HOME/does2"; "$place/$bin/clawban" & sleep
 cp -Rc "$T/new.app" "$T/big.app"; mkfile -n 700m "$T/big.app/Contents/Resources/big"; codesign --force --options runtime --sign - "$T/big.app" 2>/dev/null
 lays old big; echo hangs >"$HOME/does1"
 (until [ -e "$kept/Contents/Info.plist" ]; do sleep 0.01; done; exec "$place/$bin/clawban") & sleepers+=($!)
-plays up --relaunch; ends "the older app is opened during the copy: nothing changes, and it stays open" 1 1 - "1 opens;"; knows "it"; kill -0 $! || no "it is gone"; kill $!; wait $! 2>/dev/null
+plays up --relaunch; settles "1 opens"; ends "the older app is opened during the copy: nothing changes, and it stays open" 1 1 - "1 opens;"; knows "it"; kill -0 $! || no "it is gone"; kill $!; wait $! 2>/dev/null
 
 # It is opened just when another one is about to put the older one back.
 lays old new; plays up; echo dies >"$HOME/does2"; "$place/$bin/clawban"; echo up >"$HOME/does2"
