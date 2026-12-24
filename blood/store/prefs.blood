@@ -70,8 +70,10 @@ priv fn reads<T: std.Json>(text: str) -> bool {
 }
 
 /// Replaces the file. The engine has to have boards by then: settings in a folder without any say that they were lost.
-pub fn Held.save_prefs<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs { std.sys.Fs, std.sys.Random } fails { NotSaved } {
+pub fn Held.save_prefs<T: std.Json + std.Clone>(h: Held, prefs: Prefs<T>) needs { std.sys.Fs, std.sys.Random, files.Notes } fails { NotSaved } {
     if h.who is .Engine && !(h.boards is .Open) { fail .NotOpened }
+    // The engine makes it before it saves anything. The app may be faster.
+    if h.who is .App && !h.is_kept(prefs.name) { fail .NotKept }
     let file = prefs.file.clone()
     let has_minor = false
     for extra in file.extras { has_minor = has_minor || extra.key == "minor" }

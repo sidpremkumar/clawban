@@ -101,9 +101,8 @@ pub fn Held.take(place: Place, who: Who) -> Held needs { std.sys.Fs } fails { No
     }
     let lock = (lock, id ?? std.sys.FileId { dev: 0, low: 0 })
     folder = folder.known_by(lock.0, lock.1)
-    // The lock holds without the note, and saves work beside leftovers.
+    // The lock holds without the note.
     let _ = has_left_note(fd)
-    if who is .Engine { let _ = has_cleared(folder) }
     Held { fd: move fd, lock, who, place: place.clone(), folder, boards: .Closed, seen: .None, is_backed_up: false }
 }
 
@@ -127,9 +126,8 @@ priv fn has_left_note(fd: std.os.Fd) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-priv fn has_cleared(folder: files.Folder) -> bool needs { std.sys.Fs } {
-    try { folder.clear_leftovers()?; true } catch { files.Failed { .. } => false }
-}
+/// Takes away what saves of this engine's left that were cut off. What was there `before` stays. For the start, and saves work beside it too.
+pub fn Held.clear_leftovers(h: Held, before: Option<base.Moment>) needs { std.sys.Fs } { let _ = (try h.folder.clear_leftovers(before.map({ move at => std.time.Timestamp { ns: at.ms * 1_000_000 } }))).is_ok() }
 
 /// Without the sign the boards are as safe, and the next save tries again.
 fn Held.has_sign(h: Held) -> bool needs { std.sys.Fs } {
