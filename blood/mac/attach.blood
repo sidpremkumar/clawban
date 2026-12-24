@@ -86,7 +86,16 @@ priv fn fill(id: u64, place: str, file: str, from: std.os.Fd, was: std.sys.Stat,
 /// Whether file `id` is still wanted.
 priv fn goes_on(id: u64, asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>) -> bool { !asks.is_closed() && !(Shared.with_mutex(going) { mut g => g.stopped.contains(id) }) }
 
-/// A thread for them, until `Link.close`. There are [[COPYING]], so one file that stands, because iCloud doesn't bring it, holds up no other.
+/// Two at once, so one file that stands, because iCloud doesn't bring it, holds up no other. Until `Link.close`.
+fn copy_two(asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) needs { Copies, shell.Waker, std.tasks.Tasks } {
+    scope {
+        let beside = fork { copy_files(asks, going, came) }
+        copy_files(asks, going, came)
+        std.tasks.Task.join_ok(move beside)
+    }
+}
+
+/// One thread's part of [[copy_two]].
 fn copy_files(asks: std.sync.Channel<FileNeed>, going: Shared<std.sync.Mutex<UnderWay>>, came: std.sync.Channel<Came>) needs { Copies, shell.Waker } {
     loop {
         let need: FileNeed = asks.recv() catch { std.sync.ChannelClosed { .. } => return }

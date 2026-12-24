@@ -54,8 +54,6 @@ pub linear struct Link {
 
 /// How many long commands go on at once, and beside them how many of the quick ones.
 priv const LONG: u64 = 4
-/// How many attached files are copied at once.
-const COPYING: u64 = 2
 /// How long the engine may hold a question for news back.
 priv const NEWS_MS: u64 = 60_000
 
@@ -173,7 +171,7 @@ fn run_link(
         all.push(fork { pass_on(said, came) })
         all.push(fork { pass_on(keys, came) })
         all.push(fork { pass_on(pulls, came) })
-        for _ in 0..COPYING { all.push(fork { copy_files(copies, going, came) }) }
+        all.push(fork { copy_two(copies, going, came) })
         for _ in 0..LONG { all.push(fork { pass_on_both(quick, long, came) }) }
         for one in move all { std.tasks.Task.join_ok(move one) }
     }

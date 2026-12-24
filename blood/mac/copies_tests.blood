@@ -196,8 +196,7 @@ priv fn beside_one(l: Link, dir: str, asks: std.sync.Channel<FileNeed>, going: S
     let out: Vec<(u64, str)> = []
     provide { Still(dir, "read") } { provide { InFolder(.Some(all.clone())) } { provide { HasFree(all.clone(), LEAST_FREE + 1_500_004) } {
         scope {
-            let threads: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-            for _ in 0..COPYING { threads.push(fork { copy_files(asks, going, came) }) }
+            let copying = fork { copy_two(asks, going, came) }
             l.file(.Copy { id: 1, path: "$dir/plan.mov" })
             for _ in 0..10_000 { if is_there("$dir/stands") { break }; moment() }
             l.file(.Stop { id: 2 })
@@ -210,7 +209,7 @@ priv fn beside_one(l: Link, dir: str, asks: std.sync.Channel<FileNeed>, going: S
             l.file(.Copy { id: 5, path: "$dir/five" })
             hear_copied(l, 1, mut out)
             l.close()
-            for one in move threads { std.tasks.Task.join_ok(move one) }
+            std.tasks.Task.join_ok(move copying)
         }
     } } }
     out
