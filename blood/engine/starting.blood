@@ -28,14 +28,14 @@ pub layer InTokens(tokens: Shared<std.sync.Mutex<Tokens>>, redactor: Shared<std.
 bundle Starts = { outside.Agents, outside.Repos, Passes }
 
 /// The new agent, with its branch and its worktree. In `launch` the agent's id and the token's file are left empty: they are made
-/// here. `steps` as for `outside.Repos.make`: only when the user starts it and has approved the repository's own commands.
-pub fn start(launch: outside.Launch, steps: bool) -> data.Agent needs { Starts } fails { outside.Failed } {
+/// here. `allowed` as for `outside.Repos.make`: only when the user starts it.
+pub fn start(launch: outside.Launch, allowed: Option<str>) -> data.Agent needs { Starts } fails { outside.Failed } {
     let .Rex { folder, cli, args, owner } = launch.works_in.clone() else { return outside.Agents.start(launch)? }
     let made: Option<outside.Made> = .None
-    if launch.worktree != .None && launch.branch is .Some(branch) { made = .Some(outside.Repos.make(folder, branch, launch.base_branch, launch.worktree, steps)?) }
+    if launch.worktree != .None && launch.branch is .Some(branch) { made = .Some(outside.Repos.make(folder, branch, launch.base_branch, launch.worktree, allowed)?) }
     let (agent, token_file): (base.TextId<base.of.Agent>, str) = Passes.issue(owner.board, owner.seat) catch {
         data.Refused { why, .. } => {
-            give_up(made, steps)
+            give_up(made, allowed)
             fail outside.Failed { fault: .NotReady, why: why.clone() }
         }
     }
@@ -68,15 +68,15 @@ pub fn start(launch: outside.Launch, steps: bool) -> data.Agent needs { Starts }
         .Err(why) => {
             Passes.revoke(agent)
             // Otherwise it may be running in there.
-            if !(why.fault is .TimedOut | .Unreadable) { give_up(made, steps) }
+            if !(why.fault is .TimedOut | .Unreadable) { give_up(made, allowed) }
             fail why.clone()
         }
     }
 }
 
 /// One that can't go safely stays, and the user finds it among the board's worktrees.
-priv fn give_up(made: Option<outside.Made>, steps: bool) needs { outside.Repos } {
-    if made is .Some(tree) { let _ = (try outside.Repos.remove(tree.path, .GivenUp, steps)).is_ok() }
+priv fn give_up(made: Option<outside.Made>, allowed: Option<str>) needs { outside.Repos } {
+    if made is .Some(tree) { let _ = (try outside.Repos.remove(tree.path, .GivenUp, allowed)).is_ok() }
 }
 
 /// The agent in its pane, whose token works. A pane without one is closed: its agent could do nothing in Clawban.
@@ -132,7 +132,7 @@ priv fn fill(command: data.Command, board: base.Id<base.of.Board>, seat: data.Se
         .Ok(.Asked(why)) => return .Err(failed(.NotReady, why))
         .Err(why) => return .Err(why)
     }
-    let agent: data.Agent = match (try start(launch, false)) { .Ok(agent) => agent, .Err(why) => return .Err(why) }
+    let agent: data.Agent = match (try start(launch, .None)) { .Ok(agent) => agent, .Err(why) => return .Err(why) }
     let now: data.Coordinator = data.Coordinator {
         instructions_version: .Some(data.INSTRUCTIONS), link: agent.link.clone(), rex: agent.rex.clone(), runtime: agent.runtime, started_at: agent.started_at, thread_id: agent.thread_id.clone()
     }
