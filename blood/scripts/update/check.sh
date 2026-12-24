@@ -7,10 +7,36 @@ cd "$(dirname "$0")/../.." || exit 1
 export PATH="$PATH:$HOME/.blood/bin"
 nice blood --db build/db/build build update.trial.main -o build/update-trial || exit 1
 sparkle="$(pack/sparkle.sh)" || exit 1
-id="dev.clawban.blood.updates$$" failed=0
+failed=0 id="dev.clawban.blood.updates.$(openssl rand -hex 6)"
+[ ${#id} = 38 ] || exit 1
 T="$(mktemp -d /tmp/clawban-update.XXXXXX)" && T="$(cd "$T" && pwd -P)" && [ -n "$T" ] || exit 1
-# Sparkle writes under the id into the user's own Library, so only what has this run's id goes.
-trap 'kill $server 2>/dev/null; defaults delete "$id" >/dev/null 2>&1; rm -rf "$HOME/Library/Caches/$id" "$HOME/Library/HTTPStorages/$id" "$T"' EXIT
+# Sparkle writes under the id into the user's own Library. It says there what this run left, and only that goes.
+left() {
+    local in
+    for in in Caches HTTPStorages Preferences Preferences/ByHost "Application Support" "Saved Application State" WebKit Cookies Logs; do ls -d "$HOME/Library/$in/$id"* 2>/dev/null; done
+    launchctl list | awk -v id="$id" 'index($3, id) { print "job " $3 }'
+}
+# Sparkle's own programs of this run, by where they lie: in the app, or in the copy that Sparkle makes of them under the id.
+helpers() { ps -axo pid=,comm= | while read -r pid at; do case "$at" in "$T"/*/Autoupdate | "$T"/*/Updater | "$HOME/Library/Caches/$id"/*/Autoupdate | "$HOME/Library/Caches/$id"/*/Updater) echo "$pid $at" ;; esac; done; }
+end() {
+    local code=$? pid at job in
+    trap - EXIT INT TERM
+    [ -z "${run:-}" ] || kill -9 "$run" 2>/dev/null
+    helpers | while read -r pid at; do echo "note  ends Sparkle's $(basename "$at"), $pid"; kill "$pid"; done
+    left | sed -n 's/^job //p' | while read -r job; do launchctl remove "$job"; done
+    [ -z "${server:-}" ] || kill "$server" 2>/dev/null
+    sleep 1
+    echo "note  under the id at the end: $(left | tr '\n' ' ')"
+    defaults delete "$id" >/dev/null 2>&1
+    left | grep -v "^job " | while read -r in; do rm -rf "$in"; done
+    rm -rf "$T"
+    if [ -n "$(left; helpers)" ]; then echo "FAIL  something of this run is left:"; left; helpers; exit 1; fi
+    echo "ok    nothing of this run is left"
+    exit "${1:-$code}"
+}
+trap end EXIT; trap 'end 1' INT TERM
+[ -z "$(left)" ] || { echo "FAIL  there is something under $id already"; trap - EXIT; rm -rf "$T"; exit 1; }
+echo "note  under $id at the start: nothing"
 mkdir "$T/www"
 swift -e 'import CryptoKit
 let key = Curve25519.Signing.PrivateKey()
@@ -54,25 +80,43 @@ app new 2 none
 app old 1 "cdhash H\"$(codesign -dvvv "$T/new/It.app" 2>&1 | sed -n 's/^CDHash=//p')\""
 app other 2 changed
 offer new 2
-what="a new build that the feed has is found"; old; "$T/run/It.app/Contents/MacOS/it" look; is $? 0 "^found 0.1.2"
-what="the same build again is none"; offer new 1; old; "$T/run/It.app/Contents/MacOS/it" look; is $? 2 "^none"
+what="a new build that the feed has is found"; old; "$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 0 "^found 0.1.2"
+what="the same build again is none"; offer new 1; old; "$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 2 "^none"
 offer new 2; sed -i '' 's/0\.1\.2/0.1.9/' "$T/www/feed.xml"
-what="a feed that was changed after it was signed is refused"; old; "$T/run/It.app/Contents/MacOS/it" look; is $? 2 "^refused"
-if [ "${1:-}" != --reads ]; then
-    offer new 2; echo more >>"$T/www/new.zip"
-    what="an archive that was changed after it was signed is refused"; old; "$T/run/It.app/Contents/MacOS/it" fetch; is $? 2 "^refused"
-    rm "$T/www/new.zip"; offer other 2
-    what="an app that somebody else signed is refused, though the feed and the archive are right"; old; "$T/run/It.app/Contents/MacOS/it" fetch; is $? 2 "it isn't signed by the maker of this app"
-    sleep 5; what="and doesn't go in when the app has ended"; build_is 1
-    offer new 2
-    what="the right one is ready"; old; "$T/run/It.app/Contents/MacOS/it" install; is $? 0 "^ready"
-    for _ in {1..60}; do grep -q "^opened" "$T/run/log" && break; sleep 0.5; done
-    what="it takes the old one's place"; build_is 2
-    what="and is opened"; is 0 0 "^opened"
-    # Whoever kills the app between Sparkle's unpacking and our look at the app: what happens then is only told, not judged.
-    offer other 2; old; "$T/run/It.app/Contents/MacOS/it" hold & held=$!
-    for _ in {1..600}; do grep -q "^unpacking" "$T/run/log" 2>/dev/null && break; sleep 0.05; done
-    kill -9 $held; wait $held 2>/dev/null; sleep 10
-    echo "note  after a kill while an app of somebody else was unpacked, build $(plutil -extract CFBundleVersion raw "$T/run/It.app/Contents/Info.plist") is there (1 is the old one)"
-fi
+what="a feed that was changed after it was signed is refused"; old; "$T/run/It.app/Contents/MacOS/it" look >/dev/null; is $? 2 "^refused"
+[ "${1:-}" != --reads ] || exit $failed
+
+# From here on Sparkle's installer runs. All of it ends when somebody touches the Mac, when macOS asks something, or when nothing moves any more.
+idle() { ioreg -c IOHIDSystem -r -d 1 -k HIDIdleTime | awk '/"HIDIdleTime"/ { print int($NF / 1000000000); exit }'; }
+askers() { ps -axo pid=,comm= | grep -E '/(SecurityAgent|UserNotificationCenter|coreautha|universalAccessAuthWarn)$' | sort; }
+stop() { echo "STOP  $*"; sed 's/^/        /' "$T/run/log" 2>/dev/null; end 1; }
+began=$SECONDS asked="$(askers)"
+[ "$(idle)" -ge 120 ] || stop "somebody is at the Mac"
+calm() {
+    [ "$(idle)" -ge $((SECONDS - began)) ] || stop "somebody touched the Mac"
+    [ "$(askers)" = "$asked" ] || stop "macOS asks something. Nobody has answered it"
+    ! grep -qiE "authoriz|not permitted|permission" "$T/run/log" 2>/dev/null || stop "macOS refused something"
+}
+# until_ WHAT COMMAND: waits for it for a minute.
+until_() { local since=$SECONDS; while ! "${@:2}"; do calm; [ $((SECONDS - since)) -lt 60 ] || stop "nothing moves: $1"; sleep 0.1; done; }
+gone() { ! kill -0 "$run" 2>/dev/null; }
+said() { grep -q "$1" "$T/run/log" 2>/dev/null; }
+# go COMMAND: a fresh old copy does it, to its end. How it ended is in `how`.
+go() { calm; old; "$T/run/It.app/Contents/MacOS/it" "$1" >/dev/null & run=$!; until_ "$what" gone; wait "$run"; how=$?; run=""; }
+
+offer new 2; echo more >>"$T/www/new.zip"
+what="an archive that was changed after it was signed is refused"; go fetch; is $how 2 "^refused"
+rm "$T/www/new.zip"; offer other 2
+what="an app that somebody else signed is refused, though the feed and the archive are right"; go fetch; is $how 2 "it isn't signed by the maker of this app"
+sleep 5; what="and doesn't go in when the app has ended"; build_is 1
+[ $failed = 0 ] || stop "not as expected, so nothing is put in"
+offer new 2
+what="the right one is put in, and opened"; go install; until_ "$what" said "^opened"; is 0 0 "^ready"
+what="it takes the old one's place"; build_is 2
+# Whoever kills the app between Sparkle's unpacking and our look at the new one: what happens then is only told, not judged.
+what="the kill"; offer other 2; calm; old; "$T/run/It.app/Contents/MacOS/it" hold >/dev/null & run=$!
+until_ "$what" said "^unpacking"
+kill -9 "$run"; wait "$run" 2>/dev/null; run=""
+sleep 10; calm
+echo "note  the app was killed after: $(grep -v "^ " "$T/run/log" | tail -1). Build $(plutil -extract CFBundleVersion raw "$T/run/It.app/Contents/Info.plist") is there now (1 is the old one)"
 exit $failed
