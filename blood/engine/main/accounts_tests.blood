@@ -76,7 +76,7 @@ priv fn came(move town: Town, step: Step, is_dry: bool = false) -> (Vec<str>, To
     let system: Shared<std.sync.Mutex<outside.System>> = Shared.new_mutex<outside.System>(outside.System { files: runtime() })
     defer Shared.release_mutex<outside.System>(move system)
     let said: Vec<str> = provide { outside.FakeSystem(system) } { provide { Outdoors(kept, signing_in) } {
-        if is_dry { provide { outside.DryRun } { answers(step, !is_dry, secrets, signing_in) } } else { answers(step, !is_dry, secrets, signing_in) }
+        if is_dry { provide { outside.DryRun } { answers(step, secrets, signing_in) } } else { answers(step, secrets, signing_in) }
     } }
     // Whatever was typed is taken out of everything from then on.
     if step is .Whose(_, _) && !Shared.with_mutex(secrets, { mut r => r.clean("a $KEY b") }).contains("[REDACTED]") { said.push("the key isn't hidden") }
@@ -89,9 +89,9 @@ priv fn runtime() -> Map<str, Vec<u8>> {
     files
 }
 
-priv fn answers(step: Step, is_real: bool, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>) -> Vec<str>
+priv fn answers(step: Step, secrets: Shared<std.sync.Mutex<keys.Redactor>>, signing_in: Shared<std.sync.Mutex<engine.SignIns>>) -> Vec<str>
     needs { outside.Web, outside.Desktop, outside.Hashes, outside.Secrets, outside.Programs, outside.Others, std.sys.Net, std.sys.Random, std.sys.Clock } {
-    provide { linear.Live } { provide { OwnAccounts("/h", is_real, secrets, signing_in) } {
+    provide { linear.Live } { provide { OwnAccounts("/h", secrets, signing_in) } {
         match step {
             .Whose(name, address) => [told(try outside.Accounts.whose(name, address, outside.Secret.new(KEY)))]
             .SignIn => match (try outside.Accounts.sign_in()) { .Ok(done) => [done.name.clone()], .Err(why) => [told(.Err(why.clone()))] }
@@ -188,6 +188,9 @@ test "a program that hangs costs its own row alone, and a dry run starts none" {
         // Only these two are ever started, and Rex never with leave to start its server.
         assert town.ran == ["rex --autostart=false version --json", "clove --version"]
         let (held, after): (Vec<str>, Town) = came(Town {}, .Needs, true)
-        assert held == ["\"unchecked\" Not looked at in a dry run."] && after.ran.is_empty()
+        let not_now: str = "Not looked at in a dry run."
+        assert held[..4] == ["\"unchecked\" $not_now", "Rex CLI: $not_now", "Rex Server & Remote Control: $not_now", "Clove: $not_now"] && held[4..] == rows[4..] && after.ran.is_empty()
+        let (looked, then): (Vec<str>, Town) = came(Town {}, .Look, true)
+        assert looked[1] == "\"unchecked\" $not_now" && then.ran.is_empty()
     }
 }
